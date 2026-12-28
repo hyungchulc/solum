@@ -4,7 +4,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import {
-  answerChat, answerFromRecords, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage,
+  answerChat, answerFromRecords, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, checkSignIn,
   detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, isPluginKind, MemoryHub, migrateRepriseExport, ModelError,
   moveOldSettings, OneDb, readManifest, RecordSearch, RepriseCaptureController, resetSettings, resolveModels,
@@ -633,6 +633,10 @@ function askRecords({ ctx, body, signal }: RouteCall) {
   }, { signal });
 }
 
+async function modelSignIn({ params, signal }: RouteCall) {
+  return found(await checkSignIn(params[0]!, { signal }), "Model with a sign-in");
+}
+
 const ROUTES: Route[] = [
   route("GET", "/health", ({ ctx }) => ({ ok: true, workspaceDir: ctx.workspaceDir, version: VERSION })),
   route("GET", "/api/bootstrap", bootstrap),
@@ -664,6 +668,7 @@ const ROUTES: Route[] = [
   route("GET", "/api/dashboards", ({ ctx }) => listDashboards(ctx)),
   route("POST", "/api/dashboards", createDashboard),
   route("POST", "/api/chat", chat),
+  route("GET", "/api/models/:id/sign-in", modelSignIn),
   route("GET", "/api/memory/status", ({ ctx }) => memoryStatus(ctx)),
   route("GET", "/api/memory/search", async ({ ctx, query }) => ({
     hits: await ctx.memoryHub.search(optString(query, "q") ?? "", {
