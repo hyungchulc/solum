@@ -207,7 +207,7 @@ const OLLAMA_PREFIX = "ollama/";
 
 /** Whether askModel knows how to run this model. It may still not be installed. "ollama" stands for all of its models. */
 export const canAsk = (modelId: string) =>
-  Object.hasOwn(CLI_PROVIDERS, modelId) || modelId === "ollama" || modelId.startsWith(OLLAMA_PREFIX);
+  Object.hasOwn(CLI_PROVIDERS, modelId) || modelId === "ollama" || (modelId.startsWith(OLLAMA_PREFIX) && modelId.slice(OLLAMA_PREFIX.length).trim() !== "");
 
 /** Asks one model once. It never falls back to another, because each one sends the user's text somewhere else. */
 export async function askModel(

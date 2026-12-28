@@ -534,7 +534,8 @@ describe("harness", () => {
       .toEqual(["Call me John.", "Call me J.", "Call me John."]);
 
     expect((await call("PUT", "/api/harness", { scope: "global" })).status).toBe(400);
-    expect((await call("PUT", "/api/harness", { scope: "grok", text: "Hi" })).status).toBe(400);
+    for (const scope of ["grok", "ollama/"]) expect((await call("PUT", "/api/harness", { scope, text: "Hi" })).status).toBe(400);
+    expect((await call("POST", "/api/harness/preview", { model: "claude", draft: { cluade: "Typo" } })).status).toBe(400);
     expect((await call("POST", "/api/harness/versions/999/restore")).status).toBe(404);
   });
 });

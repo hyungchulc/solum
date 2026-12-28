@@ -29,7 +29,8 @@ describe("Harness", () => {
     const prompt = harness.prompt("ollama/small");
     expect(prompt.startsWith(SOLUM_RULES)).toBe(true);
     expect([...prompt.matchAll(/^# .*$|Call me John\.|Be plain\.|One line only\./gm)].map(([text]) => text)).toEqual([
-      "# Rules for every model", "Call me John.", "# Rules for ollama", "Be plain.", "# Rules for ollama/small", "One line only.",
+      "# The user's rules for every model", "Call me John.", "# The user's rules for ollama", "Be plain.",
+      "# The user's rules for ollama/small", "One line only.",
     ]);
     expect(harness.prompt("claude")).not.toContain("Be plain.");
   });
@@ -54,10 +55,12 @@ describe("Harness", () => {
     expect(preview).toContain("Draft");
     expect(preview).not.toContain("Saved");
     expect(harness.prompt("codex")).not.toContain("Draft");
+    expect(harness.prompt("codex", { claude: "Other" })).not.toContain("Other");
+    expect(() => harness.prompt("codex", { codx: "Typo" })).toThrow('cannot run "codx"');
   });
 
   it("refuses rules that would do nothing or are too long", () => {
-    for (const scope of ["grok", "solum-local", "auto", ""]) expect(() => harness.save(scope, "Hi"), scope).toThrow("cannot run");
+    for (const scope of ["grok", "solum-local", "auto", "", "ollama/", "ollama/ "]) expect(() => harness.save(scope, "Hi"), scope).toThrow("cannot run");
     expect(() => harness.save("claude", "x".repeat(MAX_RULES_LENGTH + 1))).toThrow("at most");
     expect(() => harness.save("claude", 3)).toThrow(TypeError);
     expect(harness.versions("claude")).toEqual([]);
