@@ -892,6 +892,8 @@ export const en = {
   "Scheduler enabled using the computer's time zone.": "Scheduler enabled using the computer's time zone.",
   "Scheduler is paused; scheduled jobs will not run.": "Scheduler is paused; scheduled jobs will not run.",
   "Workspace settings could not be checked, so memory, scheduler and embedding checks were skipped.": "Workspace settings could not be checked, so memory, scheduler and embedding checks were skipped.",
+  "Daemon port": "Daemon port",
+  "Warning": "Warning",
   "Setup health": "Setup health",
   "Check setup": "Check setup",
   "Run a local diagnostic without changing settings or calling a model. CLI sign-in status may take a few seconds.": "Run a local diagnostic without changing settings or calling a model. CLI sign-in status may take a few seconds.",

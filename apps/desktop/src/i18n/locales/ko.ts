@@ -894,6 +894,8 @@ export const ko = {
   "Scheduler enabled using the computer's time zone.": "스케줄러가 이 컴퓨터의 시간대를 사용하여 활성화되어 있습니다.",
   "Scheduler is paused; scheduled jobs will not run.": "스케줄러가 일시 중지되어 예약 작업이 실행되지 않습니다.",
   "Workspace settings could not be checked, so memory, scheduler and embedding checks were skipped.": "작업 공간 설정을 확인하지 못해 메모리, 스케줄러 및 임베딩 진단을 건너뛰었습니다.",
+  "Daemon port": "데몬 포트",
+  "Warning": "경고",
   "Setup health": "설치 상태",
   "Check setup": "설치 상태 확인",
   "Run a local diagnostic without changing settings or calling a model. CLI sign-in status may take a few seconds.": "설정을 변경하거나 모델을 호출하지 않고 로컬 상태를 진단합니다. CLI 로그인 상태 확인에는 몇 초가 걸릴 수 있습니다.",
