@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -11,7 +11,7 @@ import { readRecoveryKey, removeRepriseCopies, withRepriseLibrary } from "./repr
 import { MOMENTS, recoveryKeyOf, writeEncryptedLibrary } from "./testVault.js";
 
 const master = randomBytes(32), recoveryKey = recoveryKeyOf(master);
-let dir: string, workspaceDir: string, source: string, library: string;
+let dir: string, workspaceDir: string, source: string, library: string, db: OneDb;
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "solum-vault-"));
@@ -19,14 +19,16 @@ beforeEach(() => {
   source = join(dir, "Reprise");
   library = join(source, "library.sqlite");
   mkdirSync(source);
+  db = new OneDb({ workspaceDir });
 });
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
+afterEach(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
 
-const copies = () => (existsSync(workspaceDir) ? readdirSync(workspaceDir).filter((name) => name.startsWith(".reprise-import-")) : []);
+const folder = () => join(workspaceDir, ".reprise-import");
+const copies = () => [...(existsSync(folder()) ? [folder()] : []), ...(db.getSetting<string[]>("reprise.importCopies") ?? [])];
 const read = (more: object = {}, use: (path: string) => Promise<unknown> = async (path) => {
   const db = new DatabaseSync(path, { readOnly: true });
   try { return db.prepare("SELECT count(*) AS n, max(length(text)) AS longest FROM moments").get(); } finally { db.close(); }
-}) => withRepriseLibrary({ source, recoveryKey, workspaceDir, ...more }, use);
+}) => withRepriseLibrary({ source, recoveryKey, db, ...more }, use);
 
 const many = `${MOMENTS}
   WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000)
@@ -74,7 +76,7 @@ it("says what is wrong, and keeps no copy", async () => {
   const flipped = Buffer.from(sound);
   flipped[4096 * 290 + 7]! ^= 1;
   const emptied = Buffer.from(sound).fill(0, 4096 * 5, 4096 * 6);
-  for (const wrong of [swapped, flipped, emptied, sound.subarray(0, 10_000), Buffer.alloc(0)]) {
+  for (const wrong of [swapped, flipped, emptied, sound.subarray(0, 10_000), sound.subarray(0, -4096), Buffer.alloc(0)]) {
     writeFileSync(library, wrong);
     await expect(read()).rejects.toThrow("damaged");
   }
@@ -83,7 +85,12 @@ it("says what is wrong, and keeps no copy", async () => {
   // Reprise has it open.
   writeFileSync(`${library}-wal`, "x");
   await expect(read()).rejects.toThrow("Reprise is open");
-  truncateSync(`${library}-wal`);
+  // What is there cannot be seen.
+  rmSync(`${library}-wal`);
+  symlinkSync(`${library}-wal`, `${library}-wal`);
+  await expect(read()).rejects.toThrow("ELOOP");
+  rmSync(`${library}-wal`);
+  writeFileSync(`${library}-wal`, "");
   expect(await read()).toMatchObject({ n: 3001 });
   expect(copies()).toEqual([]);
 });
@@ -96,13 +103,28 @@ it("reads a library from before Reprise encrypted it where it is", async () => {
   expect(await read()).toMatchObject({ n: 3001 });
 });
 
-it("removes a copy that a stop left behind, and nothing else", async () => {
-  mkdirSync(join(workspaceDir, ".reprise-import-abc"), { recursive: true });
-  appendFileSync(join(workspaceDir, ".reprise-import-abc", "library.sqlite"), "x");
-  writeFileSync(join(workspaceDir, "solum.db"), "x");
-  await removeRepriseCopies(workspaceDir);
-  expect(readdirSync(workspaceDir)).toEqual(["solum.db"]);
-  await removeRepriseCopies(join(dir, "missing"));
+it("removes only the copies that it has noted, and nothing that somebody else has put there", async () => {
+  const own = "0b8f2b1e-6f0a-4d5e-9c1b-2a3d4e5f6a7b.sqlite", other = own.replace("0b", "1c"), linked = own.replace("0b", "2d");
+  mkdirSync(join(workspaceDir, ".reprise-import-personal"));
+  mkdirSync(folder(), { mode: 0o700 });
+  writeFileSync(join(workspaceDir, ".reprise-import-personal", "note.txt"), "mine");
+  for (const name of [own, other]) writeFileSync(join(folder(), name), "x");
+  writeFileSync(join(dir, "elsewhere"), "mine");
+  symlinkSync(join(dir, "elsewhere"), join(folder(), linked));
+  db.setSetting("reprise.importCopies", [own, linked, "../solum.db", "gone.sqlite", 5]);
+  await removeRepriseCopies(db);
+  expect(readdirSync(folder()).sort()).toEqual([other, linked]);
+  expect([existsSync(join(workspaceDir, ".reprise-import-personal", "note.txt")), existsSync(join(dir, "elsewhere")), existsSync(join(workspaceDir, "solum.db"))]).toEqual([true, true, true]);
+  // The folder itself is a link.
+  rmSync(folder(), { recursive: true });
+  mkdirSync(join(dir, "theirs"), { mode: 0o700 });
+  writeFileSync(join(dir, "theirs", own), "mine");
+  symlinkSync(join(dir, "theirs"), folder());
+  db.setSetting("reprise.importCopies", [own]);
+  await removeRepriseCopies(db);
+  writeEncryptedLibrary(library, master, many);
+  await expect(read()).rejects.toThrow("something else is there");
+  expect(readdirSync(join(dir, "theirs"))).toEqual([own]);
 });
 
 it("imports it as it does an unencrypted one, without excluded apps and without doubles", async () => {
@@ -111,21 +133,16 @@ it("imports it as it does an unencrypted one, without excluded apps and without 
     INSERT INTO moments VALUES ('b', 1900000001, '1Password', 'com.1password.1password', 'Vault', 'TOP-SECRET', '', '', NULL, NULL, 0, 'screen', 0, NULL, 1);
     INSERT INTO moments VALUES ('c', 1900000002, 'Meetings', '', 'Weekly', 'Hello all', '', '', NULL, NULL, 0, 'meeting', 0, NULL, 1);`;
   writeEncryptedLibrary(library, master, sql);
-  const db = new OneDb({ workspaceDir });
-  try {
-    const run = () => read({}, (sourcePath) => migrateRepriseExport({ sourcePath, db, rules }));
-    expect(await run()).toMatchObject({ scanned: 3, imported: 2, filteredByExcludeApps: 1, errors: [] });
-    expect(await run()).toMatchObject({ scanned: 3, imported: 0, errors: [] });
-    expect(db.listRecords().map(({ title }) => title).sort()).toEqual(["Plan", "Weekly"]);
-    // Also when the same library is there without encryption, given as its folder.
-    const plain = join(dir, "plain");
-    mkdirSync(plain);
-    const open = new DatabaseSync(join(plain, "library.sqlite"));
-    open.exec(sql);
-    open.close();
-    expect(await migrateRepriseExport({ sourcePath: plain, db, rules })).toMatchObject({ scanned: 3, imported: 0, errors: [] });
-    expect((await migrateRepriseExport({ sourcePath: source, db, rules })).errors).toEqual([expect.stringContaining("recovery key")]);
-  } finally {
-    db.close();
-  }
+  const run = () => read({}, (sourcePath) => migrateRepriseExport({ sourcePath, db, rules }));
+  expect(await run()).toMatchObject({ scanned: 3, imported: 2, filteredByExcludeApps: 1, errors: [] });
+  expect(await run()).toMatchObject({ scanned: 3, imported: 0, errors: [] });
+  expect(db.listRecords().map(({ title }) => title).sort()).toEqual(["Plan", "Weekly"]);
+  // Also when the same library is there without encryption, given as its folder.
+  const plain = join(dir, "plain");
+  mkdirSync(plain);
+  const open = new DatabaseSync(join(plain, "library.sqlite"));
+  open.exec(sql);
+  open.close();
+  expect(await migrateRepriseExport({ sourcePath: plain, db, rules })).toMatchObject({ scanned: 3, imported: 0, errors: [] });
+  expect((await migrateRepriseExport({ sourcePath: source, db, rules })).errors).toEqual([expect.stringContaining("recovery key")]);
 });

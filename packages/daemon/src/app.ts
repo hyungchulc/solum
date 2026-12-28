@@ -84,8 +84,6 @@ export async function createSolumContext(
     const restored = await applyRestore(workspaceDir);
     if (restored?.problem) console.error(`The backup was not restored: ${restored.problem}`);
     else if (restored) console.log(`Restored ${restored.backup.name}. The workspace from before is in ${path.join(workspaceDir, restored.aside)}.`);
-    // Solum may have stopped in the middle of an import.
-    await removeRepriseCopies(workspaceDir);
   }
   assertNoExchange(workspaceDir);
   const db = new OneDb({ workspaceDir });
@@ -104,6 +102,8 @@ export async function createSolumContext(
     db.seedDemoDataIfEmpty();
     // Solum may have stopped after deleting a record and before removing its files.
     db.removeDeletedFiles();
+    // The same for the copy of an import. Only solumd knows that nobody is importing.
+    if (options.finishRestore) await removeRepriseCopies(db);
     const memoryHub = new MemoryHub(workspaceDir);
     await memoryHub.init();
     const scheduler = new SchedulerEngine(db);
@@ -993,7 +993,7 @@ async function migrateReprise({ ctx, body, signal }: RouteCall) {
     if (!path.isAbsolute(sourcePath)) throw new InputError("sourcePath must be an absolute path.");
     const recoveryKey = optString(body, "recoveryKey");
     const report = !recoveryKey ? await migrate(sourcePath)
-      : { ...(await withRepriseLibrary({ source: sourcePath, recoveryKey, workspaceDir: ctx.workspaceDir, signal }, migrate)), sourcePath };
+      : { ...(await withRepriseLibrary({ source: sourcePath, recoveryKey, db: ctx.db, signal }, migrate)), sourcePath };
     // Otherwise the first search after a large import would have to wait for it.
     await new RecordSearch(ctx.db).catchUp();
     return { report };

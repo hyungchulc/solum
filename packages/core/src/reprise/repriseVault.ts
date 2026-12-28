@@ -1,6 +1,7 @@
-import { createDecipheriv, createHash, createHmac, hkdfSync, pbkdf2Sync, timingSafeEqual } from "node:crypto";
-import { mkdir, mkdtemp, open, readdir, rm, stat, statfs } from "node:fs/promises";
+import { createDecipheriv, createHash, createHmac, hkdfSync, pbkdf2Sync, randomUUID, timingSafeEqual } from "node:crypto";
+import { lstat, mkdir, open, rm, rmdir, stat, statfs } from "node:fs/promises";
 import { join } from "node:path";
+import type { OneDb } from "../db/oneDb.js";
 import { told } from "../texts.js";
 
 /**
@@ -11,7 +12,11 @@ import { told } from "../texts.js";
 
 const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const LIBRARY = "library.sqlite";
-const COPIES = ".reprise-import-";
+/** In the workspace, for the copy without encryption. */
+const COPIES = ".reprise-import";
+/** The copies that Solum has made and not removed yet. Nothing else is ever removed. */
+const COPIES_KEY = "reprise.importCopies";
+const COPY = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.sqlite$/;
 
 const PLAIN = "SQLite format 3\0";
 const PAGE = 4096;
@@ -53,7 +58,11 @@ const databaseKey = (master: Buffer) => Buffer.from(hkdfSync("sha256", master, "
 /** The state of the files, to see whether Reprise wrote to them meanwhile. */
 async function stateOf(source: string) {
   const { size, mtimeMs, ino } = await stat(source);
-  const waiting = await stat(`${source}-wal`).then((wal) => wal.size, () => 0);
+  const waiting = await stat(`${source}-wal`).then((wal) => wal.size, (error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return 0;
+    // It is not known whether something waits there.
+    throw error;
+  });
   if (waiting) throw told(TypeError, "Reprise is open, or it was not closed cleanly. Open Reprise, quit it, and try again.");
   return { size, key: [size, mtimeMs, ino].join(" ") };
 }
@@ -96,6 +105,8 @@ async function decrypt(source: string, target: string, key: Buffer, signal?: Abo
           page.write(PLAIN, 0, "latin1");
           // Without a log beside it. SQLite would want to make one.
           page[18] = page[19] = 1;
+          // How many pages there are, when SQLite wrote that together with the last change.
+          if (page.readUInt32BE(24) === page.readUInt32BE(92) && before.size / PAGE < page.readUInt32BE(28)) throw damaged();
         }
       }
       for (let written = 0; written < length;) {
@@ -128,30 +139,58 @@ async function isPlain(library: string): Promise<boolean> {
 
 /**
  * Runs `use` with the path of a copy without encryption, because Node's SQLite cannot open the other one. The copy is in a folder
- * that only the user's account can open, and is removed afterwards. A library from before version 0.6 is read as it is.
+ * that only the user's account can open, and is removed afterwards. Its name is noted before it is made, so that a start after a
+ * crash knows which file is Solum's own. A library from before version 0.6 is read as it is.
  */
 export async function withRepriseLibrary<T>(
-  { source, recoveryKey, workspaceDir, signal }: { source: string; recoveryKey: string; workspaceDir: string; signal?: AbortSignal },
+  { source, recoveryKey, db, signal }: { source: string; recoveryKey: string; db: OneDb; signal?: AbortSignal },
   use: (path: string) => Promise<T>,
 ): Promise<T> {
   const key = databaseKey(readRecoveryKey(recoveryKey));
   const library = await repriseLibraryAt(source);
   if (!(await stat(library).then((found) => found.isFile(), () => false))) throw told(TypeError, "No library of Reprise was found there.");
   if (await isPlain(library)) return use(library);
-  await mkdir(workspaceDir, { recursive: true });
-  const dir = await mkdtemp(join(workspaceDir, COPIES));
+  const name = `${randomUUID()}.sqlite`, copy = join(await copiesFolder(db), name);
+  note(db, (names) => [...names, name]);
   try {
-    const copy = join(dir, LIBRARY);
     await decrypt(library, copy, key, signal);
     return await use(copy);
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await removeCopy(db, name);
   }
 }
 
-/** For the start: a copy that is still there when Solum was stopped in the middle. Nothing may be importing. */
-export async function removeRepriseCopies(workspaceDir: string): Promise<void> {
-  for (const name of await readdir(workspaceDir).catch(() => [])) {
-    if (name.startsWith(COPIES)) await rm(join(workspaceDir, name), { recursive: true, force: true });
+function note(db: OneDb, change: (names: string[]) => string[]) {
+  db.transaction(() => db.setSetting(COPIES_KEY, change(copiesOf(db))));
+}
+
+function copiesOf(db: OneDb): string[] {
+  const names = db.getSetting<unknown>(COPIES_KEY);
+  return Array.isArray(names) ? names.filter((name): name is string => typeof name === "string" && COPY.test(name)) : [];
+}
+
+/** The folder, made when it is missing. Something else at its place, a link too, is left alone. */
+async function copiesFolder({ workspaceDir }: OneDb): Promise<string> {
+  const dir = join(workspaceDir, COPIES);
+  await mkdir(dir, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => { if (error.code !== "EEXIST") throw error; });
+  const found = await lstat(dir);
+  if (!found.isDirectory() || found.mode & 0o077) throw told(Error, "Solum needs {path} for the import, but something else is there. Move it away and try again.", { path: dir });
+  return dir;
+}
+
+/** Only a file, and only one that Solum has noted. The folder goes when nothing else is in it. */
+async function removeCopy(db: OneDb, name: string): Promise<void> {
+  const dir = join(db.workspaceDir, COPIES);
+  // Through a link, the name could be a file of somebody else.
+  if (await lstat(dir).then((found) => found.isDirectory(), () => false)) {
+    const copy = join(dir, name);
+    if (await lstat(copy).then((found) => found.isFile(), () => false)) await rm(copy);
+    await rmdir(dir).catch(() => undefined);
   }
+  note(db, (names) => names.filter((other) => other !== name));
+}
+
+/** For the start: a copy that is still there when Solum was stopped in the middle. Nothing may be importing. */
+export async function removeRepriseCopies(db: OneDb): Promise<void> {
+  for (const name of copiesOf(db)) await removeCopy(db, name);
 }
