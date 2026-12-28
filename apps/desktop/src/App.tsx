@@ -30,6 +30,9 @@ export const navigation = [
 ] as const
 const views = { 'One DB': OneDbView, Memory: MemoryView, Scheduler: SchedulerView, Connections: ConnectionsView, Security: SecurityView }
 type Page = typeof navigation[number]['label']
+/** Below these widths, a panel lies over the content instead of beside it. The same as in index.css. */
+const overlays = { sidebar: '(max-width: 640px)', inspector: '(max-width: 900px)' }
+const over = (panel: keyof typeof overlays) => window.matchMedia(overlays[panel]).matches
 
 export default function App() {
   const {t,locale} = useI18n()
@@ -69,8 +72,8 @@ export default function App() {
         if (!loaded.current) {
           loaded.current = true
           setPage(state.settings.general.defaultLandingView)
-          setSidebarOpen(state.settings.appearance.sidebarDefaultOpen)
-          setInspectorOpen(state.settings.appearance.inspectorDefaultOpen)
+          setSidebarOpen(state.settings.appearance.sidebarDefaultOpen && !over('sidebar'))
+          setInspectorOpen(state.settings.appearance.inspectorDefaultOpen && !over('inspector'))
         }
       }
     } catch (e) {
@@ -86,6 +89,16 @@ export default function App() {
     window.addEventListener('focus',onFocus)
     return ()=>window.removeEventListener('focus',onFocus)
   },[refresh])
+  useEffect(()=>{
+    // A window that gets narrow would otherwise hide its content behind panels that were beside it.
+    const close = ([['sidebar',setSidebarOpen],['inspector',setInspectorOpen]] as const).map(([panel,set])=>{
+      const query = window.matchMedia(overlays[panel])
+      const onChange = () => { if (query.matches) set(false) }
+      query.addEventListener('change',onChange)
+      return () => query.removeEventListener('change',onChange)
+    })
+    return () => close.forEach(stop=>stop())
+  },[])
   useEffect(()=>{
     const onKey = (event:KeyboardEvent) => {
       if(event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey && !event.repeat && (event.key===',' || event.code==='Comma')) {
@@ -161,7 +174,7 @@ export default function App() {
         {(['Workspace','Automation'] as const).map(group=><div className="nav-group" key={group}>
           <h2>{t(group)}</h2>
           {navigation.filter(item=>item.group===group).map(({label,icon:Icon})=><button className="source-row" key={label} aria-current={page===label?'page':undefined}
-            onClick={()=>{setPage(label);void refresh()}}><Icon/><span>{t(label)}</span></button>)}
+            onClick={()=>{setPage(label);if (over('sidebar')) setSidebarOpen(false);void refresh()}}><Icon/><span>{t(label)}</span></button>)}
         </div>)}
       </nav>
       <footer className="sidebar-footer">

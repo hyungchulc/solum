@@ -58,6 +58,19 @@ describe('Settings window integration',()=>{
     fireEvent.keyDown(window,{key:'Escape'})
     expect(screen.queryByRole('dialog')).toBeNull()
   })
+  it('keeps the panels off the content of a narrow window, until they are asked for',async()=>{
+    const queries=new Map<string,EventTarget & {matches:boolean}>()
+    const set=(width:number)=>act(()=>{for(const [query,list] of queries){const matches=width<=Number(/max-width: (\d+)px/.exec(query)?.[1]??-1);if(matches!==list.matches){list.matches=matches;list.dispatchEvent(new Event('change'))}}})
+    window.matchMedia=((query:string)=>{if(!queries.has(query)) queries.set(query,Object.assign(new EventTarget(),{matches:600<=Number(/max-width: (\d+)px/.exec(query)?.[1]??-1)}));return queries.get(query)}) as unknown as typeof window.matchMedia
+    render(<App/>);await screen.findByRole('heading',{name:'Home'})
+    const open=(id:string)=>!document.getElementById(id)!.hidden
+    expect([open('workspace-sidebar'),open('workspace-inspector')]).toEqual([false,false])
+    fireEvent.click(screen.getByRole('button',{name:'Toggle sidebar'}));expect(open('workspace-sidebar')).toBe(true)
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button',{name:'Memory'}));expect(open('workspace-sidebar')).toBe(false)
+    set(1200);fireEvent.click(screen.getByRole('button',{name:'Toggle sidebar'}));fireEvent.click(screen.getByRole('button',{name:'Toggle inspector'}))
+    set(800);expect([open('workspace-sidebar'),open('workspace-inspector')]).toEqual([true,false])
+    set(600);expect(open('workspace-sidebar')).toBe(false);expect(api.updateSettings).not.toHaveBeenCalled()
+  })
   it('opens a deterministic URL tab and ignores invalid tabs',async()=>{
     expect(settingsTabFromUrl('?settings=bogus')).toBeUndefined()
     window.history.replaceState({},'','/?settings=models')
