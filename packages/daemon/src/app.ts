@@ -75,6 +75,9 @@ export async function createSolumContext(
   if (!chosen) await chmod(workspaceDir, 0o700);
   const port = options.port ?? (Number(process.env.SOLUM_PORT) || DEFAULT_PORT);
   const db = new OneDb({ workspaceDir });
+  if (db.rights === "shared") {
+    console.warn(`Other accounts on this computer may be able to read ${db.dbPath}, because its drive does not take file modes.`);
+  }
   try {
     moveOldSettings(db);
     db.seedDemoDataIfEmpty();
@@ -220,6 +223,7 @@ const schedulerStatus = async ({ db, scheduler }: SolumContext) => ({
 });
 
 const securityStatus = ({ db }: SolumContext) => ({
+  databaseRights: db.rights,
   exclusionRules: exclusionRules(db),
   audit: db.listAudit({ limit: 100 }),
 });

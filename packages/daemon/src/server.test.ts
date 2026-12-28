@@ -50,7 +50,7 @@ describe("server basics", () => {
     expect(await ok("GET", "/health")).toEqual({ ok: true, workspaceDir, version: "0.1.0" });
     const data = await ok("GET", "/api/bootstrap");
     expect(Object.keys(data).sort()).toEqual([
-      "activeMemorySystem", "agentServices", "audit", "channels", "dashboards", "evaluatedDashboards",
+      "activeMemorySystem", "agentServices", "audit", "channels", "dashboards", "databaseRights", "evaluatedDashboards",
       "exclusionRules", "grokBotMcpConfig", "jobs", "memoryProposals", "memoryStatuses", "models", "nextRuns",
       "overlaps", "records", "repriseStatus", "runs", "schedulerTimeZone", "settings", "workspaceDir",
     ]);
@@ -327,7 +327,8 @@ describe("security and Reprise", () => {
     const plan = { ...request, provenance: "approved_plan", approvalId: "plan-1", approvedAction: "send_email" };
     expect((await ok("POST", "/api/security/test-gate", { ...plan, approvedTarget: "other@example.com" })).decision.allowed).toBe(false);
     expect((await ok("POST", "/api/security/test-gate", { ...plan, approvedTarget: request.target })).decision.allowed).toBe(true);
-    const { audit } = await ok("GET", "/api/security");
+    const { audit, databaseRights } = await ok("GET", "/api/security");
+    expect(databaseRights).toBe(process.platform === "win32" ? "unknown" : "private");
     expect(audit.map((entry: { allowed: boolean }) => entry.allowed)).toEqual([true, false, true, false]);
   });
 
