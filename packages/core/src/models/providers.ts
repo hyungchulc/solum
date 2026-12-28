@@ -328,7 +328,7 @@ async function ollamaModels(): Promise<ModelProviderInfo[]> {
   });
 }
 
-export async function detectAvailableModels(): Promise<ModelProviderInfo[]> {
+export async function detectAvailableModels({ includeOllama = true }: { includeOllama?: boolean } = {}): Promise<ModelProviderInfo[]> {
   const commands = [
     ...Object.entries(CLI_PROVIDERS).map(([id, { name }]) => ({ id, name, supported: true })),
     ...Object.entries(UNSUPPORTED).map(([id, name]) => ({ id, name, supported: false })),
@@ -346,6 +346,6 @@ export async function detectAvailableModels(): Promise<ModelProviderInfo[]> {
     { id: "solum-local", name: "Solum Local", kind: "builtin", available: true,
       note: "Offline workspace search and live dashboards." },
     ...(await Promise.all(clis)),
-    ...(await ollamaModels()),
+    ...(includeOllama ? await ollamaModels() : []),
   ];
 }
