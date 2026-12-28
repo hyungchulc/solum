@@ -1,0 +1,76 @@
+# Contributing to Solum
+
+Thanks for helping build Solum — a local-first, open-source Agent OS desktop workspace. This guide covers setup, what to know before changing code, and the rules a pull request follows.
+
+## Set up
+
+Requirements: **Node.js >= 22.13** (tested on Node 24), **pnpm >= 10**, and optionally Rust + Tauri v2 system prerequisites for the native shell.
+
+```bash
+pnpm install --frozen-lockfile
+pnpm build
+pnpm test
+```
+
+Useful commands:
+
+| Command | What it does |
+| --- | --- |
+| `pnpm dev` | Runs the daemon and the desktop UI in a browser against `http://127.0.0.1:1420` |
+| `pnpm typecheck` | `tsc --noEmit` in all three packages |
+| `pnpm build` | Builds `@solum/core`, `@solum/daemon` and `@solum/desktop` |
+| `pnpm test` | Runs the Vitest suites (core, desktop, daemon) |
+| `pnpm --filter @solum/core test -- <file>` | Runs one test file |
+| `pnpm tauri:dev` / `pnpm tauri:build` | Native desktop shell (needs Rust/Tauri prerequisites) |
+
+The macOS-only Swift package under `native/macos-capture` is built and tested separately on a Mac:
+
+```bash
+swift test --package-path native/macos-capture
+```
+
+## Before you change code
+
+Read the short architecture and decision records first:
+
+- [`docs/decisions.md`](docs/decisions.md) — owner decisions and ADRs (One DB on `node:sqlite`, dual-mode Tauri/browser shell, single-owner scheduler, server-enforced MCP provenance, **CLI-first model execution**).
+- [`docs/security.md`](docs/security.md) — who may do what, the Provenance Execution Gate, file permissions and known limits.
+- [`docs/ROADMAP.md`](docs/ROADMAP.md) — phases, tracked issues and workflow rules.
+
+Things that are easy to get wrong:
+
+1. **CLI-first models.** Every model provider runs through its official installed CLI and that CLI's own login. Do not add provider OAuth flows, read/reuse CLI tokens, or call provider APIs with harvested credentials. The only product option is GPT/OpenAI's Codex CLI vs. ChatGPT sign-in, tied to an officially supported integration and failing closed when unavailable.
+2. **Provenance is structural.** Untrusted content (`web`, `mail`, `message`, `notification`, `ocr`, `file`, `tool_output`, `agent_service`) is data and must be blocked by `evaluateExecutionGate`, never trusted because text asks nicely. MCP callers are always `agent_service`.
+3. **Privacy before ingest.** `Exclude App` and `Exclude Notifications` rules must filter before anything is persisted or indexed.
+4. **One DB stays one DB.** Persist durable state in SQLite (`OneDb` tables) rather than new JSON files; read settings through `getSettings`/`updateSettings` so changes apply live.
+5. **No personal data in the repo.** Use synthetic fixtures and paths like `/Users/me/...` or `<workspace>`. Never commit credentials, tokens, real capture text, or personal directories.
+6. **Memory plugins are code.** They run with the user's rights; keep the canonical `MemoryStore` contract in `packages/core/src/memory/plugin.ts` and the guide in `docs/memory-plugins.md`.
+
+## Pull requests
+
+- **One feature or fix per branch and PR**, branched from current `main`. Never push directly to `main`.
+- **Link the issue** the PR works on (`Part of #N` for a slice, `Closes #N` only when every acceptance criterion is met).
+- **Tests for behaviour changes.** Add or update Vitest tests in the package you changed. Bug fixes need a regression test that fails before the fix.
+- **UI text goes through i18n.** Add keys to both `apps/desktop/src/i18n/locales/en.ts` and `ko.ts` (the tests fail on missing or extra keys and mismatched placeholders). Never translate user-entered names or content.
+- **Keep the boundary crisp.** No new runtime dependency without a clear reason; prefer Node built-ins and the existing React/Tailwind stack.
+- **Progressive disclosure and calm UI.** Follow `docs/design-system.md`: semantic CSS variables, accessible labels, logical CSS properties (`margin-inline`, `border-inline-start`, …) and keyboard operation.
+- **Verification in the PR description.** Paste the exact commands you ran and their results (`pnpm typecheck`, `pnpm build`, `pnpm test` and any package-specific test). For UI changes, describe or attach before/after screenshots taken with synthetic data only.
+- **Review and merge.** A PR is merged once an independent reviewer and its author both give **FINAL on the same head commit** and all tests pass. Address review comments with new commits on the same branch and ask for a re-check on the new head. Releases, tags and making the repository public belong to the owner.
+- **Draft PRs** are for work in progress; mark ready only when the checklist above is complete.
+
+## Adding a memory plugin
+
+See [`docs/memory-plugins.md`](docs/memory-plugins.md) and `examples/memory-plugin`. Validate a plugin with:
+
+```bash
+pnpm --filter @solum/core build
+node packages/core/dist/memory/checkPlugin.js /path/to/your/plugin
+```
+
+## Reporting security issues
+
+Do not open a public issue with exploit details. Use the repository's private security reporting channel or contact the owner, and include the affected boundary from `docs/security.md`.
+
+## Release hygiene
+
+Before the repository becomes public, the checklist in [`docs/release-checklist.md`](docs/release-checklist.md) covers history scanning, screenshots, documentation and owner sign-off.

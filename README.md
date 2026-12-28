@@ -44,6 +44,47 @@ Built as a public product from day one with zero hardcoded personal paths.
 
 ---
 
+## Architecture
+
+```mermaid
+flowchart LR
+  UI["apps/desktop<br/>React 19 + Vite + Tauri v2 shell<br/>Home · Search · One DB · Memory · Scheduler · Rules · Connections · Usage · Security"]
+
+  subgraph daemon["packages/daemon — solumd (127.0.0.1:47821)"]
+    REST["REST /api/*"]
+    MCP["MCP JSON-RPC /mcp + stdio"]
+  end
+
+  subgraph core["packages/core — @solum/core"]
+    Gate["Provenance Execution Gate<br/>+ pre-ingest exclusions"]
+    DB[("One DB — node:sqlite WAL")]
+    Mem["MemoryHub<br/>Memory Forest · LLM Wiki · plugins"]
+    Sched["Scheduler · nightly maintenance · evals"]
+    Models["Model router + System Harness"]
+    Capture["Reprise import / capture boundary"]
+  end
+
+  CLIs["Installed official CLIs · Ollama"]
+  Agents["External agents<br/>Grok Bot · Claude Code · Codex · generic MCP"]
+
+  UI -->|"fetch"| REST
+  Agents -->|"MCP"| MCP
+  REST --> Gate
+  MCP --> Gate
+  Gate --> DB
+  REST --> Mem
+  REST --> Sched
+  REST --> Models
+  REST --> Capture
+  Mem --> DB
+  Capture --> DB
+  Models --> CLIs
+```
+
+`apps/desktop` is a thin React client. `solumd` owns all state in the local One DB and exposes it to the app over loopback REST and to agents over MCP. `@solum/core` holds the memory, retrieval, scheduler, harness, model-routing, security and capture logic as plain Node libraries. Everything that comes from outside is tagged with its provenance and must pass the execution gate before it can cause an action. See [Architecture & Owner Decisions](docs/decisions.md) and [Security Boundaries](docs/security.md).
+
+---
+
 ## Quick Start
 
 ### Prerequisites
@@ -112,6 +153,9 @@ pnpm test
 - [Architecture & Owner Decisions](docs/decisions.md)
 - [Memory Plugins](docs/memory-plugins.md)
 - [Security Boundaries](docs/security.md)
+- [Roadmap](docs/ROADMAP.md)
+- [Release Checklist](docs/release-checklist.md)
+- [Contributing](CONTRIBUTING.md)
 
 ## License
 
