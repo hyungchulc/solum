@@ -634,6 +634,14 @@ export const en = {
   "Workspace directory": "Workspace directory",
   "Your day, at a glance": "Your day, at a glance",
   "Your scheduled routines will appear here.": "Your scheduled routines will appear here.",
+  "Daily Workspace Brief": "Daily Workspace Brief",
+  "Review recent memory and pending proposals.": "Review recent memory and pending proposals.",
+  "Nightly Memory Maintenance": "Nightly Memory Maintenance",
+  "Compact daily notes for owner review.": "Compact daily notes for owner review.",
+  "Memory Retrieval Eval": "Memory Retrieval Eval",
+  "Measure search accuracy against stored pages.": "Measure search accuracy against stored pages.",
+  "Answer & Provenance Eval": "Answer & Provenance Eval",
+  "Check answer evidence and write authorization.": "Check answer evidence and write authorization.",
   "{step} of {steps}": "{step} of {steps}"
 } as const
 export type MessageKey = keyof typeof en
