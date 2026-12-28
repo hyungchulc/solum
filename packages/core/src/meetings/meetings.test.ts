@@ -124,13 +124,24 @@ describe("a recording", () => {
     const cut = recordings.start("Cut", at(40));
     recordings.add(cut.lease, 0, audio(2), at(42));
     truncateSync(live(), 44 + 32_000);
-    expect(() => recordings.add(cut.lease, 0, audio(2), at(43))).toThrow("Stale piece");
+    for (const [offset, piece] of [[0, audio(2)], [64_000, audio(1)], [0, new Uint8Array(2)]] as const) expect(() => recordings.add(cut.lease, offset, piece, at(43))).toThrow("missing on the disk");
+    expect(statSync(live()).size).toBe(44 + 32_000);
     expect(recordings.stop(cut.lease, at(43))).toMatchObject({ attachments: [{ sizeBytes: 32_044 }], properties: { missingRecordingMs: 1000 } });
     const broken = recordings.start("Broken", at(50));
     recordings.add(broken.lease, 0, audio(1), at(51));
     writeFileSync(live(), "x");
     expect(recordings.end(broken.record.id, at(52))).toMatchObject({ title: "Broken", attachments: [], properties: { missingRecordingMs: 1000 } });
     expect(existsSync(join(dir, "recordings"))).toBe(true);
+  });
+
+  it("does not confirm silence that is not on the disk, and puts nothing behind a gap", () => {
+    const { lease } = recordings.start("Silence", at(0)), silence = audio(1, 0);
+    recordings.add(lease, 0, silence, at(1));
+    truncateSync(live(), 44);
+    expect(() => recordings.add(lease, 0, silence, at(2))).toThrow("missing on the disk");
+    expect(() => recordings.add(lease, 32_000, silence, at(2))).toThrow("missing on the disk");
+    expect(statSync(live()).size).toBe(44);
+    expect(recordings.stop(lease, at(3))).toMatchObject({ attachments: [], properties: { missingRecordingMs: 1000 } });
   });
 
   it("is started once, however often its window asks", () => {

@@ -59,6 +59,15 @@ export function wavHeader(bytes: number): Buffer {
   return header;
 }
 
+/** A write can take less than it was given, and then the rest is still to do. */
+function writeFully(file: number, bytes: Uint8Array, position: number): void {
+  for (let done = 0; done < bytes.byteLength;) {
+    const written = writeSync(file, bytes, done, bytes.byteLength - done, position + done);
+    if (!written) throw new Error("The disk took nothing of the recording.");
+    done += written;
+  }
+}
+
 /**
  * The one recording that is being made. Its audio is in a file from the first seconds on, so a window that is closed, a crash or a full
  * disk loses only what was not sent yet. It becomes an attachment of the meeting's record when it ends. Every step has the database
@@ -104,7 +113,7 @@ export class Recordings {
     mkdirSync(dirname(live), { recursive: true, mode: 0o700 });
     const file = openSync(live, "wx", 0o600);
     try {
-      writeSync(file, wavHeader(0));
+      writeFully(file, wavHeader(0), 0);
     } finally {
       closeSync(file);
     }
@@ -136,14 +145,19 @@ export class Recordings {
     if (audio.byteLength) {
       const file = openSync(this.files(row).live, "r+");
       try {
+        // Nothing goes behind a gap, and nothing that is not there is confirmed, also when it was only silence.
+        if (fstatSync(file).size < HEADER + row.bytes) throw told(Error, "Stale recording: a part of what was kept is missing on the disk. Nothing was added to it.");
         const known = Buffer.alloc(Math.min(row.bytes - offset, audio.byteLength));
-        // Also when the file is shorter than what was confirmed.
-        for (let done = 0, read; done < known.length && (read = readSync(file, known, done, known.length - done, HEADER + offset + done)); done += read);
+        for (let done = 0; done < known.length;) {
+          const read = readSync(file, known, done, known.length - done, HEADER + offset + done);
+          if (!read) throw told(Error, "Stale recording: a part of what was kept is missing on the disk. Nothing was added to it.");
+          done += read;
+        }
         if (!known.equals(audio.subarray(0, known.length))) throw told(Error, "Stale piece of the recording: other sound is kept at its place.");
-        if (end > row.bytes) for (let done = row.bytes - offset; done < audio.byteLength;) done += writeSync(file, audio, done, audio.byteLength - done, HEADER + offset + done);
+        if (end > row.bytes) writeFully(file, audio.subarray(row.bytes - offset), HEADER + row.bytes);
         if (end > row.bytes) {
           // The file can be played as it is, whatever happens next.
-          writeSync(file, wavHeader(end), 0, HEADER, 0);
+          writeFully(file, wavHeader(end), 0);
           fsyncSync(file);
         }
       } finally {
@@ -188,7 +202,7 @@ export class Recordings {
         // Never more than was confirmed, and never more than is there.
         bytes = Math.max(0, Math.min(row.bytes, fstatSync(file).size - HEADER));
         ftruncateSync(file, HEADER + bytes);
-        writeSync(file, wavHeader(bytes), 0, HEADER, 0);
+        writeFully(file, wavHeader(bytes), 0);
         fsyncSync(file);
       } finally {
         closeSync(file);

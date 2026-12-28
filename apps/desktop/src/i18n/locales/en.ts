@@ -1437,5 +1437,7 @@ export const en = {
   "The last {time} may be missing.": "The last {time} may be missing.",
   "The recording could not be played.": "The recording could not be played.",
   "{time} of this recording is missing.": "{time} of this recording is missing.",
+  "Stale recording: a part of what was kept is missing on the disk. Nothing was added to it.": "Stale recording: a part of what was kept is missing on the disk. Nothing was added to it.",
+  "The disk took nothing more of the backup.": "The disk took nothing more of the backup.",
 } as const
 export type MessageKey = keyof typeof en
