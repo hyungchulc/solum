@@ -154,7 +154,7 @@ A connected Agent Memory Forest and a plugin with its own `search` keep their ow
 - Built-in job handlers:
   - `nightly_maintenance`: Summarizes recent daily notes into MTM/LTM proposals, deduplicates stale records, records maintenance metrics.
   - `retrieval_eval`: Runs structured retrieval test cases against the active `MemoryHub` and computes Top-1, Top-3, and Hit@5 accuracy.
-  - `answer_eval`: Checks groundedness and provenance-gate compliance on benchmark prompts.
+  - `answer_eval`: Checks whether an answer cites stored evidence, and that untrusted sources cannot write. Solum Local puts these answers together, so no model and none of the user's rules are tested.
   - `brief`: Generates daily status digest from One DB + Memory.
 
 ### 3.5.1 Notices (`packages/core/src/notices.ts`)
