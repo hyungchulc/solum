@@ -40,6 +40,12 @@ const count = (description: string) => ({ type: "integer", minimum: 0, descripti
 const oneOf = (values: readonly string[]) => ({ type: "string", enum: values });
 const strings = (description: string) => ({ type: "array", items: { type: "string" }, description });
 
+/** Without this, new notes would land in the built-in folder and be missing from the connected one. */
+export function requireConnectedMemory({ memoryHub, unavailableDirs }: SolumContext) {
+  const dir = unavailableDirs[memoryHub.activeKind];
+  if (dir) throw new Error(`The connected memory folder cannot be reached: ${dir}. Make it available again or connect another one.`);
+}
+
 function assertAllowed(ctx: SolumContext, action: ProtectedActionType, actor: string, target: string, summary: string) {
   try {
     assertExecutionAllowed(
@@ -98,8 +104,9 @@ const TOOLS: Record<string, Tool> = {
       evidenceRefs: strings("Supporting sources"),
     },
     required: ["path", "layer", "content"],
-    run: async (args, ctx) => ({
-      proposal: await ctx.memoryHub.proposeWrite({
+    run: async (args, ctx) => {
+      requireConnectedMemory(ctx);
+      const proposal = await ctx.memoryHub.proposeWrite({
         path: reqString(args, "path"),
         layer: reqEnum(args, "layer", MEMORY_LAYERS),
         content: reqString(args, "content"),
@@ -108,8 +115,9 @@ const TOOLS: Record<string, Tool> = {
         authorModel: optString(args, "authorModel") || "unknown",
         provenance: MCP_PROVENANCE,
         evidenceRefs: optStrings(args, "evidenceRefs") ?? [],
-      }),
-    }),
+      });
+      return { proposal };
+    },
   },
   memory_commit_write: {
     description: "Commit a proposal. Requires the user's own approval in Solum, so agent calls are denied and audited.",
@@ -211,7 +219,10 @@ const TOOLS: Record<string, Tool> = {
     description: "Run a Solum-owned job now.",
     properties: { jobId: text("Job id from scheduler_list") },
     required: ["jobId"],
-    run: async (args, ctx) => ({ run: await ctx.scheduler.runJobNow(reqString(args, "jobId"), ctx.memoryHub) }),
+    run: async (args, ctx) => {
+      requireConnectedMemory(ctx);
+      return { run: await ctx.scheduler.runJobNow(reqString(args, "jobId"), ctx.memoryHub) };
+    },
   },
 };
 

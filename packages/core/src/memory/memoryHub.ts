@@ -18,13 +18,17 @@ export class MemoryHub {
   private selected: MemorySystemKind;
 
   constructor(
-    workspaceDir: string,
+    private readonly workspaceDir: string,
     activeKind: MemorySystemKind = "memory-forest",
     private readonly onAudit?: MemoryAudit,
   ) {
     this.selected = activeKind;
-    this.registerAdapter(builtIn("memory-forest", join(workspaceDir, "memory-forest"), onAudit));
-    this.registerAdapter(builtIn("llm-wiki", join(workspaceDir, "llm-wiki"), onAudit));
+    this.registerAdapter(this.builtIn("memory-forest"));
+    this.registerAdapter(this.builtIn("llm-wiki"));
+  }
+
+  private builtIn(kind: MemorySystemKind) {
+    return builtIn(kind, join(this.workspaceDir, kind), this.onAudit);
   }
 
   registerAdapter(adapter: MemoryAdapter) {
@@ -49,6 +53,13 @@ export class MemoryHub {
     const adapter = this.getAdapter(kind);
     this.selected = kind;
     return adapter.status();
+  }
+
+  /** Goes back from a connected folder to the one in the workspace. */
+  async useBuiltIn(kind: MemorySystemKind) {
+    const adapter = this.builtIn(kind);
+    await adapter.init();
+    this.registerAdapter(adapter);
   }
 
   /** Uses a folder for one system without switching to it. Rejects before writing anything when the folder does not hold that system. */

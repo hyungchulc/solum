@@ -11,7 +11,7 @@ import {
   type ExclusionRules, type ExecutionGateRequest, type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType,
   type SettingsPatch, type UpdateRecordInput,
 } from "@solum/core";
-import { handleMcpRequest, mcpParseError } from "./mcp.js";
+import { handleMcpRequest, mcpParseError, requireConnectedMemory } from "./mcp.js";
 import {
   asObject, InputError, MEMORY_LAYERS, optBoolean, optCount, optDate, optEnum, optString, optStrings,
   parseWidgets, PRIORITIES, RECORD_STATUSES, RECORD_TYPES, reqEnum, reqString, WRITE_MODES, type Input,
@@ -30,6 +30,8 @@ export interface SolumContext {
    * have changed them, so every request and scheduled check does this first. Everything else reads settings when it needs them.
    */
   followSettings(): Promise<void>;
+  /** Connected folders that cannot be reached now, such as on an unplugged drive. */
+  unavailableDirs: Partial<Record<MemorySystemKind, string>>;
 }
 
 const VERSION = "0.1.0";
@@ -76,9 +78,10 @@ export async function createSolumContext(
     const scheduler = new SchedulerEngine(db);
     await scheduler.init();
     const repriseCapture = new RepriseCaptureController({ getRules: () => exclusionRules(db) });
-    const followSettings = settingsFollower(db, memoryHub, repriseCapture);
+    const unavailableDirs: SolumContext["unavailableDirs"] = {};
+    const followSettings = settingsFollower(db, memoryHub, repriseCapture, unavailableDirs);
     await followSettings();
-    return { workspaceDir, db, memoryHub, scheduler, repriseCapture, port, mcpEndpointUrl: endpointUrl(port), followSettings };
+    return { workspaceDir, db, memoryHub, scheduler, repriseCapture, port, mcpEndpointUrl: endpointUrl(port), followSettings, unavailableDirs };
   } catch (error) {
     db.close();
     throw error;
@@ -87,21 +90,25 @@ export async function createSolumContext(
 
 const exclusionRules = (db: OneDb) => settingsToExclusionRules(getSettings(db));
 
-function settingsFollower(db: OneDb, hub: MemoryHub, capture: RepriseCaptureController): () => Promise<void> {
-  const folders: Partial<Record<MemorySystemKind, string>> = {};
+function settingsFollower(
+  db: OneDb, hub: MemoryHub, capture: RepriseCaptureController, unavailable: SolumContext["unavailableDirs"],
+): () => Promise<void> {
   const follow = async () => {
-    const stored = db.getSetting<typeof folders>(MEMORY_DIRS_KEY) ?? {};
+    const stored = db.getSetting<typeof unavailable>(MEMORY_DIRS_KEY) ?? {};
     for (const kind of MEMORY_KINDS) {
       const dir = stored[kind];
-      if (!dir || dir === folders[kind]) continue;
-      folders[kind] = dir;
-      if (hub.getAdapter(kind).rootDir === path.resolve(dir)) continue;
+      if (!dir) continue;
+      const inUse = hub.getAdapter(kind).rootDir === path.resolve(dir);
+      // Checked on every call, because a drive can go away and come back at any time.
       try {
         // Connecting creates missing folders, which would hide an unmounted drive behind an empty store.
         await requireDirectory(dir);
-        await hub.useFolder(kind, dir);
+        if (!inUse) await hub.useFolder(kind, dir);
+        delete unavailable[kind];
       } catch (error) {
-        console.error(`Using the built-in ${kind} folder: ${(error as Error).message}`);
+        if (inUse) await hub.useBuiltIn(kind);
+        if (unavailable[kind] !== dir) console.error(`Using the built-in ${kind} folder: ${(error as Error).message}`);
+        unavailable[kind] = dir;
       }
     }
     const { memory, connections } = getSettings(db);
@@ -152,9 +159,12 @@ const listDashboards = ({ db }: SolumContext) => {
   return { dashboards, evaluated: dashboards.map(({ id }) => db.evaluateDashboard(id)!) };
 };
 
-const memoryStatus = async ({ memoryHub }: SolumContext) => ({
+const memoryStatus = async ({ memoryHub, unavailableDirs }: SolumContext) => ({
   active: memoryHub.activeKind,
-  statuses: await Promise.all(MEMORY_KINDS.map((kind) => memoryHub.getAdapter(kind).status())),
+  statuses: await Promise.all(MEMORY_KINDS.map(async (kind) => ({
+    ...await memoryHub.getAdapter(kind).status(),
+    ...(unavailableDirs[kind] && { unavailableDir: unavailableDirs[kind] }),
+  }))),
   proposals: await memoryHub.listProposals(),
 });
 
@@ -395,6 +405,7 @@ function migrateMemory({ ctx, body }: RouteCall) {
 }
 
 async function proposeMemory({ ctx, body }: RouteCall) {
+  requireConnectedMemory(ctx);
   return {
     proposal: await ctx.memoryHub.proposeWrite({
       path: reqString(body, "path"),
@@ -423,6 +434,7 @@ async function rejectMemory({ ctx, body }: RouteCall) {
 async function runJob({ ctx, params }: RouteCall) {
   const id = params[0]!;
   found(await ctx.scheduler.getJob(id), "Job");
+  requireConnectedMemory(ctx);
   const run = await ctx.scheduler.runJobNow(id, ctx.memoryHub);
   return { run, job: await ctx.scheduler.getJob(id) };
 }
@@ -456,6 +468,7 @@ async function toggleReprise({ ctx, body }: RouteCall) {
 }
 
 async function migrateReprise({ ctx, body }: RouteCall) {
+  requireConnectedMemory(ctx);
   const sample = optString(body, "sampleJsonl");
   const adapter = ctx.memoryHub.active;
   const migrate = (sourcePath: string) =>
@@ -590,7 +603,7 @@ function errorStatus(error: unknown): number {
   if ("code" in error || error instanceof SyntaxError) return 500;
   // Core reports expected failures as plain errors, so the message is the only signal.
   if (error.message.startsWith("Denied:")) return 403;
-  if (/^(Stale|Page changed|No pending|Job is)/.test(error.message)) return 409;
+  if (/^(Stale|Page changed|No pending|Job is|The connected memory folder)/.test(error.message)) return 409;
   return 400;
 }
 

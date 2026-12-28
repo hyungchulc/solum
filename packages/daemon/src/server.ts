@@ -16,7 +16,8 @@ server.listen(port, "127.0.0.1", () => {
   // Only after the port is ours, so a second daemon that fails to start runs nothing.
   stopScheduler = startScheduler(ctx.scheduler, async () => {
     await ctx.followSettings();
-    return ctx.memoryHub;
+    // While the connected folder is away, jobs wait. They would work on the built-in one instead.
+    return ctx.unavailableDirs[ctx.memoryHub.activeKind] ? null : ctx.memoryHub;
   });
 });
 
