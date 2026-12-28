@@ -139,6 +139,7 @@ export const ERROR_TEXTS = [
   "This piece of the recording is not audio that Solum can keep.",
   "A piece of the recording before this one is missing.",
   "A recording can be {hours} hours long.",
+  "Stale piece of the recording: other sound is kept at its place.",
   "Stale recording: it was ended somewhere else. What came until then is kept.",
   "Stale choice: this meeting is being recorded. End the recording first.",
   // db

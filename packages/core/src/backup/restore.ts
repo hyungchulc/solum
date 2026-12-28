@@ -8,10 +8,11 @@ import { textOf, told, type SolumText } from "../texts.js";
 import {
   backupFolder, backupPath, BackupError, cannotFlush, CONNECTED_DIRS_KEY, copyPrivate, DATABASE, MEMORY_FOLDERS, PLUGIN_DIRS_KEY, StaleBackupError, summary, verifyFolder, type BackupSummary,
 } from "./backup.js";
+import { RECORDINGS_FOLDER } from "../meetings/recordings.js";
 import { GENERATION_KEY } from "../db/workspaceKey.js";
 
 /** Everything of a workspace that a backup replaces. Passwords of messengers and Solum's locks stay as they are. */
-const ITEMS = [DATABASE, `${DATABASE}-wal`, `${DATABASE}-shm`, "uploads", ...MEMORY_FOLDERS];
+const ITEMS = [DATABASE, `${DATABASE}-wal`, `${DATABASE}-shm`, "uploads", RECORDINGS_FOLDER, ...MEMORY_FOLDERS];
 
 /** `restore` in the workspace holds `state.json` and the checked copy of the backup that it names. Anything else in there is left over. */
 interface RestoreState {
@@ -273,6 +274,8 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
 
     sqlite.exec("BEGIN IMMEDIATE");
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'channel_connections'").get()) sqlite.exec("UPDATE channel_connections SET enabled = 0");
+    // The window that recorded has to begin anew. What this one has can be finished.
+    if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'recordings'").get()) sqlite.prepare("UPDATE recordings SET lease = ?").run(randomUUID());
     for (const id of jobs) sqlite.prepare("UPDATE scheduler_jobs SET enabled = 0 WHERE id = ?").run(id);
     const set = (key: string, value: unknown) => sqlite.prepare("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
       .run(key, JSON.stringify(value), new Date().toISOString());

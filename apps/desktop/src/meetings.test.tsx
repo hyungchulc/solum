@@ -18,7 +18,7 @@ const sound = { id: 'wav', name: 'Meeting.wav', mimeType: 'audio/wav', sizeBytes
 const body = 'My notes\n\n## Transcript\n\n- [00:01] A: Hello\n- [00:10] B: Hi\n- And more\n'
 const api = {
   recording: vi.fn(async (): Promise<{ recording: RecordingState | null }> => ({ recording: null })), endRecording: vi.fn(async () => ({ record: meeting('1') })),
-  audio: vi.fn(async (_id: string, _signal?: AbortSignal) => new Blob(['x'])), update: vi.fn(async () => ({ record: meeting('1') })),
+  audio: vi.fn(async (_id: string, _signal?: AbortSignal) => '/api/attachments/wav/audio?workspace=key'), update: vi.fn(async () => ({ record: meeting('1') })),
 }
 const refresh = vi.fn(async () => {}), open = vi.fn(), start = vi.fn()
 const play = vi.fn(async () => {})
@@ -31,7 +31,6 @@ const button = (name: string | RegExp) => screen.getByRole('button', { name }) a
 
 beforeEach(() => {
   vi.clearAllMocks(); act(() => initializeI18n().setPreference('en'))
-  vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:x'), revokeObjectURL: vi.fn() }))
   HTMLMediaElement.prototype.play = play
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
@@ -55,10 +54,18 @@ it('loads the recording only to play it, from where one wants, and follows it in
   fireEvent.timeUpdate(player)
   expect(screen.getByText('Hi').closest('li')!.getAttribute('aria-current')).toBe('true')
   fireEvent.click(button('Play from 00:01')); expect([player.currentTime, api.audio.mock.calls.length]).toEqual([1, 1])
-  cleanup(); expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:x')
+  expect([player.getAttribute('src'), player.preload, player.crossOrigin]).toEqual(['/api/attachments/wav/audio?workspace=key', 'metadata', 'anonymous'])
+  fireEvent.error(player)
+  expect([screen.getByRole('alert').textContent, screen.queryByLabelText('Recording of Meeting 1')]).toEqual(['The recording could not be played.', null])
+  cleanup()
   api.audio.mockRejectedValueOnce(new Error('The file of this recording is missing.'))
   await show([meeting('1', { attachments: [sound] })]); fireEvent.click(button(/^Play the recording/))
   expect((await screen.findByRole('alert')).textContent).toBe('The file of this recording is missing.')
+})
+
+it('says how much of a recording is missing', async () => {
+  await show([meeting('1', { properties: { kind: 'meeting', missingRecordingMs: 61_000 } })])
+  expect(screen.getByRole('note').textContent).toBe('01:01 of this recording is missing.')
 })
 
 it('names speakers and takes a transcript, only over the text that it was made from', async () => {
@@ -106,7 +113,15 @@ it('shows on every page that it records, and why it does not any more', async ()
   expect([bar.textContent, within(bar).getAllByRole('button').map(item => item.getAttribute('aria-label'))]).toEqual(['Recording · no sound01:05', ['Pause the recording', 'End the recording']])
   const leave = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(leave); expect(leave.defaultPrevented).toBe(true)
   cleanup()
-  const none = { step: 'off' as const, ms: 0, keptMs: 0, quiet: false, waiting: false, problem: new Error('No microphone was found.') }
+  const end = vi.spyOn(recorder, 'stop').mockReturnValue(undefined), leave2 = vi.spyOn(recorder, 'leaveRest').mockReturnValue(undefined)
+  get.mockReturnValue({ ...states, step: 'starting', ms: 0, quiet: false }); render(<RecordingBar/>)
+  fireEvent.click(button('Cancel')); expect(end).toHaveBeenCalledTimes(1)
+  cleanup()
+  get.mockReturnValue({ ...states, step: 'ending', keptMs: 5000, waiting: true }); render(<RecordingBar/>)
+  expect(screen.getByRole('status').textContent).toBe('Keeping the recording… · waiting for solumd, which does not have the last 01:00')
+  fireEvent.click(button('End without the rest')); expect(leave2).toHaveBeenCalledTimes(1)
+  cleanup()
+  const none = { step: 'off' as const, ms: 0, keptMs: 0, quiet: false, waiting: false, problem: new Error('No microphone was found.'), lostMs: 61_000 }
   get.mockReturnValue(none); render(<><RecordingBar/><RecordingProblem/></>)
-  expect([screen.queryByRole('group'), screen.getByRole('alert').textContent]).toEqual([null, 'No microphone was found.Close'])
+  expect([screen.queryByRole('group'), screen.getByRole('alert').textContent]).toEqual([null, 'No microphone was found. The last 01:01 may be missing.Close'])
 })

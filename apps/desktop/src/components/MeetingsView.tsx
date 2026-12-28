@@ -63,6 +63,7 @@ function Meeting({ meeting, busy, run, edit }: { meeting: OneDbRecord; busy: boo
   const lines = useMemo(() => transcriptOf(meeting.body), [meeting.body])
   const speakers = useMemo(() => [...new Set(lines.map(({ speaker }) => speaker).filter(Boolean))], [lines])
   const sound = meeting.attachments.find(({ mimeType }) => mimeType.startsWith('audio/'))
+  const missingMs = meeting.properties.missingRecordingMs
   const [url, setUrl] = useState('')
   const [loading, setLoading] = useState(false)
   const [problem, setProblem] = useState('')
@@ -71,9 +72,10 @@ function Meeting({ meeting, busy, run, edit }: { meeting: OneDbRecord; busy: boo
   const [renaming, setRenaming] = useState<{ from: string; to: string }>()
   const player = useRef<HTMLAudioElement>(null), wanted = useRef(0), stop = useRef<AbortController>(undefined)
   useEffect(() => () => { stop.current?.abort() }, [])
-  useEffect(() => () => { if (url) URL.revokeObjectURL(url) }, [url])
+  // The address is of one workspace, also when a restored one has the same meeting.
+  useEffect(() => () => { setUrl('') }, [api])
 
-  /** Loads the recording when that is needed, and plays it from there. */
+  /** Asks for the recording when that is needed, and plays it from there. Only the parts that are played are loaded. */
   const play = async (ms: number) => {
     if (!sound || loading) return
     wanted.current = ms / 1000
@@ -81,8 +83,8 @@ function Meeting({ meeting, busy, run, edit }: { meeting: OneDbRecord; busy: boo
     const mine = stop.current = new AbortController()
     setLoading(true); setProblem('')
     try {
-      const file = await api.audio(sound.id, mine.signal)
-      if (!mine.signal.aborted) setUrl(URL.createObjectURL(file))
+      const address = await api.audio(sound.id, mine.signal)
+      if (!mine.signal.aborted) setUrl(address)
     } catch (failure) { if (!mine.signal.aborted) setProblem(errorMessage(failure)) } finally { if (!mine.signal.aborted) setLoading(false) }
   }
   const at = now < 0 ? -1 : lines.reduce((found, { ms }, index) => (ms !== undefined && ms <= now ? index : found), -1)
@@ -97,10 +99,12 @@ function Meeting({ meeting, busy, run, edit }: { meeting: OneDbRecord; busy: boo
 
   return <section className="card space-y-4 min-w-0" aria-label={meeting.title}>
     <div className="flex flex-wrap items-start gap-2"><h2 className="flex-1 break-words">{meeting.title}</h2><button className="btn" onClick={edit}><SquarePen/>{t('Open the record')}</button></div>
-    {sound ? url ? <audio ref={player} className="w-full" controls src={url} aria-label={t('Recording of {title}', { title: meeting.title })}
-        onLoadedMetadata={() => { player.current!.currentTime = wanted.current; void player.current!.play().catch(() => undefined) }} onTimeUpdate={() => setNow(player.current!.currentTime * 1000)}/>
+    {sound ? url ? <audio ref={player} className="w-full" controls preload="metadata" crossOrigin="anonymous" src={url} aria-label={t('Recording of {title}', { title: meeting.title })}
+        onLoadedMetadata={() => { player.current!.currentTime = wanted.current; void player.current!.play().catch(() => undefined) }} onTimeUpdate={() => setNow(player.current!.currentTime * 1000)}
+        onError={() => { setUrl(''); setNow(-1); setProblem(t('The recording could not be played.')) }}/>
       : <button className="btn" disabled={loading} onClick={() => void play(0)}><Play/>{t(loading ? 'Loading the recording…' : 'Play the recording ({size} MB)', { size: formatNumber(locale, megabytes(sound.sizeBytes)) })}</button>
       : <p className="muted">{t('This meeting has no recording.')}</p>}
+    {typeof missingMs === 'number' && <p role="note">{t('{time} of this recording is missing.', { time: clockOf(missingMs) })}</p>}
     {problem && <p role="alert">{problem}</p>}
     {!!speakers.length && <div className="flex flex-wrap items-center gap-2" role="group" aria-label={t('Speakers')}>{speakers.map(name => renaming?.from === name
       ? <form key={name} className="flex gap-1" onSubmit={event => { event.preventDefault(); rename() }}>

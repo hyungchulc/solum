@@ -269,6 +269,12 @@ describe("records, uploads and dashboards", () => {
     expect((await call("POST", "/api/recording/end", { lease })).status).toBe(409);
     const url = `http://127.0.0.1:${ctx.port}/api/attachments/${ended.attachments[0].id}/audio`, response = await fetch(url);
     expect([response.status, response.headers.get("content-type"), response.headers.get("x-content-type-options"), (await response.arrayBuffer()).byteLength]).toEqual([200, "audio/wav", "nosniff", 32_044]);
+    // In parts, so that one can jump in a long one, and only of the workspace that is open.
+    const part = async (range: string) => { const got = await fetch(url, { headers: { range } }); return [got.status, got.headers.get("content-range"), (await got.arrayBuffer()).byteLength]; };
+    expect(await Promise.all(["bytes=0-0", "bytes=32000-", "bytes=-4", "bytes=100-999999", "bytes=32044-", "lines=1-2"].map(part))).toEqual([
+      [206, "bytes 0-0/32044", 1], [206, "bytes 32000-32043/32044", 44], [206, "bytes 32040-32043/32044", 4], [206, "bytes 100-32043/32044", 31_944], [416, "bytes */32044", 0], [200, null, 32_044],
+    ]);
+    expect([(await fetch(`${url}?workspace=${ctx.workspaceKey}`)).status, (await fetch(`${url}?workspace=other`)).status]).toEqual([200, 409]);
     // Neither a page nor a picture is given out under the name of a recording.
     const { attachment } = await ok("POST", "/api/upload", { name: "a.wav", mimeType: "audio/wav", contentBase64: Buffer.from("<script>alert(1)</script>").toString("base64") });
     expect((await call("GET", `/api/attachments/${attachment.id}/audio`)).status).toBe(415);

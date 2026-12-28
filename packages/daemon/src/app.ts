@@ -1071,7 +1071,7 @@ const ROUTES: Route[] = [
   route("GET", "/api/attachments/:id/image", attachedImage),
   route("GET", "/api/attachments/:id/audio", attachedSound),
   route("GET", "/api/recording", ({ ctx }) => ({ recording: new Recordings(ctx.db).state() })),
-  route("POST", "/api/recording", ({ ctx, body }) => new Recordings(ctx.db).start(reqString(body, "title").trim().slice(0, 200))),
+  route("POST", "/api/recording", ({ ctx, body }) => new Recordings(ctx.db).start(reqString(body, "title").trim().slice(0, 200), undefined, optString(body, "lease"))),
   route("POST", "/api/recording/audio", ({ ctx, body }) => {
     const { offset } = body;
     if (typeof offset !== "number" || !Number.isSafeInteger(offset)) throw new InputError("offset must be a whole number.");
@@ -1236,11 +1236,27 @@ function errorStatus(error: unknown): number {
   return 400;
 }
 
+/** The part of a file that is asked for, so that one can jump in a long recording. Nothing for all of it, and null when there is no such part. */
+function rangeOf(header: string | undefined, size: number): { start: number; end: number } | null | undefined {
+  const [, from, to] = /^bytes=(\d*)-(\d*)$/.exec(header ?? "") ?? [];
+  if (!from && !to) return undefined;
+  const start = from ? Number(from) : Math.max(0, size - Number(to)), end = from && to ? Math.min(size - 1, Number(to)) : size - 1;
+  return start <= end ? { start, end } : null;
+}
+
 async function send(res: http.ServerResponse, status: number, body?: unknown) {
   if (body instanceof FileAnswer) {
-    res.writeHead(status, { "Content-Type": body.type, "Content-Length": body.size, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+    const { file, type, size } = body, headers = { "Content-Type": type, "Accept-Ranges": "bytes", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
+    const part = rangeOf(res.req.headers.range, size);
+    if (part === null) {
+      await file.close();
+      res.writeHead(416, { ...headers, "Content-Range": `bytes */${size}` }).end();
+      return;
+    }
+    const { start, end } = part ?? { start: 0, end: size - 1 };
+    res.writeHead(part ? 206 : status, { ...headers, "Content-Length": end - start + 1, ...(part && { "Content-Range": `bytes ${start}-${end}/${size}` }) });
     // Who asked can go away in the middle of it. The stream closes the file either way.
-    await pipeline(body.file.createReadStream({ start: 0, end: Math.max(0, body.size - 1) }), res).catch(() => res.destroy());
+    await pipeline(file.createReadStream({ start, end }), res).catch(() => res.destroy());
     return;
   }
   if (body === undefined) {
@@ -1279,7 +1295,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   if (origin !== undefined) {
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, DELETE, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Accept, X-Solum-Request, X-Solum-Workspace, Mcp-Protocol-Version, Mcp-Session-Id");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Accept, Range, X-Solum-Request, X-Solum-Workspace, Mcp-Protocol-Version, Mcp-Session-Id");
   }
   if (req.method === "OPTIONS") {
     send(res, 204);
@@ -1303,7 +1319,8 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   }
 
   // The app shows one workspace. What it asks or changes is never about another one, or about what was there before a restore.
-  const seen = req.headers["x-solum-workspace"];
+  // An `<audio>` cannot send a header, so its address says it.
+  const seen = req.headers["x-solum-workspace"] ?? url.searchParams.get("workspace") ?? undefined;
   if (seen !== undefined && seen !== ctx.workspaceKey) {
     throw refuse(409, "Solum has another workspace open now, or a backup was restored in this one. Nothing was done. Refresh to see it.");
   }
