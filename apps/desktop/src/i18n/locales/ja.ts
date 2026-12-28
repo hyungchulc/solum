@@ -1501,4 +1501,7 @@ export const ja = {
   "The name, the transcript or the summary of this meeting has changed since this was written. Compare them before you save it, or discard it and summarize again.": "この要約が書かれた後に、会議の名前、文字起こし、または要約が変わりました。見比べてから保存するか、破棄してもう一度要約してください。",
   "Save it anyway": "それでも保存",
   "Auto gives the name of the meeting and the whole transcript, {count} characters, to the models that it picks. A long one goes in parts, and more than one model can get them.": "自動は、選んだモデルに会議の名前と文字起こし全体（{count}文字）を送ります。長いものは分けて送られ、複数のモデルに渡ることがあります。",
+  "The speech recognition cannot keep the sound on this computer.": "音声認識は、音声をこのコンピュータ内だけで処理できません。",
+  "Listen, or play the recording of a meeting. Then it can be translated.": "聞き取りを始めるか、会議の録音を再生すると、翻訳できます。",
+  "Auto gives every caption while it translates, and what was said last for every answer, to the models that it picks. That can be many requests, and more than one model can get them.": "自動は、翻訳中はすべての字幕を、回答のたびに直前に話された内容を、選んだモデルに送ります。リクエストが多くなることがあり、複数のモデルに渡ることがあります。",
 } satisfies Record<MessageKey, string>

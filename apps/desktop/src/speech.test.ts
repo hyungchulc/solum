@@ -8,7 +8,7 @@ import { createSpeech, type RecognitionEngine } from './speech'
 class Engine {
   static made: Engine[] = []
   static available = vi.fn(async (_: { langs: string[]; processLocally: boolean }) => 'available')
-  lang = ''; processLocally?: boolean
+  lang = ''; processLocally = false
   onstart: (() => void) | null = null; onend: (() => void) | null = null
   onresult: ((event: unknown) => void) | null = null; onerror: ((event: { error: string }) => void) | null = null
   start = vi.fn(); abort = vi.fn()
@@ -25,8 +25,9 @@ afterEach(() => { showWorkspace(undefined); vi.clearAllMocks(); vi.useRealTimers
 describe('the one that listens', () => {
   it('keeps what was said, and goes on when the engine ends after a silence', async () => {
     const speech = createSpeech(engine)
-    speech.start('key', 'ko-KR', true)
+    speech.start('key', 'ko-KR', true); expect(speech.get().step).toBe('starting'); await pass(0)
     expect([speech.get().step, newest().lang, newest().processLocally]).toEqual(['starting', 'ko-KR', true])
+    Engine.made = [newest()]
     newest().onstart!(); newest().say([' Hello  there ', true], ['and', false])
     expect(speech.get()).toMatchObject({ step: 'listening', lines: [{ text: 'Hello there' }], interim: 'and' })
     await pass(5000); newest().onend!(); await pass(250)
@@ -40,15 +41,36 @@ describe('the one that listens', () => {
   it('hears nothing any more once it was stopped, and starts nothing by itself', async () => {
     const speech = createSpeech(engine)
     speech.start('key', 'en-US', false)
-    const first = newest(), late = first.onresult!, ended = first.onend!
-    expect(first.processLocally).toBeUndefined()
-    speech.stop()
-    expect([speech.get().step, first.abort.mock.calls.length, first.onresult, first.onend]).toEqual(['off', 1, null, null])
-    void late; void ended; await pass(60_000)
-    expect([Engine.made.length, speech.get().lines]).toEqual([1, []])
+    const first = newest(), { onstart, onresult, onend, onerror } = first
+    expect(first.processLocally).toBe(false)
+    first.say(['one', true]); speech.stop()
+    expect([speech.get().step, speech.get().lines, first.abort.mock.calls.length, first.onresult, first.onend]).toEqual(['off', [], 1, null, null])
+    // An engine can have taken its handlers before that, and calls them later.
+    const late = () => { onstart!(); onresult!({ resultIndex: 0, results: [Object.assign([{ transcript: 'AFTER STOP' }], { isFinal: true })] }); onerror!({ error: 'not-allowed' }); onend!() }
+    late(); await pass(60_000)
+    expect([Engine.made.length, speech.get()]).toEqual([1, { step: 'off', session: 1, lines: [], interim: '', local: false, problem: undefined }])
+    // Not into the next session either.
+    speech.start('key', 'en-US', false); newest().onstart!(); newest().say(['two', true]); late(); await pass(60_000)
+    expect([Engine.made.length, speech.get().step, speech.get().session, speech.get().lines.map(({ text }) => text)]).toEqual([2, 'listening', 2, ['two']])
+    speech.stop(); Engine.made = [first]
     // Also between two rounds.
     speech.start('key', 'en-US', false); newest().onend!(); speech.stop(); await pass(60_000)
     expect(Engine.made).toHaveLength(2)
+  })
+
+  it('refuses to listen here when the engine cannot promise it any more', async () => {
+    const speech = createSpeech(engine), started = () => Engine.made.filter(({ start }) => start.mock.calls.length).length
+    Engine.available.mockResolvedValueOnce('unavailable')
+    speech.start('key', 'ko-KR', true); await pass(0)
+    expect([speech.get().step, speech.get().problem, started()]).toEqual(['off', 'The speech recognition cannot keep the sound on this computer.', 0])
+    // An engine without the switch would send the sound away and say nothing.
+    class Old { static available = async () => 'available'; start = vi.fn() }
+    const old = createSpeech(() => Old as unknown as RecognitionEngine)
+    expect(await old.staysHere('ko-KR')).toBe(false)
+    old.start('key', 'ko-KR', true); await pass(0); expect(old.get().problem).toBe('The speech recognition cannot keep the sound on this computer.')
+    // It was stopped while it was being asked.
+    speech.start('key', 'ko-KR', true); speech.stop(); await pass(60_000)
+    expect([speech.get().step, speech.get().problem, started()]).toEqual(['off', undefined, 0])
   })
 
   it('stops and forgets when another workspace is shown', () => {

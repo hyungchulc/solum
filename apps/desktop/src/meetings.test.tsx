@@ -58,7 +58,7 @@ it('loads the recording only to play it, from where one wants, and follows it in
   fireEvent.loadedMetadata(player); expect([player.currentTime, play.mock.calls.length]).toEqual([10, 1])
   fireEvent.play(player); fireEvent.timeUpdate(player)
   // The captions can follow it, for as long as it plays.
-  expect(nowPlaying.get()).toEqual({ title: 'Meeting 1', lines: ['A: Hello', 'B: Hi', 'And more'], index: 1 })
+  expect(nowPlaying.get()).toEqual({ key: '1', title: 'Meeting 1', lines: ['A: Hello', 'B: Hi', 'And more'], index: 1 })
   fireEvent.pause(player); expect(nowPlaying.get()).toBeUndefined()
   expect(screen.getByText('Hi').closest('li')!.getAttribute('aria-current')).toBe('true')
   fireEvent.click(button('Play from 00:01')); expect([player.currentTime, api.audio.mock.calls.length]).toEqual([1, 1])

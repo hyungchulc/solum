@@ -32,26 +32,31 @@ export function Captions({ data, defaultModel, asked, save, savePause, close }: 
   const heard = useSyncExternalStore(speech.watch, speech.get), playing = useSyncExternalStore(nowPlaying.watch, nowPlaying.get)
   const [look, setLook] = useState(data.settings.appearance), saving = useRef(0)
   const [options, setOptions] = useState(true)
-  const [local, setLocal] = useState<boolean>(), [elsewhere, setElsewhere] = useState(false)
+  const [able, setAble] = useState<{ language: string; local: boolean }>(), [elsewhere, setElsewhere] = useState(false)
   const [picked, setPicked] = useState(''), [onDevice, setOnDevice] = useState(true)
-  const [translator, setTranslator] = useState<Translator>()
+  const [session, setSession] = useState<{ translator: Translator; source: string }>()
   const [, redraw] = useReducer((count: number) => count + 1, 0)
   const box = useRef<HTMLElement>(null), grabbed = useRef<{ x: number; y: number }>(undefined)
   const spoken = look.captionSpoken || SPOKEN[locale], to = look.captionTarget
   const names = useMemo(() => { const names = new Intl.DisplayNames([locale], { type: 'language' }); return (code: string) => names.of(code) ?? code }, [locale])
 
   useEffect(() => () => speech.clear(), [])
+  // What the user allowed is over with the end of what it was for. A recording can pause.
+  const source = playing ? 'recording ' + playing.key : heard.step !== 'off' ? 'microphone ' + heard.session : ''
+  const translator = session && (session.source === source || !source && session.source.startsWith('recording ')) ? session.translator : undefined
+  useEffect(() => { if (!translator) setSession(undefined) }, [translator])
   useEffect(() => () => translator?.close(), [translator])
+  // The next time is another question, also after a failure or in another language.
+  useEffect(() => setElsewhere(false), [heard.session, heard.step, spoken])
   // Another window, or an agent, may have changed it. Not over a change of here that is on its way.
   useEffect(() => { if (!saving.current) setLook(data.settings.appearance) }, [data.settings.appearance])
   useEffect(() => {
     let live = true
-    setLocal(undefined)
-    void speech.staysHere(spoken).then(value => { if (live) setLocal(value) })
+    void speech.staysHere(spoken).then(local => { if (live) setAble({ language: spoken, local }) })
     return () => { live = false }
   }, [spoken])
   const change = (patch: Partial<Look>) => {
-    if (patch.captionTarget !== undefined) setTranslator(undefined)
+    if (patch.captionTarget !== undefined) setSession(undefined)
     setLook(now => ({ ...now, ...patch }))
     saving.current++
     void save(patch).finally(() => { saving.current-- })
@@ -63,17 +68,19 @@ export function Captions({ data, defaultModel, asked, save, savePause, close }: 
   const next = playing?.lines.slice(playing.index + 1, playing.index + 1 + AHEAD)
   const wanted = JSON.stringify([...lines, ...next ?? []])
   useEffect(() => { translator?.want(JSON.parse(wanted) as string[]) }, [translator, wanted])
+  // Of this language and no other.
+  const local = able?.language === spoken ? able.local : undefined
   const interim = playing ? '' : heard.interim, listening = heard.step !== 'off'
 
   const modelId = picked || (defaultModel === 'solum-local' ? 'auto' : defaultModel)
   const model = data.models.find(({ id }) => id === modelId), stays = onDevice || model?.kind === 'local'
-  const stopTranslating = () => setTranslator(undefined)
+  const stopTranslating = () => setSession(undefined)
   const help = useTurnHelp({ heard, modelId, onDevice: stays, pauseMs: data.settings.general.answerPauseMs })
   const answered = useRef(asked)
   useEffect(() => { if (answered.current !== asked) { answered.current = asked; help.ask() } })
   /** What is on goes on only with the model that it was started with. */
   const chooseModel = (change: () => void) => { stopTranslating(); change() }
-  const translate = () => setTranslator(createTranslator((texts, signal) => api.translateCaptions({ lines: texts, to, modelId, onDevice: stays }, signal), redraw))
+  const translate = () => setSession({ source, translator: createTranslator((texts, signal) => api.translateCaptions({ lines: texts, to, modelId, onDevice: stays }, signal), redraw) })
   const problem = translator?.problem()
 
   /** The box is always inside of the window, because its place is a part of the room that is left around it. */
@@ -123,20 +130,22 @@ export function Captions({ data, defaultModel, asked, save, savePause, close }: 
           {local ? <p className="muted">{t('The speech is recognized on this computer.')}</p>
             : local === false && <label className="flex items-start gap-2"><input type="checkbox" checked={elsewhere} onChange={event => setElsewhere(event.target.checked)}/>
               {t('Send the sound away for this. The speech recognition of this app may send it to its maker, such as Apple or Google.')}</label>}
-          <button className="btn primary" disabled={local === undefined || !local && !elsewhere} onClick={() => speech.start(data.workspaceKey, spoken, local === true)}><Mic/>{t('Listen')}</button>
+          <button className="btn primary" disabled={local === undefined || !local && !elsewhere} onClick={() => { setElsewhere(false); speech.start(data.workspaceKey, spoken, local === true) }}><Mic/>{t('Listen')}</button>
         </fieldset> : <p className="muted">{t('This app cannot recognize speech here.')} {t('Captions also follow the recording of a meeting that has a transcript.')}</p>)}
       <fieldset><legend>{t('Model')}</legend>
         <ModelPicker models={data.models} label={t('Model for translations and answers')} picked={picked} defaultModel={defaultModel} disabled={false} onChange={id => chooseModel(() => setPicked(id))}/>
         <OnDeviceSwitch checked={onDevice} disabled={false} onChange={next => chooseModel(() => setOnDevice(next))}/>
         <p className="muted">{stays ? t('Only a model on this computer gets what is said.')
-          : t('{model} gets every caption while it translates, and what was said last for every answer. That can be many requests.', { model: modelId === 'auto' ? t('the model that Auto picks') : model?.name ?? modelId })}</p>
+          : modelId === 'auto' ? t('Auto gives every caption while it translates, and what was said last for every answer, to the models that it picks. That can be many requests, and more than one model can get them.')
+          : t('{model} gets every caption while it translates, and what was said last for every answer. That can be many requests.', { model: model?.name ?? modelId })}</p>
       </fieldset>
       <fieldset><legend>{t('Translation')}</legend>
         {choice('captionTarget', 'Translate to', [['', t('Off')], ...languages])}
-        {to && !translator && <button className="btn" onClick={translate}><Languages/>{t('Translate')}</button>}
+        {to && !source && <p className="muted">{t('Listen, or play the recording of a meeting. Then it can be translated.')}</p>}
+        {to && !translator && <button className="btn" disabled={!source} onClick={translate}><Languages/>{t('Translate')}</button>}
       </fieldset>
       <fieldset><legend>{t('Answers')}</legend>
-        <label className="flex items-start gap-2"><input type="checkbox" checked={help.byItself} onChange={event => help.setByItself(event.target.checked)}/>{t('Look for an answer after every pause')}</label>
+        <label className="flex items-start gap-2"><input type="checkbox" checked={help.byItself} disabled={!listening} onChange={event => help.setByItself(event.target.checked)}/>{t('Look for an answer after every pause')}</label>
         <label className="captions-choice">{t('Length of a pause')}
           <select className="field" value={data.settings.general.answerPauseMs} onChange={event => savePause(Number(event.target.value))}>
             {[...new Set([1000, 2500, 4000, 6000, 10_000, data.settings.general.answerPauseMs])].sort((a, b) => a - b).map(ms => <option key={ms} value={ms}>{t('{count} seconds', { count: formatNumber(locale, ms / 1000) })}</option>)}</select></label>

@@ -30,7 +30,7 @@ const said = (...texts: string[]) => texts.map((text, id) => ({ id, text, at: 0 
 
 beforeEach(() => {
   act(() => initializeI18n().setPreference('en'))
-  state = { step: 'off', lines: [], interim: '', local: true }
+  state = { step: 'off', session: 0, lines: [], interim: '', local: true }
   vi.spyOn(speech, 'supported').mockReturnValue(true); vi.spyOn(speech, 'get').mockImplementation(() => state)
   vi.spyOn(speech, 'watch').mockImplementation(listener => { tell = listener; return () => {} })
   start.mockReturnValue(undefined); clear.mockReturnValue(undefined); here.mockResolvedValue(false)
@@ -83,11 +83,11 @@ it('says why nothing is translated any more', async () => {
 
 it('follows a recording that is played, and translates what comes next', async () => {
   await show({ captionTarget: 'ko-KR', captionLines: 1 }); hear({ lines: said('from before') })
-  act(() => nowPlaying.set({ title: 'Weekly', lines: ['a', 'b', 'c'], index: 1 }))
+  act(() => nowPlaying.set({ key: 'm', title: 'Weekly', lines: ['a', 'b', 'c'], index: 1 }))
   expect([shown(), within(box()).getByRole('status').textContent]).toEqual([['b'], 'Weekly'])
   fireEvent.click(button('Translate')); await waitFor(() => expect(shown()).toEqual(['Bb']))
   expect(api.translateCaptions.mock.calls[0]![0].lines).toEqual(['b', 'c'])
-  act(() => nowPlaying.set({ title: 'Weekly', lines: ['a', 'b', 'c'], index: 2 })); expect(shown()).toEqual(['Cc'])
+  act(() => nowPlaying.set({ key: 'm', title: 'Weekly', lines: ['a', 'b', 'c'], index: 2 })); expect(shown()).toEqual(['Cc'])
 })
 
 it('can be moved with the keys and the mouse, but never out of the window', async () => {
@@ -162,7 +162,64 @@ it('lets an answer go when somebody else would get it, when it is stopped and wh
   api.answerTurn.mockImplementationOnce(never); fireEvent.click(button('Answer')); page.unmount(); expect(signal().aborted).toBe(true)
 })
 
+it('ends the answers with the session of the microphone', async () => {
+  await show(); const byItself = () => screen.getByRole('checkbox', { name: 'Look for an answer after every pause' }) as HTMLInputElement
+  expect(byItself().disabled).toBe(true)
+  hear({ step: 'listening', session: 1, lines: said('One?') }); fireEvent.click(byItself()); expect(byItself().checked).toBe(true)
+  api.answerTurn.mockImplementationOnce(() => new Promise(() => {})); fireEvent.click(button('Answer'))
+  hear({ step: 'off', lines: [] })
+  expect([api.answerTurn.mock.calls[0]![1].aborted, byItself().checked, button('Answer').disabled]).toEqual([true, false, true])
+  hear({ step: 'listening', session: 2, lines: said('One?') }); expect([byItself().checked, button('Answer').disabled]).toEqual([false, false])
+})
+
 it('saves how long a pause is', async () => {
   await show(); fireEvent.change(screen.getByRole('combobox', { name: 'Length of a pause' }), { target: { value: '4000' } })
   expect(savePause).toHaveBeenCalledWith(4000)
+})
+
+it('needs another yes after every end, and in another language', async () => {
+  await show()
+  const allow = () => screen.getByRole('checkbox', { name: /Send the sound away for this/ }) as HTMLInputElement
+  fireEvent.click(allow()); fireEvent.click(button('Listen'))
+  hear({ step: 'listening', session: 1, lines: said('one'), local: false }); hear({ step: 'off', lines: [] })
+  expect([allow().checked, button('Listen').disabled, shown()]).toEqual([false, true, ['What is said appears here.']])
+  // What is known about one language says nothing about another one, also before the answer is here.
+  let answer = (_: boolean) => {}
+  here.mockResolvedValueOnce(true)
+  fireEvent.click(allow()); fireEvent.change(screen.getByRole('combobox', { name: 'Spoken language' }), { target: { value: 'ko-KR' } })
+  await act(async () => {}); expect([screen.queryByRole('checkbox', { name: /Send the sound away/ }), button('Listen').disabled]).toEqual([null, false])
+  here.mockImplementationOnce(() => new Promise(resolve => { answer = resolve }))
+  fireEvent.change(screen.getByRole('combobox', { name: 'Spoken language' }), { target: { value: 'ja-JP' } })
+  expect(button('Listen').disabled).toBe(true)
+  await act(async () => answer(false)); expect([allow().checked, button('Listen').disabled]).toEqual([false, true])
+})
+
+it('translates only what it was allowed for', async () => {
+  await show({ captionTarget: 'ko-KR' })
+  expect(button('Translate').disabled).toBe(true)
+  const weekly = { key: 'm', title: 'Weekly', lines: ['a', 'b'], index: 0 }, sent = () => api.translateCaptions.mock.calls.map(([{ lines }]) => lines)
+  hear({ step: 'listening', session: 1, lines: said('one') }); fireEvent.click(button('Translate')); await act(async () => {})
+  // Neither the recording that is played now nor the next session of the microphone.
+  act(() => nowPlaying.set(weekly)); await act(async () => {})
+  expect([shown(), sent(), button('Translate').disabled]).toEqual([['a'], [['one']], false])
+  act(() => nowPlaying.set(undefined)); hear({ lines: said('one', 'two') }); expect(shown()).toEqual(['one', 'two'])
+  let signal: AbortSignal | undefined
+  api.translateCaptions.mockImplementationOnce((_, given) => { signal = given; return new Promise(() => {}) })
+  fireEvent.click(button('Translate')); hear({ lines: said('one', 'two', 'three') }); hear({ step: 'off', lines: [] })
+  expect(signal!.aborted).toBe(true)
+  hear({ step: 'listening', session: 2, lines: said('four') }); await act(async () => {})
+  expect([shown(), sent()]).toEqual([['four'], [['one'], ['one', 'two']]])
+  hear({ step: 'off', lines: [] })
+  // A recording can pause and go on. Another one is another question.
+  act(() => nowPlaying.set(weekly)); fireEvent.click(button('Translate')); await act(async () => {}); expect(shown()).toEqual(['Aa'])
+  act(() => nowPlaying.set(undefined)); act(() => nowPlaying.set({ ...weekly, index: 1 })); expect(shown()).toEqual(['Aa', 'Bb'])
+  act(() => nowPlaying.set({ key: 'n', title: 'Weekly', lines: ['c'], index: 0 })); await act(async () => {})
+  expect([shown(), sent().slice(2)]).toEqual([['c'], [['a', 'b']]])
+})
+
+it('says that Auto can give the captions to several models', async () => {
+  await show({ captionTarget: 'ko-KR' }); hear({ step: 'listening', lines: said('one') })
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Only on this computer' }))
+  fireEvent.change(screen.getByRole('combobox', { name: 'Model for translations and answers' }), { target: { value: 'auto' } })
+  screen.getByText(/more than one model can get them/)
 })

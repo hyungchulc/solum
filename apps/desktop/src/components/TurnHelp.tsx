@@ -50,7 +50,10 @@ export function useTurnHelp({ heard, modelId, onDevice, pauseMs }: { heard: Spee
 
   useEffect(() => () => running.current?.abort(), [])
   // Who gets it is something else now, so what is on its way is let go.
-  useEffect(() => { stop(); setByItself(false) }, [api, modelId, onDevice])
+  useEffect(() => { stop(); setByItself(false); setProblem(undefined) }, [api, modelId, onDevice])
+  // What the user allowed is over with the session of the microphone. Its answers stay until the captions are closed.
+  useEffect(() => { if (heard.step === 'off') { stop(); setByItself(false) } }, [heard.step])
+  useEffect(() => { stop(); setByItself(false) }, [heard.session])
   useEffect(() => {
     if (!byItself || heard.step !== 'listening' || heard.interim || asking || !last || tried.current === last.id) return
     const timer = setTimeout(() => void asked.current(), pauseMs)

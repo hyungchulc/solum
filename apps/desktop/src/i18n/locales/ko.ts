@@ -1501,4 +1501,7 @@ export const ko = {
   "The name, the transcript or the summary of this meeting has changed since this was written. Compare them before you save it, or discard it and summarize again.": "이 요약을 쓴 뒤에 회의의 이름, 대화 내용 또는 요약이 바뀌었습니다. 비교해 보고 저장하거나, 버리고 다시 요약하세요.",
   "Save it anyway": "그래도 저장",
   "Auto gives the name of the meeting and the whole transcript, {count} characters, to the models that it picks. A long one goes in parts, and more than one model can get them.": "자동은 고른 모델에 회의 이름과 전체 대화 내용({count}자)을 보냅니다. 길면 나누어 보내며, 여러 모델이 받을 수 있습니다.",
+  "The speech recognition cannot keep the sound on this computer.": "음성 인식이 소리를 이 컴퓨터 안에서만 처리할 수 없습니다.",
+  "Listen, or play the recording of a meeting. Then it can be translated.": "듣기를 시작하거나 회의 녹음을 재생하면 번역할 수 있습니다.",
+  "Auto gives every caption while it translates, and what was said last for every answer, to the models that it picks. That can be many requests, and more than one model can get them.": "자동은 번역하는 동안 모든 자막을, 답할 때마다 마지막에 말한 내용을 고른 모델에 보냅니다. 요청이 많아질 수 있고, 여러 모델이 받을 수 있습니다.",
 } satisfies Record<MessageKey, string>

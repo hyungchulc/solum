@@ -96,7 +96,7 @@ function Meeting({ meeting, visible, data, defaultModel, summaries, busy, run, e
   // The captions follow it, also with the translation of what comes next.
   const spoken = useMemo(() => lines.map(({ speaker, text }) => (speaker && speaker + ': ') + text), [lines])
   const [plays, setPlays] = useState(false)
-  useEffect(() => { nowPlaying.set(plays && at >= 0 ? { title: meeting.title, lines: spoken, index: at } : undefined) }, [plays, at, spoken, meeting.title])
+  useEffect(() => { nowPlaying.set(plays && at >= 0 ? { key: meeting.id, title: meeting.title, lines: spoken, index: at } : undefined) }, [plays, at, spoken, meeting.id, meeting.title])
   useEffect(() => () => nowPlaying.set(undefined), [])
   /** Only over the text that this was made from. What somebody else wrote meanwhile stays, and solumd says so. */
   const save = (next: readonly SpokenLine[]) => run('transcript', () => api.update(meeting.id, { body: withTranscript(meeting.body, next, TRANSCRIPT_HEADINGS[locale]) }, { body: meeting.body }))
