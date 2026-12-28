@@ -988,22 +988,23 @@ const ROUTES: Route[] = [
   route("GET", "/api/models/:id/sign-in", startsPrograms(modelSignIn)),
   route("POST", "/api/agents/check", checkAgent),
   route("GET", "/api/memory/status", ({ ctx }) => memoryStatus(ctx)),
-  route("GET", "/api/memory/search", async ({ ctx, query }) => ({
+  // A connected Agent Memory Forest answers these through its own command.
+  route("GET", "/api/memory/search", startsPrograms(async ({ ctx, query }) => ({
     hits: await ctx.memoryHub.search(optString(query, "q") ?? "", {
       limit: optCount(query, "limit"),
       layer: optEnum(query, "layer", MEMORY_LAYERS),
     }),
-  })),
-  route("GET", "/api/memory/read", ({ ctx, query }) =>
-    ctx.memoryHub.read(reqString(query, "path"), optCount(query, "lineStart"), optCount(query, "lineEnd"))),
-  route("GET", "/api/memory/timeline", async ({ ctx, query }) => ({
+  }))),
+  route("GET", "/api/memory/read", startsPrograms(({ ctx, query }) =>
+    ctx.memoryHub.read(reqString(query, "path"), optCount(query, "lineStart"), optCount(query, "lineEnd")))),
+  route("GET", "/api/memory/timeline", startsPrograms(async ({ ctx, query }) => ({
     entries: await ctx.memoryHub.timeline({
       since: optDate(query, "since"),
       until: optDate(query, "until"),
       subject: optString(query, "subject"),
       limit: optCount(query, "limit"),
     }),
-  })),
+  }))),
   route("GET", "/api/memory/recent", startsPrograms(recentMemory)),
   route("GET", "/api/memory/plugins", listPlugins),
   route("POST", "/api/memory/plugins", addPlugin),
