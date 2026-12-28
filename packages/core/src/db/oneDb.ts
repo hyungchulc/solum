@@ -13,6 +13,7 @@ import type {
   RecordStatus,
   RecordType,
 } from "../types.js";
+import { LINKS_SCHEMA } from "./recordLinks.js";
 import { noteBookmark, noteEdit, TRASH_SCHEMA } from "./recordTrash.js";
 
 export interface OneDbOptions {
@@ -356,7 +357,7 @@ export class OneDb {
       // The timeout comes first: switching to WAL needs a lock that another starting process may hold.
       "PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
     );
-    this.sqlite.exec(SCHEMA + TRASH_SCHEMA);
+    this.sqlite.exec(SCHEMA + TRASH_SCHEMA + LINKS_SCHEMA);
   }
 
   close(): void {
@@ -794,6 +795,9 @@ export class OneDb {
     const bookmarks = new Map(this.sqlite
       .prepare("SELECT record_id, created_at FROM bookmarks WHERE record_id IN (SELECT value FROM json_each(?))")
       .all(ids).map((row) => [row.record_id as string, row.created_at as string]));
+    const partOf = new Map<string, string[]>();
+    const links = this.sqlite.prepare("SELECT part_id, whole_id FROM record_links WHERE part_id IN (SELECT value FROM json_each(?)) ORDER BY created_at, whole_id");
+    for (const row of links.all(ids)) partOf.set(row.part_id as string, [...(partOf.get(row.part_id as string) ?? []), row.whole_id as string]);
     const byRecord = new Map<string, AttachmentMeta[]>();
     const attachmentRows = this.sqlite
       .prepare("SELECT * FROM attachments WHERE record_id IN (SELECT value FROM json_each(?)) ORDER BY rowid")
@@ -813,6 +817,7 @@ export class OneDb {
       ...(row.start_at !== null && { startAt: row.start_at as string }),
       ...(row.end_at !== null && { endAt: row.end_at as string }),
       ...(bookmarks.has(row.id as string) && { bookmarkedAt: bookmarks.get(row.id as string)! }),
+      ...(partOf.has(row.id as string) && { partOf: partOf.get(row.id as string)! }),
       tags: JSON.parse(row.tags as string) as string[],
       properties: JSON.parse(row.properties as string) as Record<string, unknown>,
       provenance: row.provenance as ProvenanceTag,

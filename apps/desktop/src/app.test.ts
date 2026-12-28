@@ -22,6 +22,7 @@ import {
 import { Disclosure, EmptyState, Mark, MetricWidget, SegmentedControl, StatusDot, StatusPill, colors, dateOf, dayKey, errorMessage, shortDate, statuses } from './components/ui'
 import { api, type Bootstrap, type OneDbRecord } from './api'
 import App from './App'
+import { DEFAULT_VIEW } from '../../../packages/core/src/db/recordViews'
 import { DEFAULT_SOLUM_SETTINGS, mergeSettings } from '../../../packages/core/src/settings/settings'
 import { HomeView } from './components/HomeView'
 import { OneDbView } from './components/OneDbView'
@@ -202,7 +203,7 @@ const fixture = (): Bootstrap => ({
   budget: { limitUsd: 0, spentUsd: 0, callsWithoutCost: 0, since: '2026-12-01T00:00:00Z', resetsAt: '2027-01-01T00:00:00Z', warning: false, usedUp: false },
   databaseRights: 'private', nextRuns: {}, schedulerTimeZone: 'UTC',
   workspaceDir: '/tmp/solum-test', models: [{ id: 'solum-local', name: 'Solum Local', kind: 'builtin', available: true, note: 'Local model' }],
-  records: [{ ...record }], dashboards: [], evaluatedDashboards: [], activeMemorySystem: 'memory-forest',
+  savedViews: [], records: [{ ...record }], dashboards: [], evaluatedDashboards: [], activeMemorySystem: 'memory-forest',
   memoryStatuses: [
     { kind: 'memory-forest', rootDir: '/memory/forest', fileCount: 12, pendingProposals: 0, currentRevision: 'revision-1' },
     { kind: 'llm-wiki', rootDir: '/memory/wiki', fileCount: 3, pendingProposals: 0, currentRevision: 'revision-2' },
@@ -292,6 +293,31 @@ describe('desktop workflow preservation', () => {
     }
   })
 
+  it('opens a pinned view from the sidebar, as it was saved, each time', async () => {
+    const view = { ...DEFAULT_VIEW, text: 'nothing like this' }
+    vi.spyOn(api, 'bootstrap').mockResolvedValue({ ...fixture(), savedViews: [{ id: 'v', name: 'Mine', pinned: true, view }, { id: 'w', name: 'Other', pinned: false, view: DEFAULT_VIEW }, { id: 'x', name: 'Third', pinned: true, view: DEFAULT_VIEW }] })
+    render(h(App)); await screen.findByRole('heading', { name: 'Home' })
+    const nav = within(screen.getByRole('navigation'))
+    expect(nav.queryByRole('button', { name: 'Other' })).toBeNull()
+    fireEvent.click(nav.getByRole('button', { name: 'Mine' }))
+    const search = () => screen.getByRole('searchbox', { name: 'Search records' }) as HTMLInputElement
+    expect(search().value).toBe('nothing like this')
+    expect(nav.getByRole('button', { name: 'Mine' }).getAttribute('aria-current')).toBe('page')
+    fireEvent.change(search(), { target: { value: 'other' } })
+    fireEvent.click(nav.getByRole('button', { name: 'Mine' }))
+    expect(search().value).toBe('nothing like this')
+    // The sidebar follows the view that is chosen in One DB.
+    const marked = () => nav.getAllByRole('button').filter(item => item.getAttribute('aria-current')).map(item => item.textContent)
+    const choose = (value: string) => fireEvent.change(screen.getByRole('combobox', { name: 'Saved view' }), { target: { value } })
+    choose('x'); expect([marked(), search().value]).toEqual([['Third'], ''])
+    choose('w'); expect(marked()).toEqual(['One DB'])
+    choose('v'); expect([marked(), search().value]).toEqual([['Mine'], 'nothing like this'])
+    choose(''); expect([marked(), search().value]).toEqual([['One DB'], ''])
+    fireEvent.click(nav.getByRole('button', { name: 'Third' })); expect(marked()).toEqual(['Third'])
+    fireEvent.click(nav.getByRole('button', { name: 'One DB' }))
+    expect([marked(), search().value]).toEqual([['One DB'], ''])
+  })
+
   it('keeps the chat draft across navigation and restores a failed message', async () => {
     vi.spyOn(api, 'bootstrap').mockResolvedValue(fixture())
     const chat = vi.spyOn(api, 'chat').mockRejectedValue(new Error('Model offline'))
@@ -339,7 +365,7 @@ describe('desktop workflow preservation', () => {
 
   it('filters records and opens a working edit sheet', async () => {
     const update = vi.spyOn(api, 'update').mockResolvedValue({ record })
-    render(h(OneDbView, { data: fixture(), refresh }))
+    render(h(OneDbView, { data: fixture(), refresh, setSavedId: () => {} }))
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search records' }), { target: { value: 'missing' } })
     expect(screen.getByText('No matching records')).toBeTruthy()
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'launch' } })
@@ -583,7 +609,7 @@ describe('redesign regression cases', () => {
 
   it('requires a record destination for the upload bar and uploads to that record', async () => {
     const upload = vi.spyOn(api, 'upload').mockResolvedValue({ attachment: { id: 'file-1', name: 'notes.txt', kind: 'file', mimeType: 'text/plain', sizeBytes: 5, relativePath: 'files/notes.txt', uploadedAt: '' } })
-    const { container } = render(h(OneDbView, { data: fixture(), refresh }))
+    const { container } = render(h(OneDbView, { data: fixture(), refresh, setSavedId: () => {} }))
     expect((screen.getByLabelText('Upload files to One DB') as HTMLInputElement).disabled).toBe(true)
     const file = new File(['hello'], 'notes.txt', { type: 'text/plain' })
     fireEvent.drop(container.querySelector('.upload-bar')!, { dataTransfer: { types: ['Files'], items: [], files: [file] } })
