@@ -36,11 +36,12 @@ export function SchedulerView({data,refresh}:ViewProps) {
 
   return <>
     <div className="page">
+      {!data.settings.scheduler.enabled && <p className="warning rounded-lg p-3">The scheduler is paused in Settings. Jobs run only when you start them.</p>}
       {error && <p role="alert">{error}</p>}
       <div className="metric-grid">
         <MetricWidget label="Active jobs" value={jobs.filter(job=>job.enabled).length} tone="success" hint="Enabled routines"/>
         <MetricWidget label="Last eval score" value={metric(latestEval,evalKey)} hint={latestEval?.jobName??'No evaluations yet'}/>
-        <MetricWidget label="Total runs" value={runs.length} hint="Recorded runs"/>
+        <MetricWidget label="Recent runs" value={runs.length} hint="The latest runs, up to 50"/>
       </div>
       <Disclosure title="Evaluation & maintenance details">
       <div className="grid gap-4 lg:grid-cols-3">
@@ -71,18 +72,16 @@ export function SchedulerView({data,refresh}:ViewProps) {
       </Disclosure>
       <section className="space-y-3">
         <h2>All jobs <span className="chip">{jobs.length}</span></h2>
-        <Disclosure title={"Schedule diagnostics ("+overlaps.length+")"}>
-        {!overlaps.length&&<p className="muted">No overlapping schedules.</p>}
         {overlaps.map(o=><p key={o.schedule} className="warning flex gap-2 items-center rounded-lg p-3">
           <TriangleAlert/>Schedule overlap at {o.schedule} · {o.jobIds.map(id=>jobs.find(j=>j.id===id)?.name??id).join(', ')}
         </p>)}
-        </Disclosure>
         <div className="table-wrap"><table>
           <thead><tr><th>Job</th><th>Single owner</th><th>Schedule</th><th>Next run</th><th>Enabled</th><th>Manual run</th></tr></thead>
           <tbody>{jobs.map(job=><tr key={job.id}>
-            <td className="min-w-44"><span className="flex items-center gap-2"><StatusDot tone={job.lastStatus==='error'?'destructive':job.enabled?'success':'neutral'}/><strong className="font-medium">{job.name}</strong></span><p className="muted">{job.description}</p></td>
+            <td className="min-w-44"><span className="flex items-center gap-2"><StatusDot label={job.lastStatus==='error'?'Last run failed':job.enabled?'On':'Off'} tone={job.lastStatus==='error'?'destructive':job.enabled?'success':'neutral'}/><strong className="font-medium">{job.name}</strong></span><p className="muted">{job.description}</p>
+              {job.lastStatus==='error' && <p role="alert">Last run failed. {job.lastSummary}</p>}</td>
             <td><span className="chip">{owners[job.owner]}</span></td>
-            <td><code className="whitespace-nowrap">{job.schedule}</code></td>
+            <td>{job.schedule==='@memory-change' ? 'When memory changes' : <code className="whitespace-nowrap">{job.schedule}</code>}</td>
             <td className="whitespace-nowrap">{nextRuns[job.id] ? stamp(nextRuns[job.id]) : '—'}</td>
             <td><Toggle label={'Enable '+job.name} checked={job.enabled} disabled={!!busy||job.owner==='disabled'}
               onChange={enabled=>run('toggle/'+job.id,()=>api.toggleJob(job.id,enabled))}/></td>

@@ -50,7 +50,7 @@ describe("server basics", () => {
     expect(await ok("GET", "/health")).toEqual({ ok: true, workspaceDir, version: "0.1.0" });
     const data = await ok("GET", "/api/bootstrap");
     expect(Object.keys(data).sort()).toEqual([
-      "activeMemorySystem", "agentServices", "audit", "channels", "dashboards", "databaseRights", "evaluatedDashboards",
+      "activeMemorySystem", "agentServices", "audit", "budget", "channels", "dashboards", "databaseRights", "evaluatedDashboards",
       "exclusionRules", "grokBotMcpConfig", "jobs", "memoryProposals", "memoryStatuses", "models", "nextRuns",
       "overlaps", "records", "repriseStatus", "runs", "schedulerTimeZone", "settings", "workspaceDir",
     ]);

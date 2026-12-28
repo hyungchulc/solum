@@ -186,6 +186,8 @@ describe('HIG design contracts', () => {
 const record: OneDbRecord = { id: 'task-1', type: 'task', title: 'Plan the launch', body: 'Review the checklist', status: 'todo', priority: 'medium', tags: ['launch'], properties: {}, provenance: 'user_direct', attachments: [], createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-01T10:00:00Z' }
 const fixture = (): Bootstrap => ({
   settings: structuredClone(DEFAULT_SOLUM_SETTINGS),
+  budget: { limitUsd: 0, spentUsd: 0, callsWithoutCost: 0, since: '2026-12-01T00:00:00Z', resetsAt: '2027-01-01T00:00:00Z', warning: false, usedUp: false },
+  databaseRights: 'private', nextRuns: {}, schedulerTimeZone: 'UTC',
   workspaceDir: '/tmp/solum-test', models: [{ id: 'solum-local', name: 'Solum Local', kind: 'builtin', available: true, note: 'Local model' }],
   records: [{ ...record }], dashboards: [], evaluatedDashboards: [], activeMemorySystem: 'memory-forest',
   memoryStatuses: [
@@ -202,7 +204,7 @@ const refresh = vi.fn(async () => {})
 beforeEach(() => {
   vi.clearAllMocks()
   let savedSettings = structuredClone(DEFAULT_SOLUM_SETTINGS)
-  vi.spyOn(api, 'updateSettings').mockImplementation(async patch => { savedSettings=mergeSettings(savedSettings,patch); return {settings:savedSettings,applied:[]} })
+  vi.spyOn(api, 'updateSettings').mockImplementation(async patch => { savedSettings=mergeSettings(savedSettings,patch); return {settings:savedSettings} })
   window.matchMedia = vi.fn(() => Object.assign(new EventTarget(), { matches: false, media: colorSchemeQuery })) as unknown as typeof window.matchMedia
   HTMLDialogElement.prototype.showModal = function () { this.open = true }
   HTMLDialogElement.prototype.close = function () { this.open = false }
@@ -451,13 +453,56 @@ describe('redesign regression cases', () => {
     const proposal = { id: 'proposal-1', system: 'memory-forest' as const, path: '02-ltm/launch.md', layer: 'ltm' as const, content: 'Launch notes', mode: 'append' as const, baseRevision: 'revision-1', authorModel: 'Solum Local', provenance: 'agent_service' as const, evidenceRefs: ['note-1'], status: 'pending' as const, createdAt: '2026-12-01T10:00:00Z' }
     data.memoryProposals = [proposal]
     const commit = vi.spyOn(api, 'commit').mockResolvedValue({ revisionId: 'revision-2', path: proposal.path })
+    const reject = vi.spyOn(api, 'reject').mockResolvedValue({ proposal: { ...proposal, status: 'rejected' } })
     const { rerender } = render(h(MemoryView, { data, refresh }))
-    expect(screen.getByText('Proposal provenance').closest('details')?.open).toBe(false)
+    // What the user approves stays in view: the whole path, whether it overwrites, and who sent it.
+    expect(screen.getByRole('heading', { name: '02-ltm/launch.md' }).closest('details')).toBeNull()
+    const origin = screen.getByText(/Adds to the page · agent_service · Solum Local/)
+    expect(origin.closest('details')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Approve & Commit' }))
     await waitFor(() => expect(commit).toHaveBeenCalledWith('proposal-1'))
     await screen.findByRole('status')
-    rerender(h(MemoryView, { data: { ...data, memoryProposals: [{ ...proposal, baseRevision: 'old' }] }, refresh }))
+    // Another page has changed since. That does not make this proposal stale.
+    rerender(h(MemoryView, { data: { ...data, memoryProposals: [{ ...proposal, mode: 'replace', baseRevision: 'old' }] }, refresh }))
+    expect((screen.getByRole('button', { name: 'Approve & Commit' }) as HTMLButtonElement).disabled).toBe(false)
+    expect(screen.getByText(/Replaces the page/)).toBeTruthy()
+    rerender(h(MemoryView, { data: { ...data, memoryProposals: [{ ...proposal, stale: true }] }, refresh }))
     expect((screen.getByRole('button', { name: 'Approve & Commit' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Reject' }))
+    await waitFor(() => expect(reject).toHaveBeenCalledWith('proposal-1'))
+  })
+
+  it('moves through the memory systems with the arrow keys without switching', async () => {
+    const data = fixture()
+    data.memoryStatuses.push({ kind: 'custom:notes', rootDir: '/notes', fileCount: 0, pendingProposals: 0, currentRevision: '', problem: 'It could not be loaded.' })
+    const switchMemory = vi.spyOn(api, 'switchMemory').mockResolvedValue({ active: 'custom:notes', status: data.memoryStatuses[2] })
+    render(h(MemoryView, { data, refresh }))
+    expect(screen.getByRole('alert').textContent).toContain('It could not be loaded.')
+    fireEvent.keyDown(screen.getByRole('radio', { name: 'Memory Forest' }), { key: 'End' })
+    const plugin = screen.getByRole('radio', { name: 'notes' })
+    expect(document.activeElement).toBe(plugin)
+    expect(switchMemory).not.toHaveBeenCalled()
+    fireEvent.click(plugin)
+    await waitFor(() => expect(switchMemory).toHaveBeenCalledWith('custom:notes'))
+  })
+
+  it('shows a failed job, an overlap and a pause without opening anything', () => {
+    const data = fixture()
+    data.settings.scheduler.enabled = false
+    data.jobs = [{ ...data.jobs[0], lastStatus: 'error', lastSummary: 'The folder is away.' }, { ...data.jobs[0], id: 'eval', name: 'Eval', schedule: '@memory-change' }]
+    data.overlaps = [{ schedule: '0 9 * * *', jobIds: ['brief', 'eval'] }]
+    render(h(SchedulerView, { data, refresh }))
+    for (const text of ['Last run failed. The folder is away.', /Schedule overlap at/, /scheduler is paused/, 'When memory changes']) {
+      expect(screen.getByText(text).closest('details')).toBeNull()
+    }
+    expect(screen.getByRole('img', { name: 'Last run failed' })).toBeTruthy()
+  })
+
+  it('warns when the drive does not keep the database private', () => {
+    const { rerender } = render(h(SecurityView, { data: fixture(), refresh }))
+    expect(screen.queryByRole('alert')).toBeNull()
+    rerender(h(SecurityView, { data: { ...fixture(), databaseRights: 'shared' }, refresh }))
+    expect(screen.getByRole('alert').textContent).toContain('Other accounts')
   })
 
   it('keeps externally owned and disabled scheduler jobs from running', () => {

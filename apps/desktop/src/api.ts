@@ -1,20 +1,34 @@
 import type {
-  CompactUsageSummary, UsageDashboardSnapshot, RoutingDecisionRecord,
   AgentServiceInfo, AttachmentMeta, ChannelAdapterInfo, ExclusionRules, ExecutionGateDecision,
   LiveDashboardSpec, MemoryAdapterStatus, MemoryProposal, MemorySearchHit, MemorySystemKind,
   ModelProviderInfo, OneDbRecord, ExecutionGateRequest, RepriseMigrationReport,
   SolumSettings, SettingsPatch, SettingsSection, SchedulerJob, SchedulerRunRecord
 } from '../../../packages/core/src/types'
 import type { CreateRecordInput, UpdateRecordInput, EvaluatedDashboard, SecurityAuditEntry } from '../../../packages/core/src/db/oneDb'
+import type { DatabaseRights } from '../../../packages/core/src/db/oneDb'
+import type { Routing } from '../../../packages/core/src/models/routing'
+import type { SignInCheck } from '../../../packages/core/src/models/providers'
+import type { BudgetStatus, ModelCall, ModelUsageTotal } from '../../../packages/core/src/models/usage'
 import type { RepriseCaptureStatus } from '../../../packages/core/src/reprise/repriseCapture'
 
 export type * from '../../../packages/core/src/types'
-export type { EvaluatedDashboard, UpdateRecordInput }
+export type { BudgetStatus, EvaluatedDashboard, ModelCall, ModelUsageTotal, SignInCheck, UpdateRecordInput }
+
+/** Today and the days before it. The budget has a period of its own. */
+export interface UsageReport {
+  days: number
+  totals: ModelUsageTotal[]
+  /** Only days with a request. */
+  daily: (ModelUsageTotal & {date:string})[]
+  budget: BudgetStatus
+  /** Newest first. */
+  calls: ModelCall[]
+}
 
 export interface Bootstrap {
   settings: SolumSettings
-  /** Optional for compatibility with an older running daemon during app updates. */
-  usageSummary?: CompactUsageSummary
+  budget: BudgetStatus
+  databaseRights: DatabaseRights
   workspaceDir: string
   models: ModelProviderInfo[]
   records: OneDbRecord[]
@@ -37,8 +51,8 @@ export interface Bootstrap {
 }
 
 interface Reply {
-  routingDecision?: RoutingDecisionRecord
-  usageSummary?: CompactUsageSummary
+  /** Only when Auto picked the model. */
+  routing?:Routing
   reply:string
   modelUsed:string
   contextSnippets:string[]
@@ -67,9 +81,9 @@ const id = encodeURIComponent
 type MemorySelection = {active:MemorySystemKind; status:MemoryAdapterStatus}
 
 export const api = {
-  usage: (signal?: AbortSignal) => request<UsageDashboardSnapshot>('usage', 'GET', undefined, signal),
-  getSettings: () => request<{settings: SolumSettings}>('settings'),
-  updateSettings: (patch: SettingsPatch) => request<{settings: SolumSettings; applied: string[]}>('settings', 'PATCH', patch),
+  usage: (signal?: AbortSignal) => request<UsageReport>('usage', 'GET', undefined, signal),
+  signIn: (model: string) => request<SignInCheck>('models/'+id(model)+'/sign-in'),
+  updateSettings: (patch: SettingsPatch) => request<{settings: SolumSettings}>('settings', 'PATCH', patch),
   resetSettings: (section?: SettingsSection) => post<{settings: SolumSettings}>('settings/reset', section ? {section} : {}),
   bootstrap: () => request<Bootstrap>('bootstrap','GET',undefined,AbortSignal.timeout(12000)),
   security: (signal:AbortSignal) => request<Pick<Bootstrap,'audit'|'exclusionRules'>>('security','GET',undefined,signal),

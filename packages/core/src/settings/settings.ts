@@ -51,7 +51,7 @@ export const STAGED_SETTINGS: ReadonlySet<string> = new Set([
   "memory.requireApprovalForUpperLayers", "memory.timelineWindowDays",
   "connections.tailscaleBridgeEnabled", "connections.enabledChannels",
   "privacy.gateStrictness", "privacy.flagSuspiciousDirectives", "privacy.auditAllDecisions",
-  "usage.trackUsage", "usage.showCompactIndicator", "usage.showEstimatedBadges",
+  "usage.trackUsage",
   "advanced.daemonPort", "advanced.logLevel", "advanced.developerMode",
 ]);
 
@@ -73,7 +73,7 @@ const CHOICES: Record<string, readonly string[]> = {
 };
 
 /** Inclusive. All are whole numbers except the budget. */
-const RANGES: Record<string, readonly [min: number, max: number]> = {
+export const SETTING_RANGES: Record<string, readonly [min: number, max: number]> = {
   "models.monthlyBudgetUsd": [0, 1_000_000],
   "memory.defaultSearchLimit": [1, 1000],
   "memory.keywordWeight": [0, 100],
@@ -123,7 +123,7 @@ function parse(path: string, value: unknown, fallback: unknown): unknown {
     return value.trim();
   }
   if (typeof value === "number") {
-    const [min, max] = RANGES[path]!;
+    const [min, max] = SETTING_RANGES[path]!;
     const whole = path !== "models.monthlyBudgetUsd";
     if (!(value >= min && value <= max) || (whole && !Number.isInteger(value))) {
       throw new TypeError(`${path} must be a ${whole ? "whole " : ""}number from ${min} to ${max}.`);

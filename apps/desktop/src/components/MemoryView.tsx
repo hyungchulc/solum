@@ -57,9 +57,11 @@ export function MemoryView({data,refresh}:ViewProps) {
         <MetricWidget label="Total items" value={current?.fileCount??0} hint="Pages in active memory"/>
         <MetricWidget label="Pending proposals" value={pending.length} tone={pending.length?'warning':'neutral'} hint="Ready for your review"/>
       </div>
-      <SegmentedControl label="Memory system" value={active} disabled={!!busy}
-        options={[{value:'memory-forest',label:<><Trees/>Memory Forest</>},{value:'llm-wiki',label:<><BookOpen/>LLM Wiki</>}]}
+      <SegmentedControl confirm label="Memory system" value={active} disabled={!!busy}
+        options={memoryStatuses.map(({kind})=>({value:kind,label:<>{kind==='memory-forest'?<Trees/>:<BookOpen/>}{memoryNames[kind]}</>}))}
         onChange={kind=>{void run(kind,async()=>{setMessage('');await api.switchMemory(kind)})}}/>
+      {memoryStatuses.filter(status=>status.unavailableDir||status.problem).map(({kind,unavailableDir,problem})=><p role="alert" key={kind}>
+        {memoryNames[kind]} is out of reach. {problem??'Its folder '+unavailableDir+' cannot be opened.'}</p>)}
       <Disclosure title="Memory folders & migration">
         <div className="grid md:grid-cols-2 gap-4">
           {memoryStatuses.map(({kind,rootDir,fileCount,pendingProposals})=>{

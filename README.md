@@ -106,6 +106,7 @@ pnpm test
 ## Documentation
 
 - [Product Design](docs/design.md)
+- [Design System](docs/design-system.md)
 - [Engineering Blueprint](docs/blueprint.md)
 - [Architecture & Owner Decisions](docs/decisions.md)
 - [Memory Plugins](docs/memory-plugins.md)

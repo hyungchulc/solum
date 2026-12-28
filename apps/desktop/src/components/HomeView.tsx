@@ -48,7 +48,7 @@ export function HomeView({data,refresh,modelId,selectModel,visible,inspector,ope
     setFiles([])
     try {
       const result=await api.chat(message,modelId,files.map(f=>f.id))
-      setMessages(list=>[...list,{text:result.reply,model:result.modelUsed,context:result.contextSnippets,rationale:result.routingDecision?.reason}])
+      setMessages(list=>[...list,{text:result.reply,model:result.modelUsed,context:result.contextSnippets,rationale:result.routing?.reason}])
       if(result.evaluatedDashboard||result.generatedDashboard){
         setGenerated(result.evaluatedDashboard??undefined)
         setDashboardId(result.evaluatedDashboard?.dashboard.id??result.generatedDashboard?.id)
@@ -106,8 +106,7 @@ export function HomeView({data,refresh,modelId,selectModel,visible,inspector,ope
             }}/>
             <button type="button" className="btn !px-2" disabled={busy||!!uploads.pending} title="Attach files or drop a folder" aria-label="Attach files" onClick={()=>fileInput.current?.click()}><Paperclip/></button>
             <select className="field model-picker" aria-label="Chat model" value={modelId} onChange={e=>selectModel(e.target.value)}>
-              <option value="auto">{t('Auto (Usage-Aware)')}</option>
-              {data.models.map(m=><option value={m.id} key={m.id} disabled={!m.available}>{m.name}{m.available?'':' · unavailable'}</option>)}
+              {data.models.map(m=><option value={m.id} key={m.id} disabled={!m.available}>{m.id==='auto'?t('Auto'):m.name}{m.available?'':' · unavailable'}</option>)}
             </select>
             <button className="send" disabled={locked||!draft.trim()} aria-label="Send message"><ArrowUp/></button>
           </div>

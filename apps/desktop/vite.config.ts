@@ -1,4 +1,4 @@
-import { defineConfig } from "vite";
+import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
@@ -7,6 +7,8 @@ const daemon = { target: "http://127.0.0.1:47821", changeOrigin: false };
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  // Newer versions of Node have a localStorage of their own, which hides the one of the test page.
+  test: { pool: "forks", poolOptions: { forks: { execArgv: ["--no-experimental-webstorage"] } } },
   server: {
     port: 1420,
     strictPort: true,

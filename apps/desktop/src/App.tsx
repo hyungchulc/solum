@@ -11,7 +11,7 @@ import { ConnectionsView } from './components/ConnectionsView'
 import { SecurityView } from './components/SecurityView'
 import { OnboardingModal } from './components/OnboardingModal'
 import { SettingsModal, settingsTabFromUrl, syncSettingsPresentation } from './components/SettingsModal'
-import { useI18n, type MessageKey } from './i18n'
+import { formatCurrency, useI18n, type MessageKey } from './i18n'
 
 const UsageView = lazy(() => import('./components/UsageView').then(module => ({ default: module.UsageView })))
 
@@ -28,7 +28,7 @@ const views = { 'One DB': OneDbView, Memory: MemoryView, Scheduler: SchedulerVie
 type Page = typeof navigation[number]['label']
 
 export default function App() {
-  const {t} = useI18n()
+  const {t,locale} = useI18n()
   const [settingsTab,setSettingsTab] = useState<SettingsSection | undefined>(()=>settingsTabFromUrl())
   const loaded = useRef(false)
   const [page,setPage] = useState<Page>('Home')
@@ -90,16 +90,14 @@ export default function App() {
   function applySettings(settings: SolumSettings) {
     const previousSettings = settingsRef.current
     settingsRef.current = settings
-    const usageChanged = previousSettings && (JSON.stringify(previousSettings.models) !== JSON.stringify(settings.models) || JSON.stringify(previousSettings.usage) !== JSON.stringify(settings.usage))
-    if (usageChanged && data?.usageSummary) void api.usage().then(snapshot => {
-      if (settingsRef.current !== settings) return
-      setData(previous => previous ? {...previous, usageSummary: {
-        totalRequestsMonth:snapshot.totalRequestsMonth,totalTokensMonth:snapshot.totalTokensMonth,totalCostUsdMonth:snapshot.totalCostUsdMonth,
-        monthlyBudgetUsd:snapshot.monthlyBudgetUsd,budgetUsedPct:snapshot.budgetUsedPct,warningTriggered:snapshot.warningTriggered,
-        overallProvenance:snapshot.overallProvenance,activeRoutingMode:settings.models.routingMode,
-        activeProvider:snapshot.recentDecisions[0]?.selectedProvider,cooldownProviders:snapshot.providers.filter(p=>p.health==='cooldown').map(p=>p.providerId),
-      }} : previous)
-    }).catch(failure => { if (settingsRef.current === settings) setError(errorMessage(failure)) })
+    // The limit, the reset day and the warning mark all change what the budget shows.
+    if (previousSettings && (previousSettings.models.monthlyBudgetUsd !== settings.models.monthlyBudgetUsd || JSON.stringify(previousSettings.usage) !== JSON.stringify(settings.usage))) {
+      void api.usage().then(({budget}) => {
+        if (settingsRef.current === settings) setData(previous => previous ? {...previous, budget} : previous)
+      }).catch(failure => { if (settingsRef.current === settings) setError(errorMessage(failure)) })
+    }
+    // Otherwise the model last picked in the chat would go on hiding the new default.
+    if (previousSettings && (previousSettings.models.defaultProvider !== settings.models.defaultProvider || previousSettings.models.routingMode !== settings.models.routingMode)) selectModel('')
     ++latest.current // Ignore a bootstrap snapshot that started before this save.
     setRefreshing(false)
     setData(previous=>previous ? {...previous, settings, activeMemorySystem:settings.memory.activeSystem,
@@ -125,6 +123,11 @@ export default function App() {
     })
   }
 
+  function selectModel(id:string) {
+    setPreferred(id)
+    try { localStorage.setItem('solum.model',id) } catch { /* Selection remains available for this session. */ }
+  }
+
   if (!data) return <main className="loading-screen">
     <Mark width={40}/>
     {error ? <>
@@ -135,15 +138,11 @@ export default function App() {
     </> : <p role="status" className="muted flex items-center gap-2"><LoaderCircle className="animate-spin"/>{t('Loading workspace…')}</p>}
   </main>
 
-  const automatic = preferred === 'auto' || (!preferred && data.usageSummary && data.settings.models.routingMode === 'auto')
-  const defaultModel = data.usageSummary ? data.settings.models.defaultProvider : data.models.find(m=>m.available)?.id ?? 'solum-local'
-  const modelId = automatic ? 'auto' : data.models.find(m=>m.available && m.id===preferred)?.id ?? defaultModel
-  const usage = data.usageSummary
-  const usageTone = usage && usage.budgetUsedPct >= 100 ? 'destructive' : usage && (usage.warningTriggered || usage.budgetUsedPct >= data.settings.usage.quotaWarningThresholdPct) ? 'warning' : 'neutral'
-  function selectModel(id:string) {
-    setPreferred(id)
-    try { localStorage.setItem('solum.model',id) } catch { /* Selection remains available for this session. */ }
-  }
+  const {routingMode,defaultProvider} = data.settings.models
+  const modelId = data.models.find(m=>m.available && m.id===preferred)?.id ?? (routingMode==='auto' ? 'auto' : defaultProvider)
+  const {budget} = data
+  const budgetPct = budget.limitUsd > 0 ? Math.round(budget.spentUsd/budget.limitUsd*100) : undefined
+  const usageTone = budget.usedUp ? 'destructive' : budget.warning ? 'warning' : 'neutral'
   const View = page==='Home' || page==='Usage' ? null : views[page]
   const props = {data,refresh,inspector,openInspector}
   const current = navigation.find(item=>item.label===page)!
@@ -158,10 +157,10 @@ export default function App() {
         </div>)}
       </nav>
       <footer className="sidebar-footer">
-        {data.settings.usage.showCompactIndicator && usage && <button className={'compact-usage status-'+usageTone} aria-label={t('Open usage dashboard')} onClick={()=>setPage('Usage')}>
-          <span><BarChart3/>{t(data.settings.models.routingMode==='auto'?'Auto':'Manual')}<strong>{Math.round(usage.budgetUsedPct)}%</strong></span>
-          <progress aria-label={t('Budget used')} value={Math.min(100,usage.budgetUsedPct)} max={100}/>
-          <small>{t('Usage')}{data.settings.usage.showEstimatedBadges && <> · {t(usage.overallProvenance==='measured'?'Measured':'Estimated')}</>}</small>
+        {data.settings.usage.showCompactIndicator && <button className={'compact-usage status-'+usageTone} aria-label={t('Open usage dashboard')} onClick={()=>setPage('Usage')}>
+          <span><BarChart3/>{t(routingMode==='auto'?'Auto':'Manual')}<strong>{budgetPct===undefined?formatCurrency(locale,budget.spentUsd):budgetPct+'%'}</strong></span>
+          {budgetPct!==undefined && <progress aria-label={t('Budget used')} value={Math.min(100,budgetPct)} max={100}/>}
+          <small>{t(budgetPct===undefined?'Reported spend':'Budget used')}{data.settings.usage.showEstimatedBadges && budget.callsWithoutCost>0 && <> · {t('Incomplete')}</>}</small>
         </button>}
         <button className="source-row settings-entry" aria-keyshortcuts="Meta+," onClick={()=>setSettingsTab('general')}><Settings2/><span>{t('Settings')}</span><kbd>⌘,</kbd></button>
         <SegmentedControl label={t('Appearance')} value={theme.mode} onChange={value=>void saveAppearance({theme:value})}

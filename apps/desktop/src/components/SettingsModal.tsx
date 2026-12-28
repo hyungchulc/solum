@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, BarChart3, CalendarClock, Cpu, Palette, Plug, ShieldCheck, SlidersHorizontal, Trees, Wrench, X } from 'lucide-react'
-import { api, type Bootstrap, type SettingsPatch, type SettingsSection, type SolumSettings, type TaskCategory } from '../api'
-import { SETTINGS_SECTIONS, mergeSettings } from '../../../../packages/core/src/settings/settings'
+import { api, type Bootstrap, type SettingsPatch, type SettingsSection, type SignInCheck, type SolumSettings, type TaskCategory } from '../api'
+import { SETTING_RANGES, SETTINGS_SECTIONS, STAGED_SETTINGS, mergeSettings } from '../../../../packages/core/src/settings/settings'
 import { accentColors, initializeTheme } from '../theme'
 import { initializeI18n, LANGUAGE_OPTIONS, useI18n, type MessageKey } from '../i18n'
-import { SegmentedControl, StatusPill, errorMessage } from './ui'
+import { SegmentedControl, StatusPill, errorMessage, memoryNames } from './ui'
 
 export const settingsTabs = [
   { id: 'general', title: 'General', description: 'Make Solum feel at home.', icon: SlidersHorizontal },
@@ -33,14 +33,14 @@ function Group({ title, children, hint }: { title: string; children: ReactNode; 
 function Row({ label, children, hint, id }: { label: string; children: ReactNode; hint?: string; id?: string }) {
   return <div className="settings-row"><div className="settings-label"><label htmlFor={id}>{label}</label>{hint && <p>{hint}</p>}</div><div className="settings-control">{children}</div></div>
 }
-function ValueInput({ value, label, id, onChange, min, max }: { value: string | number; label: string; id: string; onChange: (value: string | number) => void; min?: number; max?: number }) {
+function ValueInput({ value, label, id, onChange, min, max, disabled }: { value: string | number; label: string; id: string; onChange: (value: string | number) => Promise<boolean>; min?: number; max?: number; disabled?: boolean }) {
   const [draft, setDraft] = useState(String(value))
   useEffect(() => setDraft(String(value)), [value])
-  return <input id={id} aria-label={label} type={typeof value === 'number' ? 'number' : 'text'} value={draft} min={min} max={max} step={id.endsWith('monthlyBudgetUsd') ? '0.01' : 1}
+  return <input id={id} aria-label={label} type={typeof value === 'number' ? 'number' : 'text'} value={draft} disabled={disabled} min={min} max={max} step={id.endsWith('monthlyBudgetUsd') ? '0.01' : 1}
     onChange={event => setDraft(event.target.value)} onBlur={event => {
       if (!event.currentTarget.checkValidity() || (typeof value === 'number' && !draft.trim())) { setDraft(String(value)); return }
       const next = typeof value === 'number' ? Number(draft) : draft
-      if (next !== value) onChange(next)
+      if (next !== value) void onChange(next).then(saved => { if (!saved) setDraft(String(value)) })
     }} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }}/>
 }
 function PillList({ label, items, onChange }: { label: string; items: string[]; onChange: (items: string[]) => void }) {
@@ -55,9 +55,20 @@ function PillList({ label, items, onChange }: { label: string; items: string[]; 
   </div>
 }
 
-const numericRanges: Record<string, [number, number]> = {
-  monthlyBudgetUsd: [0, 1000000], defaultSearchLimit: [1, 1000], timelineWindowDays: [1, 3650], captureIntervalSec: [1, 86400],
-  nightlyMaintenanceHour: [0, 23], quotaWarningThresholdPct: [1, 100], resetDayOfMonth: [1, 31], daemonPort: [1, 65535], dataRetentionDays: [1, 36500],
+/** Asks the command itself, and only when the user wants to know. */
+function SignIn({ model }: { model: string }) {
+  const { t } = useI18n()
+  const [busy, setBusy] = useState(false)
+  const [result, setResult] = useState<SignInCheck>()
+  const [error, setError] = useState('')
+  return <>
+    {result && <StatusPill tone={result.signedIn ? 'success' : 'warning'}>{t(result.signedIn ? 'Signed in' : result.signedIn === false ? 'Not signed in' : 'Unknown')}</StatusPill>}
+    {(error || (result && !result.signedIn)) && <span className="muted">{error || result?.note}</span>}
+    <button type="button" className="btn" disabled={busy} onClick={async () => {
+      setBusy(true); setError('')
+      try { setResult(await api.signIn(model)) } catch (failure) { setError(errorMessage(failure)) } finally { setBusy(false) }
+    }}>{t(busy ? 'Checking…' : 'Check sign-in')}</button>
+  </>
 }
 type Option = { value: string; label: string }
 
@@ -82,20 +93,23 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings 
   useEffect(() => { setSettings(data.settings) }, [data.settings])
 
   async function save(patch: SettingsPatch) {
-    if (lock.current) return
+    if (lock.current) return false
     lock.current = true; setBusy(true); setError('')
     const previous = settings
-    const optimistic = mergeSettings(previous, patch)
-    setSettings(optimistic); syncSettingsPresentation(optimistic)
     try {
+      // Throws for a value that solumd would refuse too, such as an unknown time zone.
+      const optimistic = mergeSettings(previous, patch)
+      setSettings(optimistic); syncSettingsPresentation(optimistic)
       const result = await api.updateSettings(patch)
       setSettings(result.settings); syncSettingsPresentation(result.settings); onSettings(result.settings)
+      return true
     } catch (failure) {
       setSettings(previous); syncSettingsPresentation(previous); setError(errorMessage(failure))
+      return false
     } finally { lock.current = false; setBusy(false) }
   }
   function change<K extends SettingsSection, F extends keyof SolumSettings[K]>(section: K, key: F, value: SolumSettings[K][F]) {
-    void save({ [section]: { [key]: value } } as SettingsPatch)
+    return save({ [section]: { [key]: value } } as SettingsPatch)
   }
   async function confirmReset() {
     if (!reset || lock.current) return
@@ -110,14 +124,17 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings 
   function field<K extends SettingsSection, F extends keyof SolumSettings[K]>(section: K, key: F, label: MessageKey, choices?: Option[], hint?: MessageKey) {
     const value = settings[section][key], id = `settings-${section}-${String(key)}`
     const update = (next: unknown) => change(section, key, next as SolumSettings[K][F])
-    const range = numericRanges[String(key)]
-    return <Row key={id} label={t(label)} id={id} hint={hint && t(hint)}>
-      {typeof value === 'boolean' ? <button id={id} type="button" role="switch" className="mac-switch" aria-label={t(label)} aria-checked={value} onClick={() => update(!value)}><span/></button>
-        : choices ? <select id={id} aria-label={t(label)} value={String(value)} onChange={event => update(event.target.value)}>{choices.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>
-          : <ValueInput id={id} label={t(label)} value={value as string | number} min={range?.[0]} max={range?.[1]} onChange={update}/>}
+    const path = `${section}.${String(key)}`, range = SETTING_RANGES[path]
+    // solumd refuses these, because nothing obeys them yet.
+    const staged = STAGED_SETTINGS.has(path)
+    return <Row key={id} label={t(label)} id={id} hint={staged ? t('Not available yet.') : hint && t(hint)}>
+      {typeof value === 'boolean' ? <button id={id} disabled={staged} type="button" role="switch" className="mac-switch" aria-label={t(label)} aria-checked={value} onClick={() => update(!value)}><span/></button>
+        : choices ? <select id={id} disabled={staged} aria-label={t(label)} value={String(value)} onChange={event => update(event.target.value)}>{choices.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>
+          : <ValueInput id={id} disabled={staged} label={t(label)} value={value as string | number} min={range?.[0]} max={range?.[1]} onChange={update}/>}
     </Row>
   }
-  const providerOptions = [...new Set([...data.models.filter(model => model.command).map(model => model.id), settings.models.defaultProvider, ...settings.models.providerPriority])]
+  // What Solum can ask now, and what is already chosen. Auto is the routing mode and not a model of its own.
+  const providerOptions = [...new Set([...data.models.filter(model => model.available && model.id !== 'auto').map(model => model.id), settings.models.defaultProvider, ...Object.values(settings.models.taskOverrides).filter(Boolean)])]
     .map(id => ({ value: id, label: data.models.find(model => model.id === id)?.name ?? id }))
   const overrides: [TaskCategory, MessageKey][] = [['chat', 'Chat'], ['coding', 'Coding'], ['analysis', 'Analysis'], ['quick_lookup', 'Quick Lookup'], ['local_private', 'Local & Private']]
   const pane = () => {
@@ -127,7 +144,7 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings 
           {field('general', 'language', 'Language', LANGUAGE_OPTIONS.map(option => ({ value: option.value, label: option.label[locale] })), 'Uses the first supported system language; otherwise English.')}
           {field('general', 'defaultLandingView', 'Default landing view', options(['Home', 'One DB', 'Memory', 'Scheduler', 'Connections', 'Security'].map(value => [value, value as MessageKey])), 'Saved for the next workspace launch.')}
         </Group>
-        <Group title={t('Startup')} hint={t('Native startup and shortcut registration are not available in this build. Preferences are saved.')}>
+        <Group title={t('Startup')} >
           {field('general', 'launchAtLogin', 'Launch at login')}
         </Group>
         <Group title={t('Shortcuts')}>
@@ -148,20 +165,20 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings 
       </>
       case 'models': return <>
         <div className="settings-notice"><Cpu/><div><h3>{t('CLI-First Execution Policy')}</h3><p>{t('Models use their official installed CLI and its existing login. Solum never reads CLI tokens or uses them to call provider APIs. Only OpenAI / GPT offers the ChatGPT login preference.')}</p></div></div>
-        <Group title={t('Execution')} hint={t('Auto and Manual routing are live. Models run through their installed CLI. Only ChatGPT OAuth sign-in remains staged.')}>
-          <Row label={t('Routing mode')}><SegmentedControl label={t('Routing mode')} value={settings.models.routingMode} options={options([['auto','Auto (Usage-Aware)'],['manual','Manual']])} onChange={value => change('models','routingMode',value as 'auto' | 'manual')}/></Row>
+        <Group title={t('Execution')} hint={t('Auto asks the models in your list and says why. Manual always asks the default model. You can still pick another in the chat.')}>
+          <Row label={t('Routing mode')}><SegmentedControl label={t('Routing mode')} value={settings.models.routingMode} options={options([['auto','Auto'],['manual','Manual']])} onChange={value => change('models','routingMode',value as 'auto' | 'manual')}/></Row>
           {field('models','openaiAuthMode','OpenAI / GPT auth mode',options([['codex-cli','Codex CLI (Default)'],['chatgpt-oauth','ChatGPT Login']]))}
         </Group>
         <Group title={t('Detected CLI providers')} hint={t('Installed does not mean signed in. Each CLI manages its own authentication.')}>
-          {data.models.filter(model => model.command).map(model => <Row key={model.id} label={model.name}><StatusPill tone={model.available ? 'success' : 'neutral'}>{t(model.available ? 'Detected' : 'Not installed')}</StatusPill></Row>)}
+          {data.models.filter(model => model.kind === 'cli').map(model => <Row key={model.id} label={model.name} hint={model.available ? undefined : model.note}>{model.available ? <SignIn model={model.id}/> : <StatusPill>{t('Unavailable')}</StatusPill>}</Row>)}
         </Group>
-        <Group title={t('Manual routing')}>
+        <Group title={t('Models and budget')}>
           {field('models','defaultProvider','Default provider',providerOptions)}
-          {field('models','reasoningEffort','Reasoning effort',options([['low','Low'],['medium','Medium'],['high','High']]))}
-          {field('models','monthlyBudgetUsd','Monthly budget (USD)',undefined,'0 means no budget cap.')}
+          {field('models','reasoningEffort','Reasoning effort',options([['auto','Set by the provider'],['low','Low'],['medium','Medium'],['high','High']]))}
+          {field('models','monthlyBudgetUsd','Monthly budget (USD)',undefined,'0 means no budget cap. Only the cost that a provider reports counts.')}
           {field('models','autoFallbackOnRateLimit','Auto-fallback on rate limit')}
           <div className="settings-list"><h4>{t('Provider priority')}</h4><p className="muted">{t('Highest priority first.')}</p><ol className="provider-priority">
-            {settings.models.providerPriority.map((provider, index, order) => <li key={provider}><span>{index+1}. {providerOptions.find(option=>option.value===provider)?.label ?? provider}</span>{([-1, 1] as const).map(direction => <button key={direction} type="button" className="icon" disabled={index+direction < 0 || index+direction >= order.length} aria-label={t(direction === -1 ? 'Move {item} up' : 'Move {item} down', {item:provider})} onClick={() => {
+            {settings.models.providerPriority.map((provider, index, order) => <li key={provider}><span>{index+1}. {providerOptions.find(option=>option.value===provider)?.label ?? data.models.find(model=>model.id===provider)?.name ?? provider}</span>{([-1, 1] as const).map(direction => <button key={direction} type="button" className="icon" disabled={index+direction < 0 || index+direction >= order.length} aria-label={t(direction === -1 ? 'Move {item} up' : 'Move {item} down', {item:provider})} onClick={() => {
               const next = [...order]; [next[index], next[index+direction]] = [next[index+direction], next[index]]; change('models','providerPriority',next)
             }}>{direction === -1 ? <ArrowUp/> : <ArrowDown/>}</button>)}</li>)}
           </ol></div>
@@ -169,22 +186,30 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings 
         <Group title={t('Per-task overrides')}>{overrides.map(([category,label]) => <Row key={category} id={`override-${category}`} label={t(label)}><select id={`override-${category}`} value={settings.models.taskOverrides[category]} onChange={event => change('models','taskOverrides',{...settings.models.taskOverrides,[category]:event.target.value})}>
           <option value="">{t('Use default')}</option>{providerOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></Row>)}</Group>
       </>
-      case 'memory': return <Group title={t('Indexing & retrieval')} hint={t('Memory indexing preferences are saved. Active system changes apply immediately.')}>
-        {field('memory','activeSystem','Active memory system',options([['memory-forest','Memory Forest'],['llm-wiki','LLM Wiki']]),'Applies immediately.')}
-        {field('memory','autoIndexCaptures','Auto-index captures')}{field('memory','requireApprovalForUpperLayers','Require approval for upper layers')}
-        {field('memory','defaultSearchLimit','Default search limit')}{field('memory','timelineWindowDays','Timeline window (days)')}
-      </Group>
+      case 'memory': return <>
+        <Group title={t('Memory')}>
+          {field('memory','activeSystem','Active memory system',[...new Set([...data.memoryStatuses.map(status=>status.kind),settings.memory.activeSystem])].map(kind=>({value:kind,label:memoryNames[kind]})))}
+          {field('memory','autoIndexCaptures','Auto-index captures',undefined,'Off keeps imported captures as records only.')}{field('memory','requireApprovalForUpperLayers','Require approval for upper layers')}
+          {field('memory','timelineWindowDays','Timeline window (days)')}
+        </Group>
+        <Group title={t('Search')} hint={t('A weight of 0 leaves that signal out.')}>
+          {field('memory','retrievalMode','Search method',options([['hybrid','Combined'],['keyword','Words'],['vector','Meaning'],['hierarchy','Memory layers']]))}
+          {field('memory','embeddingModel','Embedding model in Ollama',undefined,'Finds pages by meaning, on this computer. Empty turns it off.')}
+          {field('memory','keywordWeight','Weight of words')}{field('memory','vectorWeight','Weight of meaning')}{field('memory','hierarchyWeight','Weight of memory layers')}
+          {field('memory','rerank','Rank the best hits again')}{field('memory','defaultSearchLimit','Default search limit')}
+        </Group>
+      </>
       case 'connections': return <>
-        <Group title={t('Services')} hint={t('Service and scheduling preferences are saved for future runtime support.')}>
-          {field('connections','mcpServerEnabled','MCP server enabled')}{field('connections','mcpHttpEnabled','HTTP MCP transport enabled')}
+        <Group title={t('Services')}>
+          {field('connections','mcpServerEnabled','MCP server enabled',undefined,'Off shuts out every agent from its next request on.')}{field('connections','mcpHttpEnabled','HTTP MCP transport enabled')}
           {field('connections','repriseCaptureEnabled','Reprise capture enabled',undefined,'Native capture is staged; nothing is recorded in this build.')}
           {field('connections','captureIntervalSec','Capture interval (sec)')}{field('connections','tailscaleBridgeEnabled','Tailscale VM bridge')}
         </Group>
-        <Group title={t('Channel adapters')}>{data.channels.map(channel => <Row key={channel.id} label={channel.name}><button type="button" role="switch" className="mac-switch" aria-label={channel.name} aria-checked={settings.connections.enabledChannels.includes(channel.id)} onClick={() => change('connections','enabledChannels',settings.connections.enabledChannels.includes(channel.id) ? settings.connections.enabledChannels.filter(id=>id!==channel.id) : [...settings.connections.enabledChannels,channel.id])}><span/></button></Row>)}</Group>
+        <Group title={t('Channel adapters')}>{data.channels.map(channel => <Row key={channel.id} label={channel.name} hint={t('Not available yet.')}><button type="button" disabled={STAGED_SETTINGS.has('connections.enabledChannels')} role="switch" className="mac-switch" aria-label={channel.name} aria-checked={settings.connections.enabledChannels.includes(channel.id)} onClick={() => change('connections','enabledChannels',settings.connections.enabledChannels.includes(channel.id) ? settings.connections.enabledChannels.filter(id=>id!==channel.id) : [...settings.connections.enabledChannels,channel.id])}><span/></button></Row>)}</Group>
       </>
-      case 'scheduler': return <Group title={t('Automation policy')} hint={t('Service and scheduling preferences are saved for future runtime support.')}>
-        {field('scheduler','enabled','Unified scheduler enabled')}{field('scheduler','singleOwnerEnforcement','Single-owner enforcement')}
-        {field('scheduler','nightlyMaintenanceHour','Nightly maintenance hour')}{field('scheduler','runRetrievalEval','Run retrieval eval')}{field('scheduler','runAnswerEval','Run answer eval')}
+      case 'scheduler': return <Group title={t('Automation policy')} hint={t('Each job has its own switch in the Scheduler view.')}>
+        {field('scheduler','enabled','Unified scheduler enabled',undefined,'Off pauses every job. You can still run one yourself.')}
+        {field('scheduler','timeZone','Time zone',undefined,'Such as Asia/Seoul. Empty uses the zone of this computer.')}
       </Group>
       case 'privacy': return <>
         <Group title={t('Execution policy')} hint={t('Structural provenance always controls execution. External content and agents cannot gain execution authority by changing these preferences.')}>
@@ -195,14 +220,14 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings 
           {([['excludeApps','Excluded Apps'],['excludeNotificationApps','Excluded Notification Apps'],['excludeNotificationKeywords','Excluded Notification Keywords']] as const).map(([key,label]) => <PillList key={key} label={t(label)} items={settings.privacy[key]} onChange={value => change('privacy',key,value)}/>)}
         </Group>
       </>
-      case 'usage': return <Group title={t('Usage preferences')} hint={t('Usage reporting is live. CLI quota ceilings and unreported costs are explicitly estimated.')}>
+      case 'usage': return <Group title={t('Usage preferences')} hint={t('Every request to a model is counted. Its text is not stored there.')}>
         {field('usage','trackUsage','Track usage')}{field('usage','showCompactIndicator','Show compact usage indicator')}{field('usage','showEstimatedBadges','Show Measured vs Estimated badges')}
-        {field('usage','quotaWarningThresholdPct','Quota warning threshold (%)')}{field('usage','resetDayOfMonth','Reset day of month')}
+        {field('usage','quotaWarningThresholdPct','Budget warning at (%)')}{field('usage','resetDayOfMonth','Reset day of month')}
       </Group>
       case 'advanced': return <>
-        <Group title={t('Local daemon')} hint={t('Daemon and retention preferences are saved; runtime support is staged.')}>
+        <Group title={t('Local daemon')}>
           {field('advanced','daemonPort','Daemon port')}{field('advanced','logLevel','Log level',options([['error','Error'],['warn','Warning'],['info','Info'],['debug','Debug']]))}
-          {field('advanced','dataRetentionDays','Data retention (days)')}{field('advanced','developerMode','Developer mode')}
+          {field('advanced','dataRetentionDays','Keep captures for (days)',undefined,'Older ones are deleted every night, except bookmarked ones and those in use. 0 keeps them all.')}{field('advanced','developerMode','Developer mode')}
         </Group>
         <Group title={t('Restore defaults')}><Row label={t('Reset all settings')}><button type="button" className="btn danger" onClick={() => setReset('all')}>{t('Reset all settings')}</button></Row></Group>
       </>

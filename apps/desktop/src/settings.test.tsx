@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_SOLUM_SETTINGS, mergeSettings } from '../../../packages/core/src/settings/settings'
+import { DEFAULT_SOLUM_SETTINGS, mergeSettings, STAGED_SETTINGS } from '../../../packages/core/src/settings/settings'
 import type { SettingsSection, SolumSettings } from '../../../packages/core/src/types'
 import { api, type Bootstrap } from './api'
 import App from './App'
@@ -12,12 +12,14 @@ import { initializeI18n } from './i18n'
 let stored: SolumSettings
 function fixture(): Bootstrap {
   return {
-    settings: structuredClone(stored), workspaceDir: '/workspace/solum',
+    settings: structuredClone(stored), workspaceDir: '/workspace/solum', databaseRights: 'private', nextRuns: {}, schedulerTimeZone: 'UTC',
+    budget: {limitUsd:0,spentUsd:0,callsWithoutCost:0,since:'2026-12-01T00:00:00Z',resetsAt:'2027-01-01T00:00:00Z',warning:false,usedUp:false},
     models: [
       {id:'codex',name:'Codex',kind:'cli',command:'codex',available:true,note:'Detected'},
-      {id:'claude',name:'Claude',kind:'cli',command:'claude',available:false,note:'Unavailable'},
-      {id:'ollama',name:'Ollama',kind:'local',command:'ollama',available:true,note:'Detected'},
-    ], records:[],dashboards:[],evaluatedDashboards:[],activeMemorySystem:'memory-forest',memoryStatuses:[],memoryProposals:[],
+      {id:'claude',name:'Claude',kind:'cli',command:'claude',available:false,note:'Command unavailable on PATH.'},
+      {id:'ollama/small',name:'Small',kind:'local',command:'ollama',available:true,note:'On this computer'},
+      {id:'auto',name:'Auto',kind:'builtin',available:true,note:'Picks for each message'},
+    ], records:[],dashboards:[],evaluatedDashboards:[],activeMemorySystem:'memory-forest',memoryStatuses:[{kind:'memory-forest',rootDir:'/f',fileCount:1,pendingProposals:0,currentRevision:'1'},{kind:'llm-wiki',rootDir:'/w',fileCount:1,pendingProposals:0,currentRevision:'1'},{kind:'custom:notes',rootDir:'/n',fileCount:1,pendingProposals:0,currentRevision:'1'}],memoryProposals:[],
     jobs:[],runs:[],overlaps:[],channels:[{id:'slack',name:'Slack',protocol:'api',configured:false,enabled:false,docsUrl:'',requiredConfig:[],statusNote:''}],agentServices:[],
     grokBotMcpConfig:{mcpServers:{solum:{type:'http',url:'http://localhost:47821/mcp'}}},
     exclusionRules:{excludeApps:[],excludeNotifications:{apps:[],keywords:[]}},audit:[],
@@ -32,7 +34,7 @@ beforeEach(() => {
   localStorage.clear(); window.history.replaceState({},'', '/')
   act(()=>{ initializeTheme().syncFromSettings(stored.appearance); initializeI18n().syncFromSettings(stored.general) })
   vi.spyOn(api,'bootstrap').mockImplementation(async()=>fixture())
-  vi.spyOn(api,'updateSettings').mockImplementation(async patch=>{stored=mergeSettings(stored,patch);return {settings:structuredClone(stored),applied:[]}})
+  vi.spyOn(api,'updateSettings').mockImplementation(async patch=>{stored=mergeSettings(stored,patch);return {settings:structuredClone(stored)}})
   vi.spyOn(api,'resetSettings').mockImplementation(async section=>{
     stored=mergeSettings(stored,section ? {[section]:DEFAULT_SOLUM_SETTINGS[section]} : DEFAULT_SOLUM_SETTINGS)
     return {settings:structuredClone(stored)}
@@ -88,19 +90,56 @@ describe('Settings window integration',()=>{
     select('언어','en');await saved();expect(screen.getByRole('tab',{name:'General'})).toBeTruthy()
     expect(localStorage.getItem('solum.language')).toBe('en')
   })
-  it('exposes CLI-first policy and only the GPT auth preference, priority and per-task overrides',async()=>{
+  it('sets the routing, the default model, the order and the model for a task',async()=>{
     modal('models')
     expect(screen.getByText('CLI-First Execution Policy')).toBeTruthy()
-    expect(screen.getAllByText('Detected')).toHaveLength(2)
-    expect(screen.getByText('Not installed')).toBeTruthy()
     expect(screen.queryByRole('combobox',{name:/Claude.*auth/})).toBeNull()
-    select('OpenAI / GPT auth mode','chatgpt-oauth');await saved()
-    expect(stored.models.openaiAuthMode).toBe('chatgpt-oauth')
-    fireEvent.click(screen.getByRole('radio',{name:'Manual'}));await saved()
-    select('Default provider','claude');await saved();select('Coding','codex');await saved()
+    fireEvent.click(screen.getByRole('radio',{name:'Auto'}));await saved()
+    const choices=[...(screen.getByRole('combobox',{name:'Default provider'}) as HTMLSelectElement).options].map(option=>option.value)
+    expect(choices.sort()).toEqual(['codex','ollama/small','solum-local'])
+    select('Default provider','codex');await saved();select('Coding','ollama/small');await saved()
     fireEvent.click(screen.getByRole('button',{name:'Move claude up'}));await saved()
-    expect(stored.models).toMatchObject({routingMode:'manual',defaultProvider:'claude',taskOverrides:{coding:'codex'}})
+    expect(stored.models).toMatchObject({routingMode:'auto',defaultProvider:'codex',taskOverrides:{coding:'ollama/small'}})
     expect(stored.models.providerPriority[0]).toBe('claude')
+  })
+  it('asks a command about its sign-in only when told to',async()=>{
+    const signIn=vi.spyOn(api,'signIn').mockResolvedValue({signedIn:false,note:'Run "codex" in a terminal and sign in there.'})
+    modal('models')
+    expect(screen.getByText('Command unavailable on PATH.')).toBeTruthy()
+    expect(signIn).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button',{name:'Check sign-in'}))
+    expect(await screen.findByText('Not signed in')).toBeTruthy()
+    expect(screen.getByText(/in a terminal/)).toBeTruthy()
+    expect(signIn).toHaveBeenCalledExactlyOnceWith('codex')
+  })
+  it('disables exactly the settings that solumd refuses',()=>{
+    modal()
+    const disabled:string[]=[]
+    for(const item of settingsTabs){
+      tab(item.title)
+      for(const control of screen.getByRole('tabpanel').querySelectorAll<HTMLButtonElement>('[id^="settings-"]:disabled')) disabled.push(control.id.replace('settings-','').replace('-','.'))
+    }
+    expect((screen.getAllByRole('tab')).length).toBe(9)
+    expect(disabled.sort()).toEqual([...STAGED_SETTINGS].filter(path=>path!=='connections.enabledChannels').sort())
+    tab('Connections');expect((screen.getByRole('switch',{name:'Slack'}) as HTMLButtonElement).disabled).toBe(true)
+  })
+  it('puts back a value that is refused and stays usable',async()=>{
+    modal('scheduler');const zone=screen.getByRole('textbox',{name:'Time zone'}) as HTMLInputElement
+    fireEvent.change(zone,{target:{value:'Nowhere'}});fireEvent.blur(zone)
+    expect((await screen.findByRole('alert')).textContent).toContain('time zone')
+    await waitFor(()=>expect(zone.value).toBe(''));expect(api.updateSettings).not.toHaveBeenCalled()
+    fireEvent.change(zone,{target:{value:'Asia/Seoul'}});fireEvent.blur(zone);await saved()
+    expect(stored.scheduler.timeZone).toBe('Asia/Seoul')
+  })
+  it('lets the new default model win over the one last picked in the chat',async()=>{
+    localStorage.setItem('solum.model','ollama/small')
+    window.history.replaceState({},'','/?settings=models')
+    render(<App/>);await screen.findByRole('dialog')
+    const picker=()=>(document.querySelector('.model-picker') as HTMLSelectElement).value
+    expect(picker()).toBe('ollama/small')
+    select('Default provider','codex');await saved()
+    expect(picker()).toBe('codex')
+    fireEvent.click(screen.getByRole('radio',{name:'Auto'}));await saved();expect(picker()).toBe('auto')
   })
   it('adds and removes privacy exclusions without overwriting the other lists',async()=>{
     modal('privacy')
@@ -115,13 +154,13 @@ describe('Settings window integration',()=>{
     expect(stored.privacy.excludeNotificationApps).toEqual(DEFAULT_SOLUM_SETTINGS.privacy.excludeNotificationApps)
   })
   it('saves memory, connections, scheduler, usage, and advanced controls',async()=>{
-    modal('memory');select('Active memory system','llm-wiki');await saved()
+    modal('memory');select('Active memory system','custom:notes');await saved();select('Search method','keyword');await saved()
     tab('Connections');fireEvent.click(screen.getByRole('switch',{name:'Reprise capture enabled'}));await saved()
-    fireEvent.click(screen.getByRole('switch',{name:'Slack'}));await saved()
-    tab('Scheduler');fireEvent.click(screen.getByRole('switch',{name:'Run retrieval eval'}));await saved()
-    tab('Usage');const threshold=screen.getByRole('spinbutton',{name:'Quota warning threshold (%)'});fireEvent.change(threshold,{target:{value:'90'}});fireEvent.blur(threshold);await saved()
-    tab('Advanced');select('Log level','debug');await saved()
-    expect(stored).toMatchObject({memory:{activeSystem:'llm-wiki'},connections:{repriseCaptureEnabled:true,enabledChannels:['slack']},scheduler:{runRetrievalEval:false},usage:{quotaWarningThresholdPct:90},advanced:{logLevel:'debug'}})
+    fireEvent.click(screen.getByRole('switch',{name:'MCP server enabled'}));await saved()
+    tab('Scheduler');fireEvent.click(screen.getByRole('switch',{name:'Unified scheduler enabled'}));await saved()
+    tab('Usage');const threshold=screen.getByRole('spinbutton',{name:'Budget warning at (%)'});fireEvent.change(threshold,{target:{value:'90'}});fireEvent.blur(threshold);await saved()
+    tab('Advanced');const days=screen.getByRole('spinbutton',{name:'Keep captures for (days)'});fireEvent.change(days,{target:{value:'90'}});fireEvent.blur(days);await saved()
+    expect(stored).toMatchObject({memory:{activeSystem:'custom:notes',retrievalMode:'keyword'},connections:{repriseCaptureEnabled:true,mcpServerEnabled:false},scheduler:{enabled:false},usage:{quotaWarningThresholdPct:90},advanced:{dataRetentionDays:90}})
   })
   it('confirms section and full resets, and cancels without mutating settings',async()=>{
     stored.appearance.theme='dark';stored.general.language='en';modal('appearance')
@@ -140,9 +179,9 @@ describe('Settings window integration',()=>{
     fireEvent.click(screen.getByRole('radio',{name:'Dark'}));await saved();expect(document.documentElement.dataset.theme).toBe('dark')
   })
   it('rejects invalid numeric input locally',()=>{
-    modal('advanced');const port=screen.getByRole('spinbutton',{name:'Daemon port'})
-    fireEvent.change(port,{target:{value:'70000'}});fireEvent.blur(port)
-    expect(api.updateSettings).not.toHaveBeenCalled();expect((port as HTMLInputElement).value).toBe('47821')
+    modal('usage');const day=screen.getByRole('spinbutton',{name:'Reset day of month'})
+    fireEvent.change(day,{target:{value:'32'}});fireEvent.blur(day)
+    expect(api.updateSettings).not.toHaveBeenCalled();expect((day as HTMLInputElement).value).toBe('1')
   })
 })
 

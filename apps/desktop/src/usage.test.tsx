@@ -2,30 +2,35 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
-import { api, type Bootstrap, type UsageDashboardSnapshot } from './api'
+import { api, type Bootstrap, type BudgetStatus, type ModelCall, type ModelUsageTotal, type UsageReport } from './api'
 import App from './App'
-import { UsageView } from './components/UsageView'
+import { dailyPoints, UsageView } from './components/UsageView'
 import { HomeView } from './components/HomeView'
-import { QuotaRadialGauge, UsageTrendAreaChart } from './components/charts/EvilCharts'
+import { BudgetGauge, UsageTrendAreaChart } from './components/charts/EvilCharts'
 import { initializeI18n } from './i18n'
 import { initializeTheme } from './theme'
 
-const snapshot = (): UsageDashboardSnapshot => ({
-  totalRequestsMonth: 12, totalTokensMonth: 1600, totalCostUsdMonth: 8, monthlyBudgetUsd: 10, budgetUsedPct: 80,
-  autoFallbackCount: 1, overallProvenance: 'estimated', quotaWarningThresholdPct: 80, warningTriggered: true,
-  resetAt: '2027-01-01T00:00:00Z',
-  providers: [
-    {providerId:'codex',name:'Codex',kind:'cli',command:'codex',available:true,health:'cooldown',requestsToday:2,requestsMonth:10,inputTokensMonth:1000,outputTokensMonth:500,costUsdMonth:8,monthlyLimitRequests:1000,remainingPct:99,resetAt:'2027-01-01T00:00:00Z',cooldownUntil:'2026-12-29T12:00:00Z',provenance:'estimated'},
-    {providerId:'solum-local',name:'Solum Local',kind:'builtin',available:true,health:'ready',requestsToday:1,requestsMonth:2,inputTokensMonth:50,outputTokensMonth:50,costUsdMonth:0,monthlyLimitRequests:0,remainingPct:100,resetAt:'2027-01-01T00:00:00Z',provenance:'measured'},
+const total = (model: string, values: Partial<ModelUsageTotal> = {}): ModelUsageTotal =>
+  ({ model, calls: 1, failures: 0, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, estimatedCalls: 0, unknownCalls: 0, callsWithoutCost: 0, ...values })
+const call = (id: string, values: Partial<ModelCall> = {}): ModelCall => ({
+  id, at: '2026-12-28T12:00:00Z', model: 'claude', task: 'coding', reason: 'Your choice for coding.', status: 'ok', inputTokens: 1, cachedInputTokens: 0, outputTokens: 1,
+  usageSource: 'measured', durationMs: 5, ...values,
+})
+const budget: BudgetStatus = { limitUsd: 10, spentUsd: 8, callsWithoutCost: 3, since: '2026-12-01T00:00:00', resetsAt: '2027-01-01T00:00:00', warning: true, usedUp: false }
+const report = (): UsageReport => ({
+  days: 30, budget: { ...budget },
+  totals: [
+    total('claude', { calls: 6, inputTokens: 1000, outputTokens: 500, costUsd: 8 }),
+    total('codex', { calls: 4, failures: 1, inputTokens: 60, outputTokens: 40, unknownCalls: 1, callsWithoutCost: 4 }),
+    total('ollama/small', { calls: 2, estimatedCalls: 2, callsWithoutCost: 2 }),
   ],
-  dailySeries:[{date:'2026-12-27',requests:9,tokens:1200,costUsd:6,byProvider:{codex:9}},{date:'2026-12-28',requests:3,tokens:400,costUsd:2,byProvider:{codex:1,'solum-local':2}}],
-  recentDecisions:[{id:'route-1',taskCategory:'coding',routingMode:'auto',selectedProvider:'solum-local',fallbackFrom:'codex',reason:'Codex rate-limit cooldown. Selected local fallback.',candidates:[],createdAt:'2026-12-28T12:00:00Z'}],
+  daily: [{ date: '2026-12-28', ...total('claude') }],
+  calls: [call('1'), call('2', { model: 'codex', task: 'chat', reason: 'First available in your list for chat.', status: 'limit', error: 'Codex says that its limit is used up.', usageSource: 'unknown' })],
 })
 function fixture(): Bootstrap {
   return {
-    settings: structuredClone(DEFAULT_SOLUM_SETTINGS), workspaceDir:'/workspace/solum',
-    usageSummary:{totalRequestsMonth:12,totalTokensMonth:1600,totalCostUsdMonth:8,monthlyBudgetUsd:10,budgetUsedPct:80,warningTriggered:true,overallProvenance:'estimated',activeRoutingMode:'auto',activeProvider:'solum-local',cooldownProviders:['codex']},
-    models:[{id:'solum-local',name:'Solum Local',kind:'builtin',available:true,note:'Offline'}],
+    settings: structuredClone(DEFAULT_SOLUM_SETTINGS), workspaceDir:'/workspace/solum', budget:{...budget}, databaseRights:'private', nextRuns:{}, schedulerTimeZone:'UTC',
+    models:[{id:'solum-local',name:'Solum Local',kind:'builtin',available:true,note:'Offline'},{id:'claude',name:'Claude',kind:'cli',command:'claude',available:true,note:''},{id:'codex',name:'Codex',kind:'cli',command:'codex',available:true,note:''},{id:'auto',name:'Auto',kind:'builtin',available:true,note:''}],
     records:[],dashboards:[],evaluatedDashboards:[],activeMemorySystem:'memory-forest',memoryStatuses:[],memoryProposals:[],
     jobs:[],runs:[],overlaps:[],channels:[],agentServices:[],
     grokBotMcpConfig:{mcpServers:{solum:{type:'http',url:'http://localhost:47821/mcp'}}},
@@ -39,110 +44,118 @@ beforeEach(() => {
   HTMLDialogElement.prototype.close=function(){this.open=false}
   localStorage.clear(); window.history.replaceState({},'', '/')
   act(()=>{initializeI18n().setPreference('en');initializeTheme().syncFromSettings(DEFAULT_SOLUM_SETTINGS.appearance)})
-  vi.spyOn(api,'usage').mockResolvedValue(snapshot())
+  vi.spyOn(api,'usage').mockResolvedValue(report())
   vi.spyOn(api,'bootstrap').mockResolvedValue(fixture())
 })
 afterEach(()=>{cleanup();vi.restoreAllMocks()})
 
 describe('Usage dashboard',()=>{
-  it('renders all KPIs, real SVG charts, provenance, provider quotas and routing decisions',async()=>{
-    const warn=vi.spyOn(console,'warn'), error=vi.spyOn(console,'error')
-    const openModelSettings=vi.fn()
-    render(<UsageView data={fixture()} refresh={vi.fn()} openModelSettings={openModelSettings}/>)
-    await screen.findByText('Monthly Requests')
-    for(const label of ['Total Tokens','Monthly Spend','Auto Fallbacks']) expect(screen.getByText(label)).toBeTruthy()
-    expect(screen.getByText('1,600')).toBeTruthy()
-    expect(screen.getAllByText('Estimated').length).toBeGreaterThanOrEqual(4)
-    expect(screen.getByText('Measured')).toBeTruthy()
-    expect(screen.getByRole('group',{name:'Daily usage over time'}).querySelector('svg')).toBeTruthy()
-    expect(screen.getByRole('group',{name:'Usage by provider'}).querySelector('svg')).toBeTruthy()
+  const view=(data=fixture(),refresh=vi.fn(async()=>{}),openModelSettings=vi.fn())=>render(<UsageView data={data} refresh={refresh} openModelSettings={openModelSettings}/>)
+  const card=(name:string)=>screen.getByRole('heading',{level:4,name}).closest('article')!
+
+  it('shows what was reported, and how much of it is estimated or missing',async()=>{
+    const warn=vi.spyOn(console,'warn'), error=vi.spyOn(console,'error'), openModelSettings=vi.fn()
+    view(fixture(),undefined,openModelSettings)
+    const tokens=(await screen.findByText('Tokens in 30 days')).closest('.usage-kpi') as HTMLElement
+    expect(within(tokens).getByText('1,600')).toBeTruthy();expect(within(tokens).getByText('Incomplete')).toBeTruthy()
+    const spend=screen.getByText('Reported spend').closest('.usage-kpi') as HTMLElement
+    expect(spend.textContent).toContain('$8.00');expect(within(spend).getByText('Incomplete')).toBeTruthy()
     expect(screen.getByRole('img',{name:'Budget used: 80%'})).toBeTruthy()
-    const providers=screen.getByRole('region',{name:'Provider Quotas & Health'})
-    expect(within(providers).getByText('Cooldown')).toBeTruthy()
-    expect(within(providers).getByText('Ready')).toBeTruthy()
-    expect(screen.getByRole('progressbar',{name:'Codex quota remaining'}).getAttribute('value')).toBe('99')
-    const feed=screen.getByRole('region',{name:'Auto-Routing Decision Feed'})
-    expect(within(feed).getByText('Coding')).toBeTruthy()
-    expect(within(feed).getByText('Fallback from Codex')).toBeTruthy()
-    expect(within(feed).getByText('Codex rate-limit cooldown. Selected local fallback.')).toBeTruthy()
+    expect(screen.getByText(/^3 requests reported no cost/)).toBeTruthy()
+    expect(screen.getByText(/^1 requests reported no usage/)).toBeTruthy()
+    expect(screen.getByText('You reached your warning mark for this budget.')).toBeTruthy()
+    expect(within(card('Claude')).getByText('Measured')).toBeTruthy();expect(within(card('Claude')).getByText('$8.00 reported')).toBeTruthy()
+    expect(within(card('Codex')).getByText('Incomplete')).toBeTruthy();expect(within(card('Codex')).getByText('No cost reported')).toBeTruthy()
+    expect(within(card('ollama/small')).getByText('Estimated')).toBeTruthy()
+    for(const name of ['Daily usage over time','Usage by model']) expect(screen.getByRole('group',{name}).querySelector('svg')).toBeTruthy()
+    const feed=screen.getByRole('region',{name:'Recent requests'})
+    for(const text of ['Coding','Your choice for coding.','Answered','Limit reached','Codex says that its limit is used up.']) expect(within(feed).getByText(text)).toBeTruthy()
     fireEvent.click(screen.getByRole('button',{name:'Open model routing settings'}));expect(openModelSettings).toHaveBeenCalledOnce()
     fireEvent.click(screen.getByRole('radio',{name:'Requests'}));expect(screen.getByRole('radio',{name:'Requests'}).getAttribute('aria-checked')).toBe('true')
     expect(warn).not.toHaveBeenCalled();expect(error).not.toHaveBeenCalled()
   })
 
-  it('refreshes and hides provenance when the preference is off',async()=>{
+  it('calls a total measured only when every request reported it, and shows no gauge without a budget',async()=>{
+    const measured=report();measured.totals=[total('claude',{costUsd:0})];measured.budget={...budget,limitUsd:0,callsWithoutCost:0,warning:false}
+    vi.mocked(api.usage).mockResolvedValue(measured)
+    view();await screen.findByText('Reported spend')
+    expect(screen.getAllByText('Measured')).toHaveLength(3);expect(screen.queryByText('Incomplete')).toBeNull()
+    expect(screen.queryByRole('img')).toBeNull();expect(screen.getByText('No budget cap')).toBeTruthy()
+  })
+
+  it('refreshes, and hides the badges when the user wants that',async()=>{
     const data=fixture();data.settings.usage.showEstimatedBadges=false
     const refresh=vi.fn(async()=>{})
-    render(<UsageView data={data} refresh={refresh} openModelSettings={vi.fn()}/>)
-    await screen.findByText('Monthly Requests')
-    expect(screen.queryByText('Estimated')).toBeNull();expect(screen.queryByText('Measured')).toBeNull()
+    view(data,refresh);await screen.findByText('Reported spend')
+    for(const badge of ['Estimated','Measured','Incomplete']) expect(screen.queryByText(badge)).toBeNull()
     fireEvent.click(screen.getByRole('button',{name:'Refresh'}))
-    await waitFor(()=>expect(api.usage).toHaveBeenCalledTimes(2))
-    expect(refresh).toHaveBeenCalledOnce()
+    await waitFor(()=>expect(api.usage).toHaveBeenCalledTimes(2));expect(refresh).toHaveBeenCalledOnce()
   })
 
-  it('renders an empty feed and surfaces a failed load with retry through Refresh',async()=>{
+  it('recovers from a failed load and says that nothing was asked yet',async()=>{
     vi.mocked(api.usage).mockRejectedValueOnce(new Error('Daemon unavailable'))
-    render(<UsageView data={fixture()} refresh={vi.fn()} openModelSettings={vi.fn()}/>)
-    expect((await screen.findByRole('alert')).textContent).toContain('Couldn’t load usage.')
-    const empty=snapshot();empty.recentDecisions=[]
-    vi.mocked(api.usage).mockResolvedValue(empty)
+    view();expect((await screen.findByRole('alert')).textContent).toContain('Couldn’t load usage.')
+    vi.mocked(api.usage).mockResolvedValue({...report(),totals:[],daily:[],calls:[]})
     fireEvent.click(screen.getByRole('button',{name:'Refresh'}))
-    expect(await screen.findByText('Routing decisions appear after your next message.')).toBeTruthy()
+    expect(await screen.findByText('No requests yet.')).toBeTruthy()
+    expect(screen.getByText('Routing decisions appear after your next message.')).toBeTruthy()
   })
 
-  it('renders Korean labels, dates, status and metric controls',async()=>{
+  it('speaks Korean',async()=>{
     act(()=>initializeI18n().setPreference('ko'))
-    const data=fixture();data.settings.general.language='ko'
-    render(<UsageView data={data} refresh={vi.fn()} openModelSettings={vi.fn()}/>)
-    await screen.findByText('월간 요청 수')
-    for(const label of ['총 토큰 수','월간 비용','자동 대체 횟수','제공자별 할당량 및 상태','자동 라우팅 결정 내역','대기 중','실측']) expect(screen.getByText(label)).toBeTruthy()
-    expect(screen.getAllByText('추정').length).toBeGreaterThan(0)
-    expect(screen.getByRole('group',{name:'일별 사용량'})).toBeTruthy()
-    expect(screen.queryByText('Monthly Requests')).toBeNull()
+    view();await screen.findByText('최근 30일 토큰 수')
+    for(const label of ['보고된 비용','모델별 사용량','최근 요청','한도 도달','실측']) expect(screen.getByText(label)).toBeTruthy()
+    expect(screen.queryByText('Reported spend')).toBeNull()
   })
 
-  it.each(['light','dark'] as const)('uses semantic chart colors in %s mode and clamps radial progress',appearance=>{
+  it('gives every day a point, by the days of this computer',()=>{
+    const points=dailyPoints({days:3,daily:[{date:'2026-12-31',...total('a',{inputTokens:2,outputTokens:1})},{date:'2026-12-31',...total('b',{calls:2,inputTokens:4})}]},new Date(2027,0,1,0,30))
+    expect(points).toEqual([{date:'2026-12-30',tokens:0,requests:0},{date:'2026-12-31',tokens:7,requests:3},{date:'2027-01-01',tokens:0,requests:0}])
+  })
+
+  it.each(['light','dark'] as const)('uses semantic chart colors in %s mode and keeps the gauge inside its ring',appearance=>{
     act(()=>initializeTheme().setMode(appearance))
-    render(<><UsageTrendAreaChart data={snapshot().dailySeries}/><QuotaRadialGauge label="Budget" percent={150}/></>)
+    render(<><UsageTrendAreaChart data={dailyPoints(report())}/><BudgetGauge label="Budget" percent={150}/></>)
     expect(document.documentElement.dataset.theme).toBe(appearance)
-    expect(screen.getByRole('img',{name:'Budget: 100%'}).querySelectorAll('circle')[1].getAttribute('stroke')).toBe('var(--status-destructive)')
+    const ring=screen.getByRole('img',{name:'Budget: 150%'}).querySelectorAll('circle')[1]
+    expect(ring.getAttribute('stroke')).toBe('var(--status-destructive)');expect(ring.getAttribute('stroke-dasharray')).toBe('100 100')
     expect(document.querySelector('stop')?.getAttribute('stop-color')).toBe('var(--accent)')
   })
 })
 
 describe('compact usage and chat routing',()=>{
-  it('shows warning tone, navigates to Usage, and opens Settings > Models',async()=>{
+  it('shows the budget, opens Usage, and from there the model settings',async()=>{
     render(<App/>);await screen.findByRole('heading',{name:'Home'})
     const indicator=screen.getByRole('button',{name:'Open usage dashboard'})
-    expect(indicator.className).toContain('status-warning')
-    expect(indicator.textContent).toContain('80%')
-    fireEvent.click(indicator)
-    await screen.findByText('Monthly Requests')
+    expect(indicator.className).toContain('status-warning');expect(indicator.textContent).toContain('80%');expect(indicator.textContent).toContain('Incomplete')
+    fireEvent.click(indicator);await screen.findByText('Reported spend')
     expect(screen.getByRole('main',{name:'Usage'})).toBeTruthy()
     fireEvent.click(screen.getByRole('button',{name:'Open model routing settings'}))
     expect(screen.getByRole('tab',{name:'Models'}).getAttribute('aria-selected')).toBe('true')
-    expect(screen.getByText('Auto and Manual routing are live. Models run through their installed CLI. Only ChatGPT OAuth sign-in remains staged.')).toBeTruthy()
   })
 
-  it('hides the indicator when disabled while keeping Usage navigation',async()=>{
-    const data=fixture();data.settings.usage.showCompactIndicator=false
+  it('shows the amount without a budget, and nothing when switched off',async()=>{
+    const data=fixture();data.budget={...budget,limitUsd:0,spentUsd:1.5,warning:false}
     vi.mocked(api.bootstrap).mockResolvedValue(data)
+    const {unmount}=render(<App/>);await screen.findByRole('heading',{name:'Home'})
+    const indicator=screen.getByRole('button',{name:'Open usage dashboard'})
+    expect(indicator.textContent).toContain('$1.50');expect(within(indicator).queryByRole('progressbar')).toBeNull()
+    unmount();data.settings.usage.showCompactIndicator=false
     render(<App/>);await screen.findByRole('heading',{name:'Home'})
     expect(screen.queryByRole('button',{name:'Open usage dashboard'})).toBeNull()
     expect(within(screen.getByRole('navigation')).getByRole('button',{name:'Usage'})).toBeTruthy()
   })
 
-  it('shows Auto as the default choice and displays the returned routing rationale',async()=>{
-    const data=fixture(), select=vi.fn(), refresh=vi.fn(async()=>{})
-    vi.spyOn(api,'chat').mockResolvedValue({reply:'Answer',modelUsed:'solum-local',contextSnippets:[],routingDecision:snapshot().recentDecisions[0],usageSummary:data.usageSummary})
-    render(<HomeView data={data} refresh={refresh} modelId="auto" selectModel={select} visible/>)
-    expect((screen.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement).value).toBe('auto')
-    expect(screen.getByRole('option',{name:'Auto (Usage-Aware)'})).toBeTruthy()
-    fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:'Hi'}})
+  it('offers Auto once and says why it picked a model',async()=>{
+    const select=vi.fn(), refresh=vi.fn(async()=>{})
+    vi.spyOn(api,'chat').mockResolvedValue({reply:'Answer',modelUsed:'claude',contextSnippets:[],routing:{task:'chat',reason:'First available in your list for chat.',skipped:[]}})
+    render(<HomeView data={fixture()} refresh={refresh} visible modelId="auto" selectModel={select}/>)
+    const picker=screen.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement
+    expect([...picker.options].filter(option=>option.value==='auto')).toHaveLength(1)
+    fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:'Hello'}})
     fireEvent.click(screen.getByRole('button',{name:'Send message'}))
-    expect(await screen.findByText('Routing rationale')).toBeTruthy()
-    expect(api.chat).toHaveBeenCalledWith('Hi','auto',[])
-    expect(refresh).toHaveBeenCalledOnce()
+    expect(await screen.findByText('First available in your list for chat.')).toBeTruthy()
+    expect(api.chat).toHaveBeenCalledWith('Hello','auto',[])
+    fireEvent.change(picker,{target:{value:'claude'}});expect(select).toHaveBeenCalledWith('claude')
   })
 })

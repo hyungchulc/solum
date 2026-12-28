@@ -152,6 +152,7 @@ export function SecurityView({data,refresh}:ViewProps) {
         <MetricWidget label="Blocked attempts" value={data.audit.filter(entry=>!entry.allowed).length} hint="Recorded gate decisions"/>
         <MetricWidget label="Excluded apps" value={data.exclusionRules.excludeApps.length} hint="Filtered before storage"/>
       </div>
+      {data.databaseRights==='shared' && <p role="alert">Other accounts on this computer may be able to read your database, because its drive does not keep file permissions. Move the workspace to another drive to protect it.</p>}
       <section className="card space-y-4">
         <h2>Privacy exclusions</h2>
         <p className="muted">Filter sensitive content before storage. Press Enter to add a tag or paste a comma-separated list.</p>

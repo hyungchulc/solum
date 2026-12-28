@@ -62,8 +62,9 @@ export function MetricWidget({label,value,hint,tone}:{label:string;value:ReactNo
     <div className="metric-value">{value}</div>{hint&&<p className="metric-hint">{hint}</p>}
   </section>
 }
-export function SegmentedControl<T extends string>({label,value,options,onChange,disabled=false}:{
-  label:string;value:T;options:readonly {value:T;label:ReactNode}[];onChange:(value:T)=>void;disabled?:boolean
+/** With `confirm`, the arrow keys only move the focus, for a choice that changes more than the view. Space or Enter picks it. */
+export function SegmentedControl<T extends string>({label,value,options,onChange,disabled=false,confirm=false}:{
+  label:string;value:T;options:readonly {value:T;label:ReactNode}[];onChange:(value:T)=>void;disabled?:boolean;confirm?:boolean
 }) {
   return <div className="segments" role="radiogroup" aria-label={label}>
     {options.map((option,index)=><button type="button" role="radio" key={option.value} aria-checked={value===option.value}
@@ -75,7 +76,7 @@ export function SegmentedControl<T extends string>({label,value,options,onChange
         else if(event.key==='End') next=options.length-1
         else return
         event.preventDefault()
-        onChange(options[next].value)
+        if(!confirm) onChange(options[next].value)
         ;(event.currentTarget.parentElement?.children[next] as HTMLButtonElement)?.focus()
       }}>{option.label}</button>)}
   </div>
