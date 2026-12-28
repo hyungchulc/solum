@@ -4,9 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import {
   assertExecutionAllowed, detectAvailableModels, evaluateExecutionGate, generateAssistantReply,
-  generateGrokBotMcpConfig, getDefaultAgentServices, getDefaultChannelAdapters, MemoryHub, migrateRepriseExport,
-  OneDb, RepriseCaptureController, SchedulerEngine, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS,
-  type ExclusionRules, type ExecutionGateRequest, type MemorySystemKind, type ProtectedActionType,
+  generateGrokBotMcpConfig, getDefaultAgentServices, getDefaultChannelAdapters, getSetting, getSettings, MemoryHub,
+  migrateRepriseExport, OneDb, RepriseCaptureController, SchedulerEngine, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, updateSettings,
+  type ExecutionGateRequest, type MemorySystemKind, type ProtectedActionType,
   type UpdateRecordInput,
 } from "@solum/core";
 import { handleMcpRequest, mcpParseError } from "./mcp.js";
@@ -35,7 +35,7 @@ const MEMORY_KINDS: readonly MemorySystemKind[] = ["memory-forest", "llm-wiki"];
 const ATTACHMENT_KINDS = ["file", "image", "folder"] as const;
 const PROTECTED_ACTIONS: readonly ProtectedActionType[] = [
   "send_message", "send_email", "http_post", "shell_exec", "delete_record", "memory_commit_upper", "vm_command",
-  "agent_service_call",
+  "agent_service_call", "settings_change",
 ];
 const PROVENANCE_TAGS = [...TRUSTED_PROVENANCE_TAGS, ...UNTRUSTED_PROVENANCE_TAGS];
 
@@ -69,7 +69,7 @@ export async function createSolumContext(
     const scheduler = new SchedulerEngine(workspaceDir);
     await scheduler.init();
     const repriseCapture = new RepriseCaptureController({
-      getRules: () => db.getExclusionRules(),
+      getRules: () => getSetting(db, "security.exclusionRules"),
       config: { enabled: db.getSetting<boolean>(REPRISE_ENABLED_KEY) === true },
     });
     return { workspaceDir, db, memoryHub, scheduler, repriseCapture, port, mcpEndpointUrl: endpointUrl(port) };
@@ -149,7 +149,7 @@ const schedulerStatus = async ({ scheduler }: SolumContext) => ({
 });
 
 const securityStatus = ({ db }: SolumContext) => ({
-  exclusionRules: db.getExclusionRules(),
+  exclusionRules: getSetting(db, "security.exclusionRules"),
   audit: db.listAudit({ limit: 100 }),
 });
 
@@ -172,6 +172,7 @@ async function bootstrap({ ctx }: RouteCall) {
     agentServices: getDefaultAgentServices(ctx.mcpEndpointUrl),
     grokBotMcpConfig: generateGrokBotMcpConfig(ctx.mcpEndpointUrl),
     repriseStatus: ctx.repriseCapture.status(),
+    settings: getSettings(ctx.db),
     ...securityStatus(ctx),
   };
 }
@@ -276,7 +277,7 @@ async function chat({ ctx, body }: RouteCall) {
   const total = (type: string) => records.filter((record) => record.type === type).length;
   const { reply, modelUsed, generatedDashboard } = await generateAssistantReply({
     message,
-    modelId: optString(body, "modelId") || "solum-local",
+    modelId: optString(body, "modelId") || getSetting(ctx.db, "models.default"),
     contextSnippets,
     recordStats: { total: records.length, tasks: total("task"), projects: total("project"), events: total("event") },
   });
@@ -376,7 +377,7 @@ async function migrateReprise({ ctx, body }: RouteCall) {
     migrateRepriseExport({
       sourcePath,
       db: ctx.db,
-      rules: ctx.db.getExclusionRules(),
+      rules: getSetting(ctx.db, "security.exclusionRules"),
       onMemoryIndex: async ({ title, content, appName, capturedAt }) => {
         const heading = title.replace(/\s+/g, " ");
         // Imported as pages, because committing a proposal would record OCR text as trusted.
@@ -447,9 +448,13 @@ const ROUTES: Route[] = [
   route("GET", "/api/scheduler", ({ ctx }) => schedulerStatus(ctx)),
   route("POST", "/api/scheduler/:id/toggle", toggleJob),
   route("POST", "/api/scheduler/:id/run", runJob),
+  route("GET", "/api/settings", ({ ctx }) => ({ settings: getSettings(ctx.db) })),
+  route("PATCH", "/api/settings", ({ ctx, body }) => ({ settings: updateSettings(ctx.db, body) })),
   route("GET", "/api/security", ({ ctx }) => securityStatus(ctx)),
   route("PUT", "/api/security/exclusions", ({ ctx, body }) => ({
-    exclusionRules: ctx.db.setExclusionRules((body.exclusionRules ?? body) as unknown as ExclusionRules),
+    exclusionRules: updateSettings(ctx.db, {
+      "security.exclusionRules": body.exclusionRules ?? body,
+    })["security.exclusionRules"],
   })),
   route("POST", "/api/security/test-gate", testGate),
   route("POST", "/api/reprise/toggle", toggleReprise),

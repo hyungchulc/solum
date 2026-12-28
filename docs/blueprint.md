@@ -81,6 +81,10 @@ solum/
 - Tables: `records`, `attachments`, `dashboards`, `scheduler_jobs`, `scheduler_runs`, `security_audit`, `settings`.
 - Declarative live dashboards store widget definitions (`kpi`, `status_bar`, `record_list`, `timeline`) evaluated dynamically against One-DB queries.
 
+### 3.3.1 Settings (`packages/core/src/settings/settings.ts`)
+- Every setting has a type, a default and a check in one place, and is stored in the `settings` table. Reads go to the database, so a change applies at once in every process on the workspace.
+- Outside agents (MCP) may change appearance only. Changes to privacy, trust or model settings are denied and audited.
+
 ### 3.4 Pluggable Memory Contract (`packages/core/src/memory/`)
 All adapters implement `MemoryAdapter`:
 - `search(query, options)`
