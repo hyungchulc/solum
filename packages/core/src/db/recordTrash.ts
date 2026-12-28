@@ -3,6 +3,7 @@ import type { AttachmentMeta, OneDbRecord } from "../types.js";
 import type { OneDb } from "./oneDb.js";
 import { bringLinksBack, keepLinks } from "./recordLinks.js";
 import { HAPPENED_MS } from "./recordSearch.js";
+import { told } from "../texts.js";
 
 const DAY_MS = 86_400_000;
 /** An older change of the same record is forgotten. */
@@ -176,7 +177,7 @@ export class RecordTrash {
       if (!row) return null;
       const record = JSON.parse(row.record as string) as Row;
       const recordId = record.id as string;
-      if (this.db.getRecord(recordId)) throw new Error("Stale item: this record is in One DB again, such as after another import. Nothing was restored.");
+      if (this.db.getRecord(recordId)) throw told(Error, "Stale item: this record is in One DB again, such as after another import. Nothing was restored.");
       insert(sqlite, "records", record);
       for (const table of ["attachments", "changes"] as const) {
         for (const item of JSON.parse(row[table] as string) as Row[]) insert(sqlite, table === "changes" ? "record_changes" : table, item);

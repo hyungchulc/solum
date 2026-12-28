@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { Moon, Pause, Play, Pencil, SearchCheck, MessageSquareText, TriangleAlert } from 'lucide-react'
 import { api, type SchedulerJob, type SchedulerRunRecord } from '../api'
 import { useI18n, type MessageKey } from '../i18n'
+import { saidFirst, saidLines } from '../i18n/said'
+import { RUN_TEXTS } from '../../../../packages/core/src/texts'
 import { jobName, jobDescription } from '../i18n/jobLabels'
 import { describeSchedule, timeLeft } from '../schedule'
 import { useClock } from '../dueRuns'
@@ -113,7 +115,7 @@ export function SchedulerView({data,refresh}:ViewProps) {
           <tbody>{runs.map(r=><tr key={r.id}>
             <td className="whitespace-nowrap">{stamp(r.finishedAt,locale)}</td><td>{runName(r)}</td>
             <td><StatusPill tone={r.status==='ok'?'success':'destructive'}>{t(r.status==='ok'?'Succeeded':'Failed')}</StatusPill></td>
-            <td className="whitespace-pre-line">{r.summary}</td>
+            <td className="whitespace-pre-line">{r.status!=='ok'?r.summary:r.jobType==='brief'?saidFirst(r.summary,RUN_TEXTS,locale):saidLines(r.summary,RUN_TEXTS,locale)}</td>
           </tr>)}</tbody>
         </table> : <p className="empty">{t('Run a job to see its results here.')}</p>}</div>
       </Disclosure>

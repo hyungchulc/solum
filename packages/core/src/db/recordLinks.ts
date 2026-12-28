@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { OneDbRecord } from "../types.js";
 import type { OneDb } from "./oneDb.js";
+import { told } from "../texts.js";
 
 /**
  * One record is part of another, such as a task of a project. `trash_links` keeps this for a record in the trash. When both
@@ -33,12 +34,12 @@ function closesCircle(sqlite: DatabaseSync, partId: string, wholeId: string): bo
 
 /** Makes a record part of another one, or ends that. Null when one of them does not exist. */
 export function setPartOf(db: OneDb, partId: string, wholeId: string, on: boolean): OneDbRecord | null {
-  if (partId === wholeId) throw new TypeError("A record cannot be part of itself.");
+  if (partId === wholeId) throw told(TypeError, "A record cannot be part of itself.");
   return db.transaction(() => {
     const part = db.getRecord(partId);
     if (!part || !db.getRecord(wholeId)) return null;
     if (on) {
-      if (closesCircle(db.sqlite, partId, wholeId)) throw new TypeError("The other record is already part of this one, directly or through others. Remove that link first.");
+      if (closesCircle(db.sqlite, partId, wholeId)) throw told(TypeError, "The other record is already part of this one, directly or through others. Remove that link first.");
       db.sqlite.prepare("INSERT OR IGNORE INTO record_links (part_id, whole_id, created_at) VALUES (?, ?, ?)").run(partId, wholeId, new Date().toISOString());
     } else db.sqlite.prepare("DELETE FROM record_links WHERE part_id = ? AND whole_id = ?").run(partId, wholeId);
     return db.getRecord(partId);

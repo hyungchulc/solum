@@ -1,5 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { told } from "../texts.js";
 
 const UNUSED_MS = 60 * 60 * 1000;
 
@@ -25,7 +26,7 @@ export class Credentials {
       return readFileSync(this.path(name), "utf8");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-      throw new Error("The file with a saved password cannot be read.");
+      throw told(Error, "The file with a saved password cannot be read.");
     }
   }
 
@@ -40,7 +41,7 @@ export class Credentials {
       try { chmodSync(temporary, 0o600); } catch { /* Checked below. */ }
       // Windows has no such modes.
       if (process.platform !== "win32" && statSync(temporary).mode & 0o077) {
-        throw new Error("Solum saves no password here, because the drive of this workspace lets other accounts read it.");
+        throw told(Error, "Solum saves no password here, because the drive of this workspace lets other accounts read it.");
       }
       writeFileSync(temporary, value);
       renameSync(temporary, path);

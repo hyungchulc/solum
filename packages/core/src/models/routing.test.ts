@@ -135,7 +135,7 @@ describe("Auto", () => {
 
     install("claude", "process.exitCode = 1;");
     install("codex", "process.exitCode = 1;");
-    await expect(chat({}, later(18))).rejects.toThrow(/No model in your Auto list.*claude: .*codex: /);
+    await expect(chat({}, later(18))).rejects.toThrow(/No model in your Auto list.*claude: .*codex: /s);
   });
 
   it("stays with the limited model when the user turned the fallback off", async () => {

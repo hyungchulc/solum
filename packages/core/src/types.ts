@@ -1,5 +1,6 @@
 import type { RetrievalOptions } from "./memory/retrieval.js";
 import type { Language } from "./languages.js";
+import type { SolumText } from "./texts.js";
 
 // Shared contracts for @solum/core, @solum/daemon, and @solum/desktop.
 
@@ -127,6 +128,8 @@ export interface DashboardWidgetSpec {
 
 export interface LiveDashboardSpec {
   id: string;
+  /** Solum chose the titles itself. Nothing from outside can set this. */
+  drawnBySolum?: true;
   title: string;
   description: string;
   prompt?: string;
@@ -314,6 +317,8 @@ export interface ChannelAdapterInfo {
   chat?: { name: string; people: string[]; names: string[] };
   /** Why the last check or answer failed. */
   problem?: string;
+  /** For the app, to show the problem in its language. */
+  problemText?: SolumText;
   /** When Solum last read the chat without a problem. */
   checkedAt?: string;
   docsUrl: string;

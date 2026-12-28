@@ -72,6 +72,7 @@ export interface AddAttachmentInput {
 
 export interface CreateDashboardInput {
   id?: string;
+  drawnBySolum?: true;
   title: string;
   description?: string;
   prompt?: string;
@@ -352,6 +353,7 @@ function toAttachment(row: Row): AttachmentMeta {
 function toDashboard(row: Row): LiveDashboardSpec {
   return {
     id: row.id as string,
+    ...(row.drawn_by_solum === 1 && { drawnBySolum: true as const }),
     title: row.title as string,
     description: row.description as string,
     ...(row.prompt !== null && { prompt: row.prompt as string }),
@@ -382,6 +384,7 @@ export class OneDb {
       "PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
     );
     this.sqlite.exec(SCHEMA + TRASH_SCHEMA + LINKS_SCHEMA);
+    addColumn(this, "dashboards", "drawn_by_solum", "INTEGER");
   }
 
   close(): void {
@@ -570,10 +573,10 @@ export class OneDb {
     const id = input.id ?? randomUUID();
     this.sqlite
       .prepare(
-        `INSERT INTO dashboards (id, title, description, prompt, widgets, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO dashboards (id, title, description, prompt, widgets, created_at, updated_at, drawn_by_solum)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(id, input.title, input.description ?? "", input.prompt ?? null, JSON.stringify(input.widgets), now, now);
+      .run(id, input.title, input.description ?? "", input.prompt ?? null, JSON.stringify(input.widgets), now, now, input.drawnBySolum ? 1 : 0);
     return this.getDashboard(id)!;
   }
 

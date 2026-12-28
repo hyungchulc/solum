@@ -9,6 +9,7 @@ import type {
   MemoryHitScores, MemoryProposal, MemorySearchHit, MemorySystemKind, MemoryTimelineEntry, ProvenanceTag,
 } from "../types.js";
 import { isDay, Newest } from "./newest.js";
+import { told } from "../texts.js";
 
 const READ_AT_ONCE = 32;
 
@@ -270,7 +271,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     return this.exclusive(async () => {
       if (this.checkPage(input.path) !== input.layer) throw new Error("Path and memory layer do not match");
       const state = await this.state();
-      if (state.revision !== input.baseRevision) throw new Error("Stale baseRevision");
+      if (state.revision !== input.baseRevision) throw told(Error, "Stale baseRevision");
       const proposal: MemoryProposal = {
         ...input, mode: input.mode ?? "append", id: randomUUID(), system: this.kind,
         status: "pending", createdAt: new Date().toISOString(),
@@ -314,7 +315,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
 
   private pending(state: State, proposalId: string) {
     const proposal = state.proposals.find(item => item.id === proposalId);
-    if (!proposal || proposal.status !== "pending") throw new Error("No pending proposal for this id");
+    if (!proposal || proposal.status !== "pending") throw told(Error, "No pending proposal for this id");
     return proposal;
   }
 
@@ -327,7 +328,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     const { path, content } = proposal;
     if (this.checkPage(path) !== proposal.layer || this.kind !== proposal.system) throw new Error("Invalid proposal");
     const before = await this.load(path);
-    if (hash(before) !== state.baseHashes[proposal.id]) throw new Error("Page changed since proposal");
+    if (hash(before) !== state.baseHashes[proposal.id]) throw told(Error, "Page changed since proposal");
     const after = proposal.mode === "append" && before
       ? before + (before.endsWith("\n") ? "" : "\n") + content : content;
     const revisionId = randomUUID();

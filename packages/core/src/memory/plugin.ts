@@ -3,6 +3,7 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { MemoryAdapter, MemoryAdapterStatus, MemoryExportEntry, MemoryLayer, MemorySearchHit, MemorySystemKind } from "../types.js";
 import { folders, MarkdownAdapter, meta, titleOf, validatePath, type MemoryAudit } from "./memoryForest.js";
+import { told } from "../texts.js";
 
 /**
  * What a memory plugin provides: a place for pages. Solum does the rest on top of it, such as proposals, approvals,
@@ -57,15 +58,15 @@ export interface MemoryPluginManifest {
 export const MANIFEST = "solum-memory.json";
 
 export async function readManifest(pluginDir: string): Promise<MemoryPluginManifest & { mainPath: string }> {
-  if (!isAbsolute(pluginDir)) throw new TypeError("The plugin folder must be an absolute path.");
+  if (!isAbsolute(pluginDir)) throw told(TypeError, "The plugin folder must be an absolute path.");
   const text = await readFile(join(pluginDir, MANIFEST), "utf8").catch(() => {
-    throw new TypeError(`There is no ${MANIFEST} in ${pluginDir}.`);
+    throw told(TypeError, "There is no {file} in {folder}.", { file: MANIFEST, folder: pluginDir });
   });
   let manifest: Partial<Record<string, unknown>> | null;
   try {
     manifest = JSON.parse(text) as typeof manifest;
   } catch {
-    throw new TypeError(`${MANIFEST} is not valid JSON.`);
+    throw told(TypeError, "{file} is not valid JSON.", { file: MANIFEST });
   }
   const { id, name, main } = manifest ?? {};
   if (typeof id !== "string" || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(id)) {
@@ -85,7 +86,7 @@ export async function openStore(mainPath: string, dataDir: string): Promise<Memo
   // Node keeps a loaded module, so a changed file needs an address of its own.
   const { mtimeMs } = await stat(mainPath);
   const module = (await import(`${pathToFileURL(mainPath).href}?changed=${mtimeMs}`)) as { default?: unknown };
-  if (typeof module.default !== "function") throw new TypeError("The plugin's main file must export a function by default.");
+  if (typeof module.default !== "function") throw told(TypeError, "The plugin's main file must export a function by default.");
   const store = await inTime("The plugin", (module.default as CreateMemoryStore)({ dataDir })) as MemoryStore | undefined;
   for (const method of ["list", "read", "write", "remove"] as const) {
     if (typeof store?.[method] !== "function") throw new TypeError(`The plugin's store has no ${method}().`);
@@ -109,7 +110,7 @@ async function inTime<T>(what: string, answer: T | Promise<T>): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   try {
     return await Promise.race([answer, new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error(`${what} gave no answer for ${TIME_LIMIT_MS / 1000} seconds.`)), TIME_LIMIT_MS);
+      timer = setTimeout(() => reject(told(Error, "{what} gave no answer for {seconds} seconds.", { what, seconds: TIME_LIMIT_MS / 1000 })), TIME_LIMIT_MS);
     })]);
   } finally {
     clearTimeout(timer);

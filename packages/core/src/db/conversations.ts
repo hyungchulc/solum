@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Routing } from "../models/routing.js";
 import { addColumn, type OneDb } from "./oneDb.js";
+import { told } from "../texts.js";
 
 const TABLES = `
 CREATE TABLE IF NOT EXISTS conversations (
@@ -137,7 +138,7 @@ export class Conversations {
 
   update(id: string, { title, pinned }: { title?: string; pinned?: boolean }): Conversation | null {
     const name = title?.trim();
-    if (title !== undefined && !name) throw new TypeError("The title must not be empty.");
+    if (title !== undefined && !name) throw told(TypeError, "The title must not be empty.");
     this.db.sqlite.prepare("UPDATE conversations SET title = coalesce(?, title), pinned = coalesce(?, pinned) WHERE id = ?")
       .run(name === undefined ? null : cut(name, TITLE_LENGTH), pinned === undefined ? null : Number(pinned), id);
     return this.get(id);

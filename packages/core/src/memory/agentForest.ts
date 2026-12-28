@@ -5,6 +5,7 @@ import type {
   MemoryAdapter, MemoryAdapterStatus, MemoryLayer, MemorySearchHit, MemoryTimelineEntry,
 } from "../types.js";
 import { isDay, Newest } from "./newest.js";
+import { told } from "../texts.js";
 
 /** Runs `forest <args>` and resolves to the JSON it printed. Rejects when the forest refuses. */
 export type ForestRunner = (args: string[], signal?: AbortSignal) => Promise<unknown>;
@@ -48,7 +49,7 @@ function runForest(args: string[], signal?: AbortSignal): Promise<unknown> {
   return new Promise((done, fail) => {
     execFile("forest", args, { timeout: 60_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true, signal }, (error, stdout) => {
       if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") {
-        fail(new Error("This is an Agent Memory Forest. Install agent-memory-forest so that `forest` is on PATH."));
+        fail(told(Error, "This is an Agent Memory Forest. Install agent-memory-forest so that `forest` is on PATH."));
         return;
       }
       try {
@@ -265,7 +266,7 @@ export class AgentForestAdapter implements MemoryAdapter {
   async listProposals() { return []; }
 
   private refuse(): Promise<never> {
-    return Promise.reject(new Error("A connected Agent Memory Forest is read-only in Solum. Its own agents write to it."));
+    return Promise.reject(told(Error, "A connected Agent Memory Forest is read-only in Solum. Its own agents write to it."));
   }
 
   proposeWrite() { return this.refuse(); }
@@ -274,6 +275,6 @@ export class AgentForestAdapter implements MemoryAdapter {
   rollback() { return this.refuse(); }
   importEntries() { return this.refuse(); }
   exportEntries(): Promise<never> {
-    return Promise.reject(new Error("Copying pages out of a connected Agent Memory Forest is not supported yet."));
+    return Promise.reject(told(Error, "Copying pages out of a connected Agent Memory Forest is not supported yet."));
   }
 }

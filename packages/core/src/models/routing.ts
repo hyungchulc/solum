@@ -5,6 +5,7 @@ import { Harness } from "./harness.js";
 import { AUTO_MODEL, generateAssistantReply, isDashboardRequest, LOCAL_MODEL, type AssistantReply, type AssistantRequest } from "./modelRouter.js";
 import { canAsk, detectAvailableModels, ModelError, type CallOptions } from "./providers.js";
 import { budgetStatus, UsageLog, type ModelCall } from "./usage.js";
+import { inEnglish, reasonOf, told, type SolumText } from "../texts.js";
 
 /** How long Auto leaves a model alone after it said that its limit is used up. */
 const LIMIT_PAUSE_MS = 15 * 60_000;
@@ -60,7 +61,7 @@ function candidates(db: OneDb, task: ModelTask, onDevice: boolean, models: Model
   // Models on this computer are usually small, so harder work goes to the others first.
   const later = task === "coding" || task === "analysis" ? order.filter((id) => isOnDevice(id, models)) : [];
   const ranked = [...new Set([...chosen, ...order.filter((id) => !later.includes(id)), ...later])];
-  const why = (id: string) => chosen.includes(id) ? `Your choice for ${onDevice ? "messages that stay on this computer" : task.replace("_", " ")}.`
+  const why = (id: string) => chosen.includes(id) ? onDevice ? "Your choice for messages that stay on this computer." : `Your choice for ${task.replace("_", " ")}.`
     : later.includes(id) ? "The others in your list come first for this kind of task." : `First available in your list for ${task.replace("_", " ")}.`;
   return ranked.map((id) => ({ id, reason: why(id) }));
 }
@@ -69,17 +70,21 @@ function candidates(db: OneDb, task: ModelTask, onDevice: boolean, models: Model
  * Why Auto must not ask a model now. Checked right before each attempt: while the model before it was at work, another request
  * can have used up the budget, and the user can have changed the settings.
  */
-function refusal(db: OneDb, id: string, task: ModelTask, onDevice: boolean, models: ModelProviderInfo[], now: Date): string | undefined {
+function refusal(db: OneDb, id: string, task: ModelTask, onDevice: boolean, models: ModelProviderInfo[], now: Date): SolumText | undefined {
   const { chosen, order } = listed(db, task, onDevice, models);
-  if (!chosen.includes(id) && !order.includes(id)) return "It is no longer in your list.";
-  if (onDevice && !isOnDevice(id, models)) return "It does not run on this computer.";
-  if (!models.some((model) => model.id === id && model.available)) return "It is not available.";
+  if (!chosen.includes(id) && !order.includes(id)) return { key: "It is no longer in your list." };
+  if (onDevice && !isOnDevice(id, models)) return { key: "It does not run on this computer." };
+  if (!models.some((model) => model.id === id && model.available)) return { key: "It is not available." };
   const budget = budgetStatus(db, now);
-  if (budget.usedUp && !isOnDevice(id, models)) return `This month's budget of $${budget.limitUsd} is used up.`;
+  if (budget.usedUp && !isOnDevice(id, models)) return { key: "This month's budget of ${limit} is used up.", params: { limit: budget.limitUsd } };
   const limit = budget.models.find(({ model }) => model === id);
-  if (limit?.usedUp) return `Your limit for Auto of ${limit.limitTokens.toLocaleString("en-US")} tokens a month for it is reached.`;
+  if (limit?.usedUp) {
+    return { key: "Your limit for Auto of {limit} tokens a month for it is reached.", params: { limit: limit.limitTokens.toLocaleString("en-US") } };
+  }
   const last = new UsageLog(db).lastOutcome(id);
-  if (getSettings(db).models.autoFallbackOnRateLimit && last?.status === "limit" && now.getTime() - Date.parse(last.at) < LIMIT_PAUSE_MS) return "Its limit was used up a moment ago.";
+  if (getSettings(db).models.autoFallbackOnRateLimit && last?.status === "limit" && now.getTime() - Date.parse(last.at) < LIMIT_PAUSE_MS) {
+    return { key: "Its limit was used up a moment ago." };
+  }
 }
 
 export interface RoutedCall {
@@ -133,17 +138,22 @@ export async function runRouted(
 
   if (wanted !== AUTO_MODEL) {
     if (onDevice && !isOnDevice(wanted, await detectAvailableModels())) {
-      throw new ModelError("This message may only go to a model on this computer. Choose one of those.");
+      throw told(ModelError, "This message may only go to a model on this computer. Choose one of those.");
     }
     return ask(wanted, "Chosen by you.");
   }
 
   const models = await detectAvailableModels();
   const skipped: Routing["skipped"] = [];
+  const reasons: SolumText[] = [];
+  const skip = (model: string, reason: string | SolumText) => {
+    skipped.push({ model, reason: typeof reason === "string" ? reason : inEnglish(reason) });
+    reasons.push({ key: "{name}: {reason}", params: { name: model, reason } });
+  };
   for (const { id, reason } of candidates(db, task, onDevice === true, models)) {
     const refused = refusal(db, id, task, onDevice === true, models, now());
     if (refused) {
-      skipped.push({ model: id, reason: refused });
+      skip(id, refused);
       continue;
     }
     try {
@@ -152,11 +162,11 @@ export async function runRouted(
     } catch (error) {
       if (!(error instanceof ModelError) || error.kind === "stopped" || error.kind === "timeout") throw error;
       if (error.kind === "limit" && !getSettings(db).models.autoFallbackOnRateLimit) throw error;
-      skipped.push({ model: id, reason: error.message });
+      skip(id, reasonOf(error));
     }
   }
-  const details = skipped.map(({ model, reason }) => `${model}: ${reason}`).join(" ");
-  throw new ModelError(details ? `No model in your Auto list could answer. ${details}` : "Auto has no models to ask. Add some in Settings.");
+  throw reasons.length ? told(ModelError, "No model in your Auto list could answer. {reasons}", { reasons })
+    : told(ModelError, "Auto has no models to ask. Add some in Settings.");
 }
 
 /** Answers a chat message with the chosen model, or with Auto's pick, and records every call. */

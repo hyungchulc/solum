@@ -7,13 +7,13 @@ import {
   answerChat, answerFromRecords, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   checkSignIn, Conversations,
   detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
-  getDefaultChannelAdapters, getSettings, Harness, isDashboardRequest, isDay, isPluginKind, MemoryHub, migrateRepriseExport, MODEL_TASKS,
-  ModelError, moveOldSettings, Notices, OneDb, readManifest, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
+  getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, isDay, isPluginKind, MemoryHub, migrateRepriseExport, MODEL_TASKS,
+  ModelError, moveOldSettings, Notices, OneDb, readManifest, reasonOf, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
   SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, StaleRecordError, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS,
-  updateSettings, UsageLog, validateSettingsPatch, VectorIndex, type AnswerMessage, type AttachmentMeta, type EarlierMessage, type ExclusionRules,
+  textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type EarlierMessage, type ExclusionRules,
   type ExecutionGateRequest,
-  type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type SettingsPatch, type SolumSettings,
+  type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type SettingsPatch, type SolumSettings, type SolumText,
   type UpdateRecordInput,
 } from "@solum/core";
 import { handleMcpRequest, mcpParseError } from "./mcp.js";
@@ -67,6 +67,11 @@ class HttpError extends Error {
     super(message);
   }
 }
+
+const refuse = (status: number, key: SolumText["key"], params?: SolumText["params"]) => {
+  const text = { key, ...(params && { params }) };
+  return withText(new HttpError(status, inEnglish(text)), text);
+};
 
 const endpointUrl = (port: number) => `http://127.0.0.1:${port}/mcp`;
 
@@ -249,7 +254,7 @@ async function memoryStatus(ctx: SolumContext) {
     });
     if (found && memoryHub.changes === before) return found;
   }
-  throw new HttpError(409, "The memories are being connected at the moment. Try again.");
+  throw refuse(409, "The memories are being connected at the moment. Try again.");
 }
 
 const channelStatus = ({ channels }: SolumContext) =>
@@ -425,7 +430,7 @@ async function attachedImage({ ctx, params }: RouteCall) {
   const file = found(ctx.db.listAttachments().find(({ id }) => id === params[0]), "Attachment");
   // The file can be another one than at the upload, so what is opened now decides. It reads one byte more than allowed at most.
   const handle = await open(path.join(ctx.workspaceDir, file.relativePath)).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT") throw new HttpError(404, "The file of this picture is missing.");
+    if (error.code === "ENOENT") throw refuse(404, "The file of this picture is missing.");
     throw error;
   });
   let bytes: Buffer;
@@ -433,13 +438,13 @@ async function attachedImage({ ctx, params }: RouteCall) {
     const { size } = await handle.stat();
     const room = Buffer.alloc(Math.min(size, MAX_IMAGE_BYTES) + 1);
     const { bytesRead } = await handle.read(room, 0, room.length, 0);
-    if (size > MAX_IMAGE_BYTES || bytesRead > MAX_IMAGE_BYTES) throw new HttpError(415, "This picture is too large to show.");
+    if (size > MAX_IMAGE_BYTES || bytesRead > MAX_IMAGE_BYTES) throw refuse(415, "This picture is too large to show.");
     bytes = room.subarray(0, bytesRead);
   } finally {
     await handle.close();
   }
   const type = IMAGES.find(([, matches]) => matches(bytes))?.[0];
-  if (!type) throw new HttpError(415, "This file is not a picture that Solum can show.");
+  if (!type) throw refuse(415, "This file is not a picture that Solum can show.");
   return { dataUrl: `data:${type};base64,${bytes.toString("base64")}` };
 }
 
@@ -587,7 +592,7 @@ async function chat({ ctx, body, signal }: RouteCall) {
   const conversation = conversations.add(conversationId, {
     message, reply, modelId, modelUsed, routing, rules, onDevice, context: contextSnippets, files: files.map(({ id, name }) => ({ id, name })),
   });
-  if (!conversation) throw new HttpError(409, "This chat was deleted while Solum was answering.");
+  if (!conversation) throw refuse(409, "This chat was deleted while Solum was answering.");
   if (!generatedDashboard) return { reply, modelUsed, usage, routing, rules, contextSnippets, conversation };
   const saved = ctx.db.createDashboard(generatedDashboard);
   return {
@@ -612,7 +617,7 @@ async function answerMessage(ctx: SolumContext, { text }: Parameters<AnswerMessa
     return { reply: (await answerQuestion(ctx, { message: text }, signal)).reply };
   } catch (error) {
     if (!(error instanceof ModelError) || signal.aborted) throw error;
-    return { reply: notices.failed, problem: `A message got no answer. ${error.message}` };
+    return { reply: notices.failed, problem: { key: "A message got no answer. {reason}", params: { reason: reasonOf(error) } } };
   }
 }
 
@@ -663,7 +668,7 @@ async function addPlugin({ ctx, body }: RouteCall) {
   const reload = optString(body, "reload");
   // The user agreed to the code in the folder that they saw, for the plugin that they saw.
   if (reload !== undefined && (reload !== `custom:${id}` || storedPlugins(ctx.db)[id] !== dirPath)) {
-    throw new HttpError(409, "Nothing was run. This plugin or its folder has changed since you saw it. Check the folder and try again.");
+    throw refuse(409, "Nothing was run. This plugin or its folder has changed since you saw it. Check the folder and try again.");
   }
   authorizeUserAction(ctx, "settings_change", `memory plugin ${id} in ${dirPath}`);
   // Whatever the plugin's code throws is for the user to see, not an error of Solum.
@@ -685,7 +690,7 @@ function removePlugin({ ctx, params }: RouteCall) {
 
 function channelLogin({ ctx, params, body }: RouteCall) {
   const id = params[0]!;
-  if (!ctx.channels.isAvailable(id)) throw new HttpError(404, "Solum cannot use this messenger yet.");
+  if (!ctx.channels.isAvailable(id)) throw refuse(404, "Solum cannot use this messenger yet.");
   return { id, login: { url: reqString(body, "url"), password: reqString(body, "password") } };
 }
 
@@ -765,7 +770,7 @@ async function recentMemory({ ctx, query, signal }: RouteCall) {
   memoryHub.requireReachable();
   const memory = memoryHub.active, instance = reqString(query, "instance");
   const check = () => {
-    if (memoryHub.instance() !== instance) throw new HttpError(409, "Another memory is in use now, or it was connected again. Nothing is shown from it yet.");
+    if (memoryHub.instance() !== instance) throw refuse(409, "Another memory is in use now, or it was connected again. Nothing is shown from it yet.");
   };
   check();
   const day = (key: string) => {
@@ -920,7 +925,7 @@ function askRecords({ ctx, body, signal }: RouteCall) {
   // The app says before a question which model gets the records. The default can change after it has said so.
   const announced = optString(body, "announcedDefault");
   if (!picked && announced && announced !== defaultModel) {
-    throw new HttpError(409, `Nothing was sent. The default model of this workspace is now "${defaultModel}". Check where your records would go and ask again.`);
+    throw refuse(409, "Nothing was sent. The default model of this workspace is now \"{model}\". Check where your records would go and ask again.", { model: defaultModel });
   }
   return answerFromRecords(ctx.db, {
     question: reqString(body, "question"),
@@ -1090,7 +1095,7 @@ async function readBody(req: http.IncomingMessage): Promise<string> {
     if (size <= MAX_BODY_BYTES) chunks.push(chunk);
     else chunks.length = 0;
   }
-  if (size > MAX_BODY_BYTES) throw new HttpError(413, "Request body is too large.");
+  if (size > MAX_BODY_BYTES) throw refuse(413, "Request body is too large.");
   return Buffer.concat(chunks).toString("utf8");
 }
 
@@ -1204,7 +1209,8 @@ export function createSolumServer(ctx: SolumContext): http.Server {
       if (status === 500) console.error(error);
       const missingFile = (error as NodeJS.ErrnoException)?.code === "ENOENT";
       const message = status === 500 ? "Internal error." : missingFile ? "Not found." : (error as Error).message;
-      send(res, status, { error: message, ...(error instanceof StaleRecordError && { record: error.record }) });
+      const text = status === 500 || missingFile ? undefined : textOf(error);
+      send(res, status, { error: message, ...(text && { text }), ...(error instanceof StaleRecordError && { record: error.record }) });
     });
   });
   // Port 0 is resolved only once the server is listening.

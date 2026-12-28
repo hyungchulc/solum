@@ -11,6 +11,7 @@ import { DEFAULT_SOLUM_SETTINGS, getSettings } from "../settings/settings.js";
 import type { MemoryExportEntry, ProvenanceTag, SchedulerJob, SchedulerOwner, SchedulerRunRecord } from "../types.js";
 import { nextSlot, parseCron, previousSlot } from "./cron.js";
 import { lockJob } from "./jobLock.js";
+import { told } from "../texts.js";
 
 type Row = Record<string, unknown>;
 type Result = Pick<SchedulerRunRecord, "metrics" | "summary">;
@@ -187,7 +188,7 @@ export class SchedulerEngine {
   /** Changes a job while nobody runs it, in this process or another. */
   private edit(id: string, change: (job: SchedulerJob) => SchedulerJob) {
     const unlock = lockJob(this.db, id);
-    if (!unlock) throw new Error("Job is already running");
+    if (!unlock) throw told(Error, "Job is already running");
     try {
       return this.db.transaction(() => {
         const job = this.find(id);
@@ -222,7 +223,7 @@ export class SchedulerEngine {
   async toggleJob(id: string, enabled?: boolean) {
     return this.edit(id, (job) => {
       const next = { ...job, enabled: enabled ?? !job.enabled };
-      if (next.enabled && next.owner === "disabled") throw new Error("Assign an owner before enabling the job");
+      if (next.enabled && next.owner === "disabled") throw told(Error, "Assign an owner before enabling the job");
       return next;
     });
   }
@@ -326,7 +327,7 @@ export class SchedulerEngine {
 
   async runJobNow(jobId: string, hub: MemoryHub): Promise<SchedulerRunRecord> {
     const unlock = lockJob(this.db, jobId);
-    if (!unlock) throw new Error("Job is already running");
+    if (!unlock) throw told(Error, "Job is already running");
     try {
       return await this.run(jobId, hub);
     } finally {
@@ -341,7 +342,10 @@ export class SchedulerEngine {
     if (!days) return null;
     const { captures, kept, filesLeft, stopped } = await new CaptureStorage(this.db).clean(days, new Date(), keepDays);
     return {
-      summary: `Removed ${captures} captures older than ${days} days${kept ? ` and kept ${kept} that are bookmarked or in use` : ""}.${stopped ? " Stopped, because you chose to keep them all." : ""}${filesLeft ? ` ${filesLeft} of their files could not be removed yet.` : ""}`,
+      summary: [
+        `Removed ${captures} captures older than ${days} days.`, kept && `Kept ${kept} that are bookmarked or in use.`,
+        stopped && "Stopped, because you chose to keep them all.", filesLeft && `${filesLeft} of their files could not be removed yet.`,
+      ].filter(Boolean).join("\n"),
       metrics: { capturesRemoved: captures, capturesKept: kept, ...(filesLeft && { filesLeft }) },
     };
   }
@@ -358,7 +362,7 @@ export class SchedulerEngine {
   private async run(jobId: string, hub: MemoryHub): Promise<SchedulerRunRecord> {
     const job = this.find(jobId);
     if (!job) throw new Error("Unknown scheduler job: " + jobId);
-    if (!isScheduled(job)) throw new Error("Job is disabled or has an external owner");
+    if (!isScheduled(job)) throw told(Error, "Job is disabled or has an external owner");
     const startedAt = new Date().toISOString();
     let result: Result;
     let status: SchedulerRunRecord["status"] = "ok";
@@ -366,13 +370,13 @@ export class SchedulerEngine {
       // First, because it does not depend on the memory being within reach.
       const cleanups = job.type === "nightly_maintenance" ? [await this.removeOldCaptures(), this.emptyOldTrash()].filter((done) => done !== null) : [];
       const removed = cleanups.length
-        ? { summary: cleanups.map(({ summary }) => summary).join(" "), metrics: Object.assign({}, ...cleanups.map(({ metrics }) => metrics)) as Result["metrics"] }
+        ? { summary: cleanups.map(({ summary }) => summary).join("\n"), metrics: Object.assign({}, ...cleanups.map(({ metrics }) => metrics)) as Result["metrics"] }
         : null;
       result = await execute(job, hub).catch((error: Error) => {
-        if (removed) error.message += ` ${removed.summary}`;
+        if (removed) error.message += `\n${removed.summary}`;
         throw error;
       });
-      if (removed) result = { summary: `${result.summary} ${removed.summary}`, metrics: { ...result.metrics, ...removed.metrics } };
+      if (removed) result = { summary: `${result.summary}\n${removed.summary}`, metrics: { ...result.metrics, ...removed.metrics } };
     } catch (error) {
       status = "error";
       result = { summary: error instanceof Error ? error.message : String(error), metrics: {} };

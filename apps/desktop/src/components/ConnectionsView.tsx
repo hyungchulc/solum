@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { ArrowUpFromLine, Monitor, Plug } from 'lucide-react'
 import { api, type Bootstrap, type McpServerCheck, type RepriseMigrationReport } from '../api'
 import { useI18n } from '../i18n'
+import { errorText } from '../i18n/said'
 import { ChannelCard } from './ChannelCard'
 import { CopyText, Disclosure, EmptyState, StatusPill, Toggle, errorMessage, useAction, type ViewProps } from './ui'
 
@@ -33,7 +34,7 @@ function GrokConfig({config}:{config:Bootstrap['grokBotMcpConfig']}) {
 }
 
 function McpServerCheckCard({defaultUrl}:{defaultUrl:string}) {
-  const {t} = useI18n()
+  const {t,locale} = useI18n()
   const [url,setUrl] = useState('')
   const [busy,setBusy] = useState(false)
   const [check,setCheck] = useState<McpServerCheck>()
@@ -72,7 +73,7 @@ function McpServerCheckCard({defaultUrl}:{defaultUrl:string}) {
         </ul> : <p className="muted">{t('The server lists no tools.')}</p>}
         {check.toolsTruncated && <p className="muted">{t('The server lists more tools than are shown.')}</p>}
       </Disclosure>
-    </div> : <p role="alert">{check.error ?? t('Could not reach the server.')}</p>)}
+    </div> : <p role="alert">{check.error ? errorText(check.error,check.errorText,locale) : t('Could not reach the server.')}</p>)}
   </article>
 }
 

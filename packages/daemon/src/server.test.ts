@@ -325,6 +325,12 @@ describe("records, uploads and dashboards", () => {
     });
     expect(created.evaluated.widgets[0].value).toBe(ctx.db.listRecords({ type: "task" }).length);
     expect((await call("POST", "/api/dashboards", { title: "Bad", widgets: [{ kind: "pie", title: "x" }] })).status).toBe(400);
+    // Only solumd says that Solum drew one, also for the same parts and titles.
+    const { generatedDashboard } = await ok("POST", "/api/chat", { message: "Make a dashboard", modelId: "solum-local" });
+    expect(generatedDashboard.drawnBySolum).toBe(true);
+    const copy = await ok("POST", "/api/dashboards", generatedDashboard);
+    expect(copy.dashboard).toMatchObject({ title: generatedDashboard.title, widgets: generatedDashboard.widgets });
+    expect(copy.dashboard).not.toHaveProperty("drawnBySolum");
     const all = await ok("GET", "/api/dashboards");
     expect(all.evaluated).toHaveLength(all.dashboards.length);
   });
@@ -345,6 +351,17 @@ describe("records, uploads and dashboards", () => {
     expect(built.evaluatedDashboard.dashboard.id).toBe(built.generatedDashboard.id);
     expect(built.evaluatedDashboard.widgets.length).toBeGreaterThan(0);
     expect(ctx.db.getDashboard(built.generatedDashboard.id)).toEqual(built.generatedDashboard);
+  });
+
+  it("sends the key of its own errors along, and none for anyone else's", async () => {
+    const { data, status } = await call("POST", "/api/scheduler/nightly_maintenance/schedule", { schedule: "99 * * * *" });
+    expect([status, data]).toEqual([400, {
+      error: 'Invalid schedule: "99" is not a valid minute.', text: { key: 'Invalid schedule: "{part}" is not a valid {field}.', params: { part: "99", field: "minute" } },
+    }]);
+    vi.spyOn(ctx.db, "listRecords").mockImplementationOnce(() => { throw new TypeError("The title must not be empty."); });
+    const foreign = await call("GET", "/api/records");
+    expect(foreign.data.error).toBe("The title must not be empty.");
+    expect(foreign.data).not.toHaveProperty("text");
   });
 
   it("says why a model could not answer instead of answering with another", async () => {
