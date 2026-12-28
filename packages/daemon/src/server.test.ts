@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -434,6 +434,53 @@ describe("settings", () => {
         repriseStatus: { config: { intervalSeconds: 44 } },
       });
     } finally {
+      other.db.close();
+      await rm(dirPath, { recursive: true, force: true });
+    }
+  });
+
+  it("adds, follows and removes a memory plugin, for the user alone", async () => {
+    const dirPath = await mkdtemp(path.join(os.tmpdir(), "solum-plugin-"));
+    const example = path.resolve(import.meta.dirname, "../../../examples/memory-plugin");
+    const other = await createSolumContext({ workspaceDir, port: 0 });
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const kind = "custom:one-file";
+    try {
+      expect((await call("PATCH", "/api/settings", { memory: { activeSystem: kind } })).status).toBe(400);
+      expect((await call("POST", "/api/memory/plugins", { dirPath })).status).toBe(400);
+      await cp(example, dirPath, { recursive: true });
+      await writeFile(path.join(dirPath, "index.mjs"), 'export default () => { throw new Error("no database") }');
+      expect(await call("POST", "/api/memory/plugins", { dirPath })).toMatchObject({ status: 400, data: { error: expect.stringContaining("no database") } });
+      await cp(example, dirPath, { recursive: true });
+      expect(await ok("POST", "/api/memory/plugins", { dirPath })).toMatchObject({ kind, status: { name: "One file", fileCount: 0 } });
+      expect((await ok("GET", "/api/memory/plugins")).plugins).toEqual([{ kind, dirPath }]);
+      await ok("POST", "/api/memory/migrate", { from: "memory-forest", to: kind });
+      await ok("PATCH", "/api/settings", { memory: { activeSystem: kind } });
+      expect((await call("DELETE", "/api/memory/plugins/one-file")).status).toBe(409);
+
+      // An agent's own process uses the same pages, and only proposes.
+      const propose = async () => (await handleMcpRequest({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {
+        name: "memory_propose_write", arguments: { path: "02-ltm/a.md", layer: "ltm", content: "# A" },
+      } }, other, "stdio") as { result: { isError: boolean } }).result;
+      expect((await propose()).isError).toBe(false);
+      const { proposals } = await ok("GET", "/api/memory/status");
+      expect(proposals).toHaveLength(1);
+      await ok("POST", "/api/memory/commit", { proposalId: proposals[0].id });
+      expect((await other.memoryHub.read("02-ltm/a.md")).content).toContain("# A");
+
+      // Nothing else takes its place while it cannot be loaded.
+      await rename(path.join(dirPath, "solum-memory.json"), path.join(dirPath, "gone.json"));
+      const started = await createSolumContext({ workspaceDir, port: 0 });
+      expect(await started.memoryHub.status()).toMatchObject({ kind, unavailableDir: dirPath, fileCount: 0 });
+      started.db.close();
+
+      await ok("POST", "/api/memory/switch", { kind: "memory-forest" });
+      await ok("DELETE", "/api/memory/plugins/one-file");
+      expect((await ok("GET", "/api/memory/status")).statuses.map((status: { kind: string }) => status.kind)).toEqual(["memory-forest", "llm-wiki"]);
+      expect((await call("DELETE", "/api/memory/plugins/one-file")).status).toBe(404);
+      expect(ctx.db.listAudit().filter(({ target }) => target.includes("memory plugin one-file"))).toHaveLength(4);
+    } finally {
+      log.mockRestore();
       other.db.close();
       await rm(dirPath, { recursive: true, force: true });
     }

@@ -5,11 +5,12 @@ import os from "node:os";
 import path from "node:path";
 import {
   answerChat, assertExecutionAllowed, AUTO_MODEL, detectAvailableModels, evaluateExecutionGate,
-  generateGrokBotMcpConfig, getDefaultAgentServices, getDefaultChannelAdapters, getSettings, Harness, MemoryHub,
-  migrateRepriseExport, ModelError, moveOldSettings, OneDb, RecordSearch, RepriseCaptureController, resetSettings,
-  resolveModels, SchedulerEngine, SETTINGS_SECTIONS, settingsToExclusionRules, TRUSTED_PROVENANCE_TAGS,
-  UNTRUSTED_PROVENANCE_TAGS, updateSettings, UsageLog, type ExclusionRules, type ExecutionGateRequest,
-  type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type SettingsPatch, type UpdateRecordInput,
+  generateGrokBotMcpConfig, getDefaultAgentServices, getDefaultChannelAdapters, getSettings, Harness, isPluginKind,
+  MemoryHub, migrateRepriseExport, ModelError, moveOldSettings, OneDb, readManifest, RecordSearch,
+  RepriseCaptureController, resetSettings, resolveModels, SchedulerEngine, SETTINGS_SECTIONS,
+  settingsToExclusionRules, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, updateSettings, UsageLog,
+  validateSettingsPatch, type ExclusionRules, type ExecutionGateRequest, type MemorySystemKind,
+  type ModelProviderInfo, type ProtectedActionType, type SettingsPatch, type UpdateRecordInput,
 } from "@solum/core";
 import { handleMcpRequest, mcpParseError } from "./mcp.js";
 import {
@@ -38,7 +39,8 @@ const MAX_BODY_BYTES = 100 * 1024 * 1024;
 const ATTACHMENT_EXCERPT_BYTES = 2000;
 const UI_ACTOR = "desktop_ui";
 
-const MEMORY_KINDS: readonly MemorySystemKind[] = ["memory-forest", "llm-wiki"];
+/** The systems that can use a folder the user connects. */
+const FOLDER_KINDS: readonly MemorySystemKind[] = ["memory-forest", "llm-wiki"];
 const ATTACHMENT_KINDS = ["file", "image", "folder"] as const;
 const PROTECTED_ACTIONS: readonly ProtectedActionType[] = [
   "send_message", "send_email", "http_post", "shell_exec", "delete_record", "memory_commit_upper", "vm_command",
@@ -47,6 +49,8 @@ const PROTECTED_ACTIONS: readonly ProtectedActionType[] = [
 const PROVENANCE_TAGS = [...TRUSTED_PROVENANCE_TAGS, ...UNTRUSTED_PROVENANCE_TAGS];
 
 const MEMORY_DIRS_KEY = "memory.connectedDirs";
+/** Plugin folders by plugin id. */
+const MEMORY_PLUGINS_KEY = "memory.plugins";
 
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const APP_ORIGINS = new Set(["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"]);
@@ -88,9 +92,10 @@ export async function createSolumContext(
 const exclusionRules = (db: OneDb) => settingsToExclusionRules(getSettings(db));
 
 function settingsFollower(db: OneDb, hub: MemoryHub, capture: RepriseCaptureController): () => Promise<void> {
+  const failedPlugins = new Map<MemorySystemKind, number>();
   const follow = async () => {
     const stored = db.getSetting<Partial<Record<MemorySystemKind, string>>>(MEMORY_DIRS_KEY) ?? {};
-    for (const kind of MEMORY_KINDS) {
+    for (const kind of FOLDER_KINDS) {
       const dir = stored[kind];
       if (!dir) continue;
       const away = hub.unavailableDir(kind);
@@ -105,13 +110,39 @@ function settingsFollower(db: OneDb, hub: MemoryHub, capture: RepriseCaptureCont
         await hub.markUnavailable(kind, dir);
       }
     }
+    await followPlugins(db, hub, failedPlugins);
     const { memory, connections } = getSettings(db);
+    // Such as after the plugin was removed by hand. Nothing else may take its place without the user knowing.
+    if (!hub.kinds.includes(memory.activeSystem)) await hub.markUnavailable(memory.activeSystem, memory.activeSystem);
     if (hub.activeKind !== memory.activeSystem) await hub.switchSystem(memory.activeSystem);
     capture.updateConfig({ enabled: connections.repriseCaptureEnabled, intervalSeconds: connections.captureIntervalSec });
   };
   // One at a time, so nobody works with a folder that is still being connected.
   let last: Promise<void> = Promise.resolve();
   return () => (last = last.catch(() => {}).then(follow));
+}
+
+const storedPlugins = (db: OneDb) => db.getSetting<Record<string, string>>(MEMORY_PLUGINS_KEY) ?? {};
+
+/** Loading can be slow, and this runs before every request. */
+const PLUGIN_RETRY_MS = 30_000;
+
+async function followPlugins(db: OneDb, hub: MemoryHub, failedAt: Map<MemorySystemKind, number>) {
+  const stored = new Map(Object.entries(storedPlugins(db)).map(([id, dir]) => [`custom:${id}` as MemorySystemKind, dir]));
+  for (const [kind, dir] of stored) {
+    const away = hub.unavailableDir(kind);
+    if (!away && hub.pluginDir(kind) === dir) continue;
+    if (away === dir && Date.now() - (failedAt.get(kind) ?? 0) < PLUGIN_RETRY_MS) continue;
+    try {
+      if ((await hub.usePlugin(dir)) !== kind) throw new Error("its id has changed");
+    } catch (error) {
+      failedAt.set(kind, Date.now());
+      if (away === dir) continue;
+      console.error(`The memory plugin in ${dir} cannot be used: ${(error as Error).message}`);
+      await hub.markUnavailable(kind, dir);
+    }
+  }
+  for (const kind of hub.kinds) if (isPluginKind(kind) && !stored.has(kind) && kind !== hub.activeKind) hub.removePlugin(kind);
 }
 
 async function requireDirectory(dir: string) {
@@ -155,8 +186,12 @@ const listDashboards = ({ db }: SolumContext) => {
 
 const memoryStatus = async ({ memoryHub }: SolumContext) => ({
   active: memoryHub.activeKind,
-  statuses: await Promise.all(MEMORY_KINDS.map((kind) => memoryHub.getAdapter(kind).status())),
-  proposals: await memoryHub.listProposals(),
+  statuses: await Promise.all(memoryHub.kinds.map((kind) => memoryHub.getAdapter(kind).status())),
+  // A failing plugin says so in its status. The user still needs the rest of the app to switch away from it.
+  proposals: await memoryHub.listProposals().catch((error) => {
+    if (isPluginKind(memoryHub.activeKind)) return [];
+    throw error;
+  }),
 });
 
 const schedulerStatus = async ({ scheduler }: SolumContext) => ({
@@ -350,6 +385,8 @@ async function chat({ ctx, body, signal }: RouteCall) {
 }
 
 async function changeSettings({ ctx, body }: RouteCall) {
+  const active = validateSettingsPatch(body).memory?.activeSystem;
+  if (active) requireKind(ctx, active);
   const settings = updateSettings(ctx.db, body);
   await ctx.followSettings();
   return { settings };
@@ -371,15 +408,46 @@ function changeExclusions({ ctx, body }: RouteCall) {
   return { exclusionRules: exclusionRules(ctx.db) };
 }
 
+function requireKind({ memoryHub }: SolumContext, kind: string) {
+  if (!memoryHub.kinds.some((known) => known === kind)) throw new InputError(`There is no memory system "${kind}". Add its plugin first.`);
+}
+
+function listPlugins({ ctx }: RouteCall) {
+  return { plugins: Object.entries(storedPlugins(ctx.db)).map(([id, dirPath]) => ({ kind: `custom:${id}`, dirPath })) };
+}
+
+/** Adding a plugin runs its code with the user's own rights, so only the user can do it and it is audited. */
+async function addPlugin({ ctx, body }: RouteCall) {
+  const dirPath = reqString(body, "dirPath");
+  await requireDirectory(dirPath);
+  const { id } = await readManifest(dirPath);
+  authorizeUserAction(ctx, "settings_change", `memory plugin ${id} in ${dirPath}`);
+  // Whatever the plugin's code throws is for the user to see, not an error of Solum.
+  const kind = await ctx.memoryHub.usePlugin(dirPath).catch((error: Error) => {
+    throw new InputError(`The plugin could not be loaded: ${error?.message ?? error}`);
+  });
+  ctx.db.transaction(() => ctx.db.setSetting(MEMORY_PLUGINS_KEY, { ...storedPlugins(ctx.db), [id]: dirPath }));
+  return { kind, status: await ctx.memoryHub.getAdapter(kind).status() };
+}
+
+function removePlugin({ ctx, params }: RouteCall) {
+  const { [params[0]!]: dirPath, ...others } = storedPlugins(ctx.db);
+  found(dirPath, "Memory plugin");
+  authorizeUserAction(ctx, "settings_change", `remove memory plugin ${params[0]!}`);
+  ctx.memoryHub.removePlugin(`custom:${params[0]!}`);
+  ctx.db.setSetting(MEMORY_PLUGINS_KEY, others);
+  return { removed: `custom:${params[0]!}` };
+}
+
 async function switchMemory({ ctx, body }: RouteCall) {
-  const kind = reqEnum(body, "kind", MEMORY_KINDS);
+  const kind = reqEnum(body, "kind", ctx.memoryHub.kinds);
   updateSettings(ctx.db, { memory: { activeSystem: kind } });
   await ctx.followSettings();
   return { active: kind, status: await ctx.memoryHub.getAdapter(kind).status() };
 }
 
 async function connectMemory({ ctx, body }: RouteCall) {
-  const kind = reqEnum(body, "kind", MEMORY_KINDS);
+  const kind = reqEnum(body, "kind", FOLDER_KINDS);
   const dirPath = reqString(body, "dirPath");
   await requireDirectory(dirPath);
   const status = await ctx.memoryHub.connectExisting(kind, dirPath);
@@ -389,8 +457,8 @@ async function connectMemory({ ctx, body }: RouteCall) {
 }
 
 function migrateMemory({ ctx, body }: RouteCall) {
-  const from = reqEnum(body, "from", MEMORY_KINDS);
-  const to = reqEnum(body, "to", MEMORY_KINDS);
+  const from = reqEnum(body, "from", ctx.memoryHub.kinds);
+  const to = reqEnum(body, "to", ctx.memoryHub.kinds);
   if (from === to) throw new InputError("Choose a different destination memory system.");
   return ctx.memoryHub.migrate(from, to, UI_ACTOR);
 }
@@ -552,6 +620,9 @@ const ROUTES: Route[] = [
       limit: optCount(query, "limit"),
     }),
   })),
+  route("GET", "/api/memory/plugins", listPlugins),
+  route("POST", "/api/memory/plugins", addPlugin),
+  route("DELETE", "/api/memory/plugins/:id", removePlugin),
   route("POST", "/api/memory/switch", switchMemory),
   route("POST", "/api/memory/connect", connectMemory),
   route("POST", "/api/memory/migrate", migrateMemory),
@@ -611,7 +682,7 @@ function errorStatus(error: unknown): number {
   if ("code" in error || error instanceof SyntaxError) return 500;
   // Core reports expected failures as plain errors, so the message is the only signal.
   if (error.message.startsWith("Denied:")) return 403;
-  if (/^(Stale|Page changed|No pending|Job is|The connected memory folder)/.test(error.message)) return 409;
+  if (/^(Stale|Page changed|No pending|Job is|The connected memory folder|This memory is in use)/.test(error.message)) return 409;
   return 400;
 }
 

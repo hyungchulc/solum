@@ -67,7 +67,6 @@ const CHOICES: Record<string, readonly string[]> = {
   "models.routingMode": ["auto", "manual"],
   "models.openaiAuthMode": ["codex-cli", "chatgpt-oauth"],
   "models.reasoningEffort": ["low", "medium", "high"],
-  "memory.activeSystem": ["memory-forest", "llm-wiki"],
   "privacy.gateStrictness": ["strict", "standard"],
   "advanced.logLevel": ["error", "warn", "info", "debug"],
 };
@@ -106,6 +105,9 @@ function parse(path: string, value: unknown, fallback: unknown): unknown {
   if (typeof value === "string") {
     const allowed = CHOICES[path];
     if (allowed && !allowed.includes(value)) throw new TypeError(`${path} must be one of: ${allowed.join(", ")}.`);
+    if (path === "memory.activeSystem" && !/^(memory-forest|llm-wiki|custom:[a-z0-9-]+)$/.test(value)) {
+      throw new TypeError(`${path} must be memory-forest, llm-wiki or custom: and the id of a memory plugin.`);
+    }
     // An empty text is only an answer where the default is empty too.
     if (fallback && !value.trim()) throw new TypeError(`${path} must not be empty.`);
     return value.trim();
