@@ -4,7 +4,7 @@ import { dirname, extname, join, resolve } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { DEFAULT_SOLUM_SETTINGS, SETTINGS_SECTIONS, mergeSettings, settingsToExclusionRules, validateSettingsPatch } from "../settings/settings.js";
 import type {
-  SettingsPatch, SettingsSection, SolumSettings,
+  SettingsPatch, SettingsSection, SolumSettings, ModelUsageEntry, RoutingDecisionRecord,
   AttachmentMeta,
   DashboardWidgetSpec,
   ExclusionRules,
@@ -109,6 +109,21 @@ const UPLOADS_DIR = "uploads";
 const EXCLUSION_RULES_KEY = "security.exclusionRules";
 
 const SCHEMA = `
+CREATE TABLE IF NOT EXISTS model_usage (
+  id TEXT PRIMARY KEY, provider_id TEXT NOT NULL, model_name TEXT NOT NULL, task_category TEXT NOT NULL,
+  input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL, cost_usd REAL NOT NULL,
+  provenance TEXT NOT NULL, latency_ms INTEGER NOT NULL, status TEXT NOT NULL, error_note TEXT, created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_model_usage_created ON model_usage(created_at, provider_id);
+CREATE TABLE IF NOT EXISTS routing_decisions (
+  id TEXT PRIMARY KEY, task_category TEXT NOT NULL, routing_mode TEXT NOT NULL, requested_provider TEXT,
+  selected_provider TEXT NOT NULL, fallback_from TEXT, reason TEXT NOT NULL, candidates_json TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_routing_decisions_created ON routing_decisions(created_at);
+CREATE TABLE IF NOT EXISTS provider_cooldowns (
+  provider_id TEXT PRIMARY KEY, cooldown_until TEXT NOT NULL, reason TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS records (
   id TEXT PRIMARY KEY,
   type TEXT NOT NULL,
@@ -322,6 +337,65 @@ export class OneDb {
 
   close(): void {
     this.sqlite.close();
+  }
+
+  recordModelUsage(input: Omit<ModelUsageEntry, "id" | "createdAt"> & Partial<Pick<ModelUsageEntry, "id" | "createdAt">>): ModelUsageEntry {
+    const entry = { ...input, id: input.id ?? randomUUID(), createdAt: input.createdAt ?? new Date().toISOString() };
+    for (const key of ["inputTokens", "outputTokens", "costUsd", "latencyMs"] as const) {
+      if (!Number.isFinite(entry[key]) || entry[key] < 0) throw new TypeError(`${key} must be non-negative and finite.`);
+    }
+    this.sqlite.prepare(`INSERT INTO model_usage VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      entry.id, entry.providerId, entry.modelName, entry.taskCategory, entry.inputTokens, entry.outputTokens,
+      entry.costUsd, entry.provenance, entry.latencyMs, entry.status, entry.errorNote ?? null, entry.createdAt,
+    );
+    return entry;
+  }
+
+  listModelUsage(options: { providerId?: string; since?: string; until?: string; limit?: number } = {}): ModelUsageEntry[] {
+    const clauses: string[] = [], params: SQLInputValue[] = [];
+    for (const [column, operator, value] of [["provider_id", "=", options.providerId], ["created_at", ">=", options.since], ["created_at", "<=", options.until]]) {
+      if (value !== undefined) { clauses.push(`${column} ${operator} ?`); params.push(value); }
+    }
+    return this.sqlite.prepare(`SELECT id, provider_id AS providerId, model_name AS modelName, task_category AS taskCategory,
+      input_tokens AS inputTokens, output_tokens AS outputTokens, cost_usd AS costUsd, provenance, latency_ms AS latencyMs,
+      status, error_note AS errorNote, created_at AS createdAt FROM model_usage
+      ${clauses.length ? "WHERE " + clauses.join(" AND ") : ""} ORDER BY created_at DESC, rowid DESC LIMIT ?`)
+      .all(...params, limitParam(options.limit)).map(row => ({ ...row, errorNote: row.errorNote ?? undefined })) as unknown as ModelUsageEntry[];
+  }
+
+  recordRoutingDecision(input: Omit<RoutingDecisionRecord, "id" | "createdAt"> & Partial<Pick<RoutingDecisionRecord, "id" | "createdAt">>): RoutingDecisionRecord {
+    const entry = { ...input, id: input.id ?? randomUUID(), createdAt: input.createdAt ?? new Date().toISOString() };
+    this.sqlite.prepare(`INSERT INTO routing_decisions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      entry.id, entry.taskCategory, entry.routingMode, entry.requestedProvider ?? null, entry.selectedProvider,
+      entry.fallbackFrom ?? null, entry.reason, JSON.stringify(entry.candidates), entry.createdAt,
+    );
+    return entry;
+  }
+
+  listRoutingDecisions(limit?: number): RoutingDecisionRecord[] {
+    return this.sqlite.prepare(`SELECT id, task_category AS taskCategory, routing_mode AS routingMode,
+      requested_provider AS requestedProvider, selected_provider AS selectedProvider, fallback_from AS fallbackFrom,
+      reason, candidates_json AS candidates, created_at AS createdAt FROM routing_decisions
+      ORDER BY created_at DESC, rowid DESC LIMIT ?`).all(limitParam(limit)).map(row => ({
+        ...row, requestedProvider: row.requestedProvider ?? undefined, fallbackFrom: row.fallbackFrom ?? undefined,
+        candidates: JSON.parse(String(row.candidates)),
+      })) as unknown as RoutingDecisionRecord[];
+  }
+
+  setProviderCooldown(providerId: string, cooldownUntil: string, reason: string): void {
+    if (!Number.isFinite(Date.parse(cooldownUntil))) throw new TypeError("Invalid cooldown date.");
+    this.sqlite.prepare(`INSERT INTO provider_cooldowns VALUES (?, ?, ?, ?)
+      ON CONFLICT(provider_id) DO UPDATE SET cooldown_until=excluded.cooldown_until, reason=excluded.reason, updated_at=excluded.updated_at`)
+      .run(providerId, new Date(cooldownUntil).toISOString(), reason, new Date().toISOString());
+  }
+
+  clearProviderCooldown(providerId: string): void {
+    this.sqlite.prepare("DELETE FROM provider_cooldowns WHERE provider_id = ?").run(providerId);
+  }
+
+  listProviderCooldowns(nowIso = new Date().toISOString()): { providerId: string; cooldownUntil: string; reason: string; updatedAt: string }[] {
+    return this.sqlite.prepare(`SELECT provider_id AS providerId, cooldown_until AS cooldownUntil, reason, updated_at AS updatedAt
+      FROM provider_cooldowns WHERE cooldown_until > ? ORDER BY provider_id`).all(nowIso) as unknown as { providerId: string; cooldownUntil: string; reason: string; updatedAt: string }[];
   }
 
   // Records

@@ -1,3 +1,4 @@
+import { executeCliModel, type CliMetrics } from "./cliExecutor.js";
 import { randomUUID } from "node:crypto";
 import { access, constants, stat } from "node:fs/promises";
 import { delimiter, join } from "node:path";
@@ -59,9 +60,11 @@ function dashboard(prompt: string): LiveDashboardSpec {
 export async function generateAssistantReply(input: {
   message: string;
   modelId: string;
+  cwd?: string;
   contextSnippets: string[];
   recordStats: { total: number; tasks: number; projects: number; events: number };
-}): Promise<{ reply: string; modelUsed: string; generatedDashboard?: LiveDashboardSpec }> {
+}): Promise<{ reply: string; modelUsed: string; generatedDashboard?: LiveDashboardSpec; metrics?: CliMetrics }> {
+  if (input.modelId !== "solum-local") return executeCliModel({ providerId: input.modelId, message: input.message, contextSnippets: input.contextSnippets, cwd: input.cwd });
   const { message, contextSnippets, recordStats } = input;
   const modelUsed = "solum-local";
   if (/dashboard|대시보드|overview|tracker/i.test(message)) {

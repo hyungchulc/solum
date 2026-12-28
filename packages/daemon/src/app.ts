@@ -3,6 +3,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import {
+  buildUsageDashboardSnapshot, buildCompactUsageSummary, selectModelRoute, ModelExecutionError,
   SETTINGS_SECTIONS, validateSettingsPatch, evaluateIngestFilter, type SolumSettings,
   assertExecutionAllowed, detectAvailableModels, evaluateExecutionGate, generateAssistantReply,
   generateGrokBotMcpConfig, getDefaultAgentServices, getDefaultChannelAdapters, MemoryHub, migrateRepriseExport,
@@ -24,6 +25,8 @@ export interface SolumContext {
   repriseCapture: RepriseCaptureController;
   port: number;
   mcpEndpointUrl: string;
+  detectModels: typeof detectAvailableModels;
+  generateReply: typeof generateAssistantReply;
 }
 
 const VERSION = "0.1.0";
@@ -73,7 +76,7 @@ export async function createSolumContext(
       getRules: () => db.getExclusionRules(),
       config: { enabled: db.getSettings().connections.repriseCaptureEnabled, intervalSeconds: db.getSettings().connections.captureIntervalSec },
     });
-    return { workspaceDir, db, memoryHub, scheduler, repriseCapture, port, mcpEndpointUrl: endpointUrl(port) };
+    return { workspaceDir, db, memoryHub, scheduler, repriseCapture, port, mcpEndpointUrl: endpointUrl(port), detectModels: detectAvailableModels, generateReply: generateAssistantReply };
   } catch (error) {
     db.close();
     throw error;
@@ -157,12 +160,14 @@ const securityStatus = ({ db }: SolumContext) => ({
 async function bootstrap({ ctx }: RouteCall) {
   const { dashboards, evaluated } = listDashboards(ctx);
   const [models, memory, schedule] = await Promise.all([
-    detectAvailableModels(), memoryStatus(ctx), schedulerStatus(ctx),
+    ctx.detectModels(), memoryStatus(ctx), schedulerStatus(ctx),
   ]);
+  const settings = ctx.db.getSettings();
   return {
     workspaceDir: ctx.workspaceDir,
-    settings: ctx.db.getSettings(),
+    settings,
     models,
+    usageSummary: buildCompactUsageSummary(buildUsageDashboardSnapshot({ db: ctx.db, settings, providers: models }), settings),
     records: ctx.db.listRecords(),
     dashboards,
     evaluatedDashboards: evaluated,
@@ -276,19 +281,58 @@ async function chat({ ctx, body }: RouteCall) {
   const contextSnippets = [...attached, ...hits.map((hit) => hit.excerpt).filter(Boolean)];
   const records = ctx.db.listRecords();
   const total = (type: string) => records.filter((record) => record.type === type).length;
-  const { reply, modelUsed, generatedDashboard } = await generateAssistantReply({
-    message,
-    modelId: optString(body, "modelId") || "solum-local",
-    contextSnippets,
-    recordStats: { total: records.length, tasks: total("task"), projects: total("project"), events: total("event") },
-  });
-  if (!generatedDashboard) return { reply, modelUsed, contextSnippets };
-  const saved = ctx.db.createDashboard(generatedDashboard);
-  return {
-    reply, modelUsed, contextSnippets,
-    generatedDashboard: saved,
-    evaluatedDashboard: ctx.db.evaluateDashboard(saved.id),
-  };
+  const settings = ctx.db.getSettings();
+  const providers = await ctx.detectModels();
+  const snapshot = () => buildUsageDashboardSnapshot({ db: ctx.db, settings, providers });
+  let routingDecision = selectModelRoute({ message, requestedModelId: optString(body, "modelId"), settings, providers, usageSnapshot: snapshot() });
+  for (let attempt = 0; attempt <= providers.length; attempt++) {
+    ctx.db.recordRoutingDecision(routingDecision);
+    const started = Date.now();
+    const providerId = routingDecision.selectedProvider;
+    let result: Awaited<ReturnType<typeof generateAssistantReply>>;
+    try {
+      const candidate = routingDecision.candidates.find(p => p.providerId === providerId);
+      if (candidate?.skippedReason) throw new ModelExecutionError(candidate.skippedReason, candidate.inCooldown || candidate.remainingPct <= 0);
+      if (providerId !== "solum-local") authorizeUserAction(ctx, "shell_exec", providerId);
+      result = await ctx.generateReply({
+        message, modelId: providerId, cwd: ctx.workspaceDir, contextSnippets,
+        recordStats: { total: records.length, tasks: total("task"), projects: total("project"), events: total("event") },
+      });
+    } catch (error) {
+      const rateLimited = error instanceof ModelExecutionError && error.rateLimited;
+      const errorNote = error instanceof ModelExecutionError ? error.message : `${providerId} execution failed.`;
+      if (settings.usage.trackUsage) ctx.db.recordModelUsage({ providerId, modelName: providerId,
+        taskCategory: routingDecision.taskCategory, inputTokens: 0, outputTokens: 0, costUsd: 0,
+        provenance: "estimated", latencyMs: Date.now() - started, status: rateLimited ? "rate_limited" : "error", errorNote });
+      if (rateLimited) {
+        const existing = ctx.db.listProviderCooldowns().find(p => p.providerId === providerId);
+        const until = Math.max(Date.now() + 60_000, existing ? Date.parse(existing.cooldownUntil) : 0);
+        ctx.db.setProviderCooldown(providerId, new Date(until).toISOString(), errorNote);
+      }
+      const canFallback = routingDecision.routingMode === "auto" || (rateLimited && settings.models.autoFallbackOnRateLimit);
+      if (!canFallback || providerId === "solum-local") throw new HttpError(rateLimited ? 429 : 502, errorNote);
+      const provider = providers.find(p => p.id === providerId);
+      if (provider && !rateLimited) provider.available = false;
+      const previous = routingDecision;
+      routingDecision = selectModelRoute({ message, requestedModelId: "auto", settings, providers, usageSnapshot: snapshot() });
+      routingDecision.fallbackFrom = previous.fallbackFrom ?? providerId;
+      routingDecision.reason = `${errorNote} ${routingDecision.reason}`;
+      continue;
+    }
+    const { reply, modelUsed, generatedDashboard, metrics } = result;
+    if (settings.usage.trackUsage) ctx.db.recordModelUsage({
+      providerId: modelUsed, modelName: providers.find(p => p.id === modelUsed)?.model ?? modelUsed,
+      taskCategory: routingDecision.taskCategory,
+      ...(metrics ?? { inputTokens: Math.ceil((message.length + contextSnippets.join("\n").length) / 4), outputTokens: Math.ceil(reply.length / 4), costUsd: 0, provenance: "estimated" as const }),
+      latencyMs: Date.now() - started, status: "ok",
+    });
+    const saved = generatedDashboard ? ctx.db.createDashboard(generatedDashboard) : undefined;
+    return { reply, modelUsed, contextSnippets, routingDecision,
+      usageSummary: buildCompactUsageSummary(snapshot(), settings),
+      ...(saved && { generatedDashboard: saved, evaluatedDashboard: ctx.db.evaluateDashboard(saved.id) }),
+    };
+  }
+  throw new HttpError(503, "No eligible model could complete the request.");
 }
 
 async function switchMemory({ ctx, body }: RouteCall) {
@@ -476,6 +520,28 @@ const ROUTES: Route[] = [
   route("POST", "/api/upload", upload),
   route("GET", "/api/dashboards", ({ ctx }) => listDashboards(ctx)),
   route("POST", "/api/dashboards", createDashboard),
+  route("GET", "/api/usage", async ({ ctx }) => buildUsageDashboardSnapshot({ db: ctx.db, settings: ctx.db.getSettings(), providers: await ctx.detectModels() })),
+  route("POST", "/api/models/route", async ({ ctx, body }) => {
+    const message = reqString(body, "message");
+    const requestedModelId = optString(body, "modelId");
+    const record = optBoolean(body, "record");
+    const settings = ctx.db.getSettings(), providers = await ctx.detectModels();
+    const decision = selectModelRoute({ message, requestedModelId, settings, providers,
+      usageSnapshot: buildUsageDashboardSnapshot({ db: ctx.db, settings, providers }) });
+    if (record) ctx.db.recordRoutingDecision(decision);
+    return decision;
+  }),
+  route("POST", "/api/usage/cooldown", async ({ ctx, body }) => {
+    const providerId = reqString(body, "providerId");
+    const clear = optBoolean(body, "clear"), durationSec = optCount(body, "durationSec") ?? 60;
+    const reason = optString(body, "reason") ?? "Rate-limit cooldown";
+    if (durationSec > 86400) throw new InputError("durationSec must be at most 86400.");
+    if (!(await ctx.detectModels()).some(p => p.id === providerId && p.id !== "solum-local")) throw new InputError("Unknown CLI provider.");
+    authorizeUserAction(ctx, "agent_service_call", "usage.cooldown");
+    if (clear || durationSec === 0) ctx.db.clearProviderCooldown(providerId);
+    else ctx.db.setProviderCooldown(providerId, new Date(Date.now() + durationSec * 1000).toISOString(), reason);
+    return { cooldowns: ctx.db.listProviderCooldowns() };
+  }),
   route("POST", "/api/chat", chat),
   route("GET", "/api/memory/status", ({ ctx }) => memoryStatus(ctx)),
   route("GET", "/api/memory/search", async ({ ctx, query }) => ({

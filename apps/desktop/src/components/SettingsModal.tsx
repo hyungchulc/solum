@@ -148,7 +148,7 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings 
       </>
       case 'models': return <>
         <div className="settings-notice"><Cpu/><div><h3>{t('CLI-First Execution Policy')}</h3><p>{t('Models use their official installed CLI and its existing login. Solum never reads CLI tokens or uses them to call provider APIs. Only OpenAI / GPT offers the ChatGPT login preference.')}</p></div></div>
-        <Group title={t('Execution')} hint={t('Routing and ChatGPT sign-in are staged. This build uses the offline workspace assistant; no sign-in flow is started here.')}>
+        <Group title={t('Execution')} hint={t('Auto and Manual routing are live. Models run through their installed CLI. Only ChatGPT OAuth sign-in remains staged.')}>
           <Row label={t('Routing mode')}><SegmentedControl label={t('Routing mode')} value={settings.models.routingMode} options={options([['auto','Auto (Usage-Aware)'],['manual','Manual']])} onChange={value => change('models','routingMode',value as 'auto' | 'manual')}/></Row>
           {field('models','openaiAuthMode','OpenAI / GPT auth mode',options([['codex-cli','Codex CLI (Default)'],['chatgpt-oauth','ChatGPT Login']]))}
         </Group>
@@ -195,7 +195,7 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings 
           {([['excludeApps','Excluded Apps'],['excludeNotificationApps','Excluded Notification Apps'],['excludeNotificationKeywords','Excluded Notification Keywords']] as const).map(([key,label]) => <PillList key={key} label={t(label)} items={settings.privacy[key]} onChange={value => change('privacy',key,value)}/>)}
         </Group>
       </>
-      case 'usage': return <Group title={t('Usage preferences')} hint={t('Usage reporting is staged. These preferences do not represent measured quotas.')}>
+      case 'usage': return <Group title={t('Usage preferences')} hint={t('Usage reporting is live. CLI quota ceilings and unreported costs are explicitly estimated.')}>
         {field('usage','trackUsage','Track usage')}{field('usage','showCompactIndicator','Show compact usage indicator')}{field('usage','showEstimatedBadges','Show Measured vs Estimated badges')}
         {field('usage','quotaWarningThresholdPct','Quota warning threshold (%)')}{field('usage','resetDayOfMonth','Reset day of month')}
       </Group>

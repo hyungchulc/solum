@@ -337,3 +337,42 @@ export interface SolumSettings {
 
 type DeepPartial<T> = T extends unknown[] ? T : T extends object ? { [K in keyof T]?: DeepPartial<T[K]> } : T;
 export type SettingsPatch = DeepPartial<SolumSettings>;
+
+export type UsageProvenance = "measured" | "estimated";
+export interface ModelUsageEntry {
+  id: string; providerId: string; modelName: string; taskCategory: TaskCategory;
+  inputTokens: number; outputTokens: number; costUsd: number; provenance: UsageProvenance;
+  latencyMs: number; status: "ok" | "rate_limited" | "error"; errorNote?: string; createdAt: string;
+}
+export interface RoutingCandidateStatus {
+  providerId: string; available: boolean; score: number; remainingPct: number;
+  inCooldown: boolean; overBudget: boolean; skippedReason?: string;
+}
+export interface RoutingDecisionRecord {
+  id: string; taskCategory: TaskCategory; routingMode: ModelRoutingMode; requestedProvider?: string;
+  selectedProvider: string; fallbackFrom?: string; reason: string;
+  candidates: RoutingCandidateStatus[]; createdAt: string;
+}
+export interface ProviderQuotaSnapshot {
+  providerId: string; name: string; kind: "builtin" | "cli" | "local"; command?: string;
+  available: boolean; health: "ready" | "warning" | "cooldown" | "exhausted" | "unavailable";
+  requestsToday: number; requestsMonth: number; inputTokensMonth: number; outputTokensMonth: number;
+  costUsdMonth: number; monthlyLimitRequests: number; remainingPct: number; resetAt: string;
+  cooldownUntil?: string; provenance: UsageProvenance;
+}
+export interface UsageTimePoint {
+  date: string; requests: number; tokens: number; costUsd: number; byProvider: Record<string, number>;
+}
+export interface UsageDashboardSnapshot {
+  totalRequestsMonth: number; totalTokensMonth: number; totalCostUsdMonth: number;
+  monthlyBudgetUsd: number; budgetUsedPct: number; autoFallbackCount: number;
+  overallProvenance: UsageProvenance; quotaWarningThresholdPct: number; warningTriggered: boolean;
+  providers: ProviderQuotaSnapshot[]; dailySeries: UsageTimePoint[];
+  recentDecisions: RoutingDecisionRecord[]; resetAt: string;
+}
+export interface CompactUsageSummary {
+  totalRequestsMonth: number; totalTokensMonth: number; totalCostUsdMonth: number;
+  monthlyBudgetUsd: number; budgetUsedPct: number; warningTriggered: boolean;
+  overallProvenance: UsageProvenance; activeRoutingMode: ModelRoutingMode;
+  activeProvider?: string; cooldownProviders: string[];
+}

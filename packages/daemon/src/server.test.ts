@@ -3,21 +3,34 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { ModelExecutionError, type ModelProviderInfo } from "@solum/core";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { inMemoryHttpAgent } from "./testHttpTransport.js";
 import { handleMcpRequest } from "./mcp.js";
 
 let workspaceDir: string;
 let ctx: SolumContext;
 let server: http.Server;
+let memoryAgent: http.Agent | undefined;
 
 beforeEach(async () => {
   workspaceDir = await mkdtemp(path.join(os.tmpdir(), "solum-daemon-"));
   ctx = await createSolumContext({ workspaceDir, port: 0 });
   server = createSolumServer(ctx);
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  memoryAgent = undefined;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject);
+      server.listen(0, "127.0.0.1", () => { server.off("error", reject); resolve(); });
+    });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EPERM") throw error;
+    memoryAgent = inMemoryHttpAgent(server);
+  }
 });
 
 afterEach(async () => {
+  memoryAgent?.destroy();
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
   ctx.db.close();
@@ -25,13 +38,26 @@ afterEach(async () => {
 });
 
 async function call(method: string, route: string, body?: unknown, headers: Record<string, string> = {}) {
-  const response = await fetch(`http://127.0.0.1:${ctx.port}${route}`, {
-    method,
-    headers: { "Content-Type": "application/json", ...headers },
-    body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body),
+  const payload = body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body);
+  return new Promise<{status:number;headers:Headers;data:any}>((resolve, reject) => {
+    const request = http.request({ hostname:"127.0.0.1", port:ctx.port, path:route, method,
+      agent:memoryAgent, headers:{"Content-Type":"application/json", ...headers} }, response => {
+      const chunks: Buffer[] = [];
+      response.on("data", chunk => chunks.push(Buffer.from(chunk)));
+      response.on("error", reject);
+      response.on("end", () => {
+        const text = Buffer.concat(chunks).toString("utf8");
+        const responseHeaders = new Headers();
+        for (const [key, value] of Object.entries(response.headers)) {
+          if (value !== undefined) responseHeaders.set(key, Array.isArray(value) ? value.join(", ") : value);
+        }
+        try { resolve({ status:response.statusCode!, headers:responseHeaders, data:text ? JSON.parse(text) : undefined }); }
+        catch (error) { reject(error); }
+      });
+    });
+    request.on("error", reject);
+    request.end(payload);
   });
-  const text = await response.text();
-  return { status: response.status, headers: response.headers, data: text ? JSON.parse(text) : undefined };
 }
 
 async function ok(method: string, route: string, body?: unknown) {
@@ -50,13 +76,14 @@ describe("server basics", () => {
     expect(Object.keys(data).sort()).toEqual([
       "activeMemorySystem", "agentServices", "audit", "channels", "dashboards", "evaluatedDashboards",
       "exclusionRules", "grokBotMcpConfig", "jobs", "memoryProposals", "memoryStatuses", "models", "overlaps",
-      "records", "repriseStatus", "runs", "settings", "workspaceDir",
+      "records", "repriseStatus", "runs", "settings", "usageSummary", "workspaceDir",
     ]);
     expect(data.records.length).toBeGreaterThan(0);
     expect(data.evaluatedDashboards).toHaveLength(data.dashboards.length);
     expect(data.activeMemorySystem).toBe("memory-forest");
     expect(data.memoryStatuses).toHaveLength(2);
-    expect(ctx.port).toBeGreaterThan(0);
+    if (memoryAgent) expect(ctx.port).toBe(0); // No OS port is allocated in the socket-free transport.
+    else expect(ctx.port).toBeGreaterThan(0);
     expect(data.grokBotMcpConfig.mcpServers.solum.url).toBe(`http://127.0.0.1:${ctx.port}/mcp`);
   });
 
@@ -75,7 +102,7 @@ describe("server basics", () => {
       expect(ctx.db.listRecords()).toHaveLength(before);
     }
     const status = await new Promise((resolve, reject) => {
-      http.get({ host: "127.0.0.1", port: ctx.port, path: "/health", headers: { Host: "evil.example" } }, (res) => {
+      http.get({ host: "127.0.0.1", port: ctx.port, agent: memoryAgent, path: "/health", headers: { Host: "evil.example" } }, (res) => {
         res.resume();
         resolve(res.statusCode);
       }).on("error", reject);
@@ -272,7 +299,7 @@ describe("MCP", () => {
     expect(initialized).toMatchObject({ status: 202, data: undefined });
     const { result } = await rpc("tools/list");
     expect(result.tools.map((t: { name: string }) => t.name)).toEqual([
-      "settings_get", "settings_update", "memory_search", "memory_read", "memory_timeline", "memory_propose_write", "memory_commit_write",
+      "usage_summary", "settings_get", "settings_update", "memory_search", "memory_read", "memory_timeline", "memory_propose_write", "memory_commit_write",
       "memory_rollback", "db_query", "db_create_record", "scheduler_list", "scheduler_run",
     ]);
     const search = await tool("memory_search", { query: "enduring principles" });
@@ -410,5 +437,95 @@ describe("persistent settings and runtime application", () => {
       expect(ctx.db.getSettings()).toEqual(before);
       expect(ctx.db.listAudit({limit:1})[0]).toMatchObject({ allowed: false, provenance: "agent_service", actor: `mcp_${transport}`, target: "settings", summary: "settings_update" });
     }
+  });
+});
+
+
+describe("usage endpoints and live routing", () => {
+  const detected: ModelProviderInfo[] = [
+    { id: "solum-local", name: "Solum Local", kind: "builtin", available: true, note: "Offline" },
+    { id: "codex", name: "Codex", kind: "cli", command: "codex", available: true, note: "Installed" },
+    { id: "claude", name: "Claude", kind: "cli", command: "claude", available: true, note: "Installed" },
+  ];
+  beforeEach(() => { ctx.detectModels = async () => structuredClone(detected); });
+
+  it("returns dashboard and bootstrap totals, records chat history and honors tracking off", async () => {
+    const empty = await ok("GET", "/api/usage");
+    expect(empty).toMatchObject({ totalRequestsMonth: 0, totalTokensMonth: 0, overallProvenance: "estimated" });
+    expect(empty.dailySeries).toHaveLength(30);
+    const reply = await ok("POST", "/api/chat", { message: "Hello", modelId: "solum-local" });
+    expect(reply).toMatchObject({ modelUsed: "solum-local", routingDecision: { selectedProvider: "solum-local" }, usageSummary: { totalRequestsMonth: 1, overallProvenance: "estimated" } });
+    expect(ctx.db.listModelUsage()).toMatchObject([{ providerId: "solum-local", status: "ok", provenance: "estimated" }]);
+    expect(ctx.db.listRoutingDecisions()).toHaveLength(1);
+    expect((await ok("GET", "/api/bootstrap")).usageSummary).toEqual(reply.usageSummary);
+    await ok("PATCH", "/api/settings", { usage: { trackUsage: false } });
+    await ok("POST", "/api/chat", { message: "Hello again", modelId: "solum-local" });
+    expect(ctx.db.listModelUsage()).toHaveLength(1);
+    expect(ctx.db.listRoutingDecisions()).toHaveLength(2);
+  });
+
+  it("previews routes without writing and explicitly records when requested", async () => {
+    expect(await ok("POST", "/api/models/route", { message: "Implement code" })).toMatchObject({ selectedProvider: "codex", routingMode: "auto" });
+    expect(ctx.db.listRoutingDecisions()).toHaveLength(0);
+    await ok("POST", "/api/models/route", { message: "Implement code", record: true });
+    expect(ctx.db.listRoutingDecisions()).toHaveLength(1);
+    expect(ctx.db.listModelUsage()).toHaveLength(0);
+    expect((await call("POST", "/api/models/route", { message: "Hi", record: "yes" })).status).toBe(400);
+  });
+
+  it("applies, expires and clears cooldowns and validates input", async () => {
+    await ok("POST", "/api/usage/cooldown", { providerId: "codex", durationSec: 60, reason: "429 test" });
+    expect(await ok("POST", "/api/models/route", { message: "Implement code" })).toMatchObject({ selectedProvider: "claude", fallbackFrom: "codex" });
+    expect((await ok("GET", "/api/usage")).providers.find((p: {providerId:string}) => p.providerId === "codex").health).toBe("cooldown");
+    ctx.generateReply = async input => ({ reply:"Done", modelUsed:input.modelId });
+    expect(await ok("POST", "/api/chat", {message:"Implement code",modelId:"auto"})).toMatchObject({modelUsed:"claude",routingDecision:{fallbackFrom:"codex"}});
+    await ok("POST", "/api/usage/cooldown", { providerId: "codex", clear: true });
+    expect(await ok("POST", "/api/models/route", { message: "Implement code" })).toMatchObject({ selectedProvider: "codex" });
+    for (const body of [{providerId:"unknown"},{providerId:"solum-local"},{providerId:"codex",durationSec:-1},{providerId:"codex",durationSec:90000},{providerId:"codex",clear:"yes"}]) {
+      expect((await call("POST", "/api/usage/cooldown", body)).status).toBe(400);
+    }
+  });
+
+  it("records a real execution rate limit and retries a healthy CLI with measured usage", async () => {
+    const attempted: string[] = [];
+    ctx.generateReply = async input => {
+      attempted.push(input.modelId);
+      if (input.modelId === "codex") throw new ModelExecutionError("Codex reported a rate limit.", true);
+      return { reply: "Done", modelUsed: input.modelId, metrics: { inputTokens: 10, outputTokens: 20, costUsd: 0.01, provenance: "measured" } };
+    };
+    const reply = await ok("POST", "/api/chat", { message: "Implement code", modelId: "auto" });
+    expect(attempted).toEqual(["codex", "claude"]);
+    expect(reply).toMatchObject({ modelUsed: "claude", routingDecision: { selectedProvider: "claude", fallbackFrom: "codex" } });
+    expect(ctx.db.listModelUsage()).toMatchObject([{providerId:"claude",status:"ok",provenance:"measured"},{providerId:"codex",status:"rate_limited",provenance:"estimated"}]);
+    expect(ctx.db.listRoutingDecisions()).toHaveLength(2);
+    expect(ctx.db.listProviderCooldowns()).toMatchObject([{providerId:"codex"}]);
+  });
+
+  it("does not retry when manual rate-limit fallback is disabled", async () => {
+    await ok("PATCH", "/api/settings", { models: { routingMode: "manual", autoFallbackOnRateLimit: false } });
+    let calls = 0;
+    ctx.generateReply = async () => { calls++; throw new ModelExecutionError("Rate limited", true); };
+    expect((await call("POST", "/api/chat", { message: "Hello", modelId: "codex" })).status).toBe(429);
+    expect(calls).toBe(1);
+    expect(ctx.db.listModelUsage()[0].status).toBe("rate_limited");
+  });
+
+  it("preserves a longer cooldown when manual fallback is disabled", async () => {
+    await ok("PATCH", "/api/settings", {models:{routingMode:"manual",autoFallbackOnRateLimit:false}});
+    await ok("POST", "/api/usage/cooldown", {providerId:"codex",durationSec:3600});
+    const until = ctx.db.listProviderCooldowns()[0].cooldownUntil;
+    expect((await call("POST", "/api/chat", {message:"Hi",modelId:"codex"})).status).toBe(429);
+    expect(ctx.db.listProviderCooldowns()[0].cooldownUntil).toBe(until);
+  });
+
+  it("returns read-only MCP usage on HTTP and stdio without writing", async () => {
+    const listed = (await rpc("tools/list")).result.tools.find((t: {name:string}) => t.name === "usage_summary");
+    expect(listed.annotations.readOnlyHint).toBe(true);
+    for (const transport of ["http", "stdio"] as const) {
+      const response = await handleMcpRequest({ jsonrpc:"2.0", id:1, method:"tools/call", params:{name:"usage_summary",arguments:{}} }, ctx, transport);
+      expect(response).toMatchObject({ result: { structuredContent: { totalRequestsMonth:0, providers:expect.any(Array), activeRoutingMode:"auto" } } });
+    }
+    expect(ctx.db.listModelUsage()).toEqual([]);
+    expect(ctx.db.listRoutingDecisions()).toEqual([]);
   });
 });

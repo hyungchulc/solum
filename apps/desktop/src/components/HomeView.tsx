@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowUp, CalendarDays, File, Folder, Image, LoaderCircle, MessageSquarePlus, Monitor, Paperclip, Search, X } from 'lucide-react'
+import { useI18n } from '../i18n'
 import { api, type AttachmentMeta, type EvaluatedDashboard } from '../api'
 import { Disclosure, Mark, errorMessage, type ViewProps } from './ui'
 import { useUploads } from './uploads'
@@ -11,11 +12,12 @@ const prompts = [
   {icon:CalendarDays,label:'Plan my week',message:'Plan my week around upcoming tasks and events'},
   {icon:Search,label:'Search memory',message:'Search memory for recent project notes'}
 ]
-type Message = {text:string; model?:string; files?:string[]; context?:string[]}
+type Message = {text:string; model?:string; files?:string[]; context?:string[]; rationale?:string}
 
 export function HomeView({data,refresh,modelId,selectModel,visible,inspector,openInspector}:ViewProps & {
   modelId:string; selectModel:(id:string)=>void; visible:boolean
 }) {
+  const { t } = useI18n()
   const [messages,setMessages]=useState<Message[]>([])
   const [draft,setDraft]=useState('')
   const [busy,setBusy]=useState(false)
@@ -46,13 +48,13 @@ export function HomeView({data,refresh,modelId,selectModel,visible,inspector,ope
     setFiles([])
     try {
       const result=await api.chat(message,modelId,files.map(f=>f.id))
-      setMessages(list=>[...list,{text:result.reply,model:result.modelUsed,context:result.contextSnippets}])
+      setMessages(list=>[...list,{text:result.reply,model:result.modelUsed,context:result.contextSnippets,rationale:result.routingDecision?.reason}])
       if(result.evaluatedDashboard||result.generatedDashboard){
         setGenerated(result.evaluatedDashboard??undefined)
         setDashboardId(result.evaluatedDashboard?.dashboard.id??result.generatedDashboard?.id)
         openInspector?.()
-        await refresh()
       }
+      await refresh()
     } catch(e) {
       setMessages(previous)
       setDraft(text)
@@ -72,6 +74,7 @@ export function HomeView({data,refresh,modelId,selectModel,visible,inspector,ope
           {messages.map((m,i)=>m.model?<article key={i} className="message-assistant">
             <div className="flex items-center gap-2 font-medium mb-2"><Mark width={12}/>{data.models.find(o=>o.id===m.model)?.name??m.model}</div>
             <p className="whitespace-pre-wrap break-words leading-7">{m.text}</p>
+            {m.rationale && <p className="routing-rationale"><span>{t('Routing rationale')}</span> {m.rationale}</p>}
             {!!m.context?.length&&<Disclosure title={"Context ("+m.context.length+")"}>
               {m.context.map((c,j)=><p key={j} className="mt-2 break-words">{c}</p>)}</Disclosure>}
           </article>:<div key={i} className="message-user">
@@ -103,6 +106,7 @@ export function HomeView({data,refresh,modelId,selectModel,visible,inspector,ope
             }}/>
             <button type="button" className="btn !px-2" disabled={busy||!!uploads.pending} title="Attach files or drop a folder" aria-label="Attach files" onClick={()=>fileInput.current?.click()}><Paperclip/></button>
             <select className="field model-picker" aria-label="Chat model" value={modelId} onChange={e=>selectModel(e.target.value)}>
+              <option value="auto">{t('Auto (Usage-Aware)')}</option>
               {data.models.map(m=><option value={m.id} key={m.id} disabled={!m.available}>{m.name}{m.available?'':' · unavailable'}</option>)}
             </select>
             <button className="send" disabled={locked||!draft.trim()} aria-label="Send message"><ArrowUp/></button>

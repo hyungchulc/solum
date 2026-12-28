@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { CalendarClock, Database, House, LoaderCircle, PanelLeft, PanelRight, Plug, RefreshCw, Settings2, ShieldCheck, Trees } from 'lucide-react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { BarChart3, CalendarClock, Database, House, LoaderCircle, PanelLeft, PanelRight, Plug, RefreshCw, Settings2, ShieldCheck, Trees } from 'lucide-react'
 import { api, endpoint, type Bootstrap, type SolumSettings, type SettingsSection } from './api'
 import { accentColors, useTheme } from './theme'
 import { Disclosure, Mark, MetricWidget, SegmentedControl, StatusDot, errorMessage, memoryNames } from './components/ui'
@@ -13,12 +13,15 @@ import { OnboardingModal } from './components/OnboardingModal'
 import { SettingsModal, settingsTabFromUrl, syncSettingsPresentation } from './components/SettingsModal'
 import { useI18n, type MessageKey } from './i18n'
 
+const UsageView = lazy(() => import('./components/UsageView').then(module => ({ default: module.UsageView })))
+
 export const navigation = [
   { label: 'Home', icon: House, group: 'Workspace', subtitle: 'A little space to think' },
   { label: 'One DB', icon: Database, group: 'Workspace', subtitle: 'Everything, together' },
   { label: 'Memory', icon: Trees, group: 'Workspace', subtitle: 'Knowledge that stays with you' },
   { label: 'Scheduler', icon: CalendarClock, group: 'Automation', subtitle: 'Your routines, on time' },
   { label: 'Connections', icon: Plug, group: 'Automation', subtitle: 'Models, channels, and services' },
+  { label: 'Usage', icon: BarChart3, group: 'Automation', subtitle: 'Usage and routing, at a glance' },
   { label: 'Security', icon: ShieldCheck, group: 'Automation', subtitle: 'You stay in control' },
 ] as const
 const views = { 'One DB': OneDbView, Memory: MemoryView, Scheduler: SchedulerView, Connections: ConnectionsView, Security: SecurityView }
@@ -85,7 +88,18 @@ export default function App() {
   },[])
 
   function applySettings(settings: SolumSettings) {
+    const previousSettings = settingsRef.current
     settingsRef.current = settings
+    const usageChanged = previousSettings && (JSON.stringify(previousSettings.models) !== JSON.stringify(settings.models) || JSON.stringify(previousSettings.usage) !== JSON.stringify(settings.usage))
+    if (usageChanged && data?.usageSummary) void api.usage().then(snapshot => {
+      if (settingsRef.current !== settings) return
+      setData(previous => previous ? {...previous, usageSummary: {
+        totalRequestsMonth:snapshot.totalRequestsMonth,totalTokensMonth:snapshot.totalTokensMonth,totalCostUsdMonth:snapshot.totalCostUsdMonth,
+        monthlyBudgetUsd:snapshot.monthlyBudgetUsd,budgetUsedPct:snapshot.budgetUsedPct,warningTriggered:snapshot.warningTriggered,
+        overallProvenance:snapshot.overallProvenance,activeRoutingMode:settings.models.routingMode,
+        activeProvider:snapshot.recentDecisions[0]?.selectedProvider,cooldownProviders:snapshot.providers.filter(p=>p.health==='cooldown').map(p=>p.providerId),
+      }} : previous)
+    }).catch(failure => { if (settingsRef.current === settings) setError(errorMessage(failure)) })
     ++latest.current // Ignore a bootstrap snapshot that started before this save.
     setRefreshing(false)
     setData(previous=>previous ? {...previous, settings, activeMemorySystem:settings.memory.activeSystem,
@@ -121,12 +135,16 @@ export default function App() {
     </> : <p role="status" className="muted flex items-center gap-2"><LoaderCircle className="animate-spin"/>{t('Loading workspace…')}</p>}
   </main>
 
-  const modelId = data.models.find(m=>m.available && m.id===preferred)?.id ?? data.models.find(m=>m.available)?.id ?? ''
+  const automatic = preferred === 'auto' || (!preferred && data.usageSummary && data.settings.models.routingMode === 'auto')
+  const defaultModel = data.usageSummary ? data.settings.models.defaultProvider : data.models.find(m=>m.available)?.id ?? 'solum-local'
+  const modelId = automatic ? 'auto' : data.models.find(m=>m.available && m.id===preferred)?.id ?? defaultModel
+  const usage = data.usageSummary
+  const usageTone = usage && usage.budgetUsedPct >= 100 ? 'destructive' : usage && (usage.warningTriggered || usage.budgetUsedPct >= data.settings.usage.quotaWarningThresholdPct) ? 'warning' : 'neutral'
   function selectModel(id:string) {
     setPreferred(id)
     try { localStorage.setItem('solum.model',id) } catch { /* Selection remains available for this session. */ }
   }
-  const View = page==='Home' ? null : views[page]
+  const View = page==='Home' || page==='Usage' ? null : views[page]
   const props = {data,refresh,inspector,openInspector}
   const current = navigation.find(item=>item.label===page)!
   return <div className="workspace-window" data-macos-overlay={macOverlay}>
@@ -140,6 +158,11 @@ export default function App() {
         </div>)}
       </nav>
       <footer className="sidebar-footer">
+        {data.settings.usage.showCompactIndicator && usage && <button className={'compact-usage status-'+usageTone} aria-label={t('Open usage dashboard')} onClick={()=>setPage('Usage')}>
+          <span><BarChart3/>{t(data.settings.models.routingMode==='auto'?'Auto':'Manual')}<strong>{Math.round(usage.budgetUsedPct)}%</strong></span>
+          <progress aria-label={t('Budget used')} value={Math.min(100,usage.budgetUsedPct)} max={100}/>
+          <small>{t('Usage')}{data.settings.usage.showEstimatedBadges && <> · {t(usage.overallProvenance==='measured'?'Measured':'Estimated')}</>}</small>
+        </button>}
         <button className="source-row settings-entry" aria-keyshortcuts="Meta+," onClick={()=>setSettingsTab('general')}><Settings2/><span>{t('Settings')}</span><kbd>⌘,</kbd></button>
         <SegmentedControl label={t('Appearance')} value={theme.mode} onChange={value=>void saveAppearance({theme:value})}
           options={[{value:'light',label:t('Light')},{value:'dark',label:t('Dark')},{value:'system',label:t('System')}]}/>
@@ -169,6 +192,7 @@ export default function App() {
           {error && <div className="refresh-error" role="alert">{t('Couldn’t refresh workspace.')} {error}<button className="btn" onClick={refresh}>{t('Retry')}</button></div>}
           <HomeView {...props} visible={page==='Home'} modelId={modelId} selectModel={selectModel}/>
           {View && <View {...props}/>}
+          {page==='Usage' && <Suspense fallback={<p role="status">{t('Loading usage…')}</p>}><UsageView {...props} openModelSettings={()=>setSettingsTab('models')}/></Suspense>}
         </main>
         <aside id="workspace-inspector" className="inspector" hidden={!inspectorOpen} aria-label={t('Inspector')}>
           <header className="inspector-heading"><h2>{t(page==='Home'?'Live Dashboard':'Workspace')}</h2><StatusDot tone="info"/></header>

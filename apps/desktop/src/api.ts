@@ -1,4 +1,5 @@
 import type {
+  CompactUsageSummary, UsageDashboardSnapshot, RoutingDecisionRecord,
   AgentServiceInfo, AttachmentMeta, ChannelAdapterInfo, ExclusionRules, ExecutionGateDecision,
   LiveDashboardSpec, MemoryAdapterStatus, MemoryProposal, MemorySearchHit, MemorySystemKind,
   ModelProviderInfo, OneDbRecord, ExecutionGateRequest, RepriseMigrationReport,
@@ -12,6 +13,8 @@ export type { EvaluatedDashboard, UpdateRecordInput }
 
 export interface Bootstrap {
   settings: SolumSettings
+  /** Optional for compatibility with an older running daemon during app updates. */
+  usageSummary?: CompactUsageSummary
   workspaceDir: string
   models: ModelProviderInfo[]
   records: OneDbRecord[]
@@ -32,6 +35,8 @@ export interface Bootstrap {
 }
 
 interface Reply {
+  routingDecision?: RoutingDecisionRecord
+  usageSummary?: CompactUsageSummary
   reply:string
   modelUsed:string
   contextSnippets:string[]
@@ -60,6 +65,7 @@ const id = encodeURIComponent
 type MemorySelection = {active:MemorySystemKind; status:MemoryAdapterStatus}
 
 export const api = {
+  usage: (signal?: AbortSignal) => request<UsageDashboardSnapshot>('usage', 'GET', undefined, signal),
   getSettings: () => request<{settings: SolumSettings}>('settings'),
   updateSettings: (patch: SettingsPatch) => request<{settings: SolumSettings; applied: string[]}>('settings', 'PATCH', patch),
   resetSettings: (section?: SettingsSection) => post<{settings: SolumSettings}>('settings/reset', section ? {section} : {}),

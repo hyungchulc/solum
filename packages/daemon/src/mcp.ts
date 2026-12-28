@@ -1,4 +1,4 @@
-import { assertExecutionAllowed, SETTINGS_SECTIONS, validateSettingsPatch } from "@solum/core";
+import { buildUsageDashboardSnapshot, buildCompactUsageSummary, assertExecutionAllowed, SETTINGS_SECTIONS, validateSettingsPatch } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import {
   asObject, InputError, MEMORY_LAYERS, optCount, optDate, optEnum, optString, optStrings, PRIORITIES,
@@ -49,6 +49,15 @@ function assertMemoryChange(ctx: SolumContext, actor: string, target: string, su
 }
 
 const TOOLS: Record<string, Tool> = {
+  usage_summary: {
+    description: "Read usage totals, provenance and provider health. Does not execute models or change settings.",
+    properties: {},
+    run: async (_args, ctx) => {
+      const settings = ctx.db.getSettings();
+      const snapshot = buildUsageDashboardSnapshot({ db: ctx.db, settings, providers: await ctx.detectModels() });
+      return { ...buildCompactUsageSummary(snapshot, settings), providers: snapshot.providers };
+    },
+  },
   settings_get: {
     description: "Read Solum settings, optionally one section.",
     properties: { section: oneOf(SETTINGS_SECTIONS) },
@@ -254,6 +263,7 @@ async function dispatch(method: string, params: Input, ctx: SolumContext, transp
       return {
         tools: Object.entries(TOOLS).map(([name, { description, properties, required = [] }]) => ({
           name, description, inputSchema: { type: "object", properties, required },
+          ...(name === "usage_summary" && { annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false } }),
         })),
       };
     case "tools/call":
