@@ -1538,4 +1538,5 @@ export const ko = {
   "Path of the Reprise folder, a SQLite database or a JSONL export": "Reprise 폴더, SQLite 데이터베이스 또는 JSONL 파일의 경로",
   "This chat was changed or switched off meanwhile, so it was not switched on.": "그사이 이 채팅이 바뀌었거나 꺼져서 켜지 않았습니다.",
   "Solum needs {path} for the import, but something else is there. Move it away and try again.": "가져오려면 {path}이(가) 필요하지만 그 자리에 다른 것이 있습니다. 옮긴 다음 다시 시도하세요.",
+  "Solum could not remove the copy without encryption that it made in {path} for this import. It tries again when it starts the next time.": "이번 가져오기에 쓰려고 {path}에 만든 암호화되지 않은 복사본을 지우지 못했습니다. Solum이 다음에 시작할 때 다시 지웁니다.",
 } satisfies Record<MessageKey, string>

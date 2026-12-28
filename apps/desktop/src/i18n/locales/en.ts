@@ -1536,5 +1536,6 @@ export const en = {
   "Path of the Reprise folder, a SQLite database or a JSONL export": "Path of the Reprise folder, a SQLite database or a JSONL export",
   "This chat was changed or switched off meanwhile, so it was not switched on.": "This chat was changed or switched off meanwhile, so it was not switched on.",
   "Solum needs {path} for the import, but something else is there. Move it away and try again.": "Solum needs {path} for the import, but something else is there. Move it away and try again.",
+  "Solum could not remove the copy without encryption that it made in {path} for this import. It tries again when it starts the next time.": "Solum could not remove the copy without encryption that it made in {path} for this import. It tries again when it starts the next time.",
 } as const
 export type MessageKey = keyof typeof en

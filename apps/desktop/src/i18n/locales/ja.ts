@@ -1538,4 +1538,5 @@ export const ja = {
   "Path of the Reprise folder, a SQLite database or a JSONL export": "Reprise フォルダ、SQLite データベース、または JSONL ファイルのパス",
   "This chat was changed or switched off meanwhile, so it was not switched on.": "その間にこのチャットが変更されたかオフにされたため、オンにしませんでした。",
   "Solum needs {path} for the import, but something else is there. Move it away and try again.": "取り込みには {path} が必要ですが、別のものがあります。移動してから、もう一度お試しください。",
+  "Solum could not remove the copy without encryption that it made in {path} for this import. It tries again when it starts the next time.": "今回の取り込みのために {path} に作った、暗号化されていないコピーを削除できませんでした。Solum が次に起動したときに、もう一度削除します。",
 } satisfies Record<MessageKey, string>

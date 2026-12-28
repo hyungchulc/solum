@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
@@ -139,6 +139,31 @@ it("removes only the copies that it has marked, and keeps trying what it cannot 
   expect(await removeRepriseCopies(workspaceDir)).toBe(0);
   expect(readdirSync(folder())).not.toContain(`${id("a")}.sqlite`);
   expect(said).toHaveBeenCalledTimes(2);
+});
+
+it("removes nothing through another folder that takes the place of its own during the import", async () => {
+  writeEncryptedLibrary(library, master, many);
+  const theirs = join(dir, "theirs"), aside = join(dir, "aside");
+  const swap = (how: () => void) => read({}, async (path) => {
+    const name = basename(path);
+    rmSync(aside, { recursive: true, force: true });
+    renameSync(folder(), aside);
+    rmSync(theirs, { recursive: true, force: true });
+    mkdirSync(theirs, { mode: 0o700 });
+    for (const file of [name, name.replace(".sqlite", ".solum-copy")]) writeFileSync(join(theirs, file), "mine");
+    how();
+  });
+  for (const how of [() => symlinkSync(theirs, folder()), () => renameSync(theirs, folder()), () => undefined]) {
+    await expect(swap(how)).rejects.toThrow("could not remove the copy without encryption");
+    const there = existsSync(folder()) ? folder() : theirs;
+    expect(readdirSync(there).map((name) => readFileSync(join(there, name), "utf8"))).toEqual(["mine", "mine"]);
+    // Its own is still marked, so it goes at the next start after it is back.
+    expect(readdirSync(aside)).toHaveLength(2);
+    rmSync(folder(), { recursive: true, force: true });
+    renameSync(aside, folder());
+    expect(await removeRepriseCopies(workspaceDir)).toBe(0);
+    expect(existsSync(folder())).toBe(false);
+  }
 });
 
 it("imports it as it does an unencrypted one, without excluded apps and without doubles", async () => {
