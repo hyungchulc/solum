@@ -192,6 +192,15 @@ describe("memory", () => {
     await ok("POST", "/api/memory/commit", { proposalId: second });
     expect((await call("POST", "/api/memory/commit", { proposalId: outdated })).status).toBe(409);
     expect((await ok("GET", "/api/memory/read?path=02-ltm/first.md")).content).toBe("# First");
+
+    const { proposal } = await ok("POST", "/api/memory/reject", { proposalId: outdated });
+    expect(proposal).toMatchObject({ id: outdated, status: "rejected" });
+    const { statuses } = await ok("GET", "/api/memory/status");
+    expect(statuses[0]).toMatchObject({ kind: "memory-forest", pendingProposals: 0 });
+    for (const action of ["reject", "commit"]) {
+      expect((await call("POST", `/api/memory/${action}`, { proposalId: outdated })).status).toBe(409);
+    }
+    expect((await call("POST", "/api/memory/reject", {})).status).toBe(400);
   });
 
   it("migrates and switches systems, and keeps the choice after a restart", async () => {
