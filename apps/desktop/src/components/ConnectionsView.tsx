@@ -68,7 +68,7 @@ export function ConnectionsView({data,refresh}:ViewProps) {
         </div>
         {error && <p role="alert">{error}</p>}
         {report && <div role="status" className="rounded-lg p-3 bg-stone-50">
-          {report.scanned} scanned · {report.imported} imported · {report.filteredByExcludeApps} excluded · {report.indexedInMemory} indexed in memory
+          {report.scanned} scanned · {report.imported} imported · {report.updated??0} updated · {report.filteredByExcludeApps} excluded · {report.indexedInMemory} indexed in memory
           {report.errors.map((message,i)=><p role="alert" key={i}>{message}</p>)}
         </div>}
       </section>

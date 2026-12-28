@@ -1,4 +1,5 @@
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { DatabaseSync } from "node:sqlite";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -273,6 +274,70 @@ describe("security and Reprise", () => {
     expect((await ok("GET", "/api/memory/search?q=zebrasecret")).hits).toHaveLength(0);
     expect(JSON.stringify(ctx.db.listRecords())).not.toContain("zebrasecret");
     expect((await readdir(workspaceDir)).filter((name) => name.includes("reprise-sample"))).toEqual([]);
+  });
+
+  it.each(["memory-forest", "llm-wiki"] as const)("refreshes native Reprise text without duplicate search pages (%s)", async (kind) => {
+    await ok("POST", "/api/memory/switch", { kind });
+    const sourcePath = path.join(workspaceDir, "synthetic-reprise.db");
+    const source = new DatabaseSync(sourcePath);
+    try {
+      source.exec(`CREATE TABLE moments (id TEXT PRIMARY KEY, timestamp REAL, app_name TEXT, window_title TEXT, text TEXT, kind TEXT);
+        INSERT INTO moments VALUES ('m1', 1893553445, 'Reprise', 'Meeting', 'Oldheron', 'meeting');`);
+      const run = async () => (await ok("POST", "/api/reprise/migrate", { sourcePath })).report;
+      expect(await run()).toMatchObject({ imported: 1, indexedInMemory: 1, errors: [] });
+      const before = (await ok("GET", "/api/memory/search?q=oldheron&layer=daily")).hits;
+      expect(before).toHaveLength(1);
+      source.exec("UPDATE moments SET text='Newosprey' WHERE id='m1'");
+      expect(await run()).toMatchObject({ imported: 0, updated: 1, indexedInMemory: 1, errors: [] });
+      expect((await ok("GET", "/api/memory/search?q=oldheron&layer=daily")).hits).toHaveLength(0);
+      const after = (await ok("GET", "/api/memory/search?q=newosprey&layer=daily")).hits;
+      expect(after).toHaveLength(1);
+      expect(after[0].path).toBe(before[0].path);
+      expect(ctx.db.listRecords({ type: "capture" })).toHaveLength(1);
+      expect(await run()).toMatchObject({ imported: 0, indexedInMemory: 0, errors: [] });
+      // A user-edited index page is not silently overwritten or suffixed.
+      await writeFile(path.join(ctx.memoryHub.rootDir, after[0].path), "# Annotated locally\n");
+      source.exec("UPDATE moments SET text='Thirdpelican' WHERE id='m1'");
+      expect(await run()).toMatchObject({ imported: 0, updated: 1, indexedInMemory: 0, errors: [expect.stringContaining("not overwritten")] });
+      expect((await ok("GET", "/api/memory/search?q=thirdpelican&layer=daily")).hits).toHaveLength(0);
+      expect((await ok("GET", "/api/memory/search?q=annotated&layer=daily")).hits).toHaveLength(1);
+      expect(await readFile(path.join(ctx.memoryHub.rootDir, after[0].path), "utf8")).toBe("# Annotated locally\n");
+      // Switching systems indexes this same record in the new destination instead of losing it.
+      const other = kind === "memory-forest" ? "llm-wiki" : "memory-forest";
+      await ok("POST", "/api/memory/switch", { kind: other });
+      expect(await run()).toMatchObject({ imported: 0, indexedInMemory: 1, errors: [] });
+      expect((await ok("GET", "/api/memory/search?q=thirdpelican&layer=daily")).hits).toHaveLength(1);
+      expect(ctx.db.listRecords({ type: "capture" })).toHaveLength(1);
+    } finally { source.close(); }
+  });
+
+  it.each(["memory-forest", "llm-wiki"] as const)("refreshes native capture pages copied during memory migration (%s)", async (kind) => {
+    await ok("POST", "/api/memory/switch", { kind });
+    const sourcePath = path.join(workspaceDir, "synthetic-reprise-migrate.db");
+    const source = new DatabaseSync(sourcePath);
+    try {
+      source.exec(`CREATE TABLE moments (id TEXT PRIMARY KEY, timestamp REAL, app_name TEXT, window_title TEXT, text TEXT, kind TEXT);
+        INSERT INTO moments VALUES ('m1', 1893553445, 'Reprise', 'Meeting', 'Initialheron', 'meeting');`);
+      const run = async () => (await ok("POST", "/api/reprise/migrate", { sourcePath })).report;
+      expect(await run()).toMatchObject({ imported: 1, indexedInMemory: 1, errors: [] });
+      const other = kind === "memory-forest" ? "llm-wiki" : "memory-forest";
+      await ok("POST", "/api/memory/migrate", { from: kind, to: other });
+      await ok("POST", "/api/memory/switch", { kind: other });
+      const copied = (await ok("GET", "/api/memory/search?q=initialheron&layer=daily")).hits;
+      expect(copied).toHaveLength(1);
+      const copiedPath = path.join(ctx.memoryHub.rootDir, copied[0].path);
+      const original = await readFile(copiedPath, "utf8");
+      await writeFile(copiedPath, "# Local adjustment\n");
+      source.exec("UPDATE moments SET text='Updatedosprey' WHERE id='m1'");
+      expect(await run()).toMatchObject({ imported: 0, updated: 1, indexedInMemory: 0, errors: [expect.stringContaining("not overwritten")] });
+      expect(await readFile(copiedPath, "utf8")).toBe("# Local adjustment\n");
+      // An exact restored copy is safe to refresh, even before this destination has an index receipt.
+      await writeFile(copiedPath, original);
+      expect(await run()).toMatchObject({ imported: 0, indexedInMemory: 1, errors: [] });
+      expect((await ok("GET", "/api/memory/search?q=initialheron&layer=daily")).hits).toHaveLength(0);
+      expect((await ok("GET", "/api/memory/search?q=updatedosprey&layer=daily")).hits).toHaveLength(1);
+      expect(ctx.db.listRecords({ type: "capture" })).toHaveLength(1);
+    } finally { source.close(); }
   });
 
   it("toggles the capture preference", async () => {

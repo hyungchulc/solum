@@ -373,6 +373,35 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     return entries;
   }
 
+  /** Only the dedicated Reprise importer pages are eligible for guarded replacement. */
+  async upsertImportedCapture(entry: MemoryExportEntry, previousPageHash?: string, copiedPageHashes: string[] = []): Promise<string> {
+    return this.exclusive(async () => {
+      if (entry.layer !== "daily" || !/^05-daily\/reprise\/reprise-[0-9a-f]{32}\.md$/.test(entry.path)) {
+        throw new Error("Invalid imported capture path");
+      }
+      const path = this.importPath(entry);
+      if (this.checkPage(path) !== "daily") throw new Error("Invalid imported capture layer");
+      const before = await this.load(path);
+      const afterHash = hash(entry.content);
+      if (before === entry.content) return afterHash; // A prior attempt may have saved the page already.
+      const beforeHash = hash(before);
+      // A freshly migrated destination may already hold an exact copy of a page indexed elsewhere.
+      const copied = previousPageHash === undefined && before !== null && copiedPageHashes.includes(beforeHash);
+      if (beforeHash !== (previousPageHash ?? "missing") && !copied) {
+        throw new Error("Imported capture page changed or disappeared locally; not overwritten");
+      }
+      const state = await this.state();
+      const revisionId = randomUUID();
+      const snapshot: Snapshot = { path, before, afterHash, actor: "reprise_migration",
+        provenance: "ocr", parent: state.revision };
+      await this.save(meta + "/revisions/" + revisionId + ".json", JSON.stringify(snapshot));
+      state.revision = revisionId;
+      this.expireProposals(state, path);
+      await this.applyChange(state, path, before, entry.content, "Imported Reprise capture");
+      return afterHash;
+    });
+  }
+
   async importEntries(entries: MemoryExportEntry[], actor: string) {
     return this.exclusive(async () => {
       const state = await this.state();
