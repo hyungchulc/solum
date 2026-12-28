@@ -4,9 +4,9 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { UsageLog } from "../models/usage.js";
-import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
 import { updateSettings } from "../settings/settings.js";
-import { answerTurn, withheldLines } from "./answer.js";
+import { answerTurn } from "./answer.js";
+import { withheldLines } from "./withheld.js";
 
 let dir: string, db: OneDb;
 beforeEach(() => {
@@ -30,12 +30,17 @@ it("gives the model what was said last, as data, and stores nothing of it", asyn
 });
 
 it("keeps lines with excluded words here, and the code that comes after them", async () => {
-  const withheld = (lines: string[], before?: string) => withheldLines(lines, DEFAULT_EXCLUSION_RULES, before);
+  const withheld = (lines: string[], before?: string) => withheldLines(db, lines, before);
   expect(withheld(["Hello", "Your verification code is", "482913", "Thanks"])).toEqual([1, 2]);
   // Speech is cut anywhere, also in the middle of the words.
   expect(withheld(["Hello", "your verification", "code is 482913", "ok", "bye"])).toEqual([1, 2, 3]);
   expect([withheld(["482913", "ok"], "the verification code is"), withheld(["code is 482913", "ok", "bye"], "your verification")]).toEqual([[0], [0, 1]]);
   expect([withheld(["We walk to the office"]), withheld([])]).toEqual([[], []]);
+  // Also in the middle of a word, and across the line before.
+  updateSettings(db, { privacy: { excludeNotificationKeywords: ["verification code", "Bluebird", "비밀번호"] } });
+  expect([withheld(["hi", "verification co", "de is 482913", "ok", "bye"]), withheld(["Blue", "bird", "x", "y"]), withheld(["비밀", "번호는", "1234", "끝"])]).toEqual([[1, 2, 3], [0, 1, 2], [0, 1, 2]]);
+  expect([withheld(["bird is ready", "x", "y"], "the Blue"), withheld(["a blue", "a bird"])]).toEqual([[0, 1], []]);
+  updateSettings(db, { privacy: { excludeNotificationKeywords: ["verification code"] } });
 
   expect((await answerTurn(db, { lines: ["What is the plan?", "The verification code is", "482913"], modelId: "claude" })).withheld).toEqual([1, 2]);
   expect([asked()!.includes("What is the plan?"), asked()!.includes("482913"), asked()!.includes("verification")]).toEqual([true, false, false]);

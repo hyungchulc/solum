@@ -1031,7 +1031,7 @@ function askRecords({ ctx, body, signal }: RouteCall) {
 
 /** With the model that the app named, so there is no default that could be another one by now. */
 function translateLines({ ctx, body, signal }: RouteCall) {
-  return translateCaptions(ctx.db, { lines: optStrings(body, "lines") ?? [], to: reqString(body, "to"), modelId: reqString(body, "modelId"), onDevice: optBoolean(body, "onDevice") }, { signal });
+  return translateCaptions(ctx.db, { lines: optStrings(body, "lines") ?? [], before: optString(body, "before"), to: reqString(body, "to"), modelId: reqString(body, "modelId"), onDevice: optBoolean(body, "onDevice") }, { signal });
 }
 
 /** Of exactly the name and the text that the user sees, by the model that the app named. */

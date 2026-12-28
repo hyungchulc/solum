@@ -1493,7 +1493,6 @@ export const ja = {
   "Look for an answer after every pause": "話が途切れるたびに答えを探す",
   "Length of a pause": "途切れとみなす長さ",
   "{count} seconds": "{count}秒",
-  "It gets only what was said since the last answer. Lines with words that you have excluded in the privacy settings stay here.": "前回の回答より後に話された内容だけを送ります。プライバシー設定で除外した言葉を含む行は送りません。",
   "About “{text}”": "「{text}」について",
   "Lines that were not sent because of your excluded words: {count}.": "除外した言葉のため送らなかった行: {count}。",
   "Answer shortcut": "回答のショートカット",
@@ -1504,4 +1503,7 @@ export const ja = {
   "The speech recognition cannot keep the sound on this computer.": "音声認識は、音声をこのコンピュータ内だけで処理できません。",
   "Listen, or play the recording of a meeting. Then it can be translated.": "聞き取りを始めるか、会議の録音を再生すると、翻訳できます。",
   "Auto gives every caption while it translates, and what was said last for every answer, to the models that it picks. That can be many requests, and more than one model can get them.": "自動は、翻訳中はすべての字幕を、回答のたびに直前に話された内容を、選んだモデルに送ります。リクエストが多くなることがあり、複数のモデルに渡ることがあります。",
+  "Not sent, because of your excluded words": "除外した言葉のため送っていません",
+  "It gets only what was said since the last answer. Answers go away when nobody listens any more.": "前回の回答より後に話された内容だけを送ります。聞き取りを止めると回答も消えます。",
+  "Lines with words that you have excluded in the privacy settings are not sent, and neither is the line after them. A word that was misheard is not found.": "プライバシー設定で除外した言葉を含む行と、その次の行は送りません。聞き間違えた言葉は見つけられません。",
 } satisfies Record<MessageKey, string>

@@ -31,7 +31,7 @@ describe('the one that listens', () => {
     newest().onstart!(); newest().say([' Hello  there ', true], ['and', false])
     expect(speech.get()).toMatchObject({ step: 'listening', lines: [{ text: 'Hello there' }], interim: 'and' })
     await pass(5000); newest().onend!(); await pass(250)
-    expect(Engine.made).toHaveLength(2)
+    expect(Engine.made.filter(({ start }) => start.mock.calls.length)).toHaveLength(2)
     newest().say(['x'.repeat(2500), true])
     expect(speech.get().lines.map(({ text }) => text.length)).toEqual([11, 1000, 1000, 500])
     for (let i = 0; i < 300; i++) newest().say(['line ' + i, true])
@@ -48,7 +48,7 @@ describe('the one that listens', () => {
     // An engine can have taken its handlers before that, and calls them later.
     const late = () => { onstart!(); onresult!({ resultIndex: 0, results: [Object.assign([{ transcript: 'AFTER STOP' }], { isFinal: true })] }); onerror!({ error: 'not-allowed' }); onend!() }
     late(); await pass(60_000)
-    expect([Engine.made.length, speech.get()]).toEqual([1, { step: 'off', session: 1, lines: [], interim: '', local: false, problem: undefined }])
+    expect([Engine.made.length, speech.get()]).toEqual([1, { step: 'off', session: 1, language: 'en-US', lines: [], interim: '', local: false, problem: undefined }])
     // Not into the next session either.
     speech.start('key', 'en-US', false); newest().onstart!(); newest().say(['two', true]); late(); await pass(60_000)
     expect([Engine.made.length, speech.get().step, speech.get().session, speech.get().lines.map(({ text }) => text)]).toEqual([2, 'listening', 2, ['two']])
@@ -68,9 +68,29 @@ describe('the one that listens', () => {
     const old = createSpeech(() => Old as unknown as RecognitionEngine)
     expect(await old.staysHere('ko-KR')).toBe(false)
     old.start('key', 'ko-KR', true); await pass(0); expect(old.get().problem).toBe('The speech recognition cannot keep the sound on this computer.')
+    // One that has the switch and does not obey it, or that cannot be made at all.
+    for (const Broken of [class extends Engine { constructor() { super(); Object.defineProperty(this, 'processLocally', { get: () => false, set: () => undefined }) } }, class extends Engine { constructor() { super(); if (Engine.made.length % 2 === 0) throw new Error('No') } }]) {
+      Engine.made = []; Engine.available.mockResolvedValue('available')
+      const broken = createSpeech(() => Broken as unknown as RecognitionEngine)
+      broken.start('key', 'ko-KR', true); await pass(0)
+      expect([broken.get().step, broken.get().problem, started()]).toEqual(['off', 'The speech recognition cannot keep the sound on this computer.', 0])
+    }
+    // It could do it at first, and not any more when it starts again after a silence.
+    Engine.made = []; speech.start('key', 'ko-KR', true); await pass(0); expect(started()).toBe(1)
+    await pass(5000); Engine.available.mockResolvedValueOnce('unavailable'); newest().onend!(); await pass(1000)
+    expect([speech.get().step, speech.get().problem, started()]).toEqual(['off', 'The speech recognition cannot keep the sound on this computer.', 1])
+    Engine.made = []
     // It was stopped while it was being asked.
     speech.start('key', 'ko-KR', true); speech.stop(); await pass(60_000)
     expect([speech.get().step, speech.get().problem, started()]).toEqual(['off', undefined, 0])
+  })
+
+  it('is not started again by what an engine says while it is stopped', async () => {
+    const speech = createSpeech(engine)
+    speech.start('key', 'en-US', false); const one = newest(), { onend, onresult } = one
+    one.abort.mockImplementation(() => { onresult!({ resultIndex: 0, results: [Object.assign([{ transcript: 'last' }], { isFinal: true })] }); onend!() })
+    speech.stop(); await pass(60_000)
+    expect([speech.get().step, speech.get().lines, Engine.made.length]).toEqual(['off', [], 1])
   })
 
   it('stops and forgets when another workspace is shown', () => {
@@ -110,11 +130,11 @@ describe('the translator', () => {
 
   it('asks for each line once, together with what was said meanwhile', async () => {
     let answer = () => {}
-    const ask = vi.fn((lines: string[], _signal: AbortSignal) => new Promise<{ translations: string[] }>(resolve => { answer = () => resolve({ translations: lines.map(line => line + '!') }) }))
+    const ask = vi.fn((lines: string[], _before?: string, _signal?: AbortSignal) => new Promise<{ translations: string[] }>(resolve => { answer = () => resolve({ translations: lines.map(line => line + '!') }) }))
     const translator = createTranslator(ask, vi.fn())
     translator.want(['a', 'a', ' ']); translator.want(['a', 'b']); translator.want(['b', 'c'])
     expect([ask.mock.calls.map(([lines]) => lines), translator.busy()]).toEqual([[['a']], true])
-    answer(); await settled(); expect(ask.mock.calls.at(-1)![0]).toEqual(['b', 'c'])
+    answer(); await settled(); expect(ask.mock.calls.at(-1)!.slice(0, 2)).toEqual([['b', 'c'], 'a'])
     answer(); await settled(); translator.want(['a', 'b', 'c'])
     expect([ask.mock.calls.length, translator.of('a'), translator.of('c'), translator.busy()]).toEqual([2, 'a!', 'c!', false])
   })
@@ -143,10 +163,10 @@ describe('the translator', () => {
 
   it('takes no late answer after it was closed, and asks for nothing', async () => {
     let answer = (_: { translations: string[] }) => {}
-    const changed = vi.fn(), ask = vi.fn((_lines: string[], _signal: AbortSignal) => new Promise<{ translations: string[] }>(resolve => { answer = resolve }))
+    const changed = vi.fn(), ask = vi.fn((_lines: string[], _before: string | undefined, _signal: AbortSignal) => new Promise<{ translations: string[] }>(resolve => { answer = resolve }))
     const translator = createTranslator(ask, changed)
     translator.want(['a']); translator.want(['b']); translator.close()
-    expect(ask.mock.calls[0]![1].aborted).toBe(true)
+    expect(ask.mock.calls[0]![2].aborted).toBe(true)
     changed.mockClear(); answer({ translations: ['A'] }); translator.want(['c']); await pass(60_000)
     expect([ask.mock.calls.length, translator.of('a'), changed.mock.calls.length]).toEqual([1, undefined, 0])
   })

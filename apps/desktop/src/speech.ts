@@ -30,6 +30,8 @@ export interface SpeechState {
   step: 'off' | 'starting' | 'listening'
   /** Another one after every start. */
   session: number
+  /** What it listens for. */
+  language: string
   /** The newest ones of this session. They are only in the memory of this window, and go away when it ends. */
   lines: HeardLine[]
   /** What is being said right now, which can still change. */
@@ -38,7 +40,7 @@ export interface SpeechState {
   local: boolean
   problem?: SpeechProblem
 }
-const OFF: SpeechState = { step: 'off', session: 0, lines: [], interim: '', local: true }
+const OFF: SpeechState = { step: 'off', session: 0, language: '', lines: [], interim: '', local: true }
 const MOST_LINES = 200, MOST_CHARACTERS = 1000
 /** An engine ends by itself after a silence. When it ends sooner than this without having heard anything, that counts as a failure. */
 const WORKED_MS = 3000, FAILURES = 6
@@ -51,8 +53,10 @@ export function createSpeech(engine: () => RecognitionEngine | undefined = engin
 
   /** Whatever comes from the engine after this is dropped. */
   const stop = (problem?: SpeechProblem) => {
-    run?.stop()
+    const mine = run
+    // First, because an engine can say something while it is being stopped.
     run = undefined
+    mine?.stop()
     if (state.step !== 'off' || problem) set({ step: 'off', lines: [], interim: '', problem })
   }
 
@@ -76,20 +80,27 @@ export function createSpeech(engine: () => RecognitionEngine | undefined = engin
       let current: Recognition | undefined, timer: ReturnType<typeof setTimeout> | undefined, failures = 0
       const unwatch = watchWorkspace(key => { if (run === mine && key !== workspace) stop('Another workspace was opened, so nobody listens any more.') })
       const letGo = () => {
-        if (!current) return
-        current.onstart = current.onend = current.onresult = current.onerror = null
-        try { current.abort() } catch { /* It had ended by itself. */ }
+        const gone = current
         current = undefined
+        if (!gone) return
+        gone.onstart = gone.onend = gone.onresult = gone.onerror = null
+        try { gone.abort() } catch { /* It had ended by itself. */ }
       }
       const mine = run = { stop: () => { clearTimeout(timer); unwatch(); letGo() } }
 
       const listen = () => {
-        const recognition = current = new Engine()
+        let recognition: Recognition
+        try {
+          recognition = new Engine()
+          Object.assign(recognition, { lang: language, continuous: true, interimResults: true, ...(local && { processLocally: true }) })
+        } catch { stop(local ? 'The speech recognition cannot keep the sound on this computer.' : 'The speech recognition stopped working. Try again later.'); return }
+        // This one has to have taken it. An engine can have the switch and not obey it.
+        if (local && recognition.processLocally !== true) { stop('The speech recognition cannot keep the sound on this computer.'); return }
+        current = recognition
         // An engine can still deliver what it had begun after it was stopped.
         const late = () => run !== mine || current !== recognition
         const began = Date.now()
         let heard = false
-        Object.assign(recognition, { lang: language, continuous: true, interimResults: true, ...(local && { processLocally: true }) })
         recognition.onstart = () => { if (!late()) set({ step: 'listening' }) }
         recognition.onresult = ({ resultIndex, results }) => {
           if (late()) return
@@ -116,18 +127,21 @@ export function createSpeech(engine: () => RecognitionEngine | undefined = engin
           if (heard || Date.now() - began >= WORKED_MS) failures = 0
           else if (++failures === FAILURES) { stop('The speech recognition stopped working. Try again later.'); return }
           set({ interim: '' })
-          timer = setTimeout(listen, 250 * 2 ** failures)
+          timer = setTimeout(begin, 250 * 2 ** failures)
         }
         try { recognition.start() } catch { stop('The speech recognition stopped working. Try again later.') }
       }
-      set({ step: 'starting', session: state.session + 1, lines: [], interim: '', problem: undefined, local })
-      if (!local) listen()
-      // Again, because what was known when the page was drawn can be about something else by now.
-      else void staysHere(language).then(yes => {
-        if (run !== mine) return
-        if (yes) listen()
-        else stop('The speech recognition cannot keep the sound on this computer.')
-      })
+      // Before every round, because what was known when the page was drawn can be something else by now.
+      const begin = () => {
+        if (!local) { listen(); return }
+        void staysHere(language).then(yes => {
+          if (run !== mine) return
+          if (yes) listen()
+          else stop('The speech recognition cannot keep the sound on this computer.')
+        })
+      }
+      set({ step: 'starting', session: state.session + 1, language, lines: [], interim: '', problem: undefined, local })
+      begin()
     },
     stop: () => stop(),
     /** Also forgets what was heard. */

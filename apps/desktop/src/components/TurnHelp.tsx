@@ -18,16 +18,21 @@ const KEPT = 20
  */
 export function useTurnHelp({ heard, modelId, onDevice, pauseMs }: { heard: SpeechState; modelId: string; onDevice: boolean; pauseMs: number }) {
   const api = useApi()
-  const [byItself, setByItself] = useState(false), [asking, setAsking] = useState(false)
+  const [allowed, setAllowed] = useState<string>(), [asking, setAsking] = useState(false)
   const [given, setGiven] = useState<Given[]>([]), [problem, setProblem] = useState<unknown>()
   /** The last line that an answer was about. */
   const [done, setDone] = useState(-1), tried = useRef(-1), running = useRef<AbortController>(undefined)
+  /** Who gets it, and for which session of the microphone. The switch holds for exactly this. */
+  const terms = JSON.stringify([modelId, onDevice, heard.session]), byItself = heard.step !== 'off' && allowed === terms
+  const setByItself = (on: boolean) => setAllowed(on ? terms : undefined)
   const fresh = heard.lines.filter(({ id }) => id > done), last = fresh.at(-1)
   // The newest ones, as many as solumd takes.
   let room = CAPTION_LIMITS.characters
   const turn = fresh.slice(-CAPTION_LIMITS.lines).reverse().filter(({ text }) => (room -= text.length) >= 0).reverse()
 
-  const stop = () => { running.current?.abort(); running.current = undefined; setAsking(false) }
+  /** Taken away first, so that whatever comes late belongs to nobody. */
+  const letGo = () => { const mine = running.current; running.current = undefined; mine?.abort() }
+  const stop = () => { letGo(); setAsking(false); setAllowed(undefined) }
   const ask = async () => {
     if (!turn.length || running.current) return
     const mine = running.current = new AbortController(), upTo = turn.at(-1)!, first = heard.lines.indexOf(turn[0]!)
@@ -40,25 +45,26 @@ export function useTurnHelp({ heard, modelId, onDevice, pauseMs }: { heard: Spee
       setGiven(all => [{ id: upTo.id, about: upTo.text, answer: help.answer, modelUsed: help.modelUsed, withheld: help.withheld.length, rules: help.rules }, ...all].slice(0, KEPT))
     } catch (failure) {
       if (running.current !== mine) return
-      setProblem(failure); setByItself(false)
+      setProblem(failure); setAllowed(undefined)
     } finally {
       if (running.current === mine) { running.current = undefined; setAsking(false) }
     }
   }
-  const asked = useRef(ask)
+  const asked = useRef(ask), allowedNow = useRef<string>(undefined)
   asked.current = ask
+  allowedNow.current = byItself ? terms : undefined
 
-  useEffect(() => () => running.current?.abort(), [])
+  useEffect(() => letGo, [])
   // Who gets it is something else now, so what is on its way is let go.
-  useEffect(() => { stop(); setByItself(false); setProblem(undefined) }, [api, modelId, onDevice])
-  // What the user allowed is over with the session of the microphone. Its answers stay until the captions are closed.
-  useEffect(() => { if (heard.step === 'off') { stop(); setByItself(false) } }, [heard.step])
-  useEffect(() => { stop(); setByItself(false) }, [heard.session])
+  useEffect(() => { stop(); setProblem(undefined) }, [api, modelId, onDevice])
+  // The answers say what was heard, so they go away with it.
+  const listening = heard.step !== 'off'
+  useEffect(() => { stop(); setProblem(undefined); setGiven([]); setDone(-1); tried.current = -1 }, [listening, heard.session])
   useEffect(() => {
     if (!byItself || heard.step !== 'listening' || heard.interim || asking || !last || tried.current === last.id) return
-    const timer = setTimeout(() => void asked.current(), pauseMs)
+    const timer = setTimeout(() => { if (allowedNow.current === terms) void asked.current() }, pauseMs)
     return () => clearTimeout(timer)
-  }, [byItself, heard.step, heard.interim, asking, last?.id, pauseMs])
+  }, [byItself, heard.step, heard.interim, asking, last?.id, pauseMs, terms])
 
   return { byItself, setByItself, asking, given, problem, ready: turn.length > 0 && !asking, ask: () => void asked.current(), stop }
 }

@@ -1493,7 +1493,6 @@ export const ko = {
   "Look for an answer after every pause": "말이 멈출 때마다 답 찾기",
   "Length of a pause": "멈춤으로 볼 시간",
   "{count} seconds": "{count}초",
-  "It gets only what was said since the last answer. Lines with words that you have excluded in the privacy settings stay here.": "마지막 답변 뒤에 말한 내용만 보냅니다. 개인정보 설정에서 제외한 단어가 있는 줄은 보내지 않습니다.",
   "About “{text}”": "“{text}”에 대해",
   "Lines that were not sent because of your excluded words: {count}.": "제외한 단어 때문에 보내지 않은 줄: {count}.",
   "Answer shortcut": "답변 단축키",
@@ -1504,4 +1503,7 @@ export const ko = {
   "The speech recognition cannot keep the sound on this computer.": "음성 인식이 소리를 이 컴퓨터 안에서만 처리할 수 없습니다.",
   "Listen, or play the recording of a meeting. Then it can be translated.": "듣기를 시작하거나 회의 녹음을 재생하면 번역할 수 있습니다.",
   "Auto gives every caption while it translates, and what was said last for every answer, to the models that it picks. That can be many requests, and more than one model can get them.": "자동은 번역하는 동안 모든 자막을, 답할 때마다 마지막에 말한 내용을 고른 모델에 보냅니다. 요청이 많아질 수 있고, 여러 모델이 받을 수 있습니다.",
+  "Not sent, because of your excluded words": "제외한 단어 때문에 보내지 않음",
+  "It gets only what was said since the last answer. Answers go away when nobody listens any more.": "마지막 답변 뒤에 말한 내용만 보냅니다. 듣기를 멈추면 답변도 사라집니다.",
+  "Lines with words that you have excluded in the privacy settings are not sent, and neither is the line after them. A word that was misheard is not found.": "개인정보 설정에서 제외한 단어가 있는 줄과 그다음 줄은 보내지 않습니다. 잘못 알아들은 단어는 찾지 못합니다.",
 } satisfies Record<MessageKey, string>

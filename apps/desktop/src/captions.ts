@@ -14,11 +14,12 @@ export const nowPlaying = {
   },
 }
 
-export type AskTranslations = (lines: string[], signal: AbortSignal) => Promise<{ translations: string[] }>
+export type AskTranslations = (lines: string[], before: string | undefined, signal: AbortSignal) => Promise<{ translations: (string | null)[] }>
 export interface Translator {
   /** These are on the screen or come next. What is known already, or was asked for, is not asked for again. */
   want: (lines: readonly string[]) => void
-  of: (line: string) => string | undefined
+  /** Null for a line that was not sent, because of the words that the user has excluded. */
+  of: (line: string) => string | null | undefined
   /** Why nothing is translated any more. It does not go on by itself, because every try can cost something. */
   problem: () => unknown
   busy: () => boolean
@@ -29,8 +30,8 @@ const WAITING = 60, KEPT = 500, AGAIN_MS = 2000
 
 /** Translates with one model into one language, a request at a time. What is said meanwhile goes together into the next one. */
 export function createTranslator(ask: AskTranslations, changed: () => void): Translator {
-  const stop = new AbortController(), known = new Map<string, string>()
-  let queue: string[] = [], asked: string[] = [], problem: unknown, failed = false, timer: ReturnType<typeof setTimeout> | undefined
+  const stop = new AbortController(), known = new Map<string, string | null>()
+  let last: string | undefined, queue: string[] = [], asked: string[] = [], problem: unknown, failed = false, timer: ReturnType<typeof setTimeout> | undefined
 
   async function next(): Promise<void> {
     if (stop.signal.aborted || asked.length || problem !== undefined || !queue.length) return
@@ -39,10 +40,11 @@ export function createTranslator(ask: AskTranslations, changed: () => void): Tra
     asked = queue.splice(0, count < 0 ? queue.length : count)
     changed()
     try {
-      const { translations } = await ask(asked, stop.signal)
+      const { translations } = await ask(asked, last, stop.signal)
       if (stop.signal.aborted) return
       asked.forEach((line, index) => known.set(line, translations[index]!))
       for (const line of known.keys()) { if (known.size <= KEPT) break; known.delete(line) }
+      last = asked.at(-1)
       failed = false; asked = []
     } catch (error) {
       if (stop.signal.aborted) return

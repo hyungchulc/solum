@@ -1491,7 +1491,6 @@ export const en = {
   "Look for an answer after every pause": "Look for an answer after every pause",
   "Length of a pause": "Length of a pause",
   "{count} seconds": "{count} seconds",
-  "It gets only what was said since the last answer. Lines with words that you have excluded in the privacy settings stay here.": "It gets only what was said since the last answer. Lines with words that you have excluded in the privacy settings stay here.",
   "About “{text}”": "About “{text}”",
   "Lines that were not sent because of your excluded words: {count}.": "Lines that were not sent because of your excluded words: {count}.",
   "Answer shortcut": "Answer shortcut",
@@ -1502,5 +1501,8 @@ export const en = {
   "The speech recognition cannot keep the sound on this computer.": "The speech recognition cannot keep the sound on this computer.",
   "Listen, or play the recording of a meeting. Then it can be translated.": "Listen, or play the recording of a meeting. Then it can be translated.",
   "Auto gives every caption while it translates, and what was said last for every answer, to the models that it picks. That can be many requests, and more than one model can get them.": "Auto gives every caption while it translates, and what was said last for every answer, to the models that it picks. That can be many requests, and more than one model can get them.",
+  "Not sent, because of your excluded words": "Not sent, because of your excluded words",
+  "It gets only what was said since the last answer. Answers go away when nobody listens any more.": "It gets only what was said since the last answer. Answers go away when nobody listens any more.",
+  "Lines with words that you have excluded in the privacy settings are not sent, and neither is the line after them. A word that was misheard is not found.": "Lines with words that you have excluded in the privacy settings are not sent, and neither is the line after them. A word that was misheard is not found.",
 } as const
 export type MessageKey = keyof typeof en
