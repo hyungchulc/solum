@@ -345,6 +345,8 @@
   .markdown li + li { margin-top: 4px; }
   .markdown .markdown-task { list-style: none; margin-inline-start: -20px; }
   .markdown .markdown-task > input { margin-inline-end: 7px; }
+  .markdown-record { color: var(--accent); text-align: start; text-decoration: underline; text-underline-offset: 2px; }
+  .markdown-record:disabled { color: inherit; }
   .markdown a { color: var(--accent); text-decoration: underline; }
   .markdown blockquote { border-inline-start: 2px solid var(--separator); padding-inline-start: 12px; color: var(--label-secondary); }
   .markdown hr { border-color: var(--separator); }

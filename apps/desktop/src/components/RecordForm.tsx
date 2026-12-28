@@ -1,9 +1,13 @@
-import { useState } from 'react'
-import { History, Trash2 } from 'lucide-react'
+import { useRef, useState } from 'react'
+import { Eye, History, Pencil, Trash2 } from 'lucide-react'
 import { api, type OneDbRecord, type RecordStatus, type RecordType } from '../api'
 import { useI18n } from '../i18n'
 import { RecordHistory } from './RecordHistory'
 import { RecordLinks } from './RecordLinks'
+import { RecordProperties } from './RecordProperties'
+import { NotesEditor } from './NotesEditor'
+import { Markdown } from './Markdown'
+import { setTask } from '../markdown/editing'
 import { dateOf, dayKey, Modal, priorities, recordTypes, statuses, useAction, type ViewProps } from './ui'
 
 export const types:RecordType[]=['task','event','project','note','artifact','capture','dashboard']
@@ -15,24 +19,42 @@ export function RecordForm({record,records,close,open,refresh}:{record?:OneDbRec
   const [deleting,setDeleting]=useState(false)
   const [history,setHistory]=useState(false)
   const [changed,setChanged]=useState(false)
+  const [body,setBody]=useState(record?.body??'')
+  /** Notes are shown as they look until the user wants to change them. */
+  const [writing,setWriting]=useState(!record?.body)
+  const [properties,setProperties]=useState(record?.properties??{})
   const {run,busy,error}=useAction(refresh)
+  /** What is stored now. A box that was ticked here has changed it since the form opened. */
+  const stored=useRef(record?.body??'')
+  async function tick(line:number,done:boolean) {
+    const next=setTask(body,line,done)
+    if(next===null||!record) return
+    setBody(next)
+    // Notes that were changed here and not saved yet are saved with the form.
+    if(body!==stored.current) {setChanged(true);return}
+    await run('tick',async()=>{await api.update(record.id,{body:next});stored.current=next})
+    if(stored.current!==next) setBody(body)
+  }
   const initial=record?.type==='event'?record.startAt:record?.dueAt
   const initialDay=initial?dayKey(dateOf(initial)):''
   async function save(form:FormData) {
     const value=(key:string)=>String(form.get(key)??'').trim()
     const title=value('title')
     if(!title) return
-    const common={title,type,body:value('body'),priority:value('priority') as OneDbRecord['priority'],
+    const common={title,type,priority:value('priority') as OneDbRecord['priority'],
       status:value('status') as RecordStatus,tags:[...new Set(value('tags').split(',').map(tag=>tag.trim()).filter(Boolean))]}
     const day=value('day')
     const date=day===initialDay?initial:day||undefined
     const isEvent=type==='event'
     const ok=await run('save',()=>record?api.update(record.id,{
       ...common,
+      // What was not changed here may have changed elsewhere since the form opened.
+      ...(body!==stored.current&&{body:body.trim()}),
+      ...(properties!==record.properties&&{properties}),
       ...(day!==initialDay || isEvent!==(record.type==='event') ? isEvent
         ? {startAt:date??null,endAt:null,dueAt:null}
         : {dueAt:date??null,...(record.type==='event'&&{startAt:null,endAt:null})} : {})
-    }):api.create({...common,provenance:'user_direct',...(isEvent?{startAt:date}:{dueAt:date})}))
+    }):api.create({...common,body:body.trim(),...(Object.keys(properties).length>0&&{properties}),provenance:'user_direct',...(isEvent?{startAt:date}:{dueAt:date})}))
     if(ok) close()
   }
   return <Modal title={t(deleting?'Delete record?':record?'Edit record':'New Record')} close={close} busy={!!busy}>
@@ -48,7 +70,11 @@ export function RecordForm({record,records,close,open,refresh}:{record?:OneDbRec
         <label>{t(type==='event'?'Event date':'Due date')}<input type="date" className="field" name="day" defaultValue={initialDay}/></label>
       </div>
       <label>{t('Tags')}<input className="field" name="tags" placeholder={t('Separate with commas')} defaultValue={record?.tags.join(', ')}/></label>
-      <label>{t('Notes')}<textarea className="field" rows={3} name="body" defaultValue={record?.body}/></label>
+      <div><div className="flex items-center justify-between mb-1.5"><span>{t('Notes')}</span>
+        {!!body.trim()&&<button type="button" className="btn" disabled={!!busy} onClick={()=>setWriting(!writing)}>{writing?<><Eye/>{t('Show as it looks')}</>:<><Pencil/>{t('Edit notes')}</>}</button>}</div>
+        {writing?<NotesEditor value={body} change={text=>{setBody(text);setChanged(true)}} records={records} own={record?.id}/>
+          :<div className="card !p-3 max-h-80 overflow-y-auto"><Markdown text={body} note={{records,open:changed?undefined:open,tick:busy?undefined:(line,done)=>void tick(line,done)}}/></div>}</div>
+      <RecordProperties values={properties} change={values=>{setProperties(values);setChanged(true)}} records={records} fixed={record?.type==='capture'}/>
       {record?.attachments.map(a=><p key={a.id} className="muted break-all">{a.name}</p>)}
       {record&&<RecordLinks record={record} records={records} busy={!!busy} run={run} open={changed?undefined:open}/>}
       <div className="actions">

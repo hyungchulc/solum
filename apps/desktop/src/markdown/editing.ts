@@ -1,4 +1,17 @@
-import { recordLink } from './blocks'
+const RECORD='solum://record/'
+export function linkedRecord(href:string):string|undefined {
+  try {return href.startsWith(RECORD)?decodeURIComponent(href.slice(RECORD.length)):undefined}
+  catch {return undefined}
+}
+
+/** The same text with the box in this line of a checklist ticked or not, and nothing else changed. Null when that line has none. */
+export function setTask(source:string,line:number,done:boolean):string|null {
+  const parts=source.split(/(\r\n|\r|\n)/)
+  const found=/^((?:[ \t]*>)*(?:[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+)+)\[[ xX]\](?=[ \t])/.exec(parts[line*2]??'')
+  if(!found) return null
+  parts[line*2]=found[1]+(done?'[x]':'[ ]')+parts[line*2].slice(found[0].length)
+  return parts.join('')
+}
 
 /** What takes the place of the text from `from` to `to`, and what is selected after that. */
 export interface Edit {from:number;to:number;text:string;select:[number,number]}
@@ -33,7 +46,8 @@ export function insertBlock(text:string,from:number,to:number,kind:Exclude<Block
 }
 
 export function insertRecordLink(from:number,to:number,{id,title}:{id:string;title:string}):Edit {
-  const text=`[${title.replace(/\s+/g,' ').replace(/[\\[\]]/g,'\\$&')}](${recordLink(id)})`
+  const name=title.replace(/\s+/g,' ').replaceAll('[','(').replaceAll(']',')').replace(/[\\*_~`]/g,'\\$&')
+  const text=`[${name}](${RECORD}${encodeURIComponent(id)})`
   return {from,to,text,select:[from+text.length,from+text.length]}
 }
 

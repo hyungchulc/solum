@@ -93,6 +93,13 @@ solum/
 - A bookmarked capture is never removed by age, and neither is one with a status other than inbox or archived. Each batch checks that in the same step as it removes, so a bookmark set meanwhile counts.
 - Removing a capture takes its files, its index entries and its saved search hits with it, and the space goes back to the disk. A file that cannot be removed is remembered and tried again. The page that an import made for it in memory stays, because pages follow the memory's own rules.
 
+### 3.3.0 Notes (`apps/desktop/src/components/NotesEditor.tsx`, `markdown/editing.ts`)
+- The notes of a record are Markdown in `body`, exactly as typed. There is no second format, so search, export and agents read the same text.
+- A record opens with its notes as they look, shown by the same component as answers in the chat. HTML stays text. Ticking a box changes that one line and is saved at once, unless the notes have changes that are not saved yet.
+- `/` at the start of a line opens the menu of blocks. A menu, a shortcut or Enter in a list never acts while an input method makes a syllable.
+- A link to a record is `[title](solum://record/<id>)`. Outside of notes it stays text.
+- `properties` that are text, numbers, dates or yes and no have fields. Other values are shown and kept. Those of a capture cannot be changed, because imports find their captures by them.
+
 ### 3.3.0 Links and views (`packages/core/src/db/recordLinks.ts`, `recordViews.ts`)
 - A record can be part of others, such as a task of a project. `record_links` holds this, and `partOf` of a record names them. It has one direction and no kinds, and a link that would close a circle is refused, over any number of records. A restore from the trash leaves out a link that would close one now. The other record shows its parts with a count, the share that is done and the next due date. These are computed from the records each time and are not stored.
 - The share that is done leaves out archived records, as on a dashboard. A record in the trash is not counted.
