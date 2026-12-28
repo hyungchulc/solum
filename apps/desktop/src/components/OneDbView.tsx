@@ -1,11 +1,11 @@
-import { useState } from 'react'
-import { ArrowDown, ArrowUp, ArrowUpDown, CalendarDays, ChevronLeft, ChevronRight, Columns3, LayoutDashboard, Paperclip, Plus, Table2, Trash2 } from 'lucide-react'
+import { useState, type DragEvent } from 'react'
+import { ArrowDown, ArrowUp, ArrowUpDown, CalendarDays, ChevronLeft, ChevronRight, Columns3, LayoutDashboard, Paperclip, Plus, Search, Table2, Trash2 } from 'lucide-react'
 import { api, type OneDbRecord, type RecordStatus, type RecordType } from '../api'
-import { colors, dateOf, dayKey, Modal, shortDate, statuses, useAction, type ViewProps } from './ui'
+import { colors, dateOf, dayKey, EmptyState, Modal, SegmentedControl, shortDate, statuses, useAction, type ViewProps } from './ui'
 import { useUploads } from './uploads'
 import { DashboardPicker } from './Dashboard'
 
-const modes={Table:Table2,Calendar:CalendarDays,Board:Columns3,Dashboard:LayoutDashboard}
+const modes={Table:Table2,Board:Columns3,Calendar:CalendarDays,Dashboard:LayoutDashboard}
 type Mode=keyof typeof modes
 const types:RecordType[]=['task','event','project','note','artifact','capture','dashboard']
 const columns:RecordStatus[]=['inbox','todo','in_progress','done']
@@ -45,7 +45,7 @@ function RecordForm({record,close,refresh}:{record?:OneDbRecord;close:()=>void;r
   return <Modal title={deleting?'Delete record?':record?'Edit record':'New Record'} close={close} busy={!!busy}>
     {deleting&&record?<div className="space-y-5"><p>Delete “{record.title}” and its attachments permanently?</p>
       <div className="actions"><button className="btn" disabled={!!busy} onClick={()=>setDeleting(false)}>Cancel</button>
-        <button className="btn text-rose-800" disabled={!!busy} onClick={async()=>{if(await run('delete',()=>api.remove(record.id))) close()}}>Delete record</button></div>
+        <button className="btn text-destructive" disabled={!!busy} onClick={async()=>{if(await run('delete',()=>api.remove(record.id))) close()}}>Delete record</button></div>
     </div>:<form className="space-y-4" onSubmit={e=>{e.preventDefault();void save(new FormData(e.currentTarget))}}>
       <label>Title<input autoFocus required pattern=".*\S.*" className="field" name="title" defaultValue={record?.title} placeholder="Record title"/></label>
       <div className="grid grid-cols-2 gap-4">
@@ -93,13 +93,13 @@ function Calendar({records,edit,drop}:{records:OneDbRecord[];edit:(record:OneDbR
       <select className="field !w-auto" aria-label="Calendar range" value={weekly?'Week':'Month'} onChange={e=>setWeekly(e.target.value==='Week')}><option>Month</option><option>Week</option></select>
     </div>
     <div className="grid grid-cols-7 min-w-[630px] border-l border-t">
-      {['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(d=><div key={d} className="muted text-center bg-stone-50 border-r border-b p-2">{d}</div>)}
+      {['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(d=><div key={d} className="muted text-center bg-canvas border-r border-b p-2">{d}</div>)}
       {dates.map(day=>{
         const key=dayKey(day)
-        return <div key={key} className={'border-r border-b p-1.5 '+(weekly?'min-h-80':'min-h-24 ')+(day.getMonth()!==month&&!weekly?' bg-stone-50 text-stone-400':'')}>
-          <span className={'grid place-content-center rounded-full size-6 text-xs '+(key===dayKey(new Date())?'bg-teal-700 text-white':'')}>{day.getDate()}</span>
+        return <div key={key} className={'border-r border-b p-1.5 '+(weekly?'min-h-80':'min-h-24 ')+(day.getMonth()!==month&&!weekly?' bg-canvas text-tertiary':'')}>
+          <span className={'grid place-content-center rounded-full size-6 text-xs '+(key===dayKey(new Date())?'bg-accent text-accent-contrast':'')}>{day.getDate()}</span>
           {byDate.get(key)?.map(r=><button key={r.id} {...drop(r.id)} onClick={()=>edit(r)} title={r.title}
-            className="block w-full text-left text-xs break-words p-1.5 mt-1 rounded-md bg-teal-50 hover:bg-teal-100 text-teal-900">{r.title}</button>)}
+            className="block w-full text-left text-xs break-words p-1.5 mt-1 rounded-md bg-accent-soft hover:bg-accent-soft text-accent">{r.title}</button>)}
         </div>
       })}
     </div>
@@ -108,21 +108,43 @@ function Calendar({records,edit,drop}:{records:OneDbRecord[];edit:(record:OneDbR
 
 export function OneDbView({data,refresh}:ViewProps) {
   const [mode,setMode]=useState<Mode>('Table')
+  const [query,setQuery]=useState('')
+  const [filter,setFilter]=useState('all')
+  const [uploadRecord,setUploadRecord]=useState('')
+  const uploadTarget=data.records.some(record=>record.id===uploadRecord)?uploadRecord:''
   const [editing,setEditing]=useState<OneDbRecord|'new'>()
   const [sort,setSort]=useState<{field:Field;direction:number}>()
   const {busy,error,run}=useAction(refresh)
   const uploads=useUploads(undefined,refresh)
-  const records=sort?[...data.records].sort((a,b)=>String(sortValue(a,sort.field)).localeCompare(String(sortValue(b,sort.field)),undefined,{numeric:true})*sort.direction):data.records
+  const filtered=data.records.filter(record=>(filter==='all'||record.type===filter)&&[record.title,record.body,...record.tags].join(' ').toLowerCase().includes(query.toLowerCase().trim()))
+  const records=sort?[...filtered].sort((a,b)=>String(sortValue(a,sort.field)).localeCompare(String(sortValue(b,sort.field)),undefined,{numeric:true})*sort.direction):filtered
   const move=(record:OneDbRecord,status:RecordStatus)=>run(record.id,()=>api.update(record.id,{status}))
   return <>
-    <header className="topbar"><h1>One DB</h1><button className="btn primary ml-auto" onClick={()=>setEditing('new')}><Plus/>New Record</button></header>
+    <div className="view-actions"><button className="btn primary ml-auto" onClick={()=>setEditing('new')}><Plus/>New Record</button></div>
     <div className="page">
       <div className="flex flex-wrap gap-3 justify-between items-center">
-        <div className="segments">{(Object.keys(modes) as Mode[]).map(m=>{
+        <SegmentedControl label="Database view" value={mode} onChange={setMode} options={(Object.keys(modes) as Mode[]).map(m=>{
           const Icon=modes[m]
-          return <button key={m} aria-pressed={mode===m} onClick={()=>setMode(m)}><Icon/>{m}</button>
-        })}</div>
+          return {value:m,label:<><Icon/>{m}</>}
+        })}/>
         {mode!=='Dashboard'&&<span className="muted">{uploads.pending?'Uploading…':records.length+' records · Drop files onto a record'}</span>}
+      </div>
+      {mode!=='Dashboard'&&<div className="flex flex-wrap gap-3 items-center">
+        <div className="relative flex-1 min-w-40"><Search className="absolute left-3 top-2 text-tertiary"/>
+          <input className="field pl-9" type="search" aria-label="Search records" placeholder="Search records…" value={query} onChange={e=>setQuery(e.target.value)}/>
+        </div>
+        <select className="field !w-auto" aria-label="Filter record type" value={filter} onChange={e=>setFilter(e.target.value)}>
+          <option value="all">All types</option>{types.map(type=><option key={type} value={type}>{type[0].toUpperCase()+type.slice(1)}</option>)}
+        </select>
+      </div>}
+      <div className="upload-bar" {...(uploadTarget?uploads.dropProps(uploadTarget):{onDragOver:(e:DragEvent)=>e.preventDefault(),onDrop:(e:DragEvent)=>e.preventDefault()})}>
+        <Paperclip/><span>{uploads.pending?'Uploading…':'Attach files or folders'}</span>
+        <select className="field upload-target" aria-label="Upload destination record" value={uploadTarget} onChange={e=>setUploadRecord(e.target.value)} disabled={!!uploads.pending}>
+          <option value="">Choose a record…</option>{data.records.map(record=><option key={record.id} value={record.id}>{record.title}</option>)}
+        </select>
+        <label className={'btn '+(!uploadTarget||uploads.pending?'upload-disabled':'')}>Choose files<input className="sr-only" type="file" multiple aria-label="Upload files to One DB" disabled={!uploadTarget||!!uploads.pending}
+          onChange={e=>{void uploads.add(Array.from(e.target.files??[]),uploadTarget);e.target.value=''}}/></label>
+        {uploadTarget&&<span className="upload-hint">Or drop them here</span>}
       </div>
       {(error||uploads.error)&&<p role="alert">{error||uploads.error}</p>}
       {mode==='Table'&&<div className="table-wrap"><table><thead><tr>
@@ -132,22 +154,23 @@ export function OneDbView({data,refresh}:ViewProps) {
           return <th key={field}><button className="flex items-center gap-1" onClick={()=>setSort({field,direction:selected?-sort.direction:1})}>{fields[field]}<Icon size={13}/></button></th>
         })}
       </tr></thead><tbody>{records.map(r=><tr key={r.id} {...uploads.dropProps(r.id)}>
-        <td><button className="text-left font-medium hover:text-teal-700 min-w-40 break-words" onClick={()=>setEditing(r)}>{r.title}</button></td>
+        <td><button className="text-left font-medium hover:text-accent min-w-40 break-words" onClick={()=>setEditing(r)}>{r.title}</button></td>
         <td><span className="chip capitalize">{r.type}</span></td>
-        <td><button className="chip hover:ring-1 ring-teal-600" disabled={!!busy} title="Cycle status" onClick={()=>move(r,columns[(columns.indexOf(r.status)+1)%columns.length])}>
+        <td><button className="chip hover:ring-1 ring-accent" disabled={!!busy} title="Cycle status" onClick={()=>move(r,columns[(columns.indexOf(r.status)+1)%columns.length])}>
           <span className="size-2 rounded-full" style={{background:colors[r.status]}}/>{statuses[r.status]}</button></td>
         <td className="capitalize">{r.priority}</td><td className="whitespace-nowrap">{r.dueAt||r.startAt?shortDate((r.dueAt||r.startAt)!):'—'}</td>
         <td className="muted">{r.tags.join(', ')||'—'}</td>
-        <td><label className="inline-flex items-center gap-1 cursor-pointer hover:text-teal-700" title="Attach files"><Paperclip size={15}/>{r.attachments.length}
+        <td><label className="inline-flex items-center gap-1 cursor-pointer hover:text-accent" title="Attach files"><Paperclip size={15}/>{r.attachments.length}
           <input type="file" aria-label={'Attach files to '+r.title} multiple className="sr-only" disabled={!!uploads.pending} onChange={e=>{void uploads.add(Array.from(e.target.files??[]),r.id);e.target.value=''}}/></label></td>
-      </tr>)}</tbody></table>{!records.length&&<p className="empty">Create your first record to get started.</p>}</div>}
+      </tr>)}</tbody></table>{!records.length&&<EmptyState icon={<Table2/>} title={query||filter!=='all'?'No matching records':'A place for everything'} description={query||filter!=='all'?'Try a different search or filter.':'Add a task, note, or project to get started.'} action={<button className="btn primary" onClick={()=>setEditing('new')}>New Record</button>}/>}</div>}
       {mode==='Calendar'&&<Calendar records={records} edit={setEditing} drop={uploads.dropProps}/>}
       {mode==='Board'&&<div className="grid grid-cols-2 xl:grid-cols-4 gap-4 items-start">{columns.map((status,i)=>{
         const items=records.filter(r=>r.status===status)
-        return <section key={status} className="bg-stone-100 rounded-xl p-3 space-y-3">
+        return <section key={status} className="bg-subtle rounded-xl p-3 space-y-3">
           <h3 className="flex gap-2 items-center !text-sm"><span className="size-2 rounded-full" style={{background:colors[status]}}/>{statuses[status]}<span className="muted">{items.length}</span></h3>
+          {!items.length&&<p className="muted py-4 text-center">No records</p>}
           {items.map(r=><article className="card !p-3 space-y-2" key={r.id} {...uploads.dropProps(r.id)}>
-            <button className="font-medium text-left break-words w-full hover:text-teal-700" onClick={()=>setEditing(r)}>{r.title}</button>
+            <button className="font-medium text-left break-words w-full hover:text-accent" onClick={()=>setEditing(r)}>{r.title}</button>
             <div className="flex items-center gap-1">
               <span className="muted mr-auto capitalize">{r.type}{r.dueAt&&' · '+shortDate(r.dueAt)}</span>
               {i>0&&<button disabled={!!busy} className="icon" aria-label={'Move to '+statuses[columns[i-1]]} onClick={()=>move(r,columns[i-1])}><ChevronLeft/></button>}
@@ -156,7 +179,7 @@ export function OneDbView({data,refresh}:ViewProps) {
           </article>)}
         </section>
       })}</div>}
-      {mode==='Dashboard'&&<div className="card max-w-3xl"><DashboardPicker boards={data.evaluatedDashboards} records={records}/></div>}
+      {mode==='Dashboard'&&<div className="card max-w-3xl"><DashboardPicker boards={data.evaluatedDashboards} records={data.records} onRecordSelect={setEditing}/></div>}
     </div>
     {editing&&<RecordForm record={editing==='new'?undefined:editing} refresh={refresh} close={()=>setEditing(undefined)}/>}
   </>

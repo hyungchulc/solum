@@ -1,9 +1,14 @@
-import { ChevronRight, Folder, FileText } from 'lucide-react'
+import { ChevronRight, Folder, FileText, LayoutDashboard } from 'lucide-react'
 import { useState } from 'react'
 import type { EvaluatedDashboard, OneDbRecord } from '../api'
-import { colors, dateOf, shortDate, statuses } from './ui'
+import { colors, dateOf, EmptyState, MetricWidget, shortDate, statuses } from './ui'
 
-function RecordRow({record}:{record:OneDbRecord}) {
+type RecordSelection = (record:OneDbRecord)=>void
+
+function RecordRow({record,onSelect}:{record:OneDbRecord;onSelect?:RecordSelection}) {
+  if(onSelect) return <button className="dashboard-record" onClick={()=>onSelect(record)}>
+    {record.type==='project'?<Folder/>:<FileText/>}<span>{record.title}</span><ChevronRight/>
+  </button>
   return <details className="border rounded-lg group">
     <summary className="flex items-center gap-2.5 p-2.5 text-sm">{record.type==='project'?<Folder/>:<FileText/>}
       <span className="min-w-0 flex-1 truncate">{record.title}</span><ChevronRight className="group-open:rotate-90"/>
@@ -15,14 +20,11 @@ function RecordRow({record}:{record:OneDbRecord}) {
   </details>
 }
 
-export function Dashboard({board,records}:{board:EvaluatedDashboard; records:OneDbRecord[]}) {
+export function Dashboard({board,records,onRecordSelect}:{board:EvaluatedDashboard; records:OneDbRecord[];onRecordSelect?:RecordSelection}) {
   const kpis=board.widgets.filter(w=>w.kind==='kpi')
   return <div className="widgets">
-    {!!kpis.length && <div className="grid gap-2.5" style={{gridTemplateColumns:'repeat('+Math.min(3,kpis.length)+',minmax(0,1fr))'}}>
-      {kpis.map(w=><div key={w.id} className="card !p-3 flex flex-col justify-between">
-        <span className="text-[13px] text-stone-600">{w.title}</span>
-        <strong className="text-[27px] leading-tight mt-1 font-semibold tracking-tight tabular-nums">{w.value}{w.metric==='completed_pct'?'%':''}</strong>
-      </div>)}
+    {!!kpis.length && <div className="dashboard-metrics">
+      {kpis.map(w=><MetricWidget key={w.id} label={w.title} value={<>{w.value}{w.metric==='completed_pct'?'%':''}</>}/>) }
     </div>}
     {board.widgets.map(w=>{
       if(w.kind==='kpi') return null
@@ -30,7 +32,7 @@ export function Dashboard({board,records}:{board:EvaluatedDashboard; records:One
         const segments=w.segments.filter(s=>s.count).reverse()
         return <section key={w.id}><h3>{w.title}</h3>
           {w.total===0?<p className="muted">No matching records</p>:<>
-            <div className="flex h-3.5 overflow-hidden rounded-md my-4">
+            <div className="flex h-2 overflow-hidden rounded-full my-4" role="img" aria-label={segments.map(s=>statuses[s.status]+': '+s.percent+'%').join(', ')}>
               {segments.map(s=><span key={s.status} title={statuses[s.status]+' · '+s.percent+'%'} style={{flex:s.count,backgroundColor:colors[s.status]}}/>)}
             </div>
             {segments.map(s=><div key={s.status} className="flex items-center gap-2.5 mt-2 text-[13px]">
@@ -42,16 +44,17 @@ export function Dashboard({board,records}:{board:EvaluatedDashboard; records:One
       return <section key={w.id}>
         <h3>{w.title}</h3>
         {!w.total && <p className="muted">No matching records</p>}
-        {w.kind==='record_list'?<div className="grid gap-2">{w.records.map(r=><RecordRow record={r} key={r.id}/>)}</div>:
+        {w.kind==='record_list'?<div className="grid gap-2">{w.records.map(r=><RecordRow record={r} key={r.id} onSelect={onRecordSelect}/>)}</div>:
           <div className="divide-y">{w.items.map(item=>{
             const at=dateOf(item.at)
             const time=(date:Date)=>date.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})
-            const end=records.find(r=>r.id===item.recordId)?.endAt
+            const record=records.find(r=>r.id===item.recordId)
+            const end=record?.endAt
             return <div key={item.recordId} className="flex gap-3 items-center py-2.5 first:pt-0" title={shortDate(item.at)}>
-              <div className="rounded-lg w-11 py-1 text-center bg-[#edf3ef] shrink-0 text-[11px] font-medium">
+              <div className="rounded-lg w-11 py-1 text-center bg-accent-soft shrink-0 text-[11px] font-medium">
                 {at.toLocaleDateString('en-US',{weekday:'short'})}<div className="text-base font-semibold leading-5">{at.getDate()}</div>
               </div>
-              <div className="min-w-0"><div className="font-medium break-words">{item.title}</div>
+              <div className="min-w-0">{onRecordSelect&&record?<button className="font-medium text-left break-words hover:text-accent" onClick={()=>onRecordSelect(record)}>{item.title}</button>:<div className="font-medium break-words">{item.title}</div>}
                 <div className="muted">{item.at.length===10?shortDate(item.at):time(at)+(end?' – '+time(dateOf(end)):'')}</div>
               </div>
             </div>
@@ -61,14 +64,14 @@ export function Dashboard({board,records}:{board:EvaluatedDashboard; records:One
   </div>
 }
 
-export function DashboardPicker({boards,records,initialId}:{boards:EvaluatedDashboard[];records:OneDbRecord[];initialId?:string}) {
+export function DashboardPicker({boards,records,initialId,onRecordSelect}:{boards:EvaluatedDashboard[];records:OneDbRecord[];initialId?:string;onRecordSelect?:RecordSelection}) {
   const [selected,setSelected]=useState(initialId)
   const current=boards.find(b=>b.dashboard.id===selected)??boards[0]
-  if(!current) return <p className="muted">Ask Solum to build a live dashboard in Home.</p>
+  if(!current) return <EmptyState icon={<LayoutDashboard/>} title="Your day, at a glance" description="Ask Solum to build a dashboard. It will stay here as you work."/>
   return <>
     <select className="field mb-4" aria-label="Live dashboard" value={current.dashboard.id} onChange={e=>setSelected(e.target.value)}>
       {boards.map(b=><option key={b.dashboard.id} value={b.dashboard.id}>{b.dashboard.title}</option>)}
     </select>
-    <Dashboard board={current} records={records}/>
+    <Dashboard board={current} records={records} onRecordSelect={onRecordSelect}/>
   </>
 }

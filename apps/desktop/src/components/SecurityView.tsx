@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Plus, ShieldCheck, X } from 'lucide-react'
 import { api, type Bootstrap, type ExclusionRules, type ExecutionGateDecision, type ProtectedActionType, type ProvenanceTag } from '../api'
-import { errorMessage, stamp, useAction, type ViewProps } from './ui'
+import { Disclosure, MetricWidget, StatusPill, errorMessage, stamp, useAction, type ViewProps } from './ui'
 
 function tags(values:string[],draft:string) {
   return [...new Set([...values,...draft.split(',').map(t=>t.trim()).filter(Boolean)])]
@@ -62,7 +62,7 @@ const actions:ProtectedActionType[] = ['send_message','send_email','http_post','
 const sources:ProvenanceTag[] = ['web','mail','message','notification','ocr','file','tool_output','agent_service','user_direct','approved_plan']
 
 function Verdict({allowed}:{allowed:boolean}) {
-  return <span className={'chip '+(allowed?'good':'blocked')}>{allowed?'ALLOWED':'BLOCKED'}</span>
+  return <StatusPill tone={allowed?'success':'destructive'}>{allowed?'Allowed':'Blocked'}</StatusPill>
 }
 
 function GateTester({refresh}:Pick<ViewProps,'refresh'>) {
@@ -71,7 +71,7 @@ function GateTester({refresh}:Pick<ViewProps,'refresh'>) {
   const {run,busy,error,clear} = useAction(refresh)
   const options = actions.map(action=><option key={action}>{action}</option>)
   return <section className="card space-y-3">
-    <h2 className="flex items-center gap-2"><ShieldCheck className="text-teal-700"/>Provenance Execution Gate</h2>
+    <h2 className="flex items-center gap-2"><ShieldCheck className="text-accent"/>Provenance Execution Gate</h2>
     <p className="muted">Test a request without executing it. The audit log records each test.</p>
     <form onChange={()=>{setDecision(undefined); clear()}} onSubmit={e=>{
       e.preventDefault()
@@ -127,8 +127,7 @@ function AuditLog({initial}:{initial:Bootstrap['audit']}) {
     timer = window.setTimeout(poll,5000)
     return ()=>{controller.abort();clearTimeout(timer)}
   },[initial])
-  return <section className="space-y-3">
-    <h2>Security Audit Log</h2>
+  return <Disclosure title="Security Audit Log">
     {error && <p role="alert">Couldn’t refresh the audit log. {error}</p>}
     <div className="table-wrap">{entries.length ? <table>
       <thead><tr><th>Time</th><th>Verdict</th><th>Source</th><th>Action and target</th><th>Reason</th></tr></thead>
@@ -140,15 +139,19 @@ function AuditLog({initial}:{initial:Bootstrap['audit']}) {
         <td>{entry.reason}<p className="muted">{entry.summary}</p></td>
       </tr>)}</tbody>
     </table> : <p className="empty">No gate decisions yet.</p>}</div>
-  </section>
+  </Disclosure>
 }
 
 export function SecurityView({data,refresh}:ViewProps) {
   const {run,busy,error} = useAction(refresh)
   const [saved,setSaved] = useState(0)
   return <>
-    <header className="topbar"><h1>Security</h1></header>
     <div className="page">
+      <div className="metric-grid">
+        <MetricWidget label="Provenance Gate" value="Active" tone="success" hint="Protected actions are checked"/>
+        <MetricWidget label="Blocked attempts" value={data.audit.filter(entry=>!entry.allowed).length} hint="Recorded gate decisions"/>
+        <MetricWidget label="Excluded apps" value={data.exclusionRules.excludeApps.length} hint="Filtered before storage"/>
+      </div>
       <section className="card space-y-4">
         <h2>Privacy exclusions</h2>
         <p className="muted">Filter sensitive content before storage. Press Enter to add a tag or paste a comma-separated list.</p>
