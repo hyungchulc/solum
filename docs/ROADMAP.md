@@ -8,14 +8,14 @@ Every feature below is tracked as a GitHub Issue grouped by milestone and delive
 
 - Every model runs through its **official installed CLI** (`claude`, `codex`, `grok`, `gemini`/`agy`, `cursor-agent`, `ollama`, etc.) using that CLI's own existing login.
 - Solum **never** runs its own OAuth flows for providers, **never** harvests or reuses CLI tokens, and **never** calls provider APIs directly with harvested credentials.
-- **Single exception:** for **GPT / OpenAI only**, Settings > Models offers a user choice between **Codex CLI (default)** and **ChatGPT-account OAuth sign-in**. No other provider gets an OAuth option.
+- **Single exception:** for **GPT / OpenAI only**, Settings > Models offers a product option between **Codex CLI (default)** and **ChatGPT-account OAuth sign-in**. This is a product option, not an established provider capability: it is tied to an officially supported integration for Solum and fails closed when unavailable. Solum never reuses another client's OAuth client or CLI credentials, and Codex CLI remains the working default. No other provider gets an OAuth option.
 - Provider availability is detected strictly from the CLI binary on `PATH` and its own login status command.
 
 ---
 
 ## Phase 1: Native macOS Design & Experience
 
-**Goal:** Make Solum look, feel, and behave like a refined native macOS application before expanding surface area.
+**Goal:** Make Solum look, feel, and behave like a refined native macOS application before expanding surface area. The browser development shell and Linux/Windows compatibility stay working while macOS-native parity is staged.
 
 ### 1.1 Apple HIG (macOS) Design System & Full Screen Redesign (#4)
 - **Spec:** `docs/design-system.md` grounded in Apple Human Interface Guidelines (layout, sidebars, settings, color, typography, materials).
@@ -93,7 +93,7 @@ Every feature below is tracked as a GitHub Issue grouped by milestone and delive
 - **Acceptance Criteria:**
   - Periodic ScreenCaptureKit still-frame capture with macOS permission checks.
   - 32px changed-tile incremental Vision OCR with scroll carryover, Korean + wide-script support, and browser URL capture.
-  - Excluded-app and excluded-notification filters enforced before indexing; pause/resume controls.
+  - Excluded-app and excluded-notification filters enforced **before any persistence or memory ingest** — screenshots/audio bytes, temporary persisted artifacts, metadata and indexes, not only OCR text or the search index (owner decision 11; README); pause/resume controls.
 
 ### 4.2 Global-Shortcut Full-Screen Timeline Overlay (#12)
 - **Acceptance Criteria:**
@@ -138,6 +138,7 @@ Every feature below is tracked as a GitHub Issue grouped by milestone and delive
 ### 5.3 Autonomous Cron & Event Scheduler Daemon (#19)
 - **Acceptance Criteria:**
   - Real background cron/interval scheduler inside `@solum/daemon` with timezone support and missed-run handling.
+  - Single-owner enforcement retained across the daemon and external schedulers, not only cron/missed runs: a restart/concurrent-claim test distinguishes no duplicate runs from no lost runs.
   - Automated nightly consolidation and eval runs with historical score tracking.
 
 ---
@@ -163,4 +164,4 @@ Every feature below is tracked as a GitHub Issue grouped by milestone and delive
 
 1. **One feature per branch, one PR per feature.** Never push directly to `main`.
 2. **Every PR links its GitHub Issue** (`Closes #<n>`), includes verification test output, and attaches before/after screenshots for UI changes.
-3. **Human review before merge.** PRs stay open until reviewed and approved.
+3. **Independent review before merge.** A PR is merged once an independent reviewer and its author both give FINAL on the same head and all tests pass. Releases, tags and making the repository public are the owner's.
