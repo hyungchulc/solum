@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
 import { api, type CleanupPlan, type StorageAudit } from '../api'
-import { formatDate, formatNumber, useI18n, type SupportedLocale } from '../i18n'
+import { intlLocale, formatDate, formatNumber, useI18n, type SupportedLocale } from '../i18n'
 import { errorMessage, useAction } from './ui'
 
 export function formatBytes(locale:SupportedLocale,bytes:number) {
   const units = ['byte','kilobyte','megabyte','gigabyte','terabyte']
   const step = Math.min(units.length-1,Math.max(0,Math.floor(Math.log10(Math.max(1,bytes))/3)))
-  return new Intl.NumberFormat(locale==='ko'?'ko-KR':'en-US',{style:'unit',unit:units[step],unitDisplay:step?'short':'long',maximumFractionDigits:step?1:0}).format(bytes/1000**step)
+  return new Intl.NumberFormat(intlLocale(locale),{style:'unit',unit:units[step],unitDisplay:step?'short':'long',maximumFractionDigits:step?1:0}).format(bytes/1000**step)
 }
 
 const MAX_DAYS = 36_500

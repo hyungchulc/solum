@@ -1,7 +1,7 @@
 import { ChevronRight, Folder, FileText, LayoutDashboard } from 'lucide-react'
 import { useState } from 'react'
 import type { EvaluatedDashboard, OneDbRecord } from '../api'
-import { useI18n } from '../i18n'
+import { intlLocale, useI18n } from '../i18n'
 import { colors, dateOf, EmptyState, MetricWidget, shortDate, statuses } from './ui'
 
 type RecordSelection = (record:OneDbRecord)=>void
@@ -55,7 +55,7 @@ export function Dashboard({board,records,onRecordSelect}:{board:EvaluatedDashboa
             const end=record?.endAt
             return <div key={item.recordId} className="flex gap-3 items-center py-2.5 first:pt-0" title={shortDate(item.at,locale)}>
               <div className="rounded-lg w-11 py-1 text-center bg-accent-soft shrink-0 text-[11px] font-medium">
-                {at.toLocaleDateString(locale==='ko'?'ko-KR':'en-US',{weekday:'short'})}<div className="text-base font-semibold leading-5">{at.getDate()}</div>
+                {at.toLocaleDateString(intlLocale(locale),{weekday:'short'})}<div className="text-base font-semibold leading-5">{at.getDate()}</div>
               </div>
               <div className="min-w-0">{onRecordSelect&&record?<button className="font-medium text-left break-words hover:text-accent" onClick={()=>onRecordSelect(record)}>{item.title}</button>:<div className="font-medium break-words">{item.title}</div>}
                 <div className="muted">{item.at.length===10?shortDate(item.at,locale):time(at)+(end?' – '+time(dateOf(end)):'')}</div>

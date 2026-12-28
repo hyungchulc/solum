@@ -106,6 +106,7 @@ export const en = {
   "Local daemon": "Local daemon",
   "Restore defaults": "Restore defaults",
   "Language": "Language",
+  "System language": "System language",
   "Launch at login": "Launch at login",
   "Default landing view": "Default landing view",
   "Global shortcut": "Global shortcut",

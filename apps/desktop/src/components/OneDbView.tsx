@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type DragEvent } from 'react'
 import { ArrowDown, ArrowUp, ArrowUpDown, CalendarDays, ChevronLeft, ChevronRight, Columns3, Images, LayoutDashboard, Paperclip, Plus, Search, Star, Table2, Trash2 } from 'lucide-react'
 import { api, type OneDbRecord, type RecordStatus, type SavedView } from '../api'
 import { applyView, DEFAULT_VIEW, partsOf, propertyText, rollup, type RecordViewSpec, type SortField } from '../../../../packages/core/src/db/recordViews'
-import { useI18n, type MessageKey } from '../i18n'
+import { intlLocale, useI18n, type MessageKey } from '../i18n'
 import { colors, dateOf, dayKey, EmptyState, priorities, recordTypes, SegmentedControl, shortDate, statuses, useAction, type ViewProps } from './ui'
 import { fields, hiddenFilters, sortName, ViewBar } from './ViewBar'
 import { RecordGallery } from './RecordGallery'
@@ -44,14 +44,14 @@ function Calendar({records,edit,drop}:{records:OneDbRecord[];edit:(record:OneDbR
   }
   return <div className="card overflow-x-auto">
     <div className="flex gap-2 items-center mb-4">
-      <h3 className="mr-auto">{weekly?shortDate(dayKey(dates[0]),locale)+' – '+shortDate(dayKey(dates[6]),locale)+', '+year:cursor.toLocaleDateString(locale==='ko'?'ko-KR':'en-US',{month:'long',year:'numeric'})}</h3>
+      <h3 className="mr-auto">{weekly?shortDate(dayKey(dates[0]),locale)+' – '+shortDate(dayKey(dates[6]),locale)+', '+year:cursor.toLocaleDateString(intlLocale(locale),{month:'long',year:'numeric'})}</h3>
       <button className="icon" aria-label={t('Previous')} onClick={()=>move(-1)}><ChevronLeft/></button>
       <button className="btn" onClick={()=>setCursor(new Date())}>{t('Today')}</button>
       <button className="icon" aria-label={t('Next')} onClick={()=>move(1)}><ChevronRight/></button>
       <select className="field !w-auto" aria-label={t('Calendar range')} value={weekly?'Week':'Month'} onChange={e=>setWeekly(e.target.value==='Week')}><option value="Month">{t('Month')}</option><option value="Week">{t('Week')}</option></select>
     </div>
     <div className="grid grid-cols-7 min-w-[630px] border-l border-t">
-      {[1,2,3,4,5,6,7].map(d=><div key={d} className="muted text-center bg-canvas border-r border-b p-2">{new Date(2023,0,1+d).toLocaleDateString(locale==='ko'?'ko-KR':'en-US',{weekday:'short'})}</div>)}
+      {[1,2,3,4,5,6,7].map(d=><div key={d} className="muted text-center bg-canvas border-r border-b p-2">{new Date(2023,0,1+d).toLocaleDateString(intlLocale(locale),{weekday:'short'})}</div>)}
       {dates.map(day=>{
         const key=dayKey(day)
         return <div key={key} className={'border-r border-b p-1.5 '+(weekly?'min-h-80':'min-h-24 ')+(day.getMonth()!==month&&!weekly?' bg-canvas text-tertiary':'')}>

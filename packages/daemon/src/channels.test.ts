@@ -187,8 +187,9 @@ describe("iMessage", () => {
     const before = (await call("GET", "/api/dashboards")).data.dashboards.length;
     mac.write("Make a dashboard of my tasks");
     mac.write("대시보드 만들어 줘");
+    mac.write("仕事のダッシュボードを作って");
     await check();
-    expect(mac.sent.map(({ message }) => message)).toEqual(["I can only make dashboards in the Solum app.", "대시보드는 Solum 앱에서만 만들 수 있어요."]);
+    expect(mac.sent.map(({ message }) => message)).toEqual(["I can only make dashboards in the Solum app.", "대시보드는 Solum 앱에서만 만들 수 있어요.", "ダッシュボードは Solum アプリでだけ作れます。"]);
     expect((await call("GET", "/api/dashboards")).data.dashboards).toHaveLength(before);
   });
 

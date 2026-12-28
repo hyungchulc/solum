@@ -94,13 +94,14 @@ describe('Settings window integration',()=>{
     expect(stored.appearance).toMatchObject({theme:'dark',accent:'purple',density:'compact',reducedMotion:true})
     expect(localStorage.getItem('solum.density')).toBe('compact')
   })
-  it('switches English and Korean live across settings and navigation',async()=>{
+  it('switches English, Korean and Japanese live across settings and navigation',async()=>{
     render(<App/>);await screen.findByRole('heading',{name:'Home'})
     fireEvent.keyDown(window,{key:',',metaKey:true});select('Language','ko')
     expect(document.documentElement.lang).toBe('ko');expect(document.documentElement.dir).toBe('ltr')
     await saved();expect(screen.getByRole('tab',{name:'일반'})).toBeTruthy()
     expect(within(screen.getByRole('navigation')).getByRole('button',{name:'홈'})).toBeTruthy()
-    select('언어','en');await saved();expect(screen.getByRole('tab',{name:'General'})).toBeTruthy()
+    select('언어','ja');await saved();expect(document.documentElement.lang).toBe('ja');expect(stored.general.language).toBe('ja');expect(screen.getByRole('tab',{name:'一般'})).toBeTruthy()
+    select('言語','en');await saved();expect(screen.getByRole('tab',{name:'General'})).toBeTruthy()
     expect(localStorage.getItem('solum.language')).toBe('en')
   })
   it('sets the routing, the default model, the order and the model for a task',async()=>{

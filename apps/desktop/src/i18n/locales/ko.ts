@@ -108,6 +108,7 @@ export const ko = {
   "Local daemon": "로컬 데몬",
   "Restore defaults": "기본값 복원",
   "Language": "언어",
+  "System language": "시스템 언어",
   "Launch at login": "로그인 시 실행",
   "Default landing view": "시작 화면",
   "Global shortcut": "전역 단축키",
