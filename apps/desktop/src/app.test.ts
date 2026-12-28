@@ -688,6 +688,32 @@ describe('redesign regression cases', () => {
     expect(screen.getByRole('img', { name: 'Last run failed' })).toBeTruthy()
   })
 
+  it('counts down to the next run, asks once more when it has come, and pauses and goes on from here', async () => {
+    vi.useFakeTimers({ now: new Date('2026-12-28T12:00:00Z') })
+    try {
+      const data = fixture(), again = vi.fn(async () => {})
+      const update = vi.spyOn(api, 'updateSettings').mockResolvedValue({ settings: data.settings })
+      const at = (time: string) => ({ ...data, nextRuns: { brief: time } })
+      const { rerender } = render(h(SchedulerView, { data: at('2026-12-30T13:00:00Z'), refresh: again }))
+      expect(screen.getByText('in 2 days')).toBeTruthy()
+      rerender(h(SchedulerView, { data: at('2026-12-28T14:05:30Z'), refresh: again })); expect(screen.getByText('in 2 h 5 min')).toBeTruthy()
+      const soon = at('2026-12-28T12:01:30Z')
+      rerender(h(SchedulerView, { data: soon, refresh: again })); expect(screen.getByText('in 1 min')).toBeTruthy()
+      act(() => { vi.advanceTimersByTime(40_000) }); expect(screen.getByText('in less than a minute')).toBeTruthy()
+      expect(again).not.toHaveBeenCalled()
+      act(() => { vi.advanceTimersByTime(80_000) }); expect(screen.getByText('now')).toBeTruthy()
+      expect(again).toHaveBeenCalledOnce()
+
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Pause all' })) })
+      expect(update).toHaveBeenLastCalledWith({ scheduler: { enabled: false } })
+      const paused = structuredClone({ ...soon, nextRuns: {} }); paused.settings.scheduler.enabled = false
+      rerender(h(SchedulerView, { data: paused, refresh: again }))
+      expect(screen.queryByRole('button', { name: 'Pause all' })).toBeNull()
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Go on with the schedule' })) })
+      expect(update).toHaveBeenLastCalledWith({ scheduler: { enabled: true } })
+    } finally { vi.useRealTimers() }
+  })
+
   it('warns when the drive does not keep the database private', () => {
     const { rerender } = render(h(SecurityView, { data: fixture(), refresh }))
     expect(screen.queryByRole('alert')).toBeNull()
