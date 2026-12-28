@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, truncate, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -174,6 +174,13 @@ describe("records, uploads and dashboards", () => {
     expect((await call("GET", await upload("a.svg", "image/svg+xml", Buffer.from("<svg onload='x()'/>")))).status).toBe(415);
     expect((await call("GET", await upload("a.png", "image/png", Buffer.from("<html>")))).status).toBe(415);
     expect((await call("GET", "/api/attachments/gone/image")).status).toBe(404);
+    // The file counts, and not what was noted when it came in.
+    const route = await upload("b.gif", "image/gif", gif);
+    const file = path.join(workspaceDir, ctx.db.listAttachments().find(({ name }) => name === "b.gif")!.relativePath);
+    await truncate(file, 15 * 1024 * 1024 + 1);
+    expect((await call("GET", route)).status).toBe(415);
+    await rm(file);
+    expect(await call("GET", route)).toMatchObject({ status: 404, data: { error: "The file of this picture is missing." } });
   });
 
   it("keeps a deleted record in the trash, and what a record was before each change", async () => {

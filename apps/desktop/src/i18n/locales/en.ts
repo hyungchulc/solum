@@ -289,6 +289,7 @@ export const en = {
   "No answer was written. These records fit the question.": "No answer was written. These records fit the question.",
   "No matching records": "No matching records",
   "Gallery": "Gallery",
+  "Picture not available": "Picture not available",
   "Linked records": "Linked records",
   "Part of": "Part of",
   "Includes": "Includes",

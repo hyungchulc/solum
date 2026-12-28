@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, open, readFile, rm, stat, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -381,13 +381,26 @@ const IMAGES: readonly [type: string, matches: (bytes: Buffer) => boolean][] = [
   ["image/gif", (bytes) => /^GIF8[79]a/.test(bytes.toString("latin1", 0, 6))],
   ["image/webp", (bytes) => /^RIFF.{4}WEBP/s.test(bytes.toString("latin1", 0, 12))],
 ];
-const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
 
 /** An attached picture, by what the file is and not by what its name or the upload said. */
 async function attachedImage({ ctx, params }: RouteCall) {
   const file = found(ctx.db.listAttachments().find(({ id }) => id === params[0]), "Attachment");
-  if (file.sizeBytes > MAX_IMAGE_BYTES) throw new HttpError(415, "This picture is too large to show.");
-  const bytes = await readFile(path.join(ctx.workspaceDir, file.relativePath));
+  // The file can be another one than at the upload, so what is opened now decides. It reads one byte more than allowed at most.
+  const handle = await open(path.join(ctx.workspaceDir, file.relativePath)).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") throw new HttpError(404, "The file of this picture is missing.");
+    throw error;
+  });
+  let bytes: Buffer;
+  try {
+    const { size } = await handle.stat();
+    const room = Buffer.alloc(Math.min(size, MAX_IMAGE_BYTES) + 1);
+    const { bytesRead } = await handle.read(room, 0, room.length, 0);
+    if (size > MAX_IMAGE_BYTES || bytesRead > MAX_IMAGE_BYTES) throw new HttpError(415, "This picture is too large to show.");
+    bytes = room.subarray(0, bytesRead);
+  } finally {
+    await handle.close();
+  }
   const type = IMAGES.find(([, matches]) => matches(bytes))?.[0];
   if (!type) throw new HttpError(415, "This file is not a picture that Solum can show.");
   return { dataUrl: `data:${type};base64,${bytes.toString("base64")}` };

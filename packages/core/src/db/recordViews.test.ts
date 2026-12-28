@@ -79,6 +79,22 @@ describe("records that are part of others", () => {
     expect(db.sqlite.prepare("SELECT COUNT(*) AS n FROM trash_links").get()!.n).toBe(0);
   });
 
+  it("makes no circle, over any number of records, also when one comes back from the trash", () => {
+    setPartOf(db, "a", "b", true);
+    setPartOf(db, "b", "p", true);
+    setPartOf(db, "p", "q", true);
+    for (const whole of ["a", "b", "p"]) expect(() => setPartOf(db, "q", whole, true)).toThrow(/through others/);
+    // Two ways up to the same record are no circle.
+    setPartOf(db, "a", "q", true);
+    // While b is away, p becomes part of a. b would close the circle a, b, p, so only its link to one of them comes back.
+    trash.put("b", "me");
+    setPartOf(db, "p", "a", true);
+    trash.restore(itemOf("b"), "me");
+    const links = db.sqlite.prepare("SELECT part_id || whole_id AS link FROM record_links ORDER BY link").all().map(({ link }) => link);
+    expect(links).toEqual(["ab", "aq", "pa", "pq"]);
+    expect(() => setPartOf(db, "b", "p", true)).toThrow(/through others/);
+  });
+
   it("counts the parts, without those in the trash", () => {
     const sum = () => rollup(partsOf(db.listRecords()).get("p") ?? []);
     expect(sum()).toEqual({ count: 0, done: 0, donePct: null });

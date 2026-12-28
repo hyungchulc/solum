@@ -23,6 +23,14 @@ CREATE TABLE IF NOT EXISTS trash_links (
 ) WITHOUT ROWID;
 `;
 
+/** Whether `partId` is `wholeId` or something that it is part of, however far up. Then the link would make a circle. */
+function closesCircle(sqlite: DatabaseSync, partId: string, wholeId: string): boolean {
+  return sqlite.prepare(
+    `WITH RECURSIVE above(id) AS (SELECT ?1 UNION SELECT whole_id FROM record_links JOIN above ON part_id = above.id)
+     SELECT 1 FROM above WHERE id = ?2`,
+  ).get(wholeId, partId) !== undefined;
+}
+
 /** Makes a record part of another one, or ends that. Null when one of them does not exist. */
 export function setPartOf(db: OneDb, partId: string, wholeId: string, on: boolean): OneDbRecord | null {
   if (partId === wholeId) throw new TypeError("A record cannot be part of itself.");
@@ -30,9 +38,7 @@ export function setPartOf(db: OneDb, partId: string, wholeId: string, on: boolea
     const part = db.getRecord(partId);
     if (!part || !db.getRecord(wholeId)) return null;
     if (on) {
-      if (db.sqlite.prepare("SELECT 1 FROM record_links WHERE part_id = ? AND whole_id = ?").get(wholeId, partId)) {
-        throw new TypeError("The other record is already part of this one. Remove that first.");
-      }
+      if (closesCircle(db.sqlite, partId, wholeId)) throw new TypeError("The other record is already part of this one, directly or through others. Remove that link first.");
       db.sqlite.prepare("INSERT OR IGNORE INTO record_links (part_id, whole_id, created_at) VALUES (?, ?, ?)").run(partId, wholeId, new Date().toISOString());
     } else db.sqlite.prepare("DELETE FROM record_links WHERE part_id = ? AND whole_id = ?").run(partId, wholeId);
     return db.getRecord(partId);
@@ -52,7 +58,8 @@ export function bringLinksBack(sqlite: DatabaseSync, trashId: number, recordId: 
   for (const { part_id: part, whole_id: whole, created_at: at } of sqlite.prepare("SELECT * FROM trash_links WHERE trash_id = ?").all(trashId)) {
     const other = (part === recordId ? whole : part) as string;
     if (exists.get(other)) {
-      sqlite.prepare("INSERT OR IGNORE INTO record_links SELECT ?1, ?2, ?3 WHERE NOT EXISTS (SELECT 1 FROM record_links WHERE part_id = ?2 AND whole_id = ?1)").run(part!, whole!, at!);
+      // The user may have linked the others the other way round meanwhile. What they did last stays.
+      if (!closesCircle(sqlite, part as string, whole as string)) sqlite.prepare("INSERT OR IGNORE INTO record_links VALUES (?, ?, ?)").run(part!, whole!, at!);
       continue;
     }
     const heir = inTrash.get(other, trashId)?.id;

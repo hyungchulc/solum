@@ -64,10 +64,9 @@ function Calendar({records,edit,drop}:{records:OneDbRecord[];edit:(record:OneDbR
   </div>
 }
 
-/** `opened` is the saved view to start with. */
-export function OneDbView({data,refresh,opened}:ViewProps & {opened?:string}) {
+/** `savedId` is the saved view that is open. The sidebar shows it too, so the app holds it. It starts with that view, and opening another one here changes it. */
+export function OneDbView({data,refresh,savedId,setSavedId}:ViewProps & {savedId?:string; setSavedId:(id?:string)=>void}) {
   const {t,locale}=useI18n()
-  const [savedId,setSavedId]=useState(opened)
   const saved=data.savedViews.find(({id})=>id===savedId)
   const [view,setView]=useState<RecordViewSpec>(saved?.view??{...DEFAULT_VIEW})
   const change=(patch:Partial<RecordViewSpec>)=>setView(now=>({...now,...patch}))

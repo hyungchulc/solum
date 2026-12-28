@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
 import { cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { useState } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api, type Bootstrap, type OneDbRecord, type SavedView } from './api'
 import { DEFAULT_VIEW } from '../../../packages/core/src/db/recordViews'
 import { OneDbView } from './components/OneDbView'
+import { thumbnail } from './thumbnails'
 
 const record=(id:string,more:Partial<OneDbRecord>={}):OneDbRecord=>({id,title:'Title '+id,type:'task',body:'',status:'todo',priority:'medium',tags:[],properties:{},provenance:'user_direct',attachments:[],createdAt:'2026-12-01T00:00:00Z',updatedAt:'2026-12-01T00:00:00Z',...more})
 const image={id:'pic',name:'a.png',mimeType:'image/png',sizeBytes:4,relativePath:'uploads/a.png',kind:'image' as const,uploadedAt:''}
@@ -12,7 +14,11 @@ const refresh=vi.fn(async()=>{})
 const view=(more:Partial<SavedView['view']>)=>({...DEFAULT_VIEW,...more})
 const button=(name:string|RegExp)=>screen.getByRole('button',{name})
 const pick=(label:string,value:string)=>fireEvent.change(screen.getByLabelText(label),{target:{value}})
-const show=(opened?:string)=>render(<OneDbView data={data} refresh={refresh} opened={opened}/>)
+function View({opened}:{opened?:string}) {
+  const [savedId,setSavedId]=useState(opened)
+  return <OneDbView data={data} refresh={refresh} savedId={savedId} setSavedId={setSavedId}/>
+}
+const show=(opened?:string)=>render(<View opened={opened}/>)
 const titles=()=>screen.queryAllByRole('button',{name:/^Title /}).map(item=>item.textContent)
 beforeEach(()=>{
   HTMLDialogElement.prototype.showModal=function(){this.open=true}
@@ -50,7 +56,7 @@ it('saves a view, opens it as it was saved, and saves changes to it only when as
   })
   const update=vi.spyOn(api,'updateView').mockResolvedValue({view:{} as SavedView})
   const {rerender,unmount}=show()
-  refresh.mockImplementation(async()=>rerender(<OneDbView data={data} refresh={refresh}/>))
+  refresh.mockImplementation(async()=>rerender(<View/>))
   pick('Filter record type','project'); fireEvent.click(screen.getByRole('radio',{name:'Board'}))
   fireEvent.click(button('Save as a view')); pick('Name of the view','Projects'); fireEvent.click(button('Save'))
   await waitFor(()=>expect((screen.getByLabelText('Saved view') as HTMLSelectElement).value).toBe('v'))
@@ -98,8 +104,9 @@ it('shows the first picture of a record in the gallery',async()=>{
   const {container}=show(); fireEvent.click(screen.getByRole('radio',{name:'Gallery'}))
   expect(screen.getByRole('list',{name:'Gallery'}).children).toHaveLength(4)
   await waitFor(()=>expect(container.querySelectorAll('img')).toHaveLength(1))
-  expect(picture).toHaveBeenCalledExactlyOnceWith('pic')
+  expect(picture).toHaveBeenCalledExactlyOnceWith('pic',expect.any(AbortSignal))
   fireEvent.error(container.querySelector('img')!); expect(container.querySelector('img')).toBeNull()
+  expect(screen.getAllByText('Picture not available')).toHaveLength(1)
 })
 
 it('links records from both sides, and does not lose what was typed',async()=>{
@@ -121,4 +128,16 @@ it('links records from both sides, and does not lose what was typed',async()=>{
   fireEvent.change(screen.getByLabelText('Title'),{target:{value:'Typed'}})
   expect((links().getByRole('button',{name:'Title p'}) as HTMLButtonElement).disabled).toBe(true)
   expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('Typed')
+})
+
+it('asks for two pictures at a time, and not for one that was scrolled past',async()=>{
+  const answers:(()=>void)[]=[]
+  const picture=vi.spyOn(api,'picture').mockImplementation(()=>new Promise((resolve)=>{answers.push(()=>resolve({dataUrl:'data:image/png;base64,AAAA'}))}))
+  const stop=new AbortController(), more=new AbortController().signal
+  const one=thumbnail('1',more), two=thumbnail('2',more), three=thumbnail('3',stop.signal), four=thumbnail('4',more)
+  expect(picture.mock.calls.map(([id])=>id)).toEqual(['1','2'])
+  stop.abort(); answers[0](); await one
+  await expect(three).rejects.toThrow()
+  await waitFor(()=>expect(picture.mock.calls.map(([id])=>id)).toEqual(['1','2','4']))
+  answers[1](); answers[2](); expect(await Promise.all([two,four])).toHaveLength(2)
 })

@@ -40,8 +40,8 @@ export default function App() {
   const [settingsTab,setSettingsTab] = useState<SettingsSection | undefined>(()=>settingsTabFromUrl())
   const loaded = useRef(false)
   const [page,setPage] = useState<Page>('Home')
-  /** The saved view that One DB starts with. `at` makes a second click on it start again. */
-  const [openedView,setOpenedView] = useState<{id:string;at:number}>()
+  /** The saved view that is open in One DB. A click in the sidebar changes `start`, so that One DB starts again from what is saved. */
+  const [oneDb,setOneDb] = useState<{view?:string;start:number}>({start:0})
   const [setup,setSetup] = useState(false)
   const [data,setData] = useState<Bootstrap>()
   const [error,setError] = useState('')
@@ -68,7 +68,7 @@ export default function App() {
       const state = await api.bootstrap()
       if (request === latest.current) {
         setData(state)
-        if (workspace.current !== state.workspaceDir) setPicked('')
+        if (workspace.current !== state.workspaceDir) { setPicked(''); setOneDb(({start})=>({start:start+1})) }
         workspace.current = state.workspaceDir
         settingsRef.current = state.settings
         syncSettingsPresentation(state.settings)
@@ -168,6 +168,8 @@ export default function App() {
   const budgetPct = budget.limitUsd > 0 ? Math.round(budget.spentUsd/budget.limitUsd*100) : undefined
   const usageTone = budget.usedUp ? 'destructive' : budget.warning ? 'warning' : 'neutral'
   const View = page==='Home' || page==='One DB' || page==='Search' || page==='Rules' || page==='Usage' ? null : views[page]
+  const openView = (view?:string) => setOneDb(({start})=>({view,start:start+1}))
+  const pinnedView = data.savedViews.find(view=>view.pinned&&view.id===oneDb.view)?.id
   const props = {data,refresh,inspector,openInspector}
   const current = navigation.find(item=>item.label===page)!
   return <div className="workspace-window" data-macos-overlay={macOverlay}>
@@ -176,10 +178,10 @@ export default function App() {
       <nav aria-label={t('Workspace navigation')}>
         {(['Workspace','Automation'] as const).map(group=><div className="nav-group" key={group}>
           <h2>{t(group)}</h2>
-          {navigation.filter(item=>item.group===group).map(({label,icon:Icon})=><Fragment key={label}><button className="source-row" aria-current={page===label&&!(label==='One DB'&&openedView)?'page':undefined}
-            onClick={()=>{setPage(label);setOpenedView(undefined);if (over('sidebar')) setSidebarOpen(false);void refresh()}}><Icon/><span>{t(label)}</span></button>
-            {label==='One DB' && data.savedViews.filter(view=>view.pinned).map(view=><button className="source-row !pl-7" key={view.id} aria-current={page===label&&openedView?.id===view.id?'page':undefined}
-              onClick={()=>{setPage(label);setOpenedView({id:view.id,at:Date.now()});if (over('sidebar')) setSidebarOpen(false);void refresh()}}><Pin/><span className="truncate">{view.name}</span></button>)}
+          {navigation.filter(item=>item.group===group).map(({label,icon:Icon})=><Fragment key={label}><button className="source-row" aria-current={page===label&&!(label==='One DB'&&pinnedView)?'page':undefined}
+            onClick={()=>{setPage(label);openView();if (over('sidebar')) setSidebarOpen(false);void refresh()}}><Icon/><span>{t(label)}</span></button>
+            {label==='One DB' && data.savedViews.filter(view=>view.pinned).map(view=><button className="source-row !pl-7" key={view.id} aria-current={page===label&&pinnedView===view.id?'page':undefined}
+              onClick={()=>{setPage(label);openView(view.id);if (over('sidebar')) setSidebarOpen(false);void refresh()}}><Pin/><span className="truncate">{view.name}</span></button>)}
           </Fragment>)}
         </div>)}
       </nav>
@@ -220,7 +222,7 @@ export default function App() {
           <HomeView key={data.workspaceDir} {...props} visible={page==='Home'} picked={picked} defaultModel={defaultModel} selectModel={setPicked}/>
           <SearchView key={'search '+data.workspaceDir} {...props} visible={page==='Search'} defaultModel={defaultModel}/>
           <RulesView key={'rules '+data.workspaceDir} {...props} visible={page==='Rules'}/>
-          {page==='One DB' && <OneDbView key={openedView?openedView.id+openedView.at:'all'} {...props} opened={openedView?.id}/>}
+          {page==='One DB' && <OneDbView key={oneDb.start} {...props} savedId={oneDb.view} setSavedId={view=>setOneDb(now=>({...now,view}))}/>}
           {View && <View {...props}/>}
           {page==='Usage' && <Suspense fallback={<p role="status">{t('Loading usage…')}</p>}><UsageView {...props} openModelSettings={()=>setSettingsTab('models')}/></Suspense>}
         </main>

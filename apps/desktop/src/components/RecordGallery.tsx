@@ -1,30 +1,43 @@
 import { useEffect, useRef, useState } from 'react'
 import { CalendarDays, CheckSquare, FileText, Folder, Image, LayoutDashboard, Package } from 'lucide-react'
-import { api, type OneDbRecord, type RecordType } from '../api'
+import { type OneDbRecord, type RecordType } from '../api'
 import { useI18n } from '../i18n'
+import { thumbnail } from '../thumbnails'
 import { colors, recordTypes, shortDate, statuses } from './ui'
 import type { useUploads } from './uploads'
 
 const icons={task:CheckSquare,event:CalendarDays,project:Folder,note:FileText,artifact:Package,capture:Image,dashboard:LayoutDashboard} satisfies Record<RecordType,unknown>
 const PAGE=48
 
-/** Reads the picture only when the card comes near the screen: captures can be large, and there can be thousands. */
+/** Reads the picture only while the card is near the screen: captures can be large, and there can be thousands. */
 function Cover({record}:{record:OneDbRecord}) {
   const picture=record.attachments.find(({kind,mimeType})=>kind==='image'||mimeType.startsWith('image/'))?.id
+  const {t}=useI18n()
   const ref=useRef<HTMLDivElement>(null)
+  /** An empty url stands for a picture that could not be shown. */
   const [source,setSource]=useState<{id:string;url:string}>()
   useEffect(()=>{
     if(!picture) return
-    let current=true
-    const read=()=>api.picture(picture).then(({dataUrl})=>{if(current) setSource({id:picture,url:dataUrl})},()=>{/* The icon stays. */})
-    if(!('IntersectionObserver' in window)) {void read();return ()=>{current=false}}
-    const observer=new IntersectionObserver(entries=>{if(entries.some(entry=>entry.isIntersecting)) {observer.disconnect();void read()}},{rootMargin:'300px'})
+    let reading:AbortController|undefined, done=false
+    const read=()=>{
+      const own=reading=new AbortController()
+      thumbnail(picture,own.signal).then(url=>{if(!own.signal.aborted) {done=true;setSource({id:picture,url})}},()=>{if(!own.signal.aborted) {done=true;setSource({id:picture,url:''})}})
+    }
+    const stop=()=>{reading?.abort();reading=undefined}
+    if(!('IntersectionObserver' in window)) {read();return stop}
+    const observer=new IntersectionObserver(entries=>{
+      const near=entries.at(-1)!.isIntersecting
+      if(near&&!reading&&!done) read()
+      // Scrolled past before it had its turn.
+      else if(!near&&!done) stop()
+    },{rootMargin:'150px'})
     observer.observe(ref.current!)
-    return ()=>{current=false;observer.disconnect()}
+    return ()=>{observer.disconnect();stop()}
   },[picture])
   const Icon=icons[record.type]
   return <div ref={ref} className="h-32 bg-canvas grid place-content-center overflow-hidden text-tertiary">
-    {picture&&source?.id===picture?<img src={source.url} alt="" className="w-full h-32 object-cover" onError={()=>setSource(undefined)}/>:<Icon size={28} aria-hidden/>}
+    {picture&&source?.id===picture&&source.url?<img src={source.url} alt="" className="w-full h-32 object-cover" onError={()=>setSource({id:picture,url:''})}/>
+      :<><Icon size={28} aria-hidden className="mx-auto"/>{picture&&source?.id===picture&&<span className="text-xs mt-2">{t('Picture not available')}</span>}</>}
   </div>
 }
 

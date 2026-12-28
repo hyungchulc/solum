@@ -291,6 +291,7 @@ export const ko = {
   "No answer was written. These records fit the question.": "작성된 답이 없습니다. 질문에 맞는 기록은 다음과 같습니다.",
   "No matching records": "일치하는 기록 없음",
   "Gallery": "갤러리",
+  "Picture not available": "사진을 표시할 수 없음",
   "Linked records": "연결된 기록",
   "Part of": "상위 기록",
   "Includes": "하위 기록",
