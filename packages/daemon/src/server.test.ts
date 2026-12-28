@@ -480,6 +480,53 @@ describe("records, uploads and dashboards", () => {
   });
 });
 
+describe("a library of Reprise", () => {
+  it("is imported from its folder, and a recovery key is checked before anything is read", async () => {
+    const sourcePath = path.join(workspaceDir, "Reprise");
+    await mkdir(sourcePath);
+    const library = new DatabaseSync(path.join(sourcePath, "library.sqlite"));
+    library.exec(`CREATE TABLE moments (id TEXT, timestamp REAL, app_name TEXT, window_title TEXT, text TEXT, kind TEXT);
+      INSERT INTO moments VALUES ('a', ${Math.floor(Date.now() / 1000)}, 'Notes', 'Plan', 'A heron', 'screen');`);
+    library.close();
+    const ask = async (recoveryKey?: string) => { const { status, data } = await call("POST", "/api/reprise/migrate", { sourcePath, recoveryKey }); return { status, ...data }; };
+    const key = "R1-00000-00000-00000-00000-00000-00000-00000-00000-00000-00000-0CTX8";
+    expect(await ask("R1-1")).toMatchObject({ status: 400, error: expect.stringContaining("not a recovery key") });
+    expect(JSON.stringify(await ask(key.replace("8", "9")))).not.toContain("0CTX");
+    expect(await ask()).toMatchObject({ status: 200, report: { sourcePath, scanned: 1, imported: 1 } });
+    expect(ctx.db.listRecords({ type: "capture" }).some(({ body }) => body === "A heron")).toBe(true);
+  });
+
+  it("leaves no copy when solumd was stopped in the middle, also when it starts with an older backup", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "solum-leftover-")), folder = path.join(dir, "backups"), workspaceDir = path.join(dir, "workspace");
+    const start = async (finishRestore?: true) => (await createSolumContext({ workspaceDir, port: 0, finishRestore })).db;
+    const id = "0b8f2b1e-6f0a-4d5e-9c1b-2a3d4e5f6a7b", copies = path.join(workspaceDir, ".reprise-import");
+    const crash = async () => {
+      await mkdir(copies, { mode: 0o700 });
+      for (const name of [`${id}.solum-copy`, `${id}.sqlite`]) await writeFile(path.join(copies, name), "x");
+    };
+    try {
+      const db = await start();
+      const backup = await createBackup(db, folder);
+      await crash();
+      db.createRecord({ type: "note", title: "After the backup", provenance: "user_direct" });
+      // Another program on the same workspace may be reading while it runs.
+      (await start()).close();
+      expect(await readdir(copies)).toHaveLength(2);
+      await prepareRestore(db, folder, backup.name);
+      db.close();
+      const restored = await start(true);
+      expect(restored.listRecords().some(({ title }) => title === "After the backup")).toBe(false);
+      restored.close();
+      expect(await readdir(workspaceDir)).not.toContain(".reprise-import");
+      await crash();
+      (await start(true)).close();
+      expect(await readdir(workspaceDir)).not.toContain(".reprise-import");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("search", () => {
   it("finds an imported capture, keeps the search and opens it again", async () => {
     const sampleJsonl = [["Safari", "The heron migration plan"], ["Slack", "회의는 세 시에 시작"]]

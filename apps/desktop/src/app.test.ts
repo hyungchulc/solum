@@ -412,6 +412,21 @@ describe('desktop workflow preservation', () => {
     expect(screen.getByText('MCP Connection Config').closest('details')?.open).toBe(false)
   })
 
+  it('sends the recovery key of Reprise once and forgets it, also when the import fails', async () => {
+    const report = { sourcePath: '/r', scanned: 1, imported: 1, filteredByExcludeApps: 0, indexedInMemory: 0, errors: [] }
+    const migrate = vi.spyOn(api, 'importReprise').mockRejectedValueOnce(new Error('typing mistake')).mockResolvedValue(report)
+    render(h(ConnectionsView, { data: fixture(), refresh }))
+    const key = screen.getByLabelText('Recovery key, if the library is encrypted') as HTMLInputElement
+    expect(key.type).toBe('password')
+    fireEvent.change(screen.getByLabelText('Reprise export path'), { target: { value: '/r' } })
+    const type = () => fireEvent.change(key, { target: { value: ' R1-A ' } })
+    type()
+    const press = () => act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Import' })) })
+    await press(); expect([migrate.mock.calls[0]![0], key.value]).toEqual([{ sourcePath: '/r', recoveryKey: 'R1-A' }, ''])
+    type(); await press(); expect([migrate.mock.calls.length, key.value]).toEqual([2, ''])
+    await press(); expect(migrate.mock.calls.at(-1)![0]).toEqual({ sourcePath: '/r' })
+  })
+
   it('connects an iMessage chat only after the user confirms who is in it', async () => {
     const data = fixture()
     const imessage = { id: 'imessage' as const, name: 'iMessage', protocol: 'BlueBubbles Server', available: true, configured: false, enabled: false, docsUrl: '' }

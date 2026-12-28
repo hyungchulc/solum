@@ -24,6 +24,7 @@ export * from "./db/savedViews.js";
 export * from "./db/conversations.js";
 export * from "./settings/settings.js";
 export * from "./reprise/repriseMigration.js";
+export * from "./reprise/repriseVault.js";
 export * from "./reprise/repriseCapture.js";
 export * from "./reprise/nativeCaptureWriter.js";
 export * from "./memory/memoryForest.js";

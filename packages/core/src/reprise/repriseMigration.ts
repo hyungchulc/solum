@@ -6,6 +6,7 @@ import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import type { OneDb } from "../db/oneDb.js";
 import { evaluateIngestFilter } from "../security/ingestFilter.js";
+import { repriseLibraryAt } from "./repriseVault.js";
 import type { ExclusionRules, RepriseMigrationReport } from "../types.js";
 
 export interface RepriseMigrationOptions {
@@ -374,15 +375,16 @@ export async function migrateRepriseExport(options: RepriseMigrationOptions): Pr
   };
 
   try {
-    const format = await detectFormat(options.sourcePath);
+    const sourcePath = await repriseLibraryAt(options.sourcePath);
+    const format = await detectFormat(sourcePath);
     if (format === "unreadable") {
       report.errors.push(
-        "Not a readable SQLite database or JSONL file. If the database is encrypted, export it unencrypted first.",
+        "Not a readable SQLite database or JSONL file. If it is an encrypted library of Reprise, enter its recovery key.",
       );
       return report;
     }
     const items =
-      format === "sqlite" ? readSqlite(options.sourcePath, report) : readJsonl(options.sourcePath, report);
+      format === "sqlite" ? readSqlite(sourcePath, report) : readJsonl(sourcePath, report);
     for await (const item of items) {
       try {
         await importItem(item, options, report);

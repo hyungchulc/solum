@@ -337,7 +337,7 @@ export const api = {
     return (await post<{decision:ExecutionGateDecision}>('security/test-gate',input)).decision
   },
   capture:(enabled:boolean) => post<{status:RepriseCaptureStatus}>('reprise/toggle',{enabled}),
-  async importReprise(input:{sourcePath:string}|{sampleJsonl:string}) {
+  async importReprise(input:{sourcePath:string;recoveryKey?:string}|{sampleJsonl:string}) {
     return (await post<{report:RepriseMigrationReport}>('reprise/migrate',input)).report
   },
 }
