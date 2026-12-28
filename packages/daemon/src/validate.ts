@@ -1,8 +1,39 @@
 import type { DashboardWidgetSpec, MemoryLayer, RecordStatus, RecordType } from "@solum/core";
+import { HARNESS_MODEL_TARGETS, validateSystemHarness, type SystemHarnessOverlay } from "@solum/core";
 
 export class InputError extends Error {}
 
 export type Input = Record<string, unknown>;
+
+export function harnessFields(input: Input, preview = false): { globalContent?: string; overlays?: SystemHarnessOverlay[]; note?: string } {
+  const allowed = preview ? ["providerId", "agentId", "globalContent", "overlays"] : ["globalContent", "overlays", "note"];
+  if (Object.keys(input).some(key => !allowed.includes(key))) throw new InputError("Unknown harness field.");
+  if (!preview && input.globalContent === undefined && input.overlays === undefined) throw new InputError("Provide globalContent or overlays.");
+  const result = {
+    ...(input.globalContent !== undefined && { globalContent: input.globalContent as string }),
+    ...(input.overlays !== undefined && { overlays: input.overlays as SystemHarnessOverlay[] }),
+    ...(input.note !== undefined && { note: input.note as string }),
+  };
+  validateSystemHarness({ globalContent: "", overlays: [], ...result });
+  return result;
+}
+
+export function harnessTarget(input: Input): { providerId: string; agentId?: string } {
+  const providerId = reqEnum(input, "providerId", HARNESS_MODEL_TARGETS);
+  const agentId = harnessAgentId(input);
+  return { providerId, ...(agentId !== undefined && { agentId }) };
+}
+
+export function harnessAgentId(input: Input): string | undefined {
+  if (input.agentId === undefined) return undefined;
+  if (typeof input.agentId !== "string" || input.agentId.length > 200 || !/^[a-zA-Z0-9][a-zA-Z0-9._:-]*$/.test(input.agentId)) throw new InputError("agentId must be a non-empty agent target.");
+  return input.agentId;
+}
+
+export function harnessRollbackVersion(input: Input): number {
+  if (Object.keys(input).some(key => key !== "version") || typeof input.version !== "number" || !Number.isSafeInteger(input.version) || input.version < 1) throw new InputError("version must be a positive integer.");
+  return input.version;
+}
 
 export const RECORD_TYPES: readonly RecordType[] = [
   "task", "event", "note", "project", "artifact", "capture", "dashboard",

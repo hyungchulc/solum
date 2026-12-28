@@ -208,7 +208,7 @@ export default function App() {
         </aside>
       </div>
     </div>
-    {settingsTab && <SettingsModal data={data} initialTab={settingsTab} close={()=>setSettingsTab(undefined)} onSettings={applySettings}/>}
+    {settingsTab && <SettingsModal data={data} initialTab={settingsTab} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onHarness={harness=>setData(previous=>previous ? {...previous,harness} : previous)}/>}
     {setup && <OnboardingModal {...props} modelId={modelId} selectModel={selectModel} close={()=>setSetup(false)}/>}
   </div>
 }

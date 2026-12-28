@@ -5,6 +5,8 @@ import { DEFAULT_RETRIEVAL_CONFIG, SETTINGS_SECTIONS, mergeSettings } from '../.
 import { accentColors, initializeTheme } from '../theme'
 import { initializeI18n, LANGUAGE_OPTIONS, useI18n, type MessageKey } from '../i18n'
 import { SegmentedControl, StatusPill, errorMessage } from './ui'
+import { SystemHarnessSection } from './SystemHarnessSection'
+import type { SystemHarnessState } from '../api'
 
 export const settingsTabs = [
   { id: 'general', title: 'General', description: 'Make Solum feel at home.', icon: SlidersHorizontal },
@@ -63,12 +65,13 @@ const numericRanges: Record<string, [number, number]> = {
 }
 type Option = { value: string; label: string }
 
-export function SettingsModal({ data, initialTab = 'general', close, onSettings }: {
-  data: Bootstrap; initialTab?: SettingsSection; close: () => void; onSettings: (settings: SolumSettings) => void
+export function SettingsModal({ data, initialTab = 'general', close, onSettings, onHarness }: {
+  data: Bootstrap; initialTab?: SettingsSection; close: () => void; onSettings: (settings: SolumSettings) => void; onHarness?: (state: SystemHarnessState) => void
 }) {
   const { t, locale } = useI18n()
   const [tab, setTab] = useState<SettingsSection>(initialTab)
   const [settings, setSettings] = useState(data.settings)
+  const [harness, setHarness] = useState(data.harness)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [reset, setReset] = useState<SettingsSection | 'all'>()
@@ -174,6 +177,7 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings 
         </Group>
         <Group title={t('Per-task overrides')}>{overrides.map(([category,label]) => <Row key={category} id={`override-${category}`} label={t(label)}><select id={`override-${category}`} value={settings.models.taskOverrides[category]} onChange={event => change('models','taskOverrides',{...settings.models.taskOverrides,[category]:event.target.value})}>
           <option value="">{t('Use default')}</option>{providerOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></Row>)}</Group>
+        <SystemHarnessSection initial={harness} onSaved={state => { setHarness(state); onHarness?.(state) }}/>
       </>
       case 'memory': return <><Group title={t('Indexing & retrieval')} hint={t('Memory indexing preferences are saved. Active system changes apply immediately.')}>
         {field('memory','activeSystem','Active memory system',data.memoryBackends.map(backend => ({ value: backend.id, label: backend.schema.builtIn ? t(backend.schema.name as MessageKey) : backend.schema.name })),'Applies immediately.')}

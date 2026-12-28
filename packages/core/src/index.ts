@@ -1,4 +1,5 @@
 export * from "./types.js";
+export * from "./harness/systemHarness.js";
 export * from "./security/provenanceGate.js";
 export * from "./security/ingestFilter.js";
 export * from "./db/oneDb.js";

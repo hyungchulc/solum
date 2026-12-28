@@ -1,4 +1,6 @@
 import { validateMemoryPluginManifest } from "../memory/memoryManifest.js";
+import { createDefaultSystemHarness, validateSystemHarness } from "../harness/systemHarness.js";
+import type { SystemHarnessOverlay, SystemHarnessState, SystemHarnessVersion } from "../types.js";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, extname, join, resolve } from "node:path";
@@ -110,6 +112,15 @@ const UPLOADS_DIR = "uploads";
 const EXCLUSION_RULES_KEY = "security.exclusionRules";
 
 const SCHEMA = `
+CREATE TABLE IF NOT EXISTS system_harness_versions (
+  version INTEGER PRIMARY KEY AUTOINCREMENT,
+  global_content TEXT NOT NULL,
+  overlays_json TEXT NOT NULL,
+  note TEXT NOT NULL,
+  restored_from_version INTEGER,
+  created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS memory_backends (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
@@ -356,6 +367,38 @@ export class OneDb {
 
   close(): void {
     this.sqlite.close();
+  }
+
+  getSystemHarness(): SystemHarnessState {
+    const initial = createDefaultSystemHarness();
+    // One atomic statement also handles simultaneous first reads on separate connections.
+    this.sqlite.prepare(`INSERT INTO system_harness_versions (global_content, overlays_json, note, created_at)
+      SELECT ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM system_harness_versions)`)
+      .run(initial.globalContent, JSON.stringify(initial.overlays), initial.versions[0]!.note, initial.updatedAt);
+    const versions: SystemHarnessVersion[] = this.sqlite.prepare("SELECT * FROM system_harness_versions ORDER BY version DESC").all().map(row => ({
+      version: Number(row.version), globalContent: String(row.global_content),
+      overlays: JSON.parse(String(row.overlays_json)) as SystemHarnessOverlay[], note: String(row.note), createdAt: String(row.created_at),
+      ...(row.restored_from_version !== null && { restoredFromVersion: Number(row.restored_from_version) }),
+    }));
+    const current = versions[0]!;
+    return { currentVersion: current.version, globalContent: current.globalContent, overlays: structuredClone(current.overlays), updatedAt: current.createdAt, versions };
+  }
+
+  saveSystemHarness(input: { globalContent: string; overlays: SystemHarnessOverlay[]; note?: string }): SystemHarnessState {
+    validateSystemHarness(input);
+    this.getSystemHarness();
+    this.sqlite.prepare(`INSERT INTO system_harness_versions (global_content, overlays_json, note, created_at) VALUES (?, ?, ?, ?)`)
+      .run(input.globalContent, JSON.stringify(input.overlays), input.note ?? "", new Date().toISOString());
+    return this.getSystemHarness();
+  }
+
+  rollbackSystemHarness(targetVersion: number): SystemHarnessState {
+    if (!Number.isSafeInteger(targetVersion) || targetVersion < 1) throw new TypeError("version must be a positive integer.");
+    const target = this.getSystemHarness().versions.find(item => item.version === targetVersion);
+    if (!target) throw new RangeError(`Harness version ${targetVersion} does not exist.`);
+    this.sqlite.prepare(`INSERT INTO system_harness_versions (global_content, overlays_json, note, restored_from_version, created_at) VALUES (?, ?, ?, ?, ?)`)
+      .run(target.globalContent, JSON.stringify(target.overlays), `Rolled back to v${targetVersion}`, targetVersion, new Date().toISOString());
+    return this.getSystemHarness();
   }
 
   recordModelUsage(input: Omit<ModelUsageEntry, "id" | "createdAt"> & Partial<Pick<ModelUsageEntry, "id" | "createdAt">>): ModelUsageEntry {

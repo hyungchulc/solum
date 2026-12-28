@@ -1,8 +1,9 @@
-import { executeCliModel, type CliMetrics } from "./cliExecutor.js";
+import { executeCliModel, type CliMetrics, type CliRunner } from "./cliExecutor.js";
+import { composeSystemHarness, createDefaultSystemHarness } from "../harness/systemHarness.js";
 import { randomUUID } from "node:crypto";
 import { access, constants, stat } from "node:fs/promises";
 import { delimiter, join } from "node:path";
-import type { LiveDashboardSpec, ModelProviderInfo } from "../types.js";
+import type { ComposedHarnessPrompt, LiveDashboardSpec, ModelProviderInfo } from "../types.js";
 
 async function executable(command: string) {
   const extensions = process.platform === "win32"
@@ -62,14 +63,19 @@ export async function generateAssistantReply(input: {
   modelId: string;
   cwd?: string;
   contextSnippets: string[];
+  systemHarness?: ComposedHarnessPrompt | string;
   recordStats: { total: number; tasks: number; projects: number; events: number };
-}): Promise<{ reply: string; modelUsed: string; generatedDashboard?: LiveDashboardSpec; metrics?: CliMetrics }> {
-  if (input.modelId !== "solum-local") return executeCliModel({ providerId: input.modelId, message: input.message, contextSnippets: input.contextSnippets, cwd: input.cwd });
+}, runner?: CliRunner): Promise<{ reply: string; modelUsed: string; generatedDashboard?: LiveDashboardSpec; metrics?: CliMetrics; harnessVersion?: number; systemHarness?: ComposedHarnessPrompt | string }> {
+  const systemHarness = input.systemHarness ?? composeSystemHarness({ state: createDefaultSystemHarness(), providerId: input.modelId });
+  if (input.modelId !== "solum-local") return executeCliModel({ providerId: input.modelId, message: input.message, contextSnippets: input.contextSnippets, cwd: input.cwd, systemHarness }, runner);
+  // The local responder is deterministic retrieval, not an instruction-following LLM.
+  // Preserve the applied policy snapshot; reference text is never executed or promoted to instructions.
+  const harnessMetadata = { systemHarness, harnessVersion: typeof systemHarness === "string" ? undefined : systemHarness.version };
   const { message, contextSnippets, recordStats } = input;
   const modelUsed = "solum-local";
   if (/dashboard|대시보드|overview|tracker/i.test(message)) {
     const generatedDashboard = dashboard(message);
-    return { reply: "Created “" + generatedDashboard.title + "” with live One DB queries.", modelUsed, generatedDashboard };
+    return { reply: "Created “" + generatedDashboard.title + "” with live One DB queries.", modelUsed, generatedDashboard, ...harnessMetadata };
   }
   const words = new Set(message.toLowerCase().match(/[\p{L}\p{N}]+/gu));
   const snippets = [...new Set(contextSnippets.map(value => value.trim()).filter(Boolean))]
@@ -80,5 +86,5 @@ export async function generateAssistantReply(input: {
   const reply = snippets.length
     ? "From your workspace\n\n" + snippets.map(item => "- " + item.text).join("\n")
     : "I couldn’t find supporting notes for that question. " + counts + " Try a project name or a tag.";
-  return { reply, modelUsed };
+  return { reply, modelUsed, ...harnessMetadata };
 }

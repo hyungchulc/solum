@@ -3,6 +3,7 @@ import { memoryBackendFixtures } from './memoryTestFixtures'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SOLUM_SETTINGS, mergeSettings } from '../../../packages/core/src/settings/settings'
+import { createDefaultSystemHarness } from '../../../packages/core/src/harness/systemHarness'
 import type { SettingsSection, SolumSettings } from '../../../packages/core/src/types'
 import { api, type Bootstrap } from './api'
 import App from './App'
@@ -13,7 +14,7 @@ import { initializeI18n } from './i18n'
 let stored: SolumSettings
 function fixture(): Bootstrap {
   return {
-    settings: structuredClone(stored), workspaceDir: '/workspace/solum',
+    settings: structuredClone(stored), harness: createDefaultSystemHarness('2026-12-28T00:00:00.000Z'), workspaceDir: '/workspace/solum',
     models: [
       {id:'codex',name:'Codex',kind:'cli',command:'codex',available:true,note:'Detected'},
       {id:'claude',name:'Claude',kind:'cli',command:'claude',available:false,note:'Unavailable'},
@@ -91,6 +92,9 @@ describe('Settings window integration',()=>{
   })
   it('exposes CLI-first policy and only the GPT auth preference, priority and per-task overrides',async()=>{
     modal('models')
+    expect(screen.getByRole('heading',{name:'System Harness'})).toBeTruthy()
+    expect((screen.getByLabelText('Global System Harness') as HTMLTextAreaElement).value).toBe(fixture().harness!.globalContent)
+    expect(screen.getAllByRole('tab')).toHaveLength(9)
     expect(screen.getByText('CLI-First Execution Policy')).toBeTruthy()
     expect(screen.getAllByText('Detected')).toHaveLength(2)
     expect(screen.getByText('Not installed')).toBeTruthy()

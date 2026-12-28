@@ -3,6 +3,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import {
+  composeSystemHarness,
   BUILT_IN_MEMORY_IDS, MarkdownFolderMemoryPlugin, createMemoryBackendStarterTemplate, validateMemoryPluginManifest,
   buildUsageDashboardSnapshot, buildCompactUsageSummary, selectModelRoute, ModelExecutionError,
   SETTINGS_SECTIONS, validateSettingsPatch, evaluateIngestFilter, type SolumSettings,
@@ -14,6 +15,7 @@ import {
 } from "@solum/core";
 import { handleMcpRequest, mcpParseError } from "./mcp.js";
 import {
+  harnessFields, harnessTarget, harnessAgentId, harnessRollbackVersion,
   asObject, InputError, MEMORY_LAYERS, optBoolean, optCount, optDate, optEnum, optString, optStrings,
   parseWidgets, PRIORITIES, RECORD_STATUSES, RECORD_TYPES, reqEnum, reqString, WRITE_MODES, RETRIEVAL_MODES, retrievalLimit, type Input,
 } from "./validate.js";
@@ -181,6 +183,7 @@ async function bootstrap({ ctx }: RouteCall) {
   const settings = ctx.db.getSettings();
   return {
     workspaceDir: ctx.workspaceDir,
+    harness: ctx.db.getSystemHarness(),
     settings,
     models,
     usageSummary: buildCompactUsageSummary(buildUsageDashboardSnapshot({ db: ctx.db, settings, providers: models }), settings),
@@ -293,6 +296,8 @@ async function attachmentSnippets(ctx: SolumContext, ids: string[]): Promise<str
 
 async function chat({ ctx, body }: RouteCall) {
   const message = reqString(body, "message");
+  const agentId = harnessAgentId(body);
+  const harnessState = ctx.db.getSystemHarness();
   const attached = await attachmentSnippets(ctx, optStrings(body, "attachmentIds") ?? []);
   const hits = await ctx.memoryHub.search(message, { limit: 5 });
   const contextSnippets = [...attached, ...hits.map((hit) => hit.excerpt).filter(Boolean)];
@@ -306,13 +311,14 @@ async function chat({ ctx, body }: RouteCall) {
     ctx.db.recordRoutingDecision(routingDecision);
     const started = Date.now();
     const providerId = routingDecision.selectedProvider;
+    const systemHarness = composeSystemHarness({ state: harnessState, providerId, agentId });
     let result: Awaited<ReturnType<typeof generateAssistantReply>>;
     try {
       const candidate = routingDecision.candidates.find(p => p.providerId === providerId);
       if (candidate?.skippedReason) throw new ModelExecutionError(candidate.skippedReason, candidate.inCooldown || candidate.remainingPct <= 0);
       if (providerId !== "solum-local") authorizeUserAction(ctx, "shell_exec", providerId);
       result = await ctx.generateReply({
-        message, modelId: providerId, cwd: ctx.workspaceDir, contextSnippets,
+        message, modelId: providerId, cwd: ctx.workspaceDir, contextSnippets, systemHarness,
         recordStats: { total: records.length, tasks: total("task"), projects: total("project"), events: total("event") },
       });
     } catch (error) {
@@ -344,7 +350,7 @@ async function chat({ ctx, body }: RouteCall) {
       latencyMs: Date.now() - started, status: "ok",
     });
     const saved = generatedDashboard ? ctx.db.createDashboard(generatedDashboard) : undefined;
-    return { reply, modelUsed, contextSnippets, routingDecision,
+    return { reply, modelUsed, contextSnippets, routingDecision, harnessVersion: systemHarness.version,
       usageSummary: buildCompactUsageSummary(snapshot(), settings),
       ...(saved && { generatedDashboard: saved, evaluatedDashboard: ctx.db.evaluateDashboard(saved.id) }),
     };
@@ -554,6 +560,22 @@ function updateSettings({ ctx, body }: RouteCall, reset = false) {
 }
 
 const ROUTES: Route[] = [
+  route("GET", "/api/harness", ({ ctx }) => ctx.db.getSystemHarness()),
+  ...["PUT", "PATCH"].map(method => route(method, "/api/harness", ({ ctx, body }) => {
+    const patch = harnessFields(body);
+    authorizeUserAction(ctx, "agent_service_call", "system_harness");
+    const current = ctx.db.getSystemHarness();
+    return ctx.db.saveSystemHarness({ globalContent: current.globalContent, overlays: current.overlays, ...patch });
+  })),
+  route("POST", "/api/harness/rollback", ({ ctx, body }) => {
+    const version = harnessRollbackVersion(body);
+    authorizeUserAction(ctx, "agent_service_call", "system_harness.rollback");
+    return ctx.db.rollbackSystemHarness(version);
+  }),
+  route("POST", "/api/harness/preview", ({ ctx, body }) => {
+    const fields = harnessFields(body, true), target = harnessTarget(body);
+    return composeSystemHarness({ state: { ...ctx.db.getSystemHarness(), ...fields }, ...target });
+  }),
   route("GET", "/health", ({ ctx }) => ({ ok: true, workspaceDir: ctx.workspaceDir, version: VERSION })),
   route("GET", "/api/bootstrap", bootstrap),
   route("GET", "/api/settings", ({ ctx }) => ({ settings: ctx.db.getSettings() })),

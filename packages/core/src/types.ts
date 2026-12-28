@@ -411,3 +411,41 @@ export interface CompactUsageSummary {
   overallProvenance: UsageProvenance; activeRoutingMode: ModelRoutingMode;
   activeProvider?: string; cooldownProviders: string[];
 }
+export type HarnessOverlayScope = "model" | "agent";
+export interface SystemHarnessOverlay {
+  id: string;
+  scope: HarnessOverlayScope;
+  target: string;
+  label: string;
+  content: string;
+  enabled: boolean;
+  updatedAt: string;
+}
+export interface SystemHarnessVersion {
+  version: number;
+  globalContent: string;
+  overlays: SystemHarnessOverlay[];
+  note: string;
+  createdAt: string;
+  restoredFromVersion?: number;
+}
+export interface SystemHarnessState {
+  currentVersion: number;
+  globalContent: string;
+  overlays: SystemHarnessOverlay[];
+  updatedAt: string;
+  versions: SystemHarnessVersion[];
+}
+export interface ComposedHarnessPrompt {
+  providerId: string;
+  agentId?: string;
+  version: number;
+  sections: {
+    id: "global" | "model_overlay" | "agent_overlay" | "provenance_boundary";
+    title: string;
+    target?: string;
+    content: string;
+  }[];
+  finalPrompt: string;
+  provenanceProtected: boolean;
+}

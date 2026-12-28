@@ -1,4 +1,5 @@
 import type {
+  SystemHarnessState, SystemHarnessOverlay, ComposedHarnessPrompt,
   CompactUsageSummary, UsageDashboardSnapshot, RoutingDecisionRecord, RetrievalConfig,
   AgentServiceInfo, AttachmentMeta, ChannelAdapterInfo, ExclusionRules, ExecutionGateDecision,
   MemoryBackendSummary, CustomMemoryBackendManifest, LiveDashboardSpec, MemoryAdapterStatus, MemoryProposal, MemorySearchHit, MemorySystemKind,
@@ -12,6 +13,7 @@ export type * from '../../../packages/core/src/types'
 export type { EvaluatedDashboard, UpdateRecordInput }
 
 export interface Bootstrap {
+  harness?: SystemHarnessState
   settings: SolumSettings
   /** Optional for compatibility with an older running daemon during app updates. */
   usageSummary?: CompactUsageSummary
@@ -36,6 +38,7 @@ export interface Bootstrap {
 }
 
 interface Reply {
+  harnessVersion?: number
   routingDecision?: RoutingDecisionRecord
   usageSummary?: CompactUsageSummary
   reply:string
@@ -69,6 +72,10 @@ export type RegisterMemoryBackendInput = Pick<CustomMemoryBackendManifest, 'id' 
   Partial<Pick<CustomMemoryBackendManifest, 'description' | 'version' | 'templateKind' | 'defaultLayer'>> & { createStarter?: boolean }
 
 export const api = {
+  getHarness: () => request<SystemHarnessState>('harness'),
+  saveHarness: (input: { globalContent?: string; overlays?: SystemHarnessOverlay[]; note?: string }) => request<SystemHarnessState>('harness', 'PUT', input),
+  rollbackHarness: (version: number) => post<SystemHarnessState>('harness/rollback', { version }),
+  previewHarness: (input: { providerId: string; agentId?: string; globalContent?: string; overlays?: SystemHarnessOverlay[] }) => post<ComposedHarnessPrompt>('harness/preview', input),
   listMemoryBackends: () => request<{active: MemorySystemKind; backends: MemoryBackendSummary[]}>('memory/backends'),
   registerMemoryBackend: (input: RegisterMemoryBackendInput) => post<{backend: MemoryBackendSummary; backends: MemoryBackendSummary[]}>('memory/backends', input),
   removeMemoryBackend: (key: string) => request<{deleted: boolean; active: MemorySystemKind; backends: MemoryBackendSummary[]}>('memory/backends/'+id(key), 'DELETE'),
@@ -78,7 +85,7 @@ export const api = {
   resetSettings: (section?: SettingsSection) => post<{settings: SolumSettings}>('settings/reset', section ? {section} : {}),
   bootstrap: () => request<Bootstrap>('bootstrap','GET',undefined,AbortSignal.timeout(12000)),
   security: (signal:AbortSignal) => request<Pick<Bootstrap,'audit'|'exclusionRules'>>('security','GET',undefined,signal),
-  chat: (message:string,modelId:string,attachmentIds:string[]) => post<Reply>('chat',{message,modelId,attachmentIds}),
+  chat: (message:string,modelId:string,attachmentIds:string[],agentId?:string) => post<Reply>('chat',{message,modelId,attachmentIds,agentId}),
   upload: (file:Pick<AttachmentMeta,'kind'|'mimeType'|'name'> & {contentBase64:string}, recordId?:string) =>
     post<{attachment:AttachmentMeta}>('upload',{...file,recordId}),
   create: (input:CreateRecordInput) => post<{record:OneDbRecord}>('records',input),

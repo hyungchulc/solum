@@ -1,6 +1,7 @@
-import { buildUsageDashboardSnapshot, buildCompactUsageSummary, assertExecutionAllowed, SETTINGS_SECTIONS, validateSettingsPatch } from "@solum/core";
+import { composeSystemHarness, HARNESS_MODEL_TARGETS, buildUsageDashboardSnapshot, buildCompactUsageSummary, assertExecutionAllowed, SETTINGS_SECTIONS, validateSettingsPatch } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import {
+  harnessTarget,
   asObject, InputError, MEMORY_LAYERS, optCount, optDate, optEnum, optString, optStrings, PRIORITIES,
   RECORD_STATUSES, RECORD_TYPES, reqEnum, reqString, retrievalLimit, WRITE_MODES, type Input,
 } from "./validate.js";
@@ -49,6 +50,18 @@ function assertMemoryChange(ctx: SolumContext, actor: string, target: string, su
 }
 
 const TOOLS: Record<string, Tool> = {
+  system_harness_get: {
+    description: "Read the current system harness and active overlay summaries, optionally previewing a model and agent. Does not change instructions or execute models.",
+    properties: { providerId: oneOf(HARNESS_MODEL_TARGETS), agentId: text("Optional agent overlay target") },
+    run: async (args, ctx) => {
+      if (Object.keys(args).some(key => !["providerId", "agentId"].includes(key))) throw new InputError("Unknown harness read field.");
+      const target = args.providerId !== undefined || args.agentId !== undefined ? harnessTarget(args) : undefined;
+      const state = ctx.db.getSystemHarness();
+      return { currentVersion: state.currentVersion, globalContent: state.globalContent, updatedAt: state.updatedAt,
+        activeOverlays: state.overlays.filter(item => item.enabled && item.content.trim()).map(({ id, scope, target, label }) => ({ id, scope, target, label })),
+        ...(target && { preview: composeSystemHarness({ state, ...target }) }) };
+    },
+  },
   usage_summary: {
     description: "Read usage totals, provenance and provider health. Does not execute models or change settings.",
     properties: {},
@@ -269,7 +282,7 @@ async function dispatch(method: string, params: Input, ctx: SolumContext, transp
       return {
         tools: Object.entries(TOOLS).map(([name, { description, properties, required = [] }]) => ({
           name, description, inputSchema: { type: "object", properties, required },
-          ...((name === "usage_summary" || name === "memory_backends") && { annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false } }),
+          ...((name === "usage_summary" || name === "memory_backends" || name === "system_harness_get") && { annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false } }),
         })),
       };
     case "tools/call":
