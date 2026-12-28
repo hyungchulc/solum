@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
+import { Recordings } from "../meetings/recordings.js";
 import { createBackup, PLUGIN_DIRS_KEY } from "./backup.js";
 import { applyRestore, assertNoExchange, prepareRestore, restoreStatus } from "./restore.js";
 
@@ -32,7 +33,10 @@ it("gets to the same end from a stop before any change on the disk, with the old
       const then = add("then");
       page("memory-forest/a.md", "old");
       db.setSetting(PLUGIN_DIRS_KEY, { theirs: "/plugins/theirs" });
+      const recordings = new Recordings(db), { lease } = recordings.start("then");
+      recordings.add(lease, 0, new Uint8Array(32_000).fill(1));
       const { name } = await createBackup(db, folder);
+      recordings.add(lease, 32_000, new Uint8Array(32_000).fill(2));
       db.setSetting(PLUGIN_DIRS_KEY, {});
       const since = add("since");
       page("memory-forest/a.md", "new");
@@ -56,13 +60,19 @@ it("gets to the same end from a stop before any change on the disk, with the old
       const read = (dir: string, path: string) => (existsSync(join(dir, path)) ? readFileSync(join(dir, path), "utf8") : null);
       const ids = (dir: string) => {
         const opened = new OneDb({ workspaceDir: dir });
-        try { return opened.listRecords().map(({ id }) => id).sort(); } finally { opened.close(); }
+        try { return opened.listRecords({ type: "note" }).map(({ id }) => id).sort(); } finally { opened.close(); }
       };
       const asides = readdirSync(workspace).filter((entry) => entry.startsWith("before-restore-"));
       expect(asides, `stop ${last}`).toHaveLength(1);
       const aside = join(workspace, asides[0]!);
       expect([ids(workspace), read(workspace, then), read(workspace, since), read(workspace, "memory-forest/a.md"), read(workspace, "llm-wiki/w.md")], `stop ${last}`).toEqual([["then"], "then", null, "old", null]);
       expect([ids(aside), read(aside, then), read(aside, since), read(aside, "memory-forest/a.md"), read(aside, "llm-wiki/w.md")], `stop ${last}`).toEqual([["since", "then"], "then", "since", "new", "new"]);
+      // A recording that was being made has the sound of its own database on either side.
+      const heard = [workspace, aside].map((dir) => {
+        const opened = new OneDb({ workspaceDir: dir }), { recordId, ms } = new Recordings(opened).state()!;
+        try { return [ms, new Recordings(opened).end(recordId)!.attachments[0]!.sizeBytes]; } finally { opened.close(); }
+      });
+      expect(heard, `stop ${last}`).toEqual([[1000, 32_044], [2000, 64_044]]);
       if (first !== "killed") break;
     }
     // Every write of the state, every folder that moves out or in, and the clean-up.

@@ -375,6 +375,7 @@ export interface SolumSettings {
     defaultLandingView: "Home" | "One DB" | "Memory" | "Scheduler" | "Connections" | "Security";
     globalShortcut: string;
     quickCaptureShortcut: string;
+    meetingShortcut: string;
     language: LanguagePreference;
     /** A small message in the app when something new needs the user. The bell counts them either way. */
     noticePopups: boolean;

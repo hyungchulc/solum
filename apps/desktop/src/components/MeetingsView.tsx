@@ -1,0 +1,147 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { FileText, Mic, Pencil, Play, SquarePen, Users } from 'lucide-react'
+import type { RecordingState } from '../../../../packages/core/src/meetings/recordings'
+import { clockOf, readTranscript, renameSpeaker, TRANSCRIPT_HEADINGS, TRANSCRIPT_LIMITS, transcriptOf, withTranscript, type SpokenLine } from '../../../../packages/core/src/meetings/transcript'
+import type { OneDbRecord } from '../api'
+import { formatDate, formatNumber, useI18n } from '../i18n'
+import { recorder } from '../recorder'
+import { useApi } from '../workspace'
+import { RecordForm } from './RecordForm'
+import { useRecorder } from './RecordingBar'
+import { dateOf, EmptyState, errorMessage, useAction, type ViewProps } from './ui'
+
+const isMeeting = (record: OneDbRecord) => record.type === 'event' && record.properties.kind === 'meeting'
+const megabytes = (bytes: number) => Math.max(1, Math.round(bytes / 1024 / 1024))
+
+/** Meetings are records in One DB. This page plays their recording beside their transcript. */
+export function MeetingsView({ data, refresh, opened, open, start }: ViewProps & { opened?: string; open: (id: string) => void; start: (title: string) => void }) {
+  const { t, locale } = useI18n()
+  const api = useApi()
+  const { step, record: recorded } = useRecorder()
+  const { run, busy, error } = useAction(refresh)
+  const [title, setTitle] = useState('')
+  const [editing, setEditing] = useState<OneDbRecord>()
+  const [elsewhere, setElsewhere] = useState<RecordingState | null>(null)
+  const meetings = useMemo(() => data.records.filter(isMeeting).sort((a, b) => (b.startAt ?? '').localeCompare(a.startAt ?? '')), [data.records])
+  const chosen = meetings.find(({ id }) => id === opened) ?? meetings[0]
+
+  useEffect(() => {
+    // Another window may be recording, or may have been. This one knows of its own.
+    if (step !== 'off') { setElsewhere(null); return }
+    let live = true
+    api.recording().then(({ recording }) => { if (live) setElsewhere(recording) }).catch(() => undefined)
+    return () => { live = false }
+  }, [api, step, data])
+
+  return <div className="page">
+    <form className="card space-y-3" onSubmit={event => { event.preventDefault(); start(title.trim()); setTitle('') }}>
+      <div className="flex flex-wrap gap-2">
+        <input className="field flex-1 min-w-52" aria-label={t('Name of the meeting')} placeholder={t('Name of the meeting')} maxLength={200} value={title} onChange={event => setTitle(event.target.value)}/>
+        <button className="btn primary" disabled={step !== 'off' || !!elsewhere?.alive}><Mic/>{t('Record a meeting')}</button>
+      </div>
+      <p className="muted">{t('Only the microphone is recorded, and it stays on this computer. Tell the others that you are recording them.')}</p>
+      {elsewhere && <div className="flex flex-wrap items-center gap-2" role="status">
+        <span>{t(elsewhere.alive ? 'Another window is recording “{title}”.' : 'The recording of “{title}” was interrupted. What was recorded until then is kept.', { title: elsewhere.title })} {clockOf(elsewhere.ms)}</span>
+        <button type="button" className="btn" disabled={!!busy} onClick={() => void run('end', async () => { const { record } = await api.endRecording({ recordId: elsewhere.recordId }); if (record) open(record.id) })}>{t(elsewhere.alive ? 'End it here' : 'Finish it')}</button>
+      </div>}
+    </form>
+    {error && <p role="alert">{error}</p>}
+    {!meetings.length ? <EmptyState icon={<Users/>} title={t('No meetings yet')} description={t('A recorded meeting becomes a record in One DB, with its sound and its transcript.')}/>
+      : <div className="grid gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
+        <ul className="card !p-2 self-start" aria-label={t('Meetings')}>{meetings.map(meeting => <li key={meeting.id}>
+          <button className="meeting-row" aria-current={meeting.id === chosen?.id || undefined} onClick={() => open(meeting.id)}>
+            <span className="break-words">{meeting.title}</span><span className="muted">{meeting.id === recorded?.id ? t('Recording') : meeting.startAt && formatDate(locale, dateOf(meeting.startAt))}</span></button></li>)}</ul>
+        {chosen && <Meeting key={chosen.id} meeting={chosen} busy={!!busy} run={run} edit={() => setEditing(chosen)}/>}
+      </div>}
+    {editing && <RecordForm key={editing.id} record={editing} records={data.records} flagDirectives={data.settings.privacy.flagSuspiciousDirectives} open={setEditing} refresh={refresh} close={() => setEditing(undefined)}/>}
+  </div>
+}
+
+function Meeting({ meeting, busy, run, edit }: { meeting: OneDbRecord; busy: boolean; run: ReturnType<typeof useAction>['run']; edit: () => void }) {
+  const { t, locale } = useI18n()
+  const api = useApi()
+  const lines = useMemo(() => transcriptOf(meeting.body), [meeting.body])
+  const speakers = useMemo(() => [...new Set(lines.map(({ speaker }) => speaker).filter(Boolean))], [lines])
+  const sound = meeting.attachments.find(({ mimeType }) => mimeType.startsWith('audio/'))
+  const missingMs = meeting.properties.missingRecordingMs
+  const [url, setUrl] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [problem, setProblem] = useState('')
+  const [now, setNow] = useState(-1)
+  const [adding, setAdding] = useState(false)
+  const [renaming, setRenaming] = useState<{ from: string; to: string }>()
+  const player = useRef<HTMLAudioElement>(null), wanted = useRef(0), stop = useRef<AbortController>(undefined)
+  useEffect(() => () => { stop.current?.abort() }, [])
+  // The address is of one workspace, also when a restored one has the same meeting.
+  useEffect(() => () => { setUrl('') }, [api])
+
+  /** Asks for the recording when that is needed, and plays it from there. Only the parts that are played are loaded. */
+  const play = async (ms: number) => {
+    if (!sound || loading) return
+    wanted.current = ms / 1000
+    if (player.current) { player.current.currentTime = wanted.current; void player.current.play().catch(() => undefined); return }
+    const mine = stop.current = new AbortController()
+    setLoading(true); setProblem('')
+    try {
+      const address = await api.audio(sound.id, mine.signal)
+      if (!mine.signal.aborted) setUrl(address)
+    } catch (failure) { if (!mine.signal.aborted) setProblem(errorMessage(failure)) } finally { if (!mine.signal.aborted) setLoading(false) }
+  }
+  const at = now < 0 ? -1 : lines.reduce((found, { ms }, index) => (ms !== undefined && ms <= now ? index : found), -1)
+  /** Only over the text that this was made from. What somebody else wrote meanwhile stays, and solumd says so. */
+  const save = (next: readonly SpokenLine[]) => run('transcript', () => api.update(meeting.id, { body: withTranscript(meeting.body, next, TRANSCRIPT_HEADINGS[locale]) }, { body: meeting.body }))
+  const rename = () => {
+    const next = renameSpeaker(lines, renaming!.from, renaming!.to)
+    if (!next) { setProblem(t('A name can have letters, numbers and spaces, up to 40 of them.')); return }
+    setProblem('')
+    void save(next).then(done => { if (done) setRenaming(undefined) })
+  }
+
+  return <section className="card space-y-4 min-w-0" aria-label={meeting.title}>
+    <div className="flex flex-wrap items-start gap-2"><h2 className="flex-1 break-words">{meeting.title}</h2><button className="btn" onClick={edit}><SquarePen/>{t('Open the record')}</button></div>
+    {sound ? url ? <audio ref={player} className="w-full" controls preload="metadata" crossOrigin="anonymous" src={url} aria-label={t('Recording of {title}', { title: meeting.title })}
+        onLoadedMetadata={() => { player.current!.currentTime = wanted.current; void player.current!.play().catch(() => undefined) }} onTimeUpdate={() => setNow(player.current!.currentTime * 1000)}
+        onError={() => { setUrl(''); setNow(-1); setProblem(t('The recording could not be played.')) }}/>
+      : <button className="btn" disabled={loading} onClick={() => void play(0)}><Play/>{t(loading ? 'Loading the recording…' : 'Play the recording ({size} MB)', { size: formatNumber(locale, megabytes(sound.sizeBytes)) })}</button>
+      : <p className="muted">{t('This meeting has no recording.')}</p>}
+    {typeof missingMs === 'number' && <p role="note">{t('{time} of this recording is missing.', { time: clockOf(missingMs) })}</p>}
+    {problem && <p role="alert">{problem}</p>}
+    {!!speakers.length && <div className="flex flex-wrap items-center gap-2" role="group" aria-label={t('Speakers')}>{speakers.map(name => renaming?.from === name
+      ? <form key={name} className="flex gap-1" onSubmit={event => { event.preventDefault(); rename() }}>
+          <input className="field !w-40" autoFocus aria-label={t('New name for {name}', { name })} maxLength={40} value={renaming.to} onChange={event => setRenaming({ from: name, to: event.target.value })}
+            onKeyDown={event => { if (event.key === 'Escape' && !event.nativeEvent.isComposing) setRenaming(undefined) }}/>
+          <button className="btn" disabled={busy || !renaming.to.trim()}>{t('Save')}</button></form>
+      : <button key={name} className="chip" aria-label={t('Rename {name}', { name })} onClick={() => setRenaming({ from: name, to: name })}>{name}<Pencil/></button>)}</div>}
+    {lines.length ? <ol className="transcript" aria-label={t('Transcript')}>{lines.map((line, index) => <li key={index} aria-current={index === at || undefined}>
+        {line.ms === undefined ? <span/> : <button className="transcript-time" disabled={!sound} aria-label={t('Play from {time}', { time: clockOf(line.ms) })} onClick={() => void play(line.ms!)}>{clockOf(line.ms)}</button>}
+        <p>{line.speaker && <strong>{line.speaker} </strong>}{line.text}</p></li>)}</ol>
+      : <p className="muted">{t('There is no transcript yet.')}</p>}
+    {adding ? <AddTranscript replaces={!!lines.length} busy={busy} cancel={() => setAdding(false)} save={next => void save(next).then(done => { if (done) setAdding(false) })}/>
+      : <button className="btn" onClick={() => setAdding(true)}><FileText/>{t(lines.length ? 'Replace the transcript' : 'Add a transcript')}</button>}
+  </section>
+}
+
+/** From the clipboard or a file, with a look at what was understood before anything is saved. */
+function AddTranscript({ replaces, busy, cancel, save }: { replaces: boolean; busy: boolean; cancel: () => void; save: (lines: SpokenLine[]) => void }) {
+  const { t, locale } = useI18n()
+  const [text, setText] = useState('')
+  const [problem, setProblem] = useState('')
+  const tooLong = text.length > TRANSCRIPT_LIMITS.characters
+  const lines = useMemo(() => tooLong ? [] : readTranscript(text), [text, tooLong])
+  const names = [...new Set(lines.map(({ speaker }) => speaker).filter(Boolean))]
+  const over = tooLong || lines.length > TRANSCRIPT_LIMITS.lines
+  const read = async (file?: File) => {
+    setProblem('')
+    if (!file) return
+    if (file.size > TRANSCRIPT_LIMITS.characters * 4) { setProblem(t('This transcript is too long.')); return }
+    try { setText(await file.text()) } catch { setProblem(t('This file could not be read.')) }
+  }
+  return <div className="space-y-2" role="group" aria-label={t('Add a transcript')}>
+    <textarea className="field" rows={8} aria-label={t('Transcript')} placeholder={t('Paste it here, such as “[00:12] Ana: Hello”. Subtitle files work too.')} value={text} onChange={event => setText(event.target.value)}/>
+    <label className="btn">{t('Choose a file')}<input className="sr-only" type="file" accept=".txt,.md,.vtt,.srt,text/*" aria-label={t('Choose a file')} onChange={event => { void read(event.target.files?.[0]); event.target.value = '' }}/></label>
+    {(problem || over) && <p role="alert">{problem || t('This transcript is too long.')}</p>}
+    {!!lines.length && !over && <p role="status">{t('Lines: {count}.', { count: formatNumber(locale, lines.length) })} {names.length ? t('Speakers: {names}.', { names: names.slice(0, 12).join(', ') + (names.length > 12 ? '…' : '') }) : t('No speakers were found.')}</p>}
+    {replaces && <p className="muted">{t('It takes the place of the transcript that is there. The changes of the record keep the old one.')}</p>}
+    <div className="actions"><button className="btn" onClick={cancel}>{t('Cancel')}</button><button className="btn primary" disabled={busy || over || !lines.length} onClick={() => save(lines)}>{t('Save the transcript')}</button></div>
+  </div>
+}
