@@ -28,6 +28,7 @@ import { HomeView } from './components/HomeView'
 import { OneDbView } from './components/OneDbView'
 import { MemoryView } from './components/MemoryView'
 import { SchedulerView } from './components/SchedulerView'
+import { ASKS } from './dueRuns'
 import { initializeI18n } from './i18n'
 
 import { ConnectionsView } from './components/ConnectionsView'
@@ -682,13 +683,13 @@ describe('redesign regression cases', () => {
     data.jobs = [{ ...data.jobs[0], lastStatus: 'error', lastSummary: 'The folder is away.' }, { ...data.jobs[0], id: 'eval', name: 'Eval', schedule: '@memory-change' }]
     data.overlaps = [{ schedule: '0 9 * * *', jobIds: ['brief', 'eval'] }]
     render(h(SchedulerView, { data, refresh }))
-    for (const text of ['Last run failed. The folder is away.', /Schedule overlap: /, /scheduler is paused/, 'When memory changes']) {
+    for (const text of ['Last run failed. The folder is away.', /Schedule overlap: /, /schedule of Solum is paused/, 'When memory changes']) {
       expect(screen.getByText(text).closest('details')).toBeNull()
     }
     expect(screen.getByRole('img', { name: 'Last run failed' })).toBeTruthy()
   })
 
-  it('counts down to the next run, asks once more when it has come, and pauses and goes on from here', async () => {
+  it('counts down to the next run, asks for one that has come until it is there, and pauses and goes on from here', async () => {
     vi.useFakeTimers({ now: new Date('2026-12-28T12:00:00Z') })
     try {
       const data = fixture(), again = vi.fn(async () => {})
@@ -701,14 +702,30 @@ describe('redesign regression cases', () => {
       rerender(h(SchedulerView, { data: soon, refresh: again })); expect(screen.getByText('in 1 min')).toBeTruthy()
       act(() => { vi.advanceTimersByTime(40_000) }); expect(screen.getByText('in less than a minute')).toBeTruthy()
       expect(again).not.toHaveBeenCalled()
-      act(() => { vi.advanceTimersByTime(80_000) }); expect(screen.getByText('now')).toBeTruthy()
-      expect(again).toHaveBeenCalledOnce()
+      const wait = (seconds: number) => act(async () => { await vi.advanceTimersByTimeAsync(seconds * 1000) })
+      await wait(50); expect(screen.getByText('now')).toBeTruthy(); expect(again).toHaveBeenCalledOnce()
+      // The same time in a new answer is nothing new, and a later time says nothing about the run.
+      rerender(h(SchedulerView, { data: structuredClone(soon), refresh: again })); expect(again).toHaveBeenCalledOnce()
+      again.mockRejectedValueOnce(new Error('Away'))
+      await wait(10); expect(again).toHaveBeenCalledTimes(2)
+      const next = at('2026-12-29T12:01:30Z'); rerender(h(SchedulerView, { data: next, refresh: again }))
+      await wait(10); expect(again).toHaveBeenCalledTimes(2)
+      await wait(10); expect(again).toHaveBeenCalledTimes(3)
+      const ran = { id: 'r', jobId: 'brief', jobName: 'Brief', jobType: 'brief' as const, owner: 'solum_daemon' as const, startedAt: '2026-12-28T12:01:40Z', finishedAt: '2026-12-28T12:02:20Z', status: 'ok' as const, summary: '', metrics: {} }
+      rerender(h(SchedulerView, { data: { ...next, runs: [ran] }, refresh: again }))
+      await wait(3600); expect(again).toHaveBeenCalledTimes(3)
+      // One that never runs is asked for a few times only, and never twice at once.
+      let answer = () => {}
+      again.mockImplementationOnce(() => new Promise<void>(resolve => { answer = resolve }))
+      rerender(h(SchedulerView, { data: { ...at('2026-12-28T13:05:00Z'), runs: [ran] }, refresh: again }))
+      await wait(600); expect(again).toHaveBeenCalledTimes(4)
+      await act(async () => answer()); await wait(24 * 3600); expect(again).toHaveBeenCalledTimes(3 + ASKS)
 
-      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Pause all' })) })
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Pause the schedule' })) })
       expect(update).toHaveBeenLastCalledWith({ scheduler: { enabled: false } })
       const paused = structuredClone({ ...soon, nextRuns: {} }); paused.settings.scheduler.enabled = false
       rerender(h(SchedulerView, { data: paused, refresh: again }))
-      expect(screen.queryByRole('button', { name: 'Pause all' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Pause the schedule' })).toBeNull()
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Go on with the schedule' })) })
       expect(update).toHaveBeenLastCalledWith({ scheduler: { enabled: true } })
     } finally { vi.useRealTimers() }

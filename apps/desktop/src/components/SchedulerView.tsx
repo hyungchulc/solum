@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { Moon, Pause, Play, Pencil, SearchCheck, MessageSquareText, TriangleAlert } from 'lucide-react'
 import { api, type SchedulerJob, type SchedulerRunRecord } from '../api'
 import { useI18n, type MessageKey } from '../i18n'
 import { jobName, jobDescription } from '../i18n/jobLabels'
 import { describeSchedule, timeLeft } from '../schedule'
+import { useClock } from '../dueRuns'
 import { EvalHistory } from './EvalHistory'
 import { ScheduleForm } from './ScheduleForm'
 import { Disclosure, EmptyState, MetricWidget, StatusDot, StatusPill, stamp, Toggle, useAction, type ViewProps } from './ui'
@@ -32,15 +33,7 @@ export function SchedulerView({data,refresh}:ViewProps) {
   const {busy,error,run,clear} = useAction(refresh)
   const [editing,setEditing] = useState<SchedulerJob>()
   const paused = !data.settings.scheduler.enabled
-  const [now,setNow] = useState(Date.now)
-  useEffect(()=>{ const timer = setInterval(()=>setNow(Date.now()),10_000); return ()=>clearInterval(timer) },[])
-  /** A time that has come is asked for once more, for the run and the next time. */
-  const passed = useRef<typeof nextRuns>(undefined)
-  useEffect(()=>{
-    if (passed.current===nextRuns || !Object.values(nextRuns).some(at=>Date.parse(at)<=now)) return
-    passed.current = nextRuns
-    void refresh()
-  },[now,nextRuns,refresh])
+  const now = useClock(nextRuns,jobs,runs,refresh)
   const switchAll = (enabled:boolean) => run('scheduler',()=>api.updateSettings({scheduler:{enabled}}))
   const latestEval = runs.find(item=>jobs.some(job=>job.id===item.jobId&&(job.type==='retrieval_eval'||job.type==='answer_eval')))
   const evalKey = latestEval?.metrics.groundedPct!==undefined?'groundedPct':'top1Pct'
@@ -57,7 +50,7 @@ export function SchedulerView({data,refresh}:ViewProps) {
 
   return <>
     <div className="page">
-      {paused && <div className="warning rounded-lg p-3 flex flex-wrap items-center gap-3"><p className="me-auto">{t('The scheduler is paused. Jobs run only when you start them.')}</p>
+      {paused && <div className="warning rounded-lg p-3 flex flex-wrap items-center gap-3"><p className="me-auto">{t('The schedule of Solum is paused. Its jobs run only when you start them. A job that was already running goes on, and other programs keep their own schedule.')}</p>
         <button className="btn" disabled={!!busy} onClick={()=>void switchAll(true)}><Play/>{t('Go on with the schedule')}</button></div>}
       {error && !editing && <p role="alert">{error}</p>}
       <div className="metric-grid">
@@ -95,7 +88,7 @@ export function SchedulerView({data,refresh}:ViewProps) {
       </Disclosure>
       <section className="space-y-3">
         <div className="flex flex-wrap items-center gap-3"><h2 className="me-auto">{t('All jobs')} <span className="chip">{jobs.length}</span></h2>
-          {!paused && !!jobs.length && <button className="btn" disabled={!!busy} onClick={()=>void switchAll(false)}><Pause/>{t('Pause all')}</button>}</div>
+          {!paused && !!jobs.length && <button className="btn" disabled={!!busy} onClick={()=>void switchAll(false)}><Pause/>{t('Pause the schedule')}</button>}</div>
         {overlaps.map(o=><p key={o.schedule} className="warning flex gap-2 items-center rounded-lg p-3">
           <TriangleAlert/>{t('Schedule overlap: {when}',{when:describeSchedule(o.schedule,locale,t)})} · {o.jobIds.map(id=>{const job=jobs.find(j=>j.id===id);return job?nameOf(job):id}).join(', ')}
         </p>)}
