@@ -43,7 +43,7 @@ export function decoded(link: string) {
 }
 
 /** Blanks out fenced and inline code, so a link written as an example is not a link. Line breaks stay. */
-function withoutCode(content: string) {
+export function withoutCode(content: string) {
   let fence = "";
   return content.split(/\r?\n/).map((line) => {
     const open = line.match(/^ {0,3}(\x60{3,}|~{3,})/)?.[1];
@@ -60,6 +60,39 @@ function withoutCode(content: string) {
 }
 
 const LINK = /(!?)\[\[([^\]|#\n]+)(#[^\]|\n]*)?(?:\|([^\]\n]*))?\]\]|(!?)\[([^\]\n]*)\]\(<?([^)>#\n]+?)(#[^)>\n]*)?>?(?:\s+"[^"\n]*")?\)/g;
+
+/** A link or an embedded file of a text, in whichever of the two ways it is written. */
+export interface WrittenLink {
+  kind: MemoryLinkKind;
+  raw: string;
+  /** Without alias or heading, and as it is written. */
+  target: string;
+  heading: string;
+  /** The alias of a wikilink, or the text of a Markdown link. */
+  text: string;
+  /** Shows the file in place. */
+  embed: boolean;
+}
+
+/** The text with some of its links written in another way. What is in code, and everything else, stays as it is. */
+export function mapLinks(content: string, change: (link: WrittenLink) => string | undefined): string {
+  const plain = withoutCode(content);
+  return content.split(/(\r?\n)/).map((line, i) => {
+    if (i % 2) return line;
+    let text = "", end = 0;
+    for (const match of plain[i / 2]!.matchAll(LINK)) {
+      const [raw, embed, wiki, wikiHeading, alias, image, label, file, fileHeading] = match;
+      const next = change({
+        kind: wiki === undefined ? "markdown" : "wiki", raw, target: (wiki ?? file ?? "").trim(), heading: (wikiHeading ?? fileHeading ?? "").slice(1).trim(),
+        text: (alias ?? label ?? "").trim(), embed: !!(embed || image),
+      });
+      if (next === undefined) continue;
+      text += line.slice(end, match.index) + next;
+      end = match.index + raw.length;
+    }
+    return text + line.slice(end);
+  }).join("");
+}
 
 /** Links as [[name]], [[name|alias]] and [text](page.md), in the order they are written. */
 export function linksIn(content: string): RawMemoryLink[] {

@@ -2,7 +2,7 @@ import { useRef, useState, type DragEvent } from 'react'
 import { api, type AttachmentMeta } from '../api'
 import { errorMessage } from './ui'
 
-function encode(blob:Blob) {
+export function encode(blob:Blob) {
   return new Promise<string>((resolve,reject)=>{
     const reader=new FileReader()
     reader.onerror=()=>reject(reader.error)

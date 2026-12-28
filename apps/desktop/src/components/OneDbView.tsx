@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react'
-import { ArrowDown, ArrowUp, ArrowUpDown, CalendarDays, ChevronLeft, ChevronRight, Columns3, Images, LayoutDashboard, Paperclip, Plus, Search, Star, Table2, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowLeftRight, ArrowUp, ArrowUpDown, CalendarDays, ChevronLeft, ChevronRight, Columns3, Images, LayoutDashboard, Paperclip, Plus, Search, Star, Table2, Trash2 } from 'lucide-react'
 import { api, type OneDbRecord, type RecordStatus, type SavedView } from '../api'
 import { applyView, DEFAULT_VIEW, partsOf, propertyText, rollup, type RecordViewSpec, type SortField } from '../../../../packages/core/src/db/recordViews'
 import { intlLocale, useI18n, type MessageKey } from '../i18n'
@@ -9,6 +9,7 @@ import { RecordGallery } from './RecordGallery'
 import { RollupText } from './RecordLinks'
 import { RecordForm, types } from './RecordForm'
 import { BookmarkButton } from './BookmarkButton'
+import { NoteTransfer } from './NoteTransfer'
 import { TrashView } from './TrashView'
 import { useUploads } from './uploads'
 import { DashboardPicker } from './Dashboard'
@@ -89,6 +90,7 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone}:
   const uploadTarget=data.records.some(record=>record.id===uploadRecord)?uploadRecord:''
   const [editing,setEditing]=useState<OneDbRecord|'new'>()
   const [trash,setTrash]=useState(false)
+  const [transfer,setTransfer]=useState(false)
   const [over,setOver]=useState('')
   const {busy,error,run}=useAction(refresh)
   const uploads=useUploads(undefined,refresh)
@@ -136,7 +138,7 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone}:
     return <th key={field} aria-sort={selected?(sort!.direction>0?'ascending':'descending'):undefined}><button className="flex items-center gap-1" onClick={()=>sortBy(field)}>{text}<Icon size={13}/></button></th>
   }
   return <>
-    <div className="view-actions"><button className="btn ml-auto" onClick={()=>setTrash(true)}><Trash2/>{t('Trash')}</button><button className="btn primary" onClick={()=>setEditing('new')}><Plus/>{t('New Record')}</button></div>
+    <div className="view-actions"><button className="btn ml-auto" onClick={()=>setTransfer(true)}><ArrowLeftRight/>{t('Import or export')}</button><button className="btn" onClick={()=>setTrash(true)}><Trash2/>{t('Trash')}</button><button className="btn primary" onClick={()=>setEditing('new')}><Plus/>{t('New Record')}</button></div>
     <div className="page">
       <div className="flex flex-wrap gap-3 justify-between items-center">
         <SegmentedControl label={t('Database view')} value={mode} onChange={next=>{setDashboard(next==='Dashboard');if(next!=='Dashboard') change({mode:next})}} options={(Object.keys(modes) as Mode[]).map(m=>{
@@ -202,6 +204,7 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone}:
       {mode==='Dashboard'&&<div className="card max-w-3xl"><DashboardPicker boards={data.evaluatedDashboards} records={data.records} onRecordSelect={setEditing}/></div>}
     </div>
     {editing&&<RecordForm key={editing==='new'?'new':editing.id} record={editing==='new'?undefined:editing} records={data.records} flagDirectives={data.settings.privacy.flagSuspiciousDirectives} open={setEditing} refresh={refresh} close={()=>setEditing(undefined)}/>}
+    {transfer&&<NoteTransfer workspace={data.workspaceDir} records={data.records} shown={records} refresh={refresh} close={()=>setTransfer(false)}/>}
     {trash&&<TrashView refresh={refresh} close={()=>setTrash(false)}/>}
   </>
 }

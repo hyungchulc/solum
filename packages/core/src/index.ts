@@ -40,6 +40,10 @@ export * from "./adapters/agentServices.js";
 export * from "./adapters/mcpClient.js";
 export * from "./shortcuts/shortcuts.js";
 export * from "./capture/quickCapture.js";
+export { TransferError, writeZip } from "./transfer/zip.js";
+export type { ImportFormat, ImportSource, LeftOutFile } from "./transfer/notes.js";
+export * from "./transfer/importNotes.js";
+export * from "./transfer/exportNotes.js";
 
 export * from "./doctorReport.js";
 export * from "./memory/links.js";
