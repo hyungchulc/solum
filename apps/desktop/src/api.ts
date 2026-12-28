@@ -168,8 +168,8 @@ export const api = {
   emptyTrash: (through:number) => request<PurgeResult>('trash?through='+through,'DELETE'),
   bookmark: (key:string,on:boolean) => request<{record:OneDbRecord}>('records/'+id(key)+'/bookmark',on?'PUT':'DELETE'),
   /** Runs on this computer only. Both keep the search in the history. */
-  searchRecords: (query:string,filters:RecordSearchFilters,signal?:AbortSignal) =>
-    request<{hits:RecordSearchHit[]}>('search','POST',{...filters,query,save:true},signal),
+  searchRecords: (query:string,filters:RecordSearchFilters,signal?:AbortSignal,save=true) =>
+    request<{hits:RecordSearchHit[]}>('search','POST',{...filters,query,save},signal),
   /** `announcedDefault` is the default that the user was told about. solumd sends nothing when it has changed since. */
   ask: (question:string,{filters,...to}:{modelId?:string;announcedDefault?:string;onDevice:boolean;filters:RecordSearchFilters},signal?:AbortSignal) =>
     request<RecordAnswer>('search/ask','POST',{...filters,...to,question,save:true},signal),
@@ -192,8 +192,9 @@ export const api = {
   /** Newest first. */
   jobRuns: (key:string,limit:number) => request<{runs:SchedulerRunRecord[]}>('scheduler/'+id(key)+'/runs?limit='+limit),
   schedule: (key:string,schedule:string) => post<{job:SchedulerJob}>('scheduler/'+id(key)+'/schedule',{schedule}),
-  async search(q:string,signal:AbortSignal) {
-    const {hits} = await request<{hits:MemorySearchHit[]}>('memory/search?q='+id(q),'GET',undefined,signal,ASKED)
+  /** With `instance`, of that connection of a memory only. solumd refuses when another one is in use by then. */
+  async search(q:string,signal:AbortSignal,instance?:string) {
+    const {hits} = await request<{hits:MemorySearchHit[]}>('memory/search?'+new URLSearchParams({q,...(instance&&{instance})}),'GET',undefined,signal,ASKED)
     return hits
   },
   channelChats:(channel:ChannelAdapterInfo['id'],login:{url:string;password:string}) => post<{chats:ChannelChat[]}>('channels/'+channel+'/chats',login),
@@ -210,7 +211,8 @@ export const api = {
   memoryPage: (instance:string,path:string) => request<MemoryPage>('memory/page?'+new URLSearchParams({instance,path}),'GET',undefined,undefined,ASKED),
   /** `seen` comes from the page as it was read, or is null for a new one. When another text is there by now, the error has it in `page`. */
   saveMemoryPage: (input:{instance:string;path:string;content:string;seen:string|null}) => post<{saved:boolean;unchanged:boolean;path:string}>('memory/page',input),
-  switchMemory:(kind:MemorySystemKind) => post<MemorySelection>('memory/switch',{kind}),
+  /** With `instance`, only to that connection of the memory. */
+  switchMemory:(kind:MemorySystemKind,instance?:string) => post<MemorySelection>('memory/switch',{kind,instance}),
   connect:(kind:MemorySystemKind,dirPath:string) => post<MemorySelection>('memory/connect',{kind,dirPath}),
   /** Runs the code of the plugin. `reload` names one that was added before, and solumd refuses if it now comes from another folder. */
   addMemoryPlugin:(dirPath:string,reload?:MemorySystemKind) => post<{kind:MemorySystemKind;status:MemoryAdapterStatus}>('memory/plugins',{dirPath,reload}),

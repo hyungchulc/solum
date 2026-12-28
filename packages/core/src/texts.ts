@@ -192,6 +192,7 @@ export const ERROR_TEXTS = [
   "This is not a page of this memory: {path}",
   "This memory is read-only in Solum.",
   "This page is too large to save here.",
+  "This memory was connected again meanwhile. Look at it once more, then switch.",
   "The file of this picture is missing.",
   "This picture is too large to show.",
   "This file is not a picture that Solum can show.",

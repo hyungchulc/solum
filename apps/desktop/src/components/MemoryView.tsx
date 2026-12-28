@@ -86,7 +86,8 @@ function AddPlugin({busy,add}:{busy:boolean; add:(dirPath:string)=>Promise<boole
   </form>
 }
 
-export function MemoryView({data,refresh}:ViewProps) {
+/** `page` is one that the command palette asked for. */
+export function MemoryView({data,refresh,page}:ViewProps & {page?:{path:string}}) {
   const {t,locale} = useI18n()
   const {activeMemorySystem:active,memoryStatuses,memoryProposals} = data
   const current = memoryStatuses.find(s=>s.kind===active)
@@ -101,7 +102,11 @@ export function MemoryView({data,refresh}:ViewProps) {
   const pending = memoryProposals.filter(p=>p.status==='pending' && p.system===active)
   const [message,setMessage] = useState<Notice>()
   const [removing,setRemoving] = useState<MemorySystemKind>()
-  const [requested,setRequested] = useState<{path:string}>()
+  /** Only for the connection that it was asked for, because another one has other pages. */
+  const [requested,setRequested] = useState<{instance?:string; page:{path:string}}>()
+  const request = (page:{path:string}) => setRequested({instance:current?.instance,page})
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(()=>{ if (page) request(page) },[page])
   const {busy,error,run} = useAction(refresh)
   const act = (key:string,action:()=>Promise<Notice|void>) => run(key,async()=>{setMessage(undefined);setMessage(await action()??undefined)})
   const addPlugin = (dirPath:string,reload?:MemorySystemKind) => act('plugin',async()=>{
@@ -178,8 +183,8 @@ export function MemoryView({data,refresh}:ViewProps) {
       </Disclosure>
       {error && <p role="alert">{error}</p>}
       {message && <p className="text-accent" role="status">{t(message.key,message.params)}</p>}
-      {current?.instance && !current.unavailableDir && <MemoryPages key={current.instance} memory={current} requested={requested} refresh={refresh}/>}
-      <MemorySearch key={active+current?.rootDir+current?.currentRevision} name={nameOf(active)} open={path=>setRequested({path})}/>
+      {current?.instance && !current.unavailableDir && <MemoryPages key={current.instance} memory={current} requested={requested?.instance===current.instance?requested.page:undefined} refresh={refresh}/>}
+      <MemorySearch key={active+current?.rootDir+current?.currentRevision} name={nameOf(active)} open={path=>request({path})}/>
       {current && <MemoryTimeline memory={current} refresh={refresh} days={data.settings.memory.timelineWindowDays}/>}
       <section className="card">
         <h2>{t('Waiting for your approval')} <span className="chip">{pending.length}</span></h2>

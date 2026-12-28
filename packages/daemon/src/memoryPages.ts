@@ -8,13 +8,17 @@ import { InputError, reqString, type Input } from "./validate.js";
 const UI_ACTOR = "desktop_ui";
 const MOST = { chars: 1_000_000, backlinks: 200 };
 
+export function requireInstance(hub: MemoryHub, instance: string | undefined) {
+  if (instance && hub.instance() !== instance) throw refuse(409, "Another memory is in use now, or it was connected again. Nothing is shown from it yet.");
+}
+
 /**
  * The memory in use, if it is still the connection that the user looks at. Everything after goes to this one, also when another
  * one is chosen meanwhile.
  */
 function shown(hub: MemoryHub, instance: string) {
   hub.requireReachable();
-  if (hub.instance() !== instance) throw refuse(409, "Another memory is in use now, or it was connected again. Nothing is shown from it yet.");
+  requireInstance(hub, instance);
   return hub.active;
 }
 
