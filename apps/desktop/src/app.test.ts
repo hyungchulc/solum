@@ -615,7 +615,7 @@ describe('redesign regression cases', () => {
     try {
       const settle = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
       const entry = (date: string, title: string) => ({ date, title, path: `05-daily/${title}.md`, layer: 'daily' as const, excerpt: `<b>${title}</b>` })
-      const reply = (entries: ReturnType<typeof entry>[], truncated = false) => ({ system: memory.kind, instance: 'one', revision: 'r', readAt: '2026-12-28T14:59:41Z', changed: false, incomplete: truncated, truncated, entries })
+      const reply = (entries: ReturnType<typeof entry>[], truncated = false) => ({ system: memory.kind, instance: 'one', revision: 'r', readAt: '2026-12-28T14:59:41Z', changed: false, incomplete: false, truncated, entries })
       const data = fixture(); data.settings.memory.timelineWindowDays = 3
       const memory = data.memoryStatuses.find(status => status.kind === data.activeMemorySystem)!
       memory.instance = 'one'
@@ -631,7 +631,6 @@ describe('redesign regression cases', () => {
       expect(days()).toEqual(['Dec 28, 2026', 'Dec 27, 2026'])
       expect(screen.getByText('<b>new</b>')).toBeTruthy(); expect(screen.queryByText(/^These are the newest/)).toBeNull()
       fireEvent.click(screen.getByRole('button', { name: 'Show more' })); expect(days()).toEqual(['Dec 28, 2026', 'Dec 27, 2026', 'Dec 26, 2026'])
-      expect(screen.getByText(/some of these days can be missing/)).toBeTruthy()
       expect(screen.getByText('These are the newest 52. There are older ones in these days.')).toBeTruthy()
       // Midnight. The same range of days ends today, and nothing is read by the clock otherwise.
       recent.mockResolvedValue(reply([]))
@@ -652,6 +651,11 @@ describe('redesign regression cases', () => {
       // The answer names the connection it is from.
       recent.mockResolvedValue({ ...reply([entry('2026-12-28', 'wrong')]), changed: true })
       fireEvent.click(screen.getByRole('button', { name: 'Read again' })); await settle(); expect(screen.queryByText('wrong')).toBeNull(); expect(screen.getByRole('alert').textContent).toBe('This answer is from another memory.')
+      // What can be missing is neither called empty nor the newest.
+      recent.mockResolvedValue({ ...reply([]), instance: 'two', incomplete: true })
+      fireEvent.click(screen.getByRole('button', { name: 'Read again' })); await settle(); expect(screen.getByText(/some of these days can be missing/)).toBeTruthy(); expect(screen.queryByText('No page has a date from these days.')).toBeNull()
+      recent.mockResolvedValue({ ...reply([entry('2026-12-28', 'part')], true), instance: 'two', incomplete: true })
+      fireEvent.click(screen.getByRole('button', { name: 'Read again' })); await settle(); expect(screen.getByText('Only 1 are shown. There are more in these days.')).toBeTruthy(); expect(screen.queryByText(/^These are the newest/)).toBeNull()
       recent.mockResolvedValue({ ...reply([]), instance: 'two', changed: true })
       fireEvent.click(screen.getByRole('button', { name: 'Read again' })); await settle(); expect(screen.getByText(/^The memory changed while it was read/)).toBeTruthy()
     } finally { vi.useRealTimers() }

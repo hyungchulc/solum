@@ -223,19 +223,35 @@ const listDashboards = ({ db }: SolumContext) => {
   return { dashboards, evaluated: dashboards.map(({ id }) => db.evaluateDashboard(id)!) };
 };
 
-const memoryStatus = async ({ db, memoryHub, vectors }: SolumContext) => ({
-  vectors: vectors.status(),
-  active: memoryHub.activeKind,
-  statuses: await Promise.all(memoryHub.kinds.map(async (kind) => {
-    const status = { ...await memoryHub.getAdapter(kind).status(), instance: memoryHub.instance(kind) };
+async function readMemories({ db, memoryHub, vectors }: SolumContext) {
+  const active = memoryHub.activeKind;
+  const statuses = await Promise.all(memoryHub.kinds.map(async (kind) => {
+    // Both before the first wait, so that the id is of the connection that gives the status.
+    const memory = memoryHub.getAdapter(kind), instance = memoryHub.instance(kind);
+    const status = { ...await memory.status(), instance };
     return isPluginKind(kind) ? { ...status, pluginDir: storedPlugins(db)[kind.slice("custom:".length)] } : status;
-  })),
+  }));
   // A failing plugin says so in its status. The user still needs the rest of the app to switch away from it.
-  proposals: await memoryHub.listProposals().catch((error) => {
+  const proposals = await memoryHub.listProposals().catch((error) => {
     if (isPluginKind(memoryHub.activeKind)) return [];
     throw error;
-  }),
-});
+  });
+  return { vectors: vectors.status(), active, statuses, proposals };
+}
+
+/** The memories at one moment. When one is connected, reloaded or switched to meanwhile, all of it is read again. */
+async function memoryStatus(ctx: SolumContext) {
+  const { memoryHub } = ctx;
+  const connections = () => JSON.stringify([memoryHub.activeKind, memoryHub.kinds.map((kind) => memoryHub.instance(kind))]);
+  for (let tries = 0; tries < 5; tries++) {
+    const before = connections();
+    const found = await readMemories(ctx).catch((error) => {
+      if (connections() === before) throw error;
+    });
+    if (found && connections() === before) return found;
+  }
+  throw new HttpError(409, "The memories are being connected at the moment. Try again.");
+}
 
 const channelStatus = ({ channels }: SolumContext) =>
   getDefaultChannelAdapters().map((adapter) => ({ ...adapter, ...channels.status(adapter.id) }));
