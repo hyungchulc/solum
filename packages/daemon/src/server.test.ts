@@ -360,16 +360,30 @@ describe("memory", () => {
       totalLines: 3, revision: commit.revisionId,
     });
     expect((await ok("GET", "/api/memory/timeline")).entries.length).toBeGreaterThan(0);
-    const { kind, rootDir } = ctx.memoryHub.active;
-    const recent = (more: Record<string, string>) => call("GET", "/api/memory/recent?" + new URLSearchParams({ since: "2001-01-01", until: "2099-12-31", system: kind, root: rootDir, ...more }));
+    const { kind, rootDir } = ctx.memoryHub.active, asked = { "X-Solum-Request": "1" };
+    const instanceOf = async () => (await ok("GET", "/api/bootstrap")).memoryStatuses.find((status: { kind: string }) => status.kind === kind).instance;
+    const instance = await instanceOf();
+    const recent = (more: Record<string, string> = {}, headers: Record<string, string> = asked) =>
+      call("GET", "/api/memory/recent?" + new URLSearchParams({ since: "2091-01-01", until: "2099-12-31", instance, ...more }), undefined, headers);
     await writeFile(path.join(rootDir, "05-daily", "2098-01-01.md"), "# Later\n- 2098-01-02 one more");
-    expect((await recent({ limit: "1" })).data).toMatchObject({ system: kind, rootDir, truncated: true, entries: [{ date: "2098-01-02" }] });
+    expect((await recent({}, {})).status).toBe(403);
+    expect((await recent({ limit: "1" })).data).toMatchObject({ system: kind, instance, changed: false, incomplete: false, truncated: true, entries: [{ date: "2098-01-02" }] });
+    expect((await recent({ instance: "another" })).status).toBe(409);
+    expect((await recent({ since: "2098-02-31" })).status).toBe(400);
+    expect((await recent({ since: "2001-01-01" })).status).toBe(400);
+    // The memory changes, or another connection takes its place, while it is read.
+    const meanwhile = (what: () => Promise<unknown>) => {
+      const memory = ctx.memoryHub.active, timeline = memory.timeline.bind(memory);
+      vi.spyOn(memory, "timeline").mockImplementationOnce(async (options) => { const entries = await timeline(options); await what(); return entries; });
+    };
+    meanwhile(() => ok("POST", "/api/memory/propose", { path: "05-daily/2098-01-01.md", layer: "daily", content: "more" }));
+    expect((await recent()).data).toMatchObject({ changed: true });
+    meanwhile(() => ctx.memoryHub.useFolder(kind, rootDir));
+    expect((await recent()).status).toBe(409);
+    expect(await instanceOf()).not.toBe(instance);
     await rm(path.join(rootDir, "05-daily", "2098-01-01.md"));
-    expect((await recent({ system: "llm-wiki" })).status).toBe(409);
-    expect((await recent({ root: "/elsewhere" })).status).toBe(409);
-    expect((await recent({ since: "2026-02-31" })).status).toBe(400);
     await ctx.memoryHub.markUnavailable(kind, "/gone");
-    expect(await recent({ root: ctx.memoryHub.rootDir })).toMatchObject({ status: 409, data: { error: expect.stringContaining("/gone") } });
+    expect(await recent({ instance: await instanceOf() })).toMatchObject({ status: 409, data: { error: expect.stringContaining("/gone") } });
     await ctx.memoryHub.useFolder(kind, rootDir);
     expect((await call("POST", "/api/memory/commit", { proposalId: proposal.id })).status).toBe(409);
   });

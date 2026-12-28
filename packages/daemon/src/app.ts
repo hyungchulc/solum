@@ -226,7 +226,7 @@ const memoryStatus = async ({ db, memoryHub, vectors }: SolumContext) => ({
   vectors: vectors.status(),
   active: memoryHub.activeKind,
   statuses: await Promise.all(memoryHub.kinds.map(async (kind) => {
-    const status = await memoryHub.getAdapter(kind).status();
+    const status = { ...await memoryHub.getAdapter(kind).status(), instance: memoryHub.instance(kind) };
     return isPluginKind(kind) ? { ...status, pluginDir: storedPlugins(db)[kind.slice("custom:".length)] } : status;
   })),
   // A failing plugin says so in its status. The user still needs the rest of the app to switch away from it.
@@ -736,27 +736,38 @@ function migrateMemory({ ctx, body }: RouteCall) {
   return ctx.memoryHub.migrate(from, to, UI_ACTOR);
 }
 
-const RECENT = { usual: 200, most: 500 };
+const RECENT = { usual: 200, most: 500, days: 3650 };
 
 /**
- * What the memory in use dates between two days, newest first. `system` and `root` are the memory that the user looks at. The
+ * What the memory in use dates between two days, newest first. `instance` stands for the connection that the user looks at. The
  * answer is from that one only: not from another one after a switch, and not from the folder that stands in for one that is away.
+ * It is no snapshot. `changed` says that Solum wrote to the memory meanwhile, `incomplete` that some of these days can be missing.
  */
 async function recentMemory({ ctx, query, signal }: RouteCall) {
   const { memoryHub } = ctx;
   memoryHub.requireReachable();
-  const memory = memoryHub.active;
-  if ((optString(query, "system") ?? memory.kind) !== memory.kind || (optString(query, "root") ?? memory.rootDir) !== memory.rootDir) {
-    throw new HttpError(409, "Another memory is in use now. Nothing was read.");
-  }
+  const memory = memoryHub.active, instance = reqString(query, "instance");
+  const check = () => {
+    if (memoryHub.instance() !== instance) throw new HttpError(409, "Another memory is in use now, or it was connected again. Nothing is shown from it yet.");
+  };
+  check();
   const day = (key: string) => {
     const value = reqString(query, key);
     if (!/^\d{4}-\d\d-\d\d$/.test(value) || !isDay(value)) throw new InputError(`${key} must be a day such as 2026-12-31.`);
     return value;
   };
+  const since = day("since"), until = day("until");
+  if ((Date.parse(until) - Date.parse(since)) / 86_400_000 >= RECENT.days) throw new InputError(`These are more than ${RECENT.days} days.`);
   const limit = Math.min(optCount(query, "limit") || RECENT.usual, RECENT.most);
-  const entries = await memory.timeline({ since: day("since"), until: day("until"), newest: true, limit: limit + 1, signal });
-  return { system: memory.kind, rootDir: memory.rootDir, readAt: new Date().toISOString(), truncated: entries.length > limit, entries: entries.slice(0, limit) };
+  let incomplete = false;
+  const before = (await memory.status()).currentRevision;
+  const entries = await memory.timeline({ since, until, newest: true, limit: limit + 1, signal, onIncomplete: () => { incomplete = true; } });
+  const { currentRevision: revision } = await memory.status();
+  check();
+  return {
+    system: memory.kind, instance, revision, readAt: new Date().toISOString(), changed: revision !== before, incomplete,
+    truncated: entries.length > limit, entries: entries.slice(0, limit),
+  };
 }
 
 async function proposeMemory({ ctx, body }: RouteCall) {
@@ -992,7 +1003,7 @@ const ROUTES: Route[] = [
       limit: optCount(query, "limit"),
     }),
   })),
-  route("GET", "/api/memory/recent", recentMemory),
+  route("GET", "/api/memory/recent", startsPrograms(recentMemory)),
   route("GET", "/api/memory/plugins", listPlugins),
   route("POST", "/api/memory/plugins", addPlugin),
   route("DELETE", "/api/memory/plugins/:id", removePlugin),

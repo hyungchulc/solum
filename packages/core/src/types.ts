@@ -210,6 +210,8 @@ export interface MemoryAdapterStatus {
   readOnly?: boolean;
   /** The folder the user connected, while it cannot be reached. `rootDir` is the built-in one until it is back. */
   unavailableDir?: string;
+  /** Set by solumd. Another one after each connection, reload, loss of the folder and start of solumd, also for the same folder. */
+  instance?: string;
   /** Set for a memory plugin by solumd: the folder its code is loaded from. */
   pluginDir?: string;
   /** Why a memory plugin gives no answers at the moment. */
@@ -225,7 +227,9 @@ export interface MemoryAdapter {
   search(query: string, options?: { limit?: number; layer?: MemoryLayer; retrieval?: RetrievalOptions }): Promise<MemorySearchHit[]>;
   read(relPath: string, lineStart?: number, lineEnd?: number): Promise<{ path: string; content: string; totalLines: number; revision: string }>;
   /** Oldest first, and `limit` keeps the oldest. With `newest` it is the other way round. A call with an aborted `signal` ends early. */
-  timeline(options?: { since?: string; until?: string; subject?: string; limit?: number; newest?: boolean; signal?: AbortSignal }): Promise<MemoryTimelineEntry[]>;
+  timeline(options?: { since?: string; until?: string; subject?: string; limit?: number; newest?: boolean; signal?: AbortSignal;
+    /** Called when entries between the days asked for can be missing for another reason than `limit`. */
+    onIncomplete?: () => void }): Promise<MemoryTimelineEntry[]>;
   proposeWrite(input: {
     path: string;
     layer: MemoryLayer;

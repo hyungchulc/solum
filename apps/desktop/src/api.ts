@@ -78,7 +78,10 @@ interface Reply {
 }
 
 /** Newest first. `truncated` when there are more than were asked for. */
-export interface RecentMemory { system:MemorySystemKind; rootDir:string; readAt:string; truncated:boolean; entries:MemoryTimelineEntry[] }
+export interface RecentMemory {
+  system:MemorySystemKind; instance:string; revision:string; readAt:string
+  changed:boolean; incomplete:boolean; truncated:boolean; entries:MemoryTimelineEntry[]
+}
 
 export const endpoint = 'http://127.0.0.1:47821'
 const base = '__TAURI_INTERNALS__' in window && location.port !== '1420' ? endpoint : ''
@@ -178,9 +181,9 @@ export const api = {
     post<{channel:ChannelAdapterInfo}>('channels/'+channel,{...login,chat,people,names}),
   switchChannel:(channel:ChannelAdapterInfo['id'],enabled:boolean) => request<{channel:ChannelAdapterInfo}>('channels/'+channel,'PATCH',{enabled}),
   disconnectChannel:(channel:ChannelAdapterInfo['id']) => request<{disconnected:string}>('channels/'+channel,'DELETE'),
-  /** Of the given memory only. Both days are part of it. */
-  recentMemory: (range:{system:MemorySystemKind;root:string;since:string;until:string},signal?:AbortSignal) =>
-    request<RecentMemory>('memory/recent?'+new URLSearchParams(range),'GET',undefined,signal),
+  /** Of one connection of a memory only. Both days are part of it. It can start the program of a connected memory. */
+  recentMemory: (range:{instance:string;since:string;until:string},signal?:AbortSignal) =>
+    request<RecentMemory>('memory/recent?'+new URLSearchParams(range),'GET',undefined,signal,ASKED),
   switchMemory:(kind:MemorySystemKind) => post<MemorySelection>('memory/switch',{kind}),
   connect:(kind:MemorySystemKind,dirPath:string) => post<MemorySelection>('memory/connect',{kind,dirPath}),
   /** Runs the code of the plugin. `reload` names one that was added before, and solumd refuses if it now comes from another folder. */

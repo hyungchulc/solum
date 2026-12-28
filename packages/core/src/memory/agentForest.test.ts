@@ -186,10 +186,38 @@ describe("connecting an Agent Memory Forest", () => {
     expect((await hub.timeline({ since: "2042-01-01", until: "2042-05-16", newest: true, limit: 2, signal })).map(({ date, layer }) => [date, layer]))
       .toEqual([["2042-05-14", "stm"], ["2042-05-14", "daily"]]);
     expect(ranges()).toEqual(["2042-05-10..2042-05-16"]);
-    expect(run.mock.lastCall![1]).toBe(signal);
+    expect(run.mock.lastCall![1]).toBeInstanceOf(AbortSignal);
     run.mockClear();
     expect((await hub.timeline({ since: "2042-02-20", until: "2042-05-16", newest: true, limit: 9 })).map(({ date }) => date)).toEqual(["2042-05-14", "2042-05-14", "2042-03-01"]);
     expect(ranges()).toEqual(["2042-05-10..2042-05-16", "2042-04-26..2042-05-09", "2042-03-29..2042-04-25", "2042-02-20..2042-03-28"]);
+  });
+
+  it("does not take a full answer for the newest one, and says when days can be missing", async () => {
+    await connect();
+    // Like the forest: the oldest pages first, up to the limit, and no word about the rest.
+    const pages = new Map<string, number>([["2042-05-16", 1200], ["2042-05-15", 3], ["2042-05-13", 700], ["2042-05-12", 700]]);
+    run.mockImplementation(async (args) => {
+      const [since, until] = args.at(-1)!.split("..") as [string, string];
+      const all = [...pages].filter(([day]) => day >= since && day <= until).sort().flatMap(([day, count]) =>
+        Array.from({ length: count }, (_, i) => ({ path: `05 daily/${day}-${i}.md`, sections: [{ text: `- ${day} 09:00 x` }] })));
+      return { ok: true, results: all.slice(0, Number(args[args.indexOf("--limit") + 1])) };
+    });
+    const missing = vi.fn();
+    const dates = async (limit: number, until = "2042-05-15") => {
+      const count = new Map<string, number>();
+      for (const { date } of await hub.timeline({ since: "2042-05-01", until, newest: true, limit, onIncomplete: missing })) count.set(date, (count.get(date) ?? 0) + 1);
+      return [...count];
+    };
+    expect(await dates(500)).toEqual([["2042-05-15", 3], ["2042-05-13", 497]]);
+    expect(await dates(1500)).toEqual([["2042-05-15", 3], ["2042-05-13", 700], ["2042-05-12", 700]]);
+    expect(missing).not.toHaveBeenCalled();
+    expect(await dates(1002, "2042-05-16")).toEqual([["2042-05-16", 1000], ["2042-05-15", 2]]);
+    expect(missing).toHaveBeenCalledOnce();
+    // A dense forest cannot keep it busy for ever.
+    run.mockClear(); missing.mockClear();
+    run.mockImplementation(async (args) => ({ ok: true, results: Array.from({ length: Number(args[args.indexOf("--limit") + 1]) }, () => ({ path: "05 daily/x.md", sections: [] })) }));
+    expect(await dates(10)).toEqual([]);
+    expect(run.mock.calls.length).toBeLessThanOrEqual(40); expect(missing).toHaveBeenCalled();
   });
 
   it("refuses every write", async () => {

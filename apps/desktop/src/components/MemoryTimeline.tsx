@@ -19,15 +19,15 @@ function useToday(): string {
 
 /**
  * What the pages of the memory date, newest day first. It goes through every page, so it is read when it is opened, when the
- * memory, its revision, the days or the date are others, and when the user asks. Never by a clock alone.
+ * memory, its connection, its revision, the days or the date are others, and when the user asks. Never by a clock alone.
  */
-export function MemoryTimeline({memory,days}:{memory:MemoryAdapterStatus;days:number}) {
+export function MemoryTimeline({memory,days,refresh}:{memory:MemoryAdapterStatus;days:number;refresh:()=>Promise<void>}) {
   const {t,locale} = useI18n()
-  const {kind,rootDir,currentRevision} = memory
+  const {kind,instance='',currentRevision} = memory
   const [open,setOpen] = useState(false)
   const [asked,setAsked] = useState(0)
   const today = useToday()
-  const scope = JSON.stringify([kind,rootDir,currentRevision,days,today,asked])
+  const scope = JSON.stringify([kind,instance,currentRevision,days,today,asked])
   /** Belongs to one scope. Under another one, nothing of it is shown. */
   const [answer,setAnswer] = useState<{scope:string;found?:RecentMemory;error?:string}>()
   const [part,setPart] = useState({scope,count:PART})
@@ -35,8 +35,15 @@ export function MemoryTimeline({memory,days}:{memory:MemoryAdapterStatus;days:nu
     if (!open) return
     const controller = new AbortController(), [year,month,day] = today.split('-').map(Number)
     const done = (result:Omit<NonNullable<typeof answer>,'scope'>)=>{ if (!controller.signal.aborted) setAnswer({scope,...result}) }
-    api.recentMemory({system:kind,root:rootDir,since:dayKey(new Date(year!,month!-1,day!-days+1)),until:today},controller.signal)
-      .then(found=>done({found}),failure=>done({error:errorMessage(failure)}))
+    api.recentMemory({instance,since:dayKey(new Date(year!,month!-1,day!-days+1)),until:today},controller.signal)
+      .then(found=>{
+        if (found.instance!==instance||found.system!==kind) throw Error(t('This answer is from another memory.'))
+        done({found})
+      }).catch(failure=>{
+        done({error:errorMessage(failure)})
+        // Another memory, or the same one connected again. The rest of the app does not know it yet.
+        if (failure?.status===409&&!controller.signal.aborted) void refresh()
+      })
     return ()=>controller.abort()
   },[open,scope])
   const {found,error} = answer?.scope===scope ? answer : {}
@@ -47,6 +54,8 @@ export function MemoryTimeline({memory,days}:{memory:MemoryAdapterStatus;days:nu
       <div className="flex flex-wrap items-center gap-3"><p className="muted me-auto" role="status">{found ? t('As of {time}',{time:new Date(found.readAt).toLocaleTimeString(locale)}) : error ? '' : t('Loading…')}</p>
         <button className="btn" disabled={!found&&!error} onClick={()=>setAsked(asked+1)}><RefreshCw/>{t('Read again')}</button></div>
       {error && <p role="alert">{error}</p>}
+      {found?.changed && <p className="text-warning">{t('The memory changed while it was read. Read it again to be sure.')}</p>}
+      {found?.incomplete && <p className="text-warning">{t('The memory gave too much or took too long, so some of these days can be missing.')}</p>}
       {found && !entries.length && <p className="muted">{t('No page has a date from these days.')}</p>}
       {[...new Set(entries.map(({date})=>date))].map(date=><section key={date} className="space-y-2">
         <h3>{longDate(date,locale)}</h3>

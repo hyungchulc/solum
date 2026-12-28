@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { mkdir, readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { MemoryAdapter, MemoryLayer, MemorySystemKind } from "../types.js";
@@ -48,6 +49,7 @@ export class MemoryHub {
   private readonly adapters = new Map<MemorySystemKind, MemoryAdapter>();
   private readonly away = new Map<MemorySystemKind, string>();
   private readonly plugins = new Map<MemorySystemKind, string>();
+  private readonly instances = new Map<MemorySystemKind, string>();
   private selected: MemorySystemKind;
   /** How to search one system. Asked before each search. Without it, a search goes by words alone. */
   retrieval?: (kind: MemorySystemKind) => RetrievalOptions & { limit: number };
@@ -68,6 +70,7 @@ export class MemoryHub {
 
   registerAdapter(adapter: MemoryAdapter) {
     this.adapters.set(adapter.kind, adapter);
+    this.instances.set(adapter.kind, randomUUID());
     this.away.delete(adapter.kind);
   }
 
@@ -84,6 +87,9 @@ export class MemoryHub {
     if (!adapter) throw new Error("Unknown memory system: " + kind);
     return adapter;
   }
+
+  /** Stands for one connection of a memory. After any new one it is another, also for the same folder. */
+  instance(kind: MemorySystemKind = this.activeKind) { return this.instances.get(kind)!; }
 
   /** The built-in systems, then the plugins. */
   get kinds() { return [...this.adapters.keys()]; }
@@ -140,6 +146,7 @@ export class MemoryHub {
     this.adapters.delete(kind);
     this.away.delete(kind);
     this.plugins.delete(kind);
+    this.instances.delete(kind);
   }
 
   /** Uses a folder for one system without switching to it. Rejects before writing anything when the folder does not hold that system. */

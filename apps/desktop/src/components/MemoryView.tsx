@@ -177,7 +177,7 @@ export function MemoryView({data,refresh}:ViewProps) {
       {error && <p role="alert">{error}</p>}
       {message && <p className="text-accent" role="status">{t(message.key,message.params)}</p>}
       <MemorySearch key={active+current?.rootDir+current?.currentRevision} name={nameOf(active)}/>
-      {current && <MemoryTimeline memory={current} days={data.settings.memory.timelineWindowDays}/>}
+      {current && <MemoryTimeline memory={current} refresh={refresh} days={data.settings.memory.timelineWindowDays}/>}
       <section className="card">
         <h2>{t('Waiting for your approval')} <span className="chip">{pending.length}</span></h2>
         {!pending.length && <EmptyState icon={<Check/>} title={t('All caught up')} description={t('New memory proposals will appear here for your approval.')}/>}

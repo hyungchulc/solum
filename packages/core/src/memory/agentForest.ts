@@ -26,6 +26,8 @@ const layers: Record<string, MemoryLayer> = {
 };
 const markers = ["forest.toml", ".forest", ...Object.keys(layers)];
 const revision = "managed-by-forest";
+/** For one list of the newest dates: pages in one answer of the forest, answers, and time for all of them. */
+const MOST = { pages: 1000, asks: 40, ms: 45_000 };
 const datedLine = /^\s*- (?:\[[^\]]*\] )?(\d{4}-\d{2}-\d{2})\b/;
 const anyDate = /\d{4}-\d{2}-\d{2}/;
 
@@ -186,22 +188,59 @@ export class AgentForestAdapter implements MemoryAdapter {
     const since = options.since?.slice(0, 10) ?? "1000-01-01";
     const until = options.until?.slice(0, 10) ?? "9999-12-30";
     if (!options.newest) {
-      return (await this.dated(since, until, options.subject, options.signal)).sort((a, b) => a.date.localeCompare(b.date))
-        .slice(0, Math.max(0, options.limit ?? Infinity));
+      const { entries } = await this.dated(since, until, 100_000, options.subject, options.signal);
+      return entries.sort((a, b) => a.date.localeCompare(b.date)).slice(0, Math.max(0, options.limit ?? Infinity));
     }
-    // The forest cannot start with the newest, so ask for a week, then for two before it and so on, until there are enough.
+    return this.newest(since, until, options);
+  }
+
+  /**
+   * The forest gives its oldest pages first and says nothing about those over the limit. So this asks for a week, then for the
+   * two before it and so on, until there are enough. Days with as many pages as the limit are asked for again in halves, the
+   * newer one first. One such day alone cannot be split, so the answer may lack some of it.
+   */
+  private async newest(since: string, until: string, options: NonNullable<Parameters<MemoryAdapter["timeline"]>[0]>) {
     const newest = new Newest(Math.max(0, options.limit ?? Infinity));
-    for (let end = until, days = 7; end >= since && !newest.full && !options.signal?.aborted; days *= 2) {
-      const first = dayBefore(end, days - 1);
-      const start = first > since ? first : since;
-      for (const entry of await this.dated(start, end, options.subject, options.signal)) newest.add(entry);
-      end = dayBefore(start, 1);
+    const late = AbortSignal.timeout(MOST.ms);
+    const signal = options.signal ? AbortSignal.any([options.signal, late]) : late;
+    const windows: [start: string, end: string][] = [];
+    let end = until, days = 7;
+    for (let asks = 0; !newest.full; asks++) {
+      if (!windows.length) {
+        if (end < since) break;
+        const first = dayBefore(end, days - 1);
+        windows.push([first > since ? first : since, end]);
+        end = dayBefore(windows[0]![0], 1);
+        days *= 2;
+      }
+      const [from, to] = windows.pop()!;
+      if (asks === MOST.asks) {
+        options.onIncomplete?.();
+        break;
+      }
+      let found;
+      try {
+        found = await this.dated(from, to, MOST.pages, options.subject, signal);
+      } catch (error) {
+        if (options.signal?.aborted) break;
+        if (!late.aborted) throw error;
+        options.onIncomplete?.();
+        break;
+      }
+      if (found.full && from < to) {
+        const middle = dayBefore(to, Math.ceil((Date.parse(to) - Date.parse(from)) / 86_400_000 / 2));
+        windows.push([from, middle], [dayBefore(middle, -1), to]);
+        continue;
+      }
+      if (found.full) options.onIncomplete?.();
+      for (const entry of found.entries) newest.add(entry);
     }
     return newest.list();
   }
 
-  private async dated(since: string, until: string, about?: string, signal?: AbortSignal): Promise<MemoryTimelineEntry[]> {
-    const { results } = await this.ask(["timeline", "query"], `${since}..${until}`, ["--limit", "100000"], signal);
+  /** `full` when the forest gave as many pages as it was allowed to, so there can be more. */
+  private async dated(since: string, until: string, pages: number, about?: string, signal?: AbortSignal) {
+    const { results } = await this.ask(["timeline", "query"], `${since}..${until}`, ["--limit", String(pages)], signal);
     const subject = about?.toLowerCase();
     const entries: MemoryTimelineEntry[] = [];
     for (const { path, sections } of results) {
@@ -220,7 +259,7 @@ export class AgentForestAdapter implements MemoryAdapter {
         if (date) add(date, text.replace(/^<!--.*?-->\s*/, "").trim());
       }
     }
-    return entries;
+    return { entries, full: results.length >= pages };
   }
 
   async listProposals() { return []; }
