@@ -37,19 +37,21 @@ pub struct Registration {
 /// unregister failure, so it can be retried; its OS events remain ignored while inactive.
 fn replace(
     current: &mut Option<HotKey>,
-    next: HotKey,
+    next: Option<HotKey>,
     register: impl Fn(HotKey) -> Result<(), ()>,
     unregister: impl Fn(HotKey) -> Result<(), ()>,
 ) -> Result<(), &'static str> {
-    if *current == Some(next) {
+    if *current == next {
         return Ok(());
     }
     if let Some(previous) = *current {
         unregister(previous).map_err(|_| "unregister_failed")?;
         *current = None;
     }
-    register(next).map_err(|_| "register_failed")?;
-    *current = Some(next);
+    if let Some(next) = next {
+        register(next).map_err(|_| "register_failed")?;
+        *current = Some(next);
+    }
     Ok(())
 }
 
@@ -134,7 +136,7 @@ pub fn setup(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
 #[tauri::command]
 pub async fn set_quick_capture_shortcut(
     app: tauri::AppHandle,
-    shortcut: String,
+    shortcut: Option<String>,
 ) -> Result<Registration, String> {
     let (tx, rx) = std::sync::mpsc::channel();
     let handle = app.clone();
@@ -142,20 +144,27 @@ pub async fn set_quick_capture_shortcut(
         let state = handle.state::<NativeShortcuts>();
         let result = (|| {
             let mut current = state.quick.lock().map_err(|_| "unavailable")?;
-            let next: HotKey = match shortcut.parse() {
-                Ok(key) => key,
-                Err(_) => {
-                    state.active.store(false, Ordering::SeqCst);
-                    state.generation.fetch_add(1, Ordering::SeqCst);
-                    return Err("invalid");
-                }
+            let next: Option<HotKey> = match shortcut {
+                Some(shortcut) => match shortcut.parse() {
+                    Ok(key) => Some(key),
+                    Err(_) => {
+                        state.active.store(false, Ordering::SeqCst);
+                        state.generation.fetch_add(1, Ordering::SeqCst);
+                        return Err("invalid");
+                    }
+                },
+                None => None,
             };
-            if *current == Some(next) && state.active.load(Ordering::SeqCst) {
-                return Ok(());
+            if next.is_some() && *current == next && state.active.load(Ordering::SeqCst) {
+                return Ok(true);
             }
             state.active.store(false, Ordering::SeqCst);
             state.generation.fetch_add(1, Ordering::SeqCst);
             state.pressed.store(false, Ordering::SeqCst);
+            // A fresh install sends None, and must not even instantiate the OS manager.
+            if current.is_none() && next.is_none() {
+                return Ok(false);
+            }
             MANAGER.with(|cell| {
                 let mut manager = cell.borrow_mut();
                 if manager.is_none() {
@@ -168,15 +177,17 @@ pub async fn set_quick_capture_shortcut(
                     |key| manager.register(key).map_err(|_| ()),
                     |key| manager.unregister(key).map_err(|_| ()),
                 )?;
-                state.id.store(next.id(), Ordering::SeqCst);
-                state.active.store(true, Ordering::SeqCst);
-                Ok(())
+                if let Some(key) = next {
+                    state.id.store(key.id(), Ordering::SeqCst);
+                    state.active.store(true, Ordering::SeqCst);
+                }
+                Ok(next.is_some())
             })
         })();
         let _ = tx.send(match result {
-            Ok(()) => Registration {
-                active: true,
-                reason: "active",
+            Ok(active) => Registration {
+                active,
+                reason: if active { "active" } else { "disabled" },
             },
             Err(reason) => Registration {
                 active: false,
@@ -233,6 +244,46 @@ mod tests {
         assert!(press(&pressed, HotKeyState::Pressed));
     }
     #[test]
+    fn opt_out_releases_old_binding_and_never_registers() {
+        let old: HotKey = "CommandOrControl+Shift+C".parse().unwrap();
+        let mut current = Some(old);
+        assert_eq!(
+            replace(
+                &mut current,
+                None,
+                |_| panic!("must not register"),
+                |key| {
+                    assert_eq!(key, old);
+                    Err(())
+                }
+            ),
+            Err("unregister_failed")
+        );
+        assert_eq!(current, Some(old));
+        assert_eq!(
+            replace(
+                &mut current,
+                None,
+                |_| panic!("must not register"),
+                |key| {
+                    assert_eq!(key, old);
+                    Ok(())
+                }
+            ),
+            Ok(())
+        );
+        assert_eq!(current, None);
+        assert_eq!(
+            replace(
+                &mut current,
+                None,
+                |_| panic!("must not register"),
+                |_| panic!("nothing to release")
+            ),
+            Ok(())
+        );
+    }
+    #[test]
     fn failed_new_registration_no_old_effective() {
         let old: HotKey = "CommandOrControl+Shift+C".parse().unwrap();
         let new: HotKey = "Control+Alt+N".parse().unwrap();
@@ -240,7 +291,7 @@ mod tests {
         assert_eq!(
             replace(
                 &mut current,
-                new,
+                Some(new),
                 |_| Err(()),
                 |k| {
                     assert_eq!(k, old);
@@ -259,14 +310,17 @@ mod tests {
         assert_eq!(
             replace(
                 &mut current,
-                new,
+                Some(new),
                 |_| panic!("must not register another key"),
                 |_| Err(())
             ),
             Err("unregister_failed")
         );
         assert_eq!(current, Some(old));
-        assert_eq!(replace(&mut current, new, |_| Ok(()), |_| Ok(())), Ok(()));
+        assert_eq!(
+            replace(&mut current, Some(new), |_| Ok(()), |_| Ok(())),
+            Ok(())
+        );
         assert_eq!(current, Some(new));
     }
 }

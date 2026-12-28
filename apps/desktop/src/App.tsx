@@ -18,7 +18,7 @@ import { SettingsModal, settingsTabFromUrl, syncSettingsPresentation } from './c
 import { CommandPalette, type PaletteActions, type PaletteMode } from './components/CommandPalette'
 import { isApplePlatform, isImeEvent, paletteShortcut } from './commandPalette'
 import { QuickCapture, quickCaptures } from './components/QuickCapture'
-import { isNativeQuickCapture, nativeQuickCapture, type NativeCaptureStatus } from './nativeQuickCapture'
+import { isNativeQuickCapture, nativeCapturePreference, nativeQuickCapture, type NativeCaptureStatus } from './nativeQuickCapture'
 import { Timeline } from './components/Timeline'
 import { MeetingsView } from './components/MeetingsView'
 import { Captions } from './components/Captions'
@@ -77,7 +77,14 @@ export default function App() {
   const paletteNow = useRef<PaletteMode>(undefined)
   /** How often quick capture was asked for since it was closed. The keyboard handler reads the ref. */
   const [capture,setCapture] = useState(0)
-  const [nativeCaptureStatus,setNativeCaptureStatus] = useState<NativeCaptureStatus>(isNativeQuickCapture() ? 'checking' : 'fallback')
+  const [nativeCaptureEnabled,setNativeCaptureEnabled] = useState(()=>nativeCapturePreference.enabled())
+  const [nativeCaptureStatus,setNativeCaptureStatus] = useState<NativeCaptureStatus>('inactive')
+  const [nativeCapturePreferenceFailed,setNativeCapturePreferenceFailed] = useState(false)
+  const toggleNativeCapture = (enabled:boolean) => {
+    const saved=nativeCapturePreference.setEnabled(enabled)
+    setNativeCaptureEnabled(saved&&enabled)
+    setNativeCapturePreferenceFailed(!saved)
+  }
   const nativeOpening=useRef(false)
   const captureNow = useRef(0)
   const [timeline,setTimeline] = useState(false)
@@ -199,8 +206,8 @@ export default function App() {
   const quickCaptureShortcut=data?.settings.general.quickCaptureShortcut
   useEffect(()=>{
     if(!isNativeQuickCapture()||!quickCaptureShortcut)return
-    void nativeQuickCapture.register(quickCaptureShortcut,setNativeCaptureStatus)
-  },[quickCaptureShortcut])
+    void nativeQuickCapture.register(nativeCaptureEnabled?quickCaptureShortcut:null,setNativeCaptureStatus)
+  },[quickCaptureShortcut,nativeCaptureEnabled])
   const openCapture = () => {
     const local=quickCaptures.get(workspace.current)
     // If a native-open failure left a local draft, finish it here before trying another webview.
@@ -425,7 +432,7 @@ export default function App() {
         </aside>
       </div>
     </div>
-    {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} nativeCaptureStatus={nativeCaptureStatus} initialTab={settingsTab} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh}/>}
+    {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} nativeCaptureStatus={nativeCaptureStatus} nativeCaptureEnabled={nativeCaptureEnabled} nativeCapturePreferenceFailed={nativeCapturePreferenceFailed} onNativeCaptureEnabled={toggleNativeCapture} initialTab={settingsTab} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh}/>}
     {palette && <CommandPalette key={'palette '+data.workspaceKey} data={data} running={running} mode={palette} dark={theme.resolved==='dark'} actions={paletteActions} close={closePalette}/>}
     {capture>0 && <QuickCapture key={data.workspaceKey} workspace={data.workspaceKey} folder={data.workspaceDir} shortcut={data.settings.general.quickCaptureShortcut} asked={capture} close={closeCapture} onSaved={()=>void refresh()}
       onFailed={problem=>{

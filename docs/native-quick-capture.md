@@ -2,7 +2,7 @@
 
 The browser and the desktop use the same capture form and workspace-scoped
 in-memory drafts. In the desktop app the main window requests registration of
-the configured shortcut, and the native adapter opens or focuses a small
+the configured shortcut only after explicit device-local opt-in (off by default), and the native adapter opens or focuses a small
 always-on-top webview. A fixed open/hide event carries no note or clipboard
 content. Closing the capture window hides it rather than destroying its
 webview; closing the main app ends it, so unsaved drafts are not durable
@@ -10,6 +10,13 @@ across a full app quit.
 
 ## Registration and fallback
 
+- The in-app shortcut works by default. Global registration is an explicit
+  device-local setting, separate from workspace backups and agent-editable
+  settings. The default Command+Shift+C overlaps Finder’s Open Computer
+  shortcut on macOS. Settings warns about conflicts before opt-in. Turning
+  global capture off unregisters the effective native binding, without
+  changing the in-app shortcut; release failure is surfaced with a quit
+  instruction. A fresh install does not create the native hotkey manager.
 - The native manager and registrations live on the UI thread. A single
   process-wide dispatcher ignores key releases, repeated presses and
   registrations no longer effective. The timeline adapter can extend that
@@ -54,10 +61,14 @@ refuse global shortcut registration. Actual native validation must use a
 disposable workspace, an authorized temporary shortcut, no private clipboard
 content, and restore the previous binding afterwards:
 
-1. Register an otherwise unused shortcut, confirm Settings reports it active,
+1. With Solum quit, verify Finder’s Command+Shift+C opens Computer. Launch a
+   fresh candidate without changing Settings and verify Finder still opens
+   Computer; in-app capture still works. Then opt in and register an otherwise unused shortcut, confirm Settings reports it active,
    and press and hold it from another app. Verify one small window.
 2. Type a synthetic note, close/reopen and refocus it, then save. Verify One
-   DB has one inbox record. Confirm app exit removes the OS binding.
+   DB has one inbox record. Disable global capture and confirm the old
+   native binding is released while the in-app chord still works. Re-enable
+   with a distinct test chord, then confirm app exit removes the OS binding.
 3. Deliberately select an already claimed temporary shortcut in a controlled
    test; verify the fallback status and that the previous key cannot open
    Solum unexpectedly. Restore the initial shortcut.
