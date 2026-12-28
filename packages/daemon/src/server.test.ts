@@ -203,6 +203,20 @@ describe("server basics", () => {
 });
 
 describe("records, uploads and dashboards", () => {
+  it("saves what was written for one workspace nowhere else", async () => {
+    const other = await mkdtemp(path.join(os.tmpdir(), "solum-other-"));
+    const record = { type: "note", title: "Only for A" };
+    const refused = await call("POST", "/api/records", { ...record, workspace: other });
+    expect([refused.status, refused.data.error]).toEqual([409, expect.stringContaining("another workspace")]);
+    const count = async () => (await ok("GET", "/api/bootstrap")).records.filter(({ title }: { title: string }) => title === "Only for A").length;
+    expect(await count()).toBe(0);
+    const { workspaceDir } = await ok("GET", "/api/bootstrap");
+    const { record: saved } = await ok("POST", "/api/records", { ...record, workspace: workspaceDir });
+    expect(await count()).toBe(1);
+    await ok("DELETE", `/api/records/${saved.id}`);
+    await rm(other, { recursive: true, force: true });
+  });
+
   it("creates, filters, updates and deletes records", async () => {
     const { record } = await ok("POST", "/api/records", {
       type: "task", title: "Write tests", tags: ["qa"], dueAt: "2030-01-02", provenance: "web",

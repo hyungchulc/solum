@@ -122,6 +122,11 @@ export const ERROR_TEXTS = [
   "{setting} must be a time zone such as Asia/Seoul, or empty for this computer's.",
   "{setting} must be a whole number from {min} to {max}.",
   "{setting} must not be empty.",
+  "{setting} must be a shortcut with Command, Control or Alt, such as CommandOrControl+Shift+C.",
+  "Solum or your other apps already use this shortcut. Choose another one.",
+  "This is the shortcut of the timeline. Choose another one.",
+  // capture
+  "The due date must be a day, such as 2026-12-31.",
   // db
   "\"{model}\" cannot compare texts.",
   "Stale plan: the captures have changed since you checked. Nothing was removed. Check again.",
@@ -201,6 +206,7 @@ export const ERROR_TEXTS = [
   "Nothing was sent. The default model of this workspace is now \"{model}\". Check where your records would go and ask again.",
   "Solum cannot use this messenger yet.",
   "Request body is too large.",
+  "Solum has another workspace open now, so nothing was saved there.",
 ] as const;
 
 export const SOLUM_TEXTS = [...PICK_TEXTS, ...RUN_TEXTS, ...GATE_TEXTS, ...LOCAL_TEXTS, ...DASHBOARD_TEXTS, ...NOTE_TEXTS, ...ERROR_TEXTS] as const;

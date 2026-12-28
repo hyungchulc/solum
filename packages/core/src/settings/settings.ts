@@ -3,6 +3,7 @@ import { LANGUAGES } from "../languages.js";
 import { zoneOffset } from "../scheduler/cron.js";
 import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
 import type { ExclusionRules, SettingsPatch, SettingsSection, SolumSettings } from "../types.js";
+import { isTakenShortcut, isValidShortcut, normalizeShortcut, shortcutsClash } from "../shortcuts/shortcuts.js";
 import { told } from "../texts.js";
 
 // The desktop app imports this file too, so nothing here may need Node at run time.
@@ -48,7 +49,7 @@ export const SETTINGS_SECTIONS = Object.keys(DEFAULT_SOLUM_SETTINGS) as Settings
  * The change that makes a setting work takes it off this list.
  */
 export const STAGED_SETTINGS: ReadonlySet<string> = new Set([
-  "general.launchAtLogin", "general.globalShortcut", "general.quickCaptureShortcut",
+  "general.launchAtLogin", "general.globalShortcut",
   "models.openaiAuthMode",
   "connections.tailscaleBridgeEnabled",
 ]);
@@ -129,6 +130,11 @@ function parse(path: string, value: unknown, fallback: unknown): unknown {
     }
     // An empty text is only an answer where the default is empty too.
     if (fallback && !value.trim()) throw told(TypeError, "{setting} must not be empty.", { setting: path });
+    if (path === "general.quickCaptureShortcut") {
+      if (!isValidShortcut(value)) throw told(TypeError, "{setting} must be a shortcut with Command, Control or Alt, such as CommandOrControl+Shift+C.", { setting: path });
+      if (isTakenShortcut(value)) throw told(TypeError, "Solum or your other apps already use this shortcut. Choose another one.");
+      return normalizeShortcut(value)!;
+    }
     return value.trim();
   }
   if (typeof value === "number") {
@@ -155,6 +161,9 @@ export function mergeSettings(current: SolumSettings, patch: SettingsPatch): Sol
   const valid = validateSettingsPatch(patch);
   const next = structuredClone(current);
   for (const section of SETTINGS_SECTIONS) Object.assign(next[section], valid[section]);
+  if (valid.general?.quickCaptureShortcut && shortcutsClash(next.general.quickCaptureShortcut, next.general.globalShortcut)) {
+    throw told(TypeError, "This is the shortcut of the timeline. Choose another one.");
+  }
   next.models.taskOverrides = { ...current.models.taskOverrides, ...valid.models?.taskOverrides };
   next.models.tokenLimits = Object.fromEntries(
     Object.entries({ ...current.models.tokenLimits, ...valid.models?.tokenLimits as Record<string, number> | undefined }).filter(([, tokens]) => tokens > 0),

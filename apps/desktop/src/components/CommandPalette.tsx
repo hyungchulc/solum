@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import {
   BarChart3, CalendarClock, CornerDownLeft, Database, House, Languages, Moon, PanelLeft, PanelRight, Play, Plug, Plus,
-  RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, MessageSquare, MessageSquarePlus, Sun, Trees, ArrowRightLeft, BookOpen,
+  RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, MessageSquare, MessageSquarePlus, Sun, Trees, ArrowRightLeft, BookOpen
 } from 'lucide-react'
 import { api, type Bootstrap, type Conversation, type MemorySearchHit, type MemorySystemKind, type OneDbRecord, type RecordSearchHit, type SettingsSection } from '../api'
 import { LOCALES, SUPPORTED_LOCALES, useI18n, type MessageKey, type SupportedLocale } from '../i18n'
 import { settingsTabs } from './SettingsModal'
 import { jobName } from '../i18n/jobLabels'
+import { formatShortcut } from '../../../../packages/core/src/shortcuts/shortcuts'
 import { errorMessage, memoryNames, recordTypes } from './ui'
 import {
   isApplePlatform, isImeEvent, rankItems, readRecent, rememberRecent, type PaletteGroup,
@@ -19,6 +20,7 @@ export interface PaletteActions {
   openSettings: (tab: SettingsSection) => void
   openRecord: (id: string) => void
   newRecord: () => void
+  quickCapture: () => void
   openMemoryPage: (hit: { path: string; title: string }) => void
   newChat: () => void
   openChat: (id: string) => void
@@ -163,6 +165,7 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
     })
     const command = (item: Omit<Item, 'group'>) => items.push({ ...item, group: 'actions' })
     command({ id: 'action:new-record', title: t('New record'), keywords: ['new record', 'create', '새 기록', '추가'], icon: <Plus />, run: actions.newRecord })
+    command({ id: 'action:quick-capture', title: t('Quick capture'), keywords: ['quick capture', 'note', 'task', '빠른 캡처', '메모'], icon: <SquarePen />, shortcut: formatShortcut(data.settings.general.quickCaptureShortcut, apple), run: actions.quickCapture })
     command({ id: 'action:new-chat', title: t('New chat'), keywords: ['new chat', '새 채팅'], icon: <MessageSquarePlus />, run: actions.newChat })
     command({ id: 'action:search', title: t('Search records'), keywords: ['search', 'find', '검색'], icon: <Search />, run: actions.openSearch })
     command({ id: 'action:theme', title: t(dark ? 'Switch to light theme' : 'Switch to dark theme'), keywords: ['theme', 'dark', 'light', '테마', '다크', '라이트'], icon: dark ? <Sun /> : <Moon />, run: actions.toggleTheme })
