@@ -29,7 +29,7 @@ export function useTurnHelp({ heard, modelId, onDevice, pauseMs }: { heard: Spee
   // The same for what the model may get besides, or do. Another model or another session begins without it.
   const [recordsFor, setRecordsFor] = useState<string>(), [webFor, setWebFor] = useState<string>()
   const canSearch = !onDevice && WEB_MODELS.includes(modelId)
-  const records = recordsFor === terms, web = canSearch && webFor === terms
+  const records = heard.step !== 'off' && recordsFor === terms, web = heard.step !== 'off' && canSearch && webFor === terms
   const fresh = heard.lines.filter(({ id }) => id > done), last = fresh.at(-1)
   // The newest ones without a gap, as many as solumd takes.
   let room = CAPTION_LIMITS.characters

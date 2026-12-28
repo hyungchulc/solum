@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
+import type { TurnAnswer } from '../../../packages/core/src/captions/answer'
 import type { Api, Bootstrap, SolumSettings } from './api'
 import { nowPlaying } from './captions'
 import { Captions } from './components/Captions'
@@ -11,15 +12,15 @@ import { WorkspaceApi } from './workspace'
 
 const models = [{ id: 'auto', name: 'Auto', kind: 'builtin', available: true }, { id: 'claude', name: 'Claude', kind: 'cli', available: true }]
 const api = { translateCaptions: vi.fn(async ({ lines }: { lines: string[]; before?: string[] }, _signal: AbortSignal) => ({ translations: lines.map((line): string | null => line.toUpperCase()), modelUsed: 'claude' })),
-  answerTurn: vi.fn(async ({ lines }: { lines: string[]; before?: string[] }, _signal: AbortSignal) => ({ help: { answer: 'About ' + lines.at(-1), modelUsed: 'claude', withheld: [] as number[], rules: [] as number[] } })) }
-const savePause = vi.fn(), save = vi.fn(async (_: Partial<SolumSettings['appearance']>) => {}), close = vi.fn()
+  answerTurn: vi.fn(async ({ lines }: { lines: string[]; before?: string[] }, _signal: AbortSignal) => ({ help: { answer: 'About ' + lines.at(-1), modelUsed: 'claude', withheld: [] as number[], rules: [] as number[] } as TurnAnswer })) }
+const savePause = vi.fn(), save = vi.fn(async (_: Partial<SolumSettings['appearance']>) => {}), close = vi.fn(), openRecord = vi.fn()
 const start = vi.spyOn(speech, 'start'), clear = vi.spyOn(speech, 'clear'), here = vi.spyOn(speech, 'staysHere')
 let state: SpeechState, tell: () => void
 const hear = (next: Partial<SpeechState>) => act(() => { state = { ...state, ...next }; tell() })
 const show = async (look: Partial<SolumSettings['appearance']> = {}) => {
   const view = (look: Partial<SolumSettings['appearance']>, defaultModel = 'claude', asked = 0) => {
     const data = { workspaceKey: 'key', models, settings: { ...DEFAULT_SOLUM_SETTINGS, appearance: { ...DEFAULT_SOLUM_SETTINGS.appearance, ...look } } } as unknown as Bootstrap
-    return <WorkspaceApi value={api as unknown as Api}><Captions data={data} defaultModel={defaultModel} asked={asked} save={save} savePause={savePause} close={close}/></WorkspaceApi>
+    return <WorkspaceApi value={api as unknown as Api}><Captions data={data} defaultModel={defaultModel} asked={asked} save={save} savePause={savePause} close={close} openRecord={openRecord}/></WorkspaceApi>
   }
   const page = render(view(look))
   await act(async () => {})
@@ -141,6 +142,37 @@ it('answers what was said last when it is asked to, and does not send that again
   await answers.findByText('Bob')
   expect(api.answerTurn.mock.calls.slice(1).map(([ask]) => ask)).toEqual([{ lines: ['And who tests?'], before: ['Hello', 'When do we ship?'], modelId: 'claude', onDevice: true }])
   answers.getByText('Lines that were not sent because of your excluded words: 1.'); answers.getByText('Earlier answers')
+})
+
+it('gives records to a model, and lets it search, only for this session and this model', async () => {
+  const records = () => screen.getByRole('checkbox', { name: 'Use my records and memory' }) as HTMLInputElement, web = () => screen.getByRole('checkbox', { name: 'Look it up on the web' }) as HTMLInputElement
+  const view = await show()
+  expect([records().disabled, web().disabled]).toEqual([true, true])
+  hear({ step: 'listening', session: 1, lines: said('When does it fly?') })
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Only on this computer' }))
+  fireEvent.click(records()); fireEvent.click(web())
+  api.answerTurn.mockResolvedValueOnce({ help: { answer: 'Friday [1], far [3].', modelUsed: 'claude', withheld: [], rules: [], leftOut: 2, searched: ['heron flight', 'heron speed'], sources: [
+    { number: 1, cited: true, kind: 'record', id: 'plan', title: 'Heron plan' }, { number: 2, cited: false, kind: 'memory', path: '02-ltm/heron.md', title: 'Heron page' },
+    { number: 3, cited: true, kind: 'page', title: 'Birds', url: 'https://birds.example/heron' }] } })
+  fireEvent.click(button('Answer'))
+  const answers = within(await screen.findByRole('region', { name: 'Answers' }))
+  await answers.findByText('Searched the web for: heron flight · heron speed')
+  expect(api.answerTurn.mock.calls[0]![0]).toMatchObject({ records: true, web: true })
+  answers.getByText('Also given, but not named in the answer: 1'); answers.getByText('Records and memories that were not sent because of your excluded words: 2.')
+  expect([answers.getByRole('link', { name: 'Birds' }).getAttribute('href'), answers.getByRole('link', { name: 'Birds' }).getAttribute('rel')]).toEqual(['https://birds.example/heron', 'noreferrer'])
+  fireEvent.click(answers.getByRole('button', { name: 'Heron plan' })); expect(openRecord).toHaveBeenCalledWith('plan')
+  // Switching one off lets go of what is on its way with it.
+  hear({ lines: said('When does it fly?', 'And why?') })
+  api.answerTurn.mockImplementationOnce(() => new Promise<never>(() => {})); fireEvent.click(button('Answer')); fireEvent.click(records())
+  expect([api.answerTurn.mock.calls.at(-1)![1].aborted, records().checked, web().checked]).toEqual([true, false, true])
+  fireEvent.click(records())
+  // Another session begins without them, and so does another way to choose the model. One on this computer cannot search.
+  hear({ session: 2, lines: said('Hello') }); expect([records().checked, web().checked]).toEqual([false, false])
+  fireEvent.click(web()); fireEvent.click(records())
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Only on this computer' }))
+  expect([records().checked, web().checked, web().disabled]).toEqual([false, false, true])
+  screen.getByText('Only Claude and Codex can search the web here.')
+  view.unmount()
 })
 
 it('looks for answers by itself only while that is on, once for each pause', async () => {

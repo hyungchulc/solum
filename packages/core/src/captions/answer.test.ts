@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { UsageLog } from "../models/usage.js";
 import { updateSettings } from "../settings/settings.js";
@@ -60,4 +60,66 @@ it("asks nobody for what it cannot or may not do", async () => {
   await expect(ask({ onDevice: true })).rejects.toThrow(/this computer/);
   for (const lines of [[], [" "], Array(21).fill("a"), ["x".repeat(4001)]]) await expect(ask({ lines })).rejects.toThrow(TypeError);
   expect(asked()).toBeUndefined();
+});
+
+describe("with sources", () => {
+  /** Answers a search of the web when it may search, and otherwise with what it got. */
+  const install = (reply: string, web?: { answer: string; pages: object[] }) => {
+    writeFileSync(join(dir, "claude"), `#!${process.execPath}
+      const fs = require("node:fs"), web = process.argv.includes("WebSearch"), input = fs.readFileSync(0, "utf8");
+      fs.writeFileSync(${JSON.stringify(dir)} + (web ? "/looked" : "/asked"), input);
+      if (web) console.log(JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "WebSearch", input: { query: "heron flight" } }] } }));
+      console.log(JSON.stringify({ type: "result", is_error: false, result: web ? ${JSON.stringify(JSON.stringify(web))} : ${JSON.stringify(reply)} }));`);
+    chmodSync(join(dir, "claude"), 0o755);
+  };
+  const looked = () => (existsSync(join(dir, "looked")) ? readFileSync(join(dir, "looked"), "utf8") : undefined);
+  const memory = vi.fn(async () => [{ path: "02-ltm/heron.md", title: "Heron page", layer: "ltm" as const, line: 1, excerpt: "Herons ship in spring.", score: 1, system: "memory-forest" as const }]);
+  const page = { title: "Birds", url: "https://birds.example/heron" };
+  beforeEach(() => {
+    memory.mockClear();
+    db.createRecord({ id: "plan", type: "note", title: "Heron plan", body: "The heron flies on Friday.", provenance: "user_direct" });
+    db.createRecord({ id: "code", type: "note", title: "Heron login", body: "Your verification code is 482913", provenance: "ocr" });
+  });
+
+  it("uses records and memory only when they are allowed, and says which of them the answer names", async () => {
+    install("On Friday [1]. Maybe in spring [7].");
+    const question = { lines: ["When does the heron fly?"], modelId: "claude" };
+    expect(await answerTurn(db, question, { memory })).not.toHaveProperty("sources");
+    expect([memory.mock.calls.length, asked()!.includes("Friday")]).toEqual([0, false]);
+    expect(await answerTurn(db, { ...question, records: true }, { memory })).toEqual({
+      answer: "On Friday [1]. Maybe in spring [?].", modelUsed: "claude", withheld: [], rules: [], leftOut: 1,
+      sources: [{ number: 1, cited: true, kind: "record", id: "plan", title: "Heron plan", at: expect.any(String) }, { number: 2, cited: false, kind: "memory", path: "02-ltm/heron.md", title: "Heron page" }],
+    });
+    // What the user has excluded goes to no model, wherever it stands.
+    expect([asked()!.includes("flies on Friday"), asked()!.includes("ship in spring"), asked()!.includes("482913")]).toEqual([true, true, false]);
+    expect(memory).toHaveBeenCalledWith("When does the heron fly?", 4);
+    // Also not as the words to look for.
+    await answerTurn(db, { ...question, lines: ["When does the heron fly?", "the verification code is", "482913"], records: true }, { memory });
+    expect(memory).toHaveBeenLastCalledWith("When does the heron fly?", 4);
+  });
+
+  it("never gives records to the request that can search the web", async () => {
+    install("Friday [1], far [3].", { answer: "Herons fly far.", pages: [page] });
+    const answer = await answerTurn(db, { lines: ["How far does the heron fly?"], modelId: "claude", records: true, web: true }, { memory });
+    expect(looked()).toContain("How far does the heron fly?");
+    expect(looked()).not.toMatch(/Friday|spring|482913|Heron plan/);
+    expect(asked()).toContain("Herons fly far.");
+    expect(answer).toMatchObject({ answer: "Friday [1], far [3].", searched: ["heron flight"] });
+    expect(answer.sources!.map(({ number, kind, cited }) => [number, kind, cited])).toEqual([[1, "record", true], [2, "memory", false], [3, "page", true]]);
+    expect(answer.sources![2]).toMatchObject(page);
+  });
+
+  it("takes the answer of the web as it is when there is nothing else, and goes on when there was nothing to look up", async () => {
+    install("Hello.", { answer: "Herons fly far.", pages: [page] });
+    const question = { lines: ["How far does it fly?"], modelId: "claude", web: true };
+    expect(await answerTurn(db, question)).toMatchObject({ answer: "Herons fly far.", sources: [{ number: 1, cited: true, kind: "page" }] });
+    expect(asked()).toBeUndefined();
+    install("Hello.", { answer: "", pages: [] });
+    expect(await answerTurn(db, question)).toMatchObject({ answer: "Hello.", sources: [] });
+    expect(asked()).not.toContain("Sources");
+    rmSync(join(dir, "looked"));
+    await expect(answerTurn(db, { ...question, onDevice: true })).rejects.toThrow("leaves this computer");
+    await expect(answerTurn(db, { ...question, modelId: "auto" })).rejects.toThrow("Choose Claude or Codex");
+    expect(looked()).toBeUndefined();
+  });
 });

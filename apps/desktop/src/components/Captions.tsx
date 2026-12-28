@@ -21,10 +21,11 @@ const clamp = (value: number) => Math.round(Math.max(0, Math.min(100, value)))
  * What is said, over the page. It listens and translates only after a press here, and only for as long as it is open: neither is
  * saved, so opening it again starts nothing. Only how it looks and the languages are settings.
  */
-export function Captions({ data, defaultModel, asked, save, savePause, close }: {
+export function Captions({ data, defaultModel, asked, save, savePause, close, openRecord }: {
   data: Bootstrap; defaultModel: string
   /** Goes up when the user asks for an answer with the shortcut. */
   asked: number
+  openRecord: (id: string) => void
   save: (patch: Partial<Look>) => Promise<void>; savePause: (ms: number) => void; close: () => void
 }) {
   const { t, locale } = useI18n()
