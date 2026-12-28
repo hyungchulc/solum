@@ -1552,5 +1552,6 @@ export const en = {
   "The import was stopped. Another one goes on from there.": "The import was stopped. Another one goes on from there.",
   "The import has ended.": "The import has ended.",
   "Solum could not remove the copy without encryption that it made in {path} for this import. It tries again when it starts the next time.": "Solum could not remove the copy without encryption that it made in {path} for this import. It tries again when it starts the next time.",
+  "{count} older pictures are in movies that Reprise has made to save room. Solum cannot bring them yet, so only their text came. Keep Reprise’s folder until it can.": "{count} older pictures are in movies that Reprise has made to save room. Solum cannot bring them yet, so only their text came. Keep Reprise’s folder until it can.",
 } as const
 export type MessageKey = keyof typeof en

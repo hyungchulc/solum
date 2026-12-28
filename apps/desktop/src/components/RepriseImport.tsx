@@ -22,6 +22,7 @@ function Counts({ report, problems }: { report: RepriseMigrationReport; problems
   ] as const
   return <>
     <p>{counts.map(([label, count]) => t(label) + ': ' + number.format(count)).join(' · ')}{!!report.bytes && ' · ' + formatBytes(locale, report.bytes)}</p>
+    {!!report.inMovies && <p>{t('{count} older pictures are in movies that Reprise has made to save room. Solum cannot bring them yet, so only their text came. Keep Reprise’s folder until it can.', { count: number.format(report.inMovies) })}</p>}
     {report.errors.map((message, index) => <p role="alert" key={index}>{message}</p>)}
     {problems > report.errors.length && <p>{t('And {count} more like these.', { count: number.format(problems - report.errors.length) })}</p>}
   </>

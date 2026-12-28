@@ -89,15 +89,15 @@ it("brings pictures, bookmarks and addresses, each file once", async () => {
   const picture = randomBytes(5000);
   put("captures/a.heic", sealFile(picture, master));
   put("captures/bank.heic", sealFile(picture, master));
-  library(screen("a", "captures/a.heic", { url: "https://example.com/plan", bookmarked: 1 }) + screen("b", "captures/gone.heic", { at: 1900000001 })
+  library(`INSERT INTO moments VALUES ('old', 1800000000, 'Notes', '', 'Old', 'Old text', '', '', 'archive/1.mp4', 3.5, 0, 'screen', 0, NULL, 1, NULL, NULL);` + screen("a", "captures/a.heic", { url: "https://example.com/plan", bookmarked: 1 }) + screen("b", "captures/gone.heic", { at: 1900000001 })
     + screen("c", "captures/bank.heic", { url: "https://bank.example/account" }));
   const strict = { ...rules, excludeApps: [...rules.excludeApps, "bank.example"] };
   // First only what is in the library.
-  expect(await run({ rules: strict }, false)).toMatchObject({ total: 3, imported: 2, filteredByExcludeApps: 1, errors: [] });
+  expect(await run({ rules: strict }, false)).toMatchObject({ total: 4, imported: 3, filteredByExcludeApps: 1, errors: [] });
   expect(uploads()).toEqual([]);
 
   const report = await run({ rules: strict });
-  expect(report).toMatchObject({ imported: 0, pictures: 1, bytes: 5000, errors: [expect.stringContaining("missing")] });
+  expect(report).toMatchObject({ imported: 0, pictures: 1, inMovies: 1, bytes: 5000, errors: [expect.stringContaining("missing")] });
   const record = db.listRecords().find(({ title }) => title === "Page a")!;
   expect(record).toMatchObject({ type: "capture", properties: { url: "https://example.com/plan" }, bookmarkedAt: expect.any(String) });
   const [file] = db.listAttachments(record.id);

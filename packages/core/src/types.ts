@@ -360,6 +360,8 @@ export interface RepriseMigrationReport {
   total?: number;
   pictures?: number;
   recordings?: number;
+  /** Pictures that Reprise has put into a movie, which Solum cannot take out yet. */
+  inMovies?: number;
   /** Of the pictures and recordings. */
   bytes?: number;
   /** The user stopped it. Another import goes on from there. */

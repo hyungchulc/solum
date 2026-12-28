@@ -48,11 +48,12 @@ describe('the import from Reprise', () => {
     expect(screen.getByText('And 69 more like these.')).toBeTruthy()
     expect(refresh).not.toHaveBeenCalled()
 
-    const ended = state({}, { scanned: 40, stopped: true })
+    const ended = state({}, { scanned: 40, inMovies: 12, stopped: true })
     vi.spyOn(api, 'stopRepriseImport').mockResolvedValue(ended)
     look.mockResolvedValue(ended)
     await press('Stop')
     expect(screen.getByRole('status').textContent).toContain('goes on from there')
+    expect(screen.getByText(/12 older pictures are in movies/)).toBeTruthy()
     expect(screen.queryByRole('progressbar')).toBeNull()
     const asked = look.mock.calls.length
     await later(20_000)

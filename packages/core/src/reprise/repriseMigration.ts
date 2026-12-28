@@ -52,6 +52,8 @@ interface CaptureItem {
   /** Only Reprise itself has the rest. */
   meeting?: { segments?: string; summary?: string; seconds?: number; sound?: string };
   picture?: string;
+  /** The picture is only in a movie of old ones. */
+  inMovie?: boolean;
   bookmarked?: boolean;
   url?: string;
 }
@@ -263,6 +265,7 @@ function* readSqlite(path: string, report: RepriseMigrationReport): Generator<Ca
             seconds: Number(pick(row, ["audio_duration"])) || undefined, sound: pick(row, ["video_path"]),
           } }),
           ...(native && !isTranscript && pick(row, ["image_path"]) && { picture: pick(row, ["image_path"]) }),
+          ...(native && !isTranscript && !pick(row, ["image_path"]) && pick(row, ["video_path"]) && { inMovie: true }),
           ...(native && Number(row.bookmarked) === 1 && { bookmarked: true }),
           ...(native && pick(row, ["url"]) && { url: pick(row, ["url"]) }),
           sourceId: `${table}:${pick(row, COLUMNS.id) ?? index}`,
@@ -374,6 +377,7 @@ async function importItem(
     report.updated = (report.updated ?? 0) + 1;
   }
 
+  if (options.files && item.inMovie) report.inMovies = (report.inMovies ?? 0) + 1;
   await bringFile(record.id, item, options, report);
   if (!onMemoryIndex) return;
   const indexKey = options.memoryIndexKey ?? "default";
