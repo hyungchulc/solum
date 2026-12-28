@@ -4,8 +4,8 @@ import { api, type Conversation } from '../api'
 import { useI18n } from '../i18n'
 import { errorMessage, stamp, useAction } from './ui'
 
-export function ConversationList({current,disabled,open,changed,close}:{
-  current?:Conversation; disabled:boolean; open:(id:string)=>Promise<void>
+export function ConversationList({current,opening,disabled,open,changed,close}:{
+  current?:Conversation; opening?:string; disabled:boolean; open:(id:string)=>void
   /** After a rename or a pin. Nothing after the chat was deleted. */
   changed:(id:string,conversation?:Conversation)=>void; close:()=>void
 }) {
@@ -59,7 +59,7 @@ export function ConversationList({current,disabled,open,changed,close}:{
         <div className="actions"><button className="btn" autoFocus disabled={locked} onClick={()=>setDeleting(undefined)}>{t('Cancel')}</button>
           <button className="btn danger" disabled={locked} onClick={()=>void act(chat.id,async()=>{ await api.deleteConversation(chat.id); return {} })}>{t('Delete')}</button></div>
       </div> : <>
-        <button className="chat-open" disabled={locked} aria-current={chat.id===current?.id||undefined} onClick={()=>void run(chat.id,()=>open(chat.id))}>
+        <button className="chat-open" disabled={locked} aria-current={chat.id===current?.id||undefined} aria-busy={opening===chat.id||undefined} onClick={()=>open(chat.id)}>
           <span className="truncate">{chat.title}</span><small>{stamp(chat.updatedAt,locale)}</small></button>
         <span className="chat-tools">
           <button className="icon" disabled={locked} aria-pressed={chat.pinned} title={t(chat.pinned?'Unpin':'Pin')} aria-label={t(chat.pinned?'Unpin {item}':'Pin {item}',{item:chat.title})}

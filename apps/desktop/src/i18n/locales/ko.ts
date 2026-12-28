@@ -550,6 +550,8 @@ export const ko = {
   "Copy code": "코드 복사",
   "Earlier messages of this chat go along with yours, except the ones that you kept on this computer.": "이 채팅의 이전 메시지도 함께 전송되지만, 이 컴퓨터에만 두기로 한 메시지는 빠집니다.",
   "Earlier messages of this chat go along with yours.": "이 채팅의 이전 메시지도 함께 전송됩니다.",
+  "Solum Local looks only at your message, not at the chat before it.": "Solum Local은 이전 대화를 보지 않고 이번 메시지만 봅니다.",
+  "Opening chat…": "채팅을 여는 중…",
   "Messaging Channels": "메시지 채널",
   "Month": "월",
   "Move to {status}": "{status}(으)로 이동",

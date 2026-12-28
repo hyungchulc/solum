@@ -548,6 +548,8 @@ export const en = {
   "Copy code": "Copy code",
   "Earlier messages of this chat go along with yours, except the ones that you kept on this computer.": "Earlier messages of this chat go along with yours, except the ones that you kept on this computer.",
   "Earlier messages of this chat go along with yours.": "Earlier messages of this chat go along with yours.",
+  "Solum Local looks only at your message, not at the chat before it.": "Solum Local looks only at your message, not at the chat before it.",
+  "Opening chat…": "Opening chat…",
   "Messaging Channels": "Messaging Channels",
   "Month": "Month",
   "Move to {status}": "Move to {status}",

@@ -36,7 +36,10 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   const fileInput=useRef<HTMLInputElement>(null)
   const chat=useRef<HTMLDivElement>(null)
   const composer=useRef<HTMLTextAreaElement>(null)
-  const locked=busy||!!uploads.pending
+  /** The chat that is being opened. Only the newest wish counts, so an answer that comes late changes nothing. */
+  const [opening,setOpening]=useState<string>()
+  const wish=useRef(0)
+  const locked=busy||!!uploads.pending||!!opening
   const boards=data.evaluatedDashboards
   const allBoards=generated&&!boards.some(b=>b.dashboard.id===generated.dashboard.id)?[generated,...boards]:boards
 
@@ -70,27 +73,42 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
       setError(errorMessage(e))
     } finally {setBusy(false)}
   }
+  /** What the user has typed or attached stays, here and in open. */
   function startNew() {
-    setMessages([]);setConversation(undefined);setError('');setDraft('');setFiles([]);selectModel('');composer.current?.focus()
+    wish.current++;setOpening(undefined)
+    setMessages([]);setConversation(undefined);setError('');selectModel('');composer.current?.focus()
   }
   /** With the model and the switch that were used in it last. */
   async function open(id:string) {
-    const result=await api.conversation(id)
+    if(busy) return
+    const mine=++wish.current
+    setOpening(id);setError('')
+    let result:Awaited<ReturnType<typeof api.conversation>>
+    try { result=await api.conversation(id) }
+    catch(e) {
+      if(wish.current===mine) {setOpening(undefined);setError(errorMessage(e))}
+      return
+    }
+    if(wish.current!==mine) return
+    setOpening(undefined)
     setConversation(result.conversation)
     setMessages(result.turns.flatMap(turn=>[
       {text:turn.message,files:turn.files.map(f=>f.name),onDevice:turn.onDevice},
       {text:turn.reply,model:turn.modelUsed,context:turn.context,rationale:turn.routing?.reason}]))
-    setError('');setDraft('');setFiles([]);setOnDevice(result.conversation.onDevice);selectModel(result.conversation.modelId??'')
+    // What waits in the field was written for this computer only, so opening a chat never loosens that.
+    const waiting=!!(composer.current?.value.trim()||files.length)
+    setOnDevice(on=>result.conversation.onDevice||(on&&waiting));selectModel(result.conversation.modelId??'')
   }
   const empty=!messages.length
+  const alone=(picked||defaultModel)==='solum-local'
   const withheld=!onDevice&&messages.some(m=>m.onDevice)
   return <div className="home-view" hidden={!visible}>
       <div className="home-actions">
         {conversation && <h2 className="truncate me-auto">{conversation.title}</h2>}
         <button className="icon" title={t('Chats')} aria-label={t('Chats')} aria-expanded={listOpen} onClick={()=>setListOpen(!listOpen)}><History/></button>
-        <button className="icon" disabled={locked} title={t('New chat')} aria-label={t('New chat')} onClick={startNew}><MessageSquarePlus/></button>
+        <button className="icon" disabled={busy||!!uploads.pending} title={t('New chat')} aria-label={t('New chat')} onClick={startNew}><MessageSquarePlus/></button>
       </div>
-      {listOpen && <ConversationList current={conversation} disabled={locked} open={open} close={()=>setListOpen(false)} changed={(id,next)=>{
+      {listOpen && <ConversationList current={conversation} opening={opening} disabled={busy||!!uploads.pending} open={id=>void open(id)} close={()=>setListOpen(false)} changed={(id,next)=>{
         if (id!==conversation?.id) return
         if (next) setConversation(next); else startNew()
       }}/>}
@@ -106,7 +124,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
           </article>:<div key={i} className="message-user">
             {m.text}{m.files?.map((f,j)=><div key={j} className="muted mt-1">{f}</div>)}
           </div>)}
-          {busy&&<div className="muted flex gap-2 items-center"><LoaderCircle className="animate-spin"/>{t('Thinking…')}</div>}
+          {(busy||opening)&&<div className="muted flex gap-2 items-center"><LoaderCircle className="animate-spin"/>{t(opening?'Opening chat…':'Thinking…')}</div>}
         </div>
       </div>}
       <div className={'compose-area '+(empty?'welcome':'')}>
@@ -136,7 +154,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
             <button className="send" disabled={locked||!draft.trim()} aria-label={t('Send message')}><ArrowUp/></button>
           </div>
         </form>
-        {!empty&&<p className="muted text-xs mt-2">{t(withheld?'Earlier messages of this chat go along with yours, except the ones that you kept on this computer.':'Earlier messages of this chat go along with yours.')}</p>}
+        {!empty&&<p className="muted text-xs mt-2">{t(alone?'Solum Local looks only at your message, not at the chat before it.':withheld?'Earlier messages of this chat go along with yours, except the ones that you kept on this computer.':'Earlier messages of this chat go along with yours.')}</p>}
         {(error||uploads.error)&&<p role="alert">{error||uploads.error}</p>}
         {empty&&<div className="prompts">
           {prompts.map(({icon:Icon,label,message})=><button key={label} disabled={locked} title={t(message)} onClick={()=>send(t(message))}><Icon/>{t(label)}</button>)}
