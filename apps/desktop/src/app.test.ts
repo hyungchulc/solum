@@ -610,6 +610,57 @@ describe('redesign regression cases', () => {
     expect((await screen.findByText('Score details')).closest('details')!.textContent).toContain('This memory ranks its pages itself.Total: 12.5')
   })
 
+  it('lists what the memory dates in the days of the setting, from the memory that is shown and nothing older', async () => {
+    vi.useFakeTimers({ now: new Date(2026, 11, 28, 23, 59, 40) })
+    try {
+      const settle = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+      const entry = (date: string, title: string) => ({ date, title, path: `05-daily/${title}.md`, layer: 'daily' as const, excerpt: `<b>${title}</b>` })
+      const reply = (entries: ReturnType<typeof entry>[], truncated = false) => ({ system: memory.kind, instance: 'one', revision: 'r', readAt: '2026-12-28T14:59:41Z', changed: false, incomplete: false, truncated, entries })
+      const data = fixture(); data.settings.memory.timelineWindowDays = 3
+      const memory = data.memoryStatuses.find(status => status.kind === data.activeMemorySystem)!
+      memory.instance = 'one'
+      const recent = vi.spyOn(api, 'recentMemory').mockResolvedValue(reply([entry('2026-12-28', 'new'), ...Array.from({ length: 50 }, (_, i) => entry('2026-12-27', `n${i}`)), entry('2026-12-26', 'old')], true))
+      const show = (value: typeof data) => h(MemoryView, { data: value, refresh })
+      const { rerender } = render(show(data))
+      const details = screen.getByText('Timeline of the last 3 days').closest('details')!
+      const range = { instance: 'one', since: '2026-12-26', until: '2026-12-28' }
+      expect(recent).not.toHaveBeenCalled()
+      details.open = true; fireEvent(details, new Event('toggle')); await settle()
+      expect(recent).toHaveBeenCalledExactlyOnceWith(range, expect.any(AbortSignal))
+      const days = () => within(details).queryAllByRole('heading', { level: 3 }).map(day => day.textContent)
+      expect(days()).toEqual(['Dec 28, 2026', 'Dec 27, 2026'])
+      expect(screen.getByText('<b>new</b>')).toBeTruthy(); expect(screen.queryByText(/^These are the newest/)).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'Show more' })); expect(days()).toEqual(['Dec 28, 2026', 'Dec 27, 2026', 'Dec 26, 2026'])
+      expect(screen.getByText('These are the newest 52. There are older ones in these days.')).toBeTruthy()
+      // Midnight. The same range of days ends today, and nothing is read by the clock otherwise.
+      recent.mockResolvedValue(reply([]))
+      await settle(30_000); expect(recent).toHaveBeenLastCalledWith({ ...range, since: '2026-12-27', until: '2026-12-29' }, expect.any(AbortSignal))
+      await settle(3600_000); expect(recent).toHaveBeenCalledTimes(2); expect(screen.getByText('No page has a date from these days.')).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'Read again' })); await settle(); expect(recent).toHaveBeenCalledTimes(3)
+      // A switch while an answer is on its way. The late answer shows nowhere.
+      let late = (_: ReturnType<typeof reply>) => {}
+      recent.mockImplementationOnce(() => new Promise(resolve => { late = resolve }))
+      fireEvent.click(screen.getByRole('button', { name: 'Read again' })); await settle(); expect(screen.queryByText('No page has a date from these days.')).toBeNull()
+      const signal = recent.mock.lastCall![1]!
+      recent.mockRejectedValue(Object.assign(new Error('Another memory is in use now.'), { status: 409 })); refresh.mockClear()
+      const other = structuredClone(data); other.memoryStatuses.find(status => status.kind === memory.kind)!.instance = 'two'
+      rerender(show(other)); expect(signal.aborted).toBe(true)
+      late(reply([entry('2026-12-28', 'late')])); await settle()
+      expect(recent.mock.lastCall![0].instance).toBe('two'); expect(screen.queryByText('late')).toBeNull()
+      expect(screen.getByRole('alert').textContent).toBe('Another memory is in use now.'); expect(refresh).toHaveBeenCalledOnce()
+      // The answer names the connection it is from.
+      recent.mockResolvedValue({ ...reply([entry('2026-12-28', 'wrong')]), changed: true })
+      fireEvent.click(screen.getByRole('button', { name: 'Read again' })); await settle(); expect(screen.queryByText('wrong')).toBeNull(); expect(screen.getByRole('alert').textContent).toBe('This answer is from another memory.')
+      // What can be missing is neither called empty nor the newest.
+      recent.mockResolvedValue({ ...reply([]), instance: 'two', incomplete: true })
+      fireEvent.click(screen.getByRole('button', { name: 'Read again' })); await settle(); expect(screen.getByText(/some of these days can be missing/)).toBeTruthy(); expect(screen.queryByText('No page has a date from these days.')).toBeNull()
+      recent.mockResolvedValue({ ...reply([entry('2026-12-28', 'part')], true), instance: 'two', incomplete: true })
+      fireEvent.click(screen.getByRole('button', { name: 'Read again' })); await settle(); expect(screen.getByText('Only 1 are shown. There are more in these days.')).toBeTruthy(); expect(screen.queryByText(/^These are the newest/)).toBeNull()
+      recent.mockResolvedValue({ ...reply([]), instance: 'two', changed: true })
+      fireEvent.click(screen.getByRole('button', { name: 'Read again' })); await settle(); expect(screen.getByText(/^The memory changed while it was read/)).toBeTruthy()
+    } finally { vi.useRealTimers() }
+  })
+
   it('requires a record destination for the upload bar and uploads to that record', async () => {
     const upload = vi.spyOn(api, 'upload').mockResolvedValue({ attachment: { id: 'file-1', name: 'notes.txt', kind: 'file', mimeType: 'text/plain', sizeBytes: 5, relativePath: 'files/notes.txt', uploadedAt: '' } })
     const { container } = render(h(OneDbView, { data: fixture(), refresh, setSavedId: () => {} }))

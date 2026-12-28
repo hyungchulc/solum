@@ -7,7 +7,7 @@ import {
   answerChat, answerFromRecords, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   checkSignIn, Conversations,
   detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
-  getDefaultChannelAdapters, getSettings, Harness, isDashboardRequest, isPluginKind, MemoryHub, migrateRepriseExport, MODEL_TASKS,
+  getDefaultChannelAdapters, getSettings, Harness, isDashboardRequest, isDay, isPluginKind, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, moveOldSettings, Notices, OneDb, readManifest, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
   SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, StaleRecordError, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS,
@@ -223,19 +223,35 @@ const listDashboards = ({ db }: SolumContext) => {
   return { dashboards, evaluated: dashboards.map(({ id }) => db.evaluateDashboard(id)!) };
 };
 
-const memoryStatus = async ({ db, memoryHub, vectors }: SolumContext) => ({
-  vectors: vectors.status(),
-  active: memoryHub.activeKind,
-  statuses: await Promise.all(memoryHub.kinds.map(async (kind) => {
-    const status = await memoryHub.getAdapter(kind).status();
+async function readMemories({ db, memoryHub, vectors }: SolumContext) {
+  const active = memoryHub.activeKind;
+  const statuses = await Promise.all(memoryHub.kinds.map(async (kind) => {
+    // Both before the first wait, so that the id is of the connection that gives the status.
+    const memory = memoryHub.getAdapter(kind), instance = memoryHub.instance(kind);
+    const status = { ...await memory.status(), instance };
     return isPluginKind(kind) ? { ...status, pluginDir: storedPlugins(db)[kind.slice("custom:".length)] } : status;
-  })),
+  }));
   // A failing plugin says so in its status. The user still needs the rest of the app to switch away from it.
-  proposals: await memoryHub.listProposals().catch((error) => {
+  const proposals = await memoryHub.listProposals().catch((error) => {
     if (isPluginKind(memoryHub.activeKind)) return [];
     throw error;
-  }),
-});
+  });
+  return { vectors: vectors.status(), active, statuses, proposals };
+}
+
+/** The memories at one moment. When one is connected, reloaded or switched to meanwhile, all of it is read again. */
+async function memoryStatus(ctx: SolumContext) {
+  const { memoryHub } = ctx;
+  const connections = () => JSON.stringify([memoryHub.activeKind, memoryHub.kinds.map((kind) => memoryHub.instance(kind))]);
+  for (let tries = 0; tries < 5; tries++) {
+    const before = connections();
+    const found = await readMemories(ctx).catch((error) => {
+      if (connections() === before) throw error;
+    });
+    if (found && connections() === before) return found;
+  }
+  throw new HttpError(409, "The memories are being connected at the moment. Try again.");
+}
 
 const channelStatus = ({ channels }: SolumContext) =>
   getDefaultChannelAdapters().map((adapter) => ({ ...adapter, ...channels.status(adapter.id) }));
@@ -737,6 +753,40 @@ function migrateMemory({ ctx, body }: RouteCall) {
   return ctx.memoryHub.migrate(from, to, UI_ACTOR);
 }
 
+const RECENT = { usual: 200, most: 500, days: 3650 };
+
+/**
+ * What the memory in use dates between two days, newest first. `instance` stands for the connection that the user looks at. The
+ * answer is from that one only: not from another one after a switch, and not from the folder that stands in for one that is away.
+ * It is no snapshot. `changed` says that Solum wrote to the memory meanwhile, `incomplete` that some of these days can be missing.
+ */
+async function recentMemory({ ctx, query, signal }: RouteCall) {
+  const { memoryHub } = ctx;
+  memoryHub.requireReachable();
+  const memory = memoryHub.active, instance = reqString(query, "instance");
+  const check = () => {
+    if (memoryHub.instance() !== instance) throw new HttpError(409, "Another memory is in use now, or it was connected again. Nothing is shown from it yet.");
+  };
+  check();
+  const day = (key: string) => {
+    const value = reqString(query, key);
+    if (!/^\d{4}-\d\d-\d\d$/.test(value) || !isDay(value)) throw new InputError(`${key} must be a day such as 2026-12-31.`);
+    return value;
+  };
+  const since = day("since"), until = day("until");
+  if ((Date.parse(until) - Date.parse(since)) / 86_400_000 >= RECENT.days) throw new InputError(`These are more than ${RECENT.days} days.`);
+  const limit = Math.min(optCount(query, "limit") || RECENT.usual, RECENT.most);
+  let incomplete = false;
+  const before = (await memory.status()).currentRevision;
+  const entries = await memory.timeline({ since, until, newest: true, limit: limit + 1, signal, onIncomplete: () => { incomplete = true; } });
+  const { currentRevision: revision } = await memory.status();
+  check();
+  return {
+    system: memory.kind, instance, revision, readAt: new Date().toISOString(), changed: revision !== before, incomplete,
+    truncated: entries.length > limit, entries: entries.slice(0, limit),
+  };
+}
+
 async function proposeMemory({ ctx, body }: RouteCall) {
   return {
     proposal: await ctx.memoryHub.proposeWrite({
@@ -970,6 +1020,7 @@ const ROUTES: Route[] = [
       limit: optCount(query, "limit"),
     }),
   })),
+  route("GET", "/api/memory/recent", startsPrograms(recentMemory)),
   route("GET", "/api/memory/plugins", listPlugins),
   route("POST", "/api/memory/plugins", addPlugin),
   route("DELETE", "/api/memory/plugins/:id", removePlugin),

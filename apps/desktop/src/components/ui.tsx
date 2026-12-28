@@ -55,8 +55,8 @@ export function StatusDot({tone='neutral', label}:{tone?:StatusTone; label?:stri
 export function StatusPill({tone='neutral',children}:{tone?:StatusTone;children:ReactNode}) {
   return <span className={'status-pill status-'+tone}><StatusDot tone={tone}/>{children}</span>
 }
-export function Disclosure({title,children,defaultOpen=false}:{title:string;children:ReactNode;defaultOpen?:boolean}) {
-  return <details className="disclosure" open={defaultOpen || undefined}>
+export function Disclosure({title,children,defaultOpen=false,onOpen}:{title:string;children:ReactNode;defaultOpen?:boolean;onOpen?:(open:boolean)=>void}) {
+  return <details className="disclosure" open={defaultOpen || undefined} onToggle={onOpen && (event=>onOpen(event.currentTarget.open))}>
     <summary><ChevronRight/>{title}</summary><div className="disclosure-content">{children}</div>
   </details>
 }

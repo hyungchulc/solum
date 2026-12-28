@@ -224,7 +224,7 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings,
         <Group title={t('Memory')}>
           {field('memory','activeSystem','Active memory system',[...new Set([...data.memoryStatuses.map(status=>status.kind),settings.memory.activeSystem])].map(kind=>({value:kind,label:memoryNames[kind]})))}
           {field('memory','autoIndexCaptures','Auto-index captures',undefined,'Off keeps imported captures as records only.')}
-          {field('memory','timelineWindowDays','Timeline window (days)')}
+          {field('memory','timelineWindowDays','Timeline window (days)',undefined,'How far the timeline in Memory goes back.')}
         </Group>
         <Group title={t('Search')} hint={t('A weight of 0 leaves that signal out.')}>
           {field('memory','retrievalMode','Search method',options([['hybrid','Combined'],['keyword','Words'],['vector','Meaning'],['hierarchy','Memory layers']]))}

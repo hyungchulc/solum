@@ -8,6 +8,7 @@ import type {
   ExecutionGateDecision, MemoryAdapter, MemoryAdapterStatus, MemoryApproval, MemoryExportEntry, MemoryLayer,
   MemoryHitScores, MemoryProposal, MemorySearchHit, MemorySystemKind, MemoryTimelineEntry, ProvenanceTag,
 } from "../types.js";
+import { isDay, Newest } from "./newest.js";
 
 const READ_AT_ONCE = 32;
 
@@ -227,7 +228,9 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
 
   async timeline(options: Parameters<MemoryAdapter["timeline"]>[0] = {}): Promise<MemoryTimelineEntry[]> {
     const entries: MemoryTimelineEntry[] = [];
+    const newest = options.newest ? new Newest(Math.max(0, options.limit ?? Infinity)) : undefined;
     for (const path of await this.pages()) {
+      if (options.signal?.aborted) break;
       const text = await this.load(path);
       if (text === null) continue;
       const title = titleOf(path, text);
@@ -236,7 +239,10 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
         if (options.until && date > options.until.slice(0, 10)) return;
         if (options.subject && ![title, path, excerpt].join(" ").toLowerCase()
             .includes(options.subject.toLowerCase())) return;
-        entries.push({ date, title, path, layer: this.checkPage(path), excerpt: excerpt.slice(0, 280) });
+        if (!isDay(date)) return;
+        const entry = { date, title, path, layer: this.checkPage(path), excerpt: excerpt.slice(0, 280) };
+        if (newest) newest.add(entry);
+        else entries.push(entry);
       };
       const fileDate = basename(path).match(dayPattern)?.[0];
       if (fileDate) add(fileDate, text.trim());
@@ -245,6 +251,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
         if (date && (date !== fileDate || !line.startsWith("# "))) add(date, line.trim());
       }
     }
+    if (newest) return newest.list();
     return entries.sort((a, b) => a.date.localeCompare(b.date)).slice(0, Math.max(0, options.limit ?? entries.length));
   }
 

@@ -3,12 +3,13 @@ import { ArrowRightLeft, BookOpen, Check, FolderOpen, Plug, RefreshCw, Search, T
 import { api, type MemoryHitScores, type MemorySearchHit, type MemorySystemKind } from '../api'
 import { useI18n, type MessageKey } from '../i18n'
 import { DirectiveWarning } from './DirectiveWarning'
+import { layers } from './memoryLayers'
+import { MemoryTimeline } from './MemoryTimeline'
 import { Disclosure, EmptyState, MetricWidget, SegmentedControl, StatusPill, errorMessage, memoryNames, stamp, useAction, type ViewProps } from './ui'
 
 type Notice = {key: MessageKey; params: Record<string,string|number>}
 
 const isPlugin = (kind:MemorySystemKind) => kind.startsWith('custom:')
-const layers = {'xltm':'Lasting','ltm':'Long term','mtm':'Medium term','stm':'Short term','daily':'Daily','wiki':'Wiki'} satisfies Record<MemorySearchHit['layer'],MessageKey>
 const parts = [['keyword','Words'],['vector','Meaning'],['hierarchy','Names and links'],['rerank','Words close together']] as const satisfies readonly (readonly [keyof MemoryHitScores,MessageKey])[]
 
 function Score({hit}:{hit:MemorySearchHit}) {
@@ -176,6 +177,7 @@ export function MemoryView({data,refresh}:ViewProps) {
       {error && <p role="alert">{error}</p>}
       {message && <p className="text-accent" role="status">{t(message.key,message.params)}</p>}
       <MemorySearch key={active+current?.rootDir+current?.currentRevision} name={nameOf(active)}/>
+      {current && <MemoryTimeline memory={current} refresh={refresh} days={data.settings.memory.timelineWindowDays}/>}
       <section className="card">
         <h2>{t('Waiting for your approval')} <span className="chip">{pending.length}</span></h2>
         {!pending.length && <EmptyState icon={<Check/>} title={t('All caught up')} description={t('New memory proposals will appear here for your approval.')}/>}

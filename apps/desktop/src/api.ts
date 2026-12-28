@@ -1,6 +1,6 @@
 import type {
   AgentServiceInfo, AttachmentMeta, ChannelAdapterInfo, ExclusionRules, ExecutionGateDecision,
-  LiveDashboardSpec, MemoryAdapterStatus, MemoryProposal, MemorySearchHit, MemorySystemKind,
+  LiveDashboardSpec, MemoryAdapterStatus, MemoryProposal, MemorySearchHit, MemorySystemKind, MemoryTimelineEntry,
   ModelProviderInfo, OneDbRecord, ExecutionGateRequest, RepriseMigrationReport,
   SolumSettings, SettingsPatch, SettingsSection, SchedulerJob, SchedulerRunRecord
 } from '../../../packages/core/src/types'
@@ -76,6 +76,12 @@ interface Reply {
   conversation:Conversation
   generatedDashboard?:LiveDashboardSpec
   evaluatedDashboard?:EvaluatedDashboard | null
+}
+
+/** Newest first. `truncated` when there are more than were asked for. */
+export interface RecentMemory {
+  system:MemorySystemKind; instance:string; revision:string; readAt:string
+  changed:boolean; incomplete:boolean; truncated:boolean; entries:MemoryTimelineEntry[]
 }
 
 export const endpoint = 'http://127.0.0.1:47821'
@@ -177,6 +183,9 @@ export const api = {
     post<{channel:ChannelAdapterInfo}>('channels/'+channel,{...login,chat,people,names}),
   switchChannel:(channel:ChannelAdapterInfo['id'],enabled:boolean) => request<{channel:ChannelAdapterInfo}>('channels/'+channel,'PATCH',{enabled}),
   disconnectChannel:(channel:ChannelAdapterInfo['id']) => request<{disconnected:string}>('channels/'+channel,'DELETE'),
+  /** Of one connection of a memory only. Both days are part of it. It can start the program of a connected memory. */
+  recentMemory: (range:{instance:string;since:string;until:string},signal?:AbortSignal) =>
+    request<RecentMemory>('memory/recent?'+new URLSearchParams(range),'GET',undefined,signal,ASKED),
   switchMemory:(kind:MemorySystemKind) => post<MemorySelection>('memory/switch',{kind}),
   connect:(kind:MemorySystemKind,dirPath:string) => post<MemorySelection>('memory/connect',{kind,dirPath}),
   /** Runs the code of the plugin. `reload` names one that was added before, and solumd refuses if it now comes from another folder. */

@@ -391,7 +391,58 @@ describe("memory", () => {
       totalLines: 3, revision: commit.revisionId,
     });
     expect((await ok("GET", "/api/memory/timeline")).entries.length).toBeGreaterThan(0);
+    const { kind, rootDir } = ctx.memoryHub.active, asked = { "X-Solum-Request": "1" };
+    const instanceOf = async () => (await ok("GET", "/api/bootstrap")).memoryStatuses.find((status: { kind: string }) => status.kind === kind).instance;
+    const instance = await instanceOf();
+    const recent = (more: Record<string, string> = {}, headers: Record<string, string> = asked) =>
+      call("GET", "/api/memory/recent?" + new URLSearchParams({ since: "2091-01-01", until: "2099-12-31", instance, ...more }), undefined, headers);
+    await writeFile(path.join(rootDir, "05-daily", "2098-01-01.md"), "# Later\n- 2098-01-02 one more");
+    expect((await recent({}, {})).status).toBe(403);
+    expect((await recent({ limit: "1" })).data).toMatchObject({ system: kind, instance, changed: false, incomplete: false, truncated: true, entries: [{ date: "2098-01-02" }] });
+    expect((await recent({ instance: "another" })).status).toBe(409);
+    expect((await recent({ since: "2098-02-31" })).status).toBe(400);
+    expect((await recent({ since: "2001-01-01" })).status).toBe(400);
+    // The memory changes, or another connection takes its place, while it is read.
+    const meanwhile = (what: () => Promise<unknown>) => {
+      const memory = ctx.memoryHub.active, timeline = memory.timeline.bind(memory);
+      vi.spyOn(memory, "timeline").mockImplementationOnce(async (options) => { const entries = await timeline(options); await what(); return entries; });
+    };
+    meanwhile(() => ok("POST", "/api/memory/propose", { path: "05-daily/2098-01-01.md", layer: "daily", content: "more" }));
+    expect((await recent()).data).toMatchObject({ changed: true });
+    meanwhile(() => ctx.memoryHub.useFolder(kind, rootDir));
+    expect((await recent()).status).toBe(409);
+    expect(await instanceOf()).not.toBe(instance);
+    await rm(path.join(rootDir, "05-daily", "2098-01-01.md"));
+    await ctx.memoryHub.markUnavailable(kind, "/gone");
+    expect(await recent({ instance: await instanceOf() })).toMatchObject({ status: 409, data: { error: expect.stringContaining("/gone") } });
+    await ctx.memoryHub.useFolder(kind, rootDir);
     expect((await call("POST", "/api/memory/commit", { proposalId: proposal.id })).status).toBe(409);
+  });
+
+  it("never pairs the folder of one connection with the id of the next", async () => {
+    const { kind } = ctx.memoryHub.active, other = path.join(workspaceDir, "other-forest");
+    await mkdir(path.join(other, "02-ltm"), { recursive: true });
+    const old = ctx.memoryHub.active, status = old.status.bind(old);
+    // The old connection has given its status when another folder takes its place.
+    vi.spyOn(old, "status").mockImplementationOnce(async () => {
+      const found = await status();
+      await ctx.memoryHub.useFolder(kind, other);
+      return found;
+    });
+    const { memoryStatuses } = await ok("GET", "/api/bootstrap");
+    expect(memoryStatuses.find((found: { kind: string }) => found.kind === kind)).toMatchObject({ rootDir: other, instance: ctx.memoryHub.instance(kind) });
+    // One that is never at rest gives no mixed answer either.
+    const restless = () => {
+      const memory = ctx.memoryHub.active, give = memory.status.bind(memory);
+      vi.spyOn(memory, "status").mockImplementation(async () => {
+        const found = await give();
+        await ctx.memoryHub.useFolder(kind, other);
+        restless();
+        return found;
+      });
+    };
+    restless();
+    expect((await call("GET", "/api/bootstrap")).status).toBe(409);
   });
 
   it("commits every queued proposal and marks only a changed page as stale", async () => {
@@ -867,7 +918,7 @@ describe("settings", () => {
     const before = await ok("GET", "/api/settings");
     for (const [patch, reason] of [
       [{ appearance: { theme: "dark", accent: "teal" } }, "appearance.accent must be one of"],
-      [{ appearance: { theme: "dark" }, memory: { timelineWindowDays: 3 } }, "memory.timelineWindowDays cannot be changed yet"],
+      [{ appearance: { theme: "dark" }, connections: { tailscaleBridgeEnabled: true } }, "connections.tailscaleBridgeEnabled cannot be changed yet"],
       [{ models: { claudeAuthMode: "oauth" } }, "Unknown setting"],
     ] as const) {
       expect(await call("PATCH", "/api/settings", patch)).toMatchObject({ status: 400, data: { error: expect.stringContaining(reason) } });

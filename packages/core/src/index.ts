@@ -20,6 +20,7 @@ export * from "./memory/vectors.js";
 export * from "./memory/llmWiki.js";
 export * from "./memory/agentForest.js";
 export * from "./memory/memoryHub.js";
+export { isDay } from "./memory/newest.js";
 export * from "./scheduler/scheduler.js";
 export * from "./notices.js";
 export * from "./scheduler/cron.js";
