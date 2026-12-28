@@ -1,0 +1,27 @@
+{
+  "name": "solum",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Solum — Local-first open-source Agent OS desktop workspace",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter @solum/daemon --filter @solum/desktop dev",
+    "dev:daemon": "pnpm --filter @solum/daemon dev",
+    "dev:ui": "pnpm --filter @solum/desktop dev",
+    "build": "pnpm -r build",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck",
+    "tauri:dev": "pnpm --filter @solum/desktop tauri:dev",
+    "tauri:build": "pnpm --filter @solum/desktop tauri:build"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.2",
+    "tsx": "^4.19.3",
+    "vitest": "^3.1.1",
+    "@types/node": "^22.13.10"
+  }
+}

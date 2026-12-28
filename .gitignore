@@ -1,0 +1,11 @@
+node_modules/
+dist/
+build/
+.vite/
+*.tsbuildinfo
+.solum-data/
+.env
+.env.local
+apps/desktop/src-tauri/target/
+*.log
+.DS_Store

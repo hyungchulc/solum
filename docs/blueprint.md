@@ -1,0 +1,126 @@
+# Solum Engineering Blueprint
+
+Date: 2026-12-28 (KST)
+Status: Authoritative v2
+
+## 1. Architecture Overview
+
+```mermaid
+flowchart TB
+  subgraph UI["Solum Desktop Shell (Tauri v2 + React/Vite/Tailwind)"]
+    Chat["Home Chat + Drag & Drop + Live Dashboard"]
+    OneDBView["One DB (Table / Calendar / Board / Dashboard)"]
+    MemUI["Memory Hub (Forest / LLM Wiki / Migrate)"]
+    SchedUI["Unified Scheduler & Evals"]
+    ConnUI["Connections (Channels / Grok Bot / Muse / Pickle / Reprise)"]
+    SecUI["Privacy & Provenance Gate"]
+  end
+
+  subgraph Daemon["solumd (Local HTTP + SSE + MCP JSON-RPC 2.0)"]
+    API["REST + Drag-and-Drop Upload API"]
+    MCP["MCP Server (/mcp + stdio)"]
+    Gate["Provenance Execution Gate"]
+    Filter["Pre-Ingest Exclude Filter"]
+    Router["Model Router (Claude / Codex / Grok / Gemini / Ollama / Local)"]
+    Sched["Unified Scheduler (Single Owner + Nightly + Evals)"]
+  end
+
+  subgraph Storage["Local-First Storage (~/.solum)"]
+    SQLite["SQLite WAL (One DB + Attachments + Runs + Audit)"]
+    Forest["Memory Forest (01-xltm .. 05-daily)"]
+    Wiki["LLM Wiki (index.md, entities/, topics/, log.md)"]
+    Uploads["Attachments Store"]
+  end
+
+  UI --> API
+  GrokBot["Grok Bot / External MCP Clients"] --> MCP
+  API --> Gate
+  MCP --> Gate
+  Filter --> SQLite
+  Gate --> SQLite
+  Gate --> Forest
+  Gate --> Wiki
+  Sched --> Gate
+  Router --> API
+```
+
+## 2. Repository Layout
+
+```text
+solum/
+├── docs/
+│   ├── design.md
+│   ├── blueprint.md
+│   └── decisions.md
+├── packages/
+│   ├── core/                 # @solum/core: One DB, Memory Adapters, Security Gate, Scheduler, Reprise, Adapters
+│   └── daemon/               # @solum/daemon: HTTP API, File Upload, MCP JSON-RPC 2.0 Server
+├── apps/
+│   └── desktop/              # React + Vite + Tailwind UI + Tauri v2 Rust shell (src-tauri/)
+├── screenshots/              # Verified screenshots of the running UI
+├── package.json
+├── pnpm-workspace.yaml
+└── README.md
+```
+
+## 3. Core Contracts
+
+### 3.1 Provenance Execution Gate (`packages/core/src/security/provenanceGate.ts`)
+- Every input carries a `ProvenanceTag`:
+  - **Trusted**: `user_direct`, `approved_plan` (must carry explicit `approvalId` bound to exact action + target).
+  - **Untrusted (Data Only)**: `web`, `mail`, `message`, `notification`, `ocr`, `file`, `tool_output`, `agent_service`.
+- Every protected action (`send_message`, `send_email`, `http_post`, `shell_exec`, `delete_record`, `memory_commit_upper`, `vm_command`, `agent_service_call`) passes through `evaluateExecutionGate(request)`.
+- Default-deny: any untrusted provenance is rejected and logged to the security audit table, regardless of payload text.
+
+### 3.2 Pre-Ingest Exclusion Filter (`packages/core/src/security/ingestFilter.ts`)
+- Runs before Reprise capture, notification ingest, or attachment indexing.
+- Evaluates `excludeApps` (bundle ID / process / app name patterns) and `excludeNotifications` (app + title/body keyword patterns). Blocked items are dropped before persistence.
+
+### 3.3 One Database (`packages/core/src/db/oneDb.ts`)
+- Uses Node 24's built-in `node:sqlite` (`DatabaseSync`) in WAL mode—zero native C++ build friction across macOS, Linux, and Windows.
+- Tables: `records`, `attachments`, `dashboards`, `scheduler_jobs`, `scheduler_runs`, `security_audit`, `settings`.
+- Declarative live dashboards store widget definitions (`kpi`, `status_bar`, `record_list`, `timeline`) evaluated dynamically against One-DB queries.
+
+### 3.4 Pluggable Memory Contract (`packages/core/src/memory/`)
+All adapters implement `MemoryAdapter`:
+- `search(query, options)`
+- `read(path, lineStart?, lineEnd?)`
+- `timeline(options)`
+- `proposeWrite(input)` (requires `baseRevision`, `authorModel`, `provenance`, `evidenceRefs`)
+- `commitWrite(proposalId, actor)` (auto-commit for STM/Daily; owner approval required for LTM/XLTM/Rules)
+- `rollback(revisionId, actor)`
+- `exportEntries()` / `importEntries()` (enables lossless migration between Memory Forest, LLM Wiki, and future adapters)
+
+Implementations in v1:
+1. **MemoryForestAdapter** (default): Hierarchical markdown (`01-xltm`, `02-ltm`, `03-mtm`, `04-stm`, `05-daily`) managed automatically behind the UI.
+2. **LlmWikiAdapter**: Karpathy-style markdown wiki (`index.md`, `entities/`, `topics/`, `log.md`) with automatic cross-link index updates.
+
+### 3.5 Unified Scheduler, Nightly Maintenance & Evals (`packages/core/src/scheduler/`)
+- Enforces **one executor owner per job** (`solum_daemon | external_mcp | disabled`) and detects schedule overlaps.
+- Built-in job handlers:
+  - `nightly_maintenance`: Summarizes recent daily notes into MTM/LTM proposals, deduplicates stale records, records maintenance metrics.
+  - `retrieval_eval`: Runs structured retrieval test cases against the active `MemoryHub` and computes Top-1, Top-3, and Hit@5 accuracy.
+  - `answer_eval`: Checks groundedness and provenance-gate compliance on benchmark prompts.
+  - `brief`: Generates daily status digest from One DB + Memory.
+
+### 3.6 Reprise Absorption (`packages/core/src/reprise/`)
+- `migrateRepriseDatabase(sourcePath, oneDb, memoryHub, ingestFilter)`: Reads existing Reprise SQLite or JSONL capture exports, applies `excludeApps` filtering, tags provenance as `ocr`, and imports into One-DB + active memory search index.
+- `RepriseCaptureController`: Clean interface + config for built-in OS screen/audio capture (staged native daemon hook; no separate Reprise app required).
+
+### 3.7 MCP Server (`packages/daemon/src/mcp.ts`)
+- JSON-RPC 2.0 over HTTP (`POST /mcp`) and stdio (`solum-mcp`).
+- Exposes Solum's memory contract, One-DB queries/writes, and scheduler status to Grok Bot, Claude Code, Codex, Cursor, and local models.
+- All mutating MCP calls pass through the Provenance Execution Gate.
+
+### 3.8 External Agent Services & Channels (`packages/core/src/adapters/`)
+- Channels: `TelegramAdapter`, `SlackAdapter`, `WhatsAppAdapter`, `iMessageAdapter` (public API configs + clean adapter contract).
+- Agent Services:
+  - `GrokBotAdapter`: Auto-generates MCP server connection config for Grok Bot + optional Tailscale SSH VM bridge config.
+  - `MetaMuseAdapter`: Personal AI agent bridge interface.
+  - `PickleAdapter`: Phone/errands AI agent adapter (explicitly gated by `user_direct` provenance).
+  - `GenericAgentServiceAdapter`: Standard MCP / HTTP webhook / CLI agent connector.
+
+## 4. Tech Stack Justification
+- **Tauri v2** (`apps/desktop/src-tauri`): Native OS WebView, tiny binary footprint, Rust capability security model.
+- **React 19 + TypeScript + Vite + Tailwind CSS**: Fast iteration for Notion-like views, drag-and-drop, and live dashboards; also runs standalone in browser mode (`pnpm dev`) for zero-friction cross-platform development and CI screenshots.
+- **Node 24 built-in `node:sqlite`**: Zero native compilation issues, full SQLite WAL performance, local single-file portability.
