@@ -344,6 +344,14 @@ function deleteRecord({ ctx, params }: RouteCall) {
 
 /** Without `confirm`, it only says what would be removed. */
 async function cleanStorage({ ctx, body }: RouteCall) {
+  // What the user has seen in the app and said yes to.
+  const receipt = optString(body, "receipt");
+  if (receipt) {
+    const before = reqString(body, "before");
+    if (optBoolean(body, "confirm") !== true) throw new InputError("confirm must be true to remove the captures of a plan.");
+    authorizeUserAction(ctx, "delete_record", `the captures of a plan from before ${before}`);
+    return { removed: true, ...(await new CaptureStorage(ctx.db).cleanPlanned(before, receipt)) };
+  }
   const { olderThanDays } = body;
   if (typeof olderThanDays !== "number") throw new InputError("olderThanDays must be a number.");
   const storage = new CaptureStorage(ctx.db);

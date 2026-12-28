@@ -89,7 +89,7 @@ solum/
 
 ### 3.3.0 Captures and storage (`packages/core/src/db/storage.ts`)
 - `GET /api/storage` says what captures take, by app and month, and what the workspace takes on disk.
-- Captures are kept forever unless the user sets `advanced.dataRetentionDays`. Then the nightly job removes older ones, and an import leaves out what is already too old. `POST /api/storage/clean` does it once, and without `confirm` only says what it would remove.
+- Captures are kept forever unless the user sets `advanced.dataRetentionDays`. Then the nightly job removes older ones, and an import leaves out what is already too old. `POST /api/storage/clean` does it once, and without `confirm` only says what it would remove. That plan has a `receipt`: with `before`, `receipt` and `confirm`, exactly the captures of the plan are removed, or none when they have changed. With `olderThanDays` and `confirm`, it goes by the age alone at that moment.
 - A bookmarked capture is never removed by age, and neither is one with a status other than inbox or archived. Each batch checks that in the same step as it removes, so a bookmark set meanwhile counts.
 - Removing a capture takes its files, its index entries and its saved search hits with it, and the space goes back to the disk. A file that cannot be removed is remembered and tried again. The page that an import made for it in memory stays, because pages follow the memory's own rules.
 

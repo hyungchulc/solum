@@ -61,6 +61,16 @@ describe('Rules',()=>{
     expect(screen.getByText('claude {"global":"Be exact."}')).toBeTruthy()
     write('Be exact!');expect(screen.queryByText(/^claude \{/)).toBeNull()
   })
+  it('drops a preview when the rules changed in another window, also one on its way',async()=>{
+    const {rerender}=await open();fireEvent.click(screen.getByRole('radio',{name:/^Claude/}));write('Use lists.')
+    await click('Show');expect(screen.getByText(/^claude \{/)).toBeTruthy()
+    rerender(view(false));rerender(view());await act(async()=>{});expect(screen.getByText(/^claude \{/)).toBeTruthy()
+    stored.push(version(3,'global','Be careful.'));rerender(view(false));rerender(view())
+    await waitFor(()=>expect(screen.queryByText(/^claude \{/)).toBeNull());expect(box().value).toBe('Use lists.')
+    let finish=(_:{prompt:string})=>{};vi.mocked(api.previewRules).mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}))
+    await click('Show');stored.push(version(4,'global','Be quick.'));rerender(view());await waitFor(()=>expect(api.rules).toHaveBeenCalledTimes(5))
+    await act(async()=>finish({prompt:'too late'}));expect(screen.queryByText('too late')).toBeNull()
+  })
   it('restores a version, but not over changes',async()=>{
     await open();const restore=()=>button(/^Restore the version of/)
     write('Be exact.');expect(restore().disabled).toBe(true)
@@ -76,7 +86,7 @@ describe('Rules',()=>{
 
 describe('Storage of captures',()=>{
   const audit:StorageAudit={captures:1200,textBytes:3_400_000,bookmarked:3,oldest:'2025-01-02T10:00:00Z',newest:'2026-12-02T10:00:00Z',apps:[{app:'Safari',captures:1000,textBytes:3_000_000},{app:'',captures:200,textBytes:400_000}],months:[],disk:[{name:'solum.db',bytes:9_000_000}]}
-  const plan={captures:40,textBytes:5000,before:'2026-09-29T10:00:00Z',kept:2,memoryPages:7}
+  const plan={captures:40,textBytes:5000,before:'2026-09-29T10:00:00Z',kept:2,memoryPages:7,receipt:'r1'}
   it('removes nothing before the user has seen what goes and confirmed that same number of days',async()=>{
     vi.spyOn(api,'storage').mockResolvedValue(audit)
     vi.spyOn(api,'planCleanup').mockResolvedValue(plan)
@@ -86,9 +96,12 @@ describe('Storage of captures',()=>{
     expect(within(screen.getByRole('list')).getByText('Unknown app')).toBeTruthy()
     await click('Check');expect(screen.getByText(/This removes 40 captures from before Sep 29, 2026 for good/)).toBeTruthy();expect(clean).not.toHaveBeenCalled()
     const days=screen.getByRole('spinbutton');fireEvent.change(days,{target:{value:'30'}});expect(screen.queryByRole('button',{name:'Remove for good'})).toBeNull()
-    fireEvent.change(days,{target:{value:'0'}});expect(button('Check').disabled).toBe(true)
-    fireEvent.change(days,{target:{value:'30'}});await click('Check');await click('Remove for good')
-    expect(clean).toHaveBeenCalledExactlyOnceWith(30);expect(removed).toHaveBeenCalledOnce()
+    for(const wrong of ['0','36501','1.5','']){fireEvent.change(days,{target:{value:wrong}});expect(button('Check').disabled).toBe(true)}
+    fireEvent.change(days,{target:{value:'30'}});clean.mockRejectedValueOnce(new Error('Stale plan: the captures have changed since you checked.'))
+    await click('Check');await click('Remove for good');expect(screen.getByRole('alert').textContent).toContain('Stale plan')
+    expect(screen.queryByRole('button',{name:'Remove for good'})).toBeNull();expect(removed).not.toHaveBeenCalled()
+    await click('Check');await click('Remove for good')
+    expect(clean).toHaveBeenLastCalledWith(plan);expect(removed).toHaveBeenCalledOnce()
     expect(screen.getByText(/Removed captures: 40. The database is 2 MB smaller. Files that could not be removed yet: 1/)).toBeTruthy()
   })
   it('writes sizes in words people use',()=>{
