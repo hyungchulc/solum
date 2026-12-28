@@ -502,7 +502,8 @@ describe("a library of Reprise", () => {
     expect(ctx.db.listRecords({ type: "capture" }).some(({ body }) => body === "A heron")).toBe(true);
   });
 
-  it("goes on with an import when nobody waits for it, one at a time, and stops when told to or at the end", async () => {
+  // Each file is synced to the disk before it counts, which takes a while on some.
+  it("goes on with an import when nobody waits for it, one at a time, and stops when told to or at the end", { timeout: 60_000 }, async () => {
     const folder = await mkdtemp(path.join(os.tmpdir(), "solum-reprise-"));
     try {
       await mkdir(path.join(folder, "captures"));
@@ -616,7 +617,7 @@ async function importLibrary(request: object) {
     const { import: state } = await ok("GET", "/api/reprise/import");
     if (state.running) throw new Error("It is still running.");
     return state;
-  }, { timeout: 10_000, interval: 5 });
+  }, { timeout: 40_000, interval: 5 });
 }
 
 describe("memory", () => {
