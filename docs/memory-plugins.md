@@ -28,6 +28,22 @@ Paths look like `02-ltm/travel.md`. Pages under `01-xltm`, `02-ltm`, `03-mtm`, `
 
 If your plugin works with data outside `dataDir`, read its own settings from a file in the plugin's folder.
 
+## Use an existing Markdown notes folder
+
+[`examples/memory-plugin-markdown`](../examples/memory-plugin-markdown) is a ready-made plugin that treats a folder of Markdown files (Obsidian, Logseq, git notes, …) as Solum pages. Copy the folder, then set `"folder"` in its `config.json` to the absolute path of your notes folder. Leave `"folder"` empty to keep pages in Solum's own workspace data folder instead.
+
+- Only `.md` files inside the folder are pages; paths are relative to the folder and become layer folders (`02-ltm/…`) or wiki pages like any other memory.
+- Files and folders whose name starts with `.`, such as `.git` or `.obsidian`, and symbolic links are never pages: they are not listed, read, written or removed. A page path that would leave the folder is refused.
+- The folder has to exist. If it is missing, or `config.json` cannot be read, the memory says so and does nothing, so a typing mistake or a disk that is not connected never looks like an empty memory.
+- A note is written to a temporary file beside it, which then takes its place, so other apps never see half a note. The access of that file is settled before any text goes in.
+- A new note gets the mode 0600, which is for you only, and with it the access rules that its folder passes on to new files (an inherited ACL on macOS or Linux, the usual rules on Windows). So in a folder that is shared that way, others can open new notes too.
+- A note that was there keeps its owner, group and mode. If it has access rules beyond those (an ACL) that the new file would not have too, the note is not changed and the call fails. On the Mac, rules that both get from the folder are fine. On Linux any ACL counts, because it can't be compared there. On Windows this is not checked: a note that is written has the rules of its folder afterwards, so don't use the plugin for notes with rules of their own.
+- A note that is read-only or not UTF-8 text is not changed. Other things that are tied to the old file, such as a hard link or a Finder tag, do not carry over.
+- The new text is on the disk before it takes its place, so a crash leaves either the old note or the new one. Where the system can't store the folder at once, that can be the old one shortly after a write.
+- A name with a backslash in it, which macOS and Linux allow, is not listed, because it is no page path on every system.
+- These checks look at the folder just before each step. They keep Solum's own paths inside, but they are no protection against another program that swaps a folder for a link at that same moment. Use a folder that only you and programs you trust can change.
+- The folder is read and written in place: Solum's proposals, approvals and revisions are kept in the workspace, so edits to your files are seen directly. Run `solum-memory-check` against an empty folder (or with the default empty config) because the check expects a new, empty store.
+
 ## Check it
 
 ```sh
