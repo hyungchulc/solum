@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { BarChart3, CalendarClock, Database, House, LoaderCircle, PanelLeft, PanelRight, Plug, RefreshCw, ScrollText, Search, Settings2, ShieldCheck, Trees } from 'lucide-react'
-import { api, endpoint, type Bootstrap, type SolumSettings, type SettingsSection } from './api'
+import { api, timelineShell, endpoint, type Bootstrap, type SolumSettings, type SettingsSection } from './api'
 import { accentColors, useTheme } from './theme'
 import { Disclosure, Mark, MetricWidget, SegmentedControl, StatusDot, errorMessage, memoryNames } from './components/ui'
 import { HomeView } from './components/HomeView'
@@ -14,6 +14,8 @@ import { SecurityView } from './components/SecurityView'
 import { OnboardingModal } from './components/OnboardingModal'
 import { SettingsModal, settingsTabFromUrl, syncSettingsPresentation } from './components/SettingsModal'
 import { formatCurrency, useI18n, type MessageKey } from './i18n'
+import { TimelineOverlay, TIMELINE_TOGGLE_EVENT, isMac } from './components/TimelineOverlay'
+import { matchesShortcut } from '../../../packages/core/src/timeline/timeline'
 
 const UsageView = lazy(() => import('./components/UsageView').then(module => ({ default: module.UsageView })))
 
@@ -33,6 +35,8 @@ type Page = typeof navigation[number]['label']
 /** Below these widths, a panel lies over the content instead of beside it. The same as in index.css. */
 const overlays = { sidebar: '(max-width: 640px)', inspector: '(max-width: 900px)' }
 const over = (panel: keyof typeof overlays) => window.matchMedia(overlays[panel]).matches
+
+const DEFAULT_TIMELINE_SHORTCUT = 'CommandOrControl+Shift+Space'
 
 export default function App() {
   const {t,locale} = useI18n()
@@ -55,6 +59,10 @@ export default function App() {
   const settingsRef = useRef<SolumSettings | undefined>(undefined)
   const workspace = useRef('')
   const macOverlay = /Mac/.test(navigator.platform) && '__TAURI_INTERNALS__' in window
+  const [timelineOpen,setTimelineOpen] = useState(false)
+  const timelineShortcut = useRef(DEFAULT_TIMELINE_SHORTCUT)
+  const nativeShortcut = useRef(false)
+  const [timelineError, setTimelineError] = useState('')
   const openInspector = useCallback(()=>setInspectorOpen(true),[])
 
   const refresh = useCallback(async () => {
@@ -69,6 +77,7 @@ export default function App() {
         workspace.current = state.workspaceDir
         settingsRef.current = state.settings
         syncSettingsPresentation(state.settings)
+        timelineShortcut.current = state.settings.general.globalShortcut
         if (!loaded.current) {
           loaded.current = true
           setPage(state.settings.general.defaultLandingView)
@@ -101,6 +110,9 @@ export default function App() {
   },[])
   useEffect(()=>{
     const onKey = (event:KeyboardEvent) => {
+      if(!nativeShortcut.current && !event.defaultPrevented && matchesShortcut(event, timelineShortcut.current, isMac())) {
+        event.preventDefault(); setTimelineOpen(value=>!value); return
+      }
       if(event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey && !event.repeat && (event.key===',' || event.code==='Comma')) {
         event.preventDefault(); setSettingsTab(value=>value ? undefined : 'general'); return
       }
@@ -114,7 +126,24 @@ export default function App() {
     return ()=>window.removeEventListener('keydown',onKey)
   },[])
 
+  useEffect(()=>{
+    const toggle = () => { if (!document.querySelector('.shortcut-button[aria-pressed="true"]')) setTimelineOpen(value=>!value) }
+    window.addEventListener(TIMELINE_TOGGLE_EVENT, toggle)
+    return () => window.removeEventListener(TIMELINE_TOGGLE_EVENT, toggle)
+  },[])
+  useEffect(() => {
+    if (!data) return
+    let live = true
+    timelineShell('set_timeline_shortcut', { shortcut: data.settings.general.globalShortcut }).then(() => {
+      if (live) { nativeShortcut.current = '__TAURI_INTERNALS__' in window; setTimelineError('') }
+    }).catch(failure => { if (live) { nativeShortcut.current = false; setTimelineError(errorMessage(failure)) } })
+    return () => { live = false }
+  }, [data?.settings.general.globalShortcut])
+  useEffect(() => {
+    void timelineShell('set_timeline_visible', { open: timelineOpen }).catch(failure => setTimelineError(errorMessage(failure)))
+  }, [timelineOpen])
   function applySettings(settings: SolumSettings) {
+    timelineShortcut.current = settings.general.globalShortcut
     const previousSettings = settingsRef.current
     settingsRef.current = settings
     // The limit, the reset day and the warning mark all change what the budget shows.
@@ -209,6 +238,7 @@ export default function App() {
       </header>
       <div className="workspace-body">
         <main className="content-canvas" aria-label={t(page)}>
+          {timelineError && <div className="refresh-error" role="alert">{t('Timeline shortcut unavailable.')} {timelineError}</div>}
           {error && <div className="refresh-error" role="alert">{t('Couldn’t refresh workspace.')} {error}<button className="btn" onClick={refresh}>{t('Retry')}</button></div>}
           <HomeView key={data.workspaceDir} {...props} visible={page==='Home'} picked={picked} defaultModel={defaultModel} selectModel={setPicked}/>
           <SearchView key={'search '+data.workspaceDir} {...props} visible={page==='Search'} defaultModel={defaultModel}/>
@@ -231,6 +261,7 @@ export default function App() {
       </div>
     </div>
     {settingsTab && <SettingsModal data={data} initialTab={settingsTab} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh}/>}
+    <TimelineOverlay key={data.workspaceDir} shortcut={data.settings.general.globalShortcut} open={timelineOpen} close={()=>setTimelineOpen(false)}/>
     {setup && <OnboardingModal {...props} defaultModel={defaultModel} close={()=>setSetup(false)}/>}
   </div>
 }

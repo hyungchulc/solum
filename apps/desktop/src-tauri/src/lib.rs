@@ -1,4 +1,6 @@
 use serde::Serialize;
+#[cfg(desktop)]
+mod timeline_shortcut;
 
 const DAEMON_URL: &str = "http://127.0.0.1:47821";
 
@@ -39,10 +41,17 @@ fn default_workspace_dir() -> String {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(desktop)]
+    let builder = builder
+        .manage(timeline_shortcut::ShortcutState::default())
+        .setup(timeline_shortcut::setup);
+    builder
         .invoke_handler(tauri::generate_handler![
             get_runtime_info,
-            default_workspace_dir
+            default_workspace_dir,
+            timeline_shortcut::set_timeline_shortcut,
+            timeline_shortcut::set_timeline_visible
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

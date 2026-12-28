@@ -103,3 +103,14 @@ describe("settings", () => {
     expect(settingPaths(defaults).filter(isAgentWritable)).toEqual(Object.keys(defaults.appearance).map((field) => `appearance.${field}`));
   });
 });
+
+it("activates and persists the validated timeline shortcut in SQLite across reopening", () => {
+  expect(STAGED_SETTINGS.has("general.globalShortcut")).toBe(false);
+  updateSettings(db, { general: { globalShortcut: "Control+Alt+T" } });
+  expect(db.getSetting("general.globalShortcut")).toBe("Control+Alt+T");
+  db.close(); db = new OneDb({ workspaceDir: dir });
+  expect(getSettings(db).general.globalShortcut).toBe("Control+Alt+T");
+  expect(() => updateSettings(db, { general: { globalShortcut: "Ctrl++" }, appearance: { theme: "dark" } })).toThrow();
+  expect(getSettings(db).general.globalShortcut).toBe("Control+Alt+T");
+  expect(getSettings(db).appearance.theme).toBe(defaults.appearance.theme);
+});

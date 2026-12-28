@@ -14,6 +14,7 @@ import type { Routing } from '../../../packages/core/src/models/routing'
 import type { SignInCheck } from '../../../packages/core/src/models/providers'
 import type { BudgetStatus, ModelCall, ModelUsageTotal } from '../../../packages/core/src/models/usage'
 import type { RepriseCaptureStatus } from '../../../packages/core/src/reprise/repriseCapture'
+import type { Timeline } from '../../../packages/core/src/timeline/timeline'
 
 export type * from '../../../packages/core/src/types'
 export type { CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
@@ -64,6 +65,12 @@ interface Reply {
   contextSnippets:string[]
   generatedDashboard?:LiveDashboardSpec
   evaluatedDashboard?:EvaluatedDashboard | null
+}
+
+/** Native shell commands are absent in the browser preview. */
+export function timelineShell(command: 'set_timeline_shortcut' | 'set_timeline_visible', args: { shortcut: string } | { open: boolean }): Promise<unknown> {
+  const shell = (window as unknown as { __TAURI_INTERNALS__?: { invoke: (command: string, args: unknown) => Promise<unknown> } }).__TAURI_INTERNALS__
+  return shell?.invoke(command, args) ?? Promise.resolve()
 }
 
 export const endpoint = 'http://127.0.0.1:47821'
@@ -140,6 +147,8 @@ export const api = {
   async testGate(input:Omit<ExecutionGateRequest,'actor'|'summary'>) {
     return (await post<{decision:ExecutionGateDecision}>('security/test-gate',input)).decision
   },
+  /** Screen frames and transcript segments in time order, with the shortcut that opens them. */
+  timeline: (signal?:AbortSignal) => request<Timeline & {shortcut:string}>('timeline', 'GET', undefined, signal),
   capture:(enabled:boolean) => post<{status:RepriseCaptureStatus}>('reprise/toggle',{enabled}),
   async importReprise(input:{sourcePath:string}|{sampleJsonl:string}) {
     return (await post<{report:RepriseMigrationReport}>('reprise/migrate',input)).report

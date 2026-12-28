@@ -887,3 +887,36 @@ describe("MCP", () => {
     expect(ctx.db.listAudit()[0]).toMatchObject({ allowed: false, target: "none", actor: "mcp_stdio" });
   });
 });
+
+describe("timeline overlay API", () => {
+  it("serves canonical captures chronologically with compressed gaps and synchronized transcripts", async () => {
+    // Delete only seed captures in this test's temporary workspace.
+    for (const record of ctx.db.listRecords({ type: "capture" })) ctx.db.deleteRecord(record.id);
+    ctx.db.createRecord({ id: "late-frame", type: "capture", provenance: "ocr", title: "Later", body: "Later screen", startAt: "2026-12-29T10:00:00Z", properties: { appName: "Safari" } });
+    ctx.db.createRecord({ id: "early-frame", type: "capture", provenance: "ocr", title: "Earlier", body: "Earlier screen", startAt: "2026-12-28T10:00:00Z", properties: { appName: "Code", bundleId: "com.microsoft.VSCode" } });
+    ctx.db.createRecord({ id: "meeting-words", type: "capture", provenance: "ocr", title: "Meeting", body: "We agreed to ship", startAt: "2026-12-28T10:00:00Z", endAt: "2026-12-28T10:00:20Z", tags: ["meeting"] });
+    const data = await ok("GET", "/api/timeline");
+    expect(data.frames.map((frame: { id: string }) => frame.id)).toEqual(["early-frame", "late-frame"]);
+    expect(data.frames[0]).toMatchObject({ app: "Code", bundleId: "com.microsoft.VSCode", text: "Earlier screen" });
+    expect(data.items.map((item: { kind: string }) => item.kind)).toEqual(["frame", "gap", "frame"]);
+    expect(data.items[1].durationMs).toBe(86400000);
+    expect(data.transcripts[0]).toMatchObject({ text: "We agreed to ship", at: Date.parse("2026-12-28T10:00:00Z"), end: Date.parse("2026-12-28T10:00:20Z") });
+    expect(data.shortcut).toBe("CommandOrControl+Shift+Space");
+  });
+  it("returns an empty timeline without inventing captures or transcripts", async () => {
+    for (const record of ctx.db.listRecords({ type: "capture" })) ctx.db.deleteRecord(record.id);
+    expect(await ok("GET", "/api/timeline")).toEqual({ frames: [], transcripts: [], items: [], shortcut: "CommandOrControl+Shift+Space" });
+  });
+  it("persists general.globalShortcut through PATCH and rejects invalid shortcuts atomically", async () => {
+    const settings = await ok("PATCH", "/api/settings", { general: { globalShortcut: "Control+Alt+T" } });
+    expect(settings.settings.general.globalShortcut).toBe("Control+Alt+T");
+    expect(ctx.db.getSetting("general.globalShortcut")).toBe("Control+Alt+T");
+    expect((await ok("GET", "/api/settings")).settings.general.globalShortcut).toBe("Control+Alt+T");
+    expect((await ok("GET", "/api/timeline")).shortcut).toBe("Control+Alt+T");
+    for (const value of ["", "T", "Ctrl++", "Ctrl+Ctrl+T", "CmdOrCtrl+Control+T", 42]) {
+      expect((await call("PATCH", "/api/settings", { general: { globalShortcut: value }, appearance: { theme: "dark" } })).status).toBe(400);
+    }
+    expect((await ok("GET", "/api/settings")).settings.general.globalShortcut).toBe("Control+Alt+T");
+    expect((await ok("GET", "/api/settings")).settings.appearance.theme).toBe("system");
+  });
+});

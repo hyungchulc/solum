@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, BarChart3, CalendarClock, Cpu, Palette, Plug, ShieldCheck, SlidersHorizontal, Trees, Wrench, X } from 'lucide-react'
-import { api, type Bootstrap, type SettingsPatch, type SettingsSection, type SignInCheck, type SolumSettings, type TaskCategory } from '../api'
+import { api, timelineShell, type Bootstrap, type SettingsPatch, type SettingsSection, type SignInCheck, type SolumSettings, type TaskCategory } from '../api'
 import { SETTING_RANGES, SETTINGS_SECTIONS, STAGED_SETTINGS, mergeSettings } from '../../../../packages/core/src/settings/settings'
 import { accentColors, initializeTheme } from '../theme'
 import { initializeI18n, LANGUAGE_OPTIONS, useI18n, type MessageKey } from '../i18n'
 import { StoragePanel } from './StoragePanel'
+import { ShortcutRecorder } from './ShortcutRecorder'
 import { SegmentedControl, StatusPill, errorMessage, memoryNames } from './ui'
 
 export const settingsTabs = [
@@ -102,11 +103,13 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings,
     try {
       // Throws for a value that solumd would refuse too, such as an unknown time zone.
       const optimistic = mergeSettings(previous, patch)
+      if (patch.general?.globalShortcut) await timelineShell('set_timeline_shortcut', { shortcut: optimistic.general.globalShortcut })
       setSettings(optimistic); syncSettingsPresentation(optimistic)
       const result = await api.updateSettings(patch)
       setSettings(result.settings); syncSettingsPresentation(result.settings); onSettings(result.settings)
       return true
     } catch (failure) {
+      if (patch.general?.globalShortcut) await timelineShell('set_timeline_shortcut', { shortcut: previous.general.globalShortcut }).catch(() => {})
       setSettings(previous); syncSettingsPresentation(previous); setError(errorMessage(failure))
       return false
     } finally { lock.current = false; setBusy(false) }
@@ -151,7 +154,10 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings,
           {field('general', 'launchAtLogin', 'Launch at login')}
         </Group>
         <Group title={t('Shortcuts')}>
-          {field('general', 'globalShortcut', 'Global shortcut')}{field('general', 'quickCaptureShortcut', 'Quick capture shortcut')}
+          <Row label={t('Timeline overlay shortcut')} id="settings-general-globalShortcut" hint={t('Opens or closes the full-screen timeline from anywhere in Solum.')}>
+            <ShortcutRecorder id="settings-general-globalShortcut" label={t('Timeline overlay shortcut')} value={settings.general.globalShortcut} onSave={shortcut => change('general','globalShortcut',shortcut)}/>
+          </Row>
+          {field('general', 'quickCaptureShortcut', 'Quick capture shortcut')}
         </Group>
       </>
       case 'appearance': return <>

@@ -2,6 +2,7 @@ import type { OneDb } from "../db/oneDb.js";
 import { zoneOffset } from "../scheduler/cron.js";
 import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
 import type { ExclusionRules, SettingsPatch, SettingsSection, SolumSettings } from "../types.js";
+import { isValidShortcut } from "../timeline/timeline.js";
 
 // The desktop app imports this file too, so nothing here may need Node at run time.
 
@@ -46,7 +47,7 @@ export const SETTINGS_SECTIONS = Object.keys(DEFAULT_SOLUM_SETTINGS) as Settings
  * The change that makes a setting work takes it off this list.
  */
 export const STAGED_SETTINGS: ReadonlySet<string> = new Set([
-  "general.launchAtLogin", "general.globalShortcut", "general.quickCaptureShortcut",
+  "general.launchAtLogin", "general.quickCaptureShortcut",
   "models.openaiAuthMode",
   "memory.requireApprovalForUpperLayers", "memory.timelineWindowDays",
   "connections.tailscaleBridgeEnabled", "connections.enabledChannels",
@@ -110,6 +111,9 @@ function parse(path: string, value: unknown, fallback: unknown): unknown {
     if (allowed && !allowed.includes(value)) throw new TypeError(`${path} must be one of: ${allowed.join(", ")}.`);
     if (path === "memory.activeSystem" && !/^(memory-forest|llm-wiki|custom:[a-z0-9-]+)$/.test(value)) {
       throw new TypeError(`${path} must be memory-forest, llm-wiki or custom: and the id of a memory plugin.`);
+    }
+    if (path === "general.globalShortcut" && !isValidShortcut(value.trim())) {
+      throw new TypeError(`${path} must be a shortcut with a modifier, such as CommandOrControl+Shift+Space.`);
     }
     if (path === "scheduler.timeZone" && value.trim()) {
       try {
