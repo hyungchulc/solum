@@ -307,6 +307,9 @@ describe("scheduler", () => {
     expect((await ok("POST", "/api/scheduler/brief/toggle", { enabled: false })).job.enabled).toBe(false);
     expect((await call("POST", "/api/scheduler/brief/run")).status).toBe(409);
     expect((await call("POST", "/api/scheduler/missing/run")).status).toBe(404);
+    expect((await ok("POST", "/api/scheduler/answer_eval/schedule", { schedule: "5 4 * * 1" })).job.schedule).toBe("5 4 * * 1");
+    expect((await call("POST", "/api/scheduler/answer_eval/schedule", { schedule: "@sometimes" })).status).toBe(400);
+    expect((await call("POST", "/api/scheduler/missing/schedule", { schedule: "5 4 * * 1" })).status).toBe(404);
     const state = await ok("GET", "/api/scheduler");
     expect(Object.keys(state.nextRuns).sort()).toEqual(["answer_eval", "nightly_maintenance", "retrieval_eval"]);
     expect(state.runs).toHaveLength(2);

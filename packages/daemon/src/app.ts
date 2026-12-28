@@ -538,6 +538,11 @@ async function runJob({ ctx, params }: RouteCall) {
   return { run, job: await ctx.scheduler.getJob(id) };
 }
 
+async function scheduleJob({ ctx, params, body }: RouteCall) {
+  found(await ctx.scheduler.getJob(params[0]!), "Job");
+  return { job: await ctx.scheduler.setSchedule(params[0]!, reqString(body, "schedule")) };
+}
+
 async function toggleJob({ ctx, params, body }: RouteCall) {
   found(await ctx.scheduler.getJob(params[0]!), "Job");
   return { job: await ctx.scheduler.toggleJob(params[0]!, optBoolean(body, "enabled")) };
@@ -703,6 +708,7 @@ const ROUTES: Route[] = [
     return { runs: await ctx.scheduler.listRuns(optCount(query, "limit") ?? 100, params[0]!) };
   }),
   route("POST", "/api/scheduler/:id/toggle", toggleJob),
+  route("POST", "/api/scheduler/:id/schedule", scheduleJob),
   route("POST", "/api/scheduler/:id/run", runJob),
   route("GET", "/api/usage", usage),
   route("GET", "/api/harness", harnessState),
