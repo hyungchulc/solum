@@ -121,7 +121,7 @@ export class AgentForestAdapter implements MemoryAdapter {
     if (!tokens.length || !limit) return [];
     // Ask for more than needed: raw lanes and other layers are dropped below.
     const { results } = await this.ask(["search"], query, ["--limit", String(limit * 4)]);
-    const hits: MemorySearchHit[] = [];
+    const hits: { hit: MemorySearchHit; section: Section; at: number }[] = [];
     for (const [rank, { path, sections }] of results.entries()) {
       const layer = layerOf(path);
       if (!layer || (options.layer && layer !== options.layer)) continue;
@@ -133,15 +133,37 @@ export class AgentForestAdapter implements MemoryAdapter {
       if (!best) continue;
       const lines = (best.text ?? "").split(/\r?\n/);
       const score = (line: string) => line.startsWith("<!--") ? 0 : tokens.filter((token) => line.toLowerCase().includes(token)).length;
-      const at = lines.reduce((a, line, i) => (score(line) > score(lines[a]!) ? i : a), 0);
-      hits.push({
-        path, layer, title: pageOf(path), line: (best.lines?.[0] ?? 1) + at,
+      // On a tie, a line of text says more than the heading above it.
+      const value = (line: string) => score(line) * 2 + (/^(#|\s*$)/.test(line) ? 0 : 1);
+      const at = lines.reduce((a, line, i) => (value(line) > value(lines[a]!) ? i : a), 0);
+      hits.push({ section: best, at, hit: {
+        path, layer, title: pageOf(path), line: best.lines?.[0] ?? 1,
         // The forest marks text that no longer holds. Without the mark it would read as current.
         excerpt: (best.status ? `[${best.status}] ` : "") + lines[at]!.trim().slice(0, 280),
         score: results.length - rank, system: this.kind,
-      });
+      } });
     }
-    return hits.slice(0, limit);
+    return Promise.all(hits.slice(0, limit).map(async ({ hit, section, at }) =>
+      ({ ...hit, line: await this.lineOf(hit.path, section, at) })));
+  }
+
+  /**
+   * The page line of line `at` of a section. The forest leaves superseded lines out of a section's text but
+   * not out of its line range, so the position in the text is only right when the two have the same length.
+   */
+  private async lineOf(path: string, { text = "", lines: [start, end] = [1, 1] }: Section, at: number) {
+    const shown = text.split(/\r?\n/);
+    if (shown.length === end - start + 1) return start + at;
+    try {
+      const page = (await this.read(path)).content.split(/\r?\n/);
+      const matches: number[] = [];
+      for (let line = start; line <= end; line++) if (page[line - 1]?.trim() === shown[at]!.trim()) matches.push(line);
+      if (matches.length === 1) return matches[0]!;
+    } catch {
+      // The page can change or go out of scope between the two calls.
+    }
+    // Unsure which line it is, so cite where the section starts.
+    return start;
   }
 
   async read(path: string, lineStart?: number, lineEnd?: number) {

@@ -23,7 +23,7 @@ const answers: Record<string, unknown> = {
         path: "04 stm/studio/kiln/settings.md",
         sections: [
           { kind: "head", lines: [9, 11], text: "\n# Limits\n", why: [] },
-          { kind: "section", lines: [12, 14], text: "## Now\n\n- Glaze loads: cone 5\n", why: [] },
+          { kind: "section", lines: [12, 15], text: "## Now\n\n- Glaze loads: cone 5\n", why: [] },
           { kind: "section", lines: [27, 27], text: "- Glaze loads: was cone 6", status: "superseded", why: [] },
         ],
       },
@@ -122,6 +122,40 @@ describe("connecting an Agent Memory Forest", () => {
     ]);
     expect(await hub.search("glaze loads", { layer: "mtm" })).toHaveLength(1);
     expect(await hub.search("glaze loads", { limit: 1 })).toHaveLength(1);
+  });
+
+  describe("when the forest leaves superseded lines out of a section", () => {
+    const path = "04 stm/studio/kiln/settings.md";
+    const search = (text: string, page: string) => {
+      run.mockImplementation(async ([command]) => {
+        if (command === "agents") return answers.agents;
+        if (command === "read") return { results: [{ path, sections: [{ lines: [1, 7], text: page }] }] };
+        return { results: [{ path, sections: [{ lines: [3, 7], text }] }] };
+      });
+      return hub.search("cone");
+    };
+    const heading = "# Limits\n\n## Timeline\n\n";
+
+    it("cites the line that holds the excerpt", async () => {
+      await connect();
+      const current = "- 2042-05-14 UTC — cone 5";
+      const page = heading + "- [superseded 2042-05-14] 2042-03-01 UTC — cone 6\n" + current + "\n";
+      expect(await search("## Timeline\n\n" + current + "\n", page)).toMatchObject([{ line: 6, excerpt: current }]);
+    });
+
+    it("cites the section when the line is ambiguous or gone", async () => {
+      await connect();
+      expect(await search("## Timeline\n\n- cone 5\n", heading + "- cone 5\n- cone 5\n")).toMatchObject([{ line: 3 }]);
+      expect(await search("## Timeline\n\n- cone 5\n", heading + "- moved\n\n")).toMatchObject([{ line: 3 }]);
+    });
+  });
+
+  it("shows text rather than an equally matching heading", async () => {
+    await connect();
+    run.mockResolvedValue({
+      results: [{ path: "03 mtm/studio/kiln.md", sections: [{ lines: [4, 7], text: "# Kiln\n\nThe kiln is electric.\n" }] }],
+    });
+    expect(await hub.search("kiln")).toMatchObject([{ line: 6, excerpt: "The kiln is electric." }]);
   });
 
   it("reads a page and a range of its lines", async () => {
