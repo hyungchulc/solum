@@ -39,3 +39,5 @@ export * from "./shortcuts/shortcuts.js";
 export * from "./capture/quickCapture.js";
 
 export * from "./doctorReport.js";
+export * from "./memory/links.js";
+export * from "./memory/pages.js";

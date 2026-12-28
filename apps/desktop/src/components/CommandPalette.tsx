@@ -65,7 +65,7 @@ const views = [
 ] as const
 
 const groupLabels = {
-  recent: 'Recent', views: 'Views', settings: 'Settings', chats: 'Chats', records: 'One DB records', memory: 'Search in Memory', actions: 'Commands',
+  recent: 'Recent', views: 'Views', settings: 'Settings', chats: 'Chats', records: 'One DB records', memory: 'Memory pages', actions: 'Commands',
 } satisfies Record<PaletteGroup, MessageKey>
 
 const groupOrder: Record<PaletteMode, PaletteGroup[]> = {
@@ -133,7 +133,8 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
     const timer = setTimeout(async () => {
       const [found, memories, talks] = await Promise.allSettled([
         api.searchRecords(term, {}, controller.signal, false),
-        api.search(term, controller.signal, memory?.instance),
+        // While its folder is away, no page of it can be opened.
+        memory?.unavailableDir ? [] : api.search(term, controller.signal, memory?.instance),
         api.conversations(term, controller.signal),
       ])
       if (controller.signal.aborted) return
@@ -335,7 +336,7 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
       {problem && <p className="command-palette-problem" role="alert">{problem}</p>}
       <footer className="command-palette-footer">
         <span><kbd className="command-palette-key">↑</kbd><kbd className="command-palette-key">↓</kbd>{t('Move')}</span>
-        <span><kbd className="command-palette-key">↵</kbd>{t(pending ? 'Confirm' : current?.group === 'memory' ? 'Search' : 'Open')}</span>
+        <span><kbd className="command-palette-key">↵</kbd>{t(pending ? 'Confirm' : 'Open')}</span>
         <span><kbd className="command-palette-key">esc</kbd>{t('Close')}</span>
         <span className="command-palette-status" aria-live="polite">{waiting ? t('Running…') : searching ? t('Searching…') : ''}</span>
       </footer>
