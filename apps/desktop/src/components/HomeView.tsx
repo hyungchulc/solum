@@ -40,6 +40,9 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   const [opening,setOpening]=useState<string>()
   const wish=useRef(0)
   const locked=busy||!!uploads.pending||!!opening
+  /** Whether something is written, attached or still uploading, as of the last render. `open` waits, so its own values are old by then. */
+  const waiting=useRef(false)
+  waiting.current=!!(draft.trim()||files.length||uploads.pending)
   const boards=data.evaluatedDashboards
   const allBoards=generated&&!boards.some(b=>b.dashboard.id===generated.dashboard.id)?[generated,...boards]:boards
 
@@ -96,8 +99,8 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
       {text:turn.message,files:turn.files.map(f=>f.name),onDevice:turn.onDevice},
       {text:turn.reply,model:turn.modelUsed,context:turn.context,rationale:turn.routing?.reason}]))
     // What waits in the field was written for this computer only, so opening a chat never loosens that.
-    const waiting=!!(composer.current?.value.trim()||files.length)
-    setOnDevice(on=>result.conversation.onDevice||(on&&waiting));selectModel(result.conversation.modelId??'')
+    const keep=waiting.current
+    setOnDevice(on=>result.conversation.onDevice||(on&&keep));selectModel(result.conversation.modelId??'')
   }
   const empty=!messages.length
   const alone=(picked||defaultModel)==='solum-local'
@@ -149,8 +152,8 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
               void uploads.add(Array.from(e.target.files??[]));e.target.value=''
             }}/>
             <button type="button" className="btn !px-2" disabled={busy||!!uploads.pending} title={t('Attach files or drop a folder')} aria-label={t('Attach files')} onClick={()=>fileInput.current?.click()}><Paperclip/></button>
-            <ModelPicker models={data.models} label={t('Chat model')} picked={picked} defaultModel={defaultModel} disabled={busy} onChange={selectModel}/>
-            <OnDeviceSwitch checked={onDevice} disabled={busy} onChange={setOnDevice}/>
+            <ModelPicker models={data.models} label={t('Chat model')} picked={picked} defaultModel={defaultModel} disabled={busy||!!opening} onChange={selectModel}/>
+            <OnDeviceSwitch checked={onDevice} disabled={busy||!!opening} onChange={setOnDevice}/>
             <button className="send" disabled={locked||!draft.trim()} aria-label={t('Send message')}><ArrowUp/></button>
           </div>
         </form>

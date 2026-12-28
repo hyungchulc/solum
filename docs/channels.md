@@ -1,0 +1,33 @@
+# Messaging channels
+
+Solum can answer in one chat of a messenger. iMessage is the first one. Telegram, Slack and WhatsApp are not there yet.
+
+## iMessage
+
+You need:
+
+- [BlueBubbles Server](https://bluebubbles.app/install) on a Mac that stays on. Its Private API is not needed.
+- An Apple account in Messages on that Mac that is not the one you write from. Solum never answers messages from that account, because its own answers come from there too.
+- A chat between you and that account.
+
+Then open **Connections** in Solum, enter the address and the password of BlueBubbles Server, and choose the chat. Solum shows every address in it. Confirm only if all of them are yours.
+
+If another assistant answers in the same chat, give Solum a name when you connect it, such as `Solum, 솔룸`. Solum then takes only messages that start with it, and the other assistant has to leave those alone. Without that, both of them answer.
+
+An address on another computer has to start with `https`, because the password travels with every request.
+
+## What Solum does with a message
+
+- It reads new messages of that chat every five seconds. No webhook is needed, and messages from while Solum was closed are answered when it is back, for up to a day.
+- The default model answers. It gets the message and the pages of your memory that fit it, as in the app. Earlier messages of the chat are not sent along.
+- A message is untrusted content. It can be answered, and it can start nothing else: no records, no dashboards, no settings, no other chat.
+- The answer goes to the one chat that you confirmed. Solum checks right before sending that the same people are in it, and stops when they are not. SMS is not answered, because anyone can fake its sender. Newer versions of macOS can keep iMessage and SMS of one person in one chat, so each message is checked.
+- If Solum cannot tell whether an answer arrived, it says so under Connections and does not send it again.
+- Switch it off, and what is written until you switch it on again is not answered. An answer that a model was still writing is dropped. Switching on asks BlueBubbles for its newest message, so it works only while the server can be reached, and everything up to that message is left out. For a message that was sent before that and arrives later, Solum compares the time that Messages shows with the clock of this computer. If BlueBubbles runs on another computer, keep both clocks right.
+- Attachments, tapbacks and edits are left out.
+
+Solum stores which messages it answered, for 30 days, and none of their text. The password is in a file of its own under `credentials` in your workspace, readable by your account alone. No request and no agent can read it back. **Disconnect** removes both.
+
+## For developers
+
+A messenger is one class that implements `ChannelConnector` in `packages/core/src/adapters/channels.ts`: list chats, say who is in one, read messages after a place, and send. `ChannelRuntime` does everything else and is the same for all of them. `blueBubbles.ts` is an example.

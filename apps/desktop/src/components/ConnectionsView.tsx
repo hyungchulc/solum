@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react'
-import { ArrowUpFromLine, ExternalLink, Monitor, Plug, Send } from 'lucide-react'
+import { ArrowUpFromLine, Monitor, Plug } from 'lucide-react'
 import { api, type Bootstrap, type McpServerCheck, type RepriseMigrationReport } from '../api'
 import { useI18n } from '../i18n'
+import { ChannelCard } from './ChannelCard'
 import { CopyText, Disclosure, EmptyState, StatusPill, Toggle, errorMessage, useAction, type ViewProps } from './ui'
 
 function GrokConfig({config}:{config:Bootstrap['grokBotMcpConfig']}) {
@@ -108,16 +109,8 @@ export function ConnectionsView({data,refresh}:ViewProps) {
       </section>
       <section className="space-y-3">
         <h2>{t('Messaging Channels')}</h2>
-        <div className="grid md:grid-cols-2 gap-4">
-          {channels.map(channel=><article className="card space-y-2" key={channel.id}>
-            <div className="flex items-center gap-2 flex-wrap">
-              <Send className="text-accent"/><h3>{channel.name}</h3>
-              <span className="ml-auto"><StatusPill tone={channel.enabled?'success':'neutral'}>{t(channel.configured?channel.enabled?'Enabled':'Disabled':'Not configured')}</StatusPill></span>
-            </div>
-            <a className="inline-flex items-center gap-1 text-accent hover:underline" href={channel.docsUrl} target="_blank" rel="noreferrer">{channel.protocol}<ExternalLink/></a>
-            <p>{channel.statusNote}</p>
-            <Disclosure title={t('Configuration details')}><p className="muted">{t('Required fields')} · {channel.requiredConfig.join(', ')}</p></Disclosure>
-          </article>)}
+        <div className="grid md:grid-cols-2 gap-4 items-start">
+          {channels.map(channel=><ChannelCard key={channel.id} channel={channel} data={data} refresh={refresh}/>)}
         </div>
       </section>
       <section className="space-y-3">
