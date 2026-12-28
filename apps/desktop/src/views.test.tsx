@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api, type Bootstrap, type OneDbRecord, type SavedView } from './api'
 import { DEFAULT_VIEW } from '../../../packages/core/src/db/recordViews'
 import { OneDbView } from './components/OneDbView'
-import { thumbnail } from './thumbnails'
+import { createThumbnails } from './thumbnails'
 
 const record=(id:string,more:Partial<OneDbRecord>={}):OneDbRecord=>({id,title:'Title '+id,type:'task',body:'',status:'todo',priority:'medium',tags:[],properties:{},provenance:'user_direct',attachments:[],createdAt:'2026-12-01T00:00:00Z',updatedAt:'2026-12-01T00:00:00Z',...more})
 const image={id:'pic',name:'a.png',mimeType:'image/png',sizeBytes:4,relativePath:'uploads/a.png',kind:'image' as const,uploadedAt:''}
@@ -75,6 +75,21 @@ it('saves a view, opens it as it was saved, and saves changes to it only when as
   fireEvent.click(button('Delete')); await waitFor(()=>expect(titles()).toHaveLength(4))
 })
 
+it('shows everything again when the open view was deleted elsewhere',()=>{
+  const mine={id:'v',name:'Mine',pinned:true,view:view({mode:'Board',text:'nothing',tags:['x']})}
+  data={...data,savedViews:[mine]}
+  const {rerender}=show('v')
+  expect(titles()).toEqual([])
+  // A refresh in which it is still there changes nothing, also not what was typed.
+  pick('Search records','title b'); fireEvent.click(button(/^Filters/)); fireEvent.click(button('Clear all filters')); pick('Search records','title b')
+  data={...data,savedViews:[{...mine}]}; rerender(<View opened="v"/>)
+  expect(titles()).toEqual(['Title b'])
+  data={...data,savedViews:[]}; rerender(<View opened="v"/>)
+  expect(titles()).toHaveLength(4)
+  expect([(screen.getByLabelText('Saved view') as HTMLSelectElement).value,(screen.getByLabelText('Search records') as HTMLInputElement).value]).toEqual(['',''])
+  expect(screen.getByRole('radio',{name:'Board'}).getAttribute('aria-checked')).toBe('true')
+})
+
 it('moves a card by dragging or with the arrows, and leaves types and other drags alone',async()=>{
   const update=vi.spyOn(api,'update').mockResolvedValue({record:data.records[0]})
   show(); fireEvent.click(screen.getByRole('radio',{name:'Board'}))
@@ -133,11 +148,29 @@ it('links records from both sides, and does not lose what was typed',async()=>{
 it('asks for two pictures at a time, and not for one that was scrolled past',async()=>{
   const answers:(()=>void)[]=[]
   const picture=vi.spyOn(api,'picture').mockImplementation(()=>new Promise((resolve)=>{answers.push(()=>resolve({dataUrl:'data:image/png;base64,AAAA'}))}))
-  const stop=new AbortController(), more=new AbortController().signal
+  const thumbnail=createThumbnails(), stop=new AbortController(), more=new AbortController().signal
   const one=thumbnail('1',more), two=thumbnail('2',more), three=thumbnail('3',stop.signal), four=thumbnail('4',more)
   expect(picture.mock.calls.map(([id])=>id)).toEqual(['1','2'])
   stop.abort(); answers[0](); await one
   await expect(three).rejects.toThrow()
   await waitFor(()=>expect(picture.mock.calls.map(([id])=>id)).toEqual(['1','2','4']))
   answers[1](); answers[2](); expect(await Promise.all([two,four])).toHaveLength(2)
+})
+
+it('makes small copies by both sides without making any larger, and says so when a picture cannot be read',async()=>{
+  vi.spyOn(api,'picture').mockResolvedValue({dataUrl:'data:image/png;base64,AAAA'})
+  const sizes:number[][]=[], draw=vi.fn()
+  vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue({drawImage:draw} as never)
+  vi.spyOn(HTMLCanvasElement.prototype,'toDataURL').mockImplementation(function(this:HTMLCanvasElement){sizes.push([this.width,this.height]);return 'small'+sizes.length})
+  const dimensions=[[1280,320],[10,6400],[8,4]], close=vi.fn(), more=new AbortController().signal, thumbnail=createThumbnails()
+  vi.stubGlobal('createImageBitmap',vi.fn(async()=>{const [width,height]=dimensions.shift()??[];if(!width) throw new Error('Not a picture');return {width,height,close}}))
+  vi.stubGlobal('fetch',vi.fn(async()=>({blob:async()=>new Blob()})))
+  try {
+    for(const id of ['wide','tall','tiny']) await thumbnail(id,more)
+    expect(sizes).toEqual([[640,160],[1,640],[8,4]])
+    expect([await thumbnail('wide',more),close.mock.calls.length]).toEqual(['small1',3])
+    await expect(thumbnail('broken',more)).rejects.toThrow('Not a picture')
+    // Another gallery, such as one of another workspace, starts with none.
+    dimensions.push([4,4]); expect(await createThumbnails()('wide',more)).toBe('small4')
+  } finally {vi.unstubAllGlobals()}
 })
