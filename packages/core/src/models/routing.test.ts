@@ -144,6 +144,23 @@ describe("Auto", () => {
     expect(new UsageLog(db).list().map(({ model }) => model)).toEqual(["ollama/small", "ollama/small", "ollama/small"]);
   });
 
+  it("does not count an Ollama server on another computer as this computer", async () => {
+    vi.stubEnv("OLLAMA_HOST", "gpu.lan:11434");
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", async (url: URL) => {
+      asked.push(url.pathname);
+      return new Response(JSON.stringify({ models: [{ name: "small" }] }));
+    });
+    try {
+      allow("ollama", "ollama/small");
+      await expect(chat({ onDevice: true })).rejects.toThrow("does not run on this computer");
+      await expect(chat({ onDevice: true, modelId: "ollama/small" })).rejects.toThrow("only go to a model on this computer");
+      expect(new Set(asked)).toEqual(new Set(["/api/tags"]));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("does not try another model after the user stopped waiting", async () => {
     allow("claude", "codex");
     install("claude", "setInterval(() => {}, 1000);");

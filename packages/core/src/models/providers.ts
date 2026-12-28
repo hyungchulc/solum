@@ -246,10 +246,15 @@ async function ollamaModels(): Promise<ModelProviderInfo[]> {
     return [{ ...entry, note: "Installed but not running. Open Ollama to use its models." }];
   }
   if (!models.length) return [{ ...entry, note: "Running, but no model is downloaded yet." }];
-  return models.map(({ name, remote_host }) => ({
-    id: OLLAMA_PREFIX + name, name: `${name} (Ollama)`, kind: remote_host ? "api" : "local", command: "ollama", model: name, available: true,
-    note: remote_host ? "Runs on Ollama's servers, not on this computer." : "Runs on this computer.",
-  }));
+  const { hostname } = ollamaUrl("/");
+  const elsewhere = /^(localhost|127(\.\d+){3}|\[::1\])$/.test(hostname) ? undefined : `Runs on ${hostname}, not on this computer.`;
+  return models.map(({ name, remote_host }) => {
+    const note = remote_host ? "Runs on Ollama's servers, not on this computer." : elsewhere;
+    return {
+      id: OLLAMA_PREFIX + name, name: `${name} (Ollama)`, kind: note ? "api" : "local", command: "ollama", model: name, available: true,
+      note: note ?? "Runs on this computer.",
+    };
+  });
 }
 
 export async function detectAvailableModels(): Promise<ModelProviderInfo[]> {
