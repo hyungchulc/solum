@@ -1242,6 +1242,10 @@ export const ja = {
   "This is the shortcut of the timeline. Choose another one.": "タイムラインのショートカットと同じです。別のものを選んでください。",
   "The due date must be a day, such as 2026-12-31.": "期限は 2026-12-31 のような日付で指定してください。",
   "Solum has another workspace open now, or a backup was restored in this one. Nothing was done. Refresh to see it.": "いま Solum では別のワークスペースが開いているか、このワークスペースにバックアップが復元されました。何も行っていません。更新して確認してください。",
-  "Solum has opened another workspace meanwhile. This answer was for the one before.": "その間に Solum が別のワークスペースを開きました。この応答は前のワークスペースのものです。",
+  "This was done in the workspace that was open before.": "これは、前に開いていたワークスペースで行われました。",
+  "Solum shows another workspace by now. Nothing was done.": "いまは別のワークスペースが表示されています。何も行っていません。",
+  "Written before the restore": "復元前に書いたもの",
+  "You wrote this here before a backup was restored, and it is not saved:": "バックアップを復元する前にここで書いたもので、まだ保存されていません:",
+  "Go on with it here": "ここで続ける",
   "Solum has another workspace open now, so nothing was saved there.": "Solum は今、別のワークスペースを開いているため、そこには何も保存しませんでした。",
 } satisfies Record<MessageKey, string>

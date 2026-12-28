@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { ArrowUpFromLine, Monitor, Plug } from 'lucide-react'
-import { api, type Bootstrap, type McpServerCheck, type RepriseMigrationReport } from '../api'
+import { type Bootstrap, type McpServerCheck, type RepriseMigrationReport } from '../api'
+import { useApi } from '../workspace'
 import { useI18n } from '../i18n'
 import { errorText, said } from '../i18n/said'
 import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
@@ -35,6 +36,7 @@ function GrokConfig({config}:{config:Bootstrap['grokBotMcpConfig']}) {
 }
 
 function McpServerCheckCard({defaultUrl}:{defaultUrl:string}) {
+  const api = useApi()
   const {t,locale} = useI18n()
   const [url,setUrl] = useState('')
   const [busy,setBusy] = useState(false)
@@ -79,6 +81,7 @@ function McpServerCheckCard({defaultUrl}:{defaultUrl:string}) {
 }
 
 export function ConnectionsView({data,refresh}:ViewProps) {
+  const api = useApi()
   const {repriseStatus,agentServices,channels,grokBotMcpConfig} = data
   const {t,locale} = useI18n()
   const [path,setPath] = useState('')

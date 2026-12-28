@@ -1240,7 +1240,11 @@ export const en = {
   "This is the shortcut of the timeline. Choose another one.": "This is the shortcut of the timeline. Choose another one.",
   "The due date must be a day, such as 2026-12-31.": "The due date must be a day, such as 2026-12-31.",
   "Solum has another workspace open now, or a backup was restored in this one. Nothing was done. Refresh to see it.": "Solum has another workspace open now, or a backup was restored in this one. Nothing was done. Refresh to see it.",
-  "Solum has opened another workspace meanwhile. This answer was for the one before.": "Solum has opened another workspace meanwhile. This answer was for the one before.",
+  "This was done in the workspace that was open before.": "This was done in the workspace that was open before.",
+  "Solum shows another workspace by now. Nothing was done.": "Solum shows another workspace by now. Nothing was done.",
+  "Written before the restore": "Written before the restore",
+  "You wrote this here before a backup was restored, and it is not saved:": "You wrote this here before a backup was restored, and it is not saved:",
+  "Go on with it here": "Go on with it here",
   "Solum has another workspace open now, so nothing was saved there.": "Solum has another workspace open now, so nothing was saved there.",
 } as const
 export type MessageKey = keyof typeof en

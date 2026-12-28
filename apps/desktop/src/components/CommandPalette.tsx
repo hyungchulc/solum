@@ -3,7 +3,8 @@ import {
   BarChart3, CalendarClock, CornerDownLeft, Database, House, Languages, Moon, PanelLeft, PanelRight, Play, Plug, Plus,
   RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, MessageSquare, MessageSquarePlus, Sun, Trees, ArrowRightLeft, BookOpen
 } from 'lucide-react'
-import { api, type Bootstrap, type Conversation, type MemorySearchHit, type MemorySystemKind, type OneDbRecord, type RecordSearchHit, type SettingsSection } from '../api'
+import { type Bootstrap, type Conversation, type MemorySearchHit, type MemorySystemKind, type OneDbRecord, type RecordSearchHit, type SettingsSection } from '../api'
+import { useApi } from '../workspace'
 import { LOCALES, SUPPORTED_LOCALES, useI18n, type MessageKey, type SupportedLocale } from '../i18n'
 import { settingsTabs } from './SettingsModal'
 import { jobName } from '../i18n/jobLabels'
@@ -87,6 +88,7 @@ const targetOf = (item: Item) => item.id + ' ' + (item.target ?? '')
 export function CommandPalette({ data, running, mode, dark, actions, close }: {
   data: Bootstrap; running: ReadonlySet<string>; mode: PaletteMode; dark: boolean; actions: PaletteActions; close: () => void
 }) {
+  const api = useApi()
   const { t, locale } = useI18n()
   const dialog = useRef<HTMLDialogElement>(null)
   const input = useRef<HTMLInputElement>(null)

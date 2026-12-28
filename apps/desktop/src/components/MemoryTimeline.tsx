@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
-import { api, type MemoryAdapterStatus, type RecentMemory } from '../api'
+import { type MemoryAdapterStatus, type RecentMemory } from '../api'
+import { useApi } from '../workspace'
 import { intlLocale, useI18n } from '../i18n'
 import { dayKey, Disclosure, errorMessage, longDate } from './ui'
 import { layers } from './memoryLayers'
@@ -22,6 +23,7 @@ function useToday(): string {
  * memory, its connection, its revision, the days or the date are others, and when the user asks. Never by a clock alone.
  */
 export function MemoryTimeline({memory,days,refresh}:{memory:MemoryAdapterStatus;days:number;refresh:()=>Promise<void>}) {
+  const api = useApi()
   const {t,locale} = useI18n()
   const {kind,instance='',currentRevision} = memory
   const [open,setOpen] = useState(false)

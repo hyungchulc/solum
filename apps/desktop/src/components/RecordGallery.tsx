@@ -3,6 +3,7 @@ import { CalendarDays, CheckSquare, FileText, Folder, Image, LayoutDashboard, Pa
 import { type OneDbRecord, type RecordType } from '../api'
 import { useI18n } from '../i18n'
 import { createThumbnails } from '../thumbnails'
+import { useApi } from '../workspace'
 import { colors, recordTypes, shortDate, statuses } from './ui'
 import type { useUploads } from './uploads'
 
@@ -44,7 +45,8 @@ function Cover({record,thumbnail}:{record:OneDbRecord;thumbnail:ReturnType<typeo
 export function RecordGallery({records,edit,drop}:{records:OneDbRecord[];edit:(record:OneDbRecord)=>void;drop:ReturnType<typeof useUploads>['dropProps']}) {
   const {t,locale}=useI18n()
   const [shown,setShown]=useState(PAGE)
-  const [thumbnail]=useState(createThumbnails)
+  const api=useApi()
+  const [thumbnail]=useState(()=>createThumbnails(api))
   return <>
     <ul className="grid gap-4 grid-cols-[repeat(auto-fill,minmax(200px,1fr))]" aria-label={t('Gallery')}>{records.slice(0,shown).map(r=><li key={r.id} className="card !p-0 overflow-hidden" {...drop(r.id)}>
       <button className="block w-full text-left hover:text-accent" onClick={()=>edit(r)}><Cover record={r} thumbnail={thumbnail}/><span className="block font-medium break-words px-3 pt-3">{r.title}</span></button>

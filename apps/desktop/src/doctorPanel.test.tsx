@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import {act,cleanup,fireEvent,render,screen,within} from '@testing-library/react'
 import {afterEach,beforeEach,expect,it,vi} from 'vitest'
-import {api,type DoctorReport} from './api'
+import {api, apiOf, showWorkspace,type DoctorReport} from './api'
 import {DoctorPanel} from './components/DoctorPanel'
 import {initializeI18n,translate} from './i18n'
 import {DOCTOR_MESSAGES} from '../../../packages/core/src/doctorReport'
@@ -30,6 +30,6 @@ it('prevents overlapping checks, discards old success on failure and aborts on u
 
 it('sends the explicit program-start intent header for a manual check',async()=>{
   const send=vi.fn(async()=>new Response(JSON.stringify({report})));vi.stubGlobal('fetch',send)
-  try {await api.doctor()} finally {vi.unstubAllGlobals()}
-  expect(send).toHaveBeenCalledExactlyOnceWith('/api/doctor',expect.objectContaining({method:'GET',headers:{'X-Solum-Request':'1'}}))
+  try {showWorkspace('key');await apiOf('key').doctor()} finally {vi.unstubAllGlobals()}
+  expect(send).toHaveBeenCalledExactlyOnceWith('/api/doctor',expect.objectContaining({method:'GET',headers:{'X-Solum-Workspace':'key','X-Solum-Request':'1'}}))
 })

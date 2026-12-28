@@ -1,5 +1,6 @@
 import { useRef, useState, type DragEvent } from 'react'
-import { api, type AttachmentMeta } from '../api'
+import type { Api, AttachmentMeta } from '../api'
+import { useApi } from '../workspace'
 import { errorMessage } from './ui'
 
 function encode(blob:Blob) {
@@ -12,19 +13,19 @@ function encode(blob:Blob) {
 }
 
 
-async function upload(file:File,recordId?:string) {
+async function upload(api:Api,file:File,recordId?:string) {
   return (await api.upload({name:file.name,mimeType:file.type||'application/octet-stream',
     kind:file.type.startsWith('image/')?'image':'file',contentBase64:await encode(file)},recordId)).attachment
 }
 
 // The upload API takes a single blob. Store relative paths and attachment IDs
 // in the folder so nested files with identical names remain distinguishable.
-async function uploadFolder(root:FileSystemEntry,recordId?:string) {
+async function uploadFolder(api:Api,root:FileSystemEntry,recordId?:string) {
   const contents:{path:string;id:string}[]=[]
   async function walk(entry:FileSystemEntry) {
     if(entry.isFile) {
       const file=await new Promise<File>((resolve,reject)=>(entry as FileSystemFileEntry).file(resolve,reject))
-      const result=await upload(file,recordId)
+      const result=await upload(api,file,recordId)
       contents.push({path:entry.fullPath.slice(root.fullPath.length+1),id:result.id})
       return
     }
@@ -41,6 +42,7 @@ async function uploadFolder(root:FileSystemEntry,recordId?:string) {
 }
 
 export function useUploads(onUpload?:(attachment:AttachmentMeta)=>void, refresh?:()=>Promise<void>) {
+  const api=useApi()
   const [pending,setPending]=useState('')
   const [error,setError]=useState('')
   const [over,setOver]=useState('')
@@ -53,7 +55,7 @@ export function useUploads(onUpload?:(attachment:AttachmentMeta)=>void, refresh?
     setError('')
     try {
       for(const item of items) {
-        const result=item instanceof File ? await upload(item,recordId) : await uploadFolder(item,recordId)
+        const result=item instanceof File ? await upload(api,item,recordId) : await uploadFolder(api,item,recordId)
         onUpload?.(result)
       }
     } catch (e) {setError(errorMessage(e))}

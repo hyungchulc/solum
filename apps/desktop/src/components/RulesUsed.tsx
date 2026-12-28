@@ -1,12 +1,14 @@
 import { useState } from 'react'
 import { ChevronRight } from 'lucide-react'
-import { api, type Bootstrap, type HarnessVersion } from '../api'
+import { type Bootstrap, type HarnessVersion } from '../api'
+import { useApi } from '../workspace'
 import { useI18n } from '../i18n'
 import { scopeName } from '../rules'
 import { errorMessage, stamp } from './ui'
 
 /** What an answer was written with, also after the rules have changed. Loaded only when the user opens it. */
 export function RulesUsed({ids,models}:{ids:number[]; models:Bootstrap['models']}) {
+  const api = useApi()
   const {t,locale} = useI18n()
   const [versions,setVersions] = useState<HarnessVersion[]>()
   const [error,setError] = useState('')

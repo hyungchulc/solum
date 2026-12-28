@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { api, type CleanupPlan, type StorageAudit } from '../api'
+import { type CleanupPlan, type StorageAudit } from '../api'
+import { useApi } from '../workspace'
 import { intlLocale, formatDate, formatNumber, useI18n, type SupportedLocale } from '../i18n'
 import { errorMessage, useAction } from './ui'
 
@@ -13,6 +14,7 @@ const MAX_DAYS = 36_500
 
 /** What captures take, and a way to remove old ones. Nothing is removed before the user has seen what that would be. */
 export function StoragePanel({removed}:{removed:()=>Promise<void>}) {
+  const api = useApi()
   const {t,locale} = useI18n()
   const [audit,setAudit] = useState<StorageAudit>()
   const [failure,setFailure] = useState('')

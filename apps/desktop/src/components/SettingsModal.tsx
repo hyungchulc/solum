@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, BarChart3, CalendarClock, Cpu, Palette, Plug, ShieldCheck, SlidersHorizontal, Trees, Wrench, X } from 'lucide-react'
-import { api, type Bootstrap, type SettingsPatch, type SettingsSection, type SignInCheck, type SolumSettings, type TaskCategory } from '../api'
+import { type Bootstrap, type SettingsPatch, type SettingsSection, type SignInCheck, type SolumSettings, type TaskCategory } from '../api'
+import { useApi } from '../workspace'
 import { SETTING_RANGES, SETTINGS_SECTIONS, STAGED_SETTINGS, mergeSettings } from '../../../../packages/core/src/settings/settings'
 import { accentColors, initializeTheme } from '../theme'
 import { initializeI18n, LOCALES, SUPPORTED_LOCALES, useI18n, type MessageKey } from '../i18n'
@@ -64,6 +65,7 @@ function PillList({ label, items, onChange }: { label: string; items: string[]; 
 
 /** Asks the command itself, and only when the user wants to know. */
 function SignIn({ model }: { model: string }) {
+  const api = useApi()
   const { t, locale } = useI18n()
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<SignInCheck>()
@@ -103,6 +105,7 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings,
   /** Records were removed. */
   onData?: () => Promise<void>
 }) {
+  const api = useApi()
   const { t, locale } = useI18n()
   const [tab, setTab] = useState<SettingsSection>(initialTab)
   const [settings, setSettings] = useState(data.settings)

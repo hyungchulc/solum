@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { ArrowDown, ArrowUp, Pencil, Pin, PinOff, Plus, Save, SlidersHorizontal, Trash2, X } from 'lucide-react'
-import { api, type OneDbRecord, type SavedView } from '../api'
+import { type OneDbRecord, type SavedView } from '../api'
+import { useApi } from '../workspace'
 import { DEFAULT_VIEW, propertyText, VIEW_DUE, VIEW_GROUPS, type RecordViewSpec, type SortField } from '../../../../packages/core/src/db/recordViews'
 import { useI18n, type MessageKey } from '../i18n'
 import { priorities, statuses, type useAction } from './ui'
@@ -56,6 +57,7 @@ export function ViewBar({view,change,saved,current,open,busy,run,records}:{
   saved:SavedView[]; current?:SavedView; open:(view?:SavedView)=>void
   busy:boolean; run:ReturnType<typeof useAction>['run']; records:OneDbRecord[]
 }) {
+  const api=useApi()
   const {t}=useI18n()
   const [filters,setFilters]=useState(false)
   const [naming,setNaming]=useState<'new'|'rename'>()

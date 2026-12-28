@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ArrowRight, Check } from 'lucide-react'
-import { api } from '../api'
+import { useApi } from '../workspace'
 import { useI18n, type MessageKey } from '../i18n'
 import { said } from '../i18n/said'
 import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
@@ -12,6 +12,7 @@ const steps = ['Workspace & Memory','Detected Models','Exclusions & Ready'] as c
 export function OnboardingModal({data,refresh,defaultModel,close}:ViewProps & {
   defaultModel:string; close:()=>void
 }) {
+  const api = useApi()
   const {t,locale} = useI18n()
   const [step,setStep] = useState(0)
   const [kind,setKind] = useState(data.activeMemorySystem)

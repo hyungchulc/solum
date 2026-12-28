@@ -1,6 +1,7 @@
 import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { BarChart3, CalendarClock, Database, House, LoaderCircle, PanelLeft, PanelRight, Pin, Plug, RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, Trees } from 'lucide-react'
-import { api, endpoint, showWorkspace, type Bootstrap, type SolumSettings, type SettingsSection } from './api'
+import { api, apiOf, endpoint, showWorkspace, WorkspaceGone, type Bootstrap, type SolumSettings, type SettingsSection } from './api'
+import { WorkspaceApi } from './workspace'
 import { accentColors, useTheme } from './theme'
 import { Disclosure, Mark, MetricWidget, SegmentedControl, StatusDot, errorMessage, memoryNames } from './components/ui'
 import { HomeView, type ChatIntent } from './components/HomeView'
@@ -184,7 +185,7 @@ export default function App() {
     settingsRef.current = settings
     // The limit, the reset day and the warning mark all change what the budget shows.
     if (previousSettings && (previousSettings.models.monthlyBudgetUsd !== settings.models.monthlyBudgetUsd || JSON.stringify(previousSettings.usage) !== JSON.stringify(settings.usage))) {
-      void api.usage().then(({budget}) => {
+      void apiOf(workspace.current).usage().then(({budget}) => {
         if (settingsRef.current === settings) setData(previous => previous ? {...previous, budget} : previous)
       }).catch(failure => { if (settingsRef.current === settings) setError(errorMessage(failure)) })
     }
@@ -199,14 +200,17 @@ export default function App() {
     if (!data) return Promise.resolve()
     const version=++appearanceVersion.current
     const previous=settingsRef.current ?? data.settings
+    const here=apiOf(data.workspaceKey)
     const optimistic={...previous,appearance:{...previous.appearance,theme:theme.mode,accent:theme.accent,density:theme.density,reducedMotion:theme.reducedMotion,...patch}}
     syncSettingsPresentation(optimistic)
     appearanceSave.current=appearanceSave.current.then(async()=>{
       try {
-        const result=await api.updateSettings({appearance:patch})
+        const result=await here.updateSettings({appearance:patch})
         applySettings(result.settings)
         if(version===appearanceVersion.current) syncSettingsPresentation(result.settings)
       } catch(failure) {
+        // The other workspace has its own appearance, and has it on the screen already.
+        if(failure instanceof WorkspaceGone) return
         if(version===appearanceVersion.current) syncSettingsPresentation(settingsRef.current ?? previous)
         setError(errorMessage(failure))
       }
@@ -224,6 +228,7 @@ export default function App() {
     </> : <p role="status" className="muted flex items-center gap-2"><LoaderCircle className="animate-spin"/>{t('Loading workspace…')}</p>}
   </main>
 
+  const here = apiOf(data.workspaceKey)
   const {routingMode,defaultProvider} = data.settings.models
   const defaultModel = routingMode==='auto' ? 'auto' : defaultProvider
   const modelId = picked || defaultModel
@@ -247,19 +252,19 @@ export default function App() {
       requestAnimationFrame(()=>document.querySelector<HTMLInputElement>('[data-record-search]')?.focus())
     },
     toggleTheme: () => once('theme',()=>saveAppearance({theme: theme.resolved==='dark' ? 'light' : 'dark'})),
-    switchLanguage: language => once('language',async()=>applySettings((await api.updateSettings({general:{language}})).settings)),
+    switchLanguage: language => once('language',async()=>applySettings((await here.updateSettings({general:{language}})).settings)),
     refresh: () => once('refresh',refresh),
     toggleSidebar: () => setSidebarOpen(value=>!value),
     toggleInspector: () => setInspectorOpen(value=>!value),
-    runJob: id => once('job:'+id,async()=>{ await api.run(id); await refresh() }),
+    runJob: id => once('job:'+id,async()=>{ await here.run(id); await refresh() }),
     // After a refusal too: what the palette shows is old then.
-    switchMemory: (kind,instance) => once('memory',async()=>{ try { await api.switchMemory(kind,instance); setMemoryPage(undefined) } finally { await refresh() } }),
+    switchMemory: (kind,instance) => once('memory',async()=>{ try { await here.switchMemory(kind,instance); setMemoryPage(undefined) } finally { await refresh() } }),
     stale: refresh,
     failed: setCommandError,
   }
   const props = {data,refresh,inspector,openInspector}
   const current = navigation.find(item=>item.label===page)!
-  return <div className="workspace-window" data-macos-overlay={macOverlay}>
+  return <WorkspaceApi value={here}><div className="workspace-window" data-macos-overlay={macOverlay}>
     <aside id="workspace-sidebar" className={'sidebar '+(macOverlay?'pt-9':'')} hidden={!sidebarOpen} aria-label={t('Sidebar')}>
       <div className="brand" data-tauri-drag-region><Mark width={25}/><span data-tauri-drag-region>Solum</span></div>
       <nav aria-label={t('Workspace navigation')}>
@@ -338,12 +343,12 @@ export default function App() {
     </div>
     {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} initialTab={settingsTab} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh}/>}
     {palette && <CommandPalette key={'palette '+data.workspaceKey} data={data} running={running} mode={palette} dark={theme.resolved==='dark'} actions={paletteActions} close={closePalette}/>}
-    {capture>0 && <QuickCapture key={data.workspaceKey} workspace={data.workspaceDir} shortcut={data.settings.general.quickCaptureShortcut} asked={capture} close={closeCapture} onSaved={()=>void refresh()}
+    {capture>0 && <QuickCapture key={data.workspaceKey} workspace={data.workspaceKey} folder={data.workspaceDir} shortcut={data.settings.general.quickCaptureShortcut} asked={capture} close={closeCapture} onSaved={()=>void refresh()}
       onFailed={problem=>{
         // Another workspace is open by now. The panel goes there too, and what was written waits in its own.
         if ((problem as {status?:number}).status===409) void refresh()
         if (!captureNow.current) setCommandError(t('What you wrote in quick capture is not saved. It is still there. {reason}',{reason:errorMessage(problem)}))
       }}/>}
     {setup && <OnboardingModal {...props} defaultModel={defaultModel} close={()=>setSetup(false)}/>}
-  </div>
+  </div></WorkspaceApi>
 }

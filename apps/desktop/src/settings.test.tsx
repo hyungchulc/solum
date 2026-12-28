@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SOLUM_SETTINGS, mergeSettings, STAGED_SETTINGS } from '../../../packages/core/src/settings/settings'
 import type { SettingsSection, SolumSettings } from '../../../packages/core/src/types'
-import { api, type Bootstrap } from './api'
+import { api, apiOf, showWorkspace, type Bootstrap } from './api'
 import App from './App'
 import { SettingsModal, settingsTabFromUrl, settingsTabs } from './components/SettingsModal'
 import { createThemeController, initializeTheme } from './theme'
@@ -137,7 +137,7 @@ describe('Settings window integration',()=>{
     // solumd starts a program only for a request with this header, which another website cannot send.
     signIn.mockRestore()
     const send=vi.fn(async()=>new Response('{"signedIn":true}')); vi.stubGlobal('fetch',send)
-    try {await api.signIn('codex')} finally {vi.unstubAllGlobals()}
+    try {showWorkspace('key');await apiOf('key').signIn('codex')} finally {vi.unstubAllGlobals()}
     expect(send).toHaveBeenCalledExactlyOnceWith('/api/models/codex/sign-in',expect.objectContaining({method:'GET',headers:{'X-Solum-Workspace':'key','X-Solum-Request':'1'}}))
   })
   it('disables exactly the settings that solumd refuses',()=>{
