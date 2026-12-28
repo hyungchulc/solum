@@ -280,12 +280,13 @@ export class SchedulerEngine {
 
   /** Only when the user has set how long captures are kept. */
   private async removeOldCaptures(): Promise<Result | null> {
-    const days = getSettings(this.db).advanced.dataRetentionDays;
+    const keepDays = () => getSettings(this.db).advanced.dataRetentionDays;
+    const days = keepDays();
     if (!days) return null;
-    const { captures, kept } = await new CaptureStorage(this.db).clean(days);
+    const { captures, kept, filesLeft, stopped } = await new CaptureStorage(this.db).clean(days, new Date(), keepDays);
     return {
-      summary: `Removed ${captures} captures older than ${days} days${kept ? ` and kept ${kept} that are bookmarked or in use` : ""}.`,
-      metrics: { capturesRemoved: captures, capturesKept: kept },
+      summary: `Removed ${captures} captures older than ${days} days${kept ? ` and kept ${kept} that are bookmarked or in use` : ""}.${stopped ? " Stopped, because you chose to keep them all." : ""}${filesLeft ? ` ${filesLeft} of their files could not be removed yet.` : ""}`,
+      metrics: { capturesRemoved: captures, capturesKept: kept, ...(filesLeft && { filesLeft }) },
     };
   }
 

@@ -1,5 +1,4 @@
-import { rmSync } from "node:fs";
-import { readdir, stat } from "node:fs/promises";
+import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import type { OneDb } from "./oneDb.js";
@@ -27,7 +26,7 @@ export interface StorageAudit extends CaptureAmount {
   apps: (CaptureAmount & { app: string })[];
   /** Newest first, in local time. */
   months: (CaptureAmount & { month: string })[];
-  /** What the workspace folder takes on disk, by the files and folders in it. Largest first. */
+  /** What the workspace folder takes on disk, by the files and folders in it. Largest first. Folders it only links to do not count. */
   disk: { name: string; bytes: number }[];
 }
 
@@ -42,11 +41,21 @@ export interface CleanupPlan extends CaptureAmount {
 const amount = (row: Record<string, unknown>): CaptureAmount => ({ captures: row.captures as number, textBytes: (row.bytes as number | null) ?? 0 });
 
 async function sizeOf(path: string): Promise<number> {
-  const info = await stat(path).catch(() => null);
+  // A link counts as itself. What it points to can be outside the workspace, or lead back into it.
+  const info = await lstat(path).catch(() => null);
   if (!info?.isDirectory()) return info?.size ?? 0;
   let bytes = 0;
   for (const name of await readdir(path).catch(() => [])) bytes += await sizeOf(join(path, name));
   return bytes;
+}
+
+export interface CleanupResult extends CleanupPlan {
+  /** What the database file is smaller by. */
+  freedBytes: number;
+  /** Files of removed records that could not be removed yet. Every later cleanup tries them again. */
+  filesLeft: number;
+  /** The user stopped removing old captures while this went on, so some are still there. */
+  stopped: boolean;
 }
 
 /** Says what captures take, and removes old ones when the user wants that. */
@@ -91,24 +100,24 @@ export class CaptureStorage {
 
   /**
    * Removes captures older than `days` for good, with their files. Each batch looks again at what may go, in the same step as
-   * it removes it, so a capture that is bookmarked meanwhile stays.
+   * it removes it, so a capture that is bookmarked meanwhile stays. `current` is asked there too, for a cleanup that follows
+   * a setting: it ends when that says 0, and goes by the longer time when that has changed.
    */
-  async clean(days: number, now = new Date()): Promise<CleanupPlan & { freedBytes: number }> {
-    const { sqlite, workspaceDir } = this.db;
-    const result = { ...this.plan(days, now), captures: 0, textBytes: 0, memoryPages: 0 };
-    const before = Date.parse(result.before);
+  async clean(days: number, now = new Date(), current = () => days): Promise<CleanupResult> {
+    const { sqlite } = this.db;
+    const result = { ...this.plan(days, now), captures: 0, textBytes: 0, memoryPages: 0, stopped: false };
     const next = sqlite.prepare(
       `SELECT r.id, ${TEXT_BYTES} AS bytes, COALESCE(${IN_MEMORY}, 0) AS in_memory FROM records r
        WHERE ${REMOVABLE} AND ${HAPPENED_MS} < ? LIMIT ${BATCH}`,
     );
-    const files = sqlite.prepare("SELECT relative_path FROM attachments WHERE record_id = ?");
     const remove = sqlite.prepare("DELETE FROM records WHERE id = ?");
     for (;;) {
-      const orphans: string[] = [];
       const removed = this.db.transaction(() => {
-        const rows = next.all(before);
+        const keep = current();
+        result.stopped = keep === 0;
+        if (result.stopped) return 0;
+        const rows = next.all(this.limit(Math.max(days, keep), now));
         for (const row of rows) {
-          orphans.push(...files.all(row.id!).map((file) => file.relative_path as string));
           remove.run(row.id!);
           result.captures++;
           result.textBytes += row.bytes as number;
@@ -116,12 +125,11 @@ export class CaptureStorage {
         }
         return rows.length;
       });
-      for (const path of orphans) rmSync(join(workspaceDir, path), { force: true });
       if (removed < BATCH) break;
       // Everything else goes on between the batches.
       await setImmediate();
     }
-    return { ...result, freedBytes: result.captures ? this.shrink() : 0 };
+    return { ...result, filesLeft: this.db.removeDeletedFiles(), freedBytes: result.captures ? this.shrink() : 0 };
   }
 
   private limit(days: number, now: Date) {

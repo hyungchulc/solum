@@ -76,6 +76,8 @@ export async function createSolumContext(
   try {
     moveOldSettings(db);
     db.seedDemoDataIfEmpty();
+    // Solum may have stopped after deleting a record and before removing its files.
+    db.removeDeletedFiles();
     const memoryHub = new MemoryHub(workspaceDir);
     await memoryHub.init();
     const scheduler = new SchedulerEngine(db);

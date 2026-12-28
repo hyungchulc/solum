@@ -1,7 +1,7 @@
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb, type CreateRecordInput } from "./oneDb.js";
 import { RecordSearch } from "./recordSearch.js";
 import { CaptureStorage } from "./storage.js";
@@ -77,12 +77,69 @@ describe("CaptureStorage", () => {
     const plan = { before: ago(30), captures: 2, textBytes: 22, kept: 2, memoryPages: 1 };
     expect(storage.plan(30, now)).toEqual(plan);
     expect(left()).toHaveLength(8);
-    expect(await storage.clean(30, now)).toEqual({ ...plan, freedBytes: expect.any(Number) });
+    expect(await storage.clean(30, now)).toEqual({ ...plan, freedBytes: expect.any(Number), filesLeft: 0, stopped: false });
     expect(left()).toEqual(["edge", "marked", "new", "note", "todo", "undated"]);
     expect(existsSync(file)).toBe(false);
     expect((await new RecordSearch(db).search("heron", { limit: 9 })).map(({ recordId }) => recordId)).not.toContain("old");
     expect(await storage.clean(30, now)).toMatchObject({ captures: 0, freedBytes: 0 });
     for (const days of [0, -1, 1.5, Number.NaN]) expect(() => storage.plan(days, now)).toThrow("at least 1");
+  });
+
+  it("remembers a file it could not remove, and removes it later", async () => {
+    const attach = (recordId: string) => join(dir, db.addAttachment({ name: "a.txt", bytes: new Uint8Array([1]), mimeType: "text/plain", recordId }).relativePath);
+    add("a", 40);
+    add("b", 40);
+    add("new", 1);
+    const [first, second, kept] = [attach("a"), attach("b"), attach("new")] as [string, string, string];
+    rmSync(first);
+    mkdirSync(join(first, "in the way"), { recursive: true });
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect(await storage.clean(30, now)).toMatchObject({ captures: 2, filesLeft: 1 });
+    expect([first, second, kept].map((path) => existsSync(path))).toEqual([true, false, true]);
+    // Also after a restart, and with nothing else to clean.
+    const other = new OneDb({ workspaceDir: dir });
+    expect(await new CaptureStorage(other).clean(30, now)).toMatchObject({ captures: 0, filesLeft: 1 });
+    rmSync(first, { recursive: true });
+    writeFileSync(first, "back");
+    expect(await new CaptureStorage(other).clean(30, now)).toMatchObject({ filesLeft: 0 });
+    expect([first, kept].map((path) => existsSync(path))).toEqual([false, true]);
+    expect(log).toHaveBeenCalledTimes(2);
+    log.mockRestore();
+    other.close();
+  });
+
+  it("follows a setting that changes while it works: it stops at 0 and never removes more than at the start", async () => {
+    const many = () => db.transaction(() => { for (let i = 0; i < 1200; i++) add(`c${i}`, i < 600 ? 40 : 90); });
+    many();
+    let keep = 30;
+    const stopping = storage.clean(30, now, () => keep);
+    keep = 0;
+    expect(await stopping).toMatchObject({ captures: 500, stopped: true });
+    expect(left()).toHaveLength(700);
+
+    db.sqlite.exec("DELETE FROM records");
+    many();
+    keep = 30;
+    const longer = storage.clean(30, now, () => keep);
+    const first = 600 - db.listRecords().filter(({ startAt }) => startAt === ago(40)).length;
+    keep = 60;
+    await longer;
+    expect(left()).toHaveLength(600 - first);
+    keep = 60;
+    const shorter = storage.clean(60, now, () => keep);
+    keep = 1;
+    expect(await shorter).toMatchObject({ captures: 0, stopped: false });
+  });
+
+  it("does not follow links when it measures the workspace", async () => {
+    const outside = mkdtempSync(join(tmpdir(), "solum-outside-"));
+    writeFileSync(join(outside, "big"), "x".repeat(123_456));
+    mkdirSync(join(dir, "uploads"), { recursive: true });
+    symlinkSync(outside, join(dir, "uploads", "link"));
+    symlinkSync(dir, join(dir, "uploads", "loop"));
+    const { disk } = await storage.audit();
+    expect(disk.find(({ name }) => name === "uploads")!.bytes).toBeLessThan(1000);
+    rmSync(outside, { recursive: true });
   });
 
   it("gives the space back, and spares a capture that another process bookmarks while it works", async () => {

@@ -135,6 +135,11 @@ CREATE TABLE IF NOT EXISTS attachments (
   uploaded_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_attachments_record ON attachments(record_id);
+-- Files whose attachment is gone. Noted in the same step, so none is forgotten when removing one fails or Solum stops.
+CREATE TABLE IF NOT EXISTS deleted_files (relative_path TEXT PRIMARY KEY) WITHOUT ROWID;
+CREATE TRIGGER IF NOT EXISTS attachment_deleted AFTER DELETE ON attachments BEGIN
+  INSERT OR IGNORE INTO deleted_files VALUES (old.relative_path);
+END;
 CREATE TABLE IF NOT EXISTS bookmarks (
   record_id TEXT PRIMARY KEY REFERENCES records(id) ON DELETE CASCADE,
   created_at TEXT NOT NULL
@@ -373,15 +378,26 @@ export class OneDb {
     return this.getRecord(id);
   }
 
-  /** Also deletes the record's attachments, including their files. */
-  deleteRecord(id: string): boolean {
-    const attachments = this.listAttachments(id);
-    const deleted = this.sqlite.prepare("DELETE FROM records WHERE id = ?").run(id).changes > 0;
-    if (deleted) {
-      for (const attachment of attachments) {
-        rmSync(join(this.workspaceDir, attachment.relativePath), { force: true });
+  /** Removes the files of deleted attachments, also those that an earlier try could not remove. Returns how many are left. */
+  removeDeletedFiles(): number {
+    const done = this.sqlite.prepare("DELETE FROM deleted_files WHERE relative_path = ?");
+    let left = 0;
+    for (const { relative_path: path } of this.sqlite.prepare("SELECT relative_path FROM deleted_files").all() as { relative_path: string }[]) {
+      try {
+        rmSync(join(this.workspaceDir, path), { force: true });
+        done.run(path);
+      } catch (error) {
+        left++;
+        console.error(`The file ${path} of a deleted record could not be removed yet: ${(error as Error).message}`);
       }
     }
+    return left;
+  }
+
+  /** Also deletes the record's attachments, including their files. */
+  deleteRecord(id: string): boolean {
+    const deleted = this.sqlite.prepare("DELETE FROM records WHERE id = ?").run(id).changes > 0;
+    if (deleted) this.removeDeletedFiles();
     return deleted;
   }
 
