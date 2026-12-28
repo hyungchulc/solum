@@ -153,6 +153,6 @@ export function SearchView({data,refresh,visible,defaultModel}:ViewProps & {visi
         </li>)}</ul> : <p className="muted">{t('Mark a record with the star to find it here. Bookmarked captures are never deleted on their own.')}</p>}
       </section>
     </div>}
-    {editing && <RecordForm record={editing} refresh={refresh} close={()=>setEditing(undefined)}/>}
+    {editing && <RecordForm key={editing.id} record={editing} records={data.records} open={setEditing} refresh={refresh} close={()=>setEditing(undefined)}/>}
   </div>
 }

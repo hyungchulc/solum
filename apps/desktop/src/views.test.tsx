@@ -1,0 +1,124 @@
+// @vitest-environment jsdom
+import { cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { api, type Bootstrap, type OneDbRecord, type SavedView } from './api'
+import { DEFAULT_VIEW } from '../../../packages/core/src/db/recordViews'
+import { OneDbView } from './components/OneDbView'
+
+const record=(id:string,more:Partial<OneDbRecord>={}):OneDbRecord=>({id,title:'Title '+id,type:'task',body:'',status:'todo',priority:'medium',tags:[],properties:{},provenance:'user_direct',attachments:[],createdAt:'2026-12-01T00:00:00Z',updatedAt:'2026-12-01T00:00:00Z',...more})
+const image={id:'pic',name:'a.png',mimeType:'image/png',sizeBytes:4,relativePath:'uploads/a.png',kind:'image' as const,uploadedAt:''}
+let data:Bootstrap
+const refresh=vi.fn(async()=>{})
+const view=(more:Partial<SavedView['view']>)=>({...DEFAULT_VIEW,...more})
+const button=(name:string|RegExp)=>screen.getByRole('button',{name})
+const pick=(label:string,value:string)=>fireEvent.change(screen.getByLabelText(label),{target:{value}})
+const show=(opened?:string)=>render(<OneDbView data={data} refresh={refresh} opened={opened}/>)
+const titles=()=>screen.queryAllByRole('button',{name:/^Title /}).map(item=>item.textContent)
+beforeEach(()=>{
+  HTMLDialogElement.prototype.showModal=function(){this.open=true}
+  HTMLDialogElement.prototype.close=function(){this.open=false}
+  data={records:[
+    record('a',{partOf:['p'],status:'done',properties:{cost:3}}),record('b',{partOf:['p'],dueAt:'2030-01-02',tags:['work'],properties:{cost:20}}),
+    record('p',{type:'project',priority:'high'}),record('c',{attachments:[image]}),
+  ],savedViews:[],evaluatedDashboards:[]} as unknown as Bootstrap
+})
+afterEach(()=>{ cleanup(); vi.restoreAllMocks(); refresh.mockReset() })
+
+it('shows what is in a project, and sorts by a property with the empty ones last',()=>{
+  show()
+  const row=screen.getByRole('button',{name:'Title p'}).closest('tr')!
+  expect(row.lastElementChild!.textContent).toBe('Records: 2 · 50% done · Next due Jan 2')
+  fireEvent.click(button('Filters')); pick('Sort by','property:cost')
+  expect(titles()).toEqual(['Title a','Title b','Title p','Title c'])
+  fireEvent.click(button('Ascending'))
+  expect(titles()).toEqual(['Title b','Title a','Title p','Title c'])
+  expect(screen.getByRole('columnheader',{name:/cost/}).getAttribute('aria-sort')).toBe('descending')
+  pick('Property','cost'); pick('Value','20'); fireEvent.click(button('Add filter'))
+  expect(titles()).toEqual(['Title b'])
+  fireEvent.click(button('Remove the filter cost')); pick('Tags','WORK, ')
+  expect(titles()).toEqual(['Title b'])
+  expect((screen.getByLabelText('Tags') as HTMLInputElement).value).toBe('WORK, ')
+  fireEvent.click(button('Clear all filters'))
+  expect(titles()).toHaveLength(4)
+})
+
+it('saves a view, opens it as it was saved, and saves changes to it only when asked',async()=>{
+  const create=vi.spyOn(api,'createView').mockImplementation(async(name,view)=>{
+    const made={id:'v',name,pinned:false,view}
+    data={...data,savedViews:[made]}
+    return {view:made}
+  })
+  const update=vi.spyOn(api,'updateView').mockResolvedValue({view:{} as SavedView})
+  const {rerender,unmount}=show()
+  refresh.mockImplementation(async()=>rerender(<OneDbView data={data} refresh={refresh}/>))
+  pick('Filter record type','project'); fireEvent.click(screen.getByRole('radio',{name:'Board'}))
+  fireEvent.click(button('Save as a view')); pick('Name of the view','Projects'); fireEvent.click(button('Save'))
+  await waitFor(()=>expect((screen.getByLabelText('Saved view') as HTMLSelectElement).value).toBe('v'))
+  expect(create).toHaveBeenCalledExactlyOnceWith('Projects',view({type:'project',mode:'Board'}))
+  expect(screen.queryByRole('button',{name:'Save changes'})).toBeNull()
+  pick('Filter record type','')
+  expect(update).not.toHaveBeenCalled()
+  fireEvent.click(button('Save changes')); await waitFor(()=>expect(update).toHaveBeenCalledWith('v',{view:view({mode:'Board'})}))
+  await waitFor(()=>expect((button('Show in the sidebar') as HTMLButtonElement).disabled).toBe(false))
+  fireEvent.click(button('Show in the sidebar')); await waitFor(()=>expect(update).toHaveBeenLastCalledWith('v',{pinned:true}))
+  unmount(); refresh.mockImplementation(async()=>{}); show('v')
+  expect(titles()).toEqual(['Title p'])
+  expect(screen.getByRole('radio',{name:'Board'}).getAttribute('aria-checked')).toBe('true')
+  const remove=vi.spyOn(api,'deleteView').mockResolvedValue({deleted:true})
+  fireEvent.click(button('Delete the view')); expect(remove).not.toHaveBeenCalled()
+  fireEvent.click(button('Delete')); await waitFor(()=>expect(titles()).toHaveLength(4))
+})
+
+it('moves a card by dragging or with the arrows, and leaves types and other drags alone',async()=>{
+  const update=vi.spyOn(api,'update').mockResolvedValue({record:data.records[0]})
+  show(); fireEvent.click(screen.getByRole('radio',{name:'Board'}))
+  const store=new Map<string,string>()
+  const dataTransfer={types:[] as string[],items:[],files:[],setData:(type:string,value:string)=>{store.set(type,value);dataTransfer.types.push(type)},getData:(type:string)=>store.get(type)??''}
+  const column=(name:string)=>screen.getByRole('region',{name})
+  fireEvent.drop(column('Done'),{dataTransfer}); expect(update).not.toHaveBeenCalled()
+  const card=screen.getByRole('button',{name:'Title b'}).closest('article')!
+  fireEvent.dragStart(card,{dataTransfer})
+  const over=createEvent.dragOver(column('Done'),{dataTransfer}); fireEvent(column('Done'),over)
+  expect(over.defaultPrevented).toBe(true); expect(column('Done').dataset.dragging).toBe('true')
+  // Onto another card of that column, whose own drop zone takes files.
+  fireEvent.drop(screen.getByRole('button',{name:'Title a'}).closest('article')!,{dataTransfer})
+  await waitFor(()=>expect(update).toHaveBeenCalledExactlyOnceWith('b',{status:'done'}))
+  await waitFor(()=>expect(card.draggable).toBe(true))
+  fireEvent.click(within(card).getByRole('button',{name:'Move to In Progress'})); await waitFor(()=>expect(update).toHaveBeenLastCalledWith('b',{status:'in_progress'}))
+  fireEvent.click(button('Filters')); pick('Board columns','priority')
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Title b'}).closest('article')!.draggable).toBe(true))
+  fireEvent.drop(column('High'),{dataTransfer}); await waitFor(()=>expect(update).toHaveBeenLastCalledWith('b',{priority:'high'}))
+  pick('Board columns','type')
+  expect(screen.getByRole('button',{name:'Title b'}).closest('article')!.draggable).toBe(false)
+  expect(screen.queryByRole('button',{name:/^Move to/})).toBeNull()
+})
+
+it('shows the first picture of a record in the gallery',async()=>{
+  const picture=vi.spyOn(api,'picture').mockResolvedValue({dataUrl:'data:image/png;base64,AAAA'})
+  const {container}=show(); fireEvent.click(screen.getByRole('radio',{name:'Gallery'}))
+  expect(screen.getByRole('list',{name:'Gallery'}).children).toHaveLength(4)
+  await waitFor(()=>expect(container.querySelectorAll('img')).toHaveLength(1))
+  expect(picture).toHaveBeenCalledExactlyOnceWith('pic')
+  fireEvent.error(container.querySelector('img')!); expect(container.querySelector('img')).toBeNull()
+})
+
+it('links records from both sides, and does not lose what was typed',async()=>{
+  const link=vi.spyOn(api,'linkRecord').mockResolvedValue({record:data.records[0]})
+  show(); fireEvent.click(button('Title p'))
+  const links=()=>within(screen.getByRole('region',{name:'Linked records'}))
+  expect(links().getByRole('heading').textContent).toBe('Includes Records: 2 · 50% done · Next due Jan 2')
+  fireEvent.click(links().getByRole('button',{name:'Link a record'}))
+  expect(links().getAllByRole('button',{name:/Title/}).map(item=>item.textContent)).toContain('Title c Task')
+  fireEvent.click(links().getByRole('button',{name:'Title c Task'})); await waitFor(()=>expect(link).toHaveBeenCalledWith('c','p',true))
+  await waitFor(()=>expect((links().getByRole('button',{name:'Remove the link to Title a'}) as HTMLButtonElement).disabled).toBe(false))
+  fireEvent.click(links().getByRole('button',{name:'Remove the link to Title a'})); await waitFor(()=>expect(link).toHaveBeenLastCalledWith('a','p',false))
+  await waitFor(()=>expect((links().getByRole('button',{name:'Title a'}) as HTMLButtonElement).disabled).toBe(false))
+  fireEvent.click(links().getByRole('button',{name:'Title a'}))
+  expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('Title a')
+  expect(links().getByRole('heading').textContent).toBe('Part of')
+  fireEvent.click(links().getByRole('button',{name:'Link a record'})); fireEvent.click(links().getByRole('button',{name:'Title c Task'}))
+  await waitFor(()=>expect(link).toHaveBeenLastCalledWith('a','c',true))
+  fireEvent.change(screen.getByLabelText('Title'),{target:{value:'Typed'}})
+  expect((links().getByRole('button',{name:'Title p'}) as HTMLButtonElement).disabled).toBe(true)
+  expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('Typed')
+})

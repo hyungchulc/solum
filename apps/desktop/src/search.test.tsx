@@ -19,7 +19,7 @@ const fixture=():Bootstrap=>({
     {id:'solum-local',name:'Solum Local',kind:'builtin',available:true,note:''},{id:'claude',name:'Claude',kind:'cli',available:true,note:''},
     {id:'ollama/small',name:'Small',kind:'local',available:true,note:''},{id:'auto',name:'Auto',kind:'builtin',available:true,note:''},
   ],
-  records:[record('a','Budget'),record('b','Trip',{bookmarkedAt:'2026-12-21T10:00:00Z'})],
+  savedViews: [], records:[record('a','Budget'),record('b','Trip',{bookmarkedAt:'2026-12-21T10:00:00Z'})],
   dashboards:[],evaluatedDashboards:[],activeMemorySystem:'memory-forest',memoryStatuses:[],memoryProposals:[],
   jobs:[
     {id:'nightly',name:'Nightly',type:'nightly_maintenance',schedule:'0 3 * * *',owner:'solum_daemon',enabled:false,description:''},

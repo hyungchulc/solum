@@ -9,8 +9,8 @@ import {
   detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, isDashboardRequest, isPluginKind, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, moveOldSettings, Notices, OneDb, readManifest, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
-  resolveModels,
-  SchedulerEngine, SETTINGS_SECTIONS, settingsToExclusionRules, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS,
+  resolveModels, SavedViews,
+  SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS,
   updateSettings, UsageLog, validateSettingsPatch, VectorIndex, type AnswerMessage, type AttachmentMeta, type EarlierMessage, type ExclusionRules,
   type ExecutionGateRequest,
   type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type SettingsPatch, type SolumSettings,
@@ -310,6 +310,7 @@ async function bootstrap({ ctx }: RouteCall) {
     workspaceDir: ctx.workspaceDir,
     models,
     records: ctx.db.listRecords(),
+    savedViews: new SavedViews(ctx.db).list(),
     dashboards,
     evaluatedDashboards: evaluated,
     activeMemorySystem: memory.active,
@@ -368,6 +369,28 @@ function deleteRecord({ ctx, params }: RouteCall) {
   found(ctx.db.getRecord(id), "Record");
   authorizeUserAction(ctx, "delete_record", id);
   return { deleted: new RecordTrash(ctx.db).put(id, UI_ACTOR) };
+}
+
+const linkRecords = (on: boolean): Handler => ({ ctx, params }) =>
+  ({ record: found(setPartOf(ctx.db, params[0]!, params[1]!, on), "Record") });
+
+/** For <img>. Every other kind of file, SVG with its scripts included, is refused. */
+const IMAGES: readonly [type: string, matches: (bytes: Buffer) => boolean][] = [
+  ["image/png", (bytes) => bytes.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"))],
+  ["image/jpeg", (bytes) => bytes.subarray(0, 3).equals(Buffer.from("ffd8ff", "hex"))],
+  ["image/gif", (bytes) => /^GIF8[79]a/.test(bytes.toString("latin1", 0, 6))],
+  ["image/webp", (bytes) => /^RIFF.{4}WEBP/s.test(bytes.toString("latin1", 0, 12))],
+];
+const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
+
+/** An attached picture, by what the file is and not by what its name or the upload said. */
+async function attachedImage({ ctx, params }: RouteCall) {
+  const file = found(ctx.db.listAttachments().find(({ id }) => id === params[0]), "Attachment");
+  if (file.sizeBytes > MAX_IMAGE_BYTES) throw new HttpError(415, "This picture is too large to show.");
+  const bytes = await readFile(path.join(ctx.workspaceDir, file.relativePath));
+  const type = IMAGES.find(([, matches]) => matches(bytes))?.[0];
+  if (!type) throw new HttpError(415, "This file is not a picture that Solum can show.");
+  return { dataUrl: `data:${type};base64,${bytes.toString("base64")}` };
 }
 
 function rowId(value: string | undefined, name: string): number {
@@ -859,6 +882,17 @@ const ROUTES: Route[] = [
   route("DELETE", "/api/trash/:id", purgeRecord),
   route("PUT", "/api/records/:id/bookmark", ({ ctx, params }) => ({ record: found(ctx.db.setBookmark(params[0]!, true, UI_ACTOR), "Record") })),
   route("DELETE", "/api/records/:id/bookmark", ({ ctx, params }) => ({ record: found(ctx.db.setBookmark(params[0]!, false, UI_ACTOR), "Record") })),
+  route("PUT", "/api/records/:id/part-of/:whole", linkRecords(true)),
+  route("DELETE", "/api/records/:id/part-of/:whole", linkRecords(false)),
+  route("GET", "/api/attachments/:id/image", attachedImage),
+  route("POST", "/api/views", ({ ctx, body }) => ({ view: new SavedViews(ctx.db).create(reqString(body, "name"), body.view, optBoolean(body, "pinned")) })),
+  route("PATCH", "/api/views/:id", ({ ctx, params, body }) => ({
+    view: found(new SavedViews(ctx.db).update(params[0]!, { name: optString(body, "name"), view: body.view, pinned: optBoolean(body, "pinned") }), "View"),
+  })),
+  route("DELETE", "/api/views/:id", ({ ctx, params }) => {
+    if (!new SavedViews(ctx.db).remove(params[0]!)) throw new HttpError(404, "View not found.");
+    return { deleted: true };
+  }),
   route("GET", "/api/storage", ({ ctx }) => new CaptureStorage(ctx.db).audit()),
   route("POST", "/api/storage/clean", cleanStorage),
   route("POST", "/api/search", searchRecords),

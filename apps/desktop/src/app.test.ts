@@ -22,6 +22,7 @@ import {
 import { Disclosure, EmptyState, Mark, MetricWidget, SegmentedControl, StatusDot, StatusPill, colors, dateOf, dayKey, errorMessage, shortDate, statuses } from './components/ui'
 import { api, type Bootstrap, type OneDbRecord } from './api'
 import App from './App'
+import { DEFAULT_VIEW } from '../../../packages/core/src/db/recordViews'
 import { DEFAULT_SOLUM_SETTINGS, mergeSettings } from '../../../packages/core/src/settings/settings'
 import { HomeView } from './components/HomeView'
 import { OneDbView } from './components/OneDbView'
@@ -202,7 +203,7 @@ const fixture = (): Bootstrap => ({
   budget: { limitUsd: 0, spentUsd: 0, callsWithoutCost: 0, since: '2026-12-01T00:00:00Z', resetsAt: '2027-01-01T00:00:00Z', warning: false, usedUp: false },
   databaseRights: 'private', nextRuns: {}, schedulerTimeZone: 'UTC',
   workspaceDir: '/tmp/solum-test', models: [{ id: 'solum-local', name: 'Solum Local', kind: 'builtin', available: true, note: 'Local model' }],
-  records: [{ ...record }], dashboards: [], evaluatedDashboards: [], activeMemorySystem: 'memory-forest',
+  savedViews: [], records: [{ ...record }], dashboards: [], evaluatedDashboards: [], activeMemorySystem: 'memory-forest',
   memoryStatuses: [
     { kind: 'memory-forest', rootDir: '/memory/forest', fileCount: 12, pendingProposals: 0, currentRevision: 'revision-1' },
     { kind: 'llm-wiki', rootDir: '/memory/wiki', fileCount: 3, pendingProposals: 0, currentRevision: 'revision-2' },
@@ -290,6 +291,23 @@ describe('desktop workflow preservation', () => {
       fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: page }))
       expect(await screen.findByRole('heading', { name: page })).toBeTruthy()
     }
+  })
+
+  it('opens a pinned view from the sidebar, as it was saved, each time', async () => {
+    const view = { ...DEFAULT_VIEW, text: 'nothing like this' }
+    vi.spyOn(api, 'bootstrap').mockResolvedValue({ ...fixture(), savedViews: [{ id: 'v', name: 'Mine', pinned: true, view }, { id: 'w', name: 'Other', pinned: false, view: DEFAULT_VIEW }] })
+    render(h(App)); await screen.findByRole('heading', { name: 'Home' })
+    const nav = within(screen.getByRole('navigation'))
+    expect(nav.queryByRole('button', { name: 'Other' })).toBeNull()
+    fireEvent.click(nav.getByRole('button', { name: 'Mine' }))
+    const search = () => screen.getByRole('searchbox', { name: 'Search records' }) as HTMLInputElement
+    expect(search().value).toBe('nothing like this')
+    expect(nav.getByRole('button', { name: 'Mine' }).getAttribute('aria-current')).toBe('page')
+    fireEvent.change(search(), { target: { value: 'other' } })
+    fireEvent.click(nav.getByRole('button', { name: 'Mine' }))
+    expect(search().value).toBe('nothing like this')
+    fireEvent.click(nav.getByRole('button', { name: 'One DB' }))
+    expect(search().value).toBe('')
   })
 
   it('keeps the chat draft across navigation and restores a failed message', async () => {

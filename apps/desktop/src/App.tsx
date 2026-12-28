@@ -1,5 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { BarChart3, CalendarClock, Database, House, LoaderCircle, PanelLeft, PanelRight, Plug, RefreshCw, ScrollText, Search, Settings2, ShieldCheck, Trees } from 'lucide-react'
+import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { BarChart3, CalendarClock, Database, House, LoaderCircle, PanelLeft, PanelRight, Pin, Plug, RefreshCw, ScrollText, Search, Settings2, ShieldCheck, Trees } from 'lucide-react'
 import { api, endpoint, type Bootstrap, type SolumSettings, type SettingsSection } from './api'
 import { accentColors, useTheme } from './theme'
 import { Disclosure, Mark, MetricWidget, SegmentedControl, StatusDot, errorMessage, memoryNames } from './components/ui'
@@ -29,7 +29,7 @@ export const navigation = [
   { label: 'Usage', icon: BarChart3, group: 'Automation', subtitle: 'Usage and routing, at a glance' },
   { label: 'Security', icon: ShieldCheck, group: 'Automation', subtitle: 'You stay in control' },
 ] as const
-const views = { 'One DB': OneDbView, Memory: MemoryView, Scheduler: SchedulerView, Connections: ConnectionsView, Security: SecurityView }
+const views = { Memory: MemoryView, Scheduler: SchedulerView, Connections: ConnectionsView, Security: SecurityView }
 type Page = typeof navigation[number]['label']
 /** Below these widths, a panel lies over the content instead of beside it. The same as in index.css. */
 const overlays = { sidebar: '(max-width: 640px)', inspector: '(max-width: 900px)' }
@@ -40,6 +40,8 @@ export default function App() {
   const [settingsTab,setSettingsTab] = useState<SettingsSection | undefined>(()=>settingsTabFromUrl())
   const loaded = useRef(false)
   const [page,setPage] = useState<Page>('Home')
+  /** The saved view that One DB starts with. `at` makes a second click on it start again. */
+  const [openedView,setOpenedView] = useState<{id:string;at:number}>()
   const [setup,setSetup] = useState(false)
   const [data,setData] = useState<Bootstrap>()
   const [error,setError] = useState('')
@@ -165,7 +167,7 @@ export default function App() {
   const {budget} = data
   const budgetPct = budget.limitUsd > 0 ? Math.round(budget.spentUsd/budget.limitUsd*100) : undefined
   const usageTone = budget.usedUp ? 'destructive' : budget.warning ? 'warning' : 'neutral'
-  const View = page==='Home' || page==='Search' || page==='Rules' || page==='Usage' ? null : views[page]
+  const View = page==='Home' || page==='One DB' || page==='Search' || page==='Rules' || page==='Usage' ? null : views[page]
   const props = {data,refresh,inspector,openInspector}
   const current = navigation.find(item=>item.label===page)!
   return <div className="workspace-window" data-macos-overlay={macOverlay}>
@@ -174,8 +176,11 @@ export default function App() {
       <nav aria-label={t('Workspace navigation')}>
         {(['Workspace','Automation'] as const).map(group=><div className="nav-group" key={group}>
           <h2>{t(group)}</h2>
-          {navigation.filter(item=>item.group===group).map(({label,icon:Icon})=><button className="source-row" key={label} aria-current={page===label?'page':undefined}
-            onClick={()=>{setPage(label);if (over('sidebar')) setSidebarOpen(false);void refresh()}}><Icon/><span>{t(label)}</span></button>)}
+          {navigation.filter(item=>item.group===group).map(({label,icon:Icon})=><Fragment key={label}><button className="source-row" aria-current={page===label&&!(label==='One DB'&&openedView)?'page':undefined}
+            onClick={()=>{setPage(label);setOpenedView(undefined);if (over('sidebar')) setSidebarOpen(false);void refresh()}}><Icon/><span>{t(label)}</span></button>
+            {label==='One DB' && data.savedViews.filter(view=>view.pinned).map(view=><button className="source-row !pl-7" key={view.id} aria-current={page===label&&openedView?.id===view.id?'page':undefined}
+              onClick={()=>{setPage(label);setOpenedView({id:view.id,at:Date.now()});if (over('sidebar')) setSidebarOpen(false);void refresh()}}><Pin/><span className="truncate">{view.name}</span></button>)}
+          </Fragment>)}
         </div>)}
       </nav>
       <footer className="sidebar-footer">
@@ -215,6 +220,7 @@ export default function App() {
           <HomeView key={data.workspaceDir} {...props} visible={page==='Home'} picked={picked} defaultModel={defaultModel} selectModel={setPicked}/>
           <SearchView key={'search '+data.workspaceDir} {...props} visible={page==='Search'} defaultModel={defaultModel}/>
           <RulesView key={'rules '+data.workspaceDir} {...props} visible={page==='Rules'}/>
+          {page==='One DB' && <OneDbView key={openedView?openedView.id+openedView.at:'all'} {...props} opened={openedView?.id}/>}
           {View && <View {...props}/>}
           {page==='Usage' && <Suspense fallback={<p role="status">{t('Loading usage…')}</p>}><UsageView {...props} openModelSettings={()=>setSettingsTab('models')}/></Suspense>}
         </main>

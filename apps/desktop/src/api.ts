@@ -8,6 +8,7 @@ import type { CreateRecordInput, UpdateRecordInput, EvaluatedDashboard, Security
 import type { RecordSearchFilters, RecordSearchHit, SavedSearch } from '../../../packages/core/src/db/recordSearch'
 import type { PurgeResult, RecordChange, RecordField, TrashItem, TrashList } from '../../../packages/core/src/db/recordTrash'
 import type { RecordAnswer } from '../../../packages/core/src/models/recordAnswers'
+import type { SavedView } from '../../../packages/core/src/db/savedViews'
 import type { CleanupPlan, CleanupResult, StorageAudit } from '../../../packages/core/src/db/storage'
 import type { Notice, NoticeList } from '../../../packages/core/src/notices'
 import type { HarnessVersion } from '../../../packages/core/src/models/harness'
@@ -23,7 +24,7 @@ import type { McpServerCheck } from '../../../packages/core/src/adapters/mcpClie
 export type * from '../../../packages/core/src/types'
 export type { Conversation, ConversationTurn }
 export type { ChannelChat, CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
-export type { Notice, NoticeList }
+export type { Notice, NoticeList, SavedView }
 export type { RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
 export type { BudgetStatus, EvaluatedDashboard, McpServerCheck, ModelCall, ModelUsageTotal, SignInCheck, UpdateRecordInput }
 
@@ -45,6 +46,7 @@ export interface Bootstrap {
   workspaceDir: string
   models: ModelProviderInfo[]
   records: OneDbRecord[]
+  savedViews: SavedView[]
   dashboards: LiveDashboardSpec[]
   evaluatedDashboards: EvaluatedDashboard[]
   activeMemorySystem: MemorySystemKind
@@ -117,6 +119,12 @@ export const api = {
     post<{attachment:AttachmentMeta}>('upload',{...file,recordId}),
   create: (input:CreateRecordInput) => post<{record:OneDbRecord}>('records',input),
   update: (key:string,patch:UpdateRecordInput) => request<{record:OneDbRecord}>('records/'+id(key),'PATCH',patch),
+  /** `part` is or is no longer part of `whole`. */
+  linkRecord: (part:string,whole:string,on:boolean) => request<{record:OneDbRecord}>('records/'+id(part)+'/part-of/'+id(whole),on?'PUT':'DELETE'),
+  picture: (attachment:string) => request<{dataUrl:string}>('attachments/'+id(attachment)+'/image'),
+  createView: (name:string,view:SavedView['view']) => post<{view:SavedView}>('views',{name,view}),
+  updateView: (key:string,patch:Partial<Omit<SavedView,'id'>>) => request<{view:SavedView}>('views/'+id(key),'PATCH',patch),
+  deleteView: (key:string) => request<{deleted:boolean}>('views/'+id(key),'DELETE'),
   remove: (key:string) => request<{deleted:boolean}>('records/'+id(key),'DELETE'),
   recordHistory: (key:string) => request<{changes:RecordChange[];createdAt:string}>('records/'+id(key)+'/history'),
   revertRecord: (key:string,before:number) => post<{record:OneDbRecord}>('records/'+id(key)+'/revert',{before}),
