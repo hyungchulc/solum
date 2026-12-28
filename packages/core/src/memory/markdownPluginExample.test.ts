@@ -1,4 +1,7 @@
 import { chmod, cp, lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import fs from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -156,7 +159,7 @@ describe("Markdown folder memory plugin example (#71)", () => {
     writing = false;
     await reader;
     expect([...seen].every((text) => texts.includes(text))).toBe(true);
-    // A write that fails at its last step: a folder is in the way.
+    // A folder is in the way.
     await mkdir(join(notes, "folder.md", "inside"), { recursive: true });
     await expect(opened.write("folder.md", "x")).rejects.toThrow();
     expect((await readdir(notes)).sort()).toEqual(["big.md", "folder.md"]);
@@ -188,5 +191,92 @@ describe("Markdown folder memory plugin example (#71)", () => {
     const { store: opened } = await store();
     await expect(opened.write("latin.md", "caf\ufffd!")).rejects.toThrow(/UTF-8/);
     expect(await readFile(join(notes, "latin.md"))).toEqual(latin);
+  });
+
+  it("keeps the old note and removes the temporary file when the last step fails", async () => {
+    const notes = join(dir, "notes");
+    await mkdir(notes);
+    await useNotesFolder(notes);
+    const { store: opened } = await store();
+    await opened.write("a.md", "old");
+    const real = fs.rename, seen: string[] = [];
+    fs.rename = async (from) => {
+      seen.push(await readFile(from, "utf8"), ...(await readdir(notes)));
+      throw Object.assign(new Error("No space"), { code: "ENOSPC" });
+    };
+    syncBuiltinESMExports();
+    try {
+      for (const path of ["a.md", "b.md"]) await expect(opened.write(path, "new"), path).rejects.toThrow("No space");
+    } finally {
+      fs.rename = real;
+      syncBuiltinESMExports();
+    }
+    // The new text was complete by then, in a file of its own.
+    expect(seen.filter((text) => text === "new")).toHaveLength(2);
+    expect(seen.some((name) => /^\.solum-.*\.tmp$/.test(name))).toBe(true);
+    expect(await readdir(notes)).toEqual(["a.md"]);
+    expect(await opened.read("a.md")).toBe("old");
+    await opened.write("a.md", "new");
+    expect(await opened.read("a.md")).toBe("new");
+  });
+
+  it.skipIf(process.platform === "win32")("lists only names that the other calls take", async () => {
+    const notes = join(dir, "notes");
+    await mkdir(join(notes, "back\\slash"), { recursive: true });
+    for (const name of ["back\\slash.md", "back\\slash/a.md", "ok.md"]) await writeFile(join(notes, name), "x");
+    await useNotesFolder(notes);
+    const { store: opened } = await store();
+    expect(await opened.list()).toEqual(["ok.md"]);
+    for (const path of await opened.list()) {
+      expect(await opened.read(path)).toBe("x");
+      expect(Date.parse((await opened.updatedAt!(path))!)).toBeGreaterThan(0);
+      await opened.write(path, "y");
+      await opened.remove(path);
+    }
+    expect(await opened.list()).toEqual([]);
+  });
+
+  /** Gives a file a harmless access rule of its own, where this computer can. */
+  const addRule = (file: string) => {
+    try {
+      if (process.platform === "darwin") execFileSync("/bin/chmod", ["+a", "everyone allow read", file], { stdio: "ignore" });
+      else execFileSync("setfacl", ["-m", "u:1:r", file], { stdio: "ignore" });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  it.skipIf(process.platform === "win32")("does not change a note whose access rules would be lost", async (context) => {
+    const notes = join(dir, "notes");
+    await mkdir(notes);
+    await writeFile(join(notes, "ruled.md"), "old");
+    if (!addRule(join(notes, "ruled.md"))) context.skip();
+    await useNotesFolder(notes);
+    const { store: opened } = await store();
+    await expect(opened.write("ruled.md", "new")).rejects.toThrow(/cannot be kept/);
+    expect(await opened.read("ruled.md")).toBe("old");
+    expect(await readdir(notes)).toEqual(["ruled.md"]);
+  });
+
+  it.runIf(process.platform === "linux")("goes by the mark that ls puts behind the mode", async () => {
+    const notes = join(dir, "notes"), bin = join(dir, "bin"), before = process.env.PATH;
+    await mkdir(notes);
+    await mkdir(bin);
+    await writeFile(join(notes, "a.md"), "old");
+    // Stands in for a file system with access rules, which a test computer may not have.
+    await writeFile(join(bin, "ls"), "#!/bin/sh\necho '-rw-r--r--+ 1 me me 3 Jan 1 00:00 a.md'\n", { mode: 0o755 });
+    await useNotesFolder(notes);
+    const { store: opened } = await store();
+    process.env.PATH = bin + ":" + before;
+    try {
+      await expect(opened.write("a.md", "new")).rejects.toThrow(/cannot be kept/);
+      await opened.write("new.md", "new");
+    } finally {
+      process.env.PATH = before;
+    }
+    expect((await readdir(notes)).sort()).toEqual(["a.md", "new.md"]);
+    await opened.write("a.md", "new");
+    expect(await opened.read("a.md")).toBe("new");
   });
 });

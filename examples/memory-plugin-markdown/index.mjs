@@ -3,10 +3,12 @@
 // set "folder" to the absolute path of your notes folder. Leave it empty to keep pages in
 // Solum's own workspace data folder (<dataDir>/notes).
 import { isUtf8 } from "node:buffer";
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, unlink } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -44,6 +46,43 @@ function checkPath(path) {
   // "." and ".." start with a dot too.
   if (parts.some((part) => !part || part.startsWith("."))) throw new TypeError(`Not a page path: ${path}`);
   return parts;
+}
+
+function isPage(path) {
+  try {
+    return !!checkPath(path);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The access rules of a file beyond its mode (an ACL), as `ls` shows them, or "" when it has none. Windows is left out: there
+ * a replaced note has the rules of its folder.
+ */
+async function rulesOf(file) {
+  if (process.platform === "win32") return "";
+  const mac = process.platform === "darwin";
+  const { stdout } = await promisify(execFile)(mac ? "/bin/ls" : "ls", [mac ? "-lde" : "-ld", file], { env: { ...process.env, LC_ALL: "C" } });
+  // The Mac lists the rules below the file, one a line. Elsewhere there is only a "+" behind the mode, so two of those are not
+  // known to be the same.
+  if (mac) return stdout.split("\n").filter((line) => /^ *\d+: /.test(line)).join("\n");
+  return stdout[10] === "+" ? `+ ${file}` : "";
+}
+
+/** Whether `next` can be read and written by exactly those who can read and write `note`. */
+async function sameAccess(note, next) {
+  const [a, b] = await Promise.all([stat(note), stat(next)]);
+  if (a.uid !== b.uid || a.gid !== b.gid || (a.mode & 0o777) !== (b.mode & 0o777)) return false;
+  const [rules, others] = await Promise.all([rulesOf(note), rulesOf(next)]);
+  return rules === others;
+}
+
+/** So that a new name lasts through a power cut too. Not every system can do that for a folder. */
+async function syncFolder(dir) {
+  const handle = await open(dir, "r").catch(() => undefined);
+  await handle?.sync().catch(() => {});
+  await handle?.close();
 }
 
 async function checkFolder(folder) {
@@ -87,7 +126,7 @@ export default async function createStore({ dataDir }) {
       const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
       if (entry.isSymbolicLink()) continue;
       if (entry.isDirectory()) pages.push(...(await walk(join(dir, entry.name), rel)));
-      else if (entry.isFile() && entry.name.endsWith(".md")) pages.push(rel);
+      else if (entry.isFile() && isPage(rel)) pages.push(rel); // no name that the other calls refuse
     }
     return pages;
   }
@@ -112,12 +151,21 @@ export default async function createStore({ dataDir }) {
         try {
           await file.writeFile(content, "utf8");
           // A new note is for its owner only. One that was there keeps who may read and write it.
-          if (old) await file.chmod(old.mode & 0o777);
+          if (old) {
+            // Only an administrator can give a file to someone else, and only to a group of their own can others.
+            const made = await file.stat();
+            if (made.uid !== old.uid || made.gid !== old.gid) await file.chown(old.uid, old.gid).catch(() => {});
+            await file.chmod(old.mode & 0o777);
+          }
           await file.sync();
         } finally {
           await file.close();
         }
+        if (old && !(await sameAccess(target, temporary))) {
+          throw new Error(`Who may open this note cannot be kept, so it is not changed: ${path}`);
+        }
         await rename(temporary, target);
+        await syncFolder(dirname(target));
       } finally {
         await rm(temporary, { force: true });
       }
