@@ -5,6 +5,7 @@ import { useI18n } from '../i18n'
 import { api, type AttachmentMeta, type EvaluatedDashboard } from '../api'
 import { Disclosure, Mark, errorMessage, type ViewProps } from './ui'
 import { useUploads } from './uploads'
+import { ModelPicker, OnDeviceSwitch } from './ModelPicker'
 import { DashboardPicker } from './Dashboard'
 
 const prompts = [
@@ -21,6 +22,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   const { t } = useI18n()
   const [messages,setMessages]=useState<Message[]>([])
   const [draft,setDraft]=useState('')
+  const [onDevice,setOnDevice]=useState(false)
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
   const [files,setFiles]=useState<AttachmentMeta[]>([])
@@ -31,7 +33,6 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   const chat=useRef<HTMLDivElement>(null)
   const composer=useRef<HTMLTextAreaElement>(null)
   const locked=busy||!!uploads.pending
-  const modelName=(id:string)=>id==='auto'?t('Auto'):data.models.find(m=>m.id===id)?.name??id
   const boards=data.evaluatedDashboards
   const allBoards=generated&&!boards.some(b=>b.dashboard.id===generated.dashboard.id)?[generated,...boards]:boards
 
@@ -49,7 +50,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
     setDraft('')
     setFiles([])
     try {
-      const result=await api.chat(message,picked||undefined,files.map(f=>f.id))
+      const result=await api.chat(message,picked||undefined,files.map(f=>f.id),onDevice)
       setMessages(list=>[...list,{text:result.reply,model:result.modelUsed,context:result.contextSnippets,rationale:result.routing?.reason}])
       if(result.evaluatedDashboard||result.generatedDashboard){
         setGenerated(result.evaluatedDashboard??undefined)
@@ -107,11 +108,8 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
               void uploads.add(Array.from(e.target.files??[]));e.target.value=''
             }}/>
             <button type="button" className="btn !px-2" disabled={busy||!!uploads.pending} title="Attach files or drop a folder" aria-label="Attach files" onClick={()=>fileInput.current?.click()}><Paperclip/></button>
-            <select className="field model-picker" aria-label="Chat model" value={picked} disabled={busy} onChange={e=>selectModel(e.target.value)}>
-              <option value="">{t('Workspace default: {model}',{model:modelName(defaultModel)})}</option>
-              {picked&&!data.models.some(m=>m.id===picked)&&<option value={picked}>{picked+' · unavailable'}</option>}
-              {data.models.map(m=><option value={m.id} key={m.id} disabled={!m.available}>{modelName(m.id)}{m.available?'':' · unavailable'}</option>)}
-            </select>
+            <ModelPicker models={data.models} label="Chat model" picked={picked} defaultModel={defaultModel} disabled={busy} onChange={selectModel}/>
+            <OnDeviceSwitch checked={onDevice} disabled={busy} onChange={setOnDevice}/>
             <button className="send" disabled={locked||!draft.trim()} aria-label="Send message"><ArrowUp/></button>
           </div>
         </form>

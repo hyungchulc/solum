@@ -346,6 +346,15 @@ describe("security and Reprise", () => {
     const found = await ok("POST", "/api/search/ask", { question: "When does the heron fly?", app: "notes" });
     expect(found).toMatchObject({ answer: null, modelUsed: "solum-local", sources: [{ number: 1, app: "Notes" }], plan: { by: "question", filters: { app: "notes" } } });
     expect((await call("POST", "/api/search/ask", {})).status).toBe(400);
+
+    // The default changed after the app had said where the records go.
+    const ask = { question: "When does the heron fly?", announcedDefault: "solum-local" };
+    expect((await call("POST", "/api/search/ask", ask)).status).toBe(200);
+    await ok("PATCH", "/api/settings", { models: { defaultProvider: "no-such-model" } });
+    const refused = await call("POST", "/api/search/ask", ask);
+    expect([refused.status, refused.data.error]).toEqual([409, expect.stringContaining('Nothing was sent. The default model of this workspace is now "no-such-model"')]);
+    expect((await call("POST", "/api/search/ask", { ...ask, modelId: "solum-local" })).status).toBe(200);
+    await ok("PATCH", "/api/settings", { models: { defaultProvider: "solum-local" } });
     const { tools } = ((await handleMcpRequest({ jsonrpc: "2.0", id: 1, method: "tools/list" }, ctx, "stdio")) as { result: { tools: { name: string }[] } }).result;
     expect(tools.map(({ name }) => name)).not.toContainEqual(expect.stringContaining("ask"));
   });

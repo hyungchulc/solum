@@ -5,6 +5,8 @@ import type {
   SolumSettings, SettingsPatch, SettingsSection, SchedulerJob, SchedulerRunRecord
 } from '../../../packages/core/src/types'
 import type { CreateRecordInput, UpdateRecordInput, EvaluatedDashboard, SecurityAuditEntry } from '../../../packages/core/src/db/oneDb'
+import type { RecordSearchFilters, RecordSearchHit, SavedSearch } from '../../../packages/core/src/db/recordSearch'
+import type { RecordAnswer } from '../../../packages/core/src/models/recordAnswers'
 import type { DatabaseRights } from '../../../packages/core/src/db/oneDb'
 import type { Routing } from '../../../packages/core/src/models/routing'
 import type { SignInCheck } from '../../../packages/core/src/models/providers'
@@ -12,6 +14,7 @@ import type { BudgetStatus, ModelCall, ModelUsageTotal } from '../../../packages
 import type { RepriseCaptureStatus } from '../../../packages/core/src/reprise/repriseCapture'
 
 export type * from '../../../packages/core/src/types'
+export type { RecordAnswer, RecordSearchFilters, RecordSearchHit, SavedSearch }
 export type { BudgetStatus, EvaluatedDashboard, ModelCall, ModelUsageTotal, SignInCheck, UpdateRecordInput }
 
 /** Today and the days before it. The budget has a period of its own. */
@@ -88,12 +91,23 @@ export const api = {
   bootstrap: () => request<Bootstrap>('bootstrap','GET',undefined,AbortSignal.timeout(12000)),
   security: (signal:AbortSignal) => request<Pick<Bootstrap,'audit'|'exclusionRules'>>('security','GET',undefined,signal),
   /** Without a model, solumd uses the default of the workspace as it is at that moment. */
-  chat: (message:string,modelId:string|undefined,attachmentIds:string[]) => post<Reply>('chat',{message,modelId,attachmentIds}),
+  chat: (message:string,modelId:string|undefined,attachmentIds:string[],onDevice=false) => post<Reply>('chat',{message,modelId,attachmentIds,onDevice}),
   upload: (file:Pick<AttachmentMeta,'kind'|'mimeType'|'name'> & {contentBase64:string}, recordId?:string) =>
     post<{attachment:AttachmentMeta}>('upload',{...file,recordId}),
   create: (input:CreateRecordInput) => post<{record:OneDbRecord}>('records',input),
   update: (key:string,patch:UpdateRecordInput) => request<{record:OneDbRecord}>('records/'+id(key),'PATCH',patch),
   remove: (key:string) => request<{deleted:boolean}>('records/'+id(key),'DELETE'),
+  bookmark: (key:string,on:boolean) => request<{record:OneDbRecord}>('records/'+id(key)+'/bookmark',on?'PUT':'DELETE'),
+  /** Runs on this computer only. Both keep the search in the history. */
+  searchRecords: (query:string,filters:RecordSearchFilters,signal?:AbortSignal) =>
+    request<{hits:RecordSearchHit[]}>('search','POST',{...filters,query,save:true},signal),
+  /** `announcedDefault` is the default that the user was told about. solumd sends nothing when it has changed since. */
+  ask: (question:string,{filters,...to}:{modelId?:string;announcedDefault?:string;onDevice:boolean;filters:RecordSearchFilters},signal?:AbortSignal) =>
+    request<RecordAnswer>('search/ask','POST',{...filters,...to,question,save:true},signal),
+  searches: () => request<{searches:SavedSearch[]}>('searches'),
+  reopenSearch: (key:string) => request<{search:SavedSearch;hits:RecordSearchHit[]}>('searches/'+id(key)),
+  forgetSearches: (key?:string) => request<{forgotten:number|boolean}>('searches'+(key?'/'+id(key):''),'DELETE'),
+  schedule: (key:string,schedule:string) => post<{job:SchedulerJob}>('scheduler/'+id(key)+'/schedule',{schedule}),
   async search(q:string,signal:AbortSignal) {
     const {hits} = await request<{hits:MemorySearchHit[]}>('memory/search?q='+id(q),'GET',undefined,signal)
     return hits
