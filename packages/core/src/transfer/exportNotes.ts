@@ -44,10 +44,9 @@ export async function exportNotes(db: OneDb, options: { ids?: string[]; records:
     result.files.push({ path, bytes: content });
   };
   if (options.records) {
-    const wanted = options.ids && new Set(options.ids), names = new Set<string>();
-    const all = db.listRecords().filter(({ id }) => !wanted || wanted.has(id));
-    const records = all.filter(({ type }) => type !== "capture").sort((a, b) => a.title.localeCompare(b.title) || (a.id < b.id ? -1 : 1));
-    result.captures = all.length - records.length;
+    const names = new Set<string>(), { ids } = options;
+    const records = db.listRecords({ captures: false, ...(ids && { ids }) }).sort((a, b) => a.title.localeCompare(b.title) || (a.id < b.id ? -1 : 1));
+    result.captures = db.countRecords({ type: "capture", ...(ids && { ids }) });
     const stems = new Map(records.map(({ id, title }) => [id, freeName(safeName(title), "", names)]));
     for (const record of records) {
       const stem = stems.get(record.id)!, attached: string[] = [], taken = new Set<string>();

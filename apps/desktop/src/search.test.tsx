@@ -19,7 +19,7 @@ const fixture=():Bootstrap=>({
     {id:'solum-local',name:'Solum Local',kind:'builtin',available:true,note:''},{id:'claude',name:'Claude',kind:'cli',available:true,note:''},
     {id:'ollama/small',name:'Small',kind:'local',available:true,note:''},{id:'auto',name:'Auto',kind:'builtin',available:true,note:''},
   ],
-  savedViews: [], records:[record('a','Budget'),record('b','Trip',{bookmarkedAt:'2026-12-21T10:00:00Z'})],
+  savedViews: [], captures: {total:0,listed:0}, records:[record('a','Budget'),record('b','Trip',{bookmarkedAt:'2026-12-21T10:00:00Z'})],
   dashboards:[],evaluatedDashboards:[],activeMemorySystem:'memory-forest',memoryStatuses:[],memoryProposals:[],
   jobs:[
     {id:'nightly',name:'Nightly',type:'nightly_maintenance',schedule:'0 3 * * *',owner:'solum_daemon',enabled:false,description:''},
@@ -63,6 +63,19 @@ describe('Search',()=>{
     expect(api.searchRecords).toHaveBeenCalledWith('budget',{type:'note',since:'2026-12-01'},expect.any(AbortSignal))
     expect(ask).not.toHaveBeenCalled()
     fireEvent.click(button('Budget'));expect(screen.getByRole('dialog',{name:'Edit record'})).toBeTruthy()
+  })
+  it('also opens and marks an older capture, which the app does not hold',async()=>{
+    const old=(more={})=>record('old','A page',{type:'capture',body:'All of the page',...more})
+    vi.mocked(api.searchRecords).mockResolvedValue({hits:[hit('a','Budget'),{...hit('old','A page'),type:'capture'},hit('gone','Deleted')]})
+    const recordsOf=vi.spyOn(api,'recordsOf').mockResolvedValue({records:[old()]}),mark=vi.spyOn(api,'bookmark').mockResolvedValue({record:old()})
+    const data=fixture(),view=await open({data});type('page');fireEvent.click(button('Search'))
+    await waitFor(()=>expect((button('A page') as HTMLButtonElement).disabled).toBe(false))
+    expect([recordsOf.mock.calls,(button('Deleted') as HTMLButtonElement).disabled]).toEqual([[[['old','gone']]],true])
+    fireEvent.click(button('Bookmark A page'));await waitFor(()=>expect(refresh).toHaveBeenCalled());expect(mark).toHaveBeenCalledWith('old',true)
+    // With the star, it is among the records.
+    view.rerender(<SearchView data={{...data,records:[...data.records,old({bookmarkedAt:'2026-12-22T10:00:00Z'})]}} refresh={refresh} visible defaultModel="solum-local"/>)
+    await waitFor(()=>expect(recordsOf).toHaveBeenLastCalledWith(['gone']))
+    fireEvent.click(button('A page'));expect(screen.getByRole('dialog',{name:'Edit record'})).toBeTruthy()
   })
   it('says where the records go before asking',async()=>{
     await open();expect(screen.getByText(/Solum Local only finds records/)).toBeTruthy()

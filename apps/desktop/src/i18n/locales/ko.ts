@@ -1346,4 +1346,11 @@ export const ko = {
   "one capture": "캡처 하나",
   "30 seconds": "30초",
   "Nothing was captured on that day. This is the nearest moment.": "그날 캡처한 내용이 없습니다. 가장 가까운 순간입니다.",
+  "This record is no longer there.": "이 기록은 이제 없습니다.",
+  "Of {total} captures, only the newest and those with a star, a status or a link are here. The search and the timeline have all of them.": "캡처 {total}개 중에서 최신 캡처와 별표, 상태, 연결이 있는 캡처만 여기에 있습니다. 검색과 타임라인에는 모두 있습니다.",
+  "What was said could not be loaded.": "말한 내용을 불러오지 못했습니다.",
+  "Loading what was said…": "말한 내용을 불러오는 중…",
+  "Said before, at {time}": "이전에 말한 내용: {time}",
+  "Said after, at {time}": "이후에 말한 내용: {time}",
+  "Back to this capture": "이 캡처로 돌아가기",
 } satisfies Record<MessageKey, string>

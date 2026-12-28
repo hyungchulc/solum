@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { TimelineFrame, TimelineWindow } from '../../../packages/core/src/timeline/timeline'
+import type { TimelineFrame, TimelineLines, TimelineWindow } from '../../../packages/core/src/timeline/timeline'
 import type { Api } from './api'
 import { joinHistory, Timeline } from './components/Timeline'
 import { WorkspaceApi } from './workspace'
@@ -12,7 +12,7 @@ const history = (count: number): TimelineFrame[] => Array.from({ length: count }
   id: 'c' + i, at: start + i * 10_000 + (i > 300 ? 86_400_000 : 0), app: i % 2 ? 'Safari' : 'Code', title: 'Window ' + i, text: 'Screen ' + i, bookmarked: i === 1,
 }))
 
-let all: TimelineFrame[], lines: TimelineWindow['lines'], fail = false
+let all: TimelineFrame[], fail = false
 const asked: string[] = []
 const timeline = vi.fn(async (place: Parameters<Api['timeline']>[0]) => {
   asked.push(place.before ? 'before ' + place.before.id : place.after ? 'after ' + place.after.id : place.around === undefined ? 'newest' : 'around')
@@ -21,20 +21,21 @@ const timeline = vi.fn(async (place: Parameters<Api['timeline']>[0]) => {
   const near = all.findIndex(frame => frame.at >= (place.around ?? 0)), middle = near < 0 ? all.length : near
   const [from, to] = place.before ? [at(place.before.id) - 200, at(place.before.id)] : place.after ? [at(place.after.id) + 1, at(place.after.id) + 201]
     : place.around === undefined ? [all.length - 200, all.length] : [middle - 100, middle + 100]
-  return { frames: all.slice(Math.max(0, from), to), lines, older: from > 0, newer: to < all.length }
+  return { frames: all.slice(Math.max(0, from), to), older: from > 0, newer: to < all.length }
 })
+const timelineLines = vi.fn(async (_at: number): Promise<TimelineLines> => ({ lines: [] }))
 const picture = vi.fn(async () => ({ dataUrl: 'data:image/png;base64,eA==' }))
 const close = vi.fn(), openRecord = vi.fn()
 const strip = () => screen.getByRole('slider')
 const title = () => screen.getByRole('figure').querySelector('.timeline-title')!.textContent
 const key = (name: string, shiftKey = false) => fireEvent.keyDown(strip(), { key: name, shiftKey })
 const show = async () => {
-  render(<WorkspaceApi value={{ timeline, picture } as unknown as Api}><Timeline shortcut="CommandOrControl+Shift+Space" close={close} openRecord={openRecord}/></WorkspaceApi>)
+  render(<WorkspaceApi value={{ timeline, timelineLines, picture } as unknown as Api}><Timeline shortcut="CommandOrControl+Shift+Space" close={close} openRecord={openRecord}/></WorkspaceApi>)
   await waitFor(() => expect(screen.queryByText('Loading the timeline…')).toBeNull())
 }
 
 beforeEach(() => {
-  all = history(500); lines = []; fail = false; asked.length = 0
+  all = history(500); fail = false; asked.length = 0
   HTMLDialogElement.prototype.showModal = function () { this.open = true }
   HTMLDialogElement.prototype.close = function () { this.open = false }
 })
@@ -92,7 +93,7 @@ describe('Timeline', () => {
   it('counts only the last place that was asked for', async () => {
     await show()
     let late!: () => void
-    timeline.mockImplementationOnce(() => new Promise(resolve => { late = () => resolve({ frames: all.slice(0, 5), lines: [], older: false, newer: true }) }))
+    timeline.mockImplementationOnce(() => new Promise(resolve => { late = () => resolve({ frames: all.slice(0, 5), older: false, newer: true }) }))
     key('Home'); key('End')
     await waitFor(() => expect(asked).toEqual(['newest', 'newest']))
     await act(async () => late())
@@ -115,13 +116,50 @@ describe('Timeline', () => {
     fireEvent.wheel(strip(), { deltaY: -272 }); expect(title()).toBe('Window 497')
   })
 
-  it('shows the kept picture, and what was said', async () => {
+  it('shows the kept picture', async () => {
     all = all.slice(0, 2).map(frame => ({ ...frame, picture: 'p-' + frame.id }))
-    lines = [{ id: 'x', at: start, end: start + 5000, app: 'Zoom', text: 'Good morning' }, { id: 'y', at: start - 900_000, end: start - 895_000, app: '', text: 'Earlier' }]
     await show()
     expect(screen.getByRole('figure').textContent).toContain('Screen 1')
     await waitFor(() => expect(screen.getByRole('figure').querySelector('img')?.src).toContain('data:image/png'))
-    expect([screen.getByText('Good morning').tagName, screen.queryByText('Earlier'), screen.getByRole('img', { name: 'Bookmarked' }).tagName]).toEqual(['P', null, 'svg'])
+    expect(screen.getByRole('img', { name: 'Bookmarked' }).tagName).toBe('svg')
+  })
+
+  it('shows what was said at the capture, and goes on from there', async () => {
+    all = all.slice(0, 5)
+    const line = (id: string, at: number) => ({ id, at, app: '', text: 'Said ' + id })
+    const at = all[4]!.at
+    timelineLines.mockImplementation(async moment => moment === at ? { lines: [line('now', at)], earlier: at - 3_600_000 } : { lines: [line('then', moment)], later: at })
+    await show()
+    // Nothing is claimed before it is known.
+    expect([screen.getByText('Loading what was said…').tagName, screen.queryByText('There is no transcript of this moment.')]).toEqual(['P', null])
+    await screen.findByText('Said now')
+    fireEvent.click(screen.getByRole('button', { name: /^Said before, at/ })); await screen.findByText('Said then')
+    expect(screen.queryByText('Said now')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Back to this capture' })); await screen.findByText('Said now')
+    // Captures that are only passed by are not asked about.
+    timelineLines.mockClear(); timelineLines.mockRejectedValueOnce(new Error('No connection'))
+    key('ArrowLeft'); key('ArrowLeft'); key('ArrowLeft')
+    expect((await screen.findByRole('alert')).textContent).toContain('What was said could not be loaded. No connection')
+    expect(timelineLines.mock.calls).toEqual([[all[1]!.at]])
+    timelineLines.mockResolvedValue({ lines: [] })
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' })); await screen.findByText('There is no transcript of this moment.')
+  })
+
+  it('forgets a part that was on its way when it goes somewhere else', async () => {
+    await show()
+    const late: { resolve: (part: TimelineWindow) => void; reject: (error: Error) => void }[] = []
+    const hold = () => timeline.mockImplementationOnce(() => new Promise((resolve, reject) => { late.push({ resolve, reject }) }))
+    hold(); for (let i = 0; i < 150; i++) key('ArrowLeft')
+    key('End'); await waitFor(() => expect(title()).toBe('Window 499'))
+    await act(async () => late[0]!.reject(new Error('Too late')))
+    expect(screen.queryByRole('alert')).toBeNull()
+    hold(); for (let i = 0; i < 150; i++) key('ArrowLeft')
+    key('End'); await waitFor(() => expect(title()).toBe('Window 499'))
+    await act(async () => late[1]!.resolve({ frames: all.slice(100, 300), older: true, newer: true }))
+    expect([title(), strip().getAttribute('aria-valuemax')]).toEqual(['Window 499', '199'])
+    // The next one is still loaded.
+    for (let i = 0; i < 150; i++) key('ArrowLeft')
+    await waitFor(() => expect(strip().getAttribute('aria-valuemax')).toBe('399'))
   })
 
   it('says why it cannot load and tries again only when it is asked to', async () => {
@@ -145,7 +183,7 @@ describe('Timeline', () => {
   })
 
   it('holds only a part of a long history', () => {
-    const frames = history(900), part = (from: number, to: number): TimelineWindow => ({ frames: frames.slice(from, to), lines: [], older: from > 0, newer: to < 900 })
+    const frames = history(900), part = (from: number, to: number): TimelineWindow => ({ frames: frames.slice(from, to), older: from > 0, newer: to < 900 })
     const older = joinHistory({ history: part(200, 500), index: 20, shift: 7 }, part(0, 200), 'older', 400)
     expect([older.history.frames.length, older.history.frames[older.index]!.id, older.history.older, older.history.newer, older.shift]).toEqual([400, 'c220', false, true, 7])
     const newer = joinHistory({ history: part(200, 500), index: 280, shift: 0 }, part(500, 700), 'newer', 400)

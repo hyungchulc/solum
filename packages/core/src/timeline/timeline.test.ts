@@ -3,8 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { OneDb } from "../db/oneDb.js";
-import { captureWindow } from "./captureWindow.js";
-import { appLook, frameOfDay, linesAt, moveStrip, nearestFrame, stripAround, type StripSizes } from "./timeline.js";
+import { captureWindow, linesAround } from "./captureWindow.js";
+import { appLook, frameOfDay, moveStrip, nearestFrame, stripAround, type StripSizes } from "./timeline.js";
 
 const start = Date.parse("2026-12-01T09:00:00.000Z");
 const frames = (...seconds: number[]) => seconds.map((s) => ({ at: start + s * 1000 }));
@@ -52,13 +52,6 @@ describe("the strip", () => {
     expect(appLook("My Tool")).toEqual(appLook("My Tool"));
     expect([appLook("My Tool").letters, appLook("한글 앱").letters, appLook("").letters]).toEqual(["MT", "한앱", "?"]);
   });
-
-  it("shows what was said at a moment", () => {
-    const line = (id: string, from: number, to: number) => ({ id, at: start + from * 1000, end: start + to * 1000, app: "", text: id });
-    const lines = [line("long", 0, 600), line("past", 10, 40), line("soon", 120, 150), line("later", 200, 230), line("last", 900, 930)];
-    const at = (index: number) => linesAt(lines, frames(0, 100, 400), index).map(({ id }) => id);
-    expect([at(0), at(1), at(2), at(3)]).toEqual([["long", "past"], ["long", "soon", "later"], ["long", "last"], []]);
-  });
 });
 
 describe("the history", () => {
@@ -95,23 +88,40 @@ describe("the history", () => {
     db.setBookmark("a", true);
     capture("b", undefined, { appName: 5 });
     const [a, b] = captureWindow(db).frames;
-    expect(a).toEqual({ id: "a", at: start, app: "Safari", bundleId: "com.apple.Safari", title: "Title a", text: "x".repeat(1200), bookmarked: true, picture });
+    expect(a).toEqual({ id: "a", at: start, app: "Safari", bundleId: "com.apple.Safari", title: "Title a", text: "x".repeat(1200) + "…", bookmarked: true, picture });
     expect(b).toEqual({ id: "b", at: Date.parse(db.getRecord("b")!.createdAt), app: "", title: "Title b", text: "Text of b", bookmarked: false });
   });
 
-  it("puts what was said beside the frames and not among them", () => {
-    capture("a", "2026-12-01T09:00:00.000Z");
-    capture("said", "2026-12-01T09:00:05.000Z", { sourceId: "transcripts:1", appName: "Zoom" }, "Hello");
-    capture("also", "2026-12-01T09:00:20.000Z", { kind: "transcript" }, "Good morning");
-    capture("after", "2026-12-01T11:00:00.000Z", { kind: "transcript" }, "Bye");
-    db.updateRecord("also", { endAt: "2026-12-01T09:05:00.000Z" });
-    const { frames, lines } = captureWindow(db);
-    expect(frames.map(({ id }) => id)).toEqual(["a"]);
-    expect(lines).toEqual([{ id: "said", at: start + 5000, end: start + 35_000, app: "Zoom", text: "Hello" }, { id: "also", at: start + 20_000, end: start + 300_000, app: "", text: "Good morning" }, expect.objectContaining({ id: "after" })]);
-    // Only those of its own part.
-    capture("b", "2026-12-01T10:00:00.000Z"); capture("c", "2026-12-01T12:00:00.000Z");
-    expect(captureWindow(db, { around: 0 }, 2).lines.map(({ id }) => id)).toEqual(["said", "also"]);
-    expect(captureWindow(db, {}, 2).lines.map(({ id }) => id)).toEqual(["after"]);
+  it("finds what was said at a moment, however much was said at other times", () => {
+    const at = (s: number) => new Date(start + s * 1000).toISOString();
+    const say = (id: string, from: number, to?: number, more: Record<string, unknown> = { kind: "transcript" }) =>
+      db.createRecord({ id, type: "capture", title: "", body: "Said " + id, startAt: at(from), ...(to !== undefined && { endAt: at(to) }), provenance: "ocr", properties: more });
+    const year = 365 * 86_400;
+    capture("old", at(0)); capture("new", at(year));
+    db.transaction(() => { for (let i = 0; i < 2001; i++) say("x" + i, i); });
+    say("long", year - 7200, year + 600); say("short", year - 7000, year - 6990); say("now", year + 1, undefined, { sourceId: "transcripts:1", appName: "Zoom" }); say("end", year + 40);
+    expect(captureWindow(db).frames.map(({ id }) => id)).toEqual(["old", "new"]);
+    expect(linesAround(db, start + year * 1000)).toEqual({
+      lines: [{ id: "long", at: start + (year - 7200) * 1000, app: "", text: "Said long" }, { id: "now", at: start + (year + 1) * 1000, app: "Zoom", text: "Said now" }],
+      earlier: start + (year - 7000) * 1000, later: start + (year + 40) * 1000,
+    });
+    // Everything can be reached from the oldest frame, once and in order.
+    const seen: string[] = [];
+    for (let time: number | undefined = start; time !== undefined;) {
+      const { lines, later }: ReturnType<typeof linesAround> = linesAround(db, time);
+      seen.push(...lines.map(({ id }) => id).filter((id) => !seen.includes(id)));
+      time = later;
+    }
+    expect(seen.slice(0, 2001)).toEqual(Array.from({ length: 2001 }, (_, i) => "x" + i));
+    expect(seen.slice(2001)).toEqual(["long", "short", "now", "end"]);
+    expect(linesAround(db, start - 86_400_000)).toEqual({ lines: [], later: start });
+  });
+
+  it("leaves out what is further away when a lot is said at once, and cuts what is very long", () => {
+    db.transaction(() => { for (let i = 0; i < 400; i++) db.createRecord({ id: "x" + i, type: "capture", title: "", body: "x".repeat(i === 200 ? 5000 : 1), startAt: new Date(start + i * 100).toISOString(), provenance: "ocr", properties: { kind: "transcript" } }); });
+    const { lines, earlier, later } = linesAround(db, start + 20_000);
+    expect([lines.length, lines[0]!.id, lines.at(-1)!.id, earlier, later]).toEqual([120, "x141", "x260", start + 14_000, start + 26_100]);
+    expect(lines.find(({ id }) => id === "x200")!.text).toBe("x".repeat(2000) + "…");
   });
 
   it("goes straight to its place in a long history", () => {

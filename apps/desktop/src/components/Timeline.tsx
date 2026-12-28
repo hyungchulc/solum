@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
 import { Bookmark, ChevronLeft, ChevronRight, X } from 'lucide-react'
 import {
-  appLook, frameOfDay, LINE_MS, linesAt, moveStrip, nearestFrame, stripAround, type StripSizes, type TimelineFrame, type TimelineWindow,
+  appLook, frameOfDay, moveStrip, nearestFrame, stripAround, type StripSizes, type TimelineFrame, type TimelineLines, type TimelineWindow,
 } from '../../../../packages/core/src/timeline/timeline'
 import { formatShortcut } from '../../../../packages/core/src/shortcuts/shortcuts'
 import { isApplePlatform, isImeEvent } from '../commandPalette'
@@ -28,9 +28,7 @@ export function joinHistory({ history, index, shift }: Place, part: TimelineWind
     if (older) { frames = frames.slice(0, kept); next.newer = true }
     else { index -= frames.length - kept; frames = frames.slice(-kept); next.older = true }
   }
-  const from = next.older ? frames[0]!.at - LINE_MS : -Infinity, to = next.newer ? frames.at(-1)!.at + LINE_MS : Infinity
-  const lines = new Map([...history.lines, ...part.lines].filter(({ at }) => at >= from && at <= to).map(line => [line.id, line]))
-  return { history: { frames, lines: [...lines.values()].sort((a, b) => a.at - b.at), ...next }, index: Math.max(0, index), shift }
+  return { history: { frames, ...next }, index: Math.max(0, index), shift }
 }
 
 const localDay = (time: number) => {
@@ -65,6 +63,35 @@ function FramePicture({ frame, thumbnail, large }: { frame: TimelineFrame; thumb
   return <span className="timeline-text">{large ? frame.text : frame.text.slice(0, 160)}</span>
 }
 
+/** What was said around the frame in the middle. From there one can go on to what was said before and after, also where nothing was captured. */
+function Said({ frame }: { frame: TimelineFrame }) {
+  const { t, locale } = useI18n()
+  const api = useApi()
+  const [moment, setMoment] = useState(frame.at)
+  const [said, setSaid] = useState<TimelineLines>()
+  const [problem, setProblem] = useState<unknown>()
+  const [tries, setTries] = useState(0)
+  useEffect(() => {
+    let live = true
+    setSaid(undefined); setProblem(undefined)
+    // Not for one that is only passed by.
+    const wait = setTimeout(() => void api.timelineLines(moment).then(found => { if (live) setSaid(found) }).catch(error => { if (live) setProblem(error) }), 120)
+    return () => { live = false; clearTimeout(wait) }
+  }, [api, moment, tries])
+  const time = new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit', second: '2-digit' })
+  const full = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' })
+  const when = (at: number) => (localDay(at) === localDay(moment) ? time : full).format(at)
+  if (problem) return <p role="alert">{t('What was said could not be loaded.')} {errorMessage(problem)} <button type="button" className="btn" onClick={() => setTries(tries + 1)}>{t('Retry')}</button></p>
+  if (!said) return <p className="muted" role="status">{t('Loading what was said…')}</p>
+  return <>
+    {said.earlier !== undefined && <button type="button" className="btn" onClick={() => setMoment(said.earlier!)}><ChevronLeft/>{t('Said before, at {time}', { time: when(said.earlier) })}</button>}
+    {moment !== frame.at && <button type="button" className="btn" onClick={() => setMoment(frame.at)}>{t('Back to this capture')}</button>}
+    {said.lines.length ? <ol>{said.lines.map(line => <li key={line.id}><time>{when(line.at)}</time>{line.app && <strong>{line.app}</strong>}<p>{line.text}</p></li>)}</ol>
+      : <p className="muted">{t('There is no transcript of this moment.')}</p>}
+    {said.later !== undefined && <button type="button" className="btn" onClick={() => setMoment(said.later!)}>{t('Said after, at {time}', { time: when(said.later) })}<ChevronRight/></button>}
+  </>
+}
+
 /** Everything that was captured, over the whole window. It is loaded in parts, and only while this is open. */
 export function Timeline({ shortcut, close, openRecord }: { shortcut: string; close: () => void; openRecord: (id: string) => void }) {
   const { t, locale } = useI18n()
@@ -78,7 +105,8 @@ export function Timeline({ shortcut, close, openRecord }: { shortcut: string; cl
   const [moving, setMoving] = useState(false)
   const [width, setWidth] = useState(1400)
   const dialog = useRef<HTMLDialogElement>(null), strip = useRef<HTMLDivElement>(null)
-  const asked = useRef(0), adding = useRef(false), open = useRef(true)
+  /** `adding` is the part that is being loaded at an end. Going somewhere else forgets it. */
+  const asked = useRef(0), adding = useRef<object>(undefined), open = useRef(true)
   const drag = useRef<{ x: number; far: number } | undefined>(undefined)
 
   useLayoutEffect(() => {
@@ -95,6 +123,7 @@ export function Timeline({ shortcut, close, openRecord }: { shortcut: string; cl
   /** Goes to another part of the history. Only the last one that was asked for counts. */
   const goTo = useCallback((around: number | undefined, pick: (frames: TimelineFrame[]) => { index: number; note?: string }) => {
     const request = ++asked.current
+    adding.current = undefined
     setProblem(undefined)
     api.timeline(around === undefined ? {} : { around }).then(history => {
       if (!open.current || request !== asked.current) return
@@ -106,7 +135,7 @@ export function Timeline({ shortcut, close, openRecord }: { shortcut: string; cl
   const goToNewest = useCallback(() => goTo(undefined, frames => ({ index: frames.length - 1 })), [goTo])
   useEffect(goToNewest, [goToNewest])
 
-  const { frames = [], lines = [], older = false, newer = false } = place?.history ?? {}
+  const { frames = [], older = false, newer = false } = place?.history ?? {}
   const index = place?.index ?? 0
   const current: TimelineFrame | undefined = frames[index]
 
@@ -114,15 +143,16 @@ export function Timeline({ shortcut, close, openRecord }: { shortcut: string; cl
   useEffect(() => {
     const side = older && index < MARGIN ? 'older' : newer && index >= frames.length - MARGIN ? 'newer' : undefined
     if (!side || adding.current || problem) return
-    const end = side === 'older' ? frames[0]! : frames.at(-1)!
-    adding.current = true
-    api.timeline(side === 'older' ? { before: end } : { after: end }).then(part => {
-      adding.current = false
-      // Not when another part of the history is on the screen by now.
-      if (open.current) setPlace(now => now && (side === 'older' ? now.history.frames[0] : now.history.frames.at(-1))?.id === end.id ? joinHistory(now, part, side) : now && { ...now })
+    const mine = adding.current = {}
+    api.timeline(side === 'older' ? { before: frames[0]! } : { after: frames.at(-1)! }).then(part => {
+      // Neither this nor a problem with it counts when another part of the history is wanted by now.
+      if (!open.current || adding.current !== mine) return
+      adding.current = undefined
+      setPlace(now => now && joinHistory(now, part, side))
     }).catch(error => {
-      adding.current = false
-      if (open.current) setProblem({ error, again: () => setProblem(undefined) })
+      if (!open.current || adding.current !== mine) return
+      adding.current = undefined
+      setProblem({ error, again: () => setProblem(undefined) })
     })
   }, [api, frames, index, newer, older, place, problem])
 
@@ -215,7 +245,6 @@ export function Timeline({ shortcut, close, openRecord }: { shortcut: string; cl
     return new Intl.NumberFormat(locale, { style: 'unit', unit: unit as string, unitDisplay: 'long', maximumFractionDigits: 0 }).format(amount as number)
   }
   const appName = (frame: Pick<TimelineFrame, 'app'>) => frame.app || t('Unknown app')
-  const said = linesAt(lines, frames, index)
 
   return <dialog ref={dialog} className="timeline" aria-label={t('Timeline')} onKeyDown={onKeyDown} onCancel={event => { event.preventDefault(); close() }}>
     <header>
@@ -254,8 +283,7 @@ export function Timeline({ shortcut, close, openRecord }: { shortcut: string; cl
       })}
     </div>
     <section className="timeline-said" aria-label={t('What was said')}>
-      {said.length ? <ol>{said.map(line => <li key={line.id}><time>{time.format(line.at)}</time>{line.app && <strong>{line.app}</strong>}<p>{line.text}</p></li>)}</ol>
-        : <p className="muted">{t('There is no transcript of this moment.')}</p>}
+      {current && <Said key={current.id} frame={current}/>}
     </section>
     <footer className="muted"><span><kbd>←</kbd> <kbd>→</kbd> {t('one capture')}</span><span><kbd>⇧←</kbd> <kbd>⇧→</kbd> {t('30 seconds')}</span><span><kbd>{formatShortcut(shortcut, isApplePlatform())}</kbd> {t('Close')}</span></footer>
   </dialog>

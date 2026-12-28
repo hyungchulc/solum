@@ -19,7 +19,7 @@ export type PaletteMode = 'commands' | 'goto'
 export interface PaletteActions {
   goToView: (view: string) => void
   openSettings: (tab: SettingsSection) => void
-  openRecord: (id: string) => void
+  openRecord: (id: string) => Promise<unknown>
   newRecord: () => void
   quickCapture: () => void
   timeline: () => void
@@ -249,7 +249,7 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
       add('chats', chatItems)
       // Records that are loaded already show at once; the ranked daemon search replaces them when it arrives.
       const recordHits: Item[] = records
-        ? records.filter(hit => data.records.some(({ id }) => id === hit.recordId)).slice(0, perGroup).map(hit => recordItem({ id: hit.recordId, title: hit.title, detail: hit.excerpt }))
+        ? records.filter(hit => hit.type === 'capture' || data.records.some(({ id }) => id === hit.recordId)).slice(0, perGroup).map(hit => recordItem({ id: hit.recordId, title: hit.title, detail: hit.excerpt }))
         : rankItems(term, data.records.map(record => ({ ...record, keywords: [record.body, ...record.tags] })))
           .slice(0, perGroup).map((record: OneDbRecord) => recordItem({ id: record.id, title: record.title, detail: t(recordTypes[record.type]) }))
       if (recordHits.length) add('records', recordHits)

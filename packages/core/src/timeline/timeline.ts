@@ -18,22 +18,24 @@ export interface TimelineFrame {
 export interface TimelineLine {
   id: string;
   at: number;
-  end: number;
   app: string;
   text: string;
+}
+
+/** What was said around a moment. `earlier` and `later` are when the nearest lines that are not in here were said. */
+export interface TimelineLines {
+  lines: TimelineLine[];
+  earlier?: number;
+  later?: number;
 }
 
 /** A part of the history, oldest first. */
 export interface TimelineWindow {
   frames: TimelineFrame[];
-  lines: TimelineLine[];
   /** Whether there is more before and after it. */
   older: boolean;
   newer: boolean;
 }
-
-/** A line without an end counts for as long as it takes to say one. */
-export const LINE_MS = 30_000;
 
 /** The frame that is nearest to a moment, or -1. The earlier one of two. */
 export function nearestFrame(frames: readonly Pick<TimelineFrame, "at">[], time: number): number {
@@ -51,14 +53,6 @@ export function nearestFrame(frames: readonly Pick<TimelineFrame, "at">[], time:
 export function frameOfDay(frames: readonly Pick<TimelineFrame, "at">[], start: number, end: number): { index: number; found: boolean } {
   const index = frames.findIndex(({ at }) => at >= start);
   return index >= 0 && frames[index]!.at < end ? { index, found: true } : { index: nearestFrame(frames, start), found: false };
-}
-
-/** What was said around a frame, at least half the way to the ones beside it, so that nothing is left out between two of them. */
-export function linesAt(lines: readonly TimelineLine[], frames: readonly Pick<TimelineFrame, "at">[], index: number): TimelineLine[] {
-  if (!frames[index]) return [];
-  const { at: time } = frames[index], half = (other?: { at: number }) => (other ? (time + other.at) / 2 : undefined);
-  const from = Math.min(time - LINE_MS, half(frames[index - 1]) ?? -Infinity), to = Math.max(time + LINE_MS, half(frames[index + 1]) ?? Infinity);
-  return lines.filter(({ at, end }) => at <= to && end >= from);
 }
 
 export interface StripSizes {

@@ -27,7 +27,7 @@ beforeEach(()=>{
   data={records:[
     record('a',{partOf:['p'],status:'done',properties:{cost:3}}),record('b',{partOf:['p'],dueAt:'2030-01-02',tags:['work'],properties:{cost:20}}),
     record('p',{type:'project',priority:'high'}),record('c',{attachments:[image]}),
-  ],savedViews:[],evaluatedDashboards:[],settings:DEFAULT_SOLUM_SETTINGS} as unknown as Bootstrap
+  ],savedViews:[],captures:{total:0,listed:0},evaluatedDashboards:[],settings:DEFAULT_SOLUM_SETTINGS} as unknown as Bootstrap
 })
 afterEach(()=>{ cleanup(); vi.restoreAllMocks(); refresh.mockReset() })
 

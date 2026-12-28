@@ -32,6 +32,17 @@ export function SearchView({data,refresh,visible,defaultModel}:ViewProps & {visi
   const {run,busy:changing,error} = useAction(refresh)
   const day = (value:string) => formatDate(locale,dateOf(value))
 
+  // An older capture that was found is not among the records that the app holds. It is asked for again when those are.
+  const [others,setOthers] = useState<OneDbRecord[]>([])
+  useEffect(()=>{
+    const known = new Set(data.records.map(({id})=>id))
+    const missing = [...(result?.hits??[]),...(result?.answer?.suggestions??[])].filter(({recordId})=>!known.has(recordId)).map(({recordId})=>recordId)
+    if (!missing.length) { setOthers([]); return }
+    let live = true
+    api.recordsOf(missing.slice(0,200)).then(({records})=>{ if (live) setOthers(records) }).catch(failure=>{ if (live) setFailure(errorMessage(failure)) })
+    return ()=>{ live = false }
+  },[api,result,data.records])
+
   const loadSearches = useCallback(async()=>{
     try { setSearches((await api.searches()).searches) } catch (e) { setFailure(errorMessage(e)) }
   },[])
@@ -81,7 +92,7 @@ export function SearchView({data,refresh,visible,defaultModel}:ViewProps & {visi
     : staysHere ? t('Your question and the text that is found stay on this computer.')
     : t('To answer, {model} gets your question and the text of the records that are found.',{model:model?.id==='auto'?t('the model that Auto picks'):model?.name??(picked||defaultModel)})
   const list = (hits:RecordSearchHit[],answer?:RecordAnswer) => <ol className="search-hits">{hits.map((hit,i)=>{
-    const record = data.records.find(item=>item.id===hit.recordId)
+    const record = data.records.find(item=>item.id===hit.recordId) ?? others.find(item=>item.id===hit.recordId)
     return <li key={hit.recordId} className="card" id={answer?'source-'+(i+1):undefined} tabIndex={-1}>
       <div className="flex items-start gap-2">
         {answer && <span className="chip" aria-label={t('Source {number}',{number:i+1})}>{i+1}</span>}

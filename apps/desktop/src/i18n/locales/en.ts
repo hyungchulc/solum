@@ -1344,5 +1344,12 @@ export const en = {
   "one capture": "one capture",
   "30 seconds": "30 seconds",
   "Nothing was captured on that day. This is the nearest moment.": "Nothing was captured on that day. This is the nearest moment.",
+  "This record is no longer there.": "This record is no longer there.",
+  "Of {total} captures, only the newest and those with a star, a status or a link are here. The search and the timeline have all of them.": "Of {total} captures, only the newest and those with a star, a status or a link are here. The search and the timeline have all of them.",
+  "What was said could not be loaded.": "What was said could not be loaded.",
+  "Loading what was said…": "Loading what was said…",
+  "Said before, at {time}": "Said before, at {time}",
+  "Said after, at {time}": "Said after, at {time}",
+  "Back to this capture": "Back to this capture",
 } as const
 export type MessageKey = keyof typeof en

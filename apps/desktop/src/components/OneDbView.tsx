@@ -3,7 +3,7 @@ import { ArrowDown, ArrowLeftRight, ArrowUp, ArrowUpDown, CalendarDays, ChevronL
 import { type OneDbRecord, type RecordStatus, type SavedView } from '../api'
 import { useApi } from '../workspace'
 import { applyView, DEFAULT_VIEW, partsOf, propertyText, rollup, type RecordViewSpec, type SortField } from '../../../../packages/core/src/db/recordViews'
-import { intlLocale, useI18n, type MessageKey } from '../i18n'
+import { formatNumber, intlLocale, useI18n, type MessageKey } from '../i18n'
 import { colors, dateOf, dayKey, EmptyState, priorities, recordTypes, SegmentedControl, shortDate, statuses, useAction, type ViewProps } from './ui'
 import { fields, hiddenFilters, sortName, ViewBar } from './ViewBar'
 import { RecordGallery } from './RecordGallery'
@@ -67,7 +67,7 @@ function Calendar({records,edit,drop}:{records:OneDbRecord[];edit:(record:OneDbR
 }
 
 /** What the command palette asked One DB to open: a new record, or one record by its id. */
-export type OneDbIntent = {kind:'new'} | {kind:'record'; id:string}
+export type OneDbIntent = {kind:'new'} | {kind:'record'; record:OneDbRecord}
 
 /** `savedId` is the saved view that is open. The sidebar shows it too, so the app holds it. It starts with that view, and opening another one here changes it. */
 export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone}:ViewProps & {savedId?:string; setSavedId:(id?:string)=>void; intent?:OneDbIntent; onIntentDone?:()=>void}) {
@@ -104,10 +104,7 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone}:
   useEffect(()=>{
     if(!intent) return
     if(intent.kind==='new') setEditing('new')
-    else {
-      const record=data.records.find(item=>item.id===intent.id)
-      if(record) setEditing(record)
-    }
+    else setEditing(intent.record)
     onIntentDone?.()
     // The intent is handled once, when it arrives.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -168,6 +165,7 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone}:
           onChange={e=>{void uploads.add(Array.from(e.target.files??[]),uploadTarget);e.target.value=''}}/></label>
         {uploadTarget&&<span className="upload-hint">{t('Or drop them here')}</span>}
       </div>
+      {mode!=='Dashboard'&&data.captures.listed<data.captures.total&&(!view.type||view.type==='capture')&&<p className="muted">{t('Of {total} captures, only the newest and those with a star, a status or a link are here. The search and the timeline have all of them.',{total:formatNumber(locale,data.captures.total)})}</p>}
       {(error||uploads.error)&&<p role="alert">{error||uploads.error}</p>}
       {mode==='Table'&&<div className="table-wrap"><table><thead><tr>
         {(Object.keys(fields) as (keyof typeof fields)[]).map(field=>heading(field,t(fields[field])))}
@@ -206,7 +204,7 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone}:
       {mode==='Dashboard'&&<div className="card max-w-3xl"><DashboardPicker boards={data.evaluatedDashboards} records={data.records} onRecordSelect={setEditing}/></div>}
     </div>
     {editing&&<RecordForm key={editing==='new'?'new':editing.id} record={editing==='new'?undefined:editing} records={data.records} flagDirectives={data.settings.privacy.flagSuspiciousDirectives} open={setEditing} refresh={refresh} close={()=>setEditing(undefined)}/>}
-    {transfer&&<NoteTransfer workspace={data.workspaceDir} records={data.records} shown={records} refresh={refresh} close={()=>setTransfer(false)}/>}
+    {transfer&&<NoteTransfer workspace={data.workspaceDir} captures={data.captures.total} records={data.records} shown={records} refresh={refresh} close={()=>setTransfer(false)}/>}
     {trash&&<TrashView refresh={refresh} close={()=>setTrash(false)}/>}
   </>
 }

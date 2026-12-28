@@ -92,7 +92,7 @@ export default function App() {
       if (request === latest.current) {
         showWorkspace(state.workspaceKey)
         setData(state)
-        if (workspace.current !== state.workspaceKey) { setPicked(''); setMemoryPage(undefined); setOneDb(({start})=>({start:start+1})) }
+        if (workspace.current !== state.workspaceKey) { setPicked(''); setMemoryPage(undefined); setOneDbIntent(undefined); setChatIntent(undefined); setOneDb(({start})=>({start:start+1})) }
         workspace.current = state.workspaceKey
         settingsRef.current = state.settings
         syncSettingsPresentation(state.settings)
@@ -252,7 +252,12 @@ export default function App() {
   const paletteActions: PaletteActions = {
     goToView: view => { openView(); showView(view as Page) },
     openSettings: tab => setSettingsTab(tab),
-    openRecord: id => { setOneDbIntent({kind:'record',id}); showView('One DB') },
+    openRecord: async id => {
+      // An older capture is not among the records that the app holds.
+      const record = data.records.find(item=>item.id===id) ?? (await here.recordsOf([id])).records[0]
+      if (!record) throw new Error(t('This record is no longer there.'))
+      setOneDbIntent({kind:'record',record}); showView('One DB')
+    },
     newRecord: () => { setOneDbIntent({kind:'new'}); showView('One DB') },
     quickCapture: openCapture,
     timeline: () => showTimeline(true),
@@ -345,7 +350,7 @@ export default function App() {
           <div ref={setInspector} className="inspector-content" hidden={page!=='Home'}/>
           {page!=='Home'&&<div className="inspector-content space-y-4">
             <Mark width={32}/><h3>{t('Your local workspace')}</h3><p className="muted">{t('Your ideas, knowledge, and routines in one place.')}</p>
-            <MetricWidget label={t('Records')} value={data.records.length}/>
+            <MetricWidget label={t('Records')} value={data.records.length+data.captures.total-data.captures.listed}/>
             <MetricWidget label={t('Scheduled jobs')} value={data.jobs.filter(job=>job.enabled).length} hint={t('Enabled routines')}/>
             <div className="inspector-property"><span>{t('Memory')}</span><strong>{t(memoryNames[data.activeMemorySystem] as MessageKey)}</strong></div>
             <div className="inspector-property"><span>{t('Model')}</span><strong>{data.models.find(model=>model.id===modelId)?.name??modelId}</strong></div>
@@ -362,11 +367,9 @@ export default function App() {
         if ((problem as {status?:number}).status===409) void refresh()
         if (!captureNow.current) setCommandError(t('What you wrote in quick capture is not saved. It is still there. {reason}',{reason:errorMessage(problem)}))
       }}/>}
-    {timeline && <Timeline key={'timeline '+data.workspaceKey} shortcut={data.settings.general.globalShortcut} close={()=>showTimeline(false)} openRecord={async id=>{
-      showTimeline(false)
-      // It may have been captured after the records here were loaded.
-      if (!data.records.some(record=>record.id===id)) await refresh()
-      paletteActions.openRecord(id)
+    {timeline && <Timeline key={'timeline '+data.workspaceKey} shortcut={data.settings.general.globalShortcut} close={()=>showTimeline(false)} openRecord={id=>{
+      showTimeline(false);setCommandError('')
+      void paletteActions.openRecord(id).catch(failure=>setCommandError(errorMessage(failure)))
     }}/>}
     {setup && <OnboardingModal {...props} defaultModel={defaultModel} close={()=>setSetup(false)}/>}
   </div></WorkspaceApi>

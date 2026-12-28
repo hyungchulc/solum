@@ -13,7 +13,7 @@ const preview = (more: Partial<ImportPreview> = {}): { preview: ImportPreview } 
 } })
 const record = (id: string) => ({ id, title: 'Record ' + id }) as OneDbRecord
 const refresh = vi.fn(async () => {})
-const show = () => render(<NoteTransfer workspace="/w" records={[...['a', 'b', 'c'].map(record), { ...record('d'), type: 'capture' }]} shown={[record('a')]} refresh={refresh} close={() => {}}/>)
+const show = () => render(<NoteTransfer workspace="/w" captures={1200} records={[...['a', 'b', 'c'].map(record), { ...record('d'), type: 'capture' }]} shown={[record('a')]} refresh={refresh} close={() => {}}/>)
 const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement
 const byPath = async (path = '/vault') => {
   fireEvent.change(screen.getByRole('textbox', { name: 'Folder or zip file on this computer' }), { target: { value: path } })
@@ -98,7 +98,7 @@ it('exports what is shown, all or the chosen records, and tells what is not in i
   const take = vi.spyOn(api, 'exportNotes').mockResolvedValue({ records: 1, pages: 0, captures: 0, leftOut: [{ record: 'Record a', name: 'x.pdf', reason: 'missing' }], folder: '/out' })
   show()
   fireEvent.click(screen.getByRole('radio', { name: 'Export' }))
-  expect(screen.getByText('Captures stay out: 1. A backup has them.')).toBeTruthy()
+  expect(screen.getByText('Captures stay out: 1,200. A backup has them.')).toBeTruthy()
   fireEvent.change(screen.getByRole('textbox', { name: 'New folder on this computer' }), { target: { value: ' /out ' } })
   const go = () => act(async () => fireEvent.click(button('Save into the folder')))
   await go()
