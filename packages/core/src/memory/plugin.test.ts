@@ -1,0 +1,140 @@
+import { execFile } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { mkdir, readdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { MemoryHub } from "./memoryHub.js";
+import { checkStore, openStore, readManifest, type MemoryStore } from "./plugin.js";
+
+const example = resolve(import.meta.dirname, "../../../../examples/memory-plugin");
+let dir: string;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "solum-plugin-"));
+});
+
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true });
+});
+
+async function plugin(main: string, manifest: object = { id: "mine", name: "Mine", main: "index.mjs" }) {
+  const folder = join(dir, "plugin");
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, "solum-memory.json"), JSON.stringify(manifest));
+  await writeFile(join(folder, "index.mjs"), main);
+  return folder;
+}
+
+const memory = (more = "") => `const pages = new Map();
+  export default () => ({ list: async () => [...pages.keys()], read: async (p) => pages.get(p) ?? null,
+    write: async (p, c) => { pages.set(p, c); }, remove: async (p) => { pages.delete(p); } ${more} });`;
+
+describe("memory plugins", () => {
+  it("runs the example like a built-in memory, with approvals, undo, search and migration", async () => {
+    const hub = new MemoryHub(join(dir, "ws"));
+    await hub.init();
+    const kind = await hub.usePlugin(example);
+    expect(kind).toBe("custom:one-file");
+    expect((await hub.migrate("memory-forest", kind, "user")).migrated).toBe(2);
+    expect(await hub.switchSystem(kind)).toMatchObject({ kind, name: "One file", fileCount: 2 });
+
+    const propose = async (content: string) => hub.proposeWrite({
+      path: "02-ltm/travel.md", layer: "ltm", content, mode: "replace", provenance: "tool_output",
+      baseRevision: (await hub.status()).currentRevision, authorModel: "test", evidenceRefs: [],
+    });
+    const { id } = await propose("# Travel\nThe heron flies");
+    await expect(hub.commitWrite(id, "agent", "tool_output")).rejects.toThrow("Denied");
+    const { revisionId } = await hub.commitWrite(id, "user", "user_direct");
+    expect((await hub.search("heron"))[0]).toMatchObject({ path: "02-ltm/travel.md", layer: "ltm", system: kind });
+
+    const again = new MemoryHub(join(dir, "ws"));
+    await again.init();
+    await again.usePlugin(example);
+    await again.switchSystem(kind);
+    expect((await again.read("02-ltm/travel.md")).content).toContain("heron");
+    await again.rollback(revisionId, "user", "user_direct");
+    await expect(again.read("02-ltm/travel.md")).rejects.toMatchObject({ code: "ENOENT" });
+    expect((await again.migrate(kind, "llm-wiki", "user")).migrated).toBe(2);
+  });
+
+  it("uses the plugin's own search, but never trusts what it returns", async () => {
+    const hub = new MemoryHub(join(dir, "ws"));
+    await hub.usePlugin(await plugin(memory(`, search: async () => [
+      { path: "../secret.md", score: 9 }, { path: "gone.md", score: 8 }, { path: "02-ltm/a.md", score: 7, line: 2 }, { path: "b.md", score: 6, excerpt: "Mine" }]`)));
+    await hub.switchSystem("custom:mine");
+    const entry = { title: "", updatedAt: "" };
+    await hub.importEntries([{ ...entry, path: "02-ltm/a.md", layer: "ltm", content: "# A\nSecond" }, { ...entry, path: "b.md", layer: "wiki", content: "B" }], "user");
+    expect(await hub.search("x")).toMatchObject([
+      { path: "02-ltm/a.md", title: "A", layer: "ltm", excerpt: "Second" }, { path: "b.md", layer: "wiki", excerpt: "Mine" },
+    ]);
+    expect(await hub.search("x", { layer: "wiki", limit: 1 })).toMatchObject([{ path: "b.md" }]);
+    await expect(hub.read("../secret.md")).rejects.toThrow("Invalid");
+  });
+
+  it("reports a plugin that stops working and writes nothing for one that cannot be loaded", async () => {
+    const hub = new MemoryHub(join(dir, "ws"));
+    const kind = await hub.usePlugin(await plugin(memory().replace("=> [...pages.keys()]", '=> { if (pages.has("off.md")) throw new Error("offline"); return [...pages.keys()]; }')));
+    await hub.switchSystem(kind);
+    await hub.active.importEntries([{ path: "off.md", layer: "wiki", content: "Off", title: "", updatedAt: "" }], "user").catch(() => {});
+    expect(await hub.status()).toMatchObject({ name: "Mine", problem: "offline" });
+    await expect(hub.exportEntries()).rejects.toThrow("offline");
+    await hub.markUnavailable(kind, "/gone");
+    expect(await hub.status()).toMatchObject({ unavailableDir: "/gone", fileCount: 0 });
+    await expect(hub.exportEntries()).rejects.toThrow("/gone");
+    expect(() => hub.removePlugin(kind)).toThrow("in use");
+    await hub.switchSystem("memory-forest").catch(() => {});
+    hub.removePlugin(kind);
+    expect(hub.kinds).toEqual(["memory-forest", "llm-wiki"]);
+  });
+
+  it("loads a changed main file again", async () => {
+    const hub = new MemoryHub(join(dir, "ws"));
+    const folder = await plugin(memory(", updatedAt: async () => '2020-01-01'"));
+    await hub.usePlugin(folder);
+    await new Promise((done) => setTimeout(done, 20));
+    await plugin("export default 3");
+    await expect(hub.usePlugin(folder)).rejects.toThrow("export a function");
+  });
+
+  it("explains what is wrong with a plugin folder", async () => {
+    await expect(readManifest("plugin")).rejects.toThrow("absolute");
+    await expect(readManifest(dir)).rejects.toThrow("There is no solum-memory.json");
+    for (const [manifest, reason] of [
+      [{ id: "My Plugin", name: "x", main: "index.mjs" }, '"id"'], [{ id: "x", main: "index.mjs" }, '"name"'],
+      [{ id: "x", name: "x" }, '"main" is missing'], [{ id: "x", name: "x", main: "../other.mjs" }, "in the plugin's folder"],
+      [{ id: "x", name: "x", main: "none.mjs" }, "missing file"],
+    ] as const) await expect(readManifest(await plugin("", manifest)), reason).rejects.toThrow(reason);
+    const { mainPath } = await readManifest(await plugin("export default () => ({ list() {} })"));
+    await expect(openStore(mainPath, dir)).rejects.toThrow("no read()");
+  });
+});
+
+describe("checkStore", () => {
+  it("passes the example and finds what a careless store gets wrong", async () => {
+    const { mainPath } = await readManifest(example);
+    expect(await checkStore(() => openStore(mainPath, dir))).toEqual([]);
+
+    const pages = new Map<string, string>();
+    const careless: MemoryStore = {
+      list: async () => [...pages.keys()].map((path) => path.toUpperCase()),
+      read: async (path) => pages.get(path)!,
+      write: async (path, content) => { pages.set(path, content.trim()); },
+      remove: async (path) => { if (!pages.delete(path)) throw new Error("no such page"); },
+    };
+    const problems = (await checkStore(async () => careless)).join("\n");
+    for (const rule of ["return null", "do nothing for a page", "exactly what write()", "as it was written"]) expect(problems).toContain(rule);
+  });
+
+  it("runs from the command line without touching the plugin's folder", async () => {
+    const run = (folder: string) => new Promise<[number, string]>((done) => {
+      execFile(process.execPath, [resolve(import.meta.dirname, "../../dist/memory/checkPlugin.js"), folder], (error, out, err) =>
+        done([Number(error?.code ?? 0), out || err]));
+    });
+    const before = await readdir(example);
+    expect(await run(example)).toEqual([0, "One file works as a Solum memory.\n"]);
+    expect(await readdir(example)).toEqual(before);
+    expect(await run(await plugin(memory(", search: async () => []")))).toEqual([1, expect.stringContaining("search() must find")]);
+    expect(await run(dir)).toEqual([1, expect.stringContaining("There is no solum-memory.json")]);
+  });
+});

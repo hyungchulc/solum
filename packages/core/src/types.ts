@@ -126,7 +126,8 @@ export interface LiveDashboardSpec {
   updatedAt: string;
 }
 
-export type MemorySystemKind = "memory-forest" | "llm-wiki";
+/** `custom:` is followed by the id of a memory plugin. */
+export type MemorySystemKind = "memory-forest" | "llm-wiki" | `custom:${string}`;
 export type MemoryLayer = "xltm" | "ltm" | "mtm" | "stm" | "daily" | "wiki";
 
 export interface MemorySearchHit {
@@ -179,6 +180,8 @@ export interface MemoryExportEntry {
 
 export interface MemoryAdapterStatus {
   kind: MemorySystemKind;
+  /** Set for a memory plugin. */
+  name?: string;
   rootDir: string;
   fileCount: number;
   pendingProposals: number;
@@ -187,6 +190,8 @@ export interface MemoryAdapterStatus {
   readOnly?: boolean;
   /** The folder the user connected, while it cannot be reached. `rootDir` is the built-in one until it is back. */
   unavailableDir?: string;
+  /** Why a memory plugin gives no answers at the moment. */
+  problem?: string;
 }
 
 export interface MemoryAdapter {

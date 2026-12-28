@@ -81,4 +81,7 @@ export function CopyText({text}:{text:string}) {
   </div>
 }
 
-export const memoryNames = {'memory-forest':'Memory Forest', 'llm-wiki':'LLM Wiki'}
+/** A memory plugin goes by its id. */
+export const memoryNames = new Proxy({'memory-forest':'Memory Forest', 'llm-wiki':'LLM Wiki'} as Record<Bootstrap['activeMemorySystem'],string>, {
+  get: (names,kind) => Reflect.get(names,kind) ?? String(kind).replace('custom:','')
+})

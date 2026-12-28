@@ -1,9 +1,10 @@
-import { readdir } from "node:fs/promises";
+import { mkdir, readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { MemoryAdapter, MemorySystemKind } from "../types.js";
 import { AgentForestAdapter, isAgentForest, type AgentForestOptions } from "./agentForest.js";
 import { folders, MemoryForestAdapter, type MemoryAudit } from "./memoryForest.js";
 import { LlmWikiAdapter } from "./llmWiki.js";
+import { openStore, PluginAdapter, readManifest, type MemoryStore } from "./plugin.js";
 
 function builtIn(kind: MemorySystemKind, rootDir: string, onAudit?: MemoryAudit): MemoryAdapter {
   switch (kind) {
@@ -36,9 +37,16 @@ function whileAway(adapter: MemoryAdapter, dir: string): MemoryAdapter {
   });
 }
 
+export const isPluginKind = (kind: MemorySystemKind) => kind.startsWith("custom:");
+const pluginId = (kind: MemorySystemKind) => kind.slice("custom:".length);
+
+/** For a plugin that cannot be loaded. */
+const nothing: MemoryStore = { list: async () => [], read: async () => null, write: async () => {}, remove: async () => {} };
+
 export class MemoryHub {
   private readonly adapters = new Map<MemorySystemKind, MemoryAdapter>();
   private readonly away = new Map<MemorySystemKind, string>();
+  private readonly plugins = new Map<MemorySystemKind, string>();
   private selected: MemorySystemKind;
 
   constructor(
@@ -74,6 +82,9 @@ export class MemoryHub {
     return adapter;
   }
 
+  /** The built-in systems, then the plugins. */
+  get kinds() { return [...this.adapters.keys()]; }
+
   switchSystem(kind: MemorySystemKind) {
     const adapter = this.getAdapter(kind);
     this.selected = kind;
@@ -91,10 +102,41 @@ export class MemoryHub {
 
   /** For a connected folder that cannot be reached, until useFolder succeeds. */
   async markUnavailable(kind: MemorySystemKind, dirPath: string) {
-    const adapter = this.builtIn(kind);
+    const adapter = isPluginKind(kind) ? this.pluginAdapter(kind, pluginId(kind), nothing) : this.builtIn(kind);
     await adapter.init();
     this.registerAdapter(whileAway(adapter, dirPath));
     this.away.set(kind, dirPath);
+  }
+
+  private pluginAdapter(kind: MemorySystemKind, name: string, store: MemoryStore) {
+    return new PluginAdapter(kind, name, this.pluginState(kind), store, this.onAudit);
+  }
+
+  private pluginState(kind: MemorySystemKind) { return join(this.workspaceDir, "memory-plugins", pluginId(kind)); }
+
+  /** The folder that a plugin was loaded from. */
+  pluginDir(kind: MemorySystemKind) { return this.plugins.get(kind); }
+
+  /** Runs the plugin's code. Loading the same folder again picks up a changed main file. Does not switch to it. */
+  async usePlugin(pluginDir: string): Promise<MemorySystemKind> {
+    const { id, name, mainPath } = await readManifest(pluginDir);
+    const kind = `custom:${id}` as const;
+    const dataDir = join(this.pluginState(kind), "data");
+    await mkdir(dataDir, { recursive: true });
+    const adapter = this.pluginAdapter(kind, name, await openStore(mainPath, dataDir));
+    await adapter.init();
+    this.registerAdapter(adapter);
+    this.plugins.set(kind, pluginDir);
+    return kind;
+  }
+
+  /** Its pages, proposals and revisions stay on disk. */
+  removePlugin(kind: MemorySystemKind) {
+    if (!isPluginKind(kind)) throw new Error("Only a memory plugin can be removed");
+    if (kind === this.activeKind) throw new Error("This memory is in use. Switch to another one first");
+    this.adapters.delete(kind);
+    this.away.delete(kind);
+    this.plugins.delete(kind);
   }
 
   /** Uses a folder for one system without switching to it. Rejects before writing anything when the folder does not hold that system. */

@@ -32,7 +32,8 @@ type Snapshot = {
   parent: string;
 };
 
-const meta = ".solum-meta";
+/** Where Solum keeps proposals and revisions, apart from the pages. */
+export const meta = ".solum-meta";
 const stateFile = meta + "/state.json";
 const dayPattern = /\d{4}-\d{2}-\d{2}/;
 const queues = new Map<string, Promise<unknown>>();
@@ -49,14 +50,14 @@ export function trustedWrite(tag: ProvenanceTag) {
   return tag === "user_direct" || tag === "approved_plan";
 }
 
-function validatePath(path: string) {
+export function validatePath(path: string) {
   if (path.split("/").some(part => !part || part === "." || part === ".." ||
       /[\\:\x00-\x1f]|[. ]$/.test(part))) {
     throw new Error("Invalid relative memory path");
   }
 }
 
-function titleOf(path: string, content: string) {
+export function titleOf(path: string, content: string) {
   return content.match(/^#[ \t]+(.+)$/m)?.[1].trim() || basename(path, ".md");
 }
 
@@ -129,6 +130,18 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     }
   }
 
+  protected async remove(path: string) {
+    await rm(await this.local(path), { force: true });
+  }
+
+  protected async changedAt(path: string): Promise<Date> {
+    return (await stat(await this.local(path))).mtime;
+  }
+
+  protected async setChangedAt(path: string, date: Date) {
+    await utimes(await this.local(path), date, date);
+  }
+
   private async state(): Promise<State> {
     const data = await this.load(stateFile);
     if (data === null) throw new Error("Memory adapter is not initialized");
@@ -176,7 +189,8 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   async read(path: string, lineStart?: number, lineEnd?: number) {
     this.checkPage(path);
     const revision = (await this.state()).revision;
-    const text = await readFile(await this.local(path), "utf8");
+    const text = await this.load(path);
+    if (text === null) throw Object.assign(new Error(`ENOENT: no such memory page, ${path}`), { code: "ENOENT" });
     const lines = text.split(/\r?\n/);
     if (lines.at(-1) === "") lines.pop();
     const content = lineStart === undefined && lineEnd === undefined ? text :
@@ -315,7 +329,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
 
   private async applyChange(state: State, path: string, before: string | null, after: string | null, action: string) {
     const write = async (value: string | null) => {
-      if (value === null) await rm(await this.local(path), { force: true });
+      if (value === null) await this.remove(path);
       else await this.save(path, value);
     };
     await write(after);
@@ -357,7 +371,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
       const content = await this.load(path);
       if (content === null) continue;
       entries.push({ path, content, title: titleOf(path, content), layer: this.checkPage(path),
-        updatedAt: (await stat(await this.local(path))).mtime.toISOString() });
+        updatedAt: (await this.changedAt(path)).toISOString() });
     }
     return entries;
   }
@@ -413,7 +427,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
           await this.save(path, entry.content);
           added.push(path);
           const date = new Date(entry.updatedAt);
-          if (Number.isFinite(date.getTime())) await utimes(await this.local(path), date, date);
+          if (Number.isFinite(date.getTime())) await this.setChangedAt(path, date);
         }
         if (added.length) {
           state.revision = randomUUID();
@@ -422,7 +436,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
         }
         return { imported: added.length };
       } catch (error) {
-        for (const path of added) await rm(await this.local(path), { force: true });
+        for (const path of added) await this.remove(path);
         throw error;
       }
     });
