@@ -8,6 +8,8 @@ const SEND_TIMEOUT_MS = 30_000;
 const PAGE = 100;
 /** The longest message that Telegram takes, in UTF-16 units. */
 const MAX_TEXT = 4096;
+/** Telegram keeps a message no longer than this. */
+const KEPT_MS = 24 * 60 * 60 * 1000;
 
 interface Chat { id: number; type: string; first_name?: string; last_name?: string; username?: string }
 interface Update { update_id: number; message?: { message_id: number; date: number; text?: string; chat: Chat; from?: { id: number; is_bot: boolean } } }
@@ -35,10 +37,11 @@ export function messageParts(text: string): string[] {
  */
 export class Telegram implements ChannelConnector {
   readonly url = "";
+  readonly oneReader = true;
   private readonly token: string;
   private readonly code?: string;
 
-  constructor({ password, code }: { password: string; code?: string }, private readonly request: typeof fetch = fetch) {
+  constructor({ password, code }: { password: string; code?: string }, private readonly request: typeof fetch = fetch, private readonly now: () => number = Date.now) {
     this.token = password.trim();
     this.code = code?.trim();
     if (!/^\d+:[\w-]{20,}$/.test(this.token)) throw told(ChannelError, "This is not the token of a bot. BotFather shows it when you make one.", undefined, true);
@@ -83,11 +86,16 @@ export class Telegram implements ChannelConnector {
     // Without a code, anyone who wrote to the bot could pass for the user.
     if (!this.code || !/^[\w-]{12,}$/.test(this.code)) throw told(ChannelError, "Send the code that Solum shows to your bot first.", undefined, true);
     const chats = new Map<number, ChannelChat>();
-    for (const { chat, text } of this.messages(await this.updates(-PAGE, PAGE))) {
+    // Without an offset, so that nothing is forgotten before the user has confirmed anything.
+    const waiting = await this.updates(undefined, PAGE);
+    for (const { chat, text } of this.messages(waiting)) {
       if (text.trim() !== this.code) continue;
       const id = String(chat.id);
       const name = [chat.first_name, chat.last_name].filter(Boolean).join(" ");
       chats.set(chat.id, { id, name: [name, chat.username && `@${chat.username}`].filter(Boolean).join(" ") || id, people: [id] });
+    }
+    if (!chats.size && waiting.length === PAGE) {
+      throw told(ChannelError, "Too many messages wait for this bot, so Solum cannot see whether the code is there. Make a new bot for Solum.", undefined, true);
     }
     return [...chats.values()];
   }
@@ -98,21 +106,30 @@ export class Telegram implements ChannelConnector {
   }
 
   async start(): Promise<string> {
-    const [newest] = await this.updates(-1, 1);
-    return newest ? String(newest.update_id) : "";
+    return this.placeAfter(await this.updates(-1, 1));
   }
 
   /**
-   * The cursor is the last update that Telegram does not know to be handled yet, and empty when there is none. It is not kept
-   * longer, because after a quiet week Telegram counts on from any number, also from a lower one.
+   * The last update that Telegram does not know to be handled yet, and when Solum got it. Empty when there is none. After a quiet
+   * week Telegram counts on from any number, also from a lower one, and would then forget what is new. So the place holds only for
+   * as long as Telegram can still have what is before it.
    */
+  private placeAfter(updates: Update[]) {
+    const last = updates.at(-1);
+    return last ? `${last.update_id}@${this.now()}` : "";
+  }
+
+  private offsetOf(cursor: string): number | undefined {
+    const [id, at] = cursor.split("@").map(Number);
+    return cursor && Math.abs(this.now() - at!) < KEPT_MS ? id! + 1 : undefined;
+  }
+
   async receive(chatId: string, cursor: string, _since: number, signal?: AbortSignal): Promise<{ messages: ChannelMessage[]; cursor: string }> {
     // One page, because asking for the next one says that this one is handled.
-    const updates = await this.updates(cursor ? Number(cursor) + 1 : undefined, PAGE, signal);
-    const last = updates.at(-1);
+    const updates = await this.updates(this.offsetOf(cursor), PAGE, signal);
     const [bot] = this.token.split(":");
     return {
-      cursor: last ? String(last.update_id) : "",
+      cursor: this.placeAfter(updates),
       messages: this.messages(updates).filter(({ chat }) => String(chat.id) === chatId).map((message) => ({
         // Telegram counts messages in each chat of each bot.
         id: `${bot}:${chatId}:${message.message_id}`, sender: chatId, text: message.text.trim(),
@@ -122,17 +139,10 @@ export class Telegram implements ChannelConnector {
     };
   }
 
+  parts = messageParts;
+
   async send(chatId: string, text: string, signal?: AbortSignal): Promise<void> {
-    let sent = false;
-    for (const part of messageParts(text)) {
-      try {
-        // As plain text. A preview would make Telegram open every address in the answer.
-        await this.post("sendMessage", { chat_id: Number(chatId), text: part, link_preview_options: { is_disabled: true } }, SEND_TIMEOUT_MS, signal);
-      } catch (error) {
-        // Once a part is there, this is no longer an answer that was not sent.
-        throw sent && error instanceof ChannelError ? new ChannelError(error.message) : error;
-      }
-      sent = true;
-    }
+    // As plain text. A preview would make Telegram open every address in the answer.
+    await this.post("sendMessage", { chat_id: Number(chatId), text, link_preview_options: { is_disabled: true } }, SEND_TIMEOUT_MS, signal);
   }
 }

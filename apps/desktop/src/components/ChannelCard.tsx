@@ -56,6 +56,7 @@ function ConnectChat({channel,refresh}:{channel:Channel} & Pick<ViewProps,'refre
     {picked && <div role="group" aria-label={t('Connect this chat?')} className="warning rounded-lg p-3 space-y-2">
       <p>{t(telegram?'Is this your Telegram account? It can ask Solum about everything it knows, and reads every answer:':'Are all of these addresses yours? Each of them can ask Solum about everything it knows, and reads every answer:')}</p>
       <ul className="list-disc pl-5">{picked.people.map(address=><li key={address} className="break-all">{telegram&&picked.name!==address?`${picked.name} (${address})`:address}</li>)}</ul>
+      {telegram && <p>{t('Solum answers what you write from now on. Messages that wait for this bot now are dropped.')}</p>}
       {!telegram && <><label className="block space-y-1"><span>{t('Answer only messages that start with (optional)')}</span>
         <input className="field" value={names} disabled={!!busy} placeholder={t('Such as Solum')} onChange={e=>setNames(e.target.value)}/></label>
       <p>{t('Does another assistant answer in this chat? Then give Solum a name here, and set the other one to leave such messages alone. Otherwise both of them answer.')}</p></>}

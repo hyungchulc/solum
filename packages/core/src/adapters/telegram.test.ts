@@ -25,6 +25,7 @@ class FakeTelegram {
     this.calls.push(method!);
     const answer = (status: number, result?: unknown) => new Response(JSON.stringify(status === 200 ? { ok: true, result } : { ok: false, error_code: status, description: "x" }), { status });
     if (token !== TOKEN) return answer(401);
+    await onCall[method!]?.();
     if (this.status[method!]) return answer(this.status[method!]!);
     if (method === "getUpdates") {
       const { offset, limit } = body;
@@ -43,7 +44,7 @@ class FakeTelegram {
 
   write(text: string | undefined, extra: Record<string, unknown> = {}) {
     const id = this.next++;
-    this.pending.push({ update_id: id, message: { message_id: id, date: Math.floor(Date.now() / 1000), text, chat: OWNER, from: { id: OWNER.id, is_bot: false }, ...extra } });
+    this.pending.push({ update_id: id, message: { message_id: id, date: Math.floor(now / 1000), text, chat: OWNER, from: { id: OWNER.id, is_bot: false }, ...extra } });
   }
 }
 
@@ -53,6 +54,9 @@ let telegram: FakeTelegram;
 let channels: ChannelRuntime;
 let asked: string[];
 let reply: string;
+let now: number;
+/** Runs before a request of this kind is answered. */
+let onCall: Record<string, () => unknown>;
 const check = () => channels.run(new AbortController().signal);
 
 beforeEach(() => {
@@ -61,7 +65,9 @@ beforeEach(() => {
   telegram = new FakeTelegram();
   asked = [];
   reply = "An answer";
-  channels = new ChannelRuntime(db, async ({ text }) => { asked.push(text); return { reply }; }, { telegram: (to) => new Telegram(to, telegram.fetch) });
+  now = Date.now();
+  onCall = {};
+  channels = new ChannelRuntime(db, async ({ text }) => { asked.push(text); return { reply }; }, { telegram: (to) => new Telegram(to, telegram.fetch, () => now) }, () => now);
 });
 
 afterEach(() => {
@@ -87,6 +93,8 @@ describe("Telegram", () => {
     for (let i = 0; i < 2; i++) expect(await channels.chats("telegram", login)).toEqual([{ id: "7", name: "Owner @owner", people: ["7"] }]);
     for (const code of [undefined, "", "Hello"]) await expect(channels.chats("telegram", { ...login, code })).rejects.toThrow("Send the code");
     await expect(channels.connect("telegram", login, "8", ["8"])).rejects.toThrow("have changed");
+    // Looking makes Telegram forget nothing.
+    expect(telegram.pending).toHaveLength(5);
     expect(channels.isConnected("telegram")).toBe(false);
   });
 
@@ -130,6 +138,87 @@ describe("Telegram", () => {
     expect(asked).toEqual(["After the noise"]);
   });
 
+  it("does not make Telegram forget a message when it cannot find the code behind many others", async () => {
+    for (let i = 0; i < 105; i++) telegram.write("For another program");
+    telegram.write(CODE);
+    await expect(channels.chats("telegram", login)).rejects.toThrow("Too many messages wait");
+    await expect(channels.connect("telegram", login, "7", ["7"])).rejects.toThrow("Too many messages wait");
+    expect([telegram.pending.length, channels.isConnected("telegram")]).toEqual([106, false]);
+  });
+
+  it("looks for a chat only while none is connected, and one Solum at a time", async () => {
+    telegram.write(CODE);
+    let go = () => {};
+    onCall.getUpdates = () => new Promise<void>((resolve) => { go = resolve; });
+    const first = channels.chats("telegram", login);
+    await vi.waitFor(() => expect(telegram.calls).toHaveLength(1));
+    await expect(channels.connect("telegram", login, "7", ["7"])).rejects.toThrow("still busy");
+    onCall = {};
+    go();
+    expect(await first).toHaveLength(1);
+    await channels.connect("telegram", login, "7", ["7"]);
+    telegram.write("A question");
+    const before = telegram.calls.length;
+    await expect(channels.chats("telegram", login)).rejects.toThrow("connected already");
+    await expect(channels.connect("telegram", login, "7", ["7"])).rejects.toThrow("connected already");
+    expect(telegram.calls).toHaveLength(before);
+    await check();
+    expect(asked).toEqual(["A question"]);
+  });
+
+  it("does not ask from an old place after a long time, when Solum stopped right after an answer", async () => {
+    await connect();
+    telegram.write("Before");
+    await check();
+    // It is closed before the next check. Telegram drops what is old and counts on from a lower number.
+    now += 8 * 86_400_000;
+    telegram.pending = [];
+    telegram.next = 3;
+    telegram.write("After the holidays");
+    await check();
+    expect(asked).toEqual(["Before", "After the holidays"]);
+    // After a short stop, the same place still says that the answer is out.
+    now += 60_000;
+    await check();
+    expect([asked.length, telegram.pending]).toEqual([2, []]);
+  });
+
+  it("answers nothing twice when Telegram shows it again without a place", async () => {
+    await connect();
+    telegram.write("Once");
+    await check();
+    now += 23 * 3_600_000;
+    db.sqlite.exec("UPDATE channel_connections SET cursor = ''");
+    await check();
+    expect(asked).toEqual(["Once"]);
+  });
+
+  it.each([
+    ["switched off", () => channels.setEnabled("telegram", false)],
+    ["switched off and on again", async () => { await channels.setEnabled("telegram", false); await channels.setEnabled("telegram", true); }],
+    ["disconnected", () => channels.disconnect("telegram")],
+    ["switched off by another Solum", () => { db.sqlite.exec("UPDATE channel_connections SET enabled = 0, consent = 'other'"); }],
+  ])("sends no other part of an answer once it is %s", async (_, change) => {
+    await connect();
+    reply = "word ".repeat(3000);
+    telegram.write("Tell me more");
+    onCall.sendMessage = async () => { onCall = {}; await change(); };
+    await check();
+    await check();
+    expect(telegram.sent).toHaveLength(1);
+  });
+
+  it("sends no other part of an answer to somebody else", async () => {
+    await connect();
+    reply = "word ".repeat(3000);
+    telegram.write("Tell me more");
+    onCall.sendMessage = () => { telegram.chat = { ...OWNER, id: 9 }; };
+    await check();
+    await check();
+    expect(telegram.sent).toHaveLength(1);
+    expect(channels.status("telegram").problem).toContain("Only the first part");
+  });
+
   it("goes on when Telegram counts from a lower number after a quiet time", async () => {
     await connect();
     await check();
@@ -170,7 +259,7 @@ describe("Telegram", () => {
     await check();
     await check();
     expect(telegram.sent).toHaveLength(1);
-    expect(channels.status("telegram").problem).toContain("cannot tell whether its last answer arrived");
+    expect(channels.status("telegram").problem).toContain("Only the first part of an answer was sent");
   });
 
   it("stops when the chat is no longer private to the owner", async () => {

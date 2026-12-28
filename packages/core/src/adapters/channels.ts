@@ -19,6 +19,8 @@ export interface ChannelMessage {
 export interface ChannelConnector {
   /** Where the service of the user is. Empty for one that is the same for everybody. */
   readonly url: string;
+  /** The service gives each message to one reader only, so nobody else may look while a chat is connected. */
+  readonly oneReader?: boolean;
   chats(): Promise<ChannelChat[]>;
   /** Who can read the chat at this moment. Empty when it is gone. */
   people(chatId: string, signal?: AbortSignal): Promise<string[]>;
@@ -29,6 +31,8 @@ export interface ChannelConnector {
    * every message that the service does not show to come from its sender.
    */
   receive(chatId: string, cursor: string, since: number, signal?: AbortSignal): Promise<{ messages: ChannelMessage[]; cursor: string }>;
+  /** For a service with a longest message. Each part is sent by itself, and only while the user still wants that. */
+  parts?(text: string): string[];
   send(chatId: string, text: string, signal?: AbortSignal): Promise<void>;
 }
 

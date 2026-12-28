@@ -1505,4 +1505,9 @@ export const ja = {
   "Find my chat": "自分のチャットを探す",
   "The code has not arrived. Send it to your bot in a private chat, then look again.": "コードがまだ届いていません。ボットとの個人チャットに送ってから、もう一度探してください。",
   "Is this your Telegram account? It can ask Solum about everything it knows, and reads every answer:": "これは自分の Telegram アカウントですか? このアカウントは Solum が知っているすべてについて質問でき、すべての答えを読みます:",
+  "Too many messages wait for this bot, so Solum cannot see whether the code is there. Make a new bot for Solum.": "このボットには未読のメッセージが多すぎるため、コードが届いたか確認できません。Solum 用に新しいボットを作ってください。",
+  "Solum is still busy with this messenger. Try again in a moment.": "Solum はまだこのメッセンジャーを処理しています。少し待ってからもう一度お試しください。",
+  "A chat is connected already. Disconnect it first.": "すでに接続されているチャットがあります。先に接続を解除してください。",
+  "Only the first part of an answer was sent. Solum does not send it again.": "答えの最初の部分だけが送信されました。Solum はこの答えを再送しません。",
+  "Solum answers what you write from now on. Messages that wait for this bot now are dropped.": "Solum はこれから書くメッセージに答えます。このボットに今たまっているメッセージは破棄されます。",
 } satisfies Record<MessageKey, string>

@@ -21,11 +21,11 @@ An address on another computer has to start with `https`, because the password t
 1. In Telegram, write to [BotFather](https://core.telegram.org/bots/features#botfather), make a bot and copy its token. Use this bot for Solum alone: Telegram gives each message to one program only.
 2. Open **Connections** in Solum and paste the token.
 3. Send the code that Solum shows to your bot, in a private chat, and press **Find my chat**. Anyone can find a bot and write to it under your name, so Solum offers only the chat that sent this code.
-4. Check that the account is yours, and connect.
+4. Check that the account is yours, and connect. Solum answers what you write from then on. What waited for the bot until then is dropped, and nothing is dropped before.
 
 Chats with a bot are not end-to-end encrypted. Telegram can read what you write and what Solum answers, and that can come from your notes.
 
-Groups are left out, because a bot cannot see who reads them. Telegram keeps new messages for a day. An answer that is too long for one message comes in several, and addresses in it get no preview, because Telegram would open them for that.
+Groups are left out, because a bot cannot see who reads them. Telegram keeps new messages for a day, so what you write while Solum is closed for longer is lost. An answer that is too long for one message comes in several. Before each of them, Solum checks again that it is still switched on and that the chat is still yours. Addresses in it get no preview, because Telegram would open them for that.
 
 ## What Solum does with a message
 

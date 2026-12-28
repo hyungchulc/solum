@@ -1505,4 +1505,9 @@ export const ko = {
   "Find my chat": "내 채팅 찾기",
   "The code has not arrived. Send it to your bot in a private chat, then look again.": "코드가 아직 오지 않았습니다. 봇과의 1:1 채팅에 보낸 다음 다시 찾아보세요.",
   "Is this your Telegram account? It can ask Solum about everything it knows, and reads every answer:": "내 Telegram 계정이 맞나요? 이 계정은 Solum이 아는 모든 것을 물을 수 있고 모든 답을 읽습니다:",
+  "Too many messages wait for this bot, so Solum cannot see whether the code is there. Make a new bot for Solum.": "이 봇에 밀린 메시지가 너무 많아 코드가 왔는지 확인할 수 없습니다. Solum에 쓸 봇을 새로 만드세요.",
+  "Solum is still busy with this messenger. Try again in a moment.": "Solum이 아직 이 메신저를 처리하고 있습니다. 잠시 후 다시 시도하세요.",
+  "A chat is connected already. Disconnect it first.": "이미 연결된 채팅이 있습니다. 먼저 연결을 끊으세요.",
+  "Only the first part of an answer was sent. Solum does not send it again.": "답의 앞부분만 전송되었습니다. Solum은 이 답을 다시 보내지 않습니다.",
+  "Solum answers what you write from now on. Messages that wait for this bot now are dropped.": "Solum은 지금부터 쓰는 메시지에 답합니다. 지금 이 봇에 밀려 있는 메시지는 버려집니다.",
 } satisfies Record<MessageKey, string>

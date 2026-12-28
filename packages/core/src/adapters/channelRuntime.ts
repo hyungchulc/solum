@@ -109,11 +109,31 @@ export class ChannelRuntime {
     };
   }
 
-  async chats(id: ChannelId, login: ChannelLogin) { return this.open(id, login).chats(); }
+  async chats(id: ChannelId, login: ChannelLogin) {
+    const connector = this.open(id, login);
+    return this.alone(id, connector, () => connector.chats());
+  }
+
+  /** Where a service has one reader, one Solum at a time looks for the chat, and only while none is connected. */
+  private async alone<T>(id: ChannelId, { oneReader }: ChannelConnector, run: () => Promise<T>): Promise<T> {
+    if (!oneReader) return run();
+    const release = lockJob(this.db, `channel ${id}`);
+    if (!release) throw told(ChannelError, "Solum is still busy with this messenger. Try again in a moment.", undefined, true);
+    try {
+      if (this.isConnected(id)) throw told(ChannelError, "A chat is connected already. Disconnect it first.", undefined, true);
+      return await run();
+    } finally {
+      release();
+    }
+  }
 
   /** `people` are the ones that the user saw and said may ask Solum. */
   async connect(id: ChannelId, login: ChannelLogin, chatId: string, people: string[], names: string[] = []) {
     const connector = this.open(id, login);
+    await this.alone(id, connector, () => this.store(id, connector, login.password, chatId, people, names));
+  }
+
+  private async store(id: ChannelId, connector: ChannelConnector, password: string, chatId: string, people: string[], names: string[]) {
     const chat = (await connector.chats()).find((item) => item.id === chatId);
     if (!chat || !sameChat(chat.people, people)) {
       throw told(ChannelError, "The people in this chat have changed. Look at it again before you connect it.", undefined, true);
@@ -121,7 +141,7 @@ export class ChannelRuntime {
     const cursor = await connector.start();
     const connection = randomUUID();
     // The password is there before anyone can see the connection, and the old one stays until the new connection is in place.
-    this.credentials.add(connection, login.password);
+    this.credentials.add(connection, password);
     let old: Connection | null;
     try {
       old = this.db.transaction(() => {
@@ -284,15 +304,30 @@ export class ChannelRuntime {
       provenance: "approved_plan", approvalId: connection.consent, approvedAction: "send_message", approvedTarget: this.connection(id)!.chat.id,
     }, (decision) => this.db.recordAudit({ ...decision, actor }));
     mark("sending");
-    try {
-      await connector.send(chat.id, reply, signal);
-      mark(problem ? "failed" : "answered");
-    } catch (error) {
-      const refused = error instanceof ChannelError && error.refused;
-      mark(refused ? "failed" : "unsure");
-      throw refused ? told(ChannelError, "An answer was not sent. {reason}", { reason: reasonOf(error) })
-        : told(ChannelError, "Solum cannot tell whether its last answer arrived, so it did not send it again.");
+    const parts = connector.parts?.(reply) ?? [reply];
+    const partly = () => told(ChannelError, "Only the first part of an answer was sent. Solum does not send it again.");
+    for (const [index, part] of parts.entries()) {
+      if (index) {
+        // What is out stays out. The rest goes only where the user still wants it, and to nobody else.
+        const same = await connector.people(chat.id, signal).then((people) => sameChat(people, chat.people), () => false);
+        const wanted = this.isCurrent(id, connection);
+        if (!same || !wanted) {
+          mark("unsure");
+          if (wanted) throw partly();
+          return;
+        }
+      }
+      try {
+        await connector.send(chat.id, part, signal);
+      } catch (error) {
+        const refused = error instanceof ChannelError && error.refused;
+        mark(refused && !index ? "failed" : "unsure");
+        if (index) throw partly();
+        throw refused ? told(ChannelError, "An answer was not sent. {reason}", { reason: reasonOf(error) })
+          : told(ChannelError, "Solum cannot tell whether its last answer arrived, so it did not send it again.");
+      }
     }
+    mark(problem ? "failed" : "answered");
     if (problem) throw told(ChannelError, problem.key, problem.params);
   }
 }

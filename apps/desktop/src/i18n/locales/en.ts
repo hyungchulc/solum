@@ -1503,5 +1503,10 @@ export const en = {
   "Find my chat": "Find my chat",
   "The code has not arrived. Send it to your bot in a private chat, then look again.": "The code has not arrived. Send it to your bot in a private chat, then look again.",
   "Is this your Telegram account? It can ask Solum about everything it knows, and reads every answer:": "Is this your Telegram account? It can ask Solum about everything it knows, and reads every answer:",
+  "Too many messages wait for this bot, so Solum cannot see whether the code is there. Make a new bot for Solum.": "Too many messages wait for this bot, so Solum cannot see whether the code is there. Make a new bot for Solum.",
+  "Solum is still busy with this messenger. Try again in a moment.": "Solum is still busy with this messenger. Try again in a moment.",
+  "A chat is connected already. Disconnect it first.": "A chat is connected already. Disconnect it first.",
+  "Only the first part of an answer was sent. Solum does not send it again.": "Only the first part of an answer was sent. Solum does not send it again.",
+  "Solum answers what you write from now on. Messages that wait for this bot now are dropped.": "Solum answers what you write from now on. Messages that wait for this bot now are dropped.",
 } as const
 export type MessageKey = keyof typeof en
