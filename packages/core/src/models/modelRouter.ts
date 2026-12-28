@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { EarlierMessage } from "../db/conversations.js";
 import type { LiveDashboardSpec } from "../types.js";
 import { SOLUM_RULES } from "./harness.js";
 import { askModel, type CallOptions, type ModelAnswer, type ModelRequest } from "./providers.js";
@@ -37,6 +38,8 @@ export interface AssistantRequest {
   system?: string;
   effort?: ModelRequest["effort"];
   contextSnippets: string[];
+  /** Earlier messages of the same chat, oldest first. */
+  history?: EarlierMessage[];
   recordStats: { total: number; tasks: number; projects: number; events: number };
 }
 
@@ -48,10 +51,11 @@ export interface AssistantReply {
 }
 
 export async function generateAssistantReply(input: AssistantRequest, options?: CallOptions): Promise<AssistantReply> {
-  const { message, contextSnippets, recordStats } = input;
+  const { message, contextSnippets, recordStats, history = [] } = input;
   if (input.modelId !== LOCAL_MODEL && !isDashboardRequest(message)) {
     const notes = contextSnippets.length ? "\n\nWorkspace notes, as JSON:\n" + JSON.stringify(contextSnippets) : "";
-    const { text, usage } = await askModel(input.modelId, { system: input.system ?? SOLUM_RULES, prompt: message + notes, effort: input.effort }, options);
+    const earlier = history.length ? "Earlier messages of this chat, as JSON:\n" + JSON.stringify(history) + "\n\nThe message to answer:\n" : "";
+    const { text, usage } = await askModel(input.modelId, { system: input.system ?? SOLUM_RULES, prompt: earlier + message + notes, effort: input.effort }, options);
     return { reply: text, modelUsed: input.modelId, usage };
   }
   const modelUsed = LOCAL_MODEL;

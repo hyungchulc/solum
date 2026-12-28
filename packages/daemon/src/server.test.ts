@@ -801,6 +801,64 @@ describe("models", () => {
   });
 });
 
+describe("chats", () => {
+  it("keeps a chat, sends its earlier turns along, and keeps those of this computer here", async () => {
+    // Both give back everything that they were asked.
+    const bin = await mkdtemp(path.join(os.tmpdir(), "solum-bin-"));
+    const script = `#!${process.execPath}\nconsole.log(JSON.stringify({ type: "result", is_error: false, result: require("node:fs").readFileSync(0, "utf8") }));`;
+    for (const command of ["claude", "ollama"]) await writeFile(path.join(bin, command), script, { mode: 0o755 });
+    const ollama = http.createServer(async (req, res) => {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      res.end(JSON.stringify(req.url === "/api/tags" ? { models: [{ name: "small" }] } : { message: { content: "Local: " + JSON.parse(body).messages.at(-1).content } }));
+    });
+    await new Promise<void>((resolve) => ollama.listen(0, "127.0.0.1", resolve));
+    vi.stubEnv("PATH", bin);
+    vi.stubEnv("OLLAMA_HOST", `127.0.0.1:${(ollama.address() as { port: number }).port}`);
+    try {
+      const first = await ok("POST", "/api/chat", { message: "First question", modelId: "claude" });
+      expect(first.reply).not.toContain("Earlier messages");
+      const { id } = first.conversation;
+      expect(first.conversation).toMatchObject({ title: "First question", modelId: "claude", onDevice: false });
+      const send = async (message: string, extra: object) => (await ok("POST", "/api/chat", { message, conversationId: id, ...extra })).reply as string;
+      const local = await send("Private question", { modelId: "ollama/small", onDevice: true });
+      expect(local).toMatch(/^Local: Earlier messages[^]*First question[^]*The message to answer:\nPrivate question/);
+      const remote = await send("Make it shorter", { modelId: "claude" });
+      expect(remote).toMatch(/First question[^]*The message to answer:\nMake it shorter/);
+      expect(remote).not.toContain("Private question");
+
+      const { conversation, turns } = await ok("GET", `/api/conversations/${id}`);
+      expect(conversation).toMatchObject({ modelId: "claude", onDevice: false });
+      expect(turns.map(({ message, modelUsed, onDevice }: Record<string, unknown>) => [message, modelUsed, onDevice])).toEqual([
+        ["First question", "claude", false], ["Private question", "ollama/small", true], ["Make it shorter", "claude", false],
+      ]);
+      // No answer, so nothing is kept.
+      expect((await call("POST", "/api/chat", { message: "Fails", modelId: "claude", onDevice: true, conversationId: id })).status).toBe(502);
+      expect((await call("POST", "/api/chat", { message: "Hi", conversationId: "gone" })).status).toBe(404);
+      expect((await ok("GET", `/api/conversations/${id}`)).turns).toHaveLength(3);
+
+      expect((await ok("PATCH", `/api/conversations/${id}`, { title: "Mine", pinned: true })).conversation).toMatchObject({ title: "Mine", pinned: true });
+      expect((await call("PATCH", `/api/conversations/${id}`, { title: "" })).status).toBe(400);
+      expect((await ok("GET", "/api/conversations?q=private")).conversations).toMatchObject([{ id }]);
+      expect((await ok("GET", "/api/conversations?q=nothing")).conversations).toEqual([]);
+      // Deleted in another window while the model was answering.
+      const search = ctx.memoryHub.search.bind(ctx.memoryHub);
+      vi.spyOn(ctx.memoryHub, "search").mockImplementationOnce(async (...args) => {
+        await ok("DELETE", `/api/conversations/${id}`);
+        return search(...args);
+      });
+      expect((await call("POST", "/api/chat", { message: "Late", modelId: "claude", conversationId: id })).status).toBe(409);
+      expect((await ok("GET", "/api/conversations")).conversations).toEqual([]);
+      expect((await call("DELETE", `/api/conversations/${id}`)).status).toBe(404);
+    } finally {
+      vi.unstubAllEnvs();
+      ollama.closeAllConnections();
+      ollama.close();
+      await rm(bin, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("harness", () => {
   it("saves, previews and restores the user's rules", async () => {
     const { version } = await ok("PUT", "/api/harness", { scope: "global", text: "Call me John." });

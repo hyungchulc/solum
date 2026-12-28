@@ -1,0 +1,73 @@
+import { useEffect, useState } from 'react'
+import { Pencil, Pin, PinOff, Trash2, X } from 'lucide-react'
+import { api, type Conversation } from '../api'
+import { useI18n } from '../i18n'
+import { errorMessage, stamp, useAction } from './ui'
+
+export function ConversationList({current,opening,disabled,open,changed,close}:{
+  current?:Conversation; opening?:string; disabled:boolean; open:(id:string)=>void
+  /** After a rename or a pin. Nothing after the chat was deleted. */
+  changed:(id:string,conversation?:Conversation)=>void; close:()=>void
+}) {
+  const {t,locale} = useI18n()
+  const [query,setQuery] = useState('')
+  const [chats,setChats] = useState<Conversation[]>()
+  const [failed,setFailed] = useState('')
+  const [reload,setReload] = useState(0)
+  const [renaming,setRenaming] = useState<string>()
+  const [deleting,setDeleting] = useState<string>()
+  const {busy,error,run} = useAction()
+  const term = query.trim()
+
+  useEffect(()=>{
+    const controller = new AbortController()
+    const timer = setTimeout(async ()=>{
+      try {
+        const {conversations} = await api.conversations(term,controller.signal)
+        if (!controller.signal.aborted) { setChats(conversations); setFailed('') }
+      } catch (e) {
+        if (!controller.signal.aborted) setFailed(errorMessage(e))
+      }
+    },term?200:0)
+    return ()=>{ clearTimeout(timer); controller.abort() }
+  },[term,reload,current?.updatedAt])
+
+  const act = (id:string,action:()=>Promise<{conversation?:Conversation}>) => run(id,async()=>{
+    changed(id,(await action()).conversation)
+    setRenaming(undefined); setDeleting(undefined); setReload(n=>n+1)
+  })
+  const locked = disabled||!!busy
+
+  return <aside className="chat-list" aria-label={t('Chats')} onKeyDown={e=>{ if (e.key==='Escape'&&!renaming&&!deleting) close() }}>
+    <div className="flex items-center gap-2">
+      <input className="field" type="search" placeholder={t('Search chats…')} aria-label={t('Search chats')} value={query} onChange={e=>setQuery(e.target.value)}/>
+      <button className="icon" title={t('Close')} aria-label={t('Close')} onClick={close}><X/></button>
+    </div>
+    {(failed||error) && <p role="alert">{failed||error}</p>}
+    {chats && !chats.length && <p className="muted">{t(term?'No matching chats.':'Your chats will appear here.')}</p>}
+    <ul>{chats?.map(chat=><li key={chat.id} data-current={chat.id===current?.id||undefined}>
+      {renaming===chat.id ? <form className="flex gap-2" onSubmit={e=>{
+        e.preventDefault()
+        const title = String(new FormData(e.currentTarget).get('title')).trim()
+        if (title) void act(chat.id,()=>api.updateConversation(chat.id,{title}))
+      }}>
+        <input className="field" name="title" autoFocus required maxLength={80} aria-label={t('Name of the chat')} defaultValue={chat.title}
+          onKeyDown={e=>{ if (e.key==='Escape') setRenaming(undefined) }}/>
+        <button className="btn" disabled={locked}>{t('Save')}</button>
+      </form> : deleting===chat.id ? <div role="group" aria-label={t('Delete {item}',{item:chat.title})} className="space-y-2">
+        <p>{t('Delete “{title}” with its messages and attached files? This cannot be undone.',{title:chat.title})}</p>
+        <div className="actions"><button className="btn" autoFocus disabled={locked} onClick={()=>setDeleting(undefined)}>{t('Cancel')}</button>
+          <button className="btn danger" disabled={locked} onClick={()=>void act(chat.id,async()=>{ await api.deleteConversation(chat.id); return {} })}>{t('Delete')}</button></div>
+      </div> : <>
+        <button className="chat-open" disabled={locked} aria-current={chat.id===current?.id||undefined} aria-busy={opening===chat.id||undefined} onClick={()=>open(chat.id)}>
+          <span className="truncate">{chat.title}</span><small>{stamp(chat.updatedAt,locale)}</small></button>
+        <span className="chat-tools">
+          <button className="icon" disabled={locked} aria-pressed={chat.pinned} title={t(chat.pinned?'Unpin':'Pin')} aria-label={t(chat.pinned?'Unpin {item}':'Pin {item}',{item:chat.title})}
+            onClick={()=>void act(chat.id,()=>api.updateConversation(chat.id,{pinned:!chat.pinned}))}>{chat.pinned?<PinOff/>:<Pin/>}</button>
+          <button className="icon" disabled={locked} title={t('Rename')} aria-label={t('Rename {item}',{item:chat.title})} onClick={()=>setRenaming(chat.id)}><Pencil/></button>
+          <button className="icon" disabled={locked} title={t('Delete')} aria-label={t('Delete {item}',{item:chat.title})} onClick={()=>setDeleting(chat.id)}><Trash2/></button>
+        </span>
+      </>}
+    </li>)}</ul>
+  </aside>
+}
