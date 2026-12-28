@@ -56,6 +56,7 @@ export interface ListRecordsFilter {
   status?: RecordStatus;
   tag?: string;
   search?: string;
+  bookmarked?: boolean;
   limit?: number;
 }
 
@@ -134,6 +135,10 @@ CREATE TABLE IF NOT EXISTS attachments (
   uploaded_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_attachments_record ON attachments(record_id);
+CREATE TABLE IF NOT EXISTS bookmarks (
+  record_id TEXT PRIMARY KEY REFERENCES records(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS dashboards (
   id TEXT PRIMARY KEY,
   title TEXT NOT NULL,
@@ -231,6 +236,7 @@ function buildWhere(filter: ListRecordsFilter): { where: string; params: SQLInpu
     clauses.push("EXISTS (SELECT 1 FROM json_each(records.tags) WHERE lower(value) = lower(?))");
     params.push(filter.tag);
   }
+  if (filter.bookmarked !== undefined) clauses.push(`${filter.bookmarked ? "" : "NOT "}EXISTS (SELECT 1 FROM bookmarks WHERE record_id = records.id)`);
   const search = filter.search?.trim();
   if (search) {
     const pattern = `%${search.replace(/[\\%_]/g, "\\$&")}%`;
@@ -357,6 +363,13 @@ export class OneDb {
     this.sqlite
       .prepare(`UPDATE records SET ${set.map(([name]) => `${name} = ?`).join(", ")} WHERE id = ?`)
       .run(...set.map(([, value]) => value), id);
+    return this.getRecord(id);
+  }
+
+  /** A bookmark keeps a capture from being removed when it gets old. Returns null when there is no such record. */
+  setBookmark(id: string, bookmarked: boolean): OneDbRecord | null {
+    if (bookmarked) this.sqlite.prepare("INSERT OR IGNORE INTO bookmarks SELECT id, ? FROM records WHERE id = ?").run(new Date().toISOString(), id);
+    else this.sqlite.prepare("DELETE FROM bookmarks WHERE record_id = ?").run(id);
     return this.getRecord(id);
   }
 
@@ -692,10 +705,14 @@ export class OneDb {
 
   private hydrate(rows: Row[]): OneDbRecord[] {
     if (rows.length === 0) return [];
+    const ids = JSON.stringify(rows.map((row) => row.id));
+    const bookmarks = new Map(this.sqlite
+      .prepare("SELECT record_id, created_at FROM bookmarks WHERE record_id IN (SELECT value FROM json_each(?))")
+      .all(ids).map((row) => [row.record_id as string, row.created_at as string]));
     const byRecord = new Map<string, AttachmentMeta[]>();
     const attachmentRows = this.sqlite
       .prepare("SELECT * FROM attachments WHERE record_id IN (SELECT value FROM json_each(?)) ORDER BY rowid")
-      .all(JSON.stringify(rows.map((row) => row.id)));
+      .all(ids);
     for (const row of attachmentRows) {
       const key = row.record_id as string;
       byRecord.set(key, [...(byRecord.get(key) ?? []), toAttachment(row)]);
@@ -710,6 +727,7 @@ export class OneDb {
       ...(row.due_at !== null && { dueAt: row.due_at as string }),
       ...(row.start_at !== null && { startAt: row.start_at as string }),
       ...(row.end_at !== null && { endAt: row.end_at as string }),
+      ...(bookmarks.has(row.id as string) && { bookmarkedAt: bookmarks.get(row.id as string)! }),
       tags: JSON.parse(row.tags as string) as string[],
       properties: JSON.parse(row.properties as string) as Record<string, unknown>,
       provenance: row.provenance as ProvenanceTag,
