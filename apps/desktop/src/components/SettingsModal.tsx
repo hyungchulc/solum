@@ -207,6 +207,10 @@ export function SettingsModal({ data, nativeCaptureStatus='inactive', nativeCapt
             <ShortcutRecorder id="settings-general-captionsShortcut" label={t('Captions shortcut')} value={settings.general.captionsShortcut} disabled={busy}
               onSave={shortcut => change('general', 'captionsShortcut', shortcut)}/>
           </Row>
+          <Row label={t('Answer shortcut')} id="settings-general-answerShortcut" hint={t('Opens the live captions and looks for an answer to what was said last, while Solum is in front.')}>
+            <ShortcutRecorder id="settings-general-answerShortcut" label={t('Answer shortcut')} value={settings.general.answerShortcut} disabled={busy}
+              onSave={shortcut => change('general', 'answerShortcut', shortcut)}/>
+          </Row>
         </Group>
       </>
       case 'appearance': return <>

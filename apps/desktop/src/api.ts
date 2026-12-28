@@ -9,6 +9,8 @@ import type { CreateRecordInput, UpdateRecordInput, EvaluatedDashboard, Security
 import type { RecordSearchFilters, RecordSearchHit, SavedSearch } from '../../../packages/core/src/db/recordSearch'
 import type { PurgeResult, RecordChange, RecordField, TrashItem, TrashList } from '../../../packages/core/src/db/recordTrash'
 import type { MeetingSummary } from '../../../packages/core/src/meetings/summary'
+import type { CaptionContext } from '../../../packages/core/src/captions/captions'
+import type { TurnAnswer } from '../../../packages/core/src/captions/answer'
 import type { TranslatedCaptions } from '../../../packages/core/src/captions/translate'
 import type { RecordingState } from '../../../packages/core/src/meetings/recordings'
 import type { LinePlace, TimelineLines, TimelineWindow } from '../../../packages/core/src/timeline/timeline'
@@ -23,6 +25,7 @@ import type { HarnessVersion } from '../../../packages/core/src/models/harness'
 import type { MemoryPageOutline } from '../../../packages/core/src/memory/links'
 import type { MemoryBacklink, ResolvedMemoryLink } from '../../../packages/core/src/memory/pages'
 import type { Conversation, ConversationTurn } from '../../../packages/core/src/db/conversations'
+import type { ChannelLogin } from '../../../packages/core/src/adapters/channelRuntime'
 import type { ChannelChat } from '../../../packages/core/src/adapters/channels'
 import type { DatabaseRights } from '../../../packages/core/src/db/oneDb'
 import type { Routing } from '../../../packages/core/src/models/routing'
@@ -38,7 +41,7 @@ import type { SolumText } from '../../../packages/core/src/texts'
 
 export type * from '../../../packages/core/src/types'
 export type { Conversation, ConversationTurn }
-export type { ChannelChat, CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
+export type { ChannelChat, ChannelLogin, CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
 export type { BackupSummary, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus }
 export type { RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
 export type { BudgetStatus, EvaluatedDashboard, McpServerCheck, ModelCall, ModelUsageTotal, SignInCheck, UpdateRecordInput }
@@ -241,7 +244,8 @@ export const api = {
   },
   /** Of the transcript in exactly this text. The model has to be named, so nobody else gets it. */
   /** Nothing of it is kept. The model has to be named, so nobody else gets it. */
-  translateCaptions: (ask:{lines:string[];to:string;modelId:string;onDevice:boolean},signal?:AbortSignal) => request<TranslatedCaptions>('captions/translate','POST',ask,signal),
+  translateCaptions: (ask:CaptionContext&{lines:string[];to:string;modelId:string;onDevice:boolean},signal?:AbortSignal) => request<TranslatedCaptions>('captions/translate','POST',ask,signal),
+  answerTurn: (ask:CaptionContext&{lines:string[];modelId:string;onDevice:boolean},signal?:AbortSignal) => request<{help:TurnAnswer}>('captions/answer','POST',ask,signal),
   summarize: (key:string,ask:{seen:{title:string;body:string};modelId:string;onDevice:boolean},signal?:AbortSignal) => request<{summary:MeetingSummary}>('records/'+id(key)+'/summary','POST',ask,signal),
   audio: (attachment:string,signal?:AbortSignal) => fileAddress('attachments/'+id(attachment)+'/audio',signal),
   /** The recording that is being made, here or in another window. */
@@ -302,9 +306,9 @@ export const api = {
     const {hits} = await request<{hits:MemorySearchHit[]}>('memory/search?'+new URLSearchParams({q,...(instance&&{instance})}),'GET',undefined,signal,ASKED)
     return hits
   },
-  channelChats:(channel:ChannelAdapterInfo['id'],login:{url:string;password:string}) => post<{chats:ChannelChat[]}>('channels/'+channel+'/chats',login),
+  channelChats:(channel:ChannelAdapterInfo['id'],login:ChannelLogin) => post<{chats:ChannelChat[]}>('channels/'+channel+'/chats',login),
   /** `people` are the ones on the screen. solumd refuses when others are in the chat by now. */
-  connectChannel:(channel:ChannelAdapterInfo['id'],login:{url:string;password:string},{id:chat,people}:ChannelChat,names:string[]) =>
+  connectChannel:(channel:ChannelAdapterInfo['id'],login:ChannelLogin,{id:chat,people}:ChannelChat,names:string[]) =>
     post<{channel:ChannelAdapterInfo}>('channels/'+channel,{...login,chat,people,names}),
   switchChannel:(channel:ChannelAdapterInfo['id'],enabled:boolean) => request<{channel:ChannelAdapterInfo}>('channels/'+channel,'PATCH',{enabled}),
   disconnectChannel:(channel:ChannelAdapterInfo['id']) => request<{disconnected:string}>('channels/'+channel,'DELETE'),
@@ -333,7 +337,7 @@ export const api = {
     return (await post<{decision:ExecutionGateDecision}>('security/test-gate',input)).decision
   },
   capture:(enabled:boolean) => post<{status:RepriseCaptureStatus}>('reprise/toggle',{enabled}),
-  async importReprise(input:{sourcePath:string}|{sampleJsonl:string}) {
+  async importReprise(input:{sourcePath:string;recoveryKey?:string}|{sampleJsonl:string}) {
     return (await post<{report:RepriseMigrationReport}>('reprise/migrate',input)).report
   },
 }

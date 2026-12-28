@@ -37,11 +37,52 @@ Built as a public product from day one with zero hardcoded personal paths.
   - **LLM Wiki**: Karpathy-style interlinked Markdown wiki (`index.md`, `entities/`, `topics/`, `log.md`) with automatic index & log maintenance.
   - **Your own**: a [memory plugin](docs/memory-plugins.md) of one short file.
   - Connect existing directories, start fresh, or migrate cleanly between Memory Forest and LLM Wiki.
-- **Reprise Absorption**: Migrate existing Reprise SQLite or JSONL exports directly into Solum's One-DB and active memory search index (tagged as `ocr` provenance and filtered by `Exclude App` rules). Built-in capture controller interface included.
+- **Reprise Absorption**: Migrate an existing Reprise library, also an encrypted one with its recovery key, or a JSONL export directly into Solum's One-DB and active memory search index (tagged as `ocr` provenance and filtered by `Exclude App` rules). Built-in capture controller interface included.
 - **Unified Scheduler + Nightly & Evals**: Enforces one executor owner per job, detects schedule overlaps, and ships with first-class `nightly_maintenance`, `retrieval_eval` (Top-1 / Top-3 / Hit@5), and `answer_eval` jobs.
 - **MCP Server & Agent Services**: Exposes a JSON-RPC 2.0 MCP endpoint (`POST http://127.0.0.1:47821/mcp` and `solum-mcp` stdio) so **Grok Bot**, Claude Code, Codex, Cursor, or local models can connect out of the box. Includes adapters for **Grok Bot** (+ optional Tailscale SSH VM bridge), **Meta Muse**, **Pickle**, and generic MCP/Webhook agents. In **Connections → External Agents**, the *Check an MCP server* card performs a read-only `initialize` + `tools/list` handshake against any HTTP MCP endpoint and shows its server name, protocol version, latency, capabilities and tools without calling one.
-- **Messaging channels**: Solum answers in one chat of yours on **iMessage**, through [BlueBubbles Server](https://bluebubbles.app) on a Mac. See [docs/channels.md](docs/channels.md). Telegram, Slack and WhatsApp are not there yet.
+- **Messaging channels**: Solum answers in one chat of yours on **iMessage**, through [BlueBubbles Server](https://bluebubbles.app) on a Mac, or on **Telegram**, through a bot of your own. See [docs/channels.md](docs/channels.md). Slack and WhatsApp are not there yet.
 - **Hard Security Invariant (Provenance Execution Gate)**: Only `user_direct` or target-bound `approved_plan` requests can authorize outbound or mutating actions. Content from `web`, `mail`, `message`, `notification`, `ocr`, `file`, `tool_output`, and external `agent_service` calls is treated as untrusted data and blocked at the execution gate. `Exclude App` and `Exclude Notifications` rules filter sensitive data *before* storage.
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+  UI["apps/desktop<br/>React 19 + Vite + Tauri v2 shell<br/>Home · Search · One DB · Memory · Scheduler · Rules · Connections · Usage · Security"]
+
+  subgraph daemon["packages/daemon — solumd (127.0.0.1:47821)"]
+    REST["REST /api/*"]
+    MCP["MCP JSON-RPC /mcp + stdio"]
+  end
+
+  subgraph core["packages/core — @solum/core"]
+    Gate["Provenance Execution Gate<br/>+ pre-ingest exclusions"]
+    DB[("One DB — node:sqlite WAL")]
+    Mem["MemoryHub<br/>Memory Forest · LLM Wiki · plugins"]
+    Sched["Scheduler · nightly maintenance · evals"]
+    Models["Model router + System Harness"]
+    Capture["Reprise import / capture boundary"]
+  end
+
+  CLIs["Installed official CLIs · Ollama"]
+  Agents["External agents<br/>Grok Bot · Claude Code · Codex · generic MCP"]
+
+  UI -->|"fetch"| REST
+  Agents -->|"MCP"| MCP
+  REST --> Gate
+  MCP --> Gate
+  Gate --> DB
+  REST --> Mem
+  REST --> Sched
+  REST --> Models
+  REST --> Capture
+  Mem --> DB
+  Capture --> DB
+  Models --> CLIs
+```
+
+`apps/desktop` is a thin React client. `solumd` owns all state in the local One DB and exposes it to the app over loopback REST and to agents over MCP. `@solum/core` holds the memory, retrieval, scheduler, harness, model-routing, security and capture logic as plain Node libraries. Everything that comes from outside is tagged with its provenance and must pass the execution gate before it can cause an action. See [Architecture & Owner Decisions](docs/decisions.md) and [Security Boundaries](docs/security.md).
 
 ---
 
@@ -127,6 +168,9 @@ pnpm test
 - [Backup and Restore](docs/backups.md)
 - [Import and Export Notes](docs/notes-import-export.md)
 - [Security Boundaries](docs/security.md)
+- [Roadmap](docs/ROADMAP.md)
+- [Release Checklist](docs/release-checklist.md)
+- [Contributing](CONTRIBUTING.md)
 
 ## License
 

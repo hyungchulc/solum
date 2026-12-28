@@ -268,10 +268,16 @@ describe("records, uploads and dashboards", () => {
   });
 
   it("translates captions only with a model that was named", async () => {
-    const ask = async (body: object) => { const { status, data } = await call("POST", "/api/captions/translate", { lines: ["Hello"], to: "ko-KR", ...body }); return [status, data.error]; };
-    expect((await ask({}))[0]).toBe(400);
-    expect(await ask({ modelId: "solum-local" })).toEqual([502, "Solum Local cannot translate. Choose another model."]);
-    expect((await ask({ modelId: "claude", lines: [] }))[0]).toBe(400);
+    const translate = async (body: object) => { const { status, data } = await call("POST", "/api/captions/translate", { lines: ["Hello"], to: "ko-KR", ...body }); return [status, data.error]; };
+    expect((await translate({}))[0]).toBe(400);
+    expect(await translate({ modelId: "solum-local" })).toEqual([502, "Solum Local cannot translate. Choose another model."]);
+    expect((await translate({ modelId: "claude", lines: [] }))[0]).toBe(400);
+    const help = async (more: object) => { const { status, data } = await call("POST", "/api/captions/answer", { lines: ["Hello?"], ...more }); return [status, data.error]; };
+    expect((await help({}))[0]).toBe(400);
+    expect(await help({ modelId: "solum-local" })).toEqual([502, "Solum Local cannot answer this. Choose another model."]);
+    expect(await help({ modelId: "claude", lines: ["482913"], before: ["Your verification", "code is"] })).toEqual([400, "What was said has words that you have excluded, so nothing was sent."]);
+    // Never cut, because the excluded word can be in the part that would be left out.
+    for (const ask of [help, translate]) for (const before of ["one", ["a", "b", "c"], ["x".repeat(4001)]]) expect((await ask({ modelId: "claude", before }))[0]).toBe(400);
   });
 
   it("keeps a recording as it is made, and plays it", async () => {
@@ -471,6 +477,53 @@ describe("records, uploads and dashboards", () => {
     expect((await ok("POST", "/api/chat", { message: "Hello", modelId: "solum-local" })).modelUsed).toBe("solum-local");
     await ok("PATCH", "/api/settings", { models: { defaultProvider: "solum-local" } });
     expect((await ok("POST", "/api/chat", { message: "Hello" })).modelUsed).toBe("solum-local");
+  });
+});
+
+describe("a library of Reprise", () => {
+  it("is imported from its folder, and a recovery key is checked before anything is read", async () => {
+    const sourcePath = path.join(workspaceDir, "Reprise");
+    await mkdir(sourcePath);
+    const library = new DatabaseSync(path.join(sourcePath, "library.sqlite"));
+    library.exec(`CREATE TABLE moments (id TEXT, timestamp REAL, app_name TEXT, window_title TEXT, text TEXT, kind TEXT);
+      INSERT INTO moments VALUES ('a', ${Math.floor(Date.now() / 1000)}, 'Notes', 'Plan', 'A heron', 'screen');`);
+    library.close();
+    const ask = async (recoveryKey?: string) => { const { status, data } = await call("POST", "/api/reprise/migrate", { sourcePath, recoveryKey }); return { status, ...data }; };
+    const key = "R1-00000-00000-00000-00000-00000-00000-00000-00000-00000-00000-0CTX8";
+    expect(await ask("R1-1")).toMatchObject({ status: 400, error: expect.stringContaining("not a recovery key") });
+    expect(JSON.stringify(await ask(key.replace("8", "9")))).not.toContain("0CTX");
+    expect(await ask()).toMatchObject({ status: 200, report: { sourcePath, scanned: 1, imported: 1 } });
+    expect(ctx.db.listRecords({ type: "capture" }).some(({ body }) => body === "A heron")).toBe(true);
+  });
+
+  it("leaves no copy when solumd was stopped in the middle, also when it starts with an older backup", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "solum-leftover-")), folder = path.join(dir, "backups"), workspaceDir = path.join(dir, "workspace");
+    const start = async (finishRestore?: true) => (await createSolumContext({ workspaceDir, port: 0, finishRestore })).db;
+    const id = "0b8f2b1e-6f0a-4d5e-9c1b-2a3d4e5f6a7b", copies = path.join(workspaceDir, ".reprise-import");
+    const crash = async () => {
+      await mkdir(copies, { mode: 0o700 });
+      for (const name of [`${id}.solum-copy`, `${id}.sqlite`]) await writeFile(path.join(copies, name), "x");
+    };
+    try {
+      const db = await start();
+      const backup = await createBackup(db, folder);
+      await crash();
+      db.createRecord({ type: "note", title: "After the backup", provenance: "user_direct" });
+      // Another program on the same workspace may be reading while it runs.
+      (await start()).close();
+      expect(await readdir(copies)).toHaveLength(2);
+      await prepareRestore(db, folder, backup.name);
+      db.close();
+      const restored = await start(true);
+      expect(restored.listRecords().some(({ title }) => title === "After the backup")).toBe(false);
+      restored.close();
+      expect(await readdir(workspaceDir)).not.toContain(".reprise-import");
+      await crash();
+      (await start(true)).close();
+      expect(await readdir(workspaceDir)).not.toContain(".reprise-import");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
 

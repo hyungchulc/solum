@@ -5,14 +5,14 @@ import os from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import {
-  applyRestore, assertNoExchange, cancelRestore, CONNECTED_DIRS_KEY, createBackup, listBackups, PLUGIN_DIRS_KEY, prepareRestore, restoreStatus, verifyBackup,
-  answerChat, answerFromRecords, captureWindow, linesAround, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
+  applyRestore, assertNoExchange, cancelRestore, CONNECTED_DIRS_KEY, createBackup, listBackups, PLUGIN_DIRS_KEY, prepareRestore, removeRepriseCopies, restoreStatus, verifyBackup, withRepriseLibrary,
+  answerChat, answerFromRecords, CAPTION_LIMITS, captureWindow, CONTEXT_LINES, linesAround, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   checkSignIn, Conversations,
   detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, isDay, isPluginKind, LOCAL_MODEL, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, moveOldSettings, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
-  summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
+  summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type ChatRequest, type EarlierMessage, type ExclusionRules,
   type ExecutionGateRequest,
   type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type SettingsPatch, type SolumSettings, type SolumText,
@@ -102,6 +102,8 @@ export async function createSolumContext(
     db.seedDemoDataIfEmpty();
     // Solum may have stopped after deleting a record and before removing its files.
     db.removeDeletedFiles();
+    // The same for the copy of an import. Only solumd knows that nobody is importing.
+    if (options.finishRestore) await removeRepriseCopies(workspaceDir);
     const memoryHub = new MemoryHub(workspaceDir);
     await memoryHub.init();
     const scheduler = new SchedulerEngine(db);
@@ -771,7 +773,9 @@ function removePlugin({ ctx, params }: RouteCall) {
 function channelLogin({ ctx, params, body }: RouteCall) {
   const id = params[0]!;
   if (!ctx.channels.isAvailable(id)) throw refuse(404, "Solum cannot use this messenger yet.");
-  return { id, login: { url: reqString(body, "url"), password: reqString(body, "password") } };
+  // Only BlueBubbles has an address of its own.
+  const url = id === "imessage" ? reqString(body, "url") : "";
+  return { id, login: { url, password: reqString(body, "password"), code: optString(body, "code") } };
 }
 
 /** Nothing is saved yet. The user picks one of them. */
@@ -951,7 +955,7 @@ async function toggleReprise({ ctx, body }: RouteCall) {
   return { status: ctx.repriseCapture.status() };
 }
 
-async function migrateReprise({ ctx, body }: RouteCall) {
+async function migrateReprise({ ctx, body, signal }: RouteCall) {
   const { advanced: { dataRetentionDays: keepDays }, memory: { autoIndexCaptures } } = getSettings(ctx.db);
   if (autoIndexCaptures) ctx.memoryHub.requireReachable();
   const sample = optString(body, "sampleJsonl");
@@ -987,7 +991,9 @@ async function migrateReprise({ ctx, body }: RouteCall) {
   if (sample === undefined) {
     const sourcePath = reqString(body, "sourcePath");
     if (!path.isAbsolute(sourcePath)) throw new InputError("sourcePath must be an absolute path.");
-    const report = await migrate(sourcePath);
+    const recoveryKey = optString(body, "recoveryKey");
+    const report = !recoveryKey ? await migrate(sourcePath)
+      : { ...(await withRepriseLibrary({ source: sourcePath, recoveryKey, workspaceDir: ctx.workspaceDir, signal }, migrate)), sourcePath };
     // Otherwise the first search after a large import would have to wait for it.
     await new RecordSearch(ctx.db).catchUp();
     return { report };
@@ -1030,8 +1036,15 @@ function askRecords({ ctx, body, signal }: RouteCall) {
 }
 
 /** With the model that the app named, so there is no default that could be another one by now. */
+/** Refused when it is too much instead of being cut, because a part of it can miss the word that the user has excluded. */
+function captionLines(body: Input) {
+  const before = optStrings(body, "before") ?? [], after = optString(body, "after");
+  if (before.length > CONTEXT_LINES || [...before, after ?? ""].join("").length > CAPTION_LIMITS.characters) throw new InputError("before and after are too long.");
+  return { lines: optStrings(body, "lines") ?? [], before, after };
+}
+
 function translateLines({ ctx, body, signal }: RouteCall) {
-  return translateCaptions(ctx.db, { lines: optStrings(body, "lines") ?? [], to: reqString(body, "to"), modelId: reqString(body, "modelId"), onDevice: optBoolean(body, "onDevice") }, { signal });
+  return translateCaptions(ctx.db, { ...captionLines(body), to: reqString(body, "to"), modelId: reqString(body, "modelId"), onDevice: optBoolean(body, "onDevice") }, { signal });
 }
 
 /** Of exactly the name and the text that the user sees, by the model that the app named. */
@@ -1070,6 +1083,9 @@ const ROUTES: Route[] = [
   route("DELETE", "/api/records/:id", deleteRecord),
   route("POST", "/api/records/:id/summary", summarize),
   route("POST", "/api/captions/translate", translateLines),
+  route("POST", "/api/captions/answer", async ({ ctx, body, signal }) => ({
+    help: await answerTurn(ctx.db, { ...captionLines(body), modelId: reqString(body, "modelId"), onDevice: optBoolean(body, "onDevice") }, { signal }),
+  })),
   route("GET", "/api/records/:id/history", recordHistory),
   route("POST", "/api/records/:id/revert", revertRecord),
   route("GET", "/api/trash", ({ ctx, query }) => new RecordTrash(ctx.db).list({

@@ -412,6 +412,21 @@ describe('desktop workflow preservation', () => {
     expect(screen.getByText('MCP Connection Config').closest('details')?.open).toBe(false)
   })
 
+  it('sends the recovery key of Reprise once and forgets it, also when the import fails', async () => {
+    const report = { sourcePath: '/r', scanned: 1, imported: 1, filteredByExcludeApps: 0, indexedInMemory: 0, errors: [] }
+    const migrate = vi.spyOn(api, 'importReprise').mockRejectedValueOnce(new Error('typing mistake')).mockResolvedValue(report)
+    render(h(ConnectionsView, { data: fixture(), refresh }))
+    const key = screen.getByLabelText('Recovery key, if the library is encrypted') as HTMLInputElement
+    expect(key.type).toBe('password')
+    fireEvent.change(screen.getByLabelText('Reprise export path'), { target: { value: '/r' } })
+    const type = () => fireEvent.change(key, { target: { value: ' R1-A ' } })
+    type()
+    const press = () => act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Import' })) })
+    await press(); expect([migrate.mock.calls[0]![0], key.value]).toEqual([{ sourcePath: '/r', recoveryKey: 'R1-A' }, ''])
+    type(); await press(); expect([migrate.mock.calls.length, key.value]).toEqual([2, ''])
+    await press(); expect(migrate.mock.calls.at(-1)![0]).toEqual({ sourcePath: '/r' })
+  })
+
   it('connects an iMessage chat only after the user confirms who is in it', async () => {
     const data = fixture()
     const imessage = { id: 'imessage' as const, name: 'iMessage', protocol: 'BlueBubbles Server', available: true, configured: false, enabled: false, docsUrl: '' }
@@ -449,6 +464,30 @@ describe('desktop workflow preservation', () => {
     expect(update).toHaveBeenCalledWith('imessage', false)
     await click('Disconnect iMessage'); expect(disconnect).not.toHaveBeenCalled(); await click('Disconnect')
     expect(disconnect).toHaveBeenCalledExactlyOnceWith('imessage')
+  })
+
+  it('connects the Telegram chat that sent the code of this screen', async () => {
+    const data = fixture()
+    const telegram = { id: 'telegram' as const, name: 'Telegram', protocol: 'Telegram Bot API', available: true, configured: false, enabled: false, docsUrl: '' }
+    data.channels = [telegram]
+    const chat = { id: '7', name: 'Owner @owner', people: ['7'] }
+    const chats = vi.spyOn(api, 'channelChats').mockResolvedValueOnce({ chats: [] }).mockResolvedValue({ chats: [chat] })
+    const connect = vi.spyOn(api, 'connectChannel').mockResolvedValue({ channel: telegram })
+    render(h(ConnectionsView, { data, refresh }))
+    const click = async (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
+    const code = screen.getByText(/^solum-[0-9a-f]{16}$/).textContent
+    const token = screen.getByLabelText('Token of the bot') as HTMLInputElement
+    expect(token.type).toBe('password')
+    fireEvent.change(token, { target: { value: ' 42:token ' } })
+    await click('Find my chat')
+    expect(screen.getByText(/^The code has not arrived/)).toBeTruthy()
+    await click('Find my chat')
+    const login = { url: '', password: '42:token', code }
+    expect(chats).toHaveBeenLastCalledWith('telegram', login)
+    expect(within(screen.getByRole('group', { name: 'Connect this chat?' })).getByText('Owner @owner (7)')).toBeTruthy()
+    expect(connect).not.toHaveBeenCalled()
+    await click('Yes, connect')
+    expect(connect).toHaveBeenCalledExactlyOnceWith('telegram', login, chat, [])
   })
 
   it('checks an external MCP server and shows its tools without calling any', async () => {
