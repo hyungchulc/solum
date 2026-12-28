@@ -28,9 +28,10 @@ export interface QuickCaptureRecord {
 export const QUICK_CAPTURE_TITLE_LIMIT = 200;
 
 // #tag at the start or after a space: letters of any language, digits, _ - and / for nested tags. "#3" is a number and not a tag.
-const TAG = /(?<=^|\s)#(?=[\p{N}_/-]*\p{L})([\p{L}\p{N}\p{M}_][\p{L}\p{N}\p{M}_/-]*)/gu;
-/** Tags after the last word of a line. One inside a sentence is a word of it, so it stays. */
-const LAST_TAGS = new RegExp(`(?:(?:^|\\s+)${TAG.source.replace("(?<=^|\\s)", "")})+\\s*$`, "u");
+const NAME = "#(?=[\\p{N}_/-]*\\p{L})([\\p{L}\\p{N}\\p{M}_][\\p{L}\\p{N}\\p{M}_/-]*)(?!\\S)";
+const TAG = new RegExp(`(?<!\\S)${NAME}`, "gu");
+/** Tags after the last word of a line. One inside a sentence is a word of it, so it stays there too. */
+const LAST_TAGS = new RegExp(`(?:(?:^|\\s+)${NAME})+\\s*$`, "u");
 
 function addTag(tags: string[], tag: string) {
   if (tag && !tags.some((known) => known.toLowerCase() === tag.toLowerCase())) tags.push(tag);

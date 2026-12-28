@@ -1,5 +1,5 @@
 import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { BarChart3, CalendarClock, Database, House, LoaderCircle, PanelLeft, PanelRight, Pin, Plug, RefreshCw, ScrollText, Search, Settings2, ShieldCheck, Trees } from 'lucide-react'
+import { BarChart3, CalendarClock, Database, House, LoaderCircle, PanelLeft, PanelRight, Pin, Plug, RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, Trees } from 'lucide-react'
 import { api, endpoint, type Bootstrap, type SolumSettings, type SettingsSection } from './api'
 import { accentColors, useTheme } from './theme'
 import { Disclosure, Mark, MetricWidget, SegmentedControl, StatusDot, errorMessage, memoryNames } from './components/ui'
@@ -16,6 +16,8 @@ import { OnboardingModal } from './components/OnboardingModal'
 import { SettingsModal, settingsTabFromUrl, syncSettingsPresentation } from './components/SettingsModal'
 import { CommandPalette, type PaletteActions, type PaletteMode } from './components/CommandPalette'
 import { isApplePlatform, isImeEvent, paletteShortcut } from './commandPalette'
+import { QuickCapture } from './components/QuickCapture'
+import { formatShortcut, matchesShortcut } from '../../../packages/core/src/shortcuts/shortcuts'
 import type { OneDbIntent } from './components/OneDbView'
 import { formatCurrency, useI18n, type MessageKey } from './i18n'
 
@@ -65,6 +67,9 @@ export default function App() {
   const [memoryQuery,setMemoryQuery] = useState<string>()
   const paletteReturn = useRef<HTMLElement|null>(null)
   const paletteNow = useRef<PaletteMode>(undefined)
+  /** How often quick capture was asked for since it was closed. The keyboard handler reads the ref. */
+  const [capture,setCapture] = useState(0)
+  const captureNow = useRef(0)
   const theme = useTheme()
   const latest = useRef(0)
   const appearanceSave = useRef(Promise.resolve())
@@ -118,6 +123,13 @@ export default function App() {
   },[])
   useEffect(()=>{
     const onKey = (event:KeyboardEvent) => {
+      const quickCapture = settingsRef.current?.general.quickCaptureShortcut
+      if (quickCapture && !isImeEvent(event) && matchesShortcut(event,quickCapture,isApplePlatform())) {
+        // Also over another dialog: it takes nothing away there. A key that is held down opens it once.
+        event.preventDefault()
+        if (!event.repeat) openCapture()
+        return
+      }
       const paletteMode = paletteShortcut(event)
       if (paletteMode && !isImeEvent(event)) {
         // Works from every view and while typing, and the same shortcut closes the palette again.
@@ -132,7 +144,7 @@ export default function App() {
         event.preventDefault(); setSettingsTab(value=>value ? undefined : 'general'); return
       }
       // Escape inside the palette belongs to the palette, not to Settings behind it.
-      if(event.key==='Escape' && !paletteNow.current) setSettingsTab(undefined)
+      if(event.key==='Escape' && !paletteNow.current && !captureNow.current) setSettingsTab(undefined)
       if (!event.metaKey || !event.altKey || event.ctrlKey || event.shiftKey || event.repeat) return
       // Option changes event.key on macOS; physical codes keep these shortcuts reliable.
       if(event.code==='KeyS') {event.preventDefault();setSidebarOpen(value=>!value)}
@@ -142,6 +154,8 @@ export default function App() {
     return ()=>window.removeEventListener('keydown',onKey)
   },[])
 
+  const openCapture = () => setCapture(++captureNow.current)
+  const closeCapture = () => { captureNow.current = 0;setCapture(0) }
   function openPalette(mode: PaletteMode) {
     setCommandError('')
     if (!paletteNow.current) paletteReturn.current = document.activeElement as HTMLElement | null
@@ -224,6 +238,7 @@ export default function App() {
     openRecord: id => { setOneDbIntent({kind:'record',id}); showView('One DB') },
     newRecord: () => { setOneDbIntent({kind:'new'}); showView('One DB') },
     openMemoryPage: hit => { showView('Memory'); setMemoryQuery(hit.title || hit.path) },
+    quickCapture: openCapture,
     newChat: () => { setChatIntent({}); showView('Home') },
     openChat: id => { setChatIntent({id}); showView('Home') },
     openSearch: () => {
@@ -283,6 +298,7 @@ export default function App() {
           <button className="command-palette-trigger" aria-label={t('Open command palette')} aria-keyshortcuts={isApplePlatform()?'Meta+K':'Control+K'} aria-haspopup="dialog"
             title={t('Open command palette')} onClick={()=>openPalette('commands')}>
             <Search/><span>{t('Search')}</span><kbd>{isApplePlatform()?'⌘K':'Ctrl K'}</kbd></button>
+          <button className="icon" aria-label={t('Quick capture')} aria-haspopup="dialog" title={t('Quick capture')+' ('+formatShortcut(data.settings.general.quickCaptureShortcut,isApplePlatform())+')'} onClick={openCapture}><SquarePen/></button>
           <NoticeCenter key={data.workspaceDir} fresh={data} popups={data.settings.general.noticePopups} memory={data.activeMemorySystem} go={next=>{setPage(next);void refresh()}}/>
           <button className="icon" aria-label={t('Settings')} title={t('Settings')+' (⌘,)'} onClick={()=>setSettingsTab('general')}><Settings2/></button>
           <button className="icon" aria-label={t('Refresh workspace')} title={t('Refresh workspace')} disabled={refreshing} onClick={refresh}><RefreshCw className={refreshing?'animate-spin':''}/></button>
@@ -318,6 +334,8 @@ export default function App() {
     </div>
     {settingsTab && <SettingsModal data={data} initialTab={settingsTab} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh}/>}
     {palette && <CommandPalette data={data} running={running} mode={palette} dark={theme.resolved==='dark'} actions={paletteActions} close={closePalette}/>}
+    {capture>0 && <QuickCapture key={data.workspaceDir} workspace={data.workspaceDir} shortcut={data.settings.general.quickCaptureShortcut} asked={capture} close={closeCapture} onSaved={()=>void refresh()}
+      onFailed={problem=>{ if (!captureNow.current) setCommandError(t('What you wrote in quick capture is not saved. It is still there. {reason}',{reason:errorMessage(problem)})) }}/>}
     {setup && <OnboardingModal {...props} defaultModel={defaultModel} close={()=>setSetup(false)}/>}
   </div>
 }

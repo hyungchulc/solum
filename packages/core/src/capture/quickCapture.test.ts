@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { OneDb } from "../db/oneDb.js";
 import { buildQuickCaptureRecord, parseQuickCaptureText, parseTagField } from "./quickCapture.js";
-import { formatShortcut, isValidShortcut, matchesShortcut, normalizeShortcut, shortcutFromEvent, shortcutsClash } from "../shortcuts/shortcuts.js";
+import { formatShortcut, isTakenShortcut, isValidShortcut, matchesShortcut, normalizeShortcut, shortcutFromEvent, shortcutsClash } from "../shortcuts/shortcuts.js";
 import { STAGED_SETTINGS, getSettings, updateSettings } from "../settings/settings.js";
 
 describe("quick capture text", () => {
@@ -14,14 +14,23 @@ describe("quick capture text", () => {
     });
   });
 
-  it("skips empty lines before the title and trims the body", () => {
-    expect(parseQuickCaptureText("\n\n  Idea   one \n\n details \n\n")).toEqual({ title: "Idea one", body: "details", tags: [] });
+  it("skips empty lines around the title and after the body", () => {
+    expect(parseQuickCaptureText("\n\n  Idea   one \n\n details \n\n")).toEqual({ title: "Idea one", body: " details", tags: [] });
   });
 
-  it("turns #tags into tags, in any language, and takes them out of the text", () => {
+  it("turns #tags into tags, in any language, and takes them off the end of a line but not out of a sentence", () => {
     expect(parseQuickCaptureText("Call Sam #work #가족\nAsk about #work and #project/solum")).toEqual({
-      title: "Call Sam", body: "Ask about and", tags: ["work", "가족", "project/solum"],
+      title: "Call Sam", body: "Ask about #work and", tags: ["work", "가족", "project/solum"],
     });
+  });
+
+  it("changes nothing else in the text", () => {
+    const code = "def f():\n    #include <stdio.h>\n    return  1\n\n- one\n  - two   words";
+    expect(parseQuickCaptureText("Code  for\tSam\r\n\r\n" + code.replaceAll("\n", "\r\n") + "  \n\n")).toEqual({ title: "Code for Sam", body: code, tags: ["include"] });
+    expect(parseQuickCaptureText("Fix #3, #4 and #a1 today")).toEqual({ title: "Fix #3, #4 and #a1 today", body: "", tags: ["a1"] });
+    // No half of a letter that takes two units.
+    const { title, body } = parseQuickCaptureText("🌿".repeat(201));
+    expect([title, body]).toEqual(["🌿".repeat(200), "🌿".repeat(201)]);
   });
 
   it("leaves a # that is not a tag, such as in a word or a number sign", () => {
@@ -58,6 +67,7 @@ describe("quick capture record", () => {
 
   it("refuses a due date that is not a day", () => {
     expect(() => buildQuickCaptureRecord({ text: "x", type: "task", dueDate: "tomorrow" })).toThrow(/due date/);
+    expect(() => buildQuickCaptureRecord({ text: "x", type: "task", dueDate: "2027-02-30" })).toThrow(/due date/);
   });
 
   it("stores the record in One DB as inbox and user_direct", () => {
@@ -99,6 +109,28 @@ describe("shortcuts", () => {
     expect(shortcutFromEvent({ ...press, ctrlKey: false }, false)).toBeNull();
   });
 
+  it("needs exactly the keys of this computer", () => {
+    const press = (more: object) => ({ key: "n", code: "KeyN", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, repeat: false, isComposing: false, ...more });
+    const command = press({ metaKey: true, altKey: true }), control = press({ ctrlKey: true, altKey: true });
+    // [shortcut, mac, whether Command opens it, whether Control does]
+    for (const [shortcut, mac, byCommand, byControl] of [
+      ["Control+Alt+N", true, false, true], ["CommandOrControl+Alt+N", true, true, false], ["Command+Alt+N", true, true, false],
+      ["Control+Alt+N", false, false, true], ["CommandOrControl+Alt+N", false, false, true], ["Super+Alt+N", false, true, false],
+    ] as const) {
+      expect([matchesShortcut(command, shortcut, mac), matchesShortcut(control, shortcut, mac)], `${shortcut} ${mac}`).toEqual([byCommand, byControl]);
+    }
+    expect(matchesShortcut(press({ ctrlKey: true, altKey: true, metaKey: true }), "Control+Alt+N", true)).toBe(false);
+    // AltGr+N writes a letter on some keyboards.
+    expect(matchesShortcut({ ...control, getModifierState: (key: string) => key === "AltGraph" }, "Control+Alt+N", false)).toBe(false);
+    // What is recorded on a computer is what opens it there.
+    for (const mac of [true, false]) for (const event of [command, control]) expect(matchesShortcut(event, shortcutFromEvent(event, mac)!, mac)).toBe(true);
+  });
+
+  it("does not take what the app and every other app use", () => {
+    for (const taken of ["Cmd+C", "Control+V", "CommandOrControl+K", "Super+Comma", "Command+Alt+S", "Control+Shift+Z"]) expect(isTakenShortcut(taken), taken).toBe(true);
+    for (const free of ["CommandOrControl+Shift+C", "Control+Alt+N", "Alt+Space"]) expect(isTakenShortcut(free), free).toBe(false);
+  });
+
   it("writes shortcuts for Mac and other keyboards", () => {
     expect(formatShortcut("CommandOrControl+Shift+C", true)).toBe("⌘⇧C");
     expect(formatShortcut("CommandOrControl+Shift+C", false)).toBe("Ctrl+Shift+C");
@@ -123,15 +155,22 @@ describe("quick capture shortcut setting", () => {
 
   it("refuses invalid shortcuts and keeps the saved one", () => {
     withDb((db) => {
-      expect(() => updateSettings(db, { general: { quickCaptureShortcut: "C" } })).toThrow(/shortcut with a modifier/);
-      expect(() => updateSettings(db, { general: { quickCaptureShortcut: "Ctrl+Nope" } })).toThrow(/shortcut with a modifier/);
+      expect(() => updateSettings(db, { general: { quickCaptureShortcut: "C" } })).toThrow(/must be a shortcut with Command, Control or Alt/);
+      expect(() => updateSettings(db, { general: { quickCaptureShortcut: "Ctrl+Nope" } })).toThrow(/must be a shortcut with Command, Control or Alt/);
       expect(getSettings(db).general.quickCaptureShortcut).toBe("CommandOrControl+Shift+C");
+    });
+  });
+
+  it("refuses one that is taken", () => {
+    withDb((db) => {
+      expect(() => updateSettings(db, { general: { quickCaptureShortcut: "Cmd+C" } })).toThrow(/already use this shortcut/);
+      expect(updateSettings(db, { general: { quickCaptureShortcut: "shift + ctrl + j" } }).general.quickCaptureShortcut).toBe("Control+Shift+J");
     });
   });
 
   it("refuses the timeline shortcut", () => {
     withDb((db) => {
-      expect(() => updateSettings(db, { general: { quickCaptureShortcut: "Shift+CommandOrControl+Space" } })).toThrow(/timeline shortcut/);
+      expect(() => updateSettings(db, { general: { quickCaptureShortcut: "Shift+CommandOrControl+Space" } })).toThrow(/shortcut of the timeline/);
       expect(getSettings(db).general.quickCaptureShortcut).toBe("CommandOrControl+Shift+C");
     });
   });

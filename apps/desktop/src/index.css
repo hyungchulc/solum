@@ -599,3 +599,15 @@ dialog.command-palette[open] { animation: command-palette-in var(--motion-durati
 .command-palette-status svg { width: 12px; height: 12px; }
 @media (max-width: 720px) { .command-palette-trigger span, .command-palette-trigger kbd { display: none; } .command-palette-trigger { padding: 0 7px; } }
 @media (prefers-reduced-motion: reduce) { dialog.command-palette[open] { animation: none; } }
+
+/* Quick capture: a small sheet for one thought. */
+dialog.quick-capture { width: 560px; margin: 12vh auto auto; padding: 0; }
+.quick-capture-body { display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; }
+.quick-capture-body > header { display: flex; align-items: center; justify-content: space-between; }
+.quick-capture-text { width: 100%; min-height: 120px; resize: vertical; padding: 8px 0; border: 0; background: transparent; color: var(--label-primary); font: var(--type-body); outline: none; }
+.quick-capture-text::placeholder { color: var(--label-tertiary); }
+.quick-capture-options { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.quick-capture-options .field { width: auto; flex: 1 1 140px; }
+.quick-capture-body > footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 10px; border-top: 1px solid var(--separator); }
+.quick-capture-body > footer .btn.primary { margin-inline-start: auto; }
+.shortcut-recorder { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; text-align: end; }

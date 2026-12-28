@@ -1,39 +1,41 @@
 import { useEffect, useState } from 'react'
-import { formatShortcut, isValidShortcut, shortcutFromEvent } from '../../../../packages/core/src/shortcuts/shortcuts'
+import { isApplePlatform, isImeEvent } from '../commandPalette'
 import { useI18n } from '../i18n'
-import { isMac } from './QuickCapture'
+import { formatShortcut, shortcutFromEvent } from '../../../../packages/core/src/shortcuts/shortcuts'
 
-/** Records the next key press with a modifier and saves it as a shortcut. Esc keeps the current one. */
-export function ShortcutRecorder({ id, label, value, onSave }: { id: string; label: string; value: string; onSave: (shortcut: string) => Promise<boolean> }) {
+/** Takes the next keys that are pressed together as the shortcut. Escape and Tab leave the one from before. */
+export function ShortcutRecorder({ id, label, value, disabled, onSave }: { id: string; label: string; value: string; disabled?: boolean; onSave: (shortcut: string) => Promise<unknown> }) {
   const { t } = useI18n()
-  const mac = isMac()
+  const mac = isApplePlatform()
   const [recording, setRecording] = useState(false)
-  const [problem, setProblem] = useState('')
+  const [wrong, setWrong] = useState(false)
 
   useEffect(() => {
     if (!recording) return
     const onKey = (event: KeyboardEvent) => {
-      // While Korean or another IME composes, the key belongs to the composition.
-      if (event.isComposing || event.keyCode === 229) return
-      event.preventDefault()
+      if (isImeEvent(event)) return
+      // The keys are for here, and not for what they do elsewhere in the app.
       event.stopPropagation()
-      if (event.key === 'Escape') { setRecording(false); setProblem(''); return }
-      if (['Meta', 'Control', 'Alt', 'Shift', 'AltGraph'].includes(event.key)) return
+      if (event.key === 'Tab' && !event.metaKey && !event.ctrlKey && !event.altKey) { setRecording(false); return }
+      event.preventDefault()
+      if (event.key === 'Escape') { setRecording(false); return }
+      if (event.repeat || ['Meta', 'Control', 'Alt', 'Shift', 'AltGraph'].includes(event.key)) return
       const shortcut = shortcutFromEvent(event, mac)
-      if (!shortcut || !isValidShortcut(shortcut)) { setProblem(t('Use Command, Control or Option, with or without Shift.')); return }
+      setWrong(!shortcut)
+      if (!shortcut) return
       setRecording(false)
-      setProblem('')
       if (shortcut !== value) void onSave(shortcut)
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [recording, mac, value, onSave, t])
+  }, [recording, mac, value, onSave])
 
   return <div className="shortcut-recorder">
-    <button id={id} type="button" className={'shortcut-button' + (recording ? ' recording' : '')} aria-label={label}
-      aria-pressed={recording} onClick={() => { setRecording(value => !value); setProblem('') }} onBlur={() => setRecording(false)}>
+    <button id={id} type="button" className="btn" disabled={disabled} aria-label={label + ': ' + formatShortcut(value, mac)} aria-pressed={recording}
+      // Safari gives a button no focus when it is clicked, and then it never loses it either.
+      onClick={event => { event.currentTarget.focus(); setRecording(!recording); setWrong(false) }} onBlur={() => setRecording(false)}>
       {recording ? t('Press the new shortcut…') : <kbd>{formatShortcut(value, mac)}</kbd>}
     </button>
-    <span className="muted shortcut-hint">{problem || t(recording ? 'Esc keeps the current shortcut.' : 'Click, then press a shortcut.')}</span>
+    {recording && <span className="muted" role="status">{t(wrong ? 'Hold Command, Control, Alt or Option and press another key.' : 'Esc keeps the shortcut of now.')}</span>}
   </div>
 }
