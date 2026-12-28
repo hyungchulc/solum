@@ -449,6 +449,37 @@ describe("security and Reprise", () => {
     } finally { source.close(); }
   });
 
+  it("keeps captures out of memory while the user wants that, and adds them later", async () => {
+    const sampleJsonl = JSON.stringify({ app_name: "Notes", window_title: "Plan", ocr_text: "quietheron" });
+    const pages = async () => (await ok("GET", "/api/memory/search?q=quietheron")).hits;
+    await ok("PATCH", "/api/settings", { memory: { autoIndexCaptures: false } });
+    expect((await ok("POST", "/api/reprise/migrate", { sampleJsonl })).report).toMatchObject({ imported: 1, indexedInMemory: 0, errors: [] });
+    expect(await pages()).toEqual([]);
+    expect((await ok("POST", "/api/search", { query: "quietheron" })).hits).toHaveLength(1);
+    await ok("PATCH", "/api/settings", { memory: { autoIndexCaptures: true } });
+    expect((await ok("POST", "/api/reprise/migrate", { sampleJsonl })).report).toMatchObject({ imported: 0, indexedInMemory: 1 });
+    expect(await pages()).toHaveLength(1);
+  });
+
+  it("obeys privacy settings that change during an import", async () => {
+    const capture = (app_name: string, text: string) => JSON.stringify({ app_name, window_title: app_name, ocr_text: text });
+    const sampleJsonl = [capture("Notes", "firstheron"), capture("Notes", "secondheron"), capture("Diary", "thirdheron")].join("\n");
+    const adapter = ctx.memoryHub.active;
+    const write = adapter.importEntries.bind(adapter);
+    const spy = vi.spyOn(adapter, "importEntries").mockImplementationOnce(async (...args) => {
+      const result = await write(...args);
+      await ok("PATCH", "/api/settings", { memory: { autoIndexCaptures: false }, privacy: { excludeApps: ["Diary"] } });
+      return result;
+    });
+    const run = async () => (await ok("POST", "/api/reprise/migrate", { sampleJsonl })).report;
+    expect(await run()).toMatchObject({ imported: 2, indexedInMemory: 1, filteredByExcludeApps: 1, errors: [] });
+    expect((await ok("GET", "/api/memory/search?q=secondheron")).hits).toEqual([]);
+    spy.mockRestore();
+    await ok("PATCH", "/api/settings", { memory: { autoIndexCaptures: true } });
+    expect(await run()).toMatchObject({ imported: 0, indexedInMemory: 1, errors: [] });
+    expect((await ok("GET", "/api/memory/search?q=secondheron")).hits).toHaveLength(1);
+  });
+
   it("toggles the capture preference", async () => {
     const { status } = await ok("POST", "/api/reprise/toggle", { enabled: true });
     expect(status).toMatchObject({ enabled: true, capturing: false });
@@ -741,6 +772,26 @@ describe("MCP", () => {
     expect((await tool("db_query", { type: "task" })).result.structuredContent.records.length).toBeGreaterThan(0);
     expect((await tool("scheduler_list")).result.structuredContent.jobs).toHaveLength(4);
     expect((await tool("scheduler_run", { jobId: "brief" })).result.structuredContent.run.status).toBe("ok");
+  });
+
+  it("lets agents in only while the user allows it", async () => {
+    const stdio = (method: string) => handleMcpRequest({ jsonrpc: "2.0", id: 1, method, params: {} }, ctx, "stdio") as Promise<any>;
+    const denied = { error: { code: -32001, message: expect.stringContaining("switched off") } };
+
+    await ok("PATCH", "/api/settings", { connections: { mcpHttpEnabled: false } });
+    for (const method of ["initialize", "tools/list"]) expect(await rpc(method)).toMatchObject(denied);
+    expect(await tool("db_query")).toMatchObject(denied);
+    expect((await stdio("tools/list")).result.tools.length).toBeGreaterThan(0);
+
+    await ok("PATCH", "/api/settings", { connections: { mcpHttpEnabled: true, mcpServerEnabled: false } });
+    expect(await tool("settings_update", { patch: { connections: { mcpServerEnabled: true } } })).toMatchObject(denied);
+    expect(await stdio("tools/list")).toMatchObject(denied);
+    expect((await call("GET", "/api/records")).status).toBe(200);
+
+    await ok("PATCH", "/api/settings", { connections: { mcpServerEnabled: true } });
+    // An agent that is let in cannot change who else is.
+    expect((await tool("settings_update", { patch: { connections: { mcpHttpEnabled: false } } })).error.code).toBe(-32001);
+    expect((await rpc("tools/list")).result.tools.length).toBeGreaterThan(0);
   });
 
   it("reports protocol and tool errors", async () => {
