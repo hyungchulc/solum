@@ -12,7 +12,8 @@ import { told } from "../texts.js";
 export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
   general: {
     launchAtLogin: false, defaultLandingView: "Home", globalShortcut: "CommandOrControl+Shift+Space",
-    quickCaptureShortcut: "CommandOrControl+Shift+C", meetingShortcut: "CommandOrControl+Shift+M", captionsShortcut: "CommandOrControl+Shift+L", language: "system", noticePopups: true,
+    quickCaptureShortcut: "CommandOrControl+Shift+C", meetingShortcut: "CommandOrControl+Shift+M", captionsShortcut: "CommandOrControl+Shift+L",
+    answerShortcut: "CommandOrControl+Shift+A", answerPauseMs: 2500, language: "system", noticePopups: true,
   },
   appearance: {
     theme: "system", accent: "blue", density: "comfortable", sidebarDefaultOpen: true, inspectorDefaultOpen: true, reducedMotion: false,
@@ -81,11 +82,13 @@ const SHORTCUTS = {
   "general.quickCaptureShortcut": { name: "quickCaptureShortcut", taken: "This is the shortcut of quick capture. Choose another one." },
   "general.meetingShortcut": { name: "meetingShortcut", taken: "This is the shortcut of recording a meeting. Choose another one." },
   "general.captionsShortcut": { name: "captionsShortcut", taken: "This is the shortcut of the captions. Choose another one." },
+  "general.answerShortcut": { name: "answerShortcut", taken: "This is the shortcut of the answers in a meeting. Choose another one." },
 } as const;
 
 /** Inclusive. All are whole numbers except the budget. */
 export const SETTING_RANGES: Record<string, readonly [min: number, max: number]> = {
   "models.monthlyBudgetUsd": [0, 1_000_000],
+  "general.answerPauseMs": [500, 15_000],
   "appearance.captionSize": [12, 96],
   "appearance.captionBackdrop": [0, 100],
   "appearance.captionLines": [1, 6],

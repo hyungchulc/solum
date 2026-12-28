@@ -6,3 +6,12 @@ export type CaptionLanguage = typeof CAPTION_LANGUAGES[number];
 
 /** Of one request. What is said in a minute fits in it many times. */
 export const CAPTION_LIMITS = { lines: 20, characters: 4000 };
+
+/** What was said around the lines of a request. It is only looked at for the words that the user has excluded, and no model gets it. */
+export interface CaptionContext {
+  /** The lines right before the first one, at most two. */
+  before?: readonly string[];
+  /** The line right after the last one, when it is known. */
+  after?: string;
+}
+export const CONTEXT_LINES = 2;

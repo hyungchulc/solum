@@ -378,6 +378,9 @@ export interface SolumSettings {
     quickCaptureShortcut: string;
     meetingShortcut: string;
     captionsShortcut: string;
+    answerShortcut: string;
+    /** How long nobody speaks before the captions look for an answer by themselves, while the user has that on. */
+    answerPauseMs: number;
     language: LanguagePreference;
     /** A small message in the app when something new needs the user. The bell counts them either way. */
     noticePopups: boolean;
