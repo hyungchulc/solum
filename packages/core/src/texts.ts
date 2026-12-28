@@ -187,6 +187,11 @@ export const ERROR_TEXTS = [
   // daemon
   "The memories are being connected at the moment. Try again.",
   "Another memory is in use now, or it was connected again. Nothing is shown from it yet.",
+  // memory pages
+  "This page was changed elsewhere while it was open here. Nothing was saved.",
+  "This is not a page of this memory: {path}",
+  "This memory is read-only in Solum.",
+  "This page is too large to save here.",
   "The file of this picture is missing.",
   "This picture is too large to show.",
   "This file is not a picture that Solum can show.",

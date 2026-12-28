@@ -4,6 +4,7 @@ import { api, type MemoryHitScores, type MemorySearchHit, type MemorySystemKind 
 import { useI18n, type MessageKey } from '../i18n'
 import { DirectiveWarning } from './DirectiveWarning'
 import { layers } from './memoryLayers'
+import { MemoryPages } from './MemoryPages'
 import { MemoryTimeline } from './MemoryTimeline'
 import { Disclosure, EmptyState, MetricWidget, SegmentedControl, StatusPill, errorMessage, memoryNames, stamp, useAction, type ViewProps } from './ui'
 
@@ -24,7 +25,7 @@ function Score({hit}:{hit:MemorySearchHit}) {
   </Disclosure>
 }
 
-function MemorySearch({name}:{name:string}) {
+function MemorySearch({name,open}:{name:string; open:(path:string)=>void}) {
   const {t} = useI18n()
   const [query,setQuery] = useState('')
   const [hits,setHits] = useState<MemorySearchHit[]>()
@@ -57,7 +58,7 @@ function MemorySearch({name}:{name:string}) {
     {error ? <p role="alert">{error}</p> : term && <div aria-live="polite" className="divide-y">
       {!hits ? <p className="muted">{t('Searching…')}</p> : !hits.length ? <p className="muted">{t('No matching pages.')}</p> :
         hits.map(hit=><article key={hit.path+':'+hit.line} className="py-3 space-y-1">
-          <div className="flex items-center gap-2"><strong>{hit.title}</strong><span className="chip">{t(layers[hit.layer])}</span></div>
+          <div className="flex items-center gap-2"><button type="button" className="memory-hit" onClick={()=>open(hit.path)}><strong>{hit.title}</strong></button><span className="chip">{t(layers[hit.layer])}</span></div>
           <p>{hit.excerpt}</p><Score hit={hit}/>
         </article>)}
     </div>}
@@ -100,6 +101,7 @@ export function MemoryView({data,refresh}:ViewProps) {
   const pending = memoryProposals.filter(p=>p.status==='pending' && p.system===active)
   const [message,setMessage] = useState<Notice>()
   const [removing,setRemoving] = useState<MemorySystemKind>()
+  const [requested,setRequested] = useState<{path:string}>()
   const {busy,error,run} = useAction(refresh)
   const act = (key:string,action:()=>Promise<Notice|void>) => run(key,async()=>{setMessage(undefined);setMessage(await action()??undefined)})
   const addPlugin = (dirPath:string,reload?:MemorySystemKind) => act('plugin',async()=>{
@@ -176,7 +178,8 @@ export function MemoryView({data,refresh}:ViewProps) {
       </Disclosure>
       {error && <p role="alert">{error}</p>}
       {message && <p className="text-accent" role="status">{t(message.key,message.params)}</p>}
-      <MemorySearch key={active+current?.rootDir+current?.currentRevision} name={nameOf(active)}/>
+      {current?.instance && !current.unavailableDir && <MemoryPages key={current.instance} memory={current} requested={requested} refresh={refresh}/>}
+      <MemorySearch key={active+current?.rootDir+current?.currentRevision} name={nameOf(active)} open={path=>setRequested({path})}/>
       {current && <MemoryTimeline memory={current} refresh={refresh} days={data.settings.memory.timelineWindowDays}/>}
       <section className="card">
         <h2>{t('Waiting for your approval')} <span className="chip">{pending.length}</span></h2>
