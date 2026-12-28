@@ -1,4 +1,7 @@
-import { assertExecutionAllowed, getSettings, isAgentWritable, updateSettings, type ProtectedActionType } from "@solum/core";
+import {
+  assertExecutionAllowed, getSettings, isAgentWritable, SETTINGS_SECTIONS, settingPaths, updateSettings, validateSettingsPatch,
+  type ProtectedActionType,
+} from "@solum/core";
 import type { SolumContext } from "./app.js";
 import {
   asObject, InputError, MEMORY_LAYERS, optCount, optDate, optEnum, optString, optStrings, PRIORITIES,
@@ -176,20 +179,24 @@ const TOOLS: Record<string, Tool> = {
     }),
   },
   settings_get: {
-    description: "Read Solum's settings.",
-    properties: {},
-    run: async (_args, ctx) => ({ settings: getSettings(ctx.db) }),
+    description: "Read Solum's settings, or one section of them.",
+    properties: { section: oneOf(SETTINGS_SECTIONS) },
+    run: async (args, ctx) => {
+      const section = optEnum(args, "section", SETTINGS_SECTIONS);
+      const settings = getSettings(ctx.db);
+      return { settings: section ? { [section]: settings[section] } : settings };
+    },
   },
-  settings_set: {
+  settings_update: {
     description: "Change appearance settings. Every other setting is the user's own, so agent calls are denied and audited.",
-    properties: { changes: { type: "object", description: "New values by setting name. Null restores the default." } },
-    required: ["changes"],
+    properties: { patch: { type: "object", description: 'New values by section, such as {"appearance":{"theme":"dark"}}' } },
+    required: ["patch"],
     run: async (args, ctx, actor) => {
-      const changes = asObject(args.changes, "changes");
-      for (const key of Object.keys(changes)) {
-        if (!isAgentWritable(key)) assertAllowed(ctx, "settings_change", actor, key, `settings_set ${key}`);
+      const patch = validateSettingsPatch(args.patch);
+      for (const path of settingPaths(patch)) {
+        if (!isAgentWritable(path)) assertAllowed(ctx, "settings_change", actor, path, `settings_update ${path}`);
       }
-      return { settings: updateSettings(ctx.db, changes) };
+      return { settings: updateSettings(ctx.db, patch) };
     },
   },
   scheduler_list: {

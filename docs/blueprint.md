@@ -82,7 +82,9 @@ solum/
 - Declarative live dashboards store widget definitions (`kpi`, `status_bar`, `record_list`, `timeline`) evaluated dynamically against One-DB queries.
 
 ### 3.3.1 Settings (`packages/core/src/settings/settings.ts`)
-- Every setting has a type, a default and a check in one place, and is stored in the `settings` table. Reads go to the database, so a change applies at once in every process on the workspace.
+- Every setting has a type, a default and a check in one place. Each changed setting is a row of the `settings` table, named like `appearance.theme`. Reads go to the database, so a change applies at once in every process on the workspace.
+- `STAGED_SETTINGS` names the settings that nothing obeys yet. The daemon refuses to save them, and the UI should show them as not available. The change that makes a setting work takes it off the list.
+- A message goes to a model outside Solum only after the user picks that model or turns Auto on.
 - Outside agents (MCP) may change appearance only. Changes to privacy, trust or model settings are denied and audited.
 
 ### 3.4 Pluggable Memory Contract (`packages/core/src/memory/`)
