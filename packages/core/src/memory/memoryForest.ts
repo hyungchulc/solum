@@ -215,13 +215,13 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
         if (content !== null) pages.push({ path, layer: this.checkPage(path), content, title: titleOf(path, content) });
       }
     }
-    const found: { page: typeof pages[number]; score: number; line: number; at: number; scores?: MemoryHitScores }[] = retrieval
+    const found: { page: typeof pages[number]; score: number; line: number; at: number; passage?: string; scores?: MemoryHitScores }[] = retrieval
       ? (await retrieve(query, pages, retrieval, options.layer ? Infinity : limit)).filter(({ page }) => wanted(page.path)).slice(0, limit)
       : rankPages(query, pages, limit);
-    return found.map(({ page, score, line, at, scores }) => {
+    return found.map(({ page, score, line, at, passage, scores }) => {
       const text = page.content.normalize("NFC").split(/\r?\n/)[line]!;
       return { path: page.path, title: page.title, layer: page.layer, line: line + 1,
-        excerpt: excerptAround(text, at), score, ...(scores && { scores }), system: this.kind };
+        excerpt: passage?.trim() ?? excerptAround(text, at), score, ...(scores && { scores }), system: this.kind };
     });
   }
 

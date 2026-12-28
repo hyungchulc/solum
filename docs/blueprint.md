@@ -122,6 +122,8 @@ The `memory` settings choose how the active memory is searched, for chat, the Me
 - **Hybrid** (default) adds the three up by their weights. Without an embedding model, it uses the other two.
 - `rerank` looks at the best pages once more and prefers those with the words of the query close together. It uses no model.
 - Each hit says in `scores` what every part gave it, from 0 to 1.
+- A hit cites what counted most for it: the line that matches the words, or the whole passage that is similar in meaning (up to 600 characters).
+- How similar two texts are depends on the model, so a page counts by how far it is above the typical page. Vector alone therefore always finds the closest pages, also for a question that the memory does not answer.
 
 Vectors are stored in One DB, under a hash of the page. They are made on the first search and when a page changes. A search waits two seconds for new ones at most. Vectors of a changed or deleted page go away with the next search, and all of them when `embeddingModel` is emptied. If Ollama does not answer, the words decide alone, and the memory status says why.
 

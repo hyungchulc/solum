@@ -14,15 +14,21 @@ export interface RetrievalOptions {
 
 export interface Similarity {
   similarity: number;
-  /** Where the most similar passage starts, counted from 0. */
+  /** The line of the most similar passage, counted from 0. */
   line: number;
+  /** Where that passage starts and ends in the page. */
+  start: number;
+  end: number;
 }
 
 export interface Retrieved<P> {
   page: P;
   score: number;
   line: number;
+  /** Where the first match starts in that line. */
   at: number;
+  /** The passage that is similar in meaning, when that says more about the page than its words. */
+  passage?: string;
   scores: MemoryHitScores;
 }
 
@@ -31,6 +37,10 @@ const LINK_SHARE = 0.5;
 /** Below this, a page that has none of the words is not worth showing. */
 const LINK_MINIMUM = 0.1;
 const SIMILAR_MINIMUM = 0.6;
+/** Texts this far apart have nothing in common, whichever model compares them. */
+const UNRELATED = 0.1;
+/** Pages this close to the best one are about as good as it. */
+const SIMILAR_RANGE = 0.1;
 const RERANK_SHARE = 0.3;
 
 type Scores = Map<string, number>;
@@ -63,7 +73,7 @@ export async function retrieve<P extends SearchablePage>(
   const total = used.reduce((sum, [name]) => sum + weights[name], 0);
   const share = (name: "keyword" | "vector" | "hierarchy") => (total ? weights[name] / total : 1 / used.length);
 
-  let found = pages.flatMap((page): Omit<Retrieved<P>, "line" | "at">[] => {
+  let found = pages.flatMap((page): Omit<Retrieved<P>, "line" | "at" | "passage">[] => {
     const { path } = page;
     const counted = used.some(([name, scores]) => share(name) > 0 &&
       (scores.get(path) ?? 0) >= (name === "vector" && mode === "hybrid" ? SIMILAR_MINIMUM : name === "hierarchy" ? LINK_MINIMUM : Number.MIN_VALUE));
@@ -75,25 +85,38 @@ export async function retrieve<P extends SearchablePage>(
     }];
   }).sort(best);
 
-  const lineOf = (page: P) => (keyword.has(page.path) ? cite(page) : { line: similarities?.get(page.path)?.line ?? 0, at: 0 });
+  /** Cites what counted most for the page. */
+  const evidence = (page: P): Pick<Retrieved<P>, "line" | "at" | "passage"> => {
+    const counted = (name: "keyword" | "vector") => share(name) * (parts[name]?.get(page.path) ?? 0);
+    const passage = similarities?.get(page.path);
+    if (passage && counted("vector") > counted("keyword")) {
+      return { line: passage.line, at: 0, passage: page.content.slice(passage.start, passage.end) };
+    }
+    return cite(page);
+  };
   if (rerank) {
     const wanted = queryTerms(query);
     found = found.slice(0, Math.max(30, limit * 3)).map((hit) => {
-      const close = closeness(wanted, hit.page, lineOf(hit.page).line);
+      const close = closeness(wanted, hit.page, evidence(hit.page).line);
       return { ...hit, score: (1 - RERANK_SHARE) * hit.score + RERANK_SHARE * close, scores: { ...hit.scores, rerank: round(close) } };
     }).sort(best);
   }
-  return found.slice(0, limit).map((hit) => ({ ...hit, ...lineOf(hit.page), score: round(hit.score) }));
+  return found.slice(0, limit).map((hit) => ({ ...hit, ...evidence(hit.page), score: round(hit.score) }));
 }
 
 type Scored = { page: SearchablePage; score: number };
 const best = (a: Scored, b: Scored) => b.score - a.score || (a.page.path < b.page.path ? -1 : 1);
 
-/** Every text is somewhat similar to every other, so only what a page has above the typical one counts. */
+/**
+ * Every text is somewhat similar to every other, and how much depends on the model. So a page counts by how far it is above
+ * the typical one. Where all are about equally similar, none is dropped for that: the scale then covers SIMILAR_RANGE.
+ */
 function aboveTypical(similarities: Map<string, Similarity>): Scores {
+  const related = [...similarities].filter(([, { similarity }]) => similarity > UNRELATED);
   const sorted = [...similarities.values()].map(({ similarity }) => similarity).sort((a, b) => a - b);
   const typical = sorted.length > 2 ? sorted[Math.floor((sorted.length - 1) / 2)]! : 0;
-  return relative([...similarities].map(([path, { similarity }]) => [path, Math.max(0, similarity - typical)]));
+  const from = Math.min(typical, (sorted.at(-1) ?? 0) - SIMILAR_RANGE);
+  return relative(related.map(([path, { similarity }]) => [path, Math.max(0, similarity - from)]));
 }
 
 /** Finds pages by their names, folders and headings, then follows the links on them, two steps far. */

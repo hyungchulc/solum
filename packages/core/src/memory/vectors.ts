@@ -16,7 +16,8 @@ export interface VectorStatus {
   problem?: string;
 }
 
-const PASSAGE = 1200;
+/** Short enough to show as the excerpt of a hit. */
+const PASSAGE = 600;
 const TOGETHER = 16;
 /** A search does not wait longer for pages that are new. The rest continues, and later searches have them. */
 const PATIENCE_MS = 2000;
@@ -28,6 +29,9 @@ CREATE TABLE IF NOT EXISTS memory_vectors (
   page_hash TEXT NOT NULL,
   part INTEGER NOT NULL,
   line INTEGER NOT NULL,
+  -- Where the text of the passage starts and ends in the page.
+  start INTEGER NOT NULL,
+  end INTEGER NOT NULL,
   vector BLOB NOT NULL,
   PRIMARY KEY (system, model, page_hash, part)
 );
@@ -38,7 +42,7 @@ export class VectorIndex {
   private filling?: Promise<void>;
   private last?: VectorStatus;
 
-  /** `inUse` says whether the user still wants this model. It is asked before anything is stored, because making vectors takes a while. */
+  /** `inUse` says whether the user still wants this model. It is asked before each call and before anything is stored, because making vectors takes a while. */
   constructor(private readonly db: OneDb, private readonly embed: Embed, private readonly inUse: (model: string) => boolean = () => true) {
     db.sqlite.exec(SCHEMA);
   }
@@ -65,11 +69,11 @@ export class VectorIndex {
 
       const byHash = new Map<string, Similarity>();
       for (const row of this.db.sqlite
-        .prepare("SELECT page_hash, line, vector FROM memory_vectors WHERE system = ? AND model = ?")
+        .prepare("SELECT page_hash, line, start, end, vector FROM memory_vectors WHERE system = ? AND model = ?")
         .iterate(system, model)) {
         const similarity = dot(target, floats(row.vector as Uint8Array));
         const known = byHash.get(row.page_hash as string);
-        if (!known || similarity > known.similarity) byHash.set(row.page_hash as string, { similarity, line: row.line as number });
+        if (!known || similarity > known.similarity) byHash.set(row.page_hash as string, { similarity, line: row.line as number, start: row.start as number, end: row.end as number });
       }
       const found = new Map([...hashes].flatMap(([path, hash]) => (byHash.has(hash) ? [[path, byHash.get(hash)!] as const] : [])));
       status.ready = found.size;
@@ -111,12 +115,13 @@ export class VectorIndex {
   }
 
   private async add(system: string, model: string, pages: Map<string, SearchablePage>) {
-    const insert = this.db.sqlite.prepare("INSERT OR REPLACE INTO memory_vectors VALUES (?, ?, ?, ?, ?, ?)");
+    const insert = this.db.sqlite.prepare("INSERT OR REPLACE INTO memory_vectors VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
     let batch: { hash: string; passages: Passage[] }[] = [];
     const send = async () => {
       const passages = batch.flatMap((page) => page.passages);
       const vectors: number[][] = [];
       for (let i = 0; i < passages.length; i += TOGETHER) {
+        if (!this.inUse(model)) return false;
         vectors.push(...await this.embed(model, passages.slice(i, i + TOGETHER).map(({ text }) => text)));
       }
       if (vectors.length !== passages.length) throw new Error(`${model} returned ${vectors.length} vectors for ${passages.length} texts.`);
@@ -125,8 +130,8 @@ export class VectorIndex {
         if (!this.inUse(model)) return false;
         let next = 0;
         for (const { hash, passages } of batch) {
-          for (const [part, { line }] of passages.entries()) {
-            insert.run(system, model, hash, part, line, new Uint8Array(unit(vectors[next++]!).buffer));
+          for (const [part, { line, start, end }] of passages.entries()) {
+            insert.run(system, model, hash, part, line, start, end, new Uint8Array(unit(vectors[next++]!).buffer));
           }
         }
         return true;
@@ -142,25 +147,44 @@ export class VectorIndex {
   }
 }
 
-interface Passage { text: string; line: number }
+interface Passage { text: string; line: number; start: number; end: number }
 
-/** Cuts a page at line ends. Each passage starts with the title, because it may not name its subject itself. */
+/** Cuts a page at line ends, and a long line at a sentence or a space. Each text gets the title, because it may not name its subject itself. */
 function passagesOf(model: string, { title, content }: SearchablePage): Passage[] {
   const passages: Passage[] = [];
   let current: Passage | undefined;
-  for (const [line, full] of content.split(/\r?\n/).entries()) {
-    if (!full.trim()) continue;
-    for (let at = 0; at < full.length; at += PASSAGE) {
-      const text = full.slice(at, at + PASSAGE);
+  let line = 0;
+  let from = 0;
+  for (const full of content.split("\n")) {
+    for (let at = 0; at < full.length;) {
+      const length = cut(full.slice(at, at + PASSAGE), at + PASSAGE >= full.length);
+      const text = full.slice(at, at + length);
+      const start = from + at;
+      at += length;
+      if (!text.trim()) continue;
       if (current && current.text.length + text.length > PASSAGE) current = undefined;
-      if (!current) passages.push(current = { text: "", line });
+      if (!current) passages.push(current = { text: "", line, start, end: start });
       // Cites text rather than a heading, where the passage has any.
-      if (/^(#{1,6} .*\n)+$/.test(current.text)) current.line = line;
+      if (/^(#{1,6} .*\n)+$/.test(current.text)) Object.assign(current, { line, start });
       current.text += text + "\n";
+      current.end = start + text.length;
     }
+    from += full.length + 1;
+    line++;
   }
-  if (!passages.length) passages.push({ text: "", line: 0 });
-  return passages.map(({ text, line }) => ({ line, text: asDocument(model, `${title}\n${text}`) }));
+  if (!passages.length) passages.push({ text: "", line: 0, start: 0, end: 0 });
+  return passages.map((passage) => ({ ...passage, text: asDocument(model, `${title}\n${passage.text}`) }));
+}
+
+/** How much of a text to take: up to the last sentence or word that ends in it, unless it is the rest of the line. */
+function cut(text: string, last: boolean): number {
+  if (last) return text.length;
+  for (const end of [/^[^]*[.!?。！？]\s/u, /^[^]*\s/u]) {
+    const length = end.exec(text)?.[0].length ?? 0;
+    if (length > PASSAGE / 4) return length;
+  }
+  // Never between the halves of a rare character.
+  return /[\uD800-\uDBFF]$/.test(text) ? text.length - 1 : text.length;
 }
 
 // Nomic's model was trained with these words in front and finds much less without them.

@@ -11,7 +11,7 @@ const page = (path: string, content: string, title = "Page") => ({ path, title, 
 const options = (more: Partial<RetrievalOptions> = {}): RetrievalOptions =>
   ({ mode: "hybrid", weights: { keyword: 60, vector: 40, hierarchy: 20 }, rerank: false, ...more });
 const similar = (scores: Record<string, number>) => async () =>
-  new Map(Object.entries(scores).map(([path, similarity]) => [path, { similarity, line: 1 }]));
+  new Map(Object.entries(scores).map(([path, similarity]) => [path, { similarity, line: 1, start: 0, end: 5 }]));
 
 const pages = [
   page("words.md", "# Notes\nThe boat boat boat"),
@@ -42,6 +42,18 @@ describe("retrieve", () => {
     expect(await paths("boat", { similar: meaning, weights: { keyword: 0, vector: 0, hierarchy: 0 } }, 2)).toHaveLength(2);
     const [hit] = await retrieve("boat", pages, options({ similar: meaning, rerank: true }), 1);
     expect(hit).toMatchObject({ page: { path: "words.md" }, line: 1, scores: { keyword: 1, vector: expect.closeTo(0.333, 2), hierarchy: 0, rerank: 1 } });
+  });
+
+  it("keeps pages that are equally similar, and drops those that are not similar at all", async () => {
+    const three = pages.slice(0, 3);
+    const scores = async (...values: number[]) => {
+      const similarity = similar(Object.fromEntries(three.map(({ path }, i) => [path, values[i]!])));
+      return Object.fromEntries((await retrieve("zebra", three, options({ mode: "vector", similar: similarity }), 9)).map((hit) => [hit.page.path, hit.score]));
+    };
+    expect(await scores(1, 1, 1)).toEqual({ "words.md": 1, "meaning.md": 1, "boat/hull.md": 1 });
+    expect(await scores(0.8, 0.79, 0.78)).toEqual({ "words.md": 1, "meaning.md": 0.9, "boat/hull.md": 0.8 });
+    expect(await scores(0.9, 0.4, 0.4)).toEqual({ "words.md": 1 });
+    expect(await scores(0.05, 0.04, -0.2)).toEqual({});
   });
 
   it("goes by words when meaning is not available, also when only meaning was asked for", async () => {
@@ -86,7 +98,7 @@ describe("VectorIndex", () => {
   it("asks for each page once, again when it changes, and keeps nothing of a page that is gone", async () => {
     const index = new VectorIndex(db, embed);
     const found = await index.similar("llm-wiki", "m", "보트", pages);
-    expect(found!.get("meaning.md")).toEqual({ similarity: expect.closeTo(1, 5), line: 1 });
+    expect(found!.get("meaning.md")).toEqual({ similarity: expect.closeTo(1, 5), line: 1, start: 6, end: 25 });
     expect(found!.get("other.md")!.similarity).toBeCloseTo(0.316, 2);
     expect(index.status()).toEqual({ model: "m", ready: 6, total: 6 });
     expect(texts).toHaveLength(7);
@@ -107,6 +119,15 @@ describe("VectorIndex", () => {
     const index = new VectorIndex(db, embed);
     const line = (await index.similar("llm-wiki", "m", "boat", [long]))!.get("long.md")!.line;
     expect(line).toBeGreaterThan(200);
+    // One long line, with the passage at its end.
+    const row = page("row.md", `${"Dry land without any water. ".repeat(150)}A vessel under sail.`);
+    const hit = async (mode: "vector" | "hybrid", query: string) => (await retrieve(query, [row, page("x.md", "Lunch"), page("y.md", "Dinner")],
+      options({ mode, similar: (_, all) => index.similar("llm-wiki", "m", "boat", all) }), 1))[0]!;
+    for (const mode of ["vector", "hybrid"] as const) {
+      expect(await hit(mode, "boat")).toMatchObject({ page: row, line: 0, passage: expect.stringMatching(/^[^]{0,600}A vessel under sail\.$/) });
+    }
+    // A word of the query elsewhere on the page does not take the place of the passage.
+    expect((await hit("vector", "land boat")).passage).toContain("vessel");
     const wider = new VectorIndex(db, async (_model, asked) => asked.map(() => [1, 2, 3]));
     expect((await wider.similar("llm-wiki", "m", "boat", [long]))!.get("long.md")!.similarity).toBeCloseTo(1, 5);
   });
@@ -136,8 +157,11 @@ describe("VectorIndex", () => {
       if (asked[0] !== "boat") { on = false; index.clear(); }
       return embed(model, asked);
     }, () => on);
-    expect(await index.similar("llm-wiki", "m", "boat", pages)).toBeNull();
+    const long = page("long.md", "Dry land without any water.\n".repeat(1500));
+    expect(await index.similar("llm-wiki", "m", "boat", [long])).toBeNull();
     expect(stored()).toBe(0);
+    // The query and the batch that was on its way, of more than sixty passages.
+    expect(texts).toHaveLength(1 + 16);
   });
 
   it("serves the memory in use, with layers and the user's limit", async () => {
