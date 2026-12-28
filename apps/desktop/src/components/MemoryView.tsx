@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ArrowRightLeft, BookOpen, Check, FolderOpen, Search, Trees } from 'lucide-react'
+import { ArrowRightLeft, BookOpen, Check, FolderOpen, Search, Trees, X } from 'lucide-react'
 import { api, type MemorySearchHit } from '../api'
 import { errorMessage, memoryNames, stamp, useAction, type ViewProps } from './ui'
 
@@ -108,12 +108,19 @@ export function MemoryView({data,refresh}:ViewProps) {
             <p className="muted">{p.mode} · {p.authorModel} · {p.provenance} · {stamp(p.createdAt)}</p>
             <pre className="bg-stone-50 rounded-lg p-3 whitespace-pre-wrap max-h-64 overflow-auto text-xs">{p.content}</pre>
             {!!p.evidenceRefs.length && <details className="muted"><summary>Evidence ({p.evidenceRefs.length})</summary>{p.evidenceRefs.map(ref=><p key={ref}>{ref}</p>)}</details>}
-            {stale && <p className="text-amber-800">This page has changed. Request a fresh proposal before committing.</p>}
+            {stale && <p className="text-amber-800">This page has changed since the proposal. Reject it, or request a fresh one.</p>}
+            <div className="flex flex-wrap gap-2">
             <button className="btn primary" disabled={!!busy||stale} onClick={()=>run(p.id,async()=>{
               setMessage('')
               await api.commit(p.id)
               setMessage('Committed '+p.path+'.')
             })}><Check/>Approve &amp; Commit</button>
+            <button className="btn" disabled={!!busy} onClick={()=>run('reject '+p.id,async()=>{
+              setMessage('')
+              await api.reject(p.id)
+              setMessage('Rejected the change to '+p.path+'.')
+            })}><X/>Reject</button>
+            </div>
           </article>
         })}
       </section>

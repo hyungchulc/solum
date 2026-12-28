@@ -67,7 +67,7 @@ export async function createSolumContext(
   try {
     db.seedDemoDataIfEmpty();
     const memoryHub = await openMemory(db, workspaceDir);
-    const scheduler = new SchedulerEngine(workspaceDir);
+    const scheduler = new SchedulerEngine(db);
     await scheduler.init();
     const repriseCapture = new RepriseCaptureController({
       getRules: () => db.getExclusionRules(),
@@ -147,6 +147,7 @@ const memoryStatus = async ({ memoryHub }: SolumContext) => ({
 
 const schedulerStatus = async ({ scheduler }: SolumContext) => ({
   jobs: await scheduler.listJobs(),
+  nextRuns: await scheduler.nextRuns(),
   runs: await scheduler.listRuns(50),
   overlaps: await scheduler.detectOverlaps(),
 });
@@ -338,6 +339,10 @@ async function commitMemory({ ctx, body }: RouteCall) {
   return ctx.memoryHub.commitWrite(id, UI_ACTOR, "user_direct");
 }
 
+async function rejectMemory({ ctx, body }: RouteCall) {
+  return { proposal: await ctx.memoryHub.rejectWrite(reqString(body, "proposalId"), "user_direct") };
+}
+
 async function runJob({ ctx, params }: RouteCall) {
   const id = params[0]!;
   found(await ctx.scheduler.getJob(id), "Job");
@@ -454,6 +459,7 @@ const ROUTES: Route[] = [
   route("POST", "/api/memory/migrate", migrateMemory),
   route("POST", "/api/memory/propose", proposeMemory),
   route("POST", "/api/memory/commit", commitMemory),
+  route("POST", "/api/memory/reject", rejectMemory),
   route("GET", "/api/scheduler", ({ ctx }) => schedulerStatus(ctx)),
   route("POST", "/api/scheduler/:id/toggle", toggleJob),
   route("POST", "/api/scheduler/:id/run", runJob),
