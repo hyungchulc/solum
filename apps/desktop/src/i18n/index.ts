@@ -9,7 +9,7 @@ export type { MessageKey }
 export type SupportedLocale = Language
 export const SUPPORTED_LOCALES = LANGUAGES
 /** `name` is what the language calls itself. `intl` decides how dates and numbers look. */
-export const LOCALES: Record<SupportedLocale, { name: string; intl: string; messages: Partial<Record<MessageKey, string>> }> = {
+export const LOCALES: Record<SupportedLocale, { name: string; intl: string; messages: Record<MessageKey, string> }> = {
   en: { name: 'English', intl: 'en-US', messages: en },
   ko: { name: '한국어', intl: 'ko-KR', messages: ko },
   ja: { name: '日本語', intl: 'ja-JP', messages: ja },

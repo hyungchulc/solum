@@ -56,7 +56,8 @@ describe("classifyTask", () => {
   it("guesses the kind of task in English, Korean and Japanese", () => {
     for (const [message, task] of [
       ["What is due today?", "quick_lookup"], ["Fix this bug in the parser", "coding"], ["이 함수 왜 안 돼?", "coding"],
-      ["두 요금제를 비교해줘", "analysis"], ["この関数が動かない", "coding"], ["2つのプランを比較して", "analysis"], ["x".repeat(601), "analysis"], ["Please ".repeat(12), "chat"],
+      ["두 요금제를 비교해줘", "analysis"], ["この関数が動かない", "coding"], ["2つのプランを比較して", "analysis"],
+      ["今日のレコードを見せて", "quick_lookup"], ["QRコードはどこ?", "quick_lookup"], ["認証コードが届かない", "quick_lookup"], ["このコードを直して", "coding"], ["x".repeat(601), "analysis"], ["Please ".repeat(12), "chat"],
     ] as const) expect(classifyTask(message), message.slice(0, 40)).toBe(task);
   });
 });

@@ -31,9 +31,11 @@ describe('native notices opt-in',()=>{
     expect(plugin.showGenericNotice).not.toHaveBeenCalled()
     await controller.observe(true,'ko')
     expect(plugin.showGenericNotice).toHaveBeenCalledExactlyOnceWith('ko')
+    await controller.observe(true,'ja')
+    expect(plugin.showGenericNotice).toHaveBeenLastCalledWith('ja')
     await controller.setEnabled(false)
     await controller.observe(true,'ko')
-    expect(plugin.showGenericNotice).toHaveBeenCalledOnce()
+    expect(plugin.showGenericNotice).toHaveBeenCalledTimes(2)
   })
   it('keeps consent off if permission denied or storage cannot save',async()=>{
     const {controller,plugin,storage}=fixture()

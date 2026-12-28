@@ -6,23 +6,13 @@ import { createI18nController, formatCurrency, formatDate, firstSupported, forma
 
 const placeholders = (value: string) => [...value.matchAll(/\{(\w+)\}/g)].map(match => match[1]).sort()
 describe('translation catalogs', () => {
-  it('has exactly the English keys, non-empty translations and matching placeholders in Korean', () => {
-    expect(Object.keys(ko).sort()).toEqual(Object.keys(en).sort())
-    for (const key of Object.keys(en) as MessageKey[]) {
-      expect(en[key].trim(),key).not.toBe('')
-      expect(ko[key].trim(),key).not.toBe('')
-      expect(placeholders(ko[key]),key).toEqual(placeholders(en[key]))
-    }
-  })
-  it.each(SUPPORTED_LOCALES.filter(locale => locale !== 'en' && locale !== 'ko'))('has only known keys in %s, each with a text and the same placeholders, and few gaps', locale => {
+  it.each(SUPPORTED_LOCALES)('has exactly the English keys, non-empty translations and matching placeholders in %s', locale => {
     const messages = LOCALES[locale].messages
-    for (const [key, text] of Object.entries(messages)) {
-      expect(Object.hasOwn(en, key), key).toBe(true)
-      expect(text.trim(), key).not.toBe('')
-      expect(placeholders(text), key).toEqual(placeholders(key))
+    expect(Object.keys(messages).sort()).toEqual(Object.keys(en).sort())
+    for (const key of Object.keys(en) as MessageKey[]) {
+      expect(messages[key].trim(), key).not.toBe('')
+      expect(placeholders(messages[key]), key).toEqual(placeholders(en[key]))
     }
-    const missing = Object.keys(en).filter(key => !Object.hasOwn(messages, key))
-    expect(missing.length, 'Missing: ' + missing.join(' | ')).toBeLessThan(Object.keys(en).length / 10)
   })
   it('interpolates params and falls back to English for a missing translation', () => {
     expect(translate('ko','Remove {item}',{item:'Private Notes'})).toBe('Private Notes 삭제')
@@ -41,7 +31,7 @@ describe('translation catalogs', () => {
 describe('locale resolution', () => {
   it.each([
     [['ko-KR'],'ko'], [['en-US'],'en'], [['en-GB'],'en'], [['KO-kr'],'ko'],
-    [['fr-FR','ko-KR'],'ko'], [['fr-FR','de-DE'],'en'], [['ja-JP'],'ja'], [['zh-CN','ja'],'ja'], [['not a tag','ko'],'ko'], [[], 'en'],
+    [['fr-FR','ko-KR'],'ko'], [['fr-FR','de-DE'],'en'], [['ja-JP'],'ja'], [['zh-CN','ja'],'ja'], [['ja-JP','ko-KR','en-US'],'ja'], [['fr-FR','ko-KR','ja-JP'],'ko'], [['en-US','ja-JP'],'en'], [['not a tag','ko'],'ko'], [[], 'en'],
     [['ko','en-US'],'ko'], [['en','ko-KR'],'en'],
   ] as const)('resolves system languages %j to %s', (languages,locale) => {
     expect(resolveLocale('system',languages)).toBe(locale)

@@ -1,7 +1,6 @@
 import type { MessageKey } from './en'
 
-/** A text that is missing here is shown in English. */
-export const ja: Partial<Record<MessageKey, string>> = {
+export const ja = {
   "Auto": "自動",
   "Refresh": "更新",
   "Measured": "実測",
@@ -940,4 +939,4 @@ export const ja: Partial<Record<MessageKey, string>> = {
   "Stored settings": "保存された設定",
   "Node.js": "Node.js",
   "Diagnostic check": "診断項目",
-}
+} satisfies Record<MessageKey, string>
