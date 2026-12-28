@@ -15,11 +15,12 @@ import type { Routing } from '../../../packages/core/src/models/routing'
 import type { SignInCheck } from '../../../packages/core/src/models/providers'
 import type { BudgetStatus, ModelCall, ModelUsageTotal } from '../../../packages/core/src/models/usage'
 import type { RepriseCaptureStatus } from '../../../packages/core/src/reprise/repriseCapture'
+import type { McpServerCheck } from '../../../packages/core/src/adapters/mcpClient'
 
 export type * from '../../../packages/core/src/types'
 export type { ChannelChat, CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
 export type { RecordAnswer, RecordSearchFilters, RecordSearchHit, SavedSearch }
-export type { BudgetStatus, EvaluatedDashboard, ModelCall, ModelUsageTotal, SignInCheck, UpdateRecordInput }
+export type { BudgetStatus, EvaluatedDashboard, McpServerCheck, ModelCall, ModelUsageTotal, SignInCheck, UpdateRecordInput }
 
 /** Today and the days before it. The budget has a period of its own. */
 export interface UsageReport {
@@ -90,6 +91,7 @@ type MemorySelection = {active:MemorySystemKind; status:MemoryAdapterStatus}
 export const api = {
   usage: (signal?: AbortSignal) => request<UsageReport>('usage', 'GET', undefined, signal),
   signIn: (model: string) => request<SignInCheck>('models/'+id(model)+'/sign-in'),
+  checkMcp: (endpoint: string) => post<{check: McpServerCheck}>('agents/check', {endpoint}),
   updateSettings: (patch: SettingsPatch) => request<{settings: SolumSettings}>('settings', 'PATCH', patch),
   resetSettings: (section?: SettingsSection) => post<{settings: SolumSettings}>('settings/reset', section ? {section} : {}),
   bootstrap: () => request<Bootstrap>('bootstrap','GET',undefined,AbortSignal.timeout(12000)),
