@@ -50,10 +50,17 @@ export function UsageTrendAreaChart({ data, metric = 'tokens' }: { data: UsageTi
 export function ProviderBreakdownBarChart({ providers }: { providers: ProviderQuotaSnapshot[] }) {
   const id = useId().replace(/:/g, '')
   const { t } = useI18n()
-  return <ChartFrame label={t('Usage by provider')}>{width => <BarChart width={width} height={240} data={providers} margin={{ top: 16, right: 12, bottom: 0, left: 0 }}>
+  return <ChartFrame label={t('Usage by provider')}>{width => <BarChart width={width} height={248} data={providers} margin={{ top: 16, right: 12, bottom: 8, left: 0 }}>
     <defs><linearGradient id={`${id}-duotone`} x1="0" y1="0" x2="1" y2="0"><stop offset="50%" stopColor="var(--accent)" stopOpacity={0.45}/><stop offset="50%" stopColor="var(--accent)"/></linearGradient></defs>
     <CartesianGrid vertical={false} stroke="var(--border-subtle)" strokeDasharray="3 5"/>
-    <XAxis dataKey="name" tickLine={false} axisLine={false} tick={{ fill: 'var(--label-secondary)', fontSize: 11 }} minTickGap={8}/>
+    <XAxis dataKey="name" interval={0} height={36} tickLine={false} axisLine={false} padding={{ left: 6, right: 6 }} tick={(props: { x?: string | number; y?: string | number; payload?: { value?: string | number } }) => {
+      const parts = String(props.payload?.value ?? '').split(' ')
+      return <g transform={`translate(${Number(props.x ?? 0)},${Number(props.y ?? 0) + 10})`}>
+        <text textAnchor="middle" fill="var(--label-secondary)" fontSize={10.5}>
+          {parts.map((part, index) => <tspan key={index} x={0} dy={index === 0 ? 0 : 12}>{part}</tspan>)}
+        </text>
+      </g>
+    }}/>
     <YAxis width={50} tickLine={false} axisLine={false} allowDecimals={false} tick={{ fill: 'var(--label-tertiary)', fontSize: 11 }}/>
     <Tooltip cursor={{ fill: 'var(--border-subtle)' }} content={({ active, payload, label }) => active && payload?.length ? <ChartTooltip label={String(label)} rows={payload.map(p => ({ name: String(p.name), value: Number(p.value) }))}/> : null}/>
     <Bar dataKey="inputTokensMonth" name={t('Input tokens')} stackId="tokens" fill={`url(#${id}-duotone)`} maxBarSize={40} isAnimationActive={false}/>
