@@ -1,14 +1,14 @@
 import { CAPTION_LIMITS } from '../../../packages/core/src/captions/captions'
 
 /** What is played on another page right now, such as the recording of a meeting, for the captions to follow. */
-export interface PlayedLines { title: string; lines: string[]; index: number }
+export interface PlayedLines { key: string; title: string; lines: string[]; index: number }
 let played: PlayedLines | undefined
 const watchers = new Set<() => void>()
 export const nowPlaying = {
   get: () => played,
   watch: (watcher: () => void) => { watchers.add(watcher); return () => { watchers.delete(watcher) } },
   set(next?: PlayedLines) {
-    if (played === next || played && next && played.lines === next.lines && played.index === next.index) return
+    if (played === next || played && next && played.key === next.key && played.lines === next.lines && played.index === next.index) return
     played = next
     watchers.forEach(watcher => watcher())
   },

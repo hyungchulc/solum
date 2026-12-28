@@ -1485,5 +1485,8 @@ export const en = {
   "The name, the transcript or the summary of this meeting has changed since this was written. Compare them before you save it, or discard it and summarize again.": "The name, the transcript or the summary of this meeting has changed since this was written. Compare them before you save it, or discard it and summarize again.",
   "Save it anyway": "Save it anyway",
   "Auto gives the name of the meeting and the whole transcript, {count} characters, to the models that it picks. A long one goes in parts, and more than one model can get them.": "Auto gives the name of the meeting and the whole transcript, {count} characters, to the models that it picks. A long one goes in parts, and more than one model can get them.",
+  "The speech recognition cannot keep the sound on this computer.": "The speech recognition cannot keep the sound on this computer.",
+  "Auto gives every caption to the models that it picks while this is on. That can be many requests, and more than one model can get them.": "Auto gives every caption to the models that it picks while this is on. That can be many requests, and more than one model can get them.",
+  "Listen, or play the recording of a meeting. Then it can be translated.": "Listen, or play the recording of a meeting. Then it can be translated.",
 } as const
 export type MessageKey = keyof typeof en
