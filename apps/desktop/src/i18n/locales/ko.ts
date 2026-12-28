@@ -1553,4 +1553,5 @@ export const ko = {
   "The import has failed.": "가져오지 못했습니다.",
   "The import was stopped. Another one goes on from there.": "가져오기를 멈췄습니다. 다시 가져오면 이어서 진행됩니다.",
   "The import has ended.": "가져오기가 끝났습니다.",
+  "Solum could not remove the copy without encryption that it made in {path} for this import. It tries again when it starts the next time.": "이번 가져오기에 쓰려고 {path}에 만든 암호화되지 않은 복사본을 지우지 못했습니다. Solum이 다음에 시작할 때 다시 지웁니다.",
 } satisfies Record<MessageKey, string>

@@ -1553,4 +1553,5 @@ export const ja = {
   "The import has failed.": "取り込みに失敗しました。",
   "The import was stopped. Another one goes on from there.": "取り込みを停止しました。もう一度取り込むと続きから進みます。",
   "The import has ended.": "取り込みが終わりました。",
+  "Solum could not remove the copy without encryption that it made in {path} for this import. It tries again when it starts the next time.": "今回の取り込みのために {path} に作った、暗号化されていないコピーを削除できませんでした。Solum が次に起動したときに、もう一度削除します。",
 } satisfies Record<MessageKey, string>
