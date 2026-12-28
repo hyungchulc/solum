@@ -187,6 +187,7 @@ export const ERROR_TEXTS = [
   // daemon
   "The memories are being connected at the moment. Try again.",
   "Another memory is in use now, or it was connected again. Nothing is shown from it yet.",
+  "This memory was connected again meanwhile. Look at it once more, then switch.",
   "The file of this picture is missing.",
   "This picture is too large to show.",
   "This file is not a picture that Solum can show.",

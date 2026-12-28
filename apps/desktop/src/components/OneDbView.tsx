@@ -64,8 +64,11 @@ function Calendar({records,edit,drop}:{records:OneDbRecord[];edit:(record:OneDbR
   </div>
 }
 
+/** What the command palette asked One DB to open: a new record, or one record by its id. */
+export type OneDbIntent = {kind:'new'} | {kind:'record'; id:string}
+
 /** `savedId` is the saved view that is open. The sidebar shows it too, so the app holds it. It starts with that view, and opening another one here changes it. */
-export function OneDbView({data,refresh,savedId,setSavedId}:ViewProps & {savedId?:string; setSavedId:(id?:string)=>void}) {
+export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone}:ViewProps & {savedId?:string; setSavedId:(id?:string)=>void; intent?:OneDbIntent; onIntentDone?:()=>void}) {
   const {t,locale}=useI18n()
   const saved=data.savedViews.find(({id})=>id===savedId)
   const [view,setView]=useState<RecordViewSpec>(saved?.view??{...DEFAULT_VIEW})
@@ -94,6 +97,17 @@ export function OneDbView({data,refresh,savedId,setSavedId}:ViewProps & {savedId
   const filtering=!!view.text.trim()||!!view.type||view.bookmarked||!!hiddenFilters(view)
   const parts=partsOf(data.records)
   const properties=[...new Set([...view.properties.map(({name})=>name),...(sort&&sortName(sort.field)?[sortName(sort.field)!]:[])])]
+  useEffect(()=>{
+    if(!intent) return
+    if(intent.kind==='new') setEditing('new')
+    else {
+      const record=data.records.find(item=>item.id===intent.id)
+      if(record) setEditing(record)
+    }
+    onIntentDone?.()
+    // The intent is handled once, when it arrives.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[intent])
   const move=(record:OneDbRecord,status:RecordStatus)=>run(record.id,()=>api.update(record.id,{status}))
   const board=boards[view.group]
   const values:string[]=view.group==='status'&&view.status==='archived'?['archived']:board.values
