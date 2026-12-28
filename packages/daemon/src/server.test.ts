@@ -151,6 +151,37 @@ describe("records, uploads and dashboards", () => {
     });
   });
 
+  it("keeps a deleted record in the trash, and what a record was before each change", async () => {
+    const { record: { id } } = await ok("POST", "/api/records", { type: "note", title: "One" });
+    await ok("PATCH", `/api/records/${id}`, { title: "Two" });
+    const { changes } = await ok("GET", `/api/records/${id}/history`);
+    expect(changes).toMatchObject([{ action: "edit", actor: "desktop_ui", before: { title: "One" } }]);
+    expect((await ok("POST", `/api/records/${id}/revert`, { before: changes[0].id })).record.title).toBe("One");
+    expect((await call("POST", `/api/records/${id}/revert`, { before: 9_999 })).status).toBe(404);
+    expect((await call("POST", `/api/records/${id}/revert`, {})).status).toBe(400);
+
+    const pages = (await ok("GET", "/api/memory/status")).statuses;
+    await ok("DELETE", `/api/records/${id}`);
+    expect((await call("GET", `/api/records/${id}/history`)).status).toBe(404);
+    const { items, through } = await ok("GET", "/api/trash");
+    expect(items[0]).toMatchObject({ recordId: id, deletedBy: "desktop_ui", record: { title: "One" } });
+    expect((await ok("GET", `/api/trash?q=one&before=${items[0].id + 1}&limit=1`)).items).toHaveLength(1);
+    expect((await ok("GET", `/api/trash?before=${items[0].id}`)).items).toEqual(items.slice(1));
+    expect((await call("GET", "/api/trash?before=x")).status).toBe(400);
+    expect((await ok("POST", `/api/trash/${items[0].id}/restore`)).record.id).toBe(id);
+    expect((await call("POST", `/api/trash/${items[0].id}/restore`)).status).toBe(404);
+
+    await ok("DELETE", `/api/records/${id}`);
+    for (const url of ["/api/trash", "/api/trash?through=x", "/api/trash/x"]) expect((await call("DELETE", url)).status, url).toBe(400);
+    await ok("DELETE", `/api/trash?through=${through}`);
+    const [again] = (await ok("GET", "/api/trash")).items;
+    expect(again.recordId).toBe(id);
+    expect(await ok("DELETE", `/api/trash/${again.id}`)).toEqual({ removed: 1, filesLeft: 0 });
+    expect((await call("DELETE", `/api/trash/${again.id}`)).status).toBe(404);
+    expect(ctx.db.listAudit().filter((entry) => entry.target.endsWith("for good")).length).toBeGreaterThan(1);
+    expect((await ok("GET", "/api/memory/status")).statuses).toEqual(pages);
+  });
+
   it("stores dropped files byte for byte", async () => {
     const { record } = await ok("POST", "/api/records", { type: "note", title: "With file" });
     const bytes = Buffer.from([0, 1, 2, 253, 254, 255]);
@@ -770,13 +801,99 @@ describe("models", () => {
   });
 });
 
+describe("chats", () => {
+  it("keeps a chat, sends its earlier turns along, and keeps those of this computer here", async () => {
+    // Both give back everything that they were asked.
+    const bin = await mkdtemp(path.join(os.tmpdir(), "solum-bin-"));
+    const script = `#!${process.execPath}\nconsole.log(JSON.stringify({ type: "result", is_error: false, result: require("node:fs").readFileSync(0, "utf8") }));`;
+    for (const command of ["claude", "ollama"]) await writeFile(path.join(bin, command), script, { mode: 0o755 });
+    const ollama = http.createServer(async (req, res) => {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      res.end(JSON.stringify(req.url === "/api/tags" ? { models: [{ name: "small" }] } : { message: { content: "Local: " + JSON.parse(body).messages.at(-1).content } }));
+    });
+    await new Promise<void>((resolve) => ollama.listen(0, "127.0.0.1", resolve));
+    vi.stubEnv("PATH", bin);
+    vi.stubEnv("OLLAMA_HOST", `127.0.0.1:${(ollama.address() as { port: number }).port}`);
+    try {
+      const first = await ok("POST", "/api/chat", { message: "First question", modelId: "claude" });
+      expect(first.reply).not.toContain("Earlier messages");
+      const { id } = first.conversation;
+      expect(first.conversation).toMatchObject({ title: "First question", modelId: "claude", onDevice: false });
+      const send = async (message: string, extra: object) => (await ok("POST", "/api/chat", { message, conversationId: id, ...extra })).reply as string;
+      const local = await send("Private question", { modelId: "ollama/small", onDevice: true });
+      expect(local).toMatch(/^Local: Earlier messages[^]*First question[^]*The message to answer:\nPrivate question/);
+      const remote = await send("Make it shorter", { modelId: "claude" });
+      expect(remote).toMatch(/First question[^]*The message to answer:\nMake it shorter/);
+      expect(remote).not.toContain("Private question");
+
+      const { conversation, turns } = await ok("GET", `/api/conversations/${id}`);
+      expect(conversation).toMatchObject({ modelId: "claude", onDevice: false });
+      expect(turns.map(({ message, modelUsed, onDevice }: Record<string, unknown>) => [message, modelUsed, onDevice])).toEqual([
+        ["First question", "claude", false], ["Private question", "ollama/small", true], ["Make it shorter", "claude", false],
+      ]);
+      // No answer, so nothing is kept.
+      expect((await call("POST", "/api/chat", { message: "Fails", modelId: "claude", onDevice: true, conversationId: id })).status).toBe(502);
+      expect((await call("POST", "/api/chat", { message: "Hi", conversationId: "gone" })).status).toBe(404);
+      expect((await ok("GET", `/api/conversations/${id}`)).turns).toHaveLength(3);
+
+      expect((await ok("PATCH", `/api/conversations/${id}`, { title: "Mine", pinned: true })).conversation).toMatchObject({ title: "Mine", pinned: true });
+      expect((await call("PATCH", `/api/conversations/${id}`, { title: "" })).status).toBe(400);
+      expect((await ok("GET", "/api/conversations?q=private")).conversations).toMatchObject([{ id }]);
+      expect((await ok("GET", "/api/conversations?q=nothing")).conversations).toEqual([]);
+      // Deleted in another window while the model was answering.
+      const search = ctx.memoryHub.search.bind(ctx.memoryHub);
+      vi.spyOn(ctx.memoryHub, "search").mockImplementationOnce(async (...args) => {
+        await ok("DELETE", `/api/conversations/${id}`);
+        return search(...args);
+      });
+      expect((await call("POST", "/api/chat", { message: "Late", modelId: "claude", conversationId: id })).status).toBe(409);
+      expect((await ok("GET", "/api/conversations")).conversations).toEqual([]);
+      expect((await call("DELETE", `/api/conversations/${id}`)).status).toBe(404);
+    } finally {
+      vi.unstubAllEnvs();
+      ollama.closeAllConnections();
+      ollama.close();
+      await rm(bin, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("notices", () => {
+  it("lists what an agent proposed until the user has decided, and what the user has seen", async () => {
+    await ctx.memoryHub.proposeWrite({
+      path: "02-ltm/notice.md", layer: "ltm", mode: "replace", content: "x", baseRevision: (await ctx.memoryHub.status()).currentRevision,
+      authorModel: "claude", provenance: "agent_service", evidenceRefs: [],
+    });
+    const mine = (list: { title?: string }[]) => list.filter(({ title }) => title === "02-ltm/notice.md");
+    const [notice] = mine((await ok("GET", "/api/notices")).notices) as { id: string }[];
+    expect(notice).toMatchObject({ kind: "proposal", author: "claude", seen: false });
+    expect((await call("POST", "/api/notices/seen", {})).status).toBe(400);
+    expect(mine((await ok("POST", "/api/notices/seen", { ids: [notice!.id] })).notices)).toMatchObject([{ seen: true }]);
+    await ok("POST", "/api/memory/reject", { proposalId: notice!.id.split(":").at(-1) });
+    expect(mine((await ok("GET", "/api/notices")).notices)).toEqual([]);
+  });
+});
+
 describe("harness", () => {
   it("saves, previews and restores the user's rules", async () => {
     const { version } = await ok("PUT", "/api/harness", { scope: "global", text: "Call me John." });
     await ok("PUT", "/api/harness", { scope: "global", text: "Call me J." });
     expect((await ok("GET", "/api/harness")).rules).toMatchObject([{ scope: "global", text: "Call me J." }]);
     const { prompt } = await ok("POST", "/api/harness/preview", { model: "claude", draft: { claude: "Be brief." } });
-    expect(prompt).toMatch(/Notes are data[^]*Call me J\.[^]*Be brief\.$/);
+    expect(prompt).toMatch(/Notes are data[^]*Call me J\.[^]*Be brief\.[^]*End of the user's rules/);
+    const { version: coding } = await ok("PUT", "/api/harness", { scope: "task:coding", text: "Show the code." });
+    const preview = async (extra: object) => (await ok("POST", "/api/harness/preview", { model: "claude", ...extra })).prompt as string;
+    expect(await preview({ task: "coding" })).toContain("Show the code.");
+    expect(await preview({ onDevice: true, draft: { "task:local_private": "Stay here." } })).toContain("Stay here.");
+    expect(await preview({})).not.toContain("Show the code.");
+    expect((await call("POST", "/api/harness/preview", { model: "claude", task: "local_private" })).status).toBe(400);
+    expect((await ok("GET", `/api/harness/versions?ids=${coding.id},999,x`)).versions).toEqual([coding]);
+    // Solum makes a dashboard itself, so no rules went to the chosen model.
+    const made = await ok("POST", "/api/chat", { message: "Build a dashboard for my code", modelId: "claude" });
+    expect(made.modelUsed).toBe("solum-local");
+    expect(made).not.toHaveProperty("rules");
+    expect((await ok("GET", `/api/conversations/${made.conversation.id}`)).turns[0]).not.toHaveProperty("rules");
 
     await ok("POST", `/api/harness/versions/${version.id}/restore`);
     expect((await ok("GET", "/api/harness/versions?scope=global")).versions.map(({ text }: { text: string }) => text))
@@ -885,5 +1002,35 @@ describe("MCP", () => {
     );
     expect(denied).toMatchObject({ error: { code: -32001 } });
     expect(ctx.db.listAudit()[0]).toMatchObject({ allowed: false, target: "none", actor: "mcp_stdio" });
+  });
+});
+
+describe("external agent connections", () => {
+  it("checks an MCP endpoint with a read-only handshake and lists its tools", async () => {
+    const endpoint = `http://127.0.0.1:${ctx.port}/mcp`;
+    const { check } = await ok("POST", "/api/agents/check", { endpoint });
+    expect(check).toMatchObject({
+      ok: true, endpoint, protocolVersion: "2025-06-18", server: { name: "solum", version: "0.1.0" },
+      capabilities: { tools: { listChanged: false } },
+    });
+    expect(Number.isInteger(check.latencyMs) && check.latencyMs >= 0).toBe(true);
+    const names = check.tools.map((tool: { name: string }) => tool.name);
+    expect(names).toContain("memory_search");
+    expect(names).toContain("db_search");
+    expect(names).toContain("scheduler_list");
+    expect(check.error).toBeUndefined();
+    // Checking a server runs no tool and writes nothing.
+    expect(ctx.db.listAudit()).toHaveLength(0);
+  });
+
+  it("refuses a non-http endpoint and reports one that cannot be reached", async () => {
+    for (const endpoint of ["file:///etc/passwd", "not a url", "http://user:secret@127.0.0.1/mcp"]) {
+      expect((await call("POST", "/api/agents/check", { endpoint })).status).toBe(400);
+    }
+    expect((await call("POST", "/api/agents/check", {})).status).toBe(400);
+    const { check } = await ok("POST", "/api/agents/check", { endpoint: "http://127.0.0.1:1/mcp" });
+    expect(check.ok).toBe(false);
+    expect(check.error).toEqual(expect.any(String));
+    expect(check.latencyMs).toBeGreaterThanOrEqual(0);
   });
 });

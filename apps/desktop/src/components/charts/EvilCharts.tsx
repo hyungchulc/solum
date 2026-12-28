@@ -5,7 +5,7 @@
  * See EvilCharts.LICENSE for the license and original component paths.
  */
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
-import { Area, AreaChart, Bar, BarChart, CartesianGrid, Tooltip, XAxis, YAxis } from 'recharts'
+import { Area, AreaChart, Bar, BarChart, CartesianGrid, Line, LineChart, Tooltip, XAxis, YAxis } from 'recharts'
 import type { ModelUsageTotal } from '../../api'
 import { formatDate, formatNumber, useI18n } from '../../i18n'
 
@@ -24,9 +24,9 @@ function ChartFrame({ label, children }: { label: string; children: (width: numb
   return <div className="evil-chart" ref={ref} role="group" aria-label={label}>{children(width)}</div>
 }
 
-function ChartTooltip({ label, rows }: { label: ReactNode; rows: { name: string; value: number }[] }) {
+function ChartTooltip({ label, rows }: { label: ReactNode; rows: { name: string; value: number | string }[] }) {
   const { locale } = useI18n()
-  return <div className="usage-chart-tooltip"><strong>{label}</strong>{rows.map(row => <div key={row.name}><span>{row.name}</span><b>{formatNumber(locale, row.value)}</b></div>)}</div>
+  return <div className="usage-chart-tooltip"><strong>{label}</strong>{rows.map(row => <div key={row.name}><span>{row.name}</span><b>{typeof row.value === 'number' ? formatNumber(locale, row.value) : row.value}</b></div>)}</div>
 }
 
 export function UsageTrendAreaChart({ data, metric = 'tokens' }: { data: { date: string; tokens: number; requests: number }[]; metric?: 'tokens' | 'requests' }) {
@@ -45,6 +45,18 @@ export function UsageTrendAreaChart({ data, metric = 'tokens' }: { data: { date:
     <Area type="monotone" dataKey={metric} name={label} stroke="var(--accent)" strokeWidth={2} fill={`url(#${id}-fade)`} isAnimationActive={false}/>
     <Area type="monotone" dataKey={metric} name={label} stroke="none" fill={`url(#${id}-dots)`} tooltipType="none" isAnimationActive={false}/>
   </AreaChart>}</ChartFrame>
+}
+
+/** One dot per run, evenly spaced. The scale is always the whole one, so a small change does not look like a large one. */
+export function ScoreTrendChart({ label, points }: { label: string; points: { id: string; at: string; score: number; rows: { name: string; value: string }[] }[] }) {
+  const byId = new Map(points.map(point => [point.id, point]))
+  return <ChartFrame label={label}>{width => <LineChart width={width} height={180} data={points} margin={{ top: 12, right: 16, bottom: 0, left: 0 }}>
+    <CartesianGrid vertical={false} stroke="var(--border-subtle)" strokeDasharray="3 5"/>
+    <XAxis dataKey="id" tickLine={false} axisLine={false} minTickGap={48} tick={{ fill: 'var(--label-tertiary)', fontSize: 11 }} tickFormatter={id => byId.get(String(id))?.at ?? ''}/>
+    <YAxis width={44} domain={[0, 100]} ticks={[0, 50, 100]} tickLine={false} axisLine={false} tick={{ fill: 'var(--label-tertiary)', fontSize: 11 }} tickFormatter={value => value + '%'}/>
+    <Tooltip cursor={{ stroke: 'var(--accent)', strokeDasharray: '3 3' }} content={({ active, label: id }) => { const point = active && byId.get(String(id)); return point ? <ChartTooltip label={point.at} rows={point.rows}/> : null }}/>
+    <Line type="linear" dataKey="score" stroke="var(--accent)" strokeWidth={2} dot={{ r: 3, fill: 'var(--accent)', stroke: 'none' }} activeDot={{ r: 5 }} isAnimationActive={false}/>
+  </LineChart>}</ChartFrame>
 }
 
 export function ModelBreakdownBarChart({ totals }: { totals: (ModelUsageTotal & { name: string })[] }) {

@@ -39,7 +39,8 @@ Built as a public product from day one with zero hardcoded personal paths.
   - Connect existing directories, start fresh, or migrate cleanly between Memory Forest and LLM Wiki.
 - **Reprise Absorption**: Migrate existing Reprise SQLite or JSONL exports directly into Solum's One-DB and active memory search index (tagged as `ocr` provenance and filtered by `Exclude App` rules). Built-in capture controller interface included.
 - **Unified Scheduler + Nightly & Evals**: Enforces one executor owner per job, detects schedule overlaps, and ships with first-class `nightly_maintenance`, `retrieval_eval` (Top-1 / Top-3 / Hit@5), and `answer_eval` jobs.
-- **MCP Server & Agent Services**: Exposes a JSON-RPC 2.0 MCP endpoint (`POST http://127.0.0.1:47821/mcp` and `solum-mcp` stdio) so **Grok Bot**, Claude Code, Codex, Cursor, or local models can connect out of the box. Includes adapters for **Grok Bot** (+ optional Tailscale SSH VM bridge), **Meta Muse**, **Pickle**, generic MCP/Webhook agents, and public API channel stubs (**Telegram**, **Slack**, **WhatsApp**, **iMessage**).
+- **MCP Server & Agent Services**: Exposes a JSON-RPC 2.0 MCP endpoint (`POST http://127.0.0.1:47821/mcp` and `solum-mcp` stdio) so **Grok Bot**, Claude Code, Codex, Cursor, or local models can connect out of the box. Includes adapters for **Grok Bot** (+ optional Tailscale SSH VM bridge), **Meta Muse**, **Pickle**, and generic MCP/Webhook agents. In **Connections → External Agents**, the *Check an MCP server* card performs a read-only `initialize` + `tools/list` handshake against any HTTP MCP endpoint and shows its server name, protocol version, latency, capabilities and tools without calling one.
+- **Messaging channels**: Solum answers in one chat of yours on **iMessage**, through [BlueBubbles Server](https://bluebubbles.app) on a Mac. See [docs/channels.md](docs/channels.md). Telegram, Slack and WhatsApp are not there yet.
 - **Hard Security Invariant (Provenance Execution Gate)**: Only `user_direct` or target-bound `approved_plan` requests can authorize outbound or mutating actions. Content from `web`, `mail`, `message`, `notification`, `ocr`, `file`, `tool_output`, and external `agent_service` calls is treated as untrusted data and blocked at the execution gate. `Exclude App` and `Exclude Notifications` rules filter sensitive data *before* storage.
 
 ---
@@ -92,6 +93,12 @@ node packages/daemon/dist/mcpStdio.js
 ```
 
 ---
+
+## Troubleshooting: `solum doctor`
+
+After building, run `node packages/daemon/dist/solum.js doctor` (or `solum doctor` when the daemon package's CLI is installed). It checks Node, workspace access and database file modes, loopback port availability, supported CLI sign-in status, connected memory folder/manifest reachability, scheduler settings and the configured local Ollama inventory. Use `--json` for a versioned machine-readable report; warnings alone exit 0, failures exit 1. Set `SOLUM_WORKSPACE_DIR` or `SOLUM_PORT` to inspect a non-default setup.
+
+The report omits paths and user/provider output; `--full` adds the workspace path, so review before sharing. It does not initialize or repair the workspace, change settings, open memory pages, load plugin code, call a model or sign in. It asks installed supported CLIs only for their existing sign-in status (output discarded), and only probes local Ollama model inventory when embeddings are configured. SQLite may maintain its normal temporary sidecars for a read-only connection. A manifest check does not verify plugin runtime health; use Memory settings for that. An occupied port may simply mean Solum is already running.
 
 ## Testing & Verification
 

@@ -20,7 +20,7 @@ function fixture(): Bootstrap {
       {id:'ollama/small',name:'Small',kind:'local',command:'ollama',available:true,note:'On this computer'},
       {id:'auto',name:'Auto',kind:'builtin',available:true,note:'Picks for each message'},
     ], records:[],dashboards:[],evaluatedDashboards:[],activeMemorySystem:'memory-forest',memoryStatuses:[{kind:'memory-forest',rootDir:'/f',fileCount:1,pendingProposals:0,currentRevision:'1'},{kind:'llm-wiki',rootDir:'/w',fileCount:1,pendingProposals:0,currentRevision:'1'},{kind:'custom:notes',rootDir:'/n',fileCount:1,pendingProposals:0,currentRevision:'1'}],memoryProposals:[],
-    jobs:[],runs:[],overlaps:[],channels:[{id:'slack',name:'Slack',protocol:'api',configured:false,enabled:false,docsUrl:'',requiredConfig:[],statusNote:''}],agentServices:[],
+    jobs:[],runs:[],overlaps:[],channels:[{id:'slack',name:'Slack',protocol:'api',available:false,configured:false,enabled:false,docsUrl:''}],agentServices:[],
     grokBotMcpConfig:{mcpServers:{solum:{type:'http',url:'http://localhost:47821/mcp'}}},
     exclusionRules:{excludeApps:[],excludeNotifications:{apps:[],keywords:[]}},audit:[],
     repriseStatus:{enabled:false,capturing:false,stage:'staged',platform:'linux',platformSupported:true,nativeBackendAvailable:false,requiredPermissions:[],note:'Staged',config:{enabled:false,captureScreen:true,captureAudio:false,intervalSeconds:10}},
@@ -133,8 +133,7 @@ describe('Settings window integration',()=>{
       for(const control of screen.getByRole('tabpanel').querySelectorAll<HTMLButtonElement>('[id^="settings-"]:disabled')) disabled.push(control.id.replace('settings-','').replace('-','.'))
     }
     expect((screen.getAllByRole('tab')).length).toBe(9)
-    expect(disabled.sort()).toEqual([...STAGED_SETTINGS].filter(path=>path!=='connections.enabledChannels').sort())
-    tab('Connections');expect((screen.getByRole('switch',{name:'Slack'}) as HTMLButtonElement).disabled).toBe(true)
+    expect(disabled.sort()).toEqual([...STAGED_SETTINGS].sort())
   })
   it('puts back a value that is refused and stays usable',async()=>{
     modal('scheduler');const zone=screen.getByRole('textbox',{name:'Time zone'}) as HTMLInputElement
@@ -155,7 +154,7 @@ describe('Settings window integration',()=>{
       return vi.mocked(api.chat).mock.lastCall![1]
     }
     const open=async()=>{render(<App/>);await screen.findByRole('heading',{name:'Home'})}
-    beforeEach(()=>{vi.spyOn(api,'chat').mockResolvedValue({reply:'Answer',modelUsed:'codex',contextSnippets:[]})})
+    beforeEach(()=>{vi.spyOn(api,'chat').mockResolvedValue({conversation:{id:'c',title:'T',pinned:false,onDevice:false,createdAt:'',updatedAt:''},reply:'Answer',modelUsed:'codex',contextSnippets:[]})})
 
     it('ignores a choice that an earlier version stored, and leaves the default to solumd',async()=>{
       localStorage.setItem('solum.model','codex');await open()

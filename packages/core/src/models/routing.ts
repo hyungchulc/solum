@@ -16,6 +16,7 @@ export interface ChatRequest extends Omit<AssistantRequest, "system" | "effort">
 
 /** What a message asks for. Whether it must stay on this computer is the caller's choice, never a guess. */
 export type ModelTask = Exclude<TaskCategory, "local_private">;
+export const MODEL_TASKS: readonly ModelTask[] = ["chat", "quick_lookup", "analysis", "coding"];
 
 export interface Routing {
   task: ModelTask;
@@ -99,19 +100,22 @@ export async function runRouted(
       at: at.toISOString(), model: modelId, task, reason, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, usageSource: "unknown",
       durationMs: Math.round(performance.now() - started), ...call,
     });
+    const standing = canAsk(modelId) ? harness.compose(modelId, { task, onDevice }) : undefined;
+    const rules = standing && { rules: standing.versions };
     try {
       const { reasoningEffort } = getSettings(db).models;
-      const reply = await run(modelId, canAsk(modelId)
-        ? { system: harness.prompt(modelId), ...(reasoningEffort !== "auto" && { effort: reasoningEffort }) } : {});
+      const reply = await run(modelId, standing
+        ? { system: standing.prompt, ...(reasoningEffort !== "auto" && { effort: reasoningEffort }) } : {});
       if (reply.modelUsed !== LOCAL_MODEL) {
-        record({ status: "ok", ...(reply.usage ? { ...reply.usage, usageSource: "measured" } : {
+        record({ status: "ok", ...rules, ...(reply.usage ? { ...reply.usage, usageSource: "measured" } : {
           inputTokens: Math.ceil(textLength / 4), outputTokens: Math.ceil(reply.reply.length / 4), usageSource: "estimated",
         }) });
       }
-      return reply;
+      // Solum answers some messages itself, such as one that asks for a dashboard. The model got nothing then, so it had no rules either.
+      return reply.modelUsed === LOCAL_MODEL ? reply : { ...reply, ...rules };
     } catch (error) {
       if (error instanceof ModelError) {
-        record({ status: error.kind === "limit" || error.kind === "stopped" ? error.kind : "error", error: error.message });
+        record({ status: error.kind === "limit" || error.kind === "stopped" ? error.kind : "error", error: error.message, ...rules });
       }
       throw error;
     }
@@ -150,7 +154,7 @@ export async function answerChat(
     modelId: request.modelId,
     onDevice: request.onDevice,
     task: classifyTask(request.message),
-    textLength: request.message.length + request.contextSnippets.join("").length,
+    textLength: request.message.length + request.contextSnippets.join("").length + (request.history ?? []).reduce((sum, { text }) => sum + text.length, 0),
     run: (modelId, standing) => generateAssistantReply({ ...request, ...standing, modelId }, options),
   }, { now });
 }

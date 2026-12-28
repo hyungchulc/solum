@@ -1,19 +1,22 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowUp, CalendarDays, File, Folder, Image, LoaderCircle, MessageSquarePlus, Monitor, Paperclip, Search, X } from 'lucide-react'
+import { ArrowUp, CalendarDays, File, Folder, History, Image, LoaderCircle, MessageSquarePlus, Monitor, Paperclip, Search, X } from 'lucide-react'
 import { useI18n, type MessageKey } from '../i18n'
-import { api, type AttachmentMeta, type EvaluatedDashboard } from '../api'
+import { api, type AttachmentMeta, type Conversation, type EvaluatedDashboard } from '../api'
 import { Disclosure, Mark, errorMessage, type ViewProps } from './ui'
 import { useUploads } from './uploads'
 import { ModelPicker, OnDeviceSwitch } from './ModelPicker'
 import { DashboardPicker } from './Dashboard'
+import { ConversationList } from './ConversationList'
+import { CopyButton, Markdown } from './Markdown'
+import { RulesUsed } from './RulesUsed'
 
 const prompts = [
   {icon:Monitor,label:'Build a live dashboard',message:'Build a live dashboard for active projects'},
   {icon:CalendarDays,label:'Plan my week',message:'Plan my week around upcoming tasks and events'},
   {icon:Search,label:'Search memory',message:'Search memory for recent project notes'}
 ] as const satisfies readonly {icon:unknown;label:MessageKey;message:MessageKey}[]
-type Message = {text:string; model?:string; files?:string[]; context?:string[]; rationale?:string}
+type Message = {text:string; model?:string; files?:string[]; context?:string[]; rationale?:string; rules?:number[]; onDevice?:boolean}
 
 export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,inspector,openInspector}:ViewProps & {
   /** The model for this chat only. Empty follows the default of the workspace. */
@@ -21,6 +24,8 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
 }) {
   const { t } = useI18n()
   const [messages,setMessages]=useState<Message[]>([])
+  const [conversation,setConversation]=useState<Conversation>()
+  const [listOpen,setListOpen]=useState(false)
   const [draft,setDraft]=useState('')
   const [onDevice,setOnDevice]=useState(false)
   const [busy,setBusy]=useState(false)
@@ -32,7 +37,13 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   const fileInput=useRef<HTMLInputElement>(null)
   const chat=useRef<HTMLDivElement>(null)
   const composer=useRef<HTMLTextAreaElement>(null)
-  const locked=busy||!!uploads.pending
+  /** The chat that is being opened. Only the newest wish counts, so an answer that comes late changes nothing. */
+  const [opening,setOpening]=useState<string>()
+  const wish=useRef(0)
+  const locked=busy||!!uploads.pending||!!opening
+  /** Whether something is written, attached or still uploading, as of the last render. `open` waits, so its own values are old by then. */
+  const waiting=useRef(false)
+  waiting.current=!!(draft.trim()||files.length||uploads.pending)
   const boards=data.evaluatedDashboards
   const allBoards=generated&&!boards.some(b=>b.dashboard.id===generated.dashboard.id)?[generated,...boards]:boards
 
@@ -44,14 +55,15 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
     const message=text.trim()
     if(!message||locked) return
     const previous=messages
-    setMessages([...messages,{text:message,files:files.map(f=>f.name)}])
+    setMessages([...messages,{text:message,files:files.map(f=>f.name),onDevice}])
     setBusy(true)
     setError('')
     setDraft('')
     setFiles([])
     try {
-      const result=await api.chat(message,picked||undefined,files.map(f=>f.id),onDevice)
-      setMessages(list=>[...list,{text:result.reply,model:result.modelUsed,context:result.contextSnippets,rationale:result.routing?.reason}])
+      const result=await api.chat(message,picked||undefined,files.map(f=>f.id),onDevice,conversation?.id)
+      setConversation(result.conversation)
+      setMessages(list=>[...list,{text:result.reply,model:result.modelUsed,context:result.contextSnippets,rationale:result.routing?.reason,rules:result.rules}])
       if(result.evaluatedDashboard||result.generatedDashboard){
         setGenerated(result.evaluatedDashboard??undefined)
         setDashboardId(result.evaluatedDashboard?.dashboard.id??result.generatedDashboard?.id)
@@ -65,25 +77,59 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
       setError(errorMessage(e))
     } finally {setBusy(false)}
   }
+  /** What the user has typed or attached stays, here and in open. */
+  function startNew() {
+    wish.current++;setOpening(undefined)
+    setMessages([]);setConversation(undefined);setError('');selectModel('');composer.current?.focus()
+  }
+  /** With the model and the switch that were used in it last. */
+  async function open(id:string) {
+    if(busy) return
+    const mine=++wish.current
+    setOpening(id);setError('')
+    let result:Awaited<ReturnType<typeof api.conversation>>
+    try { result=await api.conversation(id) }
+    catch(e) {
+      if(wish.current===mine) {setOpening(undefined);setError(errorMessage(e))}
+      return
+    }
+    if(wish.current!==mine) return
+    setOpening(undefined)
+    setConversation(result.conversation)
+    setMessages(result.turns.flatMap(turn=>[
+      {text:turn.message,files:turn.files.map(f=>f.name),onDevice:turn.onDevice},
+      {text:turn.reply,model:turn.modelUsed,context:turn.context,rationale:turn.routing?.reason,rules:turn.rules}]))
+    // What waits in the field was written for this computer only, so opening a chat never loosens that.
+    const keep=waiting.current
+    setOnDevice(on=>result.conversation.onDevice||(on&&keep));selectModel(result.conversation.modelId??'')
+  }
   const empty=!messages.length
+  const alone=(picked||defaultModel)==='solum-local'
+  const withheld=!onDevice&&messages.some(m=>m.onDevice)
   return <div className="home-view" hidden={!visible}>
       <div className="home-actions">
-        <button className="icon" disabled={busy||!!uploads.pending} title={t('New chat')} aria-label={t('New chat')} onClick={()=>{
-          setMessages([]);setError('');setDraft('');setFiles([]);selectModel('');composer.current?.focus()
-        }}><MessageSquarePlus/></button>
+        {conversation && <h2 className="truncate me-auto">{conversation.title}</h2>}
+        <button className="icon" title={t('Chats')} aria-label={t('Chats')} aria-expanded={listOpen} onClick={()=>setListOpen(!listOpen)}><History/></button>
+        <button className="icon" disabled={busy||!!uploads.pending} title={t('New chat')} aria-label={t('New chat')} onClick={startNew}><MessageSquarePlus/></button>
       </div>
+      {listOpen && <ConversationList current={conversation} opening={opening} disabled={busy||!!uploads.pending} open={id=>void open(id)} close={()=>setListOpen(false)} changed={(id,next)=>{
+        if (id!==conversation?.id) return
+        if (next) setConversation(next); else startNew()
+      }}/>}
       {!empty && <div ref={chat} role="log" className="chat-thread">
         <div className="chat-thread-inner">
           {messages.map((m,i)=>m.model?<article key={i} className="message-assistant">
-            <div className="flex items-center gap-2 font-medium mb-2"><Mark width={12}/>{data.models.find(o=>o.id===m.model)?.name??m.model}</div>
-            <p className="whitespace-pre-wrap break-words leading-7">{m.text}</p>
+            <div className="flex items-center gap-2 font-medium mb-2"><Mark width={12}/>{data.models.find(o=>o.id===m.model)?.name??m.model}
+              <span className="ms-auto"><CopyButton text={m.text} label={t('Copy answer')}/></span></div>
+            <Markdown text={m.text}/>
             {m.rationale && <p className="routing-rationale"><span>{t('Routing rationale')}</span> {m.rationale}</p>}
+            {!!m.rules?.length&&<RulesUsed ids={m.rules} models={data.models}/>}
             {!!m.context?.length&&<Disclosure title={t('Context ({count})',{count:m.context.length})}>
               {m.context.map((c,j)=><p key={j} className="mt-2 break-words">{c}</p>)}</Disclosure>}
           </article>:<div key={i} className="message-user">
             {m.text}{m.files?.map((f,j)=><div key={j} className="muted mt-1">{f}</div>)}
           </div>)}
-          {busy&&<div className="muted flex gap-2 items-center"><LoaderCircle className="animate-spin"/>{t('Thinking…')}</div>}
+          {(busy||opening)&&<div className="muted flex gap-2 items-center"><LoaderCircle className="animate-spin"/>{t(opening?'Opening chat…':'Thinking…')}</div>}
         </div>
       </div>}
       <div className={'compose-area '+(empty?'welcome':'')}>
@@ -108,11 +154,12 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
               void uploads.add(Array.from(e.target.files??[]));e.target.value=''
             }}/>
             <button type="button" className="btn !px-2" disabled={busy||!!uploads.pending} title={t('Attach files or drop a folder')} aria-label={t('Attach files')} onClick={()=>fileInput.current?.click()}><Paperclip/></button>
-            <ModelPicker models={data.models} label={t('Chat model')} picked={picked} defaultModel={defaultModel} disabled={busy} onChange={selectModel}/>
-            <OnDeviceSwitch checked={onDevice} disabled={busy} onChange={setOnDevice}/>
+            <ModelPicker models={data.models} label={t('Chat model')} picked={picked} defaultModel={defaultModel} disabled={busy||!!opening} onChange={selectModel}/>
+            <OnDeviceSwitch checked={onDevice} disabled={busy||!!opening} onChange={setOnDevice}/>
             <button className="send" disabled={locked||!draft.trim()} aria-label={t('Send message')}><ArrowUp/></button>
           </div>
         </form>
+        {!empty&&<p className="muted text-xs mt-2">{t(alone?'Solum Local looks only at your message, not at the chat before it.':withheld?'Earlier messages of this chat go along with yours, except the ones that you kept on this computer.':'Earlier messages of this chat go along with yours.')}</p>}
         {(error||uploads.error)&&<p role="alert">{error||uploads.error}</p>}
         {empty&&<div className="prompts">
           {prompts.map(({icon:Icon,label,message})=><button key={label} disabled={locked} title={t(message)} onClick={()=>send(t(message))}><Icon/>{t(label)}</button>)}

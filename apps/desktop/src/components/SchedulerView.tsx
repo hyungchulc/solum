@@ -4,6 +4,7 @@ import { api, type SchedulerJob, type SchedulerRunRecord } from '../api'
 import { useI18n, type MessageKey } from '../i18n'
 import { jobName, jobDescription } from '../i18n/jobLabels'
 import { describeSchedule } from '../schedule'
+import { EvalHistory } from './EvalHistory'
 import { ScheduleForm } from './ScheduleForm'
 import { Disclosure, EmptyState, MetricWidget, StatusDot, StatusPill, stamp, Toggle, useAction, type ViewProps } from './ui'
 
@@ -52,6 +53,7 @@ export function SchedulerView({data,refresh}:ViewProps) {
         <MetricWidget label={t('Last eval score')} value={metric(latestEval,evalKey)} hint={latestEval ? runName(latestEval) : t('No evaluations yet')}/>
         <MetricWidget label={t('Recent runs')} value={runs.length} hint={t('The latest runs, up to 50')}/>
       </div>
+      <EvalHistory jobs={jobs} latest={latestEval?.id}/>
       <Disclosure title={t('Evaluation & maintenance details')}>
       <div className="grid gap-4 lg:grid-cols-3">
         {highlights.map(({type,title,Icon,metrics})=>{

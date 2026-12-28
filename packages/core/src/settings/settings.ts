@@ -8,7 +8,7 @@ import type { ExclusionRules, SettingsPatch, SettingsSection, SolumSettings } fr
 export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
   general: {
     launchAtLogin: false, defaultLandingView: "Home", globalShortcut: "CommandOrControl+Shift+Space",
-    quickCaptureShortcut: "CommandOrControl+Shift+C", language: "system",
+    quickCaptureShortcut: "CommandOrControl+Shift+C", language: "system", noticePopups: true,
   },
   appearance: {
     theme: "system", accent: "blue", density: "comfortable", sidebarDefaultOpen: true, inspectorDefaultOpen: true, reducedMotion: false,
@@ -26,9 +26,9 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
   },
   connections: {
     mcpServerEnabled: true, mcpHttpEnabled: true, repriseCaptureEnabled: false, captureIntervalSec: 10,
-    tailscaleBridgeEnabled: false, enabledChannels: [],
+    tailscaleBridgeEnabled: false,
   },
-  scheduler: { enabled: true, timeZone: "" },
+  scheduler: { enabled: true, timeZone: "", evalAlertPct: 0 },
   privacy: {
     gateStrictness: "strict", flagSuspiciousDirectives: true, auditAllDecisions: true,
     excludeApps: DEFAULT_EXCLUSION_RULES.excludeApps,
@@ -36,7 +36,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     excludeNotificationKeywords: DEFAULT_EXCLUSION_RULES.excludeNotifications.keywords,
   },
   usage: { trackUsage: true, showCompactIndicator: true, showEstimatedBadges: true, quotaWarningThresholdPct: 80, resetDayOfMonth: 1 },
-  advanced: { daemonPort: 47821, logLevel: "info", dataRetentionDays: 0, developerMode: false },
+  advanced: { daemonPort: 47821, logLevel: "info", dataRetentionDays: 0, trashRetentionDays: 0, developerMode: false },
 };
 
 export const SETTINGS_SECTIONS = Object.keys(DEFAULT_SOLUM_SETTINGS) as SettingsSection[];
@@ -49,7 +49,7 @@ export const STAGED_SETTINGS: ReadonlySet<string> = new Set([
   "general.launchAtLogin", "general.globalShortcut", "general.quickCaptureShortcut",
   "models.openaiAuthMode",
   "memory.requireApprovalForUpperLayers", "memory.timelineWindowDays",
-  "connections.tailscaleBridgeEnabled", "connections.enabledChannels",
+  "connections.tailscaleBridgeEnabled",
   "privacy.gateStrictness", "privacy.flagSuspiciousDirectives", "privacy.auditAllDecisions",
   "usage.trackUsage",
   "advanced.daemonPort", "advanced.logLevel", "advanced.developerMode",
@@ -83,8 +83,10 @@ export const SETTING_RANGES: Record<string, readonly [min: number, max: number]>
   "connections.captureIntervalSec": [1, 86_400],
   "usage.quotaWarningThresholdPct": [1, 100],
   "usage.resetDayOfMonth": [1, 31],
+  "scheduler.evalAlertPct": [0, 100],
   "advanced.daemonPort": [1, 65_535],
   "advanced.dataRetentionDays": [0, 36_500],
+  "advanced.trashRetentionDays": [0, 36_500],
 };
 
 function entries(value: unknown, path: string): [string, unknown][] {

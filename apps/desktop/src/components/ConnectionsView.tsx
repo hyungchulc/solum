@@ -1,8 +1,9 @@
-import { useState } from 'react'
-import { ArrowUpFromLine, ExternalLink, Monitor, Plug, Send } from 'lucide-react'
-import { api, type Bootstrap, type RepriseMigrationReport } from '../api'
+import { useState, type FormEvent } from 'react'
+import { ArrowUpFromLine, Monitor, Plug } from 'lucide-react'
+import { api, type Bootstrap, type McpServerCheck, type RepriseMigrationReport } from '../api'
 import { useI18n } from '../i18n'
-import { CopyText, Disclosure, EmptyState, StatusPill, Toggle, useAction, type ViewProps } from './ui'
+import { ChannelCard } from './ChannelCard'
+import { CopyText, Disclosure, EmptyState, StatusPill, Toggle, errorMessage, useAction, type ViewProps } from './ui'
 
 function GrokConfig({config}:{config:Bootstrap['grokBotMcpConfig']}) {
   const {t} = useI18n()
@@ -29,6 +30,50 @@ function GrokConfig({config}:{config:Bootstrap['grokBotMcpConfig']}) {
       <CopyText text={JSON.stringify(client,null,2)}/>
     </Disclosure>
   </div>
+}
+
+function McpServerCheckCard({defaultUrl}:{defaultUrl:string}) {
+  const {t} = useI18n()
+  const [url,setUrl] = useState('')
+  const [busy,setBusy] = useState(false)
+  const [check,setCheck] = useState<McpServerCheck>()
+  const [error,setError] = useState('')
+  async function submit(event:FormEvent) {
+    event.preventDefault()
+    const endpoint = url.trim()
+    if (!endpoint) return
+    setBusy(true); setError(''); setCheck(undefined)
+    try { setCheck((await api.checkMcp(endpoint)).check) }
+    catch (failure) { setError(errorMessage(failure)) }
+    finally { setBusy(false) }
+  }
+  const capabilities = check?.capabilities ? Object.keys(check.capabilities).filter(key=>check.capabilities![key]) : []
+  return <article className="card space-y-3">
+    <div className="flex items-center gap-2 flex-wrap">
+      <Plug className="text-accent"/><h3>{t('Check an MCP server')}</h3>
+      {check && <span className="ml-auto"><StatusPill tone={check.ok?'success':'destructive'}>{t(check.ok?'Connected':'Unreachable')}</StatusPill></span>}
+    </div>
+    <p className="muted">{t('Sends only the MCP handshake to the endpoint. No tool is called and nothing is stored.')}</p>
+    <form className="flex gap-2" onSubmit={submit}>
+      <input className="field" required aria-label={t('MCP server URL')} placeholder={defaultUrl} value={url} disabled={busy} onChange={e=>setUrl(e.target.value)}/>
+      <button className="btn" disabled={busy||!url.trim()}>{t(busy?'Checking…':'Check connection')}</button>
+    </form>
+    {error && <p role="alert">{error}</p>}
+    {check && (check.ok ? <div role="status" className="space-y-2">
+      <p className="muted">
+        {check.server?.name && t('Server: {name}',{name:check.server.name+(check.server.version?' '+check.server.version:'')})}
+        {check.protocolVersion && ((check.server?.name?' · ':'')+t('Protocol: {version}',{version:check.protocolVersion}))}
+        {(check.server?.name||check.protocolVersion?' · ':'')+t('Latency: {ms} ms',{ms:check.latencyMs})}
+      </p>
+      {!!capabilities.length && <p className="muted">{t('Capabilities: {names}',{names:capabilities.join(', ')})}</p>}
+      <Disclosure title={t('Tools: {count}',{count:check.tools?.length??0})}>
+        {check.tools?.length ? <ul className="space-y-1">
+          {check.tools.map(tool=><li key={tool.name}><strong>{tool.name}</strong>{tool.description && <span className="muted"> — {tool.description}</span>}</li>)}
+        </ul> : <p className="muted">{t('The server lists no tools.')}</p>}
+        {check.toolsTruncated && <p className="muted">{t('The server lists more tools than are shown.')}</p>}
+      </Disclosure>
+    </div> : <p role="alert">{check.error ?? t('Could not reach the server.')}</p>)}
+  </article>
 }
 
 export function ConnectionsView({data,refresh}:ViewProps) {
@@ -64,21 +109,14 @@ export function ConnectionsView({data,refresh}:ViewProps) {
       </section>
       <section className="space-y-3">
         <h2>{t('Messaging Channels')}</h2>
-        <div className="grid md:grid-cols-2 gap-4">
-          {channels.map(channel=><article className="card space-y-2" key={channel.id}>
-            <div className="flex items-center gap-2 flex-wrap">
-              <Send className="text-accent"/><h3>{channel.name}</h3>
-              <span className="ml-auto"><StatusPill tone={channel.enabled?'success':'neutral'}>{t(channel.configured?channel.enabled?'Enabled':'Disabled':'Not configured')}</StatusPill></span>
-            </div>
-            <a className="inline-flex items-center gap-1 text-accent hover:underline" href={channel.docsUrl} target="_blank" rel="noreferrer">{channel.protocol}<ExternalLink/></a>
-            <p>{channel.statusNote}</p>
-            <Disclosure title={t('Configuration details')}><p className="muted">{t('Required fields')} · {channel.requiredConfig.join(', ')}</p></Disclosure>
-          </article>)}
+        <div className="grid md:grid-cols-2 gap-4 items-start">
+          {channels.map(channel=><ChannelCard key={channel.id} channel={channel} data={data} refresh={refresh}/>)}
         </div>
       </section>
       <section className="space-y-3">
         <h2>{t('External Agents')}</h2>
         <div className="grid md:grid-cols-2 gap-4 items-start">
+          <McpServerCheckCard defaultUrl={grokBotMcpConfig.mcpServers.solum.url}/>
           {agentServices.map(service=><article className="card space-y-3" key={service.id}>
             <div className="flex items-center gap-2 flex-wrap">
               <Plug className="text-accent"/><h3>{service.name}</h3>

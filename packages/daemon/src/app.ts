@@ -4,12 +4,15 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import {
-  answerChat, answerFromRecords, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, checkSignIn,
+  answerChat, answerFromRecords, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
+  checkSignIn, Conversations,
   detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
-  getDefaultChannelAdapters, getSettings, Harness, isPluginKind, MemoryHub, migrateRepriseExport, ModelError,
-  moveOldSettings, OneDb, readManifest, RecordSearch, RepriseCaptureController, resetSettings, resolveModels,
+  getDefaultChannelAdapters, getSettings, Harness, isDashboardRequest, isPluginKind, MemoryHub, migrateRepriseExport, MODEL_TASKS,
+  ModelError, moveOldSettings, Notices, OneDb, readManifest, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
+  resolveModels,
   SchedulerEngine, SETTINGS_SECTIONS, settingsToExclusionRules, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS,
-  updateSettings, UsageLog, validateSettingsPatch, VectorIndex, type ExclusionRules, type ExecutionGateRequest,
+  updateSettings, UsageLog, validateSettingsPatch, VectorIndex, type AnswerMessage, type AttachmentMeta, type EarlierMessage, type ExclusionRules,
+  type ExecutionGateRequest,
   type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type SettingsPatch, type SolumSettings,
   type UpdateRecordInput,
 } from "@solum/core";
@@ -26,6 +29,7 @@ export interface SolumContext {
   vectors: VectorIndex;
   scheduler: SchedulerEngine;
   repriseCapture: RepriseCaptureController;
+  channels: ChannelRuntime;
   port: number;
   mcpEndpointUrl: string;
   /**
@@ -101,7 +105,11 @@ export async function createSolumContext(
     };
     const followSettings = settingsFollower(db, memoryHub, repriseCapture);
     await followSettings();
-    return { workspaceDir, db, memoryHub, vectors, scheduler, repriseCapture, port, mcpEndpointUrl: endpointUrl(port), followSettings };
+    const channels = new ChannelRuntime(db, (message, signal) => answerMessage(ctx, message, signal));
+    const ctx: SolumContext = {
+      workspaceDir, db, memoryHub, vectors, scheduler, repriseCapture, channels, port, mcpEndpointUrl: endpointUrl(port), followSettings,
+    };
+    return ctx;
   } catch (error) {
     db.close();
     throw error;
@@ -217,6 +225,9 @@ const memoryStatus = async ({ db, memoryHub, vectors }: SolumContext) => ({
   }),
 });
 
+const channelStatus = ({ channels }: SolumContext) =>
+  getDefaultChannelAdapters().map((adapter) => ({ ...adapter, ...channels.status(adapter.id) }));
+
 const schedulerStatus = async ({ db, scheduler }: SolumContext) => ({
   schedulerTimeZone: getSettings(db).scheduler.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone,
   jobs: await scheduler.listJobs(),
@@ -255,11 +266,23 @@ function usage({ ctx, query }: RouteCall) {
   };
 }
 
+/** Marks the ones that the user has seen, and answers with how things are then. */
+async function seeNotices({ ctx, body }: RouteCall) {
+  const ids = optStrings(body, "ids");
+  if (!ids) throw new InputError("ids must be a list.");
+  const notices = new Notices(ctx.db, ctx.memoryHub);
+  await notices.markSeen(ids);
+  return notices.list();
+}
+
 function harnessState({ ctx }: RouteCall) {
   return { rules: new Harness(ctx.db).current() };
 }
 
+/** Of one scope, or the ones that an answer names. */
 function harnessVersions({ ctx, query }: RouteCall) {
+  const ids = optString(query, "ids");
+  if (ids !== undefined) return { versions: new Harness(ctx.db).used(ids.split(",").map(Number).filter(Number.isSafeInteger)) };
   return { versions: new Harness(ctx.db).versions(reqString(query, "scope"), optCount(query, "limit")) };
 }
 
@@ -273,7 +296,9 @@ function restoreHarness({ ctx, params }: RouteCall) {
 
 /** `draft` holds text that is being edited, by scope. */
 function previewHarness({ ctx, body }: RouteCall) {
-  return { prompt: new Harness(ctx.db).prompt(reqString(body, "model"), asObject(body.draft ?? {}, "draft")) };
+  return { prompt: new Harness(ctx.db).compose(reqString(body, "model"), {
+    task: optEnum(body, "task", MODEL_TASKS), onDevice: optBoolean(body, "onDevice"), draft: asObject(body.draft ?? {}, "draft"),
+  }).prompt };
 }
 
 async function bootstrap({ ctx }: RouteCall) {
@@ -291,7 +316,7 @@ async function bootstrap({ ctx }: RouteCall) {
     memoryStatuses: memory.statuses,
     memoryProposals: memory.proposals,
     ...schedule,
-    channels: getDefaultChannelAdapters(),
+    channels: channelStatus(ctx),
     agentServices: getDefaultAgentServices(ctx.mcpEndpointUrl),
     grokBotMcpConfig: generateGrokBotMcpConfig(ctx.mcpEndpointUrl),
     repriseStatus: ctx.repriseCapture.status(),
@@ -335,14 +360,49 @@ function updateRecord({ ctx, params, body }: RouteCall) {
     startAt: date("startAt"),
     endAt: date("endAt"),
   };
-  return { record: found(ctx.db.updateRecord(params[0]!, patch), "Record") };
+  return { record: found(ctx.db.updateRecord(params[0]!, patch, UI_ACTOR), "Record") };
 }
 
 function deleteRecord({ ctx, params }: RouteCall) {
   const id = params[0]!;
   found(ctx.db.getRecord(id), "Record");
   authorizeUserAction(ctx, "delete_record", id);
-  return { deleted: ctx.db.deleteRecord(id) };
+  return { deleted: new RecordTrash(ctx.db).put(id, UI_ACTOR) };
+}
+
+function rowId(value: string | undefined, name: string): number {
+  if (!/^\d{1,15}$/.test(value ?? "")) throw new InputError(`${name} must be a whole number.`);
+  return Number(value);
+}
+
+function restoreRecord({ ctx, params }: RouteCall) {
+  return { record: found(new RecordTrash(ctx.db).restore(rowId(params[0], "The id"), UI_ACTOR), "Record in the trash") };
+}
+
+function purgeRecord({ ctx, params }: RouteCall) {
+  const id = rowId(params[0], "The id");
+  authorizeUserAction(ctx, "delete_record", `${id} in the trash, for good`);
+  const result = new RecordTrash(ctx.db).purge(id);
+  if (!result.removed) throw new HttpError(404, "Record in the trash not found.");
+  return result;
+}
+
+/** `through` comes with the list that the user has seen. What was deleted after that stays. */
+function emptyTrash({ ctx, query }: RouteCall) {
+  const through = rowId(optString(query, "through"), "through");
+  authorizeUserAction(ctx, "delete_record", `everything in the trash up to ${through}, for good`);
+  return new RecordTrash(ctx.db).empty(through);
+}
+
+function recordHistory({ ctx, params }: RouteCall) {
+  const { createdAt, provenance } = found(ctx.db.getRecord(params[0]!), "Record");
+  return { changes: new RecordTrash(ctx.db).history(params[0]!), createdAt, provenance };
+}
+
+function revertRecord({ ctx, params, body }: RouteCall) {
+  const { before } = body;
+  if (typeof before !== "number") throw new InputError("before must be the id of a change.");
+  return { record: found(new RecordTrash(ctx.db).revert(params[0]!, before, UI_ACTOR), "Change") };
 }
 
 /** Without `confirm`, it only says what would be removed. */
@@ -398,11 +458,14 @@ function createDashboard({ ctx, body }: RouteCall) {
   return { dashboard, evaluated: ctx.db.evaluateDashboard(dashboard.id) };
 }
 
-async function attachmentSnippets(ctx: SolumContext, ids: string[]): Promise<string[]> {
+function attachmentsOf({ db }: SolumContext, ids: string[]): AttachmentMeta[] {
   if (!ids.length) return [];
-  const attachments = new Map(ctx.db.listAttachments().map((item) => [item.id, item]));
-  return Promise.all(ids.map(async (id) => {
-    const item = found(attachments.get(id), "Attachment");
+  const attachments = new Map(db.listAttachments().map((item) => [item.id, item]));
+  return ids.map((id) => found(attachments.get(id), "Attachment"));
+}
+
+async function attachmentSnippets(ctx: SolumContext, items: AttachmentMeta[]): Promise<string[]> {
+  return Promise.all(items.map(async (item) => {
     const label = `Attached ${item.kind}: ${item.name}`;
     if (!/^text\/|json|xml|yaml/.test(item.mimeType)) return label;
     const bytes = await readFile(path.join(ctx.workspaceDir, item.relativePath));
@@ -411,28 +474,72 @@ async function attachmentSnippets(ctx: SolumContext, ids: string[]): Promise<str
   }));
 }
 
-async function chat({ ctx, body, signal }: RouteCall) {
-  const message = reqString(body, "message");
-  const attached = await attachmentSnippets(ctx, optStrings(body, "attachmentIds") ?? []);
+interface Question {
+  message: string;
+  /** What was said in the same chat before. */
+  history?: EarlierMessage[];
+  attached?: string[];
+  modelId?: string;
+  onDevice?: boolean;
+}
+
+/** Answers with what the workspace knows. Changes nothing in it. */
+async function answerQuestion(ctx: SolumContext, { message, history, attached = [], modelId, onDevice }: Question, signal: AbortSignal) {
   const hits = await ctx.memoryHub.search(message, { limit: 5 });
   const contextSnippets = [...attached, ...hits.map((hit) => hit.excerpt).filter(Boolean)];
   const records = ctx.db.listRecords();
   const total = (type: string) => records.filter((record) => record.type === type).length;
   const { routingMode, defaultProvider } = getSettings(ctx.db).models;
-  const { reply, modelUsed, usage, routing, generatedDashboard } = await answerChat(ctx.db, {
-    onDevice: optBoolean(body, "onDevice"),
-    message,
-    modelId: optString(body, "modelId") || (routingMode === "auto" ? AUTO_MODEL : defaultProvider),
-    contextSnippets,
+  const answer = await answerChat(ctx.db, {
+    onDevice, message, history, contextSnippets,
+    modelId: modelId || (routingMode === "auto" ? AUTO_MODEL : defaultProvider),
     recordStats: { total: records.length, tasks: total("task"), projects: total("project"), events: total("event") },
   }, { signal });
-  if (!generatedDashboard) return { reply, modelUsed, usage, routing, contextSnippets };
+  return { ...answer, contextSnippets };
+}
+
+async function chat({ ctx, body, signal }: RouteCall) {
+  const message = reqString(body, "message");
+  const conversationId = optString(body, "conversationId");
+  const modelId = optString(body, "modelId") || undefined;
+  const onDevice = optBoolean(body, "onDevice") ?? false;
+  const conversations = new Conversations(ctx.db);
+  if (conversationId !== undefined) found(conversations.get(conversationId), "Chat");
+  const files = attachmentsOf(ctx, optStrings(body, "attachmentIds") ?? []);
+  const { reply, modelUsed, usage, routing, rules, generatedDashboard, contextSnippets } = await answerQuestion(ctx, {
+    message, modelId, onDevice,
+    history: conversationId === undefined ? [] : conversations.history(conversationId, onDevice),
+    attached: await attachmentSnippets(ctx, files),
+  }, signal);
+  const conversation = conversations.add(conversationId, {
+    message, reply, modelId, modelUsed, routing, rules, onDevice, context: contextSnippets, files: files.map(({ id, name }) => ({ id, name })),
+  });
+  if (!conversation) throw new HttpError(409, "This chat was deleted while Solum was answering.");
+  if (!generatedDashboard) return { reply, modelUsed, usage, routing, rules, contextSnippets, conversation };
   const saved = ctx.db.createDashboard(generatedDashboard);
   return {
-    reply, modelUsed, contextSnippets,
+    reply, modelUsed, contextSnippets, conversation,
     generatedDashboard: saved,
     evaluatedDashboard: ctx.db.evaluateDashboard(saved.id),
   };
+}
+
+const CHAT_NOTICES = {
+  en: { dashboard: "I can only make dashboards in the Solum app.", failed: "I could not answer this. Solum says why under Connections." },
+  ko: { dashboard: "대시보드는 Solum 앱에서만 만들 수 있어요.", failed: "답하지 못했어요. 이유는 Solum의 연결 화면에 있어요." },
+};
+
+/** For a message from a connected chat. It is only ever text for a model that has no tools. */
+async function answerMessage(ctx: SolumContext, { text }: Parameters<AnswerMessage>[0], signal: AbortSignal): ReturnType<AnswerMessage> {
+  await ctx.followSettings();
+  const notices = CHAT_NOTICES[/[\u3131-\uD79D]/.test(text) ? "ko" : "en"];
+  if (isDashboardRequest(text)) return { reply: notices.dashboard };
+  try {
+    return { reply: (await answerQuestion(ctx, { message: text }, signal)).reply };
+  } catch (error) {
+    if (!(error instanceof ModelError) || signal.aborted) throw error;
+    return { reply: notices.failed, problem: `A message got no answer. ${error.message}` };
+  }
 }
 
 /** They are made from the user's notes, so nothing of them stays once they are switched off. */
@@ -500,6 +607,52 @@ function removePlugin({ ctx, params }: RouteCall) {
   ctx.memoryHub.removePlugin(`custom:${params[0]!}`);
   ctx.db.setSetting(MEMORY_PLUGINS_KEY, others);
   return { removed: `custom:${params[0]!}` };
+}
+
+function channelLogin({ ctx, params, body }: RouteCall) {
+  const id = params[0]!;
+  if (!ctx.channels.isAvailable(id)) throw new HttpError(404, "Solum cannot use this messenger yet.");
+  return { id, login: { url: reqString(body, "url"), password: reqString(body, "password") } };
+}
+
+/** Nothing is saved yet. The user picks one of them. */
+async function listChats(call: RouteCall) {
+  const { id, login } = channelLogin(call);
+  return { chats: await call.ctx.channels.chats(id, login) };
+}
+
+async function connectChannel(call: RouteCall) {
+  const { ctx, body } = call;
+  const { id, login } = channelLogin(call);
+  const chat = reqString(body, "chat");
+  const people = optStrings(body, "people") ?? [];
+  authorizeUserAction(ctx, "settings_change", `connect a chat of ${id}`);
+  await ctx.channels.connect(id, login, chat, people, optStrings(body, "names")?.map((name) => name.trim()).filter(Boolean));
+  return { channel: channelStatus(ctx).find((channel) => channel.id === id) };
+}
+
+function connectedChannel({ ctx, params }: RouteCall) {
+  const id = params[0]!;
+  if (!ctx.channels.isAvailable(id) || !ctx.channels.isConnected(id)) throw new HttpError(404, "Connected chat not found.");
+  return id;
+}
+
+async function switchChannel(call: RouteCall) {
+  const { ctx, body } = call;
+  const id = connectedChannel(call);
+  const on = optBoolean(body, "enabled");
+  if (on === undefined) throw new InputError("enabled must be true or false.");
+  authorizeUserAction(ctx, "settings_change", `switch the chat of ${id} ${on ? "on" : "off"}`);
+  await ctx.channels.setEnabled(id, on);
+  return { channel: channelStatus(ctx).find((channel) => channel.id === id) };
+}
+
+function disconnectChannel(call: RouteCall) {
+  const { ctx } = call;
+  const id = connectedChannel(call);
+  authorizeUserAction(ctx, "settings_change", `disconnect the chat of ${id}`);
+  ctx.channels.disconnect(id);
+  return { disconnected: id };
 }
 
 async function switchMemory({ ctx, body }: RouteCall) {
@@ -674,6 +827,11 @@ async function modelSignIn({ params, signal }: RouteCall) {
   return found(await checkSignIn(params[0]!, { signal }), "Model with a sign-in");
 }
 
+/** Checks an external MCP server with the read-only handshake of `initialize` and `tools/list`. No tool is called. */
+async function checkAgent({ body, signal }: RouteCall) {
+  return { check: await checkMcpServer(reqString(body, "endpoint"), { signal }) };
+}
+
 const ROUTES: Route[] = [
   route("GET", "/health", ({ ctx }) => ({ ok: true, workspaceDir: ctx.workspaceDir, version: VERSION })),
   route("GET", "/api/bootstrap", bootstrap),
@@ -689,8 +847,18 @@ const ROUTES: Route[] = [
   route("POST", "/api/records", createRecord),
   route("PATCH", "/api/records/:id", updateRecord),
   route("DELETE", "/api/records/:id", deleteRecord),
-  route("PUT", "/api/records/:id/bookmark", ({ ctx, params }) => ({ record: found(ctx.db.setBookmark(params[0]!, true), "Record") })),
-  route("DELETE", "/api/records/:id/bookmark", ({ ctx, params }) => ({ record: found(ctx.db.setBookmark(params[0]!, false), "Record") })),
+  route("GET", "/api/records/:id/history", recordHistory),
+  route("POST", "/api/records/:id/revert", revertRecord),
+  route("GET", "/api/trash", ({ ctx, query }) => new RecordTrash(ctx.db).list({
+    query: optString(query, "q"),
+    before: query.before === undefined ? undefined : rowId(optString(query, "before"), "before"),
+    limit: Math.min(optCount(query, "limit") || 100, 500),
+  })),
+  route("DELETE", "/api/trash", emptyTrash),
+  route("POST", "/api/trash/:id/restore", restoreRecord),
+  route("DELETE", "/api/trash/:id", purgeRecord),
+  route("PUT", "/api/records/:id/bookmark", ({ ctx, params }) => ({ record: found(ctx.db.setBookmark(params[0]!, true, UI_ACTOR), "Record") })),
+  route("DELETE", "/api/records/:id/bookmark", ({ ctx, params }) => ({ record: found(ctx.db.setBookmark(params[0]!, false, UI_ACTOR), "Record") })),
   route("GET", "/api/storage", ({ ctx }) => new CaptureStorage(ctx.db).audit()),
   route("POST", "/api/storage/clean", cleanStorage),
   route("POST", "/api/search", searchRecords),
@@ -705,7 +873,17 @@ const ROUTES: Route[] = [
   route("GET", "/api/dashboards", ({ ctx }) => listDashboards(ctx)),
   route("POST", "/api/dashboards", createDashboard),
   route("POST", "/api/chat", chat),
+  route("GET", "/api/conversations", ({ ctx, query }) => ({ conversations: new Conversations(ctx.db).list(optString(query, "q")) })),
+  route("GET", "/api/conversations/:id", ({ ctx, params }) => {
+    const conversations = new Conversations(ctx.db);
+    return { conversation: found(conversations.get(params[0]!), "Chat"), turns: conversations.turns(params[0]!) };
+  }),
+  route("PATCH", "/api/conversations/:id", ({ ctx, params, body }) => ({
+    conversation: found(new Conversations(ctx.db).update(params[0]!, { title: optString(body, "title"), pinned: optBoolean(body, "pinned") }), "Chat"),
+  })),
+  route("DELETE", "/api/conversations/:id", ({ ctx, params }) => ({ deleted: found(new Conversations(ctx.db).delete(params[0]!) || null, "Chat") })),
   route("GET", "/api/models/:id/sign-in", modelSignIn),
+  route("POST", "/api/agents/check", checkAgent),
   route("GET", "/api/memory/status", ({ ctx }) => memoryStatus(ctx)),
   route("GET", "/api/memory/search", async ({ ctx, query }) => ({
     hits: await ctx.memoryHub.search(optString(query, "q") ?? "", {
@@ -732,6 +910,10 @@ const ROUTES: Route[] = [
   route("POST", "/api/memory/propose", proposeMemory),
   route("POST", "/api/memory/commit", commitMemory),
   route("POST", "/api/memory/reject", rejectMemory),
+  route("POST", "/api/channels/:id/chats", listChats),
+  route("POST", "/api/channels/:id", connectChannel),
+  route("PATCH", "/api/channels/:id", switchChannel),
+  route("DELETE", "/api/channels/:id", disconnectChannel),
   route("GET", "/api/scheduler", ({ ctx }) => schedulerStatus(ctx)),
   route("GET", "/api/scheduler/:id/runs", async ({ ctx, params, query }) => {
     found(await ctx.scheduler.getJob(params[0]!), "Job");
@@ -741,6 +923,8 @@ const ROUTES: Route[] = [
   route("POST", "/api/scheduler/:id/schedule", scheduleJob),
   route("POST", "/api/scheduler/:id/run", runJob),
   route("GET", "/api/usage", usage),
+  route("GET", "/api/notices", ({ ctx }) => new Notices(ctx.db, ctx.memoryHub).list()),
+  route("POST", "/api/notices/seen", seeNotices),
   route("GET", "/api/harness", harnessState),
   route("PUT", "/api/harness", saveHarness),
   route("GET", "/api/harness/versions", harnessVersions),
@@ -783,6 +967,7 @@ async function readBody(req: http.IncomingMessage): Promise<string> {
 function errorStatus(error: unknown): number {
   if (error instanceof HttpError) return error.status;
   if (error instanceof ModelError) return 502;
+  if (error instanceof ChannelError) return error.refused ? 400 : 502;
   if (error instanceof InputError || error instanceof TypeError || error instanceof RangeError) return 400;
   if (!(error instanceof Error)) return 500;
   if ((error as NodeJS.ErrnoException).code === "ENOENT") return 404;

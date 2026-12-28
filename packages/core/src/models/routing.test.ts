@@ -83,10 +83,27 @@ describe("Auto", () => {
     harness.save(EVERY_MODEL, "Call me John.");
     harness.save("claude", "Use short sentences.");
     harness.save("codex", "Use long sentences.");
-    const { reply } = await chat();
-    expect(reply).toBe(harness.prompt("claude"));
-    expect(reply).toMatch(/Call me John\.[^]*Use short sentences\./);
-    expect(reply).not.toContain("long");
+    const kind = harness.save("task:quick_lookup", "One word.");
+    harness.save("task:coding", "Show the code.");
+    // From a version of Solum that did not note the rules.
+    new UsageLog(db);
+    db.sqlite.exec("ALTER TABLE model_usage DROP COLUMN rules");
+    const { reply, rules } = await chat();
+    expect(reply).toBe(harness.compose("claude", { task: "quick_lookup" }).prompt);
+    expect(reply).toMatch(/Call me John\.[^]*Use short sentences\.[^]*One word\./);
+    expect(reply).not.toMatch(/long|Show the code/);
+    expect(harness.used(rules!).map(({ scope }) => scope)).toEqual([EVERY_MODEL, "claude", "task:quick_lookup"]);
+    expect(rules!.at(-1)).toBe(kind.id);
+    expect(new UsageLog(db).list().map((call) => [call.model, call.rules])).toEqual([["claude", rules], ["codex", expect.arrayContaining([kind.id])]]);
+    // A model that takes no rules names none.
+    expect(await chat({ modelId: "solum-local" })).not.toHaveProperty("rules");
+    // Solum makes a dashboard itself, whichever model is chosen.
+    for (const modelId of ["claude", "auto"]) {
+      const made = await chat({ modelId, message: "Build a live dashboard for my projects" });
+      expect(made).toMatchObject({ modelUsed: "solum-local", generatedDashboard: {} });
+      expect(made).not.toHaveProperty("rules");
+    }
+    expect(new UsageLog(db).list()).toHaveLength(2);
   });
 
   it("asks nobody when the user's list is empty", async () => {

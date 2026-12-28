@@ -215,6 +215,7 @@ const fixture = (): Bootstrap => ({
   exclusionRules: { excludeApps: ['Diary'], excludeNotifications: { apps: [], keywords: [] } },
   repriseStatus: { enabled: false, capturing: false, stage: 'staged', platform: 'linux', platformSupported: false, nativeBackendAvailable: false, requiredPermissions: [], note: 'Capture is staged', config: { enabled: false, captureScreen: true, captureAudio: false, intervalSeconds: 10 } }, audit: [],
 })
+const conversation = { id: 'c1', title: 'Chat', pinned: false, onDevice: false, createdAt: '', updatedAt: '' }
 const refresh = vi.fn(async () => {})
 beforeEach(() => {
   vi.clearAllMocks()
@@ -303,7 +304,7 @@ describe('desktop workflow preservation', () => {
     expect((screen.getByRole('textbox', { name: 'Message Solum' }) as HTMLTextAreaElement).value).toBe('Remember this idea')
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
     await screen.findByRole('alert')
-    expect(chat).toHaveBeenCalledWith('Remember this idea', undefined, [], false)
+    expect(chat).toHaveBeenCalledWith('Remember this idea', undefined, [], false, undefined)
     expect((screen.getByRole('textbox', { name: 'Message Solum' }) as HTMLTextAreaElement).value).toBe('Remember this idea')
   })
 
@@ -311,7 +312,7 @@ describe('desktop workflow preservation', () => {
     const inspector = document.createElement('aside'); document.body.append(inspector)
     const openInspector = vi.fn()
     const board = { dashboard: { id: 'board-1', title: 'Launch', description: '', widgets: [], createdAt: '', updatedAt: '' }, widgets: [], evaluatedAt: '' }
-    vi.spyOn(api, 'chat').mockResolvedValue({ reply: 'Here is your dashboard', modelUsed: 'solum-local', contextSnippets: ['source note'], evaluatedDashboard: board })
+    vi.spyOn(api, 'chat').mockResolvedValue({ reply: 'Here is your dashboard', modelUsed: 'solum-local', contextSnippets: ['source note'], conversation, evaluatedDashboard: board })
     render(h(HomeView, { data: fixture(), refresh, visible: true, picked: '', defaultModel: 'solum-local', selectModel: vi.fn(), inspector, openInspector }))
     fireEvent.click(screen.getByRole('button', { name: 'Build a live dashboard' }))
     await screen.findByText('Here is your dashboard')
@@ -323,7 +324,7 @@ describe('desktop workflow preservation', () => {
 
   it('uploads dropped files through the unchanged upload API and includes attachments in chat', async () => {
     const upload = vi.spyOn(api, 'upload').mockResolvedValue({ attachment: { id: 'file-1', name: 'notes.txt', kind: 'file', mimeType: 'text/plain', sizeBytes: 5, relativePath: 'files/notes.txt', uploadedAt: '' } })
-    const chat = vi.spyOn(api, 'chat').mockResolvedValue({ reply: 'Noted', modelUsed: 'solum-local', contextSnippets: [] })
+    const chat = vi.spyOn(api, 'chat').mockResolvedValue({ reply: 'Noted', modelUsed: 'solum-local', contextSnippets: [], conversation })
     const { container } = render(h(HomeView, { data: fixture(), refresh, visible: true, picked: '', defaultModel: 'solum-local', selectModel: vi.fn() }))
     const file = new File(['hello'], 'notes.txt', { type: 'text/plain' })
     const dataTransfer = { types: ['Files'], files: [file], items: [] }
@@ -335,7 +336,7 @@ describe('desktop workflow preservation', () => {
     expect(upload).toHaveBeenCalledWith(expect.objectContaining({ name: 'notes.txt', contentBase64: 'aGVsbG8=' }), undefined)
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Read this' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
-    await waitFor(() => expect(chat).toHaveBeenCalledWith('Read this', undefined, ['file-1'], false))
+    await waitFor(() => expect(chat).toHaveBeenCalledWith('Read this', undefined, ['file-1'], false, undefined))
   })
 
   it('filters records and opens a working edit sheet', async () => {
@@ -381,6 +382,69 @@ describe('desktop workflow preservation', () => {
     render(h(ConnectionsView, { data: fixture(), refresh }))
     for (const name of ['Installed Models', 'Messaging Channels', 'External Agents', 'Reprise Import']) expect(screen.getByRole('heading', { name })).toBeTruthy()
     expect(screen.getByText('MCP Connection Config').closest('details')?.open).toBe(false)
+  })
+
+  it('connects an iMessage chat only after the user confirms who is in it', async () => {
+    const data = fixture()
+    const imessage = { id: 'imessage' as const, name: 'iMessage', protocol: 'BlueBubbles Server', available: true, configured: false, enabled: false, docsUrl: '' }
+    data.channels = [imessage, { ...imessage, id: 'slack', name: 'Slack', available: false }]
+    const chat = { id: 'c1', name: 'Me', people: ['me@example.com', '+15550100'] }
+    const chats = vi.spyOn(api, 'channelChats').mockResolvedValue({ chats: [chat, { id: 'c2', name: 'Family', people: ['a@example.com'] }] })
+    const connect = vi.spyOn(api, 'connectChannel').mockResolvedValue({ channel: imessage })
+    const { rerender } = render(h(ConnectionsView, { data, refresh }))
+    const click = async (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
+    expect(screen.getAllByText('Not available yet.')).toHaveLength(1)
+    const password = screen.getByLabelText('Password of BlueBubbles Server') as HTMLInputElement
+    expect(password.type).toBe('password')
+    const fill = async () => { fireEvent.change(password, { target: { value: 'secret' } }); await click('Show chats'); fireEvent.click(screen.getByRole('radio', { name: /^Me/ })) }
+    await fill()
+    const login = { url: 'http://127.0.0.1:1234', password: 'secret' }
+    expect(chats).toHaveBeenCalledWith('imessage', login)
+    const group = screen.getByRole('group', { name: 'Connect this chat?' })
+    for (const address of chat.people) expect(within(group).getByText(address)).toBeTruthy()
+    // Another server has other chats.
+    fireEvent.change(screen.getByLabelText('Address of BlueBubbles Server'), { target: { value: 'http://127.0.0.1:1234 ' } })
+    expect(screen.queryByRole('radio')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Yes, connect' })).toBeNull()
+    await fill()
+    fireEvent.change(screen.getByLabelText('Answer only messages that start with (optional)'), { target: { value: 'Solum, 솔룸,' } })
+    expect(connect).not.toHaveBeenCalled()
+    await click('Yes, connect')
+    expect(connect).toHaveBeenCalledExactlyOnceWith('imessage', login, chat, ['Solum', '솔룸'])
+
+    const connected = { ...imessage, configured: true, enabled: true, chat: { name: 'Me', people: chat.people, names: ['Solum'] }, problem: 'It cannot be reached.' }
+    const update = vi.spyOn(api, 'switchChannel').mockResolvedValue({ channel: imessage })
+    const disconnect = vi.spyOn(api, 'disconnectChannel').mockResolvedValue({ disconnected: 'imessage' })
+    rerender(h(ConnectionsView, { data: { ...data, channels: [connected] }, refresh }))
+    expect(screen.getByRole('alert').textContent).toBe('It cannot be reached.')
+    await act(async () => { fireEvent.click(screen.getByRole('switch', { name: 'Answer in iMessage' })) })
+    expect(update).toHaveBeenCalledWith('imessage', false)
+    await click('Disconnect iMessage'); expect(disconnect).not.toHaveBeenCalled(); await click('Disconnect')
+    expect(disconnect).toHaveBeenCalledExactlyOnceWith('imessage')
+  })
+
+  it('checks an external MCP server and shows its tools without calling any', async () => {
+    const check = vi.spyOn(api, 'checkMcp').mockResolvedValue({ check: {
+      ok: true, endpoint: 'http://127.0.0.1:47821/mcp', latencyMs: 12, protocolVersion: '2025-06-18',
+      server: { name: 'Grok Bot VM', version: '1.2.0' }, capabilities: { tools: {} },
+      tools: [{ name: 'vm_health', description: 'Check the VM' }],
+    } })
+    render(h(ConnectionsView, { data: fixture(), refresh }))
+    expect(screen.getByRole('heading', { name: 'Check an MCP server' })).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('MCP server URL'), { target: { value: ' /mcp-check ' } })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Check connection' })) })
+    expect(check).toHaveBeenCalledWith('/mcp-check')
+    expect(screen.getByText('Connected')).toBeTruthy()
+    expect(screen.getByText(/Server: Grok Bot VM 1\.2\.0/)).toBeTruthy()
+    expect(screen.getByText(/Latency: 12 ms/)).toBeTruthy()
+    const details = screen.getByText('Tools: 1').closest('details')!
+    expect(details.open).toBe(false)
+    expect(within(details).getByText('vm_health')).toBeTruthy()
+    check.mockResolvedValue({ check: { ok: false, endpoint: 'http://127.0.0.1:9/mcp', latencyMs: 3, error: 'Could not reach the server.' } })
+    fireEvent.change(screen.getByLabelText('MCP server URL'), { target: { value: 'http://127.0.0.1:9/mcp' } })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Check connection' })) })
+    expect(screen.getByText('Unreachable')).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toBe('Could not reach the server.')
   })
 
   it('keeps the security test and exclusion editor functional with a closed audit log', async () => {

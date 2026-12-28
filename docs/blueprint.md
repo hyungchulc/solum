@@ -78,7 +78,7 @@ solum/
 
 ### 3.3 One Database (`packages/core/src/db/oneDb.ts`)
 - Uses Node 24's built-in `node:sqlite` (`DatabaseSync`) in WAL mode—zero native C++ build friction across macOS, Linux, and Windows.
-- Tables: `records`, `attachments`, `dashboards`, `scheduler_jobs`, `scheduler_runs`, `security_audit`, `settings`.
+- Tables: `records`, `attachments`, `record_changes`, `trash`, `dashboards`, `scheduler_jobs`, `scheduler_runs`, `security_audit`, `settings`.
 - Declarative live dashboards store widget definitions (`kpi`, `status_bar`, `record_list`, `timeline`) evaluated dynamically against One-DB queries.
 
 ### 3.3.0 Record search (`packages/core/src/db/recordSearch.ts`)
@@ -93,6 +93,12 @@ solum/
 - A bookmarked capture is never removed by age, and neither is one with a status other than inbox or archived. Each batch checks that in the same step as it removes, so a bookmark set meanwhile counts.
 - Removing a capture takes its files, its index entries and its saved search hits with it, and the space goes back to the disk. A file that cannot be removed is remembered and tried again. The page that an import made for it in memory stays, because pages follow the memory's own rules.
 
+### 3.3.0 Trash and history (`packages/core/src/db/recordTrash.ts`)
+- Deleting a record moves it, with its attachments, bookmark and history, into one row of `trash`. It is no longer in `records`, so no list, search, dashboard or cleanup has to leave it out. Its files stay until it is removed for good.
+- Removing for good, one record or all of the trash, asks in the app first and is audited as `delete_record`. "Empty Trash" removes only what the list held when the user saw it.
+- `advanced.trashRetentionDays` empties old trash every night. It is 0 at first, which keeps everything. Captures in the trash follow `dataRetentionDays` as well, by when they were taken, with the same rule as in One DB: one that was bookmarked or in use when it was deleted is left to `trashRetentionDays`.
+- `record_changes` keeps what the changed fields were before each change by the user, 200 per record. Going back to an earlier version is a change too. What an import does to its own captures is not noted, because that would keep every reading of a screen.
+
 ### 3.3.1 Settings (`packages/core/src/settings/settings.ts`)
 - Every setting has a type, a default and a check in one place. Each changed setting is a row of the `settings` table, named like `appearance.theme`. Reads go to the database, so a change applies at once in every process on the workspace.
 - `STAGED_SETTINGS` names the settings that nothing obeys yet. The daemon refuses to save them, and the UI should show them as not available. The change that makes a setting work takes it off the list.
@@ -101,6 +107,8 @@ solum/
 
 ### 3.3.2 System harness (`packages/core/src/models/harness.ts`)
 - Every call to a model that writes answers starts with Solum's own rules, then the user's rules for every model, then the user's rules for that model. Among the user's rules the later ones win. None of them changes Solum's own, such as that notes are data. Solum Local does not write answers, so no rules apply to it.
+- Rules can also be for a kind of message, such as `task:coding`. They come after the rules for the model, and `task:local_private` comes last. The kind is what the router takes a message for.
+- An answer and its row in `model_usage` name the versions of the user's rules that the model got. Those are the user's rules only: Solum's own text can change with a release and has no version here. An answer that Solum wrote itself names none. A question about records makes two calls, one that plans the search and one that answers. Each has its own row, and the answer names the rules of the second.
 - Each save is a version. Going back saves the old text as a new version. The preview is the exact text the model gets.
 - Rules are the user's own. No MCP tool can change them.
 
@@ -146,8 +154,13 @@ A connected Agent Memory Forest and a plugin with its own `search` keep their ow
 - Built-in job handlers:
   - `nightly_maintenance`: Summarizes recent daily notes into MTM/LTM proposals, deduplicates stale records, records maintenance metrics.
   - `retrieval_eval`: Runs structured retrieval test cases against the active `MemoryHub` and computes Top-1, Top-3, and Hit@5 accuracy.
-  - `answer_eval`: Checks groundedness and provenance-gate compliance on benchmark prompts.
+  - `answer_eval`: Checks whether an answer cites stored evidence, and that untrusted sources cannot write. Solum Local puts these answers together, so no model and none of the user's rules are tested.
   - `brief`: Generates daily status digest from One DB + Memory.
+
+### 3.5.1 Notices (`packages/core/src/notices.ts`)
+- A failed job, an eval below the user's mark, a memory page that waits for approval, and the budget at its warning mark or limit. They are worked out from the last runs, the proposals and the budget each time, so nothing has to be written when something happens, one thing is one notice, and it goes away when it is over.
+- `notices_seen` holds only the ids that the user has seen. One is forgotten 90 days after Solum looked and it was not there. What could not be looked at, such as a memory that is away, is not over. While the scheduler is paused, jobs are no notice. The user's own proposals never are. Every memory is asked, also those that are not in use, and one that does not answer is named as not looked at.
+- The app asks once a minute and shows a bell with a count, and a small message for what came up while it is open. Notices of the operating system are not there yet.
 
 ### 3.6 Reprise Absorption (`packages/core/src/reprise/`)
 - `migrateRepriseDatabase(sourcePath, oneDb, memoryHub, ingestFilter)`: Reads existing Reprise SQLite or JSONL capture exports, applies `excludeApps` filtering, tags provenance as `ocr`, and imports into One-DB + active memory search index.
@@ -159,7 +172,7 @@ A connected Agent Memory Forest and a plugin with its own `search` keep their ow
 - All mutating MCP calls pass through the Provenance Execution Gate.
 
 ### 3.8 External Agent Services & Channels (`packages/core/src/adapters/`)
-- Channels: `TelegramAdapter`, `SlackAdapter`, `WhatsAppAdapter`, `iMessageAdapter` (public API configs + clean adapter contract).
+- Channels: `ChannelRuntime` answers in one confirmed chat of a messenger. `BlueBubbles` (iMessage) is the first `ChannelConnector`; see `docs/channels.md`.
 - Agent Services:
   - `GrokBotAdapter`: Auto-generates MCP server connection config for Grok Bot + optional Tailscale SSH VM bridge config.
   - `MetaMuseAdapter`: Personal AI agent bridge interface.

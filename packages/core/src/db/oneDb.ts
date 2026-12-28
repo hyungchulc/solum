@@ -13,6 +13,7 @@ import type {
   RecordStatus,
   RecordType,
 } from "../types.js";
+import { noteBookmark, noteEdit, TRASH_SCHEMA } from "./recordTrash.js";
 
 export interface OneDbOptions {
   /** Holds the database and the uploads directory. Created when missing. */
@@ -210,12 +211,43 @@ CREATE TABLE IF NOT EXISTS security_audit (
   summary TEXT,
   checked_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS channel_connections (
+  channel TEXT PRIMARY KEY,
+  id TEXT NOT NULL,
+  consent TEXT NOT NULL,
+  enabled INTEGER NOT NULL,
+  since INTEGER NOT NULL,
+  cursor TEXT NOT NULL,
+  url TEXT NOT NULL,
+  chat TEXT NOT NULL,
+  names TEXT NOT NULL
+);
+-- Which messages of a connected chat were answered. Holds none of their text.
+CREATE TABLE IF NOT EXISTS channel_messages (
+  channel TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  received_at TEXT NOT NULL,
+  state TEXT NOT NULL,
+  PRIMARY KEY (channel, message_id)
+);
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
 `;
+
+/** For a table that earlier versions of Solum made without it. */
+export function addColumn({ sqlite }: OneDb, table: string, column: string, type: string) {
+  const has = () => sqlite.prepare("SELECT 1 FROM pragma_table_info(?) WHERE name = ?").get(table, column);
+  if (has()) return;
+  try {
+    sqlite.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+  } catch (error) {
+    // Another process on the workspace can have added it in between.
+    if (!has()) throw error;
+  }
+}
 
 const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
 
@@ -324,7 +356,7 @@ export class OneDb {
       // The timeout comes first: switching to WAL needs a lock that another starting process may hold.
       "PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
     );
-    this.sqlite.exec(SCHEMA);
+    this.sqlite.exec(SCHEMA + TRASH_SCHEMA);
   }
 
   close(): void {
@@ -375,7 +407,8 @@ export class OneDb {
     return this.hydrate(rows);
   }
 
-  updateRecord(id: string, patch: UpdateRecordInput): OneDbRecord | null {
+  /** With an `actor`, the history of the record keeps what it was like before. Solum's own upkeep, such as an import that goes on, names none. */
+  updateRecord(id: string, patch: UpdateRecordInput, actor?: string): OneDbRecord | null {
     const columns: [string, SQLInputValue | undefined][] = [
       ["type", patch.type],
       ["title", patch.title],
@@ -390,16 +423,27 @@ export class OneDb {
       ["updated_at", new Date().toISOString()],
     ];
     const set = columns.filter((entry): entry is [string, SQLInputValue] => entry[1] !== undefined);
-    this.sqlite
+    const write = () => this.sqlite
       .prepare(`UPDATE records SET ${set.map(([name]) => `${name} = ?`).join(", ")} WHERE id = ?`)
       .run(...set.map(([, value]) => value), id);
+    if (actor === undefined) write();
+    else {
+      this.transaction(() => {
+        noteEdit(this.sqlite, id, actor, set);
+        write();
+      });
+    }
     return this.getRecord(id);
   }
 
   /** A bookmark keeps a capture from being removed when it gets old. Returns null when there is no such record. */
-  setBookmark(id: string, bookmarked: boolean): OneDbRecord | null {
-    if (bookmarked) this.sqlite.prepare("INSERT OR IGNORE INTO bookmarks SELECT id, ? FROM records WHERE id = ?").run(new Date().toISOString(), id);
-    else this.sqlite.prepare("DELETE FROM bookmarks WHERE record_id = ?").run(id);
+  setBookmark(id: string, bookmarked: boolean, actor = "solum"): OneDbRecord | null {
+    this.transaction(() => {
+      const { changes } = bookmarked
+        ? this.sqlite.prepare("INSERT OR IGNORE INTO bookmarks SELECT id, ? FROM records WHERE id = ?").run(new Date().toISOString(), id)
+        : this.sqlite.prepare("DELETE FROM bookmarks WHERE record_id = ?").run(id);
+      if (changes) noteBookmark(this.sqlite, id, actor, bookmarked);
+    });
     return this.getRecord(id);
   }
 
@@ -419,7 +463,7 @@ export class OneDb {
     return left;
   }
 
-  /** Also deletes the record's attachments, including their files. */
+  /** For good, with its attachments and their files. `RecordTrash.put` is what a user's delete does. */
   deleteRecord(id: string): boolean {
     const deleted = this.sqlite.prepare("DELETE FROM records WHERE id = ?").run(id).changes > 0;
     if (deleted) this.removeDeletedFiles();

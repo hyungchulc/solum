@@ -1,0 +1,186 @@
+import { access, constants, stat } from "node:fs/promises";
+import { createServer } from "node:net";
+import { homedir } from "node:os";
+import { isAbsolute, join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { checkSignIn, checkLocalEmbeddingInventory, DEFAULT_SOLUM_SETTINGS, detectAvailableModels, mergeSettings, readManifest, type SolumSettings } from "@solum/core";
+
+export interface DoctorCheck { id: string; status: "pass" | "warn" | "fail"; message: string }
+export interface DoctorReport { version: 1; checks: DoctorCheck[]; workspace?: string }
+export interface DoctorOptions { workspaceDir?: string; port?: number; full?: boolean }
+const row = (id: string, status: DoctorCheck["status"], message: string): DoctorCheck => ({ id, status, message });
+const missing = (error: unknown) => (error as NodeJS.ErrnoException)?.code === "ENOENT";
+
+async function directory(dir: string, writable: boolean): Promise<boolean> {
+  try {
+    if (!isAbsolute(dir) || !(await stat(dir)).isDirectory()) return false;
+    await access(dir, constants.R_OK | constants.X_OK | (writable ? constants.W_OK : 0));
+    return true;
+  } catch { return false; }
+}
+
+/** These are the only persisted keys this report reads; no records, channel credentials or notes. */
+const keys = ["models.defaultProvider", "models.routingMode", "models.taskOverrides", "memory.activeSystem", "memory.embeddingModel", "scheduler.enabled", "scheduler.timeZone", "memory.connectedDirs", "memory.plugins"] as const;
+type Key = typeof keys[number];
+interface Config { settings: SolumSettings; connected: Record<string, string>; plugins: Record<string, string> }
+const freshConfig = (): Config => ({ settings: structuredClone(DEFAULT_SOLUM_SETTINGS), connected: {}, plugins: {} });
+function paths(value: unknown): Record<string, string> {
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.values(value).some((path) => typeof path !== "string")) throw new TypeError("Invalid paths");
+  return value as Record<string, string>;
+}
+
+async function database(workspace: string, checks: DoctorCheck[]): Promise<Config | null> {
+  const dbPath = join(workspace, "solum.db");
+  try {
+    if (!(await stat(dbPath)).isFile()) throw new Error("Not a file");
+  } catch (error) {
+    if (missing(error)) { checks.push(row("database", "warn", "Database not initialized. Start Solum once to create it.")); return freshConfig(); }
+    checks.push(row("database", "fail", "Cannot access the database file. Check the workspace location and permissions.")); return null;
+  }
+  // OneDb's constructor repairs modes and initializes tables. A diagnostic must observe, not repair, those conditions.
+  if (process.platform === "win32") checks.push(row("database.permissions", "warn", "POSIX file modes are unavailable. Check the database access controls manually."));
+  else {
+    try {
+      const modes = await Promise.all([dbPath, dbPath + "-wal", dbPath + "-shm"].map(async (file) => {
+        try { return (await stat(file)).mode; } catch (error) { if (missing(error) && file !== dbPath) return 0; throw error; }
+      }));
+      checks.push(modes.some((mode) => mode & 0o077)
+        ? row("database.permissions", "fail", "Database or SQLite sidecar is accessible to other accounts. Restrict access before storing private data.")
+        : row("database.permissions", "pass", "Database and existing SQLite sidecars have private file modes."));
+    } catch { checks.push(row("database.permissions", "fail", "Could not verify database file modes. Check file permissions.")); }
+  }
+  let db: DatabaseSync | undefined;
+  try {
+    await access(dbPath, constants.R_OK | constants.W_OK);
+    db = new DatabaseSync(dbPath, { readOnly: true });
+    db.exec("PRAGMA busy_timeout=1500; PRAGMA query_only=ON");
+    const config = freshConfig();
+    const entries = db.prepare(`SELECT key, value FROM settings WHERE key IN (${keys.map(() => "?").join(",")})`).all(...keys);
+    for (const entry of entries) {
+      const key = entry.key as Key;
+      try {
+        const value: unknown = JSON.parse(entry.value as string);
+        if (key === "memory.connectedDirs") config.connected = paths(value);
+        else if (key === "memory.plugins") config.plugins = paths(value);
+        else {
+          const [section, field] = key.split(".");
+          config.settings = mergeSettings(config.settings, { [section]: { [field]: value } });
+        }
+      } catch {
+        const registry = key === "memory.connectedDirs" || key === "memory.plugins";
+        checks.push(row(`config.${key}`, registry ? "fail" : "warn", registry
+          ? "Stored memory registry cannot be read; its configured folders cannot be checked. Review Memory settings."
+          : "Stored setting is not understood by this version. The default is used for remaining checks."));
+      }
+    }
+    checks.push(row("database", "pass", "Database is readable; diagnostic settings were inspected."));
+    return config;
+  } catch { checks.push(row("database", "fail", "Database or diagnostic settings could not be read. Check permissions, locks and compatibility.")); return null; }
+  finally { db?.close(); }
+}
+
+async function portCheck(port: number): Promise<DoctorCheck> {
+  if (!Number.isInteger(port) || port < 0 || port > 65535) return row("port", "fail", "Invalid daemon port. Choose a port between 1 and 65535.");
+  return new Promise((done) => {
+    const server = createServer();
+    server.once("error", (error: NodeJS.ErrnoException) => done(error.code === "EADDRINUSE"
+      ? row("port", "warn", "Loopback port is occupied; Solum may already be running. Verify the daemon or choose another port.")
+      : row("port", "fail", "Could not bind the loopback port. Check networking permissions.")));
+    server.listen(port, "127.0.0.1", () => server.close(() => done(row("port", "pass", "Loopback port is available."))));
+  });
+}
+
+async function modelChecks(config: Config | null): Promise<DoctorCheck[]> {
+  const models = await detectAvailableModels({ includeOllama: false });
+  const required = new Set([config?.settings.models.defaultProvider, ...Object.values(config?.settings.models.taskOverrides ?? {})]);
+  return Promise.all(models.filter((model) => model.kind === "cli").map(async (model) => {
+    const id = `cli.${model.id}`;
+    const severity = required.has(model.id) ? "fail" : "warn";
+    if (!model.available) return row(id, severity, "CLI is unavailable or not supported. Install a supported CLI if you intend to use it.");
+    const auth = await checkSignIn(model.id, { timeoutMs: 5000 }).catch(() => null);
+    return auth?.signedIn === true ? row(id, "pass", "CLI reported a signed-in account.")
+      : row(id, auth?.signedIn === false ? severity : "warn", auth?.signedIn === false
+        ? "CLI is not signed in. Sign in through its own terminal command."
+        : "CLI could not confirm sign-in. Check its version and status in your terminal.");
+  }));
+}
+
+async function memoryChecks(config: Config): Promise<DoctorCheck[]> {
+  const checks: DoctorCheck[] = [];
+  for (const kind of ["memory-forest", "llm-wiki"]) {
+    const dir = config.connected[kind];
+    if (dir !== undefined) checks.push(await directory(dir, true)
+      ? row(`memory.${kind}`, "pass", "Connected directory is readable and writable; adapter contents were not inspected.")
+      : row(`memory.${kind}`, config.settings.memory.activeSystem===kind ? "fail" : "warn", "Connected memory folder is unavailable or not writable. Reconnect its drive or check permissions."));
+  }
+  let i = 0;
+  for (const [id, dir] of Object.entries(config.plugins)) {
+    const key = `memory.plugin.${++i}`;
+    try {
+      if (!await directory(dir, false)) throw new Error("Unavailable");
+      const manifestInfo = await stat(join(dir, "solum-memory.json"));
+      if (!manifestInfo.isFile() || manifestInfo.size > 65536) throw new Error("Invalid manifest");
+      const manifest = await readManifest(dir);
+      if (manifest.id !== id || !(await stat(manifest.mainPath)).isFile()) throw new Error("Invalid plugin");
+      checks.push(row(key, "warn", "Plugin manifest and entry file are reachable. Runtime health is unchecked; open Memory to check the adapter."));
+    } catch { checks.push(row(key, "fail", "Registered plugin folder, manifest or entry file is unavailable or invalid. Check it in Memory settings.")); }
+  }
+  const active = config.settings.memory.activeSystem;
+  if (active.startsWith("custom:") && !Object.hasOwn(config.plugins, active.slice(7))) checks.push(row("memory.active", "fail", "The selected memory plugin is not registered. Reconnect it or select another backend."));
+  if (!checks.length) checks.push(row("memory", "pass", "Built-in memory selected; no external folders or plugins to check."));
+  return checks;
+}
+
+/** Only a loopback model inventory is queried; no inference, embedding requests, redirects or external hosts. */
+async function embeddingCheck(model: string): Promise<DoctorCheck> {
+  if (!model) return row("embedding", "pass", "Optional embedding model is not configured.");
+  const result = await checkLocalEmbeddingInventory(model);
+  if (result === "local") return row("embedding", "pass", "Configured local model is in the Ollama inventory; embedding capability was not exercised.");
+  if (result === "remote-host") return row("embedding", "fail", "Configured Ollama host is not a local unauthenticated endpoint. No request was made.");
+  if (result === "missing-or-remote") return row("embedding", "fail", "Configured model is missing or remote. Install a local embedding model or disable embeddings.");
+  return row("embedding", "fail", "Local Ollama inventory unavailable. Start Ollama or disable embeddings.");
+}
+
+export async function diagnose(options: DoctorOptions = {}): Promise<DoctorReport> {
+  const workspace = resolve(options.workspaceDir || process.env.SOLUM_WORKSPACE_DIR || join(homedir(), ".solum"));
+  const port = options.port ?? Number(process.env.SOLUM_PORT || 47821);
+  const checks: DoctorCheck[] = [];
+  const [major, minor] = process.versions.node.split(".").map(Number);
+  checks.push(major > 22 || (major === 22 && minor >= 13)
+    ? row("node", "pass", "Node meets the minimum version (22.13).") : row("node", "fail", "Install Node 22.13 or newer."));
+  const workspaceOk = await directory(workspace, true);
+  let workspaceMissing = false;
+  if (!workspaceOk) {
+    try { await stat(workspace); } catch (error) { workspaceMissing = missing(error); }
+  }
+  checks.push(workspaceOk ? row("workspace", "pass", "Workspace directory is readable and writable.")
+    : workspaceMissing ? row("workspace", "warn", "Workspace has not been initialized. Start Solum once to create it.")
+    : row("workspace", "fail", "Workspace exists but is inaccessible, not a directory, or not writable. Check its location and permissions."));
+  if (workspaceOk && process.platform !== "win32") {
+    try {
+      checks.push((await stat(workspace)).mode & 0o077
+        ? row("workspace.permissions", "warn", "Workspace directory permits access by other accounts. Restrict it to your user.")
+        : row("workspace.permissions", "pass", "Workspace directory has private file modes."));
+    } catch { checks.push(row("workspace.permissions", "fail", "Workspace permissions could not be verified.")); }
+  }
+  const config = workspaceOk ? await database(workspace, checks) : workspaceMissing ? freshConfig() : null;
+  checks.push(await portCheck(port));
+  checks.push(...await modelChecks(config));
+  if (config) {
+    if (checks.some(({id,status}) => status === "fail" && (id === "config.memory.connectedDirs" || id === "config.memory.plugins"))) {
+      checks.push(row("memory", "warn", "Memory registry is incomplete; only known configured folders can be checked."));
+    }
+    checks.push(...(await memoryChecks(config)).filter(check => check.id !== "memory" || !checks.some(({id}) => id === "memory")));
+    const scheduler = config.settings.scheduler;
+    checks.push(row("scheduler", scheduler.enabled ? "pass" : "warn", scheduler.enabled
+      ? (scheduler.timeZone ? "Scheduler enabled with a valid configured time zone." : "Scheduler enabled using the computer's time zone.")
+      : "Scheduler is paused; scheduled jobs will not run."));
+    checks.push(await embeddingCheck(config.settings.memory.embeddingModel));
+  } else checks.push(row("config", "warn", "Workspace settings could not be checked, so memory, scheduler and embedding checks were skipped."));
+  return { version: 1, checks, ...(options.full ? { workspace } : {}) };
+}
+
+export function doctorExitCode(report: DoctorReport): number { return report.checks.some(({ status }) => status === "fail") ? 1 : 0; }
+export function formatDoctorReport(report: DoctorReport): string {
+  return [...(report.workspace ? [`Workspace: ${JSON.stringify(report.workspace)}`] : []), ...report.checks.map(({ id, status, message }) => `${status.toUpperCase().padEnd(4)} ${id}: ${message}`)].join("\n");
+}

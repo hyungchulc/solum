@@ -296,11 +296,17 @@ export interface ChannelAdapterInfo {
   id: "telegram" | "slack" | "whatsapp" | "imessage";
   name: string;
   protocol: string;
+  /** Whether this version of Solum can use it. */
+  available: boolean;
   configured: boolean;
   enabled: boolean;
+  /** The one chat that Solum answers in. */
+  chat?: { name: string; people: string[]; names: string[] };
+  /** Why the last check or answer failed. */
+  problem?: string;
+  /** When Solum last read the chat without a problem. */
+  checkedAt?: string;
   docsUrl: string;
-  requiredConfig: string[];
-  statusNote: string;
 }
 
 export interface AgentServiceInfo {
@@ -345,6 +351,8 @@ export interface SolumSettings {
     globalShortcut: string;
     quickCaptureShortcut: string;
     language: LanguagePreference;
+    /** A small message in the app when something new needs the user. The bell counts them either way. */
+    noticePopups: boolean;
   };
   appearance: {
     theme: ThemePreference; accent: AccentPreference; density: DensityMode;
@@ -365,13 +373,15 @@ export interface SolumSettings {
   };
   connections: {
     mcpServerEnabled: boolean; mcpHttpEnabled: boolean; repriseCaptureEnabled: boolean;
-    captureIntervalSec: number; tailscaleBridgeEnabled: boolean; enabledChannels: string[];
+    captureIntervalSec: number; tailscaleBridgeEnabled: boolean;
   };
   scheduler: {
     /** Off pauses every job. Each one can still be run by hand. */
     enabled: boolean;
     /** Such as Asia/Seoul. Empty means the zone of this computer. */
     timeZone: string;
+    /** A memory eval with a lower score than this is a notice. 0 means none is. */
+    evalAlertPct: number;
   };
   privacy: {
     gateStrictness: GateStrictness; flagSuspiciousDirectives: boolean; auditAllDecisions: boolean;
@@ -385,6 +395,8 @@ export interface SolumSettings {
     daemonPort: number; logLevel: "error" | "warn" | "info" | "debug";
     /** Captures older than this are removed every night. 0 keeps them all. */
     dataRetentionDays: number;
+    /** Records that have been in the trash for longer are removed for good every night. 0 keeps them all. */
+    trashRetentionDays: number;
     developerMode: boolean;
   };
 }

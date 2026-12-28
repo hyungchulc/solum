@@ -146,6 +146,7 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings,
         <Group title={t('Preferences')}>
           {field('general', 'language', 'Language', LANGUAGE_OPTIONS.map(option => ({ value: option.value, label: option.label[locale] })), 'Uses the first supported system language; otherwise English.')}
           {field('general', 'defaultLandingView', 'Default landing view', options(['Home', 'One DB', 'Memory', 'Scheduler', 'Connections', 'Security'].map(value => [value, value as MessageKey])), 'Saved for the next workspace launch.')}
+          {field('general', 'noticePopups', 'Show new notices as they come', undefined, 'The bell at the top counts them either way.')}
         </Group>
         <Group title={t('Startup')} >
           {field('general', 'launchAtLogin', 'Launch at login')}
@@ -208,11 +209,11 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings,
           {field('connections','repriseCaptureEnabled','Reprise capture enabled',undefined,'Native capture is staged; nothing is recorded in this build.')}
           {field('connections','captureIntervalSec','Capture interval (sec)')}{field('connections','tailscaleBridgeEnabled','Tailscale VM bridge')}
         </Group>
-        <Group title={t('Channel adapters')}>{data.channels.map(channel => <Row key={channel.id} label={channel.name} hint={t('Not available yet.')}><button type="button" disabled={STAGED_SETTINGS.has('connections.enabledChannels')} role="switch" className="mac-switch" aria-label={channel.name} aria-checked={settings.connections.enabledChannels.includes(channel.id)} onClick={() => change('connections','enabledChannels',settings.connections.enabledChannels.includes(channel.id) ? settings.connections.enabledChannels.filter(id=>id!==channel.id) : [...settings.connections.enabledChannels,channel.id])}><span/></button></Row>)}</Group>
       </>
       case 'scheduler': return <Group title={t('Automation policy')} hint={t('Each job has its own switch in the Scheduler view.')}>
         {field('scheduler','enabled','Unified scheduler enabled',undefined,'Off pauses every job. You can still run one yourself.')}
         {field('scheduler','timeZone','Time zone',undefined,'Such as Asia/Seoul. Empty uses the zone of this computer.')}
+        {field('scheduler','evalAlertPct','Tell me when an evaluation scores below (%)',undefined,'By top 1 for retrieval and grounded answers for answers. 0 turns it off.')}
       </Group>
       case 'privacy': return <>
         <Group title={t('Execution policy')} hint={t('Structural provenance always controls execution. External content and agents cannot gain execution authority by changing these preferences.')}>
@@ -230,7 +231,8 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings,
       case 'advanced': return <>
         <Group title={t('Local daemon')}>
           {field('advanced','daemonPort','Daemon port')}{field('advanced','logLevel','Log level',options([['error','Error'],['warn','Warning'],['info','Info'],['debug','Debug']]))}
-          {field('advanced','dataRetentionDays','Keep captures for (days)',undefined,'Older ones are deleted every night, except bookmarked ones and those in use. 0 keeps them all.')}{field('advanced','developerMode','Developer mode')}
+          {field('advanced','dataRetentionDays','Keep captures for (days)',undefined,'Older ones are deleted every night, except bookmarked ones and those in use. 0 keeps them all.')}
+          {field('advanced','trashRetentionDays','Keep the trash for (days)',undefined,'Records that have been in the trash for longer are removed for good every night. 0 keeps them all. Captures in the trash also go when they are older than captures are kept.')}{field('advanced','developerMode','Developer mode')}
         </Group>
         <Group title={t('Storage of captures')}><StoragePanel removed={onData}/></Group>
         <Group title={t('Restore defaults')}><Row label={t('Reset all settings')}><button type="button" className="btn danger" onClick={() => setReset('all')}>{t('Reset all settings')}</button></Row></Group>
