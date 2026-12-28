@@ -555,6 +555,8 @@ export const ko = {
   "Rules for a kind of message win over those for a model. Solum guesses the kind from the words of the message, whichever model answers.": "메시지 종류별 규칙은 모델별 규칙보다 우선합니다. 어떤 모델이 답하든 Solum이 메시지의 단어를 보고 종류를 추측합니다.",
   "Kind of message to preview": "미리 볼 메시지 종류",
   "Any kind": "모든 종류",
+  "Solum Local looks only at your message, not at the chat before it.": "Solum Local은 이전 대화를 보지 않고 이번 메시지만 봅니다.",
+  "Opening chat…": "채팅을 여는 중…",
   "Messaging Channels": "메시지 채널",
   "Month": "월",
   "Move to {status}": "{status}(으)로 이동",

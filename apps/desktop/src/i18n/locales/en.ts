@@ -553,6 +553,8 @@ export const en = {
   "Rules for a kind of message win over those for a model. Solum guesses the kind from the words of the message, whichever model answers.": "Rules for a kind of message win over those for a model. Solum guesses the kind from the words of the message, whichever model answers.",
   "Kind of message to preview": "Kind of message to preview",
   "Any kind": "Any kind",
+  "Solum Local looks only at your message, not at the chat before it.": "Solum Local looks only at your message, not at the chat before it.",
+  "Opening chat…": "Opening chat…",
   "Messaging Channels": "Messaging Channels",
   "Month": "Month",
   "Move to {status}": "Move to {status}",

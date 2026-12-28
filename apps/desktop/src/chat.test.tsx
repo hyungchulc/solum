@@ -88,6 +88,52 @@ describe('Chats',()=>{
     expect(list).toHaveBeenCalled()
   })
 
+  it('goes by the newest wish when a chat opens slowly',async()=>{
+    vi.spyOn(api,'conversations').mockResolvedValue({conversations:[chat('a'),chat('b')]})
+    const waiting:Record<string,()=>void> = {}
+    vi.spyOn(api,'conversation').mockImplementation(id=>new Promise((resolve,reject)=>{
+      waiting[id] = ()=>id==='gone'?reject(new Error('Gone')):resolve({conversation:chat(id,{modelId:'claude'}),turns:[turn('From '+id,{reply:'ok'})]})
+    }))
+    const send = vi.spyOn(api,'chat').mockResolvedValue({reply:'Answer',modelUsed:'claude',contextSnippets:[],conversation:chat('new')})
+    const selectModel = vi.fn()
+    render(<HomeView {...props} selectModel={selectModel}/>)
+    const box = () => screen.getByRole('textbox',{name:'Message Solum'}) as HTMLTextAreaElement
+    const onDevice = () => screen.getByRole('checkbox',{name:'Only on this computer'}) as HTMLInputElement
+    const pick = async(id:string) => { const row = await screen.findByRole('button',{name:new RegExp('^Chat '+id)}); await act(async()=>{ fireEvent.click(row) }) }
+    fireEvent.click(onDevice()); fireEvent.change(box(),{target:{value:'My draft'}})
+    await click('Chats'); await pick('a')
+    // Nothing goes out while it is not clear which chat it belongs to.
+    expect((screen.getByRole('button',{name:'Send message'}) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.keyDown(box(),{key:'Enter'}); expect(send).not.toHaveBeenCalled()
+    await click('New chat'); selectModel.mockClear()
+    await act(async()=>waiting.a!())
+    expect(screen.queryByText('From a')).toBeNull()
+    expect(selectModel).not.toHaveBeenCalled()
+    expect([box().value,onDevice().checked]).toEqual(['My draft',true])
+    // The first of two arrives last, with the list closed and opened in between.
+    await pick('a'); await pick('b'); await click('Close'); await click('Chats')
+    await act(async()=>waiting.b!()); await act(async()=>waiting.a!())
+    expect(screen.getByText('From b')).toBeTruthy()
+    expect(screen.queryByText('From a')).toBeNull()
+    // The draft was meant for this computer, so it stays that way in a chat that was not.
+    expect([box().value,onDevice().checked]).toEqual(['My draft',true])
+    await click('Send message')
+    expect(send).toHaveBeenCalledExactlyOnceWith('My draft',undefined,[],true,'b')
+  })
+
+  it('says so when a chat cannot be opened, and that Solum Local sees one message only',async()=>{
+    vi.spyOn(api,'conversations').mockResolvedValue({conversations:[chat('a')]})
+    const get = vi.spyOn(api,'conversation').mockRejectedValueOnce(new Error('Chat not found.')).mockResolvedValue({conversation:chat('a'),turns:[turn('Hello',{reply:'ok'})]})
+    const {rerender} = render(<HomeView {...props} selectModel={vi.fn()}/>)
+    await click('Chats'); fireEvent.click(await screen.findByRole('button',{name:/^Chat a/}))
+    expect((await screen.findByRole('alert')).textContent).toBe('Chat not found.')
+    fireEvent.click(screen.getByRole('button',{name:/^Chat a/}))
+    await screen.findByText('Hello')
+    expect(get).toHaveBeenCalledTimes(2); expect(screen.queryByRole('alert')).toBeNull()
+    rerender(<HomeView {...props} defaultModel="solum-local" selectModel={vi.fn()}/>)
+    expect(screen.getByText('Solum Local looks only at your message, not at the chat before it.')).toBeTruthy()
+  })
+
   it('searches, pins, renames, and deletes only after a second step',async()=>{
     const list = vi.spyOn(api,'conversations').mockResolvedValue({conversations:[chat('a'),chat('b',{pinned:true})]})
     const update = vi.spyOn(api,'updateConversation').mockImplementation(async(id,patch)=>({conversation:chat(id,patch)}))
