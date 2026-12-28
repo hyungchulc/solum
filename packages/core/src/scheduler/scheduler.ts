@@ -7,6 +7,7 @@ import { trustedWrite } from "../memory/memoryForest.js";
 import { generateAssistantReply } from "../models/modelRouter.js";
 import type { MemoryExportEntry, ProvenanceTag, SchedulerJob, SchedulerOwner, SchedulerRunRecord } from "../types.js";
 import { nextSlot, parseCron, previousSlot } from "./cron.js";
+import { lockJob } from "./jobLock.js";
 
 type Row = Record<string, unknown>;
 type Result = Pick<SchedulerRunRecord, "metrics" | "summary">;
@@ -71,8 +72,6 @@ function isValid(schedule: string) {
 
 const isScheduled = (job: SchedulerJob) => job.enabled && job.owner === "solum_daemon";
 
-const running = new Set<string>();
-
 export class SchedulerEngine {
   constructor(private readonly db: OneDb) {
     db.sqlite.exec(SCHEMA);
@@ -86,8 +85,12 @@ export class SchedulerEngine {
       for (const job of jobs) this.save({ ...job, enabled: job.enabled && isValid(job.schedule) });
       for (const run of [...runs].reverse()) this.saveRun(run);
     });
-    const legacy = this.legacyFile;
-    if (existsSync(legacy)) renameSync(legacy, legacy + ".imported");
+    try {
+      renameSync(this.legacyFile, this.legacyFile + ".imported");
+    } catch (error) {
+      // Usually there is no such file, or another process that started at the same time has moved it.
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
   }
 
   /** Earlier versions kept jobs and runs in this file. Dropping it would switch disabled jobs back on. */
@@ -146,13 +149,19 @@ export class SchedulerEngine {
       .all(limit === undefined ? -1 : Math.max(0, limit)).map(toRun);
   }
 
-  private key(id: string) { return this.db.dbPath + "/" + id; }
-
-  private editable(id: string) {
-    const job = this.find(id);
-    if (!job) throw new Error("Unknown scheduler job: " + id);
-    if (running.has(this.key(id))) throw new Error("Job is already running");
-    return job;
+  /** Changes a job while nobody runs it, in this process or another. */
+  private edit(id: string, change: (job: SchedulerJob) => SchedulerJob) {
+    const unlock = lockJob(this.db, id);
+    if (!unlock) throw new Error("Job is already running");
+    try {
+      return this.db.transaction(() => {
+        const job = this.find(id);
+        if (!job) throw new Error("Unknown scheduler job: " + id);
+        return this.save(change(job));
+      });
+    } finally {
+      unlock();
+    }
   }
 
   async registerJob(job: SchedulerJob) {
@@ -164,29 +173,27 @@ export class SchedulerEngine {
   }
 
   async upsertJob(job: SchedulerJob) {
+    if (!this.find(job.id)) return this.registerJob(job);
     parseCron(job.schedule);
-    return this.db.transaction(() => {
-      const copy = { ...job, enabled: job.enabled && job.owner !== "disabled" };
-      if (!this.find(job.id)) return this.save(copy);
-      const current = this.editable(job.id);
-      if (current.enabled && copy.enabled && current.owner !== copy.owner) {
+    return this.edit(job.id, (current) => {
+      const enabled = job.enabled && job.owner !== "disabled";
+      if (current.enabled && enabled && current.owner !== job.owner) {
         throw new Error("Job already has an active owner. Use setOwner to transfer it.");
       }
-      return this.save({ ...current, ...copy });
+      return { ...current, ...job, enabled };
     });
   }
 
   async toggleJob(id: string, enabled?: boolean) {
-    return this.db.transaction(() => {
-      const job = this.editable(id);
+    return this.edit(id, (job) => {
       const next = { ...job, enabled: enabled ?? !job.enabled };
       if (next.enabled && next.owner === "disabled") throw new Error("Assign an owner before enabling the job");
-      return this.save(next);
+      return next;
     });
   }
 
   async setOwner(id: string, owner: SchedulerOwner) {
-    return this.db.transaction(() => this.save({ ...this.editable(id), owner, enabled: owner !== "disabled" }));
+    return this.edit(id, (job) => ({ ...job, owner, enabled: owner !== "disabled" }));
   }
 
   async detectOverlaps() {
@@ -211,7 +218,7 @@ export class SchedulerEngine {
   }
 
   /**
-   * Takes a slot for this process. The update is atomic across processes, so one slot never runs twice.
+   * Takes a slot for this process, which holds the job's lock. The update is atomic, so one slot never runs twice.
    * It is taken before the job runs: a crash in the middle loses that run rather than repeating it.
    */
   private claim(jobId: string, slot: string) {
@@ -227,45 +234,55 @@ export class SchedulerEngine {
   async runDue(hub: MemoryHub, now = new Date()): Promise<SchedulerRunRecord[]> {
     const runs: SchedulerRunRecord[] = [];
     for (const job of (await this.listJobs()).filter(isScheduled)) {
-      // A manual run in progress keeps the slot open for the next check.
-      if (running.has(this.key(job.id))) continue;
       const slot = previousSlot(job.schedule, now);
-      if (slot && this.claim(job.id, slot.toISOString())) runs.push(await this.runJobNow(job.id, hub));
+      if (!slot) continue;
+      // A run in progress, here or in another process, keeps the slot open for the next check.
+      const unlock = lockJob(this.db, job.id);
+      if (!unlock) continue;
+      try {
+        if (this.claim(job.id, slot.toISOString())) runs.push(await this.run(job.id, hub));
+      } finally {
+        unlock();
+      }
     }
     return runs;
   }
 
   async runJobNow(jobId: string, hub: MemoryHub): Promise<SchedulerRunRecord> {
-    const key = this.key(jobId);
-    if (running.has(key)) throw new Error("Job is already running");
-    running.add(key);
+    const unlock = lockJob(this.db, jobId);
+    if (!unlock) throw new Error("Job is already running");
     try {
-      const job = this.find(jobId);
-      if (!job) throw new Error("Unknown scheduler job: " + jobId);
-      if (!isScheduled(job)) throw new Error("Job is disabled or has an external owner");
-      const startedAt = new Date().toISOString();
-      let result: Result;
-      let status: SchedulerRunRecord["status"] = "ok";
-      try {
-        result = await execute(job, hub);
-      } catch (error) {
-        status = "error";
-        result = { summary: error instanceof Error ? error.message : String(error), metrics: {} };
-      }
-      const run: SchedulerRunRecord = {
-        id: randomUUID(), jobId, jobName: job.name, jobType: job.type, owner: job.owner,
-        startedAt, finishedAt: new Date().toISOString(), status, ...result,
-      };
-      this.db.transaction(() => {
-        this.db.sqlite
-          .prepare("UPDATE scheduler_jobs SET last_run_at = ?, last_status = ?, last_summary = ? WHERE id = ?")
-          .run(run.finishedAt, status, run.summary, jobId);
-        this.saveRun(run);
-      });
-      return run;
+      return await this.run(jobId, hub);
     } finally {
-      running.delete(key);
+      unlock();
     }
+  }
+
+  /** The caller holds the job's lock. */
+  private async run(jobId: string, hub: MemoryHub): Promise<SchedulerRunRecord> {
+    const job = this.find(jobId);
+    if (!job) throw new Error("Unknown scheduler job: " + jobId);
+    if (!isScheduled(job)) throw new Error("Job is disabled or has an external owner");
+    const startedAt = new Date().toISOString();
+    let result: Result;
+    let status: SchedulerRunRecord["status"] = "ok";
+    try {
+      result = await execute(job, hub);
+    } catch (error) {
+      status = "error";
+      result = { summary: error instanceof Error ? error.message : String(error), metrics: {} };
+    }
+    const run: SchedulerRunRecord = {
+      id: randomUUID(), jobId, jobName: job.name, jobType: job.type, owner: job.owner,
+      startedAt, finishedAt: new Date().toISOString(), status, ...result,
+    };
+    this.db.transaction(() => {
+      this.db.sqlite
+        .prepare("UPDATE scheduler_jobs SET last_run_at = ?, last_status = ?, last_summary = ? WHERE id = ?")
+        .run(run.finishedAt, status, run.summary, jobId);
+      this.saveRun(run);
+    });
+    return run;
   }
 }
 

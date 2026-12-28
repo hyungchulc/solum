@@ -1,3 +1,5 @@
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -264,6 +266,50 @@ describe("runDue", () => {
     expect(await ran(at(11, 2))).toEqual([]);
     await again;
     expect(await ran(at(11, 2, 1))).toEqual(["nightly_maintenance"]);
+  });
+
+  it("never overlaps a job with itself across daemons, also at the next slot", async () => {
+    await engine.upsertJob({ ...(await engine.getJob("brief"))!, schedule: "* * * * *" });
+    for (const id of ["nightly_maintenance", "retrieval_eval", "answer_eval"]) await engine.toggleJob(id, false);
+    db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ?").run(start.toISOString());
+    const otherDb = new OneDb({ workspaceDir: dir });
+    const other = new SchedulerEngine(otherDb);
+    let resume = () => {};
+    const status = await hub.status();
+    vi.spyOn(hub, "status").mockImplementationOnce(() => new Promise((resolve) => { resume = () => resolve(status); }));
+
+    const first = ran(at(10, 12, 1));
+    await vi.waitFor(() => expect(hub.status).toHaveBeenCalled());
+    expect(await ran(at(10, 12, 2), other)).toEqual([]);
+    await expect(other.runJobNow("brief", hub)).rejects.toThrow("already running");
+    await expect(other.toggleJob("brief", false)).rejects.toThrow("already running");
+    await expect(other.setOwner("brief", "external_mcp")).rejects.toThrow("already running");
+    resume();
+    expect(await first).toEqual(["brief"]);
+    expect(await ran(at(10, 12, 2), other)).toEqual(["brief"]);
+    otherDb.close();
+  });
+
+  it("frees a job when the process running it is killed, without repeating its slot", async () => {
+    await ran(at(11, 8)); // Creates the lock files the other process takes.
+    db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ? WHERE job_id = 'brief'").run(at(12, 8).toISOString());
+    const child = spawn(process.execPath, ["--no-warnings", "-e", `
+      const { DatabaseSync } = require("node:sqlite"), { readdirSync } = require("node:fs"), dir = process.argv[1];
+      const held = readdirSync(dir).map((name) => new DatabaseSync(dir + "/" + name));
+      for (const db of held) db.exec("BEGIN IMMEDIATE");
+      console.log("locked");
+      setInterval(() => held.length, 1000);
+    `, join(dir, "locks")], { stdio: ["ignore", "pipe", "inherit"] });
+    try {
+      await once(child.stdout, "data");
+      expect(await ran(at(13, 8))).toEqual([]);
+      child.kill("SIGKILL");
+      await once(child, "exit");
+    } finally {
+      child.kill("SIGKILL");
+    }
+    expect(await ran(at(12, 9))).not.toContain("brief");
+    expect(await ran(at(13, 8))).toContain("brief");
   });
 
   it("goes on with the next job after one fails", async () => {
