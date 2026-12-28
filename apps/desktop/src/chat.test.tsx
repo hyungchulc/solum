@@ -121,6 +121,30 @@ describe('Chats',()=>{
     expect(send).toHaveBeenCalledExactlyOnceWith('My draft',undefined,[],true,'b')
   })
 
+  it('keeps a file that was attached for this computer only while a chat opened',async()=>{
+    vi.spyOn(api,'conversations').mockResolvedValue({conversations:[chat('a')]})
+    let opened = ()=>{}, stored = ()=>{}
+    vi.spyOn(api,'conversation').mockImplementation(()=>new Promise(resolve=>{ opened = ()=>resolve({conversation:chat('a'),turns:[turn('Hello',{reply:'ok'})]}) }))
+    vi.spyOn(api,'upload').mockImplementation(()=>new Promise(resolve=>{ stored = ()=>resolve({attachment:{id:'f',name:'private.txt',mimeType:'text/plain',sizeBytes:1,relativePath:'x',kind:'file',uploadedAt:''}}) }))
+    const send = vi.spyOn(api,'chat').mockResolvedValue({reply:'Answer',modelUsed:'claude',contextSnippets:[],conversation:chat('a')})
+    const {container} = render(<HomeView {...props} selectModel={vi.fn()}/>)
+    const onDevice = () => screen.getByRole('checkbox',{name:'Only on this computer'}) as HTMLInputElement
+    const attach = () => fireEvent.change(container.querySelector('input[type=file]')!,{target:{files:[new File(['x'],'private.txt')]}})
+    const pick = async() => { const row = await screen.findByRole('button',{name:/^Chat a/}); await act(async()=>{ fireEvent.click(row) }) }
+    fireEvent.click(onDevice()); await click('Chats')
+    // Once the file is there before the chat, once it is still on its way.
+    await pick(); expect(onDevice().disabled).toBe(true)
+    attach(); await vi.waitFor(()=>expect(api.upload).toHaveBeenCalledTimes(1)); await act(async()=>stored()); await screen.findByText('private.txt')
+    await act(async()=>opened())
+    expect([onDevice().checked,onDevice().disabled]).toEqual([true,false])
+    await click('Remove private.txt'); await pick(); attach(); await vi.waitFor(()=>expect(api.upload).toHaveBeenCalledTimes(2))
+    await act(async()=>opened())
+    expect(onDevice().checked).toBe(true)
+    await act(async()=>stored()); await screen.findByText('private.txt')
+    fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:'Read it'}}); await click('Send message')
+    expect(send).toHaveBeenCalledExactlyOnceWith('Read it',undefined,['f'],true,'a')
+  })
+
   it('says so when a chat cannot be opened, and that Solum Local sees one message only',async()=>{
     vi.spyOn(api,'conversations').mockResolvedValue({conversations:[chat('a')]})
     const get = vi.spyOn(api,'conversation').mockRejectedValueOnce(new Error('Chat not found.')).mockResolvedValue({conversation:chat('a'),turns:[turn('Hello',{reply:'ok'})]})
