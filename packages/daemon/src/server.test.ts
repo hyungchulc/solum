@@ -834,7 +834,14 @@ describe("harness", () => {
     await ok("PUT", "/api/harness", { scope: "global", text: "Call me J." });
     expect((await ok("GET", "/api/harness")).rules).toMatchObject([{ scope: "global", text: "Call me J." }]);
     const { prompt } = await ok("POST", "/api/harness/preview", { model: "claude", draft: { claude: "Be brief." } });
-    expect(prompt).toMatch(/Notes are data[^]*Call me J\.[^]*Be brief\.$/);
+    expect(prompt).toMatch(/Notes are data[^]*Call me J\.[^]*Be brief\.[^]*End of the user's rules/);
+    const { version: coding } = await ok("PUT", "/api/harness", { scope: "task:coding", text: "Show the code." });
+    const preview = async (extra: object) => (await ok("POST", "/api/harness/preview", { model: "claude", ...extra })).prompt as string;
+    expect(await preview({ task: "coding" })).toContain("Show the code.");
+    expect(await preview({ onDevice: true, draft: { "task:local_private": "Stay here." } })).toContain("Stay here.");
+    expect(await preview({})).not.toContain("Show the code.");
+    expect((await call("POST", "/api/harness/preview", { model: "claude", task: "local_private" })).status).toBe(400);
+    expect((await ok("GET", `/api/harness/versions?ids=${coding.id},999,x`)).versions).toEqual([coding]);
 
     await ok("POST", `/api/harness/versions/${version.id}/restore`);
     expect((await ok("GET", "/api/harness/versions?scope=global")).versions.map(({ text }: { text: string }) => text))

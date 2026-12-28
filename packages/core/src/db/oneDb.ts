@@ -217,6 +217,18 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 `;
 
+/** For a table that earlier versions of Solum made without it. */
+export function addColumn({ sqlite }: OneDb, table: string, column: string, type: string) {
+  const has = () => sqlite.prepare("SELECT 1 FROM pragma_table_info(?) WHERE name = ?").get(table, column);
+  if (has()) return;
+  try {
+    sqlite.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+  } catch (error) {
+    // Another process on the workspace can have added it in between.
+    if (!has()) throw error;
+  }
+}
+
 const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 /** Date-only values are local calendar days; `new Date()` would read them as UTC. */

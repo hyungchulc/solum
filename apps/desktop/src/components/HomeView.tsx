@@ -9,13 +9,14 @@ import { ModelPicker, OnDeviceSwitch } from './ModelPicker'
 import { DashboardPicker } from './Dashboard'
 import { ConversationList } from './ConversationList'
 import { CopyButton, Markdown } from './Markdown'
+import { RulesUsed } from './RulesUsed'
 
 const prompts = [
   {icon:Monitor,label:'Build a live dashboard',message:'Build a live dashboard for active projects'},
   {icon:CalendarDays,label:'Plan my week',message:'Plan my week around upcoming tasks and events'},
   {icon:Search,label:'Search memory',message:'Search memory for recent project notes'}
 ] as const satisfies readonly {icon:unknown;label:MessageKey;message:MessageKey}[]
-type Message = {text:string; model?:string; files?:string[]; context?:string[]; rationale?:string; onDevice?:boolean}
+type Message = {text:string; model?:string; files?:string[]; context?:string[]; rationale?:string; rules?:number[]; onDevice?:boolean}
 
 export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,inspector,openInspector}:ViewProps & {
   /** The model for this chat only. Empty follows the default of the workspace. */
@@ -56,7 +57,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
     try {
       const result=await api.chat(message,picked||undefined,files.map(f=>f.id),onDevice,conversation?.id)
       setConversation(result.conversation)
-      setMessages(list=>[...list,{text:result.reply,model:result.modelUsed,context:result.contextSnippets,rationale:result.routing?.reason}])
+      setMessages(list=>[...list,{text:result.reply,model:result.modelUsed,context:result.contextSnippets,rationale:result.routing?.reason,rules:result.rules}])
       if(result.evaluatedDashboard||result.generatedDashboard){
         setGenerated(result.evaluatedDashboard??undefined)
         setDashboardId(result.evaluatedDashboard?.dashboard.id??result.generatedDashboard?.id)
@@ -79,7 +80,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
     setConversation(result.conversation)
     setMessages(result.turns.flatMap(turn=>[
       {text:turn.message,files:turn.files.map(f=>f.name),onDevice:turn.onDevice},
-      {text:turn.reply,model:turn.modelUsed,context:turn.context,rationale:turn.routing?.reason}]))
+      {text:turn.reply,model:turn.modelUsed,context:turn.context,rationale:turn.routing?.reason,rules:turn.rules}]))
     setError('');setDraft('');setFiles([]);setOnDevice(result.conversation.onDevice);selectModel(result.conversation.modelId??'')
   }
   const empty=!messages.length
@@ -101,6 +102,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
               <span className="ms-auto"><CopyButton text={m.text} label={t('Copy answer')}/></span></div>
             <Markdown text={m.text}/>
             {m.rationale && <p className="routing-rationale"><span>{t('Routing rationale')}</span> {m.rationale}</p>}
+            {!!m.rules?.length&&<RulesUsed ids={m.rules} models={data.models}/>}
             {!!m.context?.length&&<Disclosure title={t('Context ({count})',{count:m.context.length})}>
               {m.context.map((c,j)=><p key={j} className="mt-2 break-words">{c}</p>)}</Disclosure>}
           </article>:<div key={i} className="message-user">

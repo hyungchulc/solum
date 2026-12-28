@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { OneDb } from "../db/oneDb.js";
+import { addColumn, type OneDb } from "../db/oneDb.js";
 import { getSettings } from "../settings/settings.js";
 
 const SCHEMA = `
@@ -39,6 +39,8 @@ export interface ModelCall {
   /** As reported by the provider. Missing when it reports none, which does not mean free. */
   costUsd?: number;
   durationMs: number;
+  /** The versions of the user's rules that went along. Missing for a model that takes none, and for calls of earlier versions of Solum. */
+  rules?: number[];
 }
 
 export interface ModelUsageTotal {
@@ -66,6 +68,7 @@ const cost = (value: unknown) => (typeof value === "number" ? { costUsd: value }
 export class UsageLog {
   constructor(private readonly db: OneDb) {
     db.sqlite.exec(SCHEMA);
+    addColumn(db, "model_usage", "rules", "TEXT");
   }
 
   record(call: Omit<ModelCall, "id">): ModelCall {
@@ -73,11 +76,12 @@ export class UsageLog {
     this.db.sqlite
       .prepare(
         `INSERT INTO model_usage (id, at, model, task, reason, status, error, input_tokens, cached_input_tokens,
-           output_tokens, usage_source, cost_usd, duration_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           output_tokens, usage_source, cost_usd, duration_ms, rules) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         saved.id, saved.at, saved.model, saved.task, saved.reason, saved.status, saved.error ?? null, saved.inputTokens,
         saved.cachedInputTokens, saved.outputTokens, saved.usageSource, saved.costUsd ?? null, saved.durationMs,
+        saved.rules ? JSON.stringify(saved.rules) : null,
       );
     return saved;
   }
@@ -98,6 +102,7 @@ export class UsageLog {
       usageSource: row.usage_source as ModelCall["usageSource"],
       ...cost(row.cost_usd),
       durationMs: row.duration_ms as number,
+      ...(row.rules !== null && { rules: JSON.parse(row.rules as string) as number[] }),
     }));
   }
 
