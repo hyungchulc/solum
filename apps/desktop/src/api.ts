@@ -19,12 +19,14 @@ import type { SignInCheck } from '../../../packages/core/src/models/providers'
 import type { BudgetStatus, ModelCall, ModelUsageTotal } from '../../../packages/core/src/models/usage'
 import type { RepriseCaptureStatus } from '../../../packages/core/src/reprise/repriseCapture'
 import type { McpServerCheck } from '../../../packages/core/src/adapters/mcpClient'
+import type { ConflictChoice, ImportDestination, ImportPreview, ImportResult, ImportSource } from '../../../packages/core/src/transfer/markdownNotes'
 
 export type * from '../../../packages/core/src/types'
 export type { Conversation, ConversationTurn }
 export type { ChannelChat, CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
 export type { Notice, NoticeList }
 export type { RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
+export type { ConflictChoice, ImportDestination, ImportPreview, ImportResult, ImportSource }
 export type { BudgetStatus, EvaluatedDashboard, McpServerCheck, ModelCall, ModelUsageTotal, SignInCheck, UpdateRecordInput }
 
 /** Today and the days before it. The budget has a period of its own. */
@@ -182,4 +184,10 @@ export const api = {
   async importReprise(input:{sourcePath:string}|{sampleJsonl:string}) {
     return (await post<{report:RepriseMigrationReport}>('reprise/migrate',input)).report
   },
+  previewMarkdownImport:(source:ImportSource,options:{destination:ImportDestination;conflicts:ConflictChoice}) =>
+    post<{preview:ImportPreview}>('markdown/preview',{...source,...options}),
+  importMarkdown:(source:ImportSource,options:{destination:ImportDestination;conflicts:ConflictChoice}) =>
+    post<{result:ImportResult}>('markdown/import',{...source,...options}),
+  exportMarkdown:(options:{ids?:string[];records:boolean;memory:boolean}) =>
+    post<{records:number;pages:number;files:number;zipBase64:string}>('markdown/export',options),
 }

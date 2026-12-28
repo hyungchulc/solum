@@ -1,5 +1,5 @@
 import { useState, type DragEvent } from 'react'
-import { ArrowDown, ArrowUp, ArrowUpDown, CalendarDays, ChevronLeft, ChevronRight, Columns3, LayoutDashboard, Paperclip, Plus, Search, Star, Table2, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, ArrowUpDown, ArrowLeftRight, CalendarDays, ChevronLeft, ChevronRight, Columns3, LayoutDashboard, Paperclip, Plus, Search, Star, Table2, Trash2 } from 'lucide-react'
 import { api, type OneDbRecord, type RecordStatus } from '../api'
 import { useI18n, type MessageKey } from '../i18n'
 import { colors, dateOf, dayKey, EmptyState, priorities, recordTypes, SegmentedControl, shortDate, statuses, useAction, type ViewProps } from './ui'
@@ -8,6 +8,7 @@ import { BookmarkButton } from './BookmarkButton'
 import { TrashView } from './TrashView'
 import { useUploads } from './uploads'
 import { DashboardPicker } from './Dashboard'
+import { MarkdownTransfer } from './MarkdownTransfer'
 
 const modes={Table:Table2,Board:Columns3,Calendar:CalendarDays,Dashboard:LayoutDashboard}
 type Mode=keyof typeof modes
@@ -72,6 +73,7 @@ export function OneDbView({data,refresh}:ViewProps) {
   const uploadTarget=data.records.some(record=>record.id===uploadRecord)?uploadRecord:''
   const [editing,setEditing]=useState<OneDbRecord|'new'>()
   const [trash,setTrash]=useState(false)
+  const [transfer,setTransfer]=useState(false)
   const [sort,setSort]=useState<{field:Field;direction:number}>()
   const {busy,error,run}=useAction(refresh)
   const uploads=useUploads(undefined,refresh)
@@ -79,7 +81,7 @@ export function OneDbView({data,refresh}:ViewProps) {
   const records=sort?[...filtered].sort((a,b)=>String(sortValue(a,sort.field)).localeCompare(String(sortValue(b,sort.field)),undefined,{numeric:true})*sort.direction):filtered
   const move=(record:OneDbRecord,status:RecordStatus)=>run(record.id,()=>api.update(record.id,{status}))
   return <>
-    <div className="view-actions"><button className="btn ml-auto" onClick={()=>setTrash(true)}><Trash2/>{t('Trash')}</button><button className="btn primary" onClick={()=>setEditing('new')}><Plus/>{t('New Record')}</button></div>
+    <div className="view-actions"><button className="btn ml-auto" onClick={()=>setTransfer(true)}><ArrowLeftRight/>{t('Import / Export')}</button><button className="btn" onClick={()=>setTrash(true)}><Trash2/>{t('Trash')}</button><button className="btn primary" onClick={()=>setEditing('new')}><Plus/>{t('New Record')}</button></div>
     <div className="page">
       <div className="flex flex-wrap gap-3 justify-between items-center">
         <SegmentedControl label={t('Database view')} value={mode} onChange={setMode} options={(Object.keys(modes) as Mode[]).map(m=>{
@@ -143,5 +145,6 @@ export function OneDbView({data,refresh}:ViewProps) {
     </div>
     {editing&&<RecordForm record={editing==='new'?undefined:editing} refresh={refresh} close={()=>setEditing(undefined)}/>}
     {trash&&<TrashView refresh={refresh} close={()=>setTrash(false)}/>}
+    {transfer&&<MarkdownTransfer records={data.records} viewIds={records.map(record=>record.id)} refresh={refresh} close={()=>setTransfer(false)}/>}
   </>
 }

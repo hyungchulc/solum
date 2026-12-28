@@ -17,6 +17,7 @@ import {
   type UpdateRecordInput,
 } from "@solum/core";
 import { handleMcpRequest, mcpParseError } from "./mcp.js";
+import { exportMarkdownNotes, importMarkdown, previewMarkdownImport } from "./markdownTransfer.js";
 import {
   asObject, InputError, MEMORY_LAYERS, optBoolean, optCount, optDate, optEnum, optString, optStrings,
   parseWidgets, PRIORITIES, RECORD_STATUSES, RECORD_TYPES, reqEnum, reqString, searchFilters, WRITE_MODES, type Input,
@@ -938,6 +939,9 @@ const ROUTES: Route[] = [
   route("POST", "/api/security/test-gate", testGate),
   route("POST", "/api/reprise/toggle", toggleReprise),
   route("POST", "/api/reprise/migrate", migrateReprise),
+  route("POST", "/api/markdown/preview", ({ ctx, body }) => previewMarkdownImport(ctx, body)),
+  route("POST", "/api/markdown/import", ({ ctx, body }) => importMarkdown(ctx, body)),
+  route("POST", "/api/markdown/export", ({ ctx, body }) => exportMarkdownNotes(ctx, body)),
 ];
 
 /**

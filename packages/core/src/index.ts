@@ -30,3 +30,5 @@ export * from "./adapters/channels.js";
 export * from "./adapters/channelRuntime.js";
 export * from "./adapters/agentServices.js";
 export * from "./adapters/mcpClient.js";
+export * from "./transfer/zip.js";
+export * from "./transfer/markdownNotes.js";
