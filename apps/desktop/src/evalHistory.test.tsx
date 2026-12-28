@@ -24,18 +24,26 @@ it('shows the scores of the last runs, and leaves runs without one out of the ch
   expect(container.querySelectorAll('.recharts-line-dots > *')).toHaveLength(2)
   // The table says all of it, also for those who cannot see the chart.
   const rows=screen.getAllByRole('row').slice(1).map(row=>within(row).getAllByRole('cell').slice(1).map(cell=>cell.textContent))
-  expect(rows).toEqual([['—','—','—','—','Failed: Out of reach'],['—','—','—','0','Run 4'],['75%','91.67%','100%','12','Run 3'],['—','—','—','—','Skipped.'],['50%','50%','50%','8','Run 1']])
+  expect(rows).toEqual([
+    ['Failed','—','—','—','—','Out of reach'],['Nothing to test','—','—','—','0','Run 4'],['Scored','75%','91.67%','100%','12','Run 3'],
+    ['Skipped','—','—','—','—','Skipped.'],['Scored','50%','50%','50%','8','Run 1']])
+  // The score is from an earlier run than the last one.
+  expect(screen.getByText(/^The latest run has no score: Failed, Dec 25/)).toBeTruthy()
+  expect(screen.queryByText(/Solum Local writes these answers/)).toBeNull()
 })
 
 it('changes to the other eval without mixing the two, and reads again after a run',async()=>{
   const waiting:Record<string,()=>void>={}
-  const get=vi.spyOn(api,'jobRuns').mockImplementation(id=>new Promise(resolve=>{waiting[id]=()=>resolve({runs:id==='answer_eval'?[run('1',{cases:3,groundedPct:66.67})]:[run('2',{cases:3,top1Pct:10,top3Pct:20,hit5Pct:30})]})}))
+  const get=vi.spyOn(api,'jobRuns').mockImplementation(id=>new Promise(resolve=>{waiting[id]=()=>resolve({runs:id==='answer_eval'?[run('1',{cases:3,groundedPct:66.67,untrustedRejected:7,provenanceChecks:7}),run('0',{cases:0,groundedPct:0,untrustedRejected:7,provenanceChecks:7})]:[run('2',{cases:3,top1Pct:10,top3Pct:20,hit5Pct:30})]})}))
   const {rerender}=render(<EvalHistory jobs={jobs} latest="1"/>)
   fireEvent.click(screen.getByRole('radio',{name:'Answer Eval'}))
   await act(async()=>waiting.retrieval_eval())
   expect(screen.queryByText('10%')).toBeNull()
   await act(async()=>waiting.answer_eval())
   expect(screen.getByText('66.67%',{selector:'strong'})).toBeTruthy()
+  expect(screen.queryByText(/The latest run has no score/)).toBeNull()
+  expect(screen.getByText(/not how a model or your rules did/)).toBeTruthy()
+  expect(screen.getAllByRole('row').slice(1).map(row=>within(row).getAllByRole('cell').slice(1,6).map(cell=>cell.textContent))).toEqual([['Scored','66.67%','3','7','7'],['Nothing to test','—','0','7','7']])
   // One run is no trend yet.
   expect(screen.queryByRole('group',{name:/over the last runs/})).toBeNull()
   rerender(<EvalHistory jobs={jobs} latest="2"/>)
