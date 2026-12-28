@@ -5,7 +5,7 @@ import type { OneDb } from "../db/oneDb.js";
 import type { MemoryHub } from "../memory/memoryHub.js";
 import { trustedWrite } from "../memory/memoryForest.js";
 import { generateAssistantReply } from "../models/modelRouter.js";
-import { getSettings } from "../settings/settings.js";
+import { DEFAULT_SOLUM_SETTINGS, getSettings } from "../settings/settings.js";
 import type { MemoryExportEntry, ProvenanceTag, SchedulerJob, SchedulerOwner, SchedulerRunRecord } from "../types.js";
 import { nextSlot, parseCron, previousSlot } from "./cron.js";
 import { lockJob } from "./jobLock.js";
@@ -14,15 +14,21 @@ type Row = Record<string, unknown>;
 type Result = Pick<SchedulerRunRecord, "metrics" | "summary">;
 
 // Every slot up to `handled_until` has run or is deliberately skipped. Moving it forward is what claims a slot.
+// The triggers do that when the user pauses, resumes or picks another zone, in the same step as the setting and whoever writes
+// it. So nothing from before is caught up, since 2:00 in another zone is not a time that was missed, and nothing after is lost.
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS scheduler_cursors (
   job_id TEXT PRIMARY KEY REFERENCES scheduler_jobs(id) ON DELETE CASCADE,
   handled_until TEXT NOT NULL
 );
+${(["enabled", "timeZone"] as const).flatMap((name) => ([["INSERT", "new"], ["UPDATE", "new"], ["DELETE", "old"]] as const).map(([event, row]) => `
+CREATE TRIGGER IF NOT EXISTS scheduler_${name}_${event.toLowerCase()} AFTER ${event} ON settings
+WHEN ${row}.key = 'scheduler.${name}'
+  AND ${row}.value <> ${event === "UPDATE" ? "old.value" : `'${JSON.stringify(DEFAULT_SOLUM_SETTINGS.scheduler[name])}'`} BEGIN
+  UPDATE scheduler_cursors SET handled_until = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  WHERE handled_until < strftime('%Y-%m-%dT%H:%M:%fZ', 'now');
+END;`)).join("")}
 `;
-
-/** The zone that the cursors were last used with. */
-const ZONE_KEY = "scheduler.cursorZone";
 
 function defaultJobs(): SchedulerJob[] {
   const job = (type: SchedulerJob["type"], name: string, schedule: string, description: string): SchedulerJob =>
@@ -225,9 +231,18 @@ export class SchedulerEngine {
 
   /**
    * Takes a slot for this process, which holds the job's lock. The update is atomic, so one slot never runs twice.
-   * It is taken before the job runs: a crash in the middle loses that run rather than repeating it.
+   * It is taken before the job runs: a crash in the middle loses that run rather than repeating it. The settings are read in
+   * the same step, because the user may have paused the scheduler while an earlier job was running.
    */
-  private claim(jobId: string, slot: string) {
+  private claim({ id, schedule }: SchedulerJob, now: Date) {
+    return this.db.transaction(() => {
+      const { enabled, timeZone } = getSettings(this.db).scheduler;
+      const slot = enabled && previousSlot(schedule, now, timeZone);
+      return slot ? this.take(id, slot.toISOString()) : false;
+    });
+  }
+
+  private take(jobId: string, slot: string) {
     return this.db.sqlite
       .prepare(
         `UPDATE scheduler_cursors SET handled_until = ? WHERE job_id = ? AND handled_until < ?
@@ -238,25 +253,13 @@ export class SchedulerEngine {
 
   /** Runs the jobs whose time has come. After a break, only the latest missed time of each job runs. */
   async runDue(hub: MemoryHub, now = new Date()): Promise<SchedulerRunRecord[]> {
-    const { enabled, timeZone } = getSettings(this.db).scheduler;
-    const moved = (this.db.getSetting<string>(ZONE_KEY) ?? "") !== timeZone;
-    if (!enabled || moved) {
-      // Nothing is caught up after a break the user asked for, and 2:00 in another zone is not a time that was missed.
-      this.db.transaction(() => {
-        this.db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ?1 WHERE handled_until < ?1").run(now.toISOString());
-        if (moved) this.db.setSetting(ZONE_KEY, timeZone);
-      });
-      return [];
-    }
     const runs: SchedulerRunRecord[] = [];
     for (const job of (await this.listJobs()).filter(isScheduled)) {
-      const slot = previousSlot(job.schedule, now, timeZone);
-      if (!slot) continue;
       // A run in progress, here or in another process, keeps the slot open for the next check.
       const unlock = lockJob(this.db, job.id);
       if (!unlock) continue;
       try {
-        if (this.claim(job.id, slot.toISOString())) runs.push(await this.run(job.id, hub));
+        if (this.claim(job, now)) runs.push(await this.run(job.id, hub));
       } finally {
         unlock();
       }
