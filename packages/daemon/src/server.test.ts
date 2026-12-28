@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import { cp, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -62,14 +62,22 @@ describe("server basics", () => {
     expect(data.grokBotMcpConfig.mcpServers.solum.url).toBe(`http://127.0.0.1:${ctx.port}/mcp`);
   });
 
-  it("allows local origins and rejects other websites and hosts", async () => {
-    const local = await call("GET", "/health", undefined, { Origin: "http://localhost:1420" });
-    expect(local.headers.get("access-control-allow-origin")).toBe("http://localhost:1420");
-    const preflight = await call("OPTIONS", "/api/records/x", undefined, { Origin: "http://127.0.0.1:1420" });
+  it("allows the app and its own page, and rejects other websites and hosts", async () => {
+    const app = await call("GET", "/health", undefined, { Origin: "tauri://localhost" });
+    expect(app.headers.get("access-control-allow-origin")).toBe("tauri://localhost");
+    const throughDevServer = (Origin: string) => new Promise((resolve, reject) => {
+      http.get({ host: "127.0.0.1", port: ctx.port, path: "/health", headers: { Host: "localhost:1420", Origin } }, (res) => {
+        res.resume();
+        resolve(res.statusCode);
+      }).on("error", reject);
+    });
+    expect(await throughDevServer("http://localhost:1420")).toBe(200);
+    expect(await throughDevServer("http://localhost:3000")).toBe(403);
+    const preflight = await call("OPTIONS", "/api/records/x", undefined, { Origin: "tauri://localhost" });
     expect(preflight.status).toBe(204);
     expect(preflight.headers.get("access-control-allow-methods")).toContain("DELETE");
 
-    for (const Origin of ["https://evil.example", "http://localhost.evil.example", "null"]) {
+    for (const Origin of ["https://evil.example", "http://localhost.evil.example", "http://localhost:3000", "http://127.0.0.1:1420", "null"]) {
       const before = ctx.db.listRecords().length;
       const res = await call("POST", "/api/records", { type: "task", title: "forged" }, { Origin, "Content-Type": "text/plain" });
       expect(res.status).toBe(403);
@@ -83,6 +91,31 @@ describe("server basics", () => {
       }).on("error", reject);
     });
     expect(status).toBe(403);
+  });
+
+  it.skipIf(process.platform === "win32")("keeps the default workspace from other accounts, and leaves the rights of a chosen folder", async () => {
+    const home = await mkdtemp(path.join(os.tmpdir(), "solum-home-"));
+    const rights = async (dir: string) => (await stat(dir)).mode & 0o777;
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("SOLUM_WORKSPACE_DIR", "");
+    try {
+      const workspace = path.join(home, ".solum");
+      await mkdir(workspace);
+      await chmod(workspace, 0o755);
+      (await createSolumContext({ port: 0 })).db.close();
+      expect(await rights(workspace)).toBe(0o700);
+      expect(await rights(path.join(workspace, "solum.db"))).toBe(0o600);
+
+      const chosen = path.join(home, "chosen");
+      await mkdir(chosen);
+      await chmod(chosen, 0o755);
+      (await createSolumContext({ workspaceDir: chosen, port: 0 })).db.close();
+      expect(await rights(chosen)).toBe(0o755);
+      expect(await rights(path.join(chosen, "solum.db"))).toBe(0o600);
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(home, { recursive: true, force: true });
+    }
   });
 
   it("maps bad requests to client errors", async () => {

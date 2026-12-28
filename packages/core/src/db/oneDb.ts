@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, mkdirSync, openSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, extname, join, resolve } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import type {
@@ -104,6 +104,19 @@ type Row = Record<string, unknown>;
 
 const STATUSES: readonly RecordStatus[] = ["inbox", "todo", "in_progress", "done", "archived"];
 const UPLOADS_DIR = "uploads";
+
+/** Notes and screen text are in here, so other accounts on the computer must not read it. SQLite gives new side files the same rights. */
+function keepPrivate(dbPath: string) {
+  closeSync(openSync(dbPath, "a", 0o600));
+  for (const path of [dbPath, dbPath + "-wal", dbPath + "-shm"]) {
+    try {
+      chmodSync(path, 0o600);
+    } catch (error) {
+      // A side file may not exist, and some drives have no such rights.
+      if (!["ENOENT", "EPERM", "ENOTSUP", "EINVAL"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+    }
+  }
+}
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS records (
@@ -292,8 +305,11 @@ export class OneDb {
   constructor(options: OneDbOptions) {
     this.workspaceDir = resolve(options.workspaceDir);
     this.dbPath = options.dbPath ?? join(this.workspaceDir, "solum.db");
-    mkdirSync(this.workspaceDir, { recursive: true });
-    if (this.dbPath !== ":memory:") mkdirSync(dirname(this.dbPath), { recursive: true });
+    mkdirSync(this.workspaceDir, { recursive: true, mode: 0o700 });
+    if (this.dbPath !== ":memory:") {
+      mkdirSync(dirname(this.dbPath), { recursive: true, mode: 0o700 });
+      keepPrivate(this.dbPath);
+    }
     this.sqlite = new DatabaseSync(this.dbPath);
     this.sqlite.exec(
       // The timeout comes first: switching to WAL needs a lock that another starting process may hold.
