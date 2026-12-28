@@ -7,6 +7,7 @@ export * from "./reprise/repriseCapture.js";
 export * from "./memory/memoryForest.js";
 export * from "./memory/llmWiki.js";
 export * from "./memory/memoryHub.js";
+export * from "./memory/retrievalPipeline.js";
 export * from "./scheduler/scheduler.js";
 export * from "./models/modelRouter.js";
 export * from "./adapters/channels.js";

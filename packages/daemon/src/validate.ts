@@ -10,6 +10,13 @@ export const RECORD_TYPES: readonly RecordType[] = [
 export const RECORD_STATUSES: readonly RecordStatus[] = ["inbox", "todo", "in_progress", "done", "archived"];
 export const PRIORITIES = ["low", "medium", "high"] as const;
 export const MEMORY_LAYERS: readonly MemoryLayer[] = ["xltm", "ltm", "mtm", "stm", "daily", "wiki"];
+export const RETRIEVAL_MODES = ["hybrid", "keyword", "vector", "hierarchy"] as const;
+
+export function retrievalLimit(input: Input, key: string): number | undefined {
+  const value = optCount(input, key);
+  if (value !== undefined && (value < 1 || value > 100)) throw new InputError(`${key} must be an integer from 1 to 100.`);
+  return value;
+}
 export const WRITE_MODES = ["append", "replace"] as const;
 const WIDGET_KINDS = ["kpi", "status_bar", "record_list", "timeline"] as const;
 const WIDGET_METRICS = ["count", "overdue", "completed_pct"] as const;

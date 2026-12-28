@@ -146,6 +146,14 @@ export interface MemoryBackendSummary {
 }
 export type MemoryLayer = "xltm" | "ltm" | "mtm" | "stm" | "daily" | "wiki";
 
+export type RetrievalMode = "hybrid" | "keyword" | "vector" | "hierarchy";
+export type RetrievalWeights = { keyword: number; vector: number; hierarchy: number };
+export type RetrievalConfig = { mode: RetrievalMode; weights: RetrievalWeights; topK: number; rerank: boolean };
+export type MemoryScoreBreakdown = {
+  mode: RetrievalMode; keyword: number; vector: number; hierarchy: number;
+  rerank: number; final: number; matchedTerms: string[]; reranked: boolean;
+};
+
 export interface MemorySearchHit {
   path: string;
   title: string;
@@ -154,6 +162,7 @@ export interface MemorySearchHit {
   excerpt: string;
   score: number;
   system: MemorySystemKind;
+  scoreBreakdown?: MemoryScoreBreakdown;
 }
 
 export interface MemoryTimelineEntry {
@@ -337,6 +346,7 @@ export interface SolumSettings {
   memory: {
     activeSystem: MemorySystemKind; autoIndexCaptures: boolean; requireApprovalForUpperLayers: boolean;
     defaultSearchLimit: number; timelineWindowDays: number;
+    retrieval: RetrievalConfig;
   };
   connections: {
     mcpServerEnabled: boolean; mcpHttpEnabled: boolean; repriseCaptureEnabled: boolean;

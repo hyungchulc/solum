@@ -15,7 +15,7 @@ import {
 import { handleMcpRequest, mcpParseError } from "./mcp.js";
 import {
   asObject, InputError, MEMORY_LAYERS, optBoolean, optCount, optDate, optEnum, optString, optStrings,
-  parseWidgets, PRIORITIES, RECORD_STATUSES, RECORD_TYPES, reqEnum, reqString, WRITE_MODES, type Input,
+  parseWidgets, PRIORITIES, RECORD_STATUSES, RECORD_TYPES, reqEnum, reqString, WRITE_MODES, RETRIEVAL_MODES, retrievalLimit, type Input,
 } from "./validate.js";
 
 export interface SolumContext {
@@ -523,6 +523,7 @@ async function applySettings(ctx: SolumContext, settings: SolumSettings, previou
     applied.push("connections.captureIntervalSec");
   }
   if (JSON.stringify(settings.privacy) !== JSON.stringify(previous.privacy)) applied.push("privacy");
+  if (JSON.stringify(settings.memory.retrieval) !== JSON.stringify(previous.memory.retrieval)) applied.push("memory.retrieval");
   return { settings, applied };
 }
 
@@ -607,12 +608,20 @@ const ROUTES: Route[] = [
   route("POST", "/api/memory/backends", call => serializeContextMutation(call.ctx, () => registerMemoryBackend(call))),
   route("DELETE", "/api/memory/backends/:id", call => serializeContextMutation(call.ctx, () => removeMemoryBackend(call))),
   route("GET", "/api/memory/status", ({ ctx }) => memoryStatus(ctx)),
-  route("GET", "/api/memory/search", async ({ ctx, query }) => ({
-    hits: await ctx.memoryHub.search(optString(query, "q") ?? "", {
-      limit: optCount(query, "limit"),
+  route("GET", "/api/memory/search", async ({ ctx, query }) => {
+    const saved = ctx.db.getSettings().memory.retrieval;
+    const topK = retrievalLimit(query, "topK"), limit = retrievalLimit(query, "limit");
+    const rerank = optEnum(query, "rerank", ["true", "false"]);
+    const retrieval = { ...saved,
+      mode: optEnum(query, "mode", RETRIEVAL_MODES) ?? saved.mode,
+      topK: topK ?? limit ?? saved.topK,
+      rerank: rerank === undefined ? saved.rerank : rerank === "true",
+    };
+    const hits = await ctx.memoryHub.searchWithRetrieval(optString(query, "q") ?? "", retrieval, {
       layer: optEnum(query, "layer", MEMORY_LAYERS),
-    }),
-  })),
+    });
+    return { hits, retrieval };
+  }),
   route("GET", "/api/memory/read", ({ ctx, query }) =>
     ctx.memoryHub.read(reqString(query, "path"), optCount(query, "lineStart"), optCount(query, "lineEnd"))),
   route("GET", "/api/memory/timeline", async ({ ctx, query }) => ({

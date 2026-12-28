@@ -1,5 +1,5 @@
 import type {
-  CompactUsageSummary, UsageDashboardSnapshot, RoutingDecisionRecord,
+  CompactUsageSummary, UsageDashboardSnapshot, RoutingDecisionRecord, RetrievalConfig,
   AgentServiceInfo, AttachmentMeta, ChannelAdapterInfo, ExclusionRules, ExecutionGateDecision,
   MemoryBackendSummary, CustomMemoryBackendManifest, LiveDashboardSpec, MemoryAdapterStatus, MemoryProposal, MemorySearchHit, MemorySystemKind,
   ModelProviderInfo, OneDbRecord, ExecutionGateRequest, RepriseMigrationReport,
@@ -84,10 +84,8 @@ export const api = {
   create: (input:CreateRecordInput) => post<{record:OneDbRecord}>('records',input),
   update: (key:string,patch:UpdateRecordInput) => request<{record:OneDbRecord}>('records/'+id(key),'PATCH',patch),
   remove: (key:string) => request<{deleted:boolean}>('records/'+id(key),'DELETE'),
-  async search(q:string,signal:AbortSignal) {
-    const {hits} = await request<{hits:MemorySearchHit[]}>('memory/search?q='+id(q),'GET',undefined,signal)
-    return hits
-  },
+  search: (q:string,signal:AbortSignal) =>
+    request<{hits:MemorySearchHit[];retrieval?:RetrievalConfig}>('memory/search?q='+id(q),'GET',undefined,signal),
   switchMemory:(kind:MemorySystemKind) => post<MemorySelection>('memory/switch',{kind}),
   connect:(kind:MemorySystemKind,dirPath:string) => post<MemorySelection>('memory/connect',{kind,dirPath}),
   migrate:(from:MemorySystemKind,to:MemorySystemKind) =>

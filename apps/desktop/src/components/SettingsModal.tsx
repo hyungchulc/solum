@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, BarChart3, CalendarClock, Cpu, Palette, Plug, ShieldCheck, SlidersHorizontal, Trees, Wrench, X } from 'lucide-react'
-import { api, type Bootstrap, type SettingsPatch, type SettingsSection, type SolumSettings, type TaskCategory } from '../api'
-import { SETTINGS_SECTIONS, mergeSettings } from '../../../../packages/core/src/settings/settings'
+import { api, type Bootstrap, type RetrievalMode, type SettingsPatch, type SettingsSection, type SolumSettings, type TaskCategory } from '../api'
+import { DEFAULT_RETRIEVAL_CONFIG, SETTINGS_SECTIONS, mergeSettings } from '../../../../packages/core/src/settings/settings'
 import { accentColors, initializeTheme } from '../theme'
 import { initializeI18n, LANGUAGE_OPTIONS, useI18n, type MessageKey } from '../i18n'
 import { SegmentedControl, StatusPill, errorMessage } from './ui'
@@ -33,13 +33,15 @@ function Group({ title, children, hint }: { title: string; children: ReactNode; 
 function Row({ label, children, hint, id }: { label: string; children: ReactNode; hint?: string; id?: string }) {
   return <div className="settings-row"><div className="settings-label"><label htmlFor={id}>{label}</label>{hint && <p>{hint}</p>}</div><div className="settings-control">{children}</div></div>
 }
-function ValueInput({ value, label, id, onChange, min, max }: { value: string | number; label: string; id: string; onChange: (value: string | number) => void; min?: number; max?: number }) {
-  const [draft, setDraft] = useState(String(value))
-  useEffect(() => setDraft(String(value)), [value])
-  return <input id={id} aria-label={label} type={typeof value === 'number' ? 'number' : 'text'} value={draft} min={min} max={max} step={id.endsWith('monthlyBudgetUsd') ? '0.01' : 1}
+function ValueInput({ value, label, id, onChange, min, max, step = id.endsWith('monthlyBudgetUsd') ? 0.01 : 1 }: { value: string | number; label: string; id: string; onChange: (value: string | number) => void; min?: number; max?: number; step?: number }) {
+  const formatted = typeof value === 'number' && step === 0.01 ? value.toFixed(2) : String(value)
+  const [draft, setDraft] = useState(formatted)
+  useEffect(() => setDraft(formatted), [formatted])
+  return <input id={id} aria-label={label} type={typeof value === 'number' ? 'number' : 'text'} value={draft} min={min} max={max} step={step}
     onChange={event => setDraft(event.target.value)} onBlur={event => {
-      if (!event.currentTarget.checkValidity() || (typeof value === 'number' && !draft.trim())) { setDraft(String(value)); return }
+      if (!event.currentTarget.checkValidity() || (typeof value === 'number' && !draft.trim())) { setDraft(formatted); return }
       const next = typeof value === 'number' ? Number(draft) : draft
+      setDraft(typeof next === 'number' && step === 0.01 ? next.toFixed(2) : String(next))
       if (next !== value) onChange(next)
     }} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }}/>
 }
@@ -120,6 +122,10 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings 
   const providerOptions = [...new Set([...data.models.filter(model => model.command).map(model => model.id), settings.models.defaultProvider, ...settings.models.providerPriority])]
     .map(id => ({ value: id, label: data.models.find(model => model.id === id)?.name ?? id }))
   const overrides: [TaskCategory, MessageKey][] = [['chat', 'Chat'], ['coding', 'Coding'], ['analysis', 'Analysis'], ['quick_lookup', 'Quick Lookup'], ['local_private', 'Local & Private']]
+  const retrieval = settings.memory.retrieval ?? DEFAULT_RETRIEVAL_CONFIG
+  const weightTotal = retrieval.weights.keyword + retrieval.weights.vector + retrieval.weights.hierarchy
+  const weightPercent = (component: keyof typeof retrieval.weights) =>
+    ((weightTotal ? retrieval.weights[component] / weightTotal : 1 / 3) * 100).toFixed(1)
   const pane = () => {
     switch (tab) {
       case 'general': return <>
@@ -169,11 +175,31 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings 
         <Group title={t('Per-task overrides')}>{overrides.map(([category,label]) => <Row key={category} id={`override-${category}`} label={t(label)}><select id={`override-${category}`} value={settings.models.taskOverrides[category]} onChange={event => change('models','taskOverrides',{...settings.models.taskOverrides,[category]:event.target.value})}>
           <option value="">{t('Use default')}</option>{providerOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></Row>)}</Group>
       </>
-      case 'memory': return <Group title={t('Indexing & retrieval')} hint={t('Memory indexing preferences are saved. Active system changes apply immediately.')}>
+      case 'memory': return <><Group title={t('Indexing & retrieval')} hint={t('Memory indexing preferences are saved. Active system changes apply immediately.')}>
         {field('memory','activeSystem','Active memory system',data.memoryBackends.map(backend => ({ value: backend.id, label: backend.schema.builtIn ? t(backend.schema.name as MessageKey) : backend.schema.name })),'Applies immediately.')}
         {field('memory','autoIndexCaptures','Auto-index captures')}{field('memory','requireApprovalForUpperLayers','Require approval for upper layers')}
         {field('memory','defaultSearchLimit','Default search limit')}{field('memory','timelineWindowDays','Timeline window (days)')}
       </Group>
+        <Group title={t('Retrieval pipeline')} hint={t('Applies immediately.')}>
+          <Row label={t('Retrieval mode')} id="retrieval-mode"><select id="retrieval-mode" value={retrieval.mode}
+            onChange={event=>void save({memory:{retrieval:{mode:event.target.value as RetrievalMode}}})}>
+            {options([['hybrid','Hybrid (Default)'],['keyword','Keyword / BM25'],['vector','Vector'],['hierarchy','Hierarchy walk']]).map(option=><option key={option.value} value={option.value}>{option.label}</option>)}
+          </select></Row>
+          <Row label={t('Rerank results')} id="retrieval-rerank"><button id="retrieval-rerank" type="button" role="switch" className="mac-switch"
+            aria-label={t('Rerank results')} aria-checked={retrieval.rerank} onClick={()=>void save({memory:{retrieval:{rerank:!retrieval.rerank}}})}><span/></button></Row>
+          <Row label={t('Top-K results')} id="retrieval-topK"><ValueInput id="retrieval-topK" label={t('Top-K results')} value={retrieval.topK} min={1} max={100}
+            onChange={value=>void save({memory:{retrieval:{topK:Number(value)}}})}/></Row>
+          <fieldset disabled={retrieval.mode!=='hybrid'} className="disabled:opacity-50">
+            <legend className="px-4 pt-3 font-medium">{t('Component weights')}</legend>
+            {([['keyword','Keyword weight'],['vector','Vector weight'],['hierarchy','Hierarchy weight']] as const).map(([component,label])=>
+              <Row key={component} label={t(label)} id={`retrieval-${component}`}><ValueInput id={`retrieval-${component}`} label={t(label)}
+                value={retrieval.weights[component]} min={0} max={1} step={0.01}
+                onChange={value=>void save({memory:{retrieval:{weights:{[component]:Number(value)}}}})}/></Row>)}
+          </fieldset>
+          <p className="settings-hint" aria-live="polite">{t('Normalized: Keyword {keyword}% · Vector {vector}% · Hierarchy {hierarchy}%',{
+            keyword:weightPercent('keyword'),vector:weightPercent('vector'),hierarchy:weightPercent('hierarchy')})}</p>
+        </Group>
+      </>
       case 'connections': return <>
         <Group title={t('Services')} hint={t('Service and scheduling preferences are saved for future runtime support.')}>
           {field('connections','mcpServerEnabled','MCP server enabled')}{field('connections','mcpHttpEnabled','HTTP MCP transport enabled')}

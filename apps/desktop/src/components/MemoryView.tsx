@@ -1,31 +1,37 @@
 import { useEffect, useState } from 'react'
 import { ArrowRightLeft, BookOpen, Check, FolderOpen, Search, Trees } from 'lucide-react'
-import { api, type MemoryBackendTemplateKind, type MemorySearchHit } from '../api'
+import { api, type MemoryBackendTemplateKind, type MemorySearchHit, type RetrievalConfig, type RetrievalMode } from '../api'
+import { DEFAULT_RETRIEVAL_CONFIG } from '../../../../packages/core/src/settings/settings'
 import { useI18n, type MessageKey } from '../i18n'
 import { Disclosure, EmptyState, MetricWidget, SegmentedControl, StatusPill, errorMessage, stamp, useAction, type ViewProps } from './ui'
 
-function MemorySearch({name}:{name:string}) {
+const modeLabels: Record<RetrievalMode, MessageKey> = { hybrid:'Hybrid', keyword:'Keyword / BM25', vector:'Vector', hierarchy:'Hierarchy walk' }
+
+function MemorySearch({name,config}:{name:string;config:RetrievalConfig}) {
   const { t } = useI18n()
   const [query,setQuery] = useState('')
   const [hits,setHits] = useState<MemorySearchHit[]>()
   const [error,setError] = useState('')
+  const [retrieval,setRetrieval] = useState(config)
   const term = query.trim()
   useEffect(()=>{
-    setHits(undefined); setError('')
+    setHits(undefined); setError(''); setRetrieval(config)
     if (!term) return
     const controller = new AbortController()
     const timer = setTimeout(async ()=>{
       try {
         const results = await api.search(term,controller.signal)
-        if (!controller.signal.aborted) setHits(results)
+        if (!controller.signal.aborted) { setHits(results.hits); setRetrieval(results.retrieval ?? config) }
       } catch (e) {
         if (!controller.signal.aborted) setError(errorMessage(e))
       }
     },220)
     return ()=>{ clearTimeout(timer); controller.abort() }
-  },[term])
+  },[term,config])
   return <section className="card space-y-3">
-    <h2>{t('Search memory')}</h2>
+    <div className="flex items-center justify-between gap-2 flex-wrap"><h2>{t('Search memory')}</h2>
+      <span className="chip" aria-label={t('Retrieval pipeline')}>{t(modeLabels[retrieval.mode])} · {retrieval.rerank && <>{t('Rerank')} · </>}{t('Top {count}',{count:retrieval.topK})}</span>
+    </div>
     <div className="relative">
       <Search className="absolute left-3 top-2.5 text-tertiary"/>
       <input className="field pl-10" type="search" placeholder={t('Search {name}…',{name})} aria-label={t('Search memory')}
@@ -35,7 +41,18 @@ function MemorySearch({name}:{name:string}) {
       {!hits ? <p className="muted">{t('Searching…')}</p> : !hits.length ? <p className="muted">{t('No matching pages.')}</p> :
         hits.map(hit=><article key={hit.path+':'+hit.line} className="py-3 space-y-1">
           <div className="flex items-center gap-2"><strong>{hit.title}</strong><span className="chip uppercase">{hit.layer}</span></div>
-          <p>{hit.excerpt}</p><Disclosure title={t('Source details')}><p className="muted">{hit.path} · {t('Line {line}',{line:hit.line})}</p></Disclosure>
+          <p>{hit.excerpt}</p><Disclosure title={t(hit.scoreBreakdown ? 'Score details' : 'Source details')}>
+            {hit.scoreBreakdown && <dl className="grid grid-cols-2 gap-x-4 gap-y-1 tabular-nums">
+              <dt>{t('Final score')}</dt><dd>{hit.scoreBreakdown.final.toFixed(4)}</dd>
+              <dt>{t('Mode')}</dt><dd>{t(modeLabels[hit.scoreBreakdown.mode])}</dd>
+              <dt>{t('Keyword (BM25)')}</dt><dd>{hit.scoreBreakdown.keyword.toFixed(4)}</dd>
+              <dt>{t('Vector')}</dt><dd>{hit.scoreBreakdown.vector.toFixed(4)}</dd>
+              <dt>{t('Hierarchy')}</dt><dd>{hit.scoreBreakdown.hierarchy.toFixed(4)}</dd>
+              {hit.scoreBreakdown.reranked && <><dt>{t('Rerank delta')}</dt><dd>+{hit.scoreBreakdown.rerank.toFixed(4)}</dd></>}
+              <dt>{t('Matched terms')}</dt><dd>{hit.scoreBreakdown.matchedTerms.join(', ') || '—'}</dd>
+            </dl>}
+            <p className="muted break-all">{hit.path} · {t('Line {line}',{line:hit.line})}</p>
+          </Disclosure>
         </article>)}
     </div>}
   </section>
@@ -147,7 +164,7 @@ export function MemoryView({data,refresh}:ViewProps) {
     </section>
     {error && <p role="alert">{error}</p>}
     {message && <p className="text-accent" role="status">{message}</p>}
-    <MemorySearch key={active+current?.rootDir+current?.currentRevision} name={name(active)}/>
+    <MemorySearch key={active+current?.rootDir+current?.currentRevision} name={name(active)} config={data.settings.memory.retrieval ?? DEFAULT_RETRIEVAL_CONFIG}/>
     <section className="card">
       <h2>{t('Proposal approval queue')} <span className="chip">{pending.length}</span></h2>
       {!pending.length && <EmptyState icon={<Check/>} title={t('All caught up')} description={t('New memory proposals will appear here for your approval.')}/>}

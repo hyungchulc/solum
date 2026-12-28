@@ -1,5 +1,6 @@
 import { join } from "node:path";
-import type { CustomMemoryBackendManifest, MemoryBackendPlugin, MemoryBackendSummary, MemoryAdapter, MemorySystemKind } from "../types.js";
+import type { CustomMemoryBackendManifest, MemoryBackendPlugin, MemoryBackendSummary, MemoryAdapter, MemorySystemKind, MemoryLayer, MemorySearchHit, RetrievalConfig } from "../types.js";
+import { searchEntriesWithRetrieval } from "./retrievalPipeline.js";
 import { MemoryForestAdapter } from "./memoryForest.js";
 import { BUILT_IN_MEMORY_IDS, MarkdownFolderMemoryPlugin, validateMemoryPluginManifest } from "./memoryPluginSdk.js";
 import { LlmWikiAdapter } from "./llmWiki.js";
@@ -103,6 +104,10 @@ export class MemoryHub {
 
   status() { return this.active.status(); }
   search(...args: Parameters<MemoryAdapter["search"]>) { return this.active.search(...args); }
+  async searchWithRetrieval(query: string, config: RetrievalConfig, options?: { layer?: MemoryLayer }): Promise<MemorySearchHit[]> {
+    const adapter = this.active;
+    return searchEntriesWithRetrieval(await adapter.listPages(), query, adapter.kind, config, options);
+  }
   read(...args: Parameters<MemoryAdapter["read"]>) { return this.active.read(...args); }
   timeline(...args: Parameters<MemoryAdapter["timeline"]>) { return this.active.timeline(...args); }
   proposeWrite(...args: Parameters<MemoryAdapter["proposeWrite"]>) { return this.active.proposeWrite(...args); }

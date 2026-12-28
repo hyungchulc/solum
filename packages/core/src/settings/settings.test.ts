@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { DEFAULT_EXCLUSION_RULES, evaluateIngestFilter } from "../security/ingestFilter.js";
-import { DEFAULT_SOLUM_SETTINGS, SETTINGS_SECTIONS, mergeSettings, settingsToExclusionRules, validateSettingsPatch } from "./settings.js";
+import { DEFAULT_RETRIEVAL_CONFIG, DEFAULT_SOLUM_SETTINGS, SETTINGS_SECTIONS, mergeSettings, settingsToExclusionRules, validateSettingsPatch } from "./settings.js";
 
 let dir: string;
 let db: OneDb;
@@ -13,6 +13,40 @@ beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "solum-settings-")); db = ne
 afterEach(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
 
 describe("settings contract", () => {
+  it("deep-merges partial retrieval and weight patches, persists them, and resets independently", () => {
+    const original = structuredClone(DEFAULT_SOLUM_SETTINGS);
+    const patch = { memory: { retrieval: { weights: { vector: 0.7 } } } };
+    const merged = mergeSettings(original, patch);
+    expect(merged.memory.retrieval).toEqual({ ...DEFAULT_RETRIEVAL_CONFIG, weights: { ...DEFAULT_RETRIEVAL_CONFIG.weights, vector: 0.7 } });
+    merged.memory.retrieval.weights.keyword = 0;
+    expect(original).toEqual(DEFAULT_SOLUM_SETTINGS); expect(patch.memory.retrieval.weights).toEqual({ vector: 0.7 });
+    db.updateSettings(patch);
+    db.updateSettings({ memory: { retrieval: { mode: "keyword", topK: 3, rerank: false } } });
+    db.updateSettings({ memory: { retrieval: { weights: { hierarchy: 0.9 } } } });
+    const saved = db.getSettings();
+    expect(saved.memory.retrieval).toEqual({ mode: "keyword", topK: 3, rerank: false, weights: { keyword: 0.45, vector: 0.7, hierarchy: 0.9 } });
+    expect(saved.memory.defaultSearchLimit).toBe(20);
+    db.close(); db = new OneDb({ workspaceDir: dir });
+    expect(db.getSettings()).toEqual(saved);
+    expect(db.resetSettings("memory").memory.retrieval).toEqual(DEFAULT_RETRIEVAL_CONFIG);
+  });
+
+  it("loads pre-retrieval settings rows with the new defaults", () => {
+    const { retrieval: _retrieval, ...legacy } = DEFAULT_SOLUM_SETTINGS.memory;
+    db.sqlite.prepare("UPDATE settings SET value_json = ? WHERE section = 'memory'").run(JSON.stringify({ ...legacy, defaultSearchLimit: 31 }));
+    expect(db.getSettings().memory).toMatchObject({ defaultSearchLimit: 31, retrieval: DEFAULT_RETRIEVAL_CONFIG });
+  });
+
+  it.each([
+    { mode: "unknown" }, { weights: null }, { weights: { keyword: -0.1 } }, { weights: { vector: 1.1 } },
+    { weights: { hierarchy: NaN } }, { weights: { keyword: Infinity } }, { weights: { vector: "0.7" } },
+    { weights: { other: 0.5 } }, { topK: 0 }, { topK: 101 }, { topK: 2.5 }, { topK: NaN },
+    { rerank: "false" }, { mode: null }, { unexpected: true },
+  ])("rejects malformed retrieval config %j atomically", retrieval => {
+    expect(() => db.updateSettings({ memory: { retrieval } } as never)).toThrow();
+    expect(db.getSettings()).toEqual(DEFAULT_SOLUM_SETTINGS);
+  });
+
   it("defaults every section and preserves the default exclusion policy", () => {
     const settings = db.getSettings();
     expect(Object.keys(settings)).toEqual(SETTINGS_SECTIONS);

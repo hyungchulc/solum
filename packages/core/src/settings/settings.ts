@@ -1,6 +1,10 @@
 import { MEMORY_BACKEND_ID_PATTERN } from "../memory/memoryManifest.js";
 import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
-import type { ExclusionRules, SettingsPatch, SettingsSection, SolumSettings } from "../types.js";
+import type { ExclusionRules, RetrievalConfig, SettingsPatch, SettingsSection, SolumSettings } from "../types.js";
+
+export const DEFAULT_RETRIEVAL_CONFIG: RetrievalConfig = {
+  mode: "hybrid", weights: { keyword: 0.45, vector: 0.35, hierarchy: 0.2 }, topK: 10, rerank: true,
+};
 
 export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
   "general", "appearance", "models", "memory", "connections", "scheduler", "privacy", "usage", "advanced",
@@ -10,7 +14,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
   general: { launchAtLogin: false, defaultLandingView: "Home", globalShortcut: "CommandOrControl+Shift+Space", quickCaptureShortcut: "CommandOrControl+Shift+C", language: "system" },
   appearance: { theme: "system", accent: "blue", density: "comfortable", sidebarDefaultOpen: true, inspectorDefaultOpen: true, reducedMotion: false },
   models: { routingMode: "auto", defaultProvider: "codex", openaiAuthMode: "codex-cli", reasoningEffort: "medium", providerPriority: ["codex", "claude", "grok", "agy", "cursor-agent", "ollama"], taskOverrides: { chat: "", coding: "", analysis: "", quick_lookup: "", local_private: "ollama" }, monthlyBudgetUsd: 0, autoFallbackOnRateLimit: true },
-  memory: { activeSystem: "memory-forest", autoIndexCaptures: true, requireApprovalForUpperLayers: true, defaultSearchLimit: 20, timelineWindowDays: 30 },
+  memory: { activeSystem: "memory-forest", autoIndexCaptures: true, requireApprovalForUpperLayers: true, defaultSearchLimit: 20, timelineWindowDays: 30, retrieval: structuredClone(DEFAULT_RETRIEVAL_CONFIG) },
   connections: { mcpServerEnabled: true, mcpHttpEnabled: true, repriseCaptureEnabled: false, captureIntervalSec: 10, tailscaleBridgeEnabled: false, enabledChannels: [] },
   scheduler: { enabled: true, singleOwnerEnforcement: true, nightlyMaintenanceHour: 3, runRetrievalEval: true, runAnswerEval: true },
   privacy: { gateStrictness: "strict", flagSuspiciousDirectives: true, auditAllDecisions: true, excludeApps: [...DEFAULT_EXCLUSION_RULES.excludeApps], excludeNotificationApps: [...DEFAULT_EXCLUSION_RULES.excludeNotifications.apps], excludeNotificationKeywords: [...DEFAULT_EXCLUSION_RULES.excludeNotifications.keywords] },
@@ -27,12 +31,16 @@ const enums: Record<string, readonly string[]> = {
   "models.routingMode": ["auto", "manual"],
   "models.openaiAuthMode": ["codex-cli", "chatgpt-oauth"],
   "models.reasoningEffort": ["low", "medium", "high"],
+  "memory.retrieval.mode": ["hybrid", "keyword", "vector", "hierarchy"],
   "privacy.gateStrictness": ["strict", "standard"],
   "advanced.logLevel": ["error", "warn", "info", "debug"],
 };
-// Inclusive ranges. Budgets allow cents; all other numeric preferences are integers.
+// Inclusive ranges. Budgets and retrieval weights allow fractions.
 const ranges: Record<string, readonly [number, number]> = {
   "models.monthlyBudgetUsd": [0, 1_000_000], "memory.defaultSearchLimit": [1, 1000],
+  "memory.retrieval.topK": [1, 100],
+  "memory.retrieval.weights.keyword": [0, 1], "memory.retrieval.weights.vector": [0, 1],
+  "memory.retrieval.weights.hierarchy": [0, 1],
   "memory.timelineWindowDays": [1, 3650], "connections.captureIntervalSec": [1, 86400],
   "scheduler.nightlyMaintenanceHour": [0, 23], "usage.quotaWarningThresholdPct": [1, 100],
   "usage.resetDayOfMonth": [1, 31], "advanced.daemonPort": [1, 65535], "advanced.dataRetentionDays": [1, 36500],
@@ -68,8 +76,9 @@ export function validateSettingsPatch(raw: unknown): SettingsPatch {
     }
     if (typeof value === "number") {
       const [min, max] = ranges[path]!;
-      if (!Number.isFinite(value) || value < min || value > max || (path !== "models.monthlyBudgetUsd" && !Number.isInteger(value))) {
-        throw new RangeError(`${path} must be ${path === "models.monthlyBudgetUsd" ? "a number" : "an integer"} from ${min} to ${max}.`);
+      const fractional = path === "models.monthlyBudgetUsd" || path.startsWith("memory.retrieval.weights.");
+      if (!Number.isFinite(value) || value < min || value > max || (!fractional && !Number.isInteger(value))) {
+        throw new RangeError(`${path} must be ${fractional ? "a number" : "an integer"} from ${min} to ${max}.`);
       }
     }
     return value;
@@ -84,6 +93,10 @@ export function mergeSettings(current: SolumSettings, patch: SettingsPatch): Sol
     Object.assign(next[section], valid[section]);
   }
   next.models.taskOverrides = { ...current.models.taskOverrides, ...valid.models?.taskOverrides };
+  next.memory.retrieval = {
+    ...current.memory.retrieval, ...valid.memory?.retrieval,
+    weights: { ...current.memory.retrieval.weights, ...valid.memory?.retrieval?.weights },
+  };
   return structuredClone(next);
 }
 

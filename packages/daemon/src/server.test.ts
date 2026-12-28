@@ -3,7 +3,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ModelExecutionError, type ModelProviderInfo } from "@solum/core";
+import { DEFAULT_RETRIEVAL_CONFIG, ModelExecutionError, type MemorySearchHit, type ModelProviderInfo, type RetrievalMode } from "@solum/core";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { inMemoryHttpAgent } from "./testHttpTransport.js";
 import { handleMcpRequest } from "./mcp.js";
@@ -68,6 +68,105 @@ async function ok(method: string, route: string, body?: unknown) {
 
 const rpc = (method: string, params?: unknown) => ok("POST", "/mcp", { jsonrpc: "2.0", id: 1, method, params });
 const tool = (name: string, args: unknown = {}) => rpc("tools/call", { name, arguments: args });
+
+describe("configurable memory retrieval", () => {
+  async function seedRetrieval(kind = "memory-forest") {
+    if (kind === "retrieval-notes") {
+      const rootDir = path.join(workspaceDir, "retrieval-notes"); await mkdir(rootDir);
+      await ok("POST", "/api/memory/backends", { id: kind, name: "Retrieval notes", rootDir, templateKind: "markdown-folder" });
+    }
+    await ok("PATCH", "/api/settings", { memory: { activeSystem: kind } });
+    await ctx.memoryHub.importEntries([
+      { path: "05-daily/repetition.md", title: "Log", content: "# Log\n\n" + "orchard ".repeat(15) + "planning ".repeat(15) + "noise ".repeat(15), layer: "daily", updatedAt: "2026-12-28" },
+      { path: "05-daily/brief.md", title: "orchard planning", content: "# orchard planning\n\norchard planning 메모리", layer: "daily", updatedAt: "2026-12-28" },
+      { path: "01-xltm/guide.md", title: "orchard planning guide", content: "# orchard planning guide\n\norchard planning " + "governance ".repeat(70), layer: "xltm", updatedAt: "2026-12-28" },
+    ], "test");
+  }
+
+  it.each(["memory-forest", "llm-wiki", "retrieval-notes"])("applies every live setting to %s searches and persists it across reload", async kind => {
+    await seedRetrieval(kind);
+    for (const mode of ["hybrid", "keyword", "vector", "hierarchy"] as const) {
+      const patched = await ok("PATCH", "/api/settings", { memory: { retrieval: { mode, topK: 2, rerank: false, weights: { vector: 0.7 } } } });
+      const result = await ok("GET", "/api/memory/search?q=orchard%20planning");
+      expect(result.retrieval).toEqual(patched.settings.memory.retrieval);
+      expect(result.retrieval.weights).toEqual({ keyword: 0.45, vector: 0.7, hierarchy: 0.2 });
+      expect(result.hits).toHaveLength(2);
+      for (const hit of result.hits as MemorySearchHit[]) {
+        expect(hit.system).toBe(kind);
+        expect(hit.scoreBreakdown).toMatchObject({ mode, reranked: false, rerank: 0, final: hit.score });
+        if (mode !== "hybrid") for (const component of ["keyword", "vector", "hierarchy"] as const) {
+          if (component !== mode) expect(hit.scoreBreakdown![component]).toBe(0);
+        }
+      }
+    }
+    const patched = await ok("PATCH", "/api/settings", { memory: { retrieval: { rerank: true, topK: 1, weights: { hierarchy: 0.8 } } } });
+    expect(patched.applied).toContain("memory.retrieval");
+    const result = await ok("GET", "/api/memory/search?q=orchard%20planning");
+    expect(result.hits).toHaveLength(1);
+    expect(result.hits[0].scoreBreakdown).toMatchObject({ mode: "hierarchy", reranked: true });
+    expect(result.hits[0].scoreBreakdown.rerank).toBeGreaterThan(0);
+    const reopened = await createSolumContext({ workspaceDir, port: 0 });
+    try {
+      expect(reopened.db.getSettings()).toEqual(patched.settings);
+      expect(reopened.memoryHub.activeKind).toBe(kind);
+      expect(await reopened.memoryHub.searchWithRetrieval("orchard planning", reopened.db.getSettings().memory.retrieval)).toEqual(result.hits);
+    } finally { reopened.db.close(); }
+  });
+
+  it("changes ranking with live hybrid weights and preserves sibling settings on partial updates", async () => {
+    await seedRetrieval();
+    await ok("PATCH", "/api/settings", { memory: { retrieval: { mode: "hybrid", rerank: false } } });
+    const winners: string[] = [];
+    for (const weights of [{ keyword: 1, vector: 0, hierarchy: 0 }, { keyword: 0, vector: 1, hierarchy: 0 }, { keyword: 0, vector: 0, hierarchy: 1 }]) {
+      await ok("PATCH", "/api/settings", { memory: { retrieval: { weights } } });
+      winners.push((await ok("GET", "/api/memory/search?q=orchard%20planning")).hits[0].path);
+    }
+    expect(winners).toEqual(["05-daily/repetition.md", "05-daily/brief.md", "01-xltm/guide.md"]);
+    const saved = (await ok("GET", "/api/settings")).settings;
+    expect(saved.memory.defaultSearchLimit).toBe(20); expect(saved.models.openaiAuthMode).toBe("codex-cli");
+    expect(saved.memory.retrieval).toMatchObject({ mode: "hybrid", topK: 10, rerank: false });
+  });
+
+  it("validates request overrides, prioritizes topK over limit and leaves persisted settings untouched", async () => {
+    await seedRetrieval();
+    const overridden = await ok("GET", "/api/memory/search?q=orchard&mode=keyword&limit=1&topK=2&rerank=false&layer=daily");
+    expect(overridden.retrieval).toEqual({ ...DEFAULT_RETRIEVAL_CONFIG, mode: "keyword", topK: 2, rerank: false });
+    expect(overridden.hits).toHaveLength(2);
+    expect(overridden.hits.every((hit: MemorySearchHit) => hit.layer === "daily")).toBe(true);
+    expect((await ok("GET", "/api/memory/search?q=orchard&limit=1")).hits).toHaveLength(1);
+    expect((await ok("GET", "/api/memory/search?q=orchard&rerank=true")).hits[0].scoreBreakdown.reranked).toBe(true);
+    expect(ctx.db.getSettings().memory.retrieval).toEqual(DEFAULT_RETRIEVAL_CONFIG);
+    for (const query of ["mode=wrong", "limit=0", "topK=101", "topK=1.5", "limit=NaN", "rerank=yes", "layer=other"]) {
+      expect((await call("GET", "/api/memory/search?q=orchard&" + query)).status).toBe(400);
+    }
+  });
+
+  it("rejects invalid retrieval settings without partially applying a patch", async () => {
+    for (const retrieval of [{ mode: "bad" }, { topK: 0 }, { topK: 101 }, { topK: 3.5 }, { weights: { vector: 2 } }, { weights: { hierarchy: -1 } }, { rerank: "false" }]) {
+      expect((await call("PATCH", "/api/settings", { memory: { retrieval }, general: { language: "ko" } })).status).toBe(400);
+      expect(ctx.db.getSettings().memory.retrieval).toEqual(DEFAULT_RETRIEVAL_CONFIG);
+      expect(ctx.db.getSettings().general.language).toBe("system");
+    }
+  });
+
+  it("MCP uses live settings and exposes score breakdowns with optional limit and layer", async () => {
+    await seedRetrieval();
+    for (const mode of ["keyword", "vector", "hierarchy", "hybrid"] as RetrievalMode[]) {
+      await ok("PATCH", "/api/settings", { memory: { retrieval: { mode, topK: 3, rerank: mode === "hybrid", weights: { vector: 0.7 } } } });
+      const search = await tool("memory_search", { query: "orchard planning", limit: 1, layer: "daily" });
+      const result = search.result.structuredContent;
+      expect(search.result.isError).toBe(false); expect(result.hits).toHaveLength(1);
+      expect(result.retrieval).toEqual({ ...ctx.db.getSettings().memory.retrieval, topK: 1 });
+      expect(result.hits[0]).toMatchObject({ layer: "daily", scoreBreakdown: { mode, reranked: mode === "hybrid" } });
+      expect(JSON.parse(search.result.content[0].text)).toEqual(result);
+    }
+    expect((await tool("memory_search", { query: "orchard" })).result.structuredContent.hits).toHaveLength(3);
+    for (const limit of [0, 101, 1.5]) expect((await tool("memory_search", { query: "orchard", limit })).error.code).toBe(-32602);
+    await seedRetrieval("retrieval-notes");
+    const custom = (await tool("memory_search", { query: "메모리", limit: 1 })).result.structuredContent.hits[0];
+    expect(custom).toMatchObject({ system: "retrieval-notes", scoreBreakdown: { mode: "hybrid", matchedTerms: ["메모리"] } });
+  });
+});
 
 describe("server basics", () => {
   it("reports health and a full bootstrap snapshot", async () => {
