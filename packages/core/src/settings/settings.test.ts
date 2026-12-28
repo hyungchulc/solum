@@ -24,6 +24,9 @@ const defaults = {
   "appearance.accent": "blue",
   "appearance.density": "comfortable",
   "models.default": "solum-local",
+  "models.auto.order": [],
+  "models.auto.byTask": {},
+  "models.monthlyBudgetUsd": {},
   "security.exclusionRules": DEFAULT_EXCLUSION_RULES,
 };
 
@@ -51,7 +54,8 @@ describe("settings", () => {
 
   it("saves nothing when one of the changes is invalid", () => {
     for (const [key, value] of [
-      ["appearance.accent", "teal"], ["models.default", " "], ["security.exclusionRules", { excludeApps: "Notes" }],
+      ["appearance.accent", "teal"], ["models.default", " "], ["models.auto.order", ["claude", "auto"]],
+      ["models.auto.byTask", { poetry: "claude" }], ["models.monthlyBudgetUsd", { claude: -1 }], ["security.exclusionRules", { excludeApps: "Notes" }],
       ["security.gate", "off"], ["constructor", null],
     ] as const) {
       expect(() => updateSettings(db, { "appearance.theme": "dark", [key]: value }), key).toThrow(TypeError);

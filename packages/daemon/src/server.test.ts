@@ -399,6 +399,25 @@ describe("settings", () => {
   });
 });
 
+describe("models", () => {
+  it("offers Auto once the user has allowed a model, and shows what it did", async () => {
+    const auto = async () => (await ok("GET", "/api/bootstrap")).models.find((model: { id: string }) => model.id === "auto").available;
+    expect(await auto()).toBe(false);
+    await ok("PATCH", "/api/settings", { "models.auto.order": ["not-installed", "solum-local"] });
+    expect(await auto()).toBe(true);
+
+    const answer = await ok("POST", "/api/chat", { message: "Which notes mention the launch?", modelId: "auto" });
+    expect(answer).toMatchObject({
+      modelUsed: "solum-local",
+      routing: { task: "quick", skipped: [{ model: "not-installed", reason: "It is not available." }] },
+    });
+    expect((await call("POST", "/api/chat", { message: "Hi", modelId: "not-installed" })).status).toBe(502);
+    const { totals, calls } = await ok("GET", "/api/usage?days=7");
+    expect(totals).toMatchObject([{ model: "not-installed", calls: 1, failures: 1 }]);
+    expect(calls).toMatchObject([{ status: "error", reason: "Chosen by you." }]);
+  });
+});
+
 describe("MCP", () => {
   it("initializes, lists tools and serves reads", async () => {
     const init = await rpc("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "t", version: "1" } });

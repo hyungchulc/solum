@@ -13,5 +13,7 @@ export * from "./scheduler/scheduler.js";
 export * from "./scheduler/cron.js";
 export * from "./models/providers.js";
 export * from "./models/modelRouter.js";
+export * from "./models/usage.js";
+export * from "./models/routing.js";
 export * from "./adapters/channels.js";
 export * from "./adapters/agentServices.js";

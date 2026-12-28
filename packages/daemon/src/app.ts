@@ -4,11 +4,11 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import {
-  assertExecutionAllowed, detectAvailableModels, evaluateExecutionGate, generateAssistantReply,
+  answerChat, assertExecutionAllowed, detectAvailableModels, evaluateExecutionGate,
   generateGrokBotMcpConfig, getDefaultAgentServices, getDefaultChannelAdapters, getSetting, getSettings, MemoryHub,
   migrateRepriseExport, ModelError, OneDb, RepriseCaptureController, SchedulerEngine, TRUSTED_PROVENANCE_TAGS,
-  UNTRUSTED_PROVENANCE_TAGS, updateSettings,
-  type ExecutionGateRequest, type MemorySystemKind, type ProtectedActionType,
+  UNTRUSTED_PROVENANCE_TAGS, updateSettings, UsageLog,
+  type ExecutionGateRequest, type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType,
   type UpdateRecordInput,
 } from "@solum/core";
 import { handleMcpRequest, mcpParseError } from "./mcp.js";
@@ -158,10 +158,26 @@ const securityStatus = ({ db }: SolumContext) => ({
   audit: db.listAudit({ limit: 100 }),
 });
 
+async function listModels({ db }: SolumContext): Promise<ModelProviderInfo[]> {
+  const chosen = getSetting(db, "models.auto.order").length + Object.keys(getSetting(db, "models.auto.byTask")).length;
+  return [...await detectAvailableModels(), {
+    id: "auto", name: "Auto", kind: "builtin", available: chosen > 0,
+    note: chosen ? "Picks from the models you allowed and says why." : "Choose the models Auto may ask first.",
+  }];
+}
+
+const USAGE_DAYS = 30;
+
+function usage({ ctx, query }: RouteCall) {
+  const log = new UsageLog(ctx.db);
+  const days = optCount(query, "days") || USAGE_DAYS;
+  return { days, totals: log.totals(new Date(Date.now() - days * 86_400_000)), calls: log.list(optCount(query, "limit") ?? 50) };
+}
+
 async function bootstrap({ ctx }: RouteCall) {
   const { dashboards, evaluated } = listDashboards(ctx);
   const [models, memory, schedule] = await Promise.all([
-    detectAvailableModels(), memoryStatus(ctx), schedulerStatus(ctx),
+    listModels(ctx), memoryStatus(ctx), schedulerStatus(ctx),
   ]);
   return {
     workspaceDir: ctx.workspaceDir,
@@ -280,13 +296,14 @@ async function chat({ ctx, body, signal }: RouteCall) {
   const contextSnippets = [...attached, ...hits.map((hit) => hit.excerpt).filter(Boolean)];
   const records = ctx.db.listRecords();
   const total = (type: string) => records.filter((record) => record.type === type).length;
-  const { reply, modelUsed, usage, generatedDashboard } = await generateAssistantReply({
+  const { reply, modelUsed, usage, routing, generatedDashboard } = await answerChat(ctx.db, {
+    onDevice: optBoolean(body, "onDevice"),
     message,
     modelId: optString(body, "modelId") || getSetting(ctx.db, "models.default"),
     contextSnippets,
     recordStats: { total: records.length, tasks: total("task"), projects: total("project"), events: total("event") },
   }, { signal });
-  if (!generatedDashboard) return { reply, modelUsed, usage, contextSnippets };
+  if (!generatedDashboard) return { reply, modelUsed, usage, routing, contextSnippets };
   const saved = ctx.db.createDashboard(generatedDashboard);
   return {
     reply, modelUsed, contextSnippets,
@@ -465,6 +482,7 @@ const ROUTES: Route[] = [
   route("GET", "/api/scheduler", ({ ctx }) => schedulerStatus(ctx)),
   route("POST", "/api/scheduler/:id/toggle", toggleJob),
   route("POST", "/api/scheduler/:id/run", runJob),
+  route("GET", "/api/usage", usage),
   route("GET", "/api/settings", ({ ctx }) => ({ settings: getSettings(ctx.db) })),
   route("PATCH", "/api/settings", ({ ctx, body }) => ({ settings: updateSettings(ctx.db, body) })),
   route("GET", "/api/security", ({ ctx }) => securityStatus(ctx)),

@@ -17,7 +17,14 @@ export interface ModelAnswer {
 }
 
 /** A model that could not answer. The message is written for the user. */
-export class ModelError extends Error {}
+export class ModelError extends Error {
+  constructor(message: string, readonly kind: "failed" | "limit" | "timeout" | "stopped" = "failed") {
+    super(message);
+  }
+}
+
+/** Commands report a used-up limit only in words. */
+const LIMIT_REPORT = /\b(rate|usage|session|weekly|daily|monthly|5-hour|spend(ing)?) limit|limit reached|hit your [\w -]*limit|quota|too many requests|\b429\b/i;
 
 interface CliProvider {
   name: string;
@@ -208,9 +215,11 @@ export async function askModel(
       ? await runCli(modelId, cli, request, combined)
       : await runOllama(modelId.slice(OLLAMA_PREFIX.length), request, combined);
   } catch (error) {
-    if (timeout.aborted) throw new ModelError(`${name} did not answer within ${Math.round(timeoutMs / 1000)} seconds.`);
-    if (signal?.aborted) throw new ModelError(`${name} was stopped.`);
-    if (error instanceof ModelError) throw new ModelError(`${name}: ${error.message}`);
+    if (timeout.aborted) throw new ModelError(`${name} did not answer within ${Math.round(timeoutMs / 1000)} seconds.`, "timeout");
+    if (signal?.aborted) throw new ModelError(`${name} was stopped.`, "stopped");
+    if (error instanceof ModelError) {
+      throw new ModelError(`${name}: ${error.message}`, LIMIT_REPORT.test(error.message) ? "limit" : "failed");
+    }
     if (!cli) throw new ModelError("Ollama is not running. Open it and try again.");
     throw new ModelError(`${name} could not start: ${(error as Error).message}`);
   }
@@ -228,7 +237,7 @@ async function ollamaModels(): Promise<ModelProviderInfo[]> {
   }
   if (!models.length) return [{ ...entry, note: "Running, but no model is downloaded yet." }];
   return models.map(({ name, remote_host }) => ({
-    id: OLLAMA_PREFIX + name, name: `${name} (Ollama)`, kind: "local", command: "ollama", model: name, available: true,
+    id: OLLAMA_PREFIX + name, name: `${name} (Ollama)`, kind: remote_host ? "api" : "local", command: "ollama", model: name, available: true,
     note: remote_host ? "Runs on Ollama's servers, not on this computer." : "Runs on this computer.",
   }));
 }

@@ -1,0 +1,140 @@
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { OneDb } from "../db/oneDb.js";
+import { updateSettings } from "../settings/settings.js";
+import { answerChat, classifyTask, type ChatRequest } from "./routing.js";
+import { UsageLog } from "./usage.js";
+
+let dir: string;
+let db: OneDb;
+let ollama: http.Server;
+const start = new Date(2030, 0, 10, 12);
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), "solum-routing-"));
+  db = new OneDb({ workspaceDir: dir });
+  ollama = http.createServer((req, res) => {
+    res.end(JSON.stringify(req.url === "/api/tags"
+      ? { models: [{ name: "small" }, { name: "big:cloud", remote_host: "https://ollama.com:443" }] }
+      : { message: { content: "From Ollama" }, prompt_eval_count: 3, eval_count: 2 }));
+  });
+  await new Promise<void>((resolve) => ollama.listen(0, "127.0.0.1", resolve));
+  vi.stubEnv("PATH", dir);
+  vi.stubEnv("OLLAMA_HOST", `127.0.0.1:${(ollama.address() as AddressInfo).port}`);
+  install("ollama", "");
+  claude({ result: "From Claude", total_cost_usd: 0.4, usage: { input_tokens: 10, output_tokens: 5 } });
+  codex({ type: "item.completed", item: { type: "agent_message", text: "From Codex" } }, { type: "turn.completed" });
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  ollama.closeAllConnections();
+  ollama.close();
+  db.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+function install(command: string, script: string) {
+  writeFileSync(join(dir, command), `#!${process.execPath}\nrequire("node:fs").readFileSync(0);\n${script}`);
+  chmodSync(join(dir, command), 0o755);
+}
+const claude = (result: object) => install("claude", `console.log(${JSON.stringify(JSON.stringify({ type: "result", is_error: false, ...result }))});`);
+const codex = (...events: object[]) => install("codex", `console.log(${JSON.stringify(events.map((event) => JSON.stringify(event)).join("\n"))});`);
+
+const chat = (request: Partial<ChatRequest> = {}, at = start) => answerChat(db, {
+  message: "What is new?", modelId: "auto", contextSnippets: ["A note."], recordStats: { total: 0, tasks: 0, projects: 0, events: 0 }, ...request,
+}, { now: () => at });
+const allow = (...order: string[]) => updateSettings(db, { "models.auto.order": order });
+const later = (minutes: number) => new Date(start.getTime() + minutes * 60_000);
+
+describe("classifyTask", () => {
+  it("guesses the kind of task in English and Korean", () => {
+    for (const [message, task] of [
+      ["What is due today?", "quick"], ["Fix this bug in the parser", "coding"], ["이 함수 왜 안 돼?", "coding"],
+      ["두 요금제를 비교해줘", "analysis"], ["x".repeat(601), "analysis"], ["Please ".repeat(12), "chat"],
+    ] as const) expect(classifyTask(message), message.slice(0, 40)).toBe(task);
+  });
+});
+
+describe("Auto", () => {
+  it("asks nobody until the user allows a model", async () => {
+    await expect(chat()).rejects.toThrow("Auto has no models yet");
+    expect(new UsageLog(db).list()).toEqual([]);
+  });
+
+  it("follows the user's order, with models on this computer after the others for harder work", async () => {
+    allow("ollama/small", "claude");
+    expect(await chat()).toMatchObject({ reply: "From Ollama", routing: { task: "quick", skipped: [] } });
+    expect(await chat({ message: "Fix this bug" })).toMatchObject({ reply: "From Claude", routing: { task: "coding" } });
+    updateSettings(db, { "models.auto.byTask": { coding: "codex" } });
+    expect(await chat({ message: "Fix this bug" })).toMatchObject({ reply: "From Codex", routing: { reason: "Your choice for coding." } });
+  });
+
+  it("moves on when a model fails, says why, and leaves a used-up one alone for a while", async () => {
+    allow("claude", "codex");
+    claude({ is_error: true, result: "You've hit your session limit · resets 3pm" });
+    const first = await chat();
+    expect(first).toMatchObject({ reply: "From Codex", modelUsed: "codex" });
+    expect(first.routing!.skipped).toEqual([{ model: "claude", reason: "Claude: You've hit your session limit · resets 3pm" }]);
+
+    claude({ result: "From Claude" });
+    expect((await chat({}, later(14))).routing!.skipped).toEqual([{ model: "claude", reason: "Its limit was used up a moment ago." }]);
+    expect((await chat({}, later(16))).modelUsed).toBe("claude");
+    expect((await chat({}, later(17))).modelUsed).toBe("claude");
+
+    install("claude", "process.exitCode = 1;");
+    install("codex", "process.exitCode = 1;");
+    await expect(chat({}, later(18))).rejects.toThrow(/No model in your Auto list.*claude: .*codex: /);
+  });
+
+  it("stops at the monthly budget and starts again the next month", async () => {
+    allow("claude", "codex");
+    updateSettings(db, { "models.monthlyBudgetUsd": { claude: 0.7 } });
+    expect([(await chat()).modelUsed, (await chat()).modelUsed]).toEqual(["claude", "claude"]);
+    expect(await chat()).toMatchObject({ modelUsed: "codex", routing: { skipped: [{ model: "claude", reason: expect.stringContaining("budget") }] } });
+    expect((await chat({}, new Date(2030, 1, 1, 1))).modelUsed).toBe("claude");
+  });
+
+  it("keeps an on-device message on this computer", async () => {
+    allow("claude", "ollama/big:cloud", "ollama/small");
+    const answer = await chat({ onDevice: true });
+    expect(answer.modelUsed).toBe("ollama/small");
+    expect(answer.routing!.skipped.map(({ model }) => model)).toEqual(["claude", "ollama/big:cloud"]);
+    await expect(chat({ onDevice: true, modelId: "claude" })).rejects.toThrow("only go to a model on this computer");
+    expect((await chat({ onDevice: true, modelId: "ollama/small" })).modelUsed).toBe("ollama/small");
+    allow("claude");
+    await expect(chat({ onDevice: true })).rejects.toThrow("does not run on this computer");
+    expect(new UsageLog(db).list().map(({ model }) => model)).toEqual(["ollama/small", "ollama/small"]);
+  });
+
+  it("does not try another model after the user stopped waiting", async () => {
+    allow("claude", "codex");
+    install("claude", "setInterval(() => {}, 1000);");
+    const request = { message: "Hi", modelId: "auto", contextSnippets: [], recordStats: { total: 0, tasks: 0, projects: 0, events: 0 } };
+    await expect(answerChat(db, request, { signal: AbortSignal.timeout(300) })).rejects.toThrow("Claude was stopped");
+    expect(new UsageLog(db).list()).toEqual([]);
+  });
+});
+
+describe("usage", () => {
+  it("records each call without its text, and marks estimates", async () => {
+    await chat({ modelId: "claude" });
+    await chat({ modelId: "codex" });
+    await chat({ modelId: "solum-local" });
+    await chat({ modelId: "claude", message: "Build a dashboard" });
+    const log = new UsageLog(db);
+    expect(log.list()).toMatchObject([
+      { model: "codex", measured: false, inputTokens: 5, outputTokens: 3, status: "ok", reason: "Chosen by you." },
+      { model: "claude", measured: true, inputTokens: 10, outputTokens: 5, costUsd: 0.4 },
+    ]);
+    expect(JSON.stringify(log.list())).not.toMatch(/A note|What is new|From C/);
+    const totals = log.totals(start);
+    expect(totals.find(({ model }) => model === "claude")).toMatchObject({ calls: 1, failures: 0, costUsd: 0.4, measured: true });
+    expect(totals.find(({ model }) => model === "codex")).not.toHaveProperty("costUsd");
+    expect(log.totals(later(1))).toEqual([]);
+  });
+});

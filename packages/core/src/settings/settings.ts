@@ -6,12 +6,21 @@ export const THEMES = ["system", "light", "dark"] as const;
 export const ACCENTS = ["blue", "purple", "pink", "orange", "green", "graphite"] as const;
 export const DENSITIES = ["comfortable", "compact"] as const;
 
+export const TASKS = ["quick", "chat", "coding", "analysis"] as const;
+export type ModelTask = (typeof TASKS)[number];
+
 export interface Settings {
   "appearance.theme": (typeof THEMES)[number];
   "appearance.accent": (typeof ACCENTS)[number];
   "appearance.density": (typeof DENSITIES)[number];
   /** The chat model used when a request names none. */
   "models.default": string;
+  /** The models Auto may ask, in the user's order. Each one receives messages and notes, so the list starts empty. */
+  "models.auto.order": string[];
+  /** The model Auto asks first for a kind of task. */
+  "models.auto.byTask": Partial<Record<ModelTask, string>>;
+  /** Auto stops asking a model once its reported cost this month reaches this. */
+  "models.monthlyBudgetUsd": Record<string, number>;
   "security.exclusionRules": ExclusionRules;
 }
 
@@ -36,16 +45,47 @@ const choice = <T extends string>(allowed: readonly T[], fallback: T): Definitio
   },
 });
 
+function modelId(value: unknown): string {
+  if (typeof value !== "string" || !value.trim()) throw new TypeError("must be a model id");
+  return value.trim();
+}
+
+function autoModelId(value: unknown): string {
+  const id = modelId(value);
+  if (id === "auto") throw new TypeError("must not contain Auto itself");
+  return id;
+}
+
+function record<T>(value: unknown, parse: (item: unknown, key: string) => T): Record<string, T> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw new TypeError("must be an object");
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, parse(item, key)]));
+}
+
 const DEFINITIONS: { [K in SettingKey]: Definition<Settings[K]> } = {
   "appearance.theme": choice(THEMES, "system"),
   "appearance.accent": choice(ACCENTS, "blue"),
   "appearance.density": choice(DENSITIES, "comfortable"),
-  "models.default": {
-    fallback: "solum-local",
+  "models.default": { fallback: "solum-local", parse: modelId },
+  "models.auto.order": {
+    fallback: [],
     parse(value) {
-      if (typeof value !== "string" || !value.trim()) throw new TypeError("must be a model id");
-      return value.trim();
+      if (!Array.isArray(value)) throw new TypeError("must be a list of model ids");
+      return [...new Set(value.map(autoModelId))];
     },
+  },
+  "models.auto.byTask": {
+    fallback: {},
+    parse: (value) => record(value, (id, task) => {
+      if (!TASKS.includes(task as ModelTask)) throw new TypeError(`must use only these tasks: ${TASKS.join(", ")}`);
+      return autoModelId(id);
+    }),
+  },
+  "models.monthlyBudgetUsd": {
+    fallback: {},
+    parse: (value) => record(value, (amount) => {
+      if (typeof amount !== "number" || !Number.isFinite(amount) || amount < 0) throw new TypeError("must hold amounts of 0 or more");
+      return amount;
+    }),
   },
   "security.exclusionRules": { fallback: DEFAULT_EXCLUSION_RULES, parse: cleanExclusionRules },
 };
