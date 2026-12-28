@@ -235,6 +235,39 @@ export async function askModel(
   }
 }
 
+function ollamaElsewhere(): string | undefined {
+  const { hostname } = ollamaUrl("/");
+  return /^(localhost|127(\.\d+){3}|\[::1\])$/.test(hostname) ? undefined : `Runs on ${hostname}, not on this computer.`;
+}
+
+/** Turns texts into vectors with a model in Ollama. Refuses one that runs anywhere else, because the texts are the user's notes. */
+export async function embedOnDevice(model: string, texts: string[]): Promise<number[][]> {
+  const elsewhere = ollamaElsewhere();
+  if (elsewhere) throw new ModelError(`Ollama: ${elsewhere}`);
+  const ask = async (path: string, body?: Json) => {
+    try {
+      const response = await fetch(ollamaUrl(path), {
+        ...(body && { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+        // Another address could be another computer.
+        redirect: "error",
+        signal: AbortSignal.timeout(60_000),
+      });
+      return parseJson(await response.text()) ?? {};
+    } catch (error) {
+      if ((error as Error).name === "TimeoutError") throw new ModelError("Ollama did not answer within 60 seconds.", "timeout");
+      throw new ModelError("Ollama is not running. Open it and try again.");
+    }
+  };
+  const known = ((await ask("/api/tags")).models as Json[] | undefined)?.find(({ name }) => name === model || name === `${model}:latest`);
+  if (!known) throw new ModelError(`Ollama has no model "${model}". Download it with: ollama pull ${model}`);
+  if (known.remote_host) throw new ModelError(`"${model}" runs on Ollama's servers, not on this computer.`);
+  const { embeddings, error } = await ask("/api/embed", { model, input: texts });
+  if (!Array.isArray(embeddings) || embeddings.length !== texts.length) {
+    throw new ModelError(`Ollama: ${typeof error === "string" ? error : `"${model}" cannot compare texts.`}`);
+  }
+  return embeddings as number[][];
+}
+
 async function ollamaModels(): Promise<ModelProviderInfo[]> {
   const entry = { id: "ollama", name: "Ollama", kind: "local", command: "ollama", available: false } as const;
   if (!(await findExecutable("ollama"))) return [{ ...entry, note: "Command unavailable on PATH." }];
@@ -246,8 +279,7 @@ async function ollamaModels(): Promise<ModelProviderInfo[]> {
     return [{ ...entry, note: "Installed but not running. Open Ollama to use its models." }];
   }
   if (!models.length) return [{ ...entry, note: "Running, but no model is downloaded yet." }];
-  const { hostname } = ollamaUrl("/");
-  const elsewhere = /^(localhost|127(\.\d+){3}|\[::1\])$/.test(hostname) ? undefined : `Runs on ${hostname}, not on this computer.`;
+  const elsewhere = ollamaElsewhere();
   return models.map(({ name, remote_host }) => {
     const note = remote_host ? "Runs on Ollama's servers, not on this computer." : elsewhere;
     return {

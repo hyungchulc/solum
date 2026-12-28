@@ -9,6 +9,8 @@ export * from "./reprise/repriseMigration.js";
 export * from "./reprise/repriseCapture.js";
 export * from "./memory/memoryForest.js";
 export * from "./memory/plugin.js";
+export * from "./memory/retrieval.js";
+export * from "./memory/vectors.js";
 export * from "./memory/llmWiki.js";
 export * from "./memory/agentForest.js";
 export * from "./memory/memoryHub.js";

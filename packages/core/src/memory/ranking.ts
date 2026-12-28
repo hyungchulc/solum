@@ -76,8 +76,14 @@ const TITLE_WEIGHT = 3;
 
 /** Ranks pages by BM25, so a rare word counts for more than a common one. Pages without a match are left out. */
 export function rankPages<P extends SearchablePage>(query: string, pages: readonly P[], limit = Infinity): RankedPage<P>[] {
+  const { ranked, cite } = scorePages(query, pages);
+  return ranked.slice(0, limit).map((hit) => ({ ...hit, ...cite(hit.page) }));
+}
+
+/** The same ranking for all pages. Finding the line to cite takes a while, so `cite` does it for one page when asked. */
+export function scorePages<P extends SearchablePage>(query: string, pages: readonly P[]) {
   const wanted = queryTerms(query);
-  if (!wanted.length || !pages.length) return [];
+  if (!wanted.length || !pages.length) return { ranked: [], cite: () => ({ line: 0, at: 0 }) };
 
   // The same words come back on every page, so each one is compared with the query once.
   const known = new Map<string, number[] | null>();
@@ -112,16 +118,15 @@ export function rankPages<P extends SearchablePage>(query: string, pages: readon
     return Math.log(1 + (indexed.length - found + 0.5) / (found + 0.5));
   });
 
-  return indexed
+  const ranked = indexed
     .filter(({ counts }) => counts.some((count) => count > 0))
     .map(({ page, counts, length }) => {
       const score = counts.reduce((sum, count, i) =>
         sum + rarity[i]! * count * (K1 + 1) / (count + K1 * (1 - B + B * length / averageLength)), 0);
       return { page, score };
     })
-    .sort((a, b) => b.score - a.score || (a.page.path < b.page.path ? -1 : 1))
-    .slice(0, limit)
-    .map((ranked) => ({ ...ranked, ...bestLine(ranked.page.content, matches, rarity) }));
+    .sort((a, b) => b.score - a.score || (a.page.path < b.page.path ? -1 : 1));
+  return { ranked, cite: (page: SearchablePage) => bestLine(page.content, matches, rarity) };
 }
 
 /** The text around a match, without half a character at either end. */

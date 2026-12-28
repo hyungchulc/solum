@@ -1,9 +1,10 @@
 import { mkdir, readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import type { MemoryAdapter, MemorySystemKind } from "../types.js";
+import type { MemoryAdapter, MemoryLayer, MemorySystemKind } from "../types.js";
 import { AgentForestAdapter, isAgentForest, type AgentForestOptions } from "./agentForest.js";
 import { folders, MemoryForestAdapter, type MemoryAudit } from "./memoryForest.js";
 import { LlmWikiAdapter } from "./llmWiki.js";
+import type { RetrievalOptions } from "./retrieval.js";
 import { openStore, PluginAdapter, readManifest, type MemoryStore } from "./plugin.js";
 
 function builtIn(kind: MemorySystemKind, rootDir: string, onAudit?: MemoryAudit): MemoryAdapter {
@@ -48,6 +49,8 @@ export class MemoryHub {
   private readonly away = new Map<MemorySystemKind, string>();
   private readonly plugins = new Map<MemorySystemKind, string>();
   private selected: MemorySystemKind;
+  /** How to search one system. Asked before each search. Without it, a search goes by words alone. */
+  retrieval?: (kind: MemorySystemKind) => RetrievalOptions & { limit: number };
 
   constructor(
     private readonly workspaceDir: string,
@@ -174,7 +177,13 @@ export class MemoryHub {
   }
 
   status() { return this.active.status(); }
-  search(...args: Parameters<MemoryAdapter["search"]>) { return this.active.search(...args); }
+  /** Searches the way the user chose. */
+  search(query: string, options: { limit?: number; layer?: MemoryLayer } = {}) {
+    const { limit, ...retrieval } = this.retrieval?.(this.activeKind) ?? {};
+    return this.active.search(query, {
+      ...options, limit: options.limit ?? limit, ...("mode" in retrieval && { retrieval: retrieval as RetrievalOptions }),
+    });
+  }
   read(...args: Parameters<MemoryAdapter["read"]>) { return this.active.read(...args); }
   timeline(...args: Parameters<MemoryAdapter["timeline"]>) { return this.active.timeline(...args); }
   proposeWrite(...args: Parameters<MemoryAdapter["proposeWrite"]>) { return this.active.proposeWrite(...args); }
