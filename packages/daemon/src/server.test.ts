@@ -258,11 +258,13 @@ describe("records, uploads and dashboards", () => {
   it("summarizes the transcript that the user sees, by the model that was named", async () => {
     const body = "## Transcript\n\n- [00:01] Ana: We agreed on Monday.\n";
     const { record } = await ok("POST", "/api/records", { type: "event", title: "Weekly", body, properties: { kind: "meeting" } });
-    const ask = (more: object) => call("POST", `/api/records/${record.id}/summary`, { seen: body, modelId: "solum-local", ...more });
-    expect((await ok("POST", `/api/records/${record.id}/summary`, { seen: body, modelId: "solum-local" })).summary).toMatchObject({ decisions: ["Ana: We agreed on Monday."], modelsUsed: ["solum-local"] });
+    const ask = (more: object) => call("POST", `/api/records/${record.id}/summary`, { seen: { title: "Weekly", body }, modelId: "solum-local", ...more });
+    expect((await ok("POST", `/api/records/${record.id}/summary`, { seen: { title: "Weekly", body }, modelId: "solum-local" })).summary).toMatchObject({ decisions: ["Ana: We agreed on Monday."], modelsUsed: ["solum-local"] });
     // Nothing is saved, nothing is sent for another text, and there is no default.
     expect(ctx.db.getRecord(record.id)!.body).toBe(body);
-    expect([(await ask({ seen: "older" })).status, (await ask({ modelId: undefined })).status, (await call("POST", "/api/records/none/summary", { seen: "", modelId: "solum-local" })).status]).toEqual([409, 400, 404]);
+    const statuses = [{ seen: { title: "Weekly", body: "older" } }, { seen: { title: "Another name", body } }, { seen: { body } }, { seen: body }, { modelId: undefined }];
+    expect(await Promise.all(statuses.map(async (more) => (await ask(more)).status))).toEqual([409, 409, 409, 400, 400]);
+    expect((await call("POST", "/api/records/none/summary", { seen: {}, modelId: "solum-local" })).status).toBe(404);
   });
 
   it("keeps a recording as it is made, and plays it", async () => {

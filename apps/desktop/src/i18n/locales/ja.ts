@@ -1441,4 +1441,7 @@ export const ja = {
   "{time} of this recording is missing.": "この録音には欠けている部分があります（{time}）。",
   "Stale recording: a part of what was kept is missing on the disk. Nothing was added to it.": "保存された録音の一部がディスクにありません。何も追加していません。",
   "The disk took nothing more of the backup.": "ディスクにバックアップをこれ以上書き込めません。",
+  "The name, the transcript or the summary of this meeting has changed since this was written. Compare them before you save it, or discard it and summarize again.": "この要約が書かれた後に、会議の名前、文字起こし、または要約が変わりました。見比べてから保存するか、破棄してもう一度要約してください。",
+  "Save it anyway": "それでも保存",
+  "Auto gives the name of the meeting and the whole transcript, {count} characters, to the models that it picks. A long one goes in parts, and more than one model can get them.": "自動は、選んだモデルに会議の名前と文字起こし全体（{count}文字）を送ります。長いものは分けて送られ、複数のモデルに渡ることがあります。",
 } satisfies Record<MessageKey, string>
