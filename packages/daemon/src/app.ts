@@ -17,6 +17,7 @@ import {
   type UpdateRecordInput,
 } from "@solum/core";
 import { handleMcpRequest, mcpParseError } from "./mcp.js";
+import { diagnose } from "./doctor.js";
 import {
   asObject, InputError, MEMORY_LAYERS, optBoolean, optCount, optDate, optEnum, optString, optStrings,
   parseWidgets, PRIORITIES, RECORD_STATUSES, RECORD_TYPES, reqEnum, reqString, searchFilters, WRITE_MODES, type Input,
@@ -998,6 +999,10 @@ const ROUTES: Route[] = [
   route("GET", "/api/harness/versions", harnessVersions),
   route("POST", "/api/harness/versions/:id/restore", restoreHarness),
   route("POST", "/api/harness/preview", previewHarness),
+  route("GET", "/api/doctor", startsPrograms(async ({ ctx, signal }) => ({report: await diagnose({
+    workspaceDir: ctx.workspaceDir, port: ctx.port, signal,
+    running: {activeKind: () => ctx.memoryHub.activeKind, backendReady: kind => ctx.memoryHub.kinds.includes(kind) && !ctx.memoryHub.unavailableDir(kind)},
+  })}))),
   route("GET", "/api/settings", ({ ctx }) => ({ settings: getSettings(ctx.db) })),
   route("PATCH", "/api/settings", changeSettings),
   route("POST", "/api/settings/reset", restoreSettings),
