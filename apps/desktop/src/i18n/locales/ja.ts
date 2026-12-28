@@ -1539,4 +1539,5 @@ export const ja = {
   "This chat was changed or switched off meanwhile, so it was not switched on.": "その間にこのチャットが変更されたかオフにされたため、オンにしませんでした。",
   "Solum needs {path} for the import, but something else is there. Move it away and try again.": "取り込みには {path} が必要ですが、別のものがあります。移動してから、もう一度お試しください。",
   "Solum could not remove the copy without encryption that it made in {path} for this import. It tries again when it starts the next time.": "今回の取り込みのために {path} に作った、暗号化されていないコピーを削除できませんでした。Solum が次に起動したときに、もう一度削除します。",
+  "Solum has answered {count} messages here within {minutes} minutes, so it has paused, in case it answers itself or another program. Switch the chat off and on to go on.": "ここで {minutes} 分以内に {count} 件のメッセージに回答したため、自分自身や別のプログラムに回答している可能性を考えて一時停止しました。続けるにはチャットをオフにしてからオンにしてください。",
 } satisfies Record<MessageKey, string>

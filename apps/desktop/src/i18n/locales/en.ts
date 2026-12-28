@@ -1537,5 +1537,6 @@ export const en = {
   "This chat was changed or switched off meanwhile, so it was not switched on.": "This chat was changed or switched off meanwhile, so it was not switched on.",
   "Solum needs {path} for the import, but something else is there. Move it away and try again.": "Solum needs {path} for the import, but something else is there. Move it away and try again.",
   "Solum could not remove the copy without encryption that it made in {path} for this import. It tries again when it starts the next time.": "Solum could not remove the copy without encryption that it made in {path} for this import. It tries again when it starts the next time.",
+  "Solum has answered {count} messages here within {minutes} minutes, so it has paused, in case it answers itself or another program. Switch the chat off and on to go on.": "Solum has answered {count} messages here within {minutes} minutes, so it has paused, in case it answers itself or another program. Switch the chat off and on to go on.",
 } as const
 export type MessageKey = keyof typeof en

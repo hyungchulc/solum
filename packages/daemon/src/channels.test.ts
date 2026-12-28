@@ -191,6 +191,56 @@ describe("iMessage", () => {
     expect((await channel()).problem).toBeUndefined();
   });
 
+  it("keeps knowing its own answer when it reads it again, and lets nobody else use that up", async () => {
+    await connect();
+    mac.write("What is in my workspace?");
+    await check();
+    const answer = mac.sent[0]!.message, cursor = () => ctx.db.sqlite.prepare("SELECT cursor FROM channel_connections").get()!.cursor as string;
+    const before = cursor();
+    // Somebody who is not in the chat writes the same first, and it comes back only then.
+    mac.write(answer, { handle: { address: "stranger@example.com", service: "iMessage" } });
+    mac.write(answer);
+    await check();
+    // As after a stop before the new place was saved.
+    ctx.db.sqlite.prepare("UPDATE channel_connections SET cursor = ?").run(before);
+    await check();
+    expect(mac.sent).toHaveLength(1);
+    expect((await channel()).problem).toBeUndefined();
+    // Nothing went out, so nothing can come back.
+    mac.sendStatus = 400;
+    mac.write("And now?");
+    await check();
+    expect(ctx.db.sqlite.prepare("SELECT * FROM channel_sent").all()).toEqual([]);
+    mac.sendStatus = 500;
+    mac.write("And now again?");
+    await check();
+    expect(ctx.db.sqlite.prepare("SELECT ended_at FROM channel_sent").all()).toEqual([{ ended_at: expect.any(Number) }]);
+  });
+
+  it("stops by itself when its answers come back in a way that it cannot know, until the user switches it on again", async () => {
+    await connect();
+    // Changed on the way, twice, and late.
+    const push = mac.sent.push.bind(mac.sent);
+    mac.sent.push = (...items) => { for (const { message } of items) mac.write(`${message} ✓`, { dateCreated: Date.now() + 90_000 }); return push(...items); };
+    mac.write("What is in my workspace?");
+    for (let i = 0; i < 20; i++) await check();
+    expect(mac.sent).toHaveLength(12);
+    expect((await channel()).problem).toContain("so it has paused");
+    const restarted = await createSolumContext({ workspaceDir, port: 0 });
+    await restarted.channels.run(new AbortController().signal);
+    expect(restarted.channels.status("imessage").problem).toContain("so it has paused");
+    restarted.db.close();
+    expect(mac.sent).toHaveLength(12);
+    mac.sent.push = push;
+    await enable(false);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await enable(true);
+    mac.write("Are you there?");
+    await check();
+    expect(mac.sent).toHaveLength(13);
+    expect((await channel()).problem).toBeUndefined();
+  });
+
   it("reads more than one page and goes on after a restart", async () => {
     await connect();
     for (let i = 0; i < 101; i++) mac.write("tapback", { associatedMessageGuid: "x" });

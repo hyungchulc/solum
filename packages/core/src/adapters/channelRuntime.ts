@@ -50,6 +50,8 @@ const TOO_OLD_MS = 24 * 60 * 60 * 1000;
 const KEPT_DAYS = 30;
 /** How much later than its sending an answer can come back in a chat of the user with themselves. */
 const ECHO_MS = 60_000;
+/** More answers than a person asks for in that time. Whatever makes Solum answer itself or another machine, it ends there. */
+const MOST_ANSWERS = 12, ANSWERS_MS = 5 * 60_000;
 /** What is left for Solum of a message, without its name. Undefined when the message is for someone else. */
 export function calledText(text: string, names: string[]): string | undefined {
   if (!names.length) return text;
@@ -61,6 +63,7 @@ export function calledText(text: string, names: string[]): string | undefined {
   return ending === undefined ? undefined : rest.slice(ending.length).replace(/^[\s,.:;!?~-]+/, "");
 }
 
+const tooMany = () => told(ChannelError, "Solum has answered {count} messages here within {minutes} minutes, so it has paused, in case it answers itself or another program. Switch the chat off and on to go on.", { count: MOST_ANSWERS, minutes: ANSWERS_MS / 60_000 });
 const digest = ({ id }: Connection, text: string) => createHash("sha256").update(`${id}\n${text.normalize("NFC").replace(/\s+/g, " ").trim()}`).digest("hex");
 const normal = (address: string) => address.trim().toLowerCase();
 const sameChat = (a: string[], b: string[]) => a.length === b.length && a.every((address) => b.some((other) => normal(other) === normal(address)));
@@ -240,14 +243,16 @@ export class ChannelRuntime {
       if (!this.isCurrent(id, connection)) return;
       throw error;
     }
+    if (this.isHalted(id, connection)) throw tooMany();
     const since = Math.max(connection.since, this.now() - TOO_OLD_MS);
     const { messages, cursor } = await connector.receive(connection.chat.id, connection.cursor, since, signal);
     let failed: ChannelError | undefined;
     for (const message of messages) {
       if (!this.isCurrent(id, connection)) return;
       const text = calledText(message.text, connection.names);
-      if (!text || message.sentAt <= since || this.isOwn(id, connection, message)) continue;
+      if (!text || message.sentAt <= since) continue;
       if (!connection.chat.people.some((address) => normal(address) === normal(message.sender))) continue;
+      if (connector.echoes && this.isOwn(id, connection, message)) continue;
       try {
         await this.reply(id, connection, connector, { ...message, text }, signal);
       } catch (error) {
@@ -264,13 +269,26 @@ export class ChannelRuntime {
     if (messages.length || !this.lastReplyFailed(id)) this.problems.delete(id);
   }
 
-  /** Solum's own answers, which would go on for ever: in a chat with oneself, everything that is sent comes back as received, once. */
-  private isOwn(id: ChannelId, connection: Connection, { id: messageId, text, sentAt }: ChannelMessage) {
-    if (this.db.sqlite.prepare("SELECT 1 FROM channel_messages WHERE channel = ? AND message_id = ?").get(id, messageId)) return false;
+  /** Until the user switches the chat off and on, or connects it again. */
+  private isHalted(id: ChannelId, { since }: Connection) {
+    return !!this.db.sqlite.prepare("SELECT 1 FROM channel_messages WHERE channel = ? AND state = 'halted' AND received_at >= ?").get(id, new Date(since).toISOString());
+  }
+
+  /**
+   * An answer of Solum that has come back. It is known by its text and its time, because nothing else connects the two, so this is
+   * not certain: one that comes later, changed or twice is taken for a message. MOST_ANSWERS ends what that could begin.
+   */
+  private isOwn(id: ChannelId, connection: Connection, message: ChannelMessage) {
+    const { id: messageId, text, sentAt } = message, known = this.state(id, message);
+    if (known) return known === "own";
     const sent = this.db.sqlite.prepare("SELECT id FROM channel_sent WHERE channel = ? AND digest = ? AND began_at - 1000 <= ? AND coalesce(ended_at, ?) + ? >= ? ORDER BY id LIMIT 1")
       .get(id, digest(connection, text), sentAt, this.now(), ECHO_MS, sentAt);
     if (!sent) return false;
-    this.db.sqlite.prepare("DELETE FROM channel_sent WHERE id = ?").run(sent.id!);
+    // Together, so that reading the same page again does not make it a message.
+    this.db.transaction(() => {
+      this.db.sqlite.prepare("DELETE FROM channel_sent WHERE id = ?").run(sent.id!);
+      this.db.sqlite.prepare("INSERT INTO channel_messages (channel, message_id, received_at, state) VALUES (?, ?, ?, 'own')").run(id, messageId, new Date(this.now()).toISOString());
+    });
     return true;
   }
 
@@ -279,7 +297,7 @@ export class ChannelRuntime {
   }
 
   private lastReplyFailed(id: ChannelId) {
-    const last = this.db.sqlite.prepare("SELECT state FROM channel_messages WHERE channel = ? ORDER BY received_at DESC, rowid DESC LIMIT 1").get(id);
+    const last = this.db.sqlite.prepare("SELECT state FROM channel_messages WHERE channel = ? AND state <> 'own' ORDER BY received_at DESC, rowid DESC LIMIT 1").get(id);
     return !!last && last.state !== "answered";
   }
 
@@ -298,7 +316,7 @@ export class ChannelRuntime {
 
   private async reply(id: ChannelId, connection: Connection, connector: ChannelConnector, message: ChannelMessage, signal: AbortSignal) {
     const { chat } = connection;
-    const mark = (state: "sending" | "answered" | "failed" | "unsure") =>
+    const mark = (state: "sending" | "answered" | "failed" | "unsure" | "halted") =>
       this.db.sqlite.prepare("UPDATE channel_messages SET state = ? WHERE channel = ? AND message_id = ?").run(state, id, message.id);
     this.db.sqlite.prepare("INSERT OR IGNORE INTO channel_messages (channel, message_id, received_at, state) VALUES (?, ?, ?, 'received')")
       .run(id, message.id, new Date(this.now()).toISOString());
@@ -306,6 +324,12 @@ export class ChannelRuntime {
     // Solum stopped while it was sending. The answer may have arrived, so it is not sent again.
     if (state === "sending") mark("unsure");
     if (state !== "received") return;
+    const { count } = this.db.sqlite.prepare("SELECT count(*) AS count FROM channel_messages WHERE channel = ? AND state NOT IN ('received', 'own') AND received_at >= ?")
+      .get(id, new Date(Math.max(connection.since, this.now() - ANSWERS_MS)).toISOString()) as { count: number };
+    if (count >= MOST_ANSWERS) {
+      mark("halted");
+      throw tooMany();
+    }
 
     await this.requireSamePeople(connection, connector, mark, signal);
     if (!this.isCurrent(id, connection)) return;
@@ -340,11 +364,16 @@ export class ChannelRuntime {
           return;
         }
       }
-      const sent = this.db.sqlite.prepare("INSERT INTO channel_sent (channel, digest, began_at) VALUES (?, ?, ?)").run(id, digest(connection, part), this.now()).lastInsertRowid;
+      const sent = connector.echoes ? this.db.sqlite.prepare("INSERT INTO channel_sent (channel, digest, began_at) VALUES (?, ?, ?)").run(id, digest(connection, part), this.now()).lastInsertRowid : null;
+      const ended = () => this.db.sqlite.prepare("UPDATE channel_sent SET ended_at = ? WHERE id = ?").run(this.now(), sent);
       try {
-        await connector.send(chat.id, part, signal).finally(() => this.db.sqlite.prepare("UPDATE channel_sent SET ended_at = ? WHERE id = ?").run(this.now(), sent));
+        await connector.send(chat.id, part, signal);
+        ended();
       } catch (error) {
         const refused = error instanceof ChannelError && error.refused;
+        // It may have gone out all the same, unless the service did nothing.
+        if (refused) this.db.sqlite.prepare("DELETE FROM channel_sent WHERE id = ?").run(sent);
+        else ended();
         mark(refused && !index ? "failed" : "unsure");
         if (index) throw partly();
         throw refused ? told(ChannelError, "An answer was not sent. {reason}", { reason: reasonOf(error) })

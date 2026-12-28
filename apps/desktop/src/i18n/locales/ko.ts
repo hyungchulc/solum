@@ -1539,4 +1539,5 @@ export const ko = {
   "This chat was changed or switched off meanwhile, so it was not switched on.": "그사이 이 채팅이 바뀌었거나 꺼져서 켜지 않았습니다.",
   "Solum needs {path} for the import, but something else is there. Move it away and try again.": "가져오려면 {path}이(가) 필요하지만 그 자리에 다른 것이 있습니다. 옮긴 다음 다시 시도하세요.",
   "Solum could not remove the copy without encryption that it made in {path} for this import. It tries again when it starts the next time.": "이번 가져오기에 쓰려고 {path}에 만든 암호화되지 않은 복사본을 지우지 못했습니다. Solum이 다음에 시작할 때 다시 지웁니다.",
+  "Solum has answered {count} messages here within {minutes} minutes, so it has paused, in case it answers itself or another program. Switch the chat off and on to go on.": "여기에서 {minutes}분 안에 메시지 {count}개에 답해서, 자기 자신이나 다른 프로그램에 답하는 것일 수 있어 잠시 멈췄습니다. 계속하려면 채팅을 껐다가 켜세요.",
 } satisfies Record<MessageKey, string>
