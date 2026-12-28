@@ -842,6 +842,11 @@ describe("harness", () => {
     expect(await preview({})).not.toContain("Show the code.");
     expect((await call("POST", "/api/harness/preview", { model: "claude", task: "local_private" })).status).toBe(400);
     expect((await ok("GET", `/api/harness/versions?ids=${coding.id},999,x`)).versions).toEqual([coding]);
+    // Solum makes a dashboard itself, so no rules went to the chosen model.
+    const made = await ok("POST", "/api/chat", { message: "Build a dashboard for my code", modelId: "claude" });
+    expect(made.modelUsed).toBe("solum-local");
+    expect(made).not.toHaveProperty("rules");
+    expect((await ok("GET", `/api/conversations/${made.conversation.id}`)).turns[0]).not.toHaveProperty("rules");
 
     await ok("POST", `/api/harness/versions/${version.id}/restore`);
     expect((await ok("GET", "/api/harness/versions?scope=global")).versions.map(({ text }: { text: string }) => text))

@@ -97,6 +97,13 @@ describe("Auto", () => {
     expect(new UsageLog(db).list().map((call) => [call.model, call.rules])).toEqual([["claude", rules], ["codex", expect.arrayContaining([kind.id])]]);
     // A model that takes no rules names none.
     expect(await chat({ modelId: "solum-local" })).not.toHaveProperty("rules");
+    // Solum makes a dashboard itself, whichever model is chosen.
+    for (const modelId of ["claude", "auto"]) {
+      const made = await chat({ modelId, message: "Build a live dashboard for my projects" });
+      expect(made).toMatchObject({ modelUsed: "solum-local", generatedDashboard: {} });
+      expect(made).not.toHaveProperty("rules");
+    }
+    expect(new UsageLog(db).list()).toHaveLength(2);
   });
 
   it("asks nobody when the user's list is empty", async () => {

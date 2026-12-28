@@ -546,7 +546,7 @@ export const en = {
   "Copy code": "Copy code",
   "Earlier messages of this chat go along with yours, except the ones that you kept on this computer.": "Earlier messages of this chat go along with yours, except the ones that you kept on this computer.",
   "Earlier messages of this chat go along with yours.": "Earlier messages of this chat go along with yours.",
-  "Rules used ({count})": "Rules used ({count})",
+  "Your rules in this answer ({count})": "Your rules in this answer ({count})",
   "Rules for a kind of message": "Rules for a kind of message",
   "Rules for a kind of message win over those for a model. Solum guesses the kind from the words of the message, whichever model answers.": "Rules for a kind of message win over those for a model. Solum guesses the kind from the words of the message, whichever model answers.",
   "Kind of message to preview": "Kind of message to preview",

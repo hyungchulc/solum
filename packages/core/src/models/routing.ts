@@ -111,7 +111,8 @@ export async function runRouted(
           inputTokens: Math.ceil(textLength / 4), outputTokens: Math.ceil(reply.reply.length / 4), usageSource: "estimated",
         }) });
       }
-      return { ...reply, ...rules };
+      // Solum answers some messages itself, such as one that asks for a dashboard. The model got nothing then, so it had no rules either.
+      return reply.modelUsed === LOCAL_MODEL ? reply : { ...reply, ...rules };
     } catch (error) {
       if (error instanceof ModelError) {
         record({ status: error.kind === "limit" || error.kind === "stopped" ? error.kind : "error", error: error.message, ...rules });

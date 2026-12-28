@@ -74,7 +74,7 @@ describe('Rules',()=>{
   it('shows what an answer was written with once it is opened',async()=>{
     const used=vi.spyOn(api,'usedRules').mockResolvedValue({versions:[version(1,'global','Be brief.'),version(3,'task:coding','Show the code.')]})
     const {container}=render(<RulesUsed ids={[1,3]} models={models}/>);const details=container.querySelector('details')!
-    expect(screen.getByText('Rules used (2)')).toBeTruthy();expect(used).not.toHaveBeenCalled()
+    expect(screen.getByText('Your rules in this answer (2)')).toBeTruthy();expect(used).not.toHaveBeenCalled()
     await act(async()=>{details.open=true;fireEvent(details,new Event('toggle'))})
     expect(used).toHaveBeenCalledExactlyOnceWith([1,3]);expect(screen.getByText('Show the code.')).toBeTruthy();expect(screen.getByText(/Rules for Coding/)).toBeTruthy()
   })

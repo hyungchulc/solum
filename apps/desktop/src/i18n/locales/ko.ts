@@ -548,7 +548,7 @@ export const ko = {
   "Copy code": "코드 복사",
   "Earlier messages of this chat go along with yours, except the ones that you kept on this computer.": "이 채팅의 이전 메시지도 함께 전송되지만, 이 컴퓨터에만 두기로 한 메시지는 빠집니다.",
   "Earlier messages of this chat go along with yours.": "이 채팅의 이전 메시지도 함께 전송됩니다.",
-  "Rules used ({count})": "사용한 규칙 ({count})",
+  "Your rules in this answer ({count})": "이 답에 적용된 내 규칙 ({count})",
   "Rules for a kind of message": "메시지 종류별 규칙",
   "Rules for a kind of message win over those for a model. Solum guesses the kind from the words of the message, whichever model answers.": "메시지 종류별 규칙은 모델별 규칙보다 우선합니다. 어떤 모델이 답하든 Solum이 메시지의 단어를 보고 종류를 추측합니다.",
   "Kind of message to preview": "미리 볼 메시지 종류",
