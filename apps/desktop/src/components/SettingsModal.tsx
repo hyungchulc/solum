@@ -5,6 +5,8 @@ import { SETTING_RANGES, SETTINGS_SECTIONS, STAGED_SETTINGS, mergeSettings } fro
 import { accentColors, initializeTheme } from '../theme'
 import { initializeI18n, LANGUAGE_OPTIONS, useI18n, type MessageKey } from '../i18n'
 import { StoragePanel } from './StoragePanel'
+import { ShortcutRecorder } from './ShortcutRecorder'
+import { shortcutsClash } from '../../../../packages/core/src/shortcuts/shortcuts'
 import { SegmentedControl, StatusPill, errorMessage, memoryNames } from './ui'
 
 export const settingsTabs = [
@@ -73,8 +75,10 @@ function SignIn({ model }: { model: string }) {
 }
 type Option = { value: string; label: string }
 
-export function SettingsModal({ data, initialTab = 'general', close, onSettings, onData = async () => {} }: {
+export function SettingsModal({ data, initialTab = 'general', close, onSettings, onData = async () => {}, quickCapture }: {
   data: Bootstrap; initialTab?: SettingsSection; close: () => void; onSettings: (settings: SolumSettings) => void
+  /** Whether the quick capture shortcut is held by the desktop or only works inside Solum. */
+  quickCapture?: { mode: 'checking' | 'global' | 'inApp'; problem: string }
   /** Records were removed. */
   onData?: () => Promise<void>
 }) {
@@ -152,7 +156,16 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings,
           {field('general', 'launchAtLogin', 'Launch at login')}
         </Group>
         <Group title={t('Shortcuts')}>
-          {field('general', 'globalShortcut', 'Global shortcut')}{field('general', 'quickCaptureShortcut', 'Quick capture shortcut')}
+          {field('general', 'globalShortcut', 'Global shortcut')}
+          <Row label={t('Quick capture shortcut')} id="settings-general-quickCaptureShortcut" hint={t('Opens quick capture to save a note or task.')}>
+            <ShortcutRecorder id="settings-general-quickCaptureShortcut" label={t('Quick capture shortcut')} value={settings.general.quickCaptureShortcut}
+              onSave={shortcut => change('general', 'quickCaptureShortcut', shortcut)}/>
+          </Row>
+          {shortcutsClash(settings.general.quickCaptureShortcut, settings.general.globalShortcut) && <p className="shortcut-note warning" role="alert">{t('The quick capture shortcut is the same as the timeline shortcut. Choose a different shortcut.')}</p>}
+          {quickCapture?.mode === 'inApp' && <p className="shortcut-note">{quickCapture.problem
+            ? t('The desktop could not use this global shortcut, so it opens quick capture only while Solum is focused.') + ' ' + quickCapture.problem
+            : t('In the browser, the quick capture shortcut works only while Solum is open and focused.')}</p>}
+          {quickCapture?.mode === 'global' && <p className="shortcut-note">{t('Works from any app and opens a small capture window.')}</p>}
         </Group>
       </>
       case 'appearance': return <>

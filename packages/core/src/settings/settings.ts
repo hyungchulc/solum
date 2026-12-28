@@ -1,6 +1,7 @@
 import type { OneDb } from "../db/oneDb.js";
 import { zoneOffset } from "../scheduler/cron.js";
 import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
+import { isValidShortcut, normalizeShortcut, shortcutsClash } from "../shortcuts/shortcuts.js";
 import type { ExclusionRules, SettingsPatch, SettingsSection, SolumSettings } from "../types.js";
 
 // The desktop app imports this file too, so nothing here may need Node at run time.
@@ -46,7 +47,7 @@ export const SETTINGS_SECTIONS = Object.keys(DEFAULT_SOLUM_SETTINGS) as Settings
  * The change that makes a setting work takes it off this list.
  */
 export const STAGED_SETTINGS: ReadonlySet<string> = new Set([
-  "general.launchAtLogin", "general.globalShortcut", "general.quickCaptureShortcut",
+  "general.launchAtLogin", "general.globalShortcut",
   "models.openaiAuthMode",
   "memory.requireApprovalForUpperLayers", "memory.timelineWindowDays",
   "connections.tailscaleBridgeEnabled",
@@ -112,6 +113,9 @@ function parse(path: string, value: unknown, fallback: unknown): unknown {
     if (allowed && !allowed.includes(value)) throw new TypeError(`${path} must be one of: ${allowed.join(", ")}.`);
     if (path === "memory.activeSystem" && !/^(memory-forest|llm-wiki|custom:[a-z0-9-]+)$/.test(value)) {
       throw new TypeError(`${path} must be memory-forest, llm-wiki or custom: and the id of a memory plugin.`);
+    }
+    if ((path === "general.quickCaptureShortcut" || path === "general.globalShortcut") && !isValidShortcut(value.trim())) {
+      throw new TypeError(`${path} must be a shortcut with a modifier, such as CommandOrControl+Shift+C.`);
     }
     if (path === "scheduler.timeZone" && value.trim()) {
       try {
@@ -195,6 +199,13 @@ export function updateSettings(db: OneDb, raw: unknown): SolumSettings {
   const patch = validateSettingsPatch(raw);
   const staged = settingPaths(patch).find((path) => STAGED_SETTINGS.has(path));
   if (staged) throw new TypeError(`${staged} cannot be changed yet, because nothing in this version uses it.`);
+  const paths = settingPaths(patch);
+  if (paths.includes("general.quickCaptureShortcut") || paths.includes("general.globalShortcut")) {
+    const { general } = mergeSettings(getSettings(db), patch);
+    if (shortcutsClash(general.quickCaptureShortcut, general.globalShortcut)) {
+      throw new TypeError(`The quick capture shortcut and the timeline shortcut are both ${normalizeShortcut(general.quickCaptureShortcut) ?? general.quickCaptureShortcut}. Choose a different shortcut.`);
+    }
+  }
   db.transaction(() => store(db, patch));
   return getSettings(db);
 }

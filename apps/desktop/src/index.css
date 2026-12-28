@@ -565,3 +565,31 @@ progress::-moz-progress-bar { background: var(--accent); border-radius: 5px; }
 .compact-usage.status-destructive progress::-moz-progress-bar { background: var(--status-destructive); }
 @media (max-width: 1100px) { .usage-kpis { grid-template-columns: repeat(2,minmax(0,1fr)); } .usage-charts { grid-template-columns: 1fr; } }
 @media (max-width: 600px) { .usage-kpis { grid-template-columns: 1fr; } .usage-panel { padding: 14px; } }
+
+/* Quick capture: a small panel, in its own window from the global shortcut or over the app as the fallback. */
+.quick-capture-scrim { position: fixed; inset: 0; z-index: 60; display: flex; align-items: flex-start; justify-content: center; padding: 12vh 16px 16px; background: var(--scrim); }
+.quick-capture { display: flex; flex-direction: column; gap: 12px; width: 560px; max-width: 100%; padding: 16px 18px; border-radius: 14px; background: var(--bg-elevated); color: var(--label-primary); box-shadow: 0 24px 80px var(--shadow-color); }
+.quick-capture-window { display: flex; min-height: 100dvh; background: var(--bg-elevated); }
+.quick-capture.standalone { width: 100%; border-radius: 0; box-shadow: none; }
+.quick-capture-header { display: flex; align-items: center; justify-content: space-between; }
+.quick-capture-header h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.quick-capture-text { width: 100%; min-height: 120px; resize: vertical; padding: 8px 0; border: 0; background: transparent; color: var(--label-primary); font: var(--type-body); outline: none; }
+.quick-capture-text::placeholder { color: var(--label-tertiary); }
+.quick-capture-options { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.quick-capture-options .field { width: auto; flex: 1 1 120px; }
+.quick-capture-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding-top: 10px; border-top: 1px solid var(--separator); }
+.quick-capture-footer .quick-capture-save, .quick-capture-footer .btn.primary { margin-inline-start: auto; }
+.quick-capture-hint { flex: 1 0 100%; order: 3; font-size: 12px; }
+.quick-capture-options .segments { flex: 0 0 auto; }
+.quick-capture-options .segments button { min-width: 56px; }
+.quick-capture-hint kbd, .shortcut-button kbd { font: inherit; color: var(--label-secondary); }
+.quick-capture-error { margin: 0; color: var(--destructive); font-size: 12.5px; }
+.quick-capture-saved { display: flex; flex-direction: column; gap: 14px; padding: 12px 0; }
+.quick-capture-saved p { margin: 0; }
+.quick-capture-actions { display: flex; gap: 8px; justify-content: flex-end; }
+.shortcut-recorder { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.shortcut-button { min-width: 120px; min-height: 28px; padding: 4px 10px; border-radius: var(--radius-control); background: var(--fill-subtle); color: var(--label-primary); }
+.shortcut-button.recording { background: var(--accent-soft); }
+.shortcut-hint { font-size: 11.5px; text-align: end; }
+.shortcut-note { margin: 6px 2px 0; color: var(--label-secondary); font-size: 12px; line-height: 1.5; }
+.shortcut-note.warning { color: var(--warning); }

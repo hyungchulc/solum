@@ -15,6 +15,8 @@ import { NoticeCenter } from './components/NoticeCenter'
 import { OnboardingModal } from './components/OnboardingModal'
 import { SettingsModal, settingsTabFromUrl, syncSettingsPresentation } from './components/SettingsModal'
 import { formatCurrency, useI18n, type MessageKey } from './i18n'
+import { QuickCapturePanel, captureShell, inTauri, isMac } from './components/QuickCapture'
+import { matchesShortcut } from '../../../packages/core/src/shortcuts/shortcuts'
 
 const UsageView = lazy(() => import('./components/UsageView').then(module => ({ default: module.UsageView })))
 
@@ -59,6 +61,12 @@ export default function App() {
   const workspace = useRef('')
   const macOverlay = /Mac/.test(navigator.platform) && '__TAURI_INTERNALS__' in window
   const openInspector = useCallback(()=>setInspectorOpen(true),[])
+  const [captureOpen,setCaptureOpen] = useState(false)
+  // 'global' once the desktop shell holds the shortcut, 'inApp' when the shortcut works only inside Solum.
+  const [captureMode,setCaptureMode] = useState<'checking'|'global'|'inApp'>('checking')
+  const [captureProblem,setCaptureProblem] = useState('')
+  const captureShortcut = useRef('CommandOrControl+Shift+C')
+  const captureNative = useRef(false)
 
   const refresh = useCallback(async () => {
     const request = ++latest.current
@@ -104,6 +112,9 @@ export default function App() {
   },[])
   useEffect(()=>{
     const onKey = (event:KeyboardEvent) => {
+      if(!captureNative.current && !event.isComposing && matchesShortcut(event, captureShortcut.current, isMac())) {
+        event.preventDefault(); setCaptureOpen(value=>!value); return
+      }
       if(event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey && !event.repeat && (event.key===',' || event.code==='Comma')) {
         event.preventDefault(); setSettingsTab(value=>value ? undefined : 'general'); return
       }
@@ -116,6 +127,20 @@ export default function App() {
     window.addEventListener('keydown',onKey)
     return ()=>window.removeEventListener('keydown',onKey)
   },[])
+
+  const quickCaptureShortcut = data?.settings.general.quickCaptureShortcut
+  useEffect(() => { if (quickCaptureShortcut) captureShortcut.current = quickCaptureShortcut }, [quickCaptureShortcut])
+  useEffect(() => {
+    if (!quickCaptureShortcut) return
+    if (!inTauri()) { captureNative.current = false; setCaptureMode('inApp'); setCaptureProblem(''); return }
+    let live = true
+    captureShell('set_quick_capture_shortcut', { shortcut: quickCaptureShortcut }).then(() => {
+      if (live) { captureNative.current = true; setCaptureMode('global'); setCaptureProblem('') }
+    }).catch(failure => {
+      if (live) { captureNative.current = false; setCaptureMode('inApp'); setCaptureProblem(errorMessage(failure)) }
+    })
+    return () => { live = false }
+  }, [quickCaptureShortcut])
 
   function applySettings(settings: SolumSettings) {
     const previousSettings = settingsRef.current
@@ -240,7 +265,10 @@ export default function App() {
         </aside>
       </div>
     </div>
-    {settingsTab && <SettingsModal data={data} initialTab={settingsTab} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh}/>}
+    {settingsTab && <SettingsModal data={data} initialTab={settingsTab} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh} quickCapture={{mode:captureMode,problem:captureProblem}}/>}
+    {captureOpen && data && <div className="quick-capture-scrim" onMouseDown={event=>{ if (event.target === event.currentTarget) setCaptureOpen(false) }}>
+      <QuickCapturePanel shortcut={data.settings.general.quickCaptureShortcut} standalone={false} close={()=>setCaptureOpen(false)} onSaved={()=>void refresh()}/>
+    </div>}
     {setup && <OnboardingModal {...props} defaultModel={defaultModel} close={()=>setSetup(false)}/>}
   </div>
 }

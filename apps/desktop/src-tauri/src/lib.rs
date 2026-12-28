@@ -1,4 +1,6 @@
 use serde::Serialize;
+#[cfg(desktop)]
+mod quick_capture;
 
 const DAEMON_URL: &str = "http://127.0.0.1:47821";
 
@@ -39,10 +41,22 @@ fn default_workspace_dir() -> String {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(desktop)]
+    let builder = builder
+        .manage(quick_capture::QuickCaptureState::default())
+        .setup(|app| quick_capture::setup(app))
+        .on_window_event(quick_capture::on_window_event);
+    builder
         .invoke_handler(tauri::generate_handler![
             get_runtime_info,
-            default_workspace_dir
+            default_workspace_dir,
+            #[cfg(desktop)]
+            quick_capture::set_quick_capture_shortcut,
+            #[cfg(desktop)]
+            quick_capture::open_quick_capture,
+            #[cfg(desktop)]
+            quick_capture::hide_quick_capture
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
