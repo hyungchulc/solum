@@ -6,10 +6,10 @@ import { BackupPanel } from './components/BackupPanel'
 import { initializeI18n } from './i18n'
 
 const at='2026-12-28T10:00:00Z'
-const backup=(name:string,more:Partial<BackupSummary>={}):BackupSummary=>({name,createdAt:at,format:1,workspaceId:'w',scheduled:false,bytes:2_000_000,outside:[],leftOut:[],
+const backup=(name:string,more:Partial<BackupSummary>={}):BackupSummary=>({name,createdAt:at,format:1,workspaceId:'w',scheduled:false,bytes:2_000_000,digest:'d-'+name,outside:[],leftOut:[],
   counts:{records:12,trash:0,chats:1,attachments:3,memoryFiles:40},...more})
 const job:SchedulerJob={id:'backup',name:'Workspace Backup',type:'backup',schedule:'30 3 * * *',owner:'solum_daemon',enabled:false,description:''}
-const list=(more:Partial<Backups>={}):Backups=>({folder:'/b',restore:null,backups:[backup('one',{outside:[{system:'llm-wiki',dir:'/wiki'}]}),{name:'two',problem:'This backup is damaged.'}],...more})
+const list=(more:Partial<Backups>={}):Backups=>({workspace:'/w',folder:'/b',restore:null,backups:[backup('one',{outside:[{system:'llm-wiki',dir:'/wiki'}]}),{name:'two',problem:'This backup is damaged.'}],...more})
 const changed=vi.fn(async()=>{})
 const button=(name:string)=>screen.getByRole('button',{name})
 beforeEach(()=>{changed.mockClear();localStorage.clear();act(()=>initializeI18n().setPreference('en'))})
@@ -54,7 +54,7 @@ it('does not call a backup complete that has gaps, in the list, after a check an
 
 it('restores only after it has said what that does, and can take it back',async()=>{
   const get=vi.spyOn(api,'backups').mockResolvedValue(list())
-  const restore=vi.spyOn(api,'restoreBackup').mockResolvedValue({restore:{backup:backup('one'),aside:'before-restore-1',done:false}})
+  const restore=vi.spyOn(api,'restoreBackup').mockResolvedValue({restore:{backup:backup('one'),id:'r1',aside:'before-restore-1',done:false}})
   const cancel=vi.spyOn(api,'cancelRestore').mockResolvedValue({restore:null})
   render(<BackupPanel folder="/b" jobs={[]} changed={changed}/>)
   fireEvent.click(await screen.findByRole('button',{name:'Restore one'}))
@@ -62,15 +62,17 @@ it('restores only after it has said what that does, and can take it back',async(
   expect(question.getByText(/Everything in this workspace is replaced/)).toBeTruthy()
   expect(question.getByText(/does not have what is in them: \/wiki/)).toBeTruthy()
   expect(restore).not.toHaveBeenCalled()
-  get.mockResolvedValue(list({restore:{backup:backup('one'),aside:'before-restore-1',done:false,problem:'Another program is using it.'}}))
+  get.mockResolvedValue(list({restore:{backup:backup('one'),id:'r1',aside:'before-restore-1',done:false,problem:'Another program is using it.'}}))
   fireEvent.click(question.getByRole('button',{name:'Restore at the next start'}))
   expect((await screen.findByRole('alert')).textContent).toMatch(/nothing was changed\. Another program/)
-  expect(restore).toHaveBeenCalledExactlyOnceWith('one')
-  get.mockResolvedValue(list({restore:{backup:backup('one'),aside:'before-restore-1',done:true,pluginsLeftOut:['notes'],foldersLeftOut:['/elsewhere'],jobsOff:['backup']}}))
+  expect(restore).toHaveBeenCalledOnce()
+  // What was on the screen with the question, and not what is there by now.
+  expect(restore.mock.calls[0]).toMatchObject([{workspace:'/w',folder:'/b'},{name:'one',digest:'d-one'}])
+  get.mockResolvedValue(list({restore:{backup:backup('one'),id:'r1',aside:'before-restore-1',done:true,pluginsLeftOut:['notes'],foldersLeftOut:['/elsewhere'],jobsOff:['backup']}}))
   await waitFor(()=>expect((button('Cancel the restore') as HTMLButtonElement).disabled).toBe(false))
   fireEvent.click(button('Cancel the restore'))
   expect(await screen.findByText(/in the folder before-restore-1/)).toBeTruthy()
-  expect(cancel).toHaveBeenCalledOnce()
+  expect(cancel).toHaveBeenCalledExactlyOnceWith('r1')
   expect(screen.getByText(/did not have them: notes/)).toBeTruthy()
   expect(screen.getByText(/did not have them connected: \/elsewhere/)).toBeTruthy()
   expect(screen.getByText(/as they were before the restore: backup/)).toBeTruthy()
@@ -79,7 +81,7 @@ it('restores only after it has said what that does, and can take it back',async(
 it('says what is wrong with a backup in the language of the app',async()=>{
   act(()=>initializeI18n().setPreference('ko'))
   const problem='This backup is damaged: a.md is missing.', text={key:'This backup is damaged: {path} is missing.',params:{path:'a.md'}} as const
-  vi.spyOn(api,'backups').mockResolvedValue(list({backups:[{name:'two',problem,text}],restore:{backup:backup('one'),aside:'x',done:false,problem,problemText:text}}))
+  vi.spyOn(api,'backups').mockResolvedValue(list({backups:[{name:'two',problem,text}],restore:{backup:backup('one'),id:'r1',aside:'x',done:false,problem,problemText:text}}))
   render(<BackupPanel folder="/b" jobs={[]} changed={changed}/>)
   expect((await screen.findByRole('list',{name:'백업'})).textContent).toContain('a.md 파일이 없습니다.')
   expect(screen.getByRole('alert').textContent).toContain('a.md 파일이 없습니다.')

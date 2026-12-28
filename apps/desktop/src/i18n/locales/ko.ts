@@ -1219,4 +1219,6 @@ export const ko = {
   "These jobs are off, as they were before the restore: {names}. Turn them on in the Scheduler if you want them.": "복원 전에 꺼져 있던 작업은 꺼진 채로 두었습니다: {names}. 필요하면 스케줄러에서 켜세요.",
   "Damaged and kept: {count} older backups. Check them in Settings.": "손상되어 지우지 않은 이전 백업: {count}개. 설정에서 확인하세요.",
   "Another restore is being prepared or cancelled. Try again in a moment.": "다른 복원을 준비하거나 취소하는 중입니다. 잠시 후 다시 시도하세요.",
+  "This backup, its folder or the workspace has changed since you looked at it. Nothing was prepared. Look at it again.": "확인한 뒤에 이 백업이나 백업 폴더, 작업 공간이 바뀌었습니다. 아무것도 준비하지 않았으니 다시 확인하세요.",
+  "Another restore waits by now, or none. Nothing was cancelled. Look at it again.": "그사이 다른 복원이 대기 중이거나 대기 중인 복원이 없습니다. 아무것도 취소하지 않았으니 다시 확인하세요.",
 } satisfies Record<MessageKey, string>

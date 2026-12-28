@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { OneDb } from "../db/oneDb.js";
 import { textOf, told, type SolumText } from "../texts.js";
 import {
-  backupFolder, backupPath, BackupError, cannotFlush, CONNECTED_DIRS_KEY, copyPrivate, DATABASE, MEMORY_FOLDERS, PLUGIN_DIRS_KEY, summary, verifyFolder, type BackupSummary,
+  backupFolder, backupPath, BackupError, cannotFlush, CONNECTED_DIRS_KEY, copyPrivate, DATABASE, MEMORY_FOLDERS, PLUGIN_DIRS_KEY, StaleBackupError, summary, verifyFolder, type BackupSummary,
 } from "./backup.js";
 
 /** Everything of a workspace that a backup replaces. Passwords of messengers and Solum's locks stay as they are. */
@@ -32,7 +32,16 @@ interface RestoreState {
   jobsOff?: string[];
   finishedAt?: string;
 }
-export type RestoreStatus = Omit<RestoreState, "step" | "copy"> & { done: boolean };
+/** `id` stands for this one restore. */
+export type RestoreStatus = Omit<RestoreState, "step" | "copy"> & { id: string; done: boolean };
+
+/** What was on the screen when the user decided to restore. */
+export interface SeenBackup {
+  workspace: string;
+  /** The setting. */
+  folder: string;
+  digest: string;
+}
 
 const ACTIVE_MEMORY_KEY = "memory.activeSystem", BACKUP_DIR_KEY = "advanced.backupDir";
 const home = (workspaceDir: string) => join(workspaceDir, "restore");
@@ -75,8 +84,8 @@ function writeState(workspaceDir: string, state: RestoreState): void {
 export function restoreStatus(workspaceDir: string): RestoreStatus | null {
   const state = readState(workspaceDir);
   if (!state) return null;
-  const { step, copy: _copy, ...rest } = state;
-  return { ...rest, done: step === "done" };
+  const { step, copy, ...rest } = state;
+  return { ...rest, id: copy, done: step === "done" };
 }
 
 const started = () => told(BackupError, "This restore has started. Restart Solum to finish it.");
@@ -106,22 +115,25 @@ const busy = () => told(BackupError, "Another restore is being prepared or cance
 /**
  * Checks a backup and copies it into the workspace. Nothing is replaced yet: the database is in use now, so that happens when
  * solumd starts the next time. Until then, `cancelRestore` takes it back. One that was prepared before stays until this one is
- * ready, also when this one fails.
+ * ready, also when this one fails. With `seen`, only exactly that backup is restored, and only in that workspace.
  */
-export async function prepareRestore(db: OneDb, folder: string, name: string): Promise<RestoreStatus> {
+export async function prepareRestore(db: OneDb, folder: string, name: string, seen?: SeenBackup): Promise<RestoreStatus> {
   const { workspaceDir } = db;
   // Before anything else, so that nobody can be told that there is nothing to cancel while this one is on its way.
   return alone(workspaceDir, busy, async () => {
     assertNoExchange(workspaceDir);
+    const stale = () => told(StaleBackupError, "This backup, its folder or the workspace has changed since you looked at it. Nothing was prepared. Look at it again.");
+    if (seen && (seen.workspace !== workspaceDir || seen.folder !== folder)) throw stale();
     const from = backupPath(await backupFolder(workspaceDir, folder), name);
     const manifest = await verifyFolder(from);
+    if (seen && seen.digest !== manifest.digest) throw stale();
     const copy = `ready-${randomUUID()}`, dir = join(home(workspaceDir), copy);
     await removeLeftovers(workspaceDir);
     await mkdir(dir, { recursive: true, mode: 0o700 });
     try {
       for (const path of [...manifest.files.map((file) => file.path), "manifest.json"]) await copyPrivate(join(from, path), join(dir, path));
       // What is used later is the copy, so the copy is what has to be right.
-      await verifyFolder(dir);
+      if ((await verifyFolder(dir)).digest !== manifest.digest) throw stale();
       const base = `before-restore-${new Date().toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-")}`;
       let aside = base;
       for (let n = 2; there(join(workspaceDir, aside)); n++) aside = `${base}_${n}`;
@@ -142,10 +154,11 @@ async function removeLeftovers(workspaceDir: string): Promise<void> {
   for (const name of names) if (name !== "state.json" && name !== copy) await rm(join(home(workspaceDir), name), { recursive: true, force: true });
 }
 
-/** Forgets a restore that waits, or the note about the last one. */
-export async function cancelRestore(workspaceDir: string): Promise<void> {
+/** Forgets a restore that waits, or the note about the last one. With an id, only that one. */
+export async function cancelRestore(workspaceDir: string, id?: string): Promise<void> {
   await alone(workspaceDir, busy, async () => {
     assertNoExchange(workspaceDir);
+    if (id !== undefined && readState(workspaceDir)?.copy !== id) throw told(StaleBackupError, "Another restore waits by now, or none. Nothing was cancelled. Look at it again.");
     // First what makes it one. A stop after this leaves a copy that the next one clears away.
     await rm(stateFile(workspaceDir), { force: true });
     await rm(home(workspaceDir), { recursive: true, force: true });
@@ -186,7 +199,7 @@ async function exchange(workspaceDir: string): Promise<RestoreStatus | null> {
 
   if (state.step === "ready" || state.step === "setting_aside") {
     try {
-      await verifyFolder(ready);
+      if ((await verifyFolder(ready)).digest !== state.backup.digest) throw told(BackupError, "This backup is damaged: its manifest does not make sense.");
       delete state.problem;
       delete state.problemText;
       state.step = "setting_aside";

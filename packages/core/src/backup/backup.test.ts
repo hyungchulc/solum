@@ -361,6 +361,28 @@ describe("a restore", () => {
     await cancelRestore(workspace);
   });
 
+  it("is only of the backup that the user has seen, and only that one is taken back", async () => {
+    const now = new Date(2030, 0, 1), other = join(base, "other folder");
+    const seen = { workspace: workspace, folder, digest: (await createBackup(db, folder, { now })).digest };
+    note("later");
+    const { name, digest } = await createBackup(db, other, { now });
+    // The setting was changed to a folder that has another one of the same name.
+    await expect(prepareRestore(db, other, name, seen)).rejects.toThrow(/has changed since/);
+    await expect(prepareRestore(db, folder, name, { ...seen, workspace: join(base, "elsewhere") })).rejects.toThrow(/has changed since/);
+    const { id } = await prepareRestore(db, folder, name, seen);
+    // The folder is the same, but another backup took the place of that one.
+    rmSync(join(folder, name), { recursive: true });
+    renameSync(join(other, name), join(folder, name));
+    await expect(prepareRestore(db, folder, name, seen)).rejects.toThrow(/has changed since/);
+    expect(restoreStatus(workspace)).toMatchObject({ id, backup: { digest: seen.digest } });
+    await prepareRestore(db, folder, name, { ...seen, digest });
+    await expect(cancelRestore(workspace, id)).rejects.toThrow(/Nothing was cancelled/);
+    const newer = restoreStatus(workspace)!;
+    expect(newer.backup.digest).toBe(digest);
+    await cancelRestore(workspace, newer.id);
+    await expect(cancelRestore(workspace, newer.id)).rejects.toThrow(/Nothing was cancelled/);
+  });
+
   it("is done by one program at a time", async () => {
     note("then");
     const { name } = await createBackup(db, folder);

@@ -205,6 +205,8 @@ export const ERROR_TEXTS = [
   "This backup was changed: {path} does not belong to it.",
   "This restore has started. Restart Solum to finish it.",
   "Another restore is being prepared or cancelled. Try again in a moment.",
+  "This backup, its folder or the workspace has changed since you looked at it. Nothing was prepared. Look at it again.",
+  "Another restore waits by now, or none. Nothing was cancelled. Look at it again.",
   "Another program is using this workspace, such as an agent that is connected through solum-mcp. Close it and restart Solum.",
   // daemon
   "The memories are being connected at the moment. Try again.",

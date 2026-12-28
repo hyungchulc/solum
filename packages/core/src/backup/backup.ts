@@ -30,10 +30,15 @@ export interface BackupManifest {
   leftOut: string[];
   files: { path: string; bytes: number; sha256: string }[];
 }
-export type BackupSummary = Omit<BackupManifest, "files"> & { name: string; bytes: number };
+/** With the hash of the manifest as it is on the disk. It holds that of every file, so it stands for the whole backup. */
+export type StoredManifest = BackupManifest & { digest: string };
+export type BackupSummary = Omit<StoredManifest, "files"> & { name: string; bytes: number };
 
 /** The user can do something about it, so the message goes to them. */
 export class BackupError extends Error {}
+
+/** What the user has decided about is something else by now. They have to look at it again. */
+export class StaleBackupError extends BackupError {}
 
 const posix = (path: string) => path.split(sep).join("/");
 const exists = async (path: string) => (await lstat(path).catch(() => null)) !== null;
@@ -215,11 +220,12 @@ export async function createBackup(db: OneDb, folder: string, { scheduled = fals
       format: BACKUP_FORMAT, createdAt: now.toISOString(), workspaceId: id, scheduled, counts: { ...counts, memoryFiles },
       outside: outside(db), leftOut, files,
     };
-    await writeFile(join(target, MANIFEST), JSON.stringify(manifest, null, 2) + "\n", { mode: 0o600 });
+    const text = JSON.stringify(manifest, null, 2) + "\n";
+    await writeFile(join(target, MANIFEST), text, { mode: 0o600 });
     await Promise.all([flush(join(target, DATABASE)), flush(join(target, MANIFEST))]);
     await rename(target, join(root, name));
     await flush(root, "r");
-    return summary(name, manifest);
+    return summary(name, { ...manifest, digest: digestOf(text) });
   } catch (error) {
     await rm(target, { recursive: true, force: true });
     throw error;
@@ -238,16 +244,20 @@ function outside(db: OneDb): BackupManifest["outside"] {
   ];
 }
 
-export function summary(name: string, { files, ...rest }: BackupManifest): BackupSummary {
+const digestOf = (text: string) => createHash("sha256").update(text).digest("hex");
+
+export function summary(name: string, { files, ...rest }: StoredManifest): BackupSummary {
   return { name, bytes: files.reduce((sum, file) => sum + file.bytes, 0), ...rest };
 }
 
 const isPlain = (path: string) => /^[^\\:\0]+$/.test(path) && path.split("/").every((part) => part && part !== "." && part !== "..");
 
-async function readManifest(dir: string): Promise<BackupManifest> {
-  let manifest: BackupManifest;
+async function readManifest(dir: string): Promise<StoredManifest> {
+  let manifest: BackupManifest, digest: string;
   try {
-    manifest = JSON.parse(await readFile(join(dir, MANIFEST), "utf8")) as BackupManifest;
+    const text = await readFile(join(dir, MANIFEST), "utf8");
+    digest = digestOf(text);
+    manifest = JSON.parse(text) as BackupManifest;
   } catch {
     throw told(BackupError, "This backup is damaged: its manifest cannot be read.");
   }
@@ -259,7 +269,7 @@ async function readManifest(dir: string): Promise<BackupManifest> {
     && manifest.files.some((file) => file.path === DATABASE) && typeof manifest.workspaceId === "string" && !Number.isNaN(Date.parse(manifest.createdAt))
     && typeof manifest.counts === "object" && Array.isArray(manifest.outside) && Array.isArray(manifest.leftOut);
   if (!valid) throw told(BackupError, "This backup is damaged: its manifest does not make sense.");
-  return manifest;
+  return { ...manifest, digest };
 }
 
 export function backupPath(root: string, name: string): string {
@@ -268,7 +278,7 @@ export function backupPath(root: string, name: string): string {
 }
 
 /** Checks that every file is there and as it was, that nothing was added, and that the database is sound. Changes nothing. */
-export async function verifyFolder(dir: string): Promise<BackupManifest> {
+export async function verifyFolder(dir: string): Promise<StoredManifest> {
   const manifest = await readManifest(dir);
   const { files, links } = await listFiles(dir);
   const found = new Set(files.map((path) => posix(relative(dir, path))));
@@ -323,7 +333,7 @@ export async function removeOldBackups(db: OneDb, folder: string, keep: number):
     // By the moment and not by the name, which has the time of the clock on the wall.
     .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || (a.name < b.name ? 1 : -1));
   // Any reason why it cannot be read is one to keep it.
-  const isGood = (item: BackupSummary) => verifyFolder(join(root, item.name)).then((found) => found.workspaceId === id && found.createdAt === item.createdAt, () => false);
+  const isGood = (item: BackupSummary) => verifyFolder(join(root, item.name)).then((found) => found.digest === item.digest, () => false);
   const old: { item: BackupSummary; checked: boolean }[] = [];
   let kept = 0, removed = 0, damaged = 0, safe = false;
   for (const item of mine) {

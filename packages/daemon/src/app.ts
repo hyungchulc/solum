@@ -11,7 +11,7 @@ import {
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, isDay, isPluginKind, LOCAL_MODEL, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, moveOldSettings, Notices, OneDb, readManifest, reasonOf, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
-  SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, pageHash, StalePageError, StaleRecordError, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS,
+  SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, pageHash, StaleBackupError, StalePageError, StaleRecordError, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type ChatRequest, type EarlierMessage, type ExclusionRules,
   type ExecutionGateRequest,
   type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type SettingsPatch, type SolumSettings, type SolumText,
@@ -307,15 +307,16 @@ const backupDir = (ctx: SolumContext) => getSettings(ctx.db).advanced.backupDir;
 
 async function backups({ ctx }: RouteCall) {
   const folder = backupDir(ctx);
-  return { folder, restore: restoreStatus(ctx.workspaceDir), backups: folder ? await listBackups(ctx.db, folder) : [] };
+  return { workspace: ctx.workspaceDir, folder, restore: restoreStatus(ctx.workspaceDir), backups: folder ? await listBackups(ctx.db, folder) : [] };
 }
 
 /** Checks the backup and gets it ready. It takes the place of the workspace when solumd starts the next time. */
 async function restoreBackup({ ctx, body }: RouteCall) {
   const name = reqString(body, "name");
   if (optBoolean(body, "confirm") !== true) throw new InputError("confirm must be true to replace the workspace with a backup.");
+  const seen = { workspace: reqString(body, "workspace"), folder: reqString(body, "folder"), digest: reqString(body, "digest") };
   authorizeUserAction(ctx, "delete_record", `the workspace, to be replaced by ${name}`);
-  return { restore: await prepareRestore(ctx.db, backupDir(ctx), name) };
+  return { restore: await prepareRestore(ctx.db, backupDir(ctx), name, seen) };
 }
 
 /** Marks the ones that the user has seen, and answers with how things are then. */
@@ -1089,7 +1090,7 @@ const ROUTES: Route[] = [
   route("POST", "/api/backups", async ({ ctx }) => ({ backup: await createBackup(ctx.db, backupDir(ctx)) })),
   route("POST", "/api/backups/verify", async ({ ctx, body }) => ({ backup: await verifyBackup(ctx.db, backupDir(ctx), reqString(body, "name")) })),
   route("POST", "/api/backups/restore", restoreBackup),
-  route("DELETE", "/api/backups/restore", async ({ ctx }) => { await cancelRestore(ctx.workspaceDir); return { restore: null }; }),
+  route("DELETE", "/api/backups/restore/:id", async ({ ctx, params }) => { await cancelRestore(ctx.workspaceDir, params[0]!); return { restore: null }; }),
   route("GET", "/api/notices", ({ ctx }) => new Notices(ctx.db, ctx.memoryHub).list()),
   route("POST", "/api/notices/seen", seeNotices),
   route("GET", "/api/harness", harnessState),
@@ -1142,7 +1143,7 @@ async function readBody(req: http.IncomingMessage): Promise<string> {
 
 function errorStatus(error: unknown): number {
   if (error instanceof HttpError) return error.status;
-  if (error instanceof StalePageError) return 409;
+  if (error instanceof StalePageError || error instanceof StaleBackupError) return 409;
   if (error instanceof ModelError) return 502;
   if (error instanceof ChannelError) return error.refused ? 400 : 502;
   if (error instanceof InputError || error instanceof TypeError || error instanceof RangeError) return 400;

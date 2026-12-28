@@ -14,7 +14,9 @@ export function BackupPanel({folder,jobs,changed}:{folder:string;jobs:SchedulerJ
   const {t,locale} = useI18n()
   const [found,setFound] = useState<Backups>()
   const [failure,setFailure] = useState('')
-  const [asking,setAsking] = useState<BackupSummary>()
+  /** With what was on the screen around it. */
+  const [question,setAsking] = useState<{shown:Backups;backup:BackupSummary}>()
+  const asking = question?.backup
   const [done,setDone] = useState('')
   const {run,busy,error} = useAction()
   const count = (value:number) => formatNumber(locale,value)
@@ -38,7 +40,7 @@ export function BackupPanel({folder,jobs,changed}:{folder:string;jobs:SchedulerJ
     {restore && !restore.done && <div role="group" aria-label={t('Restore')} className="card space-y-2">
       <p>{t('The backup from {date} takes the place of this workspace when you restart Solum.',{date:stamp(restore.backup.createdAt,locale)})}</p>
       {restore.problem && <p role="alert">{t('The last try did not work, and nothing was changed.')} {errorText(restore.problem,restore.problemText,locale)}</p>}
-      <div className="actions"><button type="button" className="btn" disabled={!!busy} onClick={()=>void act('cancel',async()=>{ await api.cancelRestore(); return t('The restore was cancelled.') })}>{t('Cancel the restore')}</button></div>
+      <div className="actions"><button type="button" className="btn" disabled={!!busy} onClick={()=>void act('cancel',async()=>{ await api.cancelRestore(restore.id); return t('The restore was cancelled.') })}>{t('Cancel the restore')}</button></div>
     </div>}
     {restore?.done && <div role="group" aria-label={t('Restore')} className="card space-y-2">
       <p>{t('Restored the backup from {date}. The workspace from before is in the folder {folder} of your workspace. Delete it when you no longer need it.',{date:stamp(restore.backup.createdAt,locale),folder:restore.aside})}</p>
@@ -46,7 +48,7 @@ export function BackupPanel({folder,jobs,changed}:{folder:string;jobs:SchedulerJ
       {!!restore.pluginsLeftOut?.length && <p>{t('These memory plugins were not started, because this workspace did not have them: {names}. Add them again in Memory if you trust them.',{names:restore.pluginsLeftOut.join(', ')})}</p>}
       {!!restore.foldersLeftOut?.length && <p>{t('These memory folders were not connected, because this workspace did not have them connected: {folders}. Connect them again in Memory if they are yours.',{folders:restore.foldersLeftOut.join(', ')})}</p>}
       {!!restore.jobsOff?.length && <p>{t('These jobs are off, as they were before the restore: {names}. Turn them on in the Scheduler if you want them.',{names:restore.jobsOff.map(id=>{ const job = jobs.find(item=>item.id===id); return job?jobName(job.id,job.type,job.name,t):id }).join(', ')})}</p>}
-      <div className="actions"><button type="button" className="btn" disabled={!!busy} onClick={()=>void act('cancel',async()=>{ await api.cancelRestore(); return '' })}>{t('Got it')}</button></div>
+      <div className="actions"><button type="button" className="btn" disabled={!!busy} onClick={()=>void act('cancel',async()=>{ await api.cancelRestore(restore.id); return '' })}>{t('Got it')}</button></div>
     </div>}
     {!folder ? <p>{t('Choose a folder for backups above. Best on another disk.')}</p> : <>
       <div className="flex flex-wrap items-center gap-3">
@@ -63,7 +65,7 @@ export function BackupPanel({folder,jobs,changed}:{folder:string;jobs:SchedulerJ
         {'problem' in item ? <span className="flex-1 min-w-40">{item.name}<br/><span className="muted">{errorText(item.problem,item.text,locale)}</span></span> : <>
           <span className="flex-1 min-w-40">{stamp(item.createdAt,locale)} <span className="chip">{t(item.scheduled?'Scheduled':'Yours')}</span><br/><span className="muted">{contents(item)}</span>{gaps(item)}</span>
           <button type="button" className="btn" disabled={!!busy} aria-label={t('Check {name}',{name:item.name})} onClick={()=>void act('verify',async()=>{ await api.verifyBackup(item.name); return t(item.leftOut.length?'{name} is unchanged since it was made, but not complete.':'{name} is complete and unchanged.',{name:item.name}) })}>{t('Check')}</button>
-          <button type="button" className="btn" disabled={!!busy} aria-label={t('Restore {name}',{name:item.name})} onClick={()=>{setDone('');setAsking(item)}}>{t('Restore…')}</button></>}
+          <button type="button" className="btn" disabled={!!busy} aria-label={t('Restore {name}',{name:item.name})} onClick={()=>{setDone('');setAsking({shown:found,backup:item})}}>{t('Restore…')}</button></>}
       </li>)}</ul> : <p className="muted">{t('There are no backups in this folder yet.')}</p>)}
     </>}
     {asking && <div role="group" aria-label={t('Restore this backup?')} className="card space-y-2">
@@ -72,7 +74,7 @@ export function BackupPanel({folder,jobs,changed}:{folder:string;jobs:SchedulerJ
       {gaps(asking)}
       {!!asking.outside.length && <p>{t('These folders are elsewhere, so the backup does not have what is in them: {folders}.',{folders:asking.outside.map(item=>item.dir).join(', ')})}</p>}
       <div className="actions"><button type="button" className="btn" disabled={!!busy} onClick={()=>setAsking(undefined)}>{t('Cancel')}</button>
-        <button type="button" className="btn danger" disabled={!!busy} onClick={()=>void act('restore',async()=>{ await api.restoreBackup(asking.name); return '' })}>{t('Restore at the next start')}</button></div>
+        <button type="button" className="btn danger" disabled={!!busy} onClick={()=>void act('restore',async()=>{ await api.restoreBackup(question!.shown,asking); return '' })}>{t('Restore at the next start')}</button></div>
     </div>}
   </div>
 }

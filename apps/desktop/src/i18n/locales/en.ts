@@ -1217,5 +1217,7 @@ export const en = {
   "These jobs are off, as they were before the restore: {names}. Turn them on in the Scheduler if you want them.": "These jobs are off, as they were before the restore: {names}. Turn them on in the Scheduler if you want them.",
   "Damaged and kept: {count} older backups. Check them in Settings.": "Damaged and kept: {count} older backups. Check them in Settings.",
   "Another restore is being prepared or cancelled. Try again in a moment.": "Another restore is being prepared or cancelled. Try again in a moment.",
+  "This backup, its folder or the workspace has changed since you looked at it. Nothing was prepared. Look at it again.": "This backup, its folder or the workspace has changed since you looked at it. Nothing was prepared. Look at it again.",
+  "Another restore waits by now, or none. Nothing was cancelled. Look at it again.": "Another restore waits by now, or none. Nothing was cancelled. Look at it again.",
 } as const
 export type MessageKey = keyof typeof en

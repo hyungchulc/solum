@@ -1092,7 +1092,7 @@ describe("chats", () => {
 
 describe("backups", () => {
   it("makes, checks and lists them in the user's folder, and restores one at the next start of solumd only", async () => {
-    expect(await ok("GET", "/api/backups")).toEqual({ folder: "", restore: null, backups: [] });
+    expect(await ok("GET", "/api/backups")).toEqual({ workspace: ctx.workspaceDir, folder: "", restore: null, backups: [] });
     expect((await call("POST", "/api/backups")).status).toBe(400);
     const folder = await mkdtemp(path.join(os.tmpdir(), "solum-backups-"));
     await ok("PATCH", "/api/settings", { advanced: { backupDir: folder } });
@@ -1102,14 +1102,21 @@ describe("backups", () => {
     expect((await call("POST", "/api/backups/verify", { name: "../x" })).status).toBe(400);
     const { record } = await ok("POST", "/api/records", { type: "note", title: "Since the backup" });
     expect((await call("POST", "/api/backups/restore", { name: backup.name })).status).toBe(400);
-    expect((await ok("POST", "/api/backups/restore", { name: backup.name, confirm: true })).restore).toMatchObject({ done: false, backup });
+    const seen = { workspace: ctx.workspaceDir, folder, name: backup.name, digest: backup.digest, confirm: true };
+    for (const other of [{ digest: "0".repeat(64) }, { folder: os.tmpdir() }, { workspace: folder }]) {
+      expect((await call("POST", "/api/backups/restore", { ...seen, ...other })).status).toBe(409);
+    }
+    expect((await call("POST", "/api/backups/restore", { ...seen, digest: undefined })).status).toBe(400);
+    const { restore } = await ok("POST", "/api/backups/restore", seen);
+    expect(restore).toMatchObject({ done: false, backup });
     expect(ctx.db.listAudit()[0]).toMatchObject({ action: "delete_record", target: `the workspace, to be replaced by ${backup.name}` });
     // An agent's process opens the workspace too, and leaves the restore to solumd.
     const agent = await createSolumContext({ workspaceDir: ctx.workspaceDir });
     expect(agent.db.getRecord(record.id)).not.toBeNull();
     agent.db.close();
     expect((await ok("GET", "/api/backups")).restore).toMatchObject({ done: false });
-    expect(await ok("DELETE", "/api/backups/restore")).toEqual({ restore: null });
+    expect((await call("DELETE", "/api/backups/restore/ready-other")).status).toBe(409);
+    expect(await ok("DELETE", `/api/backups/restore/${restore.id}`)).toEqual({ restore: null });
     expect((await ok("GET", "/api/backups")).restore).toBeNull();
     await rm(folder, { recursive: true, force: true });
     expect((await call("GET", "/api/backups")).data.error).toContain("not there");

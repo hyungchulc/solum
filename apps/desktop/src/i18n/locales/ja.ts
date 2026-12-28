@@ -1219,4 +1219,6 @@ export const ja = {
   "These jobs are off, as they were before the restore: {names}. Turn them on in the Scheduler if you want them.": "復元前にオフだったジョブはオフのままです: {names}。必要であれば「スケジューラ」でオンにしてください。",
   "Damaged and kept: {count} older backups. Check them in Settings.": "破損しているため削除しなかった古いバックアップ: {count} 件。「設定」で確認してください。",
   "Another restore is being prepared or cancelled. Try again in a moment.": "別の復元を準備中、または取り消し中です。少し待ってからもう一度お試しください。",
+  "This backup, its folder or the workspace has changed since you looked at it. Nothing was prepared. Look at it again.": "確認した後に、このバックアップ、そのフォルダ、またはワークスペースが変わりました。何も準備していません。もう一度確認してください。",
+  "Another restore waits by now, or none. Nothing was cancelled. Look at it again.": "その間に別の復元が待機しているか、待機中の復元がなくなりました。何も取り消していません。もう一度確認してください。",
 } satisfies Record<MessageKey, string>

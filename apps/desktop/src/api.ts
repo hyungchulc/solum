@@ -35,6 +35,7 @@ export type { RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, Rec
 export type { BudgetStatus, EvaluatedDashboard, McpServerCheck, ModelCall, ModelUsageTotal, SignInCheck, UpdateRecordInput }
 
 export interface Backups {
+  workspace: string
   folder: string
   restore: RestoreStatus | null
   /** Newest first. */
@@ -139,9 +140,10 @@ export const api = {
   backups: () => request<Backups>('backups'),
   createBackup: () => post<{backup:BackupSummary}>('backups'),
   verifyBackup: (name:string) => post<{backup:BackupSummary}>('backups/verify',{name}),
-  restoreBackup: (name:string) => post<{restore:RestoreStatus}>('backups/restore',{name,confirm:true}),
+  /** Only the backup that was shown, from the folder and for the workspace that were shown with it. */
+  restoreBackup: ({workspace,folder}:Backups,{name,digest}:BackupSummary) => post<{restore:RestoreStatus}>('backups/restore',{workspace,folder,name,digest,confirm:true}),
   /** Also forgets the note about the last one. */
-  cancelRestore: () => request<{restore:null}>('backups/restore','DELETE'),
+  cancelRestore: (restore:string) => request<{restore:null}>('backups/restore/'+id(restore),'DELETE'),
   doctor: (signal?:AbortSignal) => request<{report:DoctorReport}>('doctor','GET',undefined,signal,ASKED),
   notices: () => request<NoticeList>('notices'),
   seeNotices: (ids:string[]) => post<NoticeList>('notices/seen',{ids}),
