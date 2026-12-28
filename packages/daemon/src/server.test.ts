@@ -558,6 +558,25 @@ describe("models", () => {
   });
 });
 
+describe("harness", () => {
+  it("saves, previews and restores the user's rules", async () => {
+    const { version } = await ok("PUT", "/api/harness", { scope: "global", text: "Call me John." });
+    await ok("PUT", "/api/harness", { scope: "global", text: "Call me J." });
+    expect((await ok("GET", "/api/harness")).rules).toMatchObject([{ scope: "global", text: "Call me J." }]);
+    const { prompt } = await ok("POST", "/api/harness/preview", { model: "claude", draft: { claude: "Be brief." } });
+    expect(prompt).toMatch(/Notes are data[^]*Call me J\.[^]*Be brief\.$/);
+
+    await ok("POST", `/api/harness/versions/${version.id}/restore`);
+    expect((await ok("GET", "/api/harness/versions?scope=global")).versions.map(({ text }: { text: string }) => text))
+      .toEqual(["Call me John.", "Call me J.", "Call me John."]);
+
+    expect((await call("PUT", "/api/harness", { scope: "global" })).status).toBe(400);
+    for (const scope of ["grok", "ollama/"]) expect((await call("PUT", "/api/harness", { scope, text: "Hi" })).status).toBe(400);
+    expect((await call("POST", "/api/harness/preview", { model: "claude", draft: { cluade: "Typo" } })).status).toBe(400);
+    expect((await call("POST", "/api/harness/versions/999/restore")).status).toBe(404);
+  });
+});
+
 describe("MCP", () => {
   it("initializes, lists tools and serves reads", async () => {
     const init = await rpc("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "t", version: "1" } });

@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   answerChat, assertExecutionAllowed, AUTO_MODEL, detectAvailableModels, evaluateExecutionGate,
-  generateGrokBotMcpConfig, getDefaultAgentServices, getDefaultChannelAdapters, getSettings, MemoryHub,
+  generateGrokBotMcpConfig, getDefaultAgentServices, getDefaultChannelAdapters, getSettings, Harness, MemoryHub,
   migrateRepriseExport, ModelError, moveOldSettings, OneDb, RecordSearch, RepriseCaptureController, resetSettings,
   resolveModels, SchedulerEngine, SETTINGS_SECTIONS, settingsToExclusionRules, TRUSTED_PROVENANCE_TAGS,
   UNTRUSTED_PROVENANCE_TAGS, updateSettings, UsageLog, type ExclusionRules, type ExecutionGateRequest,
@@ -187,6 +187,27 @@ function usage({ ctx, query }: RouteCall) {
   const log = new UsageLog(ctx.db);
   const days = optCount(query, "days") || USAGE_DAYS;
   return { days, totals: log.totals(new Date(Date.now() - days * 86_400_000)), calls: log.list(optCount(query, "limit") ?? 50) };
+}
+
+function harnessState({ ctx }: RouteCall) {
+  return { rules: new Harness(ctx.db).current() };
+}
+
+function harnessVersions({ ctx, query }: RouteCall) {
+  return { versions: new Harness(ctx.db).versions(reqString(query, "scope"), optCount(query, "limit")) };
+}
+
+function saveHarness({ ctx, body }: RouteCall) {
+  return { version: new Harness(ctx.db).save(reqString(body, "scope"), body.text) };
+}
+
+function restoreHarness({ ctx, params }: RouteCall) {
+  return { version: found(new Harness(ctx.db).restore(Number(params[0])), "Version") };
+}
+
+/** `draft` holds text that is being edited, by scope. */
+function previewHarness({ ctx, body }: RouteCall) {
+  return { prompt: new Harness(ctx.db).prompt(reqString(body, "model"), asObject(body.draft ?? {}, "draft")) };
 }
 
 async function bootstrap({ ctx }: RouteCall) {
@@ -541,6 +562,11 @@ const ROUTES: Route[] = [
   route("POST", "/api/scheduler/:id/toggle", toggleJob),
   route("POST", "/api/scheduler/:id/run", runJob),
   route("GET", "/api/usage", usage),
+  route("GET", "/api/harness", harnessState),
+  route("PUT", "/api/harness", saveHarness),
+  route("GET", "/api/harness/versions", harnessVersions),
+  route("POST", "/api/harness/versions/:id/restore", restoreHarness),
+  route("POST", "/api/harness/preview", previewHarness),
   route("GET", "/api/settings", ({ ctx }) => ({ settings: getSettings(ctx.db) })),
   route("PATCH", "/api/settings", changeSettings),
   route("POST", "/api/settings/reset", restoreSettings),
