@@ -424,6 +424,11 @@ describe("memory", () => {
     for (const reached of [search, read, timeline]) { expect(reached).not.toHaveBeenCalled(); reached.mockRestore(); }
     expect((await recent({ limit: "1" })).data).toMatchObject({ system: kind, instance, changed: false, incomplete: false, truncated: true, entries: [{ date: "2098-01-02" }] });
     expect((await recent({ instance: "another" })).status).toBe(409);
+    // A search and a switch can name the connection too.
+    const searchIn = (instance: string) => call("GET", "/api/memory/search?" + new URLSearchParams({ q: "heron", instance }), undefined, asked);
+    expect([(await searchIn(instance)).status, (await searchIn("another")).status]).toEqual([200, 409]);
+    expect((await call("POST", "/api/memory/switch", { kind, instance: "another" })).status).toBe(409);
+    expect((await call("POST", "/api/memory/switch", { kind, instance })).status).toBe(200);
     expect((await recent({ since: "2098-02-31" })).status).toBe(400);
     expect((await recent({ since: "2001-01-01" })).status).toBe(400);
     // The memory changes, or another connection takes its place, while it is read.

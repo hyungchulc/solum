@@ -762,6 +762,9 @@ function disconnectChannel(call: RouteCall) {
 
 async function switchMemory({ ctx, body }: RouteCall) {
   const kind = reqEnum(body, "kind", ctx.memoryHub.kinds);
+  // The connection that the user has confirmed, if the sender names it.
+  const instance = optString(body, "instance");
+  if (instance && ctx.memoryHub.instance(kind) !== instance) throw refuse(409, "This memory was connected again meanwhile. Look at it once more, then switch.");
   updateSettings(ctx.db, { memory: { activeSystem: kind } });
   await ctx.followSettings();
   return { active: kind, status: await ctx.memoryHub.getAdapter(kind).status() };
@@ -784,6 +787,22 @@ function migrateMemory({ ctx, body }: RouteCall) {
   return ctx.memoryHub.migrate(from, to, UI_ACTOR);
 }
 
+/** With `instance`, the answer is from that connection only, not from another one after a switch. */
+async function searchMemory({ ctx, query }: RouteCall) {
+  const { memoryHub } = ctx, instance = optString(query, "instance");
+  requireInstance(memoryHub, instance);
+  const hits = await memoryHub.search(optString(query, "q") ?? "", {
+    limit: optCount(query, "limit"),
+    layer: optEnum(query, "layer", MEMORY_LAYERS),
+  });
+  requireInstance(memoryHub, instance);
+  return { hits };
+}
+
+function requireInstance(memoryHub: SolumContext["memoryHub"], instance: string | undefined) {
+  if (instance && memoryHub.instance() !== instance) throw refuse(409, "Another memory is in use now, or it was connected again. Nothing is shown from it yet.");
+}
+
 const RECENT = { usual: 200, most: 500, days: 3650 };
 
 /**
@@ -795,9 +814,7 @@ async function recentMemory({ ctx, query, signal }: RouteCall) {
   const { memoryHub } = ctx;
   memoryHub.requireReachable();
   const memory = memoryHub.active, instance = reqString(query, "instance");
-  const check = () => {
-    if (memoryHub.instance() !== instance) throw refuse(409, "Another memory is in use now, or it was connected again. Nothing is shown from it yet.");
-  };
+  const check = () => requireInstance(memoryHub, instance);
   check();
   const day = (key: string) => {
     const value = reqString(query, key);
@@ -1036,12 +1053,7 @@ const ROUTES: Route[] = [
   route("POST", "/api/agents/check", checkAgent),
   route("GET", "/api/memory/status", ({ ctx }) => memoryStatus(ctx)),
   // A connected Agent Memory Forest answers these through its own command.
-  route("GET", "/api/memory/search", startsPrograms(async ({ ctx, query }) => ({
-    hits: await ctx.memoryHub.search(optString(query, "q") ?? "", {
-      limit: optCount(query, "limit"),
-      layer: optEnum(query, "layer", MEMORY_LAYERS),
-    }),
-  }))),
+  route("GET", "/api/memory/search", startsPrograms(searchMemory)),
   route("GET", "/api/memory/read", startsPrograms(({ ctx, query }) =>
     ctx.memoryHub.read(reqString(query, "path"), optCount(query, "lineStart"), optCount(query, "lineEnd")))),
   route("GET", "/api/memory/timeline", startsPrograms(async ({ ctx, query }) => ({
