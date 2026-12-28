@@ -438,6 +438,15 @@ describe("memory", () => {
     });
     const { memoryStatuses } = await ok("GET", "/api/bootstrap");
     expect(memoryStatuses.find((found: { kind: string }) => found.kind === kind)).toMatchObject({ rootDir: other, instance: ctx.memoryHub.instance(kind) });
+    // A switch there and back during the read counts too: the proposals can be of the other memory.
+    const pending = vi.spyOn(ctx.memoryHub, "listProposals").mockImplementationOnce(async () => {
+      await ctx.memoryHub.switchSystem("llm-wiki");
+      await ctx.memoryHub.switchSystem(kind);
+      return [{ id: "of-the-wiki" } as never];
+    });
+    expect((await ok("GET", "/api/bootstrap")).memoryProposals).toEqual([]);
+    expect(pending).toHaveBeenCalledTimes(2);
+    pending.mockRestore();
     // One that is never at rest gives no mixed answer either.
     const restless = () => {
       const memory = ctx.memoryHub.active, give = memory.status.bind(memory);

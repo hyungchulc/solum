@@ -242,13 +242,12 @@ async function readMemories({ db, memoryHub, vectors }: SolumContext) {
 /** The memories at one moment. When one is connected, reloaded or switched to meanwhile, all of it is read again. */
 async function memoryStatus(ctx: SolumContext) {
   const { memoryHub } = ctx;
-  const connections = () => JSON.stringify([memoryHub.activeKind, memoryHub.kinds.map((kind) => memoryHub.instance(kind))]);
   for (let tries = 0; tries < 5; tries++) {
-    const before = connections();
+    const before = memoryHub.changes;
     const found = await readMemories(ctx).catch((error) => {
-      if (connections() === before) throw error;
+      if (memoryHub.changes === before) throw error;
     });
-    if (found && connections() === before) return found;
+    if (found && memoryHub.changes === before) return found;
   }
   throw new HttpError(409, "The memories are being connected at the moment. Try again.");
 }
