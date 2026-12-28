@@ -1,6 +1,6 @@
 import type { OneDb } from "../db/oneDb.js";
-import { getSetting, type ModelTask } from "../settings/settings.js";
-import type { ModelProviderInfo } from "../types.js";
+import { getSettings } from "../settings/settings.js";
+import type { ModelProviderInfo, TaskCategory } from "../types.js";
 import { AUTO_MODEL, generateAssistantReply, isDashboardRequest, LOCAL_MODEL, type AssistantReply, type AssistantRequest } from "./modelRouter.js";
 import { detectAvailableModels, ModelError, type CallOptions } from "./providers.js";
 import { UsageLog, type ModelCall } from "./usage.js";
@@ -12,6 +12,9 @@ export interface ChatRequest extends AssistantRequest {
   /** Ask only models that run on this computer. */
   onDevice?: boolean;
 }
+
+/** What a message asks for. Whether it must stay on this computer is the caller's choice, never a guess. */
+export type ModelTask = Exclude<TaskCategory, "local_private">;
 
 export interface Routing {
   task: ModelTask;
@@ -29,35 +32,42 @@ export function classifyTask(message: string): ModelTask {
   if (message.length > 600 || /\b(analy[sz]e|analysis|compare|comparison|evaluate|trade-?offs?|strategy|pros and cons)\b|분석|비교|평가|전략|장단점/i.test(message)) {
     return "analysis";
   }
-  return message.length <= 60 ? "quick" : "chat";
+  return message.length <= 60 ? "quick_lookup" : "chat";
 }
 
 const isOnDevice = (id: string, models: ModelProviderInfo[]) => ["local", "builtin"].includes(models.find((model) => model.id === id)?.kind ?? "");
 
-/** The models Auto may ask, best first. It never adds one that the user did not list. */
+/** Turns the names in the settings into model ids. "ollama" stands for every Ollama model that runs on this computer. */
+export const resolveModels = (names: string[], models: ModelProviderInfo[]) => [...new Set(names.flatMap((name) => {
+  const local = models.filter((model) => model.kind === "local" && model.command === name).map((model) => model.id);
+  return local.length ? local : [name];
+}))];
+
+/** The models Auto may ask, best first. It never adds one that is not in the user's settings. */
 function candidates(db: OneDb, task: ModelTask, onDevice: boolean, models: ModelProviderInfo[], usage: UsageLog, now: Date) {
-  const order = getSetting(db, "models.auto.order");
-  const chosen = getSetting(db, "models.auto.byTask")[task];
-  const budgets = getSetting(db, "models.monthlyBudgetUsd");
-  const spent = new Map(usage.totals(new Date(now.getFullYear(), now.getMonth(), 1)).map((total) => [total.model, total.costUsd ?? 0]));
+  const settings = getSettings(db).models;
+  const order = resolveModels(settings.providerPriority, models);
+  const chosen = resolveModels([settings.taskOverrides[onDevice ? "local_private" : task]].filter(Boolean), models);
+  const budget = settings.monthlyBudgetUsd;
+  const spent = usage.totals(new Date(now.getFullYear(), now.getMonth(), 1)).reduce((sum, total) => sum + (total.costUsd ?? 0), 0);
 
   // Models on this computer are usually small, so harder work goes to the others first.
   const later = task === "coding" || task === "analysis" ? order.filter((id) => isOnDevice(id, models)) : [];
-  const ranked = [...new Set([...(chosen ? [chosen] : []), ...order.filter((id) => !later.includes(id)), ...later])];
+  const ranked = [...new Set([...chosen, ...order.filter((id) => !later.includes(id)), ...later])];
 
   const skipped: Routing["skipped"] = [];
   const usable = ranked.filter((id) => {
     const last = usage.lastOutcome(id);
     const reason = onDevice && !isOnDevice(id, models) ? "It does not run on this computer."
       : !models.some((model) => model.id === id && model.available) ? "It is not available."
-      : id in budgets && (spent.get(id) ?? 0) >= budgets[id]! ? `This month's budget of $${budgets[id]} is used up.`
-      : last?.status === "limit" && now.getTime() - Date.parse(last.at) < LIMIT_PAUSE_MS ? "Its limit was used up a moment ago."
+      : budget > 0 && spent >= budget && !isOnDevice(id, models) ? `This month's budget of $${budget} is used up.`
+      : settings.autoFallbackOnRateLimit && last?.status === "limit" && now.getTime() - Date.parse(last.at) < LIMIT_PAUSE_MS ? "Its limit was used up a moment ago."
       : undefined;
     if (reason) skipped.push({ model: id, reason });
     return !reason;
   });
-  const why = (id: string) => id === chosen ? `Your choice for ${task}.`
-    : later.includes(id) ? "The others in your list come first for this kind of task." : `First available in your list for ${task}.`;
+  const why = (id: string) => chosen.includes(id) ? `Your choice for ${onDevice ? "messages that stay on this computer" : task.replace("_", " ")}.`
+    : later.includes(id) ? "The others in your list come first for this kind of task." : `First available in your list for ${task.replace("_", " ")}.`;
   return { usable: usable.map((id) => ({ id, reason: why(id) })), skipped };
 }
 
@@ -109,10 +119,11 @@ export async function answerChat(
       return { ...reply, routing: { task, reason, skipped } };
     } catch (error) {
       if (!(error instanceof ModelError) || error.kind === "stopped" || error.kind === "timeout") throw error;
+      if (error.kind === "limit" && !getSettings(db).models.autoFallbackOnRateLimit) throw error;
       skipped.push({ model: id, reason: error.message });
     }
   }
   const details = skipped.map(({ model, reason }) => `${model}: ${reason}`).join(" ");
-  throw new ModelError(details ? `No model in your Auto list could answer. ${details}` : "Auto has no models yet. Add some in Settings.");
+  throw new ModelError(details ? `No model in your Auto list could answer. ${details}` : "Auto has no models to ask. Add some in Settings.");
 }
 

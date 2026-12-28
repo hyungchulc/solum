@@ -4,12 +4,12 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import {
-  answerChat, assertExecutionAllowed, detectAvailableModels, evaluateExecutionGate,
-  generateGrokBotMcpConfig, getDefaultAgentServices, getDefaultChannelAdapters, getSetting, getSettings, MemoryHub,
-  migrateRepriseExport, ModelError, OneDb, RepriseCaptureController, SchedulerEngine, TRUSTED_PROVENANCE_TAGS,
-  UNTRUSTED_PROVENANCE_TAGS, updateSettings, UsageLog,
-  type ExecutionGateRequest, type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType,
-  type UpdateRecordInput,
+  answerChat, assertExecutionAllowed, AUTO_MODEL, detectAvailableModels, evaluateExecutionGate,
+  generateGrokBotMcpConfig, getDefaultAgentServices, getDefaultChannelAdapters, getSettings, MemoryHub,
+  migrateRepriseExport, ModelError, moveOldSettings, OneDb, RepriseCaptureController, resetSettings, resolveModels, SchedulerEngine,
+  SETTINGS_SECTIONS, settingsToExclusionRules, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, updateSettings, UsageLog,
+  type ExclusionRules, type ExecutionGateRequest, type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType,
+  type SettingsPatch, type SolumSettings, type UpdateRecordInput,
 } from "@solum/core";
 import { handleMcpRequest, mcpParseError } from "./mcp.js";
 import {
@@ -41,9 +41,7 @@ const PROTECTED_ACTIONS: readonly ProtectedActionType[] = [
 ];
 const PROVENANCE_TAGS = [...TRUSTED_PROVENANCE_TAGS, ...UNTRUSTED_PROVENANCE_TAGS];
 
-const ACTIVE_MEMORY_KEY = "memory.active";
 const MEMORY_DIRS_KEY = "memory.connectedDirs";
-const REPRISE_ENABLED_KEY = "reprise.enabled";
 
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const APP_ORIGINS = new Set(["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"]);
@@ -66,13 +64,14 @@ export async function createSolumContext(
   const port = options.port ?? (Number(process.env.SOLUM_PORT) || DEFAULT_PORT);
   const db = new OneDb({ workspaceDir });
   try {
+    moveOldSettings(db);
     db.seedDemoDataIfEmpty();
     const memoryHub = await openMemory(db, workspaceDir);
     const scheduler = new SchedulerEngine(db);
     await scheduler.init();
     const repriseCapture = new RepriseCaptureController({
-      getRules: () => getSetting(db, "security.exclusionRules"),
-      config: { enabled: db.getSetting<boolean>(REPRISE_ENABLED_KEY) === true },
+      getRules: () => exclusionRules(db),
+      config: captureConfig(getSettings(db)),
     });
     return { workspaceDir, db, memoryHub, scheduler, repriseCapture, port, mcpEndpointUrl: endpointUrl(port) };
   } catch (error) {
@@ -81,8 +80,14 @@ export async function createSolumContext(
   }
 }
 
+const exclusionRules = (db: OneDb) => settingsToExclusionRules(getSettings(db));
+
+const captureConfig = ({ connections }: SolumSettings) => ({
+  enabled: connections.repriseCaptureEnabled, intervalSeconds: connections.captureIntervalSec,
+});
+
 async function openMemory(db: OneDb, workspaceDir: string): Promise<MemoryHub> {
-  const active = db.getSetting<MemorySystemKind>(ACTIVE_MEMORY_KEY) ?? "memory-forest";
+  const active = getSettings(db).memory.activeSystem;
   const hub = new MemoryHub(workspaceDir, active);
   await hub.init();
   const dirs = db.getSetting<Partial<Record<MemorySystemKind, string>>>(MEMORY_DIRS_KEY) ?? {};
@@ -154,15 +159,17 @@ const schedulerStatus = async ({ scheduler }: SolumContext) => ({
 });
 
 const securityStatus = ({ db }: SolumContext) => ({
-  exclusionRules: getSetting(db, "security.exclusionRules"),
+  exclusionRules: exclusionRules(db),
   audit: db.listAudit({ limit: 100 }),
 });
 
 async function listModels({ db }: SolumContext): Promise<ModelProviderInfo[]> {
-  const chosen = getSetting(db, "models.auto.order").length + Object.keys(getSetting(db, "models.auto.byTask")).length;
-  return [...await detectAvailableModels(), {
-    id: "auto", name: "Auto", kind: "builtin", available: chosen > 0,
-    note: chosen ? "Picks from the models you allowed and says why." : "Choose the models Auto may ask first.",
+  const models = await detectAvailableModels();
+  const { providerPriority } = getSettings(db).models;
+  const names = models.filter((model) => model.available && resolveModels(providerPriority, models).includes(model.id)).map((model) => model.name);
+  return [...models, {
+    id: AUTO_MODEL, name: "Auto", kind: "builtin", available: names.length > 0,
+    note: names.length ? `Picks for each message and says why. It may ask ${names.join(", ")}.` : "None of the models Auto may ask is available.",
   }];
 }
 
@@ -296,10 +303,11 @@ async function chat({ ctx, body, signal }: RouteCall) {
   const contextSnippets = [...attached, ...hits.map((hit) => hit.excerpt).filter(Boolean)];
   const records = ctx.db.listRecords();
   const total = (type: string) => records.filter((record) => record.type === type).length;
+  const { routingMode, defaultProvider } = getSettings(ctx.db).models;
   const { reply, modelUsed, usage, routing, generatedDashboard } = await answerChat(ctx.db, {
     onDevice: optBoolean(body, "onDevice"),
     message,
-    modelId: optString(body, "modelId") || getSetting(ctx.db, "models.default"),
+    modelId: optString(body, "modelId") || (routingMode === "auto" ? AUTO_MODEL : defaultProvider),
     contextSnippets,
     recordStats: { total: records.length, tasks: total("task"), projects: total("project"), events: total("event") },
   }, { signal });
@@ -312,11 +320,32 @@ async function chat({ ctx, body, signal }: RouteCall) {
   };
 }
 
+/** Makes what is running follow the stored settings. Everything else reads them each time it needs one. */
+async function applySettings(ctx: SolumContext, settings: SolumSettings) {
+  ctx.repriseCapture.updateConfig(captureConfig(settings));
+  if (ctx.memoryHub.activeKind !== settings.memory.activeSystem) await ctx.memoryHub.switchSystem(settings.memory.activeSystem);
+  return { settings };
+}
+
+const changeSettings = ({ ctx, body }: RouteCall) => applySettings(ctx, updateSettings(ctx.db, body));
+
+const restoreSettings = ({ ctx, body }: RouteCall) =>
+  applySettings(ctx, resetSettings(ctx.db, optEnum(body, "section", SETTINGS_SECTIONS)));
+
+function changeExclusions({ ctx, body }: RouteCall) {
+  const rules = (body.exclusionRules ?? body) as unknown as ExclusionRules;
+  updateSettings(ctx.db, { privacy: {
+    excludeApps: rules.excludeApps,
+    excludeNotificationApps: rules.excludeNotifications?.apps,
+    excludeNotificationKeywords: rules.excludeNotifications?.keywords,
+  } } satisfies SettingsPatch);
+  return { exclusionRules: exclusionRules(ctx.db) };
+}
+
 async function switchMemory({ ctx, body }: RouteCall) {
   const kind = reqEnum(body, "kind", MEMORY_KINDS);
-  const status = await ctx.memoryHub.switchSystem(kind);
-  ctx.db.setSetting(ACTIVE_MEMORY_KEY, kind);
-  return { active: kind, status };
+  updateSettings(ctx.db, { memory: { activeSystem: kind } });
+  return { active: kind, status: await ctx.memoryHub.switchSystem(kind) };
 }
 
 async function connectMemory({ ctx, body }: RouteCall) {
@@ -325,7 +354,7 @@ async function connectMemory({ ctx, body }: RouteCall) {
   await requireDirectory(dirPath);
   const status = await ctx.memoryHub.connectExisting(kind, dirPath);
   ctx.db.setSetting(MEMORY_DIRS_KEY, { ...ctx.db.getSetting<Input>(MEMORY_DIRS_KEY), [kind]: dirPath });
-  ctx.db.setSetting(ACTIVE_MEMORY_KEY, kind);
+  updateSettings(ctx.db, { memory: { activeSystem: kind } });
   return { active: kind, status };
 }
 
@@ -392,9 +421,8 @@ function testGate({ ctx, body }: RouteCall) {
 function toggleReprise({ ctx, body }: RouteCall) {
   const enabled = optBoolean(body, "enabled");
   if (enabled === undefined) throw new InputError("enabled is required.");
-  const status = enabled ? ctx.repriseCapture.enable() : ctx.repriseCapture.disable();
-  ctx.db.setSetting(REPRISE_ENABLED_KEY, enabled);
-  return { status };
+  const settings = updateSettings(ctx.db, { connections: { repriseCaptureEnabled: enabled } });
+  return { status: ctx.repriseCapture.updateConfig(captureConfig(settings)) };
 }
 
 async function migrateReprise({ ctx, body }: RouteCall) {
@@ -404,7 +432,7 @@ async function migrateReprise({ ctx, body }: RouteCall) {
     migrateRepriseExport({
       sourcePath,
       db: ctx.db,
-      rules: getSetting(ctx.db, "security.exclusionRules"),
+      rules: exclusionRules(ctx.db),
       memoryIndexKey: createHash("sha256").update(adapter.kind + "\0" + adapter.rootDir).digest("hex"),
       onMemoryIndex: async ({ title, content, appName, capturedAt, nativeMoment }) => {
         const heading = title.replace(/\s+/g, " ");
@@ -484,13 +512,10 @@ const ROUTES: Route[] = [
   route("POST", "/api/scheduler/:id/run", runJob),
   route("GET", "/api/usage", usage),
   route("GET", "/api/settings", ({ ctx }) => ({ settings: getSettings(ctx.db) })),
-  route("PATCH", "/api/settings", ({ ctx, body }) => ({ settings: updateSettings(ctx.db, body) })),
+  route("PATCH", "/api/settings", changeSettings),
+  route("POST", "/api/settings/reset", restoreSettings),
   route("GET", "/api/security", ({ ctx }) => securityStatus(ctx)),
-  route("PUT", "/api/security/exclusions", ({ ctx, body }) => ({
-    exclusionRules: updateSettings(ctx.db, {
-      "security.exclusionRules": body.exclusionRules ?? body,
-    })["security.exclusionRules"],
-  })),
+  route("PUT", "/api/security/exclusions", changeExclusions),
   route("POST", "/api/security/test-gate", testGate),
   route("POST", "/api/reprise/toggle", toggleReprise),
   route("POST", "/api/reprise/migrate", migrateReprise),

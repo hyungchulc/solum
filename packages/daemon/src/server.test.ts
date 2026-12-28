@@ -363,53 +363,90 @@ describe("security and Reprise", () => {
 });
 
 describe("settings", () => {
-  it("saves changes that apply at once", async () => {
-    const rules = { excludeApps: ["Diary"], excludeNotifications: { apps: [], keywords: [] } };
-    const { settings } = await ok("PATCH", "/api/settings", { "appearance.accent": "green", "security.exclusionRules": rules });
-    expect(settings).toMatchObject({ "appearance.accent": "green", "security.exclusionRules": rules });
+  it("saves changes that apply at once and after a restart", async () => {
+    const { settings } = await ok("PATCH", "/api/settings", {
+      appearance: { accent: "green" }, privacy: { excludeApps: ["Diary"] }, memory: { activeSystem: "llm-wiki" },
+      connections: { repriseCaptureEnabled: true, captureIntervalSec: 15 },
+    });
+    expect(settings).toMatchObject({ appearance: { accent: "green", theme: "system" }, privacy: { excludeApps: ["Diary"] } });
     expect(await ok("GET", "/api/settings")).toEqual({ settings });
-    expect((await ok("GET", "/api/bootstrap")).settings).toEqual(settings);
-    expect((await ok("GET", "/api/security")).exclusionRules).toEqual(rules);
+    const state = await ok("GET", "/api/bootstrap");
+    expect(state).toMatchObject({
+      settings, activeMemorySystem: "llm-wiki", exclusionRules: { excludeApps: ["Diary"] },
+      repriseStatus: { enabled: true, capturing: false, config: { intervalSeconds: 15 } },
+    });
 
     const sampleJsonl = JSON.stringify({ app_name: "Diary", window_title: "Private", ocr_text: "zebrasecret" });
     expect((await ok("POST", "/api/reprise/migrate", { sampleJsonl })).report).toMatchObject({ imported: 0, filteredByExcludeApps: 1 });
 
-    const bad = await call("PATCH", "/api/settings", { "appearance.theme": "dark", "appearance.accent": "teal" });
-    expect(bad).toMatchObject({ status: 400, data: { error: expect.stringContaining("appearance.accent must be one of") } });
-    expect(await ok("GET", "/api/settings")).toEqual({ settings });
+    const reopened = await createSolumContext({ workspaceDir, port: 0 });
+    expect(reopened.memoryHub.activeKind).toBe("llm-wiki");
+    expect(reopened.repriseCapture.status()).toMatchObject({ enabled: true, config: { intervalSeconds: 15 } });
+    reopened.db.close();
+
+    expect((await ok("POST", "/api/settings/reset", { section: "memory" })).settings.appearance.accent).toBe("green");
+    expect(ctx.memoryHub.activeKind).toBe("memory-forest");
+    await ok("POST", "/api/settings/reset");
+    expect(ctx.repriseCapture.status()).toMatchObject({ enabled: false, config: { intervalSeconds: 10 } });
+  });
+
+  it("agrees with the older ways to change the same things", async () => {
+    await ok("PUT", "/api/security/exclusions", { excludeApps: ["Diary"], excludeNotifications: { apps: [], keywords: ["code"] } });
+    await ok("POST", "/api/memory/switch", { kind: "llm-wiki" });
+    await ok("POST", "/api/reprise/toggle", { enabled: true });
+    expect((await ok("GET", "/api/settings")).settings).toMatchObject({
+      privacy: { excludeApps: ["Diary"], excludeNotificationApps: [], excludeNotificationKeywords: ["code"] },
+      memory: { activeSystem: "llm-wiki" }, connections: { repriseCaptureEnabled: true },
+    });
+    expect((await call("PUT", "/api/security/exclusions", { excludeApps: ["Diary"] })).status).toBe(400);
+  });
+
+  it("refuses bad values and settings that do nothing yet, and then saves none of the change", async () => {
+    const before = await ok("GET", "/api/settings");
+    for (const [patch, reason] of [
+      [{ appearance: { theme: "dark", accent: "teal" } }, "appearance.accent must be one of"],
+      [{ appearance: { theme: "dark" }, privacy: { gateStrictness: "standard" } }, "privacy.gateStrictness cannot be changed yet"],
+      [{ models: { claudeAuthMode: "oauth" } }, "Unknown setting"],
+    ] as const) {
+      expect(await call("PATCH", "/api/settings", patch)).toMatchObject({ status: 400, data: { error: expect.stringContaining(reason) } });
+    }
+    expect((await call("POST", "/api/settings/reset", { section: "other" })).status).toBe(400);
+    expect(await ok("GET", "/api/settings")).toEqual(before);
   });
 
   it("lets agents change appearance only, and audits the rest", async () => {
-    const dark = await tool("settings_set", { changes: { "appearance.theme": "dark" } });
-    expect(dark.result.structuredContent.settings["appearance.theme"]).toBe("dark");
-    const { settings } = (await tool("settings_get")).result.structuredContent;
+    const dark = await tool("settings_update", { patch: { appearance: { theme: "dark" } } });
+    expect(dark.result.structuredContent.settings.appearance.theme).toBe("dark");
+    expect((await tool("settings_get", { section: "appearance" })).result.structuredContent.settings)
+      .toEqual({ appearance: dark.result.structuredContent.settings.appearance });
+    const before = await ok("GET", "/api/settings");
 
-    for (const changes of [
-      { "appearance.theme": "light", "security.exclusionRules": null },
-      { "models.default": "codex" },
+    for (const patch of [
+      { appearance: { theme: "light" }, privacy: { excludeApps: [] } },
+      { models: { defaultProvider: "codex" } },
     ]) {
-      expect((await tool("settings_set", { changes })).error.code).toBe(-32001);
+      expect((await tool("settings_update", { patch })).error.code).toBe(-32001);
     }
-    expect((await tool("settings_set", { changes: { "security.gate": "off" } })).result.isError).toBe(true);
-    expect(await ok("GET", "/api/settings")).toEqual({ settings });
+    expect((await tool("settings_update", { patch: { security: { gate: "off" } } })).result.isError).toBe(true);
+    expect(await ok("GET", "/api/settings")).toEqual(before);
     expect(ctx.db.listAudit({ allowed: false })).toMatchObject([
-      { action: "settings_change", target: "models.default", actor: "mcp_http" },
-      { action: "settings_change", target: "security.exclusionRules", actor: "mcp_http" },
+      { action: "settings_change", target: "models.defaultProvider", actor: "mcp_http" },
+      { action: "settings_change", target: "privacy.excludeApps", actor: "mcp_http" },
     ]);
   });
 });
 
 describe("models", () => {
-  it("offers Auto once the user has allowed a model, and shows what it did", async () => {
-    const auto = async () => (await ok("GET", "/api/bootstrap")).models.find((model: { id: string }) => model.id === "auto").available;
-    expect(await auto()).toBe(false);
-    await ok("PATCH", "/api/settings", { "models.auto.order": ["not-installed", "solum-local"] });
-    expect(await auto()).toBe(true);
+  it("asks Auto when the user turned it on, and shows what it did", async () => {
+    expect((await ok("POST", "/api/chat", { message: "Hi" })).routing).toBeUndefined();
+    await ok("PATCH", "/api/settings", { models: { routingMode: "auto", providerPriority: ["not-installed", "solum-local"] } });
+    expect((await ok("GET", "/api/bootstrap")).models.find((model: { id: string }) => model.id === "auto"))
+      .toMatchObject({ available: true, note: expect.stringContaining("It may ask Solum Local.") });
 
-    const answer = await ok("POST", "/api/chat", { message: "Which notes mention the launch?", modelId: "auto" });
+    const answer = await ok("POST", "/api/chat", { message: "Which notes mention the launch?" });
     expect(answer).toMatchObject({
       modelUsed: "solum-local",
-      routing: { task: "quick", skipped: [{ model: "not-installed", reason: "It is not available." }] },
+      routing: { task: "quick_lookup", skipped: [{ model: "not-installed", reason: "It is not available." }] },
     });
     expect((await call("POST", "/api/chat", { message: "Hi", modelId: "not-installed" })).status).toBe(502);
     const { totals, calls } = await ok("GET", "/api/usage?days=7");
@@ -427,7 +464,7 @@ describe("MCP", () => {
     const { result } = await rpc("tools/list");
     expect(result.tools.map((t: { name: string }) => t.name)).toEqual([
       "memory_search", "memory_read", "memory_timeline", "memory_propose_write", "memory_commit_write",
-      "memory_rollback", "db_query", "db_create_record", "settings_get", "settings_set", "scheduler_list",
+      "memory_rollback", "db_query", "db_create_record", "settings_get", "settings_update", "scheduler_list",
       "scheduler_run",
     ]);
     const search = await tool("memory_search", { query: "enduring principles" });

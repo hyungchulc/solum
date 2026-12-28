@@ -48,29 +48,30 @@ const codex = (...events: object[]) => install("codex", `console.log(${JSON.stri
 const chat = (request: Partial<ChatRequest> = {}, at = start) => answerChat(db, {
   message: "What is new?", modelId: "auto", contextSnippets: ["A note."], recordStats: { total: 0, tasks: 0, projects: 0, events: 0 }, ...request,
 }, { now: () => at });
-const allow = (...order: string[]) => updateSettings(db, { "models.auto.order": order });
+const allow = (...order: string[]) => updateSettings(db, { models: { providerPriority: order } });
 const later = (minutes: number) => new Date(start.getTime() + minutes * 60_000);
 
 describe("classifyTask", () => {
   it("guesses the kind of task in English and Korean", () => {
     for (const [message, task] of [
-      ["What is due today?", "quick"], ["Fix this bug in the parser", "coding"], ["이 함수 왜 안 돼?", "coding"],
+      ["What is due today?", "quick_lookup"], ["Fix this bug in the parser", "coding"], ["이 함수 왜 안 돼?", "coding"],
       ["두 요금제를 비교해줘", "analysis"], ["x".repeat(601), "analysis"], ["Please ".repeat(12), "chat"],
     ] as const) expect(classifyTask(message), message.slice(0, 40)).toBe(task);
   });
 });
 
 describe("Auto", () => {
-  it("asks nobody until the user allows a model", async () => {
-    await expect(chat()).rejects.toThrow("Auto has no models yet");
+  it("asks nobody when the user's list is empty", async () => {
+    allow();
+    await expect(chat()).rejects.toThrow("Auto has no models to ask");
     expect(new UsageLog(db).list()).toEqual([]);
   });
 
   it("follows the user's order, with models on this computer after the others for harder work", async () => {
     allow("ollama/small", "claude");
-    expect(await chat()).toMatchObject({ reply: "From Ollama", routing: { task: "quick", skipped: [] } });
+    expect(await chat()).toMatchObject({ reply: "From Ollama", routing: { task: "quick_lookup", skipped: [] } });
     expect(await chat({ message: "Fix this bug" })).toMatchObject({ reply: "From Claude", routing: { task: "coding" } });
-    updateSettings(db, { "models.auto.byTask": { coding: "codex" } });
+    updateSettings(db, { models: { taskOverrides: { coding: "codex" } } });
     expect(await chat({ message: "Fix this bug" })).toMatchObject({ reply: "From Codex", routing: { reason: "Your choice for coding." } });
   });
 
@@ -91,11 +92,24 @@ describe("Auto", () => {
     await expect(chat({}, later(18))).rejects.toThrow(/No model in your Auto list.*claude: .*codex: /);
   });
 
-  it("stops at the monthly budget and starts again the next month", async () => {
+  it("stays with the limited model when the user turned the fallback off", async () => {
     allow("claude", "codex");
-    updateSettings(db, { "models.monthlyBudgetUsd": { claude: 0.7 } });
+    updateSettings(db, { models: { autoFallbackOnRateLimit: false } });
+    claude({ is_error: true, result: "You've hit your session limit · resets 3pm" });
+    await expect(chat()).rejects.toThrow("session limit");
+    claude({ result: "From Claude" });
+    expect((await chat({}, later(1))).modelUsed).toBe("claude");
+  });
+
+  it("asks only models on this computer once the monthly budget is used up, until the next month", async () => {
+    allow("claude", "codex", "ollama");
+    updateSettings(db, { models: { monthlyBudgetUsd: 0.7 } });
     expect([(await chat()).modelUsed, (await chat()).modelUsed]).toEqual(["claude", "claude"]);
-    expect(await chat()).toMatchObject({ modelUsed: "codex", routing: { skipped: [{ model: "claude", reason: expect.stringContaining("budget") }] } });
+    const { modelUsed, routing } = await chat();
+    expect(modelUsed).toBe("ollama/small");
+    expect(routing!.skipped).toMatchObject([
+      { model: "claude", reason: expect.stringContaining("budget") }, { model: "codex", reason: expect.stringContaining("budget") },
+    ]);
     expect((await chat({}, new Date(2030, 1, 1, 1))).modelUsed).toBe("claude");
   });
 
@@ -106,9 +120,12 @@ describe("Auto", () => {
     expect(answer.routing!.skipped.map(({ model }) => model)).toEqual(["claude", "ollama/big:cloud"]);
     await expect(chat({ onDevice: true, modelId: "claude" })).rejects.toThrow("only go to a model on this computer");
     expect((await chat({ onDevice: true, modelId: "ollama/small" })).modelUsed).toBe("ollama/small");
+    updateSettings(db, { models: { taskOverrides: { local_private: "ollama" } } });
+    expect((await chat({ onDevice: true })).routing!.reason).toBe("Your choice for messages that stay on this computer.");
+    updateSettings(db, { models: { taskOverrides: { local_private: "" } } });
     allow("claude");
     await expect(chat({ onDevice: true })).rejects.toThrow("does not run on this computer");
-    expect(new UsageLog(db).list().map(({ model }) => model)).toEqual(["ollama/small", "ollama/small"]);
+    expect(new UsageLog(db).list().map(({ model }) => model)).toEqual(["ollama/small", "ollama/small", "ollama/small"]);
   });
 
   it("does not try another model after the user stopped waiting", async () => {

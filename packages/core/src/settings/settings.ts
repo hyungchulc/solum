@@ -1,138 +1,221 @@
 import type { OneDb } from "../db/oneDb.js";
-import { cleanExclusionRules, DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
-import type { ExclusionRules } from "../types.js";
+import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
+import type { ExclusionRules, SettingsPatch, SettingsSection, SolumSettings } from "../types.js";
 
-export const THEMES = ["system", "light", "dark"] as const;
-export const ACCENTS = ["blue", "purple", "pink", "orange", "green", "graphite"] as const;
-export const DENSITIES = ["comfortable", "compact"] as const;
+// The desktop app imports this file too, so nothing here may need Node at run time.
 
-export const TASKS = ["quick", "chat", "coding", "analysis"] as const;
-export type ModelTask = (typeof TASKS)[number];
-
-export interface Settings {
-  "appearance.theme": (typeof THEMES)[number];
-  "appearance.accent": (typeof ACCENTS)[number];
-  "appearance.density": (typeof DENSITIES)[number];
-  /** The chat model used when a request names none. */
-  "models.default": string;
-  /** The models Auto may ask, in the user's order. Each one receives messages and notes, so the list starts empty. */
-  "models.auto.order": string[];
-  /** The model Auto asks first for a kind of task. */
-  "models.auto.byTask": Partial<Record<ModelTask, string>>;
-  /** Auto stops asking a model once its reported cost this month reaches this. */
-  "models.monthlyBudgetUsd": Record<string, number>;
-  "security.exclusionRules": ExclusionRules;
-}
-
-export type SettingKey = keyof Settings;
-/** Null puts a setting back to its default. */
-export type SettingsPatch = { [K in SettingKey]?: Settings[K] | null };
-
-interface Definition<T> {
-  fallback: T;
-  /** Returns the value to store, or throws a TypeError. */
-  parse(value: unknown): T;
-  /** Whether an outside agent may change it. Anything that affects privacy, trust or cost is the user's alone. */
-  agentWritable?: boolean;
-}
-
-const choice = <T extends string>(allowed: readonly T[], fallback: T): Definition<T> => ({
-  fallback,
-  agentWritable: true,
-  parse(value) {
-    if (!allowed.includes(value as T)) throw new TypeError(`must be one of: ${allowed.join(", ")}`);
-    return value as T;
+export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
+  general: {
+    launchAtLogin: false, defaultLandingView: "Home", globalShortcut: "CommandOrControl+Shift+Space",
+    quickCaptureShortcut: "CommandOrControl+Shift+C", language: "system",
   },
-});
-
-function modelId(value: unknown): string {
-  if (typeof value !== "string" || !value.trim()) throw new TypeError("must be a model id");
-  return value.trim();
-}
-
-function autoModelId(value: unknown): string {
-  const id = modelId(value);
-  if (id === "auto") throw new TypeError("must not contain Auto itself");
-  return id;
-}
-
-function record<T>(value: unknown, parse: (item: unknown, key: string) => T): Record<string, T> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) throw new TypeError("must be an object");
-  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, parse(item, key)]));
-}
-
-const DEFINITIONS: { [K in SettingKey]: Definition<Settings[K]> } = {
-  "appearance.theme": choice(THEMES, "system"),
-  "appearance.accent": choice(ACCENTS, "blue"),
-  "appearance.density": choice(DENSITIES, "comfortable"),
-  "models.default": { fallback: "solum-local", parse: modelId },
-  "models.auto.order": {
-    fallback: [],
-    parse(value) {
-      if (!Array.isArray(value)) throw new TypeError("must be a list of model ids");
-      return [...new Set(value.map(autoModelId))];
-    },
+  appearance: {
+    theme: "system", accent: "blue", density: "comfortable", sidebarDefaultOpen: true, inspectorDefaultOpen: true, reducedMotion: false,
   },
-  "models.auto.byTask": {
-    fallback: {},
-    parse: (value) => record(value, (id, task) => {
-      if (!TASKS.includes(task as ModelTask)) throw new TypeError(`must use only these tasks: ${TASKS.join(", ")}`);
-      return autoModelId(id);
-    }),
+  models: {
+    // Messages and notes leave this computer only once the user picks a model or turns Auto on.
+    routingMode: "manual", defaultProvider: "solum-local", openaiAuthMode: "codex-cli", reasoningEffort: "medium",
+    providerPriority: ["codex", "claude", "grok", "agy", "cursor-agent", "ollama"],
+    taskOverrides: { chat: "", coding: "", analysis: "", quick_lookup: "", local_private: "" },
+    monthlyBudgetUsd: 0, autoFallbackOnRateLimit: true,
   },
-  "models.monthlyBudgetUsd": {
-    fallback: {},
-    parse: (value) => record(value, (amount) => {
-      if (typeof amount !== "number" || !Number.isFinite(amount) || amount < 0) throw new TypeError("must hold amounts of 0 or more");
-      return amount;
-    }),
+  memory: {
+    activeSystem: "memory-forest", autoIndexCaptures: true, requireApprovalForUpperLayers: true, defaultSearchLimit: 20, timelineWindowDays: 30,
   },
-  "security.exclusionRules": { fallback: DEFAULT_EXCLUSION_RULES, parse: cleanExclusionRules },
+  connections: {
+    mcpServerEnabled: true, mcpHttpEnabled: true, repriseCaptureEnabled: false, captureIntervalSec: 10,
+    tailscaleBridgeEnabled: false, enabledChannels: [],
+  },
+  scheduler: { enabled: true, singleOwnerEnforcement: true, nightlyMaintenanceHour: 3, runRetrievalEval: true, runAnswerEval: true },
+  privacy: {
+    gateStrictness: "strict", flagSuspiciousDirectives: true, auditAllDecisions: true,
+    excludeApps: DEFAULT_EXCLUSION_RULES.excludeApps,
+    excludeNotificationApps: DEFAULT_EXCLUSION_RULES.excludeNotifications.apps,
+    excludeNotificationKeywords: DEFAULT_EXCLUSION_RULES.excludeNotifications.keywords,
+  },
+  usage: { trackUsage: true, showCompactIndicator: true, showEstimatedBadges: true, quotaWarningThresholdPct: 80, resetDayOfMonth: 1 },
+  advanced: { daemonPort: 47821, logLevel: "info", dataRetentionDays: 365, developerMode: false },
 };
 
-export const SETTING_KEYS = Object.keys(DEFINITIONS) as SettingKey[];
+export const SETTINGS_SECTIONS = Object.keys(DEFAULT_SOLUM_SETTINGS) as SettingsSection[];
 
-function definition(key: string): Definition<unknown> {
-  if (!Object.hasOwn(DEFINITIONS, key)) throw new TypeError(`Unknown setting: ${key}`);
-  return DEFINITIONS[key as SettingKey];
+/**
+ * Settings that nothing obeys yet. Saving one is refused, so that no switch looks as if it worked.
+ * The change that makes a setting work takes it off this list.
+ */
+export const STAGED_SETTINGS: ReadonlySet<string> = new Set([
+  "general.launchAtLogin", "general.globalShortcut", "general.quickCaptureShortcut",
+  "models.openaiAuthMode", "models.reasoningEffort",
+  "memory.autoIndexCaptures", "memory.requireApprovalForUpperLayers", "memory.defaultSearchLimit", "memory.timelineWindowDays",
+  "connections.mcpServerEnabled", "connections.mcpHttpEnabled", "connections.tailscaleBridgeEnabled", "connections.enabledChannels",
+  "scheduler.enabled", "scheduler.singleOwnerEnforcement", "scheduler.nightlyMaintenanceHour", "scheduler.runRetrievalEval",
+  "scheduler.runAnswerEval",
+  "privacy.gateStrictness", "privacy.flagSuspiciousDirectives", "privacy.auditAllDecisions",
+  "usage.trackUsage", "usage.showCompactIndicator", "usage.showEstimatedBadges", "usage.quotaWarningThresholdPct", "usage.resetDayOfMonth",
+  "advanced.daemonPort", "advanced.logLevel", "advanced.dataRetentionDays", "advanced.developerMode",
+]);
+
+/** Outside agents may change how Solum looks. Everything else can affect privacy, trust or cost. */
+export const isAgentWritable = (path: string) => path.startsWith("appearance.");
+
+const CHOICES: Record<string, readonly string[]> = {
+  "general.defaultLandingView": ["Home", "One DB", "Memory", "Scheduler", "Connections", "Security"],
+  "general.language": ["system", "en", "ko"],
+  "appearance.theme": ["light", "dark", "system"],
+  "appearance.accent": ["blue", "purple", "pink", "orange", "green", "graphite"],
+  "appearance.density": ["compact", "comfortable", "spacious"],
+  "models.routingMode": ["auto", "manual"],
+  "models.openaiAuthMode": ["codex-cli", "chatgpt-oauth"],
+  "models.reasoningEffort": ["low", "medium", "high"],
+  "memory.activeSystem": ["memory-forest", "llm-wiki"],
+  "privacy.gateStrictness": ["strict", "standard"],
+  "advanced.logLevel": ["error", "warn", "info", "debug"],
+};
+
+/** Inclusive. All are whole numbers except the budget. */
+const RANGES: Record<string, readonly [min: number, max: number]> = {
+  "models.monthlyBudgetUsd": [0, 1_000_000],
+  "memory.defaultSearchLimit": [1, 1000],
+  "memory.timelineWindowDays": [1, 3650],
+  "connections.captureIntervalSec": [1, 86_400],
+  "scheduler.nightlyMaintenanceHour": [0, 23],
+  "usage.quotaWarningThresholdPct": [1, 100],
+  "usage.resetDayOfMonth": [1, 31],
+  "advanced.daemonPort": [1, 65_535],
+  "advanced.dataRetentionDays": [1, 36_500],
+};
+
+function entries(value: unknown, path: string): [string, unknown][] {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw new TypeError(`${path} must be an object.`);
+  return Object.entries(value);
 }
 
-export const isAgentWritable = (key: string) => definition(key).agentWritable === true;
-
-function parse(key: string, value: unknown): unknown {
-  const { parse } = definition(key);
-  try {
-    return parse(value);
-  } catch (error) {
-    throw new TypeError(`${key} ${(error as Error).message}`);
+/** Returns the value to store, or throws. The default shows which kind of value belongs there. */
+function parse(path: string, value: unknown, fallback: unknown): unknown {
+  if (Array.isArray(fallback)) {
+    if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) throw new TypeError(`${path} must be a list of strings.`);
+    return [...new Set(value.map((item: string) => item.trim()).filter(Boolean))];
   }
-}
-
-/** Reads from the database every time, so a change applies at once, also in other processes on the workspace. */
-export function getSetting<K extends SettingKey>(db: OneDb, key: K): Settings[K] {
-  const stored = db.getSetting(key);
-  if (stored !== null) {
-    try {
-      return parse(key, stored) as Settings[K];
-    } catch {
-      // Another version of Solum may have stored a value this one does not know.
+  if (typeof fallback === "object") {
+    return Object.fromEntries(entries(value, path).map(([key, item]) => {
+      if (!Object.hasOwn(fallback!, key)) throw new TypeError(`Unknown setting: ${path}.${key}.`);
+      return [key, parse(`${path}.${key}`, item, (fallback as Record<string, unknown>)[key])];
+    }));
+  }
+  if (typeof value !== typeof fallback) throw new TypeError(`${path} must be a ${typeof fallback}.`);
+  if (typeof value === "string") {
+    const allowed = CHOICES[path];
+    if (allowed && !allowed.includes(value)) throw new TypeError(`${path} must be one of: ${allowed.join(", ")}.`);
+    // An empty text is only an answer where the default is empty too.
+    if (fallback && !value.trim()) throw new TypeError(`${path} must not be empty.`);
+    return value.trim();
+  }
+  if (typeof value === "number") {
+    const [min, max] = RANGES[path]!;
+    const whole = path !== "models.monthlyBudgetUsd";
+    if (!(value >= min && value <= max) || (whole && !Number.isInteger(value))) {
+      throw new TypeError(`${path} must be a ${whole ? "whole " : ""}number from ${min} to ${max}.`);
     }
   }
-  return structuredClone(DEFINITIONS[key].fallback) as Settings[K];
+  return value;
 }
 
-export function getSettings(db: OneDb): Settings {
-  return Object.fromEntries(SETTING_KEYS.map((key) => [key, getSetting(db, key)])) as unknown as Settings;
+/** Checks every value and refuses unknown names, so a credential can never be stored as a setting. */
+export function validateSettingsPatch(raw: unknown): SettingsPatch {
+  return Object.fromEntries(entries(raw, "Settings").map(([section, fields]) => {
+    if (!Object.hasOwn(DEFAULT_SOLUM_SETTINGS, section)) throw new TypeError(`Unknown setting: ${section}.`);
+    return [section, parse(section, fields, DEFAULT_SOLUM_SETTINGS[section as SettingsSection])];
+  }));
 }
 
-/** Applies every change or, when one of them is invalid, none. */
-export function updateSettings(db: OneDb, patch: Record<string, unknown>): Settings {
-  const changes = Object.entries(patch).map(([key, value]) => {
-    definition(key);
-    return [key, value === null ? null : parse(key, value)] as const;
-  });
+/** Lists are replaced, everything else is merged. */
+export function mergeSettings(current: SolumSettings, patch: SettingsPatch): SolumSettings {
+  const valid = validateSettingsPatch(patch);
+  const next = structuredClone(current);
+  for (const section of SETTINGS_SECTIONS) Object.assign(next[section], valid[section]);
+  next.models.taskOverrides = { ...current.models.taskOverrides, ...valid.models?.taskOverrides };
+  return next;
+}
+
+export function settingsToExclusionRules({ privacy }: SolumSettings): ExclusionRules {
+  return {
+    excludeApps: privacy.excludeApps,
+    excludeNotifications: { apps: privacy.excludeNotificationApps, keywords: privacy.excludeNotificationKeywords },
+  };
+}
+
+/** The names in a patch, such as "appearance.theme". */
+export const settingPaths = (patch: SettingsPatch) =>
+  Object.entries(patch).flatMap(([section, fields]) => Object.keys(fields).map((field) => `${section}.${field}`));
+
+/**
+ * Reads the database every time, so a change applies at once, also in other processes on the workspace.
+ * Only changed settings are stored, each in a row of its own, so better defaults still reach everyone else.
+ */
+export function getSettings(db: OneDb): SolumSettings {
+  const settings = structuredClone(DEFAULT_SOLUM_SETTINGS) as unknown as Record<string, Record<string, unknown>>;
+  for (const row of db.sqlite.prepare("SELECT key, value FROM settings").all()) {
+    const [section, field] = (row.key as string).split(".") as [string, string];
+    // The table also holds Solum's own notes, which are not settings.
+    if (!Object.hasOwn(settings, section) || !Object.hasOwn(settings[section]!, field)) continue;
+    try {
+      const value = parse(row.key as string, JSON.parse(row.value as string), settings[section]![field]);
+      settings[section]![field] = field === "taskOverrides" ? { ...settings[section]![field] as object, ...value as object } : value;
+    } catch {
+      // Another version of Solum may have stored a value this one does not know. The default stays.
+    }
+  }
+  return settings as unknown as SolumSettings;
+}
+
+function store(db: OneDb, patch: SettingsPatch) {
+  const next = mergeSettings(getSettings(db), patch) as unknown as Record<string, Record<string, unknown>>;
+  for (const path of settingPaths(patch)) {
+    const [section, field] = path.split(".") as [string, string];
+    db.setSetting(path, next[section]![field]);
+  }
+}
+
+/** Applies every change or, when one of them is refused, none. */
+export function updateSettings(db: OneDb, raw: unknown): SolumSettings {
+  const patch = validateSettingsPatch(raw);
+  const staged = settingPaths(patch).find((path) => STAGED_SETTINGS.has(path));
+  if (staged) throw new TypeError(`${staged} cannot be changed yet, because nothing in this version uses it.`);
+  db.transaction(() => store(db, patch));
+  return getSettings(db);
+}
+
+/** Puts one section, or everything, back to the defaults. */
+export function resetSettings(db: OneDb, section?: SettingsSection): SolumSettings {
+  const sections = section ? [section] : SETTINGS_SECTIONS;
+  const remove = db.sqlite.prepare("DELETE FROM settings WHERE key = ?");
   db.transaction(() => {
-    for (const [key, value] of changes) db.setSetting(key, value);
+    for (const path of sections.flatMap((name) => settingPaths({ [name]: DEFAULT_SOLUM_SETTINGS[name] }))) remove.run(path);
   });
   return getSettings(db);
+}
+
+/** Moves the choices that versions before the settings schema stored under names of their own. */
+export function moveOldSettings(db: OneDb): void {
+  const old: Record<string, (value: never) => SettingsPatch> = {
+    "security.exclusionRules": (rules: ExclusionRules) => ({ privacy: {
+      excludeApps: rules.excludeApps,
+      excludeNotificationApps: rules.excludeNotifications.apps,
+      excludeNotificationKeywords: rules.excludeNotifications.keywords,
+    } }),
+    "memory.active": (activeSystem: SolumSettings["memory"]["activeSystem"]) => ({ memory: { activeSystem } }),
+    "reprise.enabled": (repriseCaptureEnabled: boolean) => ({ connections: { repriseCaptureEnabled } }),
+  };
+  db.transaction(() => {
+    for (const [key, convert] of Object.entries(old)) {
+      const value = db.getSetting(key);
+      if (value === null) continue;
+      try {
+        store(db, convert(value as never));
+      } catch (error) {
+        console.error(`Kept the default, because the old setting ${key} is damaged: ${(error as Error).message}`);
+      }
+      db.sqlite.prepare("DELETE FROM settings WHERE key = ?").run(key);
+    }
+  });
 }
