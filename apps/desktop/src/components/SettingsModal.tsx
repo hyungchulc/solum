@@ -192,6 +192,10 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings,
             <ShortcutRecorder id="settings-general-quickCaptureShortcut" label={t('Quick capture shortcut')} value={settings.general.quickCaptureShortcut} disabled={busy}
               onSave={shortcut => change('general', 'quickCaptureShortcut', shortcut)}/>
           </Row>
+          <Row label={t('Meeting shortcut')} id="settings-general-meetingShortcut" hint={t('Starts and ends the recording of a meeting, while Solum is in front.')}>
+            <ShortcutRecorder id="settings-general-meetingShortcut" label={t('Meeting shortcut')} value={settings.general.meetingShortcut} disabled={busy}
+              onSave={shortcut => change('general', 'meetingShortcut', shortcut)}/>
+          </Row>
         </Group>
       </>
       case 'appearance': return <>

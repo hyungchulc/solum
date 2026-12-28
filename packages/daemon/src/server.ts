@@ -23,13 +23,20 @@ let ready = false;
 let shuttingDown = false;
 let startupDeadline: ReturnType<typeof setTimeout> | undefined;
 
+// Keep the lease closure (and its database) alive up to process termination.
+// Plugin timers, sockets and even exit handlers must not outlive ownership.
+function exitDaemon(code: number): never {
+  void release;
+  process.exit(code);
+}
+
 function shutdown() {
   stopping = true;
   if (!ready) {
     // If a plugin or restore hangs during startup, the launcher must not be
     // left with an indefinitely unresponsive child. The restore journal and
     // OS lock survive/release according to their own crash semantics.
-    startupDeadline ??= setTimeout(() => process.exit(1), 5_000);
+    startupDeadline ??= setTimeout(() => exitDaemon(1), 5_000);
     startupDeadline.unref();
     return;
   }
@@ -39,19 +46,17 @@ function shutdown() {
   // Stop accepting/writing new work. Keep the lease until existing work is
   // drained and the database is closed; a crash releases it automatically.
   const stopped = Promise.all([stopScheduler(), stopChannels()]);
-  const deadline = setTimeout(() => process.exit(1), 3000);
+  const deadline = setTimeout(() => exitDaemon(1), 3000);
   deadline.unref();
   server.close(async () => {
     try {
       await stopped;
       ctx?.db.close();
-      release?.();
       clearTimeout(deadline);
-      process.exitCode = 0;
+      exitDaemon(0);
     } catch {
-      process.exitCode = 1;
       // An uncertain shutdown must not release the lease before exit.
-      process.exit(1);
+      exitDaemon(1);
     }
   });
   server.closeIdleConnections();
@@ -94,10 +99,9 @@ try {
   clearTimeout(startupDeadline);
   console.error(`Solum daemon could not start: ${(error as Error).message}`);
   ctx?.db.close();
-  release?.();
   if (server.listening) {
     server.close();
     server.closeAllConnections();
   }
-  process.exitCode = 1;
+  exitDaemon(1);
 }

@@ -49,10 +49,10 @@ and restore safeguards.
 
 Readiness is announced only after the workspace and HTTP routes have
 initialized. Before that, the listener returns a generic 503. Graceful
-shutdown drains work and closes the database before releasing ownership;
-process death releases the exclusive lock. The process tests use only
+shutdown drains work and closes the database, then explicitly terminates the
+process so a plugin timer or watcher cannot outlive the OS-released lock. The process tests use only
 disposable workspaces and verify port refusal, concurrent starts, aliases,
-crash recovery, and pending restore preservation.
+crash recovery, pending restore preservation, and shutdown with a live plugin timer.
 
 This is **not** a self-contained macOS app or distribution build. It does not
 bundle Node itself, add a Tauri resource mapping, start/stop a sidecar in the

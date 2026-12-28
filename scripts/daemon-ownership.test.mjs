@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readdir, rm, symlink, lstat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, symlink, lstat, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -29,7 +29,7 @@ function start(workspace, home, port) {
   let log = '';
   child.stdout.on('data', part => {log += part}); child.stderr.on('data', part => {log += part});
   return {
-    child, exit, log: () => log,
+    child, exit, url: 'http://127.0.0.1:'+port, log: () => log,
     async ready() {
       const deadline = Date.now()+8000;
       while (!log.includes('Solum daemon listening on http://127.0.0.1:'+port)) {
@@ -116,4 +116,27 @@ test('simultaneous startup on distinct ports admits one owner', {timeout:30_000}
     assert.match(loser.log(),/Another daemon owns this workspace/);
     assert.notEqual((await loser.exit)[0],0);
   }finally{await Promise.all([one.stop(),two.stop()])}
+}));
+
+
+test('a plugin timer cannot hold the daemon open after SIGTERM, including on restart', {timeout:30_000}, async()=>withRoot(async(root,home)=>{
+  const workspace=join(root,'workspace'),plugin=join(root,'plugin');
+  await mkdir(plugin);
+  await writeFile(join(plugin,'solum-memory.json'),JSON.stringify({id:'timer-fixture',name:'Timer fixture',main:'index.mjs'}));
+  const code=await readFile(new URL('../examples/memory-plugin/index.mjs',import.meta.url),'utf8');
+  await writeFile(join(plugin,'index.mjs'),code+String.fromCharCode(10)+'setInterval(() => {}, 1000);'+String.fromCharCode(10));
+  const first=start(workspace,home,await port());
+  try {
+    await first.ready();
+    const added=await fetch(first.url+'/api/memory/plugins',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dirPath:plugin})});
+    assert.ok(added.ok,await added.clone().text());
+    assert.deepEqual(await first.stop(),[0,null]);
+  }finally{await first.stop()}
+  const second=start(workspace,home,await port());
+  try {
+    await second.ready();
+    const {plugins}=await (await fetch(second.url+'/api/memory/plugins')).json();
+    assert.ok(plugins.some(item=>item.kind==='custom:timer-fixture'));
+    assert.deepEqual(await second.stop(),[0,null]);
+  }finally{await second.stop()}
 }));

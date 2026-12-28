@@ -11,7 +11,7 @@ import { told } from "../texts.js";
 export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
   general: {
     launchAtLogin: false, defaultLandingView: "Home", globalShortcut: "CommandOrControl+Shift+Space",
-    quickCaptureShortcut: "CommandOrControl+Shift+C", language: "system", noticePopups: true,
+    quickCaptureShortcut: "CommandOrControl+Shift+C", meetingShortcut: "CommandOrControl+Shift+M", language: "system", noticePopups: true,
   },
   appearance: {
     theme: "system", accent: "blue", density: "comfortable", sidebarDefaultOpen: true, inspectorDefaultOpen: true, reducedMotion: false,
@@ -69,6 +69,13 @@ const CHOICES: Record<string, readonly string[]> = {
   "models.reasoningEffort": ["auto", "low", "medium", "high"],
   "privacy.gateStrictness": ["strict", "standard"],
 };
+
+/** What each shortcut of the app is for. No two of them can be the same keys. */
+const SHORTCUTS = {
+  "general.globalShortcut": { name: "globalShortcut", taken: "This is the shortcut of the timeline. Choose another one." },
+  "general.quickCaptureShortcut": { name: "quickCaptureShortcut", taken: "This is the shortcut of quick capture. Choose another one." },
+  "general.meetingShortcut": { name: "meetingShortcut", taken: "This is the shortcut of recording a meeting. Choose another one." },
+} as const;
 
 /** Inclusive. All are whole numbers except the budget. */
 export const SETTING_RANGES: Record<string, readonly [min: number, max: number]> = {
@@ -131,7 +138,7 @@ function parse(path: string, value: unknown, fallback: unknown): unknown {
     }
     // An empty text is only an answer where the default is empty too.
     if (fallback && !value.trim()) throw told(TypeError, "{setting} must not be empty.", { setting: path });
-    if (path === "general.quickCaptureShortcut" || path === "general.globalShortcut") {
+    if (Object.hasOwn(SHORTCUTS, path)) {
       if (!isValidShortcut(value)) throw told(TypeError, "{setting} must be a shortcut with Command, Control or Alt, such as CommandOrControl+Shift+C.", { setting: path });
       if (isTakenShortcut(value)) throw told(TypeError, "Solum or your other apps already use this shortcut. Choose another one.");
       return normalizeShortcut(value)!;
@@ -162,11 +169,10 @@ export function mergeSettings(current: SolumSettings, patch: SettingsPatch): Sol
   const valid = validateSettingsPatch(patch);
   const next = structuredClone(current);
   for (const section of SETTINGS_SECTIONS) Object.assign(next[section], valid[section]);
-  if (valid.general?.quickCaptureShortcut && shortcutsClash(next.general.quickCaptureShortcut, next.general.globalShortcut)) {
-    throw told(TypeError, "This is the shortcut of the timeline. Choose another one.");
-  }
-  if (valid.general?.globalShortcut && shortcutsClash(next.general.quickCaptureShortcut, next.general.globalShortcut)) {
-    throw told(TypeError, "This is the shortcut of quick capture. Choose another one.");
+  for (const { name } of Object.values(SHORTCUTS)) {
+    if (!valid.general?.[name]) continue;
+    const other = Object.values(SHORTCUTS).find((item) => item.name !== name && shortcutsClash(next.general[name], next.general[item.name]));
+    if (other) throw told(TypeError, other.taken);
   }
   next.models.taskOverrides = { ...current.models.taskOverrides, ...valid.models?.taskOverrides };
   next.models.tokenLimits = Object.fromEntries(

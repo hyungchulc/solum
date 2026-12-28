@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { RecordTrash } from "../db/recordTrash.js";
+import { AUDIO, Recordings } from "../meetings/recordings.js";
 import { getSettings, updateSettings } from "../settings/settings.js";
 import { CONNECTED_DIRS_KEY, createBackup, listBackups, PLUGIN_DIRS_KEY, removeOldBackups, verifyBackup, type BackupManifest, type BackupSummary } from "./backup.js";
 import { applyRestore, assertNoExchange, cancelRestore, prepareRestore, restoreStatus } from "./restore.js";
@@ -81,6 +82,69 @@ describe("a backup", () => {
       expect(counts.records).toBeGreaterThan(28);
       expect(leftOut.length + counts.attachments).toBeGreaterThan(28);
     }
+  });
+
+  describe("of a recording", () => {
+    const second = (value: number) => new Uint8Array(AUDIO.bytesPerSecond).fill(value);
+    const sound = (path: string) => { const file = readFileSync(path); return { data: file.readUInt32LE(40), size: file.length, first: file[44], last: file.at(-1) }; };
+
+    it("has its sound up to that moment, and brings exactly that back, also over a longer one", async () => {
+      const recordings = new Recordings(db), { record, lease } = recordings.start("Weekly");
+      recordings.add(lease, 0, second(1));
+      const { name, leftOut } = await createBackup(db, folder);
+      expect([leftOut, (await verifyBackup(db, folder, name)).leftOut]).toEqual([[], []]);
+      const file = manifest(name).files.find(({ path }) => path.startsWith("recordings/"))!;
+      expect(sound(join(folder, name, file.path))).toEqual({ data: 32_000, size: 32_044, first: 1, last: 1 });
+      // It goes on in the workspace, and the restore comes in the middle of it.
+      recordings.add(lease, 32_000, second(2));
+      await prepareRestore(db, folder, name);
+      recordings.add(lease, 64_000, second(3));
+      expect(await restart()).toMatchObject({ done: true });
+      const back = new Recordings(db);
+      expect(back.state()).toMatchObject({ recordId: record.id, ms: 1000 });
+      expect(sound(join(workspace, file.path))).toEqual({ data: 32_000, size: 32_044, first: 1, last: 1 });
+      expect(sound(join(workspace, restoreStatus(workspace)!.aside, file.path)).data).toBe(96_000);
+      // The window from before cannot add to it.
+      expect(() => back.add(lease, 32_000, second(4))).toThrow("Stale recording");
+      const done = back.end(record.id)!;
+      expect(sound(join(workspace, done.attachments[0]!.relativePath))).toEqual({ data: 32_000, size: 32_044, first: 1, last: 1 });
+      expect(done.properties).toEqual({ kind: "meeting" });
+      // One that has ended is an attachment like any other.
+      expect((await createBackup(db, folder)).counts.attachments).toBe(1);
+    });
+
+    it("has it while it grows and ends", async () => {
+      const recordings = new Recordings(db);
+      let busy = true;
+      const work = (async () => {
+        while (busy) {
+          const { lease } = recordings.start("x");
+          for (let i = 0; i < 4; i++) { recordings.add(lease, i * 32_000, second(i)); await new Promise((next) => setTimeout(next, 1)); }
+          recordings.stop(lease);
+        }
+      })();
+      for (let n = 0; n < 4; n++) {
+        const { name, leftOut } = await createBackup(db, folder);
+        expect(leftOut).toEqual([]);
+        const copy = new DatabaseSync(join(folder, name, "solum.db"), { readOnly: true });
+        const row = copy.prepare("SELECT attachment_id AS id, bytes FROM recordings").get();
+        copy.close();
+        if (row?.bytes) expect(sound(join(folder, name, `recordings/${row.id as string}.wav`)).data).toBe(row.bytes);
+      }
+      busy = false;
+      await work;
+    }, 30_000);
+
+    it("says when the sound is missing, and keeps the record", async () => {
+      const recordings = new Recordings(db), { record, lease } = recordings.start("Weekly");
+      recordings.add(lease, 0, second(1));
+      rmSync(join(workspace, "recordings"), { recursive: true });
+      const { name, leftOut } = await createBackup(db, folder);
+      expect(leftOut).toEqual([expect.stringMatching(/^recordings\/.*\.wav$/)]);
+      await prepareRestore(db, folder, name);
+      await restart();
+      expect(new Recordings(db).end(record.id)).toMatchObject({ title: "Weekly", properties: { missingRecordingMs: 1000 } });
+    });
   });
 
   it("says what was not there, and does not follow links", async () => {

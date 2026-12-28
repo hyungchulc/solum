@@ -685,3 +685,21 @@ dialog.timeline { width: 100vw; max-width: none; height: 100dvh; max-height: non
 .timeline-said li > :not(p) { flex: none; font: var(--type-caption); color: var(--label-secondary); }
 .timeline-said p { margin: 0; overflow-wrap: anywhere; }
 .timeline > footer { grid-row: 7; display: flex; flex-wrap: wrap; gap: 4px 18px; padding: 8px 20px; border-top: 1px solid var(--separator); font: var(--type-caption); }
+
+/* Meetings (#13) */
+.refresh-notice { display: flex; align-items: center; gap: 10px; padding: 8px 24px; background: var(--fill-subtle); }
+.refresh-notice > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.recording-bar { display: flex; align-items: center; gap: 6px; padding: 2px 4px 2px 10px; border: 1px solid var(--separator); border-radius: var(--radius-control); background: var(--bg-elevated); white-space: nowrap; }
+.recording-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--destructive); }
+.recording-bar:not([data-step="recording"]) .recording-dot { background: var(--label-tertiary); }
+.recording-time { font-variant-numeric: tabular-nums; }
+.meeting-row { display: flex; flex-direction: column; width: 100%; padding: 7px 9px; border-radius: 7px; text-align: start; }
+.meeting-row:hover { background: var(--fill-subtle); }
+.meeting-row[aria-current] { background: var(--accent-soft, var(--fill-subtle)); }
+.transcript { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; max-height: 60vh; overflow: auto; }
+.transcript li { display: grid; grid-template-columns: 62px minmax(0, 1fr); gap: 8px; padding: 4px 6px; border-radius: 6px; content-visibility: auto; contain-intrinsic-size: auto 28px; }
+.transcript li[aria-current] { background: var(--fill-subtle); }
+.transcript p { margin: 0; overflow-wrap: anywhere; }
+.transcript-time { align-self: start; text-align: start; color: var(--accent); font-variant-numeric: tabular-nums; }
+.transcript-time:disabled { color: var(--label-tertiary); }
+@media (max-width: 900px) { .recording-bar > [role="status"] { display: none; } }
