@@ -1,3 +1,5 @@
+import type { RetrievalOptions } from "./memory/retrieval.js";
+
 // Shared contracts for @solum/core, @solum/daemon, and @solum/desktop.
 
 export type ProvenanceTag =
@@ -20,7 +22,8 @@ export type ProtectedActionType =
   | "delete_record"
   | "memory_commit_upper"
   | "vm_command"
-  | "agent_service_call";
+  | "agent_service_call"
+  | "settings_change";
 
 export interface ExecutionGateRequest {
   action: ProtectedActionType;
@@ -94,6 +97,8 @@ export interface OneDbRecord {
   dueAt?: string;
   startAt?: string;
   endAt?: string;
+  /** Set while the record is bookmarked. */
+  bookmarkedAt?: string;
   tags: string[];
   properties: Record<string, unknown>;
   provenance: ProvenanceTag;
@@ -125,7 +130,8 @@ export interface LiveDashboardSpec {
   updatedAt: string;
 }
 
-export type MemorySystemKind = "memory-forest" | "llm-wiki";
+/** `custom:` is followed by the id of a memory plugin. */
+export type MemorySystemKind = "memory-forest" | "llm-wiki" | `custom:${string}`;
 export type MemoryLayer = "xltm" | "ltm" | "mtm" | "stm" | "daily" | "wiki";
 
 export interface MemorySearchHit {
@@ -135,7 +141,19 @@ export interface MemorySearchHit {
   line: number;
   excerpt: string;
   score: number;
+  /** What each part of the search says, from 0 to 1. Only parts that were used are here. */
+  scores?: MemoryHitScores;
   system: MemorySystemKind;
+}
+
+export interface MemoryHitScores {
+  keyword?: number;
+  /** Similar in meaning. */
+  vector?: number;
+  /** By names, folders, headings and links. */
+  hierarchy?: number;
+  /** How close together the words of the query are. */
+  rerank?: number;
 }
 
 export interface MemoryTimelineEntry {
@@ -161,7 +179,12 @@ export interface MemoryProposal {
   createdAt: string;
   committedAt?: string;
   revisionId?: string;
+  /** Set by listProposals on a pending proposal whose page has changed, so it can only be rejected. */
+  stale?: boolean;
 }
+
+/** Required with approved_plan. Bound to `memory_commit_upper` and the proposal id. */
+export type MemoryApproval = Pick<ExecutionGateRequest, "approvalId" | "approvedAction" | "approvedTarget">;
 
 export interface MemoryExportEntry {
   path: string;
@@ -173,10 +196,18 @@ export interface MemoryExportEntry {
 
 export interface MemoryAdapterStatus {
   kind: MemorySystemKind;
+  /** Set for a memory plugin. */
+  name?: string;
   rootDir: string;
   fileCount: number;
   pendingProposals: number;
   currentRevision: string;
+  /** Set when Solum only reads this memory, and something else maintains it. */
+  readOnly?: boolean;
+  /** The folder the user connected, while it cannot be reached. `rootDir` is the built-in one until it is back. */
+  unavailableDir?: string;
+  /** Why a memory plugin gives no answers at the moment. */
+  problem?: string;
 }
 
 export interface MemoryAdapter {
@@ -184,7 +215,8 @@ export interface MemoryAdapter {
   readonly rootDir: string;
   init(): Promise<void>;
   status(): Promise<MemoryAdapterStatus>;
-  search(query: string, options?: { limit?: number; layer?: MemoryLayer }): Promise<MemorySearchHit[]>;
+  /** An adapter with a search of its own may ignore `retrieval`. */
+  search(query: string, options?: { limit?: number; layer?: MemoryLayer; retrieval?: RetrievalOptions }): Promise<MemorySearchHit[]>;
   read(relPath: string, lineStart?: number, lineEnd?: number): Promise<{ path: string; content: string; totalLines: number; revision: string }>;
   timeline(options?: { since?: string; until?: string; subject?: string; limit?: number }): Promise<MemoryTimelineEntry[]>;
   proposeWrite(input: {
@@ -197,11 +229,19 @@ export interface MemoryAdapter {
     provenance: ProvenanceTag;
     evidenceRefs: string[];
   }): Promise<MemoryProposal>;
-  commitWrite(proposalId: string, actor: string, provenance: ProvenanceTag): Promise<{ revisionId: string; path: string }>;
+  commitWrite(
+    proposalId: string,
+    actor: string,
+    provenance: ProvenanceTag,
+    approval?: MemoryApproval,
+  ): Promise<{ revisionId: string; path: string }>;
+  rejectWrite(proposalId: string, provenance: ProvenanceTag): Promise<MemoryProposal>;
   rollback(revisionId: string, actor: string, provenance: ProvenanceTag): Promise<{ restoredRevision: string }>;
   listProposals(): Promise<MemoryProposal[]>;
   exportEntries(): Promise<MemoryExportEntry[]>;
   importEntries(entries: MemoryExportEntry[], actor: string): Promise<{ imported: number }>;
+  /** Refresh one importer-owned capture page, never overwriting a locally edited page. */
+  upsertImportedCapture?(entry: MemoryExportEntry, previousPageHash?: string, copiedPageHashes?: string[]): Promise<string>;
 }
 
 export type SchedulerJobType =
@@ -276,7 +316,76 @@ export interface RepriseMigrationReport {
   sourcePath: string;
   scanned: number;
   imported: number;
+  updated?: number;
   filteredByExcludeApps: number;
+  /** Older than the user keeps captures. */
+  tooOld?: number;
   indexedInMemory: number;
   errors: string[];
 }
+
+export type ThemePreference = "light" | "dark" | "system";
+export type AccentPreference = "blue" | "purple" | "pink" | "orange" | "green" | "graphite";
+export type DensityMode = "compact" | "comfortable" | "spacious";
+export type LanguagePreference = "system" | "en" | "ko";
+export type ModelRoutingMode = "auto" | "manual";
+export type OpenAiAuthMode = "codex-cli" | "chatgpt-oauth";
+/** "auto" leaves it to the provider. */
+export type ReasoningEffort = "auto" | "low" | "medium" | "high";
+export type TaskCategory = "chat" | "coding" | "analysis" | "quick_lookup" | "local_private";
+export type GateStrictness = "strict" | "standard";
+export type SettingsSection = "general" | "appearance" | "models" | "memory" | "connections" | "scheduler" | "privacy" | "usage" | "advanced";
+
+export interface SolumSettings {
+  general: {
+    launchAtLogin: boolean;
+    defaultLandingView: "Home" | "One DB" | "Memory" | "Scheduler" | "Connections" | "Security";
+    globalShortcut: string;
+    quickCaptureShortcut: string;
+    language: LanguagePreference;
+  };
+  appearance: {
+    theme: ThemePreference; accent: AccentPreference; density: DensityMode;
+    sidebarDefaultOpen: boolean; inspectorDefaultOpen: boolean; reducedMotion: boolean;
+  };
+  models: {
+    routingMode: ModelRoutingMode; defaultProvider: string; openaiAuthMode: OpenAiAuthMode;
+    reasoningEffort: ReasoningEffort; providerPriority: string[];
+    taskOverrides: Record<TaskCategory, string>; monthlyBudgetUsd: number; autoFallbackOnRateLimit: boolean;
+  };
+  memory: {
+    activeSystem: MemorySystemKind; autoIndexCaptures: boolean; requireApprovalForUpperLayers: boolean;
+    defaultSearchLimit: number; timelineWindowDays: number;
+    retrievalMode: "hybrid" | "keyword" | "vector" | "hierarchy";
+    keywordWeight: number; vectorWeight: number; hierarchyWeight: number; rerank: boolean;
+    /** An embedding model in Ollama on this computer. Empty means that pages are not compared by meaning. */
+    embeddingModel: string;
+  };
+  connections: {
+    mcpServerEnabled: boolean; mcpHttpEnabled: boolean; repriseCaptureEnabled: boolean;
+    captureIntervalSec: number; tailscaleBridgeEnabled: boolean; enabledChannels: string[];
+  };
+  scheduler: {
+    /** Off pauses every job. Each one can still be run by hand. */
+    enabled: boolean;
+    /** Such as Asia/Seoul. Empty means the zone of this computer. */
+    timeZone: string;
+  };
+  privacy: {
+    gateStrictness: GateStrictness; flagSuspiciousDirectives: boolean; auditAllDecisions: boolean;
+    excludeApps: string[]; excludeNotificationApps: string[]; excludeNotificationKeywords: string[];
+  };
+  usage: {
+    trackUsage: boolean; showCompactIndicator: boolean; showEstimatedBadges: boolean;
+    quotaWarningThresholdPct: number; resetDayOfMonth: number;
+  };
+  advanced: {
+    daemonPort: number; logLevel: "error" | "warn" | "info" | "debug";
+    /** Captures older than this are removed every night. 0 keeps them all. */
+    dataRetentionDays: number;
+    developerMode: boolean;
+  };
+}
+
+type DeepPartial<T> = T extends unknown[] ? T : T extends object ? { [K in keyof T]?: DeepPartial<T[K]> } : T;
+export type SettingsPatch = DeepPartial<SolumSettings>;

@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUp, CalendarDays, ChevronsRight, File, Folder, Image, LoaderCircle, MessageSquarePlus, Monitor, PanelRightOpen, Paperclip, Search, X } from 'lucide-react'
+import { createPortal } from 'react-dom'
+import { ArrowUp, CalendarDays, File, Folder, Image, LoaderCircle, MessageSquarePlus, Monitor, Paperclip, Search, X } from 'lucide-react'
+import { useI18n } from '../i18n'
 import { api, type AttachmentMeta, type EvaluatedDashboard } from '../api'
-import { Mark, errorMessage, type ViewProps } from './ui'
+import { Disclosure, Mark, errorMessage, type ViewProps } from './ui'
 import { useUploads } from './uploads'
+import { ModelPicker, OnDeviceSwitch } from './ModelPicker'
 import { DashboardPicker } from './Dashboard'
 
 const prompts = [
@@ -10,24 +13,26 @@ const prompts = [
   {icon:CalendarDays,label:'Plan my week',message:'Plan my week around upcoming tasks and events'},
   {icon:Search,label:'Search memory',message:'Search memory for recent project notes'}
 ]
-type Message = {text:string; model?:string; files?:string[]; context?:string[]}
+type Message = {text:string; model?:string; files?:string[]; context?:string[]; rationale?:string}
 
-export function HomeView({data,refresh,modelId,selectModel,visible}:ViewProps & {
-  modelId:string; selectModel:(id:string)=>void; visible:boolean
+export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,inspector,openInspector}:ViewProps & {
+  /** The model for this chat only. Empty follows the default of the workspace. */
+  picked:string; defaultModel:string; selectModel:(id:string)=>void; visible:boolean
 }) {
+  const { t } = useI18n()
   const [messages,setMessages]=useState<Message[]>([])
   const [draft,setDraft]=useState('')
+  const [onDevice,setOnDevice]=useState(false)
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
   const [files,setFiles]=useState<AttachmentMeta[]>([])
-  const [show,setShow]=useState(()=>window.innerWidth>=960)
   const [generated,setGenerated]=useState<EvaluatedDashboard>()
   const [dashboardId,setDashboardId]=useState<string>()
   const uploads=useUploads(file=>setFiles(list=>[...list,file]))
   const fileInput=useRef<HTMLInputElement>(null)
   const chat=useRef<HTMLDivElement>(null)
   const composer=useRef<HTMLTextAreaElement>(null)
-  const locked=busy||!!uploads.pending||!modelId
+  const locked=busy||!!uploads.pending
   const boards=data.evaluatedDashboards
   const allBoards=generated&&!boards.some(b=>b.dashboard.id===generated.dashboard.id)?[generated,...boards]:boards
 
@@ -45,14 +50,14 @@ export function HomeView({data,refresh,modelId,selectModel,visible}:ViewProps & 
     setDraft('')
     setFiles([])
     try {
-      const result=await api.chat(message,modelId,files.map(f=>f.id))
-      setMessages(list=>[...list,{text:result.reply,model:result.modelUsed,context:result.contextSnippets}])
+      const result=await api.chat(message,picked||undefined,files.map(f=>f.id),onDevice)
+      setMessages(list=>[...list,{text:result.reply,model:result.modelUsed,context:result.contextSnippets,rationale:result.routing?.reason}])
       if(result.evaluatedDashboard||result.generatedDashboard){
         setGenerated(result.evaluatedDashboard??undefined)
         setDashboardId(result.evaluatedDashboard?.dashboard.id??result.generatedDashboard?.id)
-        setShow(true)
-        await refresh()
+        openInspector?.()
       }
+      await refresh()
     } catch(e) {
       setMessages(previous)
       setDraft(text)
@@ -61,31 +66,30 @@ export function HomeView({data,refresh,modelId,selectModel,visible}:ViewProps & 
     } finally {setBusy(false)}
   }
   const empty=!messages.length
-  return <div className="flex flex-1 min-h-0 relative" hidden={!visible}>
-    <div className="flex-1 min-w-0 flex flex-col">
-      <header className="topbar">
-        <h1>Home</h1>
-        <button className="btn ml-auto" disabled={busy||!!uploads.pending} title="New chat" aria-label="New chat" onClick={()=>{
-          setMessages([]);setError('');setDraft('');setFiles([]);composer.current?.focus()
+  return <div className="home-view" hidden={!visible}>
+      <div className="home-actions">
+        <button className="icon" disabled={busy||!!uploads.pending} title="New chat" aria-label="New chat" onClick={()=>{
+          setMessages([]);setError('');setDraft('');setFiles([]);selectModel('');composer.current?.focus()
         }}><MessageSquarePlus/></button>
-        {!show&&<button className="btn" onClick={()=>setShow(true)}><PanelRightOpen/>Live Dashboard</button>}
-      </header>
-      {!empty && <div ref={chat} role="log" className="flex-1 overflow-auto">
-        <div className="max-w-3xl mx-auto space-y-7 p-7">
-          {messages.map((m,i)=>m.model?<article key={i}>
+      </div>
+      {!empty && <div ref={chat} role="log" className="chat-thread">
+        <div className="chat-thread-inner">
+          {messages.map((m,i)=>m.model?<article key={i} className="message-assistant">
             <div className="flex items-center gap-2 font-medium mb-2"><Mark width={12}/>{data.models.find(o=>o.id===m.model)?.name??m.model}</div>
             <p className="whitespace-pre-wrap break-words leading-7">{m.text}</p>
-            {!!m.context?.length&&<details className="muted mt-3"><summary>Context ({m.context.length})</summary>
-              {m.context.map((c,j)=><p key={j} className="mt-2 break-words">{c}</p>)}</details>}
-          </article>:<div key={i} className="rounded-2xl bg-stone-200/60 ml-auto w-fit max-w-[85%] px-4 py-3 whitespace-pre-wrap break-words">
+            {m.rationale && <p className="routing-rationale"><span>{t('Routing rationale')}</span> {m.rationale}</p>}
+            {!!m.context?.length&&<Disclosure title={"Context ("+m.context.length+")"}>
+              {m.context.map((c,j)=><p key={j} className="mt-2 break-words">{c}</p>)}</Disclosure>}
+          </article>:<div key={i} className="message-user">
             {m.text}{m.files?.map((f,j)=><div key={j} className="muted mt-1">{f}</div>)}
           </div>)}
           {busy&&<div className="muted flex gap-2 items-center"><LoaderCircle className="animate-spin"/>Thinking…</div>}
         </div>
       </div>}
       <div className={'compose-area '+(empty?'welcome':'')}>
-        {empty&&<><Mark width={46}/><h2 className="display">What’s on your mind?</h2></>}
+        {empty&&<><Mark width={40}/><h2>What’s on your mind?</h2><p>Make room for your next idea.</p></>}
         <form className="composer" {...(busy?{}:uploads.dropProps())} onSubmit={e=>{e.preventDefault();void send(draft)}}>
+          <div className="drop-overlay" aria-hidden="true"><Paperclip/>Drop files or folders to attach</div>
           {(!!files.length||uploads.pending)&&<div className="flex flex-wrap gap-2 mb-3">
             {files.map(f=>{
               const Icon=f.kind==='folder'?Folder:f.kind==='image'?Image:File
@@ -104,9 +108,8 @@ export function HomeView({data,refresh,modelId,selectModel,visible}:ViewProps & 
               void uploads.add(Array.from(e.target.files??[]));e.target.value=''
             }}/>
             <button type="button" className="btn !px-2" disabled={busy||!!uploads.pending} title="Attach files or drop a folder" aria-label="Attach files" onClick={()=>fileInput.current?.click()}><Paperclip/></button>
-            <select className="field !w-auto max-w-[60%] !text-[13px]" aria-label="Chat model" value={modelId} onChange={e=>selectModel(e.target.value)}>
-              {data.models.map(m=><option value={m.id} key={m.id} disabled={!m.available}>{m.name}{m.available?'':' · unavailable'}</option>)}
-            </select>
+            <ModelPicker models={data.models} label="Chat model" picked={picked} defaultModel={defaultModel} disabled={busy} onChange={selectModel}/>
+            <OnDeviceSwitch checked={onDevice} disabled={busy} onChange={setOnDevice}/>
             <button className="send" disabled={locked||!draft.trim()} aria-label="Send message"><ArrowUp/></button>
           </div>
         </form>
@@ -115,13 +118,9 @@ export function HomeView({data,refresh,modelId,selectModel,visible}:ViewProps & 
           {prompts.map(({icon:Icon,label,message})=><button key={label} disabled={locked} title={message} onClick={()=>send(message)}><Icon/>{label}</button>)}
         </div>}
       </div>
-    </div>
-    {show&&<aside className="dashboard-panel">
-      <header className="flex items-center gap-2 h-16 mb-2">
-        <span className="size-2.5 rounded-full bg-teal-700"/><h2 className="text-lg font-semibold tracking-tight">Live Dashboard</h2>
-        <button className="icon ml-auto" onClick={()=>setShow(false)} aria-label="Hide dashboard"><ChevronsRight/></button>
-      </header>
+    {inspector&&createPortal(<DashboardPicker key={dashboardId} boards={allBoards} records={data.records} initialId={dashboardId}/>,inspector)}
+    {visible&&!inspector&&<div className="px-6 pb-4"><Disclosure title="Live Dashboard">
       <DashboardPicker key={dashboardId} boards={allBoards} records={data.records} initialId={dashboardId}/>
-    </aside>}
+    </Disclosure></div>}
   </div>
 }

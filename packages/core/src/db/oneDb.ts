@@ -1,12 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, extname, join, resolve } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
-import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
 import type {
   AttachmentMeta,
   DashboardWidgetSpec,
-  ExclusionRules,
   ExecutionGateDecision,
   LiveDashboardSpec,
   OneDbRecord,
@@ -58,6 +56,7 @@ export interface ListRecordsFilter {
   status?: RecordStatus;
   tag?: string;
   search?: string;
+  bookmarked?: boolean;
   limit?: number;
 }
 
@@ -105,7 +104,27 @@ type Row = Record<string, unknown>;
 
 const STATUSES: readonly RecordStatus[] = ["inbox", "todo", "in_progress", "done", "archived"];
 const UPLOADS_DIR = "uploads";
-const EXCLUSION_RULES_KEY = "security.exclusionRules";
+
+/**
+ * Whether the file modes keep other accounts on the computer from reading the database. "unknown" on Windows, which has no such
+ * modes. Access lists are not looked at.
+ */
+export type DatabaseRights = "private" | "shared" | "unknown";
+
+/** Notes and screen text are in the database. SQLite gives new side files the same mode. */
+function restrict(dbPath: string): DatabaseRights {
+  closeSync(openSync(dbPath, "a", 0o600));
+  if (process.platform === "win32") return "unknown";
+  const modes = [dbPath, dbPath + "-wal", dbPath + "-shm"].filter((path) => existsSync(path)).map((path) => {
+    try {
+      chmodSync(path, 0o600);
+    } catch {
+      // Some drives refuse it, or accept it without effect. Either way, the mode that the file has now is what counts.
+    }
+    return statSync(path, { throwIfNoEntry: false })?.mode ?? 0;
+  });
+  return modes.some((mode) => mode & 0o077) ? "shared" : "private";
+}
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS records (
@@ -137,6 +156,15 @@ CREATE TABLE IF NOT EXISTS attachments (
   uploaded_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_attachments_record ON attachments(record_id);
+-- Files whose attachment is gone. Noted in the same step, so none is forgotten when removing one fails or Solum stops.
+CREATE TABLE IF NOT EXISTS deleted_files (relative_path TEXT PRIMARY KEY) WITHOUT ROWID;
+CREATE TRIGGER IF NOT EXISTS attachment_deleted AFTER DELETE ON attachments BEGIN
+  INSERT OR IGNORE INTO deleted_files VALUES (old.relative_path);
+END;
+CREATE TABLE IF NOT EXISTS bookmarks (
+  record_id TEXT PRIMARY KEY REFERENCES records(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS dashboards (
   id TEXT PRIMARY KEY,
   title TEXT NOT NULL,
@@ -192,7 +220,7 @@ CREATE TABLE IF NOT EXISTS settings (
 const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 /** Date-only values are local calendar days; `new Date()` would read them as UTC. */
-function toMillis(value: string, endOfDay = false): number {
+export function toMillis(value: string, endOfDay = false): number {
   const day = DATE_ONLY.exec(value);
   if (!day) return Date.parse(value);
   return new Date(Number(day[1]), Number(day[2]) - 1, Number(day[3]) + (endOfDay ? 1 : 0)).getTime();
@@ -234,6 +262,7 @@ function buildWhere(filter: ListRecordsFilter): { where: string; params: SQLInpu
     clauses.push("EXISTS (SELECT 1 FROM json_each(records.tags) WHERE lower(value) = lower(?))");
     params.push(filter.tag);
   }
+  if (filter.bookmarked !== undefined) clauses.push(`${filter.bookmarked ? "" : "NOT "}EXISTS (SELECT 1 FROM bookmarks WHERE record_id = records.id)`);
   const search = filter.search?.trim();
   if (search) {
     const pattern = `%${search.replace(/[\\%_]/g, "\\$&")}%`;
@@ -275,24 +304,25 @@ function toDashboard(row: Row): LiveDashboardSpec {
   };
 }
 
-function isStringArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((v) => typeof v === "string");
-}
-
 export class OneDb {
   readonly workspaceDir: string;
   readonly dbPath: string;
   /** Raw handle for modules that own their tables, such as the scheduler. */
   readonly sqlite: DatabaseSync;
+  readonly rights: DatabaseRights = "private";
 
   constructor(options: OneDbOptions) {
     this.workspaceDir = resolve(options.workspaceDir);
     this.dbPath = options.dbPath ?? join(this.workspaceDir, "solum.db");
-    mkdirSync(this.workspaceDir, { recursive: true });
-    if (this.dbPath !== ":memory:") mkdirSync(dirname(this.dbPath), { recursive: true });
+    mkdirSync(this.workspaceDir, { recursive: true, mode: 0o700 });
+    if (this.dbPath !== ":memory:") {
+      mkdirSync(dirname(this.dbPath), { recursive: true, mode: 0o700 });
+      this.rights = restrict(this.dbPath);
+    }
     this.sqlite = new DatabaseSync(this.dbPath);
     this.sqlite.exec(
-      "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;",
+      // The timeout comes first: switching to WAL needs a lock that another starting process may hold.
+      "PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
     );
     this.sqlite.exec(SCHEMA);
   }
@@ -366,15 +396,33 @@ export class OneDb {
     return this.getRecord(id);
   }
 
-  /** Also deletes the record's attachments, including their files. */
-  deleteRecord(id: string): boolean {
-    const attachments = this.listAttachments(id);
-    const deleted = this.sqlite.prepare("DELETE FROM records WHERE id = ?").run(id).changes > 0;
-    if (deleted) {
-      for (const attachment of attachments) {
-        rmSync(join(this.workspaceDir, attachment.relativePath), { force: true });
+  /** A bookmark keeps a capture from being removed when it gets old. Returns null when there is no such record. */
+  setBookmark(id: string, bookmarked: boolean): OneDbRecord | null {
+    if (bookmarked) this.sqlite.prepare("INSERT OR IGNORE INTO bookmarks SELECT id, ? FROM records WHERE id = ?").run(new Date().toISOString(), id);
+    else this.sqlite.prepare("DELETE FROM bookmarks WHERE record_id = ?").run(id);
+    return this.getRecord(id);
+  }
+
+  /** Removes the files of deleted attachments, also those that an earlier try could not remove. Returns how many are left. */
+  removeDeletedFiles(): number {
+    const done = this.sqlite.prepare("DELETE FROM deleted_files WHERE relative_path = ?");
+    let left = 0;
+    for (const { relative_path: path } of this.sqlite.prepare("SELECT relative_path FROM deleted_files").all() as { relative_path: string }[]) {
+      try {
+        rmSync(join(this.workspaceDir, path), { force: true });
+        done.run(path);
+      } catch (error) {
+        left++;
+        console.error(`The file ${path} of a deleted record could not be removed yet: ${(error as Error).message}`);
       }
     }
+    return left;
+  }
+
+  /** Also deletes the record's attachments, including their files. */
+  deleteRecord(id: string): boolean {
+    const deleted = this.sqlite.prepare("DELETE FROM records WHERE id = ?").run(id).changes > 0;
+    if (deleted) this.removeDeletedFiles();
     return deleted;
   }
 
@@ -535,32 +583,6 @@ export class OneDb {
       .run(key, JSON.stringify(value ?? null), new Date().toISOString());
   }
 
-  getExclusionRules(): ExclusionRules {
-    const stored = this.getSetting<ExclusionRules>(EXCLUSION_RULES_KEY);
-    return stored ?? structuredClone(DEFAULT_EXCLUSION_RULES);
-  }
-
-  setExclusionRules(rules: ExclusionRules): ExclusionRules {
-    // Reject bad shapes here: rules that fail to load later would silently stop filtering.
-    if (
-      !isStringArray(rules?.excludeApps) ||
-      !isStringArray(rules.excludeNotifications?.apps) ||
-      !isStringArray(rules.excludeNotifications.keywords)
-    ) {
-      throw new TypeError("Invalid exclusion rules: expected lists of strings.");
-    }
-    const clean = (list: string[]) => [...new Set(list.map((item) => item.trim()).filter(Boolean))];
-    const next: ExclusionRules = {
-      excludeApps: clean(rules.excludeApps),
-      excludeNotifications: {
-        apps: clean(rules.excludeNotifications.apps),
-        keywords: clean(rules.excludeNotifications.keywords),
-      },
-    };
-    this.setSetting(EXCLUSION_RULES_KEY, next);
-    return next;
-  }
-
   // Demo data
 
   /** Returns true when sample data was inserted. */
@@ -709,11 +731,13 @@ export class OneDb {
 
   // Internals
 
-  private transaction(work: () => void): void {
+  /** Takes the write lock first, so what `work` reads cannot change under it in another process. */
+  transaction<T>(work: () => T): T {
     this.sqlite.exec("BEGIN IMMEDIATE");
     try {
-      work();
+      const result = work();
       this.sqlite.exec("COMMIT");
+      return result;
     } catch (error) {
       this.sqlite.exec("ROLLBACK");
       throw error;
@@ -722,10 +746,14 @@ export class OneDb {
 
   private hydrate(rows: Row[]): OneDbRecord[] {
     if (rows.length === 0) return [];
+    const ids = JSON.stringify(rows.map((row) => row.id));
+    const bookmarks = new Map(this.sqlite
+      .prepare("SELECT record_id, created_at FROM bookmarks WHERE record_id IN (SELECT value FROM json_each(?))")
+      .all(ids).map((row) => [row.record_id as string, row.created_at as string]));
     const byRecord = new Map<string, AttachmentMeta[]>();
     const attachmentRows = this.sqlite
       .prepare("SELECT * FROM attachments WHERE record_id IN (SELECT value FROM json_each(?)) ORDER BY rowid")
-      .all(JSON.stringify(rows.map((row) => row.id)));
+      .all(ids);
     for (const row of attachmentRows) {
       const key = row.record_id as string;
       byRecord.set(key, [...(byRecord.get(key) ?? []), toAttachment(row)]);
@@ -740,6 +768,7 @@ export class OneDb {
       ...(row.due_at !== null && { dueAt: row.due_at as string }),
       ...(row.start_at !== null && { startAt: row.start_at as string }),
       ...(row.end_at !== null && { endAt: row.end_at as string }),
+      ...(bookmarks.has(row.id as string) && { bookmarkedAt: bookmarks.get(row.id as string)! }),
       tags: JSON.parse(row.tags as string) as string[],
       properties: JSON.parse(row.properties as string) as Record<string, unknown>,
       provenance: row.provenance as ProvenanceTag,

@@ -81,22 +81,68 @@ solum/
 - Tables: `records`, `attachments`, `dashboards`, `scheduler_jobs`, `scheduler_runs`, `security_audit`, `settings`.
 - Declarative live dashboards store widget definitions (`kpi`, `status_bar`, `record_list`, `timeline`) evaluated dynamically against One-DB queries.
 
+### 3.3.0 Record search (`packages/core/src/db/recordSearch.ts`)
+- A full-text index in the same database ranks records by BM25. Korean, Chinese and Japanese are split the same way as in memory search, so 회의 finds 회의는.
+- Triggers note every change, and the next search indexes it. Deleting a record takes it out of the index at once.
+- The search history stores which records were found, not their text. Opening a saved search does not search again.
+- `POST /api/search/ask` (`packages/core/src/models/recordAnswers.ts`) answers a question from records: the chosen model plans the search before it sees any record, Solum searches, and the model answers with a number for each source.
+
+### 3.3.0 Captures and storage (`packages/core/src/db/storage.ts`)
+- `GET /api/storage` says what captures take, by app and month, and what the workspace takes on disk.
+- Captures are kept forever unless the user sets `advanced.dataRetentionDays`. Then the nightly job removes older ones, and an import leaves out what is already too old. `POST /api/storage/clean` does it once, and without `confirm` only says what it would remove. That plan has a `receipt`: with `before`, `receipt` and `confirm`, exactly the captures of the plan are removed, or none when they have changed. With `olderThanDays` and `confirm`, it goes by the age alone at that moment.
+- A bookmarked capture is never removed by age, and neither is one with a status other than inbox or archived. Each batch checks that in the same step as it removes, so a bookmark set meanwhile counts.
+- Removing a capture takes its files, its index entries and its saved search hits with it, and the space goes back to the disk. A file that cannot be removed is remembered and tried again. The page that an import made for it in memory stays, because pages follow the memory's own rules.
+
+### 3.3.1 Settings (`packages/core/src/settings/settings.ts`)
+- Every setting has a type, a default and a check in one place. Each changed setting is a row of the `settings` table, named like `appearance.theme`. Reads go to the database, so a change applies at once in every process on the workspace.
+- `STAGED_SETTINGS` names the settings that nothing obeys yet. The daemon refuses to save them, and the UI should show them as not available. The change that makes a setting work takes it off the list.
+- A message goes to a model outside Solum only after the user picks that model or turns Auto on.
+- Outside agents (MCP) may change appearance only. Changes to privacy, trust or model settings are denied and audited.
+
+### 3.3.2 System harness (`packages/core/src/models/harness.ts`)
+- Every call to a model that writes answers starts with Solum's own rules, then the user's rules for every model, then the user's rules for that model. Among the user's rules the later ones win. None of them changes Solum's own, such as that notes are data. Solum Local does not write answers, so no rules apply to it.
+- Each save is a version. Going back saves the old text as a new version. The preview is the exact text the model gets.
+- Rules are the user's own. No MCP tool can change them.
+
 ### 3.4 Pluggable Memory Contract (`packages/core/src/memory/`)
 All adapters implement `MemoryAdapter`:
 - `search(query, options)`
 - `read(path, lineStart?, lineEnd?)`
 - `timeline(options)`
 - `proposeWrite(input)` (requires `baseRevision`, `authorModel`, `provenance`, `evidenceRefs`)
-- `commitWrite(proposalId, actor)` (auto-commit for STM/Daily; owner approval required for LTM/XLTM/Rules)
+- `commitWrite(proposalId, actor, provenance, approval?)` (trusted STM/Daily writes commit on proposal; everything else waits for the owner). Passes through the Provenance Execution Gate with the proposal id as target, so `approved_plan` needs an approval for that exact proposal. A proposal goes stale when its own page changes, not when another page does.
+- `rejectWrite(proposalId, provenance)` (`user_direct` only)
 - `rollback(revisionId, actor)`
 - `exportEntries()` / `importEntries()` (enables lossless migration between Memory Forest, LLM Wiki, and future adapters)
 
 Implementations in v1:
 1. **MemoryForestAdapter** (default): Hierarchical markdown (`01-xltm`, `02-ltm`, `03-mtm`, `04-stm`, `05-daily`) managed automatically behind the UI.
-2. **LlmWikiAdapter**: Karpathy-style markdown wiki (`index.md`, `entities/`, `topics/`, `log.md`) with automatic cross-link index updates.
+2. **AgentForestAdapter** (connect existing): A forest kept by the `agent-memory-forest` package (`01 xltm`, `02 ltm`, ...). Read-only, through its `forest` command, so its reader scopes, masking and retractions still apply. Without a `reader` only shared trees are visible.
+3. **LlmWikiAdapter**: Karpathy-style markdown wiki (`index.md`, `entities/`, `topics/`, `log.md`) with automatic cross-link index updates.
+4. **PluginAdapter**: Runs a user's [memory plugin](memory-plugins.md), which only stores pages. Its kind is `custom:` and the plugin's id.
+
+### 3.4.1 Memory search (`packages/core/src/memory/retrieval.ts`)
+The `memory` settings choose how the active memory is searched, for chat, the Memory view and agents alike.
+- **Keyword** ranks pages by the words of the query (BM25).
+- **Vector** compares pages with the query by meaning. It needs an embedding model in Ollama on this computer, named in `embeddingModel`. One that runs anywhere else is refused, because it would get every page. For Korean and English together, `bge-m3` is a good choice.
+- **Hierarchy** finds pages by their names, folders and headings, then follows the links on them, two steps far.
+- **Hybrid** (default) adds the three up by their weights. Without an embedding model, it uses the other two.
+- `rerank` looks at the best pages once more and prefers those with the words of the query close together. It uses no model.
+- Each hit says in `scores` what every part gave it, from 0 to 1.
+- A hit cites what counted most for it: the line that matches the words, or the whole passage that is similar in meaning (up to 600 characters).
+- How similar two texts are depends on the model, so a page counts by how far it is above the typical page. Vector alone therefore always finds the closest pages, also for a question that the memory does not answer.
+
+Vectors are stored in One DB, under a hash of the page. They are made on the first search and when a page changes. A search waits two seconds for new ones at most. Vectors of a changed or deleted page go away with the next search, and all of them when `embeddingModel` is emptied. If Ollama does not answer, the words decide alone, and the memory status says why.
+
+A connected Agent Memory Forest and a plugin with its own `search` keep their own way of searching.
 
 ### 3.5 Unified Scheduler, Nightly Maintenance & Evals (`packages/core/src/scheduler/`)
 - Enforces **one executor owner per job** (`solum_daemon | external_mcp | disabled`) and detects schedule overlaps.
+- Jobs, runs and claims live in One DB. `solumd` checks for due jobs; the stdio MCP process never starts one by itself.
+- Schedules are five-field cron in the zone of `scheduler.timeZone`, or the machine's when that is empty. `scheduler.enabled` pauses every job. After a pause or a change of zone, nothing is caught up.
+- `GET /api/scheduler/:id/runs` is the history of one job, with the scores of the evals.
+- Each time slot is claimed in SQLite before its run, so it never runs twice. A crash in the middle of a run loses that slot.
+- After sleep or downtime, only the latest missed time of each job runs. A job that was just added, enabled, rescheduled or handed to Solum waits for its next time.
 - Built-in job handlers:
   - `nightly_maintenance`: Summarizes recent daily notes into MTM/LTM proposals, deduplicates stale records, records maintenance metrics.
   - `retrieval_eval`: Runs structured retrieval test cases against the active `MemoryHub` and computes Top-1, Top-3, and Hit@5 accuracy.

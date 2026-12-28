@@ -1,75 +1,236 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { CalendarClock, Database, House, LoaderCircle, Plug, RefreshCw, Settings2, ShieldCheck, Trees } from 'lucide-react'
-import { api, endpoint, type Bootstrap } from './api'
-import { Mark, errorMessage } from './components/ui'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { BarChart3, CalendarClock, Database, House, LoaderCircle, PanelLeft, PanelRight, Plug, RefreshCw, ScrollText, Search, Settings2, ShieldCheck, Trees } from 'lucide-react'
+import { api, endpoint, type Bootstrap, type SolumSettings, type SettingsSection } from './api'
+import { accentColors, useTheme } from './theme'
+import { Disclosure, Mark, MetricWidget, SegmentedControl, StatusDot, errorMessage, memoryNames } from './components/ui'
 import { HomeView } from './components/HomeView'
+import { SearchView } from './components/SearchView'
 import { OneDbView } from './components/OneDbView'
 import { MemoryView } from './components/MemoryView'
+import { RulesView } from './components/RulesView'
 import { SchedulerView } from './components/SchedulerView'
 import { ConnectionsView } from './components/ConnectionsView'
 import { SecurityView } from './components/SecurityView'
 import { OnboardingModal } from './components/OnboardingModal'
+import { SettingsModal, settingsTabFromUrl, syncSettingsPresentation } from './components/SettingsModal'
+import { formatCurrency, useI18n, type MessageKey } from './i18n'
 
-const navigation = [
-  ['Home', House], ['One DB', Database], ['Memory', Trees],
-  ['Scheduler', CalendarClock], ['Connections', Plug], ['Security', ShieldCheck],
+const UsageView = lazy(() => import('./components/UsageView').then(module => ({ default: module.UsageView })))
+
+export const navigation = [
+  { label: 'Home', icon: House, group: 'Workspace', subtitle: 'A little space to think' },
+  { label: 'Search', icon: Search, group: 'Workspace', subtitle: 'Find it, or ask about it' },
+  { label: 'One DB', icon: Database, group: 'Workspace', subtitle: 'Everything, together' },
+  { label: 'Memory', icon: Trees, group: 'Workspace', subtitle: 'Knowledge that stays with you' },
+  { label: 'Scheduler', icon: CalendarClock, group: 'Automation', subtitle: 'Your routines, on time' },
+  { label: 'Rules', icon: ScrollText, group: 'Automation', subtitle: 'How models work for you' },
+  { label: 'Connections', icon: Plug, group: 'Automation', subtitle: 'Models, channels, and services' },
+  { label: 'Usage', icon: BarChart3, group: 'Automation', subtitle: 'Usage and routing, at a glance' },
+  { label: 'Security', icon: ShieldCheck, group: 'Automation', subtitle: 'You stay in control' },
 ] as const
 const views = { 'One DB': OneDbView, Memory: MemoryView, Scheduler: SchedulerView, Connections: ConnectionsView, Security: SecurityView }
-type Page = typeof navigation[number][0]
+type Page = typeof navigation[number]['label']
+/** Below these widths, a panel lies over the content instead of beside it. The same as in index.css. */
+const overlays = { sidebar: '(max-width: 640px)', inspector: '(max-width: 900px)' }
+const over = (panel: keyof typeof overlays) => window.matchMedia(overlays[panel]).matches
 
 export default function App() {
+  const {t,locale} = useI18n()
+  const [settingsTab,setSettingsTab] = useState<SettingsSection | undefined>(()=>settingsTabFromUrl())
+  const loaded = useRef(false)
   const [page,setPage] = useState<Page>('Home')
   const [setup,setSetup] = useState(false)
   const [data,setData] = useState<Bootstrap>()
   const [error,setError] = useState('')
-  const [preferred,setPreferred] = useState(()=>localStorage.getItem('solum.model') ?? '')
+  const [refreshing,setRefreshing] = useState(false)
+  // Only for the chat that is open, and never stored: a forgotten choice could send later chats to another provider.
+  const [picked,setPicked] = useState('')
+  const [sidebarOpen,setSidebarOpen] = useState(true)
+  const [inspectorOpen,setInspectorOpen] = useState(()=>window.innerWidth>=1200)
+  const [inspector,setInspector] = useState<HTMLElement|null>(null)
+  const theme = useTheme()
   const latest = useRef(0)
+  const appearanceSave = useRef(Promise.resolve())
+  const appearanceVersion = useRef(0)
+  const settingsRef = useRef<SolumSettings | undefined>(undefined)
+  const workspace = useRef('')
+  const macOverlay = /Mac/.test(navigator.platform) && '__TAURI_INTERNALS__' in window
+  const openInspector = useCallback(()=>setInspectorOpen(true),[])
 
   const refresh = useCallback(async () => {
     const request = ++latest.current
     setError('')
+    setRefreshing(true)
     try {
       const state = await api.bootstrap()
-      if (request === latest.current) setData(state)
+      if (request === latest.current) {
+        setData(state)
+        if (workspace.current !== state.workspaceDir) setPicked('')
+        workspace.current = state.workspaceDir
+        settingsRef.current = state.settings
+        syncSettingsPresentation(state.settings)
+        if (!loaded.current) {
+          loaded.current = true
+          setPage(state.settings.general.defaultLandingView)
+          setSidebarOpen(state.settings.appearance.sidebarDefaultOpen && !over('sidebar'))
+          setInspectorOpen(state.settings.appearance.inspectorDefaultOpen && !over('inspector'))
+        }
+      }
     } catch (e) {
       if (request === latest.current) setError(errorMessage(e))
+    } finally {
+      if (request === latest.current) setRefreshing(false)
     }
   },[])
-  useEffect(()=>{ void refresh() },[refresh])
+  useEffect(()=>{
+    void refresh()
+    // The settings may have changed in another window or through an agent.
+    const onFocus = () => { void refresh() }
+    window.addEventListener('focus',onFocus)
+    return ()=>window.removeEventListener('focus',onFocus)
+  },[refresh])
+  useEffect(()=>{
+    // A window that gets narrow would otherwise hide its content behind panels that were beside it.
+    const close = ([['sidebar',setSidebarOpen],['inspector',setInspectorOpen]] as const).map(([panel,set])=>{
+      const query = window.matchMedia(overlays[panel])
+      const onChange = () => { if (query.matches) set(false) }
+      query.addEventListener('change',onChange)
+      return () => query.removeEventListener('change',onChange)
+    })
+    return () => close.forEach(stop=>stop())
+  },[])
+  useEffect(()=>{
+    const onKey = (event:KeyboardEvent) => {
+      if(event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey && !event.repeat && (event.key===',' || event.code==='Comma')) {
+        event.preventDefault(); setSettingsTab(value=>value ? undefined : 'general'); return
+      }
+      if(event.key==='Escape') setSettingsTab(undefined)
+      if (!event.metaKey || !event.altKey || event.ctrlKey || event.shiftKey || event.repeat) return
+      // Option changes event.key on macOS; physical codes keep these shortcuts reliable.
+      if(event.code==='KeyS') {event.preventDefault();setSidebarOpen(value=>!value)}
+      if(event.code==='KeyI') {event.preventDefault();setInspectorOpen(value=>!value)}
+    }
+    window.addEventListener('keydown',onKey)
+    return ()=>window.removeEventListener('keydown',onKey)
+  },[])
 
-  if (!data) return <main className="h-dvh grid place-content-center justify-items-center gap-4 p-6 text-center">
-    <Mark width={32}/>
+  function applySettings(settings: SolumSettings) {
+    const previousSettings = settingsRef.current
+    settingsRef.current = settings
+    // The limit, the reset day and the warning mark all change what the budget shows.
+    if (previousSettings && (previousSettings.models.monthlyBudgetUsd !== settings.models.monthlyBudgetUsd || JSON.stringify(previousSettings.usage) !== JSON.stringify(settings.usage))) {
+      void api.usage().then(({budget}) => {
+        if (settingsRef.current === settings) setData(previous => previous ? {...previous, budget} : previous)
+      }).catch(failure => { if (settingsRef.current === settings) setError(errorMessage(failure)) })
+    }
+    ++latest.current // Ignore a bootstrap snapshot that started before this save.
+    setRefreshing(false)
+    setData(previous=>previous ? {...previous, settings, activeMemorySystem:settings.memory.activeSystem,
+      exclusionRules:{excludeApps:settings.privacy.excludeApps,excludeNotifications:{apps:settings.privacy.excludeNotificationApps,keywords:settings.privacy.excludeNotificationKeywords}},
+      repriseStatus:{...previous.repriseStatus,enabled:settings.connections.repriseCaptureEnabled,config:{...previous.repriseStatus.config,enabled:settings.connections.repriseCaptureEnabled,intervalSeconds:settings.connections.captureIntervalSec}},
+    } : previous)
+  }
+  function saveAppearance(patch: Partial<SolumSettings['appearance']>) {
+    if (!data) return
+    const version=++appearanceVersion.current
+    const previous=settingsRef.current ?? data.settings
+    const optimistic={...previous,appearance:{...previous.appearance,theme:theme.mode,accent:theme.accent,density:theme.density,reducedMotion:theme.reducedMotion,...patch}}
+    syncSettingsPresentation(optimistic)
+    appearanceSave.current=appearanceSave.current.then(async()=>{
+      try {
+        const result=await api.updateSettings({appearance:patch})
+        applySettings(result.settings)
+        if(version===appearanceVersion.current) syncSettingsPresentation(result.settings)
+      } catch(failure) {
+        if(version===appearanceVersion.current) syncSettingsPresentation(settingsRef.current ?? previous)
+        setError(errorMessage(failure))
+      }
+    })
+  }
+
+  if (!data) return <main className="loading-screen">
+    <Mark width={40}/>
     {error ? <>
-      <h1>Couldn’t load your workspace</h1>
-      <p>Check that solumd is running at {endpoint}.</p>
+      <h1>{t('Couldn’t load your workspace')}</h1>
+      <p className="muted">{t('Check that solumd is running at {endpoint}.',{endpoint})}</p>
       <p role="alert">{error}</p>
-      <button className="btn" onClick={refresh}><RefreshCw/>Retry</button>
-    </> : <p role="status" className="muted flex items-center gap-2"><LoaderCircle className="animate-spin"/>Loading workspace…</p>}
+      <button className="btn primary" onClick={refresh}><RefreshCw/>{t('Retry')}</button>
+    </> : <p role="status" className="muted flex items-center gap-2"><LoaderCircle className="animate-spin"/>{t('Loading workspace…')}</p>}
   </main>
 
-  const modelId = data.models.find(m=>m.available && m.id===preferred)?.id ?? data.models.find(m=>m.available)?.id ?? ''
-  function selectModel(id:string) {
-    setPreferred(id)
-    localStorage.setItem('solum.model',id)
-  }
-  const View = page==='Home' ? null : views[page]
-  const props = {data,refresh}
-  return <div className="flex h-dvh overflow-hidden">
-    <aside className="sidebar">
-      <div className="brand"><Mark width={19}/>Solum</div>
-      <nav aria-label="Workspace" className="space-y-1">
-        {navigation.map(([label,Icon])=><button key={label} aria-current={page===label?'page':undefined}
-          onClick={()=>{ setPage(label); void refresh() }}><Icon/><span>{label}</span></button>)}
+  const {routingMode,defaultProvider} = data.settings.models
+  const defaultModel = routingMode==='auto' ? 'auto' : defaultProvider
+  const modelId = picked || defaultModel
+  const {budget} = data
+  const budgetPct = budget.limitUsd > 0 ? Math.round(budget.spentUsd/budget.limitUsd*100) : undefined
+  const usageTone = budget.usedUp ? 'destructive' : budget.warning ? 'warning' : 'neutral'
+  const View = page==='Home' || page==='Search' || page==='Rules' || page==='Usage' ? null : views[page]
+  const props = {data,refresh,inspector,openInspector}
+  const current = navigation.find(item=>item.label===page)!
+  return <div className="workspace-window" data-macos-overlay={macOverlay}>
+    <aside id="workspace-sidebar" className={'sidebar '+(macOverlay?'pt-9':'')} hidden={!sidebarOpen} aria-label={t('Sidebar')}>
+      <div className="brand" data-tauri-drag-region><Mark width={25}/><span data-tauri-drag-region>Solum</span></div>
+      <nav aria-label={t('Workspace navigation')}>
+        {(['Workspace','Automation'] as const).map(group=><div className="nav-group" key={group}>
+          <h2>{t(group)}</h2>
+          {navigation.filter(item=>item.group===group).map(({label,icon:Icon})=><button className="source-row" key={label} aria-current={page===label?'page':undefined}
+            onClick={()=>{setPage(label);if (over('sidebar')) setSidebarOpen(false);void refresh()}}><Icon/><span>{t(label)}</span></button>)}
+        </div>)}
       </nav>
-      <button className="mt-auto" onClick={()=>setSetup(true)}><Settings2/><span>Setup Wizard</span></button>
+      <footer className="sidebar-footer">
+        {data.settings.usage.showCompactIndicator && <button className={'compact-usage status-'+usageTone} aria-label={t('Open usage dashboard')} onClick={()=>setPage('Usage')}>
+          <span><BarChart3/>{t(routingMode==='auto'?'Auto':'Manual')}<strong>{budgetPct===undefined?formatCurrency(locale,budget.spentUsd):budgetPct+'%'}</strong></span>
+          {budgetPct!==undefined && <progress aria-label={t('Budget used')} value={Math.min(100,budgetPct)} max={100}/>}
+          <small>{t(budgetPct===undefined?'Reported spend':'Budget used')}{data.settings.usage.showEstimatedBadges && budget.callsWithoutCost>0 && <> · {t('Incomplete')}</>}</small>
+        </button>}
+        <button className="source-row settings-entry" aria-keyshortcuts="Meta+," onClick={()=>setSettingsTab('general')}><Settings2/><span>{t('Settings')}</span><kbd>⌘,</kbd></button>
+        <SegmentedControl label={t('Appearance')} value={theme.mode} onChange={value=>void saveAppearance({theme:value})}
+          options={[{value:'light',label:t('Light')},{value:'dark',label:t('Dark')},{value:'system',label:t('System')}]}/>
+        <div className="accent-picker" role="group" aria-label={t('Accent color')}>
+          {accentColors.map(accent=><button key={accent} className="accent-swatch" data-accent={accent}
+            aria-label={t('{color} accent',{color:t((accent[0].toUpperCase()+accent.slice(1)) as MessageKey)})} aria-pressed={theme.accent===accent}
+            title={t((accent[0].toUpperCase()+accent.slice(1)) as MessageKey)} onClick={()=>void saveAppearance({accent})}/>) }
+        </div>
+        <div className="daemon-row"><StatusDot tone={error?'warning':'success'}/><span>{t(error?'Connection interrupted':'Daemon connected')}</span>
+          <button className="icon" aria-label={t('Setup')} title={t('Setup Wizard')} onClick={()=>setSetup(true)}><Settings2/></button>
+        </div>
+      </footer>
     </aside>
-    <main className="flex min-w-0 flex-1 flex-col">
-      {error && <div className="flex gap-3 items-center px-6 py-2 bg-rose-50" role="alert">
-        Couldn’t refresh workspace. {error}<button className="btn ml-auto" onClick={refresh}>Retry</button>
-      </div>}
-      <HomeView {...props} visible={page==='Home'} modelId={modelId} selectModel={selectModel}/>
-      {View && <View {...props}/>}
-    </main>
-    {setup && <OnboardingModal {...props} modelId={modelId} selectModel={selectModel} close={()=>setSetup(false)}/>}
+    <div className="workspace-main">
+      <header className="unified-toolbar" data-tauri-drag-region data-sidebar-hidden={!sidebarOpen}>
+        <button className="icon" title={t('Toggle sidebar')+' (⌘⌥S)'} aria-label={t('Toggle sidebar')} aria-keyshortcuts="Meta+Alt+S" aria-controls="workspace-sidebar" aria-expanded={sidebarOpen} onClick={()=>setSidebarOpen(value=>!value)}><PanelLeft/></button>
+        <div className="toolbar-heading" data-tauri-drag-region><h1 data-tauri-drag-region>{t(page)}</h1><span data-tauri-drag-region>{t(current.subtitle)}</span></div>
+        <div className="toolbar-actions">
+          <button className="icon" aria-label={t('Settings')} title={t('Settings')+' (⌘,)'} onClick={()=>setSettingsTab('general')}><Settings2/></button>
+          <button className="icon" aria-label={t('Refresh workspace')} title={t('Refresh workspace')} disabled={refreshing} onClick={refresh}><RefreshCw className={refreshing?'animate-spin':''}/></button>
+          <span className="toolbar-divider"/>
+          <button className="icon" title={t('Toggle inspector')+' (⌘⌥I)'} aria-label={t('Toggle inspector')} aria-keyshortcuts="Meta+Alt+I" aria-controls="workspace-inspector" aria-expanded={inspectorOpen} onClick={()=>setInspectorOpen(value=>!value)}><PanelRight/></button>
+        </div>
+      </header>
+      <div className="workspace-body">
+        <main className="content-canvas" aria-label={t(page)}>
+          {error && <div className="refresh-error" role="alert">{t('Couldn’t refresh workspace.')} {error}<button className="btn" onClick={refresh}>{t('Retry')}</button></div>}
+          <HomeView key={data.workspaceDir} {...props} visible={page==='Home'} picked={picked} defaultModel={defaultModel} selectModel={setPicked}/>
+          <SearchView key={'search '+data.workspaceDir} {...props} visible={page==='Search'} defaultModel={defaultModel}/>
+          <RulesView key={'rules '+data.workspaceDir} {...props} visible={page==='Rules'}/>
+          {View && <View {...props}/>}
+          {page==='Usage' && <Suspense fallback={<p role="status">{t('Loading usage…')}</p>}><UsageView {...props} openModelSettings={()=>setSettingsTab('models')}/></Suspense>}
+        </main>
+        <aside id="workspace-inspector" className="inspector" hidden={!inspectorOpen} aria-label={t('Inspector')}>
+          <header className="inspector-heading"><h2>{t(page==='Home'?'Live Dashboard':'Workspace')}</h2><StatusDot tone="info"/></header>
+          <div ref={setInspector} className="inspector-content" hidden={page!=='Home'}/>
+          {page!=='Home'&&<div className="inspector-content space-y-4">
+            <Mark width={32}/><h3>{t('Your local workspace')}</h3><p className="muted">{t('Your ideas, knowledge, and routines in one place.')}</p>
+            <MetricWidget label={t('Records')} value={data.records.length}/>
+            <MetricWidget label={t('Scheduled jobs')} value={data.jobs.filter(job=>job.enabled).length} hint={t('Enabled routines')}/>
+            <div className="inspector-property"><span>{t('Memory')}</span><strong>{t(memoryNames[data.activeMemorySystem] as MessageKey)}</strong></div>
+            <div className="inspector-property"><span>{t('Model')}</span><strong>{data.models.find(model=>model.id===modelId)?.name??modelId}</strong></div>
+            <Disclosure title={t('Workspace details')}><p className="break-all font-mono">{data.workspaceDir}</p><p className="mt-2 break-all">{endpoint}</p></Disclosure>
+          </div>}
+        </aside>
+      </div>
+    </div>
+    {settingsTab && <SettingsModal data={data} initialTab={settingsTab} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh}/>}
+    {setup && <OnboardingModal {...props} defaultModel={defaultModel} close={()=>setSetup(false)}/>}
   </div>
 }

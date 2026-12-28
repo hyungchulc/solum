@@ -1,0 +1,5 @@
+{
+  "id": "one-file",
+  "name": "One file",
+  "main": "index.mjs"
+}

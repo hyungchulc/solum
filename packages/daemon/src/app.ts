@@ -1,28 +1,38 @@
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import {
-  assertExecutionAllowed, detectAvailableModels, evaluateExecutionGate, generateAssistantReply,
-  generateGrokBotMcpConfig, getDefaultAgentServices, getDefaultChannelAdapters, MemoryHub, migrateRepriseExport,
-  OneDb, RepriseCaptureController, SchedulerEngine, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS,
-  type ExclusionRules, type ExecutionGateRequest, type MemorySystemKind, type ProtectedActionType,
+  answerChat, answerFromRecords, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, checkSignIn,
+  detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
+  getDefaultChannelAdapters, getSettings, Harness, isPluginKind, MemoryHub, migrateRepriseExport, ModelError,
+  moveOldSettings, OneDb, readManifest, RecordSearch, RepriseCaptureController, resetSettings, resolveModels,
+  SchedulerEngine, SETTINGS_SECTIONS, settingsToExclusionRules, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS,
+  updateSettings, UsageLog, validateSettingsPatch, VectorIndex, type ExclusionRules, type ExecutionGateRequest,
+  type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type SettingsPatch, type SolumSettings,
   type UpdateRecordInput,
 } from "@solum/core";
 import { handleMcpRequest, mcpParseError } from "./mcp.js";
 import {
   asObject, InputError, MEMORY_LAYERS, optBoolean, optCount, optDate, optEnum, optString, optStrings,
-  parseWidgets, PRIORITIES, RECORD_STATUSES, RECORD_TYPES, reqEnum, reqString, WRITE_MODES, type Input,
+  parseWidgets, PRIORITIES, RECORD_STATUSES, RECORD_TYPES, reqEnum, reqString, searchFilters, WRITE_MODES, type Input,
 } from "./validate.js";
 
 export interface SolumContext {
   workspaceDir: string;
   db: OneDb;
   memoryHub: MemoryHub;
+  vectors: VectorIndex;
   scheduler: SchedulerEngine;
   repriseCapture: RepriseCaptureController;
   port: number;
   mcpEndpointUrl: string;
+  /**
+   * Makes the memory in use and the capture preference follow the stored settings. Another process on the workspace may
+   * have changed them, so every request and scheduled check does this first. Everything else reads settings when it needs them.
+   */
+  followSettings(): Promise<void>;
 }
 
 const VERSION = "0.1.0";
@@ -31,17 +41,18 @@ const MAX_BODY_BYTES = 100 * 1024 * 1024;
 const ATTACHMENT_EXCERPT_BYTES = 2000;
 const UI_ACTOR = "desktop_ui";
 
-const MEMORY_KINDS: readonly MemorySystemKind[] = ["memory-forest", "llm-wiki"];
+/** The systems that can use a folder the user connects. */
+const FOLDER_KINDS: readonly MemorySystemKind[] = ["memory-forest", "llm-wiki"];
 const ATTACHMENT_KINDS = ["file", "image", "folder"] as const;
 const PROTECTED_ACTIONS: readonly ProtectedActionType[] = [
   "send_message", "send_email", "http_post", "shell_exec", "delete_record", "memory_commit_upper", "vm_command",
-  "agent_service_call",
+  "agent_service_call", "settings_change",
 ];
 const PROVENANCE_TAGS = [...TRUSTED_PROVENANCE_TAGS, ...UNTRUSTED_PROVENANCE_TAGS];
 
-const ACTIVE_MEMORY_KEY = "memory.active";
 const MEMORY_DIRS_KEY = "memory.connectedDirs";
-const REPRISE_ENABLED_KEY = "reprise.enabled";
+/** Plugin folders by plugin id. */
+const MEMORY_PLUGINS_KEY = "memory.plugins";
 
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const APP_ORIGINS = new Set(["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"]);
@@ -57,46 +68,100 @@ const endpointUrl = (port: number) => `http://127.0.0.1:${port}/mcp`;
 export async function createSolumContext(
   options: { workspaceDir?: string; port?: number } = {},
 ): Promise<SolumContext> {
-  const workspaceDir = path.resolve(
-    options.workspaceDir || process.env.SOLUM_WORKSPACE_DIR || path.join(os.homedir(), ".solum"),
-  );
-  await mkdir(workspaceDir, { recursive: true });
+  const chosen = options.workspaceDir || process.env.SOLUM_WORKSPACE_DIR;
+  const workspaceDir = path.resolve(chosen || path.join(os.homedir(), ".solum"));
+  await mkdir(workspaceDir, { recursive: true, mode: 0o700 });
+  // Earlier versions left it readable for other accounts. A folder that the user chose keeps its own rights.
+  if (!chosen) await chmod(workspaceDir, 0o700);
   const port = options.port ?? (Number(process.env.SOLUM_PORT) || DEFAULT_PORT);
   const db = new OneDb({ workspaceDir });
+  if (db.rights === "shared") {
+    console.warn(`Other accounts on this computer may be able to read ${db.dbPath}, because its drive does not take file modes.`);
+  }
   try {
+    moveOldSettings(db);
     db.seedDemoDataIfEmpty();
-    const memoryHub = await openMemory(db, workspaceDir);
-    const scheduler = new SchedulerEngine(workspaceDir);
+    // Solum may have stopped after deleting a record and before removing its files.
+    db.removeDeletedFiles();
+    const memoryHub = new MemoryHub(workspaceDir);
+    await memoryHub.init();
+    const scheduler = new SchedulerEngine(db);
     await scheduler.init();
-    const repriseCapture = new RepriseCaptureController({
-      getRules: () => db.getExclusionRules(),
-      config: { enabled: db.getSetting<boolean>(REPRISE_ENABLED_KEY) === true },
-    });
-    return { workspaceDir, db, memoryHub, scheduler, repriseCapture, port, mcpEndpointUrl: endpointUrl(port) };
+    const repriseCapture = new RepriseCaptureController({ getRules: () => exclusionRules(db) });
+    const vectors = new VectorIndex(db, embedOnDevice, (model) => getSettings(db).memory.embeddingModel === model);
+    memoryHub.retrieval = (kind) => {
+      const { memory } = getSettings(db);
+      return {
+        mode: memory.retrievalMode,
+        weights: { keyword: memory.keywordWeight, vector: memory.vectorWeight, hierarchy: memory.hierarchyWeight },
+        rerank: memory.rerank,
+        limit: memory.defaultSearchLimit,
+        ...(memory.embeddingModel && { similar: (query, pages) => vectors.similar(kind, memory.embeddingModel, query, pages) }),
+      };
+    };
+    const followSettings = settingsFollower(db, memoryHub, repriseCapture);
+    await followSettings();
+    return { workspaceDir, db, memoryHub, vectors, scheduler, repriseCapture, port, mcpEndpointUrl: endpointUrl(port), followSettings };
   } catch (error) {
     db.close();
     throw error;
   }
 }
 
-async function openMemory(db: OneDb, workspaceDir: string): Promise<MemoryHub> {
-  const active = db.getSetting<MemorySystemKind>(ACTIVE_MEMORY_KEY) ?? "memory-forest";
-  const hub = new MemoryHub(workspaceDir, active);
-  await hub.init();
-  const dirs = db.getSetting<Partial<Record<MemorySystemKind, string>>>(MEMORY_DIRS_KEY) ?? {};
-  for (const kind of MEMORY_KINDS) {
-    const dir = dirs[kind];
-    if (!dir) continue;
+const exclusionRules = (db: OneDb) => settingsToExclusionRules(getSettings(db));
+
+function settingsFollower(db: OneDb, hub: MemoryHub, capture: RepriseCaptureController): () => Promise<void> {
+  const failedPlugins = new Map<MemorySystemKind, number>();
+  const follow = async () => {
+    const stored = db.getSetting<Partial<Record<MemorySystemKind, string>>>(MEMORY_DIRS_KEY) ?? {};
+    for (const kind of FOLDER_KINDS) {
+      const dir = stored[kind];
+      if (!dir) continue;
+      const away = hub.unavailableDir(kind);
+      // Checked on every call, because a drive can go away and come back at any time.
+      try {
+        // Connecting creates missing folders, which would hide an unmounted drive behind an empty store.
+        await requireDirectory(dir);
+        if (away || hub.getAdapter(kind).rootDir !== path.resolve(dir)) await hub.useFolder(kind, dir);
+      } catch (error) {
+        if (away === dir) continue;
+        console.error(`The connected ${kind} folder cannot be used: ${(error as Error).message}`);
+        await hub.markUnavailable(kind, dir);
+      }
+    }
+    await followPlugins(db, hub, failedPlugins);
+    const { memory, connections } = getSettings(db);
+    // Such as after the plugin was removed by hand. Nothing else may take its place without the user knowing.
+    if (!hub.kinds.includes(memory.activeSystem)) await hub.markUnavailable(memory.activeSystem, memory.activeSystem);
+    if (hub.activeKind !== memory.activeSystem) await hub.switchSystem(memory.activeSystem);
+    capture.updateConfig({ enabled: connections.repriseCaptureEnabled, intervalSeconds: connections.captureIntervalSec });
+  };
+  // One at a time, so nobody works with a folder that is still being connected.
+  let last: Promise<void> = Promise.resolve();
+  return () => (last = last.catch(() => {}).then(follow));
+}
+
+const storedPlugins = (db: OneDb) => db.getSetting<Record<string, string>>(MEMORY_PLUGINS_KEY) ?? {};
+
+/** Loading can be slow, and this runs before every request. */
+const PLUGIN_RETRY_MS = 30_000;
+
+async function followPlugins(db: OneDb, hub: MemoryHub, failedAt: Map<MemorySystemKind, number>) {
+  const stored = new Map(Object.entries(storedPlugins(db)).map(([id, dir]) => [`custom:${id}` as MemorySystemKind, dir]));
+  for (const [kind, dir] of stored) {
+    const away = hub.unavailableDir(kind);
+    if (!away && hub.pluginDir(kind) === dir) continue;
+    if (away === dir && Date.now() - (failedAt.get(kind) ?? 0) < PLUGIN_RETRY_MS) continue;
     try {
-      // Connecting creates missing folders, which would hide an unmounted drive behind an empty store.
-      await requireDirectory(dir);
-      await hub.connectExisting(kind, dir);
+      if ((await hub.usePlugin(dir)) !== kind) throw new Error("its id has changed");
     } catch (error) {
-      console.error(`Using the built-in ${kind} folder: ${(error as Error).message}`);
+      failedAt.set(kind, Date.now());
+      if (away === dir) continue;
+      console.error(`The memory plugin in ${dir} cannot be used: ${(error as Error).message}`);
+      await hub.markUnavailable(kind, dir);
     }
   }
-  await hub.switchSystem(active);
-  return hub;
+  for (const kind of hub.kinds) if (isPluginKind(kind) && !stored.has(kind) && kind !== hub.activeKind) hub.removePlugin(kind);
 }
 
 async function requireDirectory(dir: string) {
@@ -110,6 +175,8 @@ interface RouteCall {
   params: string[];
   query: Input;
   body: Input;
+  /** Aborts when the client goes away. */
+  signal: AbortSignal;
 }
 
 type Handler = (call: RouteCall) => unknown;
@@ -136,27 +203,80 @@ const listDashboards = ({ db }: SolumContext) => {
   return { dashboards, evaluated: dashboards.map(({ id }) => db.evaluateDashboard(id)!) };
 };
 
-const memoryStatus = async ({ memoryHub }: SolumContext) => ({
+const memoryStatus = async ({ memoryHub, vectors }: SolumContext) => ({
+  vectors: vectors.status(),
   active: memoryHub.activeKind,
-  statuses: await Promise.all(MEMORY_KINDS.map((kind) => memoryHub.getAdapter(kind).status())),
-  proposals: await memoryHub.listProposals(),
+  statuses: await Promise.all(memoryHub.kinds.map((kind) => memoryHub.getAdapter(kind).status())),
+  // A failing plugin says so in its status. The user still needs the rest of the app to switch away from it.
+  proposals: await memoryHub.listProposals().catch((error) => {
+    if (isPluginKind(memoryHub.activeKind)) return [];
+    throw error;
+  }),
 });
 
-const schedulerStatus = async ({ scheduler }: SolumContext) => ({
+const schedulerStatus = async ({ db, scheduler }: SolumContext) => ({
+  schedulerTimeZone: getSettings(db).scheduler.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone,
   jobs: await scheduler.listJobs(),
+  nextRuns: await scheduler.nextRuns(),
   runs: await scheduler.listRuns(50),
   overlaps: await scheduler.detectOverlaps(),
 });
 
 const securityStatus = ({ db }: SolumContext) => ({
-  exclusionRules: db.getExclusionRules(),
+  databaseRights: db.rights,
+  exclusionRules: exclusionRules(db),
   audit: db.listAudit({ limit: 100 }),
 });
+
+async function listModels({ db }: SolumContext): Promise<ModelProviderInfo[]> {
+  const models = await detectAvailableModels();
+  const { providerPriority } = getSettings(db).models;
+  const names = models.filter((model) => model.available && resolveModels(providerPriority, models).includes(model.id)).map((model) => model.name);
+  return [...models, {
+    id: AUTO_MODEL, name: "Auto", kind: "builtin", available: names.length > 0,
+    note: names.length ? `Picks for each message and says why. It may ask ${names.join(", ")}.` : "None of the models Auto may ask is available.",
+  }];
+}
+
+const USAGE_DAYS = 30;
+
+function usage({ ctx, query }: RouteCall) {
+  const log = new UsageLog(ctx.db);
+  const days = optCount(query, "days") || USAGE_DAYS;
+  const today = new Date();
+  // Today and the days before it, from midnight, so that totals and days add up.
+  const since = new Date(today.getFullYear(), today.getMonth(), today.getDate() - days + 1);
+  return {
+    days, totals: log.totals(since, today), daily: log.daily(since, today), budget: budgetStatus(ctx.db, today),
+    calls: log.list(optCount(query, "limit") ?? 50),
+  };
+}
+
+function harnessState({ ctx }: RouteCall) {
+  return { rules: new Harness(ctx.db).current() };
+}
+
+function harnessVersions({ ctx, query }: RouteCall) {
+  return { versions: new Harness(ctx.db).versions(reqString(query, "scope"), optCount(query, "limit")) };
+}
+
+function saveHarness({ ctx, body }: RouteCall) {
+  return { version: new Harness(ctx.db).save(reqString(body, "scope"), body.text) };
+}
+
+function restoreHarness({ ctx, params }: RouteCall) {
+  return { version: found(new Harness(ctx.db).restore(Number(params[0])), "Version") };
+}
+
+/** `draft` holds text that is being edited, by scope. */
+function previewHarness({ ctx, body }: RouteCall) {
+  return { prompt: new Harness(ctx.db).prompt(reqString(body, "model"), asObject(body.draft ?? {}, "draft")) };
+}
 
 async function bootstrap({ ctx }: RouteCall) {
   const { dashboards, evaluated } = listDashboards(ctx);
   const [models, memory, schedule] = await Promise.all([
-    detectAvailableModels(), memoryStatus(ctx), schedulerStatus(ctx),
+    listModels(ctx), memoryStatus(ctx), schedulerStatus(ctx),
   ]);
   return {
     workspaceDir: ctx.workspaceDir,
@@ -172,6 +292,8 @@ async function bootstrap({ ctx }: RouteCall) {
     agentServices: getDefaultAgentServices(ctx.mcpEndpointUrl),
     grokBotMcpConfig: generateGrokBotMcpConfig(ctx.mcpEndpointUrl),
     repriseStatus: ctx.repriseCapture.status(),
+    settings: getSettings(ctx.db),
+    budget: budgetStatus(ctx.db),
     ...securityStatus(ctx),
   };
 }
@@ -218,6 +340,25 @@ function deleteRecord({ ctx, params }: RouteCall) {
   found(ctx.db.getRecord(id), "Record");
   authorizeUserAction(ctx, "delete_record", id);
   return { deleted: ctx.db.deleteRecord(id) };
+}
+
+/** Without `confirm`, it only says what would be removed. */
+async function cleanStorage({ ctx, body }: RouteCall) {
+  // What the user has seen in the app and said yes to.
+  const receipt = optString(body, "receipt");
+  if (receipt) {
+    const before = reqString(body, "before");
+    if (optBoolean(body, "confirm") !== true) throw new InputError("confirm must be true to remove the captures of a plan.");
+    authorizeUserAction(ctx, "delete_record", `the captures of a plan from before ${before}`);
+    return { removed: true, ...(await new CaptureStorage(ctx.db).cleanPlanned(before, receipt)) };
+  }
+  const { olderThanDays } = body;
+  if (typeof olderThanDays !== "number") throw new InputError("olderThanDays must be a number.");
+  const storage = new CaptureStorage(ctx.db);
+  const plan = storage.plan(olderThanDays);
+  if (optBoolean(body, "confirm") !== true) return { removed: false, ...plan };
+  authorizeUserAction(ctx, "delete_record", `${plan.captures} captures older than ${olderThanDays} days`);
+  return { removed: true, ...(await storage.clean(olderThanDays)) };
 }
 
 function decodeBase64(value: unknown): Buffer {
@@ -267,20 +408,22 @@ async function attachmentSnippets(ctx: SolumContext, ids: string[]): Promise<str
   }));
 }
 
-async function chat({ ctx, body }: RouteCall) {
+async function chat({ ctx, body, signal }: RouteCall) {
   const message = reqString(body, "message");
   const attached = await attachmentSnippets(ctx, optStrings(body, "attachmentIds") ?? []);
   const hits = await ctx.memoryHub.search(message, { limit: 5 });
   const contextSnippets = [...attached, ...hits.map((hit) => hit.excerpt).filter(Boolean)];
   const records = ctx.db.listRecords();
   const total = (type: string) => records.filter((record) => record.type === type).length;
-  const { reply, modelUsed, generatedDashboard } = await generateAssistantReply({
+  const { routingMode, defaultProvider } = getSettings(ctx.db).models;
+  const { reply, modelUsed, usage, routing, generatedDashboard } = await answerChat(ctx.db, {
+    onDevice: optBoolean(body, "onDevice"),
     message,
-    modelId: optString(body, "modelId") || "solum-local",
+    modelId: optString(body, "modelId") || (routingMode === "auto" ? AUTO_MODEL : defaultProvider),
     contextSnippets,
     recordStats: { total: records.length, tasks: total("task"), projects: total("project"), events: total("event") },
-  });
-  if (!generatedDashboard) return { reply, modelUsed, contextSnippets };
+  }, { signal });
+  if (!generatedDashboard) return { reply, modelUsed, usage, routing, contextSnippets };
   const saved = ctx.db.createDashboard(generatedDashboard);
   return {
     reply, modelUsed, contextSnippets,
@@ -289,26 +432,88 @@ async function chat({ ctx, body }: RouteCall) {
   };
 }
 
+/** They are made from the user's notes, so nothing of them stays once they are switched off. */
+function forgetVectors({ vectors }: SolumContext, { memory }: SolumSettings) {
+  if (!memory.embeddingModel) vectors.clear();
+}
+
+async function changeSettings({ ctx, body }: RouteCall) {
+  const active = validateSettingsPatch(body).memory?.activeSystem;
+  if (active) requireKind(ctx, active);
+  const settings = updateSettings(ctx.db, body);
+  forgetVectors(ctx, settings);
+  await ctx.followSettings();
+  return { settings };
+}
+
+async function restoreSettings({ ctx, body }: RouteCall) {
+  const settings = resetSettings(ctx.db, optEnum(body, "section", SETTINGS_SECTIONS));
+  forgetVectors(ctx, settings);
+  await ctx.followSettings();
+  return { settings };
+}
+
+function changeExclusions({ ctx, body }: RouteCall) {
+  const rules = (body.exclusionRules ?? body) as unknown as ExclusionRules;
+  updateSettings(ctx.db, { privacy: {
+    excludeApps: rules.excludeApps,
+    excludeNotificationApps: rules.excludeNotifications?.apps,
+    excludeNotificationKeywords: rules.excludeNotifications?.keywords,
+  } } satisfies SettingsPatch);
+  return { exclusionRules: exclusionRules(ctx.db) };
+}
+
+function requireKind({ memoryHub }: SolumContext, kind: string) {
+  if (!memoryHub.kinds.some((known) => known === kind)) throw new InputError(`There is no memory system "${kind}". Add its plugin first.`);
+}
+
+function listPlugins({ ctx }: RouteCall) {
+  return { plugins: Object.entries(storedPlugins(ctx.db)).map(([id, dirPath]) => ({ kind: `custom:${id}`, dirPath })) };
+}
+
+/** Adding a plugin runs its code with the user's own rights, so only the user can do it and it is audited. */
+async function addPlugin({ ctx, body }: RouteCall) {
+  const dirPath = reqString(body, "dirPath");
+  await requireDirectory(dirPath);
+  const { id } = await readManifest(dirPath);
+  authorizeUserAction(ctx, "settings_change", `memory plugin ${id} in ${dirPath}`);
+  // Whatever the plugin's code throws is for the user to see, not an error of Solum.
+  const kind = await ctx.memoryHub.usePlugin(dirPath).catch((error: Error) => {
+    throw new InputError(`The plugin could not be loaded: ${error?.message ?? error}`);
+  });
+  ctx.db.transaction(() => ctx.db.setSetting(MEMORY_PLUGINS_KEY, { ...storedPlugins(ctx.db), [id]: dirPath }));
+  return { kind, status: await ctx.memoryHub.getAdapter(kind).status() };
+}
+
+function removePlugin({ ctx, params }: RouteCall) {
+  const { [params[0]!]: dirPath, ...others } = storedPlugins(ctx.db);
+  found(dirPath, "Memory plugin");
+  authorizeUserAction(ctx, "settings_change", `remove memory plugin ${params[0]!}`);
+  ctx.memoryHub.removePlugin(`custom:${params[0]!}`);
+  ctx.db.setSetting(MEMORY_PLUGINS_KEY, others);
+  return { removed: `custom:${params[0]!}` };
+}
+
 async function switchMemory({ ctx, body }: RouteCall) {
-  const kind = reqEnum(body, "kind", MEMORY_KINDS);
-  const status = await ctx.memoryHub.switchSystem(kind);
-  ctx.db.setSetting(ACTIVE_MEMORY_KEY, kind);
-  return { active: kind, status };
+  const kind = reqEnum(body, "kind", ctx.memoryHub.kinds);
+  updateSettings(ctx.db, { memory: { activeSystem: kind } });
+  await ctx.followSettings();
+  return { active: kind, status: await ctx.memoryHub.getAdapter(kind).status() };
 }
 
 async function connectMemory({ ctx, body }: RouteCall) {
-  const kind = reqEnum(body, "kind", MEMORY_KINDS);
+  const kind = reqEnum(body, "kind", FOLDER_KINDS);
   const dirPath = reqString(body, "dirPath");
   await requireDirectory(dirPath);
   const status = await ctx.memoryHub.connectExisting(kind, dirPath);
   ctx.db.setSetting(MEMORY_DIRS_KEY, { ...ctx.db.getSetting<Input>(MEMORY_DIRS_KEY), [kind]: dirPath });
-  ctx.db.setSetting(ACTIVE_MEMORY_KEY, kind);
+  updateSettings(ctx.db, { memory: { activeSystem: kind } });
   return { active: kind, status };
 }
 
 function migrateMemory({ ctx, body }: RouteCall) {
-  const from = reqEnum(body, "from", MEMORY_KINDS);
-  const to = reqEnum(body, "to", MEMORY_KINDS);
+  const from = reqEnum(body, "from", ctx.memoryHub.kinds);
+  const to = reqEnum(body, "to", ctx.memoryHub.kinds);
   if (from === to) throw new InputError("Choose a different destination memory system.");
   return ctx.memoryHub.migrate(from, to, UI_ACTOR);
 }
@@ -335,11 +540,20 @@ async function commitMemory({ ctx, body }: RouteCall) {
   return ctx.memoryHub.commitWrite(id, UI_ACTOR, "user_direct");
 }
 
+async function rejectMemory({ ctx, body }: RouteCall) {
+  return { proposal: await ctx.memoryHub.rejectWrite(reqString(body, "proposalId"), "user_direct") };
+}
+
 async function runJob({ ctx, params }: RouteCall) {
   const id = params[0]!;
   found(await ctx.scheduler.getJob(id), "Job");
   const run = await ctx.scheduler.runJobNow(id, ctx.memoryHub);
   return { run, job: await ctx.scheduler.getJob(id) };
+}
+
+async function scheduleJob({ ctx, params, body }: RouteCall) {
+  found(await ctx.scheduler.getJob(params[0]!), "Job");
+  return { job: await ctx.scheduler.setSchedule(params[0]!, reqString(body, "schedule")) };
 }
 
 async function toggleJob({ ctx, params, body }: RouteCall) {
@@ -362,38 +576,54 @@ function testGate({ ctx, body }: RouteCall) {
   return { decision };
 }
 
-function toggleReprise({ ctx, body }: RouteCall) {
+async function toggleReprise({ ctx, body }: RouteCall) {
   const enabled = optBoolean(body, "enabled");
   if (enabled === undefined) throw new InputError("enabled is required.");
-  const status = enabled ? ctx.repriseCapture.enable() : ctx.repriseCapture.disable();
-  ctx.db.setSetting(REPRISE_ENABLED_KEY, enabled);
-  return { status };
+  updateSettings(ctx.db, { connections: { repriseCaptureEnabled: enabled } });
+  await ctx.followSettings();
+  return { status: ctx.repriseCapture.status() };
 }
 
 async function migrateReprise({ ctx, body }: RouteCall) {
+  const { advanced: { dataRetentionDays: keepDays }, memory: { autoIndexCaptures } } = getSettings(ctx.db);
+  if (autoIndexCaptures) ctx.memoryHub.requireReachable();
   const sample = optString(body, "sampleJsonl");
+  const adapter = ctx.memoryHub.active;
   const migrate = (sourcePath: string) =>
     migrateRepriseExport({
       sourcePath,
       db: ctx.db,
-      rules: ctx.db.getExclusionRules(),
-      onMemoryIndex: async ({ title, content, appName, capturedAt }) => {
+      // The user can change this and the setting below during a large import. Both count from the next capture on.
+      get rules() { return exclusionRules(ctx.db); },
+      notBefore: keepDays ? new Date(Date.now() - keepDays * 86_400_000) : undefined,
+      memoryIndexKey: createHash("sha256").update(adapter.kind + "\0" + adapter.rootDir).digest("hex"),
+      // Without it, captures are only records. An import after switching it on adds the pages that are missing.
+      onMemoryIndex: !autoIndexCaptures ? undefined : async ({ title, content, appName, capturedAt, nativeMoment }) => {
+        if (!getSettings(ctx.db).memory.autoIndexCaptures) return false;
         const heading = title.replace(/\s+/g, " ");
-        // Imported as pages, because committing a proposal would record OCR text as trusted.
-        await ctx.memoryHub.importEntries([{
-          path: `05-daily/reprise/${capturedAt.replace(/[:.]/g, "-")}.md`,
-          layer: "daily",
+        const entry = {
+          path: `05-daily/reprise/${nativeMoment?.recordId ?? capturedAt.replace(/[:.]/g, "-")}.md`,
+          layer: "daily" as const,
           title: heading,
           content: `# ${heading}\n\nReprise capture (ocr)${appName ? ` from ${appName}` : ""}, ${capturedAt}\n\n${content}\n`,
           updatedAt: capturedAt,
-        }], "reprise_migration");
+        };
+        if (nativeMoment) {
+          if (!adapter.upsertImportedCapture) throw new Error("This memory does not support native Reprise capture refreshes");
+          return { pageHash: await adapter.upsertImportedCapture(entry, nativeMoment.previousPageHash, nativeMoment.copiedPageHashes) };
+        }
+        // Generic exports remain additive, and OCR stays data rather than a trusted proposal.
+        await adapter.importEntries([entry], "reprise_migration");
       },
     });
 
   if (sample === undefined) {
     const sourcePath = reqString(body, "sourcePath");
     if (!path.isAbsolute(sourcePath)) throw new InputError("sourcePath must be an absolute path.");
-    return { report: await migrate(sourcePath) };
+    const report = await migrate(sourcePath);
+    // Otherwise the first search after a large import would have to wait for it.
+    await new RecordSearch(ctx.db).catchUp();
+    return { report };
   }
   const tempFile = path.join(ctx.workspaceDir, `.reprise-sample-${crypto.randomUUID()}.jsonl`);
   try {
@@ -402,6 +632,38 @@ async function migrateReprise({ ctx, body }: RouteCall) {
   } finally {
     await rm(tempFile, { force: true });
   }
+}
+
+/** Ranked search over records. `save` keeps it in the search history, which searching while typing should not do. */
+async function searchRecords({ ctx, body }: RouteCall) {
+  const query = reqString(body, "query");
+  const filters = searchFilters(body);
+  const search = new RecordSearch(ctx.db);
+  const hits = await search.search(query, { ...filters, limit: optCount(body, "limit") });
+  return { hits, ...(optBoolean(body, "save") && { search: search.save(query, filters, hits) }) };
+}
+
+/** The records that are found go to the chosen model, so it is always the user's own request, never an agent's. */
+function askRecords({ ctx, body, signal }: RouteCall) {
+  const { routingMode, defaultProvider } = getSettings(ctx.db).models;
+  const defaultModel = routingMode === "auto" ? AUTO_MODEL : defaultProvider;
+  const picked = optString(body, "modelId");
+  // The app says before a question which model gets the records. The default can change after it has said so.
+  const announced = optString(body, "announcedDefault");
+  if (!picked && announced && announced !== defaultModel) {
+    throw new HttpError(409, `Nothing was sent. The default model of this workspace is now "${defaultModel}". Check where your records would go and ask again.`);
+  }
+  return answerFromRecords(ctx.db, {
+    question: reqString(body, "question"),
+    modelId: picked || defaultModel,
+    onDevice: optBoolean(body, "onDevice"),
+    filters: searchFilters(body),
+    save: optBoolean(body, "save"),
+  }, { signal });
+}
+
+async function modelSignIn({ params, signal }: RouteCall) {
+  return found(await checkSignIn(params[0]!, { signal }), "Model with a sign-in");
 }
 
 const ROUTES: Route[] = [
@@ -413,15 +675,29 @@ const ROUTES: Route[] = [
       status: optEnum(query, "status", RECORD_STATUSES),
       tag: optString(query, "tag"),
       search: optString(query, "q"),
+      bookmarked: optEnum(query, "bookmarked", ["true"]) && true,
     }),
   })),
   route("POST", "/api/records", createRecord),
   route("PATCH", "/api/records/:id", updateRecord),
   route("DELETE", "/api/records/:id", deleteRecord),
+  route("PUT", "/api/records/:id/bookmark", ({ ctx, params }) => ({ record: found(ctx.db.setBookmark(params[0]!, true), "Record") })),
+  route("DELETE", "/api/records/:id/bookmark", ({ ctx, params }) => ({ record: found(ctx.db.setBookmark(params[0]!, false), "Record") })),
+  route("GET", "/api/storage", ({ ctx }) => new CaptureStorage(ctx.db).audit()),
+  route("POST", "/api/storage/clean", cleanStorage),
+  route("POST", "/api/search", searchRecords),
+  route("POST", "/api/search/ask", askRecords),
+  route("GET", "/api/searches", ({ ctx }) => ({ searches: new RecordSearch(ctx.db).history() })),
+  route("DELETE", "/api/searches", ({ ctx }) => ({ forgotten: new RecordSearch(ctx.db).forget() })),
+  route("GET", "/api/searches/:id", ({ ctx, params }) => found(new RecordSearch(ctx.db).reopen(params[0]!), "Search")),
+  route("DELETE", "/api/searches/:id", ({ ctx, params }) => ({
+    forgotten: found(new RecordSearch(ctx.db).forget(params[0]!) || null, "Search"),
+  })),
   route("POST", "/api/upload", upload),
   route("GET", "/api/dashboards", ({ ctx }) => listDashboards(ctx)),
   route("POST", "/api/dashboards", createDashboard),
   route("POST", "/api/chat", chat),
+  route("GET", "/api/models/:id/sign-in", modelSignIn),
   route("GET", "/api/memory/status", ({ ctx }) => memoryStatus(ctx)),
   route("GET", "/api/memory/search", async ({ ctx, query }) => ({
     hits: await ctx.memoryHub.search(optString(query, "q") ?? "", {
@@ -439,29 +715,44 @@ const ROUTES: Route[] = [
       limit: optCount(query, "limit"),
     }),
   })),
+  route("GET", "/api/memory/plugins", listPlugins),
+  route("POST", "/api/memory/plugins", addPlugin),
+  route("DELETE", "/api/memory/plugins/:id", removePlugin),
   route("POST", "/api/memory/switch", switchMemory),
   route("POST", "/api/memory/connect", connectMemory),
   route("POST", "/api/memory/migrate", migrateMemory),
   route("POST", "/api/memory/propose", proposeMemory),
   route("POST", "/api/memory/commit", commitMemory),
+  route("POST", "/api/memory/reject", rejectMemory),
   route("GET", "/api/scheduler", ({ ctx }) => schedulerStatus(ctx)),
+  route("GET", "/api/scheduler/:id/runs", async ({ ctx, params, query }) => {
+    found(await ctx.scheduler.getJob(params[0]!), "Job");
+    return { runs: await ctx.scheduler.listRuns(optCount(query, "limit") ?? 100, params[0]!) };
+  }),
   route("POST", "/api/scheduler/:id/toggle", toggleJob),
+  route("POST", "/api/scheduler/:id/schedule", scheduleJob),
   route("POST", "/api/scheduler/:id/run", runJob),
+  route("GET", "/api/usage", usage),
+  route("GET", "/api/harness", harnessState),
+  route("PUT", "/api/harness", saveHarness),
+  route("GET", "/api/harness/versions", harnessVersions),
+  route("POST", "/api/harness/versions/:id/restore", restoreHarness),
+  route("POST", "/api/harness/preview", previewHarness),
+  route("GET", "/api/settings", ({ ctx }) => ({ settings: getSettings(ctx.db) })),
+  route("PATCH", "/api/settings", changeSettings),
+  route("POST", "/api/settings/reset", restoreSettings),
   route("GET", "/api/security", ({ ctx }) => securityStatus(ctx)),
-  route("PUT", "/api/security/exclusions", ({ ctx, body }) => ({
-    exclusionRules: ctx.db.setExclusionRules((body.exclusionRules ?? body) as unknown as ExclusionRules),
-  })),
+  route("PUT", "/api/security/exclusions", changeExclusions),
   route("POST", "/api/security/test-gate", testGate),
   route("POST", "/api/reprise/toggle", toggleReprise),
   route("POST", "/api/reprise/migrate", migrateReprise),
 ];
 
-function isLocalOrigin(origin: string): boolean {
-  if (APP_ORIGINS.has(origin)) return true;
-  if (!URL.canParse(origin)) return false;
-  const { protocol, hostname } = new URL(origin);
-  return /^https?:$/.test(protocol) && LOCAL_HOSTS.has(hostname);
-}
+/**
+ * The app itself, or a page that came from the same address as the request, such as the development server that passes requests
+ * on. A page from another port of this computer is another website, and must not act as the user.
+ */
+const isOwnOrigin = (origin: string, host: string) => APP_ORIGINS.has(origin) || origin === `http://${host}`;
 
 function isLocalHost(host: string | undefined): boolean {
   const url = `http://${host}`;
@@ -483,13 +774,14 @@ async function readBody(req: http.IncomingMessage): Promise<string> {
 
 function errorStatus(error: unknown): number {
   if (error instanceof HttpError) return error.status;
+  if (error instanceof ModelError) return 502;
   if (error instanceof InputError || error instanceof TypeError || error instanceof RangeError) return 400;
   if (!(error instanceof Error)) return 500;
   if ((error as NodeJS.ErrnoException).code === "ENOENT") return 404;
   if ("code" in error || error instanceof SyntaxError) return 500;
   // Core reports expected failures as plain errors, so the message is the only signal.
   if (error.message.startsWith("Denied:")) return 403;
-  if (/^(Stale|Page changed|No pending|Job is)/.test(error.message)) return 409;
+  if (/^(Stale|Page changed|No pending|Job is|The connected memory folder|This memory is in use)/.test(error.message)) return 409;
   return 400;
 }
 
@@ -522,8 +814,8 @@ async function handleMcp(req: http.IncomingMessage, res: http.ServerResponse, ct
 async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: SolumContext) {
   // REST calls carry the user's authority, so other websites and rebound DNS names must not reach them.
   const { origin } = req.headers;
-  if (!isLocalHost(req.headers.host) || (origin !== undefined && !isLocalOrigin(origin))) {
-    throw new HttpError(403, "Only local clients may use this server.");
+  if (!isLocalHost(req.headers.host) || (origin !== undefined && !isOwnOrigin(origin, req.headers.host!))) {
+    throw new HttpError(403, "Only Solum and local programs may use this server.");
   }
   res.setHeader("Vary", "Origin");
   if (origin !== undefined) {
@@ -571,7 +863,10 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   }
   // Empty parameters mean "no filter", as sent by cleared form fields.
   const query = Object.fromEntries([...url.searchParams].filter(([, value]) => value !== ""));
-  send(res, 200, await match.handler({ ctx, params, query, body }));
+  const gone = new AbortController();
+  res.on("close", () => gone.abort());
+  await ctx.followSettings();
+  send(res, 200, await match.handler({ ctx, params, query, body, signal: gone.signal }));
 }
 
 export function createSolumServer(ctx: SolumContext): http.Server {

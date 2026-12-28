@@ -1,23 +1,30 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { OneDb } from "../db/oneDb.js";
 import { MemoryHub } from "../memory/memoryHub.js";
+import { resetSettings, updateSettings } from "../settings/settings.js";
 import type { MemoryLayer, SchedulerJob } from "../types.js";
-import { SchedulerEngine } from "./scheduler.js";
+import { ON_MEMORY_CHANGE, SchedulerEngine, startScheduler } from "./scheduler.js";
 
 let dir: string;
+let db: OneDb;
 let engine: SchedulerEngine;
 let hub: MemoryHub;
 
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "solum-scheduler-"));
-  engine = new SchedulerEngine(dir);
+  db = new OneDb({ workspaceDir: dir });
+  engine = new SchedulerEngine(db);
   hub = new MemoryHub(dir);
   await Promise.all([engine.init(), hub.init()]);
 });
 
 afterEach(() => {
+  db.close();
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -62,12 +69,36 @@ describe("jobs", () => {
   });
 
   it("accepts only one of two concurrent registrations", async () => {
-    const other = new SchedulerEngine(dir);
+    const otherDb = new OneDb({ workspaceDir: dir });
+    const other = new SchedulerEngine(otherDb);
     const results = await Promise.allSettled([
       engine.registerJob(job()), other.registerJob(job({ owner: "external_mcp" })),
     ]);
     expect(results.map(result => result.status)).toEqual(["fulfilled", "rejected"]);
     expect((await engine.listJobs()).filter(item => item.id === "extra")).toEqual([job()]);
+    otherDb.close();
+  });
+
+  it("refuses a schedule it cannot run by", async () => {
+    await expect(engine.registerJob(job({ schedule: "every night" }))).rejects.toThrow("Invalid schedule");
+    await expect(engine.upsertJob(job({ schedule: "0 25 * * *" }))).rejects.toThrow("not a valid hour");
+  });
+
+  it("imports jobs and runs from the earlier file once", async () => {
+    const workspaceDir = join(dir, "old");
+    const old = new OneDb({ workspaceDir });
+    const file = join(workspaceDir, "scheduler.json");
+    const run = await engine.runJobNow("brief", hub);
+    writeFileSync(file, JSON.stringify({
+      jobs: [job({ id: "off", enabled: false }), job({ id: "bad", schedule: "whenever" })], runs: [run],
+    }));
+    const imported = new SchedulerEngine(old);
+    await imported.init();
+    await imported.init();
+    expect((await imported.listJobs()).map(({ id, enabled }) => [id, enabled])).toEqual([["off", false], ["bad", false]]);
+    expect(await imported.listRuns()).toEqual([run]);
+    expect([existsSync(file), existsSync(file + ".imported")]).toEqual([false, true]);
+    old.close();
   });
 
   it("detects enabled jobs that share a schedule", async () => {
@@ -151,7 +182,7 @@ describe("runJobNow", () => {
     const second = await engine.runJobNow("retrieval_eval", hub);
     expect(first).toMatchObject({ status: "ok", metrics: { fileCount: 2, pendingProposals: 0 } });
 
-    const reopened = new SchedulerEngine(dir);
+    const reopened = new SchedulerEngine(db);
     expect(await reopened.listRuns()).toEqual([second, first]);
     expect(await reopened.listRuns(1)).toEqual([second]);
     expect(await reopened.getJob("brief")).toMatchObject({
@@ -170,5 +201,374 @@ describe("runJobNow", () => {
     await expect(engine.runJobNow("extra", hub)).rejects.toThrow("disabled");
     await expect(engine.runJobNow("missing", hub)).rejects.toThrow("Unknown scheduler job");
     expect(await engine.listRuns()).toHaveLength(1);
+  });
+});
+
+describe("old captures", () => {
+  const capture = (id: string, year: number) => db.createRecord({ id, type: "capture", title: id, provenance: "ocr", startAt: `${year}-01-01T00:00:00Z` });
+
+  it("are removed by the nightly run only when the user has set how long to keep them, also when the memory is away", async () => {
+    capture("old", 2001);
+    capture("marked", 2001);
+    db.setBookmark("marked", true);
+    expect((await engine.runJobNow("nightly_maintenance", hub)).metrics).not.toHaveProperty("capturesRemoved");
+    expect(db.getRecord("old")).not.toBeNull();
+    updateSettings(db, { advanced: { dataRetentionDays: 365 } });
+    await hub.markUnavailable("memory-forest", "/gone");
+    const run = await engine.runJobNow("nightly_maintenance", hub);
+    expect(run).toMatchObject({ status: "error", summary: expect.stringMatching(/cannot be reached.*Removed 1 capture/s) });
+    expect([db.getRecord("old"), db.getRecord("marked")?.id]).toEqual([null, "marked"]);
+    await hub.useFolder("memory-forest", join(dir, "memory-forest"));
+    capture("old", 2001);
+    expect((await engine.runJobNow("nightly_maintenance", hub)).metrics).toMatchObject({ capturesRemoved: 1, capturesKept: 1 });
+  });
+});
+
+describe("runDue", () => {
+  const start = new Date(2030, 0, 10, 12, 0);
+  const at = (day: number, hour: number, minute = 0) => new Date(2030, 0, day, hour, minute);
+  const ran = async (now: Date, scheduler = engine) => (await scheduler.runDue(hub, now)).map((run) => run.jobId);
+
+  // Jobs created at noon on the 10th, whatever today is.
+  beforeEach(() => {
+    db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ?").run(start.toISOString());
+  });
+
+  it("runs each job once when its time comes", async () => {
+    expect(await ran(start)).toEqual([]);
+    expect(await ran(at(11, 1, 59))).toEqual([]);
+    expect(await ran(at(11, 2))).toEqual(["nightly_maintenance"]);
+    expect(await ran(at(11, 2, 1))).toEqual([]);
+    expect(await ran(at(11, 8))).toEqual(["brief"]);
+    expect((await engine.listRuns()).map((run) => run.jobId)).toEqual(["brief", "nightly_maintenance"]);
+  });
+
+  it("catches up once after several missed days, also after a restart", async () => {
+    const reopened = new OneDb({ workspaceDir: dir });
+    const later = new SchedulerEngine(reopened);
+    await later.init();
+    expect(await ran(at(15, 9), later)).toEqual(["brief", "nightly_maintenance", "retrieval_eval", "answer_eval"]);
+    expect(await ran(at(15, 9, 1), later)).toEqual([]);
+    expect(await ran(at(15, 10, 30), later)).toEqual(["retrieval_eval"]);
+    reopened.close();
+  });
+
+  it("gives a slot to only one of two daemons", async () => {
+    const otherDb = new OneDb({ workspaceDir: dir });
+    const both = await Promise.all([ran(at(11, 2)), ran(at(11, 2), new SchedulerEngine(otherDb))]);
+    expect(both.flat()).toEqual(["nightly_maintenance"]);
+    otherDb.close();
+  });
+
+  it("leaves jobs alone that are off or owned elsewhere, without catching up later", async () => {
+    await engine.toggleJob("brief", false);
+    await engine.setOwner("nightly_maintenance", "external_mcp");
+    expect(await ran(at(11, 9))).toEqual([]);
+    expect(await engine.nextRuns(at(11, 9))).toEqual({
+      retrieval_eval: at(11, 10, 30).toISOString(), answer_eval: at(11, 11).toISOString(),
+    });
+
+    vi.useFakeTimers({ now: at(11, 9), toFake: ["Date"] });
+    try {
+      await engine.toggleJob("brief", true);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(await ran(at(11, 9, 1))).toEqual([]);
+    expect(await ran(at(12, 8))).toContain("brief");
+  });
+
+  it("keeps the slot open while the job is already running", async () => {
+    const manual = engine.runJobNow("brief", hub);
+    expect(await ran(at(11, 1))).not.toContain("brief");
+    await manual;
+    db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ?").run(start.toISOString());
+    const again = engine.runJobNow("nightly_maintenance", hub);
+    expect(await ran(at(11, 2))).toEqual([]);
+    await again;
+    expect(await ran(at(11, 2, 1))).toEqual(["nightly_maintenance"]);
+  });
+
+  it("never overlaps a job with itself across daemons, also at the next slot", async () => {
+    await engine.upsertJob({ ...(await engine.getJob("brief"))!, schedule: "* * * * *" });
+    for (const id of ["nightly_maintenance", "retrieval_eval", "answer_eval"]) await engine.toggleJob(id, false);
+    db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ?").run(start.toISOString());
+    const otherDb = new OneDb({ workspaceDir: dir });
+    const other = new SchedulerEngine(otherDb);
+    let resume = () => {};
+    const status = await hub.status();
+    vi.spyOn(hub, "status").mockImplementationOnce(() => new Promise((resolve) => { resume = () => resolve(status); }));
+
+    const first = ran(at(10, 12, 1));
+    await vi.waitFor(() => expect(hub.status).toHaveBeenCalled());
+    expect(await ran(at(10, 12, 2), other)).toEqual([]);
+    await expect(other.runJobNow("brief", hub)).rejects.toThrow("already running");
+    await expect(other.toggleJob("brief", false)).rejects.toThrow("already running");
+    await expect(other.setOwner("brief", "external_mcp")).rejects.toThrow("already running");
+    resume();
+    expect(await first).toEqual(["brief"]);
+    expect(await ran(at(10, 12, 2), other)).toEqual(["brief"]);
+    otherDb.close();
+  });
+
+  it("frees a job when the process running it is killed, without repeating its slot", async () => {
+    await ran(at(11, 8)); // Creates the lock files the other process takes.
+    db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ? WHERE job_id = 'brief'").run(at(12, 8).toISOString());
+    const child = spawn(process.execPath, ["--no-warnings", "-e", `
+      const { DatabaseSync } = require("node:sqlite"), { readdirSync } = require("node:fs"), dir = process.argv[1];
+      const held = readdirSync(dir).map((name) => new DatabaseSync(dir + "/" + name));
+      for (const db of held) db.exec("BEGIN IMMEDIATE");
+      console.log("locked");
+      setInterval(() => held.length, 1000);
+    `, join(dir, "locks")], { stdio: ["ignore", "pipe", "inherit"] });
+    try {
+      await once(child.stdout, "data");
+      expect(await ran(at(13, 8))).toEqual([]);
+      child.kill("SIGKILL");
+      await once(child, "exit");
+    } finally {
+      child.kill("SIGKILL");
+    }
+    expect(await ran(at(12, 9))).not.toContain("brief");
+    expect(await ran(at(13, 8))).toContain("brief");
+  });
+
+  describe("when the user changes the scheduler's settings", () => {
+    const minutes = (count: number) => new Date(Date.now() + count * 60_000);
+    let other: OneDb;
+
+    // One job for every minute, which is an hour behind. The settings are changed by another process.
+    beforeEach(async () => {
+      other = new OneDb({ workspaceDir: dir });
+      for (const id of ["nightly_maintenance", "retrieval_eval", "answer_eval"]) await engine.toggleJob(id, false);
+      await engine.upsertJob({ ...(await engine.getJob("brief"))!, schedule: "* * * * *" });
+      db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ?").run(minutes(-60).toISOString());
+    });
+
+    afterEach(() => other.close());
+
+    it("runs nothing by itself during a pause, and catches nothing up when nobody checked meanwhile", async () => {
+      updateSettings(other, { scheduler: { enabled: false } });
+      expect(await engine.nextRuns()).toEqual({});
+      expect(await ran(minutes(5))).toEqual([]);
+      expect((await engine.runJobNow("brief", hub)).status).toBe("ok");
+      db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ?").run(minutes(-60).toISOString());
+      updateSettings(other, { scheduler: { enabled: true } });
+      expect(await ran(new Date())).toEqual([]);
+      expect(await ran(minutes(2))).toEqual(["brief"]);
+    });
+
+    it.each([
+      ["another zone", () => updateSettings(other, { scheduler: { timeZone: "Asia/Kathmandu" } })],
+      ["a reset", () => {
+        updateSettings(other, { scheduler: { timeZone: "Asia/Kathmandu" } });
+        db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ?").run(minutes(-60).toISOString());
+        resetSettings(other, "scheduler");
+      }],
+    ])("catches nothing up after %s, and keeps the first time that comes after it", async (_, change) => {
+      change();
+      expect(await ran(new Date())).toEqual([]);
+      // The first check since the change, after the next time has passed.
+      expect(await ran(minutes(2))).toEqual(["brief"]);
+    });
+
+    it("leaves the cursors alone when other settings change, or nothing does", async () => {
+      updateSettings(other, { scheduler: { timeZone: "Asia/Seoul" } });
+      db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ?").run(minutes(-60).toISOString());
+      // Also the first time that a value is stored which was the default all along.
+      updateSettings(other, { scheduler: { enabled: true, timeZone: "Asia/Seoul" }, appearance: { theme: "dark" } });
+      expect(await ran(new Date())).toEqual(["brief"]);
+    });
+
+    it("starts no further job when it is paused while one runs", async () => {
+      await engine.registerJob(job({ type: "brief", schedule: "* * * * *" }));
+      db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ?").run(minutes(-60).toISOString());
+      const status = hub.status.bind(hub);
+      vi.spyOn(hub, "status").mockImplementation(() => {
+        updateSettings(other, { scheduler: { enabled: false } });
+        return status();
+      });
+      expect(await ran(minutes(1))).toEqual(["brief"]);
+    });
+  });
+
+  it("runs by the user's time zone", async () => {
+    updateSettings(db, { scheduler: { timeZone: "Asia/Seoul" } });
+    const utc = (day: number, hour: number) => new Date(Date.UTC(2030, 0, day, hour));
+    db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ?").run(utc(10, 12).toISOString());
+    expect((await engine.nextRuns(utc(10, 12))).nightly_maintenance).toBe(utc(10, 17).toISOString());
+    expect(await ran(utc(10, 16))).toEqual([]);
+    expect(await ran(utc(10, 17))).toEqual(["nightly_maintenance"]);
+    expect(await ran(utc(10, 17))).toEqual([]);
+    for (const timeZone of ["Mars/Base", "Seoul?"]) expect(() => updateSettings(db, { scheduler: { timeZone } })).toThrow("time zone");
+  });
+
+  it("goes on with the next job after one fails", async () => {
+    await engine.registerJob(job({ schedule: "0 2 * * *" }));
+    db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ?").run(start.toISOString());
+    const runs = await engine.runDue(hub, at(11, 2));
+    expect(runs.map((run) => [run.jobId, run.status])).toEqual([["nightly_maintenance", "ok"], ["extra", "error"]]);
+  });
+});
+
+describe("startScheduler", () => {
+  it("checks at once, survives an error and waits for a run when stopped", async () => {
+    let finish = () => {};
+    const runDue = vi.spyOn(engine, "runDue")
+      .mockRejectedValueOnce(new Error("disk full"))
+      .mockImplementation(() => new Promise((resolve) => { finish = () => resolve([]); }));
+    const onError = vi.fn();
+    const getHub = vi.fn(() => hub);
+    const stop = startScheduler(engine, getHub, { intervalMs: 5, onError });
+    expect(getHub).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(runDue).toHaveBeenCalledTimes(2));
+    expect(onError).toHaveBeenCalledTimes(1);
+
+    let stopped = false;
+    const stopping = stop().then(() => { stopped = true; });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect([stopped, runDue.mock.calls.length]).toEqual([false, 2]);
+    finish();
+    await stopping;
+  });
+});
+
+describe("jobs that wait for a change of the memory", () => {
+  const later = (minutes: number) => new Date(Date.now() + minutes * 60_000);
+  const ran = async (now = new Date(), on = engine, memory = hub) => (await on.runDue(memory, now)).map((run) => run.jobId);
+  const approve = async () => {
+    for (const proposal of await hub.listProposals()) {
+      if (proposal.status === "pending") await hub.commitWrite(proposal.id, "test", "user_direct");
+    }
+  };
+
+  beforeEach(async () => {
+    for (const { id } of await engine.listJobs()) await engine.toggleJob(id, false);
+    await engine.setSchedule("brief", ON_MEMORY_CHANGE);
+    await engine.toggleJob("brief", true);
+  });
+
+  it("runs once for each change and not on the first look", async () => {
+    await addPages("daily", { "05-daily/2030-01-01.md": "Before the first look" });
+    expect(await ran()).toEqual([]);
+    expect(await ran(later(60))).toEqual([]);
+    await addPages("daily", { "05-daily/2030-01-02.md": "A change" });
+    expect(await ran()).toEqual(["brief"]);
+    expect(await ran(later(60))).toEqual([]);
+    expect(await engine.nextRuns()).toEqual({});
+  });
+
+  it("waits 15 minutes between runs and does not miss the last change", async () => {
+    await ran();
+    await addPages("daily", { "05-daily/2030-01-02.md": "One" });
+    expect(await ran()).toEqual(["brief"]);
+    await addPages("daily", { "05-daily/2030-01-03.md": "Two" });
+    expect(await ran(later(10))).toEqual([]);
+    expect(await ran(later(16))).toEqual(["brief"]);
+  });
+
+  it("does not catch up on what changed while it was off or the scheduler paused", async () => {
+    await ran();
+    await engine.toggleJob("brief", false);
+    await addPages("daily", { "05-daily/2030-01-02.md": "While off" });
+    await engine.toggleJob("brief", true);
+    expect(await ran()).toEqual([]);
+    updateSettings(db, { scheduler: { enabled: false } });
+    await addPages("daily", { "05-daily/2030-01-03.md": "While paused" });
+    expect(await ran()).toEqual([]);
+    updateSettings(db, { scheduler: { enabled: true } });
+    expect(await ran()).toEqual([]);
+    await addPages("daily", { "05-daily/2030-01-04.md": "After" });
+    expect(await ran()).toEqual(["brief"]);
+  });
+
+  it("does not catch up on a pause that no check fell into, whoever paused it", async () => {
+    await ran();
+    const otherDb = new OneDb({ workspaceDir: dir });
+    try {
+      updateSettings(otherDb, { scheduler: { enabled: false } });
+      await addPages("daily", { "05-daily/2030-01-02.md": "While paused" });
+      updateSettings(otherDb, { scheduler: { enabled: true } });
+      expect(await ran()).toEqual([]);
+      updateSettings(otherDb, { scheduler: { enabled: false } });
+      await addPages("daily", { "05-daily/2030-01-03.md": "While paused again" });
+      resetSettings(otherDb, "scheduler");
+      expect(await ran()).toEqual([]);
+      await addPages("daily", { "05-daily/2030-01-04.md": "After" });
+      expect(await ran()).toEqual(["brief"]);
+    } finally {
+      otherDb.close();
+    }
+  });
+
+  it("waits while the connected folder is away and runs once for a change in it", async () => {
+    const connected = join(dir, "connected");
+    mkdirSync(connected);
+    await hub.connectExisting("llm-wiki", connected);
+    await ran();
+    renameSync(connected, connected + "-away");
+    await hub.markUnavailable("llm-wiki", connected);
+    expect(await ran(later(60))).toEqual([]);
+    expect(await engine.listRuns()).toEqual([]);
+    renameSync(connected + "-away", connected);
+    await hub.useFolder("llm-wiki", connected);
+    expect(await ran(later(60))).toEqual([]);
+    await addPages("daily", { "05-daily/2030-01-02.md": "A change" });
+    expect(await ran(later(60))).toEqual(["brief"]);
+  });
+
+  it("goes by the schedule that a job has when its turn comes", async () => {
+    await engine.registerJob(job({ id: "later", type: "brief", schedule: "* * * * *" }));
+    await ran();
+    await addPages("daily", { "05-daily/2030-01-02.md": "A change" });
+    // While "brief" runs, the user moves the next job to another time.
+    vi.spyOn(hub, "timeline").mockImplementationOnce(async () => {
+      await engine.setSchedule("later", "0 0 1 1 *");
+      return [];
+    });
+    expect(await ran(later(2))).toEqual(["brief"]);
+  });
+
+  it("runs one change once with two processes, also after a restart", async () => {
+    await ran();
+    await addPages("daily", { "05-daily/2030-01-02.md": "A change" });
+    const otherDb = new OneDb({ workspaceDir: dir });
+    const otherHub = new MemoryHub(dir);
+    await otherHub.init();
+    const other = new SchedulerEngine(otherDb);
+    try {
+      expect((await Promise.all([ran(), ran(new Date(), other, otherHub)])).flat()).toEqual(["brief"]);
+      expect(await ran(later(60), other, otherHub)).toEqual([]);
+    } finally {
+      otherDb.close();
+    }
+  });
+
+  it("skips a memory out of reach without holding up the other jobs", async () => {
+    await ran();
+    await engine.registerJob(job({ id: "timed", type: "brief", schedule: "* * * * *" }));
+    const away = vi.spyOn(hub, "status").mockRejectedValueOnce(new Error("Away"));
+    expect(await ran(later(2))).toEqual(["timed"]);
+    away.mockRestore();
+    expect(await ran(later(2))).toEqual([]);
+  });
+
+  it("does not propose highlights again after they were approved", async () => {
+    await engine.toggleJob("brief", false);
+    await engine.setSchedule("nightly_maintenance", ON_MEMORY_CHANGE);
+    await engine.toggleJob("nightly_maintenance", true);
+    await ran();
+    await addPages("daily", { "05-daily/2030-01-02.md": "- Shipped Heron" });
+    expect(await ran()).toEqual(["nightly_maintenance"]);
+    await approve();
+    const [run] = await engine.runDue(hub, later(20));
+    expect(run).toMatchObject({ status: "ok", metrics: { proposalsCreated: 0 } });
+    expect((await hub.listProposals()).filter((proposal) => proposal.status === "pending")).toEqual([]);
+    expect(await ran(later(60))).toEqual([]);
+  });
+
+  it("refuses an unknown event", async () => {
+    await expect(engine.setSchedule("brief", "@reboot")).rejects.toThrow("Invalid schedule");
+    expect((await engine.getJob("brief"))!.schedule).toBe(ON_MEMORY_CHANGE);
   });
 });

@@ -1,0 +1,179 @@
+import { randomUUID } from "node:crypto";
+import type { OneDb } from "../db/oneDb.js";
+import { getSettings } from "../settings/settings.js";
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS model_usage (
+  id TEXT PRIMARY KEY,
+  at TEXT NOT NULL,
+  model TEXT NOT NULL,
+  task TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  status TEXT NOT NULL,
+  error TEXT,
+  input_tokens INTEGER NOT NULL,
+  cached_input_tokens INTEGER NOT NULL,
+  output_tokens INTEGER NOT NULL,
+  usage_source TEXT NOT NULL,
+  cost_usd REAL,
+  duration_ms INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_model_usage_at ON model_usage(at);
+`;
+
+export interface ModelCall {
+  id: string;
+  at: string;
+  model: string;
+  task: string;
+  /** Why this model was asked. */
+  reason: string;
+  /** "stopped" means the user stopped waiting. The provider may have counted the call all the same. */
+  status: "ok" | "limit" | "error" | "stopped";
+  error?: string;
+  inputTokens: number;
+  cachedInputTokens: number;
+  outputTokens: number;
+  /** Reported by the provider, estimated from the text, or unknown, as for a call that failed. Unknown tokens are stored as 0. */
+  usageSource: "measured" | "estimated" | "unknown";
+  /** As reported by the provider. Missing when it reports none, which does not mean free. */
+  costUsd?: number;
+  durationMs: number;
+}
+
+export interface ModelUsageTotal {
+  model: string;
+  calls: number;
+  /** Calls that ended in an error or at a limit. */
+  failures: number;
+  inputTokens: number;
+  cachedInputTokens: number;
+  outputTokens: number;
+  /** How many of the calls are estimates, and how many are missing from the tokens and the cost. */
+  estimatedCalls: number;
+  unknownCalls: number;
+  /** The sum of reported costs, which can be 0. Missing when no call reported one. */
+  costUsd?: number;
+  /** Calls whose cost nobody reported, so the sum is not complete. Calls to a model on this computer are among them. */
+  callsWithoutCost: number;
+}
+
+type Row = Record<string, unknown>;
+
+const cost = (value: unknown) => (typeof value === "number" ? { costUsd: value } : {});
+
+/** Every call to a model, also one that failed or was stopped, kept in One DB. It holds no message text. */
+export class UsageLog {
+  constructor(private readonly db: OneDb) {
+    db.sqlite.exec(SCHEMA);
+  }
+
+  record(call: Omit<ModelCall, "id">): ModelCall {
+    const saved = { id: randomUUID(), ...call };
+    this.db.sqlite
+      .prepare(
+        `INSERT INTO model_usage (id, at, model, task, reason, status, error, input_tokens, cached_input_tokens,
+           output_tokens, usage_source, cost_usd, duration_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        saved.id, saved.at, saved.model, saved.task, saved.reason, saved.status, saved.error ?? null, saved.inputTokens,
+        saved.cachedInputTokens, saved.outputTokens, saved.usageSource, saved.costUsd ?? null, saved.durationMs,
+      );
+    return saved;
+  }
+
+  /** Newest first. */
+  list(limit = 50): ModelCall[] {
+    return this.db.sqlite.prepare("SELECT * FROM model_usage ORDER BY rowid DESC LIMIT ?").all(limit).map((row: Row) => ({
+      id: row.id as string,
+      at: row.at as string,
+      model: row.model as string,
+      task: row.task as string,
+      reason: row.reason as string,
+      status: row.status as ModelCall["status"],
+      ...(row.error !== null && { error: row.error as string }),
+      inputTokens: row.input_tokens as number,
+      cachedInputTokens: row.cached_input_tokens as number,
+      outputTokens: row.output_tokens as number,
+      usageSource: row.usage_source as ModelCall["usageSource"],
+      ...cost(row.cost_usd),
+      durationMs: row.duration_ms as number,
+    }));
+  }
+
+  /** From `since` up to and including `until`. */
+  totals(since: Date, until = new Date()): ModelUsageTotal[] {
+    return this.sum("model", "calls DESC, model", since, until).map(({ day: _, ...total }) => total);
+  }
+
+  /** The same for each local day, oldest first. Days without a call are left out. */
+  daily(since: Date, until = new Date()): (ModelUsageTotal & { date: string })[] {
+    return this.sum("day, model", "day, calls DESC, model", since, until).map(({ day, ...total }) => ({ date: day, ...total }));
+  }
+
+  private sum(group: string, order: string, since: Date, until: Date) {
+    return this.db.sqlite
+      .prepare(
+        `SELECT model, date(at, 'localtime') day, COUNT(*) calls, SUM(status IN ('error', 'limit')) failures, SUM(input_tokens) input, SUM(cached_input_tokens) cached,
+           SUM(output_tokens) output, SUM(usage_source = 'estimated') estimated, SUM(usage_source = 'unknown') unknown,
+           SUM(cost_usd) cost, SUM(cost_usd IS NULL) without_cost
+         FROM model_usage WHERE at >= ? AND at <= ? GROUP BY ${group} ORDER BY ${order}`,
+      )
+      .all(since.toISOString(), until.toISOString())
+      .map((row: Row) => ({
+        day: row.day as string,
+        model: row.model as string,
+        calls: row.calls as number,
+        failures: row.failures as number,
+        inputTokens: row.input as number,
+        cachedInputTokens: row.cached as number,
+        outputTokens: row.output as number,
+        estimatedCalls: row.estimated as number,
+        unknownCalls: row.unknown as number,
+        ...cost(row.cost),
+        callsWithoutCost: row.without_cost as number,
+      }));
+  }
+
+  /** The last time a model answered or said that its limit is used up. */
+  lastOutcome(model: string): Pick<ModelCall, "at" | "status"> | undefined {
+    const row = this.db.sqlite
+      .prepare("SELECT at, status FROM model_usage WHERE model = ? AND status IN ('ok', 'limit') ORDER BY rowid DESC LIMIT 1").get(model);
+    return row && { at: row.at as string, status: row.status as ModelCall["status"] };
+  }
+}
+
+export interface BudgetStatus {
+  /** 0 means that there is no limit. */
+  limitUsd: number;
+  /** What providers reported since `since`. */
+  spentUsd: number;
+  /** Calls since then whose cost nobody reported, so `spentUsd` is not complete. */
+  callsWithoutCost: number;
+  since: string;
+  resetsAt: string;
+  /** The user's warning mark is reached. */
+  warning: boolean;
+  usedUp: boolean;
+}
+
+/** The budget runs from the user's reset day to the next one. A month that is too short resets on its last day. */
+export function budgetStatus(db: OneDb, now = new Date()): BudgetStatus {
+  const { models, usage } = getSettings(db);
+  const reset = (month: number) => {
+    const lastDay = new Date(now.getFullYear(), month + 1, 0).getDate();
+    return new Date(now.getFullYear(), month, Math.min(usage.resetDayOfMonth, lastDay));
+  };
+  const month = now.getMonth() - (now < reset(now.getMonth()) ? 1 : 0);
+  const since = reset(month);
+  // Calls after `now`, such as from before the clock was set back, belong to no budget yet.
+  const totals = new UsageLog(db).totals(since, now);
+  const spentUsd = totals.reduce((sum, { costUsd = 0 }) => sum + costUsd, 0);
+  const limitUsd = models.monthlyBudgetUsd;
+  return {
+    limitUsd, spentUsd, callsWithoutCost: totals.reduce((sum, total) => sum + total.callsWithoutCost, 0),
+    since: since.toISOString(), resetsAt: reset(month + 1).toISOString(),
+    warning: limitUsd > 0 && spentUsd >= (limitUsd * usage.quotaWarningThresholdPct) / 100,
+    usedUp: limitUsd > 0 && spentUsd >= limitUsd,
+  };
+}

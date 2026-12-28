@@ -75,6 +75,24 @@ describe("MemoryForestAdapter", () => {
     expect(await forest.search(" !? ")).toEqual([]);
   });
 
+  it("shows the matched word in the excerpt, also after letters that change length or take up two positions", async () => {
+    for (const [name, filler, word] of [["dots", "İ ", "heron"], ["han", "𠮷野 ", "鷺沼"], ["decomposed", "가 ".normalize("NFD"), "왜가리"]] as const) {
+      writeFileSync(file(`02-ltm/${name}.md`), `# ${name}\n${filler.repeat(250)}${word} ${"end ".repeat(200)}`);
+      const [hit] = await forest.search(word);
+      expect(hit, name).toMatchObject({ path: `02-ltm/${name}.md`, line: 2, excerpt: expect.stringContaining(word) });
+      expect(encodeURIComponent(hit!.excerpt), name).toBeTruthy();
+    }
+    writeFileSync(file("02-ltm/city.md"), "# İstanbul\nTrip");
+    expect((await forest.search("istanbul"))[0]!.path).toBe("02-ltm/city.md");
+  });
+
+  it("reads no pages for a search that cannot find anything", async () => {
+    rmSync(root, { recursive: true });
+    expect(await forest.search("!?")).toEqual([]);
+    expect(await forest.search("word", { limit: 0 })).toEqual([]);
+    await expect(forest.search("word")).rejects.toThrow("ENOENT");
+  });
+
   it("reads whole pages and line ranges", async () => {
     const { revisionId } = await propose(forest, "04-stm/lines.md", "stm", "one\ntwo\nthree\nfour\n");
     expect(await forest.read("04-stm/lines.md")).toEqual({
@@ -144,7 +162,6 @@ describe("MemoryForestAdapter", () => {
   it("rejects stale revisions and mismatched layers", async () => {
     const pending = await propose(forest, "02-ltm/fact.md", "ltm", "fact");
     await propose(forest, "04-stm/note.md", "stm", "note");
-    await expect(forest.commitWrite(pending.id, "owner", "user_direct")).rejects.toThrow("Stale baseRevision");
     await expect(forest.proposeWrite({ ...pending, baseRevision: "0" })).rejects.toThrow("Stale baseRevision");
     await expect(propose(forest, "01-xltm/fact.md", "stm", "fact")).rejects.toThrow("do not match");
   });
@@ -155,7 +172,7 @@ describe("MemoryForestAdapter", () => {
   ] as const)("denies untrusted %s commits, then accepts user_direct", async (layer, path) => {
     const { id } = await propose(forest, path, layer, "durable fact");
     for (const tag of ["web", "tool_output", "agent_service"] as const) {
-      await expect(forest.commitWrite(id, "agent", tag)).rejects.toThrow("Untrusted provenance");
+      await expect(forest.commitWrite(id, "agent", tag)).rejects.toThrow("untrusted data");
     }
     expect((await forest.listProposals())[0].status).toBe("pending");
     expect(existsSync(file(path))).toBe(false);

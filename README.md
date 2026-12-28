@@ -35,6 +35,7 @@ Built as a public product from day one with zero hardcoded personal paths.
 - **Pluggable Memory Behind One Contract**:
   - **Memory Forest** (default): Automatic hierarchical Markdown (`01-xltm` through `05-daily`) hidden behind the UI, with owner approval queues for upper-layer writes.
   - **LLM Wiki**: Karpathy-style interlinked Markdown wiki (`index.md`, `entities/`, `topics/`, `log.md`) with automatic index & log maintenance.
+  - **Your own**: a [memory plugin](docs/memory-plugins.md) of one short file.
   - Connect existing directories, start fresh, or migrate cleanly between Memory Forest and LLM Wiki.
 - **Reprise Absorption**: Migrate existing Reprise SQLite or JSONL exports directly into Solum's One-DB and active memory search index (tagged as `ocr` provenance and filtered by `Exclude App` rules). Built-in capture controller interface included.
 - **Unified Scheduler + Nightly & Evals**: Enforces one executor owner per job, detects schedule overlaps, and ships with first-class `nightly_maintenance`, `retrieval_eval` (Top-1 / Top-3 / Hit@5), and `answer_eval` jobs.
@@ -105,8 +106,11 @@ pnpm test
 ## Documentation
 
 - [Product Design](docs/design.md)
+- [Design System](docs/design-system.md)
 - [Engineering Blueprint](docs/blueprint.md)
 - [Architecture & Owner Decisions](docs/decisions.md)
+- [Memory Plugins](docs/memory-plugins.md)
+- [Security Boundaries](docs/security.md)
 
 ## License
 

@@ -1,0 +1,227 @@
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { OneDb } from "../db/oneDb.js";
+import { SchedulerEngine } from "../scheduler/scheduler.js";
+import type { ForestRunner } from "./agentForest.js";
+import { MemoryHub } from "./memoryHub.js";
+
+const pages = {
+  "01 xltm/XLTM.md": "# Root\n",
+  "04 stm/studio/kiln/settings.md": "# Limits\n\n- Glaze loads: cone 5\n",
+  "05 daily/2042-05-14.md": "# 2042-05-14\n",
+  "06 istm/kiln-bot/2042-05-14.jsonl": "{}\n",
+};
+
+// Shapes as printed by `forest --json` 1.0.0b6.
+const answers: Record<string, unknown> = {
+  agents: { agents: [{ id: "hub" }, { id: "kiln-bot" }] },
+  search: {
+    ok: true,
+    results: [
+      {
+        path: "04 stm/studio/kiln/settings.md",
+        sections: [
+          { kind: "head", lines: [9, 11], text: "\n# Limits\n", why: [] },
+          { kind: "section", lines: [12, 15], text: "## Now\n\n- Glaze loads: cone 5\n", why: [] },
+          { kind: "section", lines: [27, 27], text: "- Glaze loads: was cone 6", status: "superseded", why: [] },
+        ],
+      },
+      { path: "06 istm/kiln-bot/2042-05-14.jsonl", sections: [{ lines: [1, 1], text: "glaze loads raw turn" }] },
+      {
+        path: "03 mtm/studio/kiln.md",
+        sections: [{ lines: [40, 40], text: "- Glaze loads: was cone 6", status: "superseded" }],
+      },
+    ],
+  },
+  read: {
+    ok: true,
+    results: [
+      { path: "04 stm/studio/kiln/settings.md", sections: [{ lines: [1, 3], text: "# Limits\n\n- Glaze loads: cone 5\n" }] },
+      { path: "03 mtm/studio/kiln.md", sections: [{ lines: [18, 21], text: "## Rules\n" }] },
+    ],
+  },
+  timeline: {
+    ok: true,
+    results: [
+      {
+        path: "05 daily/2042-05-14.md",
+        sections: [{ text: "<!-- block: hub 2042-05-14T09:15 -->\n\n## 09:15 hub\n\nLimit changed", why: [] }],
+      },
+      {
+        path: "04 stm/studio/kiln/settings.md",
+        sections: [{
+          text: "## Timeline\n\n- [superseded 2042-05-14] 2042-03-01 UTC — cone 6\n- 2042-05-14 09:15 UTC — cone 5",
+          why: [],
+        }],
+      },
+      { path: "06 istm/kiln-bot/2042-05-14.jsonl", sections: [{ text: "raw 2042-05-14", why: [] }] },
+    ],
+  },
+};
+
+let dir: string;
+let forest: string;
+let hub: MemoryHub;
+let run: ReturnType<typeof vi.fn<ForestRunner>>;
+
+const tree = (root: string) => readdirSync(root, { recursive: true }).map(String).sort();
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), "solum-forest-"));
+  forest = join(dir, "forest");
+  for (const [path, text] of Object.entries(pages)) {
+    mkdirSync(join(forest, path, ".."), { recursive: true });
+    writeFileSync(join(forest, path), text);
+  }
+  hub = new MemoryHub(join(dir, "workspace"));
+  await hub.init();
+  run = vi.fn<ForestRunner>(async (args) => answers[args[0]!]);
+});
+
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+const connect = (reader?: string) => hub.connectExisting("memory-forest", forest, { run, reader });
+
+describe("connecting an Agent Memory Forest", () => {
+  it("finds its pages and writes nothing into it", async () => {
+    const before = tree(forest);
+    expect(await connect()).toMatchObject({ kind: "memory-forest", rootDir: forest, fileCount: 3, readOnly: true });
+    await hub.search("glaze");
+    await hub.timeline();
+    expect(tree(forest)).toEqual(before);
+  });
+
+  it("asks as the given reader, and as nobody by default", async () => {
+    await connect();
+    await hub.search("glaze");
+    expect(run.mock.lastCall![0].join(" ")).not.toContain("--as");
+    await connect("kiln-bot");
+    await hub.search("glaze");
+    expect(run.mock.lastCall![0]).toContain("--as=kiln-bot");
+  });
+
+  it("rejects an unknown reader and keeps the previous memory", async () => {
+    const previous = hub.rootDir;
+    await expect(connect("kiln-bto")).rejects.toThrow(/no agent "kiln-bto".*hub, kiln-bot/);
+    expect(hub.rootDir).toBe(previous);
+  });
+
+  it("passes the query as text, never as an option", async () => {
+    await connect();
+    await hub.search("--root=/elsewhere");
+    expect(run.mock.lastCall![0].slice(-2)).toEqual(["--", "--root=/elsewhere"]);
+  });
+
+  it("shows current text first, marks superseded text and leaves raw lanes out", async () => {
+    await connect();
+    const hits = await hub.search("glaze loads");
+    expect(hits).toMatchObject([
+      { path: "04 stm/studio/kiln/settings.md", layer: "stm", line: 14, excerpt: "- Glaze loads: cone 5" },
+      { path: "03 mtm/studio/kiln.md", layer: "mtm", line: 40, excerpt: "[superseded] - Glaze loads: was cone 6" },
+    ]);
+    expect(await hub.search("glaze loads", { layer: "mtm" })).toHaveLength(1);
+    expect(await hub.search("glaze loads", { limit: 1 })).toHaveLength(1);
+  });
+
+  describe("when the forest leaves superseded lines out of a section", () => {
+    const path = "04 stm/studio/kiln/settings.md";
+    const search = (text: string, page: string) => {
+      run.mockImplementation(async ([command]) => {
+        if (command === "agents") return answers.agents;
+        if (command === "read") return { results: [{ path, sections: [{ lines: [1, 7], text: page }] }] };
+        return { results: [{ path, sections: [{ lines: [3, 7], text }] }] };
+      });
+      return hub.search("cone");
+    };
+    const heading = "# Limits\n\n## Timeline\n\n";
+
+    it("cites the line that holds the excerpt", async () => {
+      await connect();
+      const current = "- 2042-05-14 UTC — cone 5";
+      const page = heading + "- [superseded 2042-05-14] 2042-03-01 UTC — cone 6\n" + current + "\n";
+      expect(await search("## Timeline\n\n" + current + "\n", page)).toMatchObject([{ line: 6, excerpt: current }]);
+    });
+
+    it("cites the section when the line is ambiguous or gone", async () => {
+      await connect();
+      expect(await search("## Timeline\n\n- cone 5\n", heading + "- cone 5\n- cone 5\n")).toMatchObject([{ line: 3 }]);
+      expect(await search("## Timeline\n\n- cone 5\n", heading + "- moved\n\n")).toMatchObject([{ line: 3 }]);
+    });
+  });
+
+  it("shows text rather than an equally matching heading", async () => {
+    await connect();
+    run.mockResolvedValue({
+      results: [{ path: "03 mtm/studio/kiln.md", sections: [{ lines: [4, 7], text: "# Kiln\n\nThe kiln is electric.\n" }] }],
+    });
+    expect(await hub.search("kiln")).toMatchObject([{ line: 6, excerpt: "The kiln is electric." }]);
+  });
+
+  it("reads a page and a range of its lines", async () => {
+    await connect();
+    const path = "04 stm/studio/kiln/settings.md";
+    expect(await hub.read(path)).toMatchObject({ content: "# Limits\n\n- Glaze loads: cone 5\n", totalLines: 3 });
+    expect((await hub.read(path, 3, 3)).content).toBe("- Glaze loads: cone 5");
+    await expect(hub.read("06 istm/kiln-bot/2042-05-14.jsonl")).rejects.toThrow(/Invalid memory page/);
+  });
+
+  it("dates each timeline line by itself, not by when it was superseded", async () => {
+    await connect();
+    expect((await hub.timeline()).map(({ date, layer }) => [date, layer])).toEqual([
+      ["2042-03-01", "stm"],
+      ["2042-05-14", "daily"],
+      ["2042-05-14", "stm"],
+    ]);
+    expect(await hub.timeline({ since: "2042-05-01T00:00:00Z" })).toHaveLength(2);
+    expect(run.mock.lastCall![0].at(-1)).toBe("2042-05-01..9999-12-30");
+    expect(await hub.timeline({ subject: "Settings" })).toHaveLength(2);
+  });
+
+  it("refuses every write", async () => {
+    await connect();
+    const write = { path: "04 stm/a.md", content: "x", baseRevision: "", authorModel: "m", evidenceRefs: [] };
+    await expect(hub.proposeWrite({ ...write, layer: "stm", provenance: "user_direct" })).rejects.toThrow(/read-only/);
+    await expect(hub.commitWrite("id", "owner", "user_direct")).rejects.toThrow(/read-only/);
+    await expect(hub.rollback("id", "owner", "user_direct")).rejects.toThrow(/read-only/);
+    await expect(hub.migrate("llm-wiki", "memory-forest", "owner")).rejects.toThrow(/read-only/);
+  });
+
+  it("leaves nightly maintenance to the forest", async () => {
+    await connect();
+    const db = new OneDb({ workspaceDir: dir });
+    const scheduler = new SchedulerEngine(db);
+    await scheduler.init();
+    for (const id of ["nightly_maintenance", "retrieval_eval", "answer_eval"]) {
+      expect(await scheduler.runJobNow(id, hub)).toMatchObject({ status: "ok", summary: expect.stringContaining("Skipped") });
+    }
+    expect(await scheduler.runJobNow("brief", hub)).toMatchObject({ status: "ok", metrics: { fileCount: 3 } });
+    db.close();
+  });
+
+  it("is not opened as an LLM Wiki", async () => {
+    const before = tree(forest);
+    await expect(hub.connectExisting("llm-wiki", forest, { run })).rejects.toThrow(/Agent Memory Forest/);
+    expect(tree(forest)).toEqual(before);
+  });
+});
+
+describe("connecting other folders", () => {
+  it.each(["memory-forest", "llm-wiki"] as const)("leaves an unrelated or missing folder untouched (%s)", async (kind) => {
+    const other = join(dir, "photos");
+    await expect(hub.connectExisting(kind, other)).rejects.toThrow();
+    mkdirSync(other);
+    writeFileSync(join(other, "a.jpg"), "");
+    await expect(hub.connectExisting(kind, other)).rejects.toThrow(/holds other files/);
+    expect(tree(other)).toEqual(["a.jpg"]);
+  });
+
+  it.each(["memory-forest", "llm-wiki"] as const)("still connects Solum's own layout and an empty folder (%s)", async (kind) => {
+    const other = new MemoryHub(join(dir, "other"));
+    await other.init();
+    expect(await hub.connectExisting(kind, join(dir, "other", kind))).toMatchObject({ kind });
+    mkdirSync(join(dir, "empty"));
+    expect((await hub.connectExisting(kind, join(dir, "empty"))).readOnly).toBeUndefined();
+  });
+});
