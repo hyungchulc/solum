@@ -134,7 +134,7 @@ describe("SQLite migration", () => {
       properties: { sourceId: "moments:screen-1", appName: "Editor", bundleId: "example.editor" },
     });
     expect(records.find(r => r.title === "Standup")).toMatchObject({
-      body: "Discussed tests", provenance: "ocr", startAt: "2030-01-02T03:04:06.500Z",
+      body: "## Transcript\n\n- Discussed tests", type: "event", provenance: "ocr", startAt: "2030-01-02T03:04:06.500Z",
     });
     expect(await run()).toMatchObject({ imported: 0, indexedInMemory: 0, errors: [] });
     expect(onMemoryIndex).toHaveBeenCalledTimes(2);
@@ -152,7 +152,7 @@ describe("SQLite migration", () => {
     source.close();
     expect(await run()).toMatchObject({ imported: 0, updated: 2, indexedInMemory: 2, errors: [] });
     expect(db.listRecords().map(r => r.id).sort()).toEqual(ids);
-    expect(db.listRecords().map(r => r.body).sort()).toEqual(["new OCR", "new transcript"]);
+    expect(db.listRecords().map(r => r.body).sort()).toEqual(["## Transcript\n\n- new transcript", "new OCR"]);
     expect(await run()).toMatchObject({ imported: 0, indexedInMemory: 0, errors: [] });
     expect(onMemoryIndex).toHaveBeenCalledTimes(4);
   });
