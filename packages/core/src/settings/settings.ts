@@ -21,7 +21,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     monthlyBudgetUsd: 0, autoFallbackOnRateLimit: true, tokenLimits: {},
   },
   memory: {
-    activeSystem: "memory-forest", autoIndexCaptures: true, requireApprovalForUpperLayers: true, defaultSearchLimit: 20, timelineWindowDays: 30,
+    activeSystem: "memory-forest", autoIndexCaptures: true, defaultSearchLimit: 20, timelineWindowDays: 30,
     retrievalMode: "hybrid", keywordWeight: 60, vectorWeight: 40, hierarchyWeight: 20, rerank: true, embeddingModel: "",
   },
   connections: {
@@ -30,13 +30,13 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
   },
   scheduler: { enabled: true, timeZone: "", evalAlertPct: 0 },
   privacy: {
-    gateStrictness: "strict", flagSuspiciousDirectives: true, auditAllDecisions: true,
+    gateStrictness: "standard", flagSuspiciousDirectives: true,
     excludeApps: DEFAULT_EXCLUSION_RULES.excludeApps,
     excludeNotificationApps: DEFAULT_EXCLUSION_RULES.excludeNotifications.apps,
     excludeNotificationKeywords: DEFAULT_EXCLUSION_RULES.excludeNotifications.keywords,
   },
-  usage: { trackUsage: true, showCompactIndicator: true, showEstimatedBadges: true, quotaWarningThresholdPct: 80, resetDayOfMonth: 1 },
-  advanced: { daemonPort: 47821, logLevel: "info", dataRetentionDays: 0, trashRetentionDays: 0, developerMode: false },
+  usage: { showCompactIndicator: true, showEstimatedBadges: true, quotaWarningThresholdPct: 80, resetDayOfMonth: 1 },
+  advanced: { dataRetentionDays: 0, trashRetentionDays: 0 },
 };
 
 export const SETTINGS_SECTIONS = Object.keys(DEFAULT_SOLUM_SETTINGS) as SettingsSection[];
@@ -48,11 +48,8 @@ export const SETTINGS_SECTIONS = Object.keys(DEFAULT_SOLUM_SETTINGS) as Settings
 export const STAGED_SETTINGS: ReadonlySet<string> = new Set([
   "general.launchAtLogin", "general.globalShortcut", "general.quickCaptureShortcut",
   "models.openaiAuthMode",
-  "memory.requireApprovalForUpperLayers", "memory.timelineWindowDays",
+  "memory.timelineWindowDays",
   "connections.tailscaleBridgeEnabled",
-  "privacy.gateStrictness", "privacy.flagSuspiciousDirectives", "privacy.auditAllDecisions",
-  "usage.trackUsage",
-  "advanced.daemonPort", "advanced.logLevel", "advanced.developerMode",
 ]);
 
 /** Outside agents may change how Solum looks. Everything else can affect privacy, trust or cost. */
@@ -69,7 +66,6 @@ const CHOICES: Record<string, readonly string[]> = {
   "models.openaiAuthMode": ["codex-cli", "chatgpt-oauth"],
   "models.reasoningEffort": ["auto", "low", "medium", "high"],
   "privacy.gateStrictness": ["strict", "standard"],
-  "advanced.logLevel": ["error", "warn", "info", "debug"],
 };
 
 /** Inclusive. All are whole numbers except the budget. */
@@ -86,7 +82,6 @@ export const SETTING_RANGES: Record<string, readonly [min: number, max: number]>
   "usage.quotaWarningThresholdPct": [1, 100],
   "usage.resetDayOfMonth": [1, 31],
   "scheduler.evalAlertPct": [0, 100],
-  "advanced.daemonPort": [1, 65_535],
   "advanced.dataRetentionDays": [0, 36_500],
   "advanced.trashRetentionDays": [0, 36_500],
 };

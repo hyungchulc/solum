@@ -54,7 +54,7 @@ describe("settings", () => {
   it.each([
     [null], [[]], ["dark"], [{ appearance: null }], [{ appearance: { theme: "sepia" } }], [{ general: { language: "" } }],
     [{ models: { defaultProvider: " " } }], [{ models: { accessToken: "not-a-real-token" } }], [{ models: { taskOverrides: { other: "codex" } } }],
-    [{ models: { monthlyBudgetUsd: -1 } }], [{ models: { monthlyBudgetUsd: NaN } }], [{ advanced: { daemonPort: 47821.5 } }],
+    [{ models: { monthlyBudgetUsd: -1 } }], [{ models: { monthlyBudgetUsd: NaN } }], [{ advanced: { dataRetentionDays: 1.5 } }], [{ advanced: { daemonPort: 1 } }], [{ privacy: { gateStrictness: "off" } }],
     [{ connections: { captureIntervalSec: 0 } }], [{ connections: { repriseCaptureEnabled: "true" } }], [{ privacy: { excludeApps: "Notes" } }],
     [{ privacy: { excludeApps: [3] } }], [{ constructor: {} }], [JSON.parse('{"__proto__":{"theme":"dark"}}')],
   ])("refuses %j", (raw) => {
@@ -64,7 +64,7 @@ describe("settings", () => {
   });
 
   it("refuses the whole change when nothing obeys one of the settings yet", () => {
-    expect(() => updateSettings(db, { appearance: { theme: "dark" }, privacy: { gateStrictness: "standard" } })).toThrow("privacy.gateStrictness cannot be changed yet");
+    expect(() => updateSettings(db, { appearance: { theme: "dark" }, memory: { timelineWindowDays: 3 } })).toThrow("memory.timelineWindowDays cannot be changed yet");
     expect(getSettings(db)).toEqual(defaults);
     const all = settingPaths(defaults);
     expect([...STAGED_SETTINGS].filter((path) => !all.includes(path))).toEqual([]);
