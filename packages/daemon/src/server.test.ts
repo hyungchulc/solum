@@ -591,6 +591,7 @@ describe("settings", () => {
 
   it("adds, follows and removes a memory plugin, for the user alone", async () => {
     const dirPath = await mkdtemp(path.join(os.tmpdir(), "solum-plugin-"));
+    const moved = await mkdtemp(path.join(os.tmpdir(), "solum-plugin-"));
     const example = path.resolve(import.meta.dirname, "../../../examples/memory-plugin");
     const other = await createSolumContext({ workspaceDir, port: 0 });
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -604,6 +605,17 @@ describe("settings", () => {
       await cp(example, dirPath, { recursive: true });
       expect(await ok("POST", "/api/memory/plugins", { dirPath })).toMatchObject({ kind, status: { name: "One file", fileCount: 0 } });
       expect((await ok("GET", "/api/memory/plugins")).plugins).toEqual([{ kind, dirPath }]);
+      const shown = async () => (await ok("GET", "/api/bootstrap")).memoryStatuses.find((status: { kind: string }) => status.kind === kind);
+      expect((await shown()).pluginDir).toBe(dirPath);
+      expect(await ok("POST", "/api/memory/plugins", { dirPath, reload: kind })).toMatchObject({ kind });
+      // Another client loads the same plugin from another folder, so the first folder is not run again.
+      await cp(example, moved, { recursive: true });
+      await ok("POST", "/api/memory/plugins", { dirPath: moved });
+      expect((await shown()).pluginDir).toBe(moved);
+      expect(await call("POST", "/api/memory/plugins", { dirPath, reload: kind })).toMatchObject({ status: 409, data: { error: expect.stringContaining("Nothing was run") } });
+      expect((await call("POST", "/api/memory/plugins", { dirPath: moved, reload: "custom:else" })).status).toBe(409);
+      expect((await shown()).pluginDir).toBe(moved);
+      await ok("POST", "/api/memory/plugins", { dirPath });
       await ok("POST", "/api/memory/migrate", { from: "memory-forest", to: kind });
       await ok("PATCH", "/api/settings", { memory: { activeSystem: kind } });
       expect((await call("DELETE", "/api/memory/plugins/one-file")).status).toBe(409);
@@ -628,11 +640,11 @@ describe("settings", () => {
       await ok("DELETE", "/api/memory/plugins/one-file");
       expect((await ok("GET", "/api/memory/status")).statuses.map((status: { kind: string }) => status.kind)).toEqual(["memory-forest", "llm-wiki"]);
       expect((await call("DELETE", "/api/memory/plugins/one-file")).status).toBe(404);
-      expect(ctx.db.listAudit().filter(({ target }) => target.includes("memory plugin one-file"))).toHaveLength(4);
+      expect(ctx.db.listAudit().filter(({ target }) => target.includes("memory plugin one-file"))).toHaveLength(7);
     } finally {
       log.mockRestore();
       other.db.close();
-      await rm(dirPath, { recursive: true, force: true });
+      for (const dir of [dirPath, moved]) await rm(dir, { recursive: true, force: true });
     }
   });
 

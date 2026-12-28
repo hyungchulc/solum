@@ -203,10 +203,13 @@ const listDashboards = ({ db }: SolumContext) => {
   return { dashboards, evaluated: dashboards.map(({ id }) => db.evaluateDashboard(id)!) };
 };
 
-const memoryStatus = async ({ memoryHub, vectors }: SolumContext) => ({
+const memoryStatus = async ({ db, memoryHub, vectors }: SolumContext) => ({
   vectors: vectors.status(),
   active: memoryHub.activeKind,
-  statuses: await Promise.all(memoryHub.kinds.map((kind) => memoryHub.getAdapter(kind).status())),
+  statuses: await Promise.all(memoryHub.kinds.map(async (kind) => {
+    const status = await memoryHub.getAdapter(kind).status();
+    return isPluginKind(kind) ? { ...status, pluginDir: storedPlugins(db)[kind.slice("custom:".length)] } : status;
+  })),
   // A failing plugin says so in its status. The user still needs the rest of the app to switch away from it.
   proposals: await memoryHub.listProposals().catch((error) => {
     if (isPluginKind(memoryHub.activeKind)) return [];
@@ -476,6 +479,11 @@ async function addPlugin({ ctx, body }: RouteCall) {
   const dirPath = reqString(body, "dirPath");
   await requireDirectory(dirPath);
   const { id } = await readManifest(dirPath);
+  const reload = optString(body, "reload");
+  // The user agreed to the code in the folder that they saw, for the plugin that they saw.
+  if (reload !== undefined && (reload !== `custom:${id}` || storedPlugins(ctx.db)[id] !== dirPath)) {
+    throw new HttpError(409, "Nothing was run. This plugin or its folder has changed since you saw it. Check the folder and try again.");
+  }
   authorizeUserAction(ctx, "settings_change", `memory plugin ${id} in ${dirPath}`);
   // Whatever the plugin's code throws is for the user to see, not an error of Solum.
   const kind = await ctx.memoryHub.usePlugin(dirPath).catch((error: Error) => {

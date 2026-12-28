@@ -411,6 +411,7 @@ export const ko = {
   "Connect": "연결",
   "Migration copies the pages of {name} and leaves it active.": "{name}의 페이지를 복사하며, 사용 중인 메모리는 바뀌지 않습니다.",
   "Copy to": "복사할 곳",
+  "Choose a memory": "기억 고르기",
   "Pages copied to {name}: {count}.": "{name}에 복사한 페이지: {count}개.",
   "Copying…": "복사 중…",
   "Copy pages": "페이지 복사",

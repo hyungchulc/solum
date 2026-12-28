@@ -41,7 +41,7 @@ This tries your store with an empty temporary folder as `dataDir` and lists what
 
 | Request | What it does |
 |---|---|
-| `POST /api/memory/plugins` with `{ "dirPath": "/path/to/your/plugin" }` | Adds it. Send it again after you change the main file, and restart agents that are connected |
+| `POST /api/memory/plugins` with `{ "dirPath": "/path/to/your/plugin" }` | Adds it. Send it again after you change the main file, and restart agents that are connected. With `"reload": "custom:your-id"` it only loads that plugin again, and refuses if it now comes from another folder |
 | `POST /api/memory/switch` with `{ "kind": "custom:your-id" }` | Makes it the active memory |
 | `POST /api/memory/migrate` with `{ "from": "memory-forest", "to": "custom:your-id" }` | Copies pages into it |
 | `DELETE /api/memory/plugins/your-id` | Removes it from Solum. Its data stays |

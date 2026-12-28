@@ -127,9 +127,8 @@ export const api = {
   },
   switchMemory:(kind:MemorySystemKind) => post<MemorySelection>('memory/switch',{kind}),
   connect:(kind:MemorySystemKind,dirPath:string) => post<MemorySelection>('memory/connect',{kind,dirPath}),
-  memoryPlugins:() => request<{plugins:{kind:MemorySystemKind;dirPath:string}[]}>('memory/plugins'),
-  /** Runs the code of the plugin. For one that was added before, it loads its files again. */
-  addMemoryPlugin:(dirPath:string) => post<{kind:MemorySystemKind;status:MemoryAdapterStatus}>('memory/plugins',{dirPath}),
+  /** Runs the code of the plugin. `reload` names one that was added before, and solumd refuses if it now comes from another folder. */
+  addMemoryPlugin:(dirPath:string,reload?:MemorySystemKind) => post<{kind:MemorySystemKind;status:MemoryAdapterStatus}>('memory/plugins',{dirPath,reload}),
   removeMemoryPlugin:(kind:MemorySystemKind) => request<{removed:string}>('memory/plugins/'+id(kind.replace('custom:','')),'DELETE'),
   migrate:(from:MemorySystemKind,to:MemorySystemKind) =>
     post<{migrated:number;from:MemorySystemKind;to:MemorySystemKind}>('memory/migrate',{from,to}),

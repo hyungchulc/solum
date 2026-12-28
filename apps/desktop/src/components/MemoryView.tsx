@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ArrowRightLeft, BookOpen, Check, FolderOpen, Plug, RefreshCw, Search, Trash2, Trees, X } from 'lucide-react'
 import { api, type MemoryHitScores, type MemorySearchHit, type MemorySystemKind } from '../api'
 import { useI18n, type MessageKey } from '../i18n'
@@ -87,25 +87,23 @@ export function MemoryView({data,refresh}:ViewProps) {
   const current = memoryStatuses.find(s=>s.kind===active)
   const names = Object.fromEntries(memoryStatuses.map(({kind,name})=>[kind,name??memoryNames[kind]])) as Record<MemorySystemKind,string>
   const nameOf = (kind:MemorySystemKind) => names[kind]??memoryNames[kind]
-  const targets = memoryStatuses.filter(({kind,readOnly,problem})=>kind!==active&&!readOnly&&!problem).map(({kind})=>kind)
+  // solumd copies neither from nor to a memory that is out of reach.
+  const targets = current?.unavailableDir||current?.problem ? [] :
+    memoryStatuses.filter(({kind,readOnly,problem,unavailableDir})=>kind!==active&&!readOnly&&!problem&&!unavailableDir).map(({kind})=>kind)
   const [picked,setPicked] = useState<MemorySystemKind>()
-  const destination = picked&&targets.includes(picked) ? picked : targets[0]
+  // Once the picked one is gone, the user picks again. Another one never takes its place.
+  const destination = picked ? targets.find(kind=>kind===picked) : targets.length===1 ? targets[0] : undefined
   const pending = memoryProposals.filter(p=>p.status==='pending' && p.system===active)
   const [message,setMessage] = useState('')
-  const [plugins,setPlugins] = useState<Partial<Record<MemorySystemKind,string>>>({})
   const [removing,setRemoving] = useState<MemorySystemKind>()
   const {busy,error,run} = useAction(refresh)
   const act = (key:string,action:()=>Promise<string|void>) => run(key,async()=>{setMessage('');setMessage(await action()??'')})
-  const loadPlugins = useCallback(async()=>{
-    // Without the list, the cards only lack the folder.
-    const {plugins:list} = await api.memoryPlugins().catch(()=>({plugins:[]}))
-    setPlugins(Object.fromEntries(list.map(({kind,dirPath})=>[kind,dirPath])))
-  },[])
-  const some = memoryStatuses.some(({kind})=>isPlugin(kind))
-  useEffect(()=>{ if (some) void loadPlugins() },[some,loadPlugins])
-  const addPlugin = (dirPath:string) => act('plugin',async()=>{
-    const {kind,status} = await api.addMemoryPlugin(dirPath)
-    await loadPlugins()
+  const addPlugin = (dirPath:string,reload?:MemorySystemKind) => act('plugin',async()=>{
+    const {kind,status} = await api.addMemoryPlugin(dirPath,reload).catch(async e=>{
+      // The folder may have changed in another window, so show where it is now.
+      if (reload) await refresh()
+      throw e
+    })
     return t('{name} is ready. Switch to it when you want to use it.',{name:status.name??memoryNames[kind]})
   })
 
@@ -123,8 +121,8 @@ export function MemoryView({data,refresh}:ViewProps) {
         {t('{name} is out of reach.',{name:nameOf(kind)})} {problem??t('Its folder {folder} cannot be opened.',{folder:unavailableDir!})}</p>)}
       <Disclosure title={t('Memory folders, plugins and migration')}>
         <div className="grid md:grid-cols-2 gap-4">
-          {memoryStatuses.map(({kind,rootDir,fileCount,pendingProposals,readOnly})=>{
-            const selected = kind===active, name = nameOf(kind), pluginDir = plugins[kind]
+          {memoryStatuses.map(({kind,rootDir,fileCount,pendingProposals,readOnly,unavailableDir,pluginDir})=>{
+            const selected = kind===active, name = nameOf(kind)
             const Icon = kind==='memory-forest' ? Trees : isPlugin(kind) ? Plug : BookOpen
             return <article key={kind} className={'card space-y-4 '+(selected?'border-accent/60':'')}>
               <div className="flex items-center gap-2 flex-wrap">
@@ -132,8 +130,8 @@ export function MemoryView({data,refresh}:ViewProps) {
                 {selected ? <span className="ml-auto"><StatusPill tone="success">{t('Active')}</StatusPill></span> :
                   <button className="btn ml-auto py-1" disabled={!!busy} onClick={()=>void act(kind,async()=>{await api.switchMemory(kind)})}>{t('Switch')}</button>}
               </div>
-              <p>{t('Pages: {pages} · Pending: {pending}',{pages:fileCount,pending:pendingProposals})}</p>
-              <p className="muted font-mono break-all">{isPlugin(kind) ? pluginDir : rootDir}</p>
+              {!unavailableDir && <p>{t('Pages: {pages} · Pending: {pending}',{pages:fileCount,pending:pendingProposals})}</p>}
+              <p className="muted font-mono break-all">{isPlugin(kind) ? pluginDir : unavailableDir??rootDir}</p>
               {isPlugin(kind) ? removing===kind ? <div role="group" aria-label={t('Remove {item}',{item:name})} className="space-y-2">
                 <p>{t('Solum forgets this plugin. Its pages stay where they are, and you can add it again.')}</p>
                 <div className="actions"><button className="btn" disabled={!!busy} onClick={()=>setRemoving(undefined)}>{t('Cancel')}</button>
@@ -142,7 +140,7 @@ export function MemoryView({data,refresh}:ViewProps) {
                     return t('Removed {name}.',{name})
                   })}>{t('Remove')}</button></div>
               </div> : <div className="flex flex-wrap gap-2">
-                <button className="btn" disabled={!!busy||!pluginDir} title={t('After you changed its files')} onClick={()=>void addPlugin(pluginDir!)}><RefreshCw/>{t('Load again')}</button>
+                <button className="btn" disabled={!!busy||!pluginDir} title={t('After you changed its files')} onClick={()=>void addPlugin(pluginDir!,kind)}><RefreshCw/>{t('Load again')}</button>
                 <button className="btn" disabled={!!busy||selected} title={selected?t('Switch to another memory first'):undefined} aria-label={t('Remove {item}',{item:name})} onClick={()=>setRemoving(kind)}><Trash2/>{t('Remove')}</button>
               </div> : <form className="flex gap-2" onSubmit={e=>{
                 e.preventDefault()
@@ -161,12 +159,13 @@ export function MemoryView({data,refresh}:ViewProps) {
           })}
           <AddPlugin busy={!!busy} add={addPlugin}/>
         </div>
-        {destination && <div className="flex flex-wrap gap-3 items-center mt-4">
+        {!!targets.length && <div className="flex flex-wrap gap-3 items-center mt-4">
           <p className="muted flex-1 min-w-52">{t('Migration copies the pages of {name} and leaves it active.',{name:nameOf(active)})}</p>
-          <label className="flex items-center gap-2">{t('Copy to')}<select className="field w-auto!" value={destination} disabled={!!busy} onChange={e=>setPicked(e.target.value as MemorySystemKind)}>
+          <label className="flex items-center gap-2">{t('Copy to')}<select className="field w-auto!" value={destination??''} disabled={!!busy} onChange={e=>setPicked(e.target.value as MemorySystemKind)}>
+            {!destination && <option value="" disabled>{t('Choose a memory')}</option>}
             {targets.map(kind=><option key={kind} value={kind}>{nameOf(kind)}</option>)}</select></label>
-          <button className="btn" disabled={!!busy} onClick={()=>void act('migrate',async()=>{
-            const result = await api.migrate(active,destination)
+          <button className="btn" disabled={!!busy||!destination} onClick={()=>void act('migrate',async()=>{
+            const result = await api.migrate(active,destination!)
             return t('Pages copied to {name}: {count}.',{name:nameOf(result.to),count:result.migrated})
           })}><ArrowRightLeft/>{t(busy==='migrate'?'Copying…':'Copy pages')}</button>
         </div>}

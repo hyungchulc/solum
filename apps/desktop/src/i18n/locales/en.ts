@@ -409,6 +409,7 @@ export const en = {
   "Connect": "Connect",
   "Migration copies the pages of {name} and leaves it active.": "Migration copies the pages of {name} and leaves it active.",
   "Copy to": "Copy to",
+  "Choose a memory": "Choose a memory",
   "Pages copied to {name}: {count}.": "Pages copied to {name}: {count}.",
   "Copying…": "Copying…",
   "Copy pages": "Copy pages",

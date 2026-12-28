@@ -436,8 +436,7 @@ describe('redesign regression cases', () => {
 
   it('adds a memory plugin only after a second step, and removes one that is not in use', async () => {
     const data = fixture()
-    data.memoryStatuses.push({ kind: 'custom:notes', name: 'My notes', rootDir: '/state', fileCount: 2, pendingProposals: 0, currentRevision: '' })
-    vi.spyOn(api, 'memoryPlugins').mockResolvedValue({ plugins: [{ kind: 'custom:notes', dirPath: '/plugins/notes' }] })
+    data.memoryStatuses.push({ kind: 'custom:notes', name: 'My notes', rootDir: '/state', pluginDir: '/plugins/notes', fileCount: 2, pendingProposals: 0, currentRevision: '' })
     const add = vi.spyOn(api, 'addMemoryPlugin').mockResolvedValue({ kind: 'custom:mail', status: { ...data.memoryStatuses[2], kind: 'custom:mail', name: 'Mail' } })
     const remove = vi.spyOn(api, 'removeMemoryPlugin').mockResolvedValue({ removed: 'custom:notes' })
     const migrate = vi.spyOn(api, 'migrate').mockResolvedValue({ migrated: 3, from: 'memory-forest', to: 'custom:notes' })
@@ -452,7 +451,7 @@ describe('redesign regression cases', () => {
     fireEvent.change(screen.getByLabelText('Plugin folder'), { target: { value: '/plugins/other' } })
     expect(screen.queryByRole('button', { name: 'Run and add' })).toBeNull()
     fireEvent.change(screen.getByLabelText('Plugin folder'), { target: { value: '/plugins/mail' } }); await click('Add'); await click('Run and add')
-    expect(add).toHaveBeenCalledExactlyOnceWith('/plugins/mail')
+    expect(add).toHaveBeenCalledExactlyOnceWith('/plugins/mail', undefined)
     expect(screen.getByRole('status').textContent).toBe('Mail is ready. Switch to it when you want to use it.')
     fireEvent.change(screen.getByLabelText('Copy to'), { target: { value: 'custom:notes' } }); await click('Copy pages')
     expect(migrate).toHaveBeenCalledWith('memory-forest', 'custom:notes')
@@ -460,6 +459,45 @@ describe('redesign regression cases', () => {
     expect(remove).toHaveBeenCalledExactlyOnceWith('custom:notes')
     rerender(h(MemoryView, { data: { ...data, activeMemorySystem: 'custom:notes' }, refresh }))
     expect((screen.getByRole('button', { name: 'Remove My notes' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('follows a plugin that another window added or moved', async () => {
+    const data = fixture()
+    const plugin = (id: string, pluginDir: string) => ({ kind: `custom:${id}` as const, name: id, pluginDir, rootDir: '/state', fileCount: 0, pendingProposals: 0, currentRevision: '' })
+    const withPlugins = (...plugins: ReturnType<typeof plugin>[]) => ({ data: { ...data, memoryStatuses: [...data.memoryStatuses, ...plugins] }, refresh })
+    const add = vi.spyOn(api, 'addMemoryPlugin').mockRejectedValue(new Error('Nothing was run.'))
+    const { rerender } = render(h(MemoryView, withPlugins(plugin('a', '/a'))))
+    rerender(h(MemoryView, withPlugins(plugin('a', '/moved/a'), plugin('b', '/b'))))
+    expect(screen.queryByText('/a')).toBeNull()
+    expect(screen.getByText('/b')).toBeTruthy()
+    refresh.mockClear()
+    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: 'Load again' })[0]) })
+    expect(add).toHaveBeenCalledExactlyOnceWith('/moved/a', 'custom:a')
+    expect(screen.getByRole('alert').textContent).toBe('Nothing was run.')
+    expect(refresh).toHaveBeenCalledOnce()
+  })
+
+  it('copies no pages to or from a memory that is out of reach', () => {
+    const data = fixture()
+    data.memoryStatuses.push({ kind: 'custom:notes', name: 'My notes', rootDir: '/state', pluginDir: '/p', fileCount: 2, pendingProposals: 0, currentRevision: '' })
+    const [forest, wiki, notes] = data.memoryStatuses
+    const away = { ...wiki, unavailableDir: '/drive/wiki' }
+    const show = (memoryStatuses: typeof data.memoryStatuses) => h(MemoryView, { data: { ...data, memoryStatuses }, refresh })
+    const { rerender } = render(show([forest, wiki, notes]))
+    const select = () => screen.getByLabelText('Copy to') as HTMLSelectElement
+    const copy = () => screen.getByRole('button', { name: 'Copy pages' }) as HTMLButtonElement
+    expect(copy().disabled).toBe(true)
+    fireEvent.change(select(), { target: { value: 'llm-wiki' } })
+    expect(copy().disabled).toBe(false)
+    rerender(show([forest, away, notes]))
+    // The other memory does not silently take its place.
+    expect([...select().options].map(option => option.value)).toEqual(['', 'custom:notes'])
+    expect(select().value).toBe('')
+    expect(copy().disabled).toBe(true)
+    expect(screen.getByText('/drive/wiki')).toBeTruthy()
+    expect(screen.queryByText(wiki.rootDir)).toBeNull()
+    rerender(show([{ ...forest, unavailableDir: '/drive/forest' }, wiki, notes]))
+    expect(screen.queryByLabelText('Copy to')).toBeNull()
   })
 
   it('shows what each part of a search says about a page', async () => {
