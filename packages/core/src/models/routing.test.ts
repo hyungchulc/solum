@@ -149,7 +149,9 @@ describe("Auto", () => {
     install("claude", "setInterval(() => {}, 1000);");
     const request = { message: "Hi", modelId: "auto", contextSnippets: [], recordStats: { total: 0, tasks: 0, projects: 0, events: 0 } };
     await expect(answerChat(db, request, { signal: AbortSignal.timeout(300) })).rejects.toThrow("Claude was stopped");
-    expect(new UsageLog(db).list()).toEqual([]);
+    const log = new UsageLog(db);
+    expect(log.list()).toMatchObject([{ model: "claude", status: "stopped", usageSource: "unknown" }]);
+    expect(log.totals(new Date(0))).toMatchObject([{ calls: 1, failures: 0, estimatedCalls: 0, unknownCalls: 1 }]);
   });
 });
 
@@ -161,12 +163,13 @@ describe("usage", () => {
     await chat({ modelId: "claude", message: "Build a dashboard" });
     const log = new UsageLog(db);
     expect(log.list()).toMatchObject([
-      { model: "codex", measured: false, inputTokens: 5, outputTokens: 3, status: "ok", reason: "Chosen by you." },
-      { model: "claude", measured: true, inputTokens: 10, outputTokens: 5, costUsd: 0.4 },
+      { model: "codex", usageSource: "estimated", inputTokens: 5, outputTokens: 3, status: "ok", reason: "Chosen by you." },
+      { model: "claude", usageSource: "measured", inputTokens: 10, outputTokens: 5, costUsd: 0.4 },
     ]);
     expect(JSON.stringify(log.list())).not.toMatch(/A note|What is new|From C/);
     const totals = log.totals(start);
-    expect(totals.find(({ model }) => model === "claude")).toMatchObject({ calls: 1, failures: 0, costUsd: 0.4, measured: true });
+    expect(totals.find(({ model }) => model === "claude")).toMatchObject({ calls: 1, failures: 0, costUsd: 0.4, estimatedCalls: 0, unknownCalls: 0 });
+    expect(totals.find(({ model }) => model === "codex")).toMatchObject({ estimatedCalls: 1 });
     expect(totals.find(({ model }) => model === "codex")).not.toHaveProperty("costUsd");
     expect(log.totals(later(1))).toEqual([]);
   });

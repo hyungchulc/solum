@@ -327,8 +327,9 @@ describe("startScheduler", () => {
       .mockRejectedValueOnce(new Error("disk full"))
       .mockImplementation(() => new Promise((resolve) => { finish = () => resolve([]); }));
     const onError = vi.fn();
-    const stop = startScheduler(engine, hub, { intervalMs: 5, onError });
-    expect(runDue).toHaveBeenCalledTimes(1);
+    const getHub = vi.fn(() => hub);
+    const stop = startScheduler(engine, getHub, { intervalMs: 5, onError });
+    expect(getHub).toHaveBeenCalledTimes(1);
     await vi.waitFor(() => expect(runDue).toHaveBeenCalledTimes(2));
     expect(onError).toHaveBeenCalledTimes(1);
 

@@ -87,21 +87,21 @@ export async function answerChat(
     const at = now();
     const started = performance.now();
     const record = (call: Pick<ModelCall, "status"> & Partial<ModelCall>) => usage.record({
-      at: at.toISOString(), model: modelId, task, reason, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, measured: true,
+      at: at.toISOString(), model: modelId, task, reason, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, usageSource: "unknown",
       durationMs: Math.round(performance.now() - started), ...call,
     });
     try {
       const reply = await generateAssistantReply({ ...request, modelId, ...(canAsk(modelId) && { system: harness.prompt(modelId) }) }, options);
       if (reply.modelUsed !== LOCAL_MODEL) {
         const text = request.message.length + request.contextSnippets.join("").length;
-        record({ status: "ok", ...(reply.usage ?? {
-          inputTokens: Math.ceil(text / 4), outputTokens: Math.ceil(reply.reply.length / 4), measured: false,
+        record({ status: "ok", ...(reply.usage ? { ...reply.usage, usageSource: "measured" } : {
+          inputTokens: Math.ceil(text / 4), outputTokens: Math.ceil(reply.reply.length / 4), usageSource: "estimated",
         }) });
       }
       return reply;
     } catch (error) {
-      if (error instanceof ModelError && error.kind !== "stopped") {
-        record({ status: error.kind === "limit" ? "limit" : "error", error: error.message });
+      if (error instanceof ModelError) {
+        record({ status: error.kind === "limit" || error.kind === "stopped" ? error.kind : "error", error: error.message });
       }
       throw error;
     }

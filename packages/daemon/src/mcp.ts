@@ -232,6 +232,7 @@ async function callTool(params: Input, ctx: SolumContext, transport: McpTranspor
   }
   try {
     const args = asObject(params.arguments ?? {}, "arguments");
+    await ctx.followSettings();
     const output = await TOOLS[name]!.run(args, ctx, `mcp_${transport}`);
     return { content: [{ type: "text", text: JSON.stringify(output, null, 2) }], structuredContent: output, isError: false };
   } catch (error) {

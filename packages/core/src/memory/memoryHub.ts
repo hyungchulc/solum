@@ -51,11 +51,15 @@ export class MemoryHub {
     return adapter.status();
   }
 
-  /** Rejects before writing anything when the folder does not hold the chosen memory system. */
-  async connectExisting(kind: MemorySystemKind, dirPath: string, options: AgentForestOptions = {}) {
+  /** Uses a folder for one system without switching to it. Rejects before writing anything when the folder does not hold that system. */
+  async useFolder(kind: MemorySystemKind, dirPath: string, options: AgentForestOptions = {}) {
     const adapter = await this.openExisting(kind, resolve(dirPath), options);
     await adapter.init();
     this.registerAdapter(adapter);
+  }
+
+  async connectExisting(kind: MemorySystemKind, dirPath: string, options: AgentForestOptions = {}) {
+    await this.useFolder(kind, dirPath, options);
     return this.switchSystem(kind);
   }
 
