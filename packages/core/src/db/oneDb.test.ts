@@ -1,0 +1,252 @@
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
+import { assertExecutionAllowed } from "../security/provenanceGate.js";
+import type { DashboardWidgetSpec } from "../types.js";
+import { OneDb, type CreateRecordInput } from "./oneDb.js";
+
+let dir: string;
+let db: OneDb;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "solum-db-"));
+  db = new OneDb({ workspaceDir: dir });
+});
+
+afterEach(() => {
+  db.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const add = (input: Partial<CreateRecordInput> = {}) =>
+  db.createRecord({ type: "task", title: "Task", provenance: "user_direct", ...input });
+
+describe("schema", () => {
+  it("uses WAL and creates every table", () => {
+    expect(db.sqlite.prepare("PRAGMA journal_mode").get()).toEqual({ journal_mode: "wal" });
+    const names = db.sqlite
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .all()
+      .map((row) => row.name);
+    expect(names).toEqual(
+      expect.arrayContaining([
+        "records",
+        "attachments",
+        "dashboards",
+        "scheduler_jobs",
+        "scheduler_runs",
+        "security_audit",
+        "settings",
+      ]),
+    );
+  });
+});
+
+describe("records", () => {
+  it("creates with defaults and persists across reopen", () => {
+    const record = add({ tags: ["a"], properties: { nested: { n: 1 } }, dueAt: "2030-01-01" });
+    expect(record).toMatchObject({ body: "", status: "inbox", priority: "medium", attachments: [] });
+    expect(record).not.toHaveProperty("startAt");
+    db.close();
+    db = new OneDb({ workspaceDir: dir });
+    expect(db.getRecord(record.id)).toEqual(record);
+  });
+
+  it("updates given fields, clears dates with null and keeps provenance", () => {
+    const { id } = add({ body: "keep", dueAt: "2030-01-01", provenance: "web" });
+    const patch = { title: "New", dueAt: null, provenance: "user_direct" };
+    const updated = db.updateRecord(id, patch);
+    expect(updated).toMatchObject({ title: "New", body: "keep", provenance: "web" });
+    expect(updated).not.toHaveProperty("dueAt");
+    expect(db.updateRecord("missing", { title: "x" })).toBeNull();
+  });
+
+  it("deletes", () => {
+    const { id } = add();
+    expect(db.deleteRecord(id)).toBe(true);
+    expect(db.getRecord(id)).toBeNull();
+    expect(db.deleteRecord(id)).toBe(false);
+  });
+
+  it("filters by type, status, tag and search", () => {
+    add({ title: "Alpha 100%", status: "todo", tags: ["work"] });
+    add({ title: "Beta 1000", status: "done", tags: ["workshop"] });
+    add({ title: "Gamma", type: "note", body: "alpha inside", tags: ["work"] });
+    const titles = (filter: Parameters<OneDb["listRecords"]>[0]) =>
+      db.listRecords(filter).map((r) => r.title).sort();
+
+    expect(titles({ type: "note" })).toEqual(["Gamma"]);
+    expect(titles({ status: "done" })).toEqual(["Beta 1000"]);
+    expect(titles({ tag: "work" })).toEqual(["Alpha 100%", "Gamma"]);
+    expect(titles({ search: "ALPHA" })).toEqual(["Alpha 100%", "Gamma"]);
+    expect(titles({ search: "100%" })).toEqual(["Alpha 100%"]);
+    expect(titles({ search: "shop" })).toEqual(["Beta 1000"]);
+    expect(titles({ type: "task", tag: "work", search: "alpha" })).toEqual(["Alpha 100%"]);
+    expect(db.listRecords({ limit: 2 })).toHaveLength(2);
+  });
+});
+
+describe("attachments", () => {
+  const bytes = new TextEncoder().encode("hello");
+
+  it("saves bytes and attaches to the record", () => {
+    const { id } = add();
+    const meta = db.addAttachment({ name: "pic.png", mimeType: "image/png", bytes, recordId: id });
+    expect(meta).toMatchObject({ name: "pic.png", kind: "image", sizeBytes: 5 });
+    expect(readFileSync(join(dir, meta.relativePath), "utf8")).toBe("hello");
+    expect(db.getRecord(id)?.attachments).toEqual([meta]);
+    db.addAttachment({ name: "loose.txt", bytes });
+    expect(db.listAttachments(id)).toEqual([meta]);
+    expect(db.listAttachments()).toHaveLength(2);
+  });
+
+  it.each(["../../escape.txt", "..\\..\\escape.txt", "/abs/escape.txt", "..", "", `${"가".repeat(300)}.txt`])(
+    "keeps %j inside uploads",
+    (name) => {
+      const meta = db.addAttachment({ name, bytes });
+      const path = resolve(dir, meta.relativePath);
+      expect(dirname(path)).toBe(join(dir, "uploads"));
+      expect(existsSync(path)).toBe(true);
+    },
+  );
+
+  it("writes nothing for an unknown record", () => {
+    expect(() => db.addAttachment({ name: "a.txt", bytes, recordId: "missing" })).toThrow(/not found/);
+    expect(existsSync(join(dir, "uploads"))).toBe(false);
+  });
+
+  it("removes files with their record", () => {
+    const { id } = add();
+    db.addAttachment({ name: "a.txt", bytes, recordId: id });
+    db.deleteRecord(id);
+    expect(db.listAttachments()).toEqual([]);
+    expect(readdirSync(join(dir, "uploads"))).toEqual([]);
+  });
+});
+
+describe("dashboards", () => {
+  const now = new Date(2030, 5, 15, 12);
+
+  const evaluate = (widget: Omit<DashboardWidgetSpec, "id" | "title">) => {
+    const { id } = db.createDashboard({ title: "D", widgets: [{ id: "w", title: "W", ...widget }] });
+    return db.evaluateDashboard(id, now)!.widgets[0]!;
+  };
+
+  it("stores and lists specs", () => {
+    const spec = db.createDashboard({ title: "D", prompt: "p", widgets: [] });
+    expect(db.getDashboard(spec.id)).toEqual(spec);
+    expect(db.listDashboards()).toEqual([spec]);
+    expect(db.getDashboard("missing")).toBeNull();
+    expect(db.evaluateDashboard("missing")).toBeNull();
+  });
+
+  it("computes KPI values, ignoring limit", () => {
+    add({ status: "todo", dueAt: "2030-06-14" });
+    add({ status: "todo", dueAt: "2030-06-15" }); // Due today is not overdue yet.
+    add({ status: "done", dueAt: "2030-06-01" });
+    add({ status: "archived", dueAt: "2030-06-01" });
+    add({ type: "note" });
+    const query = { type: "task", limit: 1 } as const;
+    expect(evaluate({ kind: "kpi", query })).toMatchObject({ metric: "count", value: 4 });
+    expect(evaluate({ kind: "kpi", query, metric: "overdue" })).toMatchObject({ value: 1 });
+    expect(evaluate({ kind: "kpi", query, metric: "completed_pct" })).toMatchObject({ value: 33 });
+  });
+
+  it("reports 0% complete when nothing matches", () => {
+    expect(evaluate({ kind: "kpi", query: {}, metric: "completed_pct" })).toMatchObject({ value: 0 });
+  });
+
+  it("computes the status bar", () => {
+    add({ status: "todo" });
+    add({ status: "done" });
+    const widget = evaluate({ kind: "status_bar", query: {} });
+    expect(widget).toMatchObject({ kind: "status_bar", total: 2 });
+    expect(widget.kind === "status_bar" && widget.segments).toContainEqual({ status: "done", count: 1, percent: 50 });
+  });
+
+  it("limits record lists but reports the full total", () => {
+    add({ title: "old", tags: ["x"] });
+    add({ title: "new", tags: ["x"] });
+    const widget = evaluate({ kind: "record_list", query: { tag: "x", limit: 1 } });
+    expect(widget).toMatchObject({ total: 2, records: [{ title: "new" }] });
+  });
+
+  it("orders the timeline and prefers upcoming items when limited", () => {
+    add({ type: "event", title: "later", startAt: "2030-06-20" });
+    add({ type: "event", title: "past", startAt: "2030-06-01" });
+    add({ type: "event", title: "soon", startAt: "2030-06-16" });
+    const titles = (limit?: number) => {
+      const widget = evaluate({ kind: "timeline", query: { type: "event", limit } });
+      return widget.kind === "timeline" && widget.items.map((item) => item.title);
+    };
+    expect(titles()).toEqual(["past", "soon", "later"]);
+    expect(titles(2)).toEqual(["soon", "later"]);
+    expect(titles(1)).toEqual(["soon"]);
+  });
+
+  it("reflects record changes without being saved again", () => {
+    const { id } = db.createDashboard({
+      title: "D",
+      widgets: [{ id: "w", title: "W", kind: "kpi", query: { status: "done" } }],
+    });
+    const record = add();
+    expect(db.evaluateDashboard(id)?.widgets[0]).toMatchObject({ value: 0 });
+    db.updateRecord(record.id, { status: "done" });
+    expect(db.evaluateDashboard(id)?.widgets[0]).toMatchObject({ value: 1 });
+  });
+});
+
+describe("audit and settings", () => {
+  it("records gate decisions", () => {
+    const base = { action: "shell_exec", target: "ls", actor: "agent" } as const;
+    const onAudit = (d: Parameters<OneDb["recordAudit"]>[0]) => void db.recordAudit(d);
+    assertExecutionAllowed({ ...base, provenance: "user_direct" }, onAudit);
+    expect(() => assertExecutionAllowed({ ...base, provenance: "ocr" }, onAudit)).toThrow();
+    expect(db.listAudit().map((entry) => entry.allowed)).toEqual([false, true]);
+    expect(db.listAudit({ allowed: false })).toMatchObject([{ provenance: "ocr", target: "ls" }]);
+  });
+
+  it("round-trips settings", () => {
+    expect(db.getSetting("k")).toBeNull();
+    db.setSetting("k", { a: [1] });
+    db.setSetting("k", { a: [2] });
+    expect(db.getSetting("k")).toEqual({ a: [2] });
+  });
+
+  it("returns default exclusion rules by copy, then stored ones", () => {
+    db.getExclusionRules().excludeApps.length = 0;
+    expect(db.getExclusionRules()).toEqual(DEFAULT_EXCLUSION_RULES);
+    db.setExclusionRules({ excludeApps: [" Notes ", "", "Notes"], excludeNotifications: { apps: [], keywords: ["x"] } });
+    expect(db.getExclusionRules()).toEqual({
+      excludeApps: ["Notes"],
+      excludeNotifications: { apps: [], keywords: ["x"] },
+    });
+    expect(() => db.setExclusionRules({} as never)).toThrow(TypeError);
+  });
+});
+
+describe("seedDemoDataIfEmpty", () => {
+  it("seeds once, with this week's events and a working dashboard", () => {
+    const sunday = new Date(2030, 5, 16, 12);
+    expect(db.seedDemoDataIfEmpty(sunday)).toBe(true);
+    const count = db.listRecords().length;
+    expect(new Set(db.listRecords().map((r) => r.type))).toEqual(new Set(["task", "event", "note", "project"]));
+    for (const event of db.listRecords({ type: "event" })) {
+      const start = new Date(event.startAt!).getTime();
+      expect(start).toBeGreaterThanOrEqual(new Date(2030, 5, 10).getTime());
+      expect(start).toBeLessThan(new Date(2030, 5, 17).getTime());
+    }
+    const [dashboard] = db.listDashboards();
+    expect(db.evaluateDashboard(dashboard!.id, sunday)?.widgets).toHaveLength(6);
+    expect(db.seedDemoDataIfEmpty(sunday)).toBe(false);
+    expect(db.listRecords()).toHaveLength(count);
+  });
+
+  it("leaves existing data alone", () => {
+    add();
+    expect(db.seedDemoDataIfEmpty()).toBe(false);
+    expect(db.listRecords()).toHaveLength(1);
+  });
+});

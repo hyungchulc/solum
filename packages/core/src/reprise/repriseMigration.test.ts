@@ -1,0 +1,169 @@
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { OneDb } from "../db/oneDb.js";
+import { DEFAULT_EXCLUSION_RULES as rules } from "../security/ingestFilter.js";
+import { RepriseCaptureController } from "./repriseCapture.js";
+import { migrateRepriseExport } from "./repriseMigration.js";
+
+let dir: string;
+let db: OneDb;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "solum-reprise-"));
+  db = new OneDb({ workspaceDir: join(dir, "workspace") });
+});
+
+afterEach(() => {
+  db.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+function jsonl(...lines: unknown[]): string {
+  const path = join(dir, "export.jsonl");
+  writeFileSync(path, lines.map((l) => (typeof l === "string" ? l : JSON.stringify(l))).join("\n"));
+  return path;
+}
+
+function sqlite(sql: string): string {
+  const path = join(dir, "export.db");
+  const source = new DatabaseSync(path);
+  source.exec(sql);
+  source.close();
+  return path;
+}
+
+const allText = () => JSON.stringify(db.listRecords());
+
+describe("JSONL migration", () => {
+  it("imports allowed captures as ocr and never stores or indexes excluded ones", async () => {
+    const onMemoryIndex = vi.fn(async () => {});
+    const sourcePath = jsonl(
+      { id: 1, app_name: "Editor", window_title: "Plan", ocr_text: "Ship docs", captured_at: "2030-01-02T03:04:05Z" },
+      { id: 2, app_name: "1Password", window_title: "Vault", ocr_text: "TOP-SECRET" },
+      { id: 3, app_name: "Meetings", transcript: "Hello all", captured_at: 1893553445 },
+    );
+    const report = await migrateRepriseExport({ sourcePath, db, rules, onMemoryIndex });
+
+    expect(report).toEqual({
+      sourcePath,
+      scanned: 3,
+      imported: 2,
+      filteredByExcludeApps: 1,
+      indexedInMemory: 2,
+      errors: [],
+    });
+    const records = db.listRecords();
+    expect(records).toHaveLength(2);
+    expect(records.every((r) => r.type === "capture" && r.provenance === "ocr")).toBe(true);
+    expect(records.find((r) => r.title === "Plan")).toMatchObject({
+      body: "Ship docs",
+      startAt: "2030-01-02T03:04:05.000Z",
+      properties: { appName: "Editor" },
+    });
+    expect(records.find((r) => r.title === "Meetings")?.startAt).toBe("2030-01-02T03:04:05.000Z");
+    expect(allText()).not.toContain("TOP-SECRET");
+    expect(JSON.stringify(onMemoryIndex.mock.calls)).not.toContain("TOP-SECRET");
+  });
+
+  it("reports malformed lines without echoing them and continues", async () => {
+    const report = await migrateRepriseExport({
+      sourcePath: jsonl("{broken PRIVATE", "", "[1]", { app_name: "Editor", ocr_text: "ok" }, { app_name: "Editor" }),
+      db,
+      rules,
+    });
+    expect(report).toMatchObject({ scanned: 4, imported: 1 });
+    expect(report.errors).toHaveLength(3);
+    expect(report.errors[0]).toContain("Line 1");
+    expect(report.errors.join()).not.toContain("PRIVATE");
+  });
+
+  it("does not duplicate on re-import and retries failed indexing", async () => {
+    const sourcePath = jsonl({ app_name: "Editor", ocr_text: "once" });
+    const first = await migrateRepriseExport({
+      sourcePath,
+      db,
+      rules,
+      onMemoryIndex: async () => {
+        throw new Error("index offline");
+      },
+    });
+    expect(first).toMatchObject({ imported: 1, indexedInMemory: 0 });
+    expect(first.errors[0]).toContain("index offline");
+
+    const onMemoryIndex = vi.fn(async () => {});
+    const run = () => migrateRepriseExport({ sourcePath, db, rules, onMemoryIndex });
+    expect(await run()).toMatchObject({ imported: 0, indexedInMemory: 1, errors: [] });
+    expect(await run()).toMatchObject({ imported: 0, indexedInMemory: 0, errors: [] });
+    expect(db.listRecords()).toHaveLength(1);
+  });
+
+  it("reports a missing file", async () => {
+    const report = await migrateRepriseExport({ sourcePath: join(dir, "none.jsonl"), db, rules });
+    expect(report.errors).toHaveLength(1);
+  });
+});
+
+describe("SQLite migration", () => {
+  it("inherits the app from linked rows before filtering", async () => {
+    const sourcePath = sqlite(`
+      CREATE TABLE captures (id INTEGER PRIMARY KEY, app_name TEXT, window_title TEXT, ocr_text TEXT, captured_at TEXT);
+      CREATE TABLE frames (id INTEGER PRIMARY KEY, capture_id INTEGER, text TEXT);
+      CREATE TABLE transcripts (id INTEGER PRIMARY KEY, frame_id INTEGER, text TEXT);
+      INSERT INTO captures VALUES (1, 'Editor', 'Plan', 'visible', '2030-01-02 03:04:05'), (2, 'Bitwarden', 'Vault', 'SECRET-A', NULL);
+      INSERT INTO frames VALUES (1, 1, 'frame text'), (2, 2, 'SECRET-B');
+      INSERT INTO transcripts VALUES (1, 1, 'spoken'), (2, 2, 'SECRET-C'), (3, 99, 'SECRET-D');
+    `);
+    const report = await migrateRepriseExport({ sourcePath, db, rules });
+    expect(report).toMatchObject({ scanned: 7, imported: 3, filteredByExcludeApps: 3 });
+    expect(report.errors).toEqual([expect.stringContaining("transcripts row 3")]);
+    expect(db.listRecords().map((r) => r.body).sort()).toEqual(["frame text", "spoken", "visible"]);
+    expect(db.listRecords().every((r) => r.provenance === "ocr" && r.startAt === "2030-01-02T03:04:05.000Z")).toBe(true);
+    expect(allText()).not.toContain("SECRET");
+  });
+
+  it("warns when a table carries no app information", async () => {
+    const sourcePath = sqlite("CREATE TABLE transcripts (text TEXT); INSERT INTO transcripts VALUES ('hello');");
+    const report = await migrateRepriseExport({ sourcePath, db, rules });
+    expect(report.imported).toBe(1);
+    expect(report.errors).toEqual([expect.stringContaining("no app information")]);
+  });
+
+  it("reports databases without known tables", async () => {
+    const report = await migrateRepriseExport({ sourcePath: sqlite("CREATE TABLE other (id)"), db, rules });
+    expect(report.errors).toEqual([expect.stringContaining("No captures")]);
+  });
+
+  it("rejects encrypted databases", async () => {
+    const sourcePath = join(dir, "vault.db");
+    writeFileSync(sourcePath, randomBytes(8192));
+    const report = await migrateRepriseExport({ sourcePath, db, rules });
+    expect(report).toMatchObject({ scanned: 0, imported: 0 });
+    expect(report.errors).toEqual([expect.stringContaining("encrypted")]);
+  });
+});
+
+describe("RepriseCaptureController", () => {
+  it("toggles the preference without claiming to record", () => {
+    const controller = new RepriseCaptureController({ getRules: () => rules, platform: "darwin" });
+    expect(controller.status()).toMatchObject({ enabled: false, capturing: false, platformSupported: true });
+    expect(controller.enable()).toMatchObject({ enabled: true, capturing: false, nativeBackendAvailable: false });
+    expect(controller.disable().enabled).toBe(false);
+    expect(() => controller.updateConfig({ intervalSeconds: 0 })).toThrow(RangeError);
+  });
+
+  it("captures nothing while disabled and follows current exclusion rules", () => {
+    let current = rules;
+    const controller = new RepriseCaptureController({ getRules: () => current, platform: "plan9" });
+    expect(controller.status().platformSupported).toBe(false);
+    expect(controller.shouldCapture({ appName: "Editor" }).allowed).toBe(false);
+    controller.enable();
+    expect(controller.shouldCapture({ appName: "Editor" }).allowed).toBe(true);
+    expect(controller.shouldCapture({ appName: "1Password" }).allowed).toBe(false);
+    current = { ...rules, excludeApps: ["Editor"] };
+    expect(controller.shouldCapture({ appName: "Editor" }).allowed).toBe(false);
+  });
+});

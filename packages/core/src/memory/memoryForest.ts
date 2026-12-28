@@ -1,0 +1,396 @@
+import { createHash, randomUUID } from "node:crypto";
+import { lstat, mkdir, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
+import type {
+  MemoryAdapter, MemoryAdapterStatus, MemoryExportEntry, MemoryLayer, MemoryProposal,
+  MemorySearchHit, MemorySystemKind, MemoryTimelineEntry, ProvenanceTag,
+} from "../types.js";
+
+export const folders = {
+  xltm: "01-xltm", ltm: "02-ltm", mtm: "03-mtm", stm: "04-stm", daily: "05-daily",
+} as const;
+
+type WriteInput = Parameters<MemoryAdapter["proposeWrite"]>[0];
+type State = {
+  revision: string;
+  proposals: MemoryProposal[];
+  baseHashes: Record<string, string>;
+};
+type Snapshot = {
+  path: string;
+  before: string | null;
+  afterHash: string;
+  actor: string;
+  provenance: ProvenanceTag;
+  parent: string;
+};
+
+const meta = ".solum-meta";
+const stateFile = meta + "/state.json";
+const dayPattern = /\d{4}-\d{2}-\d{2}/;
+const queues = new Map<string, Promise<unknown>>();
+
+function hash(content: string | null) {
+  return content === null ? "missing" : createHash("sha256").update(content).digest("hex");
+}
+
+function missing(error: unknown) {
+  return (error as NodeJS.ErrnoException).code === "ENOENT";
+}
+
+export function trustedWrite(tag: ProvenanceTag) {
+  return tag === "user_direct" || tag === "approved_plan";
+}
+
+function validatePath(path: string) {
+  if (path.split("/").some(part => !part || part === "." || part === ".." ||
+      /[\\:\x00-\x1f]|[. ]$/.test(part))) {
+    throw new Error("Invalid relative memory path");
+  }
+}
+
+function titleOf(path: string, content: string) {
+  return content.match(/^#[ \t]+(.+)$/m)?.[1].trim() || basename(path, ".md");
+}
+
+export abstract class MarkdownAdapter implements MemoryAdapter {
+  abstract readonly kind: MemorySystemKind;
+  readonly rootDir: string;
+  protected abstract readonly directories: string[];
+  protected abstract layerOf(path: string): MemoryLayer | undefined;
+  protected abstract seed(paths: string[]): Promise<void>;
+  protected abstract importPath(entry: MemoryExportEntry): string;
+  protected async onChange(_paths: string[], _action: string) {}
+
+  constructor(rootDir: string) {
+    this.rootDir = resolve(rootDir);
+  }
+
+  // Separate instances connected to the same folder must serialize revision checks.
+  private async exclusive<T>(work: () => Promise<T>): Promise<T> {
+    const previous = queues.get(this.rootDir) ?? Promise.resolve();
+    const next = previous.then(work, work);
+    queues.set(this.rootDir, next);
+    try {
+      return await next;
+    } finally {
+      if (queues.get(this.rootDir) === next) queues.delete(this.rootDir);
+    }
+  }
+
+  protected checkPage(path: string) {
+    validatePath(path);
+    const layer = this.layerOf(path);
+    if (!layer || !path.endsWith(".md")) throw new Error("Invalid memory page path");
+    return layer;
+  }
+
+  // Validate every component, including existing parents of files yet to be created.
+  private async local(path: string) {
+    validatePath(path);
+    let current = this.rootDir;
+    for (const part of path.split("/")) {
+      current = join(current, part);
+      try {
+        if ((await lstat(current)).isSymbolicLink()) throw new Error("Memory path contains a symlink");
+      } catch (error) {
+        if (!missing(error)) throw error;
+        break;
+      }
+    }
+    return join(this.rootDir, path);
+  }
+
+  protected async load(path: string): Promise<string | null> {
+    try {
+      return await readFile(await this.local(path), "utf8");
+    } catch (error) {
+      if (missing(error)) return null;
+      throw error;
+    }
+  }
+
+  protected async save(path: string, content: string) {
+    const target = await this.local(path);
+    await mkdir(dirname(target), { recursive: true });
+    const tmp = target + "." + randomUUID() + ".tmp";
+    try {
+      await writeFile(tmp, content, { flag: "wx", mode: 0o600 });
+      await rename(tmp, target);
+    } finally {
+      await rm(tmp, { force: true });
+    }
+  }
+
+  private async state(): Promise<State> {
+    const data = await this.load(stateFile);
+    if (data === null) throw new Error("Memory adapter is not initialized");
+    return JSON.parse(data);
+  }
+
+  protected async pages(): Promise<string[]> {
+    const paths: string[] = [];
+    const walk = async (parent: string) => {
+      const dir = parent ? await this.local(parent) : this.rootDir;
+      for (const item of await readdir(dir, { withFileTypes: true })) {
+        const path = parent ? parent + "/" + item.name : item.name;
+        if (item.isDirectory() && (parent || this.directories.includes(item.name))) {
+          await walk(path);
+        } else if (item.isFile() && path.endsWith(".md") && this.layerOf(path)) {
+          paths.push(path);
+        }
+      }
+    };
+    await walk("");
+    return paths.sort();
+  }
+
+  async init(): Promise<void> {
+    await this.exclusive(async () => {
+      for (const folder of [...this.directories, meta + "/revisions"]) {
+        await mkdir(await this.local(folder), { recursive: true });
+      }
+      if (await this.load(stateFile) === null) {
+        await this.save(stateFile, JSON.stringify({ revision: "0", proposals: [], baseHashes: {} }));
+      }
+      await this.seed(await this.pages());
+    });
+  }
+
+  async status(): Promise<MemoryAdapterStatus> {
+    const state = await this.state();
+    return {
+      kind: this.kind, rootDir: this.rootDir, fileCount: (await this.pages()).length,
+      pendingProposals: state.proposals.filter(p => p.status === "pending").length,
+      currentRevision: state.revision,
+    };
+  }
+
+  async read(path: string, lineStart?: number, lineEnd?: number) {
+    this.checkPage(path);
+    const revision = (await this.state()).revision;
+    const text = await readFile(await this.local(path), "utf8");
+    const lines = text.split(/\r?\n/);
+    if (lines.at(-1) === "") lines.pop();
+    const content = lineStart === undefined && lineEnd === undefined ? text :
+      lines.slice(Math.max(0, (lineStart ?? 1) - 1), Math.max(0, lineEnd ?? lines.length)).join("\n");
+    return { path, content, totalLines: lines.length, revision };
+  }
+
+  async search(query: string, options: { limit?: number; layer?: MemoryLayer } = {}): Promise<MemorySearchHit[]> {
+    const tokens = [...new Set(query.toLowerCase().match(/[\p{L}\p{N}]+/gu))];
+    const hits: MemorySearchHit[] = [];
+    if (!tokens.length) return hits;
+    const score = (value: string) => {
+      const lower = value.toLowerCase();
+      return tokens.filter(token => lower.includes(token)).length;
+    };
+    for (const path of await this.pages()) {
+      const layer = this.checkPage(path);
+      if (options.layer && layer !== options.layer) continue;
+      const content = await this.load(path);
+      if (content === null) continue;
+      const title = titleOf(path, content);
+      const lines = content.split(/\r?\n/);
+      let best = 0, line = 0;
+      for (const [i, value] of lines.entries()) {
+        const weight = score(value);
+        if (weight > best) {
+          best = weight;
+          line = i;
+        }
+      }
+      const weight = best * 4 + score(title) * 2 + score(path);
+      if (!weight) continue;
+      const value = lines[line].trim();
+      const start = Math.max(0, value.toLowerCase().search(new RegExp(tokens.join("|"), "u")) - 80);
+      hits.push({ path, title, layer, line: line + 1, excerpt: value.slice(start, start + 280),
+        score: weight, system: this.kind });
+    }
+    return hits.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path))
+      .slice(0, Math.max(0, options.limit ?? 20));
+  }
+
+  async timeline(options: Parameters<MemoryAdapter["timeline"]>[0] = {}): Promise<MemoryTimelineEntry[]> {
+    const entries: MemoryTimelineEntry[] = [];
+    for (const path of await this.pages()) {
+      const text = await this.load(path);
+      if (text === null) continue;
+      const title = titleOf(path, text);
+      const add = (date: string, excerpt: string) => {
+        if (options.since && date < options.since.slice(0, 10)) return;
+        if (options.until && date > options.until.slice(0, 10)) return;
+        if (options.subject && ![title, path, excerpt].join(" ").toLowerCase()
+            .includes(options.subject.toLowerCase())) return;
+        entries.push({ date, title, path, layer: this.checkPage(path), excerpt: excerpt.slice(0, 280) });
+      };
+      const fileDate = basename(path).match(dayPattern)?.[0];
+      if (fileDate) add(fileDate, text.trim());
+      for (const line of text.split(/\r?\n/)) {
+        const date = line.match(dayPattern)?.[0];
+        if (date && (date !== fileDate || !line.startsWith("# "))) add(date, line.trim());
+      }
+    }
+    return entries.sort((a, b) => a.date.localeCompare(b.date)).slice(0, Math.max(0, options.limit ?? entries.length));
+  }
+
+  async listProposals() {
+    return (await this.state()).proposals;
+  }
+
+  async proposeWrite(input: WriteInput): Promise<MemoryProposal> {
+    return this.exclusive(async () => {
+      if (this.checkPage(input.path) !== input.layer) throw new Error("Path and memory layer do not match");
+      const state = await this.state();
+      if (state.revision !== input.baseRevision) throw new Error("Stale baseRevision");
+      const proposal: MemoryProposal = {
+        ...input, mode: input.mode ?? "append", id: randomUUID(), system: this.kind,
+        status: "pending", createdAt: new Date().toISOString(),
+      };
+      state.baseHashes[proposal.id] = hash(await this.load(input.path));
+      state.proposals.push(proposal);
+      if ((input.layer === "stm" || input.layer === "daily") && trustedWrite(input.provenance)) {
+        await this.commit(state, proposal, input.authorModel, input.provenance);
+      } else {
+        await this.save(stateFile, JSON.stringify(state));
+      }
+      return proposal;
+    });
+  }
+
+  async commitWrite(proposalId: string, actor: string, provenance: ProvenanceTag) {
+    return this.exclusive(async () => {
+      const state = await this.state();
+      const proposal = state.proposals.find(item => item.id === proposalId);
+      if (!proposal || proposal.status !== "pending") throw new Error("No pending proposal for this id");
+      return this.commit(state, proposal, actor, provenance);
+    });
+  }
+
+  private async commit(state: State, proposal: MemoryProposal, actor: string, provenance: ProvenanceTag) {
+    if (!trustedWrite(provenance)) throw new Error("Untrusted provenance cannot authorize a memory commit");
+    if (proposal.baseRevision !== state.revision) throw new Error("Stale baseRevision");
+    const { path, content } = proposal;
+    if (this.checkPage(path) !== proposal.layer || this.kind !== proposal.system) throw new Error("Invalid proposal");
+    const before = await this.load(path);
+    if (hash(before) !== state.baseHashes[proposal.id]) throw new Error("Page changed since proposal");
+    const after = proposal.mode === "append" && before
+      ? before + (before.endsWith("\n") ? "" : "\n") + content : content;
+    const revisionId = randomUUID();
+    const snapshot: Snapshot = { path, before, actor, provenance, parent: state.revision, afterHash: hash(after) };
+    await this.save(meta + "/revisions/" + revisionId + ".json", JSON.stringify(snapshot));
+    proposal.status = "committed";
+    proposal.committedAt = new Date().toISOString();
+    proposal.revisionId = state.revision = revisionId;
+    delete state.baseHashes[proposal.id];
+    await this.applyChange(state, path, before, after, "Committed");
+    return { revisionId, path };
+  }
+
+  private async applyChange(state: State, path: string, before: string | null, after: string | null, action: string) {
+    const write = async (value: string | null) => {
+      if (value === null) await rm(await this.local(path), { force: true });
+      else await this.save(path, value);
+    };
+    await write(after);
+    try {
+      await this.onChange([path], action);
+      await this.save(stateFile, JSON.stringify(state));
+    } catch (error) {
+      await write(before);
+      throw error;
+    }
+  }
+
+  async rollback(revisionId: string, actor: string, provenance: ProvenanceTag) {
+    return this.exclusive(async () => {
+      if (provenance !== "user_direct") throw new Error("Rollback requires user_direct provenance");
+      if (!/^[\da-f-]{36}$/.test(revisionId)) throw new Error("Invalid revision id");
+      const data = await this.load(meta + "/revisions/" + revisionId + ".json");
+      if (!data) throw new Error("Unknown revision");
+      const snapshot: Snapshot = JSON.parse(data);
+      const state = await this.state();
+      this.checkPage(snapshot.path);
+      const before = await this.load(snapshot.path);
+      if (hash(before) !== snapshot.afterHash) throw new Error("Page changed since that revision");
+      // Undo is a new revision so old proposals cannot become valid again.
+      const restoredRevision = randomUUID();
+      const undo: Snapshot = { path: snapshot.path, before, parent: state.revision, actor, provenance,
+        afterHash: hash(snapshot.before) };
+      await this.save(meta + "/revisions/" + restoredRevision + ".json", JSON.stringify(undo));
+      state.revision = restoredRevision;
+      await this.applyChange(state, snapshot.path, before, snapshot.before, "Restored");
+      return { restoredRevision };
+    });
+  }
+
+  async exportEntries(): Promise<MemoryExportEntry[]> {
+    const entries: MemoryExportEntry[] = [];
+    for (const path of await this.pages()) {
+      const content = await this.load(path);
+      if (content === null) continue;
+      entries.push({ path, content, title: titleOf(path, content), layer: this.checkPage(path),
+        updatedAt: (await stat(await this.local(path))).mtime.toISOString() });
+    }
+    return entries;
+  }
+
+  async importEntries(entries: MemoryExportEntry[], actor: string) {
+    return this.exclusive(async () => {
+      const state = await this.state();
+      const pages = entries.map(entry => {
+        validatePath(entry.path);
+        const path = this.importPath(entry);
+        this.checkPage(path);
+        return { ...entry, path };
+      });
+      const added: string[] = [];
+      try {
+        for (const entry of pages) {
+          let path = entry.path;
+          let existing = await this.load(path);
+          for (let i = 2; existing !== null && existing !== entry.content; i++) {
+            path = entry.path.slice(0, -3) + "-" + i + ".md";
+            existing = await this.load(path);
+          }
+          if (existing !== null) continue;
+          await this.save(path, entry.content);
+          added.push(path);
+          const date = new Date(entry.updatedAt);
+          if (Number.isFinite(date.getTime())) await utimes(await this.local(path), date, date);
+        }
+        if (added.length) {
+          state.revision = randomUUID();
+          await this.onChange(added, "Imported by " + actor.replace(/[\r\n]/g, " "));
+          await this.save(stateFile, JSON.stringify(state));
+        }
+        return { imported: added.length };
+      } catch (error) {
+        for (const path of added) await rm(await this.local(path), { force: true });
+        throw error;
+      }
+    });
+  }
+}
+
+export class MemoryForestAdapter extends MarkdownAdapter implements MemoryAdapter {
+  readonly kind = "memory-forest";
+  protected readonly directories = Object.values(folders);
+
+  protected layerOf(path: string) {
+    return (Object.keys(folders) as Array<keyof typeof folders>).find(layer => path.startsWith(folders[layer] + "/"));
+  }
+
+  protected async seed(paths: string[]) {
+    if (paths.length) return;
+    await this.save("01-xltm/index.md", "# Memory Forest\n\nKeep enduring workspace principles here.\n");
+    const day = new Date().toISOString().slice(0, 10);
+    await this.save("05-daily/" + day + ".md", "# Welcome to Solum\n\nCapture today's notes in your daily journal.\n");
+  }
+
+  protected importPath(entry: MemoryExportEntry) {
+    const path = entry.path.replace(/^topics\//, "");
+    if (this.layerOf(path)) return path;
+    return (entry.layer === "wiki" ? "03-mtm/wiki" : folders[entry.layer]) + "/" + entry.path;
+  }
+}

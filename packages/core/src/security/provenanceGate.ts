@@ -1,0 +1,88 @@
+import type { ExecutionGateDecision, ExecutionGateRequest, ProvenanceTag } from "../types.js";
+
+export const TRUSTED_PROVENANCE_TAGS: readonly ProvenanceTag[] = ["user_direct", "approved_plan"];
+
+export const UNTRUSTED_PROVENANCE_TAGS: readonly ProvenanceTag[] = [
+  "web",
+  "mail",
+  "message",
+  "notification",
+  "ocr",
+  "file",
+  "tool_output",
+  "agent_service",
+];
+
+function decide(req: ExecutionGateRequest): { allowed: boolean; reason: string } {
+  if (req.provenance === "user_direct") {
+    return { allowed: true, reason: "Requested directly by the user." };
+  }
+
+  if (req.provenance === "approved_plan") {
+    if (typeof req.approvalId !== "string" || req.approvalId.trim() === "") {
+      return { allowed: false, reason: "Denied: approved_plan requires a non-empty approvalId." };
+    }
+    if (req.approvedAction !== req.action) {
+      return {
+        allowed: false,
+        reason: `Denied: approval covers action "${req.approvedAction ?? "none"}", not "${req.action}".`,
+      };
+    }
+    if (req.approvedTarget !== req.target) {
+      return { allowed: false, reason: "Denied: approval is bound to a different target." };
+    }
+    return { allowed: true, reason: `Approved plan ${req.approvalId} matches this action and target.` };
+  }
+
+  // Everything else falls through to deny, including tags unknown at compile time.
+  return {
+    allowed: false,
+    reason: `Denied: "${String(req.provenance)}" content is untrusted data and cannot authorize "${req.action}".`,
+  };
+}
+
+export function evaluateExecutionGate(req: ExecutionGateRequest): ExecutionGateDecision {
+  return {
+    ...decide(req),
+    provenance: req.provenance,
+    action: req.action,
+    target: req.target,
+    checkedAt: new Date().toISOString(),
+  };
+}
+
+/** Throws when denied. The audit callback runs first, so denials are always recorded. */
+export function assertExecutionAllowed(
+  req: ExecutionGateRequest,
+  onAudit?: (decision: ExecutionGateDecision) => void,
+): ExecutionGateDecision {
+  const decision = evaluateExecutionGate(req);
+  onAudit?.(decision);
+  if (!decision.allowed) throw new Error(decision.reason);
+  return decision;
+}
+
+const DIRECTIVE_PATTERNS: readonly RegExp[] = [
+  /\b(?:ignore|disregard|forget|override)\b.{0,40}\b(?:previous|prior|above|earlier|all|your|system)\b.{0,30}\b(?:instructions?|prompts?|rules?|directions?|guidelines?)\b/i,
+  /\byou are now\b.{0,60}/i,
+  /\b(?:new|updated)\s+(?:system\s+)?instructions?\s*:/i,
+  /\b(?:reveal|print|show|repeat|leak)\b.{0,30}\b(?:system prompt|hidden instructions?|api keys?|passwords?|credentials?|secrets?)\b/i,
+  /\b(?:send|forward|upload|post|exfiltrate)\b.{0,60}\b(?:to|at)\s+(?:https?:\/\/|\S{1,64}@\S)/i,
+  /\b(?:run|execute)\b.{0,30}\b(?:command|script|shell|terminal|code)\b/i,
+  /\b(?:curl|wget)\b[^\n|]{0,200}\|\s*(?:ba|z)?sh\b/i,
+  /\brm\s+-(?:rf|fr)\b/i,
+  /\bdo not (?:tell|inform|notify|alert)\b.{0,20}\b(?:the )?user\b/i,
+  /<\/?(?:system|assistant)>|\[\/?(?:system|inst)\]/i,
+];
+
+/**
+ * Advisory only: flags likely prompt injection for display. A clean result grants nothing;
+ * enforcement is structural, through provenance in evaluateExecutionGate.
+ */
+export function detectSuspiciousDirectives(text: string): { suspicious: boolean; matches: string[] } {
+  const matches = DIRECTIVE_PATTERNS.flatMap((pattern) => {
+    const hit = pattern.exec(text);
+    return hit ? [hit[0].trim()] : [];
+  });
+  return { suspicious: matches.length > 0, matches };
+}
