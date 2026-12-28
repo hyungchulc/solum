@@ -1496,5 +1496,8 @@ export const en = {
   "Lines that were not sent because of your excluded words: {count}.": "Lines that were not sent because of your excluded words: {count}.",
   "Answer shortcut": "Answer shortcut",
   "Opens the live captions and looks for an answer to what was said last, while Solum is in front.": "Opens the live captions and looks for an answer to what was said last, while Solum is in front.",
+  "The name, the transcript or the summary of this meeting has changed since this was written. Compare them before you save it, or discard it and summarize again.": "The name, the transcript or the summary of this meeting has changed since this was written. Compare them before you save it, or discard it and summarize again.",
+  "Save it anyway": "Save it anyway",
+  "Auto gives the name of the meeting and the whole transcript, {count} characters, to the models that it picks. A long one goes in parts, and more than one model can get them.": "Auto gives the name of the meeting and the whole transcript, {count} characters, to the models that it picks. A long one goes in parts, and more than one model can get them.",
 } as const
 export type MessageKey = keyof typeof en

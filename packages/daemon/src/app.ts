@@ -1034,10 +1034,11 @@ function translateLines({ ctx, body, signal }: RouteCall) {
   return translateCaptions(ctx.db, { lines: optStrings(body, "lines") ?? [], to: reqString(body, "to"), modelId: reqString(body, "modelId"), onDevice: optBoolean(body, "onDevice") }, { signal });
 }
 
-/** Of exactly the text that the user sees, by the model that the app named. */
+/** Of exactly the name and the text that the user sees, by the model that the app named. */
 async function summarize({ ctx, params, body, signal }: RouteCall) {
   const record = found(ctx.db.getRecord(params[0]!), "Record");
-  if (record.body !== reqString(body, "seen")) throw new StaleRecordError(record);
+  const seen = asObject(body.seen, "seen");
+  if (record.title !== seen.title || record.body !== seen.body) throw new StaleRecordError(record);
   const lines = transcriptOf(record.body);
   return { summary: await summarizeMeeting(ctx.db, { title: record.title, lines, modelId: reqString(body, "modelId"), onDevice: optBoolean(body, "onDevice") }, { signal }) };
 }

@@ -1498,4 +1498,7 @@ export const ko = {
   "Lines that were not sent because of your excluded words: {count}.": "제외한 단어 때문에 보내지 않은 줄: {count}.",
   "Answer shortcut": "답변 단축키",
   "Opens the live captions and looks for an answer to what was said last, while Solum is in front.": "Solum이 앞에 있을 때 실시간 자막을 열고 마지막에 말한 내용의 답을 찾습니다.",
+  "The name, the transcript or the summary of this meeting has changed since this was written. Compare them before you save it, or discard it and summarize again.": "이 요약을 쓴 뒤에 회의의 이름, 대화 내용 또는 요약이 바뀌었습니다. 비교해 보고 저장하거나, 버리고 다시 요약하세요.",
+  "Save it anyway": "그래도 저장",
+  "Auto gives the name of the meeting and the whole transcript, {count} characters, to the models that it picks. A long one goes in parts, and more than one model can get them.": "자동은 고른 모델에 회의 이름과 전체 대화 내용({count}자)을 보냅니다. 길면 나누어 보내며, 여러 모델이 받을 수 있습니다.",
 } satisfies Record<MessageKey, string>
