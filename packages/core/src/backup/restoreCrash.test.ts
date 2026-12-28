@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { createBackup } from "./backup.js";
-import { applyRestore, prepareRestore } from "./restore.js";
+import { applyRestore, assertNoExchange, prepareRestore, restoreStatus } from "./restore.js";
 
 /** Counts every change on the disk. From number `last` on, each one fails, as if the program had been killed there: nothing that comes after can clean up. */
 const disk = vi.hoisted(() => ({ steps: 0, last: Infinity }));
@@ -19,7 +19,7 @@ vi.mock("node:fs", async (original) => {
 
 it("gets to the same end from a stop before any change on the disk, with the old workspace whole", async () => {
   const base = mkdtempSync(join(tmpdir(), "solum-crash-"));
-  let stopped = 0;
+  let stopped = 0, closed = 0;
   try {
     for (let last = 1; ; last++) {
       const workspace = join(base, `w${last}`), folder = join(base, `b${last}`);
@@ -43,6 +43,9 @@ it("gets to the same end from a stop before any change on the disk, with the old
       disk.last = Infinity;
       if (first === "killed") {
         stopped++;
+        // Nothing else opens a workspace that is half the old and half the new one.
+        const half = !restoreStatus(workspace)!.done && readdirSync(workspace).some((entry) => entry.startsWith("before-restore-"));
+        if (half) { closed++; expect(() => assertNoExchange(workspace), `stop ${last}`).toThrow(/has started/); }
         expect(await applyRestore(workspace), `stop ${last}`).toMatchObject({ done: true });
       } else expect(first).toMatchObject({ done: true });
 
@@ -60,6 +63,7 @@ it("gets to the same end from a stop before any change on the disk, with the old
     }
     // Every write of the state, every folder that moves out or in, and the clean-up.
     expect(stopped).toBeGreaterThan(14);
+    expect(closed).toBeGreaterThan(9);
   } finally {
     rmSync(base, { recursive: true, force: true });
   }

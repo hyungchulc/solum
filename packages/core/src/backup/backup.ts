@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { chmod, copyFile, lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, copyFile, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { OneDb } from "../db/oneDb.js";
@@ -62,10 +62,28 @@ async function listFiles(root: string): Promise<{ files: string[]; links: string
   return { files, links, state: state.join("\n") };
 }
 
+/** Some drives, and folders on Windows, cannot be told to. Anything else that goes wrong here means that it is not written. */
+export const cannotFlush = (error: unknown) => ["EINVAL", "ENOTSUP", "ENOSYS", "EPERM", "EACCES", "EISDIR", "EBADF"].includes((error as NodeJS.ErrnoException).code ?? "");
+
+/** Waits until a file or the names in a folder are on the disk, so that a power cut does not take what was called done. */
+async function flush(path: string, flags: "r" | "r+" = "r+"): Promise<void> {
+  try {
+    const handle = await open(path, flags);
+    try {
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+  } catch (error) {
+    if (!cannotFlush(error)) throw error;
+  }
+}
+
 export async function copyPrivate(from: string, to: string): Promise<void> {
   await mkdir(dirname(to), { recursive: true, mode: 0o700 });
   await copyFile(from, to);
   await chmod(to, 0o600).catch(() => {});
+  await flush(to);
 }
 
 /** The files that a database lists for its attachments, also of records in the trash. */
@@ -119,6 +137,8 @@ async function copyDatabase(db: OneDb, target: string): Promise<{ counts: Omit<B
       for (const path of paths) {
         if (!posix(path).startsWith(`${UPLOADS}/`) || path.includes("..")) { missing.push(path); continue; }
         try {
+          // A link leads to somewhere else, like the ones in memory folders.
+          if (!(await lstat(join(db.workspaceDir, path))).isFile()) { missing.push(path); continue; }
           await copyPrivate(join(db.workspaceDir, path), join(target, path));
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
@@ -196,7 +216,9 @@ export async function createBackup(db: OneDb, folder: string, { scheduled = fals
       outside: outside(db), leftOut, files,
     };
     await writeFile(join(target, MANIFEST), JSON.stringify(manifest, null, 2) + "\n", { mode: 0o600 });
+    await Promise.all([flush(join(target, DATABASE)), flush(join(target, MANIFEST))]);
     await rename(target, join(root, name));
+    await flush(root, "r");
     return summary(name, manifest);
   } catch (error) {
     await rm(target, { recursive: true, force: true });
@@ -287,13 +309,19 @@ export async function listBackups(db: OneDb, folder: string): Promise<(BackupSum
   }));
 }
 
-/** Keeps the newest scheduled backups of this workspace. Everything else in the folder stays: the user's own, those of other workspaces, damaged ones. */
+/**
+ * Keeps the newest scheduled backups of this workspace, and the newest complete one also when all of those have gaps: it may
+ * have the only copy of what is missing. Everything else in the folder stays: the user's own, those of other workspaces, damaged
+ * ones.
+ */
 export async function removeOldBackups(db: OneDb, folder: string, keep: number): Promise<number> {
   if (!Number.isInteger(keep) || keep < 1) throw new TypeError("At least one backup must be kept.");
   const root = await backupFolder(db.workspaceDir, folder);
   const id = workspaceId(db);
-  const old = (await listBackups(db, folder))
-    .filter((item): item is BackupSummary => !("problem" in item) && item.scheduled && item.workspaceId === id).slice(keep);
+  const mine = (await listBackups(db, folder))
+    .filter((item): item is BackupSummary => !("problem" in item) && item.scheduled && item.workspaceId === id);
+  const complete = mine.find((item) => !item.leftOut.length);
+  const old = mine.slice(keep).filter((item) => item !== complete);
   for (const { name } of old) await rm(join(root, name), { recursive: true, force: true });
   return old.length;
 }

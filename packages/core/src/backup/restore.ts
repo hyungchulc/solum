@@ -1,11 +1,11 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { OneDb } from "../db/oneDb.js";
 import { textOf, told, type SolumText } from "../texts.js";
 import {
-  backupFolder, backupPath, BackupError, copyPrivate, DATABASE, MEMORY_FOLDERS, PLUGIN_DIRS_KEY, summary, verifyFolder, type BackupSummary,
+  backupFolder, backupPath, BackupError, cannotFlush, copyPrivate, DATABASE, MEMORY_FOLDERS, PLUGIN_DIRS_KEY, summary, verifyFolder, type BackupSummary,
 } from "./backup.js";
 
 /** Everything of a workspace that a backup replaces. Passwords of messengers and Solum's locks stay as they are. */
@@ -39,10 +39,28 @@ function readState(workspaceDir: string): RestoreState | null {
   }
 }
 
+/** Also a link that leads nowhere is in the way. */
+const there = (path: string) => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+
+/** Waits until a file or the names in a folder are on the disk. */
+function flush(path: string, flags: "r" | "r+"): void {
+  let fd: number | undefined;
+  try {
+    fd = openSync(path, flags);
+    fsyncSync(fd);
+  } catch (error) {
+    if (!cannotFlush(error)) throw error;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
 /** In one step, so a crash leaves the old state or the new one. */
 function writeState(workspaceDir: string, state: RestoreState): void {
   writeFileSync(`${stateFile(workspaceDir)}.new`, JSON.stringify(state, null, 2), { mode: 0o600 });
+  flush(`${stateFile(workspaceDir)}.new`, "r+");
   renameSync(`${stateFile(workspaceDir)}.new`, stateFile(workspaceDir));
+  flush(home(workspaceDir), "r");
 }
 
 /** A restore that waits for the next start, or the last one that was done. */
@@ -78,10 +96,17 @@ export async function prepareRestore(db: OneDb, folder: string, name: string): P
   return restoreStatus(db.workspaceDir)!;
 }
 
+const started = () => told(BackupError, "This restore has started. Restart Solum to finish it.");
+
+/** Between the old workspace and the new one there is none that anything could work on. */
+export function assertNoExchange(workspaceDir: string): void {
+  const step = readState(workspaceDir)?.step;
+  if (step === "setting_aside" || step === "moving_in") throw started();
+}
+
 /** Forgets a restore that waits, or the note about the last one. */
 export async function cancelRestore(workspaceDir: string): Promise<void> {
-  const step = readState(workspaceDir)?.step;
-  if (step === "setting_aside" || step === "moving_in") throw told(BackupError, "This restore has started. Restart Solum to finish it.");
+  assertNoExchange(workspaceDir);
   await rm(home(workspaceDir), { recursive: true, force: true });
 }
 
@@ -106,6 +131,22 @@ function closeDatabase(path: string): void {
  * folder of its own and never deleted. When it cannot be moved, everything stays as it was and the restore waits.
  */
 export async function applyRestore(workspaceDir: string): Promise<RestoreStatus | null> {
+  if ((readState(workspaceDir)?.step ?? "done") === "done") return null;
+  // Two that start at the same time would move each other's folders. The lock goes away with the program that has it.
+  const lock = new DatabaseSync(join(home(workspaceDir), "lock"));
+  try {
+    try {
+      lock.exec("BEGIN EXCLUSIVE");
+    } catch {
+      throw started();
+    }
+    return await exchange(workspaceDir);
+  } finally {
+    lock.close();
+  }
+}
+
+async function exchange(workspaceDir: string): Promise<RestoreStatus | null> {
   const state = readState(workspaceDir);
   if (!state || state.step === "done") return null;
   const ready = join(home(workspaceDir), "ready"), aside = join(workspaceDir, state.aside);
@@ -114,17 +155,18 @@ export async function applyRestore(workspaceDir: string): Promise<RestoreStatus 
   if (state.step === "ready" || state.step === "setting_aside") {
     try {
       await verifyFolder(ready);
-      if (state.step === "ready") closeDatabase(at(workspaceDir, DATABASE));
       delete state.problem;
       delete state.problemText;
       state.step = "setting_aside";
       writeState(workspaceDir, state);
+      // Whoever opened it before the line above is noticed here, and whoever comes after it is turned away.
+      closeDatabase(at(workspaceDir, DATABASE));
       mkdirSync(aside, { recursive: true, mode: 0o700 });
       for (const item of ITEMS) {
-        if (existsSync(at(workspaceDir, item)) && !existsSync(at(aside, item))) renameSync(at(workspaceDir, item), at(aside, item));
+        if (there(at(workspaceDir, item)) && !there(at(aside, item))) renameSync(at(workspaceDir, item), at(aside, item));
       }
     } catch (error) {
-      for (const item of ITEMS) if (existsSync(at(aside, item)) && !existsSync(at(workspaceDir, item))) renameSync(at(aside, item), at(workspaceDir, item));
+      for (const item of ITEMS) if (there(at(aside, item)) && !there(at(workspaceDir, item))) renameSync(at(aside, item), at(workspaceDir, item));
       try {
         // Only when it is empty. Anything still in it has no other copy.
         rmdirSync(aside);
@@ -132,6 +174,7 @@ export async function applyRestore(workspaceDir: string): Promise<RestoreStatus 
       writeState(workspaceDir, { ...state, step: "ready", problem: (error as Error).message, problemText: textOf(error) });
       return restoreStatus(workspaceDir);
     }
+    for (const dir of [aside, workspaceDir]) flush(dir, "r");
     state.step = "moving_in";
     writeState(workspaceDir, state);
   }
@@ -139,6 +182,7 @@ export async function applyRestore(workspaceDir: string): Promise<RestoreStatus 
   for (const item of ITEMS) if (existsSync(at(ready, item))) renameSync(at(ready, item), at(workspaceDir, item));
   // In place first: a changed copy would not pass its check after a crash.
   prepareDatabase(at(workspaceDir, DATABASE), at(aside, DATABASE), state);
+  flush(workspaceDir, "r");
   rmSync(ready, { recursive: true, force: true });
   writeState(workspaceDir, { ...state, step: "done", finishedAt: new Date().toISOString() });
   return restoreStatus(workspaceDir);

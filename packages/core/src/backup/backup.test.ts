@@ -7,7 +7,7 @@ import { OneDb } from "../db/oneDb.js";
 import { RecordTrash } from "../db/recordTrash.js";
 import { getSettings, updateSettings } from "../settings/settings.js";
 import { createBackup, listBackups, PLUGIN_DIRS_KEY, removeOldBackups, verifyBackup, type BackupManifest, type BackupSummary } from "./backup.js";
-import { applyRestore, cancelRestore, prepareRestore, restoreStatus } from "./restore.js";
+import { applyRestore, assertNoExchange, cancelRestore, prepareRestore, restoreStatus } from "./restore.js";
 
 let base: string, workspace: string, folder: string, db: OneDb;
 beforeEach(() => {
@@ -121,6 +121,22 @@ describe("a backup", () => {
     expect((await listBackups(db, folder)).at(-1)).toMatchObject({ problem: expect.stringContaining("damaged") });
     expect(existsSync(join(folder, "holiday photos"))).toBe(true);
     await expect(removeOldBackups(db, folder, 0)).rejects.toThrow(TypeError);
+  });
+
+  it("keeps the newest complete one when all the newer ones have gaps, and takes a link for a gap", async () => {
+    const at = (day: number) => createBackup(db, folder, { scheduled: true, now: new Date(2030, 0, day) });
+    mkdirSync(folder);
+    note("a");
+    const path = db.addAttachment({ name: "a.txt", bytes: Buffer.from("a"), recordId: "a" }).relativePath;
+    await at(1);
+    const complete = await at(2);
+    rmSync(join(workspace, path));
+    writeFileSync(join(base, "private.txt"), "private");
+    symlinkSync(join(base, "private.txt"), join(workspace, path));
+    for (const day of [3, 4, 5]) expect((await at(day)).leftOut).toEqual([path]);
+    expect(existsSync(join(folder, "solum-backup-20300105-000000", path))).toBe(false);
+    expect(await removeOldBackups(db, folder, 2)).toBe(2);
+    expect((await listBackups(db, folder)).map(({ name }) => name)).toEqual(["solum-backup-20300105-000000", "solum-backup-20300104-000000", complete.name]);
   });
 });
 
@@ -254,6 +270,7 @@ describe("a restore", () => {
     set("setting_aside");
     renameSync(join(workspace, "llm-wiki"), join(aside, "llm-wiki"));
     await expect(cancelRestore(workspace)).rejects.toThrow(/has started/);
+    expect(() => assertNoExchange(workspace)).toThrow(/has started/);
     // Then it stopped again while the new one was moved in.
     renameSync(join(workspace, "solum.db"), join(aside, "solum.db"));
     renameSync(join(workspace, "memory-forest"), join(aside, "memory-forest"));
@@ -263,6 +280,32 @@ describe("a restore", () => {
     db = new OneDb({ workspaceDir: workspace });
     expect([db.listRecords().map(({ id }) => id), readFileSync(join(workspace, "memory-forest/a.md"), "utf8")]).toEqual([["then"], "old"]);
     expect([existsSync(join(workspace, "llm-wiki")), readFileSync(join(aside, "llm-wiki/w.md"), "utf8")]).toEqual([false, "new"]);
+  });
+
+  it("is done by one program at a time", async () => {
+    note("then");
+    const { name } = await createBackup(db, folder);
+    note("since");
+    await prepareRestore(db, folder, name);
+    db.close();
+    const results = await Promise.allSettled([applyRestore(workspace), applyRestore(workspace)]);
+    expect(results).toMatchObject([{ status: "fulfilled", value: { done: true } }, { status: "rejected", reason: { message: expect.stringContaining("has started") } }]);
+    expect(await applyRestore(workspace)).toBeNull();
+    expect(() => assertNoExchange(workspace)).not.toThrow();
+    db = new OneDb({ workspaceDir: workspace });
+    expect(db.listRecords().map(({ id }) => id)).toEqual(["then"]);
+    // The next one can take the place of the note about this one.
+    expect(await prepareRestore(db, folder, name)).toMatchObject({ done: false });
+  });
+
+  it("sets a link aside that leads nowhere", async () => {
+    page("memory-forest/a.md", "old");
+    const { name } = await createBackup(db, folder);
+    rmSync(join(workspace, "memory-forest"), { recursive: true });
+    symlinkSync(join(base, "unplugged"), join(workspace, "memory-forest"), "dir");
+    await prepareRestore(db, folder, name);
+    expect(await restart()).toMatchObject({ done: true });
+    expect(readFileSync(join(workspace, "memory-forest/a.md"), "utf8")).toBe("old");
   });
 
   it("turns messengers off, and starts no plugin that this workspace did not have", async () => {

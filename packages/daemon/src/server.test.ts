@@ -1124,6 +1124,10 @@ describe("backups", () => {
     first.db.createRecord({ id: "since", type: "note", title: "Since", provenance: "user_direct" });
     await prepareRestore(first.db, path.join(base, "backups"), name);
     first.db.close();
+    // As it is after a crash in the middle. Only solumd goes on from here.
+    const state = path.join(workspaceDir, "restore/state.json"), before = await readFile(state, "utf8");
+    await writeFile(state, JSON.stringify({ ...JSON.parse(before), step: "setting_aside" }));
+    await expect(createSolumContext({ workspaceDir })).rejects.toThrow(/has started/);
     const second = await createSolumContext({ workspaceDir, finishRestore: true });
     expect(second.db.getRecord("since")).toBeNull();
     expect(second.db.listRecords().length).toBeGreaterThan(0);

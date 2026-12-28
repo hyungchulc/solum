@@ -4,7 +4,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import {
-  applyRestore, cancelRestore, CONNECTED_DIRS_KEY, createBackup, listBackups, PLUGIN_DIRS_KEY, prepareRestore, restoreStatus, verifyBackup,
+  applyRestore, assertNoExchange, cancelRestore, CONNECTED_DIRS_KEY, createBackup, listBackups, PLUGIN_DIRS_KEY, prepareRestore, restoreStatus, verifyBackup,
   answerChat, answerFromRecords, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   checkSignIn, Conversations,
   detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
@@ -90,7 +90,15 @@ export async function createSolumContext(
     if (restored?.problem) console.error(`The backup was not restored: ${restored.problem}`);
     else if (restored) console.log(`Restored ${restored.backup.name}. The workspace from before is in ${path.join(workspaceDir, restored.aside)}.`);
   }
+  assertNoExchange(workspaceDir);
   const db = new OneDb({ workspaceDir });
+  try {
+    // One that started just now.
+    assertNoExchange(workspaceDir);
+  } catch (error) {
+    db.close();
+    throw error;
+  }
   if (db.rights === "shared") {
     console.warn(`Other accounts on this computer may be able to read ${db.dbPath}, because its drive does not take file modes.`);
   }

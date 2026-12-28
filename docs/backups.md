@@ -13,9 +13,11 @@ A backup is a folder named `solum-backup-` and its date, in the folder that you 
 | `memory-forest/`, `llm-wiki/`, `memory-plugins/`: memory in the workspace | Memory folders elsewhere and the code of plugins. `manifest.json` says where they are. Back them up on their own |
 | `manifest.json`: format, date, counts, and the size and SHA-256 of every file | What Claude, Codex or Ollama keep. Solum never reads it |
 
-The database is copied with `VACUUM INTO`, so it is right even while Solum writes. The files are the ones that this copy lists. Memory folders are copied again when something changes in them meanwhile. A backup gets its name only when it is complete.
+The database is copied with `VACUUM INTO`, so it is right even while Solum writes. The files are the ones that this copy lists. Memory folders are copied again when something changes in them meanwhile. A backup gets its name only when everything is in it and on the disk.
 
-"Back up on a schedule" turns on the job "Workspace Backup". Its time can be changed in the Scheduler. It keeps the number of backups that you set. It never deletes the ones that you made yourself, those of another workspace, or anything else in the folder.
+A file that the database lists and the disk does not have, and a link to another place, cannot be copied. Such a backup is still made, and says "Not complete" with the path of each in the list, after a check, and before a restore.
+
+"Back up on a schedule" turns on the job "Workspace Backup". Its time can be changed in the Scheduler. It keeps the number of backups that you set, and the newest complete one also when all of those have gaps. It never deletes the ones that you made yourself, those of another workspace, or anything else in the folder.
 
 When the folder is not there, such as on a disk that is not connected, no backup is made and the job fails. Solum tells you so.
 
@@ -25,7 +27,7 @@ When the folder is not there, such as on a disk that is not connected, no backup
 2. Close agents that use `solum-mcp`, and restart Solum. While another program has the workspace open, nothing is changed, and the next start tries again.
 3. The workspace from before is moved into `before-restore-…` in the workspace. Solum never deletes it. To go back, stop Solum and move its content back.
 
-After a crash in the middle, the next start goes on where it stopped.
+After a crash in the middle, the next start goes on where it stopped. Until then, nothing else opens the workspace.
 
 Two things are changed on purpose:
 
