@@ -8,7 +8,7 @@ import { OneDb } from "../db/oneDb.js";
 import { updateSettings } from "../settings/settings.js";
 import { EVERY_MODEL, Harness } from "./harness.js";
 import { answerChat, classifyTask, type ChatRequest } from "./routing.js";
-import { UsageLog } from "./usage.js";
+import { budgetStatus, UsageLog } from "./usage.js";
 
 let dir: string;
 let db: OneDb;
@@ -129,6 +129,34 @@ describe("Auto", () => {
     expect((await chat({}, new Date(2030, 1, 1, 1))).modelUsed).toBe("claude");
   });
 
+  it("counts the budget from the user's reset day, and each local day by itself", async () => {
+    const log = new UsageLog(db);
+    const call = (at: Date, costUsd?: number, model = "claude") => log.record({
+      at: at.toISOString(), model, task: "chat", reason: "", status: "ok", inputTokens: 10, cachedInputTokens: 0, outputTokens: 1,
+      usageSource: "measured", ...(costUsd !== undefined && { costUsd }), durationMs: 1,
+    });
+    updateSettings(db, { models: { monthlyBudgetUsd: 10 }, usage: { resetDayOfMonth: 31, quotaWarningThresholdPct: 50 } });
+    call(new Date(2030, 0, 30, 23), 100);
+    call(new Date(2030, 0, 31, 0), 4);
+    expect(budgetStatus(db, new Date(2030, 1, 27, 12))).toEqual({
+      limitUsd: 10, spentUsd: 4, callsWithoutCost: 0, since: new Date(2030, 0, 31).toISOString(), resetsAt: new Date(2030, 1, 28).toISOString(),
+      warning: false, usedUp: false,
+    });
+    call(new Date(2030, 1, 27, 23, 59), 1);
+    call(new Date(2030, 1, 27, 23, 59), undefined, "codex");
+    expect(budgetStatus(db, new Date(2030, 1, 27, 23, 59))).toMatchObject({ spentUsd: 5, callsWithoutCost: 1, warning: true, usedUp: false });
+    call(new Date(2030, 1, 27, 23, 59), 0, "codex");
+    // February ends before the 31st, and the reset is at midnight.
+    expect(budgetStatus(db, new Date(2030, 1, 28))).toMatchObject({ spentUsd: 0, resetsAt: new Date(2030, 2, 31).toISOString() });
+    expect(budgetStatus(db, new Date(2030, 0, 1))).toMatchObject({ since: new Date(2029, 11, 31).toISOString() });
+    expect(log.daily(new Date(2030, 0, 31), new Date(2031, 0, 1)).map((day) => [day.date, day.model, day.calls, day.costUsd, day.callsWithoutCost])).toEqual([
+      ["2030-01-31", "claude", 1, 4, 0], ["2030-02-27", "codex", 2, 0, 1], ["2030-02-27", "claude", 1, 1, 0],
+    ]);
+    // Later calls belong neither to an earlier budget nor to earlier totals.
+    expect(budgetStatus(db, new Date(2030, 1, 1))).toMatchObject({ spentUsd: 4, callsWithoutCost: 0, warning: false });
+    expect(log.totals(new Date(2030, 0, 31), new Date(2030, 1, 1))).toMatchObject([{ model: "claude", calls: 1, costUsd: 4 }]);
+  });
+
   it("keeps an on-device message on this computer", async () => {
     allow("claude", "ollama/big:cloud", "ollama/small");
     const answer = await chat({ onDevice: true });
@@ -184,10 +212,10 @@ describe("usage", () => {
       { model: "claude", usageSource: "measured", inputTokens: 10, outputTokens: 5, costUsd: 0.4 },
     ]);
     expect(JSON.stringify(log.list())).not.toMatch(/A note|What is new|From C/);
-    const totals = log.totals(start);
+    const totals = log.totals(start, later(600_000));
     expect(totals.find(({ model }) => model === "claude")).toMatchObject({ calls: 1, failures: 0, costUsd: 0.4, estimatedCalls: 0, unknownCalls: 0 });
     expect(totals.find(({ model }) => model === "codex")).toMatchObject({ estimatedCalls: 1 });
     expect(totals.find(({ model }) => model === "codex")).not.toHaveProperty("costUsd");
-    expect(log.totals(later(1))).toEqual([]);
+    expect(log.totals(later(1), later(600_000))).toEqual([]);
   });
 });
