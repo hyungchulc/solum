@@ -48,8 +48,8 @@ export const SETTINGS_SECTIONS = Object.keys(DEFAULT_SOLUM_SETTINGS) as Settings
 export const STAGED_SETTINGS: ReadonlySet<string> = new Set([
   "general.launchAtLogin", "general.globalShortcut", "general.quickCaptureShortcut",
   "models.openaiAuthMode",
-  "memory.autoIndexCaptures", "memory.requireApprovalForUpperLayers", "memory.timelineWindowDays",
-  "connections.mcpServerEnabled", "connections.mcpHttpEnabled", "connections.tailscaleBridgeEnabled", "connections.enabledChannels",
+  "memory.requireApprovalForUpperLayers", "memory.timelineWindowDays",
+  "connections.tailscaleBridgeEnabled", "connections.enabledChannels",
   "scheduler.singleOwnerEnforcement", "scheduler.nightlyMaintenanceHour", "scheduler.runRetrievalEval",
   "scheduler.runAnswerEval",
   "privacy.gateStrictness", "privacy.flagSuspiciousDirectives", "privacy.auditAllDecisions",

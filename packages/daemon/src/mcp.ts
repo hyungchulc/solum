@@ -260,7 +260,17 @@ async function callTool(params: Input, ctx: SolumContext, transport: McpTranspor
   }
 }
 
+/** Read for every request, because the user can switch agents off while one is connected. */
+function assertSwitchedOn({ db }: SolumContext, transport: McpTransport) {
+  const { mcpServerEnabled, mcpHttpEnabled } = getSettings(db).connections;
+  if (!mcpServerEnabled) throw new RpcError(EXECUTION_DENIED, "The user has switched off access for agents in Solum's settings.");
+  if (transport === "http" && !mcpHttpEnabled) {
+    throw new RpcError(EXECUTION_DENIED, "The user has switched off MCP over HTTP in Solum's settings.");
+  }
+}
+
 async function dispatch(method: string, params: Input, ctx: SolumContext, transport: McpTransport) {
+  assertSwitchedOn(ctx, transport);
   switch (method) {
     case "initialize":
       return initialize(params);

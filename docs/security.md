@@ -11,6 +11,8 @@ What Solum protects, how, and what it does not protect against. Checked against 
 | A website | The browser sends its `Origin` | Nothing. |
 | Text in mail, pages, captures and files | Its provenance tag | Nothing. It is data, and the execution gate refuses it whatever it says. |
 
+The user can switch off MCP over HTTP, or all of MCP. It counts from the next request, also for an agent that is connected.
+
 An agent cannot claim more: what it says about its own provenance is ignored, and its calls always count as `agent_service`.
 
 ## The local server
@@ -38,7 +40,6 @@ An agent cannot claim more: what it says about its own provenance is ignored, an
 1. **Programs of the same user are trusted.** The REST API has no password. A program that runs under the user's account can call it, and so can an agent with a shell, including to approve its own memory proposal. MCP refuses that, but it cannot stop an agent from going around MCP. To close this, the app has to start the daemon itself and hand it a secret that no file or process list shows. That belongs with the packaged app (#20). Until then, connect only agents that you would trust with your files.
 2. **Memory plugins are code.** They run with the user's rights. Only the user can add one.
 3. **The app window has no content security policy** (`csp: null` in `tauri.conf.json`). The interface does not insert HTML from notes, so nothing is known to get through. A policy would limit the damage if that changes. It needs a check in the built Mac app (#20).
-4. **The settings that switch MCP off do nothing yet** and are refused, so they cannot give a false impression.
 
 ## Before the repository becomes public
 
