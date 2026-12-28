@@ -991,6 +991,11 @@ const ROUTES: Route[] = [
  * The app itself, or a page that came from the same address as the request, such as the development server that passes requests
  * on. A page from another port of this computer is another website, and must not act as the user.
  */
+/**
+ * An `<img>`, a link or a `no-cors` request of another website carries no `Origin`. Its browser says in
+ * `Sec-Fetch-Site` where it comes from. A page cannot set that header, and other programs do not send it.
+ */
+const fromOtherSite = (site: string | string[] | undefined) => site === "cross-site" || site === "same-site";
 const isOwnOrigin = (origin: string, host: string) => APP_ORIGINS.has(origin) || origin === `http://${host}`;
 
 function isLocalHost(host: string | undefined): boolean {
@@ -1054,7 +1059,8 @@ async function handleMcp(req: http.IncomingMessage, res: http.ServerResponse, ct
 async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: SolumContext) {
   // REST calls carry the user's authority, so other websites and rebound DNS names must not reach them.
   const { origin } = req.headers;
-  if (!isLocalHost(req.headers.host) || (origin !== undefined && !isOwnOrigin(origin, req.headers.host!))) {
+  const foreign = origin === undefined ? fromOtherSite(req.headers["sec-fetch-site"]) : !isOwnOrigin(origin, req.headers.host!);
+  if (!isLocalHost(req.headers.host) || foreign) {
     throw new HttpError(403, "Only Solum and local programs may use this server.");
   }
   res.setHeader("Vary", "Origin");

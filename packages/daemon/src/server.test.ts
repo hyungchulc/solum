@@ -84,6 +84,19 @@ describe("server basics", () => {
       expect(res.headers.get("access-control-allow-origin")).toBeNull();
       expect(ctx.db.listRecords()).toHaveLength(before);
     }
+    // A picture, a link or a no-cors request has no Origin. The browser tells where it comes from.
+    const get = (site: string, Origin?: string) => new Promise((resolve, reject) => {
+      http.get({ host: "127.0.0.1", port: ctx.port, path: "/api/models/codex/sign-in", headers: { "Sec-Fetch-Site": site, ...(Origin && { Origin }) } }, (res) => {
+        res.resume();
+        resolve(res.statusCode);
+      }).on("error", reject);
+    });
+    for (const site of ["cross-site", "same-site"]) expect(await get(site)).toBe(403);
+    // Its own page, an address typed by the user, and the app, for which the server is another site.
+    expect(await get("same-origin")).toBe(200);
+    expect(await get("none")).toBe(200);
+    expect(await get("cross-site", "tauri://localhost")).toBe(200);
+
     const status = await new Promise((resolve, reject) => {
       http.get({ host: "127.0.0.1", port: ctx.port, path: "/health", headers: { Host: "evil.example" } }, (res) => {
         res.resume();

@@ -8,7 +8,7 @@ What Solum protects, how, and what it does not protect against. Checked against 
 | --- | --- | --- |
 | The user, in the app | REST calls under `/api` | Everything. Deleting, approving memory and adding a plugin are written to the audit log. |
 | An agent | `/mcp` over HTTP, or the stdio program | Read memory and records, add records, propose memory, run a Solum job now, change appearance. Everything else is denied and written to the audit log. |
-| A website | The browser sends its `Origin` | Nothing. |
+| A website | The browser sends its `Origin` or `Sec-Fetch-Site` | Nothing. |
 | Text in mail, pages, captures and files | Its provenance tag | Nothing. It is data, and the execution gate refuses it whatever it says. |
 
 The user can switch off MCP over HTTP, or all of MCP. It counts from the next request, also for an agent that is connected.
@@ -20,6 +20,7 @@ An agent cannot claim more: what it says about its own provenance is ignored, an
 - It listens on `127.0.0.1` only.
 - A request needs a local `Host`, so a website cannot reach it through a domain name that points to this computer.
 - A request with an `Origin` must come from the Solum app or from a page with the same address as the request. A page on another port of this computer is refused like any other website.
+- Pictures, links and `no-cors` requests of a website have no `Origin`. The website cannot read the answer, but the request itself could start work, such as asking the command-line tools whether they are signed in. They are refused by the `Sec-Fetch-Site` that the browser adds. A browser from before that header (Safari before 16.4) can still send them.
 - The development server passes requests on with their `Host` unchanged (`changeOrigin: false`), so its own page counts as the same address.
 
 ## Files
