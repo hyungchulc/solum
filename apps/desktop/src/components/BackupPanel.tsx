@@ -26,6 +26,10 @@ export function BackupPanel({folder,jobs,changed}:{folder:string;jobs:SchedulerJ
   const contents = ({counts,bytes}:BackupSummary) => t('Records: {records}. Memory files: {memory}. Attached files: {files}. Size: {size}.',
     {records:count(counts.records),memory:count(counts.memoryFiles),files:count(counts.attachments),size:formatBytes(locale,bytes)})
 
+  /** What was missing in the workspace when the backup was made. Without this, a gap would only show after the restore. */
+  const gaps = ({leftOut}:BackupSummary) => leftOut.length>0 && <details><summary>{t('Not complete. Left out, because the file was missing or is a link to somewhere else: {count}',{count:count(leftOut.length)})}</summary>
+    <ul className="muted max-h-40 overflow-y-auto break-all">{leftOut.map(path=><li key={path}>{path}</li>)}</ul></details>
+
   return <div className="space-y-3 p-3">
     <p className="muted">{t('A backup is a folder with your records, chats, files, settings and the memory in the workspace. Memory folders elsewhere and passwords of messengers are not in it. It is not encrypted.')}</p>
     {(failure||error) && <p role="alert">{failure||error}</p>}
@@ -44,7 +48,7 @@ export function BackupPanel({folder,jobs,changed}:{folder:string;jobs:SchedulerJ
       <div className="flex flex-wrap items-center gap-3">
         <button type="button" className="btn primary" disabled={!!busy||!found} onClick={()=>void act('create',async()=>{
           const {backup} = await api.createBackup()
-          return t('Saved {name}.',{name:backup.name})+(backup.leftOut.length?' '+t('Not there to copy: {count}.',{count:count(backup.leftOut.length)}):'')
+          return t('Saved {name}.',{name:backup.name})+(backup.leftOut.length?' '+t('It is not complete. See below what was missing.'):'')
         })}>{t(busy==='create'?'Backing up…':'Back up now')}</button>
         {job && <label className="flex items-center gap-2"><Toggle label={t('Back up on a schedule')} checked={job.enabled} disabled={!!busy} onChange={enabled=>void run('job',async()=>{ await api.toggleJob(JOB,enabled); await changed() })}/>
           {t('Back up on a schedule')} <span className="muted">{describeSchedule(job.schedule,locale,t)}</span></label>}
@@ -53,14 +57,15 @@ export function BackupPanel({folder,jobs,changed}:{folder:string;jobs:SchedulerJ
       {done && <p role="status">{done}</p>}
       {found && (found.backups.length ? <ul className="space-y-2" aria-label={t('Backups')}>{found.backups.map(item=><li key={item.name} className="flex flex-wrap items-center gap-2">
         {'problem' in item ? <span className="flex-1 min-w-40">{item.name}<br/><span className="muted">{item.problem}</span></span> : <>
-          <span className="flex-1 min-w-40">{stamp(item.createdAt,locale)} <span className="chip">{t(item.scheduled?'Scheduled':'Yours')}</span><br/><span className="muted">{contents(item)}</span></span>
-          <button type="button" className="btn" disabled={!!busy} aria-label={t('Check {name}',{name:item.name})} onClick={()=>void act('verify',async()=>{ await api.verifyBackup(item.name); return t('{name} is complete and unchanged.',{name:item.name}) })}>{t('Check')}</button>
+          <span className="flex-1 min-w-40">{stamp(item.createdAt,locale)} <span className="chip">{t(item.scheduled?'Scheduled':'Yours')}</span><br/><span className="muted">{contents(item)}</span>{gaps(item)}</span>
+          <button type="button" className="btn" disabled={!!busy} aria-label={t('Check {name}',{name:item.name})} onClick={()=>void act('verify',async()=>{ await api.verifyBackup(item.name); return t(item.leftOut.length?'{name} is unchanged since it was made, but not complete.':'{name} is complete and unchanged.',{name:item.name}) })}>{t('Check')}</button>
           <button type="button" className="btn" disabled={!!busy} aria-label={t('Restore {name}',{name:item.name})} onClick={()=>{setDone('');setAsking(item)}}>{t('Restore…')}</button></>}
       </li>)}</ul> : <p className="muted">{t('There are no backups in this folder yet.')}</p>)}
     </>}
     {asking && <div role="group" aria-label={t('Restore this backup?')} className="card space-y-2">
       <p>{t('Everything in this workspace is replaced by the backup from {date}: records, chats, files, settings and the memory in the workspace.',{date:stamp(asking.createdAt,locale)})} {contents(asking)}</p>
       <p>{t('The workspace of now is set aside and not deleted. It happens when you restart Solum. Close agents that are connected to Solum first.')}</p>
+      {gaps(asking)}
       {!!asking.outside.length && <p>{t('These folders are elsewhere, so the backup does not have what is in them: {folders}.',{folders:asking.outside.map(item=>item.dir).join(', ')})}</p>}
       <div className="actions"><button type="button" className="btn" disabled={!!busy} onClick={()=>setAsking(undefined)}>{t('Cancel')}</button>
         <button type="button" className="btn danger" disabled={!!busy} onClick={()=>void act('restore',async()=>{ await api.restoreBackup(asking.name); return '' })}>{t('Restore at the next start')}</button></div>

@@ -27,7 +27,7 @@ it('asks for a folder first, then makes and checks backups',async()=>{
   expect(screen.queryByRole('button',{name:'Restore two'})).toBeNull()
   vi.spyOn(api,'createBackup').mockResolvedValue({backup:backup('three',{leftOut:['uploads/x']})})
   fireEvent.click(button('Back up now'))
-  expect((await screen.findByText(/Saved three\./)).textContent).toBe('Saved three. Not there to copy: 1.')
+  expect((await screen.findByText(/Saved three\./)).textContent).toBe('Saved three. It is not complete. See below what was missing.')
   vi.spyOn(api,'verifyBackup').mockRejectedValue(new Error('This backup is damaged: a.md is missing.'))
   await waitFor(()=>expect((button('Check one') as HTMLButtonElement).disabled).toBe(false))
   fireEvent.click(button('Check one'))
@@ -38,6 +38,18 @@ it('asks for a folder first, then makes and checks backups',async()=>{
   fireEvent.click(screen.getByRole('switch',{name:'Back up on a schedule'}))
   await waitFor(()=>expect(changed).toHaveBeenCalledOnce())
   expect(toggle).toHaveBeenCalledExactlyOnceWith('backup',true)
+})
+
+it('does not call a backup complete that has gaps, in the list, after a check and before a restore',async()=>{
+  vi.spyOn(api,'backups').mockResolvedValue(list({backups:[backup('one',{leftOut:['uploads/a.png','memory-forest/link']})]}))
+  vi.spyOn(api,'verifyBackup').mockResolvedValue({backup:backup('one')})
+  render(<BackupPanel folder="/b" jobs={[]} changed={changed}/>)
+  expect((await screen.findByRole('list',{name:'Backups'})).textContent).toMatch(/Not complete\..*: 2uploads\/a\.pngmemory-forest\/link/)
+  fireEvent.click(button('Check one'))
+  expect((await screen.findByRole('status')).textContent).toBe('one is unchanged since it was made, but not complete.')
+  await waitFor(()=>expect((button('Restore one') as HTMLButtonElement).disabled).toBe(false))
+  fireEvent.click(button('Restore one'))
+  expect(within(screen.getByRole('group',{name:'Restore this backup?'})).getByText(/Not complete\./)).toBeTruthy()
 })
 
 it('restores only after it has said what that does, and can take it back',async()=>{
