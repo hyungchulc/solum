@@ -133,6 +133,8 @@ export const ERROR_TEXTS = [
   // capture
   "The due date must be a day, such as 2026-12-31.",
   // meetings
+  "This meeting has no transcript to summarize.",
+  "{model} did not answer in a form that Solum can read.",
   "The file of this recording is missing.",
   "This file is not a recording that Solum can play.",
   "Another recording is still running. End it first.",

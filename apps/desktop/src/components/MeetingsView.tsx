@@ -6,6 +6,7 @@ import type { OneDbRecord } from '../api'
 import { formatDate, formatNumber, useI18n } from '../i18n'
 import { recorder } from '../recorder'
 import { useApi } from '../workspace'
+import { MeetingSummary, useSummaries } from './MeetingSummary'
 import { RecordForm } from './RecordForm'
 import { useRecorder } from './RecordingBar'
 import { dateOf, EmptyState, errorMessage, useAction, type ViewProps } from './ui'
@@ -13,12 +14,13 @@ import { dateOf, EmptyState, errorMessage, useAction, type ViewProps } from './u
 const isMeeting = (record: OneDbRecord) => record.type === 'event' && record.properties.kind === 'meeting'
 const megabytes = (bytes: number) => Math.max(1, Math.round(bytes / 1024 / 1024))
 
-/** Meetings are records in One DB. This page plays their recording beside their transcript. */
-export function MeetingsView({ data, refresh, opened, open, start }: ViewProps & { opened?: string; open: (id: string) => void; start: (title: string) => void }) {
+/** Meetings are records in One DB. This page plays their recording beside their transcript. It stays mounted, so a summary is still there after a look at another page. */
+export function MeetingsView({ data, refresh, visible, defaultModel, opened, open, start }: ViewProps & { visible: boolean; defaultModel: string; opened?: string; open: (id: string) => void; start: (title: string) => void }) {
   const { t, locale } = useI18n()
   const api = useApi()
   const { step, record: recorded } = useRecorder()
   const { run, busy, error } = useAction(refresh)
+  const summaries = useSummaries()
   const [title, setTitle] = useState('')
   const [editing, setEditing] = useState<OneDbRecord>()
   const [elsewhere, setElsewhere] = useState<RecordingState | null>(null)
@@ -27,13 +29,13 @@ export function MeetingsView({ data, refresh, opened, open, start }: ViewProps &
 
   useEffect(() => {
     // Another window may be recording, or may have been. This one knows of its own.
-    if (step !== 'off') { setElsewhere(null); return }
+    if (step !== 'off' || !visible) { setElsewhere(null); return }
     let live = true
     api.recording().then(({ recording }) => { if (live) setElsewhere(recording) }).catch(() => undefined)
     return () => { live = false }
-  }, [api, step, data])
+  }, [api, step, visible, data])
 
-  return <div className="page">
+  return <div className="page" hidden={!visible}>
     <form className="card space-y-3" onSubmit={event => { event.preventDefault(); start(title.trim()); setTitle('') }}>
       <div className="flex flex-wrap gap-2">
         <input className="field flex-1 min-w-52" aria-label={t('Name of the meeting')} placeholder={t('Name of the meeting')} maxLength={200} value={title} onChange={event => setTitle(event.target.value)}/>
@@ -51,13 +53,13 @@ export function MeetingsView({ data, refresh, opened, open, start }: ViewProps &
         <ul className="card !p-2 self-start" aria-label={t('Meetings')}>{meetings.map(meeting => <li key={meeting.id}>
           <button className="meeting-row" aria-current={meeting.id === chosen?.id || undefined} onClick={() => open(meeting.id)}>
             <span className="break-words">{meeting.title}</span><span className="muted">{meeting.id === recorded?.id ? t('Recording') : meeting.startAt && formatDate(locale, dateOf(meeting.startAt))}</span></button></li>)}</ul>
-        {chosen && <Meeting key={chosen.id} meeting={chosen} busy={!!busy} run={run} edit={() => setEditing(chosen)}/>}
+        {chosen && <Meeting key={chosen.id} meeting={chosen} visible={visible} data={data} defaultModel={defaultModel} summaries={summaries} busy={!!busy} run={run} edit={() => setEditing(chosen)}/>}
       </div>}
     {editing && <RecordForm key={editing.id} record={editing} records={data.records} flagDirectives={data.settings.privacy.flagSuspiciousDirectives} open={setEditing} refresh={refresh} close={() => setEditing(undefined)}/>}
   </div>
 }
 
-function Meeting({ meeting, busy, run, edit }: { meeting: OneDbRecord; busy: boolean; run: ReturnType<typeof useAction>['run']; edit: () => void }) {
+function Meeting({ meeting, visible, data, defaultModel, summaries, busy, run, edit }: { meeting: OneDbRecord; visible: boolean; data: ViewProps['data']; defaultModel: string; summaries: ReturnType<typeof useSummaries>; busy: boolean; run: ReturnType<typeof useAction>['run']; edit: () => void }) {
   const { t, locale } = useI18n()
   const api = useApi()
   const lines = useMemo(() => transcriptOf(meeting.body), [meeting.body])
@@ -72,6 +74,8 @@ function Meeting({ meeting, busy, run, edit }: { meeting: OneDbRecord; busy: boo
   const [renaming, setRenaming] = useState<{ from: string; to: string }>()
   const player = useRef<HTMLAudioElement>(null), wanted = useRef(0), stop = useRef<AbortController>(undefined)
   useEffect(() => () => { stop.current?.abort() }, [])
+  // Nobody could stop it from another page.
+  useEffect(() => { if (!visible) player.current?.pause() }, [visible])
   // The address is of one workspace, also when a restored one has the same meeting.
   useEffect(() => () => { setUrl('') }, [api])
 
@@ -112,6 +116,7 @@ function Meeting({ meeting, busy, run, edit }: { meeting: OneDbRecord; busy: boo
             onKeyDown={event => { if (event.key === 'Escape' && !event.nativeEvent.isComposing) setRenaming(undefined) }}/>
           <button className="btn" disabled={busy || !renaming.to.trim()}>{t('Save')}</button></form>
       : <button key={name} className="chip" aria-label={t('Rename {name}', { name })} onClick={() => setRenaming({ from: name, to: name })}>{name}<Pencil/></button>)}</div>}
+    <MeetingSummary meeting={meeting} lines={lines} data={data} defaultModel={defaultModel} summaries={summaries} busy={busy} run={run}/>
     {lines.length ? <ol className="transcript" aria-label={t('Transcript')}>{lines.map((line, index) => <li key={index} aria-current={index === at || undefined}>
         {line.ms === undefined ? <span/> : <button className="transcript-time" disabled={!sound} aria-label={t('Play from {time}', { time: clockOf(line.ms) })} onClick={() => void play(line.ms!)}>{clockOf(line.ms)}</button>}
         <p>{line.speaker && <strong>{line.speaker} </strong>}{line.text}</p></li>)}</ol>
