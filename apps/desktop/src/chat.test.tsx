@@ -1,0 +1,118 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { api, type Bootstrap, type Conversation, type ConversationTurn } from './api'
+import { HomeView } from './components/HomeView'
+import { Markdown, parseMarkdown } from './components/Markdown'
+
+afterEach(()=>{ cleanup(); vi.restoreAllMocks() })
+const show = (text:string) => render(<Markdown text={text}/>).container.querySelector('.markdown')!
+
+describe('Markdown',()=>{
+  it('shows what models write',()=>{
+    const view = show('# Plan\n\nUse **bold**, *soft*, `a*b*` and ~~old~~.\nNext line\n\n1. One\n   - inner\n2. Two\n\n- [x] done\n- [ ] open\n\n> quoted\n> text\n\n| A | B |\n|---|:-:|\n| 1 | a\\|b |\n\n---\n\n```ts\nconst a = "<b>"\n\n**raw**\n```')
+    expect(view.querySelector('h3')?.textContent).toBe('Plan')
+    expect(view.querySelector('strong')?.textContent).toBe('bold')
+    expect(view.querySelector('em')?.textContent).toBe('soft')
+    expect(view.querySelector('s')?.textContent).toBe('old')
+    expect(view.querySelector('p code')?.textContent).toBe('a*b*')
+    expect(view.querySelectorAll('ol > li')).toHaveLength(2)
+    expect(view.querySelector('ol > li ul > li')?.textContent).toBe('inner')
+    expect([...view.querySelectorAll<HTMLInputElement>('input')].map(box=>[box.checked,box.disabled])).toEqual([[true,true],[false,true]])
+    expect(view.querySelector('blockquote')?.textContent).toBe('quoted\ntext')
+    expect([...view.querySelectorAll('td')].map(cell=>cell.textContent)).toEqual(['1','a|b'])
+    expect(view.querySelector('hr')).toBeTruthy()
+    expect(view.querySelector('pre')?.textContent).toBe('const a = "<b>"\n\n**raw**')
+  })
+  it('never runs or loads what is in the text',()=>{
+    const view = show('<img src=x onerror=alert(1)> <script>alert(1)</script>\n\n[bad](javascript:alert(1)) [data](data:text/html,x) [ok](https://example.com/a_(b)) https://example.com/x.\n\n![secret](https://example.com/pixel.png)')
+    expect(view.querySelector('img,script,iframe')).toBeNull()
+    expect(view.textContent).toContain('<script>alert(1)</script>')
+    expect(view.textContent).toContain('[bad](javascript:alert(1))')
+    const links = [...view.querySelectorAll('a')]
+    expect(links.map(link=>link.getAttribute('href'))).toEqual(['https://example.com/a_(b)','https://example.com/x','https://example.com/pixel.png'])
+    for (const link of links) expect([link.target,link.rel]).toEqual(['_blank','noreferrer'])
+  })
+  it('leaves ordinary text alone',()=>{
+    for (const text of ['snake_case_name and 2 * 3 * 4','a ** b','#tag','3.5 is a number','한국어 문장입니다. *','C:\\\\Users','- ','```']) {
+      expect(show(text).textContent!.length).toBeGreaterThanOrEqual(text==='```'||text==='- '?0:1)
+      cleanup()
+    }
+    expect(show('snake_case_name and 2 * 3 * 4').innerHTML).toBe('<p>snake_case_name and 2 * 3 * 4</p>')
+  })
+  it('keeps numbers that go on and lists apart',()=>{
+    expect(parseMarkdown('3. c\n4. d\n- x')).toMatchObject([{kind:'list',ordered:true,start:3,items:[{},{}]},{kind:'list',ordered:false}])
+    expect(parseMarkdown('- a\n\n- b\n\ntext')).toMatchObject([{kind:'list',items:[{},{}]},{kind:'text',text:'text'}])
+    expect(parseMarkdown('- a\n\n  more\n- b')).toMatchObject([{kind:'list',items:[{blocks:[{text:'a'},{text:'more'}]},{}]}])
+  })
+  it('stays quick with text that is made to be slow',()=>{
+    for (const part of ['*a ','**a','`','[','[a](','> ','- ','_a','|','~~','\\','(((','* * ','https://']) {
+      const start = performance.now()
+      show(part.repeat(5000)); cleanup()
+      expect(performance.now()-start,part).toBeLessThan(2500)
+    }
+  },40_000)
+})
+
+const chat = (id:string,extra:Partial<Conversation>={}):Conversation => ({id,title:'Chat '+id,pinned:false,onDevice:false,createdAt:'2026-12-01T00:00:00Z',updatedAt:'2026-12-01T00:00:00Z',...extra})
+const turn = (message:string,extra:Partial<ConversationTurn>={}):ConversationTurn => ({message,reply:'**Re** '+message,modelUsed:'claude',onDevice:false,context:[],files:[],createdAt:'',...extra})
+const data = {workspaceDir:'/w',models:[{id:'claude',name:'Claude',kind:'cli',available:true,note:''}],evaluatedDashboards:[],records:[]} as unknown as Bootstrap
+const props = {data,refresh:vi.fn(async()=>{}),visible:true,picked:'',defaultModel:'claude'}
+const click = (name:string) => act(async()=>{ fireEvent.click(screen.getByRole('button',{name})) })
+
+describe('Chats',()=>{
+  it('opens an earlier chat with its model and switch, and goes on in it',async()=>{
+    const list = vi.spyOn(api,'conversations').mockResolvedValue({conversations:[chat('a',{modelId:'claude',onDevice:true})]})
+    vi.spyOn(api,'conversation').mockResolvedValue({conversation:chat('a',{modelId:'claude',onDevice:true}),turns:[turn('Private',{onDevice:true,files:[{id:'f',name:'a.txt'}]})]})
+    const send = vi.spyOn(api,'chat').mockResolvedValue({reply:'Again',modelUsed:'claude',contextSnippets:[],conversation:chat('a')})
+    const selectModel = vi.fn()
+    render(<HomeView {...props} selectModel={selectModel}/>)
+    await click('Chats')
+    fireEvent.click(await screen.findByRole('button',{name:/^Chat a/}))
+    expect(await screen.findByText('Re')).toBeTruthy()
+    expect(screen.getByText('a.txt')).toBeTruthy()
+    expect(selectModel).toHaveBeenLastCalledWith('claude')
+    const onDevice = screen.getByRole('checkbox',{name:'Only on this computer'}) as HTMLInputElement
+    expect(onDevice.checked).toBe(true)
+    expect(screen.getByText('Earlier messages of this chat go along with yours.')).toBeTruthy()
+    fireEvent.click(onDevice)
+    expect(screen.getByText(/except the ones that you kept on this computer/)).toBeTruthy()
+    fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:'More'}})
+    await click('Send message')
+    expect(send).toHaveBeenCalledExactlyOnceWith('More',undefined,[],false,'a')
+    await click('New chat')
+    expect(screen.queryByText('Again')).toBeNull()
+    fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:'Fresh'}})
+    await click('Send message')
+    expect(send).toHaveBeenLastCalledWith('Fresh',undefined,[],false,undefined)
+    expect(list).toHaveBeenCalled()
+  })
+
+  it('searches, pins, renames, and deletes only after a second step',async()=>{
+    const list = vi.spyOn(api,'conversations').mockResolvedValue({conversations:[chat('a'),chat('b',{pinned:true})]})
+    const update = vi.spyOn(api,'updateConversation').mockImplementation(async(id,patch)=>({conversation:chat(id,patch)}))
+    const remove = vi.spyOn(api,'deleteConversation').mockResolvedValue({deleted:true})
+    vi.spyOn(api,'conversation').mockResolvedValue({conversation:chat('a'),turns:[turn('Hello',{reply:'Hi'})]})
+    render(<HomeView {...props} selectModel={vi.fn()}/>)
+    await click('Chats')
+    const panel = screen.getByRole('complementary',{name:'Chats'})
+    fireEvent.click(await within(panel).findByRole('button',{name:/^Chat a/}))
+    await screen.findByText('Hello')
+    await click('Pin Chat a'); expect(update).toHaveBeenLastCalledWith('a',{pinned:true})
+    await click('Unpin Chat b'); expect(update).toHaveBeenLastCalledWith('b',{pinned:false})
+    await click('Rename Chat a')
+    fireEvent.change(screen.getByRole('textbox',{name:'Name of the chat'}),{target:{value:' New name '}})
+    await click('Save'); expect(update).toHaveBeenLastCalledWith('a',{title:'New name'})
+    expect(screen.getByRole('heading',{name:'New name'})).toBeTruthy()
+    fireEvent.change(within(panel).getByRole('searchbox'),{target:{value:'hel'}})
+    await waitFor(()=>expect(list).toHaveBeenLastCalledWith('hel',expect.anything()))
+    await click('Delete Chat a'); expect(remove).not.toHaveBeenCalled()
+    await click('Cancel'); expect(remove).not.toHaveBeenCalled()
+    await click('Delete Chat b'); await click('Delete')
+    expect(screen.getByText('Hello')).toBeTruthy()
+    await click('Delete Chat a'); await click('Delete')
+    expect(remove.mock.calls).toEqual([['b'],['a']])
+    // The open chat is gone, so a new one begins.
+    expect(screen.queryByText('Hello')).toBeNull()
+  })
+})

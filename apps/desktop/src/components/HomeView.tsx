@@ -1,19 +1,21 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowUp, CalendarDays, File, Folder, Image, LoaderCircle, MessageSquarePlus, Monitor, Paperclip, Search, X } from 'lucide-react'
+import { ArrowUp, CalendarDays, File, Folder, History, Image, LoaderCircle, MessageSquarePlus, Monitor, Paperclip, Search, X } from 'lucide-react'
 import { useI18n, type MessageKey } from '../i18n'
-import { api, type AttachmentMeta, type EvaluatedDashboard } from '../api'
+import { api, type AttachmentMeta, type Conversation, type EvaluatedDashboard } from '../api'
 import { Disclosure, Mark, errorMessage, type ViewProps } from './ui'
 import { useUploads } from './uploads'
 import { ModelPicker, OnDeviceSwitch } from './ModelPicker'
 import { DashboardPicker } from './Dashboard'
+import { ConversationList } from './ConversationList'
+import { CopyButton, Markdown } from './Markdown'
 
 const prompts = [
   {icon:Monitor,label:'Build a live dashboard',message:'Build a live dashboard for active projects'},
   {icon:CalendarDays,label:'Plan my week',message:'Plan my week around upcoming tasks and events'},
   {icon:Search,label:'Search memory',message:'Search memory for recent project notes'}
 ] as const satisfies readonly {icon:unknown;label:MessageKey;message:MessageKey}[]
-type Message = {text:string; model?:string; files?:string[]; context?:string[]; rationale?:string}
+type Message = {text:string; model?:string; files?:string[]; context?:string[]; rationale?:string; onDevice?:boolean}
 
 export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,inspector,openInspector}:ViewProps & {
   /** The model for this chat only. Empty follows the default of the workspace. */
@@ -21,6 +23,8 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
 }) {
   const { t } = useI18n()
   const [messages,setMessages]=useState<Message[]>([])
+  const [conversation,setConversation]=useState<Conversation>()
+  const [listOpen,setListOpen]=useState(false)
   const [draft,setDraft]=useState('')
   const [onDevice,setOnDevice]=useState(false)
   const [busy,setBusy]=useState(false)
@@ -44,13 +48,14 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
     const message=text.trim()
     if(!message||locked) return
     const previous=messages
-    setMessages([...messages,{text:message,files:files.map(f=>f.name)}])
+    setMessages([...messages,{text:message,files:files.map(f=>f.name),onDevice}])
     setBusy(true)
     setError('')
     setDraft('')
     setFiles([])
     try {
-      const result=await api.chat(message,picked||undefined,files.map(f=>f.id),onDevice)
+      const result=await api.chat(message,picked||undefined,files.map(f=>f.id),onDevice,conversation?.id)
+      setConversation(result.conversation)
       setMessages(list=>[...list,{text:result.reply,model:result.modelUsed,context:result.contextSnippets,rationale:result.routing?.reason}])
       if(result.evaluatedDashboard||result.generatedDashboard){
         setGenerated(result.evaluatedDashboard??undefined)
@@ -65,18 +70,36 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
       setError(errorMessage(e))
     } finally {setBusy(false)}
   }
+  function startNew() {
+    setMessages([]);setConversation(undefined);setError('');setDraft('');setFiles([]);selectModel('');composer.current?.focus()
+  }
+  /** With the model and the switch that were used in it last. */
+  async function open(id:string) {
+    const result=await api.conversation(id)
+    setConversation(result.conversation)
+    setMessages(result.turns.flatMap(turn=>[
+      {text:turn.message,files:turn.files.map(f=>f.name),onDevice:turn.onDevice},
+      {text:turn.reply,model:turn.modelUsed,context:turn.context,rationale:turn.routing?.reason}]))
+    setError('');setDraft('');setFiles([]);setOnDevice(result.conversation.onDevice);selectModel(result.conversation.modelId??'')
+  }
   const empty=!messages.length
+  const withheld=!onDevice&&messages.some(m=>m.onDevice)
   return <div className="home-view" hidden={!visible}>
       <div className="home-actions">
-        <button className="icon" disabled={busy||!!uploads.pending} title={t('New chat')} aria-label={t('New chat')} onClick={()=>{
-          setMessages([]);setError('');setDraft('');setFiles([]);selectModel('');composer.current?.focus()
-        }}><MessageSquarePlus/></button>
+        {conversation && <h2 className="truncate me-auto">{conversation.title}</h2>}
+        <button className="icon" title={t('Chats')} aria-label={t('Chats')} aria-expanded={listOpen} onClick={()=>setListOpen(!listOpen)}><History/></button>
+        <button className="icon" disabled={locked} title={t('New chat')} aria-label={t('New chat')} onClick={startNew}><MessageSquarePlus/></button>
       </div>
+      {listOpen && <ConversationList current={conversation} disabled={locked} open={open} close={()=>setListOpen(false)} changed={(id,next)=>{
+        if (id!==conversation?.id) return
+        if (next) setConversation(next); else startNew()
+      }}/>}
       {!empty && <div ref={chat} role="log" className="chat-thread">
         <div className="chat-thread-inner">
           {messages.map((m,i)=>m.model?<article key={i} className="message-assistant">
-            <div className="flex items-center gap-2 font-medium mb-2"><Mark width={12}/>{data.models.find(o=>o.id===m.model)?.name??m.model}</div>
-            <p className="whitespace-pre-wrap break-words leading-7">{m.text}</p>
+            <div className="flex items-center gap-2 font-medium mb-2"><Mark width={12}/>{data.models.find(o=>o.id===m.model)?.name??m.model}
+              <span className="ms-auto"><CopyButton text={m.text} label={t('Copy answer')}/></span></div>
+            <Markdown text={m.text}/>
             {m.rationale && <p className="routing-rationale"><span>{t('Routing rationale')}</span> {m.rationale}</p>}
             {!!m.context?.length&&<Disclosure title={t('Context ({count})',{count:m.context.length})}>
               {m.context.map((c,j)=><p key={j} className="mt-2 break-words">{c}</p>)}</Disclosure>}
@@ -113,6 +136,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
             <button className="send" disabled={locked||!draft.trim()} aria-label={t('Send message')}><ArrowUp/></button>
           </div>
         </form>
+        {!empty&&<p className="muted text-xs mt-2">{t(withheld?'Earlier messages of this chat go along with yours, except the ones that you kept on this computer.':'Earlier messages of this chat go along with yours.')}</p>}
         {(error||uploads.error)&&<p role="alert">{error||uploads.error}</p>}
         {empty&&<div className="prompts">
           {prompts.map(({icon:Icon,label,message})=><button key={label} disabled={locked} title={t(message)} onClick={()=>send(t(message))}><Icon/>{t(label)}</button>)}

@@ -155,7 +155,7 @@ describe('Settings window integration',()=>{
       return vi.mocked(api.chat).mock.lastCall![1]
     }
     const open=async()=>{render(<App/>);await screen.findByRole('heading',{name:'Home'})}
-    beforeEach(()=>{vi.spyOn(api,'chat').mockResolvedValue({reply:'Answer',modelUsed:'codex',contextSnippets:[]})})
+    beforeEach(()=>{vi.spyOn(api,'chat').mockResolvedValue({conversation:{id:'c',title:'T',pinned:false,onDevice:false,createdAt:'',updatedAt:''},reply:'Answer',modelUsed:'codex',contextSnippets:[]})})
 
     it('ignores a choice that an earlier version stored, and leaves the default to solumd',async()=>{
       localStorage.setItem('solum.model','codex');await open()
