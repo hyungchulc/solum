@@ -14,9 +14,22 @@ import { lockJob } from "./jobLock.js";
 type Row = Record<string, unknown>;
 type Result = Pick<SchedulerRunRecord, "metrics" | "summary">;
 
+const SKIP_PAST_SLOTS = `UPDATE scheduler_cursors SET handled_until = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  WHERE handled_until < strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`;
+
+function onChange(setting: "enabled" | "timeZone", trigger: string, statement: string) {
+  return ([["INSERT", "new"], ["UPDATE", "new"], ["DELETE", "old"]] as const).map(([event, row]) => `
+CREATE TRIGGER IF NOT EXISTS ${trigger}_${event.toLowerCase()} AFTER ${event} ON settings
+WHEN ${row}.key = 'scheduler.${setting}'
+  AND ${row}.value <> ${event === "UPDATE" ? "old.value" : `'${JSON.stringify(DEFAULT_SOLUM_SETTINGS.scheduler[setting])}'`} BEGIN
+  ${statement};
+END;`).join("");
+}
+
 // Every slot up to `handled_until` has run or is deliberately skipped. Moving it forward is what claims a slot.
 // The triggers do that when the user pauses, resumes or picks another zone, in the same step as the setting and whoever writes
 // it. So nothing from before is caught up, since 2:00 in another zone is not a time that was missed, and nothing after is lost.
+// A job that waits for a change has no moment to compare, so it forgets the memory it saw and starts from the next look.
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS scheduler_cursors (
   job_id TEXT PRIMARY KEY REFERENCES scheduler_jobs(id) ON DELETE CASCADE,
@@ -26,13 +39,9 @@ CREATE TABLE IF NOT EXISTS scheduler_seen_memory (
   job_id TEXT PRIMARY KEY REFERENCES scheduler_jobs(id) ON DELETE CASCADE,
   revision TEXT NOT NULL
 );
-${(["enabled", "timeZone"] as const).flatMap((name) => ([["INSERT", "new"], ["UPDATE", "new"], ["DELETE", "old"]] as const).map(([event, row]) => `
-CREATE TRIGGER IF NOT EXISTS scheduler_${name}_${event.toLowerCase()} AFTER ${event} ON settings
-WHEN ${row}.key = 'scheduler.${name}'
-  AND ${row}.value <> ${event === "UPDATE" ? "old.value" : `'${JSON.stringify(DEFAULT_SOLUM_SETTINGS.scheduler[name])}'`} BEGIN
-  UPDATE scheduler_cursors SET handled_until = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-  WHERE handled_until < strftime('%Y-%m-%dT%H:%M:%fZ', 'now');
-END;`)).join("")}
+${onChange("enabled", "scheduler_enabled", SKIP_PAST_SLOTS)}
+${onChange("timeZone", "scheduler_timeZone", SKIP_PAST_SLOTS)}
+${onChange("enabled", "scheduler_seen_memory", "DELETE FROM scheduler_seen_memory")}
 `;
 
 function defaultJobs(): SchedulerJob[] {
@@ -273,15 +282,16 @@ export class SchedulerEngine {
   }
 
   /**
-   * Like `claim`, for a job that waits for a change. The first look at the memory only notes where it stands. While the
-   * scheduler is paused, changes are noted without a run, so nothing from the pause is caught up.
+   * Like `claim`, for a job that waits for a change. The first look at the memory, also after a pause, only notes
+   * where it stands.
    */
   private claimChange(id: string, revision: string, now: Date) {
     return this.db.transaction(() => {
+      if (!getSettings(this.db).scheduler.enabled) return false;
       const job = this.find(id);
       const seen = this.db.sqlite.prepare("SELECT revision FROM scheduler_seen_memory WHERE job_id = ?").get(id)?.revision;
       if (!job || !isScheduled(job) || seen === revision) return false;
-      const run = seen !== undefined && getSettings(this.db).scheduler.enabled;
+      const run = seen !== undefined;
       // The change stays open until then, so the last one of a busy hour is never missed.
       if (run && job.lastRunAt && Math.abs(now.getTime() - Date.parse(job.lastRunAt)) < CHANGE_GAP_MS) return false;
       this.db.sqlite.prepare("INSERT OR REPLACE INTO scheduler_seen_memory (job_id, revision) VALUES (?, ?)").run(id, revision);
@@ -292,11 +302,14 @@ export class SchedulerEngine {
   /** Runs the jobs whose time has come, or whose memory has changed. After a break, only the latest missed time of each job runs. */
   async runDue(hub: MemoryHub, now = new Date()): Promise<SchedulerRunRecord[]> {
     const runs: SchedulerRunRecord[] = [];
-    for (const job of (await this.listJobs()).filter(isScheduled)) {
+    for (const { id } of (await this.listJobs()).filter(isScheduled)) {
       // A run in progress, here or in another process, keeps the slot open for the next check.
-      const unlock = lockJob(this.db, job.id);
+      const unlock = lockJob(this.db, id);
       if (!unlock) continue;
       try {
+        // Only now can nobody change it. The user may have while an earlier job was running.
+        const job = this.find(id);
+        if (!job || !isScheduled(job)) continue;
         let due: boolean;
         if (job.schedule === ON_MEMORY_CHANGE) {
           const revision = await memoryRevision(hub);
@@ -391,6 +404,8 @@ export function startScheduler(
 
 /** Null while the memory is out of reach. A connected folder that Solum only reads has one fixed revision. */
 async function memoryRevision(hub: MemoryHub): Promise<string | null> {
+  // The hub answers with its built-in folder then, which is another memory.
+  if (hub.unavailableDir()) return null;
   const status = await hub.status().catch(() => null);
   return status && !status.problem ? JSON.stringify([status.kind, status.rootDir, status.currentRevision]) : null;
 }

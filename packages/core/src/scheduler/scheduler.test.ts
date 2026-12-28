@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -480,6 +480,53 @@ describe("jobs that wait for a change of the memory", () => {
     expect(await ran()).toEqual([]);
     await addPages("daily", { "05-daily/2030-01-04.md": "After" });
     expect(await ran()).toEqual(["brief"]);
+  });
+
+  it("does not catch up on a pause that no check fell into, whoever paused it", async () => {
+    await ran();
+    const otherDb = new OneDb({ workspaceDir: dir });
+    try {
+      updateSettings(otherDb, { scheduler: { enabled: false } });
+      await addPages("daily", { "05-daily/2030-01-02.md": "While paused" });
+      updateSettings(otherDb, { scheduler: { enabled: true } });
+      expect(await ran()).toEqual([]);
+      updateSettings(otherDb, { scheduler: { enabled: false } });
+      await addPages("daily", { "05-daily/2030-01-03.md": "While paused again" });
+      resetSettings(otherDb, "scheduler");
+      expect(await ran()).toEqual([]);
+      await addPages("daily", { "05-daily/2030-01-04.md": "After" });
+      expect(await ran()).toEqual(["brief"]);
+    } finally {
+      otherDb.close();
+    }
+  });
+
+  it("waits while the connected folder is away and runs once for a change in it", async () => {
+    const connected = join(dir, "connected");
+    mkdirSync(connected);
+    await hub.connectExisting("llm-wiki", connected);
+    await ran();
+    renameSync(connected, connected + "-away");
+    await hub.markUnavailable("llm-wiki", connected);
+    expect(await ran(later(60))).toEqual([]);
+    expect(await engine.listRuns()).toEqual([]);
+    renameSync(connected + "-away", connected);
+    await hub.useFolder("llm-wiki", connected);
+    expect(await ran(later(60))).toEqual([]);
+    await addPages("daily", { "05-daily/2030-01-02.md": "A change" });
+    expect(await ran(later(60))).toEqual(["brief"]);
+  });
+
+  it("goes by the schedule that a job has when its turn comes", async () => {
+    await engine.registerJob(job({ id: "later", type: "brief", schedule: "* * * * *" }));
+    await ran();
+    await addPages("daily", { "05-daily/2030-01-02.md": "A change" });
+    // While "brief" runs, the user moves the next job to another time.
+    vi.spyOn(hub, "timeline").mockImplementationOnce(async () => {
+      await engine.setSchedule("later", "0 0 1 1 *");
+      return [];
+    });
+    expect(await ran(later(2))).toEqual(["brief"]);
   });
 
   it("runs one change once with two processes, also after a restart", async () => {
