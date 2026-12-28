@@ -3,6 +3,7 @@ import { Eye, History, Pencil, Trash2 } from 'lucide-react'
 import { api, type OneDbRecord, type RecordStatus, type RecordType } from '../api'
 import { useI18n } from '../i18n'
 import { RecordHistory } from './RecordHistory'
+import { DirectiveWarning } from './DirectiveWarning'
 import { RecordLinks } from './RecordLinks'
 import { RecordProperties } from './RecordProperties'
 import { NotesEditor } from './NotesEditor'
@@ -13,7 +14,7 @@ import { dateOf, dayKey, Modal, priorities, recordTypes, statuses, useAction, ty
 export const types:RecordType[]=['task','event','project','note','artifact','capture','dashboard']
 
 /** `open` shows another record in place of this one, so the caller gives the form a key by record. */
-export function RecordForm({record,records,close,open,refresh}:{record?:OneDbRecord;records:OneDbRecord[];close:()=>void;open:(record:OneDbRecord)=>void;refresh:ViewProps['refresh']}) {
+export function RecordForm({record,records,flagDirectives,close,open,refresh}:{record?:OneDbRecord; /** The setting. */ flagDirectives:boolean;records:OneDbRecord[];close:()=>void;open:(record:OneDbRecord)=>void;refresh:ViewProps['refresh']}) {
   const {t}=useI18n()
   const [type,setType]=useState<RecordType>(record?.type??'task')
   const [deleting,setDeleting]=useState(false)
@@ -74,6 +75,7 @@ export function RecordForm({record,records,close,open,refresh}:{record?:OneDbRec
         {!!body.trim()&&<button type="button" className="btn" disabled={!!busy} onClick={()=>setWriting(!writing)}>{writing?<><Eye/>{t('Show as it looks')}</>:<><Pencil/>{t('Edit notes')}</>}</button>}</div>
         {writing?<NotesEditor value={body} change={text=>{setBody(text);setChanged(true)}} records={records} own={record?.id}/>
           :<div className="card !p-3 max-h-80 overflow-y-auto"><Markdown text={body} note={{records,open:changed?undefined:open,tick:busy?undefined:(line,done)=>void tick(line,done)}}/></div>}</div>
+      {flagDirectives&&record&&record.provenance!=='user_direct'&&<DirectiveWarning text={record.title+'\n'+body}/>}
       <RecordProperties values={properties} change={values=>{setProperties(values);setChanged(true)}} records={records} fixed={record?.type==='capture'}/>
       {record?.attachments.map(a=><p key={a.id} className="muted break-all">{a.name}</p>)}
       {record&&<RecordLinks record={record} records={records} busy={!!busy} run={run} open={changed?undefined:open}/>}

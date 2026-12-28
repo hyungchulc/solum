@@ -187,7 +187,7 @@ export function OneDbView({data,refresh,savedId,setSavedId}:ViewProps & {savedId
       })}</div>}
       {mode==='Dashboard'&&<div className="card max-w-3xl"><DashboardPicker boards={data.evaluatedDashboards} records={data.records} onRecordSelect={setEditing}/></div>}
     </div>
-    {editing&&<RecordForm key={editing==='new'?'new':editing.id} record={editing==='new'?undefined:editing} records={data.records} open={setEditing} refresh={refresh} close={()=>setEditing(undefined)}/>}
+    {editing&&<RecordForm key={editing==='new'?'new':editing.id} record={editing==='new'?undefined:editing} records={data.records} flagDirectives={data.settings.privacy.flagSuspiciousDirectives} open={setEditing} refresh={refresh} close={()=>setEditing(undefined)}/>}
     {trash&&<TrashView refresh={refresh} close={()=>setTrash(false)}/>}
   </>
 }

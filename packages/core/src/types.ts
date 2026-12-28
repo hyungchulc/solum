@@ -23,7 +23,9 @@ export type ProtectedActionType =
   | "memory_commit_upper"
   | "vm_command"
   | "agent_service_call"
-  | "settings_change";
+  | "settings_change"
+  | "create_record"
+  | "run_job";
 
 export interface ExecutionGateRequest {
   action: ProtectedActionType;
@@ -343,6 +345,7 @@ export type OpenAiAuthMode = "codex-cli" | "chatgpt-oauth";
 /** "auto" leaves it to the provider. */
 export type ReasoningEffort = "auto" | "low" | "medium" | "high";
 export type TaskCategory = "chat" | "coding" | "analysis" | "quick_lookup" | "local_private";
+/** With "strict", agents can only read and propose memory. */
 export type GateStrictness = "strict" | "standard";
 export type SettingsSection = "general" | "appearance" | "models" | "memory" | "connections" | "scheduler" | "privacy" | "usage" | "advanced";
 
@@ -366,7 +369,7 @@ export interface SolumSettings {
     taskOverrides: Record<TaskCategory, string>; monthlyBudgetUsd: number; autoFallbackOnRateLimit: boolean;
   };
   memory: {
-    activeSystem: MemorySystemKind; autoIndexCaptures: boolean; requireApprovalForUpperLayers: boolean;
+    activeSystem: MemorySystemKind; autoIndexCaptures: boolean; 
     defaultSearchLimit: number; timelineWindowDays: number;
     retrievalMode: "hybrid" | "keyword" | "vector" | "hierarchy";
     keywordWeight: number; vectorWeight: number; hierarchyWeight: number; rerank: boolean;
@@ -386,20 +389,20 @@ export interface SolumSettings {
     evalAlertPct: number;
   };
   privacy: {
-    gateStrictness: GateStrictness; flagSuspiciousDirectives: boolean; auditAllDecisions: boolean;
+    gateStrictness: GateStrictness;
+    /** Marks text from elsewhere that reads like orders to a model. It changes nothing about what is allowed. */
+    flagSuspiciousDirectives: boolean;
     excludeApps: string[]; excludeNotificationApps: string[]; excludeNotificationKeywords: string[];
   };
   usage: {
-    trackUsage: boolean; showCompactIndicator: boolean; showEstimatedBadges: boolean;
+    showCompactIndicator: boolean; showEstimatedBadges: boolean;
     quotaWarningThresholdPct: number; resetDayOfMonth: number;
   };
   advanced: {
-    daemonPort: number; logLevel: "error" | "warn" | "info" | "debug";
     /** Captures older than this are removed every night. 0 keeps them all. */
     dataRetentionDays: number;
     /** Records that have been in the trash for longer are removed for good every night. 0 keeps them all. */
     trashRetentionDays: number;
-    developerMode: boolean;
   };
 }
 
