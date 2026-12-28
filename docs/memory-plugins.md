@@ -28,6 +28,17 @@ Paths look like `02-ltm/travel.md`. Pages under `01-xltm`, `02-ltm`, `03-mtm`, `
 
 If your plugin works with data outside `dataDir`, read its own settings from a file in the plugin's folder.
 
+## Use an existing Markdown notes folder
+
+[`examples/memory-plugin-markdown`](../examples/memory-plugin-markdown) is a ready-made plugin that treats a folder of Markdown files (Obsidian, Logseq, git notes, …) as Solum pages. Copy the folder, then set `"folder"` in its `config.json` to the absolute path of your notes folder. Leave `"folder"` empty to keep pages in Solum's own workspace data folder instead.
+
+- Only `.md` files inside the folder are pages; paths are relative to the folder and become layer folders (`02-ltm/…`) or wiki pages like any other memory.
+- Files and folders whose name starts with `.`, such as `.git` or `.obsidian`, and symbolic links are never pages: they are not listed, read, written or removed. A page path that would leave the folder is refused.
+- The folder has to exist. If it is missing, or `config.json` cannot be read, the memory says so and does nothing, so a typing mistake or a disk that is not connected never looks like an empty memory.
+- A note is written to a temporary file beside it, which then takes its place, so other apps never see half a note. New notes can be read by you only. A note that was there keeps its permissions, and one that is read-only or not UTF-8 text is not changed. What is tied to the old file, such as a hard link or a Finder tag, does not carry over.
+- These checks look at the folder just before each step. They keep Solum's own paths inside, but they are no protection against another program that swaps a folder for a link at that same moment. Use a folder that only you and programs you trust can change.
+- The folder is read and written in place: Solum's proposals, approvals and revisions are kept in the workspace, so edits to your files are seen directly. Run `solum-memory-check` against an empty folder (or with the default empty config) because the check expects a new, empty store.
+
 ## Check it
 
 ```sh
