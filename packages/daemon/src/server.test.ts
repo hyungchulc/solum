@@ -236,6 +236,19 @@ describe("records, uploads and dashboards", () => {
     });
   });
 
+  it("gives out the timeline in parts", async () => {
+    const start = Date.parse("2026-12-01T09:00:00.000Z");
+    for (let i = 0; i < 5; i++) {
+      ctx.db.createRecord({ id: `c${i}`, type: "capture", title: `Window ${i}`, body: "Text", startAt: new Date(start + i * 1000).toISOString(), provenance: "ocr" });
+    }
+    const part = async (query: string) => (await ok("GET", "/api/timeline" + query)).frames.map(({ id }: { id: string }) => id).join(" ");
+    expect(await ok("GET", "/api/timeline")).toMatchObject({ older: false, newer: false, lines: [], frames: [{ id: "c0", at: start, title: "Window 0", text: "Text" }, {}, {}, {}, {}] });
+    expect(await part("?before=2026-12-01T09:00:02.000Z&id=c2")).toBe("c0 c1");
+    expect(await part("?after=2026-12-01T09:00:02.000Z&id=c2")).toBe("c3 c4");
+    expect(await part("?around=2026-12-01T09:00:02.000Z")).toBe("c0 c1 c2 c3 c4");
+    expect((await call("GET", "/api/timeline?around=yesterday")).status).toBe(400);
+  });
+
   it("links records, keeps views with a name, and shows attached pictures only", async () => {
     const create = async (title: string) => (await ok("POST", "/api/records", { type: "task", title })).record.id as string;
     const [part, whole] = [await create("part"), await create("whole")];

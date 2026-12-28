@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   applyRestore, assertNoExchange, cancelRestore, CONNECTED_DIRS_KEY, createBackup, listBackups, PLUGIN_DIRS_KEY, prepareRestore, restoreStatus, verifyBackup,
-  answerChat, answerFromRecords, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
+  answerChat, answerFromRecords, captureWindow, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   checkSignIn, Conversations,
   detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, isDay, isPluginKind, LOCAL_MODEL, MemoryHub, migrateRepriseExport, MODEL_TASKS,
@@ -1033,6 +1033,12 @@ const ROUTES: Route[] = [
   route("POST", "/api/storage/clean", cleanStorage),
   route("POST", "/api/search", searchRecords),
   route("POST", "/api/search/ask", askRecords),
+  route("GET", "/api/timeline", ({ ctx, query }) => {
+    const [around, before, after] = (["around", "before", "after"] as const).map((key) => optDate(query, key)).map((date) => date && Date.parse(date));
+    const id = optString(query, "id") ?? "";
+    return captureWindow(ctx.db, typeof before === "number" ? { before: { at: before, id } } : typeof after === "number" ? { after: { at: after, id } }
+      : typeof around === "number" ? { around } : {});
+  }),
   route("GET", "/api/searches", ({ ctx }) => ({ searches: new RecordSearch(ctx.db).history() })),
   route("DELETE", "/api/searches", ({ ctx }) => ({ forgotten: new RecordSearch(ctx.db).forget() })),
   route("GET", "/api/searches/:id", ({ ctx, params }) => found(new RecordSearch(ctx.db).reopen(params[0]!), "Search")),

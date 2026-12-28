@@ -231,6 +231,49 @@ describe('quick capture', () => {
   })
 })
 
+describe('the shortcut of the timeline', () => {
+  const press = (init: KeyboardEventInit = {}) => fireEvent.keyDown(document.activeElement!, { key: ' ', code: 'Space', ctrlKey: true, shiftKey: true, ...init })
+  const timeline = () => screen.queryByRole('dialog', { name: 'Timeline' })
+  beforeEach(() => {
+    vi.spyOn(api, 'timeline').mockResolvedValue({ frames: [{ id: 'c', at: 0, app: 'Safari', title: 'A page', text: 'Text', bookmarked: false }], lines: [], older: false, newer: false })
+  })
+
+  it('opens and closes it, and nothing is loaded before', async () => {
+    await openApp()
+    expect(api.timeline).not.toHaveBeenCalled()
+    press(); expect(timeline()).toBeTruthy()
+    await screen.findByText('A page')
+    press({ repeat: true }); expect(timeline()).toBeTruthy()
+    // Quick capture is over it, and only that one is closed.
+    pressCapture(); fireEvent.keyDown(text(), { key: 'Escape' }); expect([panel(), !!timeline()]).toEqual([null, true])
+    press(); expect(timeline()).toBeNull()
+  })
+
+  it('stays away from another dialog, where something may be written', async () => {
+    await openCapture(); write('Not saved yet')
+    press(); expect(timeline()).toBeNull()
+    fireEvent.keyDown(text(), { key: 'Escape' })
+    press(); await screen.findByText('A page')
+    // It was captured after the app had loaded its records.
+    const record = { id: 'c', type: 'capture', title: 'A page', body: 'Text', status: 'inbox', priority: 'medium', tags: [], properties: {}, provenance: 'ocr', attachments: [], createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z' }
+    vi.mocked(api.bootstrap).mockImplementation(async () => ({ ...fixture(), records: [record] as never }))
+    fireEvent.click(screen.getByRole('button', { name: 'Open the record' }))
+    expect(timeline()).toBeNull()
+    await screen.findByRole('heading', { name: 'One DB', level: 1 })
+    expect((within(await screen.findByRole('dialog')).getByRole('textbox', { name: 'Title' }) as HTMLInputElement).value).toBe('A page')
+  })
+
+  it('is not the one of quick capture', async () => {
+    await openApp()
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    const recorder = screen.getByRole('button', { name: /^Timeline shortcut/ })
+    fireEvent.click(recorder); fireEvent.keyDown(recorder, { key: 'C', code: 'KeyC', ctrlKey: true, shiftKey: true })
+    expect((await screen.findByRole('alert')).textContent).toContain('This is the shortcut of quick capture.')
+    fireEvent.click(recorder); fireEvent.keyDown(recorder, { key: 'y', code: 'KeyY', ctrlKey: true, altKey: true })
+    await waitFor(() => expect(stored.general.globalShortcut).toBe('CommandOrControl+Alt+Y'))
+  })
+})
+
 describe('the shortcut in Settings', () => {
   const recorder = () => screen.getByRole('button', { name: /^Quick capture shortcut/ })
   const record = (init: KeyboardEventInit) => { fireEvent.click(recorder()); fireEvent.keyDown(recorder(), init) }

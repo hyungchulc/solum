@@ -128,6 +128,7 @@ export const ERROR_TEXTS = [
   "{setting} must be a shortcut with Command, Control or Alt, such as CommandOrControl+Shift+C.",
   "Solum or your other apps already use this shortcut. Choose another one.",
   "This is the shortcut of the timeline. Choose another one.",
+  "This is the shortcut of quick capture. Choose another one.",
   // capture
   "The due date must be a day, such as 2026-12-31.",
   // db
