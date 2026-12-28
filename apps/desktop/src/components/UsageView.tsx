@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowRight, RefreshCw } from 'lucide-react'
-import { api, type ModelCall, type ModelUsageTotal, type UsageReport } from '../api'
+import { type ModelCall, type ModelUsageTotal, type UsageReport } from '../api'
+import { useApi } from '../workspace'
 import { intlLocale, formatCurrency, formatDate, formatNumber, useI18n, type MessageKey } from '../i18n'
 import { said } from '../i18n/said'
 import { PICK_TEXTS } from '../../../../packages/core/src/texts'
@@ -36,6 +37,7 @@ function SourceBadge({ source, show }: { source: Source; show: boolean }) {
 }
 
 export function UsageView({ data, refresh, openModelSettings }: ViewProps & { openModelSettings: () => void }) {
+  const api = useApi()
   const { t, locale } = useI18n()
   const [report, setReport] = useState<UsageReport>()
   const [busy, setBusy] = useState(false)

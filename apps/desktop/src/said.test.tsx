@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { api, type Bootstrap, type EvaluatedDashboard, type Conversation } from './api'
+import { api, apiOf, showWorkspace, type Bootstrap, type EvaluatedDashboard, type Conversation } from './api'
 import { DashboardPicker } from './components/Dashboard'
 import { errorMessage } from './components/ui'
 import { HomeView } from './components/HomeView'
@@ -42,7 +42,8 @@ it('translates what Solum Local says, but neither the notes it quotes nor anothe
 it('keeps what solumd sent in an error, and shows it in the language of the moment',async()=>{
   const text = {key:'A view needs a name of at most {count} characters.',params:{count:80}}
   vi.stubGlobal('fetch',vi.fn(async()=>new Response(JSON.stringify({error:'A view needs a name of at most 80 characters.',text}),{status:400})))
-  const error = await api.notices().then(()=>undefined,(e:Error)=>e)
+  showWorkspace('key')
+  const error = await apiOf('key').notices().then(()=>undefined,(e:Error)=>e)
   vi.unstubAllGlobals()
   expect(error!.message).toBe('A view needs a name of at most 80 characters.')
   expect(errorMessage(error)).toBe('보기 이름은 1자 이상 80자 이하여야 합니다.')

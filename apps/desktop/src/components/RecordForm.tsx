@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { Eye, History, Pencil, Trash2 } from 'lucide-react'
-import { api, type OneDbRecord, type RecordField, type RecordStatus, type RecordType, type UpdateRecordInput } from '../api'
+import { type OneDbRecord, type RecordField, type RecordStatus, type RecordType, type UpdateRecordInput } from '../api'
+import { useApi } from '../workspace'
 import { useI18n } from '../i18n'
 import { fields, RecordHistory, useFieldText } from './RecordHistory'
 import { DirectiveWarning } from './DirectiveWarning'
@@ -32,6 +33,7 @@ export function RecordForm(props:Props) {
 }
 
 function Form({record,records,flagDirectives,close,open,refresh,restart}:Props & {restart:(record:OneDbRecord)=>void}) {
+  const api=useApi()
   const {t}=useI18n()
   const fieldText=useFieldText(true)
   const [type,setType]=useState<RecordType>(record?.type??'task')

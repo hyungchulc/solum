@@ -1,6 +1,7 @@
 import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { BarChart3, CalendarClock, Database, House, LoaderCircle, PanelLeft, PanelRight, Pin, Plug, RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, Trees } from 'lucide-react'
-import { api, endpoint, type Bootstrap, type SolumSettings, type SettingsSection } from './api'
+import { api, apiOf, endpoint, showWorkspace, WorkspaceGone, type Bootstrap, type SolumSettings, type SettingsSection } from './api'
+import { WorkspaceApi } from './workspace'
 import { accentColors, useTheme } from './theme'
 import { Disclosure, Mark, MetricWidget, SegmentedControl, StatusDot, errorMessage, memoryNames } from './components/ui'
 import { HomeView, type ChatIntent } from './components/HomeView'
@@ -79,6 +80,7 @@ export default function App() {
   const appearanceVersion = useRef(0)
   const settingsRef = useRef<SolumSettings | undefined>(undefined)
   const workspace = useRef('')
+  const workspaceFolder = useRef('')
   const macOverlay = /Mac/.test(navigator.platform) && '__TAURI_INTERNALS__' in window
   const openInspector = useCallback(()=>setInspectorOpen(true),[])
 
@@ -89,9 +91,11 @@ export default function App() {
     try {
       const state = await api.bootstrap()
       if (request === latest.current) {
+        showWorkspace(state.workspaceKey)
         setData(state)
-        if (workspace.current !== state.workspaceDir) { setPicked(''); setOneDb(({start})=>({start:start+1})) }
-        workspace.current = state.workspaceDir
+        if (workspace.current !== state.workspaceKey) { setPicked(''); setMemoryPage(undefined); setOneDb(({start})=>({start:start+1})) }
+        workspace.current = state.workspaceKey
+        workspaceFolder.current = state.workspaceDir
         settingsRef.current = state.settings
         syncSettingsPresentation(state.settings)
         if (!loaded.current) {
@@ -167,7 +171,7 @@ export default function App() {
   const openCapture = () => {
     const local=quickCaptures.get(workspace.current)
     // If a native-open failure left a local draft, finish it here before trying another webview.
-    if(!isNativeQuickCapture()||captureNow.current||local.text||local.tags||local.dueDate||local.saving){setCapture(++captureNow.current);return}
+    if(!isNativeQuickCapture()||captureNow.current||local.text||local.tags||local.dueDate||local.saving||quickCaptures.before(workspaceFolder.current,workspace.current)){setCapture(++captureNow.current);return}
     if(nativeOpening.current)return
     nativeOpening.current=true
     void nativeQuickCapture.open().catch(()=>setCapture(++captureNow.current)).finally(()=>{nativeOpening.current=false})
@@ -200,7 +204,7 @@ export default function App() {
     settingsRef.current = settings
     // The limit, the reset day and the warning mark all change what the budget shows.
     if (previousSettings && (previousSettings.models.monthlyBudgetUsd !== settings.models.monthlyBudgetUsd || JSON.stringify(previousSettings.usage) !== JSON.stringify(settings.usage))) {
-      void api.usage().then(({budget}) => {
+      void apiOf(workspace.current).usage().then(({budget}) => {
         if (settingsRef.current === settings) setData(previous => previous ? {...previous, budget} : previous)
       }).catch(failure => { if (settingsRef.current === settings) setError(errorMessage(failure)) })
     }
@@ -215,14 +219,17 @@ export default function App() {
     if (!data) return Promise.resolve()
     const version=++appearanceVersion.current
     const previous=settingsRef.current ?? data.settings
+    const here=apiOf(data.workspaceKey)
     const optimistic={...previous,appearance:{...previous.appearance,theme:theme.mode,accent:theme.accent,density:theme.density,reducedMotion:theme.reducedMotion,...patch}}
     syncSettingsPresentation(optimistic)
     appearanceSave.current=appearanceSave.current.then(async()=>{
       try {
-        const result=await api.updateSettings({appearance:patch})
+        const result=await here.updateSettings({appearance:patch})
         applySettings(result.settings)
         if(version===appearanceVersion.current) syncSettingsPresentation(result.settings)
       } catch(failure) {
+        // The other workspace has its own appearance, and has it on the screen already.
+        if(failure instanceof WorkspaceGone) return
         if(version===appearanceVersion.current) syncSettingsPresentation(settingsRef.current ?? previous)
         setError(errorMessage(failure))
       }
@@ -240,6 +247,7 @@ export default function App() {
     </> : <p role="status" className="muted flex items-center gap-2"><LoaderCircle className="animate-spin"/>{t('Loading workspace…')}</p>}
   </main>
 
+  const here = apiOf(data.workspaceKey)
   const {routingMode,defaultProvider} = data.settings.models
   const defaultModel = routingMode==='auto' ? 'auto' : defaultProvider
   const modelId = picked || defaultModel
@@ -263,19 +271,19 @@ export default function App() {
       requestAnimationFrame(()=>document.querySelector<HTMLInputElement>('[data-record-search]')?.focus())
     },
     toggleTheme: () => once('theme',()=>saveAppearance({theme: theme.resolved==='dark' ? 'light' : 'dark'})),
-    switchLanguage: language => once('language',async()=>applySettings((await api.updateSettings({general:{language}})).settings)),
+    switchLanguage: language => once('language',async()=>applySettings((await here.updateSettings({general:{language}})).settings)),
     refresh: () => once('refresh',refresh),
     toggleSidebar: () => setSidebarOpen(value=>!value),
     toggleInspector: () => setInspectorOpen(value=>!value),
-    runJob: id => once('job:'+id,async()=>{ await api.run(id); await refresh() }),
+    runJob: id => once('job:'+id,async()=>{ await here.run(id); await refresh() }),
     // After a refusal too: what the palette shows is old then.
-    switchMemory: (kind,instance) => once('memory',async()=>{ try { await api.switchMemory(kind,instance); setMemoryPage(undefined) } finally { await refresh() } }),
+    switchMemory: (kind,instance) => once('memory',async()=>{ try { await here.switchMemory(kind,instance); setMemoryPage(undefined) } finally { await refresh() } }),
     stale: refresh,
     failed: setCommandError,
   }
   const props = {data,refresh,inspector,openInspector}
   const current = navigation.find(item=>item.label===page)!
-  return <div className="workspace-window" data-macos-overlay={macOverlay}>
+  return <WorkspaceApi value={here}><div className="workspace-window" data-macos-overlay={macOverlay}>
     <aside id="workspace-sidebar" className={'sidebar '+(macOverlay?'pt-9':'')} hidden={!sidebarOpen} aria-label={t('Sidebar')}>
       <div className="brand" data-tauri-drag-region><Mark width={25}/><span data-tauri-drag-region>Solum</span></div>
       <nav aria-label={t('Workspace navigation')}>
@@ -316,7 +324,7 @@ export default function App() {
             title={t('Open command palette')} onClick={()=>openPalette('commands')}>
             <Search/><span>{t('Search')}</span><kbd>{isApplePlatform()?'⌘K':'Ctrl K'}</kbd></button>
           <button className="icon" aria-label={t('Quick capture')} aria-haspopup="dialog" title={t('Quick capture')+' ('+formatShortcut(data.settings.general.quickCaptureShortcut,isApplePlatform())+')'} onClick={openCapture}><SquarePen/></button>
-          <NoticeCenter key={data.workspaceDir} fresh={data} popups={data.settings.general.noticePopups} memory={data.activeMemorySystem} go={next=>{setPage(next);void refresh()}}/>
+          <NoticeCenter key={data.workspaceKey} fresh={data} popups={data.settings.general.noticePopups} memory={data.activeMemorySystem} go={next=>{setPage(next);void refresh()}}/>
           <button className="icon" aria-label={t('Settings')} title={t('Settings')+' (⌘,)'} onClick={()=>setSettingsTab('general')}><Settings2/></button>
           <button className="icon" aria-label={t('Refresh workspace')} title={t('Refresh workspace')} disabled={refreshing} onClick={refresh}><RefreshCw className={refreshing?'animate-spin':''}/></button>
           <span className="toolbar-divider"/>
@@ -327,13 +335,16 @@ export default function App() {
         <main className="content-canvas" aria-label={t(page)}>
           {commandError && <div className="refresh-error" role="alert"><span>{commandError}</span><button className="btn" onClick={()=>setCommandError('')}>{t('Close')}</button></div>}
           {error && <div className="refresh-error" role="alert">{t('Couldn’t refresh workspace.')} {error}<button className="btn" onClick={refresh}>{t('Retry')}</button></div>}
-          <HomeView key={data.workspaceDir} {...props} visible={page==='Home'} picked={picked} defaultModel={defaultModel} selectModel={setPicked} intent={chatIntent} onIntentDone={()=>setChatIntent(undefined)}/>
-          <SearchView key={'search '+data.workspaceDir} {...props} visible={page==='Search'} defaultModel={defaultModel}/>
-          <RulesView key={'rules '+data.workspaceDir} {...props} visible={page==='Rules'}/>
+          {/* Nothing of one workspace stays on the screen of another, or of the same one after a restore. */}
+          <Fragment key={data.workspaceKey}>
+          <HomeView {...props} visible={page==='Home'} picked={picked} defaultModel={defaultModel} selectModel={setPicked} intent={chatIntent} onIntentDone={()=>setChatIntent(undefined)}/>
+          <SearchView {...props} visible={page==='Search'} defaultModel={defaultModel}/>
+          <RulesView {...props} visible={page==='Rules'}/>
           {page==='One DB' && <OneDbView key={oneDb.start} {...props} savedId={oneDb.view} setSavedId={view=>setOneDb(now=>({...now,view}))} intent={oneDbIntent} onIntentDone={()=>setOneDbIntent(undefined)}/>}
           {page==='Memory' && <MemoryView {...props} page={memoryPage}/>}
           {View && <View {...props}/>}
           {page==='Usage' && <Suspense fallback={<p role="status">{t('Loading usage…')}</p>}><UsageView {...props} openModelSettings={()=>setSettingsTab('models')}/></Suspense>}
+          </Fragment>
         </main>
         <aside id="workspace-inspector" className="inspector" hidden={!inspectorOpen} aria-label={t('Inspector')}>
           <header className="inspector-heading"><h2>{t(page==='Home'?'Live Dashboard':'Workspace')}</h2><StatusDot tone="info"/></header>
@@ -349,14 +360,14 @@ export default function App() {
         </aside>
       </div>
     </div>
-    {settingsTab && <SettingsModal data={data} nativeCaptureStatus={nativeCaptureStatus} initialTab={settingsTab} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh}/>}
-    {palette && <CommandPalette data={data} running={running} mode={palette} dark={theme.resolved==='dark'} actions={paletteActions} close={closePalette}/>}
-    {capture>0 && <QuickCapture key={data.workspaceDir} workspace={data.workspaceDir} shortcut={data.settings.general.quickCaptureShortcut} asked={capture} close={closeCapture} onSaved={()=>void refresh()}
+    {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} nativeCaptureStatus={nativeCaptureStatus} initialTab={settingsTab} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh}/>}
+    {palette && <CommandPalette key={'palette '+data.workspaceKey} data={data} running={running} mode={palette} dark={theme.resolved==='dark'} actions={paletteActions} close={closePalette}/>}
+    {capture>0 && <QuickCapture key={data.workspaceKey} workspace={data.workspaceKey} folder={data.workspaceDir} shortcut={data.settings.general.quickCaptureShortcut} asked={capture} close={closeCapture} onSaved={()=>void refresh()}
       onFailed={problem=>{
         // Another workspace is open by now. The panel goes there too, and what was written waits in its own.
         if ((problem as {status?:number}).status===409) void refresh()
         if (!captureNow.current) setCommandError(t('What you wrote in quick capture is not saved. It is still there. {reason}',{reason:errorMessage(problem)}))
       }}/>}
     {setup && <OnboardingModal {...props} defaultModel={defaultModel} close={()=>setSetup(false)}/>}
-  </div>
+  </div></WorkspaceApi>
 }

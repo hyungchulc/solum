@@ -13,7 +13,7 @@ import { describeSchedule, readSchedule, writeSchedule } from './schedule'
 const record=(id:string,title:string,more:Partial<OneDbRecord>={}):OneDbRecord=>({id,title,type:'note',body:'Text of '+title,status:'inbox',priority:'medium',tags:[],properties:{},provenance:'user_direct',attachments:[],createdAt:'2026-12-20T10:00:00Z',updatedAt:'2026-12-20T10:00:00Z',...more})
 const hit=(recordId:string,title:string):RecordSearchHit=>({recordId,title,type:'note',at:'2026-12-20',excerpt:'…about '+title,inText:true,score:1})
 const fixture=():Bootstrap=>({
-  settings:structuredClone(DEFAULT_SOLUM_SETTINGS),workspaceDir:'/workspace',databaseRights:'private',nextRuns:{},schedulerTimeZone:'Asia/Seoul',
+  settings:structuredClone(DEFAULT_SOLUM_SETTINGS),workspaceDir:'/workspace',workspaceKey:'key',databaseRights:'private',nextRuns:{},schedulerTimeZone:'Asia/Seoul',
   budget:{limitUsd:0,spentUsd:0,callsWithoutCost:0,since:'2026-12-01T00:00:00Z',resetsAt:'2027-01-01T00:00:00Z',warning:false,usedUp:false,models:[]},
   models:[
     {id:'solum-local',name:'Solum Local',kind:'builtin',available:true,note:''},{id:'claude',name:'Claude',kind:'cli',available:true,note:''},

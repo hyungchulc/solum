@@ -231,6 +231,21 @@ export const ERROR_TEXTS = [
   "Solum cannot use this messenger yet.",
   "Request body is too large.",
   "Solum has another workspace open now, so nothing was saved there.",
+  "Solum has another workspace open now, or a backup was restored in this one. Nothing was done. Refresh to see it.",
+  // transfer
+  "This is more than Solum takes at once: {files} files or {size} MB.",
+  "This zip file is damaged.",
+  "This zip file uses something that Solum cannot read, such as a password or more than 4 GB.",
+  "This path leads out of its folder or cannot be used everywhere: {path}",
+  "Give the whole path, from the top of the drive.",
+  "There is no folder or zip file at {path}.",
+  "Two of these files have the same name.",
+  "These notes, or what is here already, have changed since the preview. Nothing was imported. Look at the new preview first.",
+  "There is a page at {path} by now.",
+  "There is something at {path} already. Choose a new or an empty folder.",
+  "There is no folder at {path}.",
+  "Solum has another workspace open now, so nothing was imported or exported.",
+  "This is too much for a zip file here. Give a new folder on this computer instead.",
 ] as const;
 
 export const SOLUM_TEXTS = [...PICK_TEXTS, ...RUN_TEXTS, ...GATE_TEXTS, ...LOCAL_TEXTS, ...DASHBOARD_TEXTS, ...NOTE_TEXTS, ...ERROR_TEXTS] as const;

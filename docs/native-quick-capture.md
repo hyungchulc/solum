@@ -29,8 +29,11 @@ across a full app quit.
   OS screen/input event capture is used.
 
 The capture window and the main app read the local daemon's bootstrap. The
-save is scoped to the workspace for which the draft was written. On a
+save is scoped to the workspace generation for which the draft was written.
+Both webviews bind each action to the key from their own bootstrap. On a
 workspace mismatch it is refused, and the original draft stays in memory.
+A restore into the same folder gets a new key: the old draft is not placed
+in the new capture field unless the user explicitly takes it over.
 After saving in the native window, returning focus to the main app refreshes
 One DB.
 

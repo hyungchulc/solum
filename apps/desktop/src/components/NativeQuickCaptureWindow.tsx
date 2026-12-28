@@ -1,5 +1,6 @@
 import { useEffect,useRef,useState } from 'react'
-import { api,type Bootstrap } from '../api'
+import { api,apiOf,showWorkspace,type Bootstrap } from '../api'
+import { WorkspaceApi } from '../workspace'
 import { useI18n } from '../i18n'
 import { nativeQuickCapture } from '../nativeQuickCapture'
 import { QuickCapture } from './QuickCapture'
@@ -20,13 +21,15 @@ export function NativeQuickCaptureWindow() {
     try {
       const next=await api.bootstrap()
       if(mine!==request.current||!visibleNow.current)return
+      showWorkspace(next.workspaceKey)
       syncSettingsPresentation(next.settings)
       setData(next);setError('')
     } catch(failure) {
-      if(mine===request.current&&visibleNow.current){setData(undefined);setError(errorMessage(failure))}
+      if(mine===request.current&&visibleNow.current){showWorkspace(undefined);setData(undefined);setError(errorMessage(failure))}
     }
   }
   function open() {
+    if(!visibleNow.current)setData(undefined)
     visibleNow.current=true;setVisible(true);setAsked(n=>n+1);void refresh()
   }
   function hidden() {
@@ -47,7 +50,7 @@ export function NativeQuickCaptureWindow() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   },[])
   return <main className="native-quick-capture-window">
-    {visible&&data&&<QuickCapture key={data.workspaceDir} workspace={data.workspaceDir} shortcut={data.settings.general.quickCaptureShortcut} asked={asked} close={close} onSaved={()=>void refresh()} onFailed={problem=>{if((problem as {status?:number}).status===409)void refresh()}}/>}
+    {visible&&data&&<WorkspaceApi value={apiOf(data.workspaceKey)}><QuickCapture key={data.workspaceKey} workspace={data.workspaceKey} folder={data.workspaceDir} shortcut={data.settings.general.quickCaptureShortcut} asked={asked} close={close} onSaved={()=>void refresh()} onFailed={problem=>{if((problem as {status?:number}).status===409)void refresh()}}/></WorkspaceApi>}
     {visible&&!data&&<div className="card space-y-3"><p role={error?'alert':'status'}>{error||t('Loading…')}</p><button className="btn" onClick={()=>void refresh()}>{t('Retry')}</button><button className="btn" onClick={close}>{t('Close')}</button></div>}
   </main>
 }

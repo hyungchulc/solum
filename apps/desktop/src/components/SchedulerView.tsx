@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Moon, Pause, Play, Pencil, SearchCheck, MessageSquareText, TriangleAlert } from 'lucide-react'
-import { api, type SchedulerJob, type SchedulerRunRecord } from '../api'
+import { type SchedulerJob, type SchedulerRunRecord } from '../api'
+import { useApi } from '../workspace'
 import { useI18n, type MessageKey } from '../i18n'
 import { saidFirst, saidLines } from '../i18n/said'
 import { RUN_TEXTS } from '../../../../packages/core/src/texts'
@@ -30,6 +31,7 @@ function metric(run:SchedulerRunRecord|undefined,key:string) {
 }
 
 export function SchedulerView({data,refresh}:ViewProps) {
+  const api = useApi()
   const {jobs,runs,nextRuns,overlaps} = data
   const {t,locale} = useI18n()
   const {busy,error,run,clear} = useAction(refresh)

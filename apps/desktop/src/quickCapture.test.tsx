@@ -3,7 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SOLUM_SETTINGS, mergeSettings } from '../../../packages/core/src/settings/settings'
 import type { SolumSettings } from '../../../packages/core/src/types'
-import { api } from './api'
+import { api, showWorkspace } from './api'
+import { NativeQuickCaptureWindow } from './components/NativeQuickCaptureWindow'
 import App from './App'
 import { quickCaptures } from './components/QuickCapture'
 import { SettingsModal } from './components/SettingsModal'
@@ -12,7 +13,7 @@ import { initializeI18n } from './i18n'
 
 let stored: SolumSettings
 const fixture = () => ({
-  settings: structuredClone(stored), workspaceDir: '/workspace/solum', databaseRights: 'private', nextRuns: {}, schedulerTimeZone: 'UTC',
+  settings: structuredClone(stored), workspaceDir: '/workspace/solum', workspaceKey: 'key', databaseRights: 'private', nextRuns: {}, schedulerTimeZone: 'UTC',
   budget: { limitUsd: 0, spentUsd: 0, callsWithoutCost: 0, since: '2026-12-01T00:00:00Z', resetsAt: '2027-01-01T00:00:00Z', warning: false, usedUp: false },
   models: [], savedViews: [], records: [], dashboards: [], evaluatedDashboards: [], activeMemorySystem: 'memory-forest', memoryStatuses: [], memoryProposals: [],
   jobs: [], runs: [], overlaps: [], channels: [], agentServices: [], grokBotMcpConfig: { mcpServers: {} },
@@ -30,7 +31,7 @@ beforeEach(() => {
   vi.spyOn(api, 'bootstrap').mockImplementation(async () => fixture())
   vi.spyOn(api, 'updateSettings').mockImplementation(async patch => { stored = mergeSettings(stored, patch); return { settings: structuredClone(stored) } })
 })
-afterEach(() => { cleanup(); quickCaptures.clear(); vi.restoreAllMocks() })
+afterEach(() => { cleanup(); quickCaptures.clear(); showWorkspace(undefined); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 const pressCapture = (init: KeyboardEventInit = {}) => fireEvent.keyDown(window, { key: 'C', code: 'KeyC', ctrlKey: true, shiftKey: true, ...init })
 const panel = () => screen.queryByRole('dialog', { name: 'Quick capture' })
@@ -58,7 +59,7 @@ describe('quick capture', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'Tags' }), { target: { value: 'calls' } })
     // Enter twice before anything is drawn again.
     act(() => { fireEvent.keyDown(text(), { key: 'Enter' }); fireEvent.keyDown(text(), { key: 'Enter' }) })
-    expect(create).toHaveBeenCalledExactlyOnceWith({ type: 'task', title: 'Call Sam', body: 'About the invoice', status: 'inbox', tags: ['work', 'calls'], provenance: 'user_direct' }, '/workspace/solum')
+    expect(create).toHaveBeenCalledExactlyOnceWith({ type: 'task', title: 'Call Sam', body: 'About the invoice', status: 'inbox', tags: ['work', 'calls'], provenance: 'user_direct' })
     expect(text().readOnly).toBe(true)
     await answer('ok')
     expect(within(panel()!).getByRole('status').textContent).toBe('Saved the task “Call Sam” in the inbox of One DB.')
@@ -104,29 +105,58 @@ describe('quick capture', () => {
   it('keeps it inside its workspace', async () => {
     await openCapture()
     write('Only for A')
-    const change = async (dir: string) => {
-      vi.mocked(api.bootstrap).mockImplementation(async () => ({ ...fixture(), workspaceDir: dir }))
+    const change = async (dir: string, workspaceKey = dir) => {
+      vi.mocked(api.bootstrap).mockImplementation(async () => ({ ...fixture(), workspaceDir: dir, workspaceKey }))
       await act(async () => { window.dispatchEvent(new Event('focus')) })
     }
     await change('/workspace/b')
     expect(text().value).toBe('')
     expect(document.body.textContent).not.toContain('Only for A')
     write('Only for B')
-    await change('/workspace/solum')
+    await change('/workspace/solum', 'key')
     expect(text().value).toBe('Only for A')
     await change('/workspace/b')
     expect(text().value).toBe('Only for B')
+  })
+
+  it('offers what was written before a restore, and saves it there only when the user goes on with it', async () => {
+    await openCapture()
+    write('Before the restore')
+    const refreshed = async (workspaceKey: string) => {
+      vi.mocked(api.bootstrap).mockImplementation(async () => ({ ...fixture(), workspaceKey }))
+      await act(async () => { window.dispatchEvent(new Event('focus')) })
+    }
+    // A restart alone keeps the key, and the text.
+    await refreshed('key')
+    expect(text().value).toBe('Before the restore')
+    await refreshed('after')
+    expect(text().value).toBe('')
+    const offer = () => screen.queryByRole('group', { name: 'Written before the restore' })
+    expect(offer()!.textContent).toContain('Before the restore')
+    const create = vi.spyOn(api, 'create').mockResolvedValue({ record: { title: 'New' } } as Awaited<ReturnType<typeof api.create>>)
+    write('New')
+    fireEvent.click(button('Save'))
+    await waitFor(() => expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ title: 'New' })))
+    fireEvent.click(await within(panel()!).findByRole('button', { name: 'Write another' }))
+    write('Also new')
+    fireEvent.click(within(offer()!).getByRole('button', { name: 'Go on with it here' }))
+    expect([text().value, offer()]).toEqual(['Also new\nBefore the restore', null])
+    // Back in the state of before, nothing is there twice.
+    await refreshed('key')
+    expect([text().value, offer()!.textContent]).toEqual(['', expect.stringContaining('Also new')])
+    fireEvent.click(within(offer()!).getByRole('button', { name: 'Discard' }))
+    expect(offer()).toBeNull()
   })
 
   it('saves nothing in another workspace that solumd has open by now, and shows that one', async () => {
     await openCapture()
     write('Only for A')
     // solumd was started again elsewhere, and the app has not asked yet.
-    vi.mocked(api.bootstrap).mockImplementation(async () => ({ ...fixture(), workspaceDir: '/workspace/b' }))
+    vi.mocked(api.bootstrap).mockImplementation(async () => ({ ...fixture(), workspaceDir: '/workspace/b', workspaceKey: 'b' }))
     const create = vi.spyOn(api, 'create').mockRejectedValue(Object.assign(new Error('Another workspace.'), { status: 409 }))
     fireEvent.click(button('Save'))
     await waitFor(() => expect(text().value).toBe(''))
-    expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ title: 'Only for A' }), '/workspace/solum')
+    expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ title: 'Only for A' }))
     expect(document.body.textContent).not.toContain('Only for A')
     vi.mocked(api.bootstrap).mockImplementation(async () => fixture())
     await act(async () => { window.dispatchEvent(new Event('focus')) })
@@ -234,5 +264,35 @@ describe('the shortcut in Settings', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('already use this shortcut')
     expect(api.updateSettings).not.toHaveBeenCalled()
     expect(recorder().textContent).toBe('Ctrl+Shift+C')
+  })
+})
+
+describe('native capture webview workspace binding', () => {
+  it('sends its bootstrap key, retains hidden drafts and requires explicit transfer after restore', async () => {
+    let key = 'native-before'
+    vi.mocked(api.bootstrap).mockImplementation(async () => ({ ...fixture(), workspaceKey: key }))
+    const request = vi.fn(async (_url: string, init: RequestInit) => {
+      const input = JSON.parse(String(init.body))
+      return new Response(JSON.stringify({ record: { ...input, id: 'native-record' } }))
+    })
+    vi.stubGlobal('fetch', request)
+    render(<NativeQuickCaptureWindow/>)
+    await screen.findByRole('textbox', { name: 'Note or task' })
+    write('Before native restore')
+    await act(async () => { window.dispatchEvent(new Event('solum:quick-capture-hide')) })
+    expect(panel()).toBeNull()
+    await act(async () => { window.dispatchEvent(new Event('solum:quick-capture-open')) })
+    expect(text().value).toBe('Before native restore')
+    key = 'native-after'
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    expect(text().value).toBe('')
+    fireEvent.click(button('Save'))
+    expect(request).not.toHaveBeenCalled()
+    fireEvent.click(button('Go on with it here'))
+    expect(text().value).toBe('Before native restore')
+    fireEvent.click(button('Save'))
+    await within(panel()!).findByRole('button', { name: 'Done' })
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(request.mock.calls[0]![1].headers).toMatchObject({ 'X-Solum-Workspace': 'native-after' })
   })
 })

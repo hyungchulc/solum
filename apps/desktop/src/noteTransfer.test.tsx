@@ -1,0 +1,129 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { api, type ImportPreview, type OneDbRecord } from './api'
+import { NoteTransfer } from './components/NoteTransfer'
+import { initializeI18n } from './i18n'
+
+const note = (title: string, more: Partial<ImportPreview['notes'][number]> = {}): ImportPreview['notes'][number] =>
+  ({ source: title + '.md', kind: 'note', title, action: 'create', target: title, tags: [], links: 0, files: 0, missing: [], unclear: [], ...more })
+const preview = (more: Partial<ImportPreview> = {}): { preview: ImportPreview } => ({ preview: {
+  destination: 'records', conflicts: 'skip', receipt: 'r1', format: 'obsidian', counts: { create: 1, copy: 0, duplicate: 0, conflict: 1 }, leftOut: [], others: 0, readOnly: false,
+  notes: [note('Plan', { tags: ['work'], links: 2, files: 1, missing: ['gone.png'], unclear: ['same.txt'] }), note('Mine', { action: 'conflict', because: 'title' })], ...more,
+} })
+const record = (id: string) => ({ id, title: 'Record ' + id }) as OneDbRecord
+const refresh = vi.fn(async () => {})
+const show = () => render(<NoteTransfer workspace="/w" records={[...['a', 'b', 'c'].map(record), { ...record('d'), type: 'capture' }]} shown={[record('a')]} refresh={refresh} close={() => {}}/>)
+const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement
+const byPath = async (path = '/vault') => {
+  fireEvent.change(screen.getByRole('textbox', { name: 'Folder or zip file on this computer' }), { target: { value: path } })
+  await act(async () => fireEvent.click(button('Show what would happen')))
+}
+const pick = async (label: string, files: File[]) => act(async () => { fireEvent.change(screen.getByLabelText(label), { target: { files } }) })
+const file = (path: string, text = 'x') => Object.defineProperty(new File([text], path.split('/').pop()!), 'webkitRelativePath', { value: path.includes('/') ? path : '' })
+
+beforeEach(() => {
+  HTMLDialogElement.prototype.showModal = function () { this.open = true }
+  HTMLDialogElement.prototype.close = function () { this.open = false }
+  refresh.mockClear(); localStorage.clear(); act(() => initializeI18n().setPreference('en'))
+})
+afterEach(() => { cleanup(); vi.restoreAllMocks() })
+
+it('shows what would happen, then does exactly that', async () => {
+  const look = vi.spyOn(api, 'previewNotes').mockResolvedValue(preview()), bring = vi.spyOn(api, 'importNotes').mockResolvedValue({ result: { created: 1, proposed: 0, failed: [] } })
+  show()
+  expect(button('Show what would happen').disabled).toBe(true)
+  await byPath()
+  const asked = { workspace: '/w', source: { path: '/vault' }, options: { destination: 'records', conflicts: 'skip' } }
+  expect(look).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(asked))
+  const [plan, mine] = within(screen.getByRole('list', { name: 'What would happen' })).getAllByRole('listitem').map(item => item.textContent)
+  expect(plan).toMatch(/Plan.*New.*#work · Links to other notes: 2 · Files: 1.*not there: gone\.png.*none is taken: same\.txt/)
+  expect(mine).toMatch(/Mine.*Skipped.*There is a record with this title/)
+  expect(bring).not.toHaveBeenCalled()
+  await act(async () => fireEvent.click(button('Import 1')))
+  expect(bring).toHaveBeenCalledExactlyOnceWith(expect.objectContaining(asked), 'r1')
+  expect(screen.getByRole('status').textContent).toBe('Imported: 1.')
+  expect(screen.queryByRole('button', { name: 'Import 1' })).toBeNull()
+  expect(refresh).toHaveBeenCalledOnce()
+})
+
+it('asks again when something changed since the preview', async () => {
+  const look = vi.spyOn(api, 'previewNotes').mockResolvedValueOnce(preview()).mockResolvedValueOnce(preview({ receipt: 'r2', notes: [note('New one')], counts: { create: 1, copy: 0, duplicate: 0, conflict: 0 } }))
+  const bring = vi.spyOn(api, 'importNotes').mockRejectedValueOnce(Object.assign(new Error('changed since the preview'), { status: 409 })).mockResolvedValue({ result: { created: 1, proposed: 0, failed: [] } })
+  show()
+  await byPath()
+  await act(async () => fireEvent.click(button('Import 1')))
+  expect([look.mock.calls.length, bring.mock.calls.length, refresh.mock.calls.length]).toEqual([2, 1, 0])
+  expect(screen.getByRole('alert').textContent).toBe('changed since the preview')
+  expect(screen.getByRole('list', { name: 'What would happen' }).textContent).toContain('New one')
+  await act(async () => fireEvent.click(button('Import 1')))
+  expect(bring.mock.calls[1]![1]).toBe('r2')
+  expect(screen.queryByRole('alert')).toBeNull()
+})
+
+it('looks again with every choice, and never offers an import by an older one', async () => {
+  const look = vi.spyOn(api, 'previewNotes').mockResolvedValueOnce(preview())
+  show()
+  await byPath()
+  let answer!: (value: { preview: ImportPreview }) => void
+  look.mockImplementationOnce(() => new Promise(resolve => { answer = resolve }))
+  await act(async () => { fireEvent.change(screen.getByRole('combobox', { name: 'Where they go' }), { target: { value: 'memory' } }) })
+  expect(look.mock.lastCall![0]).toMatchObject({ source: { path: '/vault' }, options: { destination: 'memory', conflicts: 'skip' } })
+  expect([screen.queryByRole('button', { name: 'Import 1' }), screen.getByRole('status').textContent]).toEqual([null, 'Reading the notes…'])
+  await act(async () => answer(preview({ destination: 'memory', readOnly: true })))
+  expect(button('Import 1').disabled).toBe(true)
+  expect(screen.getByRole('alert').textContent).toBe('This memory is read-only in Solum.')
+  look.mockResolvedValueOnce(preview({ destination: 'memory', others: 3 }))
+  await act(async () => { fireEvent.change(screen.getByRole('combobox', { name: 'When something of the same name is here' }), { target: { value: 'copy' } }) })
+  expect(screen.getByText(/also has records: 3/)).toBeTruthy()
+  vi.spyOn(api, 'importNotes').mockResolvedValue({ result: { created: 0, proposed: 1, failed: [{ source: 'Mine.md', reason: { key: 'There is a page at {path} by now.', params: { path: 'x.md' } } }] } })
+  await act(async () => fireEvent.click(button('Import 1')))
+  expect(screen.getByRole('status').textContent).toBe('Waiting for you in Memory: 1.Not imported: 1Mine.md: There is a page at x.md by now.')
+})
+
+it('sends the files of a chosen folder without what apps keep for themselves', async () => {
+  const look = vi.spyOn(api, 'previewNotes').mockResolvedValue(preview())
+  show()
+  await pick('Choose a folder…', [file('vault/.obsidian/app.json'), file('vault/.obsidian/more.json'), file('vault/.trash/old.md'), file('vault/Plan.md', '한글'), file('vault/node_modules/x.md')])
+  await waitFor(() => expect(look).toHaveBeenCalledOnce())
+  expect(look.mock.calls[0]![0].source.files).toEqual([{ path: 'vault/.obsidian/app.json', contentBase64: 'eA==' }, { path: 'vault/Plan.md', contentBase64: Buffer.from('한글').toString('base64') }])
+  const large = file('film.zip')
+  Object.defineProperty(large, 'size', { value: 80_000_000 })
+  await pick('Choose a zip or notes…', [large])
+  expect((await screen.findByRole('alert')).textContent).toMatch(/too large to choose here/)
+  expect(look).toHaveBeenCalledOnce()
+})
+
+it('exports what is shown, all or the chosen records, and tells what is not in it', async () => {
+  const take = vi.spyOn(api, 'exportNotes').mockResolvedValue({ records: 1, pages: 0, captures: 0, leftOut: [{ record: 'Record a', name: 'x.pdf', reason: 'missing' }], folder: '/out' })
+  show()
+  fireEvent.click(screen.getByRole('radio', { name: 'Export' }))
+  expect(screen.getByText('Captures stay out: 1. A backup has them.')).toBeTruthy()
+  fireEvent.change(screen.getByRole('textbox', { name: 'New folder on this computer' }), { target: { value: ' /out ' } })
+  const go = () => act(async () => fireEvent.click(button('Save into the folder')))
+  await go()
+  expect(take).toHaveBeenLastCalledWith('/w', { records: true, ids: ['a'], memory: false, folder: '/out' })
+  expect(screen.getByRole('status').textContent).toMatch(/Records: 1\. Memory pages: 0\. \/outAttachments that are not in it: 1Record a, x\.pdf: The file is missing\./)
+  fireEvent.click(screen.getByRole('radio', { name: 'All records: 3' }))
+  await go()
+  expect(take).toHaveBeenLastCalledWith('/w', { records: true, memory: false, folder: '/out' })
+  fireEvent.click(screen.getByRole('radio', { name: 'Only chosen ones' }))
+  expect(button('Save into the folder').disabled).toBe(true)
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Record c' }))
+  await go()
+  expect(take).toHaveBeenLastCalledWith('/w', { records: true, ids: ['c'], memory: false, folder: '/out' })
+  fireEvent.click(screen.getByRole('radio', { name: 'No records' }))
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Also the pages of the memory in use' }))
+  await go()
+  expect(take).toHaveBeenLastCalledWith('/w', { records: false, memory: true, folder: '/out' })
+})
+
+it('saves the zip that solumd made', async () => {
+  vi.spyOn(api, 'exportNotes').mockResolvedValue({ records: 1, pages: 0, captures: 0, leftOut: [], zipBase64: btoa('zip') })
+  const make = URL.createObjectURL = vi.fn(() => 'blob:x'), click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  show()
+  fireEvent.click(screen.getByRole('radio', { name: 'Export' }))
+  await act(async () => fireEvent.click(button('Save a zip file')))
+  expect([click.mock.instances.length, (click.mock.instances[0] as unknown as HTMLAnchorElement).download]).toEqual([1, expect.stringMatching(/^solum-notes-\d{4}-\d\d-\d\d\.zip$/)])
+  expect((make.mock.calls as unknown as [Blob][])[0]![0].size).toBe(3)
+})

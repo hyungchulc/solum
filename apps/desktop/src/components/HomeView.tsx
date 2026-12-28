@@ -4,7 +4,8 @@ import { ArrowUp, CalendarDays, File, Folder, History, Image, LoaderCircle, Mess
 import { useI18n, type MessageKey } from '../i18n'
 import { said, saidFirst } from '../i18n/said'
 import { LOCAL_TEXTS, PICK_TEXTS } from '../../../../packages/core/src/texts'
-import { api, type AttachmentMeta, type Conversation, type EvaluatedDashboard } from '../api'
+import { type AttachmentMeta, type Conversation, type EvaluatedDashboard } from '../api'
+import { useApi } from '../workspace'
 import { Disclosure, Mark, errorMessage, type ViewProps } from './ui'
 import { useUploads } from './uploads'
 import { ModelPicker, OnDeviceSwitch } from './ModelPicker'
@@ -28,6 +29,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   /** The model for this chat only. Empty follows the default of the workspace. */
   picked:string; defaultModel:string; selectModel:(id:string)=>void; visible:boolean
 }) {
+  const api = useApi()
   const { t, locale } = useI18n()
   const [messages,setMessages]=useState<Message[]>([])
   const [conversation,setConversation]=useState<Conversation>()

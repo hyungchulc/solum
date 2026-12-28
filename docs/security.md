@@ -24,6 +24,7 @@ An agent cannot claim more: what it says about its own provenance is ignored, an
 - A request with an `Origin` must come from the Solum app or from a page with the same address as the request. A page on another port of this computer is refused like any other website.
 - Pictures, links and `no-cors` requests of a website have no `Origin`. The website cannot read the answer. solumd refuses them when the browser says in `Sec-Fetch-Site` that they come from another site. A browser without that header (Safari before 16.4) can still send them, so a plain GET must not start anything.
 - A GET that starts programs, such as asking a command-line tool whether it is signed in, or a connected Agent Memory Forest for its pages, therefore needs the header `X-Solum-Request: 1`. A browser asks solumd before it sends such a header for another website, and is refused. A script of the user can send it. The header is no password: programs on this computer are trusted, see below.
+- The app sends `X-Solum-Workspace` with every request: which workspace it shows, from `workspaceKey` of `GET /api/bootstrap`. When solumd has another one open by now, or a backup was restored in this one, it answers 409 and does nothing. So a form that was open meanwhile never changes the wrong workspace. A restart alone keeps the key. A script can leave the header out, and then means whatever is open.
 - The development server passes requests on with their `Host` unchanged (`changeOrigin: false`), so its own page counts as the same address.
 
 ## Files

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
 import { CalendarDays, ChevronLeft, ChevronRight, FileText, Folder, Link2, Pencil, Plus } from 'lucide-react'
-import { api, type MemoryAdapterStatus, type MemoryPage, type MemoryPageList } from '../api'
+import { type MemoryAdapterStatus, type MemoryPage, type MemoryPageList } from '../api'
+import { useApi } from '../workspace'
 import { useI18n, type MessageKey } from '../i18n'
 import { CopyButton, Markdown } from './Markdown'
 import { layers } from './memoryLayers'
@@ -49,6 +50,7 @@ type Notice = {key:MessageKey; params?:Record<string,string>}
 
 /** Reads and changes the pages of one connection of a memory. Another workspace or connection needs another key. */
 export function MemoryPages({workspace,memory,requested,refresh}:{workspace:string; memory:MemoryAdapterStatus; requested?:{path:string}; refresh:()=>Promise<void>}) {
+  const api = useApi()
   const {t,locale} = useI18n()
   const {instance=''} = memory, here = {workspace,instance}
   const [list,setList] = useState<MemoryPageList>()

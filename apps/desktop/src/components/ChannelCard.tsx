@@ -1,6 +1,7 @@
 import { useId, useState } from 'react'
 import { ExternalLink, Send } from 'lucide-react'
-import { api, type Bootstrap, type ChannelChat } from '../api'
+import { type Bootstrap, type ChannelChat } from '../api'
+import { useApi } from '../workspace'
 import { useI18n } from '../i18n'
 import { errorText } from '../i18n/said'
 import { StatusPill, Toggle, stamp, useAction, type ViewProps } from './ui'
@@ -9,6 +10,7 @@ type Channel = Bootstrap['channels'][number]
 
 /** First the chats of the user's own server, then one of them. Nothing is saved before the last step. */
 function ConnectChat({channel,refresh}:{channel:Channel} & Pick<ViewProps,'refresh'>) {
+  const api = useApi()
   const {t} = useI18n()
   const group = useId()
   const [url,setUrl] = useState('http://127.0.0.1:1234')
@@ -56,6 +58,7 @@ function ConnectChat({channel,refresh}:{channel:Channel} & Pick<ViewProps,'refre
 }
 
 export function ChannelCard({channel,data,refresh}:{channel:Channel} & ViewProps) {
+  const api = useApi()
   const {t,locale} = useI18n()
   const [leaving,setLeaving] = useState(false)
   const {busy,error,run} = useAction(refresh)

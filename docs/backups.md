@@ -37,6 +37,8 @@ Some things are changed on purpose:
 - **Jobs** are on only when they were on in this workspace too.
 - **The folder for backups** stays the one that is set now.
 
+An app window that was open before the restore gets no answer for what it still shows (409) until it is refreshed.
+
 Settings, Advanced, Backups says which of these were left out, so you can turn them on again.
 
 To move to another computer, copy the backup folder there, choose the folder that it is in, and restore.

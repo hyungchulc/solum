@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { api, type OneDbRecord, type RecordChange, type RecordField, type RecordStatus, type RecordType } from '../api'
+import { type OneDbRecord, type RecordChange, type RecordField, type RecordStatus, type RecordType } from '../api'
+import { useApi } from '../workspace'
 import { useI18n, type MessageKey } from '../i18n'
 import { errorMessage, longDate, priorities, recordTypes, shortDate, stamp, statuses } from './ui'
 
@@ -23,6 +24,7 @@ export function useFieldText(whole=false) {
 
 /** What happened to a record, newest first. `revert` gives it the fields from before a change. */
 export function RecordHistory({recordId,busy,revert}:{recordId:string;busy:boolean;revert:(change:RecordChange)=>void}) {
+  const api=useApi()
   const {t,locale}=useI18n()
   const shown=useFieldText()
   const [history,setHistory]=useState<{changes:RecordChange[];createdAt:string}>()

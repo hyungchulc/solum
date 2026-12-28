@@ -237,6 +237,15 @@ CREATE TABLE IF NOT EXISTS settings (
   value TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+-- Which note of a folder became which record, so that the next import of the same notes knows them. It goes with the record.
+CREATE TABLE IF NOT EXISTS imported_notes (
+  record_id TEXT PRIMARY KEY REFERENCES records(id) ON DELETE CASCADE,
+  identity TEXT NOT NULL,
+  source TEXT NOT NULL,
+  hash TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_imported_notes_identity ON imported_notes(identity);
+CREATE INDEX IF NOT EXISTS idx_imported_notes_source ON imported_notes(source);
 `;
 
 /** For a table that earlier versions of Solum made without it. */
@@ -511,6 +520,18 @@ export class OneDb {
     if (input.recordId !== undefined && !this.getRecord(input.recordId)) {
       throw new Error(`Record not found: ${input.recordId}`);
     }
+    const meta = this.storeFile(input);
+    try {
+      this.transaction(() => this.listFile(meta, input.recordId));
+    } catch (error) {
+      this.dropFile(meta);
+      throw error;
+    }
+    return meta;
+  }
+
+  /** Puts a file into the workspace. Until `listFile`, nothing knows of it. */
+  storeFile(input: Omit<AddAttachmentInput, "recordId">): AttachmentMeta {
     const id = randomUUID();
     const name = baseName(input.name) || "file";
     const mimeType = input.mimeType || "application/octet-stream";
@@ -529,33 +550,27 @@ export class OneDb {
     mkdirSync(dirname(absolutePath), { recursive: true });
     try {
       writeFileSync(absolutePath, input.bytes, { flag: "wx", mode: 0o600 });
-      this.transaction(() => {
-        this.sqlite
-          .prepare(
-            `INSERT INTO attachments (id, record_id, name, mime_type, size_bytes, relative_path, kind, uploaded_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-          )
-          .run(
-            id,
-            input.recordId ?? null,
-            name,
-            mimeType,
-            meta.sizeBytes,
-            meta.relativePath,
-            meta.kind,
-            meta.uploadedAt,
-          );
-        if (input.recordId !== undefined) {
-          this.sqlite
-            .prepare("UPDATE records SET updated_at = ? WHERE id = ?")
-            .run(meta.uploadedAt, input.recordId);
-        }
-      });
     } catch (error) {
-      rmSync(absolutePath, { force: true });
+      this.dropFile(meta);
       throw error;
     }
     return meta;
+  }
+
+  /** For a file that did not get listed. */
+  dropFile({ relativePath }: AttachmentMeta): void {
+    rmSync(join(this.workspaceDir, relativePath), { force: true });
+  }
+
+  /** Makes a stored file an attachment. The caller holds the transaction. */
+  listFile({ id, name, mimeType, sizeBytes, relativePath, kind, uploadedAt }: AttachmentMeta, recordId?: string): void {
+    this.sqlite
+      .prepare(
+        `INSERT INTO attachments (id, record_id, name, mime_type, size_bytes, relative_path, kind, uploaded_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(id, recordId ?? null, name, mimeType, sizeBytes, relativePath, kind, uploadedAt);
+    if (recordId !== undefined) this.sqlite.prepare("UPDATE records SET updated_at = ? WHERE id = ?").run(uploadedAt, recordId);
   }
 
   listAttachments(recordId?: string): AttachmentMeta[] {

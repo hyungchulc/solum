@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Bell, X } from 'lucide-react'
-import { api, type MemorySystemKind, type Notice, type NoticeList } from '../api'
+import { type MemorySystemKind, type Notice, type NoticeList } from '../api'
+import { useApi } from '../workspace'
 import { formatCurrency, formatNumber, useI18n, type MessageKey } from '../i18n'
 import { errorMessage, memoryNames, stamp } from './ui'
 import { nativeNotices } from '../nativeNotices'
@@ -27,6 +28,7 @@ function useWords(memory:MemorySystemKind) {
 
 /** The bell in the toolbar, and a small message when something new comes up while the app is open. `fresh` changes when the workspace was read again. */
 export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boolean; /** The one in use, which is what the Memory view shows. */ memory:MemorySystemKind; go:(page:NoticePage)=>void}) {
+  const api = useApi()
   const {t,locale} = useI18n()
   const words = useWords(memory)
   const [notices,setNotices] = useState<Notice[]>([])

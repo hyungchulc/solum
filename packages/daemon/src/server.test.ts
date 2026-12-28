@@ -3,7 +3,7 @@ import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, truncat
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { createBackup, prepareRestore, updateSettings } from "@solum/core";
+import { createBackup, getSettings, prepareRestore, updateSettings } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { handleMcpRequest } from "./mcp.js";
@@ -56,7 +56,7 @@ describe("server basics", () => {
     expect(Object.keys(data).sort()).toEqual([
       "activeMemorySystem", "agentServices", "audit", "budget", "channels", "dashboards", "databaseRights", "evaluatedDashboards",
       "exclusionRules", "grokBotMcpConfig", "jobs", "memoryProposals", "memoryStatuses", "models", "nextRuns",
-      "overlaps", "records", "repriseStatus", "runs", "savedViews", "schedulerTimeZone", "settings", "workspaceDir",
+      "overlaps", "records", "repriseStatus", "runs", "savedViews", "schedulerTimeZone", "settings", "workspaceDir", "workspaceKey",
     ]);
     expect(data.records.length).toBeGreaterThan(0);
     expect(data.evaluatedDashboards).toHaveLength(data.dashboards.length);
@@ -1152,8 +1152,33 @@ describe("backups", () => {
     const second = await createSolumContext({ workspaceDir, finishRestore: true });
     expect(second.db.getRecord("since")).toBeNull();
     expect(second.db.listRecords().length).toBeGreaterThan(0);
+    // What an app still shows is of the workspace from before, though it is in the same folder. A restart alone changes nothing.
+    expect(second.workspaceKey).not.toBe(first.workspaceKey);
+    const third = await createSolumContext({ workspaceDir });
+    expect(third.workspaceKey).toBe(second.workspaceKey);
+    third.db.close();
     second.db.close();
     await rm(base, { recursive: true, force: true });
+  });
+});
+
+describe("the workspace that the app shows", () => {
+  it("is the only one that a request with it reaches", async () => {
+    const { workspaceKey, records } = await ok("GET", "/api/bootstrap");
+    expect(workspaceKey).toBe(ctx.workspaceKey);
+    const here = { "X-Solum-Workspace": workspaceKey }, elsewhere = { "X-Solum-Workspace": "another" }, before = ctx.db.listRecords();
+    const all: [string, string, object?][] = [
+      ["GET", "/api/usage"], ["POST", "/api/records", { type: "note", title: "x" }], ["PATCH", `/api/records/${records[0].id}`, { title: "x" }], ["DELETE", `/api/records/${records[0].id}`],
+      ["PATCH", "/api/settings", { general: { language: "ko" } }], ["POST", "/api/chat", { message: "x" }], ["DELETE", "/api/trash", { confirm: true }],
+    ];
+    for (const [method, route, body] of all) {
+      const { status, data } = await call(method, route, body, elsewhere);
+      expect([status, data.text.key], route).toEqual([409, "Solum has another workspace open now, or a backup was restored in this one. Nothing was done. Refresh to see it."]);
+    }
+    expect([ctx.db.listRecords(), getSettings(ctx.db).general.language]).toEqual([before, "system"]);
+    expect((await ok("POST", "/api/records", { type: "note", title: "Here" }, here)).record.title).toBe("Here");
+    // Other programs of the user do not show one.
+    expect((await ok("POST", "/api/records", { type: "note", title: "A script" })).record.title).toBe("A script");
   });
 });
 

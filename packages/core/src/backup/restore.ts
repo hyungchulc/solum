@@ -8,6 +8,7 @@ import { textOf, told, type SolumText } from "../texts.js";
 import {
   backupFolder, backupPath, BackupError, cannotFlush, CONNECTED_DIRS_KEY, copyPrivate, DATABASE, MEMORY_FOLDERS, PLUGIN_DIRS_KEY, StaleBackupError, summary, verifyFolder, type BackupSummary,
 } from "./backup.js";
+import { GENERATION_KEY } from "../db/workspaceKey.js";
 
 /** Everything of a workspace that a backup replaces. Passwords of messengers and Solum's locks stay as they are. */
 const ITEMS = [DATABASE, `${DATABASE}-wal`, `${DATABASE}-shm`, "uploads", ...MEMORY_FOLDERS];
@@ -280,6 +281,8 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     if (now.backupDir === undefined) sqlite.prepare("DELETE FROM settings WHERE key = ?").run(BACKUP_DIR_KEY);
     else set(BACKUP_DIR_KEY, now.backupDir);
     const active = setting(sqlite, ACTIVE_MEMORY_KEY);
+    // What an app still shows is of the workspace from before.
+    set(GENERATION_KEY, randomUUID());
     if (plugins.out.some(([id]) => active === `custom:${id}`)) set(ACTIVE_MEMORY_KEY, "memory-forest");
     sqlite.exec("COMMIT");
   } finally {

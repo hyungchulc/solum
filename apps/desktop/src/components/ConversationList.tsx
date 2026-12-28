@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Pencil, Pin, PinOff, Trash2, X } from 'lucide-react'
-import { api, type Conversation } from '../api'
+import { type Conversation } from '../api'
+import { useApi } from '../workspace'
 import { useI18n } from '../i18n'
 import { errorMessage, stamp, useAction } from './ui'
 
@@ -9,6 +10,7 @@ export function ConversationList({current,opening,disabled,open,changed,close}:{
   /** After a rename or a pin. Nothing after the chat was deleted. */
   changed:(id:string,conversation?:Conversation)=>void; close:()=>void
 }) {
+  const api = useApi()
   const {t,locale} = useI18n()
   const [query,setQuery] = useState('')
   const [chats,setChats] = useState<Conversation[]>()
