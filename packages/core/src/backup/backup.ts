@@ -1,0 +1,298 @@
+import { createHash, randomUUID } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { chmod, copyFile, lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import type { OneDb } from "../db/oneDb.js";
+import type { MemorySystemKind } from "../types.js";
+
+export const BACKUP_FORMAT = 1;
+export const DATABASE = "solum.db";
+/** The folders of a workspace that go along whole. Uploads go along by what the database lists. */
+export const MEMORY_FOLDERS = ["memory-forest", "llm-wiki", "memory-plugins"];
+const UPLOADS = "uploads";
+const MANIFEST = "manifest.json";
+const NAME = /^solum-backup-\d{8}-\d{6}(-\d{1,3})?$/;
+const TRIES = 3;
+
+export interface BackupManifest {
+  format: number;
+  createdAt: string;
+  /** Which workspace it is from. Only a backup of the same one can make room for a newer one. */
+  workspaceId: string;
+  /** Made by the scheduler. One that the user made is never removed by Solum. */
+  scheduled: boolean;
+  counts: { records: number; trash: number; chats: number; attachments: number; memoryFiles: number };
+  /** Memory folders and plugins outside the workspace. Only where they are is in the backup, not what is in them. */
+  outside: { system: MemorySystemKind; dir: string }[];
+  /** What was not there to copy: files that the database lists and the disk does not have, and links to other places. */
+  leftOut: string[];
+  files: { path: string; bytes: number; sha256: string }[];
+}
+export type BackupSummary = Omit<BackupManifest, "files"> & { name: string; bytes: number };
+
+/** The user can do something about it, so the message goes to them. */
+export class BackupError extends Error {}
+
+const posix = (path: string) => path.split(sep).join("/");
+const exists = async (path: string) => (await lstat(path).catch(() => null)) !== null;
+
+export async function hashFile(path: string): Promise<string> {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer);
+  return hash.digest("hex");
+}
+
+/** Every regular file under a folder, in a fixed order, and the links, which are not followed. */
+async function listFiles(root: string): Promise<{ files: string[]; links: string[]; state: string }> {
+  const files: string[] = [], links: string[] = [], state: string[] = [];
+  const walk = async (dir: string) => {
+    for (const entry of (await readdir(dir, { withFileTypes: true })).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) await walk(path);
+      else if (entry.isFile()) {
+        const { size, mtimeMs } = await lstat(path);
+        files.push(path);
+        state.push(`${path}\n${size}\n${mtimeMs}`);
+      } else links.push(path);
+    }
+  };
+  if (await exists(root)) await walk(root);
+  return { files, links, state: state.join("\n") };
+}
+
+export async function copyPrivate(from: string, to: string): Promise<void> {
+  await mkdir(dirname(to), { recursive: true, mode: 0o700 });
+  await copyFile(from, to);
+  await chmod(to, 0o600).catch(() => {});
+}
+
+/** The files that a database lists for its attachments, also of records in the trash. */
+function attachmentPaths(sqlite: DatabaseSync): string[] {
+  return sqlite.prepare(
+    `SELECT relative_path AS path FROM attachments
+     UNION SELECT json_extract(a.value, '$.relative_path') FROM trash, json_each(trash.attachments) a ORDER BY path`,
+  ).all().map((row) => row.path as string);
+}
+
+function workspaceId(db: OneDb): string {
+  const known = db.getSetting<string>("workspace.id");
+  if (known) return known;
+  const id = randomUUID();
+  db.setSetting("workspace.id", id);
+  return id;
+}
+
+/**
+ * The real path of the folder for backups. `make` creates it, but never the folder that it is in: when that is missing, it is
+ * most likely a disk that is not connected, and the backup would end up on this one.
+ */
+export async function backupFolder(workspaceDir: string, folder: string, make = false): Promise<string> {
+  if (!folder) throw new BackupError("Choose a folder for backups first.");
+  if (!isAbsolute(folder)) throw new BackupError("The folder for backups must be a whole path, from the top of the disk.");
+  try {
+    if (make && !await exists(folder)) await mkdir(folder, { mode: 0o700 });
+    if (!(await stat(folder)).isDirectory()) throw new BackupError("The folder for backups is a file. Choose another one.");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error instanceof BackupError ? error : new BackupError(`The folder for backups cannot be used: ${(error as Error).message}`);
+    throw new BackupError("The folder for backups is not there. If it is on another disk, connect that first.");
+  }
+  const [real, workspace] = await Promise.all([realpath(folder), realpath(workspaceDir)]);
+  const inside = relative(workspace, real);
+  // A backup in the workspace goes away with it, and would be part of the next one.
+  if (!inside || (!inside.startsWith("..") && !isAbsolute(inside))) throw new BackupError("The folder for backups must be outside the workspace.");
+  return real;
+}
+
+/** A copy of the database as it is at one moment, and the files that belong to exactly that copy. */
+async function copyDatabase(db: OneDb, target: string): Promise<{ counts: Omit<BackupManifest["counts"], "memoryFiles">; missing: string[] }> {
+  for (let attempt = 1; ; attempt++) {
+    await rm(join(target, DATABASE), { force: true });
+    await rm(join(target, UPLOADS), { recursive: true, force: true });
+    db.sqlite.prepare("VACUUM INTO ?").run(join(target, DATABASE));
+    await chmod(join(target, DATABASE), 0o600).catch(() => {});
+    const copy = new DatabaseSync(join(target, DATABASE), { readOnly: true });
+    try {
+      const paths = attachmentPaths(copy);
+      const missing: string[] = [];
+      for (const path of paths) {
+        if (!posix(path).startsWith(`${UPLOADS}/`) || path.includes("..")) { missing.push(path); continue; }
+        try {
+          await copyPrivate(join(db.workspaceDir, path), join(target, path));
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+          missing.push(path);
+        }
+      }
+      // A file that went away since the copy was made belongs to something that the user has deleted for good. Another copy leaves both out.
+      const now = missing.length ? new Set(attachmentPaths(db.sqlite)) : new Set<string>();
+      if (missing.some((path) => !now.has(path)) && attempt < TRIES) continue;
+      const count = (sql: string) => copy.prepare(sql).get()!.n as number;
+      const has = (table: string) => copy.prepare("SELECT 1 FROM sqlite_schema WHERE name = ?").get(table) !== undefined;
+      return {
+        missing,
+        counts: {
+          records: count("SELECT COUNT(*) AS n FROM records"), trash: count("SELECT COUNT(*) AS n FROM trash"),
+          chats: has("conversations") ? count("SELECT COUNT(*) AS n FROM conversations") : 0, attachments: paths.length - missing.length,
+        },
+      };
+    } finally {
+      copy.close();
+    }
+  }
+}
+
+/** Copies a folder while nothing in it changes, or tries again. */
+async function copySteady(from: string, to: string): Promise<string[]> {
+  for (let attempt = 1; ; attempt++) {
+    await rm(to, { recursive: true, force: true });
+    const before = await listFiles(from);
+    let gone = false;
+    for (const file of before.files) {
+      await copyPrivate(file, join(to, relative(from, file))).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+        gone = true;
+      });
+    }
+    if (!gone && (await listFiles(from)).state === before.state) return before.links;
+    if (attempt === TRIES) throw new BackupError("The memory kept changing while it was copied. Try again in a moment.");
+  }
+}
+
+const stamp = (now: Date) => {
+  const two = (value: number) => String(value).padStart(2, "0");
+  return `${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}`;
+};
+
+/**
+ * Makes a backup in a folder of the user's. It gets its name only when it is complete, so one that was interrupted is never
+ * taken for a backup. Passwords of connected messengers stay out of it.
+ */
+export async function createBackup(db: OneDb, folder: string, { scheduled = false, now = new Date() } = {}): Promise<BackupSummary> {
+  const root = await backupFolder(db.workspaceDir, folder, !scheduled);
+  const base = `solum-backup-${stamp(now)}`;
+  let name = base;
+  for (let n = 2; await exists(join(root, name)); n++) name = `${base}-${n}`;
+  const target = join(root, `.${name}-${randomUUID().slice(0, 8)}.partial`);
+  await mkdir(target, { mode: 0o700 });
+  try {
+    const id = workspaceId(db);
+    const { counts, missing } = await copyDatabase(db, target);
+    const leftOut = [...missing];
+    for (const name of MEMORY_FOLDERS) {
+      const links = await copySteady(join(db.workspaceDir, name), join(target, name));
+      leftOut.push(...links.map((path) => posix(relative(db.workspaceDir, path))));
+    }
+    const files: BackupManifest["files"] = [];
+    let memoryFiles = 0;
+    for (const path of (await listFiles(target)).files) {
+      const name = posix(relative(target, path));
+      if (MEMORY_FOLDERS.some((folder) => name.startsWith(`${folder}/`))) memoryFiles++;
+      files.push({ path: name, bytes: (await lstat(path)).size, sha256: await hashFile(path) });
+    }
+    const manifest: BackupManifest = {
+      format: BACKUP_FORMAT, createdAt: now.toISOString(), workspaceId: id, scheduled, counts: { ...counts, memoryFiles },
+      outside: outside(db), leftOut, files,
+    };
+    await writeFile(join(target, MANIFEST), JSON.stringify(manifest, null, 2) + "\n", { mode: 0o600 });
+    await rename(target, join(root, name));
+    return summary(name, manifest);
+  } catch (error) {
+    await rm(target, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+/** The settings that say where memory outside the workspace is. solumd writes them. */
+export const CONNECTED_DIRS_KEY = "memory.connectedDirs";
+export const PLUGIN_DIRS_KEY = "memory.plugins";
+
+function outside(db: OneDb): BackupManifest["outside"] {
+  const dirs = (key: string) => Object.entries(db.getSetting<Record<string, string>>(key) ?? {});
+  return [
+    ...dirs(CONNECTED_DIRS_KEY).map(([system, dir]) => ({ system: system as MemorySystemKind, dir })),
+    ...dirs(PLUGIN_DIRS_KEY).map(([id, dir]) => ({ system: `custom:${id}` as const, dir })),
+  ];
+}
+
+export function summary(name: string, { files, ...rest }: BackupManifest): BackupSummary {
+  return { name, bytes: files.reduce((sum, file) => sum + file.bytes, 0), ...rest };
+}
+
+const isPlain = (path: string) => /^[^\\:\0]+$/.test(path) && path.split("/").every((part) => part && part !== "." && part !== "..");
+
+async function readManifest(dir: string): Promise<BackupManifest> {
+  let manifest: BackupManifest;
+  try {
+    manifest = JSON.parse(await readFile(join(dir, MANIFEST), "utf8")) as BackupManifest;
+  } catch {
+    throw new BackupError("This backup is damaged: its manifest cannot be read.");
+  }
+  if (typeof manifest?.format !== "number") throw new BackupError("This backup is damaged: its manifest cannot be read.");
+  if (manifest.format > BACKUP_FORMAT) throw new BackupError("This backup is from a newer version of Solum. Update Solum to use it.");
+  const known = (path: unknown) => typeof path === "string" && isPlain(path)
+    && (path === DATABASE || [UPLOADS, ...MEMORY_FOLDERS].some((folder) => path.startsWith(`${folder}/`)));
+  const valid = Array.isArray(manifest.files) && manifest.files.every((file) => known(file?.path) && Number.isSafeInteger(file.bytes) && /^[0-9a-f]{64}$/.test(file.sha256))
+    && manifest.files.some((file) => file.path === DATABASE) && typeof manifest.workspaceId === "string" && !Number.isNaN(Date.parse(manifest.createdAt))
+    && typeof manifest.counts === "object" && Array.isArray(manifest.outside) && Array.isArray(manifest.leftOut);
+  if (!valid) throw new BackupError("This backup is damaged: its manifest does not make sense.");
+  return manifest;
+}
+
+export function backupPath(root: string, name: string): string {
+  if (!NAME.test(name)) throw new BackupError("There is no such backup.");
+  return join(root, name);
+}
+
+/** Checks that every file is there and as it was, that nothing was added, and that the database is sound. Changes nothing. */
+export async function verifyFolder(dir: string): Promise<BackupManifest> {
+  const manifest = await readManifest(dir);
+  const { files, links } = await listFiles(dir);
+  const found = new Set(files.map((path) => posix(relative(dir, path))));
+  found.delete(MANIFEST);
+  for (const { path, bytes, sha256 } of manifest.files) {
+    if (!found.delete(path)) throw new BackupError(`This backup is damaged: ${path} is missing.`);
+    if ((await lstat(join(dir, path))).size !== bytes || await hashFile(join(dir, path)) !== sha256) {
+      throw new BackupError(`This backup is damaged: ${path} is not what it was.`);
+    }
+  }
+  // Finder and Explorer leave files of their own in any folder that is opened.
+  const extra = [...found, ...links.map((path) => posix(relative(dir, path)))].filter((path) => !/(^|\/)(\.DS_Store|desktop\.ini|Thumbs\.db)$/i.test(path));
+  if (extra.length) throw new BackupError(`This backup was changed: ${extra[0]} does not belong to it.`);
+  const copy = new DatabaseSync(join(dir, DATABASE), { readOnly: true });
+  try {
+    if (Object.values(copy.prepare("PRAGMA quick_check").get()!)[0] !== "ok") throw new BackupError("This backup is damaged: its database is not sound.");
+  } finally {
+    copy.close();
+  }
+  return manifest;
+}
+
+export async function verifyBackup(db: OneDb, folder: string, name: string): Promise<BackupSummary> {
+  return summary(name, await verifyFolder(backupPath(await backupFolder(db.workspaceDir, folder), name)));
+}
+
+/** Newest first. One whose manifest cannot be read is listed with what is wrong. */
+export async function listBackups(db: OneDb, folder: string): Promise<(BackupSummary | { name: string; problem: string })[]> {
+  const root = await backupFolder(db.workspaceDir, folder);
+  const names = (await readdir(root, { withFileTypes: true })).filter((entry) => entry.isDirectory() && NAME.test(entry.name)).map((entry) => entry.name);
+  return Promise.all(names.sort().reverse().map(async (name) => {
+    try {
+      return summary(name, await readManifest(join(root, name)));
+    } catch (error) {
+      if (!(error instanceof BackupError)) throw error;
+      return { name, problem: error.message };
+    }
+  }));
+}
+
+/** Keeps the newest scheduled backups of this workspace. Everything else in the folder stays: the user's own, those of other workspaces, damaged ones. */
+export async function removeOldBackups(db: OneDb, folder: string, keep: number): Promise<number> {
+  if (!Number.isInteger(keep) || keep < 1) throw new TypeError("At least one backup must be kept.");
+  const root = await backupFolder(db.workspaceDir, folder);
+  const id = workspaceId(db);
+  const old = (await listBackups(db, folder))
+    .filter((item): item is BackupSummary => !("problem" in item) && item.scheduled && item.workspaceId === id).slice(keep);
+  for (const { name } of old) await rm(join(root, name), { recursive: true, force: true });
+  return old.length;
+}

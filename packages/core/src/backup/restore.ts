@@ -1,0 +1,175 @@
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdir, rename, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import type { OneDb } from "../db/oneDb.js";
+import {
+  backupFolder, backupPath, BackupError, copyPrivate, DATABASE, MEMORY_FOLDERS, PLUGIN_DIRS_KEY, summary, verifyFolder, type BackupSummary,
+} from "./backup.js";
+
+/** Everything of a workspace that a backup replaces. Passwords of messengers and Solum's locks stay as they are. */
+const ITEMS = [DATABASE, `${DATABASE}-wal`, `${DATABASE}-shm`, "uploads", ...MEMORY_FOLDERS];
+
+/** `restore` in the workspace holds a checked copy of the backup in `ready`, and `state.json`. */
+interface RestoreState {
+  backup: BackupSummary;
+  /** Where the workspace of before goes. */
+  aside: string;
+  /** How far the exchange is. A start after a crash goes on from here. */
+  step: "ready" | "setting_aside" | "moving_in" | "done";
+  problem?: string;
+  /** Plugins that the backup knew and that were not started, because this workspace did not have them. */
+  pluginsLeftOut?: string[];
+  finishedAt?: string;
+}
+export type RestoreStatus = Omit<RestoreState, "step"> & { done: boolean };
+
+const home = (workspaceDir: string) => join(workspaceDir, "restore");
+const stateFile = (workspaceDir: string) => join(home(workspaceDir), "state.json");
+
+function readState(workspaceDir: string): RestoreState | null {
+  try {
+    return JSON.parse(readFileSync(stateFile(workspaceDir), "utf8")) as RestoreState;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+/** In one step, so a crash leaves the old state or the new one. */
+function writeState(workspaceDir: string, state: RestoreState): void {
+  writeFileSync(`${stateFile(workspaceDir)}.new`, JSON.stringify(state, null, 2), { mode: 0o600 });
+  renameSync(`${stateFile(workspaceDir)}.new`, stateFile(workspaceDir));
+}
+
+/** A restore that waits for the next start, or the last one that was done. */
+export function restoreStatus(workspaceDir: string): RestoreStatus | null {
+  const state = readState(workspaceDir);
+  if (!state) return null;
+  const { step, ...rest } = state;
+  return { ...rest, done: step === "done" };
+}
+
+/**
+ * Checks a backup and copies it into the workspace. Nothing is replaced yet: the database is in use now, so that happens when
+ * solumd starts the next time. Until then, `cancelRestore` takes it back.
+ */
+export async function prepareRestore(db: OneDb, folder: string, name: string): Promise<RestoreStatus> {
+  const from = backupPath(await backupFolder(db.workspaceDir, folder), name);
+  const manifest = await verifyFolder(from);
+  const dir = home(db.workspaceDir), copy = join(dir, "copying");
+  await cancelRestore(db.workspaceDir);
+  await mkdir(copy, { recursive: true, mode: 0o700 });
+  try {
+    for (const path of [...manifest.files.map((file) => file.path), "manifest.json"]) await copyPrivate(join(from, path), join(copy, path));
+    // What is used later is the copy, so the copy is what has to be right.
+    await verifyFolder(copy);
+    await rename(copy, join(dir, "ready"));
+  } catch (error) {
+    await rm(dir, { recursive: true, force: true });
+    throw error;
+  }
+  let aside = `before-restore-${new Date().toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-")}`;
+  for (let n = 2; existsSync(join(db.workspaceDir, aside)); n++) aside = `${aside.replace(/_\d+$/, "")}_${n}`;
+  writeState(db.workspaceDir, { backup: summary(name, manifest), aside, step: "ready" });
+  return restoreStatus(db.workspaceDir)!;
+}
+
+/** Forgets a restore that waits, or the note about the last one. */
+export async function cancelRestore(workspaceDir: string): Promise<void> {
+  const step = readState(workspaceDir)?.step;
+  if (step === "setting_aside" || step === "moving_in") throw new BackupError("This restore has started. Restart Solum to finish it.");
+  await rm(home(workspaceDir), { recursive: true, force: true });
+}
+
+/** Fails when any other program has the database open. Also writes everything into its main file. */
+function closeDatabase(path: string): void {
+  if (!existsSync(path)) return;
+  const sqlite = new DatabaseSync(path);
+  try {
+    // Leaving WAL needs the database for itself.
+    const mode = Object.values(sqlite.prepare("PRAGMA journal_mode = DELETE").get()!)[0];
+    if (mode !== "delete") throw new Error("database is locked");
+  } catch (error) {
+    if (!/locked|busy/i.test((error as Error).message)) throw error;
+    throw new BackupError("Another program is using this workspace, such as an agent that is connected through solum-mcp. Close it and restart Solum.");
+  } finally {
+    sqlite.close();
+  }
+}
+
+/**
+ * Puts a prepared restore in place. Only solumd calls this, before it opens anything. The workspace of before is moved into a
+ * folder of its own and never deleted. When it cannot be moved, everything stays as it was and the restore waits.
+ */
+export async function applyRestore(workspaceDir: string): Promise<RestoreStatus | null> {
+  const state = readState(workspaceDir);
+  if (!state || state.step === "done") return null;
+  const ready = join(home(workspaceDir), "ready"), aside = join(workspaceDir, state.aside);
+  const at = (dir: string, item: string) => join(dir, item);
+
+  if (state.step === "ready" || state.step === "setting_aside") {
+    try {
+      await verifyFolder(ready);
+      if (state.step === "ready") closeDatabase(at(workspaceDir, DATABASE));
+      delete state.problem;
+      state.step = "setting_aside";
+      writeState(workspaceDir, state);
+      mkdirSync(aside, { recursive: true, mode: 0o700 });
+      for (const item of ITEMS) {
+        if (existsSync(at(workspaceDir, item)) && !existsSync(at(aside, item))) renameSync(at(workspaceDir, item), at(aside, item));
+      }
+    } catch (error) {
+      for (const item of ITEMS) if (existsSync(at(aside, item)) && !existsSync(at(workspaceDir, item))) renameSync(at(aside, item), at(workspaceDir, item));
+      rmSync(aside, { recursive: true, force: true });
+      writeState(workspaceDir, { ...state, step: "ready", problem: (error as Error).message });
+      return restoreStatus(workspaceDir);
+    }
+    state.step = "moving_in";
+    writeState(workspaceDir, state);
+  }
+  // The old workspace is safe and the way back is closed, so from here on a restart only goes on.
+  for (const item of ITEMS) if (existsSync(at(ready, item))) renameSync(at(ready, item), at(workspaceDir, item));
+  // In place first: a changed copy would not pass its check after a crash.
+  prepareDatabase(at(workspaceDir, DATABASE), at(aside, DATABASE), state);
+  rmSync(ready, { recursive: true, force: true });
+  writeState(workspaceDir, { ...state, step: "done", finishedAt: new Date().toISOString() });
+  return restoreStatus(workspaceDir);
+}
+
+/**
+ * Makes an old state safe to go on from. A connected chat would answer everything that came in since the backup, so messengers
+ * are off until the user turns them on, which starts at the newest message. A plugin is code. It runs only if this workspace
+ * already had it, from the same folder, so that a backup from elsewhere cannot start a program.
+ */
+function prepareDatabase(path: string, before: string, state: RestoreState): void {
+  const plugins = (sqlite: DatabaseSync) => {
+    const row = sqlite.prepare("SELECT value FROM settings WHERE key = ?").get(PLUGIN_DIRS_KEY);
+    return (row ? JSON.parse(row.value as string) : {}) as Record<string, string>;
+  };
+  let known: Record<string, string> = {};
+  if (existsSync(before)) {
+    const old = new DatabaseSync(before, { readOnly: true });
+    try {
+      known = plugins(old);
+    } finally {
+      old.close();
+    }
+  }
+  const sqlite = new DatabaseSync(path);
+  try {
+    if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'channel_connections'").get()) sqlite.exec("UPDATE channel_connections SET enabled = 0");
+    const all = Object.entries(plugins(sqlite));
+    const kept = all.filter(([id, dir]) => known[id] === dir);
+    if (kept.length === all.length) return;
+    state.pluginsLeftOut = all.filter(([id, dir]) => known[id] !== dir).map(([id]) => id);
+    const set = sqlite.prepare("UPDATE settings SET value = ? WHERE key = ?");
+    set.run(JSON.stringify(Object.fromEntries(kept)), PLUGIN_DIRS_KEY);
+    const active = sqlite.prepare("SELECT value FROM settings WHERE key = 'memory.activeSystem'").get();
+    if (active && state.pluginsLeftOut.includes((JSON.parse(active.value as string) as string).slice("custom:".length))) {
+      set.run(JSON.stringify("memory-forest"), "memory.activeSystem");
+    }
+  } finally {
+    sqlite.close();
+  }
+}

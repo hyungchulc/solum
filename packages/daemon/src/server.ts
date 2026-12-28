@@ -3,7 +3,7 @@ import { startChannels, startScheduler } from "@solum/core";
 import { createSolumContext, createSolumServer } from "./app.js";
 
 const port = Number(process.env.SOLUM_PORT) || 47821;
-const ctx = await createSolumContext({ port });
+const ctx = await createSolumContext({ port, finishRestore: true });
 const server = createSolumServer(ctx);
 let stopScheduler = async () => {};
 let stopChannels = async () => {};

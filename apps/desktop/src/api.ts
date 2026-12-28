@@ -9,6 +9,8 @@ import type { RecordSearchFilters, RecordSearchHit, SavedSearch } from '../../..
 import type { PurgeResult, RecordChange, RecordField, TrashItem, TrashList } from '../../../packages/core/src/db/recordTrash'
 import type { RecordAnswer } from '../../../packages/core/src/models/recordAnswers'
 import type { CleanupPlan, CleanupResult, StorageAudit } from '../../../packages/core/src/db/storage'
+import type { BackupSummary } from '../../../packages/core/src/backup/backup'
+import type { RestoreStatus } from '../../../packages/core/src/backup/restore'
 import type { Notice } from '../../../packages/core/src/notices'
 import type { HarnessVersion } from '../../../packages/core/src/models/harness'
 import type { Conversation, ConversationTurn } from '../../../packages/core/src/db/conversations'
@@ -23,9 +25,16 @@ import type { McpServerCheck } from '../../../packages/core/src/adapters/mcpClie
 export type * from '../../../packages/core/src/types'
 export type { Conversation, ConversationTurn }
 export type { ChannelChat, CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
-export type { Notice }
+export type { BackupSummary, Notice, RestoreStatus }
 export type { RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
 export type { BudgetStatus, EvaluatedDashboard, McpServerCheck, ModelCall, ModelUsageTotal, SignInCheck, UpdateRecordInput }
+
+export interface Backups {
+  folder: string
+  restore: RestoreStatus | null
+  /** Newest first. */
+  backups: (BackupSummary | {name:string; problem:string})[]
+}
 
 /** Today and the days before it. The budget has a period of its own. */
 export interface UsageReport {
@@ -96,6 +105,12 @@ const id = encodeURIComponent
 type MemorySelection = {active:MemorySystemKind; status:MemoryAdapterStatus}
 
 export const api = {
+  backups: () => request<Backups>('backups'),
+  createBackup: () => post<{backup:BackupSummary}>('backups'),
+  verifyBackup: (name:string) => post<{backup:BackupSummary}>('backups/verify',{name}),
+  restoreBackup: (name:string) => post<{restore:RestoreStatus}>('backups/restore',{name,confirm:true}),
+  /** Also forgets the note about the last one. */
+  cancelRestore: () => request<{restore:null}>('backups/restore','DELETE'),
   notices: () => request<{notices:Notice[]}>('notices'),
   seeNotices: (ids:string[]) => post<{notices:Notice[]}>('notices/seen',{ids}),
   usage: (signal?: AbortSignal) => request<UsageReport>('usage', 'GET', undefined, signal),

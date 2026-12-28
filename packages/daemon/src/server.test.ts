@@ -3,7 +3,7 @@ import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFi
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { updateSettings } from "@solum/core";
+import { createBackup, prepareRestore, updateSettings } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { handleMcpRequest } from "./mcp.js";
@@ -859,6 +859,48 @@ describe("chats", () => {
   });
 });
 
+describe("backups", () => {
+  it("makes, checks and lists them in the user's folder, and restores one at the next start of solumd only", async () => {
+    expect(await ok("GET", "/api/backups")).toEqual({ folder: "", restore: null, backups: [] });
+    expect((await call("POST", "/api/backups")).status).toBe(400);
+    const folder = await mkdtemp(path.join(os.tmpdir(), "solum-backups-"));
+    await ok("PATCH", "/api/settings", { advanced: { backupDir: folder } });
+    const { backup } = await ok("POST", "/api/backups");
+    expect((await ok("GET", "/api/backups")).backups).toEqual([backup]);
+    expect((await ok("POST", "/api/backups/verify", { name: backup.name })).backup).toEqual(backup);
+    expect((await call("POST", "/api/backups/verify", { name: "../x" })).status).toBe(400);
+    const { record } = await ok("POST", "/api/records", { type: "note", title: "Since the backup" });
+    expect((await call("POST", "/api/backups/restore", { name: backup.name })).status).toBe(400);
+    expect((await ok("POST", "/api/backups/restore", { name: backup.name, confirm: true })).restore).toMatchObject({ done: false, backup });
+    expect(ctx.db.listAudit()[0]).toMatchObject({ action: "delete_record", target: `the workspace, to be replaced by ${backup.name}` });
+    // An agent's process opens the workspace too, and leaves the restore to solumd.
+    const agent = await createSolumContext({ workspaceDir: ctx.workspaceDir });
+    expect(agent.db.getRecord(record.id)).not.toBeNull();
+    agent.db.close();
+    expect((await ok("GET", "/api/backups")).restore).toMatchObject({ done: false });
+    expect(await ok("DELETE", "/api/backups/restore")).toEqual({ restore: null });
+    expect((await ok("GET", "/api/backups")).restore).toBeNull();
+    await rm(folder, { recursive: true, force: true });
+    expect((await call("GET", "/api/backups")).data.error).toContain("not there");
+    await ok("PATCH", "/api/settings", { advanced: { backupDir: "" } });
+  });
+
+  it("puts a restore in place when solumd starts", async () => {
+    const base = await mkdtemp(path.join(os.tmpdir(), "solum-restore-"));
+    const workspaceDir = path.join(base, "workspace");
+    const first = await createSolumContext({ workspaceDir });
+    const { name } = await createBackup(first.db, path.join(base, "backups"));
+    first.db.createRecord({ id: "since", type: "note", title: "Since", provenance: "user_direct" });
+    await prepareRestore(first.db, path.join(base, "backups"), name);
+    first.db.close();
+    const second = await createSolumContext({ workspaceDir, finishRestore: true });
+    expect(second.db.getRecord("since")).toBeNull();
+    expect(second.db.listRecords().length).toBeGreaterThan(0);
+    second.db.close();
+    await rm(base, { recursive: true, force: true });
+  });
+});
+
 describe("notices", () => {
   it("lists what an agent proposed until the user has decided, and what the user has seen", async () => {
     await ctx.memoryHub.proposeWrite({
@@ -924,7 +966,7 @@ describe("MCP", () => {
     expect((await tool("memory_read", { path: "01-xltm/index.md" })).result.isError).toBe(false);
     expect((await tool("memory_timeline")).result.isError).toBe(false);
     expect((await tool("db_query", { type: "task" })).result.structuredContent.records.length).toBeGreaterThan(0);
-    expect((await tool("scheduler_list")).result.structuredContent.jobs).toHaveLength(4);
+    expect((await tool("scheduler_list")).result.structuredContent.jobs).toHaveLength(5);
     expect((await tool("scheduler_run", { jobId: "brief" })).result.structuredContent.run.status).toBe("ok");
   });
 

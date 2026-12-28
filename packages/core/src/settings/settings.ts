@@ -36,7 +36,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     excludeNotificationKeywords: DEFAULT_EXCLUSION_RULES.excludeNotifications.keywords,
   },
   usage: { trackUsage: true, showCompactIndicator: true, showEstimatedBadges: true, quotaWarningThresholdPct: 80, resetDayOfMonth: 1 },
-  advanced: { daemonPort: 47821, logLevel: "info", dataRetentionDays: 0, trashRetentionDays: 0, developerMode: false },
+  advanced: { daemonPort: 47821, logLevel: "info", dataRetentionDays: 0, trashRetentionDays: 0, backupDir: "", backupsKept: 7, developerMode: false },
 };
 
 export const SETTINGS_SECTIONS = Object.keys(DEFAULT_SOLUM_SETTINGS) as SettingsSection[];
@@ -87,6 +87,7 @@ export const SETTING_RANGES: Record<string, readonly [min: number, max: number]>
   "advanced.daemonPort": [1, 65_535],
   "advanced.dataRetentionDays": [0, 36_500],
   "advanced.trashRetentionDays": [0, 36_500],
+  "advanced.backupsKept": [1, 1000],
 };
 
 function entries(value: unknown, path: string): [string, unknown][] {

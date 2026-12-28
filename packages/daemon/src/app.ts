@@ -4,6 +4,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import {
+  applyRestore, cancelRestore, CONNECTED_DIRS_KEY, createBackup, listBackups, PLUGIN_DIRS_KEY, prepareRestore, restoreStatus, verifyBackup,
   answerChat, answerFromRecords, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   checkSignIn, Conversations,
   detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
@@ -54,9 +55,9 @@ const PROTECTED_ACTIONS: readonly ProtectedActionType[] = [
 ];
 const PROVENANCE_TAGS = [...TRUSTED_PROVENANCE_TAGS, ...UNTRUSTED_PROVENANCE_TAGS];
 
-const MEMORY_DIRS_KEY = "memory.connectedDirs";
+const MEMORY_DIRS_KEY = CONNECTED_DIRS_KEY;
 /** Plugin folders by plugin id. */
-const MEMORY_PLUGINS_KEY = "memory.plugins";
+const MEMORY_PLUGINS_KEY = PLUGIN_DIRS_KEY;
 
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 const APP_ORIGINS = new Set(["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"]);
@@ -70,7 +71,7 @@ class HttpError extends Error {
 const endpointUrl = (port: number) => `http://127.0.0.1:${port}/mcp`;
 
 export async function createSolumContext(
-  options: { workspaceDir?: string; port?: number } = {},
+  options: { workspaceDir?: string; port?: number; /** Puts a restore in place that waits for a start. Only for solumd. */ finishRestore?: boolean } = {},
 ): Promise<SolumContext> {
   const chosen = options.workspaceDir || process.env.SOLUM_WORKSPACE_DIR;
   const workspaceDir = path.resolve(chosen || path.join(os.homedir(), ".solum"));
@@ -78,6 +79,11 @@ export async function createSolumContext(
   // Earlier versions left it readable for other accounts. A folder that the user chose keeps its own rights.
   if (!chosen) await chmod(workspaceDir, 0o700);
   const port = options.port ?? (Number(process.env.SOLUM_PORT) || DEFAULT_PORT);
+  if (options.finishRestore) {
+    const restored = await applyRestore(workspaceDir);
+    if (restored?.problem) console.error(`The backup was not restored: ${restored.problem}`);
+    else if (restored) console.log(`Restored ${restored.backup.name}. The workspace from before is in ${path.join(workspaceDir, restored.aside)}.`);
+  }
   const db = new OneDb({ workspaceDir });
   if (db.rights === "shared") {
     console.warn(`Other accounts on this computer may be able to read ${db.dbPath}, because its drive does not take file modes.`);
@@ -264,6 +270,21 @@ function usage({ ctx, query }: RouteCall) {
     days, totals: log.totals(since, today), daily: log.daily(since, today), budget: budgetStatus(ctx.db, today),
     calls: log.list(optCount(query, "limit") ?? 50),
   };
+}
+
+const backupDir = (ctx: SolumContext) => getSettings(ctx.db).advanced.backupDir;
+
+async function backups({ ctx }: RouteCall) {
+  const folder = backupDir(ctx);
+  return { folder, restore: restoreStatus(ctx.workspaceDir), backups: folder ? await listBackups(ctx.db, folder) : [] };
+}
+
+/** Checks the backup and gets it ready. It takes the place of the workspace when solumd starts the next time. */
+async function restoreBackup({ ctx, body }: RouteCall) {
+  const name = reqString(body, "name");
+  if (optBoolean(body, "confirm") !== true) throw new InputError("confirm must be true to replace the workspace with a backup.");
+  authorizeUserAction(ctx, "delete_record", `the workspace, to be replaced by ${name}`);
+  return { restore: await prepareRestore(ctx.db, backupDir(ctx), name) };
 }
 
 /** Marks the ones that the user has seen, and answers with how things are then. */
@@ -923,6 +944,11 @@ const ROUTES: Route[] = [
   route("POST", "/api/scheduler/:id/schedule", scheduleJob),
   route("POST", "/api/scheduler/:id/run", runJob),
   route("GET", "/api/usage", usage),
+  route("GET", "/api/backups", backups),
+  route("POST", "/api/backups", async ({ ctx }) => ({ backup: await createBackup(ctx.db, backupDir(ctx)) })),
+  route("POST", "/api/backups/verify", async ({ ctx, body }) => ({ backup: await verifyBackup(ctx.db, backupDir(ctx), reqString(body, "name")) })),
+  route("POST", "/api/backups/restore", restoreBackup),
+  route("DELETE", "/api/backups/restore", async ({ ctx }) => { await cancelRestore(ctx.workspaceDir); return { restore: null }; }),
   route("GET", "/api/notices", async ({ ctx }) => ({ notices: await new Notices(ctx.db, ctx.memoryHub).list() })),
   route("POST", "/api/notices/seen", seeNotices),
   route("GET", "/api/harness", harnessState),
