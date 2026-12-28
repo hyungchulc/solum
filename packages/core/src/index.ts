@@ -24,5 +24,6 @@ export * from "./models/usage.js";
 export * from "./models/routing.js";
 export * from "./models/recordAnswers.js";
 export * from "./adapters/channels.js";
+export * from "./adapters/channelRuntime.js";
 export * from "./adapters/agentServices.js";
 export * from "./adapters/mcpClient.js";

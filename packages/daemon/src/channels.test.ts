@@ -1,0 +1,434 @@
+import { mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { updateSettings } from "@solum/core";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+
+const PASSWORD = "made-up password";
+const OWNER = "owner@example.com";
+const CHAT = "iMessage;-;owner@example.com";
+
+interface Row { originalROWID: number; guid: string; text: string | null; service: string; handle: { address: string; service?: string } | null; isFromMe: boolean; dateCreated: number; chat: string; [key: string]: unknown }
+
+/** Answers like the REST API of BlueBubbles Server 1.9.9. */
+class FakeBlueBubbles {
+  rows: Row[] = [];
+  chats = [
+    { guid: CHAT, displayName: "", participants: [{ address: OWNER }] },
+    { guid: "iMessage;+;chat1", displayName: "Family", participants: [{ address: OWNER }, { address: "sister@example.com" }] },
+    { guid: "SMS;-;+15550100", displayName: "", participants: [{ address: "+15550100" }] },
+  ];
+  sent: { chatGuid: string; message: string }[] = [];
+  requests: string[] = [];
+  sendStatus = 200;
+  onSend = () => {};
+  onPeople = async () => {};
+  password = PASSWORD;
+  readonly server = http.createServer(async (req, res) => {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    const body = JSON.parse(raw);
+    const url = new URL(req.url!, "http://x");
+    const reply = (status: number, data?: unknown) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify({ status, data })); };
+    this.requests.push(url.pathname);
+    if (url.searchParams.get("password") !== this.password) return reply(401);
+    if (body.guid) await this.onPeople();
+    if (url.pathname === "/api/v1/chat/query") return reply(200, this.chats.filter(({ guid }) => !body.guid || guid === body.guid));
+    if (url.pathname === "/api/v1/message/query") {
+      const args = Object.assign({}, ...(body.where ?? []).map((item: { args: object }) => item.args));
+      const rows = this.rows.filter((row) => (!body.chatGuid || row.chat === body.chatGuid) && row.originalROWID > (args.row ?? -1)
+        && (!args.service || row.service === args.service) && row.dateCreated >= (body.after ?? 0))
+        .sort((a, b) => (a.dateCreated - b.dateCreated) * (body.sort === "DESC" ? -1 : 1));
+      // The real one does not send the service of a message along.
+      return reply(200, rows.slice(body.offset ?? 0, (body.offset ?? 0) + body.limit).map(({ service, ...row }) => row));
+    }
+    if (url.pathname === "/api/v1/message/text") {
+      this.onSend();
+      if (this.sendStatus === 200) this.sent.push({ chatGuid: body.chatGuid, message: body.message });
+      return reply(this.sendStatus);
+    }
+    reply(404);
+  });
+
+  get url() { return `http://127.0.0.1:${(this.server.address() as { port: number }).port}`; }
+
+  write(text: string | null, extra: Partial<Row> = {}) {
+    const row = this.rows.length + 1;
+    this.rows.push({ originalROWID: row, guid: `m${row}`, text, service: "iMessage", handle: { address: OWNER, service: "iMessage" }, isFromMe: false, dateCreated: Date.now() + row, chat: CHAT, ...extra });
+  }
+}
+
+let workspaceDir: string;
+let ctx: SolumContext;
+let server: http.Server;
+let mac: FakeBlueBubbles;
+
+const listen = (target: http.Server) => new Promise<void>((resolve) => target.listen(0, "127.0.0.1", resolve));
+const close = (target: http.Server) => { target.closeAllConnections(); return new Promise((resolve) => target.close(resolve)); };
+
+beforeEach(async () => {
+  workspaceDir = await mkdtemp(path.join(os.tmpdir(), "solum-channels-"));
+  ctx = await createSolumContext({ workspaceDir, port: 0 });
+  server = createSolumServer(ctx);
+  mac = new FakeBlueBubbles();
+  await Promise.all([listen(server), listen(mac.server)]);
+});
+
+afterEach(async () => {
+  await Promise.all([close(server), close(mac.server)]);
+  ctx.db.close();
+  await rm(workspaceDir, { recursive: true, force: true });
+});
+
+async function call(method: string, route: string, body?: unknown) {
+  const response = await fetch(`http://127.0.0.1:${ctx.port}${route}`, {
+    method, headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return { status: response.status, data: await response.json() };
+}
+
+const login = () => ({ url: mac.url, password: PASSWORD });
+const connect = (extra: object = {}) => call("POST", "/api/channels/imessage", { ...login(), chat: CHAT, people: [OWNER], ...extra });
+const channel = async () => (await call("GET", "/api/bootstrap")).data.channels.find(({ id }: { id: string }) => id === "imessage");
+const enable = (enabled: boolean) => call("PATCH", "/api/channels/imessage", { enabled });
+const passwords = () => readdir(path.join(workspaceDir, "credentials"));
+const check = (signal = new AbortController().signal) => ctx.channels.run(signal);
+
+describe("iMessage", () => {
+  it("lists chats and connects the one that the user picked, without giving the password back", async () => {
+    expect(await channel()).toMatchObject({ available: true, configured: false, enabled: false });
+    const { data } = await call("POST", "/api/channels/imessage/chats", login());
+    // Anyone can fake the sender of an SMS.
+    expect(data.chats).toEqual([
+      { id: CHAT, name: OWNER, people: [OWNER] },
+      { id: "iMessage;+;chat1", name: "Family", people: [OWNER, "sister@example.com"] },
+    ]);
+    expect((await channel()).configured).toBe(false);
+    expect((await connect({ people: [] })).status).toBe(400);
+    expect((await connect({ chat: "iMessage;+;chat1" })).data.error).toContain("have changed");
+    expect(await connect()).toMatchObject({ status: 200, data: { channel: { configured: true, enabled: true, chat: { name: OWNER, people: [OWNER], names: [] } } } });
+    const [name] = await passwords();
+    expect((await stat(path.join(workspaceDir, "credentials"))).mode & 0o777).toBe(0o700);
+    expect((await stat(path.join(workspaceDir, "credentials", name!))).mode & 0o777).toBe(0o600);
+    expect(await readFile(path.join(workspaceDir, "credentials", name!), "utf8")).toBe(PASSWORD);
+    for (const route of ["/api/bootstrap", "/api/settings", "/api/security"]) expect(JSON.stringify((await call("GET", route)).data)).not.toContain(PASSWORD);
+    expect(ctx.db.sqlite.prepare("SELECT value FROM settings").all().some(({ value }) => String(value).includes(PASSWORD))).toBe(false);
+  });
+
+  it("refuses wrong passwords and addresses that would leak them", async () => {
+    const wrong = await call("POST", "/api/channels/imessage/chats", { url: mac.url, password: "wrong" });
+    expect(wrong).toMatchObject({ status: 400, data: { error: "BlueBubbles Server refused the password." } });
+    const before = mac.requests.length;
+    for (const url of ["http://example.com:1234", "ftp://127.0.0.1", "nothing", `${mac.url}/?password=a`]) {
+      expect((await call("POST", "/api/channels/imessage/chats", { url, password: PASSWORD })).status).toBe(400);
+    }
+    expect(mac.requests).toHaveLength(before);
+    await close(mac.server);
+    const gone = await call("POST", "/api/channels/imessage/chats", { url: "http://127.0.0.1:9", password: PASSWORD });
+    expect(gone.status).toBe(502);
+    expect(JSON.stringify(gone.data)).not.toContain("made-up");
+    await listen(mac.server);
+    expect((await call("POST", "/api/channels/telegram/chats", login())).status).toBe(404);
+    expect((await call("PATCH", "/api/channels/imessage", { enabled: true })).status).toBe(404);
+  });
+
+  it("answers only new text of the owner, once", async () => {
+    mac.write("Before the connection", { dateCreated: Date.now() - 1000 });
+    await connect();
+    mac.write("What is in my workspace?");
+    mac.write("My own answer", { isFromMe: true });
+    mac.write("Loved it", { associatedMessageGuid: "m2" });
+    mac.write("\uFFFC");
+    mac.write(null);
+    mac.write("Someone else", { handle: { address: "stranger@example.com", service: "iMessage" } });
+    mac.write("Another chat", { chat: "iMessage;+;chat1" });
+    mac.write("Arrived late with an old date", { dateCreated: Date.now() - 1000 });
+    await check();
+    expect(mac.sent).toEqual([{ chatGuid: CHAT, message: expect.any(String) }]);
+    await check();
+    expect(mac.sent).toHaveLength(1);
+    expect(await channel()).toMatchObject({ checkedAt: expect.any(String) });
+    expect((await channel()).problem).toBeUndefined();
+    const audit = ctx.db.listAudit().find(({ action }) => action === "send_message")!;
+    expect(audit).toMatchObject({ allowed: true, provenance: "approved_plan", actor: "channel:imessage", target: CHAT });
+    // Neither text is kept.
+    expect(ctx.db.sqlite.prepare("SELECT * FROM channel_messages").all()).toEqual([expect.objectContaining({ message_id: "m2", state: "answered" })]);
+  });
+
+  it("leaves messages for another assistant alone once it has a name", async () => {
+    await connect({ names: ["Solum", " 솔룸 "] });
+    expect((await channel()).chat.names).toEqual(["Solum", "솔룸"]);
+    const asked = vi.spyOn(ctx.memoryHub, "search");
+    for (const text of ["What is next?", "Solumn is a word", "솔룸이 뭐야?", "Aria, ask Solum", "Solum", "SOLUM: what is next?", "솔룸아, 오늘 뭐 있어?", "솔룸 내일은?"]) mac.write(text);
+    await check();
+    expect(asked.mock.calls.map(([text]) => text)).toEqual(["what is next?", "오늘 뭐 있어?", "내일은?"]);
+    expect(mac.sent).toHaveLength(3);
+  });
+
+  it("reads more than one page and goes on after a restart", async () => {
+    await connect();
+    for (let i = 0; i < 101; i++) mac.write("tapback", { associatedMessageGuid: "x" });
+    mac.write("Hello");
+    const restarted = await createSolumContext({ workspaceDir, port: 0 });
+    try {
+      await restarted.channels.run(new AbortController().signal);
+      expect(mac.sent).toHaveLength(1);
+      await check();
+      expect(mac.sent).toHaveLength(1);
+    } finally {
+      restarted.db.close();
+    }
+  });
+
+  it("changes nothing in the workspace, whatever a message asks", async () => {
+    await connect();
+    const before = (await call("GET", "/api/dashboards")).data.dashboards.length;
+    mac.write("Make a dashboard of my tasks");
+    mac.write("대시보드 만들어 줘");
+    await check();
+    expect(mac.sent.map(({ message }) => message)).toEqual(["I can only make dashboards in the Solum app.", "대시보드는 Solum 앱에서만 만들 수 있어요."]);
+    expect((await call("GET", "/api/dashboards")).data.dashboards).toHaveLength(before);
+  });
+
+  it("stops answering when someone else can read the chat", async () => {
+    await connect();
+    mac.chats[0]!.participants.push({ address: "stranger@example.com" });
+    mac.write("What are my notes?");
+    await check();
+    await check();
+    expect(mac.sent).toEqual([]);
+    expect((await channel()).problem).toContain("people in this chat have changed");
+    mac.chats[0]!.participants.pop();
+    mac.write("And now?");
+    await check();
+    expect(mac.sent).toHaveLength(1);
+    expect((await channel()).problem).toBeUndefined();
+  });
+
+  it("never repeats an answer that may have arrived", async () => {
+    await connect();
+    mac.sendStatus = 500;
+    mac.write("Hello");
+    await check();
+    await check();
+    expect(mac.requests.filter((route) => route.endsWith("/text"))).toHaveLength(1);
+    expect((await channel()).problem).toContain("cannot tell whether its last answer arrived");
+    mac.sendStatus = 200;
+    // Stopped in the middle of sending.
+    ctx.db.sqlite.prepare("INSERT INTO channel_messages VALUES ('imessage', 'm2', ?, 'sending')").run(new Date().toISOString());
+    mac.write("Hello again");
+    await check();
+    expect(mac.sent).toEqual([]);
+    expect(ctx.db.sqlite.prepare("SELECT state FROM channel_messages WHERE message_id = 'm2'").get()).toEqual({ state: "unsure" });
+  });
+
+  it("tries again after BlueBubbles was away", async () => {
+    await connect();
+    mac.write("Hello");
+    const { port } = mac.server.address() as { port: number };
+    await close(mac.server);
+    await check();
+    expect((await channel()).problem).toContain("cannot be reached");
+    await new Promise<void>((resolve) => mac.server.listen(port, "127.0.0.1", resolve));
+    await check();
+    expect(mac.sent).toHaveLength(1);
+    expect((await channel()).problem).toBeUndefined();
+  });
+
+  it("says in the chat when no model answers, and asks it once", async () => {
+    updateSettings(ctx.db, { models: { defaultProvider: "ollama:none" } });
+    await connect();
+    mac.write("Hello");
+    await check();
+    await check();
+    expect(mac.sent.map(({ message }) => message)).toEqual(["I could not answer this. Solum says why under Connections."]);
+    expect((await channel()).problem).toContain("A message got no answer.");
+  });
+
+  it("answers nothing that was written while it was off or after it was disconnected", async () => {
+    await connect();
+    expect((await enable(false)).data.channel).toMatchObject({ configured: true, enabled: false });
+    mac.write("While off");
+    await check();
+    expect(mac.sent).toEqual([]);
+    expect((await enable(true)).data.channel).toMatchObject({ enabled: true });
+    await check();
+    expect(mac.sent).toEqual([]);
+    mac.write("While on");
+    await check();
+    expect(mac.sent).toHaveLength(1);
+    expect((await call("DELETE", "/api/channels/imessage")).status).toBe(200);
+    expect((await call("DELETE", "/api/channels/imessage")).status).toBe(404);
+    mac.write("After");
+    await check();
+    expect(mac.sent).toHaveLength(1);
+    expect(await passwords()).toEqual([]);
+  });
+
+  it("drops an answer when the user switches the chat off meanwhile, and lets only one Solum answer", async () => {
+    await connect();
+    mac.write("Hello");
+    const search = ctx.memoryHub.search.bind(ctx.memoryHub);
+    vi.spyOn(ctx.memoryHub, "search").mockImplementationOnce(async (...args) => {
+      const other = await createSolumContext({ workspaceDir, port: 0 });
+      await other.channels.run(new AbortController().signal);
+      other.db.close();
+      await ctx.channels.setEnabled("imessage", false);
+      return search(...args);
+    });
+    await check();
+    expect(mac.sent).toEqual([]);
+  });
+
+  it("answers nothing from a pause that it did not see itself", async () => {
+    await connect();
+    // Off and on again between two checks.
+    await enable(false);
+    mac.write("While off");
+    await enable(true);
+    await check();
+    expect(mac.sent).toEqual([]);
+    // Off and on again while a model answers, from another process on the workspace.
+    mac.write("Before the pause");
+    const search = ctx.memoryHub.search.bind(ctx.memoryHub);
+    vi.spyOn(ctx.memoryHub, "search").mockImplementationOnce(async (...args) => {
+      const other = await createSolumContext({ workspaceDir, port: 0 });
+      await other.channels.setEnabled("imessage", false);
+      await other.channels.setEnabled("imessage", true);
+      other.db.close();
+      return search(...args);
+    });
+    await check();
+    await check();
+    expect(mac.sent).toEqual([]);
+    // The same while Solum asks who is in the chat, so no model is asked.
+    const asked = vi.spyOn(ctx.memoryHub, "search");
+    mac.write("Another one");
+    mac.onPeople = async () => { mac.onPeople = async () => {}; await enable(false); await enable(true); };
+    await check();
+    expect(asked).not.toHaveBeenCalled();
+    // Switching on what is on changes nothing.
+    mac.write("After");
+    await enable(true);
+    await check();
+    expect(mac.sent).toHaveLength(1);
+  });
+
+  it("goes by the time only for what arrives late, and leaves out what it cannot tell", async () => {
+    await connect();
+    const { since } = ctx.db.sqlite.prepare("SELECT since FROM channel_connections").get() as { since: number };
+    mac.write("Sent before", { dateCreated: since - 1 });
+    mac.write("Sent in the same millisecond", { dateCreated: since });
+    await check();
+    expect(mac.sent).toEqual([]);
+    mac.write("Sent after", { dateCreated: since + 1 });
+    await check();
+    expect(mac.sent).toHaveLength(1);
+  });
+
+  it("stays off when BlueBubbles cannot say where to go on", async () => {
+    await connect();
+    await enable(false);
+    const { port } = mac.server.address() as { port: number };
+    await close(mac.server);
+    expect((await enable(true)).status).toBe(502);
+    expect((await channel()).enabled).toBe(false);
+    await new Promise<void>((resolve) => mac.server.listen(port, "127.0.0.1", resolve));
+    expect((await enable(true)).status).toBe(200);
+  });
+
+  it("keeps each password with its own connection, across two Solums and failures", async () => {
+    await connect();
+    const [first] = await passwords();
+    const other = await createSolumContext({ workspaceDir, port: 0 });
+    const run = (context: SolumContext) => context.channels.run(new AbortController().signal);
+    try {
+      // Another process connects again, to a server with another password. This one goes on with that.
+      mac.password = "second password";
+      await other.channels.connect("imessage", { url: mac.url, password: mac.password }, CHAT, [OWNER]);
+      const [second] = await passwords();
+      expect(await passwords()).toEqual([second]);
+      expect(second).not.toBe(first);
+      mac.write("One");
+      await run(ctx);
+      expect(mac.sent).toHaveLength(1);
+
+      // The new connection cannot be stored. The one before stays as it was, with its password.
+      ctx.db.sqlite.exec("CREATE TRIGGER full BEFORE INSERT ON channel_connections BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+      await expect(ctx.channels.connect("imessage", { url: mac.url, password: mac.password }, CHAT, [OWNER])).rejects.toThrow("disk full");
+      ctx.db.sqlite.exec("DROP TRIGGER full");
+      expect(await passwords()).toEqual([second]);
+      mac.write("Two");
+      await run(other);
+      expect(mac.sent).toHaveLength(2);
+
+      // Disconnected and connected again elsewhere while a check here is under way.
+      mac.write("Three");
+      mac.onPeople = async () => {
+        mac.onPeople = async () => {};
+        other.channels.disconnect("imessage");
+        await other.channels.connect("imessage", { url: mac.url, password: mac.password }, CHAT, [OWNER]);
+      };
+      await run(ctx);
+      expect(mac.sent).toHaveLength(2);
+      expect(await passwords()).toHaveLength(1);
+      mac.write("Four");
+      await run(ctx);
+      expect(mac.sent).toHaveLength(3);
+
+      // Without its password, nothing is asked or sent.
+      const [last] = await passwords();
+      await rm(path.join(workspaceDir, "credentials", last!));
+      const asked = mac.requests.length;
+      mac.write("Five");
+      await run(ctx);
+      expect(mac.requests).toHaveLength(asked);
+      expect((await channel()).problem).toContain("saved password is gone");
+    } finally {
+      other.db.close();
+    }
+  });
+
+  it("removes passwords that a stop in the middle left behind, but none that is new or in use", async () => {
+    await connect();
+    const [used] = await passwords();
+    const file = (name: string) => path.join(workspaceDir, "credentials", name);
+    await writeFile(file("left"), "x");
+    await writeFile(file("new"), "x");
+    const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    await Promise.all([utimes(file("left"), old, old), utimes(file(used!), old, old)]);
+    ctx.channels.removeUnusedPasswords();
+    expect((await passwords()).sort()).toEqual([used, "new"].sort());
+  });
+
+  it("answers only what the bridge shows to be an iMessage", async () => {
+    // Newer versions of macOS keep iMessage and SMS of one person in one chat.
+    mac.chats[0]!.guid = "any;-;owner@example.com";
+    const chat = mac.chats[0]!.guid;
+    expect((await connect({ chat })).status).toBe(200);
+    mac.write("A faked SMS", { chat, service: "SMS", handle: { address: OWNER, service: "SMS" } });
+    mac.write("The handle says SMS", { chat, handle: { address: OWNER, service: "SMS" } });
+    mac.write("The handle says nothing", { chat, handle: { address: OWNER } });
+    mac.write("The message says SMS", { chat, service: "SMS" });
+    mac.write("No handle", { chat, handle: null });
+    await check();
+    expect(mac.sent).toEqual([]);
+    mac.write("A real one", { chat });
+    await check();
+    expect(mac.sent).toHaveLength(1);
+  });
+
+  it("asks again for a message when Solum stops while a model is answering", async () => {
+    await connect();
+    mac.write("Hello");
+    const stop = new AbortController();
+    const search = ctx.memoryHub.search.bind(ctx.memoryHub);
+    vi.spyOn(ctx.memoryHub, "search").mockImplementationOnce(async (...args) => { stop.abort(); return search(...args); });
+    await check(stop.signal);
+    expect(mac.sent).toEqual([]);
+    await check();
+    expect(mac.sent).toHaveLength(1);
+  });
+});
