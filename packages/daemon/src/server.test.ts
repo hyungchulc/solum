@@ -159,6 +159,11 @@ describe("records, uploads and dashboards", () => {
     expect(built.evaluatedDashboard.widgets.length).toBeGreaterThan(0);
     expect(ctx.db.getDashboard(built.generatedDashboard.id)).toEqual(built.generatedDashboard);
   });
+
+  it("says why a model could not answer instead of answering with another", async () => {
+    const { status, data } = await call("POST", "/api/chat", { message: "Hello", modelId: "no-such-model" });
+    expect([status, data.error]).toEqual([502, 'Solum cannot run the model "no-such-model".']);
+  });
 });
 
 describe("search", () => {
@@ -531,6 +536,25 @@ describe("settings", () => {
       { action: "settings_change", target: "models.defaultProvider", actor: "mcp_http" },
       { action: "settings_change", target: "privacy.excludeApps", actor: "mcp_http" },
     ]);
+  });
+});
+
+describe("models", () => {
+  it("asks Auto when the user turned it on, and shows what it did", async () => {
+    expect((await ok("POST", "/api/chat", { message: "Hi" })).routing).toBeUndefined();
+    await ok("PATCH", "/api/settings", { models: { routingMode: "auto", providerPriority: ["not-installed", "solum-local"] } });
+    expect((await ok("GET", "/api/bootstrap")).models.find((model: { id: string }) => model.id === "auto"))
+      .toMatchObject({ available: true, note: expect.stringContaining("It may ask Solum Local.") });
+
+    const answer = await ok("POST", "/api/chat", { message: "Which notes mention the launch?" });
+    expect(answer).toMatchObject({
+      modelUsed: "solum-local",
+      routing: { task: "quick_lookup", skipped: [{ model: "not-installed", reason: "It is not available." }] },
+    });
+    expect((await call("POST", "/api/chat", { message: "Hi", modelId: "not-installed" })).status).toBe(502);
+    const { totals, calls } = await ok("GET", "/api/usage?days=7");
+    expect(totals).toMatchObject([{ model: "not-installed", calls: 1, failures: 1 }]);
+    expect(calls).toMatchObject([{ status: "error", reason: "Chosen by you." }]);
   });
 });
 

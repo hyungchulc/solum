@@ -83,9 +83,32 @@ describe("RecordSearch", () => {
     expect(saved).toMatchObject({ query: "heron", filters: { type: "capture" }, hitCount: 2 });
     add("c", "Heron");
     expect(search.reopen(saved.id)).toEqual({ search: saved, hits });
-    expect(JSON.stringify(db.sqlite.prepare("SELECT * FROM search_history").all())).not.toContain("flies");
+    expect(JSON.stringify(db.sqlite.prepare("SELECT * FROM saved_searches").all())).not.toContain("flies");
     db.deleteRecord("a");
     expect(search.reopen(saved.id)!.hits.map(({ recordId }) => recordId)).toEqual(["b"]);
+    expect(search.history()[0]!.hitCount).toBe(1);
+    // Another record under the same id, as an import can make, is not what the search found.
+    add("a", "Something else");
+    expect(search.reopen(saved.id)!.hits.map(({ recordId }) => recordId)).toEqual(["b"]);
+    expect(search.save("late", {}, [...hits, { ...hits[0]!, recordId: "gone" }]).hitCount).toBe(2);
+  });
+
+  it("shows the line that matched in every spelling, or says that only the title, app or tags did", async () => {
+    const lines: Record<string, string> = {
+      cafe: "The café serves coffee", "café": "The cafe is closed", Istanbul: "Flug nach İSTANBUL", uber: "Überweisung am Montag",
+      αθηνα: "Πτήση για Αθήνα", "हिन्दी": "यह हिन्दी है", "𠮷野": "明日は𠮷野家", "мой": "Это мой дом",
+    };
+    for (const [query, line] of Object.entries(lines)) {
+      add(query, `first line unrelated\n${line.normalize("NFD")}`);
+      const hits = await search.search(query);
+      expect(hits.find(({ recordId }) => recordId === query), query).toMatchObject({ excerpt: line.normalize("NFC"), inText: true });
+    }
+    expect(await ids("हिन्द")).not.toEqual([]);
+    expect(await ids("मोर")).toEqual([]);
+    add("tagged", "Only text", { title: "Résumé", tags: ["Bewerbung"], properties: { appName: "Pages" } });
+    for (const query of ["resume", "bewerbung", "pages"]) {
+      expect(await search.search(query)).toMatchObject([{ recordId: "tagged", excerpt: "Only text", inText: false }]);
+    }
   });
 
   it("keeps each search once, newest first, up to a limit, and forgets on request", async () => {

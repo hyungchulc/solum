@@ -6,14 +6,15 @@ import type { RecordType } from "../types.js";
 import { toMillis, type OneDb } from "./oneDb.js";
 
 /** Raise this when terms() changes, so that existing workspaces build their index again. */
-const INDEX_VERSION = 1;
+const INDEX_VERSION = 2;
 const VERSION_KEY = "search.indexVersion";
 const BATCH = 500;
 const HISTORY_LIMIT = 200;
 const TITLE_WEIGHT = 3;
 
 // Triggers note what changed, whichever process or module wrote it, and the next search indexes it. Deleted text leaves at
-// once. The index holds terms only, so the text itself is not stored twice.
+// once. The index holds terms only, so the text itself is not stored twice. terms() alone decides what counts as the same
+// word, so SQLite must neither drop accents nor split at marks by itself.
 const INDEX = `
 DROP TRIGGER IF EXISTS search_record_added;
 DROP TRIGGER IF EXISTS search_record_changed;
@@ -23,7 +24,8 @@ DROP TABLE IF EXISTS search_docs;
 DROP TABLE IF EXISTS search_pending;
 CREATE TABLE search_docs (doc INTEGER PRIMARY KEY, record_id TEXT NOT NULL UNIQUE);
 CREATE TABLE search_pending (record_id TEXT PRIMARY KEY) WITHOUT ROWID;
-CREATE VIRTUAL TABLE search_index USING fts5(title, body, content='', contentless_delete=1);
+CREATE VIRTUAL TABLE search_index USING fts5(title, body, content='', contentless_delete=1,
+  tokenize="unicode61 remove_diacritics 0 categories 'L* N* M* Co'");
 CREATE TRIGGER search_record_added AFTER INSERT ON records BEGIN
   INSERT OR IGNORE INTO search_pending VALUES (new.id);
 END;
@@ -41,13 +43,21 @@ INSERT INTO search_pending SELECT id FROM records;
 `;
 
 const HISTORY = `
-CREATE TABLE IF NOT EXISTS search_history (
+CREATE TABLE IF NOT EXISTS saved_searches (
   id TEXT PRIMARY KEY,
   query TEXT NOT NULL,
   filters TEXT NOT NULL,
-  hits TEXT NOT NULL,
   searched_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS saved_search_hits (
+  search_id TEXT NOT NULL REFERENCES saved_searches(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  -- A record can come back under the same id, such as after another import. By then this row is gone.
+  record_id TEXT NOT NULL REFERENCES records(id) ON DELETE CASCADE,
+  score REAL NOT NULL,
+  PRIMARY KEY (search_id, position)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS saved_search_hits_record ON saved_search_hits(record_id);
 `;
 
 /** When something happened, in milliseconds. A date without a time is a local day. */
@@ -69,8 +79,10 @@ export interface RecordSearchHit {
   /** When it happened: the start, else the due date, else when it was saved. */
   at: string;
   app?: string;
-  /** The part of the text that says most about the query. */
+  /** The part of the text that says most about the query, or its start when `inText` is false. */
   excerpt: string;
+  /** False when the words are only in the title, the app or a tag. */
+  inText: boolean;
   score: number;
 }
 
@@ -79,6 +91,7 @@ export interface SavedSearch {
   query: string;
   filters: RecordSearchFilters;
   searchedAt: string;
+  /** Without records that were deleted since. */
   hitCount: number;
 }
 
@@ -89,8 +102,10 @@ const toSaved = (row: Row): SavedSearch => ({
   query: row.query as string,
   filters: JSON.parse(row.filters as string) as RecordSearchFilters,
   searchedAt: row.searched_at as string,
-  hitCount: (JSON.parse(row.hits as string) as unknown[]).length,
+  hitCount: row.hit_count as number,
 });
+
+const SAVED = "SELECT s.*, (SELECT COUNT(*) FROM saved_search_hits h WHERE h.search_id = s.id) AS hit_count FROM saved_searches s";
 
 const indexed = (text: string) => [...terms(text)].map(({ term }) => term).join(" ");
 
@@ -140,34 +155,41 @@ export class RecordSearch {
     const kept = JSON.stringify(Object.fromEntries((["type", "app", "since", "until"] as const).flatMap((key) =>
       filters[key] === undefined ? [] : [[key, filters[key]]])));
     return this.db.transaction(() => {
-      this.db.sqlite.prepare("DELETE FROM search_history WHERE query = ? AND filters = ?").run(query, kept);
-      const row = this.db.sqlite
-        .prepare("INSERT INTO search_history (id, query, filters, hits, searched_at) VALUES (?, ?, ?, ?, ?) RETURNING *")
-        .get(randomUUID(), query, kept, JSON.stringify(hits.map(({ recordId, score }) => [recordId, score])), new Date().toISOString())!;
-      this.db.sqlite
-        .prepare("DELETE FROM search_history WHERE rowid NOT IN (SELECT rowid FROM search_history ORDER BY rowid DESC LIMIT ?)")
+      const { sqlite } = this.db;
+      sqlite.prepare("DELETE FROM saved_searches WHERE query = ? AND filters = ?").run(query, kept);
+      const id = randomUUID();
+      sqlite.prepare("INSERT INTO saved_searches (id, query, filters, searched_at) VALUES (?, ?, ?, ?)").run(id, query, kept, new Date().toISOString());
+      // A record may have been deleted between the search and this.
+      const add = sqlite.prepare("INSERT INTO saved_search_hits SELECT ?, ?, id, ? FROM records WHERE id = ?");
+      for (const [position, { recordId, score }] of hits.entries()) add.run(id, position, score, recordId);
+      sqlite
+        .prepare("DELETE FROM saved_searches WHERE rowid NOT IN (SELECT rowid FROM saved_searches ORDER BY rowid DESC LIMIT ?)")
         .run(HISTORY_LIMIT);
-      return toSaved(row);
+      return toSaved(sqlite.prepare(`${SAVED} WHERE s.id = ?`).get(id)!);
     });
   }
 
   /** Newest first. */
   history(): SavedSearch[] {
-    return this.db.sqlite.prepare("SELECT * FROM search_history ORDER BY rowid DESC").all().map(toSaved);
+    return this.db.sqlite.prepare(`${SAVED} ORDER BY s.rowid DESC`).all().map(toSaved);
   }
 
   /** What a saved search found then, without searching again. Records that were deleted since are left out. */
   reopen(id: string): { search: SavedSearch; hits: RecordSearchHit[] } | null {
-    const row = this.db.sqlite.prepare("SELECT * FROM search_history WHERE id = ?").get(id);
+    const row = this.db.sqlite.prepare(`${SAVED} WHERE s.id = ?`).get(id);
     if (!row) return null;
-    return { search: toSaved(row), hits: this.describe(row.query as string, JSON.parse(row.hits as string) as [string, number][]) };
+    const found = this.db.sqlite
+      .prepare("SELECT record_id, score FROM saved_search_hits WHERE search_id = ? ORDER BY position")
+      .all(id)
+      .map((hit) => [hit.record_id as string, hit.score as number] as const);
+    return { search: toSaved(row), hits: this.describe(row.query as string, found) };
   }
 
   /** Forgets one saved search, or all of them. Returns how many. */
   forget(id?: string): number {
     const { changes } = id === undefined
-      ? this.db.sqlite.prepare("DELETE FROM search_history").run()
-      : this.db.sqlite.prepare("DELETE FROM search_history WHERE id = ?").run(id);
+      ? this.db.sqlite.prepare("DELETE FROM saved_searches").run()
+      : this.db.sqlite.prepare("DELETE FROM saved_searches WHERE id = ?").run(id);
     return Number(changes);
   }
 
@@ -187,6 +209,7 @@ export class RecordSearch {
         at: row.at as string,
         ...(row.app !== null && { app: String(row.app) }),
         excerpt: excerptAround(text, best?.at ?? 0),
+        inText: best !== undefined,
         score,
       }];
     });
