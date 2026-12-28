@@ -194,7 +194,8 @@ const memoryStatus = async ({ memoryHub }: SolumContext) => ({
   }),
 });
 
-const schedulerStatus = async ({ scheduler }: SolumContext) => ({
+const schedulerStatus = async ({ db, scheduler }: SolumContext) => ({
+  schedulerTimeZone: getSettings(db).scheduler.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone,
   jobs: await scheduler.listJobs(),
   nextRuns: await scheduler.nextRuns(),
   runs: await scheduler.listRuns(50),
@@ -630,6 +631,10 @@ const ROUTES: Route[] = [
   route("POST", "/api/memory/commit", commitMemory),
   route("POST", "/api/memory/reject", rejectMemory),
   route("GET", "/api/scheduler", ({ ctx }) => schedulerStatus(ctx)),
+  route("GET", "/api/scheduler/:id/runs", async ({ ctx, params, query }) => {
+    found(await ctx.scheduler.getJob(params[0]!), "Job");
+    return { runs: await ctx.scheduler.listRuns(optCount(query, "limit") ?? 100, params[0]!) };
+  }),
   route("POST", "/api/scheduler/:id/toggle", toggleJob),
   route("POST", "/api/scheduler/:id/run", runJob),
   route("GET", "/api/usage", usage),

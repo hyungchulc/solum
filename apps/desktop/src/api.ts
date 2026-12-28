@@ -22,6 +22,7 @@ export interface Bootstrap {
   jobs: SchedulerJob[]
   runs: SchedulerRunRecord[]
   nextRuns: Record<string,string>
+  schedulerTimeZone: string
   overlaps: {schedule:string; jobIds:string[]}[]
   channels: ChannelAdapterInfo[]
   agentServices: AgentServiceInfo[]

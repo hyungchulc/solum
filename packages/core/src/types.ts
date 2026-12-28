@@ -342,7 +342,10 @@ export interface SolumSettings {
     captureIntervalSec: number; tailscaleBridgeEnabled: boolean; enabledChannels: string[];
   };
   scheduler: {
-    enabled: boolean; singleOwnerEnforcement: boolean; nightlyMaintenanceHour: number;
+    /** Off pauses every job. Each one can still be run by hand. */
+    enabled: boolean;
+    /** Such as Asia/Seoul. Empty means the zone of this computer. */
+    timeZone: string; singleOwnerEnforcement: boolean; nightlyMaintenanceHour: number;
     runRetrievalEval: boolean; runAnswerEval: boolean;
   };
   privacy: {

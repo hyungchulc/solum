@@ -5,6 +5,7 @@ import type { OneDb } from "../db/oneDb.js";
 import type { MemoryHub } from "../memory/memoryHub.js";
 import { trustedWrite } from "../memory/memoryForest.js";
 import { generateAssistantReply } from "../models/modelRouter.js";
+import { getSettings } from "../settings/settings.js";
 import type { MemoryExportEntry, ProvenanceTag, SchedulerJob, SchedulerOwner, SchedulerRunRecord } from "../types.js";
 import { nextSlot, parseCron, previousSlot } from "./cron.js";
 import { lockJob } from "./jobLock.js";
@@ -19,6 +20,9 @@ CREATE TABLE IF NOT EXISTS scheduler_cursors (
   handled_until TEXT NOT NULL
 );
 `;
+
+/** The zone that the cursors were last used with. */
+const ZONE_KEY = "scheduler.cursorZone";
 
 function defaultJobs(): SchedulerJob[] {
   const job = (type: SchedulerJob["type"], name: string, schedule: string, description: string): SchedulerJob =>
@@ -143,10 +147,10 @@ export class SchedulerEngine {
   async listJobs() { return this.db.sqlite.prepare("SELECT * FROM scheduler_jobs ORDER BY rowid").all().map(toJob); }
   async getJob(id: string) { return this.find(id); }
 
-  /** Newest first. */
-  async listRuns(limit?: number) {
-    return this.db.sqlite.prepare("SELECT * FROM scheduler_runs ORDER BY rowid DESC LIMIT ?")
-      .all(limit === undefined ? -1 : Math.max(0, limit)).map(toRun);
+  /** Newest first, of one job or of all. Their metrics are the score history of the evals. */
+  async listRuns(limit?: number, jobId?: string) {
+    return this.db.sqlite.prepare("SELECT * FROM scheduler_runs WHERE ?1 IS NULL OR job_id = ?1 ORDER BY rowid DESC LIMIT ?2")
+      .all(jobId ?? null, limit === undefined ? -1 : Math.max(0, limit)).map(toRun);
   }
 
   /** Changes a job while nobody runs it, in this process or another. */
@@ -209,9 +213,11 @@ export class SchedulerEngine {
 
   /** When Solum will next run each job on its own. Jobs that are off or owned elsewhere are left out. */
   async nextRuns(now = new Date()): Promise<Record<string, string>> {
+    const { enabled, timeZone } = getSettings(this.db).scheduler;
     const next: Record<string, string> = {};
+    if (!enabled) return next;
     for (const job of (await this.listJobs()).filter(isScheduled)) {
-      const slot = nextSlot(job.schedule, now);
+      const slot = nextSlot(job.schedule, now, timeZone);
       if (slot) next[job.id] = slot.toISOString();
     }
     return next;
@@ -232,9 +238,19 @@ export class SchedulerEngine {
 
   /** Runs the jobs whose time has come. After a break, only the latest missed time of each job runs. */
   async runDue(hub: MemoryHub, now = new Date()): Promise<SchedulerRunRecord[]> {
+    const { enabled, timeZone } = getSettings(this.db).scheduler;
+    const moved = (this.db.getSetting<string>(ZONE_KEY) ?? "") !== timeZone;
+    if (!enabled || moved) {
+      // Nothing is caught up after a break the user asked for, and 2:00 in another zone is not a time that was missed.
+      this.db.transaction(() => {
+        this.db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ?1 WHERE handled_until < ?1").run(now.toISOString());
+        if (moved) this.db.setSetting(ZONE_KEY, timeZone);
+      });
+      return [];
+    }
     const runs: SchedulerRunRecord[] = [];
     for (const job of (await this.listJobs()).filter(isScheduled)) {
-      const slot = previousSlot(job.schedule, now);
+      const slot = previousSlot(job.schedule, now, timeZone);
       if (!slot) continue;
       // A run in progress, here or in another process, keeps the slot open for the next check.
       const unlock = lockJob(this.db, job.id);
