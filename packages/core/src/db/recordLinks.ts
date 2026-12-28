@@ -32,6 +32,12 @@ function closesCircle(sqlite: DatabaseSync, partId: string, wholeId: string): bo
   ).get(wholeId, partId) !== undefined;
 }
 
+/** Nothing happens when one of them is not there, or when it would close a circle. The caller holds the transaction. */
+export function linkRecords(sqlite: DatabaseSync, partId: string, wholeId: string): void {
+  if (partId === wholeId || closesCircle(sqlite, partId, wholeId)) return;
+  sqlite.prepare("INSERT OR IGNORE INTO record_links (part_id, whole_id, created_at) SELECT ?1, id, ?3 FROM records WHERE id = ?2").run(partId, wholeId, new Date().toISOString());
+}
+
 /** Makes a record part of another one, or ends that. Null when one of them does not exist. */
 export function setPartOf(db: OneDb, partId: string, wholeId: string, on: boolean): OneDbRecord | null {
   if (partId === wholeId) throw told(TypeError, "A record cannot be part of itself.");
