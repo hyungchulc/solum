@@ -1360,8 +1360,8 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   await send(res, 200, await match.handler({ ctx, params, query, body, signal: gone.signal, asked: req.headers["x-solum-request"] === "1" }));
 }
 
-export function createSolumServer(ctx: SolumContext): http.Server {
-  const server = http.createServer((req, res) => {
+export function createSolumServer(ctx: SolumContext, server = http.createServer()): http.Server {
+  server.on("request", (req, res) => {
     handle(req, res, ctx).catch((error: unknown) => {
       if (res.headersSent || req.destroyed && !req.complete) {
         res.destroy();
@@ -1377,12 +1377,14 @@ export function createSolumServer(ctx: SolumContext): http.Server {
     });
   });
   // Port 0 is resolved only once the server is listening.
-  server.on("listening", () => {
+  const publishAddress = () => {
     const address = server.address();
     if (address && typeof address === "object") {
       ctx.port = address.port;
       ctx.mcpEndpointUrl = endpointUrl(address.port);
     }
-  });
+  };
+  if (server.listening) publishAddress();
+  else server.on("listening", publishAddress);
   return server;
 }
