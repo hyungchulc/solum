@@ -3,7 +3,7 @@ import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { checkSignIn, DEFAULT_SOLUM_SETTINGS, detectAvailableModels, mergeSettings, readManifest, type SolumSettings } from "@solum/core";
+import { checkSignIn, checkLocalEmbeddingInventory, DEFAULT_SOLUM_SETTINGS, detectAvailableModels, mergeSettings, readManifest, type SolumSettings } from "@solum/core";
 
 export interface DoctorCheck { id: string; status: "pass" | "warn" | "fail"; message: string }
 export interface DoctorReport { version: 1; checks: DoctorCheck[]; workspace?: string }
@@ -58,15 +58,22 @@ async function database(workspace: string, checks: DoctorCheck[]): Promise<Confi
     const entries = db.prepare(`SELECT key, value FROM settings WHERE key IN (${keys.map(() => "?").join(",")})`).all(...keys);
     for (const entry of entries) {
       const key = entry.key as Key;
-      const value: unknown = JSON.parse(entry.value as string);
-      if (key === "memory.connectedDirs") config.connected = paths(value);
-      else if (key === "memory.plugins") config.plugins = paths(value);
-      else {
-        const [section, field] = key.split(".");
-        config.settings = mergeSettings(config.settings, { [section]: { [field]: value } });
+      try {
+        const value: unknown = JSON.parse(entry.value as string);
+        if (key === "memory.connectedDirs") config.connected = paths(value);
+        else if (key === "memory.plugins") config.plugins = paths(value);
+        else {
+          const [section, field] = key.split(".");
+          config.settings = mergeSettings(config.settings, { [section]: { [field]: value } });
+        }
+      } catch {
+        const registry = key === "memory.connectedDirs" || key === "memory.plugins";
+        checks.push(row(`config.${key}`, registry ? "fail" : "warn", registry
+          ? "Stored memory registry cannot be read; its configured folders cannot be checked. Review Memory settings."
+          : "Stored setting is not understood by this version. The default is used for remaining checks."));
       }
     }
-    checks.push(row("database", "pass", "Database is readable; diagnostic settings are valid."));
+    checks.push(row("database", "pass", "Database is readable; diagnostic settings were inspected."));
     return config;
   } catch { checks.push(row("database", "fail", "Database or diagnostic settings could not be read. Check permissions, locks and compatibility.")); return null; }
   finally { db?.close(); }
@@ -104,7 +111,7 @@ async function memoryChecks(config: Config): Promise<DoctorCheck[]> {
     const dir = config.connected[kind];
     if (dir !== undefined) checks.push(await directory(dir, true)
       ? row(`memory.${kind}`, "pass", "Connected directory is readable and writable; adapter contents were not inspected.")
-      : row(`memory.${kind}`, "fail", "Connected memory folder is unavailable or not writable. Reconnect its drive or check permissions."));
+      : row(`memory.${kind}`, config.settings.memory.activeSystem===kind ? "fail" : "warn", "Connected memory folder is unavailable or not writable. Reconnect its drive or check permissions."));
   }
   let i = 0;
   for (const [id, dir] of Object.entries(config.plugins)) {
@@ -127,23 +134,11 @@ async function memoryChecks(config: Config): Promise<DoctorCheck[]> {
 /** Only a loopback model inventory is queried; no inference, embedding requests, redirects or external hosts. */
 async function embeddingCheck(model: string): Promise<DoctorCheck> {
   if (!model) return row("embedding", "pass", "Optional embedding model is not configured.");
-  try {
-    const host = process.env.OLLAMA_HOST || "127.0.0.1:11434";
-    const url = new URL(host.includes("://") ? host : `http://${host}`);
-    if (!url.port && !host.includes("://")) url.port = "11434";
-    if (url.hostname === "0.0.0.0") url.hostname = "127.0.0.1";
-    // Do not resolve arbitrary hostnames (including localhost); force the documented loopback address.
-    if (url.hostname === "localhost") url.hostname = "127.0.0.1";
-    if (!/^(127(?:\.\d+){3}|\[::1\])$/.test(url.hostname) || url.username || url.password || !["http:", "https:"].includes(url.protocol)) {
-      return row("embedding", "fail", "Configured Ollama host is not a local unauthenticated endpoint. No request was made.");
-    }
-    const response = await fetch(new URL("/api/tags", url), { redirect: "error", signal: AbortSignal.timeout(1500) });
-    if (!response.ok) throw new Error("Unavailable");
-    const { models } = await response.json() as { models?: Array<{ name: string; remote_host?: string }> };
-    const found = models?.find(({ name }) => name === model || name === `${model}:latest`);
-    return found && !found.remote_host ? row("embedding", "pass", "Configured local model is in the Ollama inventory; embedding capability was not exercised.")
-      : row("embedding", "fail", "Configured model is missing or remote. Install a local embedding model or disable embeddings.");
-  } catch { return row("embedding", "fail", "Local Ollama inventory unavailable. Start Ollama or disable embeddings."); }
+  const result = await checkLocalEmbeddingInventory(model);
+  if (result === "local") return row("embedding", "pass", "Configured local model is in the Ollama inventory; embedding capability was not exercised.");
+  if (result === "remote-host") return row("embedding", "fail", "Configured Ollama host is not a local unauthenticated endpoint. No request was made.");
+  if (result === "missing-or-remote") return row("embedding", "fail", "Configured model is missing or remote. Install a local embedding model or disable embeddings.");
+  return row("embedding", "fail", "Local Ollama inventory unavailable. Start Ollama or disable embeddings.");
 }
 
 export async function diagnose(options: DoctorOptions = {}): Promise<DoctorReport> {
@@ -154,8 +149,13 @@ export async function diagnose(options: DoctorOptions = {}): Promise<DoctorRepor
   checks.push(major > 22 || (major === 22 && minor >= 13)
     ? row("node", "pass", "Node meets the minimum version (22.13).") : row("node", "fail", "Install Node 22.13 or newer."));
   const workspaceOk = await directory(workspace, true);
+  let workspaceMissing = false;
+  if (!workspaceOk) {
+    try { await stat(workspace); } catch (error) { workspaceMissing = missing(error); }
+  }
   checks.push(workspaceOk ? row("workspace", "pass", "Workspace directory is readable and writable.")
-    : row("workspace", "fail", "Workspace is missing, inaccessible or not writable. Create it or fix its permissions."));
+    : workspaceMissing ? row("workspace", "warn", "Workspace has not been initialized. Start Solum once to create it.")
+    : row("workspace", "fail", "Workspace exists but is inaccessible, not a directory, or not writable. Check its location and permissions."));
   if (workspaceOk && process.platform !== "win32") {
     try {
       checks.push((await stat(workspace)).mode & 0o077
@@ -163,11 +163,14 @@ export async function diagnose(options: DoctorOptions = {}): Promise<DoctorRepor
         : row("workspace.permissions", "pass", "Workspace directory has private file modes."));
     } catch { checks.push(row("workspace.permissions", "fail", "Workspace permissions could not be verified.")); }
   }
-  const config = workspaceOk ? await database(workspace, checks) : null;
+  const config = workspaceOk ? await database(workspace, checks) : workspaceMissing ? freshConfig() : null;
   checks.push(await portCheck(port));
   checks.push(...await modelChecks(config));
   if (config) {
-    checks.push(...await memoryChecks(config));
+    if (checks.some(({id,status}) => status === "fail" && (id === "config.memory.connectedDirs" || id === "config.memory.plugins"))) {
+      checks.push(row("memory", "warn", "Memory registry is incomplete; only known configured folders can be checked."));
+    }
+    checks.push(...(await memoryChecks(config)).filter(check => check.id !== "memory" || !checks.some(({id}) => id === "memory")));
     const scheduler = config.settings.scheduler;
     checks.push(row("scheduler", scheduler.enabled ? "pass" : "warn", scheduler.enabled
       ? (scheduler.timeZone ? "Scheduler enabled with a valid configured time zone." : "Scheduler enabled using the computer's time zone.")

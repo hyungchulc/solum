@@ -53,15 +53,28 @@ describe("doctor (offline workspace)", () => {
   it("does not initialize an absent workspace or expose invalid persisted data", async () => {
     const absent = join(root, "absent");
     const noWorkspace = await diagnose({ workspaceDir: absent, port: 0 });
-    expect(check(noWorkspace, "workspace")?.status).toBe("fail");
+    expect(check(noWorkspace, "workspace")?.status).toBe("warn");
+    expect(doctorExitCode(noWorkspace)).toBe(0);
     await expect(stat(absent)).rejects.toMatchObject({ code: "ENOENT" });
     const db = new OneDb({ workspaceDir: workspace });
     db.setSetting("scheduler.timeZone", "SECRET_INVALID_ZONE");
     db.close();
     const result = await run();
-    expect(check(result, "database")?.status).toBe("fail");
+    expect(check(result, "database")?.status).toBe("pass");
+    expect(check(result, "config.scheduler.timeZone")?.status).toBe("warn");
+    expect(check(result, "scheduler")?.status).toBe("pass");
     expect(JSON.stringify(result)).not.toContain("SECRET_INVALID_ZONE");
     expect((await diagnose({ workspaceDir: workspace, port: 0, full: true })).workspace).toBe(workspace);
+  });
+  it("fails an existing non-directory and malformed registry without hiding other checks", async () => {
+    const file = join(root, "not-a-workspace"); await writeFile(file, "synthetic");
+    expect(check(await diagnose({workspaceDir:file,port:0}), "workspace")?.status).toBe("fail");
+    const db = new OneDb({workspaceDir:workspace}); db.setSetting("memory.connectedDirs", "SECRET_BAD_REGISTRY"); db.close();
+    const result = await run();
+    expect(check(result,"config.memory.connectedDirs")?.status).toBe("fail");
+    expect(check(result,"memory")?.status).toBe("warn");
+    expect(check(result,"scheduler")?.status).toBe("pass");
+    expect(JSON.stringify(result)).not.toContain("SECRET_BAD_REGISTRY");
   });
   it("reports unreachable folders and plugin manifest failures without loading plugin code or exposing paths", async () => {
     const connected = join(root, "unmounted-secret");

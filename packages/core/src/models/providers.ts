@@ -251,6 +251,21 @@ function ollamaElsewhere(): string | undefined {
   return /^(localhost|127(\.\d+){3}|\[::1\])$/.test(hostname) ? undefined : `Runs on ${hostname}, not on this computer.`;
 }
 
+/** An inventory-only probe for doctor. Do not send texts, resolve arbitrary hosts, or follow redirects. */
+export async function checkLocalEmbeddingInventory(model: string): Promise<"local" | "remote-host" | "missing-or-remote" | "unavailable"> {
+  try {
+    const url = ollamaUrl("/api/tags");
+    if (ollamaElsewhere() || url.username || url.password || !["http:", "https:"].includes(url.protocol)) return "remote-host";
+    // Keep the diagnostic strictly loopback, even if a local resolver has overridden localhost.
+    if (url.hostname === "localhost") url.hostname = "127.0.0.1";
+    const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(1500) });
+    if (!response.ok) return "unavailable";
+    const { models } = await response.json() as { models?: Array<{ name: string; remote_host?: string }> };
+    const found = models?.find(({ name }) => name === model || name === `${model}:latest`);
+    return found && !found.remote_host ? "local" : "missing-or-remote";
+  } catch { return "unavailable"; }
+}
+
 /** Turns texts into vectors with a model in Ollama. Refuses one that runs anywhere else, because the texts are the user's notes. */
 export async function embedOnDevice(model: string, texts: string[]): Promise<number[][]> {
   const elsewhere = ollamaElsewhere();
