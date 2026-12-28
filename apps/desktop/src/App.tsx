@@ -36,7 +36,8 @@ export default function App() {
   const [data,setData] = useState<Bootstrap>()
   const [error,setError] = useState('')
   const [refreshing,setRefreshing] = useState(false)
-  const [preferred,setPreferred] = useState(()=>{ try { return localStorage.getItem('solum.model') ?? '' } catch { return '' } })
+  // Only for the chat that is open, and never stored: a forgotten choice could send later chats to another provider.
+  const [picked,setPicked] = useState('')
   const [sidebarOpen,setSidebarOpen] = useState(true)
   const [inspectorOpen,setInspectorOpen] = useState(()=>window.innerWidth>=1200)
   const [inspector,setInspector] = useState<HTMLElement|null>(null)
@@ -45,6 +46,7 @@ export default function App() {
   const appearanceSave = useRef(Promise.resolve())
   const appearanceVersion = useRef(0)
   const settingsRef = useRef<SolumSettings | undefined>(undefined)
+  const workspace = useRef('')
   const macOverlay = /Mac/.test(navigator.platform) && '__TAURI_INTERNALS__' in window
   const openInspector = useCallback(()=>setInspectorOpen(true),[])
 
@@ -56,6 +58,8 @@ export default function App() {
       const state = await api.bootstrap()
       if (request === latest.current) {
         setData(state)
+        if (workspace.current !== state.workspaceDir) setPicked('')
+        workspace.current = state.workspaceDir
         settingsRef.current = state.settings
         syncSettingsPresentation(state.settings)
         if (!loaded.current) {
@@ -71,7 +75,13 @@ export default function App() {
       if (request === latest.current) setRefreshing(false)
     }
   },[])
-  useEffect(()=>{ void refresh() },[refresh])
+  useEffect(()=>{
+    void refresh()
+    // The settings may have changed in another window or through an agent.
+    const onFocus = () => { void refresh() }
+    window.addEventListener('focus',onFocus)
+    return ()=>window.removeEventListener('focus',onFocus)
+  },[refresh])
   useEffect(()=>{
     const onKey = (event:KeyboardEvent) => {
       if(event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey && !event.repeat && (event.key===',' || event.code==='Comma')) {
@@ -96,8 +106,6 @@ export default function App() {
         if (settingsRef.current === settings) setData(previous => previous ? {...previous, budget} : previous)
       }).catch(failure => { if (settingsRef.current === settings) setError(errorMessage(failure)) })
     }
-    // Otherwise the model last picked in the chat would go on hiding the new default.
-    if (previousSettings && (previousSettings.models.defaultProvider !== settings.models.defaultProvider || previousSettings.models.routingMode !== settings.models.routingMode)) selectModel('')
     ++latest.current // Ignore a bootstrap snapshot that started before this save.
     setRefreshing(false)
     setData(previous=>previous ? {...previous, settings, activeMemorySystem:settings.memory.activeSystem,
@@ -123,11 +131,6 @@ export default function App() {
     })
   }
 
-  function selectModel(id:string) {
-    setPreferred(id)
-    try { localStorage.setItem('solum.model',id) } catch { /* Selection remains available for this session. */ }
-  }
-
   if (!data) return <main className="loading-screen">
     <Mark width={40}/>
     {error ? <>
@@ -139,7 +142,8 @@ export default function App() {
   </main>
 
   const {routingMode,defaultProvider} = data.settings.models
-  const modelId = data.models.find(m=>m.available && m.id===preferred)?.id ?? (routingMode==='auto' ? 'auto' : defaultProvider)
+  const defaultModel = routingMode==='auto' ? 'auto' : defaultProvider
+  const modelId = picked || defaultModel
   const {budget} = data
   const budgetPct = budget.limitUsd > 0 ? Math.round(budget.spentUsd/budget.limitUsd*100) : undefined
   const usageTone = budget.usedUp ? 'destructive' : budget.warning ? 'warning' : 'neutral'
@@ -189,7 +193,7 @@ export default function App() {
       <div className="workspace-body">
         <main className="content-canvas" aria-label={t(page)}>
           {error && <div className="refresh-error" role="alert">{t('Couldn’t refresh workspace.')} {error}<button className="btn" onClick={refresh}>{t('Retry')}</button></div>}
-          <HomeView {...props} visible={page==='Home'} modelId={modelId} selectModel={selectModel}/>
+          <HomeView key={data.workspaceDir} {...props} visible={page==='Home'} picked={picked} defaultModel={defaultModel} selectModel={setPicked}/>
           {View && <View {...props}/>}
           {page==='Usage' && <Suspense fallback={<p role="status">{t('Loading usage…')}</p>}><UsageView {...props} openModelSettings={()=>setSettingsTab('models')}/></Suspense>}
         </main>
@@ -201,13 +205,13 @@ export default function App() {
             <MetricWidget label={t('Records')} value={data.records.length}/>
             <MetricWidget label={t('Scheduled jobs')} value={data.jobs.filter(job=>job.enabled).length} hint={t('Enabled routines')}/>
             <div className="inspector-property"><span>{t('Memory')}</span><strong>{t(memoryNames[data.activeMemorySystem] as MessageKey)}</strong></div>
-            <div className="inspector-property"><span>{t('Model')}</span><strong>{data.models.find(model=>model.id===modelId)?.name??t('None available')}</strong></div>
+            <div className="inspector-property"><span>{t('Model')}</span><strong>{data.models.find(model=>model.id===modelId)?.name??modelId}</strong></div>
             <Disclosure title={t('Workspace details')}><p className="break-all font-mono">{data.workspaceDir}</p><p className="mt-2 break-all">{endpoint}</p></Disclosure>
           </div>}
         </aside>
       </div>
     </div>
     {settingsTab && <SettingsModal data={data} initialTab={settingsTab} close={()=>setSettingsTab(undefined)} onSettings={applySettings}/>}
-    {setup && <OnboardingModal {...props} modelId={modelId} selectModel={selectModel} close={()=>setSetup(false)}/>}
+    {setup && <OnboardingModal {...props} defaultModel={defaultModel} close={()=>setSetup(false)}/>}
   </div>
 }

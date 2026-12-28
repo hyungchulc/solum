@@ -131,15 +131,53 @@ describe('Settings window integration',()=>{
     fireEvent.change(zone,{target:{value:'Asia/Seoul'}});fireEvent.blur(zone);await saved()
     expect(stored.scheduler.timeZone).toBe('Asia/Seoul')
   })
-  it('lets the new default model win over the one last picked in the chat',async()=>{
-    localStorage.setItem('solum.model','ollama/small')
-    window.history.replaceState({},'','/?settings=models')
-    render(<App/>);await screen.findByRole('dialog')
-    const picker=()=>(document.querySelector('.model-picker') as HTMLSelectElement).value
-    expect(picker()).toBe('ollama/small')
-    select('Default provider','codex');await saved()
-    expect(picker()).toBe('codex')
-    fireEvent.click(screen.getByRole('radio',{name:'Auto'}));await saved();expect(picker()).toBe('auto')
+  describe('the model of a chat',()=>{
+    const picker=()=>screen.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement
+    const shown=()=>picker().selectedOptions[0].textContent
+    const send=async()=>{
+      fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:'Hello'}})
+      const calls=vi.mocked(api.chat).mock.calls.length
+      await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'Send message'}))})
+      expect(vi.mocked(api.chat).mock.calls.length).toBe(calls+1)
+      return vi.mocked(api.chat).mock.lastCall![1]
+    }
+    const open=async()=>{render(<App/>);await screen.findByRole('heading',{name:'Home'})}
+    beforeEach(()=>{vi.spyOn(api,'chat').mockResolvedValue({reply:'Answer',modelUsed:'codex',contextSnippets:[]})})
+
+    it('ignores a choice that an earlier version stored, and leaves the default to solumd',async()=>{
+      localStorage.setItem('solum.model','codex');await open()
+      expect(shown()).toBe('Workspace default: solum-local');expect(await send()).toBeUndefined()
+    })
+    it('sends a choice for this chat only, and stores it nowhere',async()=>{
+      await open();select('Chat model','codex')
+      expect(await send()).toBe('codex');expect(await send()).toBe('codex')
+      expect(Object.values({...localStorage})).not.toContain('codex')
+      fireEvent.click(screen.getByRole('button',{name:'New chat'}))
+      expect(picker().value).toBe('');expect(await send()).toBeUndefined()
+      select('Chat model','codex');select('Chat model','');expect(await send()).toBeUndefined()
+      select('Chat model','codex');cleanup();await open();expect(await send()).toBeUndefined()
+    })
+    it('drops the choice and the chat when solumd serves another workspace',async()=>{
+      await open();select('Chat model','codex');await send()
+      vi.mocked(api.bootstrap).mockImplementation(async()=>({...fixture(),workspaceDir:'/workspace/other'}))
+      await act(async()=>{window.dispatchEvent(new Event('focus'))})
+      expect(picker().value).toBe('');expect(screen.queryByText('Answer')).toBeNull();expect(await send()).toBeUndefined()
+    })
+    it('shows a default that another window changed, and keeps an explicit choice',async()=>{
+      await open();stored.models.defaultProvider='codex'
+      expect(await send()).toBeUndefined()
+      await act(async()=>{window.dispatchEvent(new Event('focus'))})
+      expect(shown()).toBe('Workspace default: Codex')
+      select('Chat model','ollama/small');stored.models.routingMode='auto'
+      await act(async()=>{window.dispatchEvent(new Event('focus'))})
+      expect(picker().options[0].textContent).toBe('Workspace default: Auto');expect(await send()).toBe('ollama/small')
+    })
+    it('never swaps a chosen model that is gone for another one',async()=>{
+      await open();select('Chat model','ollama/small')
+      vi.mocked(api.bootstrap).mockImplementation(async()=>({...fixture(),models:fixture().models.filter(model=>model.id!=='ollama/small')}))
+      await act(async()=>{window.dispatchEvent(new Event('focus'))})
+      expect(shown()).toBe('ollama/small · unavailable');expect(await send()).toBe('ollama/small')
+    })
   })
   it('adds and removes privacy exclusions without overwriting the other lists',async()=>{
     modal('privacy')

@@ -197,6 +197,14 @@ describe("records, uploads and dashboards", () => {
     const { status, data } = await call("POST", "/api/chat", { message: "Hello", modelId: "no-such-model" });
     expect([status, data.error]).toEqual([502, 'Solum cannot run the model "no-such-model".']);
   });
+
+  it("follows the default of the workspace at the moment of a message that names no model", async () => {
+    await ok("PATCH", "/api/settings", { models: { defaultProvider: "no-such-model" } });
+    expect((await call("POST", "/api/chat", { message: "Hello" })).status).toBe(502);
+    expect((await ok("POST", "/api/chat", { message: "Hello", modelId: "solum-local" })).modelUsed).toBe("solum-local");
+    await ok("PATCH", "/api/settings", { models: { defaultProvider: "solum-local" } });
+    expect((await ok("POST", "/api/chat", { message: "Hello" })).modelUsed).toBe("solum-local");
+  });
 });
 
 describe("search", () => {

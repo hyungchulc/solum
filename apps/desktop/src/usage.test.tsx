@@ -149,13 +149,13 @@ describe('compact usage and chat routing',()=>{
   it('offers Auto once and says why it picked a model',async()=>{
     const select=vi.fn(), refresh=vi.fn(async()=>{})
     vi.spyOn(api,'chat').mockResolvedValue({reply:'Answer',modelUsed:'claude',contextSnippets:[],routing:{task:'chat',reason:'First available in your list for chat.',skipped:[]}})
-    render(<HomeView data={fixture()} refresh={refresh} visible modelId="auto" selectModel={select}/>)
+    render(<HomeView data={fixture()} refresh={refresh} visible picked="" defaultModel="auto" selectModel={select}/>)
     const picker=screen.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement
     expect([...picker.options].filter(option=>option.value==='auto')).toHaveLength(1)
     fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:'Hello'}})
     fireEvent.click(screen.getByRole('button',{name:'Send message'}))
     expect(await screen.findByText('First available in your list for chat.')).toBeTruthy()
-    expect(api.chat).toHaveBeenCalledWith('Hello','auto',[])
+    expect(api.chat).toHaveBeenCalledWith('Hello',undefined,[])
     fireEvent.change(picker,{target:{value:'claude'}});expect(select).toHaveBeenCalledWith('claude')
   })
 })

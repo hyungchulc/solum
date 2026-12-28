@@ -288,7 +288,7 @@ describe('desktop workflow preservation', () => {
     expect((screen.getByRole('textbox', { name: 'Message Solum' }) as HTMLTextAreaElement).value).toBe('Remember this idea')
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
     await screen.findByRole('alert')
-    expect(chat).toHaveBeenCalledWith('Remember this idea', 'solum-local', [])
+    expect(chat).toHaveBeenCalledWith('Remember this idea', undefined, [])
     expect((screen.getByRole('textbox', { name: 'Message Solum' }) as HTMLTextAreaElement).value).toBe('Remember this idea')
   })
 
@@ -297,7 +297,7 @@ describe('desktop workflow preservation', () => {
     const openInspector = vi.fn()
     const board = { dashboard: { id: 'board-1', title: 'Launch', description: '', widgets: [], createdAt: '', updatedAt: '' }, widgets: [], evaluatedAt: '' }
     vi.spyOn(api, 'chat').mockResolvedValue({ reply: 'Here is your dashboard', modelUsed: 'solum-local', contextSnippets: ['source note'], evaluatedDashboard: board })
-    render(h(HomeView, { data: fixture(), refresh, visible: true, modelId: 'solum-local', selectModel: vi.fn(), inspector, openInspector }))
+    render(h(HomeView, { data: fixture(), refresh, visible: true, picked: '', defaultModel: 'solum-local', selectModel: vi.fn(), inspector, openInspector }))
     fireEvent.click(screen.getByRole('button', { name: 'Build a live dashboard' }))
     await screen.findByText('Here is your dashboard')
     expect(within(inspector).getByRole('combobox', { name: 'Live dashboard' })).toBeTruthy()
@@ -309,7 +309,7 @@ describe('desktop workflow preservation', () => {
   it('uploads dropped files through the unchanged upload API and includes attachments in chat', async () => {
     const upload = vi.spyOn(api, 'upload').mockResolvedValue({ attachment: { id: 'file-1', name: 'notes.txt', kind: 'file', mimeType: 'text/plain', sizeBytes: 5, relativePath: 'files/notes.txt', uploadedAt: '' } })
     const chat = vi.spyOn(api, 'chat').mockResolvedValue({ reply: 'Noted', modelUsed: 'solum-local', contextSnippets: [] })
-    const { container } = render(h(HomeView, { data: fixture(), refresh, visible: true, modelId: 'solum-local', selectModel: vi.fn() }))
+    const { container } = render(h(HomeView, { data: fixture(), refresh, visible: true, picked: '', defaultModel: 'solum-local', selectModel: vi.fn() }))
     const file = new File(['hello'], 'notes.txt', { type: 'text/plain' })
     const dataTransfer = { types: ['Files'], files: [file], items: [] }
     const composer = container.querySelector('.composer')!
@@ -320,7 +320,7 @@ describe('desktop workflow preservation', () => {
     expect(upload).toHaveBeenCalledWith(expect.objectContaining({ name: 'notes.txt', contentBase64: 'aGVsbG8=' }), undefined)
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Read this' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
-    await waitFor(() => expect(chat).toHaveBeenCalledWith('Read this', 'solum-local', ['file-1']))
+    await waitFor(() => expect(chat).toHaveBeenCalledWith('Read this', undefined, ['file-1']))
   })
 
   it('filters records and opens a working edit sheet', async () => {
@@ -381,18 +381,20 @@ describe('desktop workflow preservation', () => {
     await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ excludeApps: ['Diary', 'Journal'] })))
   })
 
-  it('completes all onboarding steps and saves the chosen model and exclusions', async () => {
+  it('completes all onboarding steps and saves the chosen default model and exclusions', async () => {
     const save = vi.spyOn(api, 'saveRules').mockResolvedValue({ exclusionRules: fixture().exclusionRules })
-    const selectModel = vi.fn(), close = vi.fn()
-    render(h(OnboardingModal, { data: fixture(), refresh, modelId: 'solum-local', selectModel, close }))
+    const settings = vi.spyOn(api, 'updateSettings').mockResolvedValue({ settings: fixture().settings })
+    const close = vi.fn()
+    render(h(OnboardingModal, { data: fixture(), refresh, defaultModel: 'other', close }))
     expect(screen.getByRole('dialog', { name: 'Setup Wizard' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Next' }))
     expect(screen.getByText('Detected Models')).toBeTruthy()
+    fireEvent.click(screen.getByRole('radio', { name: /Solum Local/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Next' }))
     fireEvent.click(screen.getByRole('button', { name: 'Finish setup' }))
     await waitFor(() => expect(close).toHaveBeenCalledOnce())
     expect(save).toHaveBeenCalledWith(fixture().exclusionRules)
-    expect(selectModel).toHaveBeenCalledWith('solum-local')
+    expect(settings).toHaveBeenCalledExactlyOnceWith({ models: { routingMode: 'manual', defaultProvider: 'solum-local' } })
   })
 })
 
@@ -410,7 +412,7 @@ describe('redesign regression cases', () => {
     const data = fixture()
     data.evaluatedDashboards = ['First', 'Second'].map((title, i) => ({ dashboard: { id: String(i), title, description: '', widgets: [], createdAt: '', updatedAt: '' }, widgets: [], evaluatedAt: '' }))
     const inspector = document.createElement('aside'); document.body.append(inspector)
-    const props = { data, refresh, visible: true, modelId: 'solum-local', selectModel: vi.fn(), inspector }
+    const props = { data, refresh, visible: true, picked: '', defaultModel: 'solum-local', selectModel: vi.fn(), inspector }
     const { rerender } = render(h(HomeView, props))
     fireEvent.change(within(inspector).getByRole('combobox'), { target: { value: '1' } })
     rerender(h(HomeView, { ...props, visible: false }))
@@ -435,7 +437,7 @@ describe('redesign regression cases', () => {
 
   it('preserves nested folder uploads and their manifest', async () => {
     const upload = vi.spyOn(api, 'upload').mockImplementation(async input => ({ attachment: { ...input, id: input.name, sizeBytes: 5, relativePath: 'files/' + input.name, uploadedAt: '' } }))
-    const { container } = render(h(HomeView, { data: fixture(), refresh, visible: true, modelId: 'solum-local', selectModel: vi.fn() }))
+    const { container } = render(h(HomeView, { data: fixture(), refresh, visible: true, picked: '', defaultModel: 'solum-local', selectModel: vi.fn() }))
     const file = new File(['hello'], 'notes.txt', { type: 'text/plain' })
     const child = { isFile: true, isDirectory: false, name: 'notes.txt', fullPath: '/project/sub/notes.txt', file: (done: (file: File) => void) => done(file) }
     const directory = (name: string, fullPath: string, children: unknown[]) => ({ isFile: false, isDirectory: true, name, fullPath, createReader() { let read = false; return { readEntries(done: (entries: unknown[]) => void) { done(read ? [] : children); read = true } } } })
@@ -503,6 +505,9 @@ describe('redesign regression cases', () => {
     expect(screen.queryByRole('alert')).toBeNull()
     rerender(h(SecurityView, { data: { ...fixture(), databaseRights: 'shared' }, refresh }))
     expect(screen.getByRole('alert').textContent).toContain('Other accounts')
+    rerender(h(SecurityView, { data: { ...fixture(), databaseRights: 'unknown' }, refresh }))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByText(/^Unverified: /)).toBeTruthy()
   })
 
   it('keeps externally owned and disabled scheduler jobs from running', () => {

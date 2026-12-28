@@ -87,7 +87,8 @@ export const api = {
   resetSettings: (section?: SettingsSection) => post<{settings: SolumSettings}>('settings/reset', section ? {section} : {}),
   bootstrap: () => request<Bootstrap>('bootstrap','GET',undefined,AbortSignal.timeout(12000)),
   security: (signal:AbortSignal) => request<Pick<Bootstrap,'audit'|'exclusionRules'>>('security','GET',undefined,signal),
-  chat: (message:string,modelId:string,attachmentIds:string[]) => post<Reply>('chat',{message,modelId,attachmentIds}),
+  /** Without a model, solumd uses the default of the workspace as it is at that moment. */
+  chat: (message:string,modelId:string|undefined,attachmentIds:string[]) => post<Reply>('chat',{message,modelId,attachmentIds}),
   upload: (file:Pick<AttachmentMeta,'kind'|'mimeType'|'name'> & {contentBase64:string}, recordId?:string) =>
     post<{attachment:AttachmentMeta}>('upload',{...file,recordId}),
   create: (input:CreateRecordInput) => post<{record:OneDbRecord}>('records',input),

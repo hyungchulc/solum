@@ -6,12 +6,12 @@ import { Disclosure, Mark, memoryNames, Modal, StatusPill, useAction, type ViewP
 
 const steps = ['Workspace & Memory','Detected Models','Exclusions & Ready']
 
-export function OnboardingModal({data,refresh,modelId,selectModel,close}:ViewProps & {
-  modelId:string; selectModel:(id:string)=>void; close:()=>void
+export function OnboardingModal({data,refresh,defaultModel,close}:ViewProps & {
+  defaultModel:string; close:()=>void
 }) {
   const [step,setStep] = useState(0)
   const [kind,setKind] = useState(data.activeMemorySystem)
-  const [model,setModel] = useState(modelId)
+  const [model,setModel] = useState(defaultModel)
   const [folder,setFolder] = useState('')
   const {run,busy,error,clear} = useAction(refresh)
   const back = <button type="button" className="btn mr-auto" onClick={()=>{clear();setStep(step-1)}}>Back</button>
@@ -39,7 +39,7 @@ export function OnboardingModal({data,refresh,modelId,selectModel,close}:ViewPro
       </label>
     </div>}
     {step===1 && <div className="space-y-2">
-      <p className="muted">Choose a preferred chat model. Solum Local works offline.</p>
+      <p className="muted">Choose the default model of this workspace. Solum Local works offline.</p>
       {data.models.map(m=><label key={m.id} className="flex items-center gap-3 py-2 border-b">
         <input type="radio" name="model" className="accent-accent" checked={model===m.id} disabled={!m.available} onChange={()=>setModel(m.id)}/>
         <span>{m.name}<span className="block muted">{m.note}</span></span>
@@ -56,7 +56,7 @@ export function OnboardingModal({data,refresh,modelId,selectModel,close}:ViewPro
           if (folder.trim()) await api.connect(kind,folder.trim())
           else if (kind!==data.activeMemorySystem) await api.switchMemory(kind)
           await api.saveRules(rules)
-          selectModel(model)
+          if (model!==defaultModel) await api.updateSettings({models:model==='auto'?{routingMode:'auto'}:{routingMode:'manual',defaultProvider:model}})
         })
         if (ok) close()
       }}>

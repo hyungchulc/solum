@@ -14,8 +14,9 @@ const prompts = [
 ]
 type Message = {text:string; model?:string; files?:string[]; context?:string[]; rationale?:string}
 
-export function HomeView({data,refresh,modelId,selectModel,visible,inspector,openInspector}:ViewProps & {
-  modelId:string; selectModel:(id:string)=>void; visible:boolean
+export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,inspector,openInspector}:ViewProps & {
+  /** The model for this chat only. Empty follows the default of the workspace. */
+  picked:string; defaultModel:string; selectModel:(id:string)=>void; visible:boolean
 }) {
   const { t } = useI18n()
   const [messages,setMessages]=useState<Message[]>([])
@@ -29,7 +30,8 @@ export function HomeView({data,refresh,modelId,selectModel,visible,inspector,ope
   const fileInput=useRef<HTMLInputElement>(null)
   const chat=useRef<HTMLDivElement>(null)
   const composer=useRef<HTMLTextAreaElement>(null)
-  const locked=busy||!!uploads.pending||!modelId
+  const locked=busy||!!uploads.pending
+  const modelName=(id:string)=>id==='auto'?t('Auto'):data.models.find(m=>m.id===id)?.name??id
   const boards=data.evaluatedDashboards
   const allBoards=generated&&!boards.some(b=>b.dashboard.id===generated.dashboard.id)?[generated,...boards]:boards
 
@@ -47,7 +49,7 @@ export function HomeView({data,refresh,modelId,selectModel,visible,inspector,ope
     setDraft('')
     setFiles([])
     try {
-      const result=await api.chat(message,modelId,files.map(f=>f.id))
+      const result=await api.chat(message,picked||undefined,files.map(f=>f.id))
       setMessages(list=>[...list,{text:result.reply,model:result.modelUsed,context:result.contextSnippets,rationale:result.routing?.reason}])
       if(result.evaluatedDashboard||result.generatedDashboard){
         setGenerated(result.evaluatedDashboard??undefined)
@@ -66,7 +68,7 @@ export function HomeView({data,refresh,modelId,selectModel,visible,inspector,ope
   return <div className="home-view" hidden={!visible}>
       <div className="home-actions">
         <button className="icon" disabled={busy||!!uploads.pending} title="New chat" aria-label="New chat" onClick={()=>{
-          setMessages([]);setError('');setDraft('');setFiles([]);composer.current?.focus()
+          setMessages([]);setError('');setDraft('');setFiles([]);selectModel('');composer.current?.focus()
         }}><MessageSquarePlus/></button>
       </div>
       {!empty && <div ref={chat} role="log" className="chat-thread">
@@ -105,8 +107,10 @@ export function HomeView({data,refresh,modelId,selectModel,visible,inspector,ope
               void uploads.add(Array.from(e.target.files??[]));e.target.value=''
             }}/>
             <button type="button" className="btn !px-2" disabled={busy||!!uploads.pending} title="Attach files or drop a folder" aria-label="Attach files" onClick={()=>fileInput.current?.click()}><Paperclip/></button>
-            <select className="field model-picker" aria-label="Chat model" value={modelId} onChange={e=>selectModel(e.target.value)}>
-              {data.models.map(m=><option value={m.id} key={m.id} disabled={!m.available}>{m.id==='auto'?t('Auto'):m.name}{m.available?'':' · unavailable'}</option>)}
+            <select className="field model-picker" aria-label="Chat model" value={picked} disabled={busy} onChange={e=>selectModel(e.target.value)}>
+              <option value="">{t('Workspace default: {model}',{model:modelName(defaultModel)})}</option>
+              {picked&&!data.models.some(m=>m.id===picked)&&<option value={picked}>{picked+' · unavailable'}</option>}
+              {data.models.map(m=><option value={m.id} key={m.id} disabled={!m.available}>{modelName(m.id)}{m.available?'':' · unavailable'}</option>)}
             </select>
             <button className="send" disabled={locked||!draft.trim()} aria-label="Send message"><ArrowUp/></button>
           </div>
