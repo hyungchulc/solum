@@ -73,3 +73,12 @@ it('restores only after it has said what that does, and can take it back',async(
   expect(cancel).toHaveBeenCalledOnce()
   expect(screen.getByText(/did not have them: notes/)).toBeTruthy()
 })
+
+it('says what is wrong with a backup in the language of the app',async()=>{
+  act(()=>initializeI18n().setPreference('ko'))
+  const problem='This backup is damaged: a.md is missing.', text={key:'This backup is damaged: {path} is missing.',params:{path:'a.md'}} as const
+  vi.spyOn(api,'backups').mockResolvedValue(list({backups:[{name:'two',problem,text}],restore:{backup:backup('one'),aside:'x',done:false,problem,problemText:text}}))
+  render(<BackupPanel folder="/b" jobs={[]} changed={changed}/>)
+  expect((await screen.findByRole('list',{name:'백업'})).textContent).toContain('a.md 파일이 없습니다.')
+  expect(screen.getByRole('alert').textContent).toContain('a.md 파일이 없습니다.')
+})

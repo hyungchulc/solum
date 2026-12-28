@@ -2,6 +2,8 @@ import { useState, type FormEvent } from 'react'
 import { ArrowUpFromLine, Monitor, Plug } from 'lucide-react'
 import { api, type Bootstrap, type McpServerCheck, type RepriseMigrationReport } from '../api'
 import { useI18n } from '../i18n'
+import { errorText, said } from '../i18n/said'
+import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
 import { ChannelCard } from './ChannelCard'
 import { CopyText, Disclosure, EmptyState, StatusPill, Toggle, errorMessage, useAction, type ViewProps } from './ui'
 
@@ -33,7 +35,7 @@ function GrokConfig({config}:{config:Bootstrap['grokBotMcpConfig']}) {
 }
 
 function McpServerCheckCard({defaultUrl}:{defaultUrl:string}) {
-  const {t} = useI18n()
+  const {t,locale} = useI18n()
   const [url,setUrl] = useState('')
   const [busy,setBusy] = useState(false)
   const [check,setCheck] = useState<McpServerCheck>()
@@ -72,13 +74,13 @@ function McpServerCheckCard({defaultUrl}:{defaultUrl:string}) {
         </ul> : <p className="muted">{t('The server lists no tools.')}</p>}
         {check.toolsTruncated && <p className="muted">{t('The server lists more tools than are shown.')}</p>}
       </Disclosure>
-    </div> : <p role="alert">{check.error ?? t('Could not reach the server.')}</p>)}
+    </div> : <p role="alert">{check.error ? errorText(check.error,check.errorText,locale) : t('Could not reach the server.')}</p>)}
   </article>
 }
 
 export function ConnectionsView({data,refresh}:ViewProps) {
   const {repriseStatus,agentServices,channels,grokBotMcpConfig} = data
-  const {t} = useI18n()
+  const {t,locale} = useI18n()
   const [path,setPath] = useState('')
   const [report,setReport] = useState<RepriseMigrationReport>()
   const {busy,error,run} = useAction(refresh)
@@ -101,7 +103,7 @@ export function ConnectionsView({data,refresh}:ViewProps) {
         <div className="card divide-y">
           {data.models.map(model=><article key={model.id} className="flex items-center gap-4 py-3 first:pt-0 last:pb-0">
             <div className="icon-well !size-8 !mb-0"><Monitor/></div>
-            <div className="min-w-0 flex-1"><h3>{model.name}</h3><p className="muted mt-1">{model.note}</p></div>
+            <div className="min-w-0 flex-1"><h3>{model.name}</h3><p className="muted mt-1">{said(model.note,NOTE_TEXTS,locale)}</p></div>
             <StatusPill tone={model.available?'success':'neutral'}>{t(model.available?'Available':'Unavailable')}</StatusPill>
           </article>)}
           {!data.models.length&&<EmptyState icon={<Monitor/>} title={t('No models detected')} description={t('Open Setup to review your model configuration.')}/>}
@@ -123,8 +125,8 @@ export function ConnectionsView({data,refresh}:ViewProps) {
               {service.id==='pickle' && service.provenanceRequired && <span className="chip good">{t('Provenance-Gated')}</span>}
               <span className="ml-auto"><StatusPill tone={service.connected?'success':'neutral'}>{t(service.connected?'Connected':'Disconnected')}</StatusPill></span>
             </div>
-            <p>{service.description}</p>
-            {service.id==='grok-bot' ? <GrokConfig config={grokBotMcpConfig}/> : <p className="muted">{service.configHint}</p>}
+            <p>{said(service.description,NOTE_TEXTS,locale)}</p>
+            {service.id==='grok-bot' ? <GrokConfig config={grokBotMcpConfig}/> : <p className="muted">{said(service.configHint,NOTE_TEXTS,locale)}</p>}
           </article>)}
         </div>
       </section>
@@ -135,7 +137,7 @@ export function ConnectionsView({data,refresh}:ViewProps) {
           <Toggle checked={repriseStatus.enabled} label={t('Reprise capture')} disabled={!!busy}
             onChange={enabled=>run('capture',()=>api.capture(enabled))}/>
         </div>
-        <p className="muted">{repriseStatus.note}</p>
+        <p className="muted">{said(repriseStatus.note,NOTE_TEXTS,locale)}</p>
         <form className="flex gap-2" onSubmit={e=>{e.preventDefault(); migrate(false)}}>
           <input className="field" required aria-label={t('Reprise export path')} value={path} onChange={e=>setPath(e.target.value)}
             placeholder={t('Absolute path to a Reprise SQLite or JSONL export')}/>

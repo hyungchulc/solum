@@ -6,6 +6,7 @@ import { Credentials } from "../security/credentials.js";
 import type { ChannelAdapterInfo } from "../types.js";
 import { BlueBubbles, bridgeUrl } from "./blueBubbles.js";
 import { ChannelError, type ChannelChat, type ChannelConnector, type ChannelMessage } from "./channels.js";
+import { reasonOf, textOf, told, type SolumText } from "../texts.js";
 
 export type ChannelId = ChannelAdapterInfo["id"];
 
@@ -39,7 +40,7 @@ const CONNECTORS: Partial<Record<ChannelId, Connect>> = {
  * `text` is what someone wrote in a chat, so it is untrusted. It may be answered, and nothing else may come of it.
  * `problem` says for the user why the reply is only an apology.
  */
-export type AnswerMessage = (message: { text: string; provenance: "message" }, signal: AbortSignal) => Promise<{ reply: string; problem?: string }>;
+export type AnswerMessage = (message: { text: string; provenance: "message" }, signal: AbortSignal) => Promise<{ reply: string; problem?: SolumText }>;
 
 const TOO_OLD_MS = 24 * 60 * 60 * 1000;
 const KEPT_DAYS = 30;
@@ -59,7 +60,7 @@ const sameChat = (a: string[], b: string[]) => a.length === b.length && a.every(
 
 export class ChannelRuntime {
   private readonly credentials: Credentials;
-  private readonly problems = new Map<ChannelId, string>();
+  private readonly problems = new Map<ChannelId, Error>();
   private readonly checked = new Map<ChannelId, string>();
 
   constructor(
@@ -90,14 +91,16 @@ export class ChannelRuntime {
     return connect(login);
   }
 
-  status(id: ChannelId): Pick<ChannelAdapterInfo, "available" | "configured" | "enabled" | "chat" | "problem" | "checkedAt"> {
+  status(id: ChannelId): Pick<ChannelAdapterInfo, "available" | "configured" | "enabled" | "chat" | "problem" | "problemText" | "checkedAt"> {
     const connection = this.connection(id);
+    const problem = this.problems.get(id), problemText = textOf(problem);
     return {
       available: this.isAvailable(id),
       configured: !!connection,
       enabled: !!connection?.enabled,
       ...(connection && { chat: { name: connection.chat.name, people: connection.chat.people, names: connection.names } }),
-      ...(this.problems.has(id) && { problem: this.problems.get(id) }),
+      ...(problem && { problem: problem.message }),
+      ...(problemText && { problemText }),
       ...(this.checked.has(id) && { checkedAt: this.checked.get(id) }),
     };
   }
@@ -110,7 +113,7 @@ export class ChannelRuntime {
     const connector = this.open(id, login);
     const chat = (await connector.chats()).find((item) => item.id === chatId);
     if (!chat || !sameChat(chat.people, people)) {
-      throw new ChannelError("The people in this chat have changed. Look at it again before you connect it.", true);
+      throw told(ChannelError, "The people in this chat have changed. Look at it again before you connect it.", undefined, true);
     }
     const cursor = await connector.start();
     const connection = randomUUID();
@@ -136,7 +139,7 @@ export class ChannelRuntime {
   /** The password that belongs to exactly this connection. */
   private connector(id: ChannelId, connection: Connection): ChannelConnector {
     const password = this.credentials.get(connection.id);
-    if (password === undefined) throw new ChannelError("The saved password is gone. Connect this chat again.");
+    if (password === undefined) throw told(ChannelError, "The saved password is gone. Connect this chat again.");
     return this.open(id, { url: connection.url, password });
   }
 
@@ -184,7 +187,7 @@ export class ChannelRuntime {
       } catch (error) {
         if (signal.aborted) return;
         if (!(error instanceof ChannelError)) console.error(`${id}:`, error);
-        this.problems.set(id, error instanceof ChannelError ? error.message : "Something went wrong in Solum. Its log says more.");
+        this.problems.set(id, error instanceof ChannelError ? error : told(ChannelError, "Something went wrong in Solum. Its log says more."));
       } finally {
         release();
       }
@@ -243,7 +246,7 @@ export class ChannelRuntime {
   private async requireSamePeople({ chat }: Connection, connector: ChannelConnector, mark: (state: "failed") => unknown, signal: AbortSignal) {
     if (!sameChat(await connector.people(chat.id, signal), chat.people)) {
       mark("failed");
-      throw new ChannelError("The people in this chat have changed, so Solum answers nothing there. Connect the chat again if that is right.", true);
+      throw told(ChannelError, "The people in this chat have changed, so Solum answers nothing there. Connect the chat again if that is right.", undefined, true);
     }
   }
 
@@ -265,7 +268,7 @@ export class ChannelRuntime {
       // Asking again at every check could cost money each time.
       mark("failed");
       console.error(`${id}:`, error);
-      throw new ChannelError("Solum could not make an answer. Its log says more.");
+      throw told(ChannelError, "Solum could not make an answer. Its log says more.");
     });
     signal.throwIfAborted();
     // The answer can hold the user's notes, so who reads it is checked right before it goes out.
@@ -284,9 +287,10 @@ export class ChannelRuntime {
     } catch (error) {
       const refused = error instanceof ChannelError && error.refused;
       mark(refused ? "failed" : "unsure");
-      throw new ChannelError(refused ? `An answer was not sent. ${error.message}` : "Solum cannot tell whether its last answer arrived, so it did not send it again.");
+      throw refused ? told(ChannelError, "An answer was not sent. {reason}", { reason: reasonOf(error) })
+        : told(ChannelError, "Solum cannot tell whether its last answer arrived, so it did not send it again.");
     }
-    if (problem) throw new ChannelError(problem);
+    if (problem) throw told(ChannelError, problem.key, problem.params);
   }
 }
 

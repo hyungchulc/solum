@@ -3,6 +3,7 @@ import { mkdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { OneDb } from "../db/oneDb.js";
+import { textOf, told, type SolumText } from "../texts.js";
 import {
   backupFolder, backupPath, BackupError, copyPrivate, DATABASE, MEMORY_FOLDERS, PLUGIN_DIRS_KEY, summary, verifyFolder, type BackupSummary,
 } from "./backup.js";
@@ -18,6 +19,8 @@ interface RestoreState {
   /** How far the exchange is. A start after a crash goes on from here. */
   step: "ready" | "setting_aside" | "moving_in" | "done";
   problem?: string;
+  /** The same by its key, when it is one of Solum's. */
+  problemText?: SolumText;
   /** Plugins that the backup knew and that were not started, because this workspace did not have them. */
   pluginsLeftOut?: string[];
   finishedAt?: string;
@@ -78,7 +81,7 @@ export async function prepareRestore(db: OneDb, folder: string, name: string): P
 /** Forgets a restore that waits, or the note about the last one. */
 export async function cancelRestore(workspaceDir: string): Promise<void> {
   const step = readState(workspaceDir)?.step;
-  if (step === "setting_aside" || step === "moving_in") throw new BackupError("This restore has started. Restart Solum to finish it.");
+  if (step === "setting_aside" || step === "moving_in") throw told(BackupError, "This restore has started. Restart Solum to finish it.");
   await rm(home(workspaceDir), { recursive: true, force: true });
 }
 
@@ -92,7 +95,7 @@ function closeDatabase(path: string): void {
     if (mode !== "delete") throw new Error("database is locked");
   } catch (error) {
     if (!/locked|busy/i.test((error as Error).message)) throw error;
-    throw new BackupError("Another program is using this workspace, such as an agent that is connected through solum-mcp. Close it and restart Solum.");
+    throw told(BackupError, "Another program is using this workspace, such as an agent that is connected through solum-mcp. Close it and restart Solum.");
   } finally {
     sqlite.close();
   }
@@ -113,6 +116,7 @@ export async function applyRestore(workspaceDir: string): Promise<RestoreStatus 
       await verifyFolder(ready);
       if (state.step === "ready") closeDatabase(at(workspaceDir, DATABASE));
       delete state.problem;
+      delete state.problemText;
       state.step = "setting_aside";
       writeState(workspaceDir, state);
       mkdirSync(aside, { recursive: true, mode: 0o700 });
@@ -125,7 +129,7 @@ export async function applyRestore(workspaceDir: string): Promise<RestoreStatus 
         // Only when it is empty. Anything still in it has no other copy.
         rmdirSync(aside);
       } catch { /* It stays, or it was never made. */ }
-      writeState(workspaceDir, { ...state, step: "ready", problem: (error as Error).message });
+      writeState(workspaceDir, { ...state, step: "ready", problem: (error as Error).message, problemText: textOf(error) });
       return restoreStatus(workspaceDir);
     }
     state.step = "moving_in";

@@ -1,0 +1,171 @@
+import type { OneDbRecord, RecordStatus, RecordType } from "../types.js";
+
+// No Node modules here: the app filters and counts with this too.
+
+export const VIEW_MODES = ["Table", "Board", "Gallery", "Calendar"] as const;
+export const VIEW_DUE = ["any", "overdue", "today", "week", "none"] as const;
+export const VIEW_GROUPS = ["status", "priority", "type"] as const;
+const TYPES: readonly RecordType[] = ["task", "event", "note", "project", "artifact", "capture", "dashboard"];
+const STATUSES: readonly RecordStatus[] = ["inbox", "todo", "in_progress", "done", "archived"];
+const PRIORITIES = ["low", "medium", "high"] as const;
+const FIELDS = ["title", "type", "status", "priority", "dueAt", "tags", "attachments"] as const;
+export type SortField = (typeof FIELDS)[number] | `property:${string}`;
+
+/** Everything about how One DB shows records. An empty text stands for no filter. */
+export interface RecordViewSpec {
+  mode: (typeof VIEW_MODES)[number];
+  text: string;
+  type: RecordType | "";
+  status: RecordStatus | "";
+  priority: OneDbRecord["priority"] | "";
+  /** A record must have all of them. */
+  tags: string[];
+  bookmarked: boolean;
+  /** "today" and "week" leave out what is overdue. A week is today and the six days after it. */
+  due: (typeof VIEW_DUE)[number];
+  /** Without a value, the record must have any value for it. */
+  properties: { name: string; value: string }[];
+  /** Null keeps the newest change first. */
+  sort: { field: SortField; direction: 1 | -1 } | null;
+  /** The columns of the board. */
+  group: (typeof VIEW_GROUPS)[number];
+}
+
+export const DEFAULT_VIEW: Readonly<RecordViewSpec> = Object.freeze({
+  mode: "Table", text: "", type: "", status: "", priority: "", tags: [], bookmarked: false, due: "any", properties: [], sort: null, group: "status",
+});
+
+const oneOf = <T extends string>(all: readonly T[]) => (value: unknown): value is T => all.includes(value as T);
+const isText = (value: unknown): value is string => typeof value === "string" && value.length <= 200;
+const isField = (value: unknown): value is SortField => oneOf(FIELDS)(value) || (isText(value) && /^property:./.test(value));
+const checks: { [K in keyof RecordViewSpec]: (value: unknown) => boolean } = {
+  mode: oneOf(VIEW_MODES),
+  text: isText,
+  type: oneOf(["", ...TYPES]),
+  status: oneOf(["", ...STATUSES]),
+  priority: oneOf(["", ...PRIORITIES]),
+  tags: (value) => Array.isArray(value) && value.length <= 20 && value.every((tag) => isText(tag) && tag.trim() !== ""),
+  bookmarked: (value) => typeof value === "boolean",
+  due: oneOf(VIEW_DUE),
+  properties: (value) => Array.isArray(value) && value.length <= 20 && value.every((item) => isText(item?.name) && item.name.trim() !== "" && isText(item.value)),
+  sort: (value) => value === null || (isField((value as { field?: unknown }).field) && [1, -1].includes((value as { direction?: number }).direction!)),
+  group: oneOf(VIEW_GROUPS),
+};
+
+/** What is missing gets its default. Fails on anything that is not a view, rather than showing other records than the user chose. */
+export function parseView(value: unknown): RecordViewSpec {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw new TypeError("A view must be a JSON object.");
+  const given = value as Record<string, unknown>;
+  const unknown = Object.keys(given).find((key) => !Object.hasOwn(checks, key));
+  if (unknown) throw new TypeError(`A view has no "${unknown}".`);
+  const spec = Object.fromEntries(Object.entries(DEFAULT_VIEW).map(([key, preset]) => {
+    const own = given[key];
+    if (own === undefined) return [key, structuredClone(preset)];
+    let valid = false;
+    try {
+      valid = checks[key as keyof RecordViewSpec](own);
+    } catch { /* Of another shape. */ }
+    if (!valid) throw new TypeError(`"${key}" of the view is not valid.`);
+    return [key, structuredClone(own)];
+  }));
+  return spec as unknown as RecordViewSpec;
+}
+
+const dayStart = (date: Date, days = 0) => new Date(date.getFullYear(), date.getMonth(), date.getDate() + days).getTime();
+
+/** A date without a time is the whole local day. */
+function moment(value: string): { at: number; ends: number } {
+  if (value.length !== 10) return { at: Date.parse(value), ends: Date.parse(value) };
+  const day = new Date(`${value}T00:00:00`);
+  return { at: day.getTime(), ends: dayStart(day, 1) - 1 };
+}
+
+const isOpen = ({ status }: OneDbRecord) => status !== "done" && status !== "archived";
+
+function isDue(record: OneDbRecord, due: RecordViewSpec["due"], now: Date): boolean {
+  if (due === "any") return true;
+  const date = record.dueAt ?? record.startAt;
+  if (due === "none") return !date;
+  if (!date) return false;
+  const { at, ends } = moment(date);
+  if (due === "overdue") return !!record.dueAt && isOpen(record) && ends < now.getTime();
+  return ends >= now.getTime() && at < dayStart(now, due === "today" ? 1 : 7);
+}
+
+/** As text, the way it is compared and shown. Empty for a property that the record does not have. */
+export function propertyText(value: unknown): string {
+  if (value === undefined || value === null) return "";
+  if (Array.isArray(value)) return value.map(propertyText).join(", ");
+  return typeof value === "object" ? JSON.stringify(value) : String(value);
+}
+
+const RANKS: Partial<Record<SortField, readonly string[]>> = { priority: PRIORITIES, status: STATUSES };
+
+function sortText(record: OneDbRecord, field: SortField): string {
+  if (field.startsWith("property:")) return propertyText(record.properties[field.slice("property:".length)]);
+  if (field === "attachments") return String(record.attachments.length);
+  if (field === "tags") return record.tags.join(", ");
+  if (field === "dueAt") {
+    const date = record.dueAt ?? record.startAt;
+    return date ? String(moment(date).at) : "";
+  }
+  const value = record[field as "title" | "type" | "status" | "priority"];
+  return RANKS[field] ? String(RANKS[field].indexOf(value)) : value;
+}
+
+function compare(a: string, b: string): number {
+  // Comparing as text puts -5 after 3, and 0.5 after 0.25 only by chance.
+  const difference = Number(a) - Number(b);
+  return Number.isNaN(difference) ? a.localeCompare(b, undefined, { numeric: true }) : difference;
+}
+
+/** The records that a view shows, in its order. */
+export function applyView(records: readonly OneDbRecord[], view: RecordViewSpec, now = new Date()): OneDbRecord[] {
+  const text = view.text.trim().toLowerCase();
+  const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+  const shown = records.filter((record) =>
+    (!view.type || record.type === view.type) && (!view.status || record.status === view.status) && (!view.priority || record.priority === view.priority)
+    && (!view.bookmarked || !!record.bookmarkedAt)
+    && view.tags.every((tag) => record.tags.some((own) => same(own, tag)))
+    && view.properties.every(({ name, value }) => {
+      const own = propertyText(Object.hasOwn(record.properties, name) ? record.properties[name] : undefined);
+      return value.trim() ? same(own, value) : own !== "";
+    })
+    && isDue(record, view.due, now)
+    && [record.title, record.body, ...record.tags].join(" ").toLowerCase().includes(text));
+  const { sort } = view;
+  if (!sort) return shown;
+  // Without a value, a record is last in both directions.
+  return shown.map((record) => ({ record, key: sortText(record, sort.field) })).sort((a, b) =>
+    a.key === "" || b.key === "" ? Number(a.key === "") - Number(b.key === "")
+      : compare(a.key, b.key) * sort.direction).map(({ record }) => record);
+}
+
+/** Every record that others are part of, with those records. */
+export function partsOf(records: readonly OneDbRecord[]): Map<string, OneDbRecord[]> {
+  const parts = new Map<string, OneDbRecord[]>();
+  for (const record of records) {
+    for (const whole of record.partOf ?? []) {
+      const list = parts.get(whole);
+      if (list) list.push(record);
+      else parts.set(whole, [record]);
+    }
+  }
+  return parts;
+}
+
+export interface Rollup {
+  count: number;
+  done: number;
+  /** Of those that are not archived, as on a dashboard. Null when all are. */
+  donePct: number | null;
+  /** The earliest date of one that is still open. It can be in the past. */
+  nextDue?: string;
+}
+
+export function rollup(parts: readonly OneDbRecord[]): Rollup {
+  const done = parts.filter(({ status }) => status === "done").length;
+  const counted = parts.filter(({ status }) => status !== "archived").length;
+  const [nextDue] = parts.filter((part) => part.dueAt && isOpen(part)).map(({ dueAt }) => dueAt!).sort((a, b) => moment(a).ends - moment(b).ends);
+  return { count: parts.length, done, donePct: counted ? Math.round((done / counted) * 100) : null, ...(nextDue && { nextDue }) };
+}

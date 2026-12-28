@@ -1,4 +1,6 @@
 import type { RetrievalOptions } from "./memory/retrieval.js";
+import type { Language } from "./languages.js";
+import type { SolumText } from "./texts.js";
 
 // Shared contracts for @solum/core, @solum/daemon, and @solum/desktop.
 
@@ -23,7 +25,9 @@ export type ProtectedActionType =
   | "memory_commit_upper"
   | "vm_command"
   | "agent_service_call"
-  | "settings_change";
+  | "settings_change"
+  | "create_record"
+  | "run_job";
 
 export interface ExecutionGateRequest {
   action: ProtectedActionType;
@@ -99,6 +103,8 @@ export interface OneDbRecord {
   endAt?: string;
   /** Set while the record is bookmarked. */
   bookmarkedAt?: string;
+  /** Ids of the records it is part of, such as the project of a task. Left out when there are none. */
+  partOf?: string[];
   tags: string[];
   properties: Record<string, unknown>;
   provenance: ProvenanceTag;
@@ -122,6 +128,8 @@ export interface DashboardWidgetSpec {
 
 export interface LiveDashboardSpec {
   id: string;
+  /** Solum chose the titles itself. Nothing from outside can set this. */
+  drawnBySolum?: true;
   title: string;
   description: string;
   prompt?: string;
@@ -206,6 +214,8 @@ export interface MemoryAdapterStatus {
   readOnly?: boolean;
   /** The folder the user connected, while it cannot be reached. `rootDir` is the built-in one until it is back. */
   unavailableDir?: string;
+  /** Set by solumd. Another one after each connection, reload, loss of the folder and start of solumd, also for the same folder. */
+  instance?: string;
   /** Set for a memory plugin by solumd: the folder its code is loaded from. */
   pluginDir?: string;
   /** Why a memory plugin gives no answers at the moment. */
@@ -220,7 +230,10 @@ export interface MemoryAdapter {
   /** An adapter with a search of its own may ignore `retrieval`. */
   search(query: string, options?: { limit?: number; layer?: MemoryLayer; retrieval?: RetrievalOptions }): Promise<MemorySearchHit[]>;
   read(relPath: string, lineStart?: number, lineEnd?: number): Promise<{ path: string; content: string; totalLines: number; revision: string }>;
-  timeline(options?: { since?: string; until?: string; subject?: string; limit?: number }): Promise<MemoryTimelineEntry[]>;
+  /** Oldest first, and `limit` keeps the oldest. With `newest` it is the other way round. A call with an aborted `signal` ends early. */
+  timeline(options?: { since?: string; until?: string; subject?: string; limit?: number; newest?: boolean; signal?: AbortSignal;
+    /** Called when entries between the days asked for can be missing for another reason than `limit`. */
+    onIncomplete?: () => void }): Promise<MemoryTimelineEntry[]>;
   proposeWrite(input: {
     path: string;
     layer: MemoryLayer;
@@ -305,6 +318,8 @@ export interface ChannelAdapterInfo {
   chat?: { name: string; people: string[]; names: string[] };
   /** Why the last check or answer failed. */
   problem?: string;
+  /** For the app, to show the problem in its language. */
+  problemText?: SolumText;
   /** When Solum last read the chat without a problem. */
   checkedAt?: string;
   docsUrl: string;
@@ -336,12 +351,13 @@ export interface RepriseMigrationReport {
 export type ThemePreference = "light" | "dark" | "system";
 export type AccentPreference = "blue" | "purple" | "pink" | "orange" | "green" | "graphite";
 export type DensityMode = "compact" | "comfortable" | "spacious";
-export type LanguagePreference = "system" | "en" | "ko";
+export type LanguagePreference = "system" | Language;
 export type ModelRoutingMode = "auto" | "manual";
 export type OpenAiAuthMode = "codex-cli" | "chatgpt-oauth";
 /** "auto" leaves it to the provider. */
 export type ReasoningEffort = "auto" | "low" | "medium" | "high";
 export type TaskCategory = "chat" | "coding" | "analysis" | "quick_lookup" | "local_private";
+/** With "strict", agents can only read and propose memory. */
 export type GateStrictness = "strict" | "standard";
 export type SettingsSection = "general" | "appearance" | "models" | "memory" | "connections" | "scheduler" | "privacy" | "usage" | "advanced";
 
@@ -363,9 +379,14 @@ export interface SolumSettings {
     routingMode: ModelRoutingMode; defaultProvider: string; openaiAuthMode: OpenAiAuthMode;
     reasoningEffort: ReasoningEffort; providerPriority: string[];
     taskOverrides: Record<TaskCategory, string>; monthlyBudgetUsd: number; autoFallbackOnRateLimit: boolean;
+    /**
+     * Where Auto stops asking a model in a budget period, in tokens in and out by model id. It is Solum's own count of finished
+     * requests and no hard cap. A model without one has no limit.
+     */
+    tokenLimits: Record<string, number>;
   };
   memory: {
-    activeSystem: MemorySystemKind; autoIndexCaptures: boolean; requireApprovalForUpperLayers: boolean;
+    activeSystem: MemorySystemKind; autoIndexCaptures: boolean;
     defaultSearchLimit: number; timelineWindowDays: number;
     retrievalMode: "hybrid" | "keyword" | "vector" | "hierarchy";
     keywordWeight: number; vectorWeight: number; hierarchyWeight: number; rerank: boolean;
@@ -385,15 +406,16 @@ export interface SolumSettings {
     evalAlertPct: number;
   };
   privacy: {
-    gateStrictness: GateStrictness; flagSuspiciousDirectives: boolean; auditAllDecisions: boolean;
+    gateStrictness: GateStrictness;
+    /** Marks text from elsewhere that reads like orders to a model. It changes nothing about what is allowed. */
+    flagSuspiciousDirectives: boolean;
     excludeApps: string[]; excludeNotificationApps: string[]; excludeNotificationKeywords: string[];
   };
   usage: {
-    trackUsage: boolean; showCompactIndicator: boolean; showEstimatedBadges: boolean;
+    showCompactIndicator: boolean; showEstimatedBadges: boolean;
     quotaWarningThresholdPct: number; resetDayOfMonth: number;
   };
   advanced: {
-    daemonPort: number; logLevel: "error" | "warn" | "info" | "debug";
     /** Captures older than this are removed every night. 0 keeps them all. */
     dataRetentionDays: number;
     /** Records that have been in the trash for longer are removed for good every night. 0 keeps them all. */
@@ -402,7 +424,6 @@ export interface SolumSettings {
     backupDir: string;
     /** How many of the backups that the scheduler makes stay. */
     backupsKept: number;
-    developerMode: boolean;
   };
 }
 

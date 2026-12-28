@@ -14,12 +14,12 @@ const record=(id:string,title:string,more:Partial<OneDbRecord>={}):OneDbRecord=>
 const hit=(recordId:string,title:string):RecordSearchHit=>({recordId,title,type:'note',at:'2026-12-20',excerpt:'…about '+title,inText:true,score:1})
 const fixture=():Bootstrap=>({
   settings:structuredClone(DEFAULT_SOLUM_SETTINGS),workspaceDir:'/workspace',databaseRights:'private',nextRuns:{},schedulerTimeZone:'Asia/Seoul',
-  budget:{limitUsd:0,spentUsd:0,callsWithoutCost:0,since:'2026-12-01T00:00:00Z',resetsAt:'2027-01-01T00:00:00Z',warning:false,usedUp:false},
+  budget:{limitUsd:0,spentUsd:0,callsWithoutCost:0,since:'2026-12-01T00:00:00Z',resetsAt:'2027-01-01T00:00:00Z',warning:false,usedUp:false,models:[]},
   models:[
     {id:'solum-local',name:'Solum Local',kind:'builtin',available:true,note:''},{id:'claude',name:'Claude',kind:'cli',available:true,note:''},
     {id:'ollama/small',name:'Small',kind:'local',available:true,note:''},{id:'auto',name:'Auto',kind:'builtin',available:true,note:''},
   ],
-  records:[record('a','Budget'),record('b','Trip',{bookmarkedAt:'2026-12-21T10:00:00Z'})],
+  savedViews: [], records:[record('a','Budget'),record('b','Trip',{bookmarkedAt:'2026-12-21T10:00:00Z'})],
   dashboards:[],evaluatedDashboards:[],activeMemorySystem:'memory-forest',memoryStatuses:[],memoryProposals:[],
   jobs:[
     {id:'nightly',name:'Nightly',type:'nightly_maintenance',schedule:'0 3 * * *',owner:'solum_daemon',enabled:false,description:''},

@@ -14,7 +14,7 @@ function dashboard(prompt: string): LiveDashboardSpec {
   const scope = tag ? { tag } : {};
   const tasks = { type: "task", ...scope } as const;
   return {
-    id: randomUUID(), title: tag ? "#" + tag + " overview" : "Workspace overview",
+    id: randomUUID(), drawnBySolum: true, title: tag ? `#${tag} overview` : "Workspace overview",
     description: "Track task progress, projects and events in One DB.",
     prompt, createdAt: timestamp, updatedAt: timestamp,
     widgets: [
@@ -29,7 +29,7 @@ function dashboard(prompt: string): LiveDashboardSpec {
 }
 
 /** Solum draws dashboards itself, whichever model is chosen. */
-export const isDashboardRequest = (message: string) => /dashboard|대시보드/i.test(message);
+export const isDashboardRequest = (message: string) => /dashboard|대시보드|ダッシュボード/i.test(message);
 
 export interface AssistantRequest {
   message: string;
@@ -61,18 +61,17 @@ export async function generateAssistantReply(input: AssistantRequest, options?: 
     return { reply: text, modelUsed: input.modelId, usage };
   }
   const modelUsed = LOCAL_MODEL;
-  if (/dashboard|대시보드|overview|tracker/i.test(message)) {
+  if (/dashboard|대시보드|ダッシュボード|overview|tracker/i.test(message)) {
     const generatedDashboard = dashboard(message);
-    return { reply: "Created “" + generatedDashboard.title + "” with live One DB queries.", modelUsed, generatedDashboard };
+    return { reply: `Created “${generatedDashboard.title}” with live One DB queries.`, modelUsed, generatedDashboard };
   }
   const words = new Set(message.toLowerCase().match(/[\p{L}\p{N}]+/gu));
   const snippets = [...new Set(contextSnippets.map(value => value.trim()).filter(Boolean))]
     .map(text => ({ text, score: [...words].filter(word => text.toLowerCase().includes(word)).length }))
     .sort((a, b) => b.score - a.score).slice(0, 4);
   const { total, tasks, projects, events } = recordStats;
-  const counts = `One DB has ${total} records, including ${tasks} tasks, ${projects} projects and ${events} events.`;
   const reply = snippets.length
-    ? "From your workspace\n\n" + snippets.map(item => "- " + item.text).join("\n")
-    : "I couldn’t find supporting notes for that question. " + counts + " Try a project name or a tag.";
+    ? ["From your workspace", "", ...snippets.map(item => "- " + item.text)].join("\n")
+    : `I couldn’t find supporting notes for that question. One DB has ${total} records, including ${tasks} tasks, ${projects} projects and ${events} events. Try a project name or a tag.`;
   return { reply, modelUsed };
 }

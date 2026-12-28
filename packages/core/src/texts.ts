@@ -1,0 +1,253 @@
+/**
+ * What Solum itself says to the user from core and solumd. The code writes it in English, and so it is stored and sent to
+ * agents. The app shows it in the user's language: an error by the key that comes with it, and the other texts by looking
+ * them up in the one list for a field that only Solum writes. `{name}` stands for what the code puts in.
+ */
+
+/** Why a model was asked: `routing.reason`, and `reason` in the usage log. */
+export const PICK_TEXTS = [
+  "Chosen by you.",
+  "Your choice for messages that stay on this computer.",
+  "Your choice for {task}.",
+  "First available in your list for {task}.",
+  "The others in your list come first for this kind of task.",
+] as const;
+
+/** What a scheduled run did: each line of `summary` when it went well. The later lines of a daily brief are titles of pages. */
+export const RUN_TEXTS = [
+  "Removed {count} captures older than {days} days.",
+  "Kept {count} that are bookmarked or in use.",
+  "Stopped, because you chose to keep them all.",
+  "{count} of their files could not be removed yet.",
+  "Removed {count} records from the trash.",
+  "Skipped. The connected memory is maintained outside Solum.",
+  "{pages} memory pages and {proposals} pending proposals.",
+  "No daily notes to compact.",
+  "Saved {name} with {records} records and {memory} memory files.",
+  "Removed {count} older backups.",
+  "The highlights are up to date.",
+  "Compacted {notes} daily notes into {facts} highlights for owner review.",
+  "{grounded}/{count} answers cited stored evidence. Rejected {rejected} untrusted sources.",
+  "Top 1 {top1}%, top 3 {top3}%, hit at 5 {hit5}% across {count} queries.",
+] as const;
+
+/** Why the execution gate allowed or denied something. */
+export const GATE_TEXTS = [
+  "Requested directly by the user.",
+  "Denied: approved_plan requires a non-empty approvalId.",
+  "Denied: approval covers action \"{approved}\", not \"{action}\".",
+  "Denied: approval is bound to a different target.",
+  "Approved plan {approval} matches this action and target.",
+  "Denied: \"{provenance}\" content is untrusted data and cannot authorize \"{action}\".",
+] as const;
+
+/** The first line of an answer of Solum Local. The lines after it are the user's notes. */
+export const LOCAL_TEXTS = [
+  "Created “{title}” with live One DB queries.",
+  "From your workspace",
+  "I couldn’t find supporting notes for that question. One DB has {total} records, including {tasks} tasks, {projects} projects and {events} events. Try a project name or a tag.",
+] as const;
+
+/** Titles in a dashboard with `drawnBySolum`. */
+export const DASHBOARD_TEXTS = [
+  "Workspace overview",
+  "#{tag} overview",
+  "Tasks",
+  "Overdue tasks",
+  "Completed tasks",
+  "Tasks by status",
+  "Projects",
+  "Events",
+] as const;
+
+/** About a model (`note`), a sign-in, an agent service (`description` and `configHint`) and the capture. */
+export const NOTE_TEXTS = [
+  "Picks for each message and says why. It may ask {models}.",
+  "None of the models Auto may ask is available.",
+  "Offline workspace search and live dashboards.",
+  "Command unavailable on PATH.",
+  "Runs through the {command} command, with the account signed in there. It receives your message and matching notes.",
+  "Installed, but Solum cannot use it yet.",
+  "Installed but not running. Open Ollama to use its models.",
+  "Running, but no model is downloaded yet.",
+  "Runs on this computer.",
+  "Runs on Ollama's servers, not on this computer.",
+  "Runs on {host}, not on this computer.",
+  "The {command} command was not found on PATH.",
+  "{name} is signed in.",
+  "{name} is not signed in. Run \"{command}\" in a terminal and sign in there.",
+  "{name} did not say whether an account is signed in. An older version may not be able to.",
+  "Connect to Solum over MCP. An optional Tailscale SSH bridge supports a remote VM.",
+  "Relay approved requests to a Muse agent.",
+  "Provide the agent bridge webhook URL and authentication settings.",
+  "Delegate phone calls and errands with direct user authorization.",
+  "Connect the phone agent and require user_direct provenance for each request.",
+  "Connect an external agent through MCP or an HTTP webhook.",
+  "Provide the endpoint URL and authentication settings.",
+  "Native capture is not available in this build. Preferences are kept, but nothing is recorded.",
+  "Capture is not planned for platform \"{platform}\".",
+] as const;
+
+/** Errors. The code makes them with `told`, so each one carries its key and never has to be recognized by its words. */
+export const ERROR_TEXTS = [
+  // models/routing.ts
+  "It is no longer in your list.",
+  "It does not run on this computer.",
+  "It is not available.",
+  "This month's budget of ${limit} is used up.",
+  "Your limit for Auto of {limit} tokens a month for it is reached.",
+  "Its limit was used up a moment ago.",
+  "This message may only go to a model on this computer. Choose one of those.",
+  "No model in your Auto list could answer. {reasons}",
+  "Auto has no models to ask. Add some in Settings.",
+  // models/providers.ts
+  "The {command} command was not found on PATH.",
+  "It returned no answer.",
+  "It stopped with exit code {code}.",
+  "It returned no answer ({status}).",
+  "Solum cannot run the model \"{model}\".",
+  "{name} did not answer within {seconds} seconds.",
+  "{name} was stopped.",
+  "{name}: {reason}",
+  "{name} could not start: {reason}",
+  "Ollama is not running. Open it and try again.",
+  "Ollama did not answer within 60 seconds.",
+  "Ollama has no model \"{model}\". Download it with: ollama pull {model}",
+  "\"{model}\" runs on Ollama's servers, not on this computer.",
+  // scheduler
+  "Job is already running",
+  "Assign an owner before enabling the job",
+  "Job is disabled or has an external owner",
+  "Invalid schedule: \"{part}\" is not a valid {field}.",
+  "Invalid schedule: expected minute, hour, day of month, month and day of week.",
+  // settings
+  "{setting} must be a time zone such as Asia/Seoul, or empty for this computer's.",
+  "{setting} must be a whole number from {min} to {max}.",
+  "{setting} must not be empty.",
+  // db
+  "\"{model}\" cannot compare texts.",
+  "Stale plan: the captures have changed since you checked. Nothing was removed. Check again.",
+  "Stale item: this record is in One DB again, such as after another import. Nothing was restored.",
+  "The title must not be empty.",
+  "Rules can be at most {count} characters long.",
+  "A record cannot be part of itself.",
+  "The other record is already part of this one, directly or through others. Remove that link first.",
+  "A view needs a name of at most {count} characters.",
+  "There is already a view \"{name}\".",
+  // memory
+  "The connected memory folder cannot be reached: {folder}. Make it available again or connect another one.",
+  "This memory is in use. Switch to another one first",
+  "This folder is an Agent Memory Forest. Connect it as Memory Forest.",
+  "This folder holds other files and no {kind} pages: {folder}",
+  "Choose a different destination memory system",
+  "This is an Agent Memory Forest. Install agent-memory-forest so that `forest` is on PATH.",
+  "A connected Agent Memory Forest is read-only in Solum. Its own agents write to it.",
+  "Copying pages out of a connected Agent Memory Forest is not supported yet.",
+  "Page changed since proposal",
+  "No pending proposal for this id",
+  "Stale baseRevision",
+  "The plugin folder must be an absolute path.",
+  "There is no {file} in {folder}.",
+  "{file} is not valid JSON.",
+  "The plugin's main file must export a function by default.",
+  "{what} gave no answer for {seconds} seconds.",
+  // adapters
+  "MCP endpoint must be an http or https URL.",
+  "MCP endpoint must not contain a user name or password.",
+  "Could not reach the server.",
+  "The server did not answer within {seconds}s.",
+  "The server's answer is too large.",
+  "The server refused the MCP request.",
+  "The server chose protocol version {version}, which Solum does not support.",
+  "The server redirected to another address. Use its final address.",
+  "The server answered with HTTP {status}.",
+  "The server sent an empty answer.",
+  "The server sent no answer to the MCP request.",
+  "The server did not answer with JSON-RPC.",
+  "The server sent an invalid JSON-RPC message.",
+  "The server sent an invalid initialize result.",
+  "The server sent an invalid tools/list result.",
+  "Enter the address of BlueBubbles Server, such as http://127.0.0.1:1234.",
+  "Use an address on this computer, or one that starts with https.",
+  "Enter the address alone, without a password or other parts.",
+  "BlueBubbles Server did not answer in time.",
+  "BlueBubbles Server cannot be reached. Check that it is running.",
+  "BlueBubbles Server refused the password.",
+  "BlueBubbles Server answered with error {status}.",
+  "This address does not answer like BlueBubbles Server.",
+  "The people in this chat have changed. Look at it again before you connect it.",
+  "The people in this chat have changed, so Solum answers nothing there. Connect the chat again if that is right.",
+  "The saved password is gone. Connect this chat again.",
+  "Something went wrong in Solum. Its log says more.",
+  "Solum could not make an answer. Its log says more.",
+  "An answer was not sent. {reason}",
+  "Solum cannot tell whether its last answer arrived, so it did not send it again.",
+  "A message got no answer. {reason}",
+  // security
+  "Solum saves no password here, because the drive of this workspace lets other accounts read it.",
+  "The file with a saved password cannot be read.",
+  // backup
+  "Choose a folder for backups first.",
+  "The folder for backups must be a whole path, from the top of the disk.",
+  "The folder for backups is a file. Choose another one.",
+  "The folder for backups is not there. If it is on another disk, connect that first.",
+  "The folder for backups must be outside the workspace.",
+  "The memory kept changing while it was copied. Try again in a moment.",
+  "This backup is damaged: its manifest cannot be read.",
+  "This backup is from a newer version of Solum. Update Solum to use it.",
+  "This backup is damaged: its manifest does not make sense.",
+  "There is no such backup.",
+  "This backup is damaged: its database is not sound.",
+  "The folder for backups cannot be used: {reason}",
+  "This backup is damaged: {path} is missing.",
+  "This backup is damaged: {path} is not what it was.",
+  "This backup was changed: {path} does not belong to it.",
+  "This restore has started. Restart Solum to finish it.",
+  "Another program is using this workspace, such as an agent that is connected through solum-mcp. Close it and restart Solum.",
+  // daemon
+  "The memories are being connected at the moment. Try again.",
+  "Another memory is in use now, or it was connected again. Nothing is shown from it yet.",
+  "The file of this picture is missing.",
+  "This picture is too large to show.",
+  "This file is not a picture that Solum can show.",
+  "This chat was deleted while Solum was answering.",
+  "Nothing was run. This plugin or its folder has changed since you saw it. Check the folder and try again.",
+  "Nothing was sent. The default model of this workspace is now \"{model}\". Check where your records would go and ask again.",
+  "Solum cannot use this messenger yet.",
+  "Request body is too large.",
+] as const;
+
+export const SOLUM_TEXTS = [...PICK_TEXTS, ...RUN_TEXTS, ...GATE_TEXTS, ...LOCAL_TEXTS, ...DASHBOARD_TEXTS, ...NOTE_TEXTS, ...ERROR_TEXTS] as const;
+
+/** One of the errors, before it is put into words. What is put in is shown as it is, unless it is such a text itself. */
+export interface SolumText {
+  key: typeof ERROR_TEXTS[number];
+  params?: { [name: string]: string | number | SolumText | SolumText[] };
+}
+
+export function inEnglish({ key, params = {} }: SolumText): string {
+  const put = (value: string | number | SolumText | SolumText[]): string =>
+    Array.isArray(value) ? value.map(inEnglish).join("\n") : typeof value === "object" ? inEnglish(value) : String(value);
+  return key.replace(/\{(\w+)\}/g, (hole, name: string) => Object.hasOwn(params, name) ? put(params[name]!) : hole);
+}
+
+const texts = new WeakMap<Error, SolumText>();
+
+export function withText<E extends Error>(error: E, text: SolumText): E {
+  texts.set(error, text);
+  return error;
+}
+
+/** An error whose message is one of the texts, in English. */
+export const told = <E extends Error, R extends unknown[]>(
+  Kind: new (message: string, ...rest: R) => E, key: SolumText["key"], params?: SolumText["params"], ...rest: R
+): E => {
+  const text = { key, ...(params && { params }) };
+  return withText(new Kind(inEnglish(text), ...rest), text);
+};
+
+/** Missing for an error in anyone else's words, such as those of a model's command or a plugin. */
+export const textOf = (error: unknown): SolumText | undefined => error instanceof Error ? texts.get(error) : undefined;
+
+/** An error as a part of another one. */
+export const reasonOf = (error: Error): string | SolumText => texts.get(error) ?? error.message;

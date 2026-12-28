@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, ChevronRight, Copy, Inbox, X } from 'lucide-react'
 import type { Bootstrap, OneDbRecord, RecordStatus, RecordType } from '../api'
-import { useI18n, type MessageKey, type SupportedLocale } from '../i18n'
+import { intlLocale, useI18n, type MessageKey, type SupportedLocale } from '../i18n'
+import { errorText } from '../i18n/said'
+import type { SolumText } from '../../../../packages/core/src/texts'
 
 export interface ViewProps {
   data: Bootstrap
@@ -13,13 +15,15 @@ export interface ViewProps {
 export const statuses = {inbox:'Inbox',todo:'To Do',in_progress:'In Progress',done:'Done',archived:'Archived'} satisfies Record<RecordStatus,MessageKey>
 export const recordTypes = {task:'Task',event:'Event',project:'Project',note:'Note',artifact:'Artifact',capture:'Capture',dashboard:'Dashboard'} satisfies Record<RecordType,MessageKey>
 export const priorities = {low:'Low',medium:'Medium',high:'High'} satisfies Record<OneDbRecord['priority'],MessageKey>
-const intl = (locale:SupportedLocale) => locale==='ko'?'ko-KR':'en-US'
 export const colors = {inbox:'var(--status-inbox)',todo:'var(--status-todo)',in_progress:'var(--status-progress)',done:'var(--status-done)',archived:'var(--status-archived)'}
 export const dateOf = (value:string) => new Date(value.length===10 ? value+'T00:00:00' : value)
 export const dayKey = (day:Date) => [day.getFullYear(),String(day.getMonth()+1).padStart(2,'0'),String(day.getDate()).padStart(2,'0')].join('-')
-export const shortDate = (value:string,locale:SupportedLocale='en') => dateOf(value).toLocaleDateString(intl(locale),{month:'short',day:'numeric'})
-export const stamp = (value:string,locale:SupportedLocale='en') => new Date(value).toLocaleString(intl(locale),{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})
-export const errorMessage = (error:unknown) => error instanceof Error ? error.message : String(error)
+export const shortDate = (value:string,locale:SupportedLocale='en') => dateOf(value).toLocaleDateString(intlLocale(locale),{month:'short',day:'numeric'})
+/** With the year, and the time to the second when there is one. */
+export const longDate = (value:string,locale:SupportedLocale='en') => dateOf(value).toLocaleString(intlLocale(locale),{dateStyle:'medium',...(value.length>10&&{timeStyle:'medium'})})
+export const stamp = (value:string,locale:SupportedLocale='en') => new Date(value).toLocaleString(intlLocale(locale),{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})
+/** For the user. `error.message` itself stays as solumd sent it, for code that goes by it. */
+export const errorMessage = (error:unknown) => error instanceof Error ? errorText(error.message,(error as {text?:SolumText}).text) : String(error)
 
 export function useAction(refresh?:ViewProps['refresh']) {
   const [busy,setBusy] = useState('')
@@ -53,8 +57,8 @@ export function StatusDot({tone='neutral', label}:{tone?:StatusTone; label?:stri
 export function StatusPill({tone='neutral',children}:{tone?:StatusTone;children:ReactNode}) {
   return <span className={'status-pill status-'+tone}><StatusDot tone={tone}/>{children}</span>
 }
-export function Disclosure({title,children,defaultOpen=false}:{title:string;children:ReactNode;defaultOpen?:boolean}) {
-  return <details className="disclosure" open={defaultOpen || undefined}>
+export function Disclosure({title,children,defaultOpen=false,onOpen}:{title:string;children:ReactNode;defaultOpen?:boolean;onOpen?:(open:boolean)=>void}) {
+  return <details className="disclosure" open={defaultOpen || undefined} onToggle={onOpen && (event=>onOpen(event.currentTarget.open))}>
     <summary><ChevronRight/>{title}</summary><div className="disclosure-content">{children}</div>
   </details>
 }

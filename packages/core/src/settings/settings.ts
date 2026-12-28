@@ -1,7 +1,9 @@
 import type { OneDb } from "../db/oneDb.js";
+import { LANGUAGES } from "../languages.js";
 import { zoneOffset } from "../scheduler/cron.js";
 import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
 import type { ExclusionRules, SettingsPatch, SettingsSection, SolumSettings } from "../types.js";
+import { told } from "../texts.js";
 
 // The desktop app imports this file too, so nothing here may need Node at run time.
 
@@ -18,10 +20,10 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     routingMode: "manual", defaultProvider: "solum-local", openaiAuthMode: "codex-cli", reasoningEffort: "auto",
     providerPriority: ["codex", "claude", "grok", "agy", "cursor-agent", "ollama"],
     taskOverrides: { chat: "", coding: "", analysis: "", quick_lookup: "", local_private: "" },
-    monthlyBudgetUsd: 0, autoFallbackOnRateLimit: true,
+    monthlyBudgetUsd: 0, autoFallbackOnRateLimit: true, tokenLimits: {},
   },
   memory: {
-    activeSystem: "memory-forest", autoIndexCaptures: true, requireApprovalForUpperLayers: true, defaultSearchLimit: 20, timelineWindowDays: 30,
+    activeSystem: "memory-forest", autoIndexCaptures: true, defaultSearchLimit: 20, timelineWindowDays: 30,
     retrievalMode: "hybrid", keywordWeight: 60, vectorWeight: 40, hierarchyWeight: 20, rerank: true, embeddingModel: "",
   },
   connections: {
@@ -30,13 +32,13 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
   },
   scheduler: { enabled: true, timeZone: "", evalAlertPct: 0 },
   privacy: {
-    gateStrictness: "strict", flagSuspiciousDirectives: true, auditAllDecisions: true,
+    gateStrictness: "standard", flagSuspiciousDirectives: true,
     excludeApps: DEFAULT_EXCLUSION_RULES.excludeApps,
     excludeNotificationApps: DEFAULT_EXCLUSION_RULES.excludeNotifications.apps,
     excludeNotificationKeywords: DEFAULT_EXCLUSION_RULES.excludeNotifications.keywords,
   },
-  usage: { trackUsage: true, showCompactIndicator: true, showEstimatedBadges: true, quotaWarningThresholdPct: 80, resetDayOfMonth: 1 },
-  advanced: { daemonPort: 47821, logLevel: "info", dataRetentionDays: 0, trashRetentionDays: 0, backupDir: "", backupsKept: 7, developerMode: false },
+  usage: { showCompactIndicator: true, showEstimatedBadges: true, quotaWarningThresholdPct: 80, resetDayOfMonth: 1 },
+  advanced: { dataRetentionDays: 0, trashRetentionDays: 0, backupDir: "", backupsKept: 7 },
 };
 
 export const SETTINGS_SECTIONS = Object.keys(DEFAULT_SOLUM_SETTINGS) as SettingsSection[];
@@ -48,11 +50,7 @@ export const SETTINGS_SECTIONS = Object.keys(DEFAULT_SOLUM_SETTINGS) as Settings
 export const STAGED_SETTINGS: ReadonlySet<string> = new Set([
   "general.launchAtLogin", "general.globalShortcut", "general.quickCaptureShortcut",
   "models.openaiAuthMode",
-  "memory.requireApprovalForUpperLayers", "memory.timelineWindowDays",
   "connections.tailscaleBridgeEnabled",
-  "privacy.gateStrictness", "privacy.flagSuspiciousDirectives", "privacy.auditAllDecisions",
-  "usage.trackUsage",
-  "advanced.daemonPort", "advanced.logLevel", "advanced.developerMode",
 ]);
 
 /** Outside agents may change how Solum looks. Everything else can affect privacy, trust or cost. */
@@ -60,7 +58,7 @@ export const isAgentWritable = (path: string) => path.startsWith("appearance.");
 
 const CHOICES: Record<string, readonly string[]> = {
   "general.defaultLandingView": ["Home", "One DB", "Memory", "Scheduler", "Connections", "Security"],
-  "general.language": ["system", "en", "ko"],
+  "general.language": ["system", ...LANGUAGES],
   "appearance.theme": ["light", "dark", "system"],
   "appearance.accent": ["blue", "purple", "pink", "orange", "green", "graphite"],
   "appearance.density": ["compact", "comfortable", "spacious"],
@@ -69,12 +67,13 @@ const CHOICES: Record<string, readonly string[]> = {
   "models.openaiAuthMode": ["codex-cli", "chatgpt-oauth"],
   "models.reasoningEffort": ["auto", "low", "medium", "high"],
   "privacy.gateStrictness": ["strict", "standard"],
-  "advanced.logLevel": ["error", "warn", "info", "debug"],
 };
 
 /** Inclusive. All are whole numbers except the budget. */
 export const SETTING_RANGES: Record<string, readonly [min: number, max: number]> = {
   "models.monthlyBudgetUsd": [0, 1_000_000],
+  /** Of each model. 0 takes the limit away. */
+  "models.tokenLimits": [0, 1_000_000_000_000],
   "memory.defaultSearchLimit": [1, 1000],
   "memory.keywordWeight": [0, 100],
   "memory.vectorWeight": [0, 100],
@@ -84,7 +83,6 @@ export const SETTING_RANGES: Record<string, readonly [min: number, max: number]>
   "usage.quotaWarningThresholdPct": [1, 100],
   "usage.resetDayOfMonth": [1, 31],
   "scheduler.evalAlertPct": [0, 100],
-  "advanced.daemonPort": [1, 65_535],
   "advanced.dataRetentionDays": [0, 36_500],
   "advanced.trashRetentionDays": [0, 36_500],
   "advanced.backupsKept": [1, 1000],
@@ -100,6 +98,15 @@ function parse(path: string, value: unknown, fallback: unknown): unknown {
   if (Array.isArray(fallback)) {
     if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) throw new TypeError(`${path} must be a list of strings.`);
     return [...new Set(value.map((item: string) => item.trim()).filter(Boolean))];
+  }
+  // Any model can have one, also one that is not installed now.
+  if (path === "models.tokenLimits") {
+    const [min, max] = SETTING_RANGES[path]!;
+    return Object.fromEntries(entries(value, path).map(([model, tokens]) => {
+      if (!model.trim() || model.length > 200) throw new TypeError(`${path} must name models.`);
+      if (!Number.isInteger(tokens) || (tokens as number) < min || (tokens as number) > max) throw new TypeError(`${path} must hold whole numbers from ${min} to ${max}.`);
+      return [model, tokens];
+    }));
   }
   if (typeof fallback === "object") {
     return Object.fromEntries(entries(value, path).map(([key, item]) => {
@@ -118,18 +125,19 @@ function parse(path: string, value: unknown, fallback: unknown): unknown {
       try {
         zoneOffset(value.trim());
       } catch {
-        throw new TypeError(`${path} must be a time zone such as Asia/Seoul, or empty for this computer's.`);
+        throw told(TypeError, "{setting} must be a time zone such as Asia/Seoul, or empty for this computer's.", { setting: path });
       }
     }
     // An empty text is only an answer where the default is empty too.
-    if (fallback && !value.trim()) throw new TypeError(`${path} must not be empty.`);
+    if (fallback && !value.trim()) throw told(TypeError, "{setting} must not be empty.", { setting: path });
     return value.trim();
   }
   if (typeof value === "number") {
     const [min, max] = SETTING_RANGES[path]!;
     const whole = path !== "models.monthlyBudgetUsd";
     if (!(value >= min && value <= max) || (whole && !Number.isInteger(value))) {
-      throw new TypeError(`${path} must be a ${whole ? "whole " : ""}number from ${min} to ${max}.`);
+      throw whole ? told(TypeError, "{setting} must be a whole number from {min} to {max}.", { setting: path, min, max })
+        : new TypeError(`${path} must be a number from ${min} to ${max}.`);
     }
   }
   return value;
@@ -149,6 +157,9 @@ export function mergeSettings(current: SolumSettings, patch: SettingsPatch): Sol
   const next = structuredClone(current);
   for (const section of SETTINGS_SECTIONS) Object.assign(next[section], valid[section]);
   next.models.taskOverrides = { ...current.models.taskOverrides, ...valid.models?.taskOverrides };
+  next.models.tokenLimits = Object.fromEntries(
+    Object.entries({ ...current.models.tokenLimits, ...valid.models?.tokenLimits as Record<string, number> | undefined }).filter(([, tokens]) => tokens > 0),
+  );
   return next;
 }
 

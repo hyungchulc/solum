@@ -1,35 +1,50 @@
 import { useSyncExternalStore } from 'react'
+import { LANGUAGES, type Language } from '../../../../packages/core/src/languages'
 import type { LanguagePreference, SolumSettings } from '../../../../packages/core/src/types'
 import { en, type MessageKey } from './locales/en'
+import { ja } from './locales/ja'
 import { ko } from './locales/ko'
 
 export type { MessageKey }
-export const SUPPORTED_LOCALES = ['en', 'ko'] as const
-export type SupportedLocale = typeof SUPPORTED_LOCALES[number]
-export const LANGUAGE_OPTIONS = [
-  { value: 'system', label: { en: 'System language', ko: '시스템 언어' } },
-  { value: 'en', label: { en: 'English', ko: 'English' } },
-  { value: 'ko', label: { en: '한국어', ko: '한국어' } },
-] as const
+export type SupportedLocale = Language
+export const SUPPORTED_LOCALES = LANGUAGES
+/** `name` is what the language calls itself. `intl` decides how dates and numbers look. */
+export const LOCALES: Record<SupportedLocale, { name: string; intl: string; messages: Record<MessageKey, string> }> = {
+  en: { name: 'English', intl: 'en-US', messages: en },
+  ko: { name: '한국어', intl: 'ko-KR', messages: ko },
+  ja: { name: '日本語', intl: 'ja-JP', messages: ja },
+}
 export const RTL_LOCALES: readonly string[] = ['ar', 'fa', 'he', 'ur']
 export const languageStorageKey = 'solum.language'
 
-export function resolveLocale(preference: LanguagePreference, navigatorLanguages: readonly string[] = []): SupportedLocale {
-  if (preference === 'en' || preference === 'ko') return preference
-  if (preference !== 'system') return 'en'
+const isLocale = (value: unknown): value is SupportedLocale => (LANGUAGES as readonly unknown[]).includes(value)
+
+/** The app's language for one of the system. The script counts too: zh-TW is written like zh-Hant, not like zh-Hans. */
+function localeFor(tag: string, supported: readonly string[]): string | undefined {
+  try {
+    const { language, script } = new Intl.Locale(tag).maximize()
+    return supported.find(locale => locale === language || locale === `${language}-${script}`)
+  } catch { return undefined }
+}
+export function firstSupported(navigatorLanguages: readonly string[], supported: readonly string[] = LANGUAGES) {
   for (const tag of navigatorLanguages) {
-    const base = tag.toLowerCase().split('-')[0]
-    if (base === 'en' || base === 'ko') return base
+    const locale = localeFor(tag, supported)
+    if (locale) return locale
   }
-  return 'en'
+  return undefined
+}
+
+export function resolveLocale(preference: LanguagePreference, navigatorLanguages: readonly string[] = []): SupportedLocale {
+  const locale = preference === 'system' ? firstSupported(navigatorLanguages) : preference
+  return isLocale(locale) ? locale : 'en'
 }
 
 export function translate(locale: SupportedLocale, key: MessageKey, params: Record<string, string | number> = {}): string {
-  const messages: Partial<Record<MessageKey, string>> = locale === 'ko' ? ko : en
-  const message = messages[key] || en[key] || key
+  const message = LOCALES[locale].messages[key] || en[key] || key
   return message.replace(/\{(\w+)\}/g, (token, name: string) => Object.hasOwn(params, name) ? String(params[name]) : token)
 }
-const intlLocale = (locale: SupportedLocale) => locale === 'ko' ? 'ko-KR' : 'en-US'
+/** For everything of `Intl`, so that dates and numbers follow the language of the app. */
+export const intlLocale = (locale: SupportedLocale) => LOCALES[locale].intl
 export const formatDate = (locale: SupportedLocale, value: string | number | Date) => new Intl.DateTimeFormat(intlLocale(locale), { year: 'numeric', month: 'short', day: 'numeric' }).format(new Date(value))
 export const formatNumber = (locale: SupportedLocale, value: number) => new Intl.NumberFormat(intlLocale(locale)).format(value)
 export const formatCurrency = (locale: SupportedLocale, value: number, currency = 'USD') => new Intl.NumberFormat(intlLocale(locale), { style: 'currency', currency }).format(value)
@@ -40,7 +55,7 @@ interface I18nEnvironment {
   languages: () => readonly string[]
   events?: Pick<Window, 'addEventListener' | 'removeEventListener'>
 }
-const preferenceOf = (value: unknown): LanguagePreference => value === 'en' || value === 'ko' || value === 'system' ? value : value == null ? 'system' : 'en'
+const preferenceOf = (value: unknown): LanguagePreference => value === 'system' || isLocale(value) ? value : value == null ? 'system' : 'en'
 export function createI18nController({ storage, root, languages, events }: I18nEnvironment) {
   const read = () => { try { return preferenceOf(storage.getItem(languageStorageKey)) } catch { return 'system' as const } }
   let state = { preference: read(), locale: 'en' as SupportedLocale }

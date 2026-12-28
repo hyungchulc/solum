@@ -8,6 +8,8 @@ import type {
   ExecutionGateDecision, MemoryAdapter, MemoryAdapterStatus, MemoryApproval, MemoryExportEntry, MemoryLayer,
   MemoryHitScores, MemoryProposal, MemorySearchHit, MemorySystemKind, MemoryTimelineEntry, ProvenanceTag,
 } from "../types.js";
+import { isDay, Newest } from "./newest.js";
+import { told } from "../texts.js";
 
 const READ_AT_ONCE = 32;
 
@@ -227,7 +229,9 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
 
   async timeline(options: Parameters<MemoryAdapter["timeline"]>[0] = {}): Promise<MemoryTimelineEntry[]> {
     const entries: MemoryTimelineEntry[] = [];
+    const newest = options.newest ? new Newest(Math.max(0, options.limit ?? Infinity)) : undefined;
     for (const path of await this.pages()) {
+      if (options.signal?.aborted) break;
       const text = await this.load(path);
       if (text === null) continue;
       const title = titleOf(path, text);
@@ -236,7 +240,10 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
         if (options.until && date > options.until.slice(0, 10)) return;
         if (options.subject && ![title, path, excerpt].join(" ").toLowerCase()
             .includes(options.subject.toLowerCase())) return;
-        entries.push({ date, title, path, layer: this.checkPage(path), excerpt: excerpt.slice(0, 280) });
+        if (!isDay(date)) return;
+        const entry = { date, title, path, layer: this.checkPage(path), excerpt: excerpt.slice(0, 280) };
+        if (newest) newest.add(entry);
+        else entries.push(entry);
       };
       const fileDate = basename(path).match(dayPattern)?.[0];
       if (fileDate) add(fileDate, text.trim());
@@ -245,6 +252,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
         if (date && (date !== fileDate || !line.startsWith("# "))) add(date, line.trim());
       }
     }
+    if (newest) return newest.list();
     return entries.sort((a, b) => a.date.localeCompare(b.date)).slice(0, Math.max(0, options.limit ?? entries.length));
   }
 
@@ -263,7 +271,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     return this.exclusive(async () => {
       if (this.checkPage(input.path) !== input.layer) throw new Error("Path and memory layer do not match");
       const state = await this.state();
-      if (state.revision !== input.baseRevision) throw new Error("Stale baseRevision");
+      if (state.revision !== input.baseRevision) throw told(Error, "Stale baseRevision");
       const proposal: MemoryProposal = {
         ...input, mode: input.mode ?? "append", id: randomUUID(), system: this.kind,
         status: "pending", createdAt: new Date().toISOString(),
@@ -307,7 +315,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
 
   private pending(state: State, proposalId: string) {
     const proposal = state.proposals.find(item => item.id === proposalId);
-    if (!proposal || proposal.status !== "pending") throw new Error("No pending proposal for this id");
+    if (!proposal || proposal.status !== "pending") throw told(Error, "No pending proposal for this id");
     return proposal;
   }
 
@@ -320,7 +328,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     const { path, content } = proposal;
     if (this.checkPage(path) !== proposal.layer || this.kind !== proposal.system) throw new Error("Invalid proposal");
     const before = await this.load(path);
-    if (hash(before) !== state.baseHashes[proposal.id]) throw new Error("Page changed since proposal");
+    if (hash(before) !== state.baseHashes[proposal.id]) throw told(Error, "Page changed since proposal");
     const after = proposal.mode === "append" && before
       ? before + (before.endsWith("\n") ? "" : "\n") + content : content;
     const revisionId = randomUUID();

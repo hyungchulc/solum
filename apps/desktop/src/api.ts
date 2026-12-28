@@ -1,6 +1,6 @@
 import type {
   AgentServiceInfo, AttachmentMeta, ChannelAdapterInfo, ExclusionRules, ExecutionGateDecision,
-  LiveDashboardSpec, MemoryAdapterStatus, MemoryProposal, MemorySearchHit, MemorySystemKind,
+  LiveDashboardSpec, MemoryAdapterStatus, MemoryProposal, MemorySearchHit, MemorySystemKind, MemoryTimelineEntry,
   ModelProviderInfo, OneDbRecord, ExecutionGateRequest, RepriseMigrationReport,
   SolumSettings, SettingsPatch, SettingsSection, SchedulerJob, SchedulerRunRecord
 } from '../../../packages/core/src/types'
@@ -8,6 +8,8 @@ import type { CreateRecordInput, UpdateRecordInput, EvaluatedDashboard, Security
 import type { RecordSearchFilters, RecordSearchHit, SavedSearch } from '../../../packages/core/src/db/recordSearch'
 import type { PurgeResult, RecordChange, RecordField, TrashItem, TrashList } from '../../../packages/core/src/db/recordTrash'
 import type { RecordAnswer } from '../../../packages/core/src/models/recordAnswers'
+import type { SavedView } from '../../../packages/core/src/db/savedViews'
+import type { DoctorReport } from '../../../packages/core/src/doctorReport'
 import type { CleanupPlan, CleanupResult, StorageAudit } from '../../../packages/core/src/db/storage'
 import type { BackupSummary } from '../../../packages/core/src/backup/backup'
 import type { RestoreStatus } from '../../../packages/core/src/backup/restore'
@@ -21,11 +23,12 @@ import type { SignInCheck } from '../../../packages/core/src/models/providers'
 import type { BudgetStatus, ModelCall, ModelUsageTotal } from '../../../packages/core/src/models/usage'
 import type { RepriseCaptureStatus } from '../../../packages/core/src/reprise/repriseCapture'
 import type { McpServerCheck } from '../../../packages/core/src/adapters/mcpClient'
+import type { SolumText } from '../../../packages/core/src/texts'
 
 export type * from '../../../packages/core/src/types'
 export type { Conversation, ConversationTurn }
 export type { ChannelChat, CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
-export type { BackupSummary, Notice, NoticeList, RestoreStatus }
+export type { BackupSummary, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus }
 export type { RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
 export type { BudgetStatus, EvaluatedDashboard, McpServerCheck, ModelCall, ModelUsageTotal, SignInCheck, UpdateRecordInput }
 
@@ -33,7 +36,7 @@ export interface Backups {
   folder: string
   restore: RestoreStatus | null
   /** Newest first. */
-  backups: (BackupSummary | {name:string; problem:string})[]
+  backups: (BackupSummary | {name:string; problem:string; text?:SolumText})[]
 }
 
 /** Today and the days before it. The budget has a period of its own. */
@@ -54,6 +57,7 @@ export interface Bootstrap {
   workspaceDir: string
   models: ModelProviderInfo[]
   records: OneDbRecord[]
+  savedViews: SavedView[]
   dashboards: LiveDashboardSpec[]
   evaluatedDashboards: EvaluatedDashboard[]
   activeMemorySystem: MemorySystemKind
@@ -84,19 +88,28 @@ interface Reply {
   evaluatedDashboard?:EvaluatedDashboard | null
 }
 
+/** Newest first. `truncated` when there are more than were asked for. */
+export interface RecentMemory {
+  system:MemorySystemKind; instance:string; revision:string; readAt:string
+  changed:boolean; incomplete:boolean; truncated:boolean; entries:MemoryTimelineEntry[]
+}
+
 export const endpoint = 'http://127.0.0.1:47821'
 const base = '__TAURI_INTERNALS__' in window && location.port !== '1420' ? endpoint : ''
 
-async function request<T>(path:string, method='GET', body?:unknown, signal?:AbortSignal):Promise<T> {
+/** solumd wants it for a GET that starts programs, because another website cannot send it. */
+const ASKED = {'X-Solum-Request':'1'}
+
+async function request<T>(path:string, method='GET', body?:unknown, signal?:AbortSignal, headers?:Record<string,string>):Promise<T> {
   const response = await fetch(base+'/api/'+path, {
     method, signal, cache:'no-store',
-    ...(body !== undefined && {headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)})
+    ...(body === undefined ? headers && {headers} : {headers:{'Content-Type':'application/json',...headers}, body:JSON.stringify(body)})
   })
   const text = await response.text()
   let result
   try { result = text ? JSON.parse(text) : null }
   catch { throw new Error('Unexpected response from solumd ('+response.status+').') }
-  if (!response.ok) throw new Error(result?.error?.message || result?.error || result?.message || 'Request failed ('+response.status+').')
+  if (!response.ok) throw Object.assign(new Error(result?.error?.message || result?.error || result?.message || 'Request failed ('+response.status+').'),{status:response.status,text:result?.text as SolumText|undefined,record:result?.record as OneDbRecord|undefined})
   return result
 }
 const post = <T = unknown>(path:string, body:unknown={}) => request<T>(path,'POST',body)
@@ -111,10 +124,11 @@ export const api = {
   restoreBackup: (name:string) => post<{restore:RestoreStatus}>('backups/restore',{name,confirm:true}),
   /** Also forgets the note about the last one. */
   cancelRestore: () => request<{restore:null}>('backups/restore','DELETE'),
+  doctor: (signal?:AbortSignal) => request<{report:DoctorReport}>('doctor','GET',undefined,signal,ASKED),
   notices: () => request<NoticeList>('notices'),
   seeNotices: (ids:string[]) => post<NoticeList>('notices/seen',{ids}),
   usage: (signal?: AbortSignal) => request<UsageReport>('usage', 'GET', undefined, signal),
-  signIn: (model: string) => request<SignInCheck>('models/'+id(model)+'/sign-in'),
+  signIn: (model: string) => request<SignInCheck>('models/'+id(model)+'/sign-in','GET',undefined,undefined,ASKED),
   checkMcp: (endpoint: string) => post<{check: McpServerCheck}>('agents/check', {endpoint}),
   updateSettings: (patch: SettingsPatch) => request<{settings: SolumSettings}>('settings', 'PATCH', patch),
   resetSettings: (section?: SettingsSection) => post<{settings: SolumSettings}>('settings/reset', section ? {section} : {}),
@@ -131,7 +145,14 @@ export const api = {
   upload: (file:Pick<AttachmentMeta,'kind'|'mimeType'|'name'> & {contentBase64:string}, recordId?:string) =>
     post<{attachment:AttachmentMeta}>('upload',{...file,recordId}),
   create: (input:CreateRecordInput) => post<{record:OneDbRecord}>('records',input),
-  update: (key:string,patch:UpdateRecordInput) => request<{record:OneDbRecord}>('records/'+id(key),'PATCH',patch),
+  /** With `seen`, what the changed fields were for the user. solumd saves nothing (409) when one is something else by now. */
+  update: (key:string,patch:UpdateRecordInput,seen?:UpdateRecordInput) => request<{record:OneDbRecord}>('records/'+id(key),'PATCH',{...patch,...(seen&&{seen})}),
+  /** `part` is or is no longer part of `whole`. */
+  linkRecord: (part:string,whole:string,on:boolean) => request<{record:OneDbRecord}>('records/'+id(part)+'/part-of/'+id(whole),on?'PUT':'DELETE'),
+  picture: (attachment:string,signal?:AbortSignal) => request<{dataUrl:string}>('attachments/'+id(attachment)+'/image','GET',undefined,signal),
+  createView: (name:string,view:SavedView['view']) => post<{view:SavedView}>('views',{name,view}),
+  updateView: (key:string,patch:Partial<Omit<SavedView,'id'>>) => request<{view:SavedView}>('views/'+id(key),'PATCH',patch),
+  deleteView: (key:string) => request<{deleted:boolean}>('views/'+id(key),'DELETE'),
   remove: (key:string) => request<{deleted:boolean}>('records/'+id(key),'DELETE'),
   recordHistory: (key:string) => request<{changes:RecordChange[];createdAt:string}>('records/'+id(key)+'/history'),
   revertRecord: (key:string,before:number) => post<{record:OneDbRecord}>('records/'+id(key)+'/revert',{before}),
@@ -169,7 +190,7 @@ export const api = {
   jobRuns: (key:string,limit:number) => request<{runs:SchedulerRunRecord[]}>('scheduler/'+id(key)+'/runs?limit='+limit),
   schedule: (key:string,schedule:string) => post<{job:SchedulerJob}>('scheduler/'+id(key)+'/schedule',{schedule}),
   async search(q:string,signal:AbortSignal) {
-    const {hits} = await request<{hits:MemorySearchHit[]}>('memory/search?q='+id(q),'GET',undefined,signal)
+    const {hits} = await request<{hits:MemorySearchHit[]}>('memory/search?q='+id(q),'GET',undefined,signal,ASKED)
     return hits
   },
   channelChats:(channel:ChannelAdapterInfo['id'],login:{url:string;password:string}) => post<{chats:ChannelChat[]}>('channels/'+channel+'/chats',login),
@@ -178,6 +199,9 @@ export const api = {
     post<{channel:ChannelAdapterInfo}>('channels/'+channel,{...login,chat,people,names}),
   switchChannel:(channel:ChannelAdapterInfo['id'],enabled:boolean) => request<{channel:ChannelAdapterInfo}>('channels/'+channel,'PATCH',{enabled}),
   disconnectChannel:(channel:ChannelAdapterInfo['id']) => request<{disconnected:string}>('channels/'+channel,'DELETE'),
+  /** Of one connection of a memory only. Both days are part of it. It can start the program of a connected memory. */
+  recentMemory: (range:{instance:string;since:string;until:string},signal?:AbortSignal) =>
+    request<RecentMemory>('memory/recent?'+new URLSearchParams(range),'GET',undefined,signal,ASKED),
   switchMemory:(kind:MemorySystemKind) => post<MemorySelection>('memory/switch',{kind}),
   connect:(kind:MemorySystemKind,dirPath:string) => post<MemorySelection>('memory/connect',{kind,dirPath}),
   /** Runs the code of the plugin. `reload` names one that was added before, and solumd refuses if it now comes from another folder. */

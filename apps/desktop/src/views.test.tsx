@@ -1,0 +1,177 @@
+// @vitest-environment jsdom
+import { cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { useState } from 'react'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { api, type Bootstrap, type OneDbRecord, type SavedView } from './api'
+import { DEFAULT_VIEW } from '../../../packages/core/src/db/recordViews'
+import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
+import { OneDbView } from './components/OneDbView'
+import { createThumbnails } from './thumbnails'
+
+const record=(id:string,more:Partial<OneDbRecord>={}):OneDbRecord=>({id,title:'Title '+id,type:'task',body:'',status:'todo',priority:'medium',tags:[],properties:{},provenance:'user_direct',attachments:[],createdAt:'2026-12-01T00:00:00Z',updatedAt:'2026-12-01T00:00:00Z',...more})
+const image={id:'pic',name:'a.png',mimeType:'image/png',sizeBytes:4,relativePath:'uploads/a.png',kind:'image' as const,uploadedAt:''}
+let data:Bootstrap
+const refresh=vi.fn(async()=>{})
+const view=(more:Partial<SavedView['view']>)=>({...DEFAULT_VIEW,...more})
+const button=(name:string|RegExp)=>screen.getByRole('button',{name})
+const pick=(label:string,value:string)=>fireEvent.change(screen.getByLabelText(label),{target:{value}})
+function View({opened}:{opened?:string}) {
+  const [savedId,setSavedId]=useState(opened)
+  return <OneDbView data={data} refresh={refresh} savedId={savedId} setSavedId={setSavedId}/>
+}
+const show=(opened?:string)=>render(<View opened={opened}/>)
+const titles=()=>screen.queryAllByRole('button',{name:/^Title /}).map(item=>item.textContent)
+beforeEach(()=>{
+  HTMLDialogElement.prototype.showModal=function(){this.open=true}
+  HTMLDialogElement.prototype.close=function(){this.open=false}
+  data={records:[
+    record('a',{partOf:['p'],status:'done',properties:{cost:3}}),record('b',{partOf:['p'],dueAt:'2030-01-02',tags:['work'],properties:{cost:20}}),
+    record('p',{type:'project',priority:'high'}),record('c',{attachments:[image]}),
+  ],savedViews:[],evaluatedDashboards:[],settings:DEFAULT_SOLUM_SETTINGS} as unknown as Bootstrap
+})
+afterEach(()=>{ cleanup(); vi.restoreAllMocks(); refresh.mockReset() })
+
+it('shows what is in a project, and sorts by a property with the empty ones last',()=>{
+  show()
+  const row=screen.getByRole('button',{name:'Title p'}).closest('tr')!
+  expect(row.lastElementChild!.textContent).toBe('Records: 2 · 50% done · Next due Jan 2')
+  fireEvent.click(button('Filters')); pick('Sort by','property:cost')
+  expect(titles()).toEqual(['Title a','Title b','Title p','Title c'])
+  fireEvent.click(button('Ascending'))
+  expect(titles()).toEqual(['Title b','Title a','Title p','Title c'])
+  expect(screen.getByRole('columnheader',{name:/cost/}).getAttribute('aria-sort')).toBe('descending')
+  pick('Property','cost'); pick('Value','20'); fireEvent.click(button('Add filter'))
+  expect(titles()).toEqual(['Title b'])
+  fireEvent.click(button('Remove the filter cost')); pick('Tags','WORK, ')
+  expect(titles()).toEqual(['Title b'])
+  expect((screen.getByLabelText('Tags') as HTMLInputElement).value).toBe('WORK, ')
+  fireEvent.click(button('Clear all filters'))
+  expect(titles()).toHaveLength(4)
+})
+
+it('saves a view, opens it as it was saved, and saves changes to it only when asked',async()=>{
+  const create=vi.spyOn(api,'createView').mockImplementation(async(name,view)=>{
+    const made={id:'v',name,pinned:false,view}
+    data={...data,savedViews:[made]}
+    return {view:made}
+  })
+  const update=vi.spyOn(api,'updateView').mockResolvedValue({view:{} as SavedView})
+  const {rerender,unmount}=show()
+  refresh.mockImplementation(async()=>rerender(<View/>))
+  pick('Filter record type','project'); fireEvent.click(screen.getByRole('radio',{name:'Board'}))
+  fireEvent.click(button('Save as a view')); pick('Name of the view','Projects'); fireEvent.click(button('Save'))
+  await waitFor(()=>expect((screen.getByLabelText('Saved view') as HTMLSelectElement).value).toBe('v'))
+  expect(create).toHaveBeenCalledExactlyOnceWith('Projects',view({type:'project',mode:'Board'}))
+  expect(screen.queryByRole('button',{name:'Save changes'})).toBeNull()
+  pick('Filter record type','')
+  expect(update).not.toHaveBeenCalled()
+  fireEvent.click(button('Save changes')); await waitFor(()=>expect(update).toHaveBeenCalledWith('v',{view:view({mode:'Board'})}))
+  await waitFor(()=>expect((button('Show in the sidebar') as HTMLButtonElement).disabled).toBe(false))
+  fireEvent.click(button('Show in the sidebar')); await waitFor(()=>expect(update).toHaveBeenLastCalledWith('v',{pinned:true}))
+  unmount(); refresh.mockImplementation(async()=>{}); show('v')
+  expect(titles()).toEqual(['Title p'])
+  expect(screen.getByRole('radio',{name:'Board'}).getAttribute('aria-checked')).toBe('true')
+  const remove=vi.spyOn(api,'deleteView').mockResolvedValue({deleted:true})
+  fireEvent.click(button('Delete the view')); expect(remove).not.toHaveBeenCalled()
+  fireEvent.click(button('Delete')); await waitFor(()=>expect(titles()).toHaveLength(4))
+})
+
+it('shows everything again when the open view was deleted elsewhere',()=>{
+  const mine={id:'v',name:'Mine',pinned:true,view:view({mode:'Board',text:'nothing',tags:['x']})}
+  data={...data,savedViews:[mine]}
+  const {rerender}=show('v')
+  expect(titles()).toEqual([])
+  // A refresh in which it is still there changes nothing, also not what was typed.
+  pick('Search records','title b'); fireEvent.click(button(/^Filters/)); fireEvent.click(button('Clear all filters')); pick('Search records','title b')
+  data={...data,savedViews:[{...mine}]}; rerender(<View opened="v"/>)
+  expect(titles()).toEqual(['Title b'])
+  data={...data,savedViews:[]}; rerender(<View opened="v"/>)
+  expect(titles()).toHaveLength(4)
+  expect([(screen.getByLabelText('Saved view') as HTMLSelectElement).value,(screen.getByLabelText('Search records') as HTMLInputElement).value]).toEqual(['',''])
+  expect(screen.getByRole('radio',{name:'Board'}).getAttribute('aria-checked')).toBe('true')
+})
+
+it('moves a card by dragging or with the arrows, and leaves types and other drags alone',async()=>{
+  const update=vi.spyOn(api,'update').mockResolvedValue({record:data.records[0]})
+  show(); fireEvent.click(screen.getByRole('radio',{name:'Board'}))
+  const store=new Map<string,string>()
+  const dataTransfer={types:[] as string[],items:[],files:[],setData:(type:string,value:string)=>{store.set(type,value);dataTransfer.types.push(type)},getData:(type:string)=>store.get(type)??''}
+  const column=(name:string)=>screen.getByRole('region',{name})
+  fireEvent.drop(column('Done'),{dataTransfer}); expect(update).not.toHaveBeenCalled()
+  const card=screen.getByRole('button',{name:'Title b'}).closest('article')!
+  fireEvent.dragStart(card,{dataTransfer})
+  const over=createEvent.dragOver(column('Done'),{dataTransfer}); fireEvent(column('Done'),over)
+  expect(over.defaultPrevented).toBe(true); expect(column('Done').dataset.dragging).toBe('true')
+  // Onto another card of that column, whose own drop zone takes files.
+  fireEvent.drop(screen.getByRole('button',{name:'Title a'}).closest('article')!,{dataTransfer})
+  await waitFor(()=>expect(update).toHaveBeenCalledExactlyOnceWith('b',{status:'done'}))
+  await waitFor(()=>expect(card.draggable).toBe(true))
+  fireEvent.click(within(card).getByRole('button',{name:'Move to In Progress'})); await waitFor(()=>expect(update).toHaveBeenLastCalledWith('b',{status:'in_progress'}))
+  fireEvent.click(button('Filters')); pick('Board columns','priority')
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Title b'}).closest('article')!.draggable).toBe(true))
+  fireEvent.drop(column('High'),{dataTransfer}); await waitFor(()=>expect(update).toHaveBeenLastCalledWith('b',{priority:'high'}))
+  pick('Board columns','type')
+  expect(screen.getByRole('button',{name:'Title b'}).closest('article')!.draggable).toBe(false)
+  expect(screen.queryByRole('button',{name:/^Move to/})).toBeNull()
+})
+
+it('shows the first picture of a record in the gallery',async()=>{
+  const picture=vi.spyOn(api,'picture').mockResolvedValue({dataUrl:'data:image/png;base64,AAAA'})
+  const {container}=show(); fireEvent.click(screen.getByRole('radio',{name:'Gallery'}))
+  expect(screen.getByRole('list',{name:'Gallery'}).children).toHaveLength(4)
+  await waitFor(()=>expect(container.querySelectorAll('img')).toHaveLength(1))
+  expect(picture).toHaveBeenCalledExactlyOnceWith('pic',expect.any(AbortSignal))
+  fireEvent.error(container.querySelector('img')!); expect(container.querySelector('img')).toBeNull()
+  expect(screen.getAllByText('Picture not available')).toHaveLength(1)
+})
+
+it('links records from both sides, and does not lose what was typed',async()=>{
+  const link=vi.spyOn(api,'linkRecord').mockResolvedValue({record:data.records[0]})
+  show(); fireEvent.click(button('Title p'))
+  const links=()=>within(screen.getByRole('region',{name:'Linked records'}))
+  expect(links().getByRole('heading').textContent).toBe('Includes Records: 2 · 50% done · Next due Jan 2')
+  fireEvent.click(links().getByRole('button',{name:'Link a record'}))
+  expect(links().getAllByRole('button',{name:/Title/}).map(item=>item.textContent)).toContain('Title c Task')
+  fireEvent.click(links().getByRole('button',{name:'Title c Task'})); await waitFor(()=>expect(link).toHaveBeenCalledWith('c','p',true))
+  await waitFor(()=>expect((links().getByRole('button',{name:'Remove the link to Title a'}) as HTMLButtonElement).disabled).toBe(false))
+  fireEvent.click(links().getByRole('button',{name:'Remove the link to Title a'})); await waitFor(()=>expect(link).toHaveBeenLastCalledWith('a','p',false))
+  await waitFor(()=>expect((links().getByRole('button',{name:'Title a'}) as HTMLButtonElement).disabled).toBe(false))
+  fireEvent.click(links().getByRole('button',{name:'Title a'}))
+  expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('Title a')
+  expect(links().getByRole('heading').textContent).toBe('Part of')
+  fireEvent.click(links().getByRole('button',{name:'Link a record'})); fireEvent.click(links().getByRole('button',{name:'Title c Task'}))
+  await waitFor(()=>expect(link).toHaveBeenLastCalledWith('a','c',true))
+  fireEvent.change(screen.getByLabelText('Title'),{target:{value:'Typed'}})
+  expect((links().getByRole('button',{name:'Title p'}) as HTMLButtonElement).disabled).toBe(true)
+  expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('Typed')
+})
+
+it('asks for two pictures at a time, and not for one that was scrolled past',async()=>{
+  const answers:(()=>void)[]=[]
+  const picture=vi.spyOn(api,'picture').mockImplementation(()=>new Promise((resolve)=>{answers.push(()=>resolve({dataUrl:'data:image/png;base64,AAAA'}))}))
+  const thumbnail=createThumbnails(), stop=new AbortController(), more=new AbortController().signal
+  const one=thumbnail('1',more), two=thumbnail('2',more), three=thumbnail('3',stop.signal), four=thumbnail('4',more)
+  expect(picture.mock.calls.map(([id])=>id)).toEqual(['1','2'])
+  stop.abort(); answers[0](); await one
+  await expect(three).rejects.toThrow()
+  await waitFor(()=>expect(picture.mock.calls.map(([id])=>id)).toEqual(['1','2','4']))
+  answers[1](); answers[2](); expect(await Promise.all([two,four])).toHaveLength(2)
+})
+
+it('makes small copies by both sides without making any larger, and says so when a picture cannot be read',async()=>{
+  vi.spyOn(api,'picture').mockResolvedValue({dataUrl:'data:image/png;base64,AAAA'})
+  const sizes:number[][]=[], draw=vi.fn()
+  vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue({drawImage:draw} as never)
+  vi.spyOn(HTMLCanvasElement.prototype,'toDataURL').mockImplementation(function(this:HTMLCanvasElement){sizes.push([this.width,this.height]);return 'small'+sizes.length})
+  const dimensions=[[1280,320],[10,6400],[8,4]], close=vi.fn(), more=new AbortController().signal, thumbnail=createThumbnails()
+  vi.stubGlobal('createImageBitmap',vi.fn(async()=>{const [width,height]=dimensions.shift()??[];if(!width) throw new Error('Not a picture');return {width,height,close}}))
+  vi.stubGlobal('fetch',vi.fn(async()=>({blob:async()=>new Blob()})))
+  try {
+    for(const id of ['wide','tall','tiny']) await thumbnail(id,more)
+    expect(sizes).toEqual([[640,160],[1,640],[8,4]])
+    expect([await thumbnail('wide',more),close.mock.calls.length]).toEqual(['small1',3])
+    await expect(thumbnail('broken',more)).rejects.toThrow('Not a picture')
+    // Another gallery, such as one of another workspace, starts with none.
+    dimensions.push([4,4]); expect(await createThumbnails()('wide',more)).toBe('small4')
+  } finally {vi.unstubAllGlobals()}
+})

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { ChannelError, type ChannelChat, type ChannelConnector, type ChannelMessage } from "./channels.js";
+import { told } from "../texts.js";
 
 const READ_TIMEOUT_MS = 20_000;
 /** The server answers only after Messages has the message, which can take a while. */
@@ -22,12 +23,12 @@ export function bridgeUrl(value: string): string {
   try {
     url = new URL(value.trim());
   } catch {
-    throw new ChannelError("Enter the address of BlueBubbles Server, such as http://127.0.0.1:1234.", true);
+    throw told(ChannelError, "Enter the address of BlueBubbles Server, such as http://127.0.0.1:1234.", undefined, true);
   }
   if (url.protocol !== "https:" && !(url.protocol === "http:" && LOOPBACK.has(url.hostname))) {
-    throw new ChannelError("Use an address on this computer, or one that starts with https.", true);
+    throw told(ChannelError, "Use an address on this computer, or one that starts with https.", undefined, true);
   }
-  if (url.username || url.password || url.search || url.hash) throw new ChannelError("Enter the address alone, without a password or other parts.", true);
+  if (url.username || url.password || url.search || url.hash) throw told(ChannelError, "Enter the address alone, without a password or other parts.", undefined, true);
   return url.href.replace(/\/+$/, "");
 }
 
@@ -59,16 +60,16 @@ export class BlueBubbles implements ChannelConnector {
       data = ((await response.json()) as { data?: unknown } | null)?.data;
     } catch {
       // The cause is left out, because it can hold the address with the password.
-      throw new ChannelError(timeout.aborted ? "BlueBubbles Server did not answer in time." : "BlueBubbles Server cannot be reached. Check that it is running.");
+      throw told(ChannelError, timeout.aborted ? "BlueBubbles Server did not answer in time." : "BlueBubbles Server cannot be reached. Check that it is running.");
     }
-    if (response.status === 401) throw new ChannelError("BlueBubbles Server refused the password.", true);
-    if (!response.ok) throw new ChannelError(`BlueBubbles Server answered with error ${response.status}.`, response.status >= 400 && response.status < 500);
+    if (response.status === 401) throw told(ChannelError, "BlueBubbles Server refused the password.", undefined, true);
+    if (!response.ok) throw told(ChannelError, "BlueBubbles Server answered with error {status}.", { status: response.status }, response.status >= 400 && response.status < 500);
     return data as T;
   }
 
   private async list<T>(path: string, body: object, signal?: AbortSignal): Promise<T[]> {
     const data = await this.post<unknown>(path, body, READ_TIMEOUT_MS, signal);
-    if (!Array.isArray(data)) throw new ChannelError("This address does not answer like BlueBubbles Server.");
+    if (!Array.isArray(data)) throw told(ChannelError, "This address does not answer like BlueBubbles Server.");
     return data as T[];
   }
 

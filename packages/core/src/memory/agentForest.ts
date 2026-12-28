@@ -4,9 +4,11 @@ import { basename, join, resolve } from "node:path";
 import type {
   MemoryAdapter, MemoryAdapterStatus, MemoryLayer, MemorySearchHit, MemoryTimelineEntry,
 } from "../types.js";
+import { isDay, Newest } from "./newest.js";
+import { told } from "../texts.js";
 
 /** Runs `forest <args>` and resolves to the JSON it printed. Rejects when the forest refuses. */
-export type ForestRunner = (args: string[]) => Promise<unknown>;
+export type ForestRunner = (args: string[], signal?: AbortSignal) => Promise<unknown>;
 
 export interface AgentForestOptions {
   /**
@@ -25,6 +27,8 @@ const layers: Record<string, MemoryLayer> = {
 };
 const markers = ["forest.toml", ".forest", ...Object.keys(layers)];
 const revision = "managed-by-forest";
+/** For one list of the newest dates: pages in one answer of the forest, answers, and time for all of them. */
+const MOST = { pages: 1000, asks: 40, ms: 45_000 };
 const datedLine = /^\s*- (?:\[[^\]]*\] )?(\d{4}-\d{2}-\d{2})\b/;
 const anyDate = /\d{4}-\d{2}-\d{2}/;
 
@@ -41,11 +45,11 @@ export async function isAgentForest(rootDir: string): Promise<boolean> {
   return false;
 }
 
-function runForest(args: string[]): Promise<unknown> {
+function runForest(args: string[], signal?: AbortSignal): Promise<unknown> {
   return new Promise((done, fail) => {
-    execFile("forest", args, { timeout: 60_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (error, stdout) => {
+    execFile("forest", args, { timeout: 60_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true, signal }, (error, stdout) => {
       if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") {
-        fail(new Error("This is an Agent Memory Forest. Install agent-memory-forest so that `forest` is on PATH."));
+        fail(told(Error, "This is an Agent Memory Forest. Install agent-memory-forest so that `forest` is on PATH."));
         return;
       }
       try {
@@ -59,6 +63,8 @@ function runForest(args: string[]): Promise<unknown> {
     });
   });
 }
+
+const dayBefore = (day: string, days: number) => new Date(Date.parse(day + "T00:00:00Z") - days * 86_400_000).toISOString().slice(0, 10);
 
 function layerOf(path: string): MemoryLayer | undefined {
   return layers[path.split("/", 1)[0]!];
@@ -84,10 +90,10 @@ export class AgentForestAdapter implements MemoryAdapter {
     this.run = options.run ?? runForest;
   }
 
-  private async ask(command: string[], value: string, flags: string[] = []): Promise<Answer> {
+  private async ask(command: string[], value: string, flags: string[] = [], signal?: AbortSignal): Promise<Answer> {
     const reader = this.reader === undefined ? [] : ["--as=" + this.reader];
     // Everything after "--" is text, so a query cannot pass options such as --root.
-    const answer = await this.run([...command, "--json", "--root", this.rootDir, ...reader, ...flags, "--", value]);
+    const answer = await this.run([...command, "--json", "--root", this.rootDir, ...reader, ...flags, "--", value], signal);
     return answer as Answer;
   }
 
@@ -182,14 +188,67 @@ export class AgentForestAdapter implements MemoryAdapter {
   async timeline(options: Parameters<MemoryAdapter["timeline"]>[0] = {}): Promise<MemoryTimelineEntry[]> {
     const since = options.since?.slice(0, 10) ?? "1000-01-01";
     const until = options.until?.slice(0, 10) ?? "9999-12-30";
-    const { results } = await this.ask(["timeline", "query"], `${since}..${until}`, ["--limit", "100000"]);
-    const subject = options.subject?.toLowerCase();
+    if (!options.newest) {
+      const { entries } = await this.dated(since, until, 100_000, options.subject, options.signal);
+      return entries.sort((a, b) => a.date.localeCompare(b.date)).slice(0, Math.max(0, options.limit ?? Infinity));
+    }
+    return this.newest(since, until, options);
+  }
+
+  /**
+   * The forest gives its oldest pages first and says nothing about those over the limit. So this asks for a week, then for the
+   * two before it and so on, until there are enough. Days with as many pages as the limit are asked for again in halves, the
+   * newer one first. One such day alone cannot be split, so the answer may lack some of it.
+   */
+  private async newest(since: string, until: string, options: NonNullable<Parameters<MemoryAdapter["timeline"]>[0]>) {
+    const newest = new Newest(Math.max(0, options.limit ?? Infinity));
+    const late = AbortSignal.timeout(MOST.ms);
+    const signal = options.signal ? AbortSignal.any([options.signal, late]) : late;
+    const windows: [start: string, end: string][] = [];
+    let end = until, days = 7;
+    for (let asks = 0; !newest.full; asks++) {
+      if (!windows.length) {
+        if (end < since) break;
+        const first = dayBefore(end, days - 1);
+        windows.push([first > since ? first : since, end]);
+        end = dayBefore(windows[0]![0], 1);
+        days *= 2;
+      }
+      const [from, to] = windows.pop()!;
+      if (asks === MOST.asks) {
+        options.onIncomplete?.();
+        break;
+      }
+      let found;
+      try {
+        found = await this.dated(from, to, MOST.pages, options.subject, signal);
+      } catch (error) {
+        if (options.signal?.aborted) break;
+        if (!late.aborted) throw error;
+        options.onIncomplete?.();
+        break;
+      }
+      if (found.full && from < to) {
+        const middle = dayBefore(to, Math.ceil((Date.parse(to) - Date.parse(from)) / 86_400_000 / 2));
+        windows.push([from, middle], [dayBefore(middle, -1), to]);
+        continue;
+      }
+      if (found.full) options.onIncomplete?.();
+      for (const entry of found.entries) newest.add(entry);
+    }
+    return newest.list();
+  }
+
+  /** `full` when the forest gave as many pages as it was allowed to, so there can be more. */
+  private async dated(since: string, until: string, pages: number, about?: string, signal?: AbortSignal) {
+    const { results } = await this.ask(["timeline", "query"], `${since}..${until}`, ["--limit", String(pages)], signal);
+    const subject = about?.toLowerCase();
     const entries: MemoryTimelineEntry[] = [];
     for (const { path, sections } of results) {
       const layer = layerOf(path);
       if (!layer) continue;
       const add = (date: string, excerpt: string) => {
-        if (date < since || date > until) return;
+        if (date < since || date > until || !isDay(date)) return;
         if (subject && !`${path} ${excerpt}`.toLowerCase().includes(subject)) return;
         entries.push({ date, path, title: pageOf(path), layer, excerpt: excerpt.slice(0, 280) });
       };
@@ -201,14 +260,13 @@ export class AgentForestAdapter implements MemoryAdapter {
         if (date) add(date, text.replace(/^<!--.*?-->\s*/, "").trim());
       }
     }
-    return entries.sort((a, b) => a.date.localeCompare(b.date))
-      .slice(0, Math.max(0, options.limit ?? entries.length));
+    return { entries, full: results.length >= pages };
   }
 
   async listProposals() { return []; }
 
   private refuse(): Promise<never> {
-    return Promise.reject(new Error("A connected Agent Memory Forest is read-only in Solum. Its own agents write to it."));
+    return Promise.reject(told(Error, "A connected Agent Memory Forest is read-only in Solum. Its own agents write to it."));
   }
 
   proposeWrite() { return this.refuse(); }
@@ -217,6 +275,6 @@ export class AgentForestAdapter implements MemoryAdapter {
   rollback() { return this.refuse(); }
   importEntries() { return this.refuse(); }
   exportEntries(): Promise<never> {
-    return Promise.reject(new Error("Copying pages out of a connected Agent Memory Forest is not supported yet."));
+    return Promise.reject(told(Error, "Copying pages out of a connected Agent Memory Forest is not supported yet."));
   }
 }

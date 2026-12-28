@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { mkdir, readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { MemoryAdapter, MemoryLayer, MemorySystemKind } from "../types.js";
@@ -6,6 +7,7 @@ import { folders, MemoryForestAdapter, type MemoryAudit } from "./memoryForest.j
 import { LlmWikiAdapter } from "./llmWiki.js";
 import type { RetrievalOptions } from "./retrieval.js";
 import { openStore, PluginAdapter, readManifest, type MemoryStore } from "./plugin.js";
+import { told } from "../texts.js";
 
 function builtIn(kind: MemorySystemKind, rootDir: string, onAudit?: MemoryAudit): MemoryAdapter {
   switch (kind) {
@@ -16,7 +18,7 @@ function builtIn(kind: MemorySystemKind, rootDir: string, onAudit?: MemoryAudit)
 }
 
 const unreachable = (dir: string) =>
-  new Error(`The connected memory folder cannot be reached: ${dir}. Make it available again or connect another one.`);
+  told(Error, "The connected memory folder cannot be reached: {folder}. Make it available again or connect another one.", { folder: dir });
 
 /**
  * Stands in for a connected folder that cannot be reached. Reading falls back to the folder in the workspace. Everything
@@ -48,7 +50,9 @@ export class MemoryHub {
   private readonly adapters = new Map<MemorySystemKind, MemoryAdapter>();
   private readonly away = new Map<MemorySystemKind, string>();
   private readonly plugins = new Map<MemorySystemKind, string>();
+  private readonly instances = new Map<MemorySystemKind, string>();
   private selected: MemorySystemKind;
+  private count = 0;
   /** How to search one system. Asked before each search. Without it, a search goes by words alone. */
   retrieval?: (kind: MemorySystemKind) => RetrievalOptions & { limit: number };
 
@@ -68,7 +72,9 @@ export class MemoryHub {
 
   registerAdapter(adapter: MemoryAdapter) {
     this.adapters.set(adapter.kind, adapter);
+    this.instances.set(adapter.kind, randomUUID());
     this.away.delete(adapter.kind);
+    this.count++;
   }
 
   async init() {
@@ -85,12 +91,19 @@ export class MemoryHub {
     return adapter;
   }
 
+  /** Stands for one connection of a memory. After any new one it is another, also for the same folder. */
+  instance(kind: MemorySystemKind = this.activeKind) { return this.instances.get(kind)!; }
+
+  /** Goes up with every connection, switch and removal, so that equal numbers mean nothing has changed in between. */
+  get changes() { return this.count; }
+
   /** The built-in systems, then the plugins. */
   get kinds() { return [...this.adapters.keys()]; }
 
   switchSystem(kind: MemorySystemKind) {
     const adapter = this.getAdapter(kind);
     this.selected = kind;
+    this.count++;
     return adapter.status();
   }
 
@@ -136,10 +149,12 @@ export class MemoryHub {
   /** Its pages, proposals and revisions stay on disk. */
   removePlugin(kind: MemorySystemKind) {
     if (!isPluginKind(kind)) throw new Error("Only a memory plugin can be removed");
-    if (kind === this.activeKind) throw new Error("This memory is in use. Switch to another one first");
+    if (kind === this.activeKind) throw told(Error, "This memory is in use. Switch to another one first");
     this.adapters.delete(kind);
     this.away.delete(kind);
     this.plugins.delete(kind);
+    this.instances.delete(kind);
+    this.count++;
   }
 
   /** Uses a folder for one system without switching to it. Rejects before writing anything when the folder does not hold that system. */
@@ -157,19 +172,19 @@ export class MemoryHub {
   private async openExisting(kind: MemorySystemKind, rootDir: string, options: AgentForestOptions) {
     const names = await readdir(rootDir);
     if (await isAgentForest(rootDir)) {
-      if (kind !== "memory-forest") throw new Error("This folder is an Agent Memory Forest. Connect it as Memory Forest.");
+      if (kind !== "memory-forest") throw told(Error, "This folder is an Agent Memory Forest. Connect it as Memory Forest.");
       return new AgentForestAdapter(rootDir, options);
     }
     const expected: string[] = kind === "llm-wiki" ? ["index.md", "entities", "topics"] : Object.values(folders);
     // Initializing adds folders and pages, which must not happen in an unrelated folder.
     if (names.some((name) => name !== ".DS_Store") && !names.some((name) => expected.includes(name))) {
-      throw new Error("This folder holds other files and no " + kind + " pages: " + rootDir);
+      throw told(Error, "This folder holds other files and no {kind} pages: {folder}", { kind, folder: rootDir });
     }
     return builtIn(kind, rootDir, this.onAudit);
   }
 
   async migrate(fromKind: MemorySystemKind, toKind: MemorySystemKind, actor: string) {
-    if (fromKind === toKind) throw new Error("Choose a different destination memory system");
+    if (fromKind === toKind) throw told(Error, "Choose a different destination memory system");
     const source = this.getAdapter(fromKind);
     const destination = this.getAdapter(toKind);
     const { imported } = await destination.importEntries(await source.exportEntries(), actor);

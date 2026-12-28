@@ -95,7 +95,7 @@ it('asks about the list as it was read, and lets nothing be pressed while anothe
 
 it('moves a record to the trash, and says that it can come back',async()=>{
   const remove=vi.spyOn(api,'remove').mockResolvedValue({deleted:true})
-  render(<RecordForm record={record} close={close} refresh={refresh}/>)
+  render(<RecordForm record={record} flagDirectives records={[record]} open={()=>{}} close={close} refresh={refresh}/>)
   fireEvent.click(button('Delete record'))
   expect(screen.getByText(/to the trash\? You can restore it there\./)).toBeTruthy()
   fireEvent.click(button('Delete record'))
@@ -106,7 +106,7 @@ it('moves a record to the trash, and says that it can come back',async()=>{
 it('shows what a record was like before each change, and goes back there',async()=>{
   vi.spyOn(api,'recordHistory').mockResolvedValue({createdAt:at,changes:[change(9,'bookmark'),change(8,'edit',{status:'todo',dueAt:null}),change(5,'edit',{title:'Budgte'})]})
   const revert=vi.spyOn(api,'revertRecord').mockResolvedValue({record})
-  render(<RecordForm record={record} close={close} refresh={refresh}/>)
+  render(<RecordForm record={record} flagDirectives records={[record]} open={()=>{}} close={close} refresh={refresh}/>)
   fireEvent.click(button('History'))
   const entries=within(await screen.findByRole('list',{name:'History'})).getAllByRole('listitem')
   expect(entries.map(entry=>within(entry).queryAllByRole('button').length)).toEqual([0,1,1,0])

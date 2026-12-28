@@ -3,6 +3,7 @@ import { access, constants, mkdtemp, rm, stat, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import type { ModelProviderInfo } from "../types.js";
+import { reasonOf, told } from "../texts.js";
 
 export interface ModelRequest {
   /** Standing instructions. */
@@ -157,7 +158,7 @@ export interface CallOptions {
 
 async function runCli(id: string, provider: CliProvider, request: ModelRequest, signal: AbortSignal): Promise<ModelAnswer> {
   const path = await findExecutable(id);
-  if (!path) throw new ModelError(`The ${id} command was not found on PATH.`);
+  if (!path) throw told(ModelError, "The {command} command was not found on PATH.", { command: id });
   const cwd = await mkdtemp(join(tmpdir(), "solum-model-"));
   try {
     if (provider.systemFile) await writeFile(join(cwd, SYSTEM_FILE), request.system);
@@ -179,7 +180,8 @@ async function runCli(id: string, provider: CliProvider, request: ModelRequest, 
     });
     const answer = provider.parse(stdout);
     if (code === 0 && answer?.text.trim()) return answer;
-    throw new ModelError(stderr.trim() || (code === 0 ? "It returned no answer." : `It stopped with exit code ${code}.`));
+    if (stderr.trim()) throw new ModelError(stderr.trim());
+    throw code === 0 ? told(ModelError, "It returned no answer.") : told(ModelError, "It stopped with exit code {code}.", { code: String(code) });
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }
@@ -206,7 +208,8 @@ async function runOllama(model: string, { system, prompt }: ModelRequest, signal
   const body = parseJson(await response.text());
   const text = body?.message?.content;
   if (!response.ok || typeof text !== "string" || !text.trim()) {
-    throw new ModelError(typeof body?.error === "string" ? body.error : `It returned no answer (${response.status}).`);
+    throw typeof body?.error === "string" ? new ModelError(body.error)
+      : told(ModelError, "It returned no answer ({status}).", { status: response.status });
   }
   return {
     text,
@@ -227,7 +230,7 @@ export async function askModel(
   { signal, timeoutMs = 300_000 }: CallOptions = {},
 ): Promise<ModelAnswer> {
   const cli = Object.hasOwn(CLI_PROVIDERS, modelId) ? CLI_PROVIDERS[modelId]! : undefined;
-  if (!cli && !modelId.startsWith(OLLAMA_PREFIX)) throw new ModelError(`Solum cannot run the model "${modelId}".`);
+  if (!cli && !modelId.startsWith(OLLAMA_PREFIX)) throw told(ModelError, "Solum cannot run the model \"{model}\".", { model: modelId });
   const name = cli?.name ?? "Ollama";
   const timeout = AbortSignal.timeout(timeoutMs);
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
@@ -236,19 +239,34 @@ export async function askModel(
       ? await runCli(modelId, cli, request, combined)
       : await runOllama(modelId.slice(OLLAMA_PREFIX.length), request, combined);
   } catch (error) {
-    if (timeout.aborted) throw new ModelError(`${name} did not answer within ${Math.round(timeoutMs / 1000)} seconds.`, "timeout");
-    if (signal?.aborted) throw new ModelError(`${name} was stopped.`, "stopped");
+    if (timeout.aborted) throw told(ModelError, "{name} did not answer within {seconds} seconds.", { name, seconds: Math.round(timeoutMs / 1000) }, "timeout");
+    if (signal?.aborted) throw told(ModelError, "{name} was stopped.", { name }, "stopped");
     if (error instanceof ModelError) {
-      throw new ModelError(`${name}: ${error.message}`, LIMIT_REPORT.test(error.message) ? "limit" : "failed");
+      throw told(ModelError, "{name}: {reason}", { name, reason: reasonOf(error) }, LIMIT_REPORT.test(error.message) ? "limit" : "failed");
     }
-    if (!cli) throw new ModelError("Ollama is not running. Open it and try again.");
-    throw new ModelError(`${name} could not start: ${(error as Error).message}`);
+    if (!cli) throw told(ModelError, "Ollama is not running. Open it and try again.");
+    throw told(ModelError, "{name} could not start: {reason}", { name, reason: (error as Error).message });
   }
 }
 
 function ollamaElsewhere(): string | undefined {
   const { hostname } = ollamaUrl("/");
   return /^(localhost|127(\.\d+){3}|\[::1\])$/.test(hostname) ? undefined : `Runs on ${hostname}, not on this computer.`;
+}
+
+/** An inventory-only probe for doctor. Do not send texts, resolve arbitrary hosts, or follow redirects. */
+export async function checkLocalEmbeddingInventory(model: string): Promise<"local" | "remote-host" | "missing-or-remote" | "unavailable"> {
+  try {
+    const url = ollamaUrl("/api/tags");
+    if (ollamaElsewhere() || url.username || url.password || !["http:", "https:"].includes(url.protocol)) return "remote-host";
+    // Keep the diagnostic strictly loopback, even if a local resolver has overridden localhost.
+    if (url.hostname === "localhost") url.hostname = "127.0.0.1";
+    const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(1500) });
+    if (!response.ok) return "unavailable";
+    const { models } = await response.json() as { models?: Array<{ name: string; remote_host?: string }> };
+    const found = models?.find(({ name }) => name === model || name === `${model}:latest`);
+    return found && !found.remote_host ? "local" : "missing-or-remote";
+  } catch { return "unavailable"; }
 }
 
 /** Turns texts into vectors with a model in Ollama. Refuses one that runs anywhere else, because the texts are the user's notes. */
@@ -265,16 +283,18 @@ export async function embedOnDevice(model: string, texts: string[]): Promise<num
       });
       return parseJson(await response.text()) ?? {};
     } catch (error) {
-      if ((error as Error).name === "TimeoutError") throw new ModelError("Ollama did not answer within 60 seconds.", "timeout");
-      throw new ModelError("Ollama is not running. Open it and try again.");
+      if ((error as Error).name === "TimeoutError") throw told(ModelError, "Ollama did not answer within 60 seconds.", undefined, "timeout");
+      throw told(ModelError, "Ollama is not running. Open it and try again.");
     }
   };
   const known = ((await ask("/api/tags")).models as Json[] | undefined)?.find(({ name }) => name === model || name === `${model}:latest`);
-  if (!known) throw new ModelError(`Ollama has no model "${model}". Download it with: ollama pull ${model}`);
-  if (known.remote_host) throw new ModelError(`"${model}" runs on Ollama's servers, not on this computer.`);
+  if (!known) throw told(ModelError, "Ollama has no model \"{model}\". Download it with: ollama pull {model}", { model });
+  if (known.remote_host) throw told(ModelError, "\"{model}\" runs on Ollama's servers, not on this computer.", { model });
   const { embeddings, error } = await ask("/api/embed", { model, input: texts });
   if (!Array.isArray(embeddings) || embeddings.length !== texts.length) {
-    throw new ModelError(`Ollama: ${typeof error === "string" ? error : `"${model}" cannot compare texts.`}`);
+    throw told(ModelError, "{name}: {reason}", {
+      name: "Ollama", reason: typeof error === "string" ? error : { key: "\"{model}\" cannot compare texts.", params: { model } },
+    });
   }
   return embeddings as number[][];
 }
@@ -328,7 +348,7 @@ async function ollamaModels(): Promise<ModelProviderInfo[]> {
   });
 }
 
-export async function detectAvailableModels(): Promise<ModelProviderInfo[]> {
+export async function detectAvailableModels({ includeOllama = true }: { includeOllama?: boolean } = {}): Promise<ModelProviderInfo[]> {
   const commands = [
     ...Object.entries(CLI_PROVIDERS).map(([id, { name }]) => ({ id, name, supported: true })),
     ...Object.entries(UNSUPPORTED).map(([id, name]) => ({ id, name, supported: false })),
@@ -346,6 +366,6 @@ export async function detectAvailableModels(): Promise<ModelProviderInfo[]> {
     { id: "solum-local", name: "Solum Local", kind: "builtin", available: true,
       note: "Offline workspace search and live dashboards." },
     ...(await Promise.all(clis)),
-    ...(await ollamaModels()),
+    ...(includeOllama ? await ollamaModels() : []),
   ];
 }

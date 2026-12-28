@@ -9,7 +9,7 @@ Status: Authoritative v2
 flowchart TB
   subgraph UI["Solum Desktop Shell (Tauri v2 + React/Vite/Tailwind)"]
     Chat["Home Chat + Drag & Drop + Live Dashboard"]
-    OneDBView["One DB (Table / Calendar / Board / Dashboard)"]
+    OneDBView["One DB (Table / Board / Gallery / Calendar / Dashboard)"]
     MemUI["Memory Hub (Forest / LLM Wiki / Migrate)"]
     SchedUI["Unified Scheduler & Evals"]
     ConnUI["Connections (Channels / Grok Bot / Muse / Pickle / Reprise)"]
@@ -93,16 +93,32 @@ solum/
 - A bookmarked capture is never removed by age, and neither is one with a status other than inbox or archived. Each batch checks that in the same step as it removes, so a bookmark set meanwhile counts.
 - Removing a capture takes its files, its index entries and its saved search hits with it, and the space goes back to the disk. A file that cannot be removed is remembered and tried again. The page that an import made for it in memory stays, because pages follow the memory's own rules.
 
+### 3.3.0 Notes (`apps/desktop/src/components/NotesEditor.tsx`, `markdown/editing.ts`)
+- The notes of a record are Markdown in `body`, exactly as typed. There is no second format, so search, export and agents read the same text.
+- A record opens with its notes as they look, shown by the same component as answers in the chat. HTML stays text. Ticking a box changes that one line and is saved at once, unless the notes have changes that are not saved yet.
+- The form saves only the fields that were changed in it, and tells solumd what they were (`seen` in `PATCH /api/records/:id`). When one is something else by now, nothing is saved, and the user sees what is stored and chooses. The check and the write are one transaction.
+- `/` at the start of a line opens the menu of blocks. A menu, a shortcut or Enter in a list never acts while an input method makes a syllable.
+- A link to a record is `[title](solum://record/<id>)`. Outside of notes it stays text.
+- `properties` that are text, numbers, dates or yes and no have fields. Other values are shown and kept. Those of a capture cannot be changed, because imports find their captures by them.
+
+### 3.3.0 Links and views (`packages/core/src/db/recordLinks.ts`, `recordViews.ts`)
+- A record can be part of others, such as a task of a project. `record_links` holds this, and `partOf` of a record names them. It has one direction and no kinds, and a link that would close a circle is refused, over any number of records. A restore from the trash leaves out a link that would close one now. The other record shows its parts with a count, the share that is done and the next due date. These are computed from the records each time and are not stored.
+- The share that is done leaves out archived records, as on a dashboard. A record in the trash is not counted.
+- `saved_views` keeps how One DB shows records under a name: layout, filters, order and board columns. `recordViews.ts` checks and applies a view, in the app too, so a view means the same everywhere. A view that cannot be read, such as one of a newer version, is left out and not shown without some of its filters.
+- `GET /api/attachments/:id/image` gives a picture for the gallery, by what the file starts with: PNG, JPEG, GIF or WebP, up to 15 MB. An SVG is refused, because it can hold scripts. The gallery asks for two at a time, only near the screen, and keeps a small copy while it is open.
+
 ### 3.3.0 Trash and history (`packages/core/src/db/recordTrash.ts`)
 - Deleting a record moves it, with its attachments, bookmark and history, into one row of `trash`. It is no longer in `records`, so no list, search, dashboard or cleanup has to leave it out. Its files stay until it is removed for good.
 - Removing for good, one record or all of the trash, asks in the app first and is audited as `delete_record`. "Empty Trash" removes only what the list held when the user saw it.
 - `advanced.trashRetentionDays` empties old trash every night. It is 0 at first, which keeps everything. Captures in the trash follow `dataRetentionDays` as well, by when they were taken, with the same rule as in One DB: one that was bookmarked or in use when it was deleted is left to `trashRetentionDays`.
+- What a deleted record was part of, and what was part of it, waits in `trash_links`. When both records are in the trash, the link comes back with the later one.
 - `record_changes` keeps what the changed fields were before each change by the user, 200 per record. Going back to an earlier version is a change too. What an import does to its own captures is not noted, because that would keep every reading of a screen.
 
 ### 3.3.1 Settings (`packages/core/src/settings/settings.ts`)
 - Every setting has a type, a default and a check in one place. Each changed setting is a row of the `settings` table, named like `appearance.theme`. Reads go to the database, so a change applies at once in every process on the workspace.
 - `STAGED_SETTINGS` names the settings that nothing obeys yet. The daemon refuses to save them, and the UI should show them as not available. The change that makes a setting work takes it off the list.
 - A message goes to a model outside Solum only after the user picks that model or turns Auto on.
+- Auto stops asking a model when the monthly budget (in reported dollars) or the soft limit of that model (in tokens) is reached, until the reset day in Settings. Both are checked before each attempt, from what Solum has recorded. They are no hard cap and not the provider's quota: a request counts once it has finished, so a large one or several at once can go past them. What a provider does not report is estimated or missing, and a model that the user picks is always asked.
 - Outside agents (MCP) may change appearance only. Changes to privacy, trust or model settings are denied and audited.
 
 ### 3.3.2 System harness (`packages/core/src/models/harness.ts`)

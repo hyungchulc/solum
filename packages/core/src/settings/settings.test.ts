@@ -54,7 +54,7 @@ describe("settings", () => {
   it.each([
     [null], [[]], ["dark"], [{ appearance: null }], [{ appearance: { theme: "sepia" } }], [{ general: { language: "" } }],
     [{ models: { defaultProvider: " " } }], [{ models: { accessToken: "not-a-real-token" } }], [{ models: { taskOverrides: { other: "codex" } } }],
-    [{ models: { monthlyBudgetUsd: -1 } }], [{ models: { monthlyBudgetUsd: NaN } }], [{ advanced: { daemonPort: 47821.5 } }],
+    [{ models: { monthlyBudgetUsd: -1 } }], [{ models: { monthlyBudgetUsd: NaN } }], [{ advanced: { dataRetentionDays: 1.5 } }], [{ advanced: { daemonPort: 1 } }], [{ privacy: { gateStrictness: "off" } }],
     [{ connections: { captureIntervalSec: 0 } }], [{ connections: { repriseCaptureEnabled: "true" } }], [{ privacy: { excludeApps: "Notes" } }],
     [{ privacy: { excludeApps: [3] } }], [{ constructor: {} }], [JSON.parse('{"__proto__":{"theme":"dark"}}')],
   ])("refuses %j", (raw) => {
@@ -64,7 +64,7 @@ describe("settings", () => {
   });
 
   it("refuses the whole change when nothing obeys one of the settings yet", () => {
-    expect(() => updateSettings(db, { appearance: { theme: "dark" }, privacy: { gateStrictness: "standard" } })).toThrow("privacy.gateStrictness cannot be changed yet");
+    expect(() => updateSettings(db, { appearance: { theme: "dark" }, connections: { tailscaleBridgeEnabled: true } })).toThrow("connections.tailscaleBridgeEnabled cannot be changed yet");
     expect(getSettings(db)).toEqual(defaults);
     const all = settingPaths(defaults);
     expect([...STAGED_SETTINGS].filter((path) => !all.includes(path))).toEqual([]);
@@ -74,6 +74,14 @@ describe("settings", () => {
     const next = mergeSettings(defaults, { models: { taskOverrides: { coding: "claude" }, providerPriority: ["claude"], monthlyBudgetUsd: 12.5 } });
     expect(next.models).toMatchObject({ taskOverrides: { chat: "", coding: "claude" }, providerPriority: ["claude"], monthlyBudgetUsd: 12.5 });
     expect(defaults.models.taskOverrides.coding).toBe("");
+    updateSettings(db, { models: { tokenLimits: { claude: 5 } } });
+    updateSettings(db, { models: { tokenLimits: { codex: 7 }, reasoningEffort: "low" } });
+    expect(getSettings(db).models.tokenLimits).toEqual({ claude: 5, codex: 7 });
+    expect(resetSettings(db, "models").models.tokenLimits).toEqual({});
+    // One limit at a time, so that another window's stays. 0 takes it away.
+    const limits = mergeSettings(mergeSettings(defaults, { models: { tokenLimits: { claude: 5, codex: 7 } } }), { models: { tokenLimits: { claude: 0, grok: 1 } } });
+    expect(limits.models.tokenLimits).toEqual({ codex: 7, grok: 1 });
+    for (const tokenLimits of [{ claude: 1.5 }, { claude: -1 }, { claude: "5" }, { " ": 5 }, [5]]) expect(() => mergeSettings(defaults, { models: { tokenLimits } } as never)).toThrow(TypeError);
   });
 
   it("falls back to the default for a stored value this version does not know", () => {

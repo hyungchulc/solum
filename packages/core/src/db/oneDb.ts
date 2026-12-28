@@ -13,6 +13,7 @@ import type {
   RecordStatus,
   RecordType,
 } from "../types.js";
+import { LINKS_SCHEMA } from "./recordLinks.js";
 import { noteBookmark, noteEdit, TRASH_SCHEMA } from "./recordTrash.js";
 
 export interface OneDbOptions {
@@ -71,6 +72,7 @@ export interface AddAttachmentInput {
 
 export interface CreateDashboardInput {
   id?: string;
+  drawnBySolum?: true;
   title: string;
   description?: string;
   prompt?: string;
@@ -307,6 +309,30 @@ function buildWhere(filter: ListRecordsFilter): { where: string; params: SQLInpu
   return { where: clauses.length ? `WHERE ${clauses.join(" AND ")}` : "", params };
 }
 
+/** The columns of the fields that are given, as they are stored. */
+/** `record` is what was stored when the change was refused, so the user can look at exactly that. */
+export class StaleRecordError extends Error {
+  constructor(readonly record: OneDbRecord) {
+    super("Stale record: it was changed elsewhere since it was opened. Nothing was saved.");
+  }
+}
+
+function columnsOf(patch: UpdateRecordInput): [string, SQLInputValue][] {
+  const columns: [string, SQLInputValue | undefined][] = [
+    ["type", patch.type],
+    ["title", patch.title],
+    ["body", patch.body],
+    ["status", patch.status],
+    ["priority", patch.priority],
+    ["due_at", patch.dueAt],
+    ["start_at", patch.startAt],
+    ["end_at", patch.endAt],
+    ["tags", patch.tags && JSON.stringify(patch.tags)],
+    ["properties", patch.properties && JSON.stringify(patch.properties)],
+  ];
+  return columns.filter((entry): entry is [string, SQLInputValue] => entry[1] !== undefined);
+}
+
 function limitParam(limit: number | undefined): number {
   // SQLite treats a negative LIMIT as unlimited.
   return limit === undefined ? -1 : Math.max(0, Math.floor(limit));
@@ -327,6 +353,7 @@ function toAttachment(row: Row): AttachmentMeta {
 function toDashboard(row: Row): LiveDashboardSpec {
   return {
     id: row.id as string,
+    ...(row.drawn_by_solum === 1 && { drawnBySolum: true as const }),
     title: row.title as string,
     description: row.description as string,
     ...(row.prompt !== null && { prompt: row.prompt as string }),
@@ -356,7 +383,8 @@ export class OneDb {
       // The timeout comes first: switching to WAL needs a lock that another starting process may hold.
       "PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
     );
-    this.sqlite.exec(SCHEMA + TRASH_SCHEMA);
+    this.sqlite.exec(SCHEMA + TRASH_SCHEMA + LINKS_SCHEMA);
+    addColumn(this, "dashboards", "drawn_by_solum", "INTEGER");
   }
 
   close(): void {
@@ -407,30 +435,37 @@ export class OneDb {
     return this.hydrate(rows);
   }
 
+  /**
+   * Changes a record only when these fields still are what the caller has seen. Otherwise it fails, and nothing is written.
+   * `seen` has every field of the patch, and can have more. A field without it could be overwritten unseen, so that fails too.
+   * For a form that was open while something else could change the record.
+   */
+  updateRecordIf(id: string, seen: UpdateRecordInput, patch: UpdateRecordInput, actor: string): OneDbRecord | null {
+    return this.transaction(() => {
+      const row = this.sqlite.prepare("SELECT * FROM records WHERE id = ?").get(id);
+      if (!row) return null;
+      const set = columnsOf(patch), was = new Map(columnsOf(seen));
+      if (set.some(([name]) => !was.has(name))) throw new Error("seen must hold what each changed field was.");
+      if ([...was].some(([name, value]) => row[name] !== value)) throw new StaleRecordError(this.getRecord(id)!);
+      noteEdit(this.sqlite, id, actor, set);
+      this.write(id, set);
+      return this.getRecord(id);
+    });
+  }
+
+  private write(id: string, set: [string, SQLInputValue][]): void {
+    const all: [string, SQLInputValue][] = [...set, ["updated_at", new Date().toISOString()]];
+    this.sqlite.prepare(`UPDATE records SET ${all.map(([name]) => `${name} = ?`).join(", ")} WHERE id = ?`).run(...all.map(([, value]) => value), id);
+  }
+
   /** With an `actor`, the history of the record keeps what it was like before. Solum's own upkeep, such as an import that goes on, names none. */
   updateRecord(id: string, patch: UpdateRecordInput, actor?: string): OneDbRecord | null {
-    const columns: [string, SQLInputValue | undefined][] = [
-      ["type", patch.type],
-      ["title", patch.title],
-      ["body", patch.body],
-      ["status", patch.status],
-      ["priority", patch.priority],
-      ["due_at", patch.dueAt],
-      ["start_at", patch.startAt],
-      ["end_at", patch.endAt],
-      ["tags", patch.tags && JSON.stringify(patch.tags)],
-      ["properties", patch.properties && JSON.stringify(patch.properties)],
-      ["updated_at", new Date().toISOString()],
-    ];
-    const set = columns.filter((entry): entry is [string, SQLInputValue] => entry[1] !== undefined);
-    const write = () => this.sqlite
-      .prepare(`UPDATE records SET ${set.map(([name]) => `${name} = ?`).join(", ")} WHERE id = ?`)
-      .run(...set.map(([, value]) => value), id);
-    if (actor === undefined) write();
+    const set = columnsOf(patch);
+    if (actor === undefined) this.write(id, set);
     else {
       this.transaction(() => {
         noteEdit(this.sqlite, id, actor, set);
-        write();
+        this.write(id, set);
       });
     }
     return this.getRecord(id);
@@ -538,10 +573,10 @@ export class OneDb {
     const id = input.id ?? randomUUID();
     this.sqlite
       .prepare(
-        `INSERT INTO dashboards (id, title, description, prompt, widgets, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO dashboards (id, title, description, prompt, widgets, created_at, updated_at, drawn_by_solum)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(id, input.title, input.description ?? "", input.prompt ?? null, JSON.stringify(input.widgets), now, now);
+      .run(id, input.title, input.description ?? "", input.prompt ?? null, JSON.stringify(input.widgets), now, now, input.drawnBySolum ? 1 : 0);
     return this.getDashboard(id)!;
   }
 
@@ -794,6 +829,9 @@ export class OneDb {
     const bookmarks = new Map(this.sqlite
       .prepare("SELECT record_id, created_at FROM bookmarks WHERE record_id IN (SELECT value FROM json_each(?))")
       .all(ids).map((row) => [row.record_id as string, row.created_at as string]));
+    const partOf = new Map<string, string[]>();
+    const links = this.sqlite.prepare("SELECT part_id, whole_id FROM record_links WHERE part_id IN (SELECT value FROM json_each(?)) ORDER BY created_at, whole_id");
+    for (const row of links.all(ids)) partOf.set(row.part_id as string, [...(partOf.get(row.part_id as string) ?? []), row.whole_id as string]);
     const byRecord = new Map<string, AttachmentMeta[]>();
     const attachmentRows = this.sqlite
       .prepare("SELECT * FROM attachments WHERE record_id IN (SELECT value FROM json_each(?)) ORDER BY rowid")
@@ -813,6 +851,7 @@ export class OneDb {
       ...(row.start_at !== null && { startAt: row.start_at as string }),
       ...(row.end_at !== null && { endAt: row.end_at as string }),
       ...(bookmarks.has(row.id as string) && { bookmarkedAt: bookmarks.get(row.id as string)! }),
+      ...(partOf.has(row.id as string) && { partOf: partOf.get(row.id as string)! }),
       tags: JSON.parse(row.tags as string) as string[],
       properties: JSON.parse(row.properties as string) as Record<string, unknown>,
       provenance: row.provenance as ProvenanceTag,

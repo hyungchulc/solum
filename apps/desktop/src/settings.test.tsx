@@ -13,13 +13,13 @@ let stored: SolumSettings
 function fixture(): Bootstrap {
   return {
     settings: structuredClone(stored), workspaceDir: '/workspace/solum', databaseRights: 'private', nextRuns: {}, schedulerTimeZone: 'UTC',
-    budget: {limitUsd:0,spentUsd:0,callsWithoutCost:0,since:'2026-12-01T00:00:00Z',resetsAt:'2027-01-01T00:00:00Z',warning:false,usedUp:false},
+    budget: {limitUsd:0,spentUsd:0,callsWithoutCost:0,since:'2026-12-01T00:00:00Z',resetsAt:'2027-01-01T00:00:00Z',warning:false,usedUp:false,models:[]},
     models: [
       {id:'codex',name:'Codex',kind:'cli',command:'codex',available:true,note:'Detected'},
       {id:'claude',name:'Claude',kind:'cli',command:'claude',available:false,note:'Command unavailable on PATH.'},
       {id:'ollama/small',name:'Small',kind:'local',command:'ollama',available:true,note:'On this computer'},
       {id:'auto',name:'Auto',kind:'builtin',available:true,note:'Picks for each message'},
-    ], records:[],dashboards:[],evaluatedDashboards:[],activeMemorySystem:'memory-forest',memoryStatuses:[{kind:'memory-forest',rootDir:'/f',fileCount:1,pendingProposals:0,currentRevision:'1'},{kind:'llm-wiki',rootDir:'/w',fileCount:1,pendingProposals:0,currentRevision:'1'},{kind:'custom:notes',rootDir:'/n',fileCount:1,pendingProposals:0,currentRevision:'1'}],memoryProposals:[],
+    ], savedViews: [], records:[],dashboards:[],evaluatedDashboards:[],activeMemorySystem:'memory-forest',memoryStatuses:[{kind:'memory-forest',rootDir:'/f',fileCount:1,pendingProposals:0,currentRevision:'1'},{kind:'llm-wiki',rootDir:'/w',fileCount:1,pendingProposals:0,currentRevision:'1'},{kind:'custom:notes',rootDir:'/n',fileCount:1,pendingProposals:0,currentRevision:'1'}],memoryProposals:[],
     jobs:[],runs:[],overlaps:[],channels:[{id:'slack',name:'Slack',protocol:'api',available:false,configured:false,enabled:false,docsUrl:''}],agentServices:[],
     grokBotMcpConfig:{mcpServers:{solum:{type:'http',url:'http://localhost:47821/mcp'}}},
     exclusionRules:{excludeApps:[],excludeNotifications:{apps:[],keywords:[]}},audit:[],
@@ -41,7 +41,7 @@ beforeEach(() => {
   })
 })
 afterEach(()=>{cleanup();vi.restoreAllMocks()})
-const saved=()=>waitFor(()=>expect(document.querySelector('.settings-footer [role="status"]')?.textContent).toMatch(/Saved|저장됨/))
+const saved=()=>waitFor(()=>expect(document.querySelector('.settings-footer [role="status"]')?.textContent).toMatch(/Saved|저장됨|保存しました/))
 const modal=(tab:SettingsSection='general')=>render(<SettingsModal data={fixture()} initialTab={tab} close={vi.fn()} onSettings={vi.fn()}/>)
 const select=(name:string,value:string)=>fireEvent.change(screen.getByRole('combobox',{name}),{target:{value}})
 const tab=(name:string)=>fireEvent.click(screen.getByRole('tab',{name}))
@@ -94,13 +94,14 @@ describe('Settings window integration',()=>{
     expect(stored.appearance).toMatchObject({theme:'dark',accent:'purple',density:'compact',reducedMotion:true})
     expect(localStorage.getItem('solum.density')).toBe('compact')
   })
-  it('switches English and Korean live across settings and navigation',async()=>{
+  it('switches English, Korean and Japanese live across settings and navigation',async()=>{
     render(<App/>);await screen.findByRole('heading',{name:'Home'})
     fireEvent.keyDown(window,{key:',',metaKey:true});select('Language','ko')
     expect(document.documentElement.lang).toBe('ko');expect(document.documentElement.dir).toBe('ltr')
     await saved();expect(screen.getByRole('tab',{name:'일반'})).toBeTruthy()
     expect(within(screen.getByRole('navigation')).getByRole('button',{name:'홈'})).toBeTruthy()
-    select('언어','en');await saved();expect(screen.getByRole('tab',{name:'General'})).toBeTruthy()
+    select('언어','ja');await saved();expect(document.documentElement.lang).toBe('ja');expect(stored.general.language).toBe('ja');expect(screen.getByRole('tab',{name:'一般'})).toBeTruthy()
+    select('言語','en');await saved();expect(screen.getByRole('tab',{name:'General'})).toBeTruthy()
     expect(localStorage.getItem('solum.language')).toBe('en')
   })
   it('sets the routing, the default model, the order and the model for a task',async()=>{
@@ -115,6 +116,15 @@ describe('Settings window integration',()=>{
     expect(stored.models).toMatchObject({routingMode:'auto',defaultProvider:'codex',taskOverrides:{coding:'ollama/small'}})
     expect(stored.models.providerPriority[0]).toBe('claude')
   })
+  it('sets a monthly limit of tokens for one model, and shows one of a model that is gone until it is taken away',async()=>{
+    stored.models.tokenLimits={grok:500};modal('models')
+    const limits=()=>screen.getAllByRole('spinbutton',{name:/^Soft limit for/}).map(input=>[input.getAttribute('aria-label'),(input as HTMLInputElement).value])
+    expect(limits()).toEqual([['Soft limit for Codex, in tokens a month','0'],['Soft limit for grok, in tokens a month','500']])
+    const set=(name:string,value:string)=>{const input=screen.getByRole('spinbutton',{name});fireEvent.change(input,{target:{value}});fireEvent.blur(input)}
+    set('Soft limit for Codex, in tokens a month','200000');await saved();expect(stored.models.tokenLimits).toEqual({codex:200000,grok:500})
+    set('Soft limit for grok, in tokens a month','0');await saved();expect(stored.models.tokenLimits).toEqual({codex:200000})
+    expect(limits()).toEqual([['Soft limit for Codex, in tokens a month','200000']])
+  })
   it('asks a command about its sign-in only when told to',async()=>{
     const signIn=vi.spyOn(api,'signIn').mockResolvedValue({signedIn:false,note:'Run "codex" in a terminal and sign in there.'})
     modal('models')
@@ -124,6 +134,11 @@ describe('Settings window integration',()=>{
     expect(await screen.findByText('Not signed in')).toBeTruthy()
     expect(screen.getByText(/in a terminal/)).toBeTruthy()
     expect(signIn).toHaveBeenCalledExactlyOnceWith('codex')
+    // solumd starts a program only for a request with this header, which another website cannot send.
+    signIn.mockRestore()
+    const send=vi.fn(async()=>new Response('{"signedIn":true}')); vi.stubGlobal('fetch',send)
+    try {await api.signIn('codex')} finally {vi.unstubAllGlobals()}
+    expect(send).toHaveBeenCalledExactlyOnceWith('/api/models/codex/sign-in',expect.objectContaining({method:'GET',headers:{'X-Solum-Request':'1'}}))
   })
   it('disables exactly the settings that solumd refuses',()=>{
     modal()

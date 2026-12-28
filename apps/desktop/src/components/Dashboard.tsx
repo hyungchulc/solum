@@ -1,7 +1,9 @@
 import { ChevronRight, Folder, FileText, LayoutDashboard } from 'lucide-react'
 import { useState } from 'react'
 import type { EvaluatedDashboard, OneDbRecord } from '../api'
-import { useI18n } from '../i18n'
+import { intlLocale, useI18n, type SupportedLocale } from '../i18n'
+import { said } from '../i18n/said'
+import { DASHBOARD_TEXTS } from '../../../../packages/core/src/texts'
 import { colors, dateOf, EmptyState, MetricWidget, shortDate, statuses } from './ui'
 
 type RecordSelection = (record:OneDbRecord)=>void
@@ -22,18 +24,22 @@ function RecordRow({record,onSelect}:{record:OneDbRecord;onSelect?:RecordSelecti
   </details>
 }
 
+/** Solum's own titles. The user's and an agent's stay as they are, whatever they say. */
+const titlesOf = (board:EvaluatedDashboard,locale:SupportedLocale) => (title:string) => board.dashboard.drawnBySolum?said(title,DASHBOARD_TEXTS,locale):title
+
 export function Dashboard({board,records,onRecordSelect}:{board:EvaluatedDashboard; records:OneDbRecord[];onRecordSelect?:RecordSelection}) {
   const {t,locale} = useI18n()
+  const titled=titlesOf(board,locale)
   const kpis=board.widgets.filter(w=>w.kind==='kpi')
   return <div className="widgets">
     {!!kpis.length && <div className="dashboard-metrics">
-      {kpis.map(w=><MetricWidget key={w.id} label={w.title} value={<>{w.value}{w.metric==='completed_pct'?'%':''}</>}/>) }
+      {kpis.map(w=><MetricWidget key={w.id} label={titled(w.title)} value={<>{w.value}{w.metric==='completed_pct'?'%':''}</>}/>) }
     </div>}
     {board.widgets.map(w=>{
       if(w.kind==='kpi') return null
       if(w.kind==='status_bar') {
         const segments=w.segments.filter(s=>s.count).reverse()
-        return <section key={w.id}><h3>{w.title}</h3>
+        return <section key={w.id}><h3>{titled(w.title)}</h3>
           {w.total===0?<p className="muted">{t('No matching records')}</p>:<>
             <div className="flex h-2 overflow-hidden rounded-full my-4" role="img" aria-label={segments.map(s=>t(statuses[s.status])+': '+s.percent+'%').join(', ')}>
               {segments.map(s=><span key={s.status} title={t(statuses[s.status])+' · '+s.percent+'%'} style={{flex:s.count,backgroundColor:colors[s.status]}}/>)}
@@ -45,7 +51,7 @@ export function Dashboard({board,records,onRecordSelect}:{board:EvaluatedDashboa
         </section>
       }
       return <section key={w.id}>
-        <h3>{w.title}</h3>
+        <h3>{titled(w.title)}</h3>
         {!w.total && <p className="muted">{t('No matching records')}</p>}
         {w.kind==='record_list'?<div className="grid gap-2">{w.records.map(r=><RecordRow record={r} key={r.id} onSelect={onRecordSelect}/>)}</div>:
           <div className="divide-y">{w.items.map(item=>{
@@ -55,7 +61,7 @@ export function Dashboard({board,records,onRecordSelect}:{board:EvaluatedDashboa
             const end=record?.endAt
             return <div key={item.recordId} className="flex gap-3 items-center py-2.5 first:pt-0" title={shortDate(item.at,locale)}>
               <div className="rounded-lg w-11 py-1 text-center bg-accent-soft shrink-0 text-[11px] font-medium">
-                {at.toLocaleDateString(locale==='ko'?'ko-KR':'en-US',{weekday:'short'})}<div className="text-base font-semibold leading-5">{at.getDate()}</div>
+                {at.toLocaleDateString(intlLocale(locale),{weekday:'short'})}<div className="text-base font-semibold leading-5">{at.getDate()}</div>
               </div>
               <div className="min-w-0">{onRecordSelect&&record?<button className="font-medium text-left break-words hover:text-accent" onClick={()=>onRecordSelect(record)}>{item.title}</button>:<div className="font-medium break-words">{item.title}</div>}
                 <div className="muted">{item.at.length===10?shortDate(item.at,locale):time(at)+(end?' – '+time(dateOf(end)):'')}</div>
@@ -68,13 +74,13 @@ export function Dashboard({board,records,onRecordSelect}:{board:EvaluatedDashboa
 }
 
 export function DashboardPicker({boards,records,initialId,onRecordSelect}:{boards:EvaluatedDashboard[];records:OneDbRecord[];initialId?:string;onRecordSelect?:RecordSelection}) {
-  const {t} = useI18n()
+  const {t,locale} = useI18n()
   const [selected,setSelected]=useState(initialId)
   const current=boards.find(b=>b.dashboard.id===selected)??boards[0]
   if(!current) return <EmptyState icon={<LayoutDashboard/>} title={t('Your day, at a glance')} description={t('Ask Solum to build a dashboard. It will stay here as you work.')}/>
   return <>
     <select className="field mb-4" aria-label={t('Live dashboard')} value={current.dashboard.id} onChange={e=>setSelected(e.target.value)}>
-      {boards.map(b=><option key={b.dashboard.id} value={b.dashboard.id}>{b.dashboard.title}</option>)}
+      {boards.map(b=><option key={b.dashboard.id} value={b.dashboard.id}>{titlesOf(b,locale)(b.dashboard.title)}</option>)}
     </select>
     <Dashboard board={current} records={records} onRecordSelect={onRecordSelect}/>
   </>

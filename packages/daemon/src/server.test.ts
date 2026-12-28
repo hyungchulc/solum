@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, truncate, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -36,8 +36,12 @@ async function call(method: string, route: string, body?: unknown, headers: Reco
   return { status: response.status, headers: response.headers, data: text ? JSON.parse(text) : undefined };
 }
 
-async function ok(method: string, route: string, body?: unknown) {
-  const { status, data } = await call(method, route, body);
+/** For a GET that can start programs. */
+const ASKED = { "X-Solum-Request": "1" };
+const ask = (route: string) => ok("GET", route, undefined, ASKED);
+
+async function ok(method: string, route: string, body?: unknown, headers?: Record<string, string>) {
+  const { status, data } = await call(method, route, body, headers);
   expect(status, JSON.stringify(data)).toBe(200);
   return data;
 }
@@ -52,7 +56,7 @@ describe("server basics", () => {
     expect(Object.keys(data).sort()).toEqual([
       "activeMemorySystem", "agentServices", "audit", "budget", "channels", "dashboards", "databaseRights", "evaluatedDashboards",
       "exclusionRules", "grokBotMcpConfig", "jobs", "memoryProposals", "memoryStatuses", "models", "nextRuns",
-      "overlaps", "records", "repriseStatus", "runs", "schedulerTimeZone", "settings", "workspaceDir",
+      "overlaps", "records", "repriseStatus", "runs", "savedViews", "schedulerTimeZone", "settings", "workspaceDir",
     ]);
     expect(data.records.length).toBeGreaterThan(0);
     expect(data.evaluatedDashboards).toHaveLength(data.dashboards.length);
@@ -60,6 +64,73 @@ describe("server basics", () => {
     expect(data.memoryStatuses).toHaveLength(2);
     expect(ctx.port).toBeGreaterThan(0);
     expect(data.grokBotMcpConfig.mcpServers.solum.url).toBe(`http://127.0.0.1:${ctx.port}/mcp`);
+  });
+
+  it("returns a redacted manual doctor report about the running daemon, without creating records or exposing paths", async () => {
+    const bin = path.join(workspaceDir, "fixture-bin"); await mkdir(bin);
+    vi.stubEnv("PATH", bin); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
+    try {
+      const before = ctx.db.listRecords().length;
+      const started = path.join(workspaceDir, "doctor-started");
+      await writeFile(path.join(bin, "codex"), `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(started)}, "x");`, { mode: 0o755 });
+      const asked = ASKED;
+      expect((await call("GET", "/api/doctor")).status).toBe(403);
+      expect((await call("GET", "/api/doctor", undefined, { Origin: "https://untrusted.example", ...asked })).status).toBe(403);
+      expect(await readFile(started, "utf8").catch(() => "")).toBe("");
+      const response = await call("GET", "/api/doctor?full=true", undefined, asked);
+      expect(response.status).toBe(200);
+      expect(await readFile(started, "utf8")).toBe("x");
+      const report = response.data.report;
+      expect(report.version).toBe(1);
+      expect(report.checks.find((check: {id:string})=>check.id==="port")).toMatchObject({status:"pass",message:"This Solum daemon is responding on the loopback port."});
+      expect(report.checks.find((check: {id:string})=>check.id==="memory.runtime")).toMatchObject({status:"pass"});
+      expect(JSON.stringify(report)).not.toContain(workspaceDir);
+      expect(report).not.toHaveProperty("workspace");
+      expect(ctx.db.listRecords()).toHaveLength(before);
+      expect((await call("GET","/api/doctor",undefined,{Origin:"https://untrusted.example"})).status).toBe(403);
+      await ctx.memoryHub.markUnavailable("memory-forest", "/synthetic-gone");
+      const blockedResponse=await call("GET","/api/doctor",undefined,asked);
+      expect(blockedResponse.status).toBe(200);
+      const blocked=blockedResponse.data.report;
+      expect(blocked.checks.find((check: {id:string})=>check.id==="memory.runtime")).toMatchObject({status:"fail"});
+      expect(JSON.stringify(blocked)).not.toContain("synthetic-gone");
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it("starts a program for a GET only when the request says so itself, and refuses other websites without an Origin", async () => {
+    const bin = path.join(workspaceDir, "fixture-bin"), started = path.join(workspaceDir, "started");
+    await mkdir(bin);
+    await writeFile(path.join(bin, "codex"), `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(started)}, "x");`, { mode: 0o755 });
+    vi.stubEnv("PATH", bin);
+    // `fetch` does not let a program set these headers.
+    const get = (route: string, headers: http.OutgoingHttpHeaders) => new Promise((resolve, reject) => {
+      http.get({ host: "127.0.0.1", port: ctx.port, path: route, headers }, (res) => {
+        res.resume();
+        resolve(res.statusCode);
+      }).on("error", reject);
+    });
+    const starts = async () => (await readFile(started, "utf8").catch(() => "")).length;
+    const signIn = "/api/models/codex/sign-in", asked = { "X-Solum-Request": "1" };
+    try {
+      // A picture, a link or a no-cors request has no Origin. The browser tells where it comes from.
+      for (const site of ["cross-site", "same-site"]) {
+        expect(await get("/health", { "Sec-Fetch-Site": site })).toBe(403);
+        expect(await get(signIn, { "Sec-Fetch-Site": site, ...asked })).toBe(403);
+      }
+      // Its own page, an address typed by the user, and the app, for which the server is another site.
+      for (const headers of [{ "Sec-Fetch-Site": "same-origin" }, { "Sec-Fetch-Site": "none" }, { "Sec-Fetch-Site": "cross-site", Origin: "tauri://localhost" }, {}]) {
+        expect(await get("/health", headers)).toBe(200);
+        // An old browser tells nothing at all, like a script.
+        expect(await get(signIn, headers)).toBe(403);
+      }
+      expect(await get(signIn, { Origin: "https://evil.example", ...asked })).toBe(403);
+      expect((await call("OPTIONS", signIn, undefined, { Origin: "https://evil.example" })).status).toBe(403);
+      expect((await call("OPTIONS", signIn, undefined, { Origin: "tauri://localhost" })).headers.get("access-control-allow-headers")).toContain("X-Solum-Request");
+      expect(await starts()).toBe(0);
+      expect(await get(signIn, { "Sec-Fetch-Site": "cross-site", Origin: "tauri://localhost", ...asked })).toBe(200);
+      expect(await get(signIn, asked)).toBe(200);
+      expect(await starts()).toBe(2);
+    } finally { vi.unstubAllEnvs(); }
   });
 
   it("allows the app and its own page, and rejects other websites and hosts", async () => {
@@ -125,8 +196,8 @@ describe("server basics", () => {
     expect((await call("POST", "/api/records", "{broken")).status).toBe(400);
     expect((await call("POST", "/api/records", { type: "bogus", title: "x" })).status).toBe(400);
     expect((await call("DELETE", "/api/records/missing")).status).toBe(404);
-    expect((await call("GET", "/api/memory/read?path=02-ltm/missing.md")).status).toBe(404);
-    expect((await call("GET", "/api/memory/read?path=../solum.db")).status).toBe(400);
+    expect((await call("GET", "/api/memory/read?path=02-ltm/missing.md", undefined, ASKED)).status).toBe(404);
+    expect((await call("GET", "/api/memory/read?path=../solum.db", undefined, ASKED)).status).toBe(400);
     expect((await call("POST", "/api/memory/connect", { kind: "llm-wiki", dirPath: "relative" })).status).toBe(400);
   });
 });
@@ -149,6 +220,58 @@ describe("records, uploads and dashboards", () => {
     expect(ctx.db.listAudit()[0]).toMatchObject({
       action: "delete_record", target: record.id, allowed: true, provenance: "user_direct", actor: "desktop_ui",
     });
+  });
+
+  it("links records, keeps views with a name, and shows attached pictures only", async () => {
+    const create = async (title: string) => (await ok("POST", "/api/records", { type: "task", title })).record.id as string;
+    const [part, whole] = [await create("part"), await create("whole")];
+    expect((await ok("PUT", `/api/records/${part}/part-of/${whole}`)).record.partOf).toEqual([whole]);
+    expect((await ok("GET", "/api/bootstrap")).records.find((record: { id: string }) => record.id === part).partOf).toEqual([whole]);
+    expect([await call("PUT", `/api/records/${whole}/part-of/${part}`), await call("PUT", `/api/records/${part}/part-of/gone`)].map(({ status }) => status)).toEqual([400, 404]);
+    expect((await ok("DELETE", `/api/records/${part}/part-of/${whole}`)).record).not.toHaveProperty("partOf");
+
+    const { view } = await ok("POST", "/api/views", { name: "Mine", view: { mode: "Board", type: "task" }, pinned: true });
+    expect(view).toMatchObject({ name: "Mine", pinned: true, view: { mode: "Board", type: "task", status: "" } });
+    expect((await ok("PATCH", `/api/views/${view.id}`, { pinned: false })).view).toEqual({ ...view, pinned: false });
+    expect((await ok("GET", "/api/bootstrap")).savedViews).toHaveLength(1);
+    expect((await call("POST", "/api/views", { name: "Bad", view: { mode: "x" } })).status).toBe(400);
+    await ok("DELETE", `/api/views/${view.id}`);
+    expect([await call("DELETE", `/api/views/${view.id}`), await call("PATCH", `/api/views/${view.id}`, { name: "x" })].map(({ status }) => status)).toEqual([404, 404]);
+
+    const upload = async (name: string, mimeType: string, bytes: Buffer) =>
+      `/api/attachments/${(await ok("POST", "/api/upload", { name, mimeType, contentBase64: bytes.toString("base64") })).attachment.id}/image`;
+    const gif = Buffer.from("R0lGODlhAQABAAAAACw=", "base64");
+    expect(await ok("GET", await upload("a.bin", "text/plain", gif))).toEqual({ dataUrl: `data:image/gif;base64,${gif.toString("base64")}` });
+    expect((await call("GET", await upload("a.svg", "image/svg+xml", Buffer.from("<svg onload='x()'/>")))).status).toBe(415);
+    expect((await call("GET", await upload("a.png", "image/png", Buffer.from("<html>")))).status).toBe(415);
+    expect((await call("GET", "/api/attachments/gone/image")).status).toBe(404);
+    // The file counts, and not what was noted when it came in.
+    const route = await upload("b.gif", "image/gif", gif);
+    const file = path.join(workspaceDir, ctx.db.listAttachments().find(({ name }) => name === "b.gif")!.relativePath);
+    await truncate(file, 15 * 1024 * 1024 + 1);
+    expect((await call("GET", route)).status).toBe(415);
+    await rm(file);
+    expect(await call("GET", route)).toMatchObject({ status: 404, data: { error: "The file of this picture is missing." } });
+  });
+
+  it("changes a record only when the changed fields are still what the user saw", async () => {
+    const { record } = await ok("POST", "/api/records", { type: "task", title: "a", body: "    code  \n\n", tags: ["x"], properties: { n: 1, deep: { b: [1] } }, dueAt: "2030-01-02" });
+    expect(record.body).toBe("    code  \n\n");
+    const route = `/api/records/${record.id}`;
+    await ok("PATCH", route, { body: "external", status: "done" });
+    const stale = await call("PATCH", route, { body: "mine", title: "mine", seen: { body: record.body, title: "a" } });
+    expect(stale).toMatchObject({ status: 409, data: { error: expect.stringMatching(/^Stale record/), record: { id: record.id, title: "a", body: "external", status: "done" } } });
+    expect((await ok("GET", "/api/records")).records.find(({ id }: { id: string }) => id === record.id)).toMatchObject({ body: "external", title: "a" });
+    // A field that is not changed does not count, whatever happened to it.
+    expect((await ok("PATCH", route, {
+      title: "mine", tags: [], dueAt: null, startAt: "2030-01-03", properties: { n: 2 },
+      seen: { title: "a", tags: ["x"], dueAt: "2030-01-02", startAt: null, properties: { n: 1, deep: { b: [1] } } },
+    })).record).toMatchObject({ title: "mine", body: "external", status: "done", startAt: "2030-01-03", properties: { n: 2 } });
+    expect((await call("PATCH", route, { title: " ", seen: {} })).status).toBe(400);
+    // What was seen must be there for every changed field, or one could be overwritten unnoticed.
+    expect((await call("PATCH", route, { title: "x", body: "y", seen: { title: "mine" } })).status).toBe(400);
+    expect((await call("PATCH", "/api/records/gone", { title: "x", seen: { title: "a" } })).status).toBe(404);
+    expect((await ok("GET", `${route}/history`)).changes).toHaveLength(2);
   });
 
   it("keeps a deleted record in the trash, and what a record was before each change", async () => {
@@ -202,6 +325,12 @@ describe("records, uploads and dashboards", () => {
     });
     expect(created.evaluated.widgets[0].value).toBe(ctx.db.listRecords({ type: "task" }).length);
     expect((await call("POST", "/api/dashboards", { title: "Bad", widgets: [{ kind: "pie", title: "x" }] })).status).toBe(400);
+    // Only solumd says that Solum drew one, also for the same parts and titles.
+    const { generatedDashboard } = await ok("POST", "/api/chat", { message: "Make a dashboard", modelId: "solum-local" });
+    expect(generatedDashboard.drawnBySolum).toBe(true);
+    const copy = await ok("POST", "/api/dashboards", generatedDashboard);
+    expect(copy.dashboard).toMatchObject({ title: generatedDashboard.title, widgets: generatedDashboard.widgets });
+    expect(copy.dashboard).not.toHaveProperty("drawnBySolum");
     const all = await ok("GET", "/api/dashboards");
     expect(all.evaluated).toHaveLength(all.dashboards.length);
   });
@@ -222,6 +351,17 @@ describe("records, uploads and dashboards", () => {
     expect(built.evaluatedDashboard.dashboard.id).toBe(built.generatedDashboard.id);
     expect(built.evaluatedDashboard.widgets.length).toBeGreaterThan(0);
     expect(ctx.db.getDashboard(built.generatedDashboard.id)).toEqual(built.generatedDashboard);
+  });
+
+  it("sends the key of its own errors along, and none for anyone else's", async () => {
+    const { data, status } = await call("POST", "/api/scheduler/nightly_maintenance/schedule", { schedule: "99 * * * *" });
+    expect([status, data]).toEqual([400, {
+      error: 'Invalid schedule: "99" is not a valid minute.', text: { key: 'Invalid schedule: "{part}" is not a valid {field}.', params: { part: "99", field: "minute" } },
+    }]);
+    vi.spyOn(ctx.db, "listRecords").mockImplementationOnce(() => { throw new TypeError("The title must not be empty."); });
+    const foreign = await call("GET", "/api/records");
+    expect(foreign.data.error).toBe("The title must not be empty.");
+    expect(foreign.data).not.toHaveProperty("text");
   });
 
   it("says why a model could not answer instead of answering with another", async () => {
@@ -264,15 +404,78 @@ describe("memory", () => {
       path: "02-ltm/heron.md", layer: "ltm", content: "# Heron\n\nHeron ships in spring.",
     });
     expect(proposal.status).toBe("pending");
-    expect((await ok("GET", "/api/memory/search?q=heron")).hits).toHaveLength(0);
+    expect((await ask("/api/memory/search?q=heron")).hits).toHaveLength(0);
     const commit = await ok("POST", "/api/memory/commit", { proposalId: proposal.id });
     expect(commit.path).toBe("02-ltm/heron.md");
-    expect((await ok("GET", "/api/memory/search?q=heron")).hits[0].path).toBe("02-ltm/heron.md");
-    expect(await ok("GET", "/api/memory/read?path=02-ltm/heron.md")).toMatchObject({
+    expect((await ask("/api/memory/search?q=heron")).hits[0].path).toBe("02-ltm/heron.md");
+    expect(await ask("/api/memory/read?path=02-ltm/heron.md")).toMatchObject({
       totalLines: 3, revision: commit.revisionId,
     });
-    expect((await ok("GET", "/api/memory/timeline")).entries.length).toBeGreaterThan(0);
+    expect((await ask("/api/memory/timeline")).entries.length).toBeGreaterThan(0);
+    const { kind, rootDir } = ctx.memoryHub.active, asked = { "X-Solum-Request": "1" };
+    const instanceOf = async () => (await ok("GET", "/api/bootstrap")).memoryStatuses.find((status: { kind: string }) => status.kind === kind).instance;
+    const instance = await instanceOf();
+    const recent = (more: Record<string, string> = {}, headers: Record<string, string> = asked) =>
+      call("GET", "/api/memory/recent?" + new URLSearchParams({ since: "2091-01-01", until: "2099-12-31", instance, ...more }), undefined, headers);
+    await writeFile(path.join(rootDir, "05-daily", "2098-01-01.md"), "# Later\n- 2098-01-02 one more");
+    expect((await recent({}, {})).status).toBe(403);
+    const search = vi.spyOn(ctx.memoryHub, "search"), read = vi.spyOn(ctx.memoryHub, "read"), timeline = vi.spyOn(ctx.memoryHub, "timeline");
+    for (const route of ["search?q=heron", "read?path=02-ltm/heron.md", "timeline"]) expect((await call("GET", "/api/memory/" + route)).status).toBe(403);
+    for (const reached of [search, read, timeline]) { expect(reached).not.toHaveBeenCalled(); reached.mockRestore(); }
+    expect((await recent({ limit: "1" })).data).toMatchObject({ system: kind, instance, changed: false, incomplete: false, truncated: true, entries: [{ date: "2098-01-02" }] });
+    expect((await recent({ instance: "another" })).status).toBe(409);
+    expect((await recent({ since: "2098-02-31" })).status).toBe(400);
+    expect((await recent({ since: "2001-01-01" })).status).toBe(400);
+    // The memory changes, or another connection takes its place, while it is read.
+    const meanwhile = (what: () => Promise<unknown>) => {
+      const memory = ctx.memoryHub.active, timeline = memory.timeline.bind(memory);
+      vi.spyOn(memory, "timeline").mockImplementationOnce(async (options) => { const entries = await timeline(options); await what(); return entries; });
+    };
+    meanwhile(() => ok("POST", "/api/memory/propose", { path: "05-daily/2098-01-01.md", layer: "daily", content: "more" }));
+    expect((await recent()).data).toMatchObject({ changed: true });
+    meanwhile(() => ctx.memoryHub.useFolder(kind, rootDir));
+    expect((await recent()).status).toBe(409);
+    expect(await instanceOf()).not.toBe(instance);
+    await rm(path.join(rootDir, "05-daily", "2098-01-01.md"));
+    await ctx.memoryHub.markUnavailable(kind, "/gone");
+    expect(await recent({ instance: await instanceOf() })).toMatchObject({ status: 409, data: { error: expect.stringContaining("/gone") } });
+    await ctx.memoryHub.useFolder(kind, rootDir);
     expect((await call("POST", "/api/memory/commit", { proposalId: proposal.id })).status).toBe(409);
+  });
+
+  it("never pairs the folder of one connection with the id of the next", async () => {
+    const { kind } = ctx.memoryHub.active, other = path.join(workspaceDir, "other-forest");
+    await mkdir(path.join(other, "02-ltm"), { recursive: true });
+    const old = ctx.memoryHub.active, status = old.status.bind(old);
+    // The old connection has given its status when another folder takes its place.
+    vi.spyOn(old, "status").mockImplementationOnce(async () => {
+      const found = await status();
+      await ctx.memoryHub.useFolder(kind, other);
+      return found;
+    });
+    const { memoryStatuses } = await ok("GET", "/api/bootstrap");
+    expect(memoryStatuses.find((found: { kind: string }) => found.kind === kind)).toMatchObject({ rootDir: other, instance: ctx.memoryHub.instance(kind) });
+    // A switch there and back during the read counts too: the proposals can be of the other memory.
+    const pending = vi.spyOn(ctx.memoryHub, "listProposals").mockImplementationOnce(async () => {
+      await ctx.memoryHub.switchSystem("llm-wiki");
+      await ctx.memoryHub.switchSystem(kind);
+      return [{ id: "of-the-wiki" } as never];
+    });
+    expect((await ok("GET", "/api/bootstrap")).memoryProposals).toEqual([]);
+    expect(pending).toHaveBeenCalledTimes(2);
+    pending.mockRestore();
+    // One that is never at rest gives no mixed answer either.
+    const restless = () => {
+      const memory = ctx.memoryHub.active, give = memory.status.bind(memory);
+      vi.spyOn(memory, "status").mockImplementation(async () => {
+        const found = await give();
+        await ctx.memoryHub.useFolder(kind, other);
+        restless();
+        return found;
+      });
+    };
+    restless();
+    expect((await call("GET", "/api/bootstrap")).status).toBe(409);
   });
 
   it("commits every queued proposal and marks only a changed page as stale", async () => {
@@ -290,7 +493,7 @@ describe("memory", () => {
     ]);
     await ok("POST", "/api/memory/commit", { proposalId: second });
     expect((await call("POST", "/api/memory/commit", { proposalId: outdated })).status).toBe(409);
-    expect((await ok("GET", "/api/memory/read?path=02-ltm/first.md")).content).toBe("# First");
+    expect((await ask("/api/memory/read?path=02-ltm/first.md")).content).toBe("# First");
 
     const { proposal } = await ok("POST", "/api/memory/reject", { proposalId: outdated });
     expect(proposal).toMatchObject({ id: outdated, status: "rejected" });
@@ -307,7 +510,7 @@ describe("memory", () => {
     expect(migrated).toEqual({ migrated: 2, from: "memory-forest", to: "llm-wiki" });
     const switched = await ok("POST", "/api/memory/switch", { kind: "llm-wiki" });
     expect(switched).toMatchObject({ active: "llm-wiki", status: { kind: "llm-wiki" } });
-    const { hits } = await ok("GET", "/api/memory/search?q=enduring%20principles");
+    const { hits } = await ask("/api/memory/search?q=enduring%20principles");
     expect(hits[0].system).toBe("llm-wiki");
     expect((await ok("GET", "/api/memory/status")).active).toBe("llm-wiki");
 
@@ -434,9 +637,9 @@ describe("security and Reprise", () => {
     const { report } = await ok("POST", "/api/reprise/migrate", { sampleJsonl });
     expect(report).toMatchObject({ scanned: 3, imported: 2, filteredByExcludeApps: 1, indexedInMemory: 2, errors: [] });
 
-    expect((await ok("GET", "/api/memory/search?q=heron&layer=daily")).hits).toHaveLength(1);
-    expect((await ok("GET", "/api/memory/search?q=osprey&layer=daily")).hits).toHaveLength(1);
-    expect((await ok("GET", "/api/memory/search?q=zebrasecret")).hits).toHaveLength(0);
+    expect((await ask("/api/memory/search?q=heron&layer=daily")).hits).toHaveLength(1);
+    expect((await ask("/api/memory/search?q=osprey&layer=daily")).hits).toHaveLength(1);
+    expect((await ask("/api/memory/search?q=zebrasecret")).hits).toHaveLength(0);
     expect(JSON.stringify(ctx.db.listRecords())).not.toContain("zebrasecret");
     expect((await readdir(workspaceDir)).filter((name) => name.includes("reprise-sample"))).toEqual([]);
   });
@@ -450,12 +653,12 @@ describe("security and Reprise", () => {
         INSERT INTO moments VALUES ('m1', 1893553445, 'Reprise', 'Meeting', 'Oldheron', 'meeting');`);
       const run = async () => (await ok("POST", "/api/reprise/migrate", { sourcePath })).report;
       expect(await run()).toMatchObject({ imported: 1, indexedInMemory: 1, errors: [] });
-      const before = (await ok("GET", "/api/memory/search?q=oldheron&layer=daily")).hits;
+      const before = (await ask("/api/memory/search?q=oldheron&layer=daily")).hits;
       expect(before).toHaveLength(1);
       source.exec("UPDATE moments SET text='Newosprey' WHERE id='m1'");
       expect(await run()).toMatchObject({ imported: 0, updated: 1, indexedInMemory: 1, errors: [] });
-      expect((await ok("GET", "/api/memory/search?q=oldheron&layer=daily")).hits).toHaveLength(0);
-      const after = (await ok("GET", "/api/memory/search?q=newosprey&layer=daily")).hits;
+      expect((await ask("/api/memory/search?q=oldheron&layer=daily")).hits).toHaveLength(0);
+      const after = (await ask("/api/memory/search?q=newosprey&layer=daily")).hits;
       expect(after).toHaveLength(1);
       expect(after[0].path).toBe(before[0].path);
       expect(ctx.db.listRecords({ type: "capture" })).toHaveLength(1);
@@ -464,14 +667,14 @@ describe("security and Reprise", () => {
       await writeFile(path.join(ctx.memoryHub.rootDir, after[0].path), "# Annotated locally\n");
       source.exec("UPDATE moments SET text='Thirdpelican' WHERE id='m1'");
       expect(await run()).toMatchObject({ imported: 0, updated: 1, indexedInMemory: 0, errors: [expect.stringContaining("not overwritten")] });
-      expect((await ok("GET", "/api/memory/search?q=thirdpelican&layer=daily")).hits).toHaveLength(0);
-      expect((await ok("GET", "/api/memory/search?q=annotated&layer=daily")).hits).toHaveLength(1);
+      expect((await ask("/api/memory/search?q=thirdpelican&layer=daily")).hits).toHaveLength(0);
+      expect((await ask("/api/memory/search?q=annotated&layer=daily")).hits).toHaveLength(1);
       expect(await readFile(path.join(ctx.memoryHub.rootDir, after[0].path), "utf8")).toBe("# Annotated locally\n");
       // Switching systems indexes this same record in the new destination instead of losing it.
       const other = kind === "memory-forest" ? "llm-wiki" : "memory-forest";
       await ok("POST", "/api/memory/switch", { kind: other });
       expect(await run()).toMatchObject({ imported: 0, indexedInMemory: 1, errors: [] });
-      expect((await ok("GET", "/api/memory/search?q=thirdpelican&layer=daily")).hits).toHaveLength(1);
+      expect((await ask("/api/memory/search?q=thirdpelican&layer=daily")).hits).toHaveLength(1);
       expect(ctx.db.listRecords({ type: "capture" })).toHaveLength(1);
     } finally { source.close(); }
   });
@@ -488,7 +691,7 @@ describe("security and Reprise", () => {
       const other = kind === "memory-forest" ? "llm-wiki" : "memory-forest";
       await ok("POST", "/api/memory/migrate", { from: kind, to: other });
       await ok("POST", "/api/memory/switch", { kind: other });
-      const copied = (await ok("GET", "/api/memory/search?q=initialheron&layer=daily")).hits;
+      const copied = (await ask("/api/memory/search?q=initialheron&layer=daily")).hits;
       expect(copied).toHaveLength(1);
       const copiedPath = path.join(ctx.memoryHub.rootDir, copied[0].path);
       const original = await readFile(copiedPath, "utf8");
@@ -499,15 +702,15 @@ describe("security and Reprise", () => {
       // An exact restored copy is safe to refresh, even before this destination has an index receipt.
       await writeFile(copiedPath, original);
       expect(await run()).toMatchObject({ imported: 0, indexedInMemory: 1, errors: [] });
-      expect((await ok("GET", "/api/memory/search?q=initialheron&layer=daily")).hits).toHaveLength(0);
-      expect((await ok("GET", "/api/memory/search?q=updatedosprey&layer=daily")).hits).toHaveLength(1);
+      expect((await ask("/api/memory/search?q=initialheron&layer=daily")).hits).toHaveLength(0);
+      expect((await ask("/api/memory/search?q=updatedosprey&layer=daily")).hits).toHaveLength(1);
       expect(ctx.db.listRecords({ type: "capture" })).toHaveLength(1);
     } finally { source.close(); }
   });
 
   it("keeps captures out of memory while the user wants that, and adds them later", async () => {
     const sampleJsonl = JSON.stringify({ app_name: "Notes", window_title: "Plan", ocr_text: "quietheron" });
-    const pages = async () => (await ok("GET", "/api/memory/search?q=quietheron")).hits;
+    const pages = async () => (await ask("/api/memory/search?q=quietheron")).hits;
     await ok("PATCH", "/api/settings", { memory: { autoIndexCaptures: false } });
     expect((await ok("POST", "/api/reprise/migrate", { sampleJsonl })).report).toMatchObject({ imported: 1, indexedInMemory: 0, errors: [] });
     expect(await pages()).toEqual([]);
@@ -529,11 +732,11 @@ describe("security and Reprise", () => {
     });
     const run = async () => (await ok("POST", "/api/reprise/migrate", { sampleJsonl })).report;
     expect(await run()).toMatchObject({ imported: 2, indexedInMemory: 1, filteredByExcludeApps: 1, errors: [] });
-    expect((await ok("GET", "/api/memory/search?q=secondheron")).hits).toEqual([]);
+    expect((await ask("/api/memory/search?q=secondheron")).hits).toEqual([]);
     spy.mockRestore();
     await ok("PATCH", "/api/settings", { memory: { autoIndexCaptures: true } });
     expect(await run()).toMatchObject({ imported: 0, indexedInMemory: 1, errors: [] });
-    expect((await ok("GET", "/api/memory/search?q=secondheron")).hits).toHaveLength(1);
+    expect((await ask("/api/memory/search?q=secondheron")).hits).toHaveLength(1);
   });
 
   it("toggles the capture preference", async () => {
@@ -605,7 +808,7 @@ describe("settings", () => {
       for (const [name, text] of [["a", "The heron flies"], ["b", "A heron stands"], ["c", "A heron sleeps"]]) {
         await ok("POST", "/api/memory/propose", { path: `05-daily/${name}.md`, layer: "daily", content: `# ${name}\n${text}` });
       }
-      expect((await ok("GET", "/api/memory/search?q=heron")).hits[0].scores).toEqual({ keyword: 1, hierarchy: 0, rerank: 1 });
+      expect((await ask("/api/memory/search?q=heron")).hits[0].scores).toEqual({ keyword: 1, hierarchy: 0, rerank: 1 });
       await ok("PATCH", "/api/settings", { memory: { defaultSearchLimit: 2, retrievalMode: "vector", rerank: false, embeddingModel: "bge-m3" } });
       const agent = (await handleMcpRequest({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {
         name: "memory_search", arguments: { query: "heron" },
@@ -748,13 +951,33 @@ describe("settings", () => {
     const before = await ok("GET", "/api/settings");
     for (const [patch, reason] of [
       [{ appearance: { theme: "dark", accent: "teal" } }, "appearance.accent must be one of"],
-      [{ appearance: { theme: "dark" }, privacy: { gateStrictness: "standard" } }, "privacy.gateStrictness cannot be changed yet"],
+      [{ appearance: { theme: "dark" }, connections: { tailscaleBridgeEnabled: true } }, "connections.tailscaleBridgeEnabled cannot be changed yet"],
       [{ models: { claudeAuthMode: "oauth" } }, "Unknown setting"],
     ] as const) {
       expect(await call("PATCH", "/api/settings", patch)).toMatchObject({ status: 400, data: { error: expect.stringContaining(reason) } });
     }
     expect((await call("POST", "/api/settings/reset", { section: "other" })).status).toBe(400);
     expect(await ok("GET", "/api/settings")).toEqual(before);
+  });
+
+  it("lets agents only read and propose while the gate is strict, from the next request on", async () => {
+    await ok("PATCH", "/api/settings", { privacy: { gateStrictness: "strict" } });
+    const records = (await ok("GET", "/api/records")).records.length;
+    const denied = [
+      await tool("db_create_record", { type: "task", title: "From agent" }), await tool("scheduler_run", { jobId: "brief" }),
+      await tool("settings_update", { patch: { appearance: { theme: "dark" } } }), await tool("settings_update", { patch: { privacy: { gateStrictness: "standard" } } }),
+    ];
+    expect(denied.map(({ error }) => error?.code)).toEqual([-32001, -32001, -32001, -32001]);
+    expect((await ok("GET", "/api/records")).records).toHaveLength(records);
+    expect((await ok("GET", "/api/bootstrap")).runs).toEqual([]);
+    expect((await ok("GET", "/api/security")).audit.slice(0, 4)).toMatchObject([
+      { allowed: false, action: "settings_change", target: "privacy.gateStrictness" }, { allowed: false, action: "settings_change", target: "appearance.theme" },
+      { allowed: false, action: "run_job", target: "brief" }, { allowed: false, action: "create_record", target: "From agent", actor: "mcp_http" },
+    ]);
+    expect((await tool("memory_propose_write", { path: "02-ltm/a.md", layer: "ltm", content: "x" })).result.structuredContent.proposal.status).toBe("pending");
+    expect((await tool("db_query", {})).result.isError).toBe(false);
+    await ok("PATCH", "/api/settings", { privacy: { gateStrictness: "standard" } });
+    expect((await tool("db_create_record", { type: "task", title: "From agent" })).result.isError).toBe(false);
   });
 
   it("lets agents change appearance only, and audits the rest", async () => {
@@ -782,6 +1005,9 @@ describe("settings", () => {
 describe("models", () => {
   it("asks Auto when the user turned it on, and shows what it did", async () => {
     expect((await ok("POST", "/api/chat", { message: "Hi" })).routing).toBeUndefined();
+    await ok("PATCH", "/api/settings", { models: { routingMode: "auto", providerPriority: ["not-installed"] } });
+    expect((await ok("GET", "/api/bootstrap")).models.find((model: { id: string }) => model.id === "auto"))
+      .toMatchObject({ available: false, note: "None of the models Auto may ask is available." });
     await ok("PATCH", "/api/settings", { models: { routingMode: "auto", providerPriority: ["not-installed", "solum-local"] } });
     expect((await ok("GET", "/api/bootstrap")).models.find((model: { id: string }) => model.id === "auto"))
       .toMatchObject({ available: true, note: expect.stringContaining("It may ask Solum Local.") });
@@ -792,7 +1018,7 @@ describe("models", () => {
       routing: { task: "quick_lookup", skipped: [{ model: "not-installed", reason: "It is not available." }] },
     });
     expect((await call("POST", "/api/chat", { message: "Hi", modelId: "not-installed" })).status).toBe(502);
-    expect((await call("GET", "/api/models/solum-local/sign-in")).status).toBe(404);
+    expect((await call("GET", "/api/models/solum-local/sign-in", undefined, { "X-Solum-Request": "1" })).status).toBe(404);
     const { totals, calls, daily, budget } = await ok("GET", "/api/usage?days=7");
     expect(daily).toEqual([{ date: expect.stringMatching(/^\d{4}-\d\d-\d\d$/), ...totals[0] }]);
     expect(budget).toMatchObject({ limitUsd: 0, spentUsd: 0, warning: false, usedUp: false });
@@ -1016,7 +1242,7 @@ describe("MCP", () => {
       expect(ctx.db.listAudit()[0]).toMatchObject({
         allowed: false, action: "memory_commit_upper", target, provenance: "agent_service", actor: "mcp_http",
       });
-      expect((await call("GET", `/api/memory/read?path=${target}`)).status).toBe(404);
+      expect((await call("GET", `/api/memory/read?path=${target}`, undefined, ASKED)).status).toBe(404);
       const stored = (await ctx.memoryHub.listProposals()).find((item) => item.id === proposal.id);
       expect(stored?.status).toBe("pending");
 
@@ -1032,7 +1258,7 @@ describe("MCP", () => {
     const denied = await tool("memory_rollback", { revisionId, provenance: "user_direct" });
     expect(denied.error.code).toBe(-32001);
     expect(ctx.db.listAudit()[0]).toMatchObject({ allowed: false, target: revisionId, actor: "mcp_http" });
-    expect((await ok("GET", "/api/memory/read?path=02-ltm/keep.md")).content).toBe("Keep");
+    expect((await ask("/api/memory/read?path=02-ltm/keep.md")).content).toBe("Keep");
   });
 
   it("tags created records and stdio callers as agent_service", async () => {

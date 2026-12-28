@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, type Backups, type BackupSummary, type SchedulerJob } from '../api'
 import { formatNumber, useI18n } from '../i18n'
+import { errorText } from '../i18n/said'
 import { describeSchedule } from '../schedule'
 import { formatBytes } from './StoragePanel'
 import { errorMessage, stamp, Toggle, useAction } from './ui'
@@ -35,7 +36,7 @@ export function BackupPanel({folder,jobs,changed}:{folder:string;jobs:SchedulerJ
     {(failure||error) && <p role="alert">{failure||error}</p>}
     {restore && !restore.done && <div role="group" aria-label={t('Restore')} className="card space-y-2">
       <p>{t('The backup from {date} takes the place of this workspace when you restart Solum.',{date:stamp(restore.backup.createdAt,locale)})}</p>
-      {restore.problem && <p role="alert">{t('The last try did not work, and nothing was changed.')} {restore.problem}</p>}
+      {restore.problem && <p role="alert">{t('The last try did not work, and nothing was changed.')} {errorText(restore.problem,restore.problemText,locale)}</p>}
       <div className="actions"><button type="button" className="btn" disabled={!!busy} onClick={()=>void act('cancel',async()=>{ await api.cancelRestore(); return t('The restore was cancelled.') })}>{t('Cancel the restore')}</button></div>
     </div>}
     {restore?.done && <div role="group" aria-label={t('Restore')} className="card space-y-2">
@@ -56,7 +57,7 @@ export function BackupPanel({folder,jobs,changed}:{folder:string;jobs:SchedulerJ
       {job?.lastStatus==='error' && <p role="alert">{t('Last run failed.')} {job.lastSummary}</p>}
       {done && <p role="status">{done}</p>}
       {found && (found.backups.length ? <ul className="space-y-2" aria-label={t('Backups')}>{found.backups.map(item=><li key={item.name} className="flex flex-wrap items-center gap-2">
-        {'problem' in item ? <span className="flex-1 min-w-40">{item.name}<br/><span className="muted">{item.problem}</span></span> : <>
+        {'problem' in item ? <span className="flex-1 min-w-40">{item.name}<br/><span className="muted">{errorText(item.problem,item.text,locale)}</span></span> : <>
           <span className="flex-1 min-w-40">{stamp(item.createdAt,locale)} <span className="chip">{t(item.scheduled?'Scheduled':'Yours')}</span><br/><span className="muted">{contents(item)}</span>{gaps(item)}</span>
           <button type="button" className="btn" disabled={!!busy} aria-label={t('Check {name}',{name:item.name})} onClick={()=>void act('verify',async()=>{ await api.verifyBackup(item.name); return t(item.leftOut.length?'{name} is unchanged since it was made, but not complete.':'{name} is complete and unchanged.',{name:item.name}) })}>{t('Check')}</button>
           <button type="button" className="btn" disabled={!!busy} aria-label={t('Restore {name}',{name:item.name})} onClick={()=>{setDone('');setAsking(item)}}>{t('Restore…')}</button></>}

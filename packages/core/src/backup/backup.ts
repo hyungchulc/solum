@@ -4,6 +4,7 @@ import { chmod, copyFile, lstat, mkdir, readdir, readFile, realpath, rename, rm,
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { OneDb } from "../db/oneDb.js";
+import { textOf, told, type SolumText } from "../texts.js";
 import type { MemorySystemKind } from "../types.js";
 
 export const BACKUP_FORMAT = 1;
@@ -88,19 +89,19 @@ function workspaceId(db: OneDb): string {
  * most likely a disk that is not connected, and the backup would end up on this one.
  */
 export async function backupFolder(workspaceDir: string, folder: string, make = false): Promise<string> {
-  if (!folder) throw new BackupError("Choose a folder for backups first.");
-  if (!isAbsolute(folder)) throw new BackupError("The folder for backups must be a whole path, from the top of the disk.");
+  if (!folder) throw told(BackupError, "Choose a folder for backups first.");
+  if (!isAbsolute(folder)) throw told(BackupError, "The folder for backups must be a whole path, from the top of the disk.");
   try {
     if (make && !await exists(folder)) await mkdir(folder, { mode: 0o700 });
-    if (!(await stat(folder)).isDirectory()) throw new BackupError("The folder for backups is a file. Choose another one.");
+    if (!(await stat(folder)).isDirectory()) throw told(BackupError, "The folder for backups is a file. Choose another one.");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error instanceof BackupError ? error : new BackupError(`The folder for backups cannot be used: ${(error as Error).message}`);
-    throw new BackupError("The folder for backups is not there. If it is on another disk, connect that first.");
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error instanceof BackupError ? error : told(BackupError, "The folder for backups cannot be used: {reason}", { reason: (error as Error).message });
+    throw told(BackupError, "The folder for backups is not there. If it is on another disk, connect that first.");
   }
   const [real, workspace] = await Promise.all([realpath(folder), realpath(workspaceDir)]);
   const inside = relative(workspace, real);
   // A backup in the workspace goes away with it, and would be part of the next one.
-  if (!inside || (!inside.startsWith("..") && !isAbsolute(inside))) throw new BackupError("The folder for backups must be outside the workspace.");
+  if (!inside || (!inside.startsWith("..") && !isAbsolute(inside))) throw told(BackupError, "The folder for backups must be outside the workspace.");
   return real;
 }
 
@@ -155,7 +156,7 @@ async function copySteady(from: string, to: string): Promise<string[]> {
       });
     }
     if (!gone && (await listFiles(from)).state === before.state) return before.links;
-    if (attempt === TRIES) throw new BackupError("The memory kept changing while it was copied. Try again in a moment.");
+    if (attempt === TRIES) throw told(BackupError, "The memory kept changing while it was copied. Try again in a moment.");
   }
 }
 
@@ -226,21 +227,21 @@ async function readManifest(dir: string): Promise<BackupManifest> {
   try {
     manifest = JSON.parse(await readFile(join(dir, MANIFEST), "utf8")) as BackupManifest;
   } catch {
-    throw new BackupError("This backup is damaged: its manifest cannot be read.");
+    throw told(BackupError, "This backup is damaged: its manifest cannot be read.");
   }
-  if (typeof manifest?.format !== "number") throw new BackupError("This backup is damaged: its manifest cannot be read.");
-  if (manifest.format > BACKUP_FORMAT) throw new BackupError("This backup is from a newer version of Solum. Update Solum to use it.");
+  if (typeof manifest?.format !== "number") throw told(BackupError, "This backup is damaged: its manifest cannot be read.");
+  if (manifest.format > BACKUP_FORMAT) throw told(BackupError, "This backup is from a newer version of Solum. Update Solum to use it.");
   const known = (path: unknown) => typeof path === "string" && isPlain(path)
     && (path === DATABASE || [UPLOADS, ...MEMORY_FOLDERS].some((folder) => path.startsWith(`${folder}/`)));
   const valid = Array.isArray(manifest.files) && manifest.files.every((file) => known(file?.path) && Number.isSafeInteger(file.bytes) && /^[0-9a-f]{64}$/.test(file.sha256))
     && manifest.files.some((file) => file.path === DATABASE) && typeof manifest.workspaceId === "string" && !Number.isNaN(Date.parse(manifest.createdAt))
     && typeof manifest.counts === "object" && Array.isArray(manifest.outside) && Array.isArray(manifest.leftOut);
-  if (!valid) throw new BackupError("This backup is damaged: its manifest does not make sense.");
+  if (!valid) throw told(BackupError, "This backup is damaged: its manifest does not make sense.");
   return manifest;
 }
 
 export function backupPath(root: string, name: string): string {
-  if (!NAME.test(name)) throw new BackupError("There is no such backup.");
+  if (!NAME.test(name)) throw told(BackupError, "There is no such backup.");
   return join(root, name);
 }
 
@@ -251,17 +252,17 @@ export async function verifyFolder(dir: string): Promise<BackupManifest> {
   const found = new Set(files.map((path) => posix(relative(dir, path))));
   found.delete(MANIFEST);
   for (const { path, bytes, sha256 } of manifest.files) {
-    if (!found.delete(path)) throw new BackupError(`This backup is damaged: ${path} is missing.`);
+    if (!found.delete(path)) throw told(BackupError, "This backup is damaged: {path} is missing.", { path });
     if ((await lstat(join(dir, path))).size !== bytes || await hashFile(join(dir, path)) !== sha256) {
-      throw new BackupError(`This backup is damaged: ${path} is not what it was.`);
+      throw told(BackupError, "This backup is damaged: {path} is not what it was.", { path });
     }
   }
   // Finder and Explorer leave files of their own in any folder that is opened.
   const extra = [...found, ...links.map((path) => posix(relative(dir, path)))].filter((path) => !/(^|\/)(\.DS_Store|desktop\.ini|Thumbs\.db)$/i.test(path));
-  if (extra.length) throw new BackupError(`This backup was changed: ${extra[0]} does not belong to it.`);
+  if (extra.length) throw told(BackupError, "This backup was changed: {path} does not belong to it.", { path: extra[0]! });
   const copy = new DatabaseSync(join(dir, DATABASE), { readOnly: true });
   try {
-    if (Object.values(copy.prepare("PRAGMA quick_check").get()!)[0] !== "ok") throw new BackupError("This backup is damaged: its database is not sound.");
+    if (Object.values(copy.prepare("PRAGMA quick_check").get()!)[0] !== "ok") throw told(BackupError, "This backup is damaged: its database is not sound.");
   } finally {
     copy.close();
   }
@@ -273,7 +274,7 @@ export async function verifyBackup(db: OneDb, folder: string, name: string): Pro
 }
 
 /** Newest first. One whose manifest cannot be read is listed with what is wrong. */
-export async function listBackups(db: OneDb, folder: string): Promise<(BackupSummary | { name: string; problem: string })[]> {
+export async function listBackups(db: OneDb, folder: string): Promise<(BackupSummary | { name: string; problem: string; text?: SolumText })[]> {
   const root = await backupFolder(db.workspaceDir, folder);
   const names = (await readdir(root, { withFileTypes: true })).filter((entry) => entry.isDirectory() && NAME.test(entry.name)).map((entry) => entry.name);
   return Promise.all(names.sort().reverse().map(async (name) => {
@@ -281,7 +282,7 @@ export async function listBackups(db: OneDb, folder: string): Promise<(BackupSum
       return summary(name, await readManifest(join(root, name)));
     } catch (error) {
       if (!(error instanceof BackupError)) throw error;
-      return { name, problem: error.message };
+      return { name, problem: error.message, text: textOf(error) };
     }
   }));
 }

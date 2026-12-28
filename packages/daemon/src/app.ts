@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, open, readFile, rm, stat, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -8,16 +8,17 @@ import {
   answerChat, answerFromRecords, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   checkSignIn, Conversations,
   detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
-  getDefaultChannelAdapters, getSettings, Harness, isDashboardRequest, isPluginKind, MemoryHub, migrateRepriseExport, MODEL_TASKS,
-  ModelError, moveOldSettings, Notices, OneDb, readManifest, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
-  resolveModels,
-  SchedulerEngine, SETTINGS_SECTIONS, settingsToExclusionRules, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS,
-  updateSettings, UsageLog, validateSettingsPatch, VectorIndex, type AnswerMessage, type AttachmentMeta, type EarlierMessage, type ExclusionRules,
+  getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, isDay, isPluginKind, LOCAL_MODEL, MemoryHub, migrateRepriseExport, MODEL_TASKS,
+  ModelError, moveOldSettings, Notices, OneDb, readManifest, reasonOf, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
+  resolveModels, SavedViews,
+  SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, StaleRecordError, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS,
+  textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type ChatRequest, type EarlierMessage, type ExclusionRules,
   type ExecutionGateRequest,
-  type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type SettingsPatch, type SolumSettings,
+  type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type SettingsPatch, type SolumSettings, type SolumText,
   type UpdateRecordInput,
 } from "@solum/core";
 import { handleMcpRequest, mcpParseError } from "./mcp.js";
+import { diagnose } from "./doctor.js";
 import {
   asObject, InputError, MEMORY_LAYERS, optBoolean, optCount, optDate, optEnum, optString, optStrings,
   parseWidgets, PRIORITIES, RECORD_STATUSES, RECORD_TYPES, reqEnum, reqString, searchFilters, WRITE_MODES, type Input,
@@ -51,7 +52,7 @@ const FOLDER_KINDS: readonly MemorySystemKind[] = ["memory-forest", "llm-wiki"];
 const ATTACHMENT_KINDS = ["file", "image", "folder"] as const;
 const PROTECTED_ACTIONS: readonly ProtectedActionType[] = [
   "send_message", "send_email", "http_post", "shell_exec", "delete_record", "memory_commit_upper", "vm_command",
-  "agent_service_call", "settings_change",
+  "agent_service_call", "settings_change", "create_record", "run_job",
 ];
 const PROVENANCE_TAGS = [...TRUSTED_PROVENANCE_TAGS, ...UNTRUSTED_PROVENANCE_TAGS];
 
@@ -67,6 +68,11 @@ class HttpError extends Error {
     super(message);
   }
 }
+
+const refuse = (status: number, key: SolumText["key"], params?: SolumText["params"]) => {
+  const text = { key, ...(params && { params }) };
+  return withText(new HttpError(status, inEnglish(text)), text);
+};
 
 const endpointUrl = (port: number) => `http://127.0.0.1:${port}/mcp`;
 
@@ -191,9 +197,20 @@ interface RouteCall {
   body: Input;
   /** Aborts when the client goes away. */
   signal: AbortSignal;
+  /** The request has the header of `startsPrograms`. */
+  asked: boolean;
 }
 
 type Handler = (call: RouteCall) => unknown;
+
+/**
+ * For a GET that starts programs of the user. A browser of any age asks solumd before it sends this header for another
+ * website, and is refused. A plain GET would get here without a question from a browser that names neither `Origin` nor site.
+ */
+const startsPrograms = (handler: Handler): Handler => (call) => {
+  if (!call.asked) throw new HttpError(403, "This starts programs on this computer, so the request needs the header X-Solum-Request: 1.");
+  return handler(call);
+};
 type Route = { method: string; pattern: RegExp; handler: Handler };
 
 function route(method: string, template: string, handler: Handler): Route {
@@ -217,19 +234,34 @@ const listDashboards = ({ db }: SolumContext) => {
   return { dashboards, evaluated: dashboards.map(({ id }) => db.evaluateDashboard(id)!) };
 };
 
-const memoryStatus = async ({ db, memoryHub, vectors }: SolumContext) => ({
-  vectors: vectors.status(),
-  active: memoryHub.activeKind,
-  statuses: await Promise.all(memoryHub.kinds.map(async (kind) => {
-    const status = await memoryHub.getAdapter(kind).status();
+async function readMemories({ db, memoryHub, vectors }: SolumContext) {
+  const active = memoryHub.activeKind;
+  const statuses = await Promise.all(memoryHub.kinds.map(async (kind) => {
+    // Both before the first wait, so that the id is of the connection that gives the status.
+    const memory = memoryHub.getAdapter(kind), instance = memoryHub.instance(kind);
+    const status = { ...await memory.status(), instance };
     return isPluginKind(kind) ? { ...status, pluginDir: storedPlugins(db)[kind.slice("custom:".length)] } : status;
-  })),
+  }));
   // A failing plugin says so in its status. The user still needs the rest of the app to switch away from it.
-  proposals: await memoryHub.listProposals().catch((error) => {
+  const proposals = await memoryHub.listProposals().catch((error) => {
     if (isPluginKind(memoryHub.activeKind)) return [];
     throw error;
-  }),
-});
+  });
+  return { vectors: vectors.status(), active, statuses, proposals };
+}
+
+/** The memories at one moment. When one is connected, reloaded or switched to meanwhile, all of it is read again. */
+async function memoryStatus(ctx: SolumContext) {
+  const { memoryHub } = ctx;
+  for (let tries = 0; tries < 5; tries++) {
+    const before = memoryHub.changes;
+    const found = await readMemories(ctx).catch((error) => {
+      if (memoryHub.changes === before) throw error;
+    });
+    if (found && memoryHub.changes === before) return found;
+  }
+  throw refuse(409, "The memories are being connected at the moment. Try again.");
+}
 
 const channelStatus = ({ channels }: SolumContext) =>
   getDefaultChannelAdapters().map((adapter) => ({ ...adapter, ...channels.status(adapter.id) }));
@@ -331,6 +363,7 @@ async function bootstrap({ ctx }: RouteCall) {
     workspaceDir: ctx.workspaceDir,
     models,
     records: ctx.db.listRecords(),
+    savedViews: new SavedViews(ctx.db).list(),
     dashboards,
     evaluatedDashboards: evaluated,
     activeMemorySystem: memory.active,
@@ -371,17 +404,27 @@ function createRecord({ ctx, body }: RouteCall) {
   };
 }
 
-function updateRecord({ ctx, params, body }: RouteCall) {
+function recordPatch(body: Input): UpdateRecordInput {
   const date = (key: string) => (body[key] === null ? null : optDate(body, key));
-  const patch: UpdateRecordInput = {
+  return {
     ...recordFields(body),
     type: optEnum(body, "type", RECORD_TYPES),
-    title: body.title === undefined ? undefined : reqString(body, "title"),
+    title: optString(body, "title"),
     dueAt: date("dueAt"),
     startAt: date("startAt"),
     endAt: date("endAt"),
   };
-  return { record: found(ctx.db.updateRecord(params[0]!, patch, UI_ACTOR), "Record") };
+}
+
+/** `seen` holds what the changed fields were for the user. When one is something else by now, nothing is saved. */
+function updateRecord({ ctx, params, body }: RouteCall) {
+  const { seen, ...changes } = body;
+  if (changes.title !== undefined) reqString(changes, "title");
+  const patch = recordPatch(changes);
+  return {
+    record: found(seen === undefined ? ctx.db.updateRecord(params[0]!, patch, UI_ACTOR)
+      : ctx.db.updateRecordIf(params[0]!, recordPatch(asObject(seen, "seen")), patch, UI_ACTOR), "Record"),
+  };
 }
 
 function deleteRecord({ ctx, params }: RouteCall) {
@@ -389,6 +432,41 @@ function deleteRecord({ ctx, params }: RouteCall) {
   found(ctx.db.getRecord(id), "Record");
   authorizeUserAction(ctx, "delete_record", id);
   return { deleted: new RecordTrash(ctx.db).put(id, UI_ACTOR) };
+}
+
+const linkRecords = (on: boolean): Handler => ({ ctx, params }) =>
+  ({ record: found(setPartOf(ctx.db, params[0]!, params[1]!, on), "Record") });
+
+/** For <img>. Every other kind of file, SVG with its scripts included, is refused. */
+const IMAGES: readonly [type: string, matches: (bytes: Buffer) => boolean][] = [
+  ["image/png", (bytes) => bytes.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"))],
+  ["image/jpeg", (bytes) => bytes.subarray(0, 3).equals(Buffer.from("ffd8ff", "hex"))],
+  ["image/gif", (bytes) => /^GIF8[79]a/.test(bytes.toString("latin1", 0, 6))],
+  ["image/webp", (bytes) => /^RIFF.{4}WEBP/s.test(bytes.toString("latin1", 0, 12))],
+];
+const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
+
+/** An attached picture, by what the file is and not by what its name or the upload said. */
+async function attachedImage({ ctx, params }: RouteCall) {
+  const file = found(ctx.db.listAttachments().find(({ id }) => id === params[0]), "Attachment");
+  // The file can be another one than at the upload, so what is opened now decides. It reads one byte more than allowed at most.
+  const handle = await open(path.join(ctx.workspaceDir, file.relativePath)).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") throw refuse(404, "The file of this picture is missing.");
+    throw error;
+  });
+  let bytes: Buffer;
+  try {
+    const { size } = await handle.stat();
+    const room = Buffer.alloc(Math.min(size, MAX_IMAGE_BYTES) + 1);
+    const { bytesRead } = await handle.read(room, 0, room.length, 0);
+    if (size > MAX_IMAGE_BYTES || bytesRead > MAX_IMAGE_BYTES) throw refuse(415, "This picture is too large to show.");
+    bytes = room.subarray(0, bytesRead);
+  } finally {
+    await handle.close();
+  }
+  const type = IMAGES.find(([, matches]) => matches(bytes))?.[0];
+  if (!type) throw refuse(415, "This file is not a picture that Solum can show.");
+  return { dataUrl: `data:${type};base64,${bytes.toString("base64")}` };
 }
 
 function rowId(value: string | undefined, name: string): number {
@@ -511,12 +589,12 @@ async function answerQuestion(ctx: SolumContext, { message, history, attached = 
   const records = ctx.db.listRecords();
   const total = (type: string) => records.filter((record) => record.type === type).length;
   const { routingMode, defaultProvider } = getSettings(ctx.db).models;
+  const recordStats = { total: records.length, tasks: total("task"), projects: total("project"), events: total("event") };
   const answer = await answerChat(ctx.db, {
-    onDevice, message, history, contextSnippets,
+    onDevice, message, history, contextSnippets, recordStats,
     modelId: modelId || (routingMode === "auto" ? AUTO_MODEL : defaultProvider),
-    recordStats: { total: records.length, tasks: total("task"), projects: total("project"), events: total("event") },
   }, { signal });
-  return { ...answer, contextSnippets };
+  return { ...answer, contextSnippets, recordStats };
 }
 
 async function chat({ ctx, body, signal }: RouteCall) {
@@ -535,7 +613,7 @@ async function chat({ ctx, body, signal }: RouteCall) {
   const conversation = conversations.add(conversationId, {
     message, reply, modelId, modelUsed, routing, rules, onDevice, context: contextSnippets, files: files.map(({ id, name }) => ({ id, name })),
   });
-  if (!conversation) throw new HttpError(409, "This chat was deleted while Solum was answering.");
+  if (!conversation) throw refuse(409, "This chat was deleted while Solum was answering.");
   if (!generatedDashboard) return { reply, modelUsed, usage, routing, rules, contextSnippets, conversation };
   const saved = ctx.db.createDashboard(generatedDashboard);
   return {
@@ -545,21 +623,27 @@ async function chat({ ctx, body, signal }: RouteCall) {
   };
 }
 
+type Counts = ChatRequest["recordStats"];
 const CHAT_NOTICES = {
   en: { dashboard: "I can only make dashboards in the Solum app.", failed: "I could not answer this. Solum says why under Connections." },
-  ko: { dashboard: "대시보드는 Solum 앱에서만 만들 수 있어요.", failed: "답하지 못했어요. 이유는 Solum의 연결 화면에 있어요." },
+  ko: { dashboard: "대시보드는 Solum 앱에서만 만들 수 있어요.", failed: "답하지 못했어요. 이유는 Solum의 연결 화면에 있어요.", notes: "작업 공간에서 찾은 내용이에요.", none: ({ total, tasks, projects, events }: Counts) => `이 질문에 맞는 노트를 찾지 못했어요. One DB에는 기록이 ${total}개 있고, 그중 작업은 ${tasks}개, 프로젝트는 ${projects}개, 일정은 ${events}개예요. 프로젝트 이름이나 태그로 물어보세요.` },
+  ja: { dashboard: "ダッシュボードは Solum アプリでだけ作れます。", failed: "お答えできませんでした。理由は Solum の「接続」画面にあります。", notes: "ワークスペースで見つかった内容です。", none: ({ total, tasks, projects, events }: Counts) => `その質問に合うノートは見つかりませんでした。One DB にはレコードが ${total} 件あり、そのうちタスクは ${tasks} 件、プロジェクトは ${projects} 件、予定は ${events} 件です。プロジェクトの名前やタグで試してください。` },
 };
 
 /** For a message from a connected chat. It is only ever text for a model that has no tools. */
 async function answerMessage(ctx: SolumContext, { text }: Parameters<AnswerMessage>[0], signal: AbortSignal): ReturnType<AnswerMessage> {
   await ctx.followSettings();
-  const notices = CHAT_NOTICES[/[\u3131-\uD79D]/.test(text) ? "ko" : "en"];
+  const notices = CHAT_NOTICES[/\p{Script=Hangul}/u.test(text) ? "ko" : /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text) ? "ja" : "en"];
   if (isDashboardRequest(text)) return { reply: notices.dashboard };
   try {
-    return { reply: (await answerQuestion(ctx, { message: text }, signal)).reply };
+    const { reply, modelUsed, recordStats } = await answerQuestion(ctx, { message: text }, signal);
+    if (modelUsed !== LOCAL_MODEL || !("notes" in notices)) return { reply };
+    // Solum Local writes one line itself. Under it are the user's notes, if there are any.
+    const [, ...notes] = reply.split("\n");
+    return { reply: notes.length ? [notices.notes, ...notes].join("\n") : notices.none(recordStats) };
   } catch (error) {
     if (!(error instanceof ModelError) || signal.aborted) throw error;
-    return { reply: notices.failed, problem: `A message got no answer. ${error.message}` };
+    return { reply: notices.failed, problem: { key: "A message got no answer. {reason}", params: { reason: reasonOf(error) } } };
   }
 }
 
@@ -610,7 +694,7 @@ async function addPlugin({ ctx, body }: RouteCall) {
   const reload = optString(body, "reload");
   // The user agreed to the code in the folder that they saw, for the plugin that they saw.
   if (reload !== undefined && (reload !== `custom:${id}` || storedPlugins(ctx.db)[id] !== dirPath)) {
-    throw new HttpError(409, "Nothing was run. This plugin or its folder has changed since you saw it. Check the folder and try again.");
+    throw refuse(409, "Nothing was run. This plugin or its folder has changed since you saw it. Check the folder and try again.");
   }
   authorizeUserAction(ctx, "settings_change", `memory plugin ${id} in ${dirPath}`);
   // Whatever the plugin's code throws is for the user to see, not an error of Solum.
@@ -632,7 +716,7 @@ function removePlugin({ ctx, params }: RouteCall) {
 
 function channelLogin({ ctx, params, body }: RouteCall) {
   const id = params[0]!;
-  if (!ctx.channels.isAvailable(id)) throw new HttpError(404, "Solum cannot use this messenger yet.");
+  if (!ctx.channels.isAvailable(id)) throw refuse(404, "Solum cannot use this messenger yet.");
   return { id, login: { url: reqString(body, "url"), password: reqString(body, "password") } };
 }
 
@@ -698,6 +782,40 @@ function migrateMemory({ ctx, body }: RouteCall) {
   const to = reqEnum(body, "to", ctx.memoryHub.kinds);
   if (from === to) throw new InputError("Choose a different destination memory system.");
   return ctx.memoryHub.migrate(from, to, UI_ACTOR);
+}
+
+const RECENT = { usual: 200, most: 500, days: 3650 };
+
+/**
+ * What the memory in use dates between two days, newest first. `instance` stands for the connection that the user looks at. The
+ * answer is from that one only: not from another one after a switch, and not from the folder that stands in for one that is away.
+ * It is no snapshot. `changed` says that Solum wrote to the memory meanwhile, `incomplete` that some of these days can be missing.
+ */
+async function recentMemory({ ctx, query, signal }: RouteCall) {
+  const { memoryHub } = ctx;
+  memoryHub.requireReachable();
+  const memory = memoryHub.active, instance = reqString(query, "instance");
+  const check = () => {
+    if (memoryHub.instance() !== instance) throw refuse(409, "Another memory is in use now, or it was connected again. Nothing is shown from it yet.");
+  };
+  check();
+  const day = (key: string) => {
+    const value = reqString(query, key);
+    if (!/^\d{4}-\d\d-\d\d$/.test(value) || !isDay(value)) throw new InputError(`${key} must be a day such as 2026-12-31.`);
+    return value;
+  };
+  const since = day("since"), until = day("until");
+  if ((Date.parse(until) - Date.parse(since)) / 86_400_000 >= RECENT.days) throw new InputError(`These are more than ${RECENT.days} days.`);
+  const limit = Math.min(optCount(query, "limit") || RECENT.usual, RECENT.most);
+  let incomplete = false;
+  const before = (await memory.status()).currentRevision;
+  const entries = await memory.timeline({ since, until, newest: true, limit: limit + 1, signal, onIncomplete: () => { incomplete = true; } });
+  const { currentRevision: revision } = await memory.status();
+  check();
+  return {
+    system: memory.kind, instance, revision, readAt: new Date().toISOString(), changed: revision !== before, incomplete,
+    truncated: entries.length > limit, entries: entries.slice(0, limit),
+  };
 }
 
 async function proposeMemory({ ctx, body }: RouteCall) {
@@ -833,7 +951,7 @@ function askRecords({ ctx, body, signal }: RouteCall) {
   // The app says before a question which model gets the records. The default can change after it has said so.
   const announced = optString(body, "announcedDefault");
   if (!picked && announced && announced !== defaultModel) {
-    throw new HttpError(409, `Nothing was sent. The default model of this workspace is now "${defaultModel}". Check where your records would go and ask again.`);
+    throw refuse(409, "Nothing was sent. The default model of this workspace is now \"{model}\". Check where your records would go and ask again.", { model: defaultModel });
   }
   return answerFromRecords(ctx.db, {
     question: reqString(body, "question"),
@@ -880,6 +998,17 @@ const ROUTES: Route[] = [
   route("DELETE", "/api/trash/:id", purgeRecord),
   route("PUT", "/api/records/:id/bookmark", ({ ctx, params }) => ({ record: found(ctx.db.setBookmark(params[0]!, true, UI_ACTOR), "Record") })),
   route("DELETE", "/api/records/:id/bookmark", ({ ctx, params }) => ({ record: found(ctx.db.setBookmark(params[0]!, false, UI_ACTOR), "Record") })),
+  route("PUT", "/api/records/:id/part-of/:whole", linkRecords(true)),
+  route("DELETE", "/api/records/:id/part-of/:whole", linkRecords(false)),
+  route("GET", "/api/attachments/:id/image", attachedImage),
+  route("POST", "/api/views", ({ ctx, body }) => ({ view: new SavedViews(ctx.db).create(reqString(body, "name"), body.view, optBoolean(body, "pinned")) })),
+  route("PATCH", "/api/views/:id", ({ ctx, params, body }) => ({
+    view: found(new SavedViews(ctx.db).update(params[0]!, { name: optString(body, "name"), view: body.view, pinned: optBoolean(body, "pinned") }), "View"),
+  })),
+  route("DELETE", "/api/views/:id", ({ ctx, params }) => {
+    if (!new SavedViews(ctx.db).remove(params[0]!)) throw new HttpError(404, "View not found.");
+    return { deleted: true };
+  }),
   route("GET", "/api/storage", ({ ctx }) => new CaptureStorage(ctx.db).audit()),
   route("POST", "/api/storage/clean", cleanStorage),
   route("POST", "/api/search", searchRecords),
@@ -903,25 +1032,27 @@ const ROUTES: Route[] = [
     conversation: found(new Conversations(ctx.db).update(params[0]!, { title: optString(body, "title"), pinned: optBoolean(body, "pinned") }), "Chat"),
   })),
   route("DELETE", "/api/conversations/:id", ({ ctx, params }) => ({ deleted: found(new Conversations(ctx.db).delete(params[0]!) || null, "Chat") })),
-  route("GET", "/api/models/:id/sign-in", modelSignIn),
+  route("GET", "/api/models/:id/sign-in", startsPrograms(modelSignIn)),
   route("POST", "/api/agents/check", checkAgent),
   route("GET", "/api/memory/status", ({ ctx }) => memoryStatus(ctx)),
-  route("GET", "/api/memory/search", async ({ ctx, query }) => ({
+  // A connected Agent Memory Forest answers these through its own command.
+  route("GET", "/api/memory/search", startsPrograms(async ({ ctx, query }) => ({
     hits: await ctx.memoryHub.search(optString(query, "q") ?? "", {
       limit: optCount(query, "limit"),
       layer: optEnum(query, "layer", MEMORY_LAYERS),
     }),
-  })),
-  route("GET", "/api/memory/read", ({ ctx, query }) =>
-    ctx.memoryHub.read(reqString(query, "path"), optCount(query, "lineStart"), optCount(query, "lineEnd"))),
-  route("GET", "/api/memory/timeline", async ({ ctx, query }) => ({
+  }))),
+  route("GET", "/api/memory/read", startsPrograms(({ ctx, query }) =>
+    ctx.memoryHub.read(reqString(query, "path"), optCount(query, "lineStart"), optCount(query, "lineEnd")))),
+  route("GET", "/api/memory/timeline", startsPrograms(async ({ ctx, query }) => ({
     entries: await ctx.memoryHub.timeline({
       since: optDate(query, "since"),
       until: optDate(query, "until"),
       subject: optString(query, "subject"),
       limit: optCount(query, "limit"),
     }),
-  })),
+  }))),
+  route("GET", "/api/memory/recent", startsPrograms(recentMemory)),
   route("GET", "/api/memory/plugins", listPlugins),
   route("POST", "/api/memory/plugins", addPlugin),
   route("DELETE", "/api/memory/plugins/:id", removePlugin),
@@ -956,6 +1087,10 @@ const ROUTES: Route[] = [
   route("GET", "/api/harness/versions", harnessVersions),
   route("POST", "/api/harness/versions/:id/restore", restoreHarness),
   route("POST", "/api/harness/preview", previewHarness),
+  route("GET", "/api/doctor", startsPrograms(async ({ ctx, signal }) => ({report: await diagnose({
+    workspaceDir: ctx.workspaceDir, port: ctx.port, signal,
+    running: {activeKind: () => ctx.memoryHub.activeKind, backendReady: kind => ctx.memoryHub.kinds.includes(kind) && !ctx.memoryHub.unavailableDir(kind)},
+  })}))),
   route("GET", "/api/settings", ({ ctx }) => ({ settings: getSettings(ctx.db) })),
   route("PATCH", "/api/settings", changeSettings),
   route("POST", "/api/settings/reset", restoreSettings),
@@ -970,6 +1105,11 @@ const ROUTES: Route[] = [
  * The app itself, or a page that came from the same address as the request, such as the development server that passes requests
  * on. A page from another port of this computer is another website, and must not act as the user.
  */
+/**
+ * An `<img>`, a link or a `no-cors` request of another website carries no `Origin`. Its browser says in
+ * `Sec-Fetch-Site` where it comes from. A page cannot set that header, and other programs do not send it.
+ */
+const fromOtherSite = (site: string | string[] | undefined) => site === "cross-site" || site === "same-site";
 const isOwnOrigin = (origin: string, host: string) => APP_ORIGINS.has(origin) || origin === `http://${host}`;
 
 function isLocalHost(host: string | undefined): boolean {
@@ -986,7 +1126,7 @@ async function readBody(req: http.IncomingMessage): Promise<string> {
     if (size <= MAX_BODY_BYTES) chunks.push(chunk);
     else chunks.length = 0;
   }
-  if (size > MAX_BODY_BYTES) throw new HttpError(413, "Request body is too large.");
+  if (size > MAX_BODY_BYTES) throw refuse(413, "Request body is too large.");
   return Buffer.concat(chunks).toString("utf8");
 }
 
@@ -1033,14 +1173,15 @@ async function handleMcp(req: http.IncomingMessage, res: http.ServerResponse, ct
 async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: SolumContext) {
   // REST calls carry the user's authority, so other websites and rebound DNS names must not reach them.
   const { origin } = req.headers;
-  if (!isLocalHost(req.headers.host) || (origin !== undefined && !isOwnOrigin(origin, req.headers.host!))) {
+  const foreign = origin === undefined ? fromOtherSite(req.headers["sec-fetch-site"]) : !isOwnOrigin(origin, req.headers.host!);
+  if (!isLocalHost(req.headers.host) || foreign) {
     throw new HttpError(403, "Only Solum and local programs may use this server.");
   }
   res.setHeader("Vary", "Origin");
   if (origin !== undefined) {
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, DELETE, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Accept, Mcp-Protocol-Version, Mcp-Session-Id");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Accept, X-Solum-Request, Mcp-Protocol-Version, Mcp-Session-Id");
   }
   if (req.method === "OPTIONS") {
     send(res, 204);
@@ -1085,7 +1226,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   const gone = new AbortController();
   res.on("close", () => gone.abort());
   await ctx.followSettings();
-  send(res, 200, await match.handler({ ctx, params, query, body, signal: gone.signal }));
+  send(res, 200, await match.handler({ ctx, params, query, body, signal: gone.signal, asked: req.headers["x-solum-request"] === "1" }));
 }
 
 export function createSolumServer(ctx: SolumContext): http.Server {
@@ -1099,7 +1240,8 @@ export function createSolumServer(ctx: SolumContext): http.Server {
       if (status === 500) console.error(error);
       const missingFile = (error as NodeJS.ErrnoException)?.code === "ENOENT";
       const message = status === 500 ? "Internal error." : missingFile ? "Not found." : (error as Error).message;
-      send(res, status, { error: message });
+      const text = status === 500 || missingFile ? undefined : textOf(error);
+      send(res, status, { error: message, ...(text && { text }), ...(error instanceof StaleRecordError && { record: error.record }) });
     });
   });
   // Port 0 is resolved only once the server is listening.

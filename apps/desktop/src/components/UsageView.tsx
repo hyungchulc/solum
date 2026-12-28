@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowRight, RefreshCw } from 'lucide-react'
 import { api, type ModelCall, type ModelUsageTotal, type UsageReport } from '../api'
-import { formatCurrency, formatDate, formatNumber, useI18n, type MessageKey } from '../i18n'
+import { intlLocale, formatCurrency, formatDate, formatNumber, useI18n, type MessageKey } from '../i18n'
+import { said } from '../i18n/said'
+import { PICK_TEXTS } from '../../../../packages/core/src/texts'
 import { dateOf, dayKey, MetricWidget, SegmentedControl, StatusPill, errorMessage, type StatusTone, type ViewProps } from './ui'
 import { BudgetGauge, ModelBreakdownBarChart, UsageTrendAreaChart } from './charts/EvilCharts'
 
@@ -94,6 +96,11 @@ export function UsageView({ data, refresh, openModelSettings }: ViewProps & { op
         <section className="usage-panel"><div className="usage-panel-heading"><h3>{t('Usage by model')}</h3><span className="usage-note">{t('Input tokens')} / {t('Output tokens')}</span></div><ModelBreakdownBarChart totals={report.totals.map(total => ({ ...total, name: modelName(total.model) }))}/></section>
       </div>
       <section aria-label={t('Models')}><h3 className="usage-section-title">{t('Models')}</h3>
+        {!!report.budget.models.length && <ul className="provider-quota-grid" aria-label={t('Soft limits for Auto')}>{report.budget.models.map(limit => <li className="usage-panel provider-quota-card" key={limit.model}>
+          <div className="usage-panel-heading"><strong>{modelName(limit.model)}</strong><SourceBadge source="Measured" show={showBadges && !limit.incomplete}/></div>
+          <div className="flex items-center gap-3"><BudgetGauge percent={limit.usedTokens / limit.limitTokens * 100} label={t('Limit of {model} used', { model: modelName(limit.model) })}/>
+            <p>{t('{used} of {limit} tokens. Starts over on {date}.', { used: number(limit.usedTokens), limit: number(limit.limitTokens), date: formatDate(locale, report.budget.resetsAt) })}{limit.incomplete && <><br/>{t('Incomplete: some requests reported no tokens, so they are estimated or missing.')}</>}{limit.usedUp && <><br/>{t('Limit reached. Auto passes over it.')}</>}</p></div>
+        </li>)}</ul>}
         {!report.totals.length && <p className="usage-note">{t('No requests yet.')}</p>}
         <div className="provider-quota-grid">{report.totals.map(total => <article className="usage-panel provider-quota-card" key={total.model}>
           <div className="usage-panel-heading"><h4>{modelName(total.model)}</h4><SourceBadge source={sourceOf([total])} show={showBadges}/></div>
@@ -107,8 +114,8 @@ export function UsageView({ data, refresh, openModelSettings }: ViewProps & { op
         {!report.calls.length ? <p className="usage-note">{t('Routing decisions appear after your next message.')}</p> : <ol className="routing-feed">{report.calls.map(call => <li key={call.id}>
           <div className="routing-feed-header"><span className="usage-provenance">{taskNames[call.task] ? t(taskNames[call.task]) : call.task}</span><strong>{modelName(call.model)}</strong>
             <StatusPill tone={outcomes[call.status].tone}>{t(outcomes[call.status].label)}</StatusPill>
-            <time dateTime={call.at}>{dateOf(call.at).toLocaleString(locale === 'ko' ? 'ko-KR' : 'en-US')}</time></div>
-          <p>{call.reason}</p>{call.error && <p>{call.error}</p>}
+            <time dateTime={call.at}>{dateOf(call.at).toLocaleString(intlLocale(locale))}</time></div>
+          <p>{said(call.reason,PICK_TEXTS,locale)}</p>{call.error && <p>{call.error}</p>}
         </li>)}</ol>}
       </section>
     </>}
