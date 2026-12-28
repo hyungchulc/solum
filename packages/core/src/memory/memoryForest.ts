@@ -1,14 +1,18 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
+import { assertExecutionAllowed } from "../security/provenanceGate.js";
 import type {
-  MemoryAdapter, MemoryAdapterStatus, MemoryExportEntry, MemoryLayer, MemoryProposal,
-  MemorySearchHit, MemorySystemKind, MemoryTimelineEntry, ProvenanceTag,
+  ExecutionGateDecision, MemoryAdapter, MemoryAdapterStatus, MemoryApproval, MemoryExportEntry, MemoryLayer,
+  MemoryProposal, MemorySearchHit, MemorySystemKind, MemoryTimelineEntry, ProvenanceTag,
 } from "../types.js";
 
 export const folders = {
   xltm: "01-xltm", ltm: "02-ltm", mtm: "03-mtm", stm: "04-stm", daily: "05-daily",
 } as const;
+
+/** Receives every decision on a memory commit, allowed or denied. OneDb.recordAudit fits. */
+export type MemoryAudit = (entry: ExecutionGateDecision & { actor: string; summary: string }) => void;
 
 type WriteInput = Parameters<MemoryAdapter["proposeWrite"]>[0];
 type State = {
@@ -62,7 +66,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   protected abstract importPath(entry: MemoryExportEntry): string;
   protected async onChange(_paths: string[], _action: string) {}
 
-  constructor(rootDir: string) {
+  constructor(rootDir: string, private readonly onAudit?: MemoryAudit) {
     this.rootDir = resolve(rootDir);
   }
 
@@ -258,18 +262,44 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     });
   }
 
-  async commitWrite(proposalId: string, actor: string, provenance: ProvenanceTag) {
+  async commitWrite(proposalId: string, actor: string, provenance: ProvenanceTag, approval: MemoryApproval = {}) {
     return this.exclusive(async () => {
       const state = await this.state();
-      const proposal = state.proposals.find(item => item.id === proposalId);
-      if (!proposal || proposal.status !== "pending") throw new Error("No pending proposal for this id");
+      const proposal = this.pending(state, proposalId);
+      const summary = `Commit ${proposal.path} (${proposal.layer})`;
+      // The target is the proposal, not its path, so an approval covers only the content that was reviewed.
+      assertExecutionAllowed(
+        { ...approval, action: "memory_commit_upper", target: proposalId, provenance, actor, summary },
+        decision => this.onAudit?.({ ...decision, actor, summary }),
+      );
       return this.commit(state, proposal, actor, provenance);
     });
   }
 
+  async rejectWrite(proposalId: string, provenance: ProvenanceTag) {
+    return this.exclusive(async () => {
+      if (provenance !== "user_direct") throw new Error("Rejecting a proposal requires user_direct provenance");
+      const state = await this.state();
+      const proposal = this.pending(state, proposalId);
+      proposal.status = "rejected";
+      delete state.baseHashes[proposalId];
+      await this.save(stateFile, JSON.stringify(state));
+      return proposal;
+    });
+  }
+
+  private pending(state: State, proposalId: string) {
+    const proposal = state.proposals.find(item => item.id === proposalId);
+    if (!proposal || proposal.status !== "pending") throw new Error("No pending proposal for this id");
+    return proposal;
+  }
+
+  // A proposal goes stale when its own page changes, never when another page does.
+  private expireProposals(state: State, path: string) {
+    for (const item of state.proposals) if (item.path === path) delete state.baseHashes[item.id];
+  }
+
   private async commit(state: State, proposal: MemoryProposal, actor: string, provenance: ProvenanceTag) {
-    if (!trustedWrite(provenance)) throw new Error("Untrusted provenance cannot authorize a memory commit");
-    if (proposal.baseRevision !== state.revision) throw new Error("Stale baseRevision");
     const { path, content } = proposal;
     if (this.checkPage(path) !== proposal.layer || this.kind !== proposal.system) throw new Error("Invalid proposal");
     const before = await this.load(path);
@@ -282,7 +312,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     proposal.status = "committed";
     proposal.committedAt = new Date().toISOString();
     proposal.revisionId = state.revision = revisionId;
-    delete state.baseHashes[proposal.id];
+    this.expireProposals(state, path);
     await this.applyChange(state, path, before, after, "Committed");
     return { revisionId, path };
   }
@@ -313,7 +343,8 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
       this.checkPage(snapshot.path);
       const before = await this.load(snapshot.path);
       if (hash(before) !== snapshot.afterHash) throw new Error("Page changed since that revision");
-      // Undo is a new revision so old proposals cannot become valid again.
+      // Restoring earlier text must not make proposals written against it valid again.
+      this.expireProposals(state, snapshot.path);
       const restoredRevision = randomUUID();
       const undo: Snapshot = { path: snapshot.path, before, parent: state.revision, actor, provenance,
         afterHash: hash(snapshot.before) };

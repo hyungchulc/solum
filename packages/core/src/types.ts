@@ -163,6 +163,9 @@ export interface MemoryProposal {
   revisionId?: string;
 }
 
+/** Required with approved_plan. Bound to `memory_commit_upper` and the proposal id. */
+export type MemoryApproval = Pick<ExecutionGateRequest, "approvalId" | "approvedAction" | "approvedTarget">;
+
 export interface MemoryExportEntry {
   path: string;
   title: string;
@@ -197,7 +200,13 @@ export interface MemoryAdapter {
     provenance: ProvenanceTag;
     evidenceRefs: string[];
   }): Promise<MemoryProposal>;
-  commitWrite(proposalId: string, actor: string, provenance: ProvenanceTag): Promise<{ revisionId: string; path: string }>;
+  commitWrite(
+    proposalId: string,
+    actor: string,
+    provenance: ProvenanceTag,
+    approval?: MemoryApproval,
+  ): Promise<{ revisionId: string; path: string }>;
+  rejectWrite(proposalId: string, provenance: ProvenanceTag): Promise<MemoryProposal>;
   rollback(revisionId: string, actor: string, provenance: ProvenanceTag): Promise<{ restoredRevision: string }>;
   listProposals(): Promise<MemoryProposal[]>;
   exportEntries(): Promise<MemoryExportEntry[]>;
