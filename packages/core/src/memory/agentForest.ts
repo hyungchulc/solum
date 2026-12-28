@@ -1,0 +1,200 @@
+import { execFile } from "node:child_process";
+import { access, readdir } from "node:fs/promises";
+import { basename, join, resolve } from "node:path";
+import type {
+  MemoryAdapter, MemoryAdapterStatus, MemoryLayer, MemorySearchHit, MemoryTimelineEntry,
+} from "../types.js";
+
+/** Runs `forest <args>` and resolves to the JSON it printed. Rejects when the forest refuses. */
+export type ForestRunner = (args: string[]) => Promise<unknown>;
+
+export interface AgentForestOptions {
+  /**
+   * The agent whose scope applies, as registered in the forest. Without one, the forest answers from its
+   * shared trees only, so nothing an agent keeps to itself is shown by accident.
+   */
+  reader?: string;
+  run?: ForestRunner;
+}
+
+type Section = { kind?: string; status?: string; lines?: [number, number]; text?: string; why?: string[] };
+type Answer = { results: { path: string; sections: Section[] }[] };
+
+const layers: Record<string, MemoryLayer> = {
+  "01 xltm": "xltm", "02 ltm": "ltm", "03 mtm": "mtm", "04 stm": "stm", "05 daily": "daily",
+};
+const markers = ["forest.toml", ".forest", ...Object.keys(layers)];
+const revision = "managed-by-forest";
+const datedLine = /^\s*- (?:\[[^\]]*\] )?(\d{4}-\d{2}-\d{2})\b/;
+const anyDate = /\d{4}-\d{2}-\d{2}/;
+
+/** True for a folder kept by the agent-memory-forest package, whose layout differs from Solum's own. */
+export async function isAgentForest(rootDir: string): Promise<boolean> {
+  for (const name of markers) {
+    try {
+      await access(join(rootDir, name));
+      return true;
+    } catch {
+      // Try the next marker.
+    }
+  }
+  return false;
+}
+
+function runForest(args: string[]): Promise<unknown> {
+  return new Promise((done, fail) => {
+    execFile("forest", args, { timeout: 60_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (error, stdout) => {
+      if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") {
+        fail(new Error("This is an Agent Memory Forest. Install agent-memory-forest so that `forest` is on PATH."));
+        return;
+      }
+      try {
+        // A refusal exits with a non-zero code and still explains itself in JSON.
+        const answer = JSON.parse(stdout) as { error?: { message?: string } };
+        if (answer.error) fail(new Error("Memory Forest: " + (answer.error.message ?? "request refused")));
+        else done(answer);
+      } catch {
+        fail(new Error("Memory Forest gave no readable answer" + (error ? ": " + error.message : ".")));
+      }
+    });
+  });
+}
+
+function layerOf(path: string): MemoryLayer | undefined {
+  return layers[path.split("/", 1)[0]!];
+}
+
+function pageOf(path: string) {
+  return basename(path.split("#", 1)[0]!, ".md");
+}
+
+/**
+ * Reads an existing Agent Memory Forest through its own `forest` command, so its reader scopes, masking and
+ * retractions hold in Solum too. Never writes: the forest has its own filing run, locks and page rules.
+ */
+export class AgentForestAdapter implements MemoryAdapter {
+  readonly kind = "memory-forest";
+  readonly rootDir: string;
+  private readonly reader?: string;
+  private readonly run: ForestRunner;
+
+  constructor(rootDir: string, options: AgentForestOptions = {}) {
+    this.rootDir = resolve(rootDir);
+    this.reader = options.reader;
+    this.run = options.run ?? runForest;
+  }
+
+  private async ask(command: string[], value: string, flags: string[] = []): Promise<Answer> {
+    const reader = this.reader === undefined ? [] : ["--as=" + this.reader];
+    // Everything after "--" is text, so a query cannot pass options such as --root.
+    const answer = await this.run([...command, "--json", "--root", this.rootDir, ...reader, ...flags, "--", value]);
+    return answer as Answer;
+  }
+
+  /** Checks that the forest opens and knows the reader. */
+  async init(): Promise<void> {
+    const { agents } = (await this.run(["agents", "--json", "--root", this.rootDir])) as { agents: { id: string }[] };
+    if (this.reader !== undefined && !agents.some((agent) => agent.id === this.reader)) {
+      const known = agents.map((agent) => agent.id).join(", ") || "none";
+      throw new Error(`This forest has no agent "${this.reader}". Known agents: ${known}.`);
+    }
+  }
+
+  async status(): Promise<MemoryAdapterStatus> {
+    let fileCount = 0;
+    for (const folder of Object.keys(layers)) {
+      try {
+        const names = await readdir(join(this.rootDir, folder), { recursive: true });
+        fileCount += names.filter((name) => name.endsWith(".md")).length;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+    }
+    return {
+      kind: this.kind, rootDir: this.rootDir, fileCount, pendingProposals: 0, currentRevision: revision, readOnly: true,
+    };
+  }
+
+  async search(query: string, options: { limit?: number; layer?: MemoryLayer } = {}): Promise<MemorySearchHit[]> {
+    const limit = Math.max(0, options.limit ?? 20);
+    const tokens = [...new Set(query.toLowerCase().match(/[\p{L}\p{N}]+/gu))];
+    if (!tokens.length || !limit) return [];
+    // Ask for more than needed: raw lanes and other layers are dropped below.
+    const { results } = await this.ask(["search"], query, ["--limit", String(limit * 4)]);
+    const hits: MemorySearchHit[] = [];
+    for (const [rank, { path, sections }] of results.entries()) {
+      const layer = layerOf(path);
+      if (!layer || (options.layer && layer !== options.layer)) continue;
+      const weight = (section: Section) => {
+        const text = section.text?.toLowerCase() ?? "";
+        return (section.status ? 0 : 1000) + tokens.filter((token) => text.includes(token)).length;
+      };
+      const best = sections.reduce<Section | undefined>((a, b) => (a && weight(a) >= weight(b) ? a : b), undefined);
+      if (!best) continue;
+      const lines = (best.text ?? "").split(/\r?\n/);
+      const score = (line: string) => line.startsWith("<!--") ? 0 : tokens.filter((token) => line.toLowerCase().includes(token)).length;
+      const at = lines.reduce((a, line, i) => (score(line) > score(lines[a]!) ? i : a), 0);
+      hits.push({
+        path, layer, title: pageOf(path), line: (best.lines?.[0] ?? 1) + at,
+        // The forest marks text that no longer holds. Without the mark it would read as current.
+        excerpt: (best.status ? `[${best.status}] ` : "") + lines[at]!.trim().slice(0, 280),
+        score: results.length - rank, system: this.kind,
+      });
+    }
+    return hits.slice(0, limit);
+  }
+
+  async read(path: string, lineStart?: number, lineEnd?: number) {
+    if (!layerOf(path)) throw new Error("Invalid memory page path");
+    const { results } = await this.ask(["read"], path);
+    // Other results are rules the forest attaches to the page.
+    const text = results.find((item) => item.path === path.split("#", 1)[0])?.sections[0]?.text;
+    if (text === undefined) throw new Error("Memory Forest returned no such page");
+    const lines = text.split(/\r?\n/);
+    if (lines.at(-1) === "") lines.pop();
+    const content = lineStart === undefined && lineEnd === undefined ? text :
+      lines.slice(Math.max(0, (lineStart ?? 1) - 1), Math.max(0, lineEnd ?? lines.length)).join("\n");
+    return { path, content, totalLines: lines.length, revision };
+  }
+
+  async timeline(options: Parameters<MemoryAdapter["timeline"]>[0] = {}): Promise<MemoryTimelineEntry[]> {
+    const since = options.since?.slice(0, 10) ?? "1000-01-01";
+    const until = options.until?.slice(0, 10) ?? "9999-12-30";
+    const { results } = await this.ask(["timeline", "query"], `${since}..${until}`, ["--limit", "100000"]);
+    const subject = options.subject?.toLowerCase();
+    const entries: MemoryTimelineEntry[] = [];
+    for (const { path, sections } of results) {
+      const layer = layerOf(path);
+      if (!layer) continue;
+      const add = (date: string, excerpt: string) => {
+        if (date < since || date > until) return;
+        if (subject && !`${path} ${excerpt}`.toLowerCase().includes(subject)) return;
+        entries.push({ date, path, title: pageOf(path), layer, excerpt: excerpt.slice(0, 280) });
+      };
+      for (const { text = "", why = [] } of sections) {
+        const dated = text.split(/\r?\n/).filter((line) => datedLine.test(line));
+        for (const line of dated) add(datedLine.exec(line)![1]!, line.trim());
+        if (dated.length) continue;
+        const date = (anyDate.exec(text) ?? anyDate.exec(basename(path)) ?? anyDate.exec(why.join(" ")))?.[0];
+        if (date) add(date, text.replace(/^<!--.*?-->\s*/, "").trim());
+      }
+    }
+    return entries.sort((a, b) => a.date.localeCompare(b.date))
+      .slice(0, Math.max(0, options.limit ?? entries.length));
+  }
+
+  async listProposals() { return []; }
+
+  private refuse(): Promise<never> {
+    return Promise.reject(new Error("A connected Agent Memory Forest is read-only in Solum. Its own agents write to it."));
+  }
+
+  proposeWrite() { return this.refuse(); }
+  commitWrite() { return this.refuse(); }
+  rejectWrite() { return this.refuse(); }
+  rollback() { return this.refuse(); }
+  importEntries() { return this.refuse(); }
+  exportEntries(): Promise<never> {
+    return Promise.reject(new Error("Copying pages out of a connected Agent Memory Forest is not supported yet."));
+  }
+}
