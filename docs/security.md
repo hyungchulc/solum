@@ -23,7 +23,7 @@ An agent cannot claim more: what it says about its own provenance is ignored, an
 - A request needs a local `Host`, so a website cannot reach it through a domain name that points to this computer.
 - A request with an `Origin` must come from the Solum app or from a page with the same address as the request. A page on another port of this computer is refused like any other website.
 - Pictures, links and `no-cors` requests of a website have no `Origin`. The website cannot read the answer. solumd refuses them when the browser says in `Sec-Fetch-Site` that they come from another site. A browser without that header (Safari before 16.4) can still send them, so a plain GET must not start anything.
-- A GET that starts programs, such as asking a command-line tool whether it is signed in, therefore needs the header `X-Solum-Request: 1`. A browser asks solumd before it sends such a header for another website, and is refused. A script of the user can send it. The header is no password: programs on this computer are trusted, see below.
+- A GET that starts programs, such as asking a command-line tool whether it is signed in, or a connected Agent Memory Forest for its pages, therefore needs the header `X-Solum-Request: 1`. A browser asks solumd before it sends such a header for another website, and is refused. A script of the user can send it. The header is no password: programs on this computer are trusted, see below.
 - The development server passes requests on with their `Host` unchanged (`changeOrigin: false`), so its own page counts as the same address.
 
 ## Files

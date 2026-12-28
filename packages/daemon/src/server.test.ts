@@ -36,8 +36,12 @@ async function call(method: string, route: string, body?: unknown, headers: Reco
   return { status: response.status, headers: response.headers, data: text ? JSON.parse(text) : undefined };
 }
 
-async function ok(method: string, route: string, body?: unknown) {
-  const { status, data } = await call(method, route, body);
+/** For a GET that can start programs. */
+const ASKED = { "X-Solum-Request": "1" };
+const ask = (route: string) => ok("GET", route, undefined, ASKED);
+
+async function ok(method: string, route: string, body?: unknown, headers?: Record<string, string>) {
+  const { status, data } = await call(method, route, body, headers);
   expect(status, JSON.stringify(data)).toBe(200);
   return data;
 }
@@ -69,7 +73,7 @@ describe("server basics", () => {
       const before = ctx.db.listRecords().length;
       const started = path.join(workspaceDir, "doctor-started");
       await writeFile(path.join(bin, "codex"), `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(started)}, "x");`, { mode: 0o755 });
-      const asked = { "X-Solum-Request": "1" };
+      const asked = ASKED;
       expect((await call("GET", "/api/doctor")).status).toBe(403);
       expect((await call("GET", "/api/doctor", undefined, { Origin: "https://untrusted.example", ...asked })).status).toBe(403);
       expect(await readFile(started, "utf8").catch(() => "")).toBe("");
@@ -192,8 +196,8 @@ describe("server basics", () => {
     expect((await call("POST", "/api/records", "{broken")).status).toBe(400);
     expect((await call("POST", "/api/records", { type: "bogus", title: "x" })).status).toBe(400);
     expect((await call("DELETE", "/api/records/missing")).status).toBe(404);
-    expect((await call("GET", "/api/memory/read?path=02-ltm/missing.md")).status).toBe(404);
-    expect((await call("GET", "/api/memory/read?path=../solum.db")).status).toBe(400);
+    expect((await call("GET", "/api/memory/read?path=02-ltm/missing.md", undefined, ASKED)).status).toBe(404);
+    expect((await call("GET", "/api/memory/read?path=../solum.db", undefined, ASKED)).status).toBe(400);
     expect((await call("POST", "/api/memory/connect", { kind: "llm-wiki", dirPath: "relative" })).status).toBe(400);
   });
 });
@@ -383,14 +387,14 @@ describe("memory", () => {
       path: "02-ltm/heron.md", layer: "ltm", content: "# Heron\n\nHeron ships in spring.",
     });
     expect(proposal.status).toBe("pending");
-    expect((await ok("GET", "/api/memory/search?q=heron")).hits).toHaveLength(0);
+    expect((await ask("/api/memory/search?q=heron")).hits).toHaveLength(0);
     const commit = await ok("POST", "/api/memory/commit", { proposalId: proposal.id });
     expect(commit.path).toBe("02-ltm/heron.md");
-    expect((await ok("GET", "/api/memory/search?q=heron")).hits[0].path).toBe("02-ltm/heron.md");
-    expect(await ok("GET", "/api/memory/read?path=02-ltm/heron.md")).toMatchObject({
+    expect((await ask("/api/memory/search?q=heron")).hits[0].path).toBe("02-ltm/heron.md");
+    expect(await ask("/api/memory/read?path=02-ltm/heron.md")).toMatchObject({
       totalLines: 3, revision: commit.revisionId,
     });
-    expect((await ok("GET", "/api/memory/timeline")).entries.length).toBeGreaterThan(0);
+    expect((await ask("/api/memory/timeline")).entries.length).toBeGreaterThan(0);
     const { kind, rootDir } = ctx.memoryHub.active, asked = { "X-Solum-Request": "1" };
     const instanceOf = async () => (await ok("GET", "/api/bootstrap")).memoryStatuses.find((status: { kind: string }) => status.kind === kind).instance;
     const instance = await instanceOf();
@@ -398,6 +402,9 @@ describe("memory", () => {
       call("GET", "/api/memory/recent?" + new URLSearchParams({ since: "2091-01-01", until: "2099-12-31", instance, ...more }), undefined, headers);
     await writeFile(path.join(rootDir, "05-daily", "2098-01-01.md"), "# Later\n- 2098-01-02 one more");
     expect((await recent({}, {})).status).toBe(403);
+    const search = vi.spyOn(ctx.memoryHub, "search"), read = vi.spyOn(ctx.memoryHub, "read"), timeline = vi.spyOn(ctx.memoryHub, "timeline");
+    for (const route of ["search?q=heron", "read?path=02-ltm/heron.md", "timeline"]) expect((await call("GET", "/api/memory/" + route)).status).toBe(403);
+    for (const reached of [search, read, timeline]) { expect(reached).not.toHaveBeenCalled(); reached.mockRestore(); }
     expect((await recent({ limit: "1" })).data).toMatchObject({ system: kind, instance, changed: false, incomplete: false, truncated: true, entries: [{ date: "2098-01-02" }] });
     expect((await recent({ instance: "another" })).status).toBe(409);
     expect((await recent({ since: "2098-02-31" })).status).toBe(400);
@@ -431,6 +438,15 @@ describe("memory", () => {
     });
     const { memoryStatuses } = await ok("GET", "/api/bootstrap");
     expect(memoryStatuses.find((found: { kind: string }) => found.kind === kind)).toMatchObject({ rootDir: other, instance: ctx.memoryHub.instance(kind) });
+    // A switch there and back during the read counts too: the proposals can be of the other memory.
+    const pending = vi.spyOn(ctx.memoryHub, "listProposals").mockImplementationOnce(async () => {
+      await ctx.memoryHub.switchSystem("llm-wiki");
+      await ctx.memoryHub.switchSystem(kind);
+      return [{ id: "of-the-wiki" } as never];
+    });
+    expect((await ok("GET", "/api/bootstrap")).memoryProposals).toEqual([]);
+    expect(pending).toHaveBeenCalledTimes(2);
+    pending.mockRestore();
     // One that is never at rest gives no mixed answer either.
     const restless = () => {
       const memory = ctx.memoryHub.active, give = memory.status.bind(memory);
@@ -460,7 +476,7 @@ describe("memory", () => {
     ]);
     await ok("POST", "/api/memory/commit", { proposalId: second });
     expect((await call("POST", "/api/memory/commit", { proposalId: outdated })).status).toBe(409);
-    expect((await ok("GET", "/api/memory/read?path=02-ltm/first.md")).content).toBe("# First");
+    expect((await ask("/api/memory/read?path=02-ltm/first.md")).content).toBe("# First");
 
     const { proposal } = await ok("POST", "/api/memory/reject", { proposalId: outdated });
     expect(proposal).toMatchObject({ id: outdated, status: "rejected" });
@@ -477,7 +493,7 @@ describe("memory", () => {
     expect(migrated).toEqual({ migrated: 2, from: "memory-forest", to: "llm-wiki" });
     const switched = await ok("POST", "/api/memory/switch", { kind: "llm-wiki" });
     expect(switched).toMatchObject({ active: "llm-wiki", status: { kind: "llm-wiki" } });
-    const { hits } = await ok("GET", "/api/memory/search?q=enduring%20principles");
+    const { hits } = await ask("/api/memory/search?q=enduring%20principles");
     expect(hits[0].system).toBe("llm-wiki");
     expect((await ok("GET", "/api/memory/status")).active).toBe("llm-wiki");
 
@@ -604,9 +620,9 @@ describe("security and Reprise", () => {
     const { report } = await ok("POST", "/api/reprise/migrate", { sampleJsonl });
     expect(report).toMatchObject({ scanned: 3, imported: 2, filteredByExcludeApps: 1, indexedInMemory: 2, errors: [] });
 
-    expect((await ok("GET", "/api/memory/search?q=heron&layer=daily")).hits).toHaveLength(1);
-    expect((await ok("GET", "/api/memory/search?q=osprey&layer=daily")).hits).toHaveLength(1);
-    expect((await ok("GET", "/api/memory/search?q=zebrasecret")).hits).toHaveLength(0);
+    expect((await ask("/api/memory/search?q=heron&layer=daily")).hits).toHaveLength(1);
+    expect((await ask("/api/memory/search?q=osprey&layer=daily")).hits).toHaveLength(1);
+    expect((await ask("/api/memory/search?q=zebrasecret")).hits).toHaveLength(0);
     expect(JSON.stringify(ctx.db.listRecords())).not.toContain("zebrasecret");
     expect((await readdir(workspaceDir)).filter((name) => name.includes("reprise-sample"))).toEqual([]);
   });
@@ -620,12 +636,12 @@ describe("security and Reprise", () => {
         INSERT INTO moments VALUES ('m1', 1893553445, 'Reprise', 'Meeting', 'Oldheron', 'meeting');`);
       const run = async () => (await ok("POST", "/api/reprise/migrate", { sourcePath })).report;
       expect(await run()).toMatchObject({ imported: 1, indexedInMemory: 1, errors: [] });
-      const before = (await ok("GET", "/api/memory/search?q=oldheron&layer=daily")).hits;
+      const before = (await ask("/api/memory/search?q=oldheron&layer=daily")).hits;
       expect(before).toHaveLength(1);
       source.exec("UPDATE moments SET text='Newosprey' WHERE id='m1'");
       expect(await run()).toMatchObject({ imported: 0, updated: 1, indexedInMemory: 1, errors: [] });
-      expect((await ok("GET", "/api/memory/search?q=oldheron&layer=daily")).hits).toHaveLength(0);
-      const after = (await ok("GET", "/api/memory/search?q=newosprey&layer=daily")).hits;
+      expect((await ask("/api/memory/search?q=oldheron&layer=daily")).hits).toHaveLength(0);
+      const after = (await ask("/api/memory/search?q=newosprey&layer=daily")).hits;
       expect(after).toHaveLength(1);
       expect(after[0].path).toBe(before[0].path);
       expect(ctx.db.listRecords({ type: "capture" })).toHaveLength(1);
@@ -634,14 +650,14 @@ describe("security and Reprise", () => {
       await writeFile(path.join(ctx.memoryHub.rootDir, after[0].path), "# Annotated locally\n");
       source.exec("UPDATE moments SET text='Thirdpelican' WHERE id='m1'");
       expect(await run()).toMatchObject({ imported: 0, updated: 1, indexedInMemory: 0, errors: [expect.stringContaining("not overwritten")] });
-      expect((await ok("GET", "/api/memory/search?q=thirdpelican&layer=daily")).hits).toHaveLength(0);
-      expect((await ok("GET", "/api/memory/search?q=annotated&layer=daily")).hits).toHaveLength(1);
+      expect((await ask("/api/memory/search?q=thirdpelican&layer=daily")).hits).toHaveLength(0);
+      expect((await ask("/api/memory/search?q=annotated&layer=daily")).hits).toHaveLength(1);
       expect(await readFile(path.join(ctx.memoryHub.rootDir, after[0].path), "utf8")).toBe("# Annotated locally\n");
       // Switching systems indexes this same record in the new destination instead of losing it.
       const other = kind === "memory-forest" ? "llm-wiki" : "memory-forest";
       await ok("POST", "/api/memory/switch", { kind: other });
       expect(await run()).toMatchObject({ imported: 0, indexedInMemory: 1, errors: [] });
-      expect((await ok("GET", "/api/memory/search?q=thirdpelican&layer=daily")).hits).toHaveLength(1);
+      expect((await ask("/api/memory/search?q=thirdpelican&layer=daily")).hits).toHaveLength(1);
       expect(ctx.db.listRecords({ type: "capture" })).toHaveLength(1);
     } finally { source.close(); }
   });
@@ -658,7 +674,7 @@ describe("security and Reprise", () => {
       const other = kind === "memory-forest" ? "llm-wiki" : "memory-forest";
       await ok("POST", "/api/memory/migrate", { from: kind, to: other });
       await ok("POST", "/api/memory/switch", { kind: other });
-      const copied = (await ok("GET", "/api/memory/search?q=initialheron&layer=daily")).hits;
+      const copied = (await ask("/api/memory/search?q=initialheron&layer=daily")).hits;
       expect(copied).toHaveLength(1);
       const copiedPath = path.join(ctx.memoryHub.rootDir, copied[0].path);
       const original = await readFile(copiedPath, "utf8");
@@ -669,15 +685,15 @@ describe("security and Reprise", () => {
       // An exact restored copy is safe to refresh, even before this destination has an index receipt.
       await writeFile(copiedPath, original);
       expect(await run()).toMatchObject({ imported: 0, indexedInMemory: 1, errors: [] });
-      expect((await ok("GET", "/api/memory/search?q=initialheron&layer=daily")).hits).toHaveLength(0);
-      expect((await ok("GET", "/api/memory/search?q=updatedosprey&layer=daily")).hits).toHaveLength(1);
+      expect((await ask("/api/memory/search?q=initialheron&layer=daily")).hits).toHaveLength(0);
+      expect((await ask("/api/memory/search?q=updatedosprey&layer=daily")).hits).toHaveLength(1);
       expect(ctx.db.listRecords({ type: "capture" })).toHaveLength(1);
     } finally { source.close(); }
   });
 
   it("keeps captures out of memory while the user wants that, and adds them later", async () => {
     const sampleJsonl = JSON.stringify({ app_name: "Notes", window_title: "Plan", ocr_text: "quietheron" });
-    const pages = async () => (await ok("GET", "/api/memory/search?q=quietheron")).hits;
+    const pages = async () => (await ask("/api/memory/search?q=quietheron")).hits;
     await ok("PATCH", "/api/settings", { memory: { autoIndexCaptures: false } });
     expect((await ok("POST", "/api/reprise/migrate", { sampleJsonl })).report).toMatchObject({ imported: 1, indexedInMemory: 0, errors: [] });
     expect(await pages()).toEqual([]);
@@ -699,11 +715,11 @@ describe("security and Reprise", () => {
     });
     const run = async () => (await ok("POST", "/api/reprise/migrate", { sampleJsonl })).report;
     expect(await run()).toMatchObject({ imported: 2, indexedInMemory: 1, filteredByExcludeApps: 1, errors: [] });
-    expect((await ok("GET", "/api/memory/search?q=secondheron")).hits).toEqual([]);
+    expect((await ask("/api/memory/search?q=secondheron")).hits).toEqual([]);
     spy.mockRestore();
     await ok("PATCH", "/api/settings", { memory: { autoIndexCaptures: true } });
     expect(await run()).toMatchObject({ imported: 0, indexedInMemory: 1, errors: [] });
-    expect((await ok("GET", "/api/memory/search?q=secondheron")).hits).toHaveLength(1);
+    expect((await ask("/api/memory/search?q=secondheron")).hits).toHaveLength(1);
   });
 
   it("toggles the capture preference", async () => {
@@ -775,7 +791,7 @@ describe("settings", () => {
       for (const [name, text] of [["a", "The heron flies"], ["b", "A heron stands"], ["c", "A heron sleeps"]]) {
         await ok("POST", "/api/memory/propose", { path: `05-daily/${name}.md`, layer: "daily", content: `# ${name}\n${text}` });
       }
-      expect((await ok("GET", "/api/memory/search?q=heron")).hits[0].scores).toEqual({ keyword: 1, hierarchy: 0, rerank: 1 });
+      expect((await ask("/api/memory/search?q=heron")).hits[0].scores).toEqual({ keyword: 1, hierarchy: 0, rerank: 1 });
       await ok("PATCH", "/api/settings", { memory: { defaultSearchLimit: 2, retrievalMode: "vector", rerank: false, embeddingModel: "bge-m3" } });
       const agent = (await handleMcpRequest({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {
         name: "memory_search", arguments: { query: "heron" },
@@ -1164,7 +1180,7 @@ describe("MCP", () => {
       expect(ctx.db.listAudit()[0]).toMatchObject({
         allowed: false, action: "memory_commit_upper", target, provenance: "agent_service", actor: "mcp_http",
       });
-      expect((await call("GET", `/api/memory/read?path=${target}`)).status).toBe(404);
+      expect((await call("GET", `/api/memory/read?path=${target}`, undefined, ASKED)).status).toBe(404);
       const stored = (await ctx.memoryHub.listProposals()).find((item) => item.id === proposal.id);
       expect(stored?.status).toBe("pending");
 
@@ -1180,7 +1196,7 @@ describe("MCP", () => {
     const denied = await tool("memory_rollback", { revisionId, provenance: "user_direct" });
     expect(denied.error.code).toBe(-32001);
     expect(ctx.db.listAudit()[0]).toMatchObject({ allowed: false, target: revisionId, actor: "mcp_http" });
-    expect((await ok("GET", "/api/memory/read?path=02-ltm/keep.md")).content).toBe("Keep");
+    expect((await ask("/api/memory/read?path=02-ltm/keep.md")).content).toBe("Keep");
   });
 
   it("tags created records and stdio callers as agent_service", async () => {

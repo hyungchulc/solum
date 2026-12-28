@@ -51,6 +51,7 @@ export class MemoryHub {
   private readonly plugins = new Map<MemorySystemKind, string>();
   private readonly instances = new Map<MemorySystemKind, string>();
   private selected: MemorySystemKind;
+  private count = 0;
   /** How to search one system. Asked before each search. Without it, a search goes by words alone. */
   retrieval?: (kind: MemorySystemKind) => RetrievalOptions & { limit: number };
 
@@ -72,6 +73,7 @@ export class MemoryHub {
     this.adapters.set(adapter.kind, adapter);
     this.instances.set(adapter.kind, randomUUID());
     this.away.delete(adapter.kind);
+    this.count++;
   }
 
   async init() {
@@ -91,12 +93,16 @@ export class MemoryHub {
   /** Stands for one connection of a memory. After any new one it is another, also for the same folder. */
   instance(kind: MemorySystemKind = this.activeKind) { return this.instances.get(kind)!; }
 
+  /** Goes up with every connection, switch and removal, so that equal numbers mean nothing has changed in between. */
+  get changes() { return this.count; }
+
   /** The built-in systems, then the plugins. */
   get kinds() { return [...this.adapters.keys()]; }
 
   switchSystem(kind: MemorySystemKind) {
     const adapter = this.getAdapter(kind);
     this.selected = kind;
+    this.count++;
     return adapter.status();
   }
 
@@ -147,6 +153,7 @@ export class MemoryHub {
     this.away.delete(kind);
     this.plugins.delete(kind);
     this.instances.delete(kind);
+    this.count++;
   }
 
   /** Uses a folder for one system without switching to it. Rejects before writing anything when the folder does not hold that system. */
