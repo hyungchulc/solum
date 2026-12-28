@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { RecordSearch } from "../db/recordSearch.js";
+import { updateSettings } from "../settings/settings.js";
 import { answerFromRecords, type RecordQuestion } from "./recordAnswers.js";
 import { UsageLog } from "./usage.js";
 
@@ -45,9 +46,10 @@ const ask = (question: Partial<RecordQuestion> = {}) =>
 describe("answerFromRecords", () => {
   it("plans the search, answers from what it finds and says which sources the answer names", async () => {
     claude('Here you go:\n```json\n{"queries": ["heron report", "heron deadline"], "since": null}\n```', "On Friday [1]. It nests near the osprey [2, 7]. Nothing else [9].");
-    const { answer, sources, plan, modelUsed } = await ask();
+    const { answer, support, sources, plan, modelUsed } = await ask();
     expect(plan).toEqual({ queries: ["heron report", "heron deadline"], filters: {}, by: "model" });
-    expect(answer).toBe("On Friday [1]. It nests near the osprey [2]. Nothing else.");
+    expect(answer).toBe("On Friday [1]. It nests near the osprey [2][?]. Nothing else [?].");
+    expect(support).toBe("partly");
     expect(sources.map(({ number, recordId, cited }) => [number, recordId, cited])).toEqual([[1, "heron", true], [2, "osprey", true]]);
     expect(modelUsed).toBe("claude");
 
@@ -62,7 +64,7 @@ describe("answerFromRecords", () => {
     expect(new UsageLog(db).list().map(({ task, status }) => [task, status])).toEqual([["chat", "ok"], ["quick_lookup", "ok"]]);
   });
 
-  it("keeps the user's filters over the model's, and drops only the model's when they find nothing", async () => {
+  it("keeps the user's filters over the model's, and only suggests what lies outside the model's", async () => {
     claude('{"queries": ["heron"], "app": "Safari", "since": "2030-01-08", "until": "2030-02-30", "type": "secret"}', "[1]");
     const kept = await ask({ filters: { app: "Slack", until: undefined } });
     expect(kept.plan).toEqual({ queries: ["heron"], filters: { app: "Slack", since: "2030-01-08" }, by: "model" });
@@ -70,9 +72,29 @@ describe("answerFromRecords", () => {
 
     rmSync(join(dir, "asked.json"));
     claude('{"queries": ["heron"], "since": "2031-01-01"}', "[1]");
-    const widened = await ask({ filters: { app: "Slack" } });
-    expect(widened.plan).toMatchObject({ filters: { app: "Slack" }, widened: true });
-    expect(widened.sources.map(({ recordId }) => recordId)).toEqual(["heron"]);
+    const outside = await ask({ question: "What will the heron do in 2031?", filters: { app: "Slack" } });
+    expect(outside).toMatchObject({ answer: null, sources: [], plan: { filters: { app: "Slack", since: "2031-01-01" } }, suggestions: [{ recordId: "heron" }] });
+    expect(outside).not.toHaveProperty("support");
+    expect(asked()).toHaveLength(1);
+  });
+
+  it("says when an answer names no source that exists", async () => {
+    for (const [reply, support] of [["Tuesday [99].", "none"], ["The records do not say.", "none"], ["Friday [1].", "cited"]] as const) {
+      rmSync(join(dir, "asked.json"), { force: true });
+      claude('{"queries": ["heron"]}', reply);
+      expect(await ask()).toMatchObject({ answer: reply.replace("[99]", "[?]"), support });
+    }
+  });
+
+  it("only finds when Auto is left with Solum Local", async () => {
+    updateSettings(db, { models: { providerPriority: ["claude", "solum-local"], monthlyBudgetUsd: 1 } });
+    claude("never asked");
+    for (const onDevice of [true, false]) {
+      if (!onDevice) new UsageLog(db).record({ at: new Date(2030, 0, 9).toISOString(), model: "claude", task: "chat", reason: "", status: "ok", inputTokens: 1,
+        cachedInputTokens: 0, outputTokens: 1, usageSource: "measured", costUsd: 2, durationMs: 1 });
+      expect(await ask({ modelId: "auto", onDevice })).toMatchObject({ answer: null, modelUsed: "solum-local", sources: [{ recordId: "heron" }, {}], plan: { by: "question" } });
+    }
+    expect(asked).toThrow("ENOENT");
   });
 
   it("lists a period when the question names nothing else", async () => {
