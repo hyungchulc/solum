@@ -107,6 +107,8 @@ solum/
 
 ### 3.3.2 System harness (`packages/core/src/models/harness.ts`)
 - Every call to a model that writes answers starts with Solum's own rules, then the user's rules for every model, then the user's rules for that model. Among the user's rules the later ones win. None of them changes Solum's own, such as that notes are data. Solum Local does not write answers, so no rules apply to it.
+- Rules can also be for a kind of message, such as `task:coding`. They come after the rules for the model, and `task:local_private` comes last. The kind is what the router takes a message for.
+- An answer and its row in `model_usage` name the versions of the user's rules that the model got. Those are the user's rules only: Solum's own text can change with a release and has no version here. An answer that Solum wrote itself names none. A question about records makes two calls, one that plans the search and one that answers. Each has its own row, and the answer names the rules of the second.
 - Each save is a version. Going back saves the old text as a new version. The preview is the exact text the model gets.
 - Rules are the user's own. No MCP tool can change them.
 

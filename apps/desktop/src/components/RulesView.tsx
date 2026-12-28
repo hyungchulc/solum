@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, type HarnessVersion } from '../api'
 import { useI18n } from '../i18n'
-import { MAX_RULES_LENGTH, ruleScopes } from '../rules'
+import { MAX_RULES_LENGTH, RULE_TASKS, ruleScopes, scopeName } from '../rules'
 import { errorMessage, SegmentedControl, StatusDot, StatusPill, useAction, type ViewProps } from './ui'
 
 /** Stays mounted, so text that is not saved yet survives a look at another view. */
@@ -12,6 +12,7 @@ export function RulesView({data,visible}:ViewProps & {visible:boolean}) {
   const [drafts,setDrafts] = useState<Record<string,string>>({})
   const [versions,setVersions] = useState<HarnessVersion[]>([])
   const [model,setModel] = useState('')
+  const [kind,setKind] = useState('')
   const [preview,setPreview] = useState<{model:string;prompt:string}>()
   const [failure,setFailure] = useState('')
   const {run,busy,error} = useAction()
@@ -35,7 +36,7 @@ export function RulesView({data,visible}:ViewProps & {visible:boolean}) {
 
   const saved = (of:string) => rules?.find(rule=>rule.scope===of)?.text ?? ''
   const scopes = ruleScopes(data.models,(rules??[]).map(rule=>rule.scope))
-  const name = (of:string) => of==='global' ? t('Every model') : of==='ollama' ? t('Every Ollama model') : data.models.find(item=>item.id===of)?.name ?? of
+  const name = (of:string) => scopeName(of,data.models,t)
   const text = drafts[scope] ?? saved(scope)
   const changed = (of:string) => drafts[of]!==undefined && drafts[of].trim()!==saved(of)
   const models = scopes.filter(of=>of!=='global' && of!=='ollama')
@@ -44,14 +45,18 @@ export function RulesView({data,visible}:ViewProps & {visible:boolean}) {
     const {[scope]:_,...others} = drafts
     setDrafts(next===undefined ? others : {...others,[scope]:next}); outdated()
   }
+  const choose = (of:string) => { if (of!==scope) { setScope(of); setVersions([]) } }
+  const option = (of:string) => ({value:of,label:<>{name(of)}
+    {(changed(of)||saved(of)) && <StatusDot tone={changed(of)?'warning':'success'} label={t(changed(of)?'Not saved':'Has rules')}/>}</>})
   const when = (value:string) => new Date(value).toLocaleString(locale==='ko'?'ko-KR':'en-US',{dateStyle:'medium',timeStyle:'short'})
 
   return <div className="page" hidden={!visible}>
     {(failure||error) && <p role="alert">{failure||error}</p>}
     <section className="card space-y-4">
       <p className="muted">{t('These rules go to a model with every message, before your text. Rules for one model win over rules for every model. Nothing can replace the rules of Solum itself.')}</p>
-      <SegmentedControl label={t('Rules for')} value={scope} disabled={!!busy} onChange={of=>{if (of!==scope) {setScope(of);setVersions([])}}} options={scopes.map(of=>({value:of,label:<>{name(of)}
-        {(changed(of)||saved(of)) && <StatusDot tone={changed(of)?'warning':'success'} label={t(changed(of)?'Not saved':'Has rules')}/>}</>}))}/>
+      <SegmentedControl label={t('Rules for')} value={scope} disabled={!!busy} onChange={choose} options={scopes.map(option)}/>
+      <p className="muted">{t('Rules for a kind of message win over those for a model. Solum guesses the kind from the words of the message, whichever model answers.')}</p>
+      <SegmentedControl label={t('Rules for a kind of message')} value={scope} disabled={!!busy} onChange={choose} options={RULE_TASKS.map(([of])=>option(of))}/>
       <label>{t('Rules for {model}',{model:name(scope)})}
         <textarea className="field" rows={10} maxLength={MAX_RULES_LENGTH} disabled={!rules||!!busy} value={text} onChange={e=>edit(e.target.value)} placeholder={t('For example: Answer briefly. Use metric units.')}/></label>
       <div className="flex flex-wrap items-center gap-2">
@@ -65,9 +70,11 @@ export function RulesView({data,visible}:ViewProps & {visible:boolean}) {
       <h2>{t('What a model gets')}</h2>
       {previewed ? <div className="flex flex-wrap gap-2">
         <select className="field w-auto!" aria-label={t('Model to preview')} value={previewed} onChange={e=>{setModel(e.target.value);outdated()}}>{models.map(of=><option key={of} value={of}>{name(of)}</option>)}</select>
+        <select className="field w-auto!" aria-label={t('Kind of message to preview')} value={kind} onChange={e=>{setKind(e.target.value);outdated()}}><option value="">{t('Any kind')}</option>
+          {RULE_TASKS.map(([of,label])=><option key={of} value={of}>{t(label)}</option>)}</select>
         <button className="btn" disabled={!!busy} onClick={()=>void run('preview',async()=>{
           const {changes} = state.current
-          const {prompt} = await api.previewRules(previewed,Object.fromEntries(Object.entries(drafts).filter(([of])=>changed(of))))
+          const {prompt} = await api.previewRules(previewed,Object.fromEntries(Object.entries(drafts).filter(([of])=>changed(of))),kind.replace('task:','')||undefined)
           if (state.current.changes===changes) setPreview({model:previewed,prompt})
         })}>{t('Show')}</button>
       </div> : <p className="muted">{t('No model that takes rules was found. Solum Local does not.')}</p>}
