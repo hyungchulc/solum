@@ -50,8 +50,8 @@ describe("server basics", () => {
     const data = await ok("GET", "/api/bootstrap");
     expect(Object.keys(data).sort()).toEqual([
       "activeMemorySystem", "agentServices", "audit", "channels", "dashboards", "evaluatedDashboards",
-      "exclusionRules", "grokBotMcpConfig", "jobs", "memoryProposals", "memoryStatuses", "models", "overlaps",
-      "records", "repriseStatus", "runs", "settings", "workspaceDir",
+      "exclusionRules", "grokBotMcpConfig", "jobs", "memoryProposals", "memoryStatuses", "models", "nextRuns",
+      "overlaps", "records", "repriseStatus", "runs", "settings", "workspaceDir",
     ]);
     expect(data.records.length).toBeGreaterThan(0);
     expect(data.evaluatedDashboards).toHaveLength(data.dashboards.length);
@@ -193,6 +193,15 @@ describe("memory", () => {
     await ok("POST", "/api/memory/commit", { proposalId: second });
     expect((await call("POST", "/api/memory/commit", { proposalId: outdated })).status).toBe(409);
     expect((await ok("GET", "/api/memory/read?path=02-ltm/first.md")).content).toBe("# First");
+
+    const { proposal } = await ok("POST", "/api/memory/reject", { proposalId: outdated });
+    expect(proposal).toMatchObject({ id: outdated, status: "rejected" });
+    const { statuses } = await ok("GET", "/api/memory/status");
+    expect(statuses[0]).toMatchObject({ kind: "memory-forest", pendingProposals: 0 });
+    for (const action of ["reject", "commit"]) {
+      expect((await call("POST", `/api/memory/${action}`, { proposalId: outdated })).status).toBe(409);
+    }
+    expect((await call("POST", "/api/memory/reject", {})).status).toBe(400);
   });
 
   it("migrates and switches systems, and keeps the choice after a restart", async () => {
@@ -238,6 +247,7 @@ describe("scheduler", () => {
     expect((await call("POST", "/api/scheduler/brief/run")).status).toBe(409);
     expect((await call("POST", "/api/scheduler/missing/run")).status).toBe(404);
     const state = await ok("GET", "/api/scheduler");
+    expect(Object.keys(state.nextRuns).sort()).toEqual(["answer_eval", "nightly_maintenance", "retrieval_eval"]);
     expect(state.runs).toHaveLength(2);
     expect(state.overlaps).toEqual([]);
   });

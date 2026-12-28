@@ -103,6 +103,9 @@ Implementations in v1:
 
 ### 3.5 Unified Scheduler, Nightly Maintenance & Evals (`packages/core/src/scheduler/`)
 - Enforces **one executor owner per job** (`solum_daemon | external_mcp | disabled`) and detects schedule overlaps.
+- Jobs, runs and claims live in One DB. `solumd` checks for due jobs; the stdio MCP process never starts one by itself.
+- Schedules are five-field cron in the machine's time zone. Each time slot is claimed in SQLite before its run, so it never runs twice. A crash in the middle of a run loses that slot.
+- After sleep or downtime, only the latest missed time of each job runs. A job that was just added, enabled, rescheduled or handed to Solum waits for its next time.
 - Built-in job handlers:
   - `nightly_maintenance`: Summarizes recent daily notes into MTM/LTM proposals, deduplicates stale records, records maintenance metrics.
   - `retrieval_eval`: Runs structured retrieval test cases against the active `MemoryHub` and computes Top-1, Top-3, and Hit@5 accuracy.

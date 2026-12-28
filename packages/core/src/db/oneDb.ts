@@ -285,7 +285,8 @@ export class OneDb {
     if (this.dbPath !== ":memory:") mkdirSync(dirname(this.dbPath), { recursive: true });
     this.sqlite = new DatabaseSync(this.dbPath);
     this.sqlite.exec(
-      "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;",
+      // The timeout comes first: switching to WAL needs a lock that another starting process may hold.
+      "PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
     );
     this.sqlite.exec(SCHEMA);
   }

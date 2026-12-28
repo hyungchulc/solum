@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { OneDb } from "../db/oneDb.js";
 import { SchedulerEngine } from "../scheduler/scheduler.js";
 import type { ForestRunner } from "./agentForest.js";
 import { MemoryHub } from "./memoryHub.js";
@@ -189,12 +190,14 @@ describe("connecting an Agent Memory Forest", () => {
 
   it("leaves nightly maintenance to the forest", async () => {
     await connect();
-    const scheduler = new SchedulerEngine(dir);
+    const db = new OneDb({ workspaceDir: dir });
+    const scheduler = new SchedulerEngine(db);
     await scheduler.init();
     for (const id of ["nightly_maintenance", "retrieval_eval", "answer_eval"]) {
       expect(await scheduler.runJobNow(id, hub)).toMatchObject({ status: "ok", summary: expect.stringContaining("Skipped") });
     }
     expect(await scheduler.runJobNow("brief", hub)).toMatchObject({ status: "ok", metrics: { fileCount: 3 } });
+    db.close();
   });
 
   it("is not opened as an LLM Wiki", async () => {

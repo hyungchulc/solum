@@ -21,7 +21,7 @@ function metric(run:SchedulerRunRecord|undefined,key:string) {
 }
 
 export function SchedulerView({data,refresh}:ViewProps) {
-  const {jobs,runs,overlaps} = data
+  const {jobs,runs,nextRuns,overlaps} = data
   const {busy,error,run} = useAction(refresh)
   const runButton = (job:SchedulerJob)=>{
     const reason = !job.enabled ? 'Enable this job to run it' : job.owner!=='solum_daemon' ? 'Only the assigned owner can run this job' : ''
@@ -54,7 +54,7 @@ export function SchedulerView({data,refresh}:ViewProps) {
             </dl>
             <div className="mt-auto space-y-3">
               {job.lastStatus==='error' && <p role="alert">{job.lastSummary}</p>}
-              <p className="muted">{job.lastRunAt?'Last run · '+stamp(job.lastRunAt):'No runs yet'}</p>
+              <p className="muted">{job.lastRunAt?'Last run · '+stamp(job.lastRunAt):'No runs yet'}{nextRuns[job.id] && ' · Next · '+stamp(nextRuns[job.id])}</p>
               {runButton(job)}
             </div>
           </section>
@@ -66,11 +66,12 @@ export function SchedulerView({data,refresh}:ViewProps) {
           <TriangleAlert/>Schedule overlap at {o.schedule} · {o.jobIds.map(id=>jobs.find(j=>j.id===id)?.name??id).join(', ')}
         </p>)}
         <div className="table-wrap"><table>
-          <thead><tr><th>Job</th><th>Single owner</th><th>Schedule</th><th>Enabled</th><th>Manual run</th></tr></thead>
+          <thead><tr><th>Job</th><th>Single owner</th><th>Schedule</th><th>Next run</th><th>Enabled</th><th>Manual run</th></tr></thead>
           <tbody>{jobs.map(job=><tr key={job.id}>
             <td className="min-w-44"><strong className="font-medium">{job.name}</strong><p className="muted">{job.description}</p></td>
             <td><span className="chip">{owners[job.owner]}</span></td>
             <td><code className="whitespace-nowrap">{job.schedule}</code></td>
+            <td className="whitespace-nowrap">{nextRuns[job.id] ? stamp(nextRuns[job.id]) : '—'}</td>
             <td><Toggle label={'Enable '+job.name} checked={job.enabled} disabled={!!busy||job.owner==='disabled'}
               onChange={enabled=>run('toggle/'+job.id,()=>api.toggleJob(job.id,enabled))}/></td>
             <td>{runButton(job)}</td>

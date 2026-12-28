@@ -21,6 +21,7 @@ export interface Bootstrap {
   memoryProposals: MemoryProposal[]
   jobs: SchedulerJob[]
   runs: SchedulerRunRecord[]
+  nextRuns: Record<string,string>
   overlaps: {schedule:string; jobIds:string[]}[]
   channels: ChannelAdapterInfo[]
   agentServices: AgentServiceInfo[]
@@ -76,6 +77,7 @@ export const api = {
   migrate:(from:MemorySystemKind,to:MemorySystemKind) =>
     post<{migrated:number;from:MemorySystemKind;to:MemorySystemKind}>('memory/migrate',{from,to}),
   commit:(proposalId:string) => post<{revisionId:string;path:string}>('memory/commit',{proposalId}),
+  reject:(proposalId:string) => post<{proposal:MemoryProposal}>('memory/reject',{proposalId}),
   toggleJob:(key:string,enabled:boolean) => post<{job:SchedulerJob}>('scheduler/'+id(key)+'/toggle',{enabled}),
   run:(key:string) => post<{run:SchedulerRunRecord;job:SchedulerJob}>('scheduler/'+id(key)+'/run'),
   saveRules:(rules:ExclusionRules) => request<{exclusionRules:ExclusionRules}>('security/exclusions','PUT',rules),
