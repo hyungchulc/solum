@@ -433,22 +433,39 @@ describe("settings", () => {
         { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "memory_propose_write", arguments: page } }, started, "stdio",
       )) as { result: { isError: boolean; content: { text: string }[] } };
       expect((await propose()).result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("cannot be reached") }] });
-      expect(started.unavailableDirs).toEqual({ "llm-wiki": dirPath });
+      expect(started.memoryHub.unavailableDir()).toBe(dirPath);
       expect(log).toHaveBeenCalledTimes(1);
 
       await rename(`${dirPath}-away`, dirPath);
       expect((await propose()).result.isError).toBe(false);
       expect(started.memoryHub.rootDir).toBe(dirPath);
-      expect(started.unavailableDirs).toEqual({});
+      expect(started.memoryHub.unavailableDir()).toBeUndefined();
       expect((await ok("GET", "/api/memory/status")).proposals).toHaveLength(1);
 
       // The same while Solum is running.
       await rename(dirPath, `${dirPath}-away`);
       expect((await ok("GET", "/api/memory/status")).statuses[1]).toMatchObject({ kind: "llm-wiki", unavailableDir: dirPath });
-      expect((await call("POST", "/api/memory/propose", { ...page, path: "topics/b.md" })).status).toBe(409);
-      expect((await call("POST", "/api/scheduler/nightly_maintenance/run")).status).toBe(409);
+      const builtIn = path.join(workspaceDir, "llm-wiki");
+      const before = await readdir(builtIn, { recursive: true });
+      for (const [url, body] of [
+        ["memory/propose", { ...page, path: "topics/b.md" }],
+        // Copies in both directions, also while the other system is the active one.
+        ["memory/migrate", { from: "memory-forest", to: "llm-wiki" }],
+        ["memory/migrate", { from: "llm-wiki", to: "memory-forest" }],
+        ["memory/reject", { proposalId: "any" }],
+        ["reprise/migrate", { sampleJsonl: JSON.stringify({ app_name: "Notes", ocr_text: "zebra" }) }],
+      ] as const) {
+        expect(await call("POST", `/api/${url}`, body), url).toMatchObject({ status: 409, data: { error: expect.stringContaining(dirPath) } });
+      }
+      const { run } = await ok("POST", "/api/scheduler/nightly_maintenance/run");
+      expect(run).toMatchObject({ status: "error", summary: expect.stringContaining("cannot be reached") });
+      await ok("POST", "/api/memory/switch", { kind: "memory-forest" });
+      expect((await call("POST", "/api/memory/migrate", { from: "memory-forest", to: "llm-wiki" })).status).toBe(409);
+      expect(await readdir(builtIn, { recursive: true })).toEqual(before);
+
       await rename(`${dirPath}-away`, dirPath);
       expect((await ok("GET", "/api/memory/status")).statuses[1]).toMatchObject({ rootDir: dirPath, pendingProposals: 1 });
+      expect((await ok("POST", "/api/memory/migrate", { from: "memory-forest", to: "llm-wiki" })).migrated).toBeGreaterThan(0);
     } finally {
       log.mockRestore();
       started.db.close();

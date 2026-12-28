@@ -17,7 +17,7 @@ server.listen(port, "127.0.0.1", () => {
   stopScheduler = startScheduler(ctx.scheduler, async () => {
     await ctx.followSettings();
     // While the connected folder is away, jobs wait. They would work on the built-in one instead.
-    return ctx.unavailableDirs[ctx.memoryHub.activeKind] ? null : ctx.memoryHub;
+    return ctx.memoryHub.unavailableDir() ? null : ctx.memoryHub;
   });
 });
 
