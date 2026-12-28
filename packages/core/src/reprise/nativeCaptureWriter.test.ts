@@ -83,6 +83,28 @@ describe("native OCR write boundary", () => {
     await noStorage();
   });
 
+  it("rejects excluded names in browser/window titles even when the app itself is allowed", async () => {
+    arm();
+    updateSettings(other, { privacy: { excludeApps: ["My Bank"] } });
+    const browser = app("Safari", "com.apple.Safari");
+    const allowed = { ...context, activeApp: browser, visibleApps: [browser] };
+    expect(writer.begin({ ...allowed, windowTitle: "My Bank - Sign in" })).toBeNull();
+    expect(writer.begin({ ...allowed, visibleWindowTitles: ["My Bank - Sign in"] })).toBeNull();
+    await noStorage();
+    expect(commit(writer.begin(allowed)!, "syntheticheron", allowed)).not.toBeNull();
+  });
+
+  it("bounds persistent title and OCR sizes and rejects oversized metadata", async () => {
+    arm();
+    const large = "x".repeat(1024 * 1024 + 1);
+    expect(writer.begin({ ...context, windowTitle: large })).toBeNull();
+    expect(writer.begin({ ...context, visibleWindowTitles: [large] })).toBeNull();
+    expect(commit(writer.begin(context)!, large)).toBeNull();
+    const nearLimit = "x".repeat(1024 * 1024 - 1);
+    expect(commit(writer.begin(context)!, nearLimit)).toBeNull();
+    await noStorage();
+  });
+
   it("discards denied OCR keywords and changed source, with no record/index/attachment", async () => {
     arm();
     expect(commit(writer.begin(context)!, "syntheticheron 인증번호 123456")).toBeNull();
@@ -148,6 +170,7 @@ describe("native OCR write boundary", () => {
   it("rejects stale timestamps and does not invalidate a capture for unrelated theme changes", async () => {
     arm();
     expect(commit(writer.begin(context)!, "syntheticheron", context, "2020-01-01T00:00:00Z")).toBeNull();
+    expect(commit(writer.begin(context)!, "syntheticheron", context, new Date().toISOString().replace(/\.\d{3}Z$/, "Z"))).toBeNull();
     const ticket = writer.begin(context)!;
     updateSettings(other, { appearance: { theme: "dark" } });
     expect(commit(ticket)).not.toBeNull();

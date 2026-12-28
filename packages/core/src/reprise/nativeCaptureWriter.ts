@@ -22,7 +22,7 @@ export interface NativeCaptureContext {
 export interface NativeCaptureSample {
   context: NativeCaptureContext;
   text: string;
-  /** Acquisition time, not the time OCR completed. */
+  /** Acquisition time as UTC ISO 8601 with milliseconds, not the time OCR completed. */
   capturedAt: string;
 }
 
@@ -48,7 +48,8 @@ WHEN old.key IN (${POLICY_KEYS}) BEGIN ${BUMP}; END;
 
 // Allow cold Vision startup but never persist results from an indefinitely stuck capture.
 const TICKET_MS = 5 * 60_000;
-const MAX_TEXT_BYTES = 1024 * 1024;
+const MAX_TEXT_BYTES = 1024 * 1024; // Combined persisted title and body.
+const MAX_METADATA_BYTES = 64 * 1024;
 const isNonempty = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
 const knownApp = (app: NativeCaptureApp) => !!app && isNonempty(app.name) && isNonempty(app.bundleId);
 
@@ -62,8 +63,9 @@ function fingerprint(context: NativeCaptureContext): string | null {
   const apps = [...context.visibleApps, ...context.visibleNotificationApps];
   if (!apps.every(knownApp)) return null;
   const pair = (app: NativeCaptureApp) => [app.name, app.bundleId];
-  return JSON.stringify([pair(context.activeApp), context.windowTitle, context.windowIdentity, context.displayId,
+  const value = JSON.stringify([pair(context.activeApp), context.windowTitle, context.windowIdentity, context.displayId,
     context.visibleApps.map(pair), context.visibleNotificationApps.map(pair), context.visibleWindowTitles]);
+  return Buffer.byteLength(value, "utf8") <= MAX_METADATA_BYTES ? value : null;
 }
 
 function allows(context: NativeCaptureContext, settings: SolumSettings, text?: string): boolean {
@@ -74,6 +76,9 @@ function allows(context: NativeCaptureContext, settings: SolumSettings, text?: s
       !evaluateIngestFilter({ kind: "capture", appName: app.name, bundleId: app.bundleId }, rules).allowed)) return false;
   if (context.visibleNotificationApps.some(app =>
       !evaluateIngestFilter({ kind: "notification", appName: app.name, bundleId: app.bundleId }, rules).allowed)) return false;
+  // Websites and document windows can carry an excluded app name even with known browser/app metadata.
+  if ([context.windowTitle, ...context.visibleWindowTitles].some(title =>
+      !evaluateIngestFilter({ kind: "capture", title }, rules).allowed)) return false;
   // OCR can contain a notification even if the source is a window. Reject all text from that capture, not just a substring.
   return [context.windowTitle, ...context.visibleWindowTitles, text].every(value =>
     evaluateIngestFilter({ kind: "notification", body: value }, rules).allowed);
@@ -152,9 +157,10 @@ export class NativeCaptureWriter {
     if (!this.armed || !sample || !this.permission() ||
         performance.now() - pending.startedMonotonic > TICKET_MS ||
         pending.fingerprint !== fingerprint(sample.context) ||
-        !isNonempty(sample.text) || Buffer.byteLength(sample.text, "utf8") > MAX_TEXT_BYTES) return null;
+        !isNonempty(sample.text) || Buffer.byteLength(sample.text, "utf8") + Buffer.byteLength(sample.context.windowTitle, "utf8") > MAX_TEXT_BYTES) return null;
     const capturedAt = typeof sample.capturedAt === "string" ? Date.parse(sample.capturedAt) : NaN;
-    if (!Number.isFinite(capturedAt) || capturedAt < pending.startedAt || capturedAt > Date.now()) return null;
+    if (!Number.isFinite(capturedAt) || sample.capturedAt !== new Date(capturedAt).toISOString() ||
+        capturedAt < pending.startedAt || capturedAt > Date.now()) return null;
 
     return this.db.transaction(() => {
       const settings = getSettings(this.db);
