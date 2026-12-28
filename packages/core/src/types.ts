@@ -330,7 +330,8 @@ export type DensityMode = "compact" | "comfortable" | "spacious";
 export type LanguagePreference = "system" | "en" | "ko";
 export type ModelRoutingMode = "auto" | "manual";
 export type OpenAiAuthMode = "codex-cli" | "chatgpt-oauth";
-export type ReasoningEffort = "low" | "medium" | "high";
+/** "auto" leaves it to the provider. */
+export type ReasoningEffort = "auto" | "low" | "medium" | "high";
 export type TaskCategory = "chat" | "coding" | "analysis" | "quick_lookup" | "local_private";
 export type GateStrictness = "strict" | "standard";
 export type SettingsSection = "general" | "appearance" | "models" | "memory" | "connections" | "scheduler" | "privacy" | "usage" | "advanced";

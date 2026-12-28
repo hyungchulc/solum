@@ -15,7 +15,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
   },
   models: {
     // Messages and notes leave this computer only once the user picks a model or turns Auto on.
-    routingMode: "manual", defaultProvider: "solum-local", openaiAuthMode: "codex-cli", reasoningEffort: "medium",
+    routingMode: "manual", defaultProvider: "solum-local", openaiAuthMode: "codex-cli", reasoningEffort: "auto",
     providerPriority: ["codex", "claude", "grok", "agy", "cursor-agent", "ollama"],
     taskOverrides: { chat: "", coding: "", analysis: "", quick_lookup: "", local_private: "" },
     monthlyBudgetUsd: 0, autoFallbackOnRateLimit: true,
@@ -47,7 +47,7 @@ export const SETTINGS_SECTIONS = Object.keys(DEFAULT_SOLUM_SETTINGS) as Settings
  */
 export const STAGED_SETTINGS: ReadonlySet<string> = new Set([
   "general.launchAtLogin", "general.globalShortcut", "general.quickCaptureShortcut",
-  "models.openaiAuthMode", "models.reasoningEffort",
+  "models.openaiAuthMode",
   "memory.autoIndexCaptures", "memory.requireApprovalForUpperLayers", "memory.timelineWindowDays",
   "connections.mcpServerEnabled", "connections.mcpHttpEnabled", "connections.tailscaleBridgeEnabled", "connections.enabledChannels",
   "scheduler.singleOwnerEnforcement", "scheduler.nightlyMaintenanceHour", "scheduler.runRetrievalEval",
@@ -69,7 +69,7 @@ const CHOICES: Record<string, readonly string[]> = {
   "models.routingMode": ["auto", "manual"],
   "memory.retrievalMode": ["hybrid", "keyword", "vector", "hierarchy"],
   "models.openaiAuthMode": ["codex-cli", "chatgpt-oauth"],
-  "models.reasoningEffort": ["low", "medium", "high"],
+  "models.reasoningEffort": ["auto", "low", "medium", "high"],
   "privacy.gateStrictness": ["strict", "standard"],
   "advanced.logLevel": ["error", "warn", "info", "debug"],
 };

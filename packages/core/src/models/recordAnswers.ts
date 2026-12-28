@@ -72,8 +72,8 @@ export async function answerFromRecords(
   const filters = defined(given);
   const ask = (task: "quick_lookup" | "chat", prompt: string) => runRouted(db, {
     modelId, onDevice, task, textLength: prompt.length,
-    run: async (id, system = SOLUM_RULES) => {
-      const { text, usage } = await askModel(id, { system, prompt }, options);
+    run: async (id, { system = SOLUM_RULES, effort }) => {
+      const { text, usage } = await askModel(id, { system, prompt, effort }, options);
       return { reply: text, modelUsed: id, ...(usage && { usage }) };
     },
   }, { now });

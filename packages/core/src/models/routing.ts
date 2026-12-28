@@ -9,7 +9,7 @@ import { budgetStatus, UsageLog, type ModelCall } from "./usage.js";
 /** How long Auto leaves a model alone after it said that its limit is used up. */
 const LIMIT_PAUSE_MS = 15 * 60_000;
 
-export interface ChatRequest extends Omit<AssistantRequest, "system"> {
+export interface ChatRequest extends Omit<AssistantRequest, "system" | "effort"> {
   /** Ask only models that run on this computer. */
   onDevice?: boolean;
 }
@@ -79,8 +79,8 @@ export interface RoutedCall {
   task: ModelTask;
   /** How much text goes in, to estimate the usage of a model that reports none. */
   textLength: number;
-  /** `system` holds the standing rules for that model. Missing for a model that takes none. */
-  run(modelId: string, system?: string): Promise<AssistantReply>;
+  /** With the standing rules and the user's settings for that model. Nothing for a model that takes none. */
+  run(modelId: string, standing: Pick<AssistantRequest, "system" | "effort">): Promise<AssistantReply>;
 }
 
 /** Makes one call with the chosen model, or with Auto's pick, and records it. With Auto, a model that cannot answer is followed by the next. */
@@ -100,7 +100,9 @@ export async function runRouted(
       durationMs: Math.round(performance.now() - started), ...call,
     });
     try {
-      const reply = await run(modelId, canAsk(modelId) ? harness.prompt(modelId) : undefined);
+      const { reasoningEffort } = getSettings(db).models;
+      const reply = await run(modelId, canAsk(modelId)
+        ? { system: harness.prompt(modelId), ...(reasoningEffort !== "auto" && { effort: reasoningEffort }) } : {});
       if (reply.modelUsed !== LOCAL_MODEL) {
         record({ status: "ok", ...(reply.usage ? { ...reply.usage, usageSource: "measured" } : {
           inputTokens: Math.ceil(textLength / 4), outputTokens: Math.ceil(reply.reply.length / 4), usageSource: "estimated",
@@ -149,6 +151,6 @@ export async function answerChat(
     onDevice: request.onDevice,
     task: classifyTask(request.message),
     textLength: request.message.length + request.contextSnippets.join("").length,
-    run: (modelId, system) => generateAssistantReply({ ...request, modelId, ...(system !== undefined && { system }) }, options),
+    run: (modelId, standing) => generateAssistantReply({ ...request, ...standing, modelId }, options),
   }, { now });
 }

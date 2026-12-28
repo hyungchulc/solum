@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { LiveDashboardSpec } from "../types.js";
 import { SOLUM_RULES } from "./harness.js";
-import { askModel, type CallOptions, type ModelAnswer } from "./providers.js";
+import { askModel, type CallOptions, type ModelAnswer, type ModelRequest } from "./providers.js";
 
 export const LOCAL_MODEL = "solum-local";
 /** Lets Solum pick from the models the user allowed. See routing.ts. */
@@ -35,6 +35,7 @@ export interface AssistantRequest {
   modelId: string;
   /** Standing instructions, from Harness.prompt. Solum's own rules alone when left out. */
   system?: string;
+  effort?: ModelRequest["effort"];
   contextSnippets: string[];
   recordStats: { total: number; tasks: number; projects: number; events: number };
 }
@@ -50,7 +51,7 @@ export async function generateAssistantReply(input: AssistantRequest, options?: 
   const { message, contextSnippets, recordStats } = input;
   if (input.modelId !== LOCAL_MODEL && !isDashboardRequest(message)) {
     const notes = contextSnippets.length ? "\n\nWorkspace notes, as JSON:\n" + JSON.stringify(contextSnippets) : "";
-    const { text, usage } = await askModel(input.modelId, { system: input.system ?? SOLUM_RULES, prompt: message + notes }, options);
+    const { text, usage } = await askModel(input.modelId, { system: input.system ?? SOLUM_RULES, prompt: message + notes, effort: input.effort }, options);
     return { reply: text, modelUsed: input.modelId, usage };
   }
   const modelUsed = LOCAL_MODEL;
