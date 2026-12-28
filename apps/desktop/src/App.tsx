@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { BarChart3, CalendarClock, Database, House, LoaderCircle, PanelLeft, PanelRight, Plug, RefreshCw, Search, Settings2, ShieldCheck, Trees } from 'lucide-react'
+import { BarChart3, CalendarClock, Database, House, LoaderCircle, PanelLeft, PanelRight, Plug, RefreshCw, ScrollText, Search, Settings2, ShieldCheck, Trees } from 'lucide-react'
 import { api, endpoint, type Bootstrap, type SolumSettings, type SettingsSection } from './api'
 import { accentColors, useTheme } from './theme'
 import { Disclosure, Mark, MetricWidget, SegmentedControl, StatusDot, errorMessage, memoryNames } from './components/ui'
@@ -7,6 +7,7 @@ import { HomeView } from './components/HomeView'
 import { SearchView } from './components/SearchView'
 import { OneDbView } from './components/OneDbView'
 import { MemoryView } from './components/MemoryView'
+import { RulesView } from './components/RulesView'
 import { SchedulerView } from './components/SchedulerView'
 import { ConnectionsView } from './components/ConnectionsView'
 import { SecurityView } from './components/SecurityView'
@@ -22,12 +23,16 @@ export const navigation = [
   { label: 'One DB', icon: Database, group: 'Workspace', subtitle: 'Everything, together' },
   { label: 'Memory', icon: Trees, group: 'Workspace', subtitle: 'Knowledge that stays with you' },
   { label: 'Scheduler', icon: CalendarClock, group: 'Automation', subtitle: 'Your routines, on time' },
+  { label: 'Rules', icon: ScrollText, group: 'Automation', subtitle: 'How models work for you' },
   { label: 'Connections', icon: Plug, group: 'Automation', subtitle: 'Models, channels, and services' },
   { label: 'Usage', icon: BarChart3, group: 'Automation', subtitle: 'Usage and routing, at a glance' },
   { label: 'Security', icon: ShieldCheck, group: 'Automation', subtitle: 'You stay in control' },
 ] as const
 const views = { 'One DB': OneDbView, Memory: MemoryView, Scheduler: SchedulerView, Connections: ConnectionsView, Security: SecurityView }
 type Page = typeof navigation[number]['label']
+/** Below these widths, a panel lies over the content instead of beside it. The same as in index.css. */
+const overlays = { sidebar: '(max-width: 640px)', inspector: '(max-width: 900px)' }
+const over = (panel: keyof typeof overlays) => window.matchMedia(overlays[panel]).matches
 
 export default function App() {
   const {t,locale} = useI18n()
@@ -67,8 +72,8 @@ export default function App() {
         if (!loaded.current) {
           loaded.current = true
           setPage(state.settings.general.defaultLandingView)
-          setSidebarOpen(state.settings.appearance.sidebarDefaultOpen)
-          setInspectorOpen(state.settings.appearance.inspectorDefaultOpen)
+          setSidebarOpen(state.settings.appearance.sidebarDefaultOpen && !over('sidebar'))
+          setInspectorOpen(state.settings.appearance.inspectorDefaultOpen && !over('inspector'))
         }
       }
     } catch (e) {
@@ -84,6 +89,16 @@ export default function App() {
     window.addEventListener('focus',onFocus)
     return ()=>window.removeEventListener('focus',onFocus)
   },[refresh])
+  useEffect(()=>{
+    // A window that gets narrow would otherwise hide its content behind panels that were beside it.
+    const close = ([['sidebar',setSidebarOpen],['inspector',setInspectorOpen]] as const).map(([panel,set])=>{
+      const query = window.matchMedia(overlays[panel])
+      const onChange = () => { if (query.matches) set(false) }
+      query.addEventListener('change',onChange)
+      return () => query.removeEventListener('change',onChange)
+    })
+    return () => close.forEach(stop=>stop())
+  },[])
   useEffect(()=>{
     const onKey = (event:KeyboardEvent) => {
       if(event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey && !event.repeat && (event.key===',' || event.code==='Comma')) {
@@ -149,7 +164,7 @@ export default function App() {
   const {budget} = data
   const budgetPct = budget.limitUsd > 0 ? Math.round(budget.spentUsd/budget.limitUsd*100) : undefined
   const usageTone = budget.usedUp ? 'destructive' : budget.warning ? 'warning' : 'neutral'
-  const View = page==='Home' || page==='Search' || page==='Usage' ? null : views[page]
+  const View = page==='Home' || page==='Search' || page==='Rules' || page==='Usage' ? null : views[page]
   const props = {data,refresh,inspector,openInspector}
   const current = navigation.find(item=>item.label===page)!
   return <div className="workspace-window" data-macos-overlay={macOverlay}>
@@ -159,7 +174,7 @@ export default function App() {
         {(['Workspace','Automation'] as const).map(group=><div className="nav-group" key={group}>
           <h2>{t(group)}</h2>
           {navigation.filter(item=>item.group===group).map(({label,icon:Icon})=><button className="source-row" key={label} aria-current={page===label?'page':undefined}
-            onClick={()=>{setPage(label);void refresh()}}><Icon/><span>{t(label)}</span></button>)}
+            onClick={()=>{setPage(label);if (over('sidebar')) setSidebarOpen(false);void refresh()}}><Icon/><span>{t(label)}</span></button>)}
         </div>)}
       </nav>
       <footer className="sidebar-footer">
@@ -197,6 +212,7 @@ export default function App() {
           {error && <div className="refresh-error" role="alert">{t('Couldn’t refresh workspace.')} {error}<button className="btn" onClick={refresh}>{t('Retry')}</button></div>}
           <HomeView key={data.workspaceDir} {...props} visible={page==='Home'} picked={picked} defaultModel={defaultModel} selectModel={setPicked}/>
           <SearchView key={'search '+data.workspaceDir} {...props} visible={page==='Search'} defaultModel={defaultModel}/>
+          <RulesView key={'rules '+data.workspaceDir} {...props} visible={page==='Rules'}/>
           {View && <View {...props}/>}
           {page==='Usage' && <Suspense fallback={<p role="status">{t('Loading usage…')}</p>}><UsageView {...props} openModelSettings={()=>setSettingsTab('models')}/></Suspense>}
         </main>
@@ -214,7 +230,7 @@ export default function App() {
         </aside>
       </div>
     </div>
-    {settingsTab && <SettingsModal data={data} initialTab={settingsTab} close={()=>setSettingsTab(undefined)} onSettings={applySettings}/>}
+    {settingsTab && <SettingsModal data={data} initialTab={settingsTab} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh}/>}
     {setup && <OnboardingModal {...props} defaultModel={defaultModel} close={()=>setSetup(false)}/>}
   </div>
 }

@@ -4,6 +4,7 @@ import { api, type Bootstrap, type SettingsPatch, type SettingsSection, type Sig
 import { SETTING_RANGES, SETTINGS_SECTIONS, STAGED_SETTINGS, mergeSettings } from '../../../../packages/core/src/settings/settings'
 import { accentColors, initializeTheme } from '../theme'
 import { initializeI18n, LANGUAGE_OPTIONS, useI18n, type MessageKey } from '../i18n'
+import { StoragePanel } from './StoragePanel'
 import { SegmentedControl, StatusPill, errorMessage, memoryNames } from './ui'
 
 export const settingsTabs = [
@@ -72,8 +73,10 @@ function SignIn({ model }: { model: string }) {
 }
 type Option = { value: string; label: string }
 
-export function SettingsModal({ data, initialTab = 'general', close, onSettings }: {
+export function SettingsModal({ data, initialTab = 'general', close, onSettings, onData = async () => {} }: {
   data: Bootstrap; initialTab?: SettingsSection; close: () => void; onSettings: (settings: SolumSettings) => void
+  /** Records were removed. */
+  onData?: () => Promise<void>
 }) {
   const { t, locale } = useI18n()
   const [tab, setTab] = useState<SettingsSection>(initialTab)
@@ -229,6 +232,7 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings 
           {field('advanced','daemonPort','Daemon port')}{field('advanced','logLevel','Log level',options([['error','Error'],['warn','Warning'],['info','Info'],['debug','Debug']]))}
           {field('advanced','dataRetentionDays','Keep captures for (days)',undefined,'Older ones are deleted every night, except bookmarked ones and those in use. 0 keeps them all.')}{field('advanced','developerMode','Developer mode')}
         </Group>
+        <Group title={t('Storage of captures')}><StoragePanel removed={onData}/></Group>
         <Group title={t('Restore defaults')}><Row label={t('Reset all settings')}><button type="button" className="btn danger" onClick={() => setReset('all')}>{t('Reset all settings')}</button></Row></Group>
       </>
     }

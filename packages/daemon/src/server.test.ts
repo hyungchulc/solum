@@ -375,7 +375,15 @@ describe("security and Reprise", () => {
     expect((await clean({ olderThanDays: 365 })).data).toMatchObject({ removed: false, captures: 1, kept: 1, memoryPages: 1 });
     expect((await ok("GET", "/api/storage")).captures).toBe(before.captures);
     for (const body of [{}, { olderThanDays: 0 }, { olderThanDays: "30", confirm: true }]) expect((await clean(body)).status).toBe(400);
-    expect((await clean({ olderThanDays: 365, confirm: true })).data).toMatchObject({ removed: true, captures: 1 });
+    // The app removes what its plan showed. Another old capture in the meantime makes that plan void.
+    const { before: day, receipt } = (await clean({ olderThanDays: 365 })).data;
+    expect((await clean({ before: day, receipt })).status).toBe(400);
+    const late = await ok("POST", "/api/records", { type: "capture", title: "Late", startAt: "2020-01-01T00:00:00Z", provenance: "ocr" });
+    const refused = await clean({ before: day, receipt, confirm: true });
+    expect([refused.status, refused.data.error]).toEqual([409, expect.stringContaining("Nothing was removed")]);
+    expect((await ok("GET", "/api/storage")).captures).toBe(before.captures + 1);
+    await ok("DELETE", `/api/records/${late.record.id}`);
+    expect((await clean({ before: day, receipt, confirm: true })).data).toMatchObject({ removed: true, captures: 1 });
     expect((await ok("GET", "/api/storage")).captures).toBe(before.captures - 1);
 
     // What is too old to keep does not come back with the next import.

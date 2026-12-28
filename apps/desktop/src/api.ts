@@ -7,6 +7,8 @@ import type {
 import type { CreateRecordInput, UpdateRecordInput, EvaluatedDashboard, SecurityAuditEntry } from '../../../packages/core/src/db/oneDb'
 import type { RecordSearchFilters, RecordSearchHit, SavedSearch } from '../../../packages/core/src/db/recordSearch'
 import type { RecordAnswer } from '../../../packages/core/src/models/recordAnswers'
+import type { CleanupPlan, CleanupResult, StorageAudit } from '../../../packages/core/src/db/storage'
+import type { HarnessVersion } from '../../../packages/core/src/models/harness'
 import type { DatabaseRights } from '../../../packages/core/src/db/oneDb'
 import type { Routing } from '../../../packages/core/src/models/routing'
 import type { SignInCheck } from '../../../packages/core/src/models/providers'
@@ -14,6 +16,7 @@ import type { BudgetStatus, ModelCall, ModelUsageTotal } from '../../../packages
 import type { RepriseCaptureStatus } from '../../../packages/core/src/reprise/repriseCapture'
 
 export type * from '../../../packages/core/src/types'
+export type { CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
 export type { RecordAnswer, RecordSearchFilters, RecordSearchHit, SavedSearch }
 export type { BudgetStatus, EvaluatedDashboard, ModelCall, ModelUsageTotal, SignInCheck, UpdateRecordInput }
 
@@ -107,6 +110,16 @@ export const api = {
   searches: () => request<{searches:SavedSearch[]}>('searches'),
   reopenSearch: (key:string) => request<{search:SavedSearch;hits:RecordSearchHit[]}>('searches/'+id(key)),
   forgetSearches: (key?:string) => request<{forgotten:number|boolean}>('searches'+(key?'/'+id(key):''),'DELETE'),
+  rules: () => request<{rules:HarnessVersion[]}>('harness'),
+  saveStandingRules: (scope:string,text:string) => request<{version:HarnessVersion}>('harness','PUT',{scope,text}),
+  ruleVersions: (scope:string) => request<{versions:HarnessVersion[]}>('harness/versions?scope='+id(scope)),
+  restoreRules: (version:number) => post<{version:HarnessVersion}>('harness/versions/'+version+'/restore'),
+  /** The exact instructions of a model. `draft` holds text that is not saved yet, by scope. */
+  previewRules: (model:string,draft:Record<string,string>) => post<{prompt:string}>('harness/preview',{model,draft}),
+  storage: () => request<StorageAudit>('storage'),
+  planCleanup: (olderThanDays:number) => post<CleanupPlan>('storage/clean',{olderThanDays}),
+  /** Removes what the plan showed. solumd removes nothing when that has changed. */
+  cleanStorage: ({before,receipt}:CleanupPlan) => post<CleanupResult>('storage/clean',{before,receipt,confirm:true}),
   schedule: (key:string,schedule:string) => post<{job:SchedulerJob}>('scheduler/'+id(key)+'/schedule',{schedule}),
   async search(q:string,signal:AbortSignal) {
     const {hits} = await request<{hits:MemorySearchHit[]}>('memory/search?q='+id(q),'GET',undefined,signal)
