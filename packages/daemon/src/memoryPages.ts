@@ -73,7 +73,12 @@ export async function savePage(hub: MemoryHub, body: Input) {
   }
   const status = await memory.status();
   if (status.readOnly) throw refuse(403, "This memory is read-only in Solum.");
-  if (seen === pageHash(content)) return { saved: true, unchanged: true, path };
+  const stored = await memory.read(path).then((page) => page.content, (error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+    return null;
+  });
+  // Whatever was seen: the page is as the user wants it.
+  if (stored === content) return { saved: true, unchanged: true, path };
   const proposal = await memory.proposeWrite({
     path, layer, content, mode: "replace", baseRevision: status.currentRevision, seen: seen ?? pageHash(null),
     authorModel: UI_ACTOR, provenance: "user_direct", evidenceRefs: [],

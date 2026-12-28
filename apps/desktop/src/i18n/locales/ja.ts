@@ -1122,7 +1122,7 @@ export const ja = {
   "{name} does not exist yet. Click to create it.": "{name} はまだありません。クリックすると作成できます。",
   "{path} does not exist yet.": "{path} はまだありません。",
   "Text that was not saved": "保存されていない文章",
-  "You wrote this for {path}, but that memory is no longer connected. It is not saved.": "{path} のために書いた文章ですが、そのメモリはもう接続されていません。保存されていません。",
+  "You wrote this for {path} in another memory, and it is not saved. It is in the editor again when you switch back, unless that memory was connected again meanwhile.": "別のメモリの {path} のために書いた文章で、保存されていません。そのメモリに戻すとエディタに再び表示されますが、その間に接続し直された場合は表示されません。",
   "Discard": "破棄",
   "Keep writing": "書き続ける",
   "Save mine instead": "自分の文章で保存",

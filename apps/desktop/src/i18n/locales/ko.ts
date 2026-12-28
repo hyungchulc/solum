@@ -1122,7 +1122,7 @@ export const ko = {
   "{name} does not exist yet. Click to create it.": "{name}은(는) 아직 없습니다. 누르면 만들 수 있습니다.",
   "{path} does not exist yet.": "{path}은(는) 아직 없습니다.",
   "Text that was not saved": "저장되지 않은 글",
-  "You wrote this for {path}, but that memory is no longer connected. It is not saved.": "{path}에 쓰던 글이지만 그 메모리는 더 이상 연결되어 있지 않습니다. 저장되지 않았습니다.",
+  "You wrote this for {path} in another memory, and it is not saved. It is in the editor again when you switch back, unless that memory was connected again meanwhile.": "다른 메모리의 {path}에 쓰던 글이고 저장되지 않았습니다. 그 메모리로 돌아가면 편집기에 다시 나타나지만, 그사이 다시 연결된 메모리라면 나타나지 않습니다.",
   "Discard": "버리기",
   "Keep writing": "계속 쓰기",
   "Save mine instead": "내 글로 저장",

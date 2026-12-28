@@ -1120,7 +1120,7 @@ export const en = {
   "{name} does not exist yet. Click to create it.": "{name} does not exist yet. Click to create it.",
   "{path} does not exist yet.": "{path} does not exist yet.",
   "Text that was not saved": "Text that was not saved",
-  "You wrote this for {path}, but that memory is no longer connected. It is not saved.": "You wrote this for {path}, but that memory is no longer connected. It is not saved.",
+  "You wrote this for {path} in another memory, and it is not saved. It is in the editor again when you switch back, unless that memory was connected again meanwhile.": "You wrote this for {path} in another memory, and it is not saved. It is in the editor again when you switch back, unless that memory was connected again meanwhile.",
   "Discard": "Discard",
   "Keep writing": "Keep writing",
   "Save mine instead": "Save mine instead",

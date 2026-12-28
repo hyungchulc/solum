@@ -10,9 +10,16 @@ const PART = 50
 const layerOrder = Object.keys(layers) as (keyof typeof layers)[]
 
 /** What the user writes. `seen` stands for the text it started from, or is null when there was no page. */
-interface Draft { instance:string; path:string; text:string; base:string; seen:string|null; crlf:boolean }
-/** Kept while the user is in another view, so that going there loses nothing. */
-let kept:Draft|undefined
+interface Draft {
+  instance:string; path:string; text:string; base:string; seen:string|null; crlf:boolean
+  /** A save that solumd has not answered yet. It gives what went wrong, if anything did. */
+  saving?:Promise<{failure?:unknown}>
+}
+/**
+ * Every text that is not saved, by its connection. It is put here with each key, and stays until it is saved or the user lets go
+ * of it. So neither another view nor another memory loses it. It is never written to the disk.
+ */
+export const memoryDrafts = new Map<string,Draft>()
 
 /** A text field knows only one kind of line end, so the page gets its own back when it is saved. */
 const draftOf = (instance:string,{path,content,seen}:Pick<MemoryPage,'path'|'content'|'seen'>):Draft => {
@@ -32,14 +39,16 @@ export function MemoryPages({memory,requested,refresh}:{memory:MemoryAdapterStat
   const {instance=''} = memory
   const [list,setList] = useState<MemoryPageList>()
   const [listError,setListError] = useState('')
-  const [shown,setShown] = useState<Shown|undefined>(()=>kept?.instance===instance?{path:kept.path}:undefined)
-  const [draft,setDraft] = useState(()=>kept?.instance===instance?kept:undefined)
-  /** Written for a connection that is gone. It can only be copied. */
-  const [left,setLeft] = useState(()=>kept&&kept.instance!==instance?kept:undefined)
+  const [draft,setDraftHere] = useState(()=>memoryDrafts.get(instance))
+  const [shown,setShown] = useState<Shown|undefined>(draft&&{path:draft.path})
+  /** Written for other connections. Here they can only be copied. */
+  const [others,setOthers] = useState(()=>[...memoryDrafts.values()].filter(item=>item.instance!==instance))
   /** What is stored now instead of the text that the draft started from. */
   const [conflict,setConflict] = useState<{content:string|null; seen:string|null}>()
   const [preview,setPreview] = useState(false)
-  const [saving,setSaving] = useState(false)
+  const [saving,setSaving] = useState(!!draft?.saving)
+  /** The state above is for the screen. Two keys can arrive before it is there. */
+  const busy = useRef(saving)
   const [notice,setNotice] = useState<Notice>()
   const [error,setError] = useState('')
   const [history,setHistory] = useState<string[]>([])
@@ -48,15 +57,32 @@ export function MemoryPages({memory,requested,refresh}:{memory:MemoryAdapterStat
   /** Where the user wants to go while the draft is not saved. */
   const [leaving,setLeaving] = useState<()=>void>()
   const newest = useRef(0)
+  /** The page that was asked for from outside while a save was under way. */
+  const next = useRef<string>(undefined)
+  const alive = useRef(false)
+  useEffect(()=>{ alive.current = true; return ()=>{ alive.current = false } },[])
   const place = useRef<HTMLElement>(null)
   const dirty = !!draft&&draft.text!==draft.base
   const {page} = shown??{}
 
-  const latest = useRef<Draft>(undefined)
-  latest.current = dirty ? draft : left
+  function setDraft(next?:Draft) {
+    if (next&&next.text!==next.base) memoryDrafts.set(instance,next)
+    else memoryDrafts.delete(instance)
+    setDraftHere(next)
+  }
   useEffect(()=>{
-    kept = undefined
-    return ()=>{ kept = latest.current }
+    if (!draft?.saving) return
+    // Saved from here before the user went to another view and came back.
+    let gone = false
+    void draft.saving.then(({failure})=>{
+      if (gone) return
+      busy.current = false;setSaving(false)
+      const still = memoryDrafts.get(instance)
+      if (still) {setDraftHere(still);notSaved(failure)}
+      else show(asked()??draft.path)
+    })
+    return ()=>{ gone = true }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   },[])
 
   const failed = (failure:unknown) => {
@@ -64,16 +90,17 @@ export function MemoryPages({memory,requested,refresh}:{memory:MemoryAdapterStat
     if ((failure as {status?:number}).status===409) void refresh()
     return errorMessage(failure)
   }
+  const same = <T extends {instance:string}>(found:T) => { if (found.instance!==instance) throw Error(t('This answer is from another memory.')); return found }
   async function load(path:string) {
     const mine = ++newest.current
-    const result = await api.memoryPage(instance,path).then((page):Shown=>({path,page}),
+    const result = await api.memoryPage(instance,path).then(same).then((page):Shown=>({path,page}),
       (failure):Shown=>failure?.status===404?{path,missing:true}:{path,error:failed(failure)})
     if (newest.current===mine) setShown(result)
   }
   // With each reading of the workspace, because other programs change pages too. What the user writes stays.
   useEffect(()=>{
     let gone = false
-    api.memoryPages(instance).then(found=>{ if (!gone) {setList(found);setListError('')} },failure=>{ if (!gone) setListError(failed(failure)) })
+    api.memoryPages(instance).then(same).then(found=>{ if (!gone) {setList(found);setListError('')} },failure=>{ if (!gone) setListError(failed(failure)) })
     if (shown) void load(shown.path)
     return ()=>{ gone = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -85,31 +112,54 @@ export function MemoryPages({memory,requested,refresh}:{memory:MemoryAdapterStat
     setShown({path})
     void load(path)
   }
-  /** Nothing that is not saved goes away without a question. */
-  const leave = (go:()=>void) => { if (dirty) setLeaving(()=>go); else go() }
+  /** Nothing that is not saved goes away without a question, and nothing at all while it is being saved. */
+  const leave = (go:()=>void) => { if (busy.current) return; if (dirty) setLeaving(()=>go); else go() }
   const open = (path:string) => leave(()=>show(path))
   useEffect(()=>{
     if (!requested) return
-    open(requested.path)
+    if (busy.current) next.current = requested.path
+    else open(requested.path)
     place.current?.scrollIntoView?.({block:'start'})
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[requested])
 
+  const asked = () => { const path = next.current; next.current = undefined; return path }
+  function notSaved(failure:unknown) {
+    const {page:stored} = failure as {page?:typeof conflict}
+    if (stored) setConflict(stored)
+    else setError(failed(failure))
+    const path = asked()
+    if (path!==undefined) setLeaving(()=>()=>show(path))
+  }
   async function save(path:string,content:string,seen:string|null,done:MessageKey) {
-    if (saving) return
-    setSaving(true);setError('')
+    if (busy.current) return
+    busy.current = true
+    setSaving(true);setError('');setLeaving(undefined)
+    const answer = api.saveMemoryPage({instance,path,content,seen})
+    if (draft) {
+      // The user can be elsewhere, or back again, by the time it answers.
+      const settle = (failure?:unknown) => {
+        if (memoryDrafts.get(instance)===mine) { if (failure) memoryDrafts.set(instance,draft); else memoryDrafts.delete(instance) }
+        return {failure}
+      }
+      const mine:Draft = {...draft,saving:answer.then(()=>settle(),settle)}
+      memoryDrafts.set(instance,mine)
+    }
     try {
-      const {saved,unchanged} = await api.saveMemoryPage({instance,path,content,seen})
-      show(path)
+      const {saved,unchanged} = await answer
+      if (!alive.current) return await refresh()
+      show(asked()??path)
       setNotice(unchanged?{key:'No changes to save.'}:saved?{key:done,params:{path}}:{key:'Sent to the approval queue. {path} changes after you approve it.',params:{path}})
       await refresh()
     } catch (failure) {
-      const {page:stored} = failure as {page?:typeof conflict}
+      if (!alive.current) return
       // A new page that is there after all. The user wrote nothing yet, so it is simply shown.
-      if (stored&&!draft) show(path)
-      else if (stored) setConflict(stored)
-      else setError(failed(failure))
-    } finally {setSaving(false)}
+      if (!draft&&(failure as {page?:unknown}).page) show(path)
+      else notSaved(failure)
+    } finally {
+      busy.current = false
+      if (alive.current) setSaving(false)
+    }
   }
   const saveDraft = () => {
     if (!draft||!dirty) return
@@ -139,12 +189,12 @@ export function MemoryPages({memory,requested,refresh}:{memory:MemoryAdapterStat
     <div className="flex items-center justify-between gap-3 flex-wrap"><h2>{t('Memory pages')}</h2>
       <button className="btn" disabled={saving||!list} onClick={openToday}><CalendarDays/>{t('Today')}</button></div>
     {listError && <p role="alert">{listError}</p>}
-    {left && <div className="warning rounded-lg p-3 space-y-2" role="group" aria-label={t('Text that was not saved')}>
-      <p>{t('You wrote this for {path}, but that memory is no longer connected. It is not saved.',{path:left.path})}</p>
-      <pre className="whitespace-pre-wrap max-h-64 overflow-auto text-xs" tabIndex={0}>{left.text}</pre>
-      <div className="flex gap-2"><CopyButton text={left.text} label={t('Copy')}/><button className="btn" onClick={()=>setLeft(undefined)}>{t('Discard')}</button></div>
-    </div>}
-    <div className="memory-reader-grid">
+    {others.map(other=><div key={other.instance} className="warning rounded-lg p-3 space-y-2" role="group" aria-label={t('Text that was not saved')}>
+      <p>{t('You wrote this for {path} in another memory, and it is not saved. It is in the editor again when you switch back, unless that memory was connected again meanwhile.',{path:other.path})}</p>
+      <pre className="whitespace-pre-wrap max-h-64 overflow-auto text-xs" tabIndex={0}>{other.text}</pre>
+      <div className="flex gap-2"><CopyButton text={other.text} label={t('Copy')}/><button className="btn" onClick={()=>{ memoryDrafts.delete(other.instance);setOthers(others.filter(item=>item!==other)) }}>{t('Discard')}</button></div>
+    </div>)}
+    <div className="memory-reader-grid" aria-busy={saving}>
       <div className="memory-browser" role="group" aria-label={t('Pages by layer')}>
         <input className="field" type="search" aria-label={t('Filter pages')} placeholder={t('Filter pages')} value={filter} onChange={event=>setFilter(event.target.value)}/>
         {list&&!list.listed && <p className="muted">{t('This memory does not list its pages. Open a page from search.')}</p>}
@@ -168,7 +218,7 @@ export function MemoryPages({memory,requested,refresh}:{memory:MemoryAdapterStat
       <div className="memory-page space-y-3">
         {!shown ? <p className="muted">{t('Choose a page, or open a search result, to read it here.')}</p> : <>
           <div className="flex items-center gap-2 flex-wrap">
-            <button className="icon" aria-label={t('Back')} title={t('Back')} disabled={!history.length} onClick={()=>leave(()=>{ setHistory(history.slice(0,-1)); show(history.at(-1)!,true) })}><ChevronLeft/></button>
+            <button className="icon" aria-label={t('Back')} title={t('Back')} disabled={!history.length||saving} onClick={()=>leave(()=>{ setHistory(history.slice(0,-1)); show(history.at(-1)!,true) })}><ChevronLeft/></button>
             <ol className="memory-crumbs" aria-label={t('Breadcrumbs')}>{parts.map((part,i)=><li key={i}>{i>0&&<ChevronRight/>}<span>{i===parts.length-1&&page?page.title:part}</span></li>)}</ol>
             {page && <span className="chip">{t(layers[page.layer])}</span>}
             {page&&!draft&&!readOnly && <button className="btn" onClick={()=>{setNotice(undefined);setDraft(draftOf(instance,page))}}><Pencil/>{t('Edit')}</button>}
@@ -192,7 +242,7 @@ export function MemoryPages({memory,requested,refresh}:{memory:MemoryAdapterStat
           {notice && <p role="status" className="text-accent">{t(notice.key,notice.params)}</p>}
           {shown.error && <p role="alert">{shown.error}</p>}
           {draft ? preview ? <article><Markdown text={draft.text} pages={{links:page?.links??[]}}/></article>
-            : <textarea className="field memory-editor" autoFocus spellCheck={false} aria-label={t('Markdown source of {path}',{path:draft.path})} value={draft.text}
+            : <textarea className="field memory-editor" autoFocus spellCheck={false} readOnly={saving} aria-label={t('Markdown source of {path}',{path:draft.path})} value={draft.text}
                 onChange={event=>setDraft({...draft,text:event.target.value})} onKeyDown={event=>{
                   if (composes(event)) return
                   if ((event.metaKey||event.ctrlKey)&&!event.altKey&&!event.shiftKey&&event.key.toLowerCase()==='s') {event.preventDefault();saveDraft()}

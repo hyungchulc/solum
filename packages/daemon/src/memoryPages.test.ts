@@ -93,6 +93,12 @@ describe("memory pages", () => {
     expect((await ctx.memoryHub.status()).currentRevision).toBe(revision);
     await ctx.memoryHub.rollback(revision, "test", "user_direct");
     expect((await page("04-stm/draft.md")).content).toBe("# Draft\n\nOne\n");
+    // Written elsewhere since it was read: going back to what was read is a change, and needs a look first.
+    const read = (await page("04-stm/draft.md")).seen;
+    await writeFile(onDisk("04-stm/draft.md"), "# Draft\n\nElsewhere\n");
+    expect((await save("04-stm/draft.md", "# Draft\n\nOne\n", { seen: read })).status).toBe(409);
+    // Whoever wrote it: the page already is what the user wants.
+    expect((await save("04-stm/draft.md", "# Draft\n\nElsewhere\n", { seen: read })).data).toMatchObject({ saved: true, unchanged: true });
   });
 
   it("proposes a change of a layer that needs approval", async () => {

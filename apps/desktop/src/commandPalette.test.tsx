@@ -136,7 +136,7 @@ beforeEach(() => {
   vi.spyOn(api, 'bootstrap').mockImplementation(async () => fixture())
   vi.spyOn(api, 'searchRecords').mockImplementation(async query => ({ hits: query.includes('plan') ? [{ recordId: 'r1', type: 'note', title: 'Weekly planning', at: '', excerpt: 'Plan the week', inText: true, score: 1 }] : [] }))
   vi.spyOn(api, 'conversations').mockResolvedValue({ conversations: [] })
-  vi.spyOn(api, 'memoryPages').mockResolvedValue({ instance: 'f', readOnly: false, listed: true, pages: [], dailyNotes: [], dailyFolder: '05-daily' })
+  vi.spyOn(api, 'memoryPages').mockImplementation(async (instance) => ({ instance, readOnly: false, listed: true, pages: [], dailyNotes: [], dailyFolder: '05-daily' }))
   vi.spyOn(api, 'memoryPage').mockImplementation(async (instance, path) => ({ instance, path, title: 'Memory notes', layer: 'wiki', content: '# About memory', seen: '', readOnly: false, listed: true, links: [], backlinks: [], backlinkCount: 0 }))
   vi.spyOn(api, 'search').mockImplementation(async query => query.includes('memo') ? [{ path: 'wiki/memory.md', title: 'Memory notes', layer: 'wiki', line: 3, excerpt: 'About memory', score: 1, system: 'memory-forest' }] : [])
 })

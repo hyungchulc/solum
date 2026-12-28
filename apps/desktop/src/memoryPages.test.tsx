@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, type Bootstrap, type MemoryAdapterStatus, type MemoryPage, type MemoryPageList } from './api'
-import { MemoryPages } from './components/MemoryPages'
+import { MemoryPages, memoryDrafts } from './components/MemoryPages'
 import { MemoryView } from './components/MemoryView'
 import { dayKey } from './components/ui'
 import { initializeI18n } from './i18n'
@@ -36,13 +36,13 @@ beforeEach(() => {
     dailyNotes: [{ date: '2026-12-20', path: '05-daily/2026-12-20.md', title: '2026-12-20' }],
   }
   refresh.mockClear()
-  vi.spyOn(api, 'memoryPages').mockImplementation(async () => structuredClone(list))
-  vi.spyOn(api, 'memoryPage').mockImplementation(async (_, path) => {
+  vi.spyOn(api, 'memoryPages').mockImplementation(async (instance) => ({ ...structuredClone(list), instance }))
+  vi.spyOn(api, 'memoryPage').mockImplementation(async (instance, path) => {
     if (!stored[path]) throw Object.assign(new Error('Not found.'), { status: 404 })
-    return structuredClone(stored[path])
+    return { ...structuredClone(stored[path]), instance }
   })
 })
-afterEach(() => { cleanup(); vi.restoreAllMocks() })
+afterEach(() => { cleanup(); memoryDrafts.clear(); vi.restoreAllMocks() })
 
 const saves = () => vi.spyOn(api, 'saveMemoryPage').mockImplementation(async ({ path, content }) => {
   stored[path] = { ...(stored[path] ?? page(path, 'New', '')), content, seen: 'hash of ' + content }
@@ -180,6 +180,121 @@ describe('memory pages', () => {
     // Still against the text it started from, not against the one that nobody has shown.
     press('Save')
     await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ content: 'Mine', seen })))
+  })
+
+  /** A save that is answered when the test says so. */
+  const heldSave = () => {
+    let answer!: { ok(): void; fail(error: Error): void }
+    const save = vi.spyOn(api, 'saveMemoryPage').mockImplementation(({ path, content }) => new Promise((resolve, reject) => {
+      answer = {
+        ok: () => { stored[path] = { ...stored[path]!, content, seen: 'hash of ' + content }; resolve({ saved: true, unchanged: false, path }) },
+        fail: reject,
+      }
+    }))
+    return { save, answer: async (what: 'ok' | Error) => act(async () => { if (what === 'ok') answer.ok(); else answer.fail(what) }) }
+  }
+  const at = (instance: string, requested?: { path: string }) => <MemoryPages key={instance} memory={memory(instance)} requested={requested} refresh={refresh}/>
+
+  it('saves once, and takes no text and goes nowhere until the answer is there', async () => {
+    const { save, answer } = heldSave()
+    await openTrip()
+    write('First')
+    const area = field()
+    for (let i = 0; i < 2; i++) act(() => { fireEvent.keyDown(area, { key: 's', ctrlKey: true }); fireEvent.keyDown(area, { key: 's', ctrlKey: true }) })
+    expect(save).toHaveBeenCalledOnce()
+    expect(field().readOnly).toBe(true)
+    await pick('Today notes'); fireEvent.keyDown(area, { key: 'Escape' })
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(field().value).toBe('First')
+    await answer('ok')
+    await screen.findByText('Saved ' + trip + '.')
+    // Another save that fails leaves the text to go on with.
+    write('Second'); press('Save')
+    await answer(new Error('No space left.'))
+    expect((await screen.findByRole('alert')).textContent).toContain('No space left.')
+    expect(field().readOnly).toBe(false)
+    expect(field().value).toBe('Second')
+  })
+
+  it('opens the page that was asked for during a save after it', async () => {
+    const { answer } = heldSave()
+    const view = render(at('one', { path: trip }))
+    await screen.findByRole('heading', { name: '여행 계획', level: 3 })
+    write('Mine'); press('Save')
+    view.rerender(at('one', { path: notes }))
+    expect(field().value).toBe('Mine')
+    await answer('ok')
+    await screen.findByRole('heading', { name: 'Today notes', level: 3 })
+    expect(memoryDrafts.size).toBe(0)
+    // When the save fails, the user decides first.
+    write('More'); press('Save')
+    view.rerender(at('one', { path: trip }))
+    await answer(new Error('No space left.'))
+    expect(field().value).toBe('More')
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Discard' }))
+    await waitFor(() => expect(api.memoryPage).toHaveBeenLastCalledWith('one', trip))
+  })
+
+  it('learns how a save ended that was sent before another view was opened', async () => {
+    const { save, answer } = heldSave(), before = stored[trip]!
+    for (const end of ['ok', new Error('No space left.')] as const) {
+      stored[trip] = before
+      const view = await openTrip()
+      write('Mine ' + String(end)); press('Save')
+      view.unmount()
+      const again = render(at('one'))
+      expect(field().readOnly).toBe(true)
+      expect(field().value).toBe('Mine ' + String(end))
+      await answer(end)
+      if (end === 'ok') {
+        await waitFor(() => expect(screen.queryByRole('textbox', { name: /^Markdown source of/ })).toBeNull())
+        expect(memoryDrafts.size).toBe(0)
+      } else {
+        expect(field().readOnly).toBe(false)
+        expect(screen.getByRole('alert').textContent).toContain('No space left.')
+      }
+      again.unmount()
+    }
+    // Nobody was there when this one failed.
+    const view = render(at('one'))
+    press('Save'); view.unmount()
+    await answer(new Error('Still none.'))
+    render(at('one'))
+    expect(field().readOnly).toBe(false)
+    expect(field().value).toBe('Mine Error: No space left.')
+    expect(save).toHaveBeenCalledTimes(3)
+  })
+
+  it('keeps the texts of two memories while the user goes from one to the other and back', async () => {
+    const save = saves()
+    const view = render(at('one'))
+    await pick('여행 계획'); await screen.findByRole('heading', { name: '여행 계획', level: 3 })
+    write('In the first')
+    view.rerender(at('two'))
+    expect(within(screen.getByRole('group', { name: 'Text that was not saved' })).getByText('In the first')).toBeTruthy()
+    await pick('Today notes'); await screen.findByRole('heading', { name: 'Today notes', level: 3 })
+    write('In the second')
+    view.rerender(at('one'))
+    expect(field().value).toBe('In the first')
+    expect(within(screen.getByRole('group', { name: 'Text that was not saved' })).getByText('In the second')).toBeTruthy()
+    view.rerender(at('two'))
+    expect(field().value).toBe('In the second')
+    // Only the user lets go of a text.
+    press('Cancel'); fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Discard' }))
+    view.rerender(at('one')); view.rerender(at('two'))
+    expect(screen.queryByText('In the second')).toBeNull()
+    expect(within(screen.getByRole('group', { name: 'Text that was not saved' })).getByText('In the first')).toBeTruthy()
+    expect(save).not.toHaveBeenCalled()
+    view.rerender(at('one'))
+    press('Save')
+    await waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ instance: 'one', path: trip, content: 'In the first' })))
+  })
+
+  it('shows no answer of another connection', async () => {
+    vi.mocked(api.memoryPages).mockImplementation(async () => ({ ...structuredClone(list), instance: 'two' }))
+    render(at('one'))
+    expect((await screen.findByRole('alert')).textContent).toBe('This answer is from another memory.')
+    expect(within(browser()).queryByRole('button', { name: '여행 계획' })).toBeNull()
   })
 
   it('offers a text for another connection only to copy', async () => {
