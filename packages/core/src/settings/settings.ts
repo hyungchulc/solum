@@ -1,4 +1,5 @@
 import type { OneDb } from "../db/oneDb.js";
+import { LANGUAGES } from "../languages.js";
 import { zoneOffset } from "../scheduler/cron.js";
 import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
 import type { ExclusionRules, SettingsPatch, SettingsSection, SolumSettings } from "../types.js";
@@ -56,7 +57,7 @@ export const isAgentWritable = (path: string) => path.startsWith("appearance.");
 
 const CHOICES: Record<string, readonly string[]> = {
   "general.defaultLandingView": ["Home", "One DB", "Memory", "Scheduler", "Connections", "Security"],
-  "general.language": ["system", "en", "ko"],
+  "general.language": ["system", ...LANGUAGES],
   "appearance.theme": ["light", "dark", "system"],
   "appearance.accent": ["blue", "purple", "pink", "orange", "green", "graphite"],
   "appearance.density": ["compact", "comfortable", "spacious"],

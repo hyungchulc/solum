@@ -43,6 +43,7 @@ fn default_workspace_dir() -> String {
 fn generic_notice_body(locale: &str) -> &'static str {
     match locale {
         "ko" => "새 알림이 있습니다. Solum에서 확인하세요.",
+        "ja" => "新しいお知らせがあります。Solum で確認してください。",
         _ => "New notices are available. Open Solum to review them.",
     }
 }
@@ -63,6 +64,7 @@ mod tests {
     #[test]
     fn generic_notice_body_is_fixed_and_localized() {
         assert_eq!(generic_notice_body("ko"), "새 알림이 있습니다. Solum에서 확인하세요.");
+        assert_eq!(generic_notice_body("ja"), "新しいお知らせがあります。Solum で確認してください。");
         assert_eq!(generic_notice_body("en"), "New notices are available. Open Solum to review them.");
         assert_eq!(generic_notice_body("secret-page-name"), generic_notice_body("en"));
     }

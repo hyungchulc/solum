@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowRight, RefreshCw } from 'lucide-react'
 import { api, type ModelCall, type ModelUsageTotal, type UsageReport } from '../api'
-import { formatCurrency, formatDate, formatNumber, useI18n, type MessageKey } from '../i18n'
+import { intlLocale, formatCurrency, formatDate, formatNumber, useI18n, type MessageKey } from '../i18n'
 import { dateOf, dayKey, MetricWidget, SegmentedControl, StatusPill, errorMessage, type StatusTone, type ViewProps } from './ui'
 import { BudgetGauge, ModelBreakdownBarChart, UsageTrendAreaChart } from './charts/EvilCharts'
 
@@ -112,7 +112,7 @@ export function UsageView({ data, refresh, openModelSettings }: ViewProps & { op
         {!report.calls.length ? <p className="usage-note">{t('Routing decisions appear after your next message.')}</p> : <ol className="routing-feed">{report.calls.map(call => <li key={call.id}>
           <div className="routing-feed-header"><span className="usage-provenance">{taskNames[call.task] ? t(taskNames[call.task]) : call.task}</span><strong>{modelName(call.model)}</strong>
             <StatusPill tone={outcomes[call.status].tone}>{t(outcomes[call.status].label)}</StatusPill>
-            <time dateTime={call.at}>{dateOf(call.at).toLocaleString(locale === 'ko' ? 'ko-KR' : 'en-US')}</time></div>
+            <time dateTime={call.at}>{dateOf(call.at).toLocaleString(intlLocale(locale))}</time></div>
           <p>{call.reason}</p>{call.error && <p>{call.error}</p>}
         </li>)}</ol>}
       </section>

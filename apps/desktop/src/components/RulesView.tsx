@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, type HarnessVersion } from '../api'
-import { useI18n } from '../i18n'
+import { intlLocale, useI18n } from '../i18n'
 import { MAX_RULES_LENGTH, RULE_TASKS, ruleScopes, scopeName } from '../rules'
 import { errorMessage, SegmentedControl, StatusDot, StatusPill, useAction, type ViewProps } from './ui'
 
@@ -48,7 +48,7 @@ export function RulesView({data,visible}:ViewProps & {visible:boolean}) {
   const choose = (of:string) => { if (of!==scope) { setScope(of); setVersions([]) } }
   const option = (of:string) => ({value:of,label:<>{name(of)}
     {(changed(of)||saved(of)) && <StatusDot tone={changed(of)?'warning':'success'} label={t(changed(of)?'Not saved':'Has rules')}/>}</>})
-  const when = (value:string) => new Date(value).toLocaleString(locale==='ko'?'ko-KR':'en-US',{dateStyle:'medium',timeStyle:'short'})
+  const when = (value:string) => new Date(value).toLocaleString(intlLocale(locale),{dateStyle:'medium',timeStyle:'short'})
 
   return <div className="page" hidden={!visible}>
     {(failure||error) && <p role="alert">{failure||error}</p>}

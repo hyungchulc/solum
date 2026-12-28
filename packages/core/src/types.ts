@@ -1,4 +1,5 @@
 import type { RetrievalOptions } from "./memory/retrieval.js";
+import type { Language } from "./languages.js";
 
 // Shared contracts for @solum/core, @solum/daemon, and @solum/desktop.
 
@@ -344,7 +345,7 @@ export interface RepriseMigrationReport {
 export type ThemePreference = "light" | "dark" | "system";
 export type AccentPreference = "blue" | "purple" | "pink" | "orange" | "green" | "graphite";
 export type DensityMode = "compact" | "comfortable" | "spacious";
-export type LanguagePreference = "system" | "en" | "ko";
+export type LanguagePreference = "system" | Language;
 export type ModelRoutingMode = "auto" | "manual";
 export type OpenAiAuthMode = "codex-cli" | "chatgpt-oauth";
 /** "auto" leaves it to the provider. */

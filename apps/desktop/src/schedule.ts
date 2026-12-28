@@ -1,4 +1,4 @@
-import type { MessageKey, SupportedLocale } from './i18n'
+import { intlLocale, type MessageKey, type SupportedLocale } from './i18n'
 
 export const ON_MEMORY_CHANGE = '@memory-change'
 export type Every = 'hour' | 'day' | 'week' | 'change' | 'custom'
@@ -35,7 +35,6 @@ export function writeSchedule({ every, time, minute, weekday, cron }: Choice): s
   return [at, hour, '*', '*', every === 'week' ? weekday : '*'].join(' ')
 }
 
-const tag = (locale: SupportedLocale) => locale === 'ko' ? 'ko-KR' : 'en-US'
 /** Until a run, to the minute on the last day. It never says more time than there is. */
 export function timeLeft(ms: number, locale: SupportedLocale, t: (key: MessageKey, params?: Record<string, string | number>) => string): string {
   const minutes = Math.floor(ms / 60_000), hours = Math.floor(minutes / 60)
@@ -43,11 +42,11 @@ export function timeLeft(ms: number, locale: SupportedLocale, t: (key: MessageKe
   if (minutes < 1) return t('in less than a minute')
   if (hours < 1) return t('in {minutes} min', { minutes })
   if (hours < 24) return t('in {hours} h {minutes} min', { hours, minutes: minutes % 60 })
-  return new Intl.RelativeTimeFormat(tag(locale)).format(Math.floor(hours / 24), 'day')
+  return new Intl.RelativeTimeFormat(intlLocale(locale)).format(Math.floor(hours / 24), 'day')
 }
 
 /** The first day of 2023 was a Sunday. */
-export const weekdayName = (locale: SupportedLocale, weekday: string) => new Date(2023, 0, 1 + Number(weekday)).toLocaleDateString(tag(locale), { weekday: 'long' })
+export const weekdayName = (locale: SupportedLocale, weekday: string) => new Date(2023, 0, 1 + Number(weekday)).toLocaleDateString(intlLocale(locale), { weekday: 'long' })
 
 /** In words, or the cron schedule itself when there are none for it. */
 export function describeSchedule(schedule: string, locale: SupportedLocale, t: (key: MessageKey, params?: Record<string, string | number>) => string): string {
@@ -56,6 +55,6 @@ export function describeSchedule(schedule: string, locale: SupportedLocale, t: (
   if (every === 'change') return t('When memory changes')
   if (every === 'hour') return t('Every hour at :{minute}', { minute: two(minute) })
   const [hour, minutes] = time.split(':').map(Number)
-  const at = new Date(2023, 0, 1, hour, minutes).toLocaleTimeString(tag(locale), { hour: 'numeric', minute: '2-digit' })
+  const at = new Date(2023, 0, 1, hour, minutes).toLocaleTimeString(intlLocale(locale), { hour: 'numeric', minute: '2-digit' })
   return every === 'day' ? t('Every day at {time}', { time: at }) : t('Every {day} at {time}', { day: weekdayName(locale, weekday), time: at })
 }

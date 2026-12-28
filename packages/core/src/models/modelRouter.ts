@@ -29,7 +29,7 @@ function dashboard(prompt: string): LiveDashboardSpec {
 }
 
 /** Solum draws dashboards itself, whichever model is chosen. */
-export const isDashboardRequest = (message: string) => /dashboard|대시보드/i.test(message);
+export const isDashboardRequest = (message: string) => /dashboard|대시보드|ダッシュボード/i.test(message);
 
 export interface AssistantRequest {
   message: string;
@@ -61,7 +61,7 @@ export async function generateAssistantReply(input: AssistantRequest, options?: 
     return { reply: text, modelUsed: input.modelId, usage };
   }
   const modelUsed = LOCAL_MODEL;
-  if (/dashboard|대시보드|overview|tracker/i.test(message)) {
+  if (/dashboard|대시보드|ダッシュボード|overview|tracker/i.test(message)) {
     const generatedDashboard = dashboard(message);
     return { reply: "Created “" + generatedDashboard.title + "” with live One DB queries.", modelUsed, generatedDashboard };
   }

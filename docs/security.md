@@ -13,7 +13,7 @@ What Solum protects, how, and what it does not protect against. Checked against 
 
 The user can switch off MCP over HTTP, or all of MCP. It counts from the next request, also for an agent that is connected.
 
-Text from elsewhere that reads like orders to an AI, in English or Korean, gets a mark on memory proposals and in the record form. That is a hint for the user. What is allowed never depends on it, and text without a mark can hold orders too.
+Text from elsewhere that reads like orders to an AI, in English, Korean or Japanese, gets a mark on memory proposals and in the record form. That is a hint for the user. What is allowed never depends on it, and text without a mark can hold orders too.
 
 An agent cannot claim more: what it says about its own provenance is ignored, and its calls always count as `agent_service`.
 

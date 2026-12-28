@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { api, type MemoryAdapterStatus, type RecentMemory } from '../api'
-import { useI18n } from '../i18n'
+import { intlLocale, useI18n } from '../i18n'
 import { dayKey, Disclosure, errorMessage, longDate } from './ui'
 import { layers } from './memoryLayers'
 
@@ -51,7 +51,7 @@ export function MemoryTimeline({memory,days,refresh}:{memory:MemoryAdapterStatus
   const entries = found?.entries.slice(0,count) ?? []
   return <Disclosure title={t('Timeline of the last {days} days',{days})} onOpen={setOpen}>
     {open && <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-3"><p className="muted me-auto" role="status">{found ? t('As of {time}',{time:new Date(found.readAt).toLocaleTimeString(locale)}) : error ? '' : t('Loading…')}</p>
+      <div className="flex flex-wrap items-center gap-3"><p className="muted me-auto" role="status">{found ? t('As of {time}',{time:new Date(found.readAt).toLocaleTimeString(intlLocale(locale))}) : error ? '' : t('Loading…')}</p>
         <button className="btn" disabled={!found&&!error} onClick={()=>setAsked(asked+1)}><RefreshCw/>{t('Read again')}</button></div>
       {error && <p role="alert">{error}</p>}
       {found?.changed && <p className="text-warning">{t('The memory changed while it was read. Read it again to be sure.')}</p>}

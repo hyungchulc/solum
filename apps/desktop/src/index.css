@@ -412,11 +412,6 @@
   *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
 }
 
-/* Script-aware fallback stacks keep bundled Latin and Korean glyphs consistent. */
-:lang(ko) { --font-sans: "Inter Variable", "Pretendard Variable", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; }
-:lang(ja) { --font-sans: "Inter Variable", "Pretendard Variable", "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif; }
-:lang(zh-Hans) { --font-sans: "Inter Variable", "Pretendard Variable", "PingFang SC", "Microsoft YaHei", sans-serif; }
-:lang(zh-Hant) { --font-sans: "Inter Variable", "Pretendard Variable", "PingFang TC", "Microsoft JhengHei", sans-serif; }
 :root, [data-density="comfortable"] { --density-row: 42px; --density-pad: 12px; --density-gap: 24px; }
 [data-density="compact"] { --density-row: 34px; --density-pad: 8px; --density-gap: 16px; }
 [data-density="spacious"] { --density-row: 50px; --density-pad: 16px; --density-gap: 32px; }

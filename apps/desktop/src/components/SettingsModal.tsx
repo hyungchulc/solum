@@ -3,7 +3,7 @@ import { ArrowDown, ArrowUp, BarChart3, CalendarClock, Cpu, Palette, Plug, Shiel
 import { api, type Bootstrap, type SettingsPatch, type SettingsSection, type SignInCheck, type SolumSettings, type TaskCategory } from '../api'
 import { SETTING_RANGES, SETTINGS_SECTIONS, STAGED_SETTINGS, mergeSettings } from '../../../../packages/core/src/settings/settings'
 import { accentColors, initializeTheme } from '../theme'
-import { initializeI18n, LANGUAGE_OPTIONS, useI18n, type MessageKey } from '../i18n'
+import { initializeI18n, LOCALES, SUPPORTED_LOCALES, useI18n, type MessageKey } from '../i18n'
 import { StoragePanel } from './StoragePanel'
 import { DoctorPanel } from './DoctorPanel'
 import { isNativeNoticeAvailable, nativeNotices } from '../nativeNotices'
@@ -99,7 +99,7 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings,
   /** Records were removed. */
   onData?: () => Promise<void>
 }) {
-  const { t, locale } = useI18n()
+  const { t } = useI18n()
   const [tab, setTab] = useState<SettingsSection>(initialTab)
   const [settings, setSettings] = useState(data.settings)
   const [busy, setBusy] = useState(false)
@@ -168,7 +168,7 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings,
     switch (tab) {
       case 'general': return <>
         <Group title={t('Preferences')}>
-          {field('general', 'language', 'Language', LANGUAGE_OPTIONS.map(option => ({ value: option.value, label: option.label[locale] })), 'Uses the first supported system language; otherwise English.')}
+          {field('general', 'language', 'Language', [{ value: 'system', label: t('System language') }, ...SUPPORTED_LOCALES.map(code => ({ value: code, label: LOCALES[code].name }))], 'Uses the first supported system language; otherwise English.')}
           {field('general', 'defaultLandingView', 'Default landing view', options(['Home', 'One DB', 'Memory', 'Scheduler', 'Connections', 'Security'].map(value => [value, value as MessageKey])), 'Saved for the next workspace launch.')}
           {field('general', 'noticePopups', 'Show new notices as they come', undefined, 'The bell at the top counts them either way.')}
           <NativeNoticeSetting/>
