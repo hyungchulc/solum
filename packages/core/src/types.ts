@@ -182,6 +182,8 @@ export interface MemoryAdapterStatus {
   fileCount: number;
   pendingProposals: number;
   currentRevision: string;
+  /** Set when Solum only reads this memory, and something else maintains it. */
+  readOnly?: boolean;
 }
 
 export interface MemoryAdapter {

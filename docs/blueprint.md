@@ -94,7 +94,8 @@ All adapters implement `MemoryAdapter`:
 
 Implementations in v1:
 1. **MemoryForestAdapter** (default): Hierarchical markdown (`01-xltm`, `02-ltm`, `03-mtm`, `04-stm`, `05-daily`) managed automatically behind the UI.
-2. **LlmWikiAdapter**: Karpathy-style markdown wiki (`index.md`, `entities/`, `topics/`, `log.md`) with automatic cross-link index updates.
+2. **AgentForestAdapter** (connect existing): A forest kept by the `agent-memory-forest` package (`01 xltm`, `02 ltm`, ...). Read-only, through its `forest` command, so its reader scopes, masking and retractions still apply. Without a `reader` only shared trees are visible.
+3. **LlmWikiAdapter**: Karpathy-style markdown wiki (`index.md`, `entities/`, `topics/`, `log.md`) with automatic cross-link index updates.
 
 ### 3.5 Unified Scheduler, Nightly Maintenance & Evals (`packages/core/src/scheduler/`)
 - Enforces **one executor owner per job** (`solum_daemon | external_mcp | disabled`) and detects schedule overlaps.
