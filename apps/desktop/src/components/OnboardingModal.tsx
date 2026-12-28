@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { ArrowRight, Check } from 'lucide-react'
 import { api } from '../api'
 import { useI18n, type MessageKey } from '../i18n'
+import { said } from '../i18n/said'
+import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
 import { ExclusionEditor } from './SecurityView'
 import { Disclosure, Mark, memoryNames, Modal, StatusPill, useAction, type ViewProps } from './ui'
 
@@ -10,7 +12,7 @@ const steps = ['Workspace & Memory','Detected Models','Exclusions & Ready'] as c
 export function OnboardingModal({data,refresh,defaultModel,close}:ViewProps & {
   defaultModel:string; close:()=>void
 }) {
-  const {t} = useI18n()
+  const {t,locale} = useI18n()
   const [step,setStep] = useState(0)
   const [kind,setKind] = useState(data.activeMemorySystem)
   const [model,setModel] = useState(defaultModel)
@@ -44,7 +46,7 @@ export function OnboardingModal({data,refresh,defaultModel,close}:ViewProps & {
       <p className="muted">{t('Choose the default model of this workspace. Solum Local works offline.')}</p>
       {data.models.map(m=><label key={m.id} className="flex items-center gap-3 py-2 border-b">
         <input type="radio" name="model" className="accent-accent" checked={model===m.id} disabled={!m.available} onChange={()=>setModel(m.id)}/>
-        <span>{m.name}<span className="block muted">{m.note}</span></span>
+        <span>{m.name}<span className="block muted">{said(m.note,NOTE_TEXTS,locale)}</span></span>
         <span className="ml-auto"><StatusPill tone={m.available?'success':'neutral'}>{t(m.available?'Available':'Unavailable')}</StatusPill></span>
       </label>)}
     </div>}
