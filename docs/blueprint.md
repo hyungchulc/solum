@@ -155,6 +155,11 @@ A connected Agent Memory Forest and a plugin with its own `search` keep their ow
   - `answer_eval`: Checks groundedness and provenance-gate compliance on benchmark prompts.
   - `brief`: Generates daily status digest from One DB + Memory.
 
+### 3.5.1 Notices (`packages/core/src/notices.ts`)
+- A failed job, an eval below the user's mark, a memory page that waits for approval, and the budget at its warning mark or limit. They are worked out from the last runs, the proposals and the budget each time, so nothing has to be written when something happens, one thing is one notice, and it goes away when it is over.
+- `notices_seen` holds only the ids that the user has seen. While the scheduler is paused, jobs are no notice. The user's own proposals never are.
+- The app asks once a minute and shows a bell with a count, and a small message for what came up while it is open. Notices of the operating system are not there yet.
+
 ### 3.6 Reprise Absorption (`packages/core/src/reprise/`)
 - `migrateRepriseDatabase(sourcePath, oneDb, memoryHub, ingestFilter)`: Reads existing Reprise SQLite or JSONL capture exports, applies `excludeApps` filtering, tags provenance as `ocr`, and imports into One-DB + active memory search index.
 - `RepriseCaptureController`: Clean interface + config for built-in OS screen/audio capture (staged native daemon hook; no separate Reprise app required).

@@ -1,0 +1,126 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { OneDb } from "./db/oneDb.js";
+import { MemoryHub } from "./memory/memoryHub.js";
+import { UsageLog } from "./models/usage.js";
+import { Notices } from "./notices.js";
+import { SchedulerEngine } from "./scheduler/scheduler.js";
+import { updateSettings } from "./settings/settings.js";
+import type { SchedulerRunRecord } from "./types.js";
+
+let dir: string, db: OneDb, hub: MemoryHub, notices: Notices;
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), "solum-notices-"));
+  db = new OneDb({ workspaceDir: dir });
+  hub = new MemoryHub(dir);
+  await hub.initialize();
+  new SchedulerEngine(db);
+  db.sqlite.exec("UPDATE scheduler_jobs SET enabled = 1");
+  notices = new Notices(db, hub);
+});
+afterEach(() => {
+  db.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+let runs = 0;
+function ran(job: string, status: "ok" | "error", metrics: SchedulerRunRecord["metrics"] = {}) {
+  const id = `r${++runs}`;
+  db.sqlite.prepare(
+    `INSERT INTO scheduler_runs (id, job_id, job_name, job_type, owner, started_at, finished_at, status, summary, metrics)
+     VALUES (?, ?, ?, ?, 'solum_daemon', '2030-01-01', '2030-01-01T00:00:00Z', ?, 'Why', ?)`,
+  ).run(id, job, job, job, status, JSON.stringify(metrics));
+  return id;
+}
+const kinds = async () => (await notices.list()).map(({ id, seen }) => [id, seen]);
+
+describe("jobs", () => {
+  it("are a notice once for each failed run, until they work again", async () => {
+    expect(await notices.list()).toEqual([]);
+    const first = ran("nightly_maintenance", "error");
+    expect(await notices.list()).toMatchObject([{ kind: "job_failed", seen: false, job: { id: "nightly_maintenance", type: "nightly_maintenance" }, summary: "Why" }]);
+    await notices.markSeen([`run:${first}`, "run:none"]);
+    expect(await kinds()).toEqual([[`run:${first}`, true]]);
+    expect(db.sqlite.prepare("SELECT COUNT(*) AS n FROM notices_seen").get()!.n).toBe(1);
+    // The next night fails too. The older failure is not listed twice.
+    const second = ran("nightly_maintenance", "error");
+    expect(await kinds()).toEqual([[`run:${second}`, false]]);
+    ran("nightly_maintenance", "ok");
+    expect(await kinds()).toEqual([]);
+  });
+
+  it("are none while they are off, or the scheduler is paused", async () => {
+    const id = `run:${ran("brief", "error")}`;
+    updateSettings(db, { scheduler: { enabled: false } });
+    expect(await kinds()).toEqual([]);
+    updateSettings(db, { scheduler: { enabled: true } });
+    expect(await kinds()).toEqual([[id, false]]);
+    db.sqlite.exec("UPDATE scheduler_jobs SET enabled = 0 WHERE id = 'brief'");
+    expect(await kinds()).toEqual([]);
+  });
+
+  it("are one when an eval scores below the user's mark, and had something to test", async () => {
+    ran("retrieval_eval", "ok", { cases: 12, top1Pct: 40 });
+    ran("answer_eval", "ok", { cases: 0, groundedPct: 0 });
+    expect(await kinds()).toEqual([]);
+    updateSettings(db, { scheduler: { evalAlertPct: 40 } });
+    expect(await kinds()).toEqual([]);
+    updateSettings(db, { scheduler: { evalAlertPct: 41 } });
+    expect(await notices.list()).toMatchObject([{ kind: "eval_low", score: 40, mark: 41, job: { type: "retrieval_eval" } }]);
+  });
+});
+
+describe("memory proposals", () => {
+  const propose = async (path: string, provenance: "agent_service" | "user_direct") => hub.proposeWrite({
+    path, layer: "ltm", mode: "replace", content: "x", baseRevision: (await hub.status()).currentRevision, authorModel: "claude", provenance, evidenceRefs: [],
+  });
+
+  it("are a notice until they are decided, except the user's own", async () => {
+    const { id } = await propose("02-ltm/a.md", "agent_service");
+    await propose("02-ltm/b.md", "user_direct");
+    expect(await notices.list()).toMatchObject([{ kind: "proposal", title: "02-ltm/a.md", author: "claude", seen: false }]);
+    await notices.markSeen((await notices.list()).map((notice) => notice.id));
+    // While the folder is away, nothing is known about it. What was seen stays seen.
+    await hub.markUnavailable("memory-forest", "/gone");
+    expect(await kinds()).toEqual([]);
+    await notices.markSeen([]);
+    await hub.useFolder("memory-forest", join(dir, "memory-forest"));
+    expect((await notices.list()).map(({ seen }) => seen)).toEqual([true]);
+    await hub.rejectWrite(id, "user_direct");
+    expect(await notices.list()).toEqual([]);
+  });
+});
+
+describe("the budget", () => {
+  const now = new Date(2030, 0, 10, 12);
+  const spend = (costUsd: number) => new UsageLog(db).record({
+    at: now.toISOString(), model: "claude", task: "chat", reason: "", status: "ok", inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, usageSource: "measured", durationMs: 1, costUsd,
+  });
+
+  it("is a notice once at the warning mark and once at the limit, and again in the next period", async () => {
+    spend(8);
+    expect(await notices.list(now)).toEqual([]);
+    updateSettings(db, { models: { monthlyBudgetUsd: 10 } });
+    const [warning] = await notices.list(now);
+    expect(warning).toMatchObject({ kind: "budget", usedUp: false, spentUsd: 8, limitUsd: 10, at: now.toISOString() });
+    await notices.markSeen([warning!.id], now);
+    spend(1);
+    expect(await notices.list(now)).toMatchObject([{ id: warning!.id, seen: true, spentUsd: 9 }]);
+    spend(1);
+    expect(await notices.list(now)).toMatchObject([{ usedUp: true, seen: false }]);
+    expect(await notices.list(new Date(2030, 1, 10))).toEqual([]);
+  });
+
+  it("forgets what was seen only when it is long over", async () => {
+    spend(10);
+    updateSettings(db, { models: { monthlyBudgetUsd: 10 } });
+    await notices.markSeen((await notices.list(now)).map(({ id }) => id), now);
+    const left = () => db.sqlite.prepare("SELECT COUNT(*) AS n FROM notices_seen").get()!.n;
+    await notices.markSeen([], new Date(2030, 1, 10));
+    expect(left()).toBe(1);
+    await notices.markSeen([], new Date(2030, 5, 10));
+    expect(left()).toBe(0);
+  });
+});
