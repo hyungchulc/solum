@@ -9,7 +9,7 @@ import {
   migrateRepriseExport, ModelError, moveOldSettings, OneDb, RepriseCaptureController, resetSettings, resolveModels, SchedulerEngine,
   SETTINGS_SECTIONS, settingsToExclusionRules, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, updateSettings, UsageLog,
   type ExclusionRules, type ExecutionGateRequest, type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType,
-  type SettingsPatch, type SolumSettings, type UpdateRecordInput,
+  type SettingsPatch, type UpdateRecordInput,
 } from "@solum/core";
 import { handleMcpRequest, mcpParseError } from "./mcp.js";
 import {
@@ -25,6 +25,11 @@ export interface SolumContext {
   repriseCapture: RepriseCaptureController;
   port: number;
   mcpEndpointUrl: string;
+  /**
+   * Makes the memory in use and the capture preference follow the stored settings. Another process on the workspace may
+   * have changed them, so every request and scheduled check does this first. Everything else reads settings when it needs them.
+   */
+  followSettings(): Promise<void>;
 }
 
 const VERSION = "0.1.0";
@@ -66,14 +71,14 @@ export async function createSolumContext(
   try {
     moveOldSettings(db);
     db.seedDemoDataIfEmpty();
-    const memoryHub = await openMemory(db, workspaceDir);
+    const memoryHub = new MemoryHub(workspaceDir);
+    await memoryHub.init();
     const scheduler = new SchedulerEngine(db);
     await scheduler.init();
-    const repriseCapture = new RepriseCaptureController({
-      getRules: () => exclusionRules(db),
-      config: captureConfig(getSettings(db)),
-    });
-    return { workspaceDir, db, memoryHub, scheduler, repriseCapture, port, mcpEndpointUrl: endpointUrl(port) };
+    const repriseCapture = new RepriseCaptureController({ getRules: () => exclusionRules(db) });
+    const followSettings = settingsFollower(db, memoryHub, repriseCapture);
+    await followSettings();
+    return { workspaceDir, db, memoryHub, scheduler, repriseCapture, port, mcpEndpointUrl: endpointUrl(port), followSettings };
   } catch (error) {
     db.close();
     throw error;
@@ -82,28 +87,30 @@ export async function createSolumContext(
 
 const exclusionRules = (db: OneDb) => settingsToExclusionRules(getSettings(db));
 
-const captureConfig = ({ connections }: SolumSettings) => ({
-  enabled: connections.repriseCaptureEnabled, intervalSeconds: connections.captureIntervalSec,
-});
-
-async function openMemory(db: OneDb, workspaceDir: string): Promise<MemoryHub> {
-  const active = getSettings(db).memory.activeSystem;
-  const hub = new MemoryHub(workspaceDir, active);
-  await hub.init();
-  const dirs = db.getSetting<Partial<Record<MemorySystemKind, string>>>(MEMORY_DIRS_KEY) ?? {};
-  for (const kind of MEMORY_KINDS) {
-    const dir = dirs[kind];
-    if (!dir) continue;
-    try {
-      // Connecting creates missing folders, which would hide an unmounted drive behind an empty store.
-      await requireDirectory(dir);
-      await hub.connectExisting(kind, dir);
-    } catch (error) {
-      console.error(`Using the built-in ${kind} folder: ${(error as Error).message}`);
+function settingsFollower(db: OneDb, hub: MemoryHub, capture: RepriseCaptureController): () => Promise<void> {
+  const folders: Partial<Record<MemorySystemKind, string>> = {};
+  const follow = async () => {
+    const stored = db.getSetting<typeof folders>(MEMORY_DIRS_KEY) ?? {};
+    for (const kind of MEMORY_KINDS) {
+      const dir = stored[kind];
+      if (!dir || dir === folders[kind]) continue;
+      folders[kind] = dir;
+      if (hub.getAdapter(kind).rootDir === path.resolve(dir)) continue;
+      try {
+        // Connecting creates missing folders, which would hide an unmounted drive behind an empty store.
+        await requireDirectory(dir);
+        await hub.useFolder(kind, dir);
+      } catch (error) {
+        console.error(`Using the built-in ${kind} folder: ${(error as Error).message}`);
+      }
     }
-  }
-  await hub.switchSystem(active);
-  return hub;
+    const { memory, connections } = getSettings(db);
+    if (hub.activeKind !== memory.activeSystem) await hub.switchSystem(memory.activeSystem);
+    capture.updateConfig({ enabled: connections.repriseCaptureEnabled, intervalSeconds: connections.captureIntervalSec });
+  };
+  // One at a time, so nobody works with a folder that is still being connected.
+  let last: Promise<void> = Promise.resolve();
+  return () => (last = last.catch(() => {}).then(follow));
 }
 
 async function requireDirectory(dir: string) {
@@ -320,17 +327,17 @@ async function chat({ ctx, body, signal }: RouteCall) {
   };
 }
 
-/** Makes what is running follow the stored settings. Everything else reads them each time it needs one. */
-async function applySettings(ctx: SolumContext, settings: SolumSettings) {
-  ctx.repriseCapture.updateConfig(captureConfig(settings));
-  if (ctx.memoryHub.activeKind !== settings.memory.activeSystem) await ctx.memoryHub.switchSystem(settings.memory.activeSystem);
+async function changeSettings({ ctx, body }: RouteCall) {
+  const settings = updateSettings(ctx.db, body);
+  await ctx.followSettings();
   return { settings };
 }
 
-const changeSettings = ({ ctx, body }: RouteCall) => applySettings(ctx, updateSettings(ctx.db, body));
-
-const restoreSettings = ({ ctx, body }: RouteCall) =>
-  applySettings(ctx, resetSettings(ctx.db, optEnum(body, "section", SETTINGS_SECTIONS)));
+async function restoreSettings({ ctx, body }: RouteCall) {
+  const settings = resetSettings(ctx.db, optEnum(body, "section", SETTINGS_SECTIONS));
+  await ctx.followSettings();
+  return { settings };
+}
 
 function changeExclusions({ ctx, body }: RouteCall) {
   const rules = (body.exclusionRules ?? body) as unknown as ExclusionRules;
@@ -345,7 +352,8 @@ function changeExclusions({ ctx, body }: RouteCall) {
 async function switchMemory({ ctx, body }: RouteCall) {
   const kind = reqEnum(body, "kind", MEMORY_KINDS);
   updateSettings(ctx.db, { memory: { activeSystem: kind } });
-  return { active: kind, status: await ctx.memoryHub.switchSystem(kind) };
+  await ctx.followSettings();
+  return { active: kind, status: await ctx.memoryHub.getAdapter(kind).status() };
 }
 
 async function connectMemory({ ctx, body }: RouteCall) {
@@ -418,11 +426,12 @@ function testGate({ ctx, body }: RouteCall) {
   return { decision };
 }
 
-function toggleReprise({ ctx, body }: RouteCall) {
+async function toggleReprise({ ctx, body }: RouteCall) {
   const enabled = optBoolean(body, "enabled");
   if (enabled === undefined) throw new InputError("enabled is required.");
-  const settings = updateSettings(ctx.db, { connections: { repriseCaptureEnabled: enabled } });
-  return { status: ctx.repriseCapture.updateConfig(captureConfig(settings)) };
+  updateSettings(ctx.db, { connections: { repriseCaptureEnabled: enabled } });
+  await ctx.followSettings();
+  return { status: ctx.repriseCapture.status() };
 }
 
 async function migrateReprise({ ctx, body }: RouteCall) {
@@ -639,6 +648,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   const query = Object.fromEntries([...url.searchParams].filter(([, value]) => value !== ""));
   const gone = new AbortController();
   res.on("close", () => gone.abort());
+  await ctx.followSettings();
   send(res, 200, await match.handler({ ctx, params, query, body, signal: gone.signal }));
 }
 

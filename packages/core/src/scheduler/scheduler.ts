@@ -289,12 +289,13 @@ export class SchedulerEngine {
 /** Checks for due jobs now and then every `intervalMs`. The returned function stops it and waits for a run in progress. */
 export function startScheduler(
   engine: SchedulerEngine,
-  hub: MemoryHub,
+  /** Called before each check, because the memory in use can change at any time. */
+  getHub: () => MemoryHub | Promise<MemoryHub>,
   { intervalMs = 20_000, onError = console.error }: { intervalMs?: number; onError?: (error: unknown) => void } = {},
 ): () => Promise<void> {
   let current: Promise<unknown> | undefined;
   const check = () => {
-    current ??= engine.runDue(hub).catch(onError).finally(() => { current = undefined; });
+    current ??= (async () => engine.runDue(await getHub()))().catch(onError).finally(() => { current = undefined; });
   };
   const timer = setInterval(check, intervalMs);
   timer.unref();
