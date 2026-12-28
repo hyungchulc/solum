@@ -55,6 +55,15 @@ fn replace(
     Ok(())
 }
 
+// An invalid request must release the previous reservation too. An OS refusal has priority
+// over the parse error so the UI can advise quitting to release it.
+fn requested_shortcut(shortcut: Option<String>) -> (Option<HotKey>, bool) {
+    match shortcut.map(|value| value.parse::<HotKey>()).transpose() {
+        Ok(next) => (next, false),
+        Err(_) => (None, true),
+    }
+}
+
 fn press(pressed: &AtomicBool, state: HotKeyState) -> bool {
     let now = state == HotKeyState::Pressed;
     let was = pressed.swap(now, Ordering::SeqCst);
@@ -144,17 +153,7 @@ pub async fn set_quick_capture_shortcut(
         let state = handle.state::<NativeShortcuts>();
         let result = (|| {
             let mut current = state.quick.lock().map_err(|_| "unavailable")?;
-            let next: Option<HotKey> = match shortcut {
-                Some(shortcut) => match shortcut.parse() {
-                    Ok(key) => Some(key),
-                    Err(_) => {
-                        state.active.store(false, Ordering::SeqCst);
-                        state.generation.fetch_add(1, Ordering::SeqCst);
-                        return Err("invalid");
-                    }
-                },
-                None => None,
-            };
+            let (next, invalid) = requested_shortcut(shortcut);
             if next.is_some() && *current == next && state.active.load(Ordering::SeqCst) {
                 return Ok(true);
             }
@@ -163,7 +162,7 @@ pub async fn set_quick_capture_shortcut(
             state.pressed.store(false, Ordering::SeqCst);
             // A fresh install sends None, and must not even instantiate the OS manager.
             if current.is_none() && next.is_none() {
-                return Ok(false);
+                return if invalid { Err("invalid") } else { Ok(false) };
             }
             MANAGER.with(|cell| {
                 let mut manager = cell.borrow_mut();
@@ -181,7 +180,11 @@ pub async fn set_quick_capture_shortcut(
                     state.id.store(key.id(), Ordering::SeqCst);
                     state.active.store(true, Ordering::SeqCst);
                 }
-                Ok(next.is_some())
+                if invalid {
+                    Err("invalid")
+                } else {
+                    Ok(next.is_some())
+                }
             })
         })();
         let _ = tx.send(match result {
@@ -282,6 +285,27 @@ mod tests {
             ),
             Ok(())
         );
+    }
+    #[test]
+    fn invalid_request_releases_previous_binding() {
+        let old: HotKey = "CommandOrControl+Shift+C".parse().unwrap();
+        let mut current = Some(old);
+        let (next, invalid) = requested_shortcut(Some("not-a-shortcut".into()));
+        assert!(invalid);
+        assert_eq!(next, None);
+        assert_eq!(
+            replace(
+                &mut current,
+                next,
+                |_| panic!("must not register"),
+                |key| {
+                    assert_eq!(key, old);
+                    Ok(())
+                }
+            ),
+            Ok(())
+        );
+        assert_eq!(current, None);
     }
     #[test]
     fn failed_new_registration_no_old_effective() {

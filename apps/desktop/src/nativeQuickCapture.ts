@@ -34,7 +34,7 @@ export function createNativeCaptureController(invoke:Invoke) {
       let result:Registration|undefined
       try { result=await invoke('set_quick_capture_shortcut',{shortcut}) as Registration }
       catch { /* Native adapter unavailable. The application shortcut still works. */ }
-      if(mine===generation)report(result?.active===true?'active':shortcut===null?(result?.reason==='disabled'?'inactive':'release_failed'):'fallback')
+      if(mine===generation)report(result?.active===true?'active':result?.reason==='unregister_failed'?'release_failed':shortcut===null?(result?.reason==='disabled'?'inactive':'release_failed'):'fallback')
     })
     await tail
   }

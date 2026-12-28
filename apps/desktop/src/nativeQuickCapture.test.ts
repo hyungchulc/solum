@@ -44,6 +44,15 @@ describe('native quick capture registration bridge',()=>{
     expect(invoke.mock.calls.slice(-2)).toEqual([['set_quick_capture_shortcut',{shortcut:null}],['set_quick_capture_shortcut',{shortcut:null}]])
     expect(report.mock.calls.at(-1)).toEqual(['inactive'])
   })
+  it('reports a retained OS reservation when replacing a shortcut fails',async()=>{
+    const invoke=vi.fn().mockResolvedValueOnce({active:true,reason:'active'}).mockResolvedValueOnce({active:false,reason:'unregister_failed'}).mockResolvedValueOnce({active:false,reason:'disabled'})
+    const adapter=createNativeCaptureController(invoke),report=vi.fn()
+    await adapter.register('Control+Alt+N',report)
+    await adapter.register('Control+Alt+M',report)
+    expect(report.mock.calls.at(-1)).toEqual(['release_failed'])
+    await adapter.register(null,report)
+    expect(report.mock.calls.at(-1)).toEqual(['inactive'])
+  })
   it('uses fixed commands without any note data',async()=>{
     const invoke=vi.fn().mockResolvedValue(undefined), adapter=createNativeCaptureController(invoke)
     await adapter.open();await adapter.hide()
