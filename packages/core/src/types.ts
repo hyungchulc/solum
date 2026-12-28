@@ -216,7 +216,7 @@ export interface MemoryAdapter {
   exportEntries(): Promise<MemoryExportEntry[]>;
   importEntries(entries: MemoryExportEntry[], actor: string): Promise<{ imported: number }>;
   /** Refresh one importer-owned capture page, never overwriting a locally edited page. */
-  upsertImportedCapture?(entry: MemoryExportEntry, previousPageHash?: string): Promise<string>;
+  upsertImportedCapture?(entry: MemoryExportEntry, previousPageHash?: string, copiedPageHashes?: string[]): Promise<string>;
 }
 
 export type SchedulerJobType =

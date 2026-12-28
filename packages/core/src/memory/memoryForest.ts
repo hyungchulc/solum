@@ -374,7 +374,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   }
 
   /** Only the dedicated Reprise importer pages are eligible for guarded replacement. */
-  async upsertImportedCapture(entry: MemoryExportEntry, previousPageHash?: string): Promise<string> {
+  async upsertImportedCapture(entry: MemoryExportEntry, previousPageHash?: string, copiedPageHashes: string[] = []): Promise<string> {
     return this.exclusive(async () => {
       if (entry.layer !== "daily" || !/^05-daily\/reprise\/reprise-[0-9a-f]{32}\.md$/.test(entry.path)) {
         throw new Error("Invalid imported capture path");
@@ -384,7 +384,10 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
       const before = await this.load(path);
       const afterHash = hash(entry.content);
       if (before === entry.content) return afterHash; // A prior attempt may have saved the page already.
-      if (hash(before) !== (previousPageHash ?? "missing")) {
+      const beforeHash = hash(before);
+      // A freshly migrated destination may already hold an exact copy of a page indexed elsewhere.
+      const copied = previousPageHash === undefined && before !== null && copiedPageHashes.includes(beforeHash);
+      if (beforeHash !== (previousPageHash ?? "missing") && !copied) {
         throw new Error("Imported capture page changed or disappeared locally; not overwritten");
       }
       const state = await this.state();

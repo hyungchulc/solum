@@ -19,7 +19,7 @@ export interface RepriseMigrationOptions {
     content: string;
     appName?: string;
     capturedAt: string;
-    nativeMoment?: { recordId: string; previousPageHash?: string };
+    nativeMoment?: { recordId: string; previousPageHash?: string; copiedPageHashes?: string[] };
   }) => Promise<void | { pageHash: string }>;
 }
 
@@ -257,7 +257,7 @@ function sourceHash(title: string, body: string, capturedAt: string | undefined,
   return createHash("sha256").update(JSON.stringify([title, body, capturedAt, appName, bundleId])).digest("hex");
 }
 
-type NativeIndexState = Record<string, { sourceHash: string; pageHash?: string }>;
+type NativeIndexState = Partial<Record<string, { sourceHash: string; pageHash?: string }>>;
 
 async function importItem(
   item: CaptureItem,
@@ -330,7 +330,9 @@ async function importItem(
       content: body || title,
       ...(item.appName && { appName: item.appName }),
       capturedAt: item.capturedAt ?? record.createdAt,
-      ...(native && { nativeMoment: { recordId: id, previousPageHash: indexed?.pageHash } }),
+      ...(native && { nativeMoment: { recordId: id, previousPageHash: indexed?.pageHash,
+        ...(!indexed && { copiedPageHashes: Object.values(priorIndexes).flatMap(index => index?.pageHash ?? []) }),
+      } }),
     });
   } catch (error) {
     report.errors.push(`${item.source}: imported, but memory indexing failed: ${message(error)}`);

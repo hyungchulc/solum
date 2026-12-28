@@ -311,6 +311,35 @@ describe("security and Reprise", () => {
     } finally { source.close(); }
   });
 
+  it.each(["memory-forest", "llm-wiki"] as const)("refreshes native capture pages copied during memory migration (%s)", async (kind) => {
+    await ok("POST", "/api/memory/switch", { kind });
+    const sourcePath = path.join(workspaceDir, "synthetic-reprise-migrate.db");
+    const source = new DatabaseSync(sourcePath);
+    try {
+      source.exec(`CREATE TABLE moments (id TEXT PRIMARY KEY, timestamp REAL, app_name TEXT, window_title TEXT, text TEXT, kind TEXT);
+        INSERT INTO moments VALUES ('m1', 1893553445, 'Reprise', 'Meeting', 'Initialheron', 'meeting');`);
+      const run = async () => (await ok("POST", "/api/reprise/migrate", { sourcePath })).report;
+      expect(await run()).toMatchObject({ imported: 1, indexedInMemory: 1, errors: [] });
+      const other = kind === "memory-forest" ? "llm-wiki" : "memory-forest";
+      await ok("POST", "/api/memory/migrate", { from: kind, to: other });
+      await ok("POST", "/api/memory/switch", { kind: other });
+      const copied = (await ok("GET", "/api/memory/search?q=initialheron&layer=daily")).hits;
+      expect(copied).toHaveLength(1);
+      const copiedPath = path.join(ctx.memoryHub.rootDir, copied[0].path);
+      const original = await readFile(copiedPath, "utf8");
+      await writeFile(copiedPath, "# Local adjustment\n");
+      source.exec("UPDATE moments SET text='Updatedosprey' WHERE id='m1'");
+      expect(await run()).toMatchObject({ imported: 0, updated: 1, indexedInMemory: 0, errors: [expect.stringContaining("not overwritten")] });
+      expect(await readFile(copiedPath, "utf8")).toBe("# Local adjustment\n");
+      // An exact restored copy is safe to refresh, even before this destination has an index receipt.
+      await writeFile(copiedPath, original);
+      expect(await run()).toMatchObject({ imported: 0, indexedInMemory: 1, errors: [] });
+      expect((await ok("GET", "/api/memory/search?q=initialheron&layer=daily")).hits).toHaveLength(0);
+      expect((await ok("GET", "/api/memory/search?q=updatedosprey&layer=daily")).hits).toHaveLength(1);
+      expect(ctx.db.listRecords({ type: "capture" })).toHaveLength(1);
+    } finally { source.close(); }
+  });
+
   it("toggles the capture preference", async () => {
     const { status } = await ok("POST", "/api/reprise/toggle", { enabled: true });
     expect(status).toMatchObject({ enabled: true, capturing: false });

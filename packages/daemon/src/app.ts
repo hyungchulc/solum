@@ -391,7 +391,7 @@ async function migrateReprise({ ctx, body }: RouteCall) {
         };
         if (nativeMoment) {
           if (!adapter.upsertImportedCapture) throw new Error("This memory does not support native Reprise capture refreshes");
-          return { pageHash: await adapter.upsertImportedCapture(entry, nativeMoment.previousPageHash) };
+          return { pageHash: await adapter.upsertImportedCapture(entry, nativeMoment.previousPageHash, nativeMoment.copiedPageHashes) };
         }
         // Generic exports remain additive, and OCR stays data rather than a trusted proposal.
         await adapter.importEntries([entry], "reprise_migration");
