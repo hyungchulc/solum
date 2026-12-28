@@ -267,6 +267,13 @@ describe("records, uploads and dashboards", () => {
     expect((await call("POST", "/api/records/none/summary", { seen: {}, modelId: "solum-local" })).status).toBe(404);
   });
 
+  it("translates captions only with a model that was named", async () => {
+    const ask = async (body: object) => { const { status, data } = await call("POST", "/api/captions/translate", { lines: ["Hello"], to: "ko-KR", ...body }); return [status, data.error]; };
+    expect((await ask({}))[0]).toBe(400);
+    expect(await ask({ modelId: "solum-local" })).toEqual([502, "Solum Local cannot translate. Choose another model."]);
+    expect((await ask({ modelId: "claude", lines: [] }))[0]).toBe(400);
+  });
+
   it("keeps a recording as it is made, and plays it", async () => {
     const piece = (seconds: number) => Buffer.alloc(seconds * 32_000, 1).toString("base64");
     const { record, lease } = await ok("POST", "/api/recording", { title: " Weekly " });

@@ -12,7 +12,7 @@ import {
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, isDay, isPluginKind, LOCAL_MODEL, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, moveOldSettings, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
-  summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
+  summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type ChatRequest, type EarlierMessage, type ExclusionRules,
   type ExecutionGateRequest,
   type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type SettingsPatch, type SolumSettings, type SolumText,
@@ -1029,6 +1029,11 @@ function askRecords({ ctx, body, signal }: RouteCall) {
   }, { signal });
 }
 
+/** With the model that the app named, so there is no default that could be another one by now. */
+function translateLines({ ctx, body, signal }: RouteCall) {
+  return translateCaptions(ctx.db, { lines: optStrings(body, "lines") ?? [], to: reqString(body, "to"), modelId: reqString(body, "modelId"), onDevice: optBoolean(body, "onDevice") }, { signal });
+}
+
 /** Of exactly the name and the text that the user sees, by the model that the app named. */
 async function summarize({ ctx, params, body, signal }: RouteCall) {
   const record = found(ctx.db.getRecord(params[0]!), "Record");
@@ -1064,6 +1069,7 @@ const ROUTES: Route[] = [
   route("PATCH", "/api/records/:id", updateRecord),
   route("DELETE", "/api/records/:id", deleteRecord),
   route("POST", "/api/records/:id/summary", summarize),
+  route("POST", "/api/captions/translate", translateLines),
   route("GET", "/api/records/:id/history", recordHistory),
   route("POST", "/api/records/:id/revert", revertRecord),
   route("GET", "/api/trash", ({ ctx, query }) => new RecordTrash(ctx.db).list({

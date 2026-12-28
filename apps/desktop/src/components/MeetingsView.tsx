@@ -4,6 +4,7 @@ import type { RecordingState } from '../../../../packages/core/src/meetings/reco
 import { clockOf, readTranscript, renameSpeaker, TRANSCRIPT_HEADINGS, TRANSCRIPT_LIMITS, transcriptOf, withTranscript, type SpokenLine } from '../../../../packages/core/src/meetings/transcript'
 import type { OneDbRecord } from '../api'
 import { formatDate, formatNumber, useI18n } from '../i18n'
+import { nowPlaying } from '../captions'
 import { recorder } from '../recorder'
 import { useApi } from '../workspace'
 import { MeetingSummary, useSummaries } from './MeetingSummary'
@@ -92,6 +93,11 @@ function Meeting({ meeting, visible, data, defaultModel, summaries, busy, run, e
     } catch (failure) { if (!mine.signal.aborted) setProblem(errorMessage(failure)) } finally { if (!mine.signal.aborted) setLoading(false) }
   }
   const at = now < 0 ? -1 : lines.reduce((found, { ms }, index) => (ms !== undefined && ms <= now ? index : found), -1)
+  // The captions follow it, also with the translation of what comes next.
+  const spoken = useMemo(() => lines.map(({ speaker, text }) => (speaker && speaker + ': ') + text), [lines])
+  const [plays, setPlays] = useState(false)
+  useEffect(() => { nowPlaying.set(plays && at >= 0 ? { key: meeting.id, title: meeting.title, lines: spoken, index: at } : undefined) }, [plays, at, spoken, meeting.id, meeting.title])
+  useEffect(() => () => nowPlaying.set(undefined), [])
   /** Only over the text that this was made from. What somebody else wrote meanwhile stays, and solumd says so. */
   const save = (next: readonly SpokenLine[]) => run('transcript', () => api.update(meeting.id, { body: withTranscript(meeting.body, next, TRANSCRIPT_HEADINGS[locale]) }, { body: meeting.body }))
   const rename = () => {
@@ -105,7 +111,8 @@ function Meeting({ meeting, visible, data, defaultModel, summaries, busy, run, e
     <div className="flex flex-wrap items-start gap-2"><h2 className="flex-1 break-words">{meeting.title}</h2><button className="btn" onClick={edit}><SquarePen/>{t('Open the record')}</button></div>
     {sound ? url ? <audio ref={player} className="w-full" controls preload="metadata" crossOrigin="anonymous" src={url} aria-label={t('Recording of {title}', { title: meeting.title })}
         onLoadedMetadata={() => { player.current!.currentTime = wanted.current; void player.current!.play().catch(() => undefined) }} onTimeUpdate={() => setNow(player.current!.currentTime * 1000)}
-        onError={() => { setUrl(''); setNow(-1); setProblem(t('The recording could not be played.')) }}/>
+        onPlay={() => setPlays(true)} onPause={() => setPlays(false)}
+        onError={() => { setPlays(false); setUrl(''); setNow(-1); setProblem(t('The recording could not be played.')) }}/>
       : <button className="btn" disabled={loading} onClick={() => void play(0)}><Play/>{t(loading ? 'Loading the recording…' : 'Play the recording ({size} MB)', { size: formatNumber(locale, megabytes(sound.sizeBytes)) })}</button>
       : <p className="muted">{t('This meeting has no recording.')}</p>}
     {typeof missingMs === 'number' && <p role="note">{t('{time} of this recording is missing.', { time: clockOf(missingMs) })}</p>}

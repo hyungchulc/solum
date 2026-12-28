@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import {
-  BarChart3, CalendarClock, CornerDownLeft, Database, House, History, Languages, Moon, PanelLeft, PanelRight, Play, Plug, Plus,
+  BarChart3, CalendarClock, Captions, CornerDownLeft, Database, House, History, Languages, Moon, PanelLeft, PanelRight, Play, Plug, Plus,
   RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, MessageSquare, MessageSquarePlus, Mic, Sun, Users, Trees, ArrowRightLeft, BookOpen
 } from 'lucide-react'
 import { useRecorder } from './RecordingBar'
@@ -26,6 +26,7 @@ export interface PaletteActions {
   timeline: () => void
   /** Starts the recording of a meeting, or ends the one that is running. */
   meeting: () => void
+  captions: () => void
   openMemoryPage: (hit: { path: string; title: string }) => void
   newChat: () => void
   openChat: (id: string) => void
@@ -174,6 +175,7 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
     command({ id: 'action:new-record', title: t('New record'), keywords: ['new record', 'create', '새 기록', '추가'], icon: <Plus />, run: actions.newRecord })
     command({ id: 'action:quick-capture', title: t('Quick capture'), keywords: ['quick capture', 'note', 'task', '빠른 캡처', '메모'], icon: <SquarePen />, shortcut: formatShortcut(data.settings.general.quickCaptureShortcut, apple), run: actions.quickCapture })
     command({ id: 'action:timeline', title: t('Timeline'), keywords: ['timeline', 'history', 'screen', 'rewind', '타임라인', '화면 기록'], icon: <History />, shortcut: formatShortcut(data.settings.general.globalShortcut, apple), run: actions.timeline })
+    command({ id: 'action:captions', title: t('Live captions'), keywords: ['captions', 'subtitles', 'translate', 'listen', '자막', '번역'], icon: <Captions />, shortcut: formatShortcut(data.settings.general.captionsShortcut, apple), run: actions.captions }),
     command({ id: 'action:meeting', title: t(recording ? 'End the recording' : 'Record a meeting'), keywords: ['meeting', 'record', 'microphone', '회의', '녹음'], icon: <Mic />, shortcut: formatShortcut(data.settings.general.meetingShortcut, apple), run: actions.meeting })
     command({ id: 'action:new-chat', title: t('New chat'), keywords: ['new chat', '새 채팅'], icon: <MessageSquarePlus />, run: actions.newChat })
     command({ id: 'action:search', title: t('Search records'), keywords: ['search', 'find', '검색'], icon: <Search />, run: actions.openSearch })

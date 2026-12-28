@@ -196,6 +196,10 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings,
             <ShortcutRecorder id="settings-general-meetingShortcut" label={t('Meeting shortcut')} value={settings.general.meetingShortcut} disabled={busy}
               onSave={shortcut => change('general', 'meetingShortcut', shortcut)}/>
           </Row>
+          <Row label={t('Captions shortcut')} id="settings-general-captionsShortcut" hint={t('Shows and hides the live captions, while Solum is in front.')}>
+            <ShortcutRecorder id="settings-general-captionsShortcut" label={t('Captions shortcut')} value={settings.general.captionsShortcut} disabled={busy}
+              onSave={shortcut => change('general', 'captionsShortcut', shortcut)}/>
+          </Row>
         </Group>
       </>
       case 'appearance': return <>

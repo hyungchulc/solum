@@ -1,0 +1,147 @@
+import { useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from 'react'
+import { CircleStop, GripVertical, Languages, LoaderCircle, Mic, SlidersHorizontal, X } from 'lucide-react'
+import { CAPTION_LANGUAGES } from '../../../../packages/core/src/captions/captions'
+import type { Bootstrap, SolumSettings } from '../api'
+import { createTranslator, nowPlaying, type Translator } from '../captions'
+import { useI18n, type MessageKey } from '../i18n'
+import { speech } from '../speech'
+import { useApi } from '../workspace'
+import { ModelPicker, OnDeviceSwitch } from './ModelPicker'
+import { errorMessage } from './ui'
+
+type Look = SolumSettings['appearance']
+const SPOKEN = { en: 'en-US', ko: 'ko-KR', ja: 'ja-JP' } as const
+const SIZES = [16, 20, 24, 28, 34, 42, 52, 64], BACKDROPS = [0, 25, 50, 75, 100], COLORS = [['white', 'White'], ['yellow', 'Yellow'], ['black', 'Black']] as const
+/** How many lines behind the one that is played are translated before they are needed. */
+const AHEAD = 6
+const clamp = (value: number) => Math.round(Math.max(0, Math.min(100, value)))
+
+/**
+ * What is said, over the page. It listens and translates only after a press here, and only for as long as it is open: neither is
+ * saved, so opening it again starts nothing. Only how it looks and the languages are settings.
+ */
+export function Captions({ data, defaultModel, save, close }: {
+  data: Bootstrap; defaultModel: string; save: (patch: Partial<Look>) => Promise<void>; close: () => void
+}) {
+  const { t, locale } = useI18n()
+  const api = useApi()
+  const heard = useSyncExternalStore(speech.watch, speech.get), playing = useSyncExternalStore(nowPlaying.watch, nowPlaying.get)
+  const [look, setLook] = useState(data.settings.appearance), saving = useRef(0)
+  const [options, setOptions] = useState(false)
+  const [able, setAble] = useState<{ language: string; local: boolean }>(), [elsewhere, setElsewhere] = useState(false)
+  const [picked, setPicked] = useState(''), [onDevice, setOnDevice] = useState(true)
+  const [session, setSession] = useState<{ translator: Translator; source: string; terms: string }>()
+  const [, redraw] = useReducer((count: number) => count + 1, 0)
+  const box = useRef<HTMLElement>(null), grabbed = useRef<{ x: number; y: number }>(undefined)
+  const spoken = look.captionSpoken || SPOKEN[locale], to = look.captionTarget
+  const names = useMemo(() => { const names = new Intl.DisplayNames([locale], { type: 'language' }); return (code: string) => names.of(code) ?? code }, [locale])
+
+  useEffect(() => () => speech.clear(), [])
+  const modelId = picked || (defaultModel === 'solum-local' ? 'auto' : defaultModel)
+  const model = data.models.find(({ id }) => id === modelId), stays = onDevice || model?.kind === 'local'
+  /** What the page says about a translation. When any of it changes, also from another window, it is not what the user allowed. */
+  const terms = JSON.stringify([to, modelId, stays])
+  // What the user allowed is over with the end of what it was for. A recording can pause.
+  const source = playing ? 'recording ' + playing.key : heard.step !== 'off' ? 'microphone ' + heard.session : ''
+  const translator = session && session.terms === terms && (session.source === source || !source && session.source.startsWith('recording ')) ? session.translator : undefined
+  useEffect(() => { if (!translator) setSession(undefined) }, [translator])
+  useEffect(() => () => translator?.close(), [translator])
+  // It would go on in the language from before.
+  useEffect(() => { if (heard.step !== 'off' && heard.language !== spoken) speech.stop() }, [heard.step, heard.language, spoken])
+  // The next time is another question, also after a failure or in another language.
+  useEffect(() => setElsewhere(false), [heard.session, heard.step, spoken])
+  // Another window, or an agent, may have changed it. Not over a change of here that is on its way.
+  useEffect(() => { if (!saving.current) setLook(data.settings.appearance) }, [data.settings.appearance])
+  useEffect(() => {
+    let live = true
+    void speech.staysHere(spoken).then(local => { if (live) setAble({ language: spoken, local }) })
+    return () => { live = false }
+  }, [spoken])
+  const change = (patch: Partial<Look>) => {
+    setLook(now => ({ ...now, ...patch }))
+    saving.current++
+    void save(patch).finally(() => { saving.current-- })
+  }
+
+  // What is played goes first, because the user has just started it.
+  const lines = playing ? playing.lines.slice(Math.max(0, playing.index + 1 - look.captionLines), playing.index + 1)
+    : heard.lines.slice(-look.captionLines).map(({ text }) => text)
+  const next = playing?.lines.slice(playing.index + 1, playing.index + 1 + AHEAD)
+  const wanted = JSON.stringify([...lines, ...next ?? []])
+  useEffect(() => { translator?.want(JSON.parse(wanted) as string[]) }, [translator, wanted])
+  // Of this language and no other.
+  const local = able?.language === spoken ? able.local : undefined
+  const interim = playing ? '' : heard.interim, listening = heard.step !== 'off'
+
+  const stopTranslating = () => setSession(undefined)
+  const translate = () => setSession({ source, terms, translator: createTranslator((texts, signal) => api.translateCaptions({ lines: texts, to, modelId, onDevice: stays }, signal), redraw) })
+  const problem = translator?.problem()
+
+  /** The box is always inside of the window, because its place is a part of the room that is left around it. */
+  const move = (event: PointerEvent) => {
+    const from = grabbed.current, rect = box.current?.getBoundingClientRect()
+    if (!from || !rect) return
+    const part = (at: number, room: number) => room > 0 ? clamp(at / room * 100) : 50
+    setLook(now => ({ ...now, captionX: part(event.clientX - from.x, window.innerWidth - rect.width), captionY: part(event.clientY - from.y, window.innerHeight - rect.height) }))
+  }
+  const drop = () => { if (grabbed.current) { grabbed.current = undefined; change({ captionX: look.captionX, captionY: look.captionY }) } }
+  const nudge = (event: KeyboardEvent) => {
+    const [x, y] = ({ ArrowLeft: [-5, 0], ArrowRight: [5, 0], ArrowUp: [0, -5], ArrowDown: [0, 5] } as Record<string, [number, number]>)[event.key] ?? []
+    if (x === undefined || y === undefined) return
+    event.preventDefault()
+    change({ captionX: clamp(look.captionX + x), captionY: clamp(look.captionY + y) })
+  }
+
+  const choice = <K extends keyof Look>(name: K, label: MessageKey, values: readonly (readonly [Look[K], string])[]) => <label className="captions-choice">{t(label)}
+    <select className="field" value={String(look[name])} onChange={event => change({ [name]: values.find(([value]) => String(value) === event.target.value)![0] } as Partial<Look>)}>
+      {values.map(([value, text]) => <option key={String(value)} value={String(value)}>{text}</option>)}</select></label>
+  const languages = CAPTION_LANGUAGES.map(code => [code, names(code)] as const)
+
+  return <section ref={box} className="captions" aria-label={t('Live captions')} style={{ left: `${look.captionX}%`, top: `${look.captionY}%`, transform: `translate(-${look.captionX}%, -${look.captionY}%)` }}>
+    <div className="captions-bar">
+      <button className="icon captions-grip" aria-label={t('Move the captions')} title={t('Drag, or use the arrow keys.')} onKeyDown={nudge}
+        onPointerDown={event => { const rect = box.current!.getBoundingClientRect(); grabbed.current = { x: event.clientX - rect.left, y: event.clientY - rect.top }; event.currentTarget.setPointerCapture?.(event.pointerId) }}
+        onPointerMove={move} onPointerUp={drop} onPointerCancel={drop}><GripVertical/></button>
+      <span role="status" className="muted">{playing ? playing.title : heard.step === 'listening' ? t('Listening') : heard.step === 'starting' ? t('Starting…') : t('Nobody listens.')}
+        {translator && <> · {t('Translated to {language}', { language: names(to) })}{translator.busy() && <LoaderCircle className="animate-spin inline-block" size={12}/>}</>}</span>
+      {listening && <button className="btn" onClick={speech.stop}><CircleStop/>{t('Stop listening')}</button>}
+      {translator && <button className="btn" onClick={stopTranslating}><CircleStop/>{t('Stop translating')}</button>}
+      <button className="icon" aria-label={t('Options')} title={t('Options')} aria-expanded={options} onClick={() => setOptions(value => !value)}><SlidersHorizontal/></button>
+      <button className="icon" aria-label={t('Close')} title={t('Close')} onClick={close}><X/></button>
+    </div>
+    <div className="captions-lines" data-color={look.captionColor} style={{ fontSize: look.captionSize, ['--captions-backdrop' as string]: `${look.captionBackdrop}%` }}>
+      {!lines.length && !interim && <p>{t(listening ? 'Say something.' : 'What is said appears here.')}</p>}
+      {lines.map((line, index) => { const other = translator?.of(line); return <p key={index}>{other ?? line}{other !== undefined && other !== line && <small>{line}</small>}</p> })}
+      {interim && <p className="captions-interim">{interim}</p>}
+    </div>
+    {heard.problem && <p role="alert">{t(heard.problem)}</p>}
+    {problem !== undefined && <p role="alert">{errorMessage(problem)} <button className="btn" onClick={() => translator!.again()}>{t('Try again')}</button></p>}
+    {(!listening || !translator || options) && <div className="captions-options">
+      {!listening && !playing && (speech.supported() ? <fieldset><legend>{t('Microphone')}</legend>
+          {choice('captionSpoken', 'Spoken language', [['', t('Same as the app')], ...languages])}
+          {local ? <p className="muted">{t('The speech is recognized on this computer.')}</p>
+            : local === false && <label className="flex items-start gap-2"><input type="checkbox" checked={elsewhere} onChange={event => setElsewhere(event.target.checked)}/>
+              {t('Send the sound away for this. The speech recognition of this app may send it to its maker, such as Apple or Google.')}</label>}
+          <button className="btn primary" disabled={local === undefined || !local && !elsewhere} onClick={() => { setElsewhere(false); speech.start(data.workspaceKey, spoken, local === true) }}><Mic/>{t('Listen')}</button>
+        </fieldset> : <p className="muted">{t('This app cannot recognize speech here.')} {t('Captions also follow the recording of a meeting that has a transcript.')}</p>)}
+      {!translator && <fieldset><legend>{t('Translation')}</legend>
+        {choice('captionTarget', 'Translate to', [['', t('Off')], ...languages])}
+        {to && <>
+          <ModelPicker models={data.models} label={t('Model for translations')} picked={picked} defaultModel={defaultModel} disabled={false} onChange={setPicked}/>
+          <OnDeviceSwitch checked={onDevice} disabled={false} onChange={setOnDevice}/>
+          <p className="muted">{stays ? t('Only a model on this computer gets the captions.')
+            : modelId === 'auto' ? t('Auto gives every caption to the models that it picks while this is on. That can be many requests, and more than one model can get them.')
+            : t('{model} gets every caption while this is on. That can be many requests.', { model: model?.name ?? modelId })}</p>
+          {!source && <p className="muted">{t('Listen, or play the recording of a meeting. Then it can be translated.')}</p>}
+          <button className="btn" disabled={!source} onClick={translate}><Languages/>{t('Translate')}</button>
+        </>}
+      </fieldset>}
+      {options && <fieldset><legend>{t('Look')}</legend>
+        {choice('captionSize', 'Text size', SIZES.map(size => [size, String(size)] as const))}
+        {choice('captionColor', 'Text color', COLORS.map(([value, text]) => [value, t(text)] as const))}
+        {choice('captionBackdrop', 'Background', BACKDROPS.map(part => [part, part + '%'] as const))}
+        {choice('captionLines', 'Lines', [1, 2, 3, 4, 5, 6].map(count => [count, String(count)] as const))}
+      </fieldset>}
+    </div>}
+  </section>
+}
