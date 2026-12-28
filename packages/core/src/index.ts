@@ -3,6 +3,7 @@ export * from "./security/provenanceGate.js";
 export * from "./security/ingestFilter.js";
 export * from "./db/oneDb.js";
 export * from "./db/recordSearch.js";
+export * from "./settings/settings.js";
 export * from "./reprise/repriseMigration.js";
 export * from "./reprise/repriseCapture.js";
 export * from "./memory/memoryForest.js";
