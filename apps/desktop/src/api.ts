@@ -104,8 +104,8 @@ export const api = {
   remove: (key:string) => request<{deleted:boolean}>('records/'+id(key),'DELETE'),
   bookmark: (key:string,on:boolean) => request<{record:OneDbRecord}>('records/'+id(key)+'/bookmark',on?'PUT':'DELETE'),
   /** Runs on this computer only. Both keep the search in the history. */
-  searchRecords: (query:string,filters:RecordSearchFilters,signal?:AbortSignal) =>
-    request<{hits:RecordSearchHit[]}>('search','POST',{...filters,query,save:true},signal),
+  searchRecords: (query:string,filters:RecordSearchFilters,signal?:AbortSignal,save=true) =>
+    request<{hits:RecordSearchHit[]}>('search','POST',{...filters,query,save},signal),
   /** `announcedDefault` is the default that the user was told about. solumd sends nothing when it has changed since. */
   ask: (question:string,{filters,...to}:{modelId?:string;announcedDefault?:string;onDevice:boolean;filters:RecordSearchFilters},signal?:AbortSignal) =>
     request<RecordAnswer>('search/ask','POST',{...filters,...to,question,save:true},signal),

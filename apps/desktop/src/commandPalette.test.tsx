@@ -1,0 +1,310 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
+import { api, type Bootstrap, type OneDbRecord } from './api'
+import App from './App'
+import { initializeTheme } from './theme'
+import { initializeI18n } from './i18n'
+import {
+  choseongOf, isImeEvent, paletteShortcut, rankItems, readRecent, recentStorageKey, rememberRecent, scoreText,
+} from './commandPalette'
+
+describe('command palette matching', () => {
+  it('ranks exact, prefix, word start, substring and fuzzy matches in that order', () => {
+    const items = [{ title: 'Memory settings' }, { title: 'Memory' }, { title: 'Search memory' }, { title: 'Memo' }, { title: 'My every move' }]
+    expect(rankItems('memo', items).map(item => item.title).slice(0, 4)).toEqual(['Memo', 'Memory', 'Memory settings', 'Search memory'])
+    expect(scoreText('memo', 'Memo')).toBeGreaterThan(scoreText('memo', 'Memory')!)
+    expect(scoreText('memo', 'Search memory')).toBeGreaterThan(scoreText('memo', 'My every move')!)
+    expect(scoreText('zzz', 'Memory')).toBeNull()
+  })
+  it('matches Korean titles by substring and by choseong', () => {
+    expect(choseongOf('메모리 검색')).toBe('ㅁㅁㄹ ㄱㅅ')
+    expect(choseongOf('설정')).toBe('ㅅㅈ')
+    const items = [{ title: '메모리' }, { title: '설정' }, { title: '스케줄러' }, { title: '회의 기록' }]
+    expect(rankItems('메모', items).map(item => item.title)).toEqual(['메모리'])
+    expect(rankItems('ㅁㅁㄹ', items).map(item => item.title)).toEqual(['메모리'])
+    expect(rankItems('ㅅㅈ', items).map(item => item.title)).toEqual(['설정'])
+    expect(rankItems('ㅅㅋㅈㄹ', items).map(item => item.title)).toEqual(['스케줄러'])
+    expect(rankItems('기록', items).map(item => item.title)).toEqual(['회의 기록'])
+  })
+  it('matches keywords and every word of a multi-word query', () => {
+    const items = [{ title: 'Scheduler', keywords: ['스케줄러'] }, { title: 'Switch to dark theme' }]
+    expect(rankItems('스케줄', items).map(item => item.title)).toEqual(['Scheduler'])
+    expect(rankItems('dark switch', items).map(item => item.title)).toEqual(['Switch to dark theme'])
+  })
+  it('keeps the original order when nothing is typed', () => {
+    const items = [{ title: 'B' }, { title: 'A' }]
+    expect(rankItems('  ', items)).toEqual(items)
+  })
+})
+
+describe('command palette shortcuts and IME', () => {
+  const key = (init: Partial<KeyboardEvent> & { key: string }) => ({ metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...init })
+  it('uses Cmd on Apple platforms and Ctrl elsewhere', () => {
+    expect(paletteShortcut(key({ key: 'k', metaKey: true }), true)).toBe('commands')
+    expect(paletteShortcut(key({ key: 'p', metaKey: true }), true)).toBe('goto')
+    expect(paletteShortcut(key({ key: 'k', ctrlKey: true }), true)).toBeNull()
+    expect(paletteShortcut(key({ key: 'k', ctrlKey: true }), false)).toBe('commands')
+    expect(paletteShortcut(key({ key: 'P', ctrlKey: true }), false)).toBe('goto')
+    expect(paletteShortcut(key({ key: 'k', metaKey: true }), false)).toBeNull()
+    expect(paletteShortcut(key({ key: 'k', metaKey: true, shiftKey: true }), true)).toBeNull()
+    expect(paletteShortcut(key({ key: 'k', metaKey: true, altKey: true }), true)).toBeNull()
+    expect(paletteShortcut(key({ key: 'j', metaKey: true }), true)).toBeNull()
+    // Korean input can report a different key; the physical code still identifies it.
+    expect(paletteShortcut(key({ key: 'ㅏ', code: 'KeyK', ctrlKey: true }), false)).toBe('commands')
+  })
+  it('recognizes composition from isComposing and keyCode 229', () => {
+    expect(isImeEvent({ isComposing: true })).toBe(true)
+    expect(isImeEvent({ keyCode: 229 })).toBe(true)
+    expect(isImeEvent({ nativeEvent: { isComposing: true } })).toBe(true)
+    expect(isImeEvent({ nativeEvent: { keyCode: 229 } })).toBe(true)
+    expect(isImeEvent({ keyCode: 13 })).toBe(false)
+  })
+})
+
+describe('recent palette items', () => {
+  it('keeps the latest choices first, without duplicates, and survives bad storage', () => {
+    localStorage.clear()
+    rememberRecent({ id: 'view:Home', title: 'Home', group: 'views' })
+    rememberRecent({ id: 'view:Memory', title: 'Memory', group: 'views' })
+    const recent = rememberRecent({ id: 'view:Home', title: 'Home', group: 'views' })
+    expect(recent.map(entry => entry.id)).toEqual(['view:Home', 'view:Memory'])
+    for (let i = 0; i < 10; i++) rememberRecent({ id: 'x' + i, title: 'X', group: 'views' })
+    expect(readRecent()).toHaveLength(6)
+    localStorage.setItem(recentStorageKey, '{broken')
+    expect(readRecent()).toEqual([])
+  })
+})
+
+const record = (id: string, title: string, body = ''): OneDbRecord => ({
+  id, type: 'note', title, body, status: 'inbox', priority: 'medium', tags: [], properties: {}, provenance: 'user', attachments: [],
+  createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z',
+} as unknown as OneDbRecord)
+
+function fixture(): Bootstrap {
+  return {
+    settings: structuredClone(DEFAULT_SOLUM_SETTINGS), workspaceDir: '/workspace/solum', databaseRights: 'private', nextRuns: {}, schedulerTimeZone: 'UTC',
+    budget: { limitUsd: 0, spentUsd: 0, callsWithoutCost: 0, since: '2026-12-01T00:00:00Z', resetsAt: '2027-01-01T00:00:00Z', warning: false, usedUp: false },
+    models: [{ id: 'auto', name: 'Auto', kind: 'builtin', available: true, note: '' }],
+    records: [record('r1', 'Weekly planning', 'Plan the week'), record('r2', '회의 준비', '회의 안건')],
+    dashboards: [], evaluatedDashboards: [], activeMemorySystem: 'memory-forest',
+    memoryStatuses: [
+      { kind: 'memory-forest', rootDir: '/f', fileCount: 1, pendingProposals: 0, currentRevision: '1' },
+      { kind: 'llm-wiki', rootDir: '/w', fileCount: 1, pendingProposals: 0, currentRevision: '1' },
+    ],
+    memoryProposals: [],
+    jobs: [
+      { id: 'nightly', name: 'Nightly index', type: 'memory_reindex', schedule: '0 3 * * *', owner: 'solum_daemon', enabled: true, description: '' },
+      { id: 'paused', name: 'Paused job', type: 'memory_reindex', schedule: '0 3 * * *', owner: 'solum_daemon', enabled: false, description: '' },
+    ],
+    runs: [], overlaps: [], channels: [], agentServices: [],
+    grokBotMcpConfig: { mcpServers: { solum: { type: 'http', url: 'http://localhost:47821/mcp' } } },
+    exclusionRules: { excludeApps: [], excludeNotifications: { apps: [], keywords: [] } }, audit: [],
+    repriseStatus: { enabled: false, capturing: false, stage: 'staged', platform: 'linux', platformSupported: true, nativeBackendAvailable: false, requiredPermissions: [], note: 'Staged', config: { enabled: false, captureScreen: true, captureAudio: false, intervalSeconds: 10 } },
+  } as unknown as Bootstrap
+}
+
+const mac = () => Object.defineProperty(navigator, 'platform', { value: 'MacIntel', configurable: true })
+const press = (init: KeyboardEventInit & { key: string }, target: Element | Window = window) =>
+  fireEvent.keyDown(target, { metaKey: true, ...init })
+
+async function openApp() {
+  render(<App />)
+  await screen.findByRole('heading', { name: 'Home' })
+}
+const palette = () => screen.queryByRole('dialog', { name: /Command palette|Go to|명령 팔레트|^이동$/ })
+async function openPalette(init: KeyboardEventInit & { key: string } = { key: 'k' }) {
+  press(init)
+  return screen.findByRole('dialog', { name: /Command palette|Go to|명령 팔레트|^이동$/ })
+}
+const options = () => within(screen.getByRole('listbox', { name: /Results|결과/ })).getAllByRole('option')
+const selected = () => options().find(option => option.getAttribute('aria-selected') === 'true')!
+const input = () => within(palette() as HTMLElement).getByRole('combobox')
+
+beforeEach(() => {
+  mac()
+  window.matchMedia = vi.fn(() => Object.assign(new EventTarget(), { matches: false })) as unknown as typeof window.matchMedia
+  HTMLDialogElement.prototype.showModal = function () { this.open = true }
+  HTMLDialogElement.prototype.close = function () { this.open = false }
+  Element.prototype.scrollIntoView = vi.fn()
+  localStorage.clear(); window.history.replaceState({}, '', '/')
+  act(() => { initializeTheme().syncFromSettings(DEFAULT_SOLUM_SETTINGS.appearance); initializeI18n().syncFromSettings({ ...DEFAULT_SOLUM_SETTINGS.general, language: 'en' }) })
+  vi.spyOn(api, 'bootstrap').mockImplementation(async () => fixture())
+  vi.spyOn(api, 'searchRecords').mockImplementation(async query => ({ hits: query.includes('plan') ? [{ recordId: 'r1', type: 'note', title: 'Weekly planning', at: '', excerpt: 'Plan the week', inText: true, score: 1 }] : [] }))
+  vi.spyOn(api, 'search').mockImplementation(async query => query.includes('memo') ? [{ path: 'wiki/memory.md', title: 'Memory notes', layer: 'wiki', line: 3, excerpt: 'About memory', score: 1, system: 'memory-forest' }] : [])
+})
+afterEach(() => { cleanup(); vi.restoreAllMocks() })
+
+describe('command palette in the app', () => {
+  it('opens with Cmd+K from a text field, toggles closed, and restores focus', async () => {
+    await openApp()
+    const composer = screen.getByRole('textbox', { name: 'Message Solum' })
+    composer.focus()
+    const dialog = await openPalette()
+    expect(within(dialog).getByRole('combobox')).toBe(document.activeElement)
+    expect(within(dialog).getByRole('listbox')).toBeTruthy()
+    expect(within(dialog).getByRole('group', { name: 'Views' })).toBeTruthy()
+    expect(within(dialog).getByRole('group', { name: 'Commands' })).toBeTruthy()
+    press({ key: 'k' })
+    await waitFor(() => expect(palette()).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(composer))
+  })
+
+  it('opens from the toolbar button and closes with Escape', async () => {
+    await openApp()
+    fireEvent.click(screen.getByRole('button', { name: 'Open command palette' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Command palette' })
+    fireEvent.keyDown(within(dialog).getByRole('combobox'), { key: 'Escape' })
+    await waitFor(() => expect(palette()).toBeNull())
+  })
+
+  it('does not open while an IME composition is active', async () => {
+    await openApp()
+    press({ key: 'k', isComposing: true })
+    press({ key: 'k', keyCode: 229 })
+    expect(palette()).toBeNull()
+  })
+
+  it('opens go-to mode with Cmd+P, listing views without commands', async () => {
+    await openApp()
+    const dialog = await openPalette({ key: 'p' })
+    expect(dialog.getAttribute('aria-label')).toBe('Go to')
+    expect(within(dialog).queryByRole('group', { name: 'Commands' })).toBeNull()
+    expect(within(dialog).getByRole('group', { name: 'One DB records' })).toBeTruthy()
+  })
+
+  it('moves with the arrow keys, wraps, and opens the chosen view with Enter', async () => {
+    await openApp()
+    const dialog = await openPalette()
+    const box = within(dialog).getByRole('combobox')
+    expect(selected().textContent).toContain('Home')
+    fireEvent.keyDown(box, { key: 'ArrowDown' })
+    expect(selected().textContent).toContain('Search')
+    fireEvent.keyDown(box, { key: 'ArrowUp' })
+    fireEvent.keyDown(box, { key: 'ArrowUp' })
+    expect(selected()).toBe(options()[options().length - 1])
+    fireEvent.change(box, { target: { value: 'sched' } })
+    expect(selected().textContent).toContain('Scheduler')
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(palette()).toBeNull())
+    expect(screen.getByRole('heading', { name: 'Scheduler', level: 1 })).toBeTruthy()
+    // The jump is remembered and shown first next time.
+    await openPalette()
+    expect(within(screen.getByRole('group', { name: 'Recent' })).getAllByRole('option')[0].textContent).toContain('Scheduler')
+  })
+
+  it('opens a settings tab from the palette', async () => {
+    await openApp()
+    await openPalette()
+    fireEvent.change(input(), { target: { value: 'settings: appearance' } })
+    const match = options().find(option => option.textContent?.includes('Settings: Appearance'))!
+    fireEvent.click(match)
+    await screen.findByRole('dialog', { name: 'Settings' })
+    expect(palette()).toBeNull()
+  })
+
+  it('searches One DB records live without saving history, and opens the record', async () => {
+    await openApp()
+    await openPalette()
+    fireEvent.change(input(), { target: { value: 'plan' } })
+    await waitFor(() => expect(api.searchRecords).toHaveBeenCalled())
+    expect(vi.mocked(api.searchRecords).mock.calls[0][3]).toBe(false)
+    const hit = await within(await screen.findByRole('group', { name: 'One DB records' })).findByRole('option', { name: /Weekly planning/ })
+    fireEvent.click(hit)
+    await waitFor(() => expect(palette()).toBeNull())
+    expect(await screen.findByRole('heading', { name: 'One DB', level: 1 })).toBeTruthy()
+    await waitFor(() => expect(screen.getByRole('dialog')).toBeTruthy())
+    expect(within(screen.getByRole('dialog')).getByDisplayValue('Weekly planning')).toBeTruthy()
+  })
+
+  it('searches memory pages and opens the Memory view on the page', async () => {
+    await openApp()
+    await openPalette()
+    fireEvent.change(input(), { target: { value: 'memo' } })
+    const hit = await within(await screen.findByRole('group', { name: 'Memory pages' })).findByRole('option', { name: /Memory notes/ })
+    fireEvent.click(hit)
+    expect(await screen.findByRole('heading', { name: 'Memory', level: 1 })).toBeTruthy()
+    await waitFor(() => expect((screen.getByRole('searchbox', { name: 'Search memory' }) as HTMLInputElement).value).toBe('Memory notes'))
+  })
+
+  it('finds Korean views by choseong', async () => {
+    await openApp()
+    act(() => initializeI18n().setPreference('ko'))
+    press({ key: 'k' })
+    const dialog = await screen.findByRole('dialog', { name: '명령 팔레트' })
+    fireEvent.change(within(dialog).getByRole('combobox'), { target: { value: 'ㅅㅈ' } })
+    expect(options()[0].textContent).toContain('설정')
+  })
+
+  it('runs quick actions: new record, theme and language', async () => {
+    const update = vi.spyOn(api, 'updateSettings').mockImplementation(async patch => ({ settings: { ...structuredClone(DEFAULT_SOLUM_SETTINGS), ...patch } as never }))
+    await openApp()
+    await openPalette()
+    fireEvent.change(input(), { target: { value: 'dark theme' } })
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    await waitFor(() => expect(update).toHaveBeenCalledWith({ appearance: { theme: 'dark' } }))
+
+    await openPalette()
+    fireEvent.change(input(), { target: { value: 'korean' } })
+    fireEvent.click(options().find(option => option.textContent?.includes('Switch to Korean'))!)
+    await waitFor(() => expect(update).toHaveBeenCalledWith({ general: { language: 'ko' } }))
+    act(() => initializeI18n().setPreference('en'))
+
+    await openPalette()
+    fireEvent.change(input(), { target: { value: 'new record' } })
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    expect(await screen.findByRole('heading', { name: 'One DB', level: 1 })).toBeTruthy()
+    await waitFor(() => expect(screen.getByRole('dialog')).toBeTruthy())
+  })
+
+  it('runs an enabled scheduler job through the same route as the Scheduler view', async () => {
+    const run = vi.spyOn(api, 'run').mockResolvedValue({} as never)
+    await openApp()
+    await openPalette()
+    fireEvent.change(input(), { target: { value: 'run now' } })
+    expect(options().some(option => option.textContent?.includes('Paused job'))).toBe(false)
+    fireEvent.click(options().find(option => option.textContent?.includes('Nightly index'))!)
+    await waitFor(() => expect(run).toHaveBeenCalledWith('nightly'))
+  })
+
+  it('asks before switching memory', async () => {
+    const swap = vi.spyOn(api, 'switchMemory').mockResolvedValue({} as never)
+    await openApp()
+    await openPalette()
+    fireEvent.change(input(), { target: { value: 'switch memory' } })
+    fireEvent.click(options().find(option => option.textContent?.includes('LLM Wiki'))!)
+    expect(swap).not.toHaveBeenCalled()
+    const confirm = await screen.findByRole('alertdialog')
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Switch' }))
+    await waitFor(() => expect(swap).toHaveBeenCalledWith('llm-wiki'))
+  })
+
+  it('keeps Enter and Escape for the Korean IME while it composes', async () => {
+    await openApp()
+    const dialog = await openPalette()
+    const box = within(dialog).getByRole('combobox')
+    fireEvent.change(box, { target: { value: 'sched' } })
+    fireEvent.compositionStart(box)
+    fireEvent.keyDown(box, { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(box, { key: 'Enter', keyCode: 229 })
+    expect(palette()).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Home', level: 1 })).toBeTruthy()
+    fireEvent.keyDown(box, { key: 'Escape', keyCode: 229 })
+    expect(palette()).toBeTruthy()
+    fireEvent.compositionEnd(box)
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() => expect(palette()).toBeNull())
+    expect(screen.getByRole('heading', { name: 'Scheduler', level: 1 })).toBeTruthy()
+  })
+
+  it('shows a clean empty state when nothing matches', async () => {
+    await openApp()
+    const dialog = await openPalette()
+    fireEvent.change(input(), { target: { value: 'qqzzxx' } })
+    await waitFor(() => expect(within(dialog).getByText(/Nothing matches/)).toBeTruthy())
+    expect(within(screen.getByRole('listbox', { name: 'Results' })).queryAllByRole('option')).toHaveLength(0)
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    expect(palette()).toBeTruthy()
+  })
+})

@@ -13,6 +13,9 @@ import { ConnectionsView } from './components/ConnectionsView'
 import { SecurityView } from './components/SecurityView'
 import { OnboardingModal } from './components/OnboardingModal'
 import { SettingsModal, settingsTabFromUrl, syncSettingsPresentation } from './components/SettingsModal'
+import { CommandPalette, type PaletteActions, type PaletteMode } from './components/CommandPalette'
+import { isApplePlatform, isImeEvent, paletteShortcut } from './commandPalette'
+import type { OneDbIntent } from './components/OneDbView'
 import { formatCurrency, useI18n, type MessageKey } from './i18n'
 
 const UsageView = lazy(() => import('./components/UsageView').then(module => ({ default: module.UsageView })))
@@ -48,6 +51,10 @@ export default function App() {
   const [sidebarOpen,setSidebarOpen] = useState(true)
   const [inspectorOpen,setInspectorOpen] = useState(()=>window.innerWidth>=1200)
   const [inspector,setInspector] = useState<HTMLElement|null>(null)
+  const [palette,setPalette] = useState<PaletteMode>()
+  const [oneDbIntent,setOneDbIntent] = useState<OneDbIntent>()
+  const [memoryQuery,setMemoryQuery] = useState<string>()
+  const paletteReturn = useRef<HTMLElement|null>(null)
   const theme = useTheme()
   const latest = useRef(0)
   const appearanceSave = useRef(Promise.resolve())
@@ -101,10 +108,23 @@ export default function App() {
   },[])
   useEffect(()=>{
     const onKey = (event:KeyboardEvent) => {
+      const paletteMode = paletteShortcut(event)
+      if (paletteMode && !isImeEvent(event)) {
+        // Works from every view and while typing, and the same shortcut closes the palette again.
+        event.preventDefault()
+        if (event.repeat) return
+        setPalette(open=>{
+          if (open===paletteMode) { restorePaletteFocus(); return undefined }
+          if (!open) paletteReturn.current = document.activeElement as HTMLElement | null
+          return paletteMode
+        })
+        return
+      }
       if(event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey && !event.repeat && (event.key===',' || event.code==='Comma')) {
         event.preventDefault(); setSettingsTab(value=>value ? undefined : 'general'); return
       }
-      if(event.key==='Escape') setSettingsTab(undefined)
+      // Escape inside the palette belongs to the palette, not to Settings behind it.
+      if(event.key==='Escape' && !document.querySelector('dialog.command-palette[open]')) setSettingsTab(undefined)
       if (!event.metaKey || !event.altKey || event.ctrlKey || event.shiftKey || event.repeat) return
       // Option changes event.key on macOS; physical codes keep these shortcuts reliable.
       if(event.code==='KeyS') {event.preventDefault();setSidebarOpen(value=>!value)}
@@ -113,6 +133,14 @@ export default function App() {
     window.addEventListener('keydown',onKey)
     return ()=>window.removeEventListener('keydown',onKey)
   },[])
+
+  function restorePaletteFocus() {
+    const target = paletteReturn.current
+    paletteReturn.current = null
+    if (target?.isConnected) requestAnimationFrame(()=>target.focus())
+  }
+  const closePalette = () => { setPalette(undefined); restorePaletteFocus() }
+  const showView = (view: Page) => { setPage(view); if (over('sidebar')) setSidebarOpen(false) }
 
   function applySettings(settings: SolumSettings) {
     const previousSettings = settingsRef.current
@@ -164,6 +192,32 @@ export default function App() {
   const {budget} = data
   const budgetPct = budget.limitUsd > 0 ? Math.round(budget.spentUsd/budget.limitUsd*100) : undefined
   const usageTone = budget.usedUp ? 'destructive' : budget.warning ? 'warning' : 'neutral'
+  const paletteActions: PaletteActions = {
+    goToView: view => showView(view as Page),
+    openSettings: tab => setSettingsTab(tab),
+    openRecord: id => { setOneDbIntent({kind:'record',id}); showView('One DB') },
+    newRecord: () => { setOneDbIntent({kind:'new'}); showView('One DB') },
+    openMemoryPage: hit => { setMemoryQuery(hit.title || hit.path); showView('Memory') },
+    newChat: () => {
+      showView('Home')
+      requestAnimationFrame(()=>document.querySelector<HTMLButtonElement>('[data-new-chat]')?.click())
+    },
+    openSearch: () => {
+      showView('Search')
+      requestAnimationFrame(()=>document.querySelector<HTMLInputElement>('[data-record-search]')?.focus())
+    },
+    toggleTheme: () => saveAppearance({theme: theme.resolved==='dark' ? 'light' : 'dark'}),
+    switchLanguage: () => {
+      const language = locale==='ko' ? 'en' : 'ko'
+      void api.updateSettings({general:{language}}).then(result=>applySettings(result.settings)).catch(failure=>setError(errorMessage(failure)))
+    },
+    refresh: () => { void refresh() },
+    toggleSidebar: () => setSidebarOpen(value=>!value),
+    toggleInspector: () => setInspectorOpen(value=>!value),
+    runJob: async id => { await api.run(id); await refresh() },
+    switchMemory: async kind => { await api.switchMemory(kind); await refresh() },
+  }
+
   const View = page==='Home' || page==='Search' || page==='Rules' || page==='Usage' ? null : views[page]
   const props = {data,refresh,inspector,openInspector}
   const current = navigation.find(item=>item.label===page)!
@@ -201,6 +255,9 @@ export default function App() {
         <button className="icon" title={t('Toggle sidebar')+' (⌘⌥S)'} aria-label={t('Toggle sidebar')} aria-keyshortcuts="Meta+Alt+S" aria-controls="workspace-sidebar" aria-expanded={sidebarOpen} onClick={()=>setSidebarOpen(value=>!value)}><PanelLeft/></button>
         <div className="toolbar-heading" data-tauri-drag-region><h1 data-tauri-drag-region>{t(page)}</h1><span data-tauri-drag-region>{t(current.subtitle)}</span></div>
         <div className="toolbar-actions">
+          <button className="command-palette-trigger" aria-label={t('Open command palette')} aria-keyshortcuts={isApplePlatform()?'Meta+K':'Control+K'} aria-haspopup="dialog"
+            title={t('Open command palette')} onClick={()=>{ paletteReturn.current = document.activeElement as HTMLElement | null; setPalette('commands') }}>
+            <Search/><span>{t('Search')}</span><kbd>{isApplePlatform()?'⌘K':'Ctrl K'}</kbd></button>
           <button className="icon" aria-label={t('Settings')} title={t('Settings')+' (⌘,)'} onClick={()=>setSettingsTab('general')}><Settings2/></button>
           <button className="icon" aria-label={t('Refresh workspace')} title={t('Refresh workspace')} disabled={refreshing} onClick={refresh}><RefreshCw className={refreshing?'animate-spin':''}/></button>
           <span className="toolbar-divider"/>
@@ -213,7 +270,9 @@ export default function App() {
           <HomeView key={data.workspaceDir} {...props} visible={page==='Home'} picked={picked} defaultModel={defaultModel} selectModel={setPicked}/>
           <SearchView key={'search '+data.workspaceDir} {...props} visible={page==='Search'} defaultModel={defaultModel}/>
           <RulesView key={'rules '+data.workspaceDir} {...props} visible={page==='Rules'}/>
-          {View && <View {...props}/>}
+          {page==='One DB' ? <OneDbView {...props} intent={oneDbIntent} onIntentDone={()=>setOneDbIntent(undefined)}/>
+            : page==='Memory' ? <MemoryView {...props} focusQuery={memoryQuery}/>
+            : View && <View {...props}/>}
           {page==='Usage' && <Suspense fallback={<p role="status">{t('Loading usage…')}</p>}><UsageView {...props} openModelSettings={()=>setSettingsTab('models')}/></Suspense>}
         </main>
         <aside id="workspace-inspector" className="inspector" hidden={!inspectorOpen} aria-label={t('Inspector')}>
@@ -231,6 +290,7 @@ export default function App() {
       </div>
     </div>
     {settingsTab && <SettingsModal data={data} initialTab={settingsTab} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh}/>}
+    {palette && <CommandPalette data={data} mode={palette} dark={theme.resolved==='dark'} actions={paletteActions} close={closePalette}/>}
     {setup && <OnboardingModal {...props} defaultModel={defaultModel} close={()=>setSetup(false)}/>}
   </div>
 }

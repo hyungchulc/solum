@@ -68,7 +68,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   const empty=!messages.length
   return <div className="home-view" hidden={!visible}>
       <div className="home-actions">
-        <button className="icon" disabled={busy||!!uploads.pending} title={t('New chat')} aria-label={t('New chat')} onClick={()=>{
+        <button className="icon" data-new-chat disabled={busy||!!uploads.pending} title={t('New chat')} aria-label={t('New chat')} onClick={()=>{
           setMessages([]);setError('');setDraft('');setFiles([]);selectModel('');composer.current?.focus()
         }}><MessageSquarePlus/></button>
       </div>

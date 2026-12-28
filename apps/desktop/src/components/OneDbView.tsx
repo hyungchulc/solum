@@ -1,4 +1,4 @@
-import { useState, type DragEvent } from 'react'
+import { useEffect, useState, type DragEvent } from 'react'
 import { ArrowDown, ArrowUp, ArrowUpDown, CalendarDays, ChevronLeft, ChevronRight, Columns3, LayoutDashboard, Paperclip, Plus, Search, Star, Table2 } from 'lucide-react'
 import { api, type OneDbRecord, type RecordStatus } from '../api'
 import { useI18n, type MessageKey } from '../i18n'
@@ -61,7 +61,10 @@ function Calendar({records,edit,drop}:{records:OneDbRecord[];edit:(record:OneDbR
   </div>
 }
 
-export function OneDbView({data,refresh}:ViewProps) {
+/** What the command palette asked One DB to open: a new record, or one record by id. */
+export type OneDbIntent = {kind:'new'} | {kind:'record'; id:string}
+
+export function OneDbView({data,refresh,intent,onIntentDone}:ViewProps & {intent?:OneDbIntent; onIntentDone?:()=>void}) {
   const {t,locale}=useI18n()
   const [mode,setMode]=useState<Mode>('Table')
   const [query,setQuery]=useState('')
@@ -73,6 +76,17 @@ export function OneDbView({data,refresh}:ViewProps) {
   const [sort,setSort]=useState<{field:Field;direction:number}>()
   const {busy,error,run}=useAction(refresh)
   const uploads=useUploads(undefined,refresh)
+  useEffect(()=>{
+    if(!intent) return
+    if(intent.kind==='new') setEditing('new')
+    else {
+      const record=data.records.find(item=>item.id===intent.id)
+      if(record) setEditing(record)
+    }
+    onIntentDone?.()
+    // The intent is handled once, when it arrives.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[intent])
   const filtered=data.records.filter(record=>(filter==='all'||record.type===filter)&&(!bookmarked||record.bookmarkedAt)&&[record.title,record.body,...record.tags].join(' ').toLowerCase().includes(query.toLowerCase().trim()))
   const records=sort?[...filtered].sort((a,b)=>String(sortValue(a,sort.field)).localeCompare(String(sortValue(b,sort.field)),undefined,{numeric:true})*sort.direction):filtered
   const move=(record:OneDbRecord,status:RecordStatus)=>run(record.id,()=>api.update(record.id,{status}))

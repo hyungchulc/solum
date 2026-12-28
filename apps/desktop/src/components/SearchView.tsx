@@ -93,7 +93,7 @@ export function SearchView({data,refresh,visible,defaultModel}:ViewProps & {visi
   return <div className="page" hidden={!visible}>
     <form className="card space-y-3" onSubmit={e=>{e.preventDefault();void find('search')}}>
       <div className="flex flex-wrap gap-2">
-        <input className="field flex-1 min-w-52" type="search" aria-label={t('Search or ask')} placeholder={t('Words to find, or a question about your records')} value={query} onChange={e=>setQuery(e.target.value)}/>
+        <input data-record-search className="field flex-1 min-w-52" type="search" aria-label={t('Search or ask')} placeholder={t('Words to find, or a question about your records')} value={query} onChange={e=>setQuery(e.target.value)}/>
         <button className="btn" disabled={!!busy||!query.trim()}><Search/>{t('Search')}</button>
         {busy ? <button key="stop" type="button" className="btn" onClick={stop}><Square/>{t('Stop')}</button>
           : <button key="ask" type="button" className="btn primary" disabled={!query.trim()} onClick={()=>void find('ask')}><Sparkles/>{t('Ask')}</button>}

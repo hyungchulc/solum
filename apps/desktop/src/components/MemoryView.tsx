@@ -20,9 +20,9 @@ function Score({hit}:{hit:MemorySearchHit}) {
   </Disclosure>
 }
 
-function MemorySearch({name}:{name:string}) {
+function MemorySearch({name,initialQuery=''}:{name:string; initialQuery?:string}) {
   const {t} = useI18n()
-  const [query,setQuery] = useState('')
+  const [query,setQuery] = useState(initialQuery)
   const [hits,setHits] = useState<MemorySearchHit[]>()
   const [error,setError] = useState('')
   const term = query.trim()
@@ -81,7 +81,8 @@ function AddPlugin({busy,add}:{busy:boolean; add:(dirPath:string)=>Promise<boole
   </form>
 }
 
-export function MemoryView({data,refresh}:ViewProps) {
+/** `focusQuery` is what the command palette searched for, so the chosen memory page is listed here. */
+export function MemoryView({data,refresh,focusQuery}:ViewProps & {focusQuery?:string}) {
   const {t,locale} = useI18n()
   const {activeMemorySystem:active,memoryStatuses,memoryProposals} = data
   const current = memoryStatuses.find(s=>s.kind===active)
@@ -172,7 +173,7 @@ export function MemoryView({data,refresh}:ViewProps) {
       </Disclosure>
       {error && <p role="alert">{error}</p>}
       {message && <p className="text-accent" role="status">{message}</p>}
-      <MemorySearch key={active+current?.rootDir+current?.currentRevision} name={nameOf(active)}/>
+      <MemorySearch key={active+(current?.rootDir??'')+(current?.currentRevision??'')+(focusQuery??'')} name={nameOf(active)} initialQuery={focusQuery}/>
       <section className="card">
         <h2>{t('Waiting for your approval')} <span className="chip">{pending.length}</span></h2>
         {!pending.length && <EmptyState icon={<Check/>} title={t('All caught up')} description={t('New memory proposals will appear here for your approval.')}/>}
