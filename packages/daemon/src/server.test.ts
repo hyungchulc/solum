@@ -496,19 +496,31 @@ describe("a library of Reprise", () => {
     expect(ctx.db.listRecords({ type: "capture" }).some(({ body }) => body === "A heron")).toBe(true);
   });
 
-  it("leaves no copy when solumd was stopped in the middle", async () => {
-    const dir = await mkdtemp(path.join(os.tmpdir(), "solum-leftover-"));
+  it("leaves no copy when solumd was stopped in the middle, also when it starts with an older backup", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "solum-leftover-")), folder = path.join(dir, "backups"), workspaceDir = path.join(dir, "workspace");
+    const start = async (finishRestore?: true) => (await createSolumContext({ workspaceDir, port: 0, finishRestore })).db;
+    const id = "0b8f2b1e-6f0a-4d5e-9c1b-2a3d4e5f6a7b", copies = path.join(workspaceDir, ".reprise-import");
+    const crash = async () => {
+      await mkdir(copies, { mode: 0o700 });
+      for (const name of [`${id}.solum-copy`, `${id}.sqlite`]) await writeFile(path.join(copies, name), "x");
+    };
     try {
-      const own = "0b8f2b1e-6f0a-4d5e-9c1b-2a3d4e5f6a7b.sqlite", first = await createSolumContext({ workspaceDir: dir, port: 0 });
-      first.db.setSetting("reprise.importCopies", [own]);
-      first.db.close();
-      await mkdir(path.join(dir, ".reprise-import"), { mode: 0o700 });
-      await writeFile(path.join(dir, ".reprise-import", own), "x");
+      const db = await start();
+      const backup = await createBackup(db, folder);
+      await crash();
+      db.createRecord({ type: "note", title: "After the backup", provenance: "user_direct" });
       // Another program on the same workspace may be reading while it runs.
-      (await createSolumContext({ workspaceDir: dir, port: 0 })).db.close();
-      expect(await readdir(dir)).toContain(".reprise-import");
-      (await createSolumContext({ workspaceDir: dir, port: 0, finishRestore: true })).db.close();
-      expect(await readdir(dir)).not.toContain(".reprise-import");
+      (await start()).close();
+      expect(await readdir(copies)).toHaveLength(2);
+      await prepareRestore(db, folder, backup.name);
+      db.close();
+      const restored = await start(true);
+      expect(restored.listRecords().some(({ title }) => title === "After the backup")).toBe(false);
+      restored.close();
+      expect(await readdir(workspaceDir)).not.toContain(".reprise-import");
+      await crash();
+      (await start(true)).close();
+      expect(await readdir(workspaceDir)).not.toContain(".reprise-import");
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
