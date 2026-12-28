@@ -52,7 +52,8 @@ export function MeetingSummary({ meeting, lines, data, defaultModel, summaries, 
   const [onDevice, setOnDevice] = useState(false)
   const modelId = picked || defaultModel
   const model = data.models.find(({ id }) => id === modelId)
-  const here = onDevice || model?.kind === 'local'
+  // Whatever is said to stay here is also asked for that way, so solumd refuses if the model has moved elsewhere since.
+  const here = onDevice || modelId === LOCAL || model?.kind === 'local'
   const count = formatNumber(locale, lines.reduce((sum, { text }) => sum + text.length, 0))
   const nameOf = (id: string) => data.models.find(item => item.id === id)?.name ?? id
   const save = () => run('summary', async () => {
@@ -77,7 +78,7 @@ export function MeetingSummary({ meeting, lines, data, defaultModel, summaries, 
         <div className="flex flex-wrap items-center gap-3">
           <ModelPicker models={data.models} label={t('Model for summaries')} picked={picked} defaultModel={defaultModel} disabled={false} onChange={setPicked}/>
           <OnDeviceSwitch checked={onDevice} disabled={false} onChange={setOnDevice}/>
-          <button className="btn" onClick={() => void summaries.make(meeting, modelId, onDevice)}><Sparkles/>{t('Summarize')}</button>
+          <button className="btn" onClick={() => void summaries.make(meeting, modelId, here)}><Sparkles/>{t('Summarize')}</button>
         </div>
         <p className="muted">{modelId === LOCAL ? t('Solum picks the sentences that sound like a decision or something to do. No model gets the transcript.')
           : here ? t('The transcript stays on this computer.')
