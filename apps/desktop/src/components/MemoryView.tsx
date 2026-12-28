@@ -4,6 +4,7 @@ import { api, type MemoryHitScores, type MemorySearchHit, type MemorySystemKind 
 import { useI18n, type MessageKey } from '../i18n'
 import { DirectiveWarning } from './DirectiveWarning'
 import { layers } from './memoryLayers'
+import { MemoryPages } from './MemoryPages'
 import { MemoryTimeline } from './MemoryTimeline'
 import { Disclosure, EmptyState, MetricWidget, SegmentedControl, StatusPill, errorMessage, memoryNames, stamp, useAction, type ViewProps } from './ui'
 
@@ -24,9 +25,9 @@ function Score({hit}:{hit:MemorySearchHit}) {
   </Disclosure>
 }
 
-function MemorySearch({name,initialQuery=''}:{name:string; initialQuery?:string}) {
+function MemorySearch({name,open}:{name:string; open:(path:string)=>void}) {
   const {t} = useI18n()
-  const [query,setQuery] = useState(initialQuery)
+  const [query,setQuery] = useState('')
   const [hits,setHits] = useState<MemorySearchHit[]>()
   const [error,setError] = useState('')
   const term = query.trim()
@@ -57,7 +58,7 @@ function MemorySearch({name,initialQuery=''}:{name:string; initialQuery?:string}
     {error ? <p role="alert">{error}</p> : term && <div aria-live="polite" className="divide-y">
       {!hits ? <p className="muted">{t('Searching…')}</p> : !hits.length ? <p className="muted">{t('No matching pages.')}</p> :
         hits.map(hit=><article key={hit.path+':'+hit.line} className="py-3 space-y-1">
-          <div className="flex items-center gap-2"><strong>{hit.title}</strong><span className="chip">{t(layers[hit.layer])}</span></div>
+          <div className="flex items-center gap-2"><button type="button" className="memory-hit" onClick={()=>open(hit.path)}><strong>{hit.title}</strong></button><span className="chip">{t(layers[hit.layer])}</span></div>
           <p>{hit.excerpt}</p><Score hit={hit}/>
         </article>)}
     </div>}
@@ -85,8 +86,8 @@ function AddPlugin({busy,add}:{busy:boolean; add:(dirPath:string)=>Promise<boole
   </form>
 }
 
-/** `focusQuery` is what the command palette searched for, so the chosen memory page is listed here. */
-export function MemoryView({data,refresh,focusQuery}:ViewProps & {focusQuery?:string}) {
+/** `page` is one that the command palette asked for. */
+export function MemoryView({data,refresh,page}:ViewProps & {page?:{path:string}}) {
   const {t,locale} = useI18n()
   const {activeMemorySystem:active,memoryStatuses,memoryProposals} = data
   const current = memoryStatuses.find(s=>s.kind===active)
@@ -101,6 +102,11 @@ export function MemoryView({data,refresh,focusQuery}:ViewProps & {focusQuery?:st
   const pending = memoryProposals.filter(p=>p.status==='pending' && p.system===active)
   const [message,setMessage] = useState<Notice>()
   const [removing,setRemoving] = useState<MemorySystemKind>()
+  /** Only for the connection that it was asked for, because another one has other pages. */
+  const [requested,setRequested] = useState<{instance?:string; page:{path:string}}>()
+  const request = (page:{path:string}) => setRequested({instance:current?.instance,page})
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(()=>{ if (page) request(page) },[page])
   const {busy,error,run} = useAction(refresh)
   const act = (key:string,action:()=>Promise<Notice|void>) => run(key,async()=>{setMessage(undefined);setMessage(await action()??undefined)})
   const addPlugin = (dirPath:string,reload?:MemorySystemKind) => act('plugin',async()=>{
@@ -177,7 +183,8 @@ export function MemoryView({data,refresh,focusQuery}:ViewProps & {focusQuery?:st
       </Disclosure>
       {error && <p role="alert">{error}</p>}
       {message && <p className="text-accent" role="status">{t(message.key,message.params)}</p>}
-      <MemorySearch key={active+current?.rootDir+current?.currentRevision+(focusQuery??'')} name={nameOf(active)} initialQuery={focusQuery}/>
+      {current?.instance && !current.unavailableDir && <MemoryPages key={JSON.stringify([data.workspaceDir,current.instance])} workspace={data.workspaceDir} memory={current} requested={requested?.instance===current.instance?requested.page:undefined} refresh={refresh}/>}
+      <MemorySearch key={active+current?.rootDir+current?.currentRevision} name={nameOf(active)} open={path=>request({path})}/>
       {current && <MemoryTimeline memory={current} refresh={refresh} days={data.settings.memory.timelineWindowDays}/>}
       <section className="card">
         <h2>{t('Waiting for your approval')} <span className="chip">{pending.length}</span></h2>

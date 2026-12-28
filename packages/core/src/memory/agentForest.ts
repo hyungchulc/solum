@@ -177,7 +177,7 @@ export class AgentForestAdapter implements MemoryAdapter {
     const { results } = await this.ask(["read"], path);
     // Other results are rules the forest attaches to the page.
     const text = results.find((item) => item.path === path.split("#", 1)[0])?.sections[0]?.text;
-    if (text === undefined) throw new Error("Memory Forest returned no such page");
+    if (text === undefined) throw Object.assign(new Error("Memory Forest returned no such page"), { code: "ENOENT" });
     const lines = text.split(/\r?\n/);
     if (lines.at(-1) === "") lines.pop();
     const content = lineStart === undefined && lineEnd === undefined ? text :

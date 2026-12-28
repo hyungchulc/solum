@@ -13,6 +13,8 @@ import type { DoctorReport } from '../../../packages/core/src/doctorReport'
 import type { CleanupPlan, CleanupResult, StorageAudit } from '../../../packages/core/src/db/storage'
 import type { Notice, NoticeList } from '../../../packages/core/src/notices'
 import type { HarnessVersion } from '../../../packages/core/src/models/harness'
+import type { MemoryPageOutline } from '../../../packages/core/src/memory/links'
+import type { MemoryBacklink, ResolvedMemoryLink } from '../../../packages/core/src/memory/pages'
 import type { Conversation, ConversationTurn } from '../../../packages/core/src/db/conversations'
 import type { ChannelChat } from '../../../packages/core/src/adapters/channels'
 import type { DatabaseRights } from '../../../packages/core/src/db/oneDb'
@@ -100,11 +102,27 @@ async function request<T>(path:string, method='GET', body?:unknown, signal?:Abor
   let result
   try { result = text ? JSON.parse(text) : null }
   catch { throw new Error('Unexpected response from solumd ('+response.status+').') }
-  if (!response.ok) throw Object.assign(new Error(result?.error?.message || result?.error || result?.message || 'Request failed ('+response.status+').'),{status:response.status,text:result?.text as SolumText|undefined,record:result?.record as OneDbRecord|undefined})
+  if (!response.ok) throw Object.assign(new Error(result?.error?.message || result?.error || result?.message || 'Request failed ('+response.status+').'),{status:response.status,text:result?.text as SolumText|undefined,record:result?.record as OneDbRecord|undefined,page:result?.page as {content:string|null;seen:string|null}|undefined})
   return result
 }
 const post = <T = unknown>(path:string, body:unknown={}) => request<T>(path,'POST',body)
 const id = encodeURIComponent
+
+export interface MemoryPageList {
+  instance:string; readOnly:boolean
+  /** False when the memory does not give out its list. */
+  listed:boolean
+  pages:Pick<MemoryPageOutline,'path'|'title'|'layer'|'updatedAt'>[]
+  dailyNotes:{date:string;path:string;title:string}[]
+  /** Where a new note of a day goes. */
+  dailyFolder:string
+}
+export interface MemoryPage {
+  instance:string; path:string; title:string; layer:MemoryPageOutline['layer']; content:string; readOnly:boolean; listed:boolean
+  /** Goes back with a change, so that it reaches only this text. */
+  seen:string
+  links:ResolvedMemoryLink[]; backlinks:MemoryBacklink[]; backlinkCount:number
+}
 
 type MemorySelection = {active:MemorySystemKind; status:MemoryAdapterStatus}
 
@@ -188,6 +206,11 @@ export const api = {
   /** Of one connection of a memory only. Both days are part of it. It can start the program of a connected memory. */
   recentMemory: (range:{instance:string;since:string;until:string},signal?:AbortSignal) =>
     request<RecentMemory>('memory/recent?'+new URLSearchParams(range),'GET',undefined,signal,ASKED),
+  /** The pages of one connection of a memory. It can start the program of a connected memory. */
+  memoryPages: (instance:string) => request<MemoryPageList>('memory/pages?'+new URLSearchParams({instance}),'GET',undefined,undefined,ASKED),
+  memoryPage: (instance:string,path:string) => request<MemoryPage>('memory/page?'+new URLSearchParams({instance,path}),'GET',undefined,undefined,ASKED),
+  /** `seen` comes from the page as it was read, or is null for a new one. When another text is there by now, the error has it in `page`. */
+  saveMemoryPage: (input:{instance:string;path:string;content:string;seen:string|null}) => post<{saved:boolean;unchanged:boolean;path:string}>('memory/page',input),
   /** With `instance`, only to that connection of the memory. */
   switchMemory:(kind:MemorySystemKind,instance?:string) => post<MemorySelection>('memory/switch',{kind,instance}),
   connect:(kind:MemorySystemKind,dirPath:string) => post<MemorySelection>('memory/connect',{kind,dirPath}),

@@ -93,8 +93,8 @@ function fixture(): Bootstrap {
     records: [record('r1', 'Weekly planning', 'Plan the week'), record('r2', '회의 준비', '회의 안건')],
     savedViews: [], dashboards: [], evaluatedDashboards: [], activeMemorySystem: 'memory-forest',
     memoryStatuses: [
-      { kind: 'memory-forest', rootDir: '/f', fileCount: 1, pendingProposals: 0, currentRevision: '1' },
-      { kind: 'llm-wiki', rootDir: '/w', fileCount: 1, pendingProposals: 0, currentRevision: '1' },
+      { kind: 'memory-forest', rootDir: '/f', fileCount: 1, pendingProposals: 0, currentRevision: '1', instance: 'f' },
+      { kind: 'llm-wiki', rootDir: '/w', fileCount: 1, pendingProposals: 0, currentRevision: '1', instance: 'w' },
     ],
     memoryProposals: [],
     jobs: [
@@ -136,6 +136,8 @@ beforeEach(() => {
   vi.spyOn(api, 'bootstrap').mockImplementation(async () => fixture())
   vi.spyOn(api, 'searchRecords').mockImplementation(async query => ({ hits: query.includes('plan') ? [{ recordId: 'r1', type: 'note', title: 'Weekly planning', at: '', excerpt: 'Plan the week', inText: true, score: 1 }] : [] }))
   vi.spyOn(api, 'conversations').mockResolvedValue({ conversations: [] })
+  vi.spyOn(api, 'memoryPages').mockImplementation(async (instance) => ({ instance, readOnly: false, listed: true, pages: [], dailyNotes: [], dailyFolder: '05-daily' }))
+  vi.spyOn(api, 'memoryPage').mockImplementation(async (instance, path) => ({ instance, path, title: 'Memory notes', layer: 'wiki', content: '# About memory', seen: '', readOnly: false, listed: true, links: [], backlinks: [], backlinkCount: 0 }))
   vi.spyOn(api, 'search').mockImplementation(async query => query.includes('memo') ? [{ path: 'wiki/memory.md', title: 'Memory notes', layer: 'wiki', line: 3, excerpt: 'About memory', score: 1, system: 'memory-forest' }] : [])
 })
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
@@ -226,10 +228,12 @@ describe('command palette in the app', () => {
     await openApp()
     await openPalette()
     fireEvent.change(input(), { target: { value: 'memo' } })
-    const hit = await within(await screen.findByRole('group', { name: 'Search in Memory' })).findByRole('option', { name: /Memory notes/ })
+    const hit = await within(await screen.findByRole('group', { name: 'Memory pages' })).findByRole('option', { name: /Memory notes/ })
     fireEvent.click(hit)
     expect(await screen.findByRole('heading', { name: 'Memory', level: 1 })).toBeTruthy()
-    await waitFor(() => expect((screen.getByRole('searchbox', { name: 'Search memory' }) as HTMLInputElement).value).toBe('Memory notes'))
+    // That page, and not another one of the same title.
+    expect(await screen.findByRole('heading', { name: 'About memory', level: 3 })).toBeTruthy()
+    expect(api.memoryPage).toHaveBeenCalledExactlyOnceWith('f', 'wiki/memory.md')
   })
 
   it('lists the newest chats, finds others, and opens one in Home', async () => {
@@ -300,7 +304,7 @@ describe('command palette in the app', () => {
     expect(swap).not.toHaveBeenCalled()
     const confirm = await screen.findByRole('alertdialog')
     fireEvent.click(within(confirm).getByRole('button', { name: 'Switch' }))
-    await waitFor(() => expect(swap).toHaveBeenCalledWith('llm-wiki', undefined))
+    await waitFor(() => expect(swap).toHaveBeenCalledWith('llm-wiki', 'w'))
   })
 
   it('stores nothing of a workspace', async () => {
@@ -491,9 +495,10 @@ describe('command palette in the app', () => {
     await openPalette()
     fireEvent.change(input(), { target: { value: 'memo' } })
     fireEvent.click(await screen.findByRole('option', { name: /Memory notes/ }))
-    expect((await screen.findByRole('searchbox', { name: 'Search memory' }) as HTMLInputElement).value).toBe('Memory notes')
+    expect(await screen.findByRole('heading', { name: 'About memory', level: 3 })).toBeTruthy()
     for (const name of [/^Security/, /^Memory/]) fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name }))
-    expect((screen.getByRole('searchbox', { name: 'Search memory' }) as HTMLInputElement).value).toBe('')
+    expect(await screen.findByText('Choose a page, or open a search result, to read it here.')).toBeTruthy()
+    expect(api.memoryPage).toHaveBeenCalledOnce()
   })
 
   it('keeps Enter and Escape for the Korean IME while it composes', async () => {
