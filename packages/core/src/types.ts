@@ -1,6 +1,7 @@
 import type { RetrievalOptions } from "./memory/retrieval.js";
 import type { Language } from "./languages.js";
 import type { SolumText } from "./texts.js";
+import type { MemoryPageOutline } from "./memory/links.js";
 
 // Shared contracts for @solum/core, @solum/daemon, and @solum/desktop.
 
@@ -243,7 +244,14 @@ export interface MemoryAdapter {
     authorModel: string;
     provenance: ProvenanceTag;
     evidenceRefs: string[];
+    /**
+     * `pageHash` of the page as its editor saw it, also when there was none. It takes the place of `baseRevision`: other pages
+     * may have changed since, but this one may not, whoever changed it. Otherwise it rejects with a StalePageError.
+     */
+    seen?: string;
   }): Promise<MemoryProposal>;
+  /** All pages without their texts. Missing when the memory does not give out its list. */
+  outlines?(): Promise<MemoryPageOutline[]>;
   commitWrite(
     proposalId: string,
     actor: string,

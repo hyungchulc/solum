@@ -110,9 +110,10 @@ const busy = () => told(BackupError, "Another restore is being prepared or cance
  */
 export async function prepareRestore(db: OneDb, folder: string, name: string): Promise<RestoreStatus> {
   const { workspaceDir } = db;
-  const from = backupPath(await backupFolder(workspaceDir, folder), name);
+  // Before anything else, so that nobody can be told that there is nothing to cancel while this one is on its way.
   return alone(workspaceDir, busy, async () => {
     assertNoExchange(workspaceDir);
+    const from = backupPath(await backupFolder(workspaceDir, folder), name);
     const manifest = await verifyFolder(from);
     const copy = `ready-${randomUUID()}`, dir = join(home(workspaceDir), copy);
     await removeLeftovers(workspaceDir);
@@ -143,7 +144,6 @@ async function removeLeftovers(workspaceDir: string): Promise<void> {
 
 /** Forgets a restore that waits, or the note about the last one. */
 export async function cancelRestore(workspaceDir: string): Promise<void> {
-  if (!there(home(workspaceDir))) return;
   await alone(workspaceDir, busy, async () => {
     assertNoExchange(workspaceDir);
     // First what makes it one. A stop after this leaves a copy that the next one clears away.

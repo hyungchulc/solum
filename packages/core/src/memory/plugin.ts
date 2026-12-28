@@ -180,6 +180,9 @@ export class PluginAdapter extends MarkdownAdapter {
 
   protected override async setChangedAt() {}
 
+  /** `updatedAt` of a plugin can be as coarse as a day. */
+  protected override async stampOf() { return undefined; }
+
   /** Never rejects, so a plugin that fails does not take the rest of Solum with it. */
   override async status(): Promise<MemoryAdapterStatus> {
     try {

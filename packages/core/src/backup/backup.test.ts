@@ -344,6 +344,23 @@ describe("a restore", () => {
     expect(existsSync(join(workspace, "restore"))).toBe(false);
   });
 
+  it("does not appear after it was cancelled, also when it is the first one ever", async () => {
+    const { name } = await createBackup(db, folder);
+    let done = false;
+    const prepare = prepareRestore(db, folder, name).finally(() => { done = true; });
+    let refused = 0;
+    // From the first moment on, and while the backup is being read.
+    for (; !done; await new Promise(setImmediate)) {
+      await cancelRestore(workspace).then(() => { expect(done, "cancelled in the middle").toBe(true); }, (error: Error) => { expect(error.message).toMatch(/Another restore/); refused++; });
+    }
+    await prepare;
+    expect(refused).toBeGreaterThan(1);
+    await cancelRestore(workspace);
+    expect(restoreStatus(workspace)).toBeNull();
+    // And with nothing there at all.
+    await cancelRestore(workspace);
+  });
+
   it("is done by one program at a time", async () => {
     note("then");
     const { name } = await createBackup(db, folder);

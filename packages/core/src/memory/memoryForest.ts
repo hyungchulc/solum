@@ -8,6 +8,7 @@ import type {
   ExecutionGateDecision, MemoryAdapter, MemoryAdapterStatus, MemoryApproval, MemoryExportEntry, MemoryLayer,
   MemoryHitScores, MemoryProposal, MemorySearchHit, MemorySystemKind, MemoryTimelineEntry, ProvenanceTag,
 } from "../types.js";
+import { outlinedLinks, type MemoryPageOutline } from "./links.js";
 import { isDay, Newest } from "./newest.js";
 import { told } from "../texts.js";
 
@@ -41,8 +42,17 @@ const stateFile = meta + "/state.json";
 const dayPattern = /\d{4}-\d{2}-\d{2}/;
 const queues = new Map<string, Promise<unknown>>();
 
-function hash(content: string | null) {
+/** Stands for the exact text of a page, or for no page. */
+export function pageHash(content: string | null) {
   return content === null ? "missing" : createHash("sha256").update(content).digest("hex");
+}
+const hash = pageHash;
+
+/** The page is not the one that its editor saw. `content` is what is there now. */
+export class StalePageError extends Error {
+  constructor(message: string, readonly content: string | null) {
+    super(message);
+  }
 }
 
 function missing(error: unknown) {
@@ -271,12 +281,18 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     return this.exclusive(async () => {
       if (this.checkPage(input.path) !== input.layer) throw new Error("Path and memory layer do not match");
       const state = await this.state();
-      if (state.revision !== input.baseRevision) throw told(Error, "Stale baseRevision");
+      const { seen, ...rest } = input;
+      const before = await this.load(input.path);
+      if (seen === undefined) {
+        if (state.revision !== input.baseRevision) throw told(Error, "Stale baseRevision");
+      } else if (hash(before) !== seen) {
+        throw told(StalePageError, "This page was changed elsewhere while it was open here. Nothing was saved.", undefined, before);
+      }
       const proposal: MemoryProposal = {
-        ...input, mode: input.mode ?? "append", id: randomUUID(), system: this.kind,
+        ...rest, baseRevision: state.revision, mode: input.mode ?? "append", id: randomUUID(), system: this.kind,
         status: "pending", createdAt: new Date().toISOString(),
       };
-      state.baseHashes[proposal.id] = hash(await this.load(input.path));
+      state.baseHashes[proposal.id] = hash(before);
       state.proposals.push(proposal);
       if ((input.layer === "stm" || input.layer === "daily") && trustedWrite(input.provenance)) {
         await this.commit(state, proposal, input.authorModel, input.provenance);
@@ -394,6 +410,39 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
         updatedAt: (await this.changedAt(path)).toISOString() });
     }
     return entries;
+  }
+
+  /** What a page has while it is the same, or undefined where only its text can tell. */
+  protected async stampOf(path: string): Promise<string | undefined> {
+    const { mtimeNs, ctimeNs, size, ino } = await stat(await this.local(path), { bigint: true });
+    return [mtimeNs, ctimeNs, size, ino].join(":");
+  }
+
+  private outlined = new Map<string, { stamp?: string; outline: MemoryPageOutline }>();
+
+  /** Reads only the pages that have changed since the last time, because a memory can be large. */
+  async outlines(): Promise<MemoryPageOutline[]> {
+    const paths = await this.pages(), known = this.outlined, next: typeof known = new Map();
+    const outline = async (path: string) => {
+      try {
+        // Before the text, so that a change in between counts as one the next time.
+        const stamp = await this.stampOf(path), old = known.get(path);
+        if (stamp !== undefined && old?.stamp === stamp) return old;
+        const content = await this.load(path);
+        if (content === null) return undefined;
+        return { stamp, outline: { path, title: titleOf(path, content), layer: this.checkPage(path),
+          updatedAt: (await this.changedAt(path)).toISOString(), links: outlinedLinks(content) } };
+      } catch (error) {
+        if (missing(error)) return undefined;
+        throw error;
+      }
+    };
+    for (let i = 0; i < paths.length; i += READ_AT_ONCE) {
+      const batch = paths.slice(i, i + READ_AT_ONCE);
+      for (const [j, found] of (await Promise.all(batch.map(outline))).entries()) if (found) next.set(batch[j]!, found);
+    }
+    this.outlined = next;
+    return [...next.values()].map((found) => found.outline);
   }
 
   /** Only the dedicated Reprise importer pages are eligible for guarded replacement. */

@@ -62,7 +62,7 @@ export default function App() {
   const [palette,setPalette] = useState<PaletteMode>()
   const [chatIntent,setChatIntent] = useState<ChatIntent>()
   const [oneDbIntent,setOneDbIntent] = useState<OneDbIntent>()
-  const [memoryQuery,setMemoryQuery] = useState<string>()
+  const [memoryPage,setMemoryPage] = useState<{path:string}>()
   const paletteReturn = useRef<HTMLElement|null>(null)
   const paletteNow = useRef<PaletteMode>(undefined)
   const theme = useTheme()
@@ -162,7 +162,7 @@ export default function App() {
     try { await work() }
     finally { setRunning(inFlight.current = new Set([...inFlight.current].filter(other=>other!==key))) }
   }
-  const showView = (view: Page) => { setPage(view); setMemoryQuery(undefined); if (over('sidebar')) setSidebarOpen(false) }
+  const showView = (view: Page) => { setPage(view); setMemoryPage(undefined); if (over('sidebar')) setSidebarOpen(false) }
 
   function applySettings(settings: SolumSettings) {
     const previousSettings = settingsRef.current
@@ -223,7 +223,7 @@ export default function App() {
     openSettings: tab => setSettingsTab(tab),
     openRecord: id => { setOneDbIntent({kind:'record',id}); showView('One DB') },
     newRecord: () => { setOneDbIntent({kind:'new'}); showView('One DB') },
-    openMemoryPage: hit => { showView('Memory'); setMemoryQuery(hit.title || hit.path) },
+    openMemoryPage: hit => { showView('Memory'); setMemoryPage({path:hit.path}) },
     newChat: () => { setChatIntent({}); showView('Home') },
     openChat: id => { setChatIntent({id}); showView('Home') },
     openSearch: () => {
@@ -237,7 +237,7 @@ export default function App() {
     toggleInspector: () => setInspectorOpen(value=>!value),
     runJob: id => once('job:'+id,async()=>{ await api.run(id); await refresh() }),
     // After a refusal too: what the palette shows is old then.
-    switchMemory: (kind,instance) => once('memory',async()=>{ try { await api.switchMemory(kind,instance); setMemoryQuery(undefined) } finally { await refresh() } }),
+    switchMemory: (kind,instance) => once('memory',async()=>{ try { await api.switchMemory(kind,instance); setMemoryPage(undefined) } finally { await refresh() } }),
     stale: refresh,
     failed: setCommandError,
   }
@@ -250,7 +250,7 @@ export default function App() {
         {(['Workspace','Automation'] as const).map(group=><div className="nav-group" key={group}>
           <h2>{t(group)}</h2>
           {navigation.filter(item=>item.group===group).map(({label,icon:Icon})=><Fragment key={label}><button className="source-row" aria-current={page===label&&!(label==='One DB'&&pinnedView)?'page':undefined}
-            onClick={()=>{setPage(label);setMemoryQuery(undefined);openView();if (over('sidebar')) setSidebarOpen(false);void refresh()}}><Icon/><span>{t(label)}</span></button>
+            onClick={()=>{setPage(label);setMemoryPage(undefined);openView();if (over('sidebar')) setSidebarOpen(false);void refresh()}}><Icon/><span>{t(label)}</span></button>
             {label==='One DB' && data.savedViews.filter(view=>view.pinned).map(view=><button className="source-row !pl-7" key={view.id} aria-current={page===label&&pinnedView===view.id?'page':undefined}
               onClick={()=>{setPage(label);openView(view.id);if (over('sidebar')) setSidebarOpen(false);void refresh()}}><Pin/><span className="truncate">{view.name}</span></button>)}
           </Fragment>)}
@@ -298,7 +298,7 @@ export default function App() {
           <SearchView key={'search '+data.workspaceDir} {...props} visible={page==='Search'} defaultModel={defaultModel}/>
           <RulesView key={'rules '+data.workspaceDir} {...props} visible={page==='Rules'}/>
           {page==='One DB' && <OneDbView key={oneDb.start} {...props} savedId={oneDb.view} setSavedId={view=>setOneDb(now=>({...now,view}))} intent={oneDbIntent} onIntentDone={()=>setOneDbIntent(undefined)}/>}
-          {page==='Memory' && <MemoryView {...props} focusQuery={memoryQuery}/>}
+          {page==='Memory' && <MemoryView {...props} page={memoryPage}/>}
           {View && <View {...props}/>}
           {page==='Usage' && <Suspense fallback={<p role="status">{t('Loading usage…')}</p>}><UsageView {...props} openModelSettings={()=>setSettingsTab('models')}/></Suspense>}
         </main>
