@@ -202,7 +202,7 @@ export default function App() {
         <button className="icon" title={t('Toggle sidebar')+' (⌘⌥S)'} aria-label={t('Toggle sidebar')} aria-keyshortcuts="Meta+Alt+S" aria-controls="workspace-sidebar" aria-expanded={sidebarOpen} onClick={()=>setSidebarOpen(value=>!value)}><PanelLeft/></button>
         <div className="toolbar-heading" data-tauri-drag-region><h1 data-tauri-drag-region>{t(page)}</h1><span data-tauri-drag-region>{t(current.subtitle)}</span></div>
         <div className="toolbar-actions">
-          <NoticeCenter key={data.workspaceDir} fresh={data} popups={data.settings.general.noticePopups} go={next=>{setPage(next);void refresh()}}/>
+          <NoticeCenter key={data.workspaceDir} fresh={data} popups={data.settings.general.noticePopups} memory={data.activeMemorySystem} go={next=>{setPage(next);void refresh()}}/>
           <button className="icon" aria-label={t('Settings')} title={t('Settings')+' (⌘,)'} onClick={()=>setSettingsTab('general')}><Settings2/></button>
           <button className="icon" aria-label={t('Refresh workspace')} title={t('Refresh workspace')} disabled={refreshing} onClick={refresh}><RefreshCw className={refreshing?'animate-spin':''}/></button>
           <span className="toolbar-divider"/>

@@ -159,7 +159,7 @@ A connected Agent Memory Forest and a plugin with its own `search` keep their ow
 
 ### 3.5.1 Notices (`packages/core/src/notices.ts`)
 - A failed job, an eval below the user's mark, a memory page that waits for approval, and the budget at its warning mark or limit. They are worked out from the last runs, the proposals and the budget each time, so nothing has to be written when something happens, one thing is one notice, and it goes away when it is over.
-- `notices_seen` holds only the ids that the user has seen. While the scheduler is paused, jobs are no notice. The user's own proposals never are. Every memory is asked, also those that are not in use, and one that does not answer is named as not looked at.
+- `notices_seen` holds only the ids that the user has seen. One is forgotten 90 days after Solum looked and it was not there. What could not be looked at, such as a memory that is away, is not over. While the scheduler is paused, jobs are no notice. The user's own proposals never are. Every memory is asked, also those that are not in use, and one that does not answer is named as not looked at.
 - The app asks once a minute and shows a bell with a count, and a small message for what came up while it is open. Notices of the operating system are not there yet.
 
 ### 3.6 Reprise Absorption (`packages/core/src/reprise/`)

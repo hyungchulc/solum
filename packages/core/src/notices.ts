@@ -4,10 +4,9 @@ import { budgetStatus } from "./models/usage.js";
 import { getSettings } from "./settings/settings.js";
 import type { MemorySystemKind, SchedulerJob, SchedulerRunRecord } from "./types.js";
 
-const SCHEMA = "CREATE TABLE IF NOT EXISTS notices_seen (id TEXT PRIMARY KEY, seen_at TEXT NOT NULL, last_there TEXT NOT NULL) WITHOUT ROWID;";
-const DAY_MS = 86_400_000;
-/** A seen notice is forgotten when it was not there for this long. Until then it cannot come back as new, such as while a memory folder is away. */
-const FORGET_AFTER_MS = 90 * DAY_MS;
+const SCHEMA = "CREATE TABLE IF NOT EXISTS notices_seen (id TEXT PRIMARY KEY, seen_at TEXT NOT NULL, over_since TEXT) WITHOUT ROWID;";
+/** A seen notice is forgotten when it has been over for this long. Until then it cannot come back as new. */
+const FORGET_AFTER_MS = 90 * 86_400_000;
 
 export type Notice = {
   /** The same for as long as it is about the same run, proposal or budget. */
@@ -42,40 +41,62 @@ export class Notices {
 
   async list(now = new Date()): Promise<NoticeList> {
     const { found, unchecked } = await this.proposals();
-    const all: Fresh[] = [...this.jobs(), ...found, ...this.budget(now)];
-    const seen = this.keepSeen(all.map(({ id }) => id), now);
+    const { notices: jobs, held } = this.jobs();
+    const all: Fresh[] = [...jobs, ...found, ...this.budget(now)];
+    const unknown = (id: string) => held.has(id) || unchecked.some((kind) => id.startsWith(`proposal:${kind}:`));
+    const seen = this.keepSeen(new Set(all.map(({ id }) => id)), unknown, now);
     return { notices: all.map((notice) => ({ ...notice, seen: seen.has(notice.id) }) as Notice).sort((a, b) => b.at.localeCompare(a.at)), unchecked };
   }
 
-  /** The seen ones among these. Notes once a day that they are still there, and forgets those that have not been for long. */
-  private keepSeen(ids: string[], now: Date): Set<string> {
+  /**
+   * The seen ones. One is over only when Solum looked and it was not there, and is forgotten long after that. What could not be
+   * looked at now says nothing, however long Solum was closed before.
+   */
+  private keepSeen(there: Set<string>, unknown: (id: string) => boolean, now: Date): Set<string> {
     const { sqlite } = this.db;
-    const before = (ms: number) => new Date(now.getTime() - ms).toISOString();
-    sqlite.prepare("UPDATE notices_seen SET last_there = ? WHERE last_there < ? AND id IN (SELECT value FROM json_each(?))")
-      .run(now.toISOString(), before(DAY_MS), JSON.stringify(ids));
-    sqlite.prepare("DELETE FROM notices_seen WHERE last_there < ?").run(before(FORGET_AFTER_MS));
-    return new Set(sqlite.prepare("SELECT id FROM notices_seen").all().map((row) => row.id as string));
+    const forgotten = new Date(now.getTime() - FORGET_AFTER_MS).toISOString();
+    const seen = new Set<string>();
+    for (const row of sqlite.prepare("SELECT id, over_since FROM notices_seen").all()) {
+      const id = row.id as string, over = row.over_since as string | null;
+      if (there.has(id)) {
+        if (over) sqlite.prepare("UPDATE notices_seen SET over_since = NULL WHERE id = ?").run(id);
+      } else if (!unknown(id)) {
+        if (!over) sqlite.prepare("UPDATE notices_seen SET over_since = ? WHERE id = ?").run(now.toISOString(), id);
+        else if (over < forgotten) {
+          sqlite.prepare("DELETE FROM notices_seen WHERE id = ?").run(id);
+          continue;
+        }
+      }
+      seen.add(id);
+    }
+    return seen;
   }
 
   /** Ids that stand for nothing now are left out. */
   async markSeen(ids: readonly string[], now = new Date()): Promise<void> {
     const current = (await this.list(now)).notices.map(({ id }) => id);
-    const at = now.toISOString();
     this.db.transaction(() => {
-      const mark = this.db.sqlite.prepare("INSERT OR IGNORE INTO notices_seen (id, seen_at, last_there) VALUES (?, ?, ?)");
-      for (const id of current) if (ids.includes(id)) mark.run(id, at, at);
+      const mark = this.db.sqlite.prepare("INSERT OR IGNORE INTO notices_seen (id, seen_at) VALUES (?, ?)");
+      for (const id of current) if (ids.includes(id)) mark.run(id, now.toISOString());
     });
   }
 
-  /** By the last run of each job that is on. While the scheduler is paused, only the user starts jobs, and sees how they end. */
-  private jobs(): Fresh[] {
+  /**
+   * By the last run of each job that is on. While the scheduler is paused, only the user starts jobs, and sees how they end.
+   * `held` are the last runs of jobs that are off or paused. They are no notice now, and not over either.
+   */
+  private jobs(): { notices: Fresh[]; held: Set<string> } {
     const { scheduler } = getSettings(this.db);
-    if (!scheduler.enabled) return [];
     const rows = this.db.sqlite.prepare(
-      `SELECT j.id, j.name, j.type, r.id AS run, r.finished_at, r.status, r.summary, r.metrics FROM scheduler_jobs j
-       JOIN scheduler_runs r ON r.rowid = (SELECT MAX(rowid) FROM scheduler_runs WHERE job_id = j.id) WHERE j.enabled = 1`,
+      `SELECT j.id, j.name, j.type, j.enabled, r.id AS run, r.finished_at, r.status, r.summary, r.metrics FROM scheduler_jobs j
+       JOIN scheduler_runs r ON r.rowid = (SELECT MAX(rowid) FROM scheduler_runs WHERE job_id = j.id)`,
     ).all();
-    return rows.flatMap((row): Fresh[] => {
+    const held = new Set<string>();
+    const notices = rows.flatMap((row): Fresh[] => {
+      if (!scheduler.enabled || row.enabled !== 1) {
+        held.add(`run:${row.run}`);
+        return [];
+      }
       const job = { id: row.id as string, name: row.name as string, type: row.type as SchedulerJob["type"] };
       const at = row.finished_at as string;
       if (row.status === "error") return [{ id: `run:${row.run}`, kind: "job_failed", at, job, summary: row.summary as string }];
@@ -85,6 +106,7 @@ export class Notices {
       return typeof score === "number" && Number(metrics.cases) > 0 && score < scheduler.evalAlertPct
         ? [{ id: `run:${row.run}`, kind: "eval_low", at, job, score, mark: scheduler.evalAlertPct }] : [];
     });
+    return { notices, held };
   }
 
   /** Of every memory, because one that the user has switched away from can still have pages that wait. */
