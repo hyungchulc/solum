@@ -1,9 +1,10 @@
 import { useState } from 'react'
-import { Moon, Play, Pencil, SearchCheck, MessageSquareText, TriangleAlert } from 'lucide-react'
+import { Moon, Pause, Play, Pencil, SearchCheck, MessageSquareText, TriangleAlert } from 'lucide-react'
 import { api, type SchedulerJob, type SchedulerRunRecord } from '../api'
 import { useI18n, type MessageKey } from '../i18n'
 import { jobName, jobDescription } from '../i18n/jobLabels'
-import { describeSchedule } from '../schedule'
+import { describeSchedule, timeLeft } from '../schedule'
+import { useClock } from '../dueRuns'
 import { EvalHistory } from './EvalHistory'
 import { ScheduleForm } from './ScheduleForm'
 import { Disclosure, EmptyState, MetricWidget, StatusDot, StatusPill, stamp, Toggle, useAction, type ViewProps } from './ui'
@@ -31,6 +32,9 @@ export function SchedulerView({data,refresh}:ViewProps) {
   const {t,locale} = useI18n()
   const {busy,error,run,clear} = useAction(refresh)
   const [editing,setEditing] = useState<SchedulerJob>()
+  const paused = !data.settings.scheduler.enabled
+  const now = useClock(nextRuns,jobs,runs,refresh)
+  const switchAll = (enabled:boolean) => run('scheduler',()=>api.updateSettings({scheduler:{enabled}}))
   const latestEval = runs.find(item=>jobs.some(job=>job.id===item.jobId&&(job.type==='retrieval_eval'||job.type==='answer_eval')))
   const evalKey = latestEval?.metrics.groundedPct!==undefined?'groundedPct':'top1Pct'
 
@@ -46,7 +50,8 @@ export function SchedulerView({data,refresh}:ViewProps) {
 
   return <>
     <div className="page">
-      {!data.settings.scheduler.enabled && <p className="warning rounded-lg p-3">{t('The scheduler is paused in Settings. Jobs run only when you start them.')}</p>}
+      {paused && <div className="warning rounded-lg p-3 flex flex-wrap items-center gap-3"><p className="me-auto">{t('The schedule of Solum is paused. Its jobs run only when you start them. A job that was already running goes on, and other programs keep their own schedule.')}</p>
+        <button className="btn" disabled={!!busy} onClick={()=>void switchAll(true)}><Play/>{t('Go on with the schedule')}</button></div>}
       {error && !editing && <p role="alert">{error}</p>}
       <div className="metric-grid">
         <MetricWidget label={t('Active jobs')} value={jobs.filter(job=>job.enabled).length} tone="success" hint={t('Enabled routines')}/>
@@ -82,7 +87,8 @@ export function SchedulerView({data,refresh}:ViewProps) {
       </div>
       </Disclosure>
       <section className="space-y-3">
-        <h2>{t('All jobs')} <span className="chip">{jobs.length}</span></h2>
+        <div className="flex flex-wrap items-center gap-3"><h2 className="me-auto">{t('All jobs')} <span className="chip">{jobs.length}</span></h2>
+          {!paused && !!jobs.length && <button className="btn" disabled={!!busy} onClick={()=>void switchAll(false)}><Pause/>{t('Pause the schedule')}</button>}</div>
         {overlaps.map(o=><p key={o.schedule} className="warning flex gap-2 items-center rounded-lg p-3">
           <TriangleAlert/>{t('Schedule overlap: {when}',{when:describeSchedule(o.schedule,locale,t)})} · {o.jobIds.map(id=>{const job=jobs.find(j=>j.id===id);return job?nameOf(job):id}).join(', ')}
         </p>)}
@@ -94,7 +100,7 @@ export function SchedulerView({data,refresh}:ViewProps) {
             <td><span className="chip">{t(owners[job.owner])}</span></td>
             <td><span className="flex items-center gap-1"><span title={job.schedule}>{describeSchedule(job.schedule,locale,t)}</span>
               {job.owner==='solum_daemon' && <button className="icon" aria-label={t('Change the schedule of {job}',{job:nameOf(job)})} disabled={!!busy} onClick={()=>{clear();setEditing(job)}}><Pencil/></button>}</span></td>
-            <td className="whitespace-nowrap">{nextRuns[job.id] ? stamp(nextRuns[job.id],locale) : '—'}</td>
+            <td className="whitespace-nowrap">{nextRuns[job.id] ? <>{stamp(nextRuns[job.id],locale)}<p className="muted">{timeLeft(Date.parse(nextRuns[job.id])-now,locale,t)}</p></> : '—'}</td>
             <td><Toggle label={t('Enable {job}',{job:nameOf(job)})} checked={job.enabled} disabled={!!busy||job.owner==='disabled'}
               onChange={enabled=>run('toggle/'+job.id,()=>api.toggleJob(job.id,enabled))}/></td>
             <td>{runButton(job)}</td>

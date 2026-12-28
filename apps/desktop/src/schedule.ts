@@ -36,6 +36,16 @@ export function writeSchedule({ every, time, minute, weekday, cron }: Choice): s
 }
 
 const tag = (locale: SupportedLocale) => locale === 'ko' ? 'ko-KR' : 'en-US'
+/** Until a run, to the minute on the last day. It never says more time than there is. */
+export function timeLeft(ms: number, locale: SupportedLocale, t: (key: MessageKey, params?: Record<string, string | number>) => string): string {
+  const minutes = Math.floor(ms / 60_000), hours = Math.floor(minutes / 60)
+  if (ms <= 0) return t('now')
+  if (minutes < 1) return t('in less than a minute')
+  if (hours < 1) return t('in {minutes} min', { minutes })
+  if (hours < 24) return t('in {hours} h {minutes} min', { hours, minutes: minutes % 60 })
+  return new Intl.RelativeTimeFormat(tag(locale)).format(Math.floor(hours / 24), 'day')
+}
+
 /** The first day of 2023 was a Sunday. */
 export const weekdayName = (locale: SupportedLocale, weekday: string) => new Date(2023, 0, 1 + Number(weekday)).toLocaleDateString(tag(locale), { weekday: 'long' })
 
