@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api, type Notice } from './api'
 import { NoticeCenter } from './components/NoticeCenter'
 import { initializeI18n } from './i18n'
+import { nativeNotices } from './nativeNotices'
 
 const at='2026-12-28T10:00:00Z', job={id:'nightly',type:'nightly_maintenance' as const,name:'Nightly'}
 const failed=(id:string,seen=false):Notice=>({id,at,seen,kind:'job_failed',job,summary:'Out of reach'})
@@ -100,4 +101,20 @@ it('does not show an empty list before the first answer, or without one',async()
   expect(panel()).toMatch(/could not look for notices/); expect(panel()).not.toMatch(/Nothing needs you/)
   get.mockResolvedValue({notices:[],unchecked:[]}); rerender(<NoticeCenter fresh={2} popups memory="llm-wiki" go={go}/>); await settle()
   expect(panel()).toBe('NoticesNothing needs you.')
+})
+
+
+it('offers native delivery only a new-notice boolean and locale, independent of in-app popups',async()=>{
+  const native=vi.spyOn(nativeNotices,'observe').mockResolvedValue(undefined)
+  const get=vi.spyOn(api,'notices').mockResolvedValue({notices:[failed('existing')],unchecked:[]})
+  const {rerender}=render(<NoticeCenter fresh={1} popups={false} memory="memory-forest" go={go}/>);await settle()
+  expect(native).toHaveBeenLastCalledWith(false,'en',expect.any(Function))
+  get.mockResolvedValue({notices:[proposal,failed('existing')],unchecked:[]})
+  rerender(<NoticeCenter fresh={2} popups={false} memory="memory-forest" go={go}/>);await settle()
+  expect(native).toHaveBeenLastCalledWith(true,'en',expect.any(Function))
+  const current=native.mock.calls.at(-1)![2]!
+  expect(current()).toBe(true)
+  rerender(<NoticeCenter fresh={3} popups={false} memory="memory-forest" go={go}/>);await settle()
+  expect(native).toHaveBeenLastCalledWith(false,'en',expect.any(Function));expect(current()).toBe(false)
+  expect(screen.getByRole('status').textContent).toBe('')
 })

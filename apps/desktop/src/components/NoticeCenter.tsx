@@ -3,6 +3,7 @@ import { Bell, X } from 'lucide-react'
 import { api, type MemorySystemKind, type Notice, type NoticeList } from '../api'
 import { formatCurrency, formatNumber, useI18n, type MessageKey } from '../i18n'
 import { errorMessage, memoryNames, stamp } from './ui'
+import { nativeNotices } from '../nativeNotices'
 
 const EVERY = 60_000
 export type NoticePage = 'Scheduler'|'Memory'|'Usage'
@@ -45,7 +46,10 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
     const before = known.current
     known.current = new Set([...before??[],...list.map(notice=>notice.id)])
     // While the user has these messages off, none is kept for later. The bell counts them all the same.
-    const added = before&&announce.current ? list.filter(notice=>!notice.seen&&!before.has(notice.id)).map(notice=>notice.id) : []
+    const newlyFound = before ? list.filter(notice=>!notice.seen&&!before.has(notice.id)).map(notice=>notice.id) : []
+    const mine = asked.current
+    void nativeNotices.observe(newlyFound.length>0,locale,()=>asked.current===mine)
+    const added = announce.current ? newlyFound : []
     setNotices(list); setUnchecked(away)
     setPopup(shown=>[...added,...shown].filter(id=>list.some(notice=>notice.id===id&&!notice.seen)))
   }
@@ -61,6 +65,7 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
   }
   useEffect(()=>{ if (!popups) setPopup([]) },[popups])
   useEffect(()=>{ void load() },[fresh])
+  useEffect(()=>()=>{ ++asked.current },[])
   useEffect(()=>{ const timer = setInterval(()=>void load(),EVERY); return ()=>clearInterval(timer) },[])
   useEffect(()=>{
     if (!open) return
