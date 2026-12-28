@@ -10,6 +10,7 @@ export { BackupError, StaleBackupError, CONNECTED_DIRS_KEY, PLUGIN_DIRS_KEY, cre
 export type { BackupManifest, BackupSummary } from "./backup/backup.js";
 export * from "./backup/restore.js";
 export * from "./db/recordLinks.js";
+export * from "./captions/answer.js";
 export * from "./captions/captions.js";
 export * from "./captions/translate.js";
 export * from "./meetings/recordings.js";

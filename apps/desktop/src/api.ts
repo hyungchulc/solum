@@ -9,6 +9,7 @@ import type { CreateRecordInput, UpdateRecordInput, EvaluatedDashboard, Security
 import type { RecordSearchFilters, RecordSearchHit, SavedSearch } from '../../../packages/core/src/db/recordSearch'
 import type { PurgeResult, RecordChange, RecordField, TrashItem, TrashList } from '../../../packages/core/src/db/recordTrash'
 import type { MeetingSummary } from '../../../packages/core/src/meetings/summary'
+import type { TurnAnswer } from '../../../packages/core/src/captions/answer'
 import type { TranslatedCaptions } from '../../../packages/core/src/captions/translate'
 import type { RecordingState } from '../../../packages/core/src/meetings/recordings'
 import type { LinePlace, TimelineLines, TimelineWindow } from '../../../packages/core/src/timeline/timeline'
@@ -243,6 +244,7 @@ export const api = {
   summarize: (key:string,ask:{seen:string;modelId:string;onDevice:boolean},signal?:AbortSignal) => request<{summary:MeetingSummary}>('records/'+id(key)+'/summary','POST',ask,signal),
   /** Nothing of it is kept. The model has to be named, so nobody else gets it. */
   translateCaptions: (ask:{lines:string[];to:string;modelId:string;onDevice:boolean},signal?:AbortSignal) => request<TranslatedCaptions>('captions/translate','POST',ask,signal),
+  answerTurn: (ask:{lines:string[];before?:string;modelId:string;onDevice:boolean},signal?:AbortSignal) => request<{help:TurnAnswer}>('captions/answer','POST',ask,signal),
   audio: (attachment:string,signal?:AbortSignal) => fileAddress('attachments/'+id(attachment)+'/audio',signal),
   /** The recording that is being made, here or in another window. */
   recording: () => request<{recording:RecordingState|null}>('recording'),
