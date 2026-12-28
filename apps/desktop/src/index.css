@@ -306,6 +306,10 @@
   .upload-disabled { opacity: .45; cursor: not-allowed; }
   .upload-hint { flex-basis: 100%; font: var(--type-caption); }
 
+  .score-parts { display: grid; gap: 4px; margin: 8px 0; max-width: 420px; }
+  .score-parts > div { display: grid; grid-template-columns: 140px 1fr; gap: 10px; align-items: center; }
+  .score-parts dd { display: flex; align-items: center; gap: 10px; }
+  .score-parts progress { flex: 1; height: 6px; accent-color: var(--accent); }
   .rules-text { white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px 12px; border-radius: 7px; background: var(--fill-subtle); }
   .search-hits { list-style: none; }
   .search-hits > li + li { margin-top: 10px; }

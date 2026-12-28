@@ -206,6 +206,8 @@ export interface MemoryAdapterStatus {
   readOnly?: boolean;
   /** The folder the user connected, while it cannot be reached. `rootDir` is the built-in one until it is back. */
   unavailableDir?: string;
+  /** Set for a memory plugin by solumd: the folder its code is loaded from. */
+  pluginDir?: string;
   /** Why a memory plugin gives no answers at the moment. */
   problem?: string;
 }

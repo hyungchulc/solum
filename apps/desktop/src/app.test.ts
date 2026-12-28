@@ -175,6 +175,19 @@ describe('HIG design contracts', () => {
     expect(Object.values(colors).every(value => value.startsWith('var(--'))).toBe(true)
   })
 
+  it('has no text in a component that the catalogs do not know', () => {
+    const names = ['Solum', 'One DB', 'Tailscale SSH VM Bridge']
+    for (const name of ['App.tsx', ...readdirSync(resolve(sourceDir, 'components')).filter(name => name.endsWith('.tsx')).map(name => 'components/' + name)]) {
+      const code = source('./' + name)
+      const shown = [
+        ...code.matchAll(/\b(?:aria-label|title|placeholder|label|hint|description)="([^"]*[A-Za-z]{2}[^"]*)"/g),
+        // Between a tag or an expression and the next one, on one line.
+        ...code.matchAll(/(?:\/>|["'}\w]>|\w\)}|"\})\s*([A-Z][a-z]+[^<>{}=();]*)(?=<\/|\{|<\w)/g),
+      ].map(([, text]) => text.trim()).filter(text => !names.includes(text))
+      expect(shown, name).toEqual([])
+    }
+  })
+
   it('integrates native traffic lights in the Tauri window', () => {
     const config = JSON.parse(source('../src-tauri/tauri.conf.json'))
     expect(config.app.windows[0]).toMatchObject({ label: 'main', titleBarStyle: 'Overlay', hiddenTitle: true })
@@ -421,6 +434,89 @@ describe('redesign regression cases', () => {
     inspector.remove()
   })
 
+  it('adds a memory plugin only after a second step, and removes one that is not in use', async () => {
+    const data = fixture()
+    data.memoryStatuses.push({ kind: 'custom:notes', name: 'My notes', rootDir: '/state', pluginDir: '/plugins/notes', fileCount: 2, pendingProposals: 0, currentRevision: '' })
+    const add = vi.spyOn(api, 'addMemoryPlugin').mockResolvedValue({ kind: 'custom:mail', status: { ...data.memoryStatuses[2], kind: 'custom:mail', name: 'Mail' } })
+    const remove = vi.spyOn(api, 'removeMemoryPlugin').mockResolvedValue({ removed: 'custom:notes' })
+    const migrate = vi.spyOn(api, 'migrate').mockResolvedValue({ migrated: 3, from: 'memory-forest', to: 'custom:notes' })
+    const { rerender } = render(h(MemoryView, { data, refresh }))
+    const click = async (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
+    expect(await screen.findByText('/plugins/notes')).toBeTruthy()
+    // A folder can be connected to the built-in systems only.
+    expect(screen.queryByLabelText('Existing folder of My notes')).toBeNull()
+    fireEvent.change(screen.getByLabelText('Plugin folder'), { target: { value: ' /plugins/mail ' } }); await click('Add')
+    expect(screen.getByText(/A plugin is a program/)).toBeTruthy()
+    expect(add).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByLabelText('Plugin folder'), { target: { value: '/plugins/other' } })
+    expect(screen.queryByRole('button', { name: 'Run and add' })).toBeNull()
+    fireEvent.change(screen.getByLabelText('Plugin folder'), { target: { value: '/plugins/mail' } }); await click('Add'); await click('Run and add')
+    expect(add).toHaveBeenCalledExactlyOnceWith('/plugins/mail', undefined)
+    expect(screen.getByRole('status').textContent).toBe('Mail is ready. Switch to it when you want to use it.')
+    fireEvent.change(screen.getByLabelText('Copy to'), { target: { value: 'custom:notes' } }); await click('Copy pages')
+    expect(migrate).toHaveBeenCalledWith('memory-forest', 'custom:notes')
+    await click('Remove My notes'); expect(remove).not.toHaveBeenCalled(); await click('Remove')
+    expect(remove).toHaveBeenCalledExactlyOnceWith('custom:notes')
+    rerender(h(MemoryView, { data: { ...data, activeMemorySystem: 'custom:notes' }, refresh }))
+    expect((screen.getByRole('button', { name: 'Remove My notes' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('follows a plugin that another window added or moved', async () => {
+    const data = fixture()
+    const plugin = (id: string, pluginDir: string) => ({ kind: `custom:${id}` as const, name: id, pluginDir, rootDir: '/state', fileCount: 0, pendingProposals: 0, currentRevision: '' })
+    const withPlugins = (...plugins: ReturnType<typeof plugin>[]) => ({ data: { ...data, memoryStatuses: [...data.memoryStatuses, ...plugins] }, refresh })
+    const add = vi.spyOn(api, 'addMemoryPlugin').mockRejectedValue(new Error('Nothing was run.'))
+    const { rerender } = render(h(MemoryView, withPlugins(plugin('a', '/a'))))
+    rerender(h(MemoryView, withPlugins(plugin('a', '/moved/a'), plugin('b', '/b'))))
+    expect(screen.queryByText('/a')).toBeNull()
+    expect(screen.getByText('/b')).toBeTruthy()
+    refresh.mockClear()
+    await act(async () => { fireEvent.click(screen.getAllByRole('button', { name: 'Load again' })[0]) })
+    expect(add).toHaveBeenCalledExactlyOnceWith('/moved/a', 'custom:a')
+    expect(screen.getByRole('alert').textContent).toBe('Nothing was run.')
+    expect(refresh).toHaveBeenCalledOnce()
+  })
+
+  it('copies no pages to or from a memory that is out of reach', () => {
+    const data = fixture()
+    data.memoryStatuses.push({ kind: 'custom:notes', name: 'My notes', rootDir: '/state', pluginDir: '/p', fileCount: 2, pendingProposals: 0, currentRevision: '' })
+    const [forest, wiki, notes] = data.memoryStatuses
+    const away = { ...wiki, unavailableDir: '/drive/wiki' }
+    const show = (memoryStatuses: typeof data.memoryStatuses) => h(MemoryView, { data: { ...data, memoryStatuses }, refresh })
+    const { rerender } = render(show([forest, wiki, notes]))
+    const select = () => screen.getByLabelText('Copy to') as HTMLSelectElement
+    const copy = () => screen.getByRole('button', { name: 'Copy pages' }) as HTMLButtonElement
+    expect(copy().disabled).toBe(true)
+    fireEvent.change(select(), { target: { value: 'llm-wiki' } })
+    expect(copy().disabled).toBe(false)
+    rerender(show([forest, away, notes]))
+    // The other memory does not silently take its place.
+    expect([...select().options].map(option => option.value)).toEqual(['', 'custom:notes'])
+    expect(select().value).toBe('')
+    expect(copy().disabled).toBe(true)
+    expect(screen.getByText('/drive/wiki')).toBeTruthy()
+    expect(screen.queryByText(wiki.rootDir)).toBeNull()
+    rerender(show([{ ...forest, unavailableDir: '/drive/forest' }, wiki, notes]))
+    expect(screen.queryByLabelText('Copy to')).toBeNull()
+  })
+
+  it('shows what each part of a search says about a page', async () => {
+    const hit = { path: '02-ltm/a.md', title: 'A', layer: 'ltm' as const, line: 4, excerpt: 'About A', system: 'memory-forest' as const }
+    const search = vi.spyOn(api, 'search').mockResolvedValue([{ ...hit, score: 0.72, scores: { keyword: 1, hierarchy: 0.25, rerank: 0.5 } }])
+    const { rerender } = render(h(MemoryView, { data: fixture(), refresh }))
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search memory' }), { target: { value: 'a' } })
+    const details = (await screen.findByText('Score details')).closest('details')!
+    expect(details.open).toBe(false)
+    expect(within(details).getAllByRole('progressbar', { hidden: true }).map(bar => [bar.getAttribute('aria-label'), (bar as HTMLProgressElement).value])).toEqual([['Words', 1], ['Names and links', 0.25], ['Words close together', 0.5]])
+    expect(details.textContent).toContain('02-ltm/a.md · Line 4')
+    expect(details.textContent).toContain('Total: 72')
+    // A plugin with a search of its own gives only a number, on a scale of its own.
+    search.mockResolvedValue([{ ...hit, score: 12.5 }])
+    rerender(h(MemoryView, { data: { ...fixture(), activeMemorySystem: 'llm-wiki' }, refresh }))
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search memory' }), { target: { value: 'a' } })
+    expect((await screen.findByText('Score details')).closest('details')!.textContent).toContain('This memory ranks its pages itself.Total: 12.5')
+  })
+
   it('requires a record destination for the upload bar and uploads to that record', async () => {
     const upload = vi.spyOn(api, 'upload').mockResolvedValue({ attachment: { id: 'file-1', name: 'notes.txt', kind: 'file', mimeType: 'text/plain', sizeBytes: 5, relativePath: 'files/notes.txt', uploadedAt: '' } })
     const { container } = render(h(OneDbView, { data: fixture(), refresh }))
@@ -494,7 +590,7 @@ describe('redesign regression cases', () => {
     data.jobs = [{ ...data.jobs[0], lastStatus: 'error', lastSummary: 'The folder is away.' }, { ...data.jobs[0], id: 'eval', name: 'Eval', schedule: '@memory-change' }]
     data.overlaps = [{ schedule: '0 9 * * *', jobIds: ['brief', 'eval'] }]
     render(h(SchedulerView, { data, refresh }))
-    for (const text of ['Last run failed. The folder is away.', /Schedule overlap at/, /scheduler is paused/, 'When memory changes']) {
+    for (const text of ['Last run failed. The folder is away.', /Schedule overlap: /, /scheduler is paused/, 'When memory changes']) {
       expect(screen.getByText(text).closest('details')).toBeNull()
     }
     expect(screen.getByRole('img', { name: 'Last run failed' })).toBeTruthy()

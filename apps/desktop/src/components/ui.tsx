@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, ChevronRight, Copy, Inbox, X } from 'lucide-react'
-import type { Bootstrap, RecordStatus } from '../api'
+import type { Bootstrap, OneDbRecord, RecordStatus, RecordType } from '../api'
+import { useI18n, type MessageKey, type SupportedLocale } from '../i18n'
 
 export interface ViewProps {
   data: Bootstrap
@@ -9,12 +10,15 @@ export interface ViewProps {
   openInspector?: () => void
 }
 
-export const statuses:Record<RecordStatus,string> = {inbox:'Inbox',todo:'To Do',in_progress:'In Progress',done:'Done',archived:'Archived'}
+export const statuses = {inbox:'Inbox',todo:'To Do',in_progress:'In Progress',done:'Done',archived:'Archived'} satisfies Record<RecordStatus,MessageKey>
+export const recordTypes = {task:'Task',event:'Event',project:'Project',note:'Note',artifact:'Artifact',capture:'Capture',dashboard:'Dashboard'} satisfies Record<RecordType,MessageKey>
+export const priorities = {low:'Low',medium:'Medium',high:'High'} satisfies Record<OneDbRecord['priority'],MessageKey>
+const intl = (locale:SupportedLocale) => locale==='ko'?'ko-KR':'en-US'
 export const colors = {inbox:'var(--status-inbox)',todo:'var(--status-todo)',in_progress:'var(--status-progress)',done:'var(--status-done)',archived:'var(--status-archived)'}
 export const dateOf = (value:string) => new Date(value.length===10 ? value+'T00:00:00' : value)
 export const dayKey = (day:Date) => [day.getFullYear(),String(day.getMonth()+1).padStart(2,'0'),String(day.getDate()).padStart(2,'0')].join('-')
-export const shortDate = (value:string) => dateOf(value).toLocaleDateString('en-US',{month:'short',day:'numeric'})
-export const stamp = (value:string) => new Date(value).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})
+export const shortDate = (value:string,locale:SupportedLocale='en') => dateOf(value).toLocaleDateString(intl(locale),{month:'short',day:'numeric'})
+export const stamp = (value:string,locale:SupportedLocale='en') => new Date(value).toLocaleString(intl(locale),{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})
 export const errorMessage = (error:unknown) => error instanceof Error ? error.message : String(error)
 
 export function useAction(refresh?:ViewProps['refresh']) {
@@ -89,6 +93,7 @@ export function Mark({width=24}:{width?:number}) {
 }
 
 export function Modal({title,children,close,busy=false}:{title:string; children:ReactNode; close:()=>void; busy?:boolean}) {
+  const {t}=useI18n()
   const ref=useRef<HTMLDialogElement>(null)
   useEffect(()=>{
     const dialog=ref.current!
@@ -97,7 +102,7 @@ export function Modal({title,children,close,busy=false}:{title:string; children:
   },[])
   return <dialog ref={ref} aria-label={title} onCancel={e=>{e.preventDefault(); if(!busy) close()}}>
     <div className="flex items-center justify-between mb-5"><h2 className="sheet-title">{title}</h2>
-    <button className="icon" disabled={busy} aria-label="Close" onClick={close}><X/></button></div>
+    <button className="icon" disabled={busy} aria-label={t('Close')} onClick={close}><X/></button></div>
     {children}
   </dialog>
 }
@@ -110,14 +115,15 @@ export function Toggle({checked,onChange,label,disabled}:{checked:boolean; onCha
 }
 
 export function CopyText({text}:{text:string}) {
-  const [state,setState]=useState('')
+  const {t}=useI18n()
+  const [state,setState]=useState<MessageKey>()
   return <div className="copy-text">
     <pre className="flex-1 min-w-0 whitespace-pre-wrap break-all text-xs p-1 select-all">{text}</pre>
-    <button className="icon" aria-label="Copy" title="Copy" onClick={async()=>{
+    <button className="icon" aria-label={t('Copy')} title={t('Copy')} onClick={async()=>{
       try {await navigator.clipboard.writeText(text);setState('Copied')}
       catch {setState('Select and copy manually')}
-      setTimeout(()=>setState(''),2000)
-    }}>{state==='Copied'?<Check className="text-accent"/>:state||<Copy/>}</button>
+      setTimeout(()=>setState(undefined),2000)
+    }}>{state==='Copied'?<Check className="text-accent"/>:state?t(state):<Copy/>}</button>
   </div>
 }
 
