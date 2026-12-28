@@ -99,6 +99,8 @@ export interface OneDbRecord {
   endAt?: string;
   /** Set while the record is bookmarked. */
   bookmarkedAt?: string;
+  /** Ids of the records it is part of, such as the project of a task. Left out when there are none. */
+  partOf?: string[];
   tags: string[];
   properties: Record<string, unknown>;
   provenance: ProvenanceTag;

@@ -1,0 +1,154 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { OneDb } from "./oneDb.js";
+import { setPartOf } from "./recordLinks.js";
+import { RecordTrash } from "./recordTrash.js";
+import { applyView, DEFAULT_VIEW, parseView, partsOf, rollup, type RecordViewSpec } from "./recordViews.js";
+import { SavedViews } from "./savedViews.js";
+
+let dir: string, db: OneDb, trash: RecordTrash;
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "solum-views-"));
+  db = new OneDb({ workspaceDir: dir });
+  trash = new RecordTrash(db);
+});
+afterEach(() => {
+  db.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+const add = (id: string, more: Partial<Parameters<OneDb["createRecord"]>[0]> = {}) =>
+  db.createRecord({ id, type: "task", title: id, provenance: "user_direct", ...more });
+const partOf = (id: string) => db.getRecord(id)?.partOf;
+const itemOf = (id: string) => trash.list().items.find(({ recordId }) => recordId === id)!.id;
+
+describe("records that are part of others", () => {
+  beforeEach(() => { for (const id of ["a", "b", "p", "q"]) add(id); });
+
+  it("links and unlinks, and refuses what makes no sense", () => {
+    expect(setPartOf(db, "a", "p", true)).toMatchObject({ id: "a", partOf: ["p"] });
+    setPartOf(db, "a", "p", true);
+    setPartOf(db, "a", "q", true);
+    expect(partOf("a")!.sort()).toEqual(["p", "q"]);
+    expect(db.listRecords().find(({ id }) => id === "p")).not.toHaveProperty("partOf");
+    expect(() => setPartOf(db, "a", "a", true)).toThrow(/itself/);
+    expect(() => setPartOf(db, "p", "a", true)).toThrow(/already part/);
+    expect([setPartOf(db, "a", "gone", true), setPartOf(db, "gone", "a", true)]).toEqual([null, null]);
+    setPartOf(db, "a", "p", false);
+    expect(partOf("a")).toEqual(["q"]);
+  });
+
+  it("goes with a deleted record, leaves the other one, and comes back from the trash", () => {
+    setPartOf(db, "a", "p", true);
+    setPartOf(db, "b", "p", true);
+    trash.put("p", "me");
+    expect([db.getRecord("a"), partOf("a"), partOf("b")]).toMatchObject([{ id: "a" }, undefined, undefined]);
+    trash.restore(itemOf("p"), "me");
+    expect([partOf("a"), partOf("b")]).toEqual([["p"], ["p"]]);
+    trash.put("a", "me");
+    trash.restore(itemOf("a"), "me");
+    expect(partOf("a")).toEqual(["p"]);
+    db.deleteRecord("p");
+    expect([partOf("a"), partOf("b")]).toEqual([undefined, undefined]);
+  });
+
+  it.each([["a", "p"], ["p", "a"]])("comes back when both were deleted, %s first, in any order", (first, second) => {
+    setPartOf(db, "a", "p", true);
+    for (const order of [[first, second], [second, first]]) {
+      trash.put(first, "me");
+      trash.put(second, "me");
+      for (const id of order) trash.restore(itemOf(id), "me");
+      expect(partOf("a")).toEqual(["p"]);
+    }
+    // Also when the first one goes back into the trash meanwhile.
+    trash.put(first, "me");
+    trash.put(second, "me");
+    trash.restore(itemOf(first), "me");
+    expect(partOf("a")).toBeUndefined();
+    trash.put(first, "me");
+    trash.restore(itemOf(second), "me");
+    trash.restore(itemOf(first), "me");
+    expect(partOf("a")).toEqual(["p"]);
+    // One that is gone for good does not come back.
+    trash.put(first, "me");
+    trash.put(second, "me");
+    trash.purge(itemOf(second));
+    trash.restore(itemOf(first), "me");
+    expect(partOf("a")).toBeUndefined();
+    expect(db.sqlite.prepare("SELECT COUNT(*) AS n FROM trash_links").get()!.n).toBe(0);
+  });
+
+  it("counts the parts, without those in the trash", () => {
+    const sum = () => rollup(partsOf(db.listRecords()).get("p") ?? []);
+    expect(sum()).toEqual({ count: 0, done: 0, donePct: null });
+    db.updateRecord("a", { status: "done", dueAt: "2030-01-01" });
+    db.updateRecord("b", { dueAt: "2030-03-01" });
+    db.updateRecord("q", { status: "archived", dueAt: "2030-01-02" });
+    add("c", { dueAt: "2030-02-01T10:00:00.000Z" });
+    for (const id of ["a", "b", "c", "q"]) setPartOf(db, id, "p", true);
+    expect(sum()).toEqual({ count: 4, done: 1, donePct: 33, nextDue: "2030-02-01T10:00:00.000Z" });
+    trash.put("c", "me");
+    expect(sum()).toEqual({ count: 3, done: 1, donePct: 50, nextDue: "2030-03-01" });
+  });
+});
+
+describe("views", () => {
+  const now = new Date(2030, 0, 10, 12);
+  const show = (view: Partial<RecordViewSpec>) => applyView(db.listRecords(), { ...DEFAULT_VIEW, ...view }, now).map(({ id }) => id);
+
+  it("filters by every field", () => {
+    add("a", { tags: ["Work", "x"], properties: { cost: 12, area: "Seoul", empty: "" }, dueAt: "2030-01-09", priority: "high" });
+    add("b", { tags: ["work"], type: "note", status: "done", dueAt: "2030-01-09", properties: { cost: 3 } });
+    add("c", { body: "find me", type: "event", startAt: new Date(2030, 0, 10, 15).toISOString() });
+    add("d", { dueAt: "2030-01-16" });
+    add("e", { dueAt: "2030-01-17" });
+    add("f", { dueAt: "2030-01-10" });
+    db.setBookmark("c", true);
+    const sorted = (view: Partial<RecordViewSpec>) => show(view).sort().join("");
+    expect(sorted({})).toBe("abcdef");
+    expect([sorted({ text: " FIND " }), sorted({ type: "note" }), sorted({ status: "done" }), sorted({ priority: "high" }), sorted({ bookmarked: true })]).toEqual(["c", "b", "b", "a", "c"]);
+    expect([sorted({ tags: ["work"] }), sorted({ tags: ["work", "X"] })]).toEqual(["ab", "a"]);
+    expect([sorted({ due: "overdue" }), sorted({ due: "today" }), sorted({ due: "week" }), sorted({ due: "none" })]).toEqual(["a", "cf", "cdf", ""]);
+    const property = (name: string, value = "") => sorted({ properties: [{ name, value }] });
+    expect([property("cost"), property("cost", "12"), property("area", "seoul"), property("empty"), property("toString"), property("cost", "1")]).toEqual(["ab", "a", "a", "", "", ""]);
+  });
+
+  it("sorts, with what has no value last in both directions", () => {
+    add("a", { properties: { n: -5 }, priority: "high", dueAt: "2030-02-01" });
+    add("b", { properties: { n: 3 }, priority: "low", dueAt: "2030-01-31T23:00:00.000Z" });
+    add("c", { properties: { n: 0.25 }, status: "done" });
+    add("d");
+    const by = (field: NonNullable<RecordViewSpec["sort"]>["field"], direction: 1 | -1 = 1) => show({ sort: { field, direction } }).join("");
+    expect([by("property:n"), by("property:n", -1), by("title", -1)]).toEqual(["acbd", "bcad", "dcba"]);
+    expect(by("priority")[0] + by("priority").at(-1)).toBe("ba");
+    expect(by("dueAt", -1).slice(2).split("").sort().join("")).toBe("cd");
+    expect(by("status").at(-1)).toBe("c");
+    expect(show({})).toEqual(["d", "c", "b", "a"]);
+  });
+
+  it("keeps a view with a name, also after a restart", () => {
+    let views = new SavedViews(db);
+    const spec: RecordViewSpec = { ...DEFAULT_VIEW, mode: "Board", tags: ["work"], due: "week", sort: { field: "property:cost", direction: -1 }, group: "priority", properties: [{ name: "area", value: "" }] };
+    const { id } = views.create(" Work week ", spec, true);
+    views.create("Other", { mode: "Gallery" });
+    db.close();
+    db = new OneDb({ workspaceDir: dir });
+    views = new SavedViews(db);
+    expect(views.list()).toEqual([{ id, name: "Work week", pinned: true, view: spec }, expect.objectContaining({ name: "Other", pinned: false, view: { ...DEFAULT_VIEW, mode: "Gallery" } })]);
+    expect(views.update(id, { name: "Week", pinned: false, view: { ...spec, text: "x" } })).toEqual({ id, name: "Week", pinned: false, view: { ...spec, text: "x" } });
+    expect(() => views.update(id, { name: "Other", pinned: true })).toThrow(/already/);
+    expect(() => views.create(" ", spec)).toThrow(/name/);
+    expect(views.list()[0]).toMatchObject({ name: "Week", pinned: false });
+    expect([views.update("gone", { name: "x" }), views.remove("gone"), views.remove(id)]).toEqual([null, false, true]);
+    db.sqlite.exec(`UPDATE saved_views SET view = '{"mode":"Hologram"}'`);
+    expect(views.list()).toEqual([]);
+  });
+
+  it.each([
+    [null], [[]], ["x"], [{ mode: "x" }], [{ extra: 1 }], [{ tags: "a" }], [{ tags: [" "] }], [{ sort: "title" }], [{ sort: { field: "body", direction: 1 } }], [{ sort: { field: "title", direction: 0 } }],
+    [{ properties: [null] }], [{ properties: [{ name: "" }] }], [{ bookmarked: "yes" }], [{ text: "x".repeat(201) }], [{ due: "tomorrow" }],
+  ])("refuses %j", (value) => {
+    expect(() => parseView(value)).toThrow(TypeError);
+  });
+});
