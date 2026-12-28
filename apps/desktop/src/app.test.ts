@@ -381,6 +381,30 @@ describe('desktop workflow preservation', () => {
     expect(screen.getByText('MCP Connection Config').closest('details')?.open).toBe(false)
   })
 
+  it('checks an external MCP server and shows its tools without calling any', async () => {
+    const check = vi.spyOn(api, 'checkMcp').mockResolvedValue({ check: {
+      ok: true, endpoint: 'http://127.0.0.1:47821/mcp', latencyMs: 12, protocolVersion: '2025-06-18',
+      server: { name: 'Grok Bot VM', version: '1.2.0' }, capabilities: { tools: {} },
+      tools: [{ name: 'vm_health', description: 'Check the VM' }],
+    } })
+    render(h(ConnectionsView, { data: fixture(), refresh }))
+    expect(screen.getByRole('heading', { name: 'Check an MCP server' })).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('MCP server URL'), { target: { value: ' /mcp-check ' } })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Check connection' })) })
+    expect(check).toHaveBeenCalledWith('/mcp-check')
+    expect(screen.getByText('Connected')).toBeTruthy()
+    expect(screen.getByText(/Server: Grok Bot VM 1\.2\.0/)).toBeTruthy()
+    expect(screen.getByText(/Latency: 12 ms/)).toBeTruthy()
+    const details = screen.getByText('Tools: 1').closest('details')!
+    expect(details.open).toBe(false)
+    expect(within(details).getByText('vm_health')).toBeTruthy()
+    check.mockResolvedValue({ check: { ok: false, endpoint: 'http://127.0.0.1:9/mcp', latencyMs: 3, error: 'Could not reach the server.' } })
+    fireEvent.change(screen.getByLabelText('MCP server URL'), { target: { value: 'http://127.0.0.1:9/mcp' } })
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Check connection' })) })
+    expect(screen.getByText('Unreachable')).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toBe('Could not reach the server.')
+  })
+
   it('keeps the security test and exclusion editor functional with a closed audit log', async () => {
     const testGate = vi.spyOn(api, 'testGate').mockResolvedValue({ allowed: false, reason: 'Untrusted source', provenance: 'web', action: 'send_message', target: 'team-chat', checkedAt: '' })
     const save = vi.spyOn(api, 'saveRules').mockResolvedValue({ exclusionRules: fixture().exclusionRules })

@@ -636,5 +636,18 @@ export const ko = {
   "Workspace directory": "작업 공간 폴더",
   "Your day, at a glance": "한눈에 보는 하루",
   "Your scheduled routines will appear here.": "예약된 루틴이 여기에 표시됩니다.",
-  "{step} of {steps}": "{steps}단계 중 {step}단계"
+  "{step} of {steps}": "{steps}단계 중 {step}단계",
+  "Check an MCP server": "MCP 서버 확인",
+  "Sends only the MCP handshake to the endpoint. No tool is called and nothing is stored.": "주소에 MCP 연결 확인만 보냅니다. 도구를 실행하지 않고 아무것도 저장하지 않습니다.",
+  "MCP server URL": "MCP 서버 URL",
+  "Check connection": "연결 확인",
+  "Unreachable": "연결 불가",
+  "Server: {name}": "서버: {name}",
+  "Protocol: {version}": "프로토콜: {version}",
+  "Latency: {ms} ms": "응답 시간: {ms} ms",
+  "Capabilities: {names}": "기능: {names}",
+  "Tools: {count}": "도구: {count}개",
+  "The server lists no tools.": "서버가 제공하는 도구가 없습니다.",
+  "Could not reach the server.": "서버에 연결하지 못했습니다.",
+  "The server lists more tools than are shown.": "서버가 표시한 것보다 많은 도구를 제공합니다."
 } satisfies Record<MessageKey, string>

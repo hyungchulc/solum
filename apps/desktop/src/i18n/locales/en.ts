@@ -634,6 +634,19 @@ export const en = {
   "Workspace directory": "Workspace directory",
   "Your day, at a glance": "Your day, at a glance",
   "Your scheduled routines will appear here.": "Your scheduled routines will appear here.",
-  "{step} of {steps}": "{step} of {steps}"
+  "{step} of {steps}": "{step} of {steps}",
+  "Check an MCP server": "Check an MCP server",
+  "Sends only the MCP handshake to the endpoint. No tool is called and nothing is stored.": "Sends only the MCP handshake to the endpoint. No tool is called and nothing is stored.",
+  "MCP server URL": "MCP server URL",
+  "Check connection": "Check connection",
+  "Unreachable": "Unreachable",
+  "Server: {name}": "Server: {name}",
+  "Protocol: {version}": "Protocol: {version}",
+  "Latency: {ms} ms": "Latency: {ms} ms",
+  "Capabilities: {names}": "Capabilities: {names}",
+  "Tools: {count}": "Tools: {count}",
+  "The server lists no tools.": "The server lists no tools.",
+  "Could not reach the server.": "Could not reach the server.",
+  "The server lists more tools than are shown.": "The server lists more tools than are shown."
 } as const
 export type MessageKey = keyof typeof en
