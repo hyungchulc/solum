@@ -62,6 +62,42 @@ describe("server basics", () => {
     expect(data.grokBotMcpConfig.mcpServers.solum.url).toBe(`http://127.0.0.1:${ctx.port}/mcp`);
   });
 
+  it("starts a program for a GET only when the request says so itself, and refuses other websites without an Origin", async () => {
+    const bin = path.join(workspaceDir, "fixture-bin"), started = path.join(workspaceDir, "started");
+    await mkdir(bin);
+    await writeFile(path.join(bin, "codex"), `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(started)}, "x");`, { mode: 0o755 });
+    vi.stubEnv("PATH", bin);
+    // `fetch` does not let a program set these headers.
+    const get = (route: string, headers: http.OutgoingHttpHeaders) => new Promise((resolve, reject) => {
+      http.get({ host: "127.0.0.1", port: ctx.port, path: route, headers }, (res) => {
+        res.resume();
+        resolve(res.statusCode);
+      }).on("error", reject);
+    });
+    const starts = async () => (await readFile(started, "utf8").catch(() => "")).length;
+    const signIn = "/api/models/codex/sign-in", asked = { "X-Solum-Request": "1" };
+    try {
+      // A picture, a link or a no-cors request has no Origin. The browser tells where it comes from.
+      for (const site of ["cross-site", "same-site"]) {
+        expect(await get("/health", { "Sec-Fetch-Site": site })).toBe(403);
+        expect(await get(signIn, { "Sec-Fetch-Site": site, ...asked })).toBe(403);
+      }
+      // Its own page, an address typed by the user, and the app, for which the server is another site.
+      for (const headers of [{ "Sec-Fetch-Site": "same-origin" }, { "Sec-Fetch-Site": "none" }, { "Sec-Fetch-Site": "cross-site", Origin: "tauri://localhost" }, {}]) {
+        expect(await get("/health", headers)).toBe(200);
+        // An old browser tells nothing at all, like a script.
+        expect(await get(signIn, headers)).toBe(403);
+      }
+      expect(await get(signIn, { Origin: "https://evil.example", ...asked })).toBe(403);
+      expect((await call("OPTIONS", signIn, undefined, { Origin: "https://evil.example" })).status).toBe(403);
+      expect((await call("OPTIONS", signIn, undefined, { Origin: "tauri://localhost" })).headers.get("access-control-allow-headers")).toContain("X-Solum-Request");
+      expect(await starts()).toBe(0);
+      expect(await get(signIn, { "Sec-Fetch-Site": "cross-site", Origin: "tauri://localhost", ...asked })).toBe(200);
+      expect(await get(signIn, asked)).toBe(200);
+      expect(await starts()).toBe(2);
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it("allows the app and its own page, and rejects other websites and hosts", async () => {
     const app = await call("GET", "/health", undefined, { Origin: "tauri://localhost" });
     expect(app.headers.get("access-control-allow-origin")).toBe("tauri://localhost");
@@ -84,19 +120,6 @@ describe("server basics", () => {
       expect(res.headers.get("access-control-allow-origin")).toBeNull();
       expect(ctx.db.listRecords()).toHaveLength(before);
     }
-    // A picture, a link or a no-cors request has no Origin. The browser tells where it comes from.
-    const get = (site: string, Origin?: string) => new Promise((resolve, reject) => {
-      http.get({ host: "127.0.0.1", port: ctx.port, path: "/api/models/codex/sign-in", headers: { "Sec-Fetch-Site": site, ...(Origin && { Origin }) } }, (res) => {
-        res.resume();
-        resolve(res.statusCode);
-      }).on("error", reject);
-    });
-    for (const site of ["cross-site", "same-site"]) expect(await get(site)).toBe(403);
-    // Its own page, an address typed by the user, and the app, for which the server is another site.
-    expect(await get("same-origin")).toBe(200);
-    expect(await get("none")).toBe(200);
-    expect(await get("cross-site", "tauri://localhost")).toBe(200);
-
     const status = await new Promise((resolve, reject) => {
       http.get({ host: "127.0.0.1", port: ctx.port, path: "/health", headers: { Host: "evil.example" } }, (res) => {
         res.resume();
@@ -837,7 +860,7 @@ describe("models", () => {
       routing: { task: "quick_lookup", skipped: [{ model: "not-installed", reason: "It is not available." }] },
     });
     expect((await call("POST", "/api/chat", { message: "Hi", modelId: "not-installed" })).status).toBe(502);
-    expect((await call("GET", "/api/models/solum-local/sign-in")).status).toBe(404);
+    expect((await call("GET", "/api/models/solum-local/sign-in", undefined, { "X-Solum-Request": "1" })).status).toBe(404);
     const { totals, calls, daily, budget } = await ok("GET", "/api/usage?days=7");
     expect(daily).toEqual([{ date: expect.stringMatching(/^\d{4}-\d\d-\d\d$/), ...totals[0] }]);
     expect(budget).toMatchObject({ limitUsd: 0, spentUsd: 0, warning: false, usedUp: false });
