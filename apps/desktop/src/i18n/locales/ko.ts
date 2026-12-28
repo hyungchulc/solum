@@ -1180,4 +1180,6 @@ export const ko = {
   "This is the shortcut of the timeline. Choose another one.": "타임라인 단축키와 같습니다. 다른 단축키를 고르세요.",
   "The due date must be a day, such as 2026-12-31.": "마감일은 2026-12-31처럼 날짜로 입력하세요.",
   "Solum has another workspace open now, so nothing was saved there.": "Solum이 이제 다른 작업 공간을 열고 있어서 그곳에는 아무것도 저장하지 않았습니다.",
+  "Opens quick capture from any app.": "어떤 앱에서든 빠른 캡처를 엽니다.",
+  "Checking whether the global shortcut is available…": "전역 단축키를 사용할 수 있는지 확인 중…",
 } satisfies Record<MessageKey, string>

@@ -1178,5 +1178,7 @@ export const en = {
   "This is the shortcut of the timeline. Choose another one.": "This is the shortcut of the timeline. Choose another one.",
   "The due date must be a day, such as 2026-12-31.": "The due date must be a day, such as 2026-12-31.",
   "Solum has another workspace open now, so nothing was saved there.": "Solum has another workspace open now, so nothing was saved there.",
+  "Opens quick capture from any app.": "Opens quick capture from any app.",
+  "Checking whether the global shortcut is available…": "Checking whether the global shortcut is available…",
 } as const
 export type MessageKey = keyof typeof en

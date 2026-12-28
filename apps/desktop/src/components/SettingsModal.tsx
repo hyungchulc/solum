@@ -7,6 +7,7 @@ import { initializeI18n, LOCALES, SUPPORTED_LOCALES, useI18n, type MessageKey } 
 import { said } from '../i18n/said'
 import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
 import { ShortcutRecorder } from './ShortcutRecorder'
+import type { NativeCaptureStatus } from '../nativeQuickCapture'
 import { StoragePanel } from './StoragePanel'
 import { DoctorPanel } from './DoctorPanel'
 import { isNativeNoticeAvailable, nativeNotices } from '../nativeNotices'
@@ -97,8 +98,8 @@ function NativeNoticeSetting() {
 }
 type Option = { value: string; label: string }
 
-export function SettingsModal({ data, initialTab = 'general', close, onSettings, onData = async () => {} }: {
-  data: Bootstrap; initialTab?: SettingsSection; close: () => void; onSettings: (settings: SolumSettings) => void
+export function SettingsModal({ data, nativeCaptureStatus='fallback', initialTab = 'general', close, onSettings, onData = async () => {} }: {
+  data: Bootstrap; initialTab?: SettingsSection; nativeCaptureStatus?: NativeCaptureStatus; close: () => void; onSettings: (settings: SolumSettings) => void
   /** Records were removed. */
   onData?: () => Promise<void>
 }) {
@@ -181,7 +182,7 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings,
         </Group>
         <Group title={t('Shortcuts')}>
           {field('general', 'globalShortcut', 'Global shortcut')}
-          <Row label={t('Quick capture shortcut')} id="settings-general-quickCaptureShortcut" hint={t('Opens a small window for a note or a task, while Solum is in front.')}>
+          <Row label={t('Quick capture shortcut')} id="settings-general-quickCaptureShortcut" hint={t(nativeCaptureStatus==='active'?'Opens quick capture from any app.':nativeCaptureStatus==='checking'?'Checking whether the global shortcut is available…':'Opens a small window for a note or a task, while Solum is in front.')}>
             <ShortcutRecorder id="settings-general-quickCaptureShortcut" label={t('Quick capture shortcut')} value={settings.general.quickCaptureShortcut} disabled={busy}
               onSave={shortcut => change('general', 'quickCaptureShortcut', shortcut)}/>
           </Row>

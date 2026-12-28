@@ -16,7 +16,8 @@ import { OnboardingModal } from './components/OnboardingModal'
 import { SettingsModal, settingsTabFromUrl, syncSettingsPresentation } from './components/SettingsModal'
 import { CommandPalette, type PaletteActions, type PaletteMode } from './components/CommandPalette'
 import { isApplePlatform, isImeEvent, paletteShortcut } from './commandPalette'
-import { QuickCapture } from './components/QuickCapture'
+import { QuickCapture, quickCaptures } from './components/QuickCapture'
+import { isNativeQuickCapture, nativeQuickCapture, type NativeCaptureStatus } from './nativeQuickCapture'
 import { formatShortcut, matchesShortcut } from '../../../packages/core/src/shortcuts/shortcuts'
 import type { OneDbIntent } from './components/OneDbView'
 import { formatCurrency, useI18n, type MessageKey } from './i18n'
@@ -69,6 +70,8 @@ export default function App() {
   const paletteNow = useRef<PaletteMode>(undefined)
   /** How often quick capture was asked for since it was closed. The keyboard handler reads the ref. */
   const [capture,setCapture] = useState(0)
+  const [nativeCaptureStatus,setNativeCaptureStatus] = useState<NativeCaptureStatus>(isNativeQuickCapture() ? 'checking' : 'fallback')
+  const nativeOpening=useRef(false)
   const captureNow = useRef(0)
   const theme = useTheme()
   const latest = useRef(0)
@@ -150,11 +153,25 @@ export default function App() {
       if(event.code==='KeyS') {event.preventDefault();setSidebarOpen(value=>!value)}
       if(event.code==='KeyI') {event.preventDefault();setInspectorOpen(value=>!value)}
     }
+    const nativeFallback=()=>setCapture(++captureNow.current)
     window.addEventListener('keydown',onKey)
-    return ()=>window.removeEventListener('keydown',onKey)
+    window.addEventListener('solum:quick-capture-fallback',nativeFallback)
+    return ()=>{window.removeEventListener('keydown',onKey);window.removeEventListener('solum:quick-capture-fallback',nativeFallback)}
   },[])
 
-  const openCapture = () => setCapture(++captureNow.current)
+  const quickCaptureShortcut=data?.settings.general.quickCaptureShortcut
+  useEffect(()=>{
+    if(!isNativeQuickCapture()||!quickCaptureShortcut)return
+    void nativeQuickCapture.register(quickCaptureShortcut,setNativeCaptureStatus)
+  },[quickCaptureShortcut])
+  const openCapture = () => {
+    const local=quickCaptures.get(workspace.current)
+    // If a native-open failure left a local draft, finish it here before trying another webview.
+    if(!isNativeQuickCapture()||captureNow.current||local.text||local.tags||local.dueDate||local.saving){setCapture(++captureNow.current);return}
+    if(nativeOpening.current)return
+    nativeOpening.current=true
+    void nativeQuickCapture.open().catch(()=>setCapture(++captureNow.current)).finally(()=>{nativeOpening.current=false})
+  }
   const closeCapture = () => { captureNow.current = 0;setCapture(0) }
   function openPalette(mode: PaletteMode) {
     setCommandError('')
@@ -332,7 +349,7 @@ export default function App() {
         </aside>
       </div>
     </div>
-    {settingsTab && <SettingsModal data={data} initialTab={settingsTab} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh}/>}
+    {settingsTab && <SettingsModal data={data} nativeCaptureStatus={nativeCaptureStatus} initialTab={settingsTab} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh}/>}
     {palette && <CommandPalette data={data} running={running} mode={palette} dark={theme.resolved==='dark'} actions={paletteActions} close={closePalette}/>}
     {capture>0 && <QuickCapture key={data.workspaceDir} workspace={data.workspaceDir} shortcut={data.settings.general.quickCaptureShortcut} asked={capture} close={closeCapture} onSaved={()=>void refresh()}
       onFailed={problem=>{

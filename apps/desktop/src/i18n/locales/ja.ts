@@ -1180,4 +1180,6 @@ export const ja = {
   "This is the shortcut of the timeline. Choose another one.": "タイムラインのショートカットと同じです。別のものを選んでください。",
   "The due date must be a day, such as 2026-12-31.": "期限は 2026-12-31 のような日付で指定してください。",
   "Solum has another workspace open now, so nothing was saved there.": "Solum は今、別のワークスペースを開いているため、そこには何も保存しませんでした。",
+  "Opens quick capture from any app.": "どのアプリからでもクイックキャプチャを開きます。",
+  "Checking whether the global shortcut is available…": "グローバルショートカットが利用できるか確認中…",
 } satisfies Record<MessageKey, string>
