@@ -11,18 +11,20 @@ import type { ExclusionRules, RepriseMigrationReport } from "../types.js";
 export interface RepriseMigrationOptions {
   sourcePath: string;
   db: OneDb;
+  /** Read again for every capture, because a large import takes a while. */
   rules: ExclusionRules;
   /** Leaves out captures from before this time, which the next cleanup would remove again. */
   notBefore?: Date;
   /** Identifies the destination memory, so switching adapters does not suppress native refreshes. */
   memoryIndexKey?: string;
+  /** Resolves to false when it wrote no page, so that a later import can still do it. */
   onMemoryIndex?: (entry: {
     title: string;
     content: string;
     appName?: string;
     capturedAt: string;
     nativeMoment?: { recordId: string; previousPageHash?: string; copiedPageHashes?: string[] };
-  }) => Promise<void | { pageHash: string }>;
+  }) => Promise<void | false | { pageHash: string }>;
 }
 
 interface CaptureItem {
@@ -329,7 +331,7 @@ async function importItem(
   const priorIndexes = (record.properties.nativeMemoryIndexes ?? {}) as NativeIndexState;
   const indexed = priorIndexes[indexKey];
   if (native ? indexed?.sourceHash === incomingHash : record.properties.memoryIndexed === true) return;
-  let indexResult: void | { pageHash: string };
+  let indexResult: void | false | { pageHash: string };
   try {
     indexResult = await onMemoryIndex({
       title: native ? title : record.title,
@@ -344,6 +346,7 @@ async function importItem(
     report.errors.push(`${item.source}: imported, but memory indexing failed: ${message(error)}`);
     return;
   }
+  if (indexResult === false) return;
   const latest = db.getRecord(id);
   // A newer concurrent import must not be marked indexed by an older callback.
   if (latest && (!native || latest.properties.repriseSourceHash === incomingHash)) {

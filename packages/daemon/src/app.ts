@@ -584,11 +584,13 @@ async function migrateReprise({ ctx, body }: RouteCall) {
     migrateRepriseExport({
       sourcePath,
       db: ctx.db,
-      rules: exclusionRules(ctx.db),
+      // The user can change this and the setting below during a large import. Both count from the next capture on.
+      get rules() { return exclusionRules(ctx.db); },
       notBefore: keepDays ? new Date(Date.now() - keepDays * 86_400_000) : undefined,
       memoryIndexKey: createHash("sha256").update(adapter.kind + "\0" + adapter.rootDir).digest("hex"),
       // Without it, captures are only records. An import after switching it on adds the pages that are missing.
       onMemoryIndex: !autoIndexCaptures ? undefined : async ({ title, content, appName, capturedAt, nativeMoment }) => {
+        if (!getSettings(ctx.db).memory.autoIndexCaptures) return false;
         const heading = title.replace(/\s+/g, " ");
         const entry = {
           path: `05-daily/reprise/${nativeMoment?.recordId ?? capturedAt.replace(/[:.]/g, "-")}.md`,

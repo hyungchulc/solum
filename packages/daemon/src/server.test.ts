@@ -461,6 +461,25 @@ describe("security and Reprise", () => {
     expect(await pages()).toHaveLength(1);
   });
 
+  it("obeys privacy settings that change during an import", async () => {
+    const capture = (app_name: string, text: string) => JSON.stringify({ app_name, window_title: app_name, ocr_text: text });
+    const sampleJsonl = [capture("Notes", "firstheron"), capture("Notes", "secondheron"), capture("Diary", "thirdheron")].join("\n");
+    const adapter = ctx.memoryHub.active;
+    const write = adapter.importEntries.bind(adapter);
+    const spy = vi.spyOn(adapter, "importEntries").mockImplementationOnce(async (...args) => {
+      const result = await write(...args);
+      await ok("PATCH", "/api/settings", { memory: { autoIndexCaptures: false }, privacy: { excludeApps: ["Diary"] } });
+      return result;
+    });
+    const run = async () => (await ok("POST", "/api/reprise/migrate", { sampleJsonl })).report;
+    expect(await run()).toMatchObject({ imported: 2, indexedInMemory: 1, filteredByExcludeApps: 1, errors: [] });
+    expect((await ok("GET", "/api/memory/search?q=secondheron")).hits).toEqual([]);
+    spy.mockRestore();
+    await ok("PATCH", "/api/settings", { memory: { autoIndexCaptures: true } });
+    expect(await run()).toMatchObject({ imported: 0, indexedInMemory: 1, errors: [] });
+    expect((await ok("GET", "/api/memory/search?q=secondheron")).hits).toHaveLength(1);
+  });
+
   it("toggles the capture preference", async () => {
     const { status } = await ok("POST", "/api/reprise/toggle", { enabled: true });
     expect(status).toMatchObject({ enabled: true, capturing: false });
