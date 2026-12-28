@@ -7,8 +7,9 @@ import {
   answerChat, answerFromRecords, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   checkSignIn, Conversations,
   detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
-  getDefaultChannelAdapters, getSettings, Harness, isDashboardRequest, isPluginKind, MemoryHub, migrateRepriseExport, MODEL_TASKS, ModelError,
-  moveOldSettings, OneDb, readManifest, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings, resolveModels,
+  getDefaultChannelAdapters, getSettings, Harness, isDashboardRequest, isPluginKind, MemoryHub, migrateRepriseExport, MODEL_TASKS,
+  ModelError, moveOldSettings, Notices, OneDb, readManifest, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
+  resolveModels,
   SchedulerEngine, SETTINGS_SECTIONS, settingsToExclusionRules, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS,
   updateSettings, UsageLog, validateSettingsPatch, VectorIndex, type AnswerMessage, type AttachmentMeta, type EarlierMessage, type ExclusionRules,
   type ExecutionGateRequest,
@@ -263,6 +264,15 @@ function usage({ ctx, query }: RouteCall) {
     days, totals: log.totals(since, today), daily: log.daily(since, today), budget: budgetStatus(ctx.db, today),
     calls: log.list(optCount(query, "limit") ?? 50),
   };
+}
+
+/** Marks the ones that the user has seen, and answers with how things are then. */
+async function seeNotices({ ctx, body }: RouteCall) {
+  const ids = optStrings(body, "ids");
+  if (!ids) throw new InputError("ids must be a list.");
+  const notices = new Notices(ctx.db, ctx.memoryHub);
+  await notices.markSeen(ids);
+  return notices.list();
 }
 
 function harnessState({ ctx }: RouteCall) {
@@ -913,6 +923,8 @@ const ROUTES: Route[] = [
   route("POST", "/api/scheduler/:id/schedule", scheduleJob),
   route("POST", "/api/scheduler/:id/run", runJob),
   route("GET", "/api/usage", usage),
+  route("GET", "/api/notices", ({ ctx }) => new Notices(ctx.db, ctx.memoryHub).list()),
+  route("POST", "/api/notices/seen", seeNotices),
   route("GET", "/api/harness", harnessState),
   route("PUT", "/api/harness", saveHarness),
   route("GET", "/api/harness/versions", harnessVersions),

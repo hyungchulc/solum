@@ -351,6 +351,8 @@ export interface SolumSettings {
     globalShortcut: string;
     quickCaptureShortcut: string;
     language: LanguagePreference;
+    /** A small message in the app when something new needs the user. The bell counts them either way. */
+    noticePopups: boolean;
   };
   appearance: {
     theme: ThemePreference; accent: AccentPreference; density: DensityMode;
@@ -378,6 +380,8 @@ export interface SolumSettings {
     enabled: boolean;
     /** Such as Asia/Seoul. Empty means the zone of this computer. */
     timeZone: string;
+    /** A memory eval with a lower score than this is a notice. 0 means none is. */
+    evalAlertPct: number;
   };
   privacy: {
     gateStrictness: GateStrictness; flagSuspiciousDirectives: boolean; auditAllDecisions: boolean;
