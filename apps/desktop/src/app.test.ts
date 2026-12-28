@@ -610,6 +610,33 @@ describe('redesign regression cases', () => {
     expect((await screen.findByText('Score details')).closest('details')!.textContent).toContain('This memory ranks its pages itself.Total: 12.5')
   })
 
+  it('lists what the memory dates in the days of the setting, newest first, once it is opened', async () => {
+    vi.useFakeTimers({ now: new Date(2026, 11, 28, 12), toFake: ['Date'] })
+    try {
+      const entry = (date: string, title: string) => ({ date, title, path: `05-daily/${title}.md`, layer: 'daily' as const, excerpt: `<b>${title}</b>` })
+      const timeline = vi.spyOn(api, 'memoryTimeline').mockImplementation(async () => [entry('2026-12-26', 'old'), ...Array.from({ length: 50 }, (_, i) => entry('2026-12-27', `n${i}`)), entry('2026-12-28', 'new')])
+      const data = fixture(); data.settings.memory.timelineWindowDays = 3
+      const { rerender } = render(h(MemoryView, { data, refresh }))
+      const details = screen.getByText('Timeline of the last 3 days').closest('details')!
+      expect(timeline).not.toHaveBeenCalled()
+      details.open = true
+      expect(await screen.findByText('new')).toBeTruthy()
+      expect(timeline).toHaveBeenCalledExactlyOnceWith('2026-12-26', '2026-12-28', expect.any(AbortSignal))
+      const days = () => within(details).getAllByRole('heading', { level: 3 }).map(day => day.textContent)
+      expect(days()).toEqual(['Dec 28, 2026', 'Dec 27, 2026'])
+      expect(screen.getByText('<b>new</b>')).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'Show more' })); expect(days()).toEqual(['Dec 28, 2026', 'Dec 27, 2026', 'Dec 26, 2026'])
+      // A page has changed. It stays open and shows how things are now.
+      timeline.mockResolvedValue([])
+      const changed = structuredClone(data); changed.memoryStatuses[0].currentRevision = 'later'
+      rerender(h(MemoryView, { data: changed, refresh }))
+      expect(await screen.findByText('No page has a date from these days.')).toBeTruthy()
+      timeline.mockRejectedValue(new Error('The folder is away.')); changed.settings.memory.timelineWindowDays = 7
+      rerender(h(MemoryView, { data: structuredClone(changed), refresh }))
+      expect((await screen.findByRole('alert')).textContent).toBe('The folder is away.')
+    } finally { vi.useRealTimers() }
+  })
+
   it('requires a record destination for the upload bar and uploads to that record', async () => {
     const upload = vi.spyOn(api, 'upload').mockResolvedValue({ attachment: { id: 'file-1', name: 'notes.txt', kind: 'file', mimeType: 'text/plain', sizeBytes: 5, relativePath: 'files/notes.txt', uploadedAt: '' } })
     const { container } = render(h(OneDbView, { data: fixture(), refresh, setSavedId: () => {} }))

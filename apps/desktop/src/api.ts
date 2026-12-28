@@ -1,6 +1,6 @@
 import type {
   AgentServiceInfo, AttachmentMeta, ChannelAdapterInfo, ExclusionRules, ExecutionGateDecision,
-  LiveDashboardSpec, MemoryAdapterStatus, MemoryProposal, MemorySearchHit, MemorySystemKind,
+  LiveDashboardSpec, MemoryAdapterStatus, MemoryProposal, MemorySearchHit, MemorySystemKind, MemoryTimelineEntry,
   ModelProviderInfo, OneDbRecord, ExecutionGateRequest, RepriseMigrationReport,
   SolumSettings, SettingsPatch, SettingsSection, SchedulerJob, SchedulerRunRecord
 } from '../../../packages/core/src/types'
@@ -175,6 +175,9 @@ export const api = {
     post<{channel:ChannelAdapterInfo}>('channels/'+channel,{...login,chat,people,names}),
   switchChannel:(channel:ChannelAdapterInfo['id'],enabled:boolean) => request<{channel:ChannelAdapterInfo}>('channels/'+channel,'PATCH',{enabled}),
   disconnectChannel:(channel:ChannelAdapterInfo['id']) => request<{disconnected:string}>('channels/'+channel,'DELETE'),
+  /** Both days are part of it. */
+  memoryTimeline: async (since:string,until:string,signal?:AbortSignal) =>
+    (await request<{entries:MemoryTimelineEntry[]}>(`memory/timeline?since=${since}&until=${until}`,'GET',undefined,signal)).entries,
   switchMemory:(kind:MemorySystemKind) => post<MemorySelection>('memory/switch',{kind}),
   connect:(kind:MemorySystemKind,dirPath:string) => post<MemorySelection>('memory/connect',{kind,dirPath}),
   /** Runs the code of the plugin. `reload` names one that was added before, and solumd refuses if it now comes from another folder. */

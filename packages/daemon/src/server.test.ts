@@ -836,7 +836,7 @@ describe("settings", () => {
     const before = await ok("GET", "/api/settings");
     for (const [patch, reason] of [
       [{ appearance: { theme: "dark", accent: "teal" } }, "appearance.accent must be one of"],
-      [{ appearance: { theme: "dark" }, memory: { timelineWindowDays: 3 } }, "memory.timelineWindowDays cannot be changed yet"],
+      [{ appearance: { theme: "dark" }, connections: { tailscaleBridgeEnabled: true } }, "connections.tailscaleBridgeEnabled cannot be changed yet"],
       [{ models: { claudeAuthMode: "oauth" } }, "Unknown setting"],
     ] as const) {
       expect(await call("PATCH", "/api/settings", patch)).toMatchObject({ status: 400, data: { error: expect.stringContaining(reason) } });
