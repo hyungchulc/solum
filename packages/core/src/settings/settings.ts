@@ -22,6 +22,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
   },
   memory: {
     activeSystem: "memory-forest", autoIndexCaptures: true, requireApprovalForUpperLayers: true, defaultSearchLimit: 20, timelineWindowDays: 30,
+    retrievalMode: "hybrid", keywordWeight: 60, vectorWeight: 40, hierarchyWeight: 20, rerank: true, embeddingModel: "",
   },
   connections: {
     mcpServerEnabled: true, mcpHttpEnabled: true, repriseCaptureEnabled: false, captureIntervalSec: 10,
@@ -47,7 +48,7 @@ export const SETTINGS_SECTIONS = Object.keys(DEFAULT_SOLUM_SETTINGS) as Settings
 export const STAGED_SETTINGS: ReadonlySet<string> = new Set([
   "general.launchAtLogin", "general.globalShortcut", "general.quickCaptureShortcut",
   "models.openaiAuthMode", "models.reasoningEffort",
-  "memory.autoIndexCaptures", "memory.requireApprovalForUpperLayers", "memory.defaultSearchLimit", "memory.timelineWindowDays",
+  "memory.autoIndexCaptures", "memory.requireApprovalForUpperLayers", "memory.timelineWindowDays",
   "connections.mcpServerEnabled", "connections.mcpHttpEnabled", "connections.tailscaleBridgeEnabled", "connections.enabledChannels",
   "scheduler.singleOwnerEnforcement", "scheduler.nightlyMaintenanceHour", "scheduler.runRetrievalEval",
   "scheduler.runAnswerEval",
@@ -66,6 +67,7 @@ const CHOICES: Record<string, readonly string[]> = {
   "appearance.accent": ["blue", "purple", "pink", "orange", "green", "graphite"],
   "appearance.density": ["compact", "comfortable", "spacious"],
   "models.routingMode": ["auto", "manual"],
+  "memory.retrievalMode": ["hybrid", "keyword", "vector", "hierarchy"],
   "models.openaiAuthMode": ["codex-cli", "chatgpt-oauth"],
   "models.reasoningEffort": ["low", "medium", "high"],
   "privacy.gateStrictness": ["strict", "standard"],
@@ -76,6 +78,9 @@ const CHOICES: Record<string, readonly string[]> = {
 const RANGES: Record<string, readonly [min: number, max: number]> = {
   "models.monthlyBudgetUsd": [0, 1_000_000],
   "memory.defaultSearchLimit": [1, 1000],
+  "memory.keywordWeight": [0, 100],
+  "memory.vectorWeight": [0, 100],
+  "memory.hierarchyWeight": [0, 100],
   "memory.timelineWindowDays": [1, 3650],
   "connections.captureIntervalSec": [1, 86_400],
   "scheduler.nightlyMaintenanceHour": [0, 23],

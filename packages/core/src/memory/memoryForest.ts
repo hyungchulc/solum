@@ -2,10 +2,11 @@ import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { excerptAround, queryTerms, rankPages, type SearchablePage } from "./ranking.js";
+import { retrieve } from "./retrieval.js";
 import { assertExecutionAllowed } from "../security/provenanceGate.js";
 import type {
   ExecutionGateDecision, MemoryAdapter, MemoryAdapterStatus, MemoryApproval, MemoryExportEntry, MemoryLayer,
-  MemoryProposal, MemorySearchHit, MemorySystemKind, MemoryTimelineEntry, ProvenanceTag,
+  MemoryHitScores, MemoryProposal, MemorySearchHit, MemorySystemKind, MemoryTimelineEntry, ProvenanceTag,
 } from "../types.js";
 
 const READ_AT_ONCE = 32;
@@ -198,11 +199,14 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     return { path, content, totalLines: lines.length, revision };
   }
 
-  async search(query: string, options: { limit?: number; layer?: MemoryLayer } = {}): Promise<MemorySearchHit[]> {
+  async search(query: string, options: Parameters<MemoryAdapter["search"]>[1] = {}): Promise<MemorySearchHit[]> {
+    const { retrieval } = options;
     const limit = Math.max(0, options.limit ?? 20);
     // Asked before reading, because a memory can be large.
     if (!limit || !queryTerms(query).length) return [];
-    const paths = (await this.pages()).filter((path) => !options.layer || this.checkPage(path) === options.layer);
+    const wanted = (path: string) => !options.layer || this.checkPage(path) === options.layer;
+    // Links lead across layers, and vectors are kept for all pages, so then the layer is applied at the end.
+    const paths = retrieval ? await this.pages() : (await this.pages()).filter(wanted);
     const pages: (SearchablePage & { layer: MemoryLayer })[] = [];
     for (let i = 0; i < paths.length; i += READ_AT_ONCE) {
       const batch = paths.slice(i, i + READ_AT_ONCE);
@@ -211,10 +215,13 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
         if (content !== null) pages.push({ path, layer: this.checkPage(path), content, title: titleOf(path, content) });
       }
     }
-    return rankPages(query, pages, limit).map(({ page, score, line, at }) => {
+    const found: { page: typeof pages[number]; score: number; line: number; at: number; passage?: string; scores?: MemoryHitScores }[] = retrieval
+      ? (await retrieve(query, pages, retrieval, options.layer ? Infinity : limit)).filter(({ page }) => wanted(page.path)).slice(0, limit)
+      : rankPages(query, pages, limit);
+    return found.map(({ page, score, line, at, passage, scores }) => {
       const text = page.content.normalize("NFC").split(/\r?\n/)[line]!;
       return { path: page.path, title: page.title, layer: page.layer, line: line + 1,
-        excerpt: excerptAround(text, at), score, system: this.kind };
+        excerpt: passage?.trim() ?? excerptAround(text, at), score, ...(scores && { scores }), system: this.kind };
     });
   }
 

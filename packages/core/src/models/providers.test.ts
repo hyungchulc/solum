@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { generateAssistantReply } from "./modelRouter.js";
-import { askModel, detectAvailableModels } from "./providers.js";
+import { askModel, embedOnDevice, detectAvailableModels } from "./providers.js";
 
 let dir: string;
 
@@ -51,6 +51,30 @@ async function withOllama(reply: (path: string, body: any) => unknown, work: () 
     server.close();
   }
 }
+
+describe("embedOnDevice", () => {
+  it("asks Ollama on this computer, and refuses every other place before sending a text", async () => {
+    const seen: string[] = [];
+    const models = [{ name: "small:latest" }, { name: "far:latest", remote_host: "https://ollama.com" }];
+    await withOllama((path, body) => {
+      seen.push(path);
+      return path === "/api/tags" ? { models } : { embeddings: body.input.map((text: string) => [text.length]) };
+    }, async () => {
+      expect(await embedOnDevice("small", ["a", "abc"])).toEqual([[1], [3]]);
+      expect(seen).toEqual(["/api/tags", "/api/embed"]);
+      await expect(embedOnDevice("far", ["a"])).rejects.toThrow("not on this computer");
+      await expect(embedOnDevice("other", ["a"])).rejects.toThrow("ollama pull other");
+      vi.stubEnv("OLLAMA_HOST", "gpu.lan");
+      await expect(embedOnDevice("small", ["a"])).rejects.toThrow("not on this computer");
+      expect(seen).toHaveLength(4);
+    });
+    vi.stubEnv("OLLAMA_HOST", "127.0.0.1:9");
+    await expect(embedOnDevice("small", ["a"])).rejects.toThrow("not running");
+    await withOllama((path) => (path === "/api/tags" ? { models } : { error: "this model does not support embeddings" }), async () => {
+      await expect(embedOnDevice("small", ["a"])).rejects.toThrow("does not support embeddings");
+    });
+  });
+});
 
 describe("askModel", () => {
   it("runs Claude without tools, in an empty folder that is removed afterwards", async () => {

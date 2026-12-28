@@ -441,6 +441,27 @@ describe("settings", () => {
     }
   });
 
+  it("searches the way the settings say, for the user and agents alike", async () => {
+    vi.stubEnv("OLLAMA_HOST", "127.0.0.1:9");
+    try {
+      for (const [name, text] of [["a", "The heron flies"], ["b", "A heron stands"], ["c", "A heron sleeps"]]) {
+        await ok("POST", "/api/memory/propose", { path: `05-daily/${name}.md`, layer: "daily", content: `# ${name}\n${text}` });
+      }
+      expect((await ok("GET", "/api/memory/search?q=heron")).hits[0].scores).toEqual({ keyword: 1, hierarchy: 0, rerank: 1 });
+      await ok("PATCH", "/api/settings", { memory: { defaultSearchLimit: 2, retrievalMode: "vector", rerank: false, embeddingModel: "bge-m3" } });
+      const agent = (await handleMcpRequest({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {
+        name: "memory_search", arguments: { query: "heron" },
+      } }, ctx, "stdio") as { result: { structuredContent: { hits: { scores: object }[] } } }).result.structuredContent.hits;
+      expect(agent.map(({ scores }) => scores)).toEqual([{ keyword: 1 }, { keyword: expect.any(Number) }]);
+      expect((await ok("GET", "/api/memory/status")).vectors).toMatchObject({ model: "bge-m3", ready: 0, problem: expect.stringContaining("not running") });
+      for (const memory of [{ keywordWeight: 101 }, { retrievalMode: "magic" }]) expect((await call("PATCH", "/api/settings", { memory })).status).toBe(400);
+      await ok("POST", "/api/settings/reset", { section: "memory" });
+      expect((await ok("GET", "/api/memory/status")).vectors).toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("adds, follows and removes a memory plugin, for the user alone", async () => {
     const dirPath = await mkdtemp(path.join(os.tmpdir(), "solum-plugin-"));
     const example = path.resolve(import.meta.dirname, "../../../examples/memory-plugin");
