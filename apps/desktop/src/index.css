@@ -217,6 +217,13 @@
   .toolbar-heading h1 { font: 600 13.5px/18px var(--font-sans); letter-spacing: -0.016em; }
   .toolbar-heading span { font: var(--type-caption); color: var(--label-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .toolbar-actions { display: flex; align-items: center; gap: 6px; }
+  .notices { position: relative; }
+  .notice-count { position: absolute; top: -2px; inset-inline-end: -4px; min-width: 15px; padding: 0 4px; border-radius: 99px; background: var(--accent); color: var(--accent-contrast); font-size: 10px; line-height: 15px; text-align: center; font-variant-numeric: tabular-nums; }
+  .notice-panel { position: absolute; z-index: 40; top: calc(100% + 8px); inset-inline-end: 0; width: min(380px, calc(100vw - 24px)); max-height: min(520px, 75vh); overflow-y: auto; padding: 14px; background: var(--bg-elevated); border: 1px solid var(--separator); border-radius: 12px; box-shadow: 0 12px 32px rgb(0 0 0 / 0.18); }
+  .notice-panel li { padding: 12px 0; border-top: 1px solid var(--separator); }
+  .notice-panel ul { margin-top: 12px; }
+  .notice-panel li[data-seen="true"] { color: var(--label-secondary); }
+  .notice-popup { position: fixed; z-index: 40; bottom: 20px; inset-inline-end: 20px; width: min(420px, calc(100vw - 40px)); display: flex; align-items: center; gap: 10px; padding: 12px 14px; background: var(--bg-elevated); border: 1px solid var(--separator); border-radius: 12px; box-shadow: 0 12px 32px rgb(0 0 0 / 0.18); }
   .toolbar-divider { height: 15px; width: 1px; background: var(--separator); }
 
   /* Clean right Inspector (Notion Calendar / Cursor style) */

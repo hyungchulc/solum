@@ -859,6 +859,22 @@ describe("chats", () => {
   });
 });
 
+describe("notices", () => {
+  it("lists what an agent proposed until the user has decided, and what the user has seen", async () => {
+    await ctx.memoryHub.proposeWrite({
+      path: "02-ltm/notice.md", layer: "ltm", mode: "replace", content: "x", baseRevision: (await ctx.memoryHub.status()).currentRevision,
+      authorModel: "claude", provenance: "agent_service", evidenceRefs: [],
+    });
+    const mine = (list: { title?: string }[]) => list.filter(({ title }) => title === "02-ltm/notice.md");
+    const [notice] = mine((await ok("GET", "/api/notices")).notices) as { id: string }[];
+    expect(notice).toMatchObject({ kind: "proposal", author: "claude", seen: false });
+    expect((await call("POST", "/api/notices/seen", {})).status).toBe(400);
+    expect(mine((await ok("POST", "/api/notices/seen", { ids: [notice!.id] })).notices)).toMatchObject([{ seen: true }]);
+    await ok("POST", "/api/memory/reject", { proposalId: notice!.id.split(":").at(-1) });
+    expect(mine((await ok("GET", "/api/notices")).notices)).toEqual([]);
+  });
+});
+
 describe("harness", () => {
   it("saves, previews and restores the user's rules", async () => {
     const { version } = await ok("PUT", "/api/harness", { scope: "global", text: "Call me John." });

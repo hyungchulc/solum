@@ -8,7 +8,7 @@ import type { ExclusionRules, SettingsPatch, SettingsSection, SolumSettings } fr
 export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
   general: {
     launchAtLogin: false, defaultLandingView: "Home", globalShortcut: "CommandOrControl+Shift+Space",
-    quickCaptureShortcut: "CommandOrControl+Shift+C", language: "system",
+    quickCaptureShortcut: "CommandOrControl+Shift+C", language: "system", noticePopups: true,
   },
   appearance: {
     theme: "system", accent: "blue", density: "comfortable", sidebarDefaultOpen: true, inspectorDefaultOpen: true, reducedMotion: false,
@@ -28,7 +28,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     mcpServerEnabled: true, mcpHttpEnabled: true, repriseCaptureEnabled: false, captureIntervalSec: 10,
     tailscaleBridgeEnabled: false,
   },
-  scheduler: { enabled: true, timeZone: "" },
+  scheduler: { enabled: true, timeZone: "", evalAlertPct: 0 },
   privacy: {
     gateStrictness: "strict", flagSuspiciousDirectives: true, auditAllDecisions: true,
     excludeApps: DEFAULT_EXCLUSION_RULES.excludeApps,
@@ -83,6 +83,7 @@ export const SETTING_RANGES: Record<string, readonly [min: number, max: number]>
   "connections.captureIntervalSec": [1, 86_400],
   "usage.quotaWarningThresholdPct": [1, 100],
   "usage.resetDayOfMonth": [1, 31],
+  "scheduler.evalAlertPct": [0, 100],
   "advanced.daemonPort": [1, 65_535],
   "advanced.dataRetentionDays": [0, 36_500],
   "advanced.trashRetentionDays": [0, 36_500],
