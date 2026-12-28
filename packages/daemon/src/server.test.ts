@@ -3,6 +3,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { updateSettings } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { handleMcpRequest } from "./mcp.js";
@@ -383,6 +384,34 @@ describe("settings", () => {
     expect(ctx.memoryHub.activeKind).toBe("memory-forest");
     await ok("POST", "/api/settings/reset");
     expect(ctx.repriseCapture.status()).toMatchObject({ enabled: false, config: { intervalSeconds: 10 } });
+  });
+
+  it("follows what another process on the workspace changed, over HTTP and MCP", async () => {
+    const other = await createSolumContext({ workspaceDir, port: 0 });
+    const dirPath = await mkdtemp(path.join(os.tmpdir(), "solum-wiki-"));
+    const inOther = async (name: string, args = {}) => ((await handleMcpRequest(
+      { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, other, "stdio",
+    )) as { result: { structuredContent: any } }).result.structuredContent;
+    try {
+      await ok("PATCH", "/api/settings", { memory: { activeSystem: "llm-wiki" }, connections: { captureIntervalSec: 33 } });
+      await inOther("settings_get");
+      expect(other.memoryHub.activeKind).toBe("llm-wiki");
+      expect(other.repriseCapture.status()).toMatchObject({ enabled: false, config: { intervalSeconds: 33 } });
+
+      // A connected folder has to follow too. Otherwise the other process would write to the built-in one.
+      await ok("POST", "/api/memory/connect", { kind: "llm-wiki", dirPath });
+      await inOther("memory_search", { query: "heron" });
+      expect(other.memoryHub.rootDir).toBe(dirPath);
+
+      updateSettings(other.db, { memory: { activeSystem: "memory-forest" }, connections: { captureIntervalSec: 44 } });
+      expect(await ok("GET", "/api/bootstrap")).toMatchObject({
+        activeMemorySystem: "memory-forest", settings: { memory: { activeSystem: "memory-forest" } },
+        repriseStatus: { config: { intervalSeconds: 44 } },
+      });
+    } finally {
+      other.db.close();
+      await rm(dirPath, { recursive: true, force: true });
+    }
   });
 
   it("agrees with the older ways to change the same things", async () => {

@@ -14,7 +14,10 @@ server.on("error", (error) => {
 server.listen(port, "127.0.0.1", () => {
   console.log(`Solum daemon listening on http://127.0.0.1:${ctx.port}`);
   // Only after the port is ours, so a second daemon that fails to start runs nothing.
-  stopScheduler = startScheduler(ctx.scheduler, ctx.memoryHub);
+  stopScheduler = startScheduler(ctx.scheduler, async () => {
+    await ctx.followSettings();
+    return ctx.memoryHub;
+  });
 });
 
 function shutdown() {
