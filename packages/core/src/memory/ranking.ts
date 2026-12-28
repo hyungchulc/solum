@@ -16,18 +16,27 @@ export interface RankedPage<P> {
 const RUNS = /[\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー]+|(?:(?![\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])[\p{L}\p{N}])+/gu;
 const SPACELESS = /^[\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
 
+/** Lowercase. The one letter that becomes longer, the Turkish İ, loses the extra dot, so it matches a plain i. */
+const lower = (text: string) => text.toLowerCase().replaceAll("\u0307", "");
+
 /**
  * Words, except that Korean, Chinese and Japanese text becomes overlapping pairs of characters. Korean attaches
  * particles to words (회의, 회의는, 회의에서) and the other two leave out spaces, so whole words would rarely match.
+ * `at` is a position in the NFC text, before lowercasing.
  */
-function* terms(text: string): Generator<{ term: string; at: number }> {
-  for (const { 0: run, index } of text.normalize("NFC").toLowerCase().matchAll(RUNS)) {
+export function* terms(text: string): Generator<{ term: string; at: number }> {
+  for (const { 0: run, index } of text.normalize("NFC").matchAll(RUNS)) {
     const chars = SPACELESS.test(run) ? [...run] : [];
     if (chars.length < 2) {
-      yield { term: run, at: index };
+      yield { term: lower(run), at: index };
       continue;
     }
-    for (let i = 0; i + 1 < chars.length; i++) yield { term: chars[i]! + chars[i + 1]!, at: index + i };
+    let at = index;
+    for (let i = 0; i + 1 < chars.length; i++) {
+      yield { term: chars[i]! + chars[i + 1]!, at };
+      // Rare characters take up two positions.
+      at += chars[i]!.length;
+    }
   }
 }
 
@@ -40,15 +49,21 @@ const FILLER = new Set((
 
 /** The words of a query that name its subject, or all of them when there are no others. */
 function subject(query: string): string {
-  const words = query.normalize("NFC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const words = (query.normalize("NFC").match(/[\p{L}\p{N}]+/gu) ?? []).map(lower);
   const telling = words.filter((word) => !FILLER.has(word));
   return (telling.length ? telling : words).join(" ");
 }
 
+/** The terms that a page has to match, without repeats. */
+export const queryTerms = (query: string) => [...new Set([...terms(subject(query))].map(({ term }) => term))];
+
+/** Whether a word may also stand for longer words that begin with it. Short Latin words would match too much. */
+export const matchesPrefix = (word: string) => word.length >= 3 || SPACELESS.test(word);
+
 /** A word also counts, for less, where it begins a longer one: "plan" finds "planning". */
 function strength(query: string, term: string): number {
   if (term === query) return 1;
-  return (query.length >= 3 || SPACELESS.test(query)) && term.startsWith(query) ? 0.5 : 0;
+  return matchesPrefix(query) && term.startsWith(query) ? 0.5 : 0;
 }
 
 // The usual BM25 constants: how fast repeats stop counting, and how much long pages are held back.
@@ -58,7 +73,7 @@ const TITLE_WEIGHT = 3;
 
 /** Ranks pages by BM25, so a rare word counts for more than a common one. Pages without a match are left out. */
 export function rankPages<P extends SearchablePage>(query: string, pages: readonly P[], limit = Infinity): RankedPage<P>[] {
-  const wanted = [...new Set([...terms(subject(query))].map(({ term }) => term))];
+  const wanted = queryTerms(query);
   if (!wanted.length || !pages.length) return [];
 
   // The same words come back on every page, so each one is compared with the query once.
@@ -104,6 +119,12 @@ export function rankPages<P extends SearchablePage>(query: string, pages: readon
     .sort((a, b) => b.score - a.score || (a.page.path < b.page.path ? -1 : 1))
     .slice(0, limit)
     .map((ranked) => ({ ...ranked, ...bestLine(ranked.page.content, matches, rarity) }));
+}
+
+/** The text around a match, without half a character at either end. */
+export function excerptAround(line: string, at: number): string {
+  const start = Math.max(0, at - 80);
+  return line.slice(start, start + 280).replace(/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/g, "").trim();
 }
 
 function bestLine(content: string, matches: (term: string) => number[] | null, rarity: number[]) {
