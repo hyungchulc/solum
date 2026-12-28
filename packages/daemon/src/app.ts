@@ -570,13 +570,13 @@ function connectedChannel({ ctx, params }: RouteCall) {
   return id;
 }
 
-function switchChannel(call: RouteCall) {
+async function switchChannel(call: RouteCall) {
   const { ctx, body } = call;
   const id = connectedChannel(call);
   const on = optBoolean(body, "enabled");
   if (on === undefined) throw new InputError("enabled must be true or false.");
   authorizeUserAction(ctx, "settings_change", `switch the chat of ${id} ${on ? "on" : "off"}`);
-  ctx.channels.setEnabled(id, on);
+  await ctx.channels.setEnabled(id, on);
   return { channel: channelStatus(ctx).find((channel) => channel.id === id) };
 }
 

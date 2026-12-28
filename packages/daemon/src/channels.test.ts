@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -24,7 +24,8 @@ class FakeBlueBubbles {
   requests: string[] = [];
   sendStatus = 200;
   onSend = () => {};
-  onPeople = () => {};
+  onPeople = async () => {};
+  password = PASSWORD;
   readonly server = http.createServer(async (req, res) => {
     let raw = "";
     for await (const chunk of req) raw += chunk;
@@ -32,8 +33,8 @@ class FakeBlueBubbles {
     const url = new URL(req.url!, "http://x");
     const reply = (status: number, data?: unknown) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify({ status, data })); };
     this.requests.push(url.pathname);
-    if (url.searchParams.get("password") !== PASSWORD) return reply(401);
-    if (body.guid) this.onPeople();
+    if (url.searchParams.get("password") !== this.password) return reply(401);
+    if (body.guid) await this.onPeople();
     if (url.pathname === "/api/v1/chat/query") return reply(200, this.chats.filter(({ guid }) => !body.guid || guid === body.guid));
     if (url.pathname === "/api/v1/message/query") {
       const args = Object.assign({}, ...(body.where ?? []).map((item: { args: object }) => item.args));
@@ -92,8 +93,7 @@ const login = () => ({ url: mac.url, password: PASSWORD });
 const connect = (extra: object = {}) => call("POST", "/api/channels/imessage", { ...login(), chat: CHAT, people: [OWNER], ...extra });
 const channel = async () => (await call("GET", "/api/bootstrap")).data.channels.find(({ id }: { id: string }) => id === "imessage");
 const enable = (enabled: boolean) => call("PATCH", "/api/channels/imessage", { enabled });
-/** So that times differ by more than the clock shows. */
-const later = () => new Promise((resolve) => setTimeout(resolve, 5));
+const passwords = () => readdir(path.join(workspaceDir, "credentials"));
 const check = (signal = new AbortController().signal) => ctx.channels.run(signal);
 
 describe("iMessage", () => {
@@ -109,9 +109,10 @@ describe("iMessage", () => {
     expect((await connect({ people: [] })).status).toBe(400);
     expect((await connect({ chat: "iMessage;+;chat1" })).data.error).toContain("have changed");
     expect(await connect()).toMatchObject({ status: 200, data: { channel: { configured: true, enabled: true, chat: { name: OWNER, people: [OWNER], names: [] } } } });
-    const file = path.join(workspaceDir, "credentials.json");
-    expect((await stat(file)).mode & 0o777).toBe(0o600);
-    expect(await readFile(file, "utf8")).toContain(PASSWORD);
+    const [name] = await passwords();
+    expect((await stat(path.join(workspaceDir, "credentials"))).mode & 0o777).toBe(0o700);
+    expect((await stat(path.join(workspaceDir, "credentials", name!))).mode & 0o777).toBe(0o600);
+    expect(await readFile(path.join(workspaceDir, "credentials", name!), "utf8")).toBe(PASSWORD);
     for (const route of ["/api/bootstrap", "/api/settings", "/api/security"]) expect(JSON.stringify((await call("GET", route)).data)).not.toContain(PASSWORD);
     expect(ctx.db.sqlite.prepare("SELECT value FROM settings").all().some(({ value }) => String(value).includes(PASSWORD))).toBe(false);
   });
@@ -249,10 +250,9 @@ describe("iMessage", () => {
   it("answers nothing that was written while it was off or after it was disconnected", async () => {
     await connect();
     expect((await enable(false)).data.channel).toMatchObject({ configured: true, enabled: false });
-    mac.write("While off", { dateCreated: Date.now() });
+    mac.write("While off");
     await check();
     expect(mac.sent).toEqual([]);
-    await later();
     expect((await enable(true)).data.channel).toMatchObject({ enabled: true });
     await check();
     expect(mac.sent).toEqual([]);
@@ -264,7 +264,7 @@ describe("iMessage", () => {
     mac.write("After");
     await check();
     expect(mac.sent).toHaveLength(1);
-    expect(await readFile(path.join(workspaceDir, "credentials.json"), "utf8")).toBe("{}");
+    expect(await passwords()).toEqual([]);
   });
 
   it("drops an answer when the user switches the chat off meanwhile, and lets only one Solum answer", async () => {
@@ -275,7 +275,7 @@ describe("iMessage", () => {
       const other = await createSolumContext({ workspaceDir, port: 0 });
       await other.channels.run(new AbortController().signal);
       other.db.close();
-      ctx.channels.setEnabled("imessage", false);
+      await ctx.channels.setEnabled("imessage", false);
       return search(...args);
     });
     await check();
@@ -286,19 +286,17 @@ describe("iMessage", () => {
     await connect();
     // Off and on again between two checks.
     await enable(false);
-    mac.write("While off", { dateCreated: Date.now() });
-    await later();
+    mac.write("While off");
     await enable(true);
     await check();
     expect(mac.sent).toEqual([]);
     // Off and on again while a model answers, from another process on the workspace.
-    mac.write("Before the pause", { dateCreated: Date.now() });
-    await later();
+    mac.write("Before the pause");
     const search = ctx.memoryHub.search.bind(ctx.memoryHub);
     vi.spyOn(ctx.memoryHub, "search").mockImplementationOnce(async (...args) => {
       const other = await createSolumContext({ workspaceDir, port: 0 });
-      other.channels.setEnabled("imessage", false);
-      other.channels.setEnabled("imessage", true);
+      await other.channels.setEnabled("imessage", false);
+      await other.channels.setEnabled("imessage", true);
       other.db.close();
       return search(...args);
     });
@@ -307,16 +305,102 @@ describe("iMessage", () => {
     expect(mac.sent).toEqual([]);
     // The same while Solum asks who is in the chat, so no model is asked.
     const asked = vi.spyOn(ctx.memoryHub, "search");
-    mac.write("Another one", { dateCreated: Date.now() });
-    await later();
-    mac.onPeople = () => { mac.onPeople = () => {}; ctx.channels.setEnabled("imessage", false); ctx.channels.setEnabled("imessage", true); };
+    mac.write("Another one");
+    mac.onPeople = async () => { mac.onPeople = async () => {}; await enable(false); await enable(true); };
     await check();
     expect(asked).not.toHaveBeenCalled();
     // Switching on what is on changes nothing.
-    mac.write("After", { dateCreated: Date.now() });
+    mac.write("After");
     await enable(true);
     await check();
     expect(mac.sent).toHaveLength(1);
+  });
+
+  it("goes by the time only for what arrives late, and leaves out what it cannot tell", async () => {
+    await connect();
+    const { since } = ctx.db.sqlite.prepare("SELECT since FROM channel_connections").get() as { since: number };
+    mac.write("Sent before", { dateCreated: since - 1 });
+    mac.write("Sent in the same millisecond", { dateCreated: since });
+    await check();
+    expect(mac.sent).toEqual([]);
+    mac.write("Sent after", { dateCreated: since + 1 });
+    await check();
+    expect(mac.sent).toHaveLength(1);
+  });
+
+  it("stays off when BlueBubbles cannot say where to go on", async () => {
+    await connect();
+    await enable(false);
+    const { port } = mac.server.address() as { port: number };
+    await close(mac.server);
+    expect((await enable(true)).status).toBe(502);
+    expect((await channel()).enabled).toBe(false);
+    await new Promise<void>((resolve) => mac.server.listen(port, "127.0.0.1", resolve));
+    expect((await enable(true)).status).toBe(200);
+  });
+
+  it("keeps each password with its own connection, across two Solums and failures", async () => {
+    await connect();
+    const [first] = await passwords();
+    const other = await createSolumContext({ workspaceDir, port: 0 });
+    const run = (context: SolumContext) => context.channels.run(new AbortController().signal);
+    try {
+      // Another process connects again, to a server with another password. This one goes on with that.
+      mac.password = "second password";
+      await other.channels.connect("imessage", { url: mac.url, password: mac.password }, CHAT, [OWNER]);
+      const [second] = await passwords();
+      expect(await passwords()).toEqual([second]);
+      expect(second).not.toBe(first);
+      mac.write("One");
+      await run(ctx);
+      expect(mac.sent).toHaveLength(1);
+
+      // The new connection cannot be stored. The one before stays as it was, with its password.
+      ctx.db.sqlite.exec("CREATE TRIGGER full BEFORE INSERT ON channel_connections BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+      await expect(ctx.channels.connect("imessage", { url: mac.url, password: mac.password }, CHAT, [OWNER])).rejects.toThrow("disk full");
+      ctx.db.sqlite.exec("DROP TRIGGER full");
+      expect(await passwords()).toEqual([second]);
+      mac.write("Two");
+      await run(other);
+      expect(mac.sent).toHaveLength(2);
+
+      // Disconnected and connected again elsewhere while a check here is under way.
+      mac.write("Three");
+      mac.onPeople = async () => {
+        mac.onPeople = async () => {};
+        other.channels.disconnect("imessage");
+        await other.channels.connect("imessage", { url: mac.url, password: mac.password }, CHAT, [OWNER]);
+      };
+      await run(ctx);
+      expect(mac.sent).toHaveLength(2);
+      expect(await passwords()).toHaveLength(1);
+      mac.write("Four");
+      await run(ctx);
+      expect(mac.sent).toHaveLength(3);
+
+      // Without its password, nothing is asked or sent.
+      const [last] = await passwords();
+      await rm(path.join(workspaceDir, "credentials", last!));
+      const asked = mac.requests.length;
+      mac.write("Five");
+      await run(ctx);
+      expect(mac.requests).toHaveLength(asked);
+      expect((await channel()).problem).toContain("saved password is gone");
+    } finally {
+      other.db.close();
+    }
+  });
+
+  it("removes passwords that a stop in the middle left behind, but none that is new or in use", async () => {
+    await connect();
+    const [used] = await passwords();
+    const file = (name: string) => path.join(workspaceDir, "credentials", name);
+    await writeFile(file("left"), "x");
+    await writeFile(file("new"), "x");
+    const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    await Promise.all([utimes(file("left"), old, old), utimes(file(used!), old, old)]);
+    ctx.channels.removeUnusedPasswords();
+    expect((await passwords()).sort()).toEqual([used, "new"].sort());
   });
 
   it("answers only what the bridge shows to be an iMessage", async () => {

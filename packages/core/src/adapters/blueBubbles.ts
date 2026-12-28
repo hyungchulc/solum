@@ -86,8 +86,9 @@ export class BlueBubbles implements ChannelConnector {
   }
 
   async start(): Promise<string> {
-    const [last] = await this.list<Message>("message/query", { limit: 1, sort: "DESC" });
-    return String(last?.originalROWID ?? 0);
+    // The server sorts by date only, and a message that arrived late has an old one.
+    const newest = await this.list<Message>("message/query", { limit: PAGE, sort: "DESC" });
+    return String(Math.max(0, ...newest.map(({ originalROWID }) => originalROWID ?? 0)));
   }
 
   async receive(chatId: string, cursor: string, since: number, signal?: AbortSignal): Promise<{ messages: ChannelMessage[]; cursor: string }> {

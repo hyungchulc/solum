@@ -11,6 +11,8 @@ export type ChannelId = ChannelAdapterInfo["id"];
 
 /** One chat that the user connected. */
 interface Connection {
+  /** The same for as long as the chat stays connected. Its password is saved under this. */
+  id: string;
   /** New each time the user connects the chat or switches it on or off. What began under an earlier one is dropped. */
   consent: string;
   enabled: boolean;
@@ -77,7 +79,7 @@ export class ChannelRuntime {
   private connection(id: ChannelId): Connection | null {
     const row = this.db.sqlite.prepare("SELECT * FROM channel_connections WHERE channel = ?").get(id);
     return row ? {
-      consent: row.consent as string, enabled: row.enabled === 1, since: row.since as number, cursor: row.cursor as string, url: row.url as string,
+      id: row.id as string, consent: row.consent as string, enabled: row.enabled === 1, since: row.since as number, cursor: row.cursor as string, url: row.url as string,
       chat: JSON.parse(row.chat as string) as ChannelChat, names: JSON.parse(row.names as string) as string[],
     } : null;
   }
@@ -111,27 +113,61 @@ export class ChannelRuntime {
       throw new ChannelError("The people in this chat have changed. Look at it again before you connect it.", true);
     }
     const cursor = await connector.start();
-    this.credentials.set(`channel.${id}`, login.password);
-    this.db.sqlite.prepare(`INSERT OR REPLACE INTO channel_connections (channel, consent, enabled, since, cursor, url, chat, names)
-      VALUES (?, ?, 1, ?, ?, ?, ?, ?)`).run(id, randomUUID(), this.now(), cursor, url, JSON.stringify(chat), JSON.stringify(names));
+    const connection = randomUUID();
+    // The password is there before anyone can see the connection, and the old one stays until the new connection is in place.
+    this.credentials.add(connection, login.password);
+    let old: Connection | null;
+    try {
+      old = this.db.transaction(() => {
+        const before = this.connection(id);
+        this.db.sqlite.prepare(`INSERT OR REPLACE INTO channel_connections (channel, id, consent, enabled, since, cursor, url, chat, names)
+          VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?)`)
+          .run(id, connection, randomUUID(), this.now(), cursor, url, JSON.stringify(chat), JSON.stringify(names));
+        return before;
+      });
+    } catch (error) {
+      this.credentials.delete(connection);
+      throw error;
+    }
+    if (old) this.credentials.delete(old.id);
     this.problems.delete(id);
   }
 
+  /** The password that belongs to exactly this connection. */
+  private connector(id: ChannelId, connection: Connection): ChannelConnector {
+    const password = this.credentials.get(connection.id);
+    if (password === undefined) throw new ChannelError("The saved password is gone. Connect this chat again.");
+    return this.open(id, { url: connection.url, password });
+  }
+
   disconnect(id: ChannelId) {
-    this.db.transaction(() => {
+    const old = this.db.transaction(() => {
+      const before = this.connection(id);
       this.db.sqlite.prepare("DELETE FROM channel_connections WHERE channel = ?").run(id);
       this.db.sqlite.prepare("DELETE FROM channel_messages WHERE channel = ?").run(id);
+      return before;
     });
-    this.credentials.delete(`channel.${id}`);
+    if (old) this.credentials.delete(old.id);
     this.problems.delete(id);
     this.checked.delete(id);
   }
 
-  /** One statement, so that another process never sees a switch without its new consent. */
-  setEnabled(id: ChannelId, on: boolean) {
-    this.db.sqlite.prepare("UPDATE channel_connections SET enabled = ?, consent = ?, since = ? WHERE channel = ? AND enabled <> ?")
-      .run(Number(on), randomUUID(), this.now(), id, Number(on));
+  /**
+   * A switch and its new consent are one statement, so no other process sees one without the other. Switching on first asks the
+   * service for its newest message. So what arrived during the pause is left out whatever the clocks say, and a service that
+   * cannot be reached stays off.
+   */
+  async setEnabled(id: ChannelId, on: boolean) {
+    const connection = this.connection(id);
+    if (!connection || connection.enabled === on) return;
+    const cursor = on ? await this.connector(id, connection).start() : connection.cursor;
+    this.db.sqlite.prepare("UPDATE channel_connections SET enabled = ?, consent = ?, since = ?, cursor = ? WHERE channel = ? AND consent = ?")
+      .run(Number(on), randomUUID(), this.now(), cursor, id, connection.consent);
     this.problems.delete(id);
+  }
+
+  removeUnusedPasswords() {
+    this.credentials.removeUnused(this.db.sqlite.prepare("SELECT id FROM channel_connections").all().map(({ id }) => id as string));
   }
 
   /** Answers what is new in every connected chat. */
@@ -156,17 +192,23 @@ export class ChannelRuntime {
   }
 
   private async check(id: ChannelId, signal: AbortSignal) {
-    const connection = this.connection(id)!;
-    const password = this.credentials.get(`channel.${id}`);
-    if (password === undefined) throw new ChannelError("The saved password is gone. Connect this chat again.");
-    const connector = this.open(id, { url: connection.url, password });
+    const connection = this.connection(id);
+    if (!connection) return;
+    let connector: ChannelConnector;
+    try {
+      connector = this.connector(id, connection);
+    } catch (error) {
+      // Another process has just replaced or removed this connection.
+      if (!this.isCurrent(id, connection)) return;
+      throw error;
+    }
     const since = Math.max(connection.since, this.now() - TOO_OLD_MS);
     const { messages, cursor } = await connector.receive(connection.chat.id, connection.cursor, since, signal);
     let failed: ChannelError | undefined;
     for (const message of messages) {
       if (!this.isCurrent(id, connection)) return;
       const text = calledText(message.text, connection.names);
-      if (!text || message.sentAt < since) continue;
+      if (!text || message.sentAt <= since) continue;
       if (!connection.chat.people.some((address) => normal(address) === normal(message.sender))) continue;
       try {
         await this.reply(id, connection, connector, { ...message, text }, signal);
@@ -256,6 +298,7 @@ export function startChannels(runtime: ChannelRuntime, { intervalMs = 5_000 }: {
   };
   const timer = setInterval(check, intervalMs);
   timer.unref();
+  runtime.removeUnusedPasswords();
   check();
   return async () => {
     clearInterval(timer);

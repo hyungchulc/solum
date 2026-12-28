@@ -212,6 +212,7 @@ CREATE TABLE IF NOT EXISTS security_audit (
 );
 CREATE TABLE IF NOT EXISTS channel_connections (
   channel TEXT PRIMARY KEY,
+  id TEXT NOT NULL,
   consent TEXT NOT NULL,
   enabled INTEGER NOT NULL,
   since INTEGER NOT NULL,

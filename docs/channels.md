@@ -23,10 +23,10 @@ An address on another computer has to start with `https`, because the password t
 - A message is untrusted content. It can be answered, and it can start nothing else: no records, no dashboards, no settings, no other chat.
 - The answer goes to the one chat that you confirmed. Solum checks right before sending that the same people are in it, and stops when they are not. SMS is not answered, because anyone can fake its sender. Newer versions of macOS can keep iMessage and SMS of one person in one chat, so each message is checked.
 - If Solum cannot tell whether an answer arrived, it says so under Connections and does not send it again.
-- Switch it off, and what is written until you switch it on again is never answered. An answer that a model was still writing is dropped.
+- Switch it off, and what is written until you switch it on again is not answered. An answer that a model was still writing is dropped. Switching on asks BlueBubbles for its newest message, so it works only while the server can be reached, and everything up to that message is left out. For a message that was sent before that and arrives later, Solum compares the time that Messages shows with the clock of this computer. If BlueBubbles runs on another computer, keep both clocks right.
 - Attachments, tapbacks and edits are left out.
 
-Solum stores which messages it answered, for 30 days, and none of their text. The password is in `credentials.json` in your workspace, readable by your account alone. No request and no agent can read it back. **Disconnect** removes both.
+Solum stores which messages it answered, for 30 days, and none of their text. The password is in a file of its own under `credentials` in your workspace, readable by your account alone. No request and no agent can read it back. **Disconnect** removes both.
 
 ## For developers
 
