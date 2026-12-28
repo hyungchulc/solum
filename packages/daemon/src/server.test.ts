@@ -499,12 +499,16 @@ describe("a library of Reprise", () => {
   it("leaves no copy when solumd was stopped in the middle", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "solum-leftover-"));
     try {
-      await mkdir(path.join(dir, ".reprise-import-x"));
+      const own = "0b8f2b1e-6f0a-4d5e-9c1b-2a3d4e5f6a7b.sqlite", first = await createSolumContext({ workspaceDir: dir, port: 0 });
+      first.db.setSetting("reprise.importCopies", [own]);
+      first.db.close();
+      await mkdir(path.join(dir, ".reprise-import"), { mode: 0o700 });
+      await writeFile(path.join(dir, ".reprise-import", own), "x");
       // Another program on the same workspace may be reading while it runs.
       (await createSolumContext({ workspaceDir: dir, port: 0 })).db.close();
-      expect(await readdir(dir)).toContain(".reprise-import-x");
+      expect(await readdir(dir)).toContain(".reprise-import");
       (await createSolumContext({ workspaceDir: dir, port: 0, finishRestore: true })).db.close();
-      expect(await readdir(dir)).not.toContain(".reprise-import-x");
+      expect(await readdir(dir)).not.toContain(".reprise-import");
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

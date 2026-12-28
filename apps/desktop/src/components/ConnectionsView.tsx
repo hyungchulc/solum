@@ -91,12 +91,14 @@ export function ConnectionsView({data,refresh}:ViewProps) {
   function migrate(sample:boolean) {
     void run(sample?'sample':'import',async()=>{
       setReport(undefined)
+      // It is not kept any longer than the request, also when the import fails.
+      const key = sample ? '' : recoveryKey.trim()
+      if(!sample) setRecoveryKey('')
       const sampleJsonl = JSON.stringify({
         app_name:'Notes', window_title:'Sample Reprise capture',
         captured_at:new Date().toISOString(), ocr_text:'Project Orion · Review the launch checklist on Thursday.',
       })
-      setReport(await api.importReprise(sample?{sampleJsonl}:{sourcePath:path.trim(),...(recoveryKey.trim()&&{recoveryKey:recoveryKey.trim()})}))
-      if(!sample) setRecoveryKey('')
+      setReport(await api.importReprise(sample?{sampleJsonl}:{sourcePath:path.trim(),...(key&&{recoveryKey:key})}))
     })
   }
 

@@ -1537,4 +1537,5 @@ export const ja = {
   "Reprise 0.6 and later encrypt the library. Its recovery key is in the settings of Reprise, under Privacy. Quit Reprise first. Solum uses the key for this import only and does not store it. While it reads, a copy without encryption lies in your workspace, which only your account can open. It is removed afterwards.": "Reprise 0.6 以降ではライブラリが暗号化されています。復元キーは Reprise の設定の Privacy にあります。先に Reprise を終了してください。Solum はこのキーを今回の取り込みにだけ使い、保存しません。読み取りの間、暗号化されていないコピーがワークスペースに置かれます。開けるのは自分のアカウントだけで、終わると削除されます。",
   "Path of the Reprise folder, a SQLite database or a JSONL export": "Reprise フォルダ、SQLite データベース、または JSONL ファイルのパス",
   "This chat was changed or switched off meanwhile, so it was not switched on.": "その間にこのチャットが変更されたかオフにされたため、オンにしませんでした。",
+  "Solum needs {path} for the import, but something else is there. Move it away and try again.": "取り込みには {path} が必要ですが、別のものがあります。移動してから、もう一度お試しください。",
 } satisfies Record<MessageKey, string>

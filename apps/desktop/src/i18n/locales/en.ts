@@ -1535,5 +1535,6 @@ export const en = {
   "Reprise 0.6 and later encrypt the library. Its recovery key is in the settings of Reprise, under Privacy. Quit Reprise first. Solum uses the key for this import only and does not store it. While it reads, a copy without encryption lies in your workspace, which only your account can open. It is removed afterwards.": "Reprise 0.6 and later encrypt the library. Its recovery key is in the settings of Reprise, under Privacy. Quit Reprise first. Solum uses the key for this import only and does not store it. While it reads, a copy without encryption lies in your workspace, which only your account can open. It is removed afterwards.",
   "Path of the Reprise folder, a SQLite database or a JSONL export": "Path of the Reprise folder, a SQLite database or a JSONL export",
   "This chat was changed or switched off meanwhile, so it was not switched on.": "This chat was changed or switched off meanwhile, so it was not switched on.",
+  "Solum needs {path} for the import, but something else is there. Move it away and try again.": "Solum needs {path} for the import, but something else is there. Move it away and try again.",
 } as const
 export type MessageKey = keyof typeof en

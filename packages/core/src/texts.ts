@@ -273,6 +273,7 @@ export const ERROR_TEXTS = [
   "Reprise changed this library meanwhile. Quit Reprise and try again.",
   "A file of Reprise is damaged, or it was encrypted with another key.",
   "There is not enough free space for the rest of the pictures and recordings.",
+  "Solum needs {path} for the import, but something else is there. Move it away and try again.",
   "Request body is too large.",
   "Solum has another workspace open now, so nothing was saved there.",
   "Solum has another workspace open now, or a backup was restored in this one. Nothing was done. Refresh to see it.",
