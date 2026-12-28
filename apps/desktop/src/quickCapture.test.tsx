@@ -1,0 +1,238 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_SOLUM_SETTINGS, mergeSettings } from '../../../packages/core/src/settings/settings'
+import type { SolumSettings } from '../../../packages/core/src/types'
+import { api } from './api'
+import App from './App'
+import { quickCaptures } from './components/QuickCapture'
+import { SettingsModal } from './components/SettingsModal'
+import { initializeTheme } from './theme'
+import { initializeI18n } from './i18n'
+
+let stored: SolumSettings
+const fixture = () => ({
+  settings: structuredClone(stored), workspaceDir: '/workspace/solum', databaseRights: 'private', nextRuns: {}, schedulerTimeZone: 'UTC',
+  budget: { limitUsd: 0, spentUsd: 0, callsWithoutCost: 0, since: '2026-12-01T00:00:00Z', resetsAt: '2027-01-01T00:00:00Z', warning: false, usedUp: false },
+  models: [], savedViews: [], records: [], dashboards: [], evaluatedDashboards: [], activeMemorySystem: 'memory-forest', memoryStatuses: [], memoryProposals: [],
+  jobs: [], runs: [], overlaps: [], channels: [], agentServices: [], grokBotMcpConfig: { mcpServers: {} },
+  exclusionRules: { excludeApps: [], excludeNotifications: { apps: [], keywords: [] } }, audit: [],
+  repriseStatus: { enabled: false, capturing: false, stage: 'staged', platform: 'linux', platformSupported: true, nativeBackendAvailable: false, requiredPermissions: [], note: 'Staged', config: { enabled: false, captureScreen: true, captureAudio: false, intervalSeconds: 10 } },
+}) as unknown as Awaited<ReturnType<typeof api.bootstrap>>
+
+beforeEach(() => {
+  stored = structuredClone(DEFAULT_SOLUM_SETTINGS)
+  window.matchMedia = vi.fn(() => Object.assign(new EventTarget(), { matches: false })) as unknown as typeof window.matchMedia
+  HTMLDialogElement.prototype.showModal = function () { this.open = true }
+  HTMLDialogElement.prototype.close = function () { this.open = false }
+  localStorage.clear(); window.history.replaceState({}, '', '/')
+  act(() => { initializeTheme().syncFromSettings(stored.appearance); initializeI18n().syncFromSettings({ ...stored.general, language: 'en' }) })
+  vi.spyOn(api, 'bootstrap').mockImplementation(async () => fixture())
+  vi.spyOn(api, 'updateSettings').mockImplementation(async patch => { stored = mergeSettings(stored, patch); return { settings: structuredClone(stored) } })
+})
+afterEach(() => { cleanup(); quickCaptures.clear(); vi.restoreAllMocks() })
+
+const pressCapture = (init: KeyboardEventInit = {}) => fireEvent.keyDown(window, { key: 'C', code: 'KeyC', ctrlKey: true, shiftKey: true, ...init })
+const panel = () => screen.queryByRole('dialog', { name: 'Quick capture' })
+const text = () => screen.getByRole('textbox', { name: 'Note or task' }) as HTMLTextAreaElement
+const write = (value: string) => fireEvent.change(text(), { target: { value } })
+const button = (name: string) => within(panel()!).getByRole('button', { name })
+const openApp = async () => { render(<App/>); await screen.findByRole('heading', { name: 'Home' }) }
+const openCapture = async () => { await openApp(); pressCapture() }
+/** A save that is answered when the test says so. */
+const heldSave = () => {
+  const answers: ((what: 'ok' | Error) => void)[] = []
+  const create = vi.spyOn(api, 'create').mockImplementation(input => new Promise((resolve, reject) => {
+    answers.push(what => what === 'ok' ? resolve({ record: { ...input, id: 'r' } as never }) : reject(what))
+  }))
+  return { create, answer: (what: 'ok' | Error) => act(async () => answers.shift()!(what)) }
+}
+
+describe('quick capture', () => {
+  it('saves a task with its tags to the inbox and is ready for the next one', async () => {
+    const { create, answer } = heldSave()
+    await openCapture()
+    expect(document.activeElement).toBe(text())
+    fireEvent.click(screen.getByRole('radio', { name: 'Task' }))
+    write('Call Sam #work\nAbout the invoice')
+    fireEvent.change(screen.getByRole('textbox', { name: 'Tags' }), { target: { value: 'calls' } })
+    // Enter twice before anything is drawn again.
+    act(() => { fireEvent.keyDown(text(), { key: 'Enter' }); fireEvent.keyDown(text(), { key: 'Enter' }) })
+    expect(create).toHaveBeenCalledExactlyOnceWith({ type: 'task', title: 'Call Sam', body: 'About the invoice', status: 'inbox', tags: ['work', 'calls'], provenance: 'user_direct' }, '/workspace/solum')
+    expect(text().readOnly).toBe(true)
+    await answer('ok')
+    expect(within(panel()!).getByRole('status').textContent).toBe('Saved the task “Call Sam” in the inbox of One DB.')
+    expect(api.bootstrap).toHaveBeenCalledTimes(2)
+    pressCapture()
+    expect([text().value, document.activeElement === text(), screen.getByRole('radio', { name: 'Task' }).getAttribute('aria-checked')]).toEqual(['', true, 'true'])
+    fireEvent.keyDown(text(), { key: 'Enter' })
+    expect(screen.getByRole('alert').textContent).toBe('Write something first.')
+    expect(create).toHaveBeenCalledOnce()
+  })
+
+  it('opens by exactly its keys on this computer, and once for a key that is held down', async () => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')
+    stored.general.quickCaptureShortcut = 'Control+Alt+N'
+    await openApp()
+    const press = (init: KeyboardEventInit) => fireEvent.keyDown(window, { key: 'n', code: 'KeyN', altKey: true, ...init })
+    press({ metaKey: true }); press({ ctrlKey: true, shiftKey: true }); press({ ctrlKey: true, isComposing: true }); press({ ctrlKey: true, keyCode: 229 }); press({ ctrlKey: true, repeat: true })
+    expect(panel()).toBeNull()
+    press({ ctrlKey: true })
+    write('Mine')
+    for (let i = 0; i < 3; i++) press({ ctrlKey: true, repeat: true })
+    expect(text().value).toBe('Mine')
+  })
+
+  it('keeps what is written until it is saved or discarded', async () => {
+    await openCapture()
+    write('Mine')
+    // The shortcut again brings the focus back and nothing else.
+    button('Close').focus(); pressCapture()
+    expect([text().value, document.activeElement === text()]).toEqual(['Mine', true])
+    fireEvent.keyDown(text(), { key: 'Escape' })
+    expect(panel()).toBeNull()
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: /^Security/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Quick capture' }))
+    expect(text().value).toBe('Mine')
+    fireEvent.click(button('Discard'))
+    expect(text().value).toBe('')
+    expect(within(panel()!).queryByRole('button', { name: 'Discard' })).toBeNull()
+    fireEvent.click(button('Close')); pressCapture()
+    expect(text().value).toBe('')
+  })
+
+  it('keeps it inside its workspace', async () => {
+    await openCapture()
+    write('Only for A')
+    const change = async (dir: string) => {
+      vi.mocked(api.bootstrap).mockImplementation(async () => ({ ...fixture(), workspaceDir: dir }))
+      await act(async () => { window.dispatchEvent(new Event('focus')) })
+    }
+    await change('/workspace/b')
+    expect(text().value).toBe('')
+    expect(document.body.textContent).not.toContain('Only for A')
+    write('Only for B')
+    await change('/workspace/solum')
+    expect(text().value).toBe('Only for A')
+    await change('/workspace/b')
+    expect(text().value).toBe('Only for B')
+  })
+
+  it('saves nothing in another workspace that solumd has open by now, and shows that one', async () => {
+    await openCapture()
+    write('Only for A')
+    // solumd was started again elsewhere, and the app has not asked yet.
+    vi.mocked(api.bootstrap).mockImplementation(async () => ({ ...fixture(), workspaceDir: '/workspace/b' }))
+    const create = vi.spyOn(api, 'create').mockRejectedValue(Object.assign(new Error('Another workspace.'), { status: 409 }))
+    fireEvent.click(button('Save'))
+    await waitFor(() => expect(text().value).toBe(''))
+    expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ title: 'Only for A' }), '/workspace/solum')
+    expect(document.body.textContent).not.toContain('Only for A')
+    vi.mocked(api.bootstrap).mockImplementation(async () => fixture())
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    expect([text().value, text().readOnly, screen.getByRole('alert').textContent]).toEqual(['Only for A', false, 'Another workspace.'])
+  })
+
+  it('loses nothing when a save fails, also when it is closed by then', async () => {
+    const { create, answer } = heldSave()
+    await openCapture()
+    write('Mine')
+    fireEvent.click(button('Save'))
+    await answer(new Error('No space left.'))
+    expect(screen.getByRole('alert').textContent).toBe('No space left.')
+    expect([text().value, text().readOnly]).toEqual(['Mine', false])
+    fireEvent.click(button('Save'))
+    fireEvent.click(button('Close'))
+    pressCapture()
+    // Still under way.
+    expect([text().value, text().readOnly]).toEqual(['Mine', true])
+    fireEvent.click(button('Close'))
+    await answer(new Error('No space left.'))
+    expect(screen.getByRole('alert').textContent).toContain('What you wrote in quick capture is not saved. It is still there. No space left.')
+    pressCapture()
+    expect([text().value, text().readOnly]).toEqual(['Mine', false])
+    fireEvent.click(button('Save')); fireEvent.click(button('Close'))
+    await answer('ok')
+    pressCapture()
+    expect(text().value).toBe('')
+    expect(create).toHaveBeenCalledTimes(3)
+  })
+
+  it('does not save while Korean is being composed, and Shift+Enter starts a line', async () => {
+    const { create } = heldSave()
+    await openCapture()
+    write('한글')
+    fireEvent.keyDown(text(), { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(text(), { key: 'Enter', keyCode: 229 })
+    fireEvent.keyDown(text(), { key: 'Enter', shiftKey: true })
+    fireEvent.keyDown(text(), { key: 'Enter', repeat: true })
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it('reads the clipboard only when asked, adds to what is there by then, and drops an answer that comes too late', async () => {
+    const answers: ((clip: string) => void)[] = []
+    const readText = vi.fn(() => new Promise<string>(resolve => answers.push(resolve)))
+    Object.defineProperty(navigator, 'clipboard', { value: { readText }, configurable: true })
+    await openCapture()
+    expect(readText).not.toHaveBeenCalled()
+    fireEvent.click(button('Paste from the clipboard'))
+    write('Typed meanwhile')
+    await act(async () => answers[0]!('Clip'))
+    expect(text().value).toBe('Typed meanwhile\nClip')
+    for (const end of ['Discard', 'Close']) {
+      write('Mine')
+      fireEvent.click(button('Paste from the clipboard'))
+      fireEvent.click(button(end))
+      await act(async () => answers.at(-1)!('Late'))
+      if (!panel()) pressCapture()
+      expect(text().value).toBe(end === 'Close' ? 'Mine' : '')
+    }
+    readText.mockRejectedValueOnce(new Error('denied'))
+    fireEvent.click(button('Paste from the clipboard'))
+    expect((await screen.findByRole('alert')).textContent).toContain('Paste with the keyboard instead.')
+  })
+
+  it('is over Settings, and Escape closes only it', async () => {
+    await openApp()
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    pressCapture()
+    fireEvent.keyDown(text(), { key: 'Escape' })
+    expect(panel()).toBeNull()
+    expect(screen.getByRole('button', { name: /^Quick capture shortcut/ })).toBeTruthy()
+  })
+})
+
+describe('the shortcut in Settings', () => {
+  const recorder = () => screen.getByRole('button', { name: /^Quick capture shortcut/ })
+  const record = (init: KeyboardEventInit) => { fireEvent.click(recorder()); fireEvent.keyDown(recorder(), init) }
+
+  it('is the next keys that are pressed, and works at once', async () => {
+    await openApp()
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    expect(recorder().textContent).toBe('Ctrl+Shift+C')
+    // The shortcut of now does not open anything while a new one is asked for.
+    record({ key: 'C', code: 'KeyC', ctrlKey: true, shiftKey: true })
+    expect(panel()).toBeNull()
+    record({ key: 'n', code: 'KeyN', ctrlKey: true, altKey: true })
+    await waitFor(() => expect(api.updateSettings).toHaveBeenCalledExactlyOnceWith({ general: { quickCaptureShortcut: 'CommandOrControl+Alt+N' } }))
+    await waitFor(() => expect(recorder().textContent).toBe('Ctrl+Alt+N'))
+    pressCapture()
+    expect(panel()).toBeNull()
+    fireEvent.keyDown(window, { key: 'n', code: 'KeyN', ctrlKey: true, altKey: true })
+    expect(panel()).toBeTruthy()
+  })
+
+  it('stays as it was after Escape, Tab, a lone key, and keys that are taken', async () => {
+    render(<SettingsModal data={fixture()} initialTab="general" close={vi.fn()} onSettings={vi.fn()}/>)
+    record({ key: 'Escape' })
+    expect(recorder().getAttribute('aria-pressed')).toBe('false')
+    record({ key: 'Tab', code: 'Tab' })
+    expect(recorder().getAttribute('aria-pressed')).toBe('false')
+    record({ key: 'n', code: 'KeyN' })
+    expect(screen.getByText(/^Hold Command/)).toBeTruthy()
+    fireEvent.keyDown(recorder(), { key: 'c', code: 'KeyC', ctrlKey: true })
+    expect((await screen.findByRole('alert')).textContent).toContain('already use this shortcut')
+    expect(api.updateSettings).not.toHaveBeenCalled()
+    expect(recorder().textContent).toBe('Ctrl+Shift+C')
+  })
+})

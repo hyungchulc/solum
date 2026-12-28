@@ -38,6 +38,8 @@ export * from "./adapters/channels.js";
 export * from "./adapters/channelRuntime.js";
 export * from "./adapters/agentServices.js";
 export * from "./adapters/mcpClient.js";
+export * from "./shortcuts/shortcuts.js";
+export * from "./capture/quickCapture.js";
 
 export * from "./doctorReport.js";
 export * from "./memory/links.js";

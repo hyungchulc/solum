@@ -391,6 +391,9 @@ function recordFields(body: Input) {
 }
 
 function createRecord({ ctx, body }: RouteCall) {
+  // What was written for one workspace never ends up in another one that the app does not know of yet.
+  const workspace = optString(body, "workspace");
+  if (workspace !== undefined && workspace !== ctx.workspaceDir) throw refuse(409, "Solum has another workspace open now, so nothing was saved there.");
   return {
     record: ctx.db.createRecord({
       ...recordFields(body),

@@ -7,6 +7,7 @@ import { initializeI18n, LOCALES, SUPPORTED_LOCALES, useI18n, type MessageKey } 
 import { said } from '../i18n/said'
 import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
 import { BackupPanel } from './BackupPanel'
+import { ShortcutRecorder } from './ShortcutRecorder'
 import { StoragePanel } from './StoragePanel'
 import { DoctorPanel } from './DoctorPanel'
 import { isNativeNoticeAvailable, nativeNotices } from '../nativeNotices'
@@ -180,7 +181,11 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings,
           {field('general', 'launchAtLogin', 'Launch at login')}
         </Group>
         <Group title={t('Shortcuts')}>
-          {field('general', 'globalShortcut', 'Global shortcut')}{field('general', 'quickCaptureShortcut', 'Quick capture shortcut')}
+          {field('general', 'globalShortcut', 'Global shortcut')}
+          <Row label={t('Quick capture shortcut')} id="settings-general-quickCaptureShortcut" hint={t('Opens a small window for a note or a task, while Solum is in front.')}>
+            <ShortcutRecorder id="settings-general-quickCaptureShortcut" label={t('Quick capture shortcut')} value={settings.general.quickCaptureShortcut} disabled={busy}
+              onSave={shortcut => change('general', 'quickCaptureShortcut', shortcut)}/>
+          </Row>
         </Group>
       </>
       case 'appearance': return <>

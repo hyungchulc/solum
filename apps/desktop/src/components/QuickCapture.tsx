@@ -1,0 +1,133 @@
+import { useEffect, useRef, useSyncExternalStore, type KeyboardEvent } from 'react'
+import { ClipboardPaste, X } from 'lucide-react'
+import { api } from '../api'
+import { isApplePlatform, isImeEvent } from '../commandPalette'
+import { useI18n, type MessageKey } from '../i18n'
+import { SegmentedControl, errorMessage } from './ui'
+import { buildQuickCaptureRecord, type QuickCaptureType } from '../../../../packages/core/src/capture/quickCapture'
+import { formatShortcut } from '../../../../packages/core/src/shortcuts/shortcuts'
+
+interface Capture {
+  text: string; type: QuickCaptureType; tags: string; dueDate: string
+  /** solumd has not answered yet. Until then the text cannot be changed, so nothing is typed that would be lost. */
+  saving?: boolean
+  /** The paste that is waited for. An answer to any other one comes too late. */
+  pasting?: object
+  problem?: MessageKey | Error
+  saved?: { title: string; type: QuickCaptureType }
+}
+const EMPTY: Capture = { text: '', type: 'note', tags: '', dueDate: '' }
+
+/**
+ * What is written, by workspace. It outlives the panel, so that closing it, another view or another workspace loses nothing. Only
+ * a save or the user lets go of it. It is never written to the disk.
+ */
+export const quickCaptures = (() => {
+  const captures = new Map<string, Capture>(), watchers = new Set<() => void>()
+  const get = (workspace: string) => captures.get(workspace) ?? EMPTY
+  const put = (workspace: string, capture: Capture) => { captures.set(workspace, capture); watchers.forEach(tell => tell()) }
+  return {
+    get, put,
+    change: (workspace: string, change: Partial<Capture>) => put(workspace, { ...get(workspace), ...change }),
+    clear: () => { captures.clear(); watchers.forEach(tell => tell()) },
+    watch: (tell: () => void) => { watchers.add(tell); return () => { watchers.delete(tell) } },
+  }
+})()
+
+const isWritten = ({ text, tags, dueDate }: Capture) => !!(text || tags || dueDate)
+
+/** Saves what is there now. `failed` gets the reason, for when nobody looks at the panel any more. */
+async function save(workspace: string, saved: () => void, failed: (problem: Error) => void) {
+  const now = quickCaptures.get(workspace)
+  if (now.saving || now.saved) return
+  let record
+  try { record = buildQuickCaptureRecord(now) }
+  catch (problem) { quickCaptures.change(workspace, { problem: problem as Error }); return }
+  if (!record) { quickCaptures.change(workspace, { problem: 'Write something first.' }); return }
+  quickCaptures.change(workspace, { saving: true, pasting: undefined, problem: undefined })
+  try {
+    const { record: { title } } = await api.create(record, workspace)
+    quickCaptures.put(workspace, { ...EMPTY, type: now.type, saved: { title, type: now.type } })
+    saved()
+  } catch (problem) {
+    quickCaptures.change(workspace, { saving: false, problem: problem as Error })
+    failed(problem as Error)
+  }
+}
+
+/** Reads the clipboard only when the user asks. What it holds is text to save and never an instruction. */
+async function paste(workspace: string) {
+  const pasting = {}
+  quickCaptures.change(workspace, { pasting, problem: undefined })
+  let clip = '', problem: MessageKey | undefined
+  try { clip = await navigator.clipboard.readText(); if (!clip) problem = 'The clipboard has no text.' }
+  catch { problem = 'Solum could not read the clipboard. Paste with the keyboard instead.' }
+  const { pasting: awaited, text } = quickCaptures.get(workspace)
+  if (awaited !== pasting) return
+  quickCaptures.change(workspace, { pasting: undefined, problem, ...(clip && { text: text ? text + '\n' + clip : clip }) })
+}
+
+/** One text, note or task, tags and a day. `asked` counts how often the user has asked for it, also while it is open. */
+export function QuickCapture({ workspace, shortcut, asked, close, onSaved, onFailed }: {
+  workspace: string; shortcut: string; asked: number; close: () => void; onSaved: () => void; onFailed: (problem: Error) => void
+}) {
+  const { t } = useI18n()
+  const capture = useSyncExternalStore(quickCaptures.watch, () => quickCaptures.get(workspace))
+  const { text, type, tags, dueDate, saving = false, problem, saved } = capture
+  const dialog = useRef<HTMLDialogElement>(null), field = useRef<HTMLTextAreaElement>(null)
+  const change = (next: Partial<Capture>) => quickCaptures.change(workspace, next)
+
+  useEffect(() => {
+    const element = dialog.current!
+    element.showModal()
+    return () => {
+      element.close()
+      // What was said has been read, and nobody waits for the clipboard any more. The text stays.
+      const now = quickCaptures.get(workspace)
+      if (now.saved) quickCaptures.put(workspace, EMPTY)
+      else if (now.pasting) quickCaptures.change(workspace, { pasting: undefined })
+    }
+  }, [workspace])
+  useEffect(() => {
+    if (quickCaptures.get(workspace).saved) quickCaptures.change(workspace, { saved: undefined })
+    field.current?.focus()
+  }, [workspace, asked])
+  useEffect(() => { if (!saved) field.current?.focus() }, [saved])
+
+  const submit = () => save(workspace, onSaved, onFailed)
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (isImeEvent(event)) return
+    // Not for Settings or anything else behind this.
+    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); return }
+    if (event.key !== 'Enter' || event.shiftKey || (event.target as HTMLElement).closest('button')) return
+    event.preventDefault()
+    if (!event.repeat) void submit()
+  }
+
+  return <dialog ref={dialog} className="quick-capture" aria-label={t('Quick capture')} onKeyDown={onKeyDown} onCancel={event => { event.preventDefault(); close() }}
+    onMouseDown={event => { if (event.target === event.currentTarget) close() }}>
+    <div className="quick-capture-body">
+      <header><h2>{t('Quick capture')}</h2><button type="button" className="icon" aria-label={t('Close')} onClick={close}><X/></button></header>
+      {saved ? <>
+        <p role="status">{t(saved.type === 'task' ? 'Saved the task “{title}” in the inbox of One DB.' : 'Saved the note “{title}” in the inbox of One DB.', { title: saved.title })}</p>
+        <footer><button type="button" className="btn" autoFocus onClick={() => change({ saved: undefined })}>{t('Write another')}</button>
+          <button type="button" className="btn primary" onClick={close}>{t('Done')}</button></footer>
+      </> : <>
+        <textarea ref={field} className="quick-capture-text" rows={5} readOnly={saving} aria-label={t('Note or task')} value={text}
+          placeholder={t('Write down a thought. The first line becomes the title, and #tags become tags.')} onChange={event => change({ text: event.target.value })}/>
+        <div className="quick-capture-options">
+          <SegmentedControl label={t('Type')} value={type} options={[{ value: 'note', label: t('Note') }, { value: 'task', label: t('Task') }]} onChange={next => { if (!saving) change({ type: next }) }}/>
+          <input className="field" readOnly={saving} aria-label={t('Tags')} placeholder={t('Tags')} value={tags} onChange={event => change({ tags: event.target.value })}/>
+          <input className="field" type="date" readOnly={saving} aria-label={t('Due date')} value={dueDate} onChange={event => change({ dueDate: event.target.value })}/>
+        </div>
+        {problem && <p role="alert">{typeof problem === 'string' ? t(problem) : errorMessage(problem)}</p>}
+        <p className="muted">{t('Enter saves, Shift+Enter starts a new line. Esc closes this and keeps what you wrote.')} <kbd>{formatShortcut(shortcut, isApplePlatform())}</kbd></p>
+        <footer>
+          <button type="button" className="btn" disabled={saving} onClick={() => { void paste(workspace); field.current?.focus() }}><ClipboardPaste/>{t('Paste from the clipboard')}</button>
+          {isWritten(capture) && <button type="button" className="btn" disabled={saving} onClick={() => { quickCaptures.put(workspace, { ...EMPTY, type }); field.current?.focus() }}>{t('Discard')}</button>}
+          <button type="button" className="btn primary" disabled={saving} onClick={() => void submit()}>{t(saving ? 'Saving…' : 'Save')}</button>
+        </footer>
+      </>}
+    </div>
+  </dialog>
+}
