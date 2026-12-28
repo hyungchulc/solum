@@ -39,7 +39,7 @@ function save(base64: string, name: string) {
 }
 
 /** Notes of other apps come in, and records and memory pages go out, all on this computer. */
-export function NoteTransfer({ workspace, records, shown, refresh, close }: { workspace: string; records: OneDbRecord[]; shown: OneDbRecord[]; refresh: () => Promise<unknown>; close: () => void }) {
+export function NoteTransfer({ workspace, captures, records, shown, refresh, close }: { workspace: string; captures: number; records: OneDbRecord[]; shown: OneDbRecord[]; refresh: () => Promise<unknown>; close: () => void }) {
   const { t } = useI18n()
   const [tab, setTab] = useState<Tab>('import')
   const [busy, setBusy] = useState<'preview' | 'import' | 'export'>()
@@ -57,7 +57,7 @@ export function NoteTransfer({ workspace, records, shown, refresh, close }: { wo
       {error && <p role="alert">{error}</p>}
       {/* Both stay, so that a look at the other one loses nothing. */}
       <div hidden={tab !== 'import'} className="space-y-4"><Import {...props} refresh={refresh}/></div>
-      <div hidden={tab !== 'export'} className="space-y-4"><Export {...props} records={records} shown={shown}/></div>
+      <div hidden={tab !== 'export'} className="space-y-4"><Export {...props} captures={captures} records={records} shown={shown}/></div>
     </div>
   </Modal>
 }
@@ -164,7 +164,7 @@ function Planned({ note, memory }: { note: Note; memory: boolean }) {
   </li>
 }
 
-function Export({ workspace, busy, run, records: all, shown: inView }: Shared & { records: OneDbRecord[]; shown: OneDbRecord[] }) {
+function Export({ workspace, busy, run, captures, records: all, shown: inView }: Shared & { captures: number; records: OneDbRecord[]; shown: OneDbRecord[] }) {
   const { t, locale } = useI18n()
   const api = useApi()
   const count = (value: number) => ({ count: formatNumber(locale, value) })
@@ -195,7 +195,7 @@ function Export({ workspace, busy, run, records: all, shown: inView }: Shared & 
         <label key={id} className="flex gap-2 items-center"><input type="checkbox" checked={chosen.has(id)} onChange={() => toggle(id)}/><span className="break-words min-w-0">{title}</span></label>)}</div>}
       <label className="flex gap-2 items-center"><input type="checkbox" checked={memory} onChange={e => setMemory(e.target.checked)}/>{t('Also the pages of the memory in use')}</label>
     </fieldset>
-    {records.length < all.length && <p className="muted">{t('Captures stay out: {count}. A backup has them.', count(all.length - records.length))}</p>}
+    {captures > 0 && <p className="muted">{t('Captures stay out: {count}. A backup has them.', count(captures))}</p>}
     <label className="block space-y-1">{t('New folder on this computer')}<input className="field" placeholder={t('Whole path of a new folder, or empty for a zip file')} value={folder} disabled={!!busy} onChange={e => setFolder(e.target.value)}/></label>
     <div className="actions"><button className="btn primary" disabled={!!busy || (!wanted.length && !memory)} onClick={take}><Download />{t(target ? 'Save into the folder' : 'Save a zip file')}</button></div>
     {done && <div role="status" className="space-y-2">

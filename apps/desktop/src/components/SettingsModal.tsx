@@ -184,7 +184,10 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings,
           {field('general', 'launchAtLogin', 'Launch at login')}
         </Group>
         <Group title={t('Shortcuts')}>
-          {field('general', 'globalShortcut', 'Global shortcut')}
+          <Row label={t('Timeline shortcut')} id="settings-general-globalShortcut" hint={t('Opens and closes the timeline of what was captured, while Solum is in front.')}>
+            <ShortcutRecorder id="settings-general-globalShortcut" label={t('Timeline shortcut')} value={settings.general.globalShortcut} disabled={busy}
+              onSave={shortcut => change('general', 'globalShortcut', shortcut)}/>
+          </Row>
           <Row label={t('Quick capture shortcut')} id="settings-general-quickCaptureShortcut" hint={t('Opens a small window for a note or a task, while Solum is in front.')}>
             <ShortcutRecorder id="settings-general-quickCaptureShortcut" label={t('Quick capture shortcut')} value={settings.general.quickCaptureShortcut} disabled={busy}
               onSave={shortcut => change('general', 'quickCaptureShortcut', shortcut)}/>

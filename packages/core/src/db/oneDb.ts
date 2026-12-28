@@ -14,6 +14,7 @@ import type {
   RecordType,
 } from "../types.js";
 import { LINKS_SCHEMA } from "./recordLinks.js";
+import { NEWEST_CAPTURES, TIMELINE_SCHEMA } from "../timeline/captureWindow.js";
 import { noteBookmark, noteEdit, TRASH_SCHEMA } from "./recordTrash.js";
 
 export interface OneDbOptions {
@@ -59,6 +60,10 @@ export interface ListRecordsFilter {
   tag?: string;
   search?: string;
   bookmarked?: boolean;
+  /** Only these. */
+  ids?: string[];
+  /** False leaves the captures out, of which there can be very many. */
+  captures?: false;
   limit?: number;
 }
 
@@ -290,6 +295,9 @@ function diskName(name: string): string {
   return (stem || "file") + ext;
 }
 
+/** A widget without a limit lists this many. Its total says how many there are. */
+const MOST_LISTED = 200;
+
 function buildWhere(filter: ListRecordsFilter): { where: string; params: SQLInputValue[] } {
   const clauses: string[] = [];
   const params: SQLInputValue[] = [];
@@ -306,6 +314,12 @@ function buildWhere(filter: ListRecordsFilter): { where: string; params: SQLInpu
     params.push(filter.tag);
   }
   if (filter.bookmarked !== undefined) clauses.push(`${filter.bookmarked ? "" : "NOT "}EXISTS (SELECT 1 FROM bookmarks WHERE record_id = records.id)`);
+  if (filter.ids) {
+    clauses.push("id IN (SELECT value FROM json_each(?))");
+    params.push(JSON.stringify(filter.ids));
+  }
+  // In this form SQLite takes the index over the type, and does not read the captures.
+  if (filter.captures === false) clauses.push("(type < 'capture' OR type > 'capture')");
   const search = filter.search?.trim();
   if (search) {
     const pattern = `%${search.replace(/[\\%_]/g, "\\$&")}%`;
@@ -392,7 +406,7 @@ export class OneDb {
       // The timeout comes first: switching to WAL needs a lock that another starting process may hold.
       "PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
     );
-    this.sqlite.exec(SCHEMA + TRASH_SCHEMA + LINKS_SCHEMA);
+    this.sqlite.exec(SCHEMA + TRASH_SCHEMA + LINKS_SCHEMA + TIMELINE_SCHEMA);
     addColumn(this, "dashboards", "drawn_by_solum", "INTEGER");
   }
 
@@ -442,6 +456,31 @@ export class OneDb {
       .prepare(`SELECT * FROM records ${where} ORDER BY updated_at DESC, rowid DESC LIMIT ?`)
       .all(...params, limitParam(filter.limit));
     return this.hydrate(rows);
+  }
+
+  countRecords(filter: ListRecordsFilter = {}): number {
+    const { where, params } = buildWhere(filter);
+    return this.sqlite.prepare(`SELECT COUNT(*) AS n FROM records ${where}`).get(...params)!.n as number;
+  }
+
+  /**
+   * What the app holds all the time: every record, but of the captures only the newest ones and those that somebody has done something
+   * with. The screen is captured every few seconds, and all of them would be read and sent with each refresh.
+   */
+  recordsAtHand(newest = 300): { records: OneDbRecord[]; captures: { total: number; listed: number } } {
+    const rows = this.sqlite.prepare(
+      `SELECT * FROM records WHERE rowid IN (
+         SELECT rowid FROM records WHERE type < 'capture' OR type > 'capture'
+         UNION ALL ${NEWEST_CAPTURES}
+         UNION ALL SELECT rowid FROM records WHERE type = 'capture' AND status IN ('todo', 'in_progress', 'done')
+         UNION ALL SELECT r.rowid FROM bookmarks JOIN records r ON r.id = record_id
+         UNION ALL SELECT r.rowid FROM record_links JOIN records r ON r.id = part_id OR r.id = whole_id
+       ) ORDER BY updated_at DESC, rowid DESC`,
+    ).all(newest, Math.ceil(newest / 3));
+    return {
+      records: this.hydrate(rows),
+      captures: { total: this.countRecords({ type: "capture" }), listed: rows.filter(({ type }) => type === "capture").length },
+    };
   }
 
   /**
@@ -925,7 +964,7 @@ export class OneDb {
           }),
         };
       case "record_list":
-        return { ...base, kind: "record_list", total, records: this.listRecords(widget.query) };
+        return { ...base, kind: "record_list", total, records: this.listRecords({ ...widget.query, limit: widget.query.limit ?? MOST_LISTED }) };
       case "timeline":
         return { ...base, kind: "timeline", total, items: this.timelineItems(widget.query, now) };
     }

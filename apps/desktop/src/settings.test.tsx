@@ -19,7 +19,7 @@ function fixture(): Bootstrap {
       {id:'claude',name:'Claude',kind:'cli',command:'claude',available:false,note:'Command unavailable on PATH.'},
       {id:'ollama/small',name:'Small',kind:'local',command:'ollama',available:true,note:'On this computer'},
       {id:'auto',name:'Auto',kind:'builtin',available:true,note:'Picks for each message'},
-    ], savedViews: [], records:[],dashboards:[],evaluatedDashboards:[],activeMemorySystem:'memory-forest',memoryStatuses:[{kind:'memory-forest',rootDir:'/f',fileCount:1,pendingProposals:0,currentRevision:'1'},{kind:'llm-wiki',rootDir:'/w',fileCount:1,pendingProposals:0,currentRevision:'1'},{kind:'custom:notes',rootDir:'/n',fileCount:1,pendingProposals:0,currentRevision:'1'}],memoryProposals:[],
+    ], savedViews: [], captures: {total:0,listed:0}, records:[],dashboards:[],evaluatedDashboards:[],activeMemorySystem:'memory-forest',memoryStatuses:[{kind:'memory-forest',rootDir:'/f',fileCount:1,pendingProposals:0,currentRevision:'1'},{kind:'llm-wiki',rootDir:'/w',fileCount:1,pendingProposals:0,currentRevision:'1'},{kind:'custom:notes',rootDir:'/n',fileCount:1,pendingProposals:0,currentRevision:'1'}],memoryProposals:[],
     jobs:[],runs:[],overlaps:[],channels:[{id:'slack',name:'Slack',protocol:'api',available:false,configured:false,enabled:false,docsUrl:''}],agentServices:[],
     grokBotMcpConfig:{mcpServers:{solum:{type:'http',url:'http://localhost:47821/mcp'}}},
     exclusionRules:{excludeApps:[],excludeNotifications:{apps:[],keywords:[]}},audit:[],

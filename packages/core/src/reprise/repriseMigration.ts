@@ -298,6 +298,8 @@ async function importItem(
     ...(item.appName && { appName: item.appName }),
     ...(item.bundleId && { bundleId: item.bundleId }),
     ...(item.capturedAt && { capturedAt: item.capturedAt }),
+    // Something that was said, with no screen to it.
+    ...(item.transcript && !item.ocrText && { kind: "transcript" }),
     ...(native && { repriseSourceHash: incomingHash }),
   };
   let record = db.getRecord(id);

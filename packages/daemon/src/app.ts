@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   applyRestore, assertNoExchange, cancelRestore, CONNECTED_DIRS_KEY, createBackup, listBackups, PLUGIN_DIRS_KEY, prepareRestore, restoreStatus, verifyBackup,
-  answerChat, answerFromRecords, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
+  answerChat, answerFromRecords, captureWindow, linesAround, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   checkSignIn, Conversations,
   detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, isDay, isPluginKind, LOCAL_MODEL, MemoryHub, migrateRepriseExport, MODEL_TASKS,
@@ -15,7 +15,7 @@ import {
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type ChatRequest, type EarlierMessage, type ExclusionRules,
   type ExecutionGateRequest,
   type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type SettingsPatch, type SolumSettings, type SolumText,
-  type UpdateRecordInput,
+  type LinesPlace, type UpdateRecordInput,
 } from "@solum/core";
 import { handleMcpRequest, mcpParseError } from "./mcp.js";
 import { diagnose } from "./doctor.js";
@@ -357,6 +357,14 @@ function previewHarness({ ctx, body }: RouteCall) {
   }).prompt };
 }
 
+/** A few records that are known by their ids. */
+function idList(query: Input) {
+  let ids: unknown;
+  try { ids = JSON.parse(reqString(query, "ids")); } catch { /* It is refused below. */ }
+  if (!Array.isArray(ids) || ids.length > 200 || !ids.every((id) => typeof id === "string")) throw new InputError("ids must be a JSON list of at most 200 ids.");
+  return ids as string[];
+}
+
 async function bootstrap({ ctx }: RouteCall) {
   const { dashboards, evaluated } = listDashboards(ctx);
   const [models, memory, schedule] = await Promise.all([
@@ -366,7 +374,7 @@ async function bootstrap({ ctx }: RouteCall) {
     workspaceDir: ctx.workspaceDir,
     workspaceKey: ctx.workspaceKey,
     models,
-    records: ctx.db.listRecords(),
+    ...ctx.db.recordsAtHand(),
     savedViews: new SavedViews(ctx.db).list(),
     dashboards,
     evaluatedDashboards: evaluated,
@@ -593,10 +601,10 @@ interface Question {
 async function answerQuestion(ctx: SolumContext, { message, history, attached = [], modelId, onDevice }: Question, signal: AbortSignal) {
   const hits = await ctx.memoryHub.search(message, { limit: 5 });
   const contextSnippets = [...attached, ...hits.map((hit) => hit.excerpt).filter(Boolean)];
-  const records = ctx.db.listRecords();
-  const total = (type: string) => records.filter((record) => record.type === type).length;
   const { routingMode, defaultProvider } = getSettings(ctx.db).models;
-  const recordStats = { total: records.length, tasks: total("task"), projects: total("project"), events: total("event") };
+  const recordStats = {
+    total: ctx.db.countRecords(), tasks: ctx.db.countRecords({ type: "task" }), projects: ctx.db.countRecords({ type: "project" }), events: ctx.db.countRecords({ type: "event" }),
+  };
   const answer = await answerChat(ctx.db, {
     onDevice, message, history, contextSnippets, recordStats,
     modelId: modelId || (routingMode === "auto" ? AUTO_MODEL : defaultProvider),
@@ -996,6 +1004,7 @@ const ROUTES: Route[] = [
   route("GET", "/api/bootstrap", bootstrap),
   route("GET", "/api/records", ({ ctx, query }) => ({
     records: ctx.db.listRecords({
+      ...(query.ids !== undefined && { ids: idList(query) }),
       type: optEnum(query, "type", RECORD_TYPES),
       status: optEnum(query, "status", RECORD_STATUSES),
       tag: optString(query, "tag"),
@@ -1033,6 +1042,19 @@ const ROUTES: Route[] = [
   route("POST", "/api/storage/clean", cleanStorage),
   route("POST", "/api/search", searchRecords),
   route("POST", "/api/search/ask", askRecords),
+  route("GET", "/api/timeline", ({ ctx, query }) => {
+    const [around, before, after] = (["around", "before", "after"] as const).map((key) => optDate(query, key)).map((date) => date && Date.parse(date));
+    const id = optString(query, "id") ?? "";
+    return captureWindow(ctx.db, typeof before === "number" ? { before: { at: before, id } } : typeof after === "number" ? { after: { at: after, id } }
+      : typeof around === "number" ? { around } : {});
+  }),
+  route("GET", "/api/timeline/lines", ({ ctx, query }) => {
+    const [at, until, from] = (["at", "until", "from"] as const).map((key) => optDate(query, key)).map((date) => (date === undefined ? undefined : Date.parse(date)));
+    const place = until ?? from;
+    if (place !== undefined) return linesAround(ctx.db, { [until === undefined ? "from" : "until"]: { at: place, id: reqString(query, "id") } } as LinesPlace);
+    if (at === undefined) throw new InputError("at is required.");
+    return linesAround(ctx.db, { at });
+  }),
   route("GET", "/api/searches", ({ ctx }) => ({ searches: new RecordSearch(ctx.db).history() })),
   route("DELETE", "/api/searches", ({ ctx }) => ({ forgotten: new RecordSearch(ctx.db).forget() })),
   route("GET", "/api/searches/:id", ({ ctx, params }) => found(new RecordSearch(ctx.db).reopen(params[0]!), "Search")),
