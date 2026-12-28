@@ -8,7 +8,7 @@ What Solum protects, how, and what it does not protect against. Checked against 
 | --- | --- | --- |
 | The user, in the app | REST calls under `/api` | Everything. Deleting, approving memory and adding a plugin are written to the audit log. |
 | An agent | `/mcp` over HTTP, or the stdio program | Read memory and records, add records, propose memory, run a Solum job now, change appearance. Everything else is denied and written to the audit log. With the strict setting of the execution gate, only reading and proposing memory are left. |
-| A website | The browser sends its `Origin` | Nothing. |
+| A website | The browser sends its `Origin`, or `Sec-Fetch-Site` where it knows it | Nothing, with the limit for old browsers below. |
 | Text in mail, pages, captures and files | Its provenance tag | Nothing. It is data, and the execution gate refuses it whatever it says. |
 
 The user can switch off MCP over HTTP, or all of MCP. It counts from the next request, also for an agent that is connected.
@@ -22,6 +22,8 @@ An agent cannot claim more: what it says about its own provenance is ignored, an
 - It listens on `127.0.0.1` only.
 - A request needs a local `Host`, so a website cannot reach it through a domain name that points to this computer.
 - A request with an `Origin` must come from the Solum app or from a page with the same address as the request. A page on another port of this computer is refused like any other website.
+- Pictures, links and `no-cors` requests of a website have no `Origin`. The website cannot read the answer. solumd refuses them when the browser says in `Sec-Fetch-Site` that they come from another site. A browser without that header (Safari before 16.4) can still send them, so a plain GET must not start anything.
+- A GET that starts programs, such as asking a command-line tool whether it is signed in, therefore needs the header `X-Solum-Request: 1`. A browser asks solumd before it sends such a header for another website, and is refused. A script of the user can send it. The header is no password: programs on this computer are trusted, see below.
 - The development server passes requests on with their `Host` unchanged (`changeOrigin: false`), so its own page counts as the same address.
 
 ## Files
