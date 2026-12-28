@@ -32,6 +32,7 @@ export function StoragePanel({removed}:{removed:()=>Promise<void>}) {
       <p>{t('Captures: {count}, with {size} of text. Bookmarked: {bookmarked}.',{count:count(audit.captures),size:bytes(audit.textBytes),bookmarked:count(audit.bookmarked)})}
         {audit.oldest && ' '+t('The oldest is from {date}.',{date:formatDate(locale,audit.oldest)})}</p>
       <p className="muted">{t('The whole workspace takes {size} on disk.',{size:bytes(audit.disk.reduce((sum,item)=>sum+item.bytes,0))})}</p>
+      {!!(audit.trash.records||audit.historyBytes) && <p className="muted">{t('Records in the trash: {count}, {size} with their files. Earlier versions of records take {history}.',{count:count(audit.trash.records),size:bytes(audit.trash.bytes),history:bytes(audit.historyBytes)})}</p>}
       {!!audit.apps.length && <ul aria-label={t('Captures by app')}>{audit.apps.slice(0,5).map(({app,captures,textBytes})=><li key={app} className="flex gap-2"><span className="flex-1 break-words">{app||t('Unknown app')}</span><span className="muted">{count(captures)} · {bytes(textBytes)}</span></li>)}</ul>}
       {!!audit.captures && <div className="flex flex-wrap items-center gap-2">
         <label className="flex items-center gap-2">{t('Remove captures older than (days)')}<input className="field w-24!" type="number" min={1} max={MAX_DAYS} value={days} disabled={!!busy} onChange={e=>{setDays(e.target.value);setPlan(undefined);setDone('')}}/></label>

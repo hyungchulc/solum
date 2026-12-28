@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync }
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { RecordTrash } from "../db/recordTrash.js";
 import { OneDb } from "../db/oneDb.js";
 import { MemoryHub } from "../memory/memoryHub.js";
 import { resetSettings, updateSettings } from "../settings/settings.js";
@@ -221,6 +222,27 @@ describe("old captures", () => {
     await hub.useFolder("memory-forest", join(dir, "memory-forest"));
     capture("old", 2001);
     expect((await engine.runJobNow("nightly_maintenance", hub)).metrics).toMatchObject({ capturesRemoved: 1, capturesKept: 1 });
+  });
+});
+
+describe("the trash", () => {
+  it("is emptied by the nightly run only of what has been there for longer than the user has set", async () => {
+    const trash = new RecordTrash(db);
+    // The capture is old and was deleted just now. The note is new and was deleted long ago.
+    for (const [id, type] of [["note", "note"], ["shot", "capture"], ["new", "capture"]] as const) {
+      db.createRecord({ id, type, title: id, provenance: "ocr", ...(id === "shot" && { startAt: "2001-01-01T00:00:00Z" }) });
+      trash.put(id, "me");
+    }
+    db.sqlite.prepare("UPDATE trash SET deleted_at = '2001-01-01T00:00:00Z' WHERE json_extract(record, '$.id') = 'note'").run();
+    const night = async () => {
+      const { metrics } = await engine.runJobNow("nightly_maintenance", hub);
+      return [metrics.trashRemoved, trash.list().items.map((item) => item.recordId)];
+    };
+    expect(await night()).toEqual([undefined, ["new", "shot", "note"]]);
+    updateSettings(db, { advanced: { dataRetentionDays: 365 } });
+    expect(await night()).toEqual([1, ["new", "note"]]);
+    updateSettings(db, { advanced: { trashRetentionDays: 30 } });
+    expect(await night()).toEqual([1, ["new"]]);
   });
 });
 
