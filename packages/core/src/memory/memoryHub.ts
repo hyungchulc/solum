@@ -13,22 +13,51 @@ function builtIn(kind: MemorySystemKind, rootDir: string, onAudit?: MemoryAudit)
   }
 }
 
+const unreachable = (dir: string) =>
+  new Error(`The connected memory folder cannot be reached: ${dir}. Make it available again or connect another one.`);
+
+/**
+ * Stands in for a connected folder that cannot be reached. Reading falls back to the folder in the workspace. Everything
+ * that writes or copies is refused, because it would end up in the wrong place or pass the wrong notes on.
+ */
+function whileAway(adapter: MemoryAdapter, dir: string): MemoryAdapter {
+  const refuse = async (): Promise<never> => { throw unreachable(dir); };
+  const changed: Partial<MemoryAdapter> = {
+    proposeWrite: refuse, commitWrite: refuse, rejectWrite: refuse, rollback: refuse, exportEntries: refuse, importEntries: refuse,
+    upsertImportedCapture: refuse,
+    status: async () => ({ ...(await adapter.status()), unavailableDir: dir }),
+  };
+  return new Proxy(adapter, {
+    get(target, key) {
+      if (Object.hasOwn(changed, key)) return changed[key as keyof MemoryAdapter];
+      const value: unknown = Reflect.get(target, key);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
 export class MemoryHub {
   private readonly adapters = new Map<MemorySystemKind, MemoryAdapter>();
+  private readonly away = new Map<MemorySystemKind, string>();
   private selected: MemorySystemKind;
 
   constructor(
-    workspaceDir: string,
+    private readonly workspaceDir: string,
     activeKind: MemorySystemKind = "memory-forest",
     private readonly onAudit?: MemoryAudit,
   ) {
     this.selected = activeKind;
-    this.registerAdapter(builtIn("memory-forest", join(workspaceDir, "memory-forest"), onAudit));
-    this.registerAdapter(builtIn("llm-wiki", join(workspaceDir, "llm-wiki"), onAudit));
+    this.registerAdapter(this.builtIn("memory-forest"));
+    this.registerAdapter(this.builtIn("llm-wiki"));
+  }
+
+  private builtIn(kind: MemorySystemKind) {
+    return builtIn(kind, join(this.workspaceDir, kind), this.onAudit);
   }
 
   registerAdapter(adapter: MemoryAdapter) {
     this.adapters.set(adapter.kind, adapter);
+    this.away.delete(adapter.kind);
   }
 
   async init() {
@@ -51,11 +80,32 @@ export class MemoryHub {
     return adapter.status();
   }
 
-  /** Rejects before writing anything when the folder does not hold the chosen memory system. */
-  async connectExisting(kind: MemorySystemKind, dirPath: string, options: AgentForestOptions = {}) {
+  /** The connected folder of a system, while it cannot be reached. */
+  unavailableDir(kind: MemorySystemKind = this.activeKind) { return this.away.get(kind); }
+
+  /** For work that would make no sense on the folder in the workspace. */
+  requireReachable() {
+    const dir = this.unavailableDir();
+    if (dir) throw unreachable(dir);
+  }
+
+  /** For a connected folder that cannot be reached, until useFolder succeeds. */
+  async markUnavailable(kind: MemorySystemKind, dirPath: string) {
+    const adapter = this.builtIn(kind);
+    await adapter.init();
+    this.registerAdapter(whileAway(adapter, dirPath));
+    this.away.set(kind, dirPath);
+  }
+
+  /** Uses a folder for one system without switching to it. Rejects before writing anything when the folder does not hold that system. */
+  async useFolder(kind: MemorySystemKind, dirPath: string, options: AgentForestOptions = {}) {
     const adapter = await this.openExisting(kind, resolve(dirPath), options);
     await adapter.init();
     this.registerAdapter(adapter);
+  }
+
+  async connectExisting(kind: MemorySystemKind, dirPath: string, options: AgentForestOptions = {}) {
+    await this.useFolder(kind, dirPath, options);
     return this.switchSystem(kind);
   }
 

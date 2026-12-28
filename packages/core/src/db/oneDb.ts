@@ -2,11 +2,9 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, extname, join, resolve } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
-import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
 import type {
   AttachmentMeta,
   DashboardWidgetSpec,
-  ExclusionRules,
   ExecutionGateDecision,
   LiveDashboardSpec,
   OneDbRecord,
@@ -105,7 +103,6 @@ type Row = Record<string, unknown>;
 
 const STATUSES: readonly RecordStatus[] = ["inbox", "todo", "in_progress", "done", "archived"];
 const UPLOADS_DIR = "uploads";
-const EXCLUSION_RULES_KEY = "security.exclusionRules";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS records (
@@ -273,10 +270,6 @@ function toDashboard(row: Row): LiveDashboardSpec {
     createdAt: row.created_at as string,
     updatedAt: row.updated_at as string,
   };
-}
-
-function isStringArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.every((v) => typeof v === "string");
 }
 
 export class OneDb {
@@ -534,32 +527,6 @@ export class OneDb {
          ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
       )
       .run(key, JSON.stringify(value ?? null), new Date().toISOString());
-  }
-
-  getExclusionRules(): ExclusionRules {
-    const stored = this.getSetting<ExclusionRules>(EXCLUSION_RULES_KEY);
-    return stored ?? structuredClone(DEFAULT_EXCLUSION_RULES);
-  }
-
-  setExclusionRules(rules: ExclusionRules): ExclusionRules {
-    // Reject bad shapes here: rules that fail to load later would silently stop filtering.
-    if (
-      !isStringArray(rules?.excludeApps) ||
-      !isStringArray(rules.excludeNotifications?.apps) ||
-      !isStringArray(rules.excludeNotifications.keywords)
-    ) {
-      throw new TypeError("Invalid exclusion rules: expected lists of strings.");
-    }
-    const clean = (list: string[]) => [...new Set(list.map((item) => item.trim()).filter(Boolean))];
-    const next: ExclusionRules = {
-      excludeApps: clean(rules.excludeApps),
-      excludeNotifications: {
-        apps: clean(rules.excludeNotifications.apps),
-        keywords: clean(rules.excludeNotifications.keywords),
-      },
-    };
-    this.setSetting(EXCLUSION_RULES_KEY, next);
-    return next;
   }
 
   // Demo data

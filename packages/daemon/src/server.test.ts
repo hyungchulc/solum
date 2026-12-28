@@ -1,9 +1,10 @@
 import { DatabaseSync } from "node:sqlite";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { updateSettings } from "@solum/core";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { handleMcpRequest } from "./mcp.js";
 
@@ -51,7 +52,7 @@ describe("server basics", () => {
     expect(Object.keys(data).sort()).toEqual([
       "activeMemorySystem", "agentServices", "audit", "channels", "dashboards", "evaluatedDashboards",
       "exclusionRules", "grokBotMcpConfig", "jobs", "memoryProposals", "memoryStatuses", "models", "nextRuns",
-      "overlaps", "records", "repriseStatus", "runs", "workspaceDir",
+      "overlaps", "records", "repriseStatus", "runs", "settings", "workspaceDir",
     ]);
     expect(data.records.length).toBeGreaterThan(0);
     expect(data.evaluatedDashboards).toHaveLength(data.dashboards.length);
@@ -357,6 +358,162 @@ describe("security and Reprise", () => {
   });
 });
 
+describe("settings", () => {
+  it("saves changes that apply at once and after a restart", async () => {
+    const { settings } = await ok("PATCH", "/api/settings", {
+      appearance: { accent: "green" }, privacy: { excludeApps: ["Diary"] }, memory: { activeSystem: "llm-wiki" },
+      connections: { repriseCaptureEnabled: true, captureIntervalSec: 15 },
+    });
+    expect(settings).toMatchObject({ appearance: { accent: "green", theme: "system" }, privacy: { excludeApps: ["Diary"] } });
+    expect(await ok("GET", "/api/settings")).toEqual({ settings });
+    const state = await ok("GET", "/api/bootstrap");
+    expect(state).toMatchObject({
+      settings, activeMemorySystem: "llm-wiki", exclusionRules: { excludeApps: ["Diary"] },
+      repriseStatus: { enabled: true, capturing: false, config: { intervalSeconds: 15 } },
+    });
+
+    const sampleJsonl = JSON.stringify({ app_name: "Diary", window_title: "Private", ocr_text: "zebrasecret" });
+    expect((await ok("POST", "/api/reprise/migrate", { sampleJsonl })).report).toMatchObject({ imported: 0, filteredByExcludeApps: 1 });
+
+    const reopened = await createSolumContext({ workspaceDir, port: 0 });
+    expect(reopened.memoryHub.activeKind).toBe("llm-wiki");
+    expect(reopened.repriseCapture.status()).toMatchObject({ enabled: true, config: { intervalSeconds: 15 } });
+    reopened.db.close();
+
+    expect((await ok("POST", "/api/settings/reset", { section: "memory" })).settings.appearance.accent).toBe("green");
+    expect(ctx.memoryHub.activeKind).toBe("memory-forest");
+    await ok("POST", "/api/settings/reset");
+    expect(ctx.repriseCapture.status()).toMatchObject({ enabled: false, config: { intervalSeconds: 10 } });
+  });
+
+  it("follows what another process on the workspace changed, over HTTP and MCP", async () => {
+    const other = await createSolumContext({ workspaceDir, port: 0 });
+    const dirPath = await mkdtemp(path.join(os.tmpdir(), "solum-wiki-"));
+    const inOther = async (name: string, args = {}) => ((await handleMcpRequest(
+      { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, other, "stdio",
+    )) as { result: { structuredContent: any } }).result.structuredContent;
+    try {
+      await ok("PATCH", "/api/settings", { memory: { activeSystem: "llm-wiki" }, connections: { captureIntervalSec: 33 } });
+      await inOther("settings_get");
+      expect(other.memoryHub.activeKind).toBe("llm-wiki");
+      expect(other.repriseCapture.status()).toMatchObject({ enabled: false, config: { intervalSeconds: 33 } });
+
+      // A connected folder has to follow too. Otherwise the other process would write to the built-in one.
+      await ok("POST", "/api/memory/connect", { kind: "llm-wiki", dirPath });
+      await inOther("memory_search", { query: "heron" });
+      expect(other.memoryHub.rootDir).toBe(dirPath);
+
+      updateSettings(other.db, { memory: { activeSystem: "memory-forest" }, connections: { captureIntervalSec: 44 } });
+      expect(await ok("GET", "/api/bootstrap")).toMatchObject({
+        activeMemorySystem: "memory-forest", settings: { memory: { activeSystem: "memory-forest" } },
+        repriseStatus: { config: { intervalSeconds: 44 } },
+      });
+    } finally {
+      other.db.close();
+      await rm(dirPath, { recursive: true, force: true });
+    }
+  });
+
+  it("writes nothing while the connected folder is away, and uses it again once it is back", async () => {
+    const parent = await mkdtemp(path.join(os.tmpdir(), "solum-drive-"));
+    const dirPath = path.join(parent, "wiki");
+    await mkdir(dirPath);
+    await ok("POST", "/api/memory/connect", { kind: "llm-wiki", dirPath });
+    await rename(dirPath, `${dirPath}-away`);
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const started = await createSolumContext({ workspaceDir, port: 0 });
+    try {
+      const page = { path: "topics/a.md", layer: "wiki", content: "# A" };
+      const propose = async () => (await handleMcpRequest(
+        { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "memory_propose_write", arguments: page } }, started, "stdio",
+      )) as { result: { isError: boolean; content: { text: string }[] } };
+      expect((await propose()).result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("cannot be reached") }] });
+      expect(started.memoryHub.unavailableDir()).toBe(dirPath);
+      expect(log).toHaveBeenCalledTimes(1);
+
+      await rename(`${dirPath}-away`, dirPath);
+      expect((await propose()).result.isError).toBe(false);
+      expect(started.memoryHub.rootDir).toBe(dirPath);
+      expect(started.memoryHub.unavailableDir()).toBeUndefined();
+      expect((await ok("GET", "/api/memory/status")).proposals).toHaveLength(1);
+
+      // The same while Solum is running.
+      await rename(dirPath, `${dirPath}-away`);
+      expect((await ok("GET", "/api/memory/status")).statuses[1]).toMatchObject({ kind: "llm-wiki", unavailableDir: dirPath });
+      const builtIn = path.join(workspaceDir, "llm-wiki");
+      const before = await readdir(builtIn, { recursive: true });
+      for (const [url, body] of [
+        ["memory/propose", { ...page, path: "topics/b.md" }],
+        // Copies in both directions, also while the other system is the active one.
+        ["memory/migrate", { from: "memory-forest", to: "llm-wiki" }],
+        ["memory/migrate", { from: "llm-wiki", to: "memory-forest" }],
+        ["memory/reject", { proposalId: "any" }],
+        ["reprise/migrate", { sampleJsonl: JSON.stringify({ app_name: "Notes", ocr_text: "zebra" }) }],
+      ] as const) {
+        expect(await call("POST", `/api/${url}`, body), url).toMatchObject({ status: 409, data: { error: expect.stringContaining(dirPath) } });
+      }
+      const { run } = await ok("POST", "/api/scheduler/nightly_maintenance/run");
+      expect(run).toMatchObject({ status: "error", summary: expect.stringContaining("cannot be reached") });
+      await ok("POST", "/api/memory/switch", { kind: "memory-forest" });
+      expect((await call("POST", "/api/memory/migrate", { from: "memory-forest", to: "llm-wiki" })).status).toBe(409);
+      expect(await readdir(builtIn, { recursive: true })).toEqual(before);
+
+      await rename(`${dirPath}-away`, dirPath);
+      expect((await ok("GET", "/api/memory/status")).statuses[1]).toMatchObject({ rootDir: dirPath, pendingProposals: 1 });
+      expect((await ok("POST", "/api/memory/migrate", { from: "memory-forest", to: "llm-wiki" })).migrated).toBeGreaterThan(0);
+    } finally {
+      log.mockRestore();
+      started.db.close();
+      await rm(parent, { recursive: true, force: true });
+    }
+  });
+
+  it("agrees with the older ways to change the same things", async () => {
+    await ok("PUT", "/api/security/exclusions", { excludeApps: ["Diary"], excludeNotifications: { apps: [], keywords: ["code"] } });
+    await ok("POST", "/api/memory/switch", { kind: "llm-wiki" });
+    await ok("POST", "/api/reprise/toggle", { enabled: true });
+    expect((await ok("GET", "/api/settings")).settings).toMatchObject({
+      privacy: { excludeApps: ["Diary"], excludeNotificationApps: [], excludeNotificationKeywords: ["code"] },
+      memory: { activeSystem: "llm-wiki" }, connections: { repriseCaptureEnabled: true },
+    });
+    expect((await call("PUT", "/api/security/exclusions", { excludeApps: ["Diary"] })).status).toBe(400);
+  });
+
+  it("refuses bad values and settings that do nothing yet, and then saves none of the change", async () => {
+    const before = await ok("GET", "/api/settings");
+    for (const [patch, reason] of [
+      [{ appearance: { theme: "dark", accent: "teal" } }, "appearance.accent must be one of"],
+      [{ appearance: { theme: "dark" }, privacy: { gateStrictness: "standard" } }, "privacy.gateStrictness cannot be changed yet"],
+      [{ models: { claudeAuthMode: "oauth" } }, "Unknown setting"],
+    ] as const) {
+      expect(await call("PATCH", "/api/settings", patch)).toMatchObject({ status: 400, data: { error: expect.stringContaining(reason) } });
+    }
+    expect((await call("POST", "/api/settings/reset", { section: "other" })).status).toBe(400);
+    expect(await ok("GET", "/api/settings")).toEqual(before);
+  });
+
+  it("lets agents change appearance only, and audits the rest", async () => {
+    const dark = await tool("settings_update", { patch: { appearance: { theme: "dark" } } });
+    expect(dark.result.structuredContent.settings.appearance.theme).toBe("dark");
+    expect((await tool("settings_get", { section: "appearance" })).result.structuredContent.settings)
+      .toEqual({ appearance: dark.result.structuredContent.settings.appearance });
+    const before = await ok("GET", "/api/settings");
+
+    for (const patch of [
+      { appearance: { theme: "light" }, privacy: { excludeApps: [] } },
+      { models: { defaultProvider: "codex" } },
+    ]) {
+      expect((await tool("settings_update", { patch })).error.code).toBe(-32001);
+    }
+    expect((await tool("settings_update", { patch: { security: { gate: "off" } } })).result.isError).toBe(true);
+    expect(await ok("GET", "/api/settings")).toEqual(before);
+    expect(ctx.db.listAudit({ allowed: false })).toMatchObject([
+      { action: "settings_change", target: "models.defaultProvider", actor: "mcp_http" },
+      { action: "settings_change", target: "privacy.excludeApps", actor: "mcp_http" },
+    ]);
+  });
+});
+
 describe("MCP", () => {
   it("initializes, lists tools and serves reads", async () => {
     const init = await rpc("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "t", version: "1" } });
@@ -366,7 +523,8 @@ describe("MCP", () => {
     const { result } = await rpc("tools/list");
     expect(result.tools.map((t: { name: string }) => t.name)).toEqual([
       "memory_search", "memory_read", "memory_timeline", "memory_propose_write", "memory_commit_write",
-      "memory_rollback", "db_query", "db_create_record", "scheduler_list", "scheduler_run",
+      "memory_rollback", "db_query", "db_create_record", "settings_get", "settings_update", "scheduler_list",
+      "scheduler_run",
     ]);
     const search = await tool("memory_search", { query: "enduring principles" });
     expect(search.result.isError).toBe(false);

@@ -289,12 +289,16 @@ export class SchedulerEngine {
 /** Checks for due jobs now and then every `intervalMs`. The returned function stops it and waits for a run in progress. */
 export function startScheduler(
   engine: SchedulerEngine,
-  hub: MemoryHub,
+  /** Called before each check, because the memory in use can change at any time. Null skips the check. */
+  getHub: () => MemoryHub | null | Promise<MemoryHub | null>,
   { intervalMs = 20_000, onError = console.error }: { intervalMs?: number; onError?: (error: unknown) => void } = {},
 ): () => Promise<void> {
   let current: Promise<unknown> | undefined;
   const check = () => {
-    current ??= engine.runDue(hub).catch(onError).finally(() => { current = undefined; });
+    current ??= (async () => {
+      const hub = await getHub();
+      if (hub) await engine.runDue(hub);
+    })().catch(onError).finally(() => { current = undefined; });
   };
   const timer = setInterval(check, intervalMs);
   timer.unref();
@@ -308,6 +312,7 @@ export function startScheduler(
 const maintenance: SchedulerJob["type"][] = ["nightly_maintenance", "retrieval_eval", "answer_eval"];
 
 async function execute(job: SchedulerJob, hub: MemoryHub): Promise<Result> {
+  hub.requireReachable();
   if (maintenance.includes(job.type) && (await hub.status()).readOnly) {
     return { summary: "Skipped. The connected memory is maintained outside Solum.", metrics: {} };
   }
