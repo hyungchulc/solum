@@ -1,4 +1,4 @@
-import { api } from './api'
+import type { Api } from './api'
 
 /** The longer side. */
 const SIZE=640, AT_ONCE=2, KEPT=300
@@ -20,7 +20,7 @@ async function shrink(dataUrl:string) {
  * Small copies of attached pictures, so that the large originals can go right after they were drawn. They last as long as the
  * gallery that made this, and so belong to one workspace.
  */
-export function createThumbnails() {
+export function createThumbnails(api:Pick<Api,'picture'>) {
   const small=new Map<string,string>()
   const waiting:(()=>Promise<void>)[]=[]
   let running=0

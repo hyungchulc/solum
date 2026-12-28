@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react'
 import { ArrowDown, ArrowLeftRight, ArrowUp, ArrowUpDown, CalendarDays, ChevronLeft, ChevronRight, Columns3, Images, LayoutDashboard, Paperclip, Plus, Search, Star, Table2, Trash2 } from 'lucide-react'
-import { api, type OneDbRecord, type RecordStatus, type SavedView } from '../api'
+import { type OneDbRecord, type RecordStatus, type SavedView } from '../api'
+import { useApi } from '../workspace'
 import { applyView, DEFAULT_VIEW, partsOf, propertyText, rollup, type RecordViewSpec, type SortField } from '../../../../packages/core/src/db/recordViews'
 import { intlLocale, useI18n, type MessageKey } from '../i18n'
 import { colors, dateOf, dayKey, EmptyState, priorities, recordTypes, SegmentedControl, shortDate, statuses, useAction, type ViewProps } from './ui'
@@ -70,6 +71,7 @@ export type OneDbIntent = {kind:'new'} | {kind:'record'; id:string}
 
 /** `savedId` is the saved view that is open. The sidebar shows it too, so the app holds it. It starts with that view, and opening another one here changes it. */
 export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone}:ViewProps & {savedId?:string; setSavedId:(id?:string)=>void; intent?:OneDbIntent; onIntentDone?:()=>void}) {
+  const api=useApi()
   const {t,locale}=useI18n()
   const saved=data.savedViews.find(({id})=>id===savedId)
   const [view,setView]=useState<RecordViewSpec>(saved?.view??{...DEFAULT_VIEW})

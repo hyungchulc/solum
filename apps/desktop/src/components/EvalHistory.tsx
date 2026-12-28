@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { api, type SchedulerJob, type SchedulerRunRecord } from '../api'
+import { type SchedulerJob, type SchedulerRunRecord } from '../api'
+import { useApi } from '../workspace'
 import { formatNumber, useI18n, type MessageKey } from '../i18n'
 import { saidLines } from '../i18n/said'
 import { RUN_TEXTS } from '../../../../packages/core/src/texts'
@@ -20,6 +21,7 @@ const outcome = (run:SchedulerRunRecord,key:string):MessageKey => run.status==='
 
 /** How the scores of the memory evals went over their last runs. `latest` changes when a run has finished. */
 export function EvalHistory({jobs,latest}:{jobs:SchedulerJob[];latest?:string}) {
+  const api = useApi()
   const {t,locale} = useI18n()
   const types = (Object.keys(evals) as EvalType[]).filter(type=>jobs.some(job=>job.type===type))
   const [picked,setPicked] = useState<EvalType>('retrieval_eval')

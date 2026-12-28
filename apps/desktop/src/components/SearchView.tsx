@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { LoaderCircle, Search, Sparkles, Square, X } from 'lucide-react'
-import { api, type OneDbRecord, type RecordAnswer, type RecordSearchFilters, type RecordSearchHit, type SavedSearch } from '../api'
+import { type OneDbRecord, type RecordAnswer, type RecordSearchFilters, type RecordSearchHit, type SavedSearch } from '../api'
+import { useApi } from '../workspace'
 import { formatDate, useI18n } from '../i18n'
 import { said } from '../i18n/said'
 import { PICK_TEXTS } from '../../../../packages/core/src/texts'
@@ -16,6 +17,7 @@ const chosen = (filters:typeof none) => Object.fromEntries(Object.entries(filter
 
 /** Stays mounted, so an answer is still there after a look at another view. */
 export function SearchView({data,refresh,visible,defaultModel}:ViewProps & {visible:boolean; defaultModel:string}) {
+  const api = useApi()
   const {t,locale} = useI18n()
   const [query,setQuery] = useState('')
   const [filters,setFilters] = useState(none)

@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { Plus, ShieldCheck, X } from 'lucide-react'
-import { api, type Bootstrap, type ExclusionRules, type ExecutionGateDecision, type ProtectedActionType, type ProvenanceTag } from '../api'
+import { type Bootstrap, type ExclusionRules, type ExecutionGateDecision, type ProtectedActionType, type ProvenanceTag } from '../api'
+import { useApi } from '../workspace'
 import { useI18n } from '../i18n'
 import { said } from '../i18n/said'
 import { GATE_TEXTS } from '../../../../packages/core/src/texts'
@@ -72,6 +73,7 @@ function Verdict({allowed}:{allowed:boolean}) {
 }
 
 function GateTester({refresh}:Pick<ViewProps,'refresh'>) {
+  const api = useApi()
   const {t,locale} = useI18n()
   const [provenance,setProvenance] = useState<ProvenanceTag>('web')
   const [decision,setDecision] = useState<ExecutionGateDecision>()
@@ -114,6 +116,7 @@ function GateTester({refresh}:Pick<ViewProps,'refresh'>) {
 }
 
 function AuditLog({initial}:{initial:Bootstrap['audit']}) {
+  const api = useApi()
   const {t,locale} = useI18n()
   const [entries,setEntries] = useState(initial)
   const [error,setError] = useState('')
@@ -151,6 +154,7 @@ function AuditLog({initial}:{initial:Bootstrap['audit']}) {
 }
 
 export function SecurityView({data,refresh}:ViewProps) {
+  const api = useApi()
   const {run,busy,error} = useAction(refresh)
   const {t} = useI18n()
   const [saved,setSaved] = useState(0)

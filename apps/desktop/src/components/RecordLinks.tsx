@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link2, X } from 'lucide-react'
-import { api, type OneDbRecord } from '../api'
+import { type OneDbRecord } from '../api'
+import { useApi } from '../workspace'
 import { partsOf, rollup, type Rollup } from '../../../../packages/core/src/db/recordViews'
 import { useI18n } from '../i18n'
 import { colors, recordTypes, shortDate, statuses, type useAction } from './ui'
@@ -18,6 +19,7 @@ export function RecordLinks({record,records,busy,run,open}:{
   /** Left out while the form has changes that opening another record would lose. */
   open?:(record:OneDbRecord)=>void
 }) {
+  const api=useApi()
   const {t}=useI18n()
   const [adding,setAdding]=useState(false)
   const [including,setIncluding]=useState(record.type==='project')

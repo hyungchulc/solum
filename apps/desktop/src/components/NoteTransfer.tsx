@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react'
 import { Download, FileArchive, FolderOpen, Upload } from 'lucide-react'
-import { api, type ExportedNotes, type ImportOptions, type ImportPreview, type ImportResult, type NotesToImport, type OneDbRecord } from '../api'
+import { type Api, type ExportedNotes, type ImportOptions, type ImportPreview, type ImportResult, type NotesToImport, type OneDbRecord } from '../api'
 import { isImeEvent } from '../commandPalette'
 import { formatNumber, useI18n, type MessageKey } from '../i18n'
 import { inLocale } from '../i18n/said'
+import { useApi } from '../workspace'
 import { errorMessage, Modal, SegmentedControl } from './ui'
 import { encode } from './uploads'
 
@@ -65,6 +66,7 @@ interface Shared { workspace: string; busy?: string; run: (what: 'preview' | 'im
 
 function Import({ workspace, busy, run, refresh }: Shared & { refresh: () => Promise<unknown> }) {
   const { t, locale } = useI18n()
+  const api = useApi()
   const count = (value: number) => ({ count: formatNumber(locale, value) })
   const [path, setPath] = useState('')
   const [options, setOptions] = useState<ImportOptions>({ destination: 'records', conflicts: 'skip' })
@@ -164,12 +166,13 @@ function Planned({ note, memory }: { note: Note; memory: boolean }) {
 
 function Export({ workspace, busy, run, records: all, shown: inView }: Shared & { records: OneDbRecord[]; shown: OneDbRecord[] }) {
   const { t, locale } = useI18n()
+  const api = useApi()
   const count = (value: number) => ({ count: formatNumber(locale, value) })
   const [scope, setScope] = useState<Scope>('shown')
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set())
   const [memory, setMemory] = useState(false)
   const [folder, setFolder] = useState('')
-  const [done, setDone] = useState<Awaited<ReturnType<typeof api.exportNotes>>>()
+  const [done, setDone] = useState<Awaited<ReturnType<Api['exportNotes']>>>()
   const [records, shown] = useMemo(() => [all, inView].map(list => list.filter(({ type }) => type !== 'capture')), [all, inView])
   const sorted = useMemo(() => [...records].sort((a, b) => a.title.localeCompare(b.title)), [records])
   const scopes: [Scope, string][] = [['shown', t('What is shown now: {count}', count(shown.length))], ['all', t('All records: {count}', count(records.length))], ['chosen', t('Only chosen ones')], ['none', t('No records')]]

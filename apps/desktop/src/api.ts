@@ -1,3 +1,4 @@
+import { initializeI18n, translate } from './i18n'
 import type {
   AgentServiceInfo, AttachmentMeta, ChannelAdapterInfo, ExclusionRules, ExecutionGateDecision,
   LiveDashboardSpec, MemoryAdapterStatus, MemoryProposal, MemorySearchHit, MemorySystemKind, MemoryTimelineEntry,
@@ -62,6 +63,8 @@ export interface Bootstrap {
   budget: BudgetStatus
   databaseRights: DatabaseRights
   workspaceDir: string
+  /** Goes back with every request. Another one after a restore, too. */
+  workspaceKey: string
   models: ModelProviderInfo[]
   records: OneDbRecord[]
   savedViews: SavedView[]
@@ -110,12 +113,34 @@ const base = '__TAURI_INTERNALS__' in window && location.port !== '1420' ? endpo
 /** solumd wants it for a GET that starts programs, because another website cannot send it. */
 const ASKED = {'X-Solum-Request':'1'}
 
+/** The key of the workspace that the app shows. */
+let shown: string|undefined
+export const showWorkspace = (key?:string) => { shown = key }
+/** The one that the call which is being made right now is for. See `apiOf`. */
+let acting: string|undefined
+
+/** The app shows another workspace by now. `done` when solumd had already done what was asked, in the one from before. */
+export class WorkspaceGone extends Error {
+  readonly status = 409
+  constructor(readonly done:boolean) {
+    super(translate(initializeI18n().getSnapshot().locale,done?'This was done in the workspace that was open before.':'Solum shows another workspace by now. Nothing was done.'))
+  }
+}
+
 async function request<T>(path:string, method='GET', body?:unknown, signal?:AbortSignal, headers?:Record<string,string>):Promise<T> {
+  // Before anything is waited for, because the next call may be for another one. Only this one asks which workspace is open.
+  const workspace = path === 'bootstrap' ? undefined : acting
+  if (path !== 'bootstrap') {
+    if (workspace === undefined) throw new Error('This request is for no workspace. Use useApi() or apiOf().')
+    if (workspace !== shown) throw new WorkspaceGone(false)
+  }
+  const all = {...(body !== undefined && {'Content-Type':'application/json'}),...(workspace !== undefined && {'X-Solum-Workspace':workspace}),...headers}
   const response = await fetch(base+'/api/'+path, {
-    method, signal, cache:'no-store',
-    ...(body === undefined ? headers && {headers} : {headers:{'Content-Type':'application/json',...headers}, body:JSON.stringify(body)})
+    method, signal, cache:'no-store', ...(Object.keys(all).length>0 && {headers:all}), ...(body !== undefined && {body:JSON.stringify(body)})
   })
   const text = await response.text()
+  // Neither an answer nor an error of the one before gets into what is shown now.
+  if (workspace !== undefined && workspace !== shown) throw new WorkspaceGone(response.ok && method !== 'GET')
   let result
   try { result = text ? JSON.parse(text) : null }
   catch { throw new Error('Unexpected response from solumd ('+response.status+').') }
@@ -262,4 +287,20 @@ export const api = {
   async importReprise(input:{sourcePath:string}|{sampleJsonl:string}) {
     return (await post<{report:RepriseMigrationReport}>('reprise/migrate',input)).report
   },
+}
+
+export type Api = typeof api
+const known = new Map<string,Api>()
+/** The api for one workspace, for good. Every method makes its request at once, so this holds whatever the caller waited for before. */
+export function apiOf(workspace:string):Api {
+  let bound = known.get(workspace)
+  if (!bound) known.set(workspace,bound = new Proxy(api,{get(target,name) {
+    const method = Reflect.get(target,name) as unknown
+    return typeof method !== 'function' ? method : (...args:unknown[]) => {
+      const before = acting
+      acting = workspace
+      try { return method(...args) as unknown } finally { acting = before }
+    }
+  }}))
+  return bound
 }

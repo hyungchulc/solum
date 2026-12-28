@@ -149,7 +149,7 @@ it('links records from both sides, and does not lose what was typed',async()=>{
 it('asks for two pictures at a time, and not for one that was scrolled past',async()=>{
   const answers:(()=>void)[]=[]
   const picture=vi.spyOn(api,'picture').mockImplementation(()=>new Promise((resolve)=>{answers.push(()=>resolve({dataUrl:'data:image/png;base64,AAAA'}))}))
-  const thumbnail=createThumbnails(), stop=new AbortController(), more=new AbortController().signal
+  const thumbnail=createThumbnails(api), stop=new AbortController(), more=new AbortController().signal
   const one=thumbnail('1',more), two=thumbnail('2',more), three=thumbnail('3',stop.signal), four=thumbnail('4',more)
   expect(picture.mock.calls.map(([id])=>id)).toEqual(['1','2'])
   stop.abort(); answers[0](); await one
@@ -163,7 +163,7 @@ it('makes small copies by both sides without making any larger, and says so when
   const sizes:number[][]=[], draw=vi.fn()
   vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue({drawImage:draw} as never)
   vi.spyOn(HTMLCanvasElement.prototype,'toDataURL').mockImplementation(function(this:HTMLCanvasElement){sizes.push([this.width,this.height]);return 'small'+sizes.length})
-  const dimensions=[[1280,320],[10,6400],[8,4]], close=vi.fn(), more=new AbortController().signal, thumbnail=createThumbnails()
+  const dimensions=[[1280,320],[10,6400],[8,4]], close=vi.fn(), more=new AbortController().signal, thumbnail=createThumbnails(api)
   vi.stubGlobal('createImageBitmap',vi.fn(async()=>{const [width,height]=dimensions.shift()??[];if(!width) throw new Error('Not a picture');return {width,height,close}}))
   vi.stubGlobal('fetch',vi.fn(async()=>({blob:async()=>new Blob()})))
   try {
@@ -172,6 +172,6 @@ it('makes small copies by both sides without making any larger, and says so when
     expect([await thumbnail('wide',more),close.mock.calls.length]).toEqual(['small1',3])
     await expect(thumbnail('broken',more)).rejects.toThrow('Not a picture')
     // Another gallery, such as one of another workspace, starts with none.
-    dimensions.push([4,4]); expect(await createThumbnails()('wide',more)).toBe('small4')
+    dimensions.push([4,4]); expect(await createThumbnails(api)('wide',more)).toBe('small4')
   } finally {vi.unstubAllGlobals()}
 })

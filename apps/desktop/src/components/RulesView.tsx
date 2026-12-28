@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, type HarnessVersion } from '../api'
+import { type HarnessVersion } from '../api'
+import { useApi } from '../workspace'
 import { intlLocale, useI18n } from '../i18n'
 import { MAX_RULES_LENGTH, RULE_TASKS, ruleScopes, scopeName } from '../rules'
 import { errorMessage, SegmentedControl, StatusDot, StatusPill, useAction, type ViewProps } from './ui'
 
 /** Stays mounted, so text that is not saved yet survives a look at another view. */
 export function RulesView({data,visible}:ViewProps & {visible:boolean}) {
+  const api = useApi()
   const {t,locale} = useI18n()
   const [rules,setRules] = useState<HarnessVersion[]>()
   const [scope,setScope] = useState('global')

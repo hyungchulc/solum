@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { api, type Backups, type BackupSummary, type SchedulerJob } from '../api'
+import { type Backups, type BackupSummary, type SchedulerJob } from '../api'
+import { useApi } from '../workspace'
 import { formatNumber, useI18n } from '../i18n'
 import { jobName } from '../i18n/jobLabels'
 import { errorText } from '../i18n/said'
@@ -11,6 +12,7 @@ const JOB = 'backup'
 
 /** Makes, checks and restores backups in the folder that the user has chosen. `folder` is the stored one, so a change is read again. */
 export function BackupPanel({folder,jobs,changed}:{folder:string;jobs:SchedulerJob[];changed:()=>Promise<void>}) {
+  const api = useApi()
   const {t,locale} = useI18n()
   const [found,setFound] = useState<Backups>()
   const [failure,setFailure] = useState('')

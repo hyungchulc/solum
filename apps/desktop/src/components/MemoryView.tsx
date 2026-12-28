@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ArrowRightLeft, BookOpen, Check, FolderOpen, Plug, RefreshCw, Search, Trash2, Trees, X } from 'lucide-react'
-import { api, type MemoryHitScores, type MemorySearchHit, type MemorySystemKind } from '../api'
+import { type MemoryHitScores, type MemorySearchHit, type MemorySystemKind } from '../api'
+import { useApi } from '../workspace'
 import { useI18n, type MessageKey } from '../i18n'
 import { DirectiveWarning } from './DirectiveWarning'
 import { layers } from './memoryLayers'
@@ -26,6 +27,7 @@ function Score({hit}:{hit:MemorySearchHit}) {
 }
 
 function MemorySearch({name,open}:{name:string; open:(path:string)=>void}) {
+  const api = useApi()
   const {t} = useI18n()
   const [query,setQuery] = useState('')
   const [hits,setHits] = useState<MemorySearchHit[]>()
@@ -88,6 +90,7 @@ function AddPlugin({busy,add}:{busy:boolean; add:(dirPath:string)=>Promise<boole
 
 /** `page` is one that the command palette asked for. */
 export function MemoryView({data,refresh,page}:ViewProps & {page?:{path:string}}) {
+  const api = useApi()
   const {t,locale} = useI18n()
   const {activeMemorySystem:active,memoryStatuses,memoryProposals} = data
   const current = memoryStatuses.find(s=>s.kind===active)

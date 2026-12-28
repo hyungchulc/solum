@@ -231,6 +231,7 @@ export const ERROR_TEXTS = [
   "Solum cannot use this messenger yet.",
   "Request body is too large.",
   "Solum has another workspace open now, so nothing was saved there.",
+  "Solum has another workspace open now, or a backup was restored in this one. Nothing was done. Refresh to see it.",
   // transfer
   "This is more than Solum takes at once: {files} files or {size} MB.",
   "This zip file is damaged.",
