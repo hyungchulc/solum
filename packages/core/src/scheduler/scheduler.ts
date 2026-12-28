@@ -341,7 +341,10 @@ export class SchedulerEngine {
     if (!days) return null;
     const { captures, kept, filesLeft, stopped } = await new CaptureStorage(this.db).clean(days, new Date(), keepDays);
     return {
-      summary: `Removed ${captures} captures older than ${days} days${kept ? ` and kept ${kept} that are bookmarked or in use` : ""}.${stopped ? " Stopped, because you chose to keep them all." : ""}${filesLeft ? ` ${filesLeft} of their files could not be removed yet.` : ""}`,
+      summary: [
+        `Removed ${captures} captures older than ${days} days.`, kept && `Kept ${kept} that are bookmarked or in use.`,
+        stopped && "Stopped, because you chose to keep them all.", filesLeft && `${filesLeft} of their files could not be removed yet.`,
+      ].filter(Boolean).join("\n"),
       metrics: { capturesRemoved: captures, capturesKept: kept, ...(filesLeft && { filesLeft }) },
     };
   }
@@ -366,13 +369,13 @@ export class SchedulerEngine {
       // First, because it does not depend on the memory being within reach.
       const cleanups = job.type === "nightly_maintenance" ? [await this.removeOldCaptures(), this.emptyOldTrash()].filter((done) => done !== null) : [];
       const removed = cleanups.length
-        ? { summary: cleanups.map(({ summary }) => summary).join(" "), metrics: Object.assign({}, ...cleanups.map(({ metrics }) => metrics)) as Result["metrics"] }
+        ? { summary: cleanups.map(({ summary }) => summary).join("\n"), metrics: Object.assign({}, ...cleanups.map(({ metrics }) => metrics)) as Result["metrics"] }
         : null;
       result = await execute(job, hub).catch((error: Error) => {
-        if (removed) error.message += ` ${removed.summary}`;
+        if (removed) error.message += `\n${removed.summary}`;
         throw error;
       });
-      if (removed) result = { summary: `${result.summary} ${removed.summary}`, metrics: { ...result.metrics, ...removed.metrics } };
+      if (removed) result = { summary: `${result.summary}\n${removed.summary}`, metrics: { ...result.metrics, ...removed.metrics } };
     } catch (error) {
       status = "error";
       result = { summary: error instanceof Error ? error.message : String(error), metrics: {} };

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, type SchedulerJob, type SchedulerRunRecord } from '../api'
 import { formatNumber, useI18n, type MessageKey } from '../i18n'
+import { said } from '../i18n/said'
 import { ScoreTrendChart } from './charts/EvilCharts'
 import { Disclosure, errorMessage, SegmentedControl, stamp } from './ui'
 
@@ -55,7 +56,7 @@ export function EvalHistory({jobs,latest}:{jobs:SchedulerJob[];latest?:string}) 
           <thead><tr><th>{t('Finished')}</th><th>{t('Status')}</th>{metrics.map(([name,text])=><th key={name}>{t(text)}</th>)}<th>{t('Summary')}</th></tr></thead>
           <tbody>{runs.map(run=><tr key={run.id}><td className="whitespace-nowrap">{stamp(run.finishedAt,locale)}</td><td>{t(outcome(run,key))}</td>
             {metrics.map(([name])=><td key={name} className="tabular-nums">{!name.endsWith('Pct')||scored(run,name)?number(run.metrics[name],name):'—'}</td>)}
-            <td>{run.summary}</td></tr>)}</tbody>
+            <td className="whitespace-pre-line">{said(run.summary,locale)}</td></tr>)}</tbody>
         </table></div>
       </Disclosure>
     </>}

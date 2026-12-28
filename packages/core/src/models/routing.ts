@@ -60,7 +60,7 @@ function candidates(db: OneDb, task: ModelTask, onDevice: boolean, models: Model
   // Models on this computer are usually small, so harder work goes to the others first.
   const later = task === "coding" || task === "analysis" ? order.filter((id) => isOnDevice(id, models)) : [];
   const ranked = [...new Set([...chosen, ...order.filter((id) => !later.includes(id)), ...later])];
-  const why = (id: string) => chosen.includes(id) ? `Your choice for ${onDevice ? "messages that stay on this computer" : task.replace("_", " ")}.`
+  const why = (id: string) => chosen.includes(id) ? onDevice ? "Your choice for messages that stay on this computer." : `Your choice for ${task.replace("_", " ")}.`
     : later.includes(id) ? "The others in your list come first for this kind of task." : `First available in your list for ${task.replace("_", " ")}.`;
   return ranked.map((id) => ({ id, reason: why(id) }));
 }
@@ -155,7 +155,7 @@ export async function runRouted(
       skipped.push({ model: id, reason: error.message });
     }
   }
-  const details = skipped.map(({ model, reason }) => `${model}: ${reason}`).join(" ");
+  const details = skipped.map(({ model, reason }) => `${model}: ${reason}`).join("\n");
   throw new ModelError(details ? `No model in your Auto list could answer. ${details}` : "Auto has no models to ask. Add some in Settings.");
 }
 

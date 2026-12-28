@@ -134,7 +134,7 @@ function parse(path: string, value: unknown, fallback: unknown): unknown {
     const [min, max] = SETTING_RANGES[path]!;
     const whole = path !== "models.monthlyBudgetUsd";
     if (!(value >= min && value <= max) || (whole && !Number.isInteger(value))) {
-      throw new TypeError(`${path} must be a ${whole ? "whole " : ""}number from ${min} to ${max}.`);
+      throw new TypeError(whole ? `${path} must be a whole number from ${min} to ${max}.` : `${path} must be a number from ${min} to ${max}.`);
     }
   }
   return value;

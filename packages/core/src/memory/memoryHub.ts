@@ -177,7 +177,7 @@ export class MemoryHub {
     const expected: string[] = kind === "llm-wiki" ? ["index.md", "entities", "topics"] : Object.values(folders);
     // Initializing adds folders and pages, which must not happen in an unrelated folder.
     if (names.some((name) => name !== ".DS_Store") && !names.some((name) => expected.includes(name))) {
-      throw new Error("This folder holds other files and no " + kind + " pages: " + rootDir);
+      throw new Error(`This folder holds other files and no ${kind} pages: ${rootDir}`);
     }
     return builtIn(kind, rootDir, this.onAudit);
   }
