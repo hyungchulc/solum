@@ -62,6 +62,7 @@ function candidates(db: OneDb, task: ModelTask, onDevice: boolean, models: Model
     const reason = onDevice && !isOnDevice(id, models) ? "It does not run on this computer."
       : !models.some((model) => model.id === id && model.available) ? "It is not available."
       : budget.usedUp && !isOnDevice(id, models) ? `This month's budget of $${budget.limitUsd} is used up.`
+      : budget.models.some((model) => model.model === id && model.usedUp) ? `Your limit of ${settings.tokenLimits[id]!.toLocaleString("en-US")} tokens a month for it is reached.`
       : settings.autoFallbackOnRateLimit && last?.status === "limit" && now.getTime() - Date.parse(last.at) < LIMIT_PAUSE_MS ? "Its limit was used up a moment ago."
       : undefined;
     if (reason) skipped.push({ model: id, reason });

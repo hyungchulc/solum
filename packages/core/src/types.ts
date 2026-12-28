@@ -364,6 +364,8 @@ export interface SolumSettings {
     routingMode: ModelRoutingMode; defaultProvider: string; openaiAuthMode: OpenAiAuthMode;
     reasoningEffort: ReasoningEffort; providerPriority: string[];
     taskOverrides: Record<TaskCategory, string>; monthlyBudgetUsd: number; autoFallbackOnRateLimit: boolean;
+    /** Tokens in and out for one model in each budget period, by model id. A model without one has no limit. */
+    tokenLimits: Record<string, number>;
   };
   memory: {
     activeSystem: MemorySystemKind; autoIndexCaptures: boolean; requireApprovalForUpperLayers: boolean;

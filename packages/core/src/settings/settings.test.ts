@@ -74,6 +74,10 @@ describe("settings", () => {
     const next = mergeSettings(defaults, { models: { taskOverrides: { coding: "claude" }, providerPriority: ["claude"], monthlyBudgetUsd: 12.5 } });
     expect(next.models).toMatchObject({ taskOverrides: { chat: "", coding: "claude" }, providerPriority: ["claude"], monthlyBudgetUsd: 12.5 });
     expect(defaults.models.taskOverrides.coding).toBe("");
+    // One limit at a time, so that another window's stays. 0 takes it away.
+    const limits = mergeSettings(mergeSettings(defaults, { models: { tokenLimits: { claude: 5, codex: 7 } } }), { models: { tokenLimits: { claude: 0, grok: 1 } } });
+    expect(limits.models.tokenLimits).toEqual({ codex: 7, grok: 1 });
+    for (const tokenLimits of [{ claude: 1.5 }, { claude: -1 }, { claude: "5" }, { " ": 5 }, [5]]) expect(() => mergeSettings(defaults, { models: { tokenLimits } } as never)).toThrow(TypeError);
   });
 
   it("falls back to the default for a stored value this version does not know", () => {

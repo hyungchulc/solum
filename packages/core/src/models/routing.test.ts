@@ -158,6 +158,25 @@ describe("Auto", () => {
     expect((await chat({}, new Date(2030, 1, 1, 1))).modelUsed).toBe("claude");
   });
 
+  it("passes over a model at its own limit of tokens until the budget starts over, unless the user picks it", async () => {
+    allow("claude", "codex");
+    updateSettings(db, { models: { tokenLimits: { claude: 30, codex: 1_000_000 } } });
+    expect([(await chat()).modelUsed, (await chat()).modelUsed]).toEqual(["claude", "claude"]);
+    // 30 tokens by now. Codex reported none, so they are estimated.
+    const { modelUsed, routing } = await chat();
+    expect(modelUsed).toBe("codex");
+    expect(routing!.skipped).toEqual([{ model: "claude", reason: "Your limit of 30 tokens a month for it is reached." }]);
+    expect(budgetStatus(db, start).models).toEqual([
+      { model: "claude", limitTokens: 30, usedTokens: 30, incomplete: false, usedUp: true },
+      { model: "codex", limitTokens: 1_000_000, usedTokens: expect.any(Number), incomplete: true, usedUp: false },
+    ]);
+    expect((await chat({ modelId: "claude" })).modelUsed).toBe("claude");
+    expect((await chat({}, new Date(2030, 1, 1, 1))).modelUsed).toBe("claude");
+    updateSettings(db, { models: { tokenLimits: { claude: 0 } } });
+    expect((await chat()).modelUsed).toBe("claude");
+    expect(budgetStatus(db, start).models).toMatchObject([{ model: "codex" }]);
+  });
+
   it("counts the budget from the user's reset day, and each local day by itself", async () => {
     const log = new UsageLog(db);
     const call = (at: Date, costUsd?: number, model = "claude") => log.record({
@@ -169,7 +188,7 @@ describe("Auto", () => {
     call(new Date(2030, 0, 31, 0), 4);
     expect(budgetStatus(db, new Date(2030, 1, 27, 12))).toEqual({
       limitUsd: 10, spentUsd: 4, callsWithoutCost: 0, since: new Date(2030, 0, 31).toISOString(), resetsAt: new Date(2030, 1, 28).toISOString(),
-      warning: false, usedUp: false,
+      warning: false, usedUp: false, models: [],
     });
     call(new Date(2030, 1, 27, 23, 59), 1);
     call(new Date(2030, 1, 27, 23, 59), undefined, "codex");
