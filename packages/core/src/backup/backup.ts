@@ -1,9 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream } from "node:fs";
+import { constants, createReadStream } from "node:fs";
 import { chmod, copyFile, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { OneDb } from "../db/oneDb.js";
+import { recordingPaths, RECORDINGS_FOLDER, wavHeader } from "../meetings/recordings.js";
 import { textOf, told, type SolumText } from "../texts.js";
 import type { MemorySystemKind } from "../types.js";
 
@@ -91,6 +92,44 @@ export async function copyPrivate(from: string, to: string): Promise<void> {
   await flush(to);
 }
 
+/**
+ * The sound of a recording that is being made or was interrupted, as far as this copy of the database knows it. It only grows, so its
+ * beginning is the same in the file of now, also when that has become an attachment since. Tells whether all of it was there.
+ */
+async function copyRecording(sqlite: DatabaseSync, workspaceDir: string, target: string): Promise<string | undefined> {
+  const row = sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'recordings'").get() && sqlite.prepare("SELECT attachment_id AS id, bytes FROM recordings").get() as { id: string; bytes: number } | undefined;
+  if (!row?.bytes) return undefined;
+  const { live, kept } = recordingPaths(row.id), empty = wavHeader(0).length;
+  for (const path of [live, kept]) {
+    const from = await open(join(workspaceDir, path), constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT" && error.code !== "ELOOP") throw error;
+    });
+    if (!from) continue;
+    try {
+      const bytes = Math.max(0, Math.min(row.bytes, (await from.stat()).size - empty));
+      await mkdir(join(target, RECORDINGS_FOLDER), { recursive: true, mode: 0o700 });
+      const to = await open(join(target, live), "w", 0o600);
+      try {
+        await to.write(wavHeader(bytes));
+        const piece = Buffer.alloc(1024 * 1024);
+        for (let done = 0; done < bytes;) {
+          const { bytesRead } = await from.read(piece, 0, Math.min(piece.length, bytes - done), empty + done);
+          if (!bytesRead) return live;
+          await to.write(piece, 0, bytesRead);
+          done += bytesRead;
+        }
+        await to.sync();
+      } finally {
+        await to.close();
+      }
+      return bytes < row.bytes ? live : undefined;
+    } finally {
+      await from.close();
+    }
+  }
+  return live;
+}
+
 /** The files that a database lists for its attachments, also of records in the trash. */
 function attachmentPaths(sqlite: DatabaseSync): string[] {
   return sqlite.prepare(
@@ -132,7 +171,7 @@ export async function backupFolder(workspaceDir: string, folder: string, make = 
 async function copyDatabase(db: OneDb, target: string): Promise<{ counts: Omit<BackupManifest["counts"], "memoryFiles">; missing: string[] }> {
   for (let attempt = 1; ; attempt++) {
     await rm(join(target, DATABASE), { force: true });
-    await rm(join(target, UPLOADS), { recursive: true, force: true });
+    for (const folder of [UPLOADS, RECORDINGS_FOLDER]) await rm(join(target, folder), { recursive: true, force: true });
     db.sqlite.prepare("VACUUM INTO ?").run(join(target, DATABASE));
     await chmod(join(target, DATABASE), 0o600).catch(() => {});
     const copy = new DatabaseSync(join(target, DATABASE), { readOnly: true });
@@ -150,13 +189,16 @@ async function copyDatabase(db: OneDb, target: string): Promise<{ counts: Omit<B
           missing.push(path);
         }
       }
+      const cut = await copyRecording(copy, db.workspaceDir, target);
+      // It ended while this looked for it, or its sound is not whole.
+      if (cut && !db.sqlite.prepare("SELECT 1 FROM recordings").get() && attempt < TRIES) continue;
       // A file that went away since the copy was made belongs to something that the user has deleted for good. Another copy leaves both out.
       const now = missing.length ? new Set(attachmentPaths(db.sqlite)) : new Set<string>();
       if (missing.some((path) => !now.has(path)) && attempt < TRIES) continue;
       const count = (sql: string) => copy.prepare(sql).get()!.n as number;
       const has = (table: string) => copy.prepare("SELECT 1 FROM sqlite_schema WHERE name = ?").get(table) !== undefined;
       return {
-        missing,
+        missing: cut ? [...missing, cut] : missing,
         counts: {
           records: count("SELECT COUNT(*) AS n FROM records"), trash: count("SELECT COUNT(*) AS n FROM trash"),
           chats: has("conversations") ? count("SELECT COUNT(*) AS n FROM conversations") : 0, attachments: paths.length - missing.length,
@@ -264,7 +306,7 @@ async function readManifest(dir: string): Promise<StoredManifest> {
   if (typeof manifest?.format !== "number") throw told(BackupError, "This backup is damaged: its manifest cannot be read.");
   if (manifest.format > BACKUP_FORMAT) throw told(BackupError, "This backup is from a newer version of Solum. Update Solum to use it.");
   const known = (path: unknown) => typeof path === "string" && isPlain(path)
-    && (path === DATABASE || [UPLOADS, ...MEMORY_FOLDERS].some((folder) => path.startsWith(`${folder}/`)));
+    && (path === DATABASE || [UPLOADS, RECORDINGS_FOLDER, ...MEMORY_FOLDERS].some((folder) => path.startsWith(`${folder}/`)));
   const valid = Array.isArray(manifest.files) && manifest.files.every((file) => known(file?.path) && Number.isSafeInteger(file.bytes) && /^[0-9a-f]{64}$/.test(file.sha256))
     && manifest.files.some((file) => file.path === DATABASE) && typeof manifest.workspaceId === "string" && !Number.isNaN(Date.parse(manifest.createdAt))
     && typeof manifest.counts === "object" && Array.isArray(manifest.outside) && Array.isArray(manifest.leftOut);

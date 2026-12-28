@@ -7,12 +7,13 @@ import { createConverter, createRecorder, RATE, RecorderProblem } from './record
 const record = { id: 'm', title: 'Weekly' } as OneDbRecord
 let speak: (samples: Float32Array) => void, unplug: () => void
 const close = vi.fn()
-const open = vi.fn(async (samples: typeof speak, ended: typeof unplug) => { speak = samples; unplug = ended; return { rate: RATE, close } })
+const open = vi.fn(async (samples: typeof speak, ended: typeof unplug, _signal: AbortSignal) => { speak = samples; unplug = ended; return { rate: RATE, close } })
 /** solumd, which can be away. */
 let kept: number[], away = false
 const api = {
-  startRecording: vi.fn(async (_title: string) => ({ record, lease: 'lease' })),
-  addRecording: vi.fn(async (_lease: string, offset: number, content: string) => {
+  startRecording: vi.fn(async (_title: string, lease: string, _signal?: AbortSignal) => ({ record, lease })),
+  recordsOf: vi.fn(async (_ids: string[]) => ({ records: [record] })),
+  addRecording: vi.fn(async (_lease: string, offset: number, content: string, _signal?: AbortSignal) => {
     if (away) throw new TypeError('Failed to fetch')
     const bytes = Uint8Array.from(atob(content), char => char.charCodeAt(0))
     bytes.forEach((byte, i) => { kept[offset + i] = byte })
@@ -29,7 +30,7 @@ const begin = async () => {
 }
 
 beforeEach(() => { vi.useFakeTimers(); kept = []; away = false; showWorkspace('key') })
-afterEach(() => { vi.clearAllMocks(); vi.useRealTimers(); showWorkspace(undefined) })
+afterEach(() => { showWorkspace(undefined); vi.clearAllMocks(); vi.useRealTimers() })
 
 describe('the converter', () => {
   it('keeps the rate, limits what is too loud, and goes on between two pieces', () => {
@@ -82,7 +83,7 @@ describe('the recorder', () => {
     seconds(1); expect(recorder.get().quiet).toBe(false)
     recorder.pause(); seconds(5); await pass(2000)
     api.addRecording.mockClear(); await pass(40_000)
-    expect([recorder.get().ms, api.addRecording.mock.calls]).toEqual([13_000, [['lease', 13 * 32_000, ''], ['lease', 13 * 32_000, '']]])
+    expect([recorder.get().ms, ...api.addRecording.mock.calls.map(([, offset, content]) => [offset, content])]).toEqual([13_000, [13 * 32_000, ''], [13 * 32_000, '']])
     recorder.resume(); seconds(1); expect(recorder.get().ms).toBe(14_000)
   })
 
@@ -118,10 +119,103 @@ describe('the recorder', () => {
     await recorder.start(api as unknown as Api, 'key', 'Weekly')
     away = true; seconds(9); await pass(15_000)
     expect(recorder.get().step).toBe('recording')
-    seconds(2); await pass(15_000)
-    expect([recorder.get().step, close.mock.calls.length]).toEqual(['ending', 1])
+    // Exactly up to the limit, also in the middle of what the microphone gives.
+    seconds(1, 0.5); speak(new Float32Array(RATE / 2).fill(0.5))
+    expect([recorder.get().step, recorder.get().ms, close.mock.calls.length]).toEqual(['ending', 10_000, 1])
     away = false; await pass(20_000)
-    expect([recorder.get().step, kept.length]).toEqual(['off', 11 * 32_000])
+    expect([recorder.get().step, kept.length]).toEqual(['off', 10 * 32_000])
     expect((recorder.get().problem as Error).message).toContain('solumd could not be reached for too long.')
+  })
+
+  describe('while solumd holds a request and never answers', () => {
+    const never = () => new Promise<never>(() => undefined)
+
+    it('stops at the limit, tries the same piece again, and keeps everything in the end', async () => {
+      const recorder = createRecorder(open, 10 * 32_000), ended = vi.fn()
+      await recorder.start(api as unknown as Api, 'key', 'Weekly', ended)
+      api.addRecording.mockImplementationOnce(never).mockImplementationOnce(never)
+      seconds(1); await pass(2000); expect(api.addRecording).toHaveBeenCalledTimes(1)
+      seconds(30)
+      expect(recorder.get()).toMatchObject({ step: 'ending', ms: 10_000, keptMs: 0 })
+      expect(close).toHaveBeenCalledTimes(1)
+      const signal = api.addRecording.mock.calls[0]![3]!
+      await pass(9000); expect([signal.aborted, recorder.get().waiting]).toEqual([false, false])
+      await pass(1000); expect([signal.aborted, recorder.get().waiting]).toEqual([true, true])
+      await pass(30_000)
+      expect(api.addRecording.mock.calls.slice(0, 3).map(([, offset]) => offset)).toEqual([0, 0, 0])
+      expect([recorder.get().step, kept.length, ended.mock.calls]).toEqual(['off', 10 * 32_000, [[record]]])
+      expect(recorder.get().lostMs).toBeUndefined()
+    })
+
+    it('closes the microphone the moment that another workspace is shown, and ignores the late answer', async () => {
+      const { recorder, ended } = await begin()
+      seconds(1); await pass(2000)
+      let answer = (_: { bytes: number }) => {}
+      api.addRecording.mockImplementationOnce(() => new Promise(resolve => { answer = resolve }))
+      seconds(3); await pass(2000)
+      const late = speak
+      showWorkspace('other')
+      expect(close).toHaveBeenCalledTimes(1)
+      expect(recorder.get()).toMatchObject({ step: 'off', ms: 0, lostMs: 3000 })
+      expect((recorder.get().problem as Error).message).toContain('Another workspace was opened.')
+      expect(api.addRecording.mock.calls[1]![3]!.aborted).toBe(true)
+      expect(ended).toHaveBeenCalledWith(null)
+      // Neither the old answer nor the old microphone gets into a new recording.
+      await recorder.start(api as unknown as Api, 'other', 'Next')
+      answer({ bytes: 999 }); late(new Float32Array(RATE).fill(0.5)); await pass(10)
+      expect(recorder.get()).toMatchObject({ step: 'recording', ms: 0, keptMs: 0, workspace: 'other' })
+    })
+
+    it('can end without the rest', async () => {
+      const { recorder } = await begin()
+      seconds(2); await pass(2000)
+      away = true; seconds(4); recorder.leaveRest(); recorder.stop(); await pass(2000)
+      expect(recorder.get()).toMatchObject({ step: 'ending', waiting: true })
+      recorder.leaveRest()
+      expect(recorder.get()).toMatchObject({ step: 'off', lostMs: 4000 })
+      api.addRecording.mockClear(); await pass(60_000); expect(api.addRecording).not.toHaveBeenCalled()
+      recorder.seen(); expect([recorder.get().problem, recorder.get().lostMs]).toEqual([undefined, undefined])
+    })
+
+    it('finds the record when only the answer to the end was lost', async () => {
+      const { recorder, ended } = await begin()
+      seconds(1); api.endRecording.mockImplementationOnce(never).mockRejectedValueOnce(Object.assign(new Error('Stale recording'), { status: 409 }))
+      recorder.stop(); await pass(20_000)
+      expect([recorder.get().step, recorder.get().problem, api.recordsOf.mock.calls, ended.mock.calls]).toEqual(['off', undefined, [[['m']]], [[record]]])
+    })
+  })
+
+  describe('while it starts', () => {
+    it('can be stopped before the microphone is allowed, and closes one that comes after that', async () => {
+      let allow = () => {}
+      open.mockImplementationOnce((_samples, _ended, _signal) => new Promise(resolve => { allow = () => resolve({ rate: RATE, close }) }))
+      const recorder = createRecorder(open), ended = vi.fn()
+      const starting = recorder.start(api as unknown as Api, 'key', 'x', ended)
+      expect(recorder.get().step).toBe('starting')
+      recorder.stop(); await starting
+      expect([recorder.get().step, recorder.get().problem, open.mock.calls[0]![2].aborted]).toEqual(['off', undefined, true])
+      allow(); await pass(1)
+      expect([close.mock.calls.length, api.startRecording.mock.calls.length, ended.mock.calls.length]).toEqual([1, 0, 0])
+    })
+
+    it('gives up without an answer, and ends what may have been made', async () => {
+      const never = () => new Promise<never>(() => undefined)
+      for (const how of ['time', 'stop', 'workspace'] as const) {
+        vi.clearAllMocks(); showWorkspace('key')
+        api.startRecording.mockImplementationOnce(never)
+        const recorder = createRecorder(open), starting = recorder.start(api as unknown as Api, 'key', 'x')
+        await pass(1); expect([recorder.get().step, close.mock.calls.length]).toEqual(['starting', 0])
+        if (how === 'time') await pass(10_000)
+        else if (how === 'stop') recorder.stop()
+        else showWorkspace('other')
+        expect([recorder.get().step, close.mock.calls.length, api.startRecording.mock.calls[0]![2]!.aborted]).toEqual(['off', 1, true])
+        await starting
+        const lease = api.startRecording.mock.calls[0]![1]
+        expect(lease).toMatch(/^[\w-]{20,80}$/)
+        if (how !== 'workspace') expect(api.endRecording.mock.calls[0]![0]).toEqual({ lease })
+        const text = (recorder.get().problem as Error | undefined)?.message
+        expect(text).toEqual({ time: 'solumd did not answer, so nothing was recorded.', stop: undefined, workspace: expect.stringContaining('Another workspace') }[how])
+      }
+    })
   })
 })

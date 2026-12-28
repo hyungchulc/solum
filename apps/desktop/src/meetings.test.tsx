@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { summaryOf, transcriptOf } from '../../../packages/core/src/meetings/transcript'
 import type { RecordingState } from '../../../packages/core/src/meetings/recordings'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
 import type { Api, Bootstrap, OneDbRecord } from './api'
@@ -18,20 +19,22 @@ const sound = { id: 'wav', name: 'Meeting.wav', mimeType: 'audio/wav', sizeBytes
 const body = 'My notes\n\n## Transcript\n\n- [00:01] A: Hello\n- [00:10] B: Hi\n- And more\n'
 const api = {
   recording: vi.fn(async (): Promise<{ recording: RecordingState | null }> => ({ recording: null })), endRecording: vi.fn(async () => ({ record: meeting('1') })),
-  audio: vi.fn(async (_id: string, _signal?: AbortSignal) => new Blob(['x'])), update: vi.fn(async () => ({ record: meeting('1') })),
+  audio: vi.fn(async (_id: string, _signal?: AbortSignal) => '/api/attachments/wav/audio?workspace=key'), update: vi.fn(async (..._: unknown[]) => ({ record: meeting('1') })), summarize: vi.fn(),
 }
+const models = [{ id: 'solum-local', name: 'Solum Local', kind: 'local', provider: 'local' }, { id: 'claude', name: 'Claude', kind: 'cloud', provider: 'anthropic' }]
 const refresh = vi.fn(async () => {}), open = vi.fn(), start = vi.fn()
 const play = vi.fn(async () => {})
 const show = async (records: OneDbRecord[], opened?: string) => {
-  const data = { records, settings: DEFAULT_SOLUM_SETTINGS } as unknown as Bootstrap
-  render(<WorkspaceApi value={api as unknown as Api}><MeetingsView data={data} refresh={refresh} opened={opened} open={open} start={start}/></WorkspaceApi>)
+  const data = { records, models, settings: DEFAULT_SOLUM_SETTINGS } as unknown as Bootstrap
+  const page = (visible: boolean, records: OneDbRecord[], opened?: string) => <WorkspaceApi value={api as unknown as Api}><MeetingsView data={{ ...data, records }} visible={visible} defaultModel="claude" refresh={refresh} opened={opened} open={open} start={start}/></WorkspaceApi>
+  const { rerender } = render(page(true, records, opened))
   await act(async () => {})
+  return (visible: boolean, now = records, id = opened) => rerender(page(visible, now, id))
 }
 const button = (name: string | RegExp) => screen.getByRole('button', { name }) as HTMLButtonElement
 
 beforeEach(() => {
   vi.clearAllMocks(); act(() => initializeI18n().setPreference('en'))
-  vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:x'), revokeObjectURL: vi.fn() }))
   HTMLMediaElement.prototype.play = play
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
@@ -55,10 +58,18 @@ it('loads the recording only to play it, from where one wants, and follows it in
   fireEvent.timeUpdate(player)
   expect(screen.getByText('Hi').closest('li')!.getAttribute('aria-current')).toBe('true')
   fireEvent.click(button('Play from 00:01')); expect([player.currentTime, api.audio.mock.calls.length]).toEqual([1, 1])
-  cleanup(); expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:x')
+  expect([player.getAttribute('src'), player.preload, player.crossOrigin]).toEqual(['/api/attachments/wav/audio?workspace=key', 'metadata', 'anonymous'])
+  fireEvent.error(player)
+  expect([screen.getByRole('alert').textContent, screen.queryByLabelText('Recording of Meeting 1')]).toEqual(['The recording could not be played.', null])
+  cleanup()
   api.audio.mockRejectedValueOnce(new Error('The file of this recording is missing.'))
   await show([meeting('1', { attachments: [sound] })]); fireEvent.click(button(/^Play the recording/))
   expect((await screen.findByRole('alert')).textContent).toBe('The file of this recording is missing.')
+})
+
+it('says how much of a recording is missing', async () => {
+  await show([meeting('1', { properties: { kind: 'meeting', missingRecordingMs: 61_000 } })])
+  expect(screen.getByRole('note').textContent).toBe('01:01 of this recording is missing.')
 })
 
 it('names speakers and takes a transcript, only over the text that it was made from', async () => {
@@ -106,7 +117,69 @@ it('shows on every page that it records, and why it does not any more', async ()
   expect([bar.textContent, within(bar).getAllByRole('button').map(item => item.getAttribute('aria-label'))]).toEqual(['Recording · no sound01:05', ['Pause the recording', 'End the recording']])
   const leave = new Event('beforeunload', { cancelable: true }); window.dispatchEvent(leave); expect(leave.defaultPrevented).toBe(true)
   cleanup()
-  const none = { step: 'off' as const, ms: 0, keptMs: 0, quiet: false, waiting: false, problem: new Error('No microphone was found.') }
+  const end = vi.spyOn(recorder, 'stop').mockReturnValue(undefined), leave2 = vi.spyOn(recorder, 'leaveRest').mockReturnValue(undefined)
+  get.mockReturnValue({ ...states, step: 'starting', ms: 0, quiet: false }); render(<RecordingBar/>)
+  fireEvent.click(button('Cancel')); expect(end).toHaveBeenCalledTimes(1)
+  cleanup()
+  get.mockReturnValue({ ...states, step: 'ending', keptMs: 5000, waiting: true }); render(<RecordingBar/>)
+  expect(screen.getByRole('status').textContent).toBe('Keeping the recording… · waiting for solumd, which does not have the last 01:00')
+  fireEvent.click(button('End without the rest')); expect(leave2).toHaveBeenCalledTimes(1)
+  cleanup()
+  const none = { step: 'off' as const, ms: 0, keptMs: 0, quiet: false, waiting: false, problem: new Error('No microphone was found.'), lostMs: 61_000 }
   get.mockReturnValue(none); render(<><RecordingBar/><RecordingProblem/></>)
-  expect([screen.queryByRole('group'), screen.getByRole('alert').textContent]).toEqual([null, 'No microphone was found.Close'])
+  expect([screen.queryByRole('group'), screen.getByRole('alert').textContent]).toEqual([null, 'No microphone was found. The last 01:01 may be missing.Close'])
+})
+
+describe('a summary', () => {
+  const summary = { decisions: ['Ship on Friday'], todos: ['Ana: write to Bob'], points: [], modelsUsed: ['claude'], rules: [] }
+  const box = () => screen.getByRole('textbox', { name: 'Summary' }) as HTMLTextAreaElement
+  const part = () => within(screen.getByRole('region', { name: 'Summary' }))
+
+  it('is made on this computer unless one picks another model, and says what that one gets', async () => {
+    await show([meeting('1', { body })])
+    part().getByText(/No model gets the transcript/)
+    fireEvent.change(part().getByRole('combobox'), { target: { value: 'claude' } })
+    part().getByText('Claude gets the name of the meeting and the whole transcript, 15 characters.')
+    expect(api.summarize).not.toHaveBeenCalled()
+    api.summarize.mockResolvedValueOnce({ summary })
+    fireEvent.click(button('Summarize'))
+    await waitFor(() => box())
+    expect(api.summarize.mock.calls[0]!.slice(0, 2)).toEqual(['1', { seen: body, modelId: 'claude', onDevice: false }])
+    part().getByText('Written by Claude. Check it before you save it.')
+    expect([box().value, api.update.mock.calls.length]).toEqual(['**Decisions**\n\n- Ship on Friday\n\n**To do**\n\n- Ana: write to Bob', 0])
+    fireEvent.change(box(), { target: { value: 'Ship on Monday' } }); fireEvent.click(button('Save the summary'))
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Summary' })).toBeNull())
+    const [id, change, seen] = api.update.mock.calls[0]! as [string, { body: string }, unknown]
+    expect([id, seen]).toEqual(['1', { body }])
+    expect([summaryOf(change.body), transcriptOf(change.body)]).toEqual(['Ship on Monday', transcriptOf(body)])
+  })
+
+  it('stays with its meeting while one looks elsewhere, and is not lost when it cannot be saved', async () => {
+    const both = [meeting('1', { body }), meeting('2', { body })]
+    let answer = (_: unknown) => {}
+    api.summarize.mockImplementationOnce(() => new Promise(resolve => { answer = resolve }))
+    const look = await show(both, '1')
+    fireEvent.click(button('Summarize')); part().getByText('Writing the summary…')
+    look(true, both, '2'); expect(button('Summarize').disabled).toBe(false)
+    look(false, both, '2')
+    await act(async () => answer({ summary }))
+    look(true, both, '1')
+    fireEvent.change(box(), { target: { value: 'Mine' } })
+    api.update.mockRejectedValueOnce(new Error('Stale record'))
+    fireEvent.click(button('Save the summary'))
+    expect((await screen.findByRole('alert')).textContent).toBe('Stale record')
+    expect(box().value).toBe('Mine')
+    fireEvent.click(button('Discard')); expect(screen.queryByRole('textbox', { name: 'Summary' })).toBeNull()
+  })
+
+  it('can be stopped, and says why there is none', async () => {
+    await show([meeting('1', { body })])
+    api.summarize.mockImplementationOnce((_id: string, _to: unknown, signal: AbortSignal) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('aborted')))))
+    fireEvent.click(button('Summarize')); fireEvent.click(button('Stop'))
+    await waitFor(() => button('Summarize')); expect(part().queryByRole('alert')).toBeNull()
+    api.summarize.mockRejectedValueOnce(new Error('Claude is not signed in.')); fireEvent.click(button('Summarize'))
+    expect((await part().findByRole('alert')).textContent).toBe('Claude is not signed in.')
+    api.summarize.mockResolvedValueOnce({ summary: { ...summary, decisions: [], todos: [] } }); fireEvent.click(button('Summarize'))
+    await part().findByText('Nothing was found that stands out.')
+  })
 })

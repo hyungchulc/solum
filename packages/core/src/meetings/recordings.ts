@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { closeSync, existsSync, fstatSync, fsyncSync, ftruncateSync, mkdirSync, openSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { OneDb } from "../db/oneDb.js";
 import { told } from "../texts.js";
@@ -11,6 +11,11 @@ export const RECORDING_LIMITS = { seconds: 4 * 3600, pieceBytes: 4 * 1024 * 1024
 /** A window that records says something at least this often, also while it pauses. */
 const ALIVE_MS = 60_000;
 const HEADER = 44;
+/** What a window can choose for itself, so that it can end what it started also when the answer never came. */
+const LEASE = /^[\w-]{20,80}$/;
+export const RECORDINGS_FOLDER = "recordings";
+/** Where the audio is while it is being made, and where it is in the end, in the workspace. */
+export const recordingPaths = (attachmentId: string) => ({ live: `${RECORDINGS_FOLDER}/${attachmentId}.wav`, kept: `uploads/${attachmentId}-recording.wav` });
 
 /** `lane` can only be 1, so there is never a second recording. The record cannot be deleted before its recording has ended. */
 export const RECORDINGS_SCHEMA = `
@@ -56,7 +61,8 @@ export function wavHeader(bytes: number): Buffer {
 
 /**
  * The one recording that is being made. Its audio is in a file from the first seconds on, so a window that is closed, a crash or a full
- * disk loses only what was not sent yet. It becomes an attachment of the meeting's record when it ends.
+ * disk loses only what was not sent yet. It becomes an attachment of the meeting's record when it ends. Every step has the database
+ * for itself from its first look to its last change, so two programs never work on the same file.
  */
 export class Recordings {
   constructor(private readonly db: OneDb) {}
@@ -65,9 +71,9 @@ export class Recordings {
     return this.db.sqlite.prepare("SELECT record_id AS recordId, lease, attachment_id AS attachmentId, bytes, started_at AS startedAt, heard_at AS heardAt FROM recordings").get() as Row | undefined;
   }
 
-  private files({ recordId, attachmentId }: Row) {
-    const relativePath = `uploads/${attachmentId}-recording.wav`;
-    return { live: join(this.db.workspaceDir, "recordings", `${attachmentId}.wav`), relativePath, kept: join(this.db.workspaceDir, relativePath), recordId };
+  private files({ attachmentId }: Row) {
+    const { live, kept } = recordingPaths(attachmentId);
+    return { live: join(this.db.workspaceDir, live), relativePath: kept, kept: join(this.db.workspaceDir, kept) };
   }
 
   state(now = Date.now()): RecordingState | null {
@@ -78,12 +84,22 @@ export class Recordings {
     } : null;
   }
 
-  /** Makes the record of the meeting. The lease is only for who started it. An earlier recording that nobody makes any more is finished first. */
-  start(title: string, now = new Date()): { record: OneDbRecord; lease: string } {
+  /**
+   * Makes the record of the meeting. The lease is only for who started it. The same start again is the same recording. An earlier one
+   * that nobody makes any more is finished first.
+   */
+  start(title: string, now = new Date(), lease = randomBytes(18).toString("base64url")): { record: OneDbRecord; lease: string } {
+    if (!LEASE.test(lease)) throw new TypeError("lease must be 20 to 80 letters and digits.");
+    return this.db.transaction(() => this.begin(title, now, lease));
+  }
+
+  private begin(title: string, now: Date, lease: string): { record: OneDbRecord; lease: string } {
+    const mine = this.row();
+    if (mine?.lease === lease) return { record: this.db.getRecord(mine.recordId)!, lease };
     const before = this.state(now.getTime());
     if (before?.alive) throw told(Error, "Another recording is still running. End it first.");
     if (before) this.finish();
-    const row: Row = { recordId: randomUUID(), lease: randomBytes(18).toString("base64url"), attachmentId: randomUUID(), bytes: 0, startedAt: now.toISOString(), heardAt: now.toISOString() };
+    const row: Row = { recordId: randomUUID(), lease, attachmentId: randomUUID(), bytes: 0, startedAt: now.toISOString(), heardAt: now.toISOString() };
     const { live } = this.files(row);
     mkdirSync(dirname(live), { recursive: true, mode: 0o700 });
     const file = openSync(live, "wx", 0o600);
@@ -93,12 +109,10 @@ export class Recordings {
       closeSync(file);
     }
     try {
-      return this.db.transaction(() => {
-        const record = this.db.createRecord({ id: row.recordId, type: "event", title, startAt: row.startedAt, provenance: "user_direct", properties: { kind: "meeting" } });
-        this.db.sqlite.prepare("INSERT INTO recordings (lane, record_id, lease, attachment_id, started_at, heard_at) VALUES (1, ?, ?, ?, ?, ?)")
-          .run(row.recordId, row.lease, row.attachmentId, row.startedAt, row.heardAt);
-        return { record, lease: row.lease };
-      });
+      const record = this.db.createRecord({ id: row.recordId, type: "event", title, startAt: row.startedAt, provenance: "user_direct", properties: { kind: "meeting" } });
+      this.db.sqlite.prepare("INSERT INTO recordings (lane, record_id, lease, attachment_id, started_at, heard_at) VALUES (1, ?, ?, ?, ?, ?)")
+        .run(row.recordId, row.lease, row.attachmentId, row.startedAt, row.heardAt);
+      return { record, lease };
     } catch (error) {
       rmSync(live, { force: true });
       throw error;
@@ -107,21 +121,31 @@ export class Recordings {
 
   /**
    * Adds a piece at its place and tells how much is kept by then. The same piece again changes nothing, because an answer can get lost.
-   * An empty one only says that the window is still there.
+   * Other audio at a place that is kept is refused. An empty one only says that the window is still there.
    */
   add(lease: string, offset: number, audio: Uint8Array, now = new Date()): { bytes: number } {
+    return this.db.transaction(() => this.put(lease, offset, audio, now));
+  }
+
+  private put(lease: string, offset: number, audio: Uint8Array, now: Date): { bytes: number } {
     const row = this.mine(lease);
     if (audio.byteLength % 2 || audio.byteLength > RECORDING_LIMITS.pieceBytes) throw told(TypeError, "This piece of the recording is not audio that Solum can keep.");
     if (offset > row.bytes || offset < 0 || offset % 2) throw told(TypeError, "A piece of the recording before this one is missing.");
     const end = Math.max(row.bytes, offset + audio.byteLength);
     if (end > RECORDING_LIMITS.seconds * AUDIO.bytesPerSecond) throw told(TypeError, "A recording can be {hours} hours long.", { hours: RECORDING_LIMITS.seconds / 3600 });
-    if (end > row.bytes) {
+    if (audio.byteLength) {
       const file = openSync(this.files(row).live, "r+");
       try {
-        for (let done = row.bytes - offset; done < audio.byteLength;) done += writeSync(file, audio, done, audio.byteLength - done, HEADER + offset + done);
-        // The file can be played as it is, whatever happens next.
-        writeSync(file, wavHeader(end), 0, HEADER, 0);
-        fsyncSync(file);
+        const known = Buffer.alloc(Math.min(row.bytes - offset, audio.byteLength));
+        // Also when the file is shorter than what was confirmed.
+        for (let done = 0, read; done < known.length && (read = readSync(file, known, done, known.length - done, HEADER + offset + done)); done += read);
+        if (!known.equals(audio.subarray(0, known.length))) throw told(Error, "Stale piece of the recording: other sound is kept at its place.");
+        if (end > row.bytes) for (let done = row.bytes - offset; done < audio.byteLength;) done += writeSync(file, audio, done, audio.byteLength - done, HEADER + offset + done);
+        if (end > row.bytes) {
+          // The file can be played as it is, whatever happens next.
+          writeSync(file, wavHeader(end), 0, HEADER, 0);
+          fsyncSync(file);
+        }
       } finally {
         closeSync(file);
       }
@@ -138,18 +162,22 @@ export class Recordings {
 
   /** Ends it, for who holds the lease. Null when nothing was recorded, and then there is no record either. */
   stop(lease: string, now = new Date()): OneDbRecord | null {
-    this.mine(lease);
-    return this.finish(now);
+    return this.db.transaction(() => { this.mine(lease); return this.finish(now); });
   }
 
   /** Ends the recording of this record without its lease, because a user asked for it in another window, or the window is gone. */
   end(recordId: string, now = new Date()): OneDbRecord | null {
-    const row = this.row();
-    if (row?.recordId !== recordId) throw told(Error, "Stale recording: it was ended somewhere else. What came until then is kept.");
-    return this.finish(now.getTime() - Date.parse(row.heardAt) < ALIVE_MS ? now : new Date(row.heardAt));
+    return this.db.transaction(() => {
+      const row = this.row();
+      if (row?.recordId !== recordId) throw told(Error, "Stale recording: it was ended somewhere else. What came until then is kept.");
+      return this.finish(now.getTime() - Date.parse(row.heardAt) < ALIVE_MS ? now : new Date(row.heardAt));
+    });
   }
 
-  /** Can be done again when it was interrupted anywhere. */
+  /**
+   * Can be done again when it was interrupted anywhere. A record of which something was recorded always stays. When its sound is not
+   * there, or not all of it, it says how much is missing.
+   */
   private finish(now?: Date): OneDbRecord | null {
     const row = this.row()!, { live, kept, relativePath } = this.files(row);
     const endAt = (now ?? new Date(row.heardAt)).toISOString();
@@ -158,7 +186,7 @@ export class Recordings {
       let bytes: number;
       try {
         // Never more than was confirmed, and never more than is there.
-        bytes = Math.min(row.bytes, fstatSync(file).size - HEADER);
+        bytes = Math.max(0, Math.min(row.bytes, fstatSync(file).size - HEADER));
         ftruncateSync(file, HEADER + bytes);
         writeSync(file, wavHeader(bytes), 0, HEADER, 0);
         fsyncSync(file);
@@ -168,19 +196,19 @@ export class Recordings {
       mkdirSync(dirname(kept), { recursive: true });
       renameSync(live, kept);
     }
-    const there = existsSync(kept);
-    const record = this.db.transaction(() => {
-      this.db.sqlite.prepare("DELETE FROM recordings").run();
-      if (!there) {
-        // Without audio, a record that somebody has written in stays.
-        const { body } = this.db.getRecord(row.recordId)!;
-        if (!body.trim()) { this.db.deleteRecord(row.recordId); return null; }
-      } else {
-        const title = this.db.getRecord(row.recordId)!.title;
-        this.db.listFile({ id: row.attachmentId, name: `${title.replace(/[/\\]/g, "-").slice(0, 120)}.wav`, mimeType: AUDIO.type, sizeBytes: statSync(kept).size, relativePath, kind: "file", uploadedAt: endAt }, row.recordId);
+    const found = existsSync(kept) ? Math.max(0, statSync(kept).size - HEADER) : 0, before = this.db.getRecord(row.recordId)!;
+    this.db.sqlite.prepare("DELETE FROM recordings").run();
+    let record: OneDbRecord | null = null;
+    // Without sound from the start, only a record that somebody has written in stays.
+    if (!row.bytes && !before.body.trim() && !before.attachments.length) this.db.deleteRecord(row.recordId);
+    else {
+      if (found) {
+        const name = `${before.title.replace(/[/\\]/g, "-").slice(0, 120)}.wav`;
+        this.db.listFile({ id: row.attachmentId, name, mimeType: AUDIO.type, sizeBytes: HEADER + found, relativePath, kind: "file", uploadedAt: endAt }, row.recordId);
       }
-      return this.db.updateRecord(row.recordId, { endAt });
-    });
+      const missingMs = Math.round((row.bytes - found) / AUDIO.bytesPerSecond * 1000);
+      record = this.db.updateRecord(row.recordId, { endAt, ...(missingMs > 0 && { properties: { ...before.properties, missingRecordingMs: missingMs } }) });
+    }
     rmSync(live, { force: true });
     return record;
   }

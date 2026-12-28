@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
+import { UsageLog } from "../models/usage.js";
 import { partsOfTranscript, pickedNotes, summarizeMeeting } from "./summary.js";
 import { summaryOf, transcriptOf, withSummary, withTranscript, type SpokenLine } from "./transcript.js";
 
@@ -38,7 +39,7 @@ describe("a summary", () => {
     chmodSync(join(dir, "claude"), 0o755);
   };
   const asked = () => (existsSync(join(dir, "asked.json")) ? JSON.parse(readFileSync(join(dir, "asked.json"), "utf8")) as string[] : []);
-  const calls = () => db.sqlite.prepare("SELECT model, status, task FROM usage_events ORDER BY id").all().map((row) => ({ ...row }));
+  const calls = () => new UsageLog(db).list().reverse().map(({ model, status, task }) => ({ model, status, task }));
 
   it("asks nobody when it is made by Solum itself", async () => {
     claude("no");

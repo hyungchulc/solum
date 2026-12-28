@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -58,10 +58,11 @@ describe("a recording", () => {
     expect([statSync(live()).mode & 0o777, statSync(join(dir, "recordings")).mode & 0o777]).toEqual([0o600, 0o700]);
     expect(recordings.add(lease, 0, audio(2), at(2))).toEqual({ bytes: 64_000 });
     expect(wave(live())).toEqual({ size: 64_044, data: 64_000, riff: 64_036, rate: 16_000, last: 1 });
-    // The answer was lost, so the piece comes again, with more behind it.
-    expect(recordings.add(lease, 0, audio(2, 9), at(3))).toEqual({ bytes: 64_000 });
-    expect(recordings.add(lease, 32_000, audio(2, 2), at(4))).toEqual({ bytes: 96_000 });
-    expect([readFileSync(live())[44 + 40_000], wave(live()).last]).toEqual([1, 2]);
+    // The answer was lost, so the piece comes again, with more behind it. What is kept is not replaced, and not taken for something else.
+    expect(recordings.add(lease, 0, audio(2), at(3))).toEqual({ bytes: 64_000 });
+    expect(recordings.add(lease, 32_000, Buffer.concat([audio(1), audio(1, 2)]), at(4))).toEqual({ bytes: 96_000 });
+    for (const other of [audio(1, 9), Buffer.concat([audio(1, 9), audio(1, 2), audio(1, 3)])]) expect(() => recordings.add(lease, 32_000, other, at(4))).toThrow("Stale piece of the recording");
+    expect([readFileSync(live())[44 + 40_000], wave(live())]).toEqual([1, { size: 96_044, data: 96_000, riff: 96_036, rate: 16_000, last: 2 }]);
     expect(recordings.state(at(5).getTime())).toEqual({ recordId: record.id, title: "Weekly", startedAt: at(0).toISOString(), ms: 3000, alive: true });
     const done = recordings.stop(lease, at(6))!;
     expect([done.endAt, done.attachments]).toEqual([at(6).toISOString(), [expect.objectContaining({ name: "Weekly.wav", mimeType: "audio/wav", sizeBytes: 96_044 })]]);
@@ -118,14 +119,55 @@ describe("a recording", () => {
     const gone = recordings.start("Gone", at(30));
     recordings.add(gone.lease, 0, audio(1), at(31));
     rmSync(live());
-    expect(recordings.stop(gone.lease, at(32))).toBeNull();
+    expect(recordings.stop(gone.lease, at(32))).toMatchObject({ title: "Gone", attachments: [], properties: { kind: "meeting", missingRecordingMs: 1000 } });
+    // Half of it is there, or nothing that is a recording.
+    const cut = recordings.start("Cut", at(40));
+    recordings.add(cut.lease, 0, audio(2), at(42));
+    truncateSync(live(), 44 + 32_000);
+    expect(() => recordings.add(cut.lease, 0, audio(2), at(43))).toThrow("Stale piece");
+    expect(recordings.stop(cut.lease, at(43))).toMatchObject({ attachments: [{ sizeBytes: 32_044 }], properties: { missingRecordingMs: 1000 } });
+    const broken = recordings.start("Broken", at(50));
+    recordings.add(broken.lease, 0, audio(1), at(51));
+    writeFileSync(live(), "x");
+    expect(recordings.end(broken.record.id, at(52))).toMatchObject({ title: "Broken", attachments: [], properties: { missingRecordingMs: 1000 } });
     expect(existsSync(join(dir, "recordings"))).toBe(true);
+  });
+
+  it("is started once, however often its window asks", () => {
+    const mine = "a-lease-that-the-window-made";
+    const { record } = recordings.start("Asked twice", at(0), mine);
+    recordings.add(mine, 0, audio(1), at(1));
+    expect(recordings.start("Asked twice", at(2), mine)).toMatchObject({ record: { id: record.id }, lease: mine });
+    expect([db.listRecords().length, recordings.state()!.ms]).toEqual([1, 1000]);
+    expect(() => recordings.start("x", at(3), "short")).toThrow(TypeError);
+  });
+
+  it("waits for another program that ends it, and then changes nothing", () => {
+    const { record, lease } = recordings.start("Two programs", at(0));
+    recordings.add(lease, 0, audio(1), at(1));
+    const other = new OneDb({ workspaceDir: dir });
+    try {
+      other.sqlite.exec("PRAGMA busy_timeout = 1");
+      db.transaction(() => {
+        // Nothing of it is looked at or written while the other one works on it.
+        const file = readFileSync(live());
+        expect(() => new Recordings(other).add(lease, 32_000, audio(1), at(2))).toThrow(/locked|busy/);
+        expect(() => new Recordings(other).end(record.id, at(2))).toThrow(/locked|busy/);
+        expect(readFileSync(live()).equals(file)).toBe(true);
+      });
+      new Recordings(other).end(record.id, at(3));
+      expect(() => recordings.add(lease, 32_000, audio(1), at(4))).toThrow("Stale recording");
+      expect(statSync(join(dir, db.getRecord(record.id)!.attachments[0]!.relativePath)).size).toBe(32_044);
+    } finally {
+      other.close();
+    }
   });
 
   it("ends at four hours", () => {
     const { lease } = recordings.start("Long", at(0));
     const most = RECORDING_LIMITS.seconds * AUDIO.bytesPerSecond;
     db.sqlite.prepare("UPDATE recordings SET bytes = ?").run(most - 32_000);
+    truncateSync(live(), 44 + most - 32_000);
     expect(recordings.add(lease, most - 32_000, audio(1), at(1)).bytes).toBe(most);
     expect(() => recordings.add(lease, most, audio(1), at(2))).toThrow("A recording can be 4 hours long.");
   });

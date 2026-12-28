@@ -120,7 +120,14 @@ const ASKED = {'X-Solum-Request':'1'}
 
 /** The key of the workspace that the app shows. */
 let shown: string|undefined
-export const showWorkspace = (key?:string) => { shown = key }
+/** Told at once when another one is shown, for what must not wait until its next request. */
+const watchers = new Set<(key?:string)=>void>()
+export const watchWorkspace = (watcher:(key?:string)=>void) => { watchers.add(watcher); return () => { watchers.delete(watcher) } }
+export const showWorkspace = (key?:string) => {
+  if (key === shown) return
+  shown = key
+  for (const watcher of [...watchers]) watcher(key)
+}
 /** The one that the call which is being made right now is for. See `apiOf`. */
 let acting: string|undefined
 
@@ -152,17 +159,16 @@ async function request<T>(path:string, method='GET', body?:unknown, signal?:Abor
   if (!response.ok) throw Object.assign(new Error(result?.error?.message || result?.error || result?.message || 'Request failed ('+response.status+').'),{status:response.status,text:result?.text as SolumText|undefined,record:result?.record as OneDbRecord|undefined,page:result?.page as {content:string|null;seen:string|null}|undefined})
   return result
 }
-/** A file as it is. */
-async function requestFile(path:string, signal?:AbortSignal):Promise<Blob> {
+/** The address of a file for an `<audio>`, which loads only the parts that it plays. First it makes sure that the file is there. */
+async function fileAddress(path:string, signal?:AbortSignal):Promise<string> {
   const workspace = acting
   if (workspace === undefined) throw new Error('This request is for no workspace. Use useApi() or apiOf().')
   if (workspace !== shown) throw new WorkspaceGone(false)
-  const response = await fetch(base+'/api/'+path, {signal,cache:'no-store',headers:{'X-Solum-Workspace':workspace}})
-  const file = response.ok ? await response.blob() : undefined
-  const problem = file ? undefined : await response.json().catch(()=>null) as {error?:string;text?:SolumText}|null
+  const response = await fetch(base+'/api/'+path, {signal,cache:'no-store',headers:{'X-Solum-Workspace':workspace,Range:'bytes=0-0'}})
+  const problem = response.ok ? void await response.arrayBuffer() : await response.json().catch(()=>null) as {error?:string;text?:SolumText}|null
   if (workspace !== shown) throw new WorkspaceGone(false)
-  if (!file) throw Object.assign(new Error(problem?.error || 'Request failed ('+response.status+').'),{status:response.status,text:problem?.text})
-  return file
+  if (!response.ok) throw Object.assign(new Error(problem?.error || 'Request failed ('+response.status+').'),{status:response.status,text:problem?.text})
+  return base+'/api/'+path+'?'+new URLSearchParams({workspace})
 }
 const post = <T = unknown>(path:string, body:unknown={}) => request<T>(path,'POST',body)
 const id = encodeURIComponent
@@ -234,13 +240,14 @@ export const api = {
   },
   /** Of the transcript in exactly this text. The model has to be named, so nobody else gets it. */
   summarize: (key:string,ask:{seen:string;modelId:string;onDevice:boolean},signal?:AbortSignal) => request<{summary:MeetingSummary}>('records/'+id(key)+'/summary','POST',ask,signal),
-  audio: (attachment:string,signal?:AbortSignal) => requestFile('attachments/'+id(attachment)+'/audio',signal),
+  audio: (attachment:string,signal?:AbortSignal) => fileAddress('attachments/'+id(attachment)+'/audio',signal),
   /** The recording that is being made, here or in another window. */
   recording: () => request<{recording:RecordingState|null}>('recording'),
-  startRecording: (title:string) => post<{record:OneDbRecord;lease:string}>('recording',{title}),
-  addRecording: (lease:string,offset:number,contentBase64:string) => post<{bytes:number}>('recording/audio',{lease,offset,contentBase64}),
+  /** The window chooses the lease, so that it can ask again, or end what it started without having heard of it. */
+  startRecording: (title:string,lease:string,signal?:AbortSignal) => request<{record:OneDbRecord;lease:string}>('recording','POST',{title,lease},signal),
+  addRecording: (lease:string,offset:number,contentBase64:string,signal?:AbortSignal) => request<{bytes:number}>('recording/audio','POST',{lease,offset,contentBase64},signal),
   /** Of this window by its lease, or that of another one by its record. */
-  endRecording: (which:{lease:string}|{recordId:string}) => post<{record:OneDbRecord|null}>('recording/end',which),
+  endRecording: (which:{lease:string}|{recordId:string},signal?:AbortSignal) => request<{record:OneDbRecord|null}>('recording/end','POST',which,signal),
   /** What was said around a moment, or on one side of a line. */
   timelineLines: (place:{at:number}|{until:LinePlace}|{from:LinePlace}) => {
     const line = 'until' in place ? place.until : 'from' in place ? place.from : undefined
