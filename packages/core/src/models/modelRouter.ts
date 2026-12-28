@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 import type { LiveDashboardSpec } from "../types.js";
 import { askModel, type CallOptions, type ModelAnswer } from "./providers.js";
 
-const LOCAL_MODEL = "solum-local";
+export const LOCAL_MODEL = "solum-local";
+/** Lets Solum pick from the models the user allowed. See routing.ts. */
+export const AUTO_MODEL = "auto";
 
 const INSTRUCTIONS = [
   "You are the assistant in Solum, the user's own workspace app.",
@@ -32,17 +34,26 @@ function dashboard(prompt: string): LiveDashboardSpec {
   };
 }
 
-export async function generateAssistantReply(input: {
+/** Solum draws dashboards itself, whichever model is chosen. */
+export const isDashboardRequest = (message: string) => /dashboard|대시보드/i.test(message);
+
+export interface AssistantRequest {
   message: string;
   modelId: string;
   contextSnippets: string[];
   recordStats: { total: number; tasks: number; projects: number; events: number };
-}, options?: CallOptions): Promise<{
-  reply: string; modelUsed: string; usage?: ModelAnswer["usage"]; generatedDashboard?: LiveDashboardSpec;
-}> {
+}
+
+export interface AssistantReply {
+  reply: string;
+  modelUsed: string;
+  usage?: ModelAnswer["usage"];
+  generatedDashboard?: LiveDashboardSpec;
+}
+
+export async function generateAssistantReply(input: AssistantRequest, options?: CallOptions): Promise<AssistantReply> {
   const { message, contextSnippets, recordStats } = input;
-  // Solum draws dashboards itself, whichever model is chosen.
-  if (input.modelId !== LOCAL_MODEL && !/dashboard|대시보드/i.test(message)) {
+  if (input.modelId !== LOCAL_MODEL && !isDashboardRequest(message)) {
     const notes = contextSnippets.length ? "\n\nWorkspace notes, as JSON:\n" + JSON.stringify(contextSnippets) : "";
     const { text, usage } = await askModel(input.modelId, { system: INSTRUCTIONS, prompt: message + notes }, options);
     return { reply: text, modelUsed: input.modelId, usage };

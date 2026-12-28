@@ -4,12 +4,12 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import {
-  assertExecutionAllowed, detectAvailableModels, evaluateExecutionGate, generateAssistantReply,
+  answerChat, assertExecutionAllowed, AUTO_MODEL, detectAvailableModels, evaluateExecutionGate,
   generateGrokBotMcpConfig, getDefaultAgentServices, getDefaultChannelAdapters, getSettings, MemoryHub,
-  migrateRepriseExport, ModelError, moveOldSettings, OneDb, RepriseCaptureController, resetSettings, SchedulerEngine, SETTINGS_SECTIONS,
-  settingsToExclusionRules, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, updateSettings,
-  type ExclusionRules, type ExecutionGateRequest, type MemorySystemKind, type ProtectedActionType, type SettingsPatch,
-  type UpdateRecordInput,
+  migrateRepriseExport, ModelError, moveOldSettings, OneDb, RepriseCaptureController, resetSettings, resolveModels, SchedulerEngine,
+  SETTINGS_SECTIONS, settingsToExclusionRules, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, updateSettings, UsageLog,
+  type ExclusionRules, type ExecutionGateRequest, type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType,
+  type SettingsPatch, type UpdateRecordInput,
 } from "@solum/core";
 import { handleMcpRequest, mcpParseError } from "./mcp.js";
 import {
@@ -171,10 +171,28 @@ const securityStatus = ({ db }: SolumContext) => ({
   audit: db.listAudit({ limit: 100 }),
 });
 
+async function listModels({ db }: SolumContext): Promise<ModelProviderInfo[]> {
+  const models = await detectAvailableModels();
+  const { providerPriority } = getSettings(db).models;
+  const names = models.filter((model) => model.available && resolveModels(providerPriority, models).includes(model.id)).map((model) => model.name);
+  return [...models, {
+    id: AUTO_MODEL, name: "Auto", kind: "builtin", available: names.length > 0,
+    note: names.length ? `Picks for each message and says why. It may ask ${names.join(", ")}.` : "None of the models Auto may ask is available.",
+  }];
+}
+
+const USAGE_DAYS = 30;
+
+function usage({ ctx, query }: RouteCall) {
+  const log = new UsageLog(ctx.db);
+  const days = optCount(query, "days") || USAGE_DAYS;
+  return { days, totals: log.totals(new Date(Date.now() - days * 86_400_000)), calls: log.list(optCount(query, "limit") ?? 50) };
+}
+
 async function bootstrap({ ctx }: RouteCall) {
   const { dashboards, evaluated } = listDashboards(ctx);
   const [models, memory, schedule] = await Promise.all([
-    detectAvailableModels(), memoryStatus(ctx), schedulerStatus(ctx),
+    listModels(ctx), memoryStatus(ctx), schedulerStatus(ctx),
   ]);
   return {
     workspaceDir: ctx.workspaceDir,
@@ -293,13 +311,15 @@ async function chat({ ctx, body, signal }: RouteCall) {
   const contextSnippets = [...attached, ...hits.map((hit) => hit.excerpt).filter(Boolean)];
   const records = ctx.db.listRecords();
   const total = (type: string) => records.filter((record) => record.type === type).length;
-  const { reply, modelUsed, usage, generatedDashboard } = await generateAssistantReply({
+  const { routingMode, defaultProvider } = getSettings(ctx.db).models;
+  const { reply, modelUsed, usage, routing, generatedDashboard } = await answerChat(ctx.db, {
+    onDevice: optBoolean(body, "onDevice"),
     message,
-    modelId: optString(body, "modelId") || getSettings(ctx.db).models.defaultProvider,
+    modelId: optString(body, "modelId") || (routingMode === "auto" ? AUTO_MODEL : defaultProvider),
     contextSnippets,
     recordStats: { total: records.length, tasks: total("task"), projects: total("project"), events: total("event") },
   }, { signal });
-  if (!generatedDashboard) return { reply, modelUsed, usage, contextSnippets };
+  if (!generatedDashboard) return { reply, modelUsed, usage, routing, contextSnippets };
   const saved = ctx.db.createDashboard(generatedDashboard);
   return {
     reply, modelUsed, contextSnippets,
@@ -501,6 +521,7 @@ const ROUTES: Route[] = [
   route("GET", "/api/scheduler", ({ ctx }) => schedulerStatus(ctx)),
   route("POST", "/api/scheduler/:id/toggle", toggleJob),
   route("POST", "/api/scheduler/:id/run", runJob),
+  route("GET", "/api/usage", usage),
   route("GET", "/api/settings", ({ ctx }) => ({ settings: getSettings(ctx.db) })),
   route("PATCH", "/api/settings", changeSettings),
   route("POST", "/api/settings/reset", restoreSettings),
