@@ -52,8 +52,10 @@ export interface ModelUsageTotal {
   /** How many of the calls are estimates, and how many are missing from the tokens and the cost. */
   estimatedCalls: number;
   unknownCalls: number;
-  /** The sum of reported costs. Missing when no call reported one. */
+  /** The sum of reported costs, which can be 0. Missing when no call reported one. */
   costUsd?: number;
+  /** Calls whose cost nobody reported, so the sum is not complete. Calls to a model on this computer are among them. */
+  callsWithoutCost: number;
 }
 
 type Row = Record<string, unknown>;
@@ -99,24 +101,25 @@ export class UsageLog {
     }));
   }
 
-  totals(since: Date): ModelUsageTotal[] {
-    return this.sum("model", "calls DESC, model", since).map(({ day: _, ...total }) => total);
+  /** From `since` up to and including `until`. */
+  totals(since: Date, until = new Date()): ModelUsageTotal[] {
+    return this.sum("model", "calls DESC, model", since, until).map(({ day: _, ...total }) => total);
   }
 
   /** The same for each local day, oldest first. Days without a call are left out. */
-  daily(since: Date): (ModelUsageTotal & { date: string })[] {
-    return this.sum("day, model", "day, calls DESC, model", since).map(({ day, ...total }) => ({ date: day, ...total }));
+  daily(since: Date, until = new Date()): (ModelUsageTotal & { date: string })[] {
+    return this.sum("day, model", "day, calls DESC, model", since, until).map(({ day, ...total }) => ({ date: day, ...total }));
   }
 
-  private sum(group: string, order: string, since: Date) {
+  private sum(group: string, order: string, since: Date, until: Date) {
     return this.db.sqlite
       .prepare(
         `SELECT model, date(at, 'localtime') day, COUNT(*) calls, SUM(status IN ('error', 'limit')) failures, SUM(input_tokens) input, SUM(cached_input_tokens) cached,
            SUM(output_tokens) output, SUM(usage_source = 'estimated') estimated, SUM(usage_source = 'unknown') unknown,
-           SUM(cost_usd) cost
-         FROM model_usage WHERE at >= ? GROUP BY ${group} ORDER BY ${order}`,
+           SUM(cost_usd) cost, SUM(cost_usd IS NULL) without_cost
+         FROM model_usage WHERE at >= ? AND at <= ? GROUP BY ${group} ORDER BY ${order}`,
       )
-      .all(since.toISOString())
+      .all(since.toISOString(), until.toISOString())
       .map((row: Row) => ({
         day: row.day as string,
         model: row.model as string,
@@ -128,6 +131,7 @@ export class UsageLog {
         estimatedCalls: row.estimated as number,
         unknownCalls: row.unknown as number,
         ...cost(row.cost),
+        callsWithoutCost: row.without_cost as number,
       }));
   }
 
@@ -142,8 +146,10 @@ export class UsageLog {
 export interface BudgetStatus {
   /** 0 means that there is no limit. */
   limitUsd: number;
-  /** What providers reported since `since`. A call without a reported cost is missing here. */
+  /** What providers reported since `since`. */
   spentUsd: number;
+  /** Calls since then whose cost nobody reported, so `spentUsd` is not complete. */
+  callsWithoutCost: number;
   since: string;
   resetsAt: string;
   /** The user's warning mark is reached. */
@@ -160,10 +166,13 @@ export function budgetStatus(db: OneDb, now = new Date()): BudgetStatus {
   };
   const month = now.getMonth() - (now < reset(now.getMonth()) ? 1 : 0);
   const since = reset(month);
-  const spentUsd = new UsageLog(db).totals(since).reduce((sum, { costUsd = 0 }) => sum + costUsd, 0);
+  // Calls after `now`, such as from before the clock was set back, belong to no budget yet.
+  const totals = new UsageLog(db).totals(since, now);
+  const spentUsd = totals.reduce((sum, { costUsd = 0 }) => sum + costUsd, 0);
   const limitUsd = models.monthlyBudgetUsd;
   return {
-    limitUsd, spentUsd, since: since.toISOString(), resetsAt: reset(month + 1).toISOString(),
+    limitUsd, spentUsd, callsWithoutCost: totals.reduce((sum, total) => sum + total.callsWithoutCost, 0),
+    since: since.toISOString(), resetsAt: reset(month + 1).toISOString(),
     warning: limitUsd > 0 && spentUsd >= (limitUsd * usage.quotaWarningThresholdPct) / 100,
     usedUp: limitUsd > 0 && spentUsd >= limitUsd,
   };

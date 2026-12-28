@@ -225,7 +225,7 @@ function usage({ ctx, query }: RouteCall) {
   // Today and the days before it, from midnight, so that totals and days add up.
   const since = new Date(today.getFullYear(), today.getMonth(), today.getDate() - days + 1);
   return {
-    days, totals: log.totals(since), daily: log.daily(since), budget: budgetStatus(ctx.db),
+    days, totals: log.totals(since, today), daily: log.daily(since, today), budget: budgetStatus(ctx.db, today),
     calls: log.list(optCount(query, "limit") ?? 50),
   };
 }
