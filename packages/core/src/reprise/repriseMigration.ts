@@ -12,17 +12,21 @@ export interface RepriseMigrationOptions {
   sourcePath: string;
   db: OneDb;
   rules: ExclusionRules;
+  /** Identifies the destination memory, so switching adapters does not suppress native refreshes. */
+  memoryIndexKey?: string;
   onMemoryIndex?: (entry: {
     title: string;
     content: string;
     appName?: string;
     capturedAt: string;
-  }) => Promise<void>;
+    nativeMoment?: { recordId: string; previousPageHash?: string };
+  }) => Promise<void | { pageHash: string }>;
 }
 
 interface CaptureItem {
   source: string;
   sourceId?: string;
+  nativeMomentId?: string;
   appName?: string;
   bundleId?: string;
   windowTitle?: string;
@@ -220,6 +224,7 @@ function* readSqlite(path: string, report: RepriseMigrationReport): Generator<Ca
         yield {
           source: label,
           sourceId: `${table}:${pick(row, COLUMNS.id) ?? index}`,
+          ...(table === "moments" && { nativeMomentId: pick(row, COLUMNS.id) }),
           appName,
           bundleId,
           windowTitle: inherit(COLUMNS.window),
@@ -236,7 +241,7 @@ function* readSqlite(path: string, report: RepriseMigrationReport): Generator<Ca
 
 /** Stable across runs, so importing the same export twice does not duplicate records. */
 function recordIdFor(item: CaptureItem): string {
-  const key = JSON.stringify([
+  const key = JSON.stringify(item.nativeMomentId ? ["moments", item.nativeMomentId] : [
     item.sourceId,
     item.appName,
     item.windowTitle,
@@ -246,6 +251,13 @@ function recordIdFor(item: CaptureItem): string {
   ]);
   return `reprise-${createHash("sha256").update(key).digest("hex").slice(0, 32)}`;
 }
+
+function sourceHash(title: string, body: string, capturedAt: string | undefined,
+                    appName: unknown, bundleId: unknown): string {
+  return createHash("sha256").update(JSON.stringify([title, body, capturedAt, appName, bundleId])).digest("hex");
+}
+
+type NativeIndexState = Record<string, { sourceHash: string; pageHash?: string }>;
 
 async function importItem(
   item: CaptureItem,
@@ -269,41 +281,71 @@ async function importItem(
   }
 
   const id = recordIdFor(item);
+  const title = item.windowTitle ?? item.appName ?? "Imported capture";
+  const native = !!item.nativeMomentId;
+  const incomingHash = sourceHash(title, body, item.capturedAt, item.appName, item.bundleId);
+  const sourceProps = {
+    source: "reprise",
+    ...(item.sourceId && { sourceId: item.sourceId }),
+    ...(item.appName && { appName: item.appName }),
+    ...(item.bundleId && { bundleId: item.bundleId }),
+    ...(item.capturedAt && { capturedAt: item.capturedAt }),
+    ...(native && { repriseSourceHash: incomingHash }),
+  };
   let record = db.getRecord(id);
   if (!record) {
     record = db.createRecord({
-      id,
-      type: "capture",
-      title: item.windowTitle ?? item.appName ?? "Imported capture",
-      body,
-      provenance: "ocr",
-      startAt: item.capturedAt,
-      tags: ["reprise"],
-      properties: {
-        source: "reprise",
-        ...(item.sourceId && { sourceId: item.sourceId }),
-        ...(item.appName && { appName: item.appName }),
-        ...(item.bundleId && { bundleId: item.bundleId }),
-        ...(item.capturedAt && { capturedAt: item.capturedAt }),
-      },
+      id, type: "capture", title, body, provenance: "ocr", startAt: item.capturedAt,
+      tags: ["reprise"], properties: sourceProps,
     });
     report.imported += 1;
+  } else if (native && (record.type !== "capture" || record.properties.sourceId !== item.sourceId)) {
+    report.errors.push(`${item.source}: existing record does not match this Reprise capture; not overwritten.`);
+    return;
+  } else if (native && record.properties.repriseSourceHash !== incomingHash) {
+    const previous = sourceHash(record.title, record.body, record.startAt,
+      record.properties.appName, record.properties.bundleId);
+    if (previous !== record.properties.repriseSourceHash) {
+      report.errors.push(`${item.source}: existing capture has local edits; not overwritten.`);
+      return;
+    }
+    const properties = { ...record.properties };
+    for (const key of ["appName", "bundleId", "capturedAt"]) delete properties[key];
+    record = db.updateRecord(id, {
+      title, body, startAt: item.capturedAt ?? null,
+      properties: { ...properties, ...sourceProps, memoryIndexed: false },
+    })!;
+    report.updated = (report.updated ?? 0) + 1;
   }
 
-  // The marker lets a later run index records whose first indexing failed or was not requested.
-  if (!onMemoryIndex || record.properties.memoryIndexed === true) return;
+  if (!onMemoryIndex) return;
+  const indexKey = options.memoryIndexKey ?? "default";
+  const priorIndexes = (record.properties.nativeMemoryIndexes ?? {}) as NativeIndexState;
+  const indexed = priorIndexes[indexKey];
+  if (native ? indexed?.sourceHash === incomingHash : record.properties.memoryIndexed === true) return;
+  let indexResult: void | { pageHash: string };
   try {
-    await onMemoryIndex({
-      title: record.title,
-      content: body || record.title,
+    indexResult = await onMemoryIndex({
+      title: native ? title : record.title,
+      content: body || title,
       ...(item.appName && { appName: item.appName }),
       capturedAt: item.capturedAt ?? record.createdAt,
+      ...(native && { nativeMoment: { recordId: id, previousPageHash: indexed?.pageHash } }),
     });
   } catch (error) {
     report.errors.push(`${item.source}: imported, but memory indexing failed: ${message(error)}`);
     return;
   }
-  db.updateRecord(id, { properties: { ...record.properties, memoryIndexed: true } });
+  const latest = db.getRecord(id);
+  // A newer concurrent import must not be marked indexed by an older callback.
+  if (latest && (!native || latest.properties.repriseSourceHash === incomingHash)) {
+    const indexes = (latest.properties.nativeMemoryIndexes ?? {}) as NativeIndexState;
+    db.updateRecord(id, { properties: { ...latest.properties, memoryIndexed: true,
+      ...(native && { nativeMemoryIndexes: { ...indexes, [indexKey]: {
+        sourceHash: incomingHash, ...(indexResult?.pageHash && { pageHash: indexResult.pageHash }),
+      } } }),
+    } });
+  }
   report.indexedInMemory += 1;
 }
 

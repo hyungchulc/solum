@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
@@ -372,21 +373,28 @@ function toggleReprise({ ctx, body }: RouteCall) {
 
 async function migrateReprise({ ctx, body }: RouteCall) {
   const sample = optString(body, "sampleJsonl");
+  const adapter = ctx.memoryHub.active;
   const migrate = (sourcePath: string) =>
     migrateRepriseExport({
       sourcePath,
       db: ctx.db,
       rules: ctx.db.getExclusionRules(),
-      onMemoryIndex: async ({ title, content, appName, capturedAt }) => {
+      memoryIndexKey: createHash("sha256").update(adapter.kind + "\0" + adapter.rootDir).digest("hex"),
+      onMemoryIndex: async ({ title, content, appName, capturedAt, nativeMoment }) => {
         const heading = title.replace(/\s+/g, " ");
-        // Imported as pages, because committing a proposal would record OCR text as trusted.
-        await ctx.memoryHub.importEntries([{
-          path: `05-daily/reprise/${capturedAt.replace(/[:.]/g, "-")}.md`,
-          layer: "daily",
+        const entry = {
+          path: `05-daily/reprise/${nativeMoment?.recordId ?? capturedAt.replace(/[:.]/g, "-")}.md`,
+          layer: "daily" as const,
           title: heading,
           content: `# ${heading}\n\nReprise capture (ocr)${appName ? ` from ${appName}` : ""}, ${capturedAt}\n\n${content}\n`,
           updatedAt: capturedAt,
-        }], "reprise_migration");
+        };
+        if (nativeMoment) {
+          if (!adapter.upsertImportedCapture) throw new Error("This memory does not support native Reprise capture refreshes");
+          return { pageHash: await adapter.upsertImportedCapture(entry, nativeMoment.previousPageHash) };
+        }
+        // Generic exports remain additive, and OCR stays data rather than a trusted proposal.
+        await adapter.importEntries([entry], "reprise_migration");
       },
     });
 

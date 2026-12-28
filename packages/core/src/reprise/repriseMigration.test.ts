@@ -140,6 +140,49 @@ describe("SQLite migration", () => {
     expect(onMemoryIndex).toHaveBeenCalledTimes(2);
   });
 
+  it("refreshes native moments in place when their OCR or transcript changes", async () => {
+    const sourcePath = sqlite(`CREATE TABLE moments (id TEXT PRIMARY KEY, timestamp REAL, app_name TEXT, window_title TEXT, text TEXT, kind TEXT);
+      INSERT INTO moments VALUES ('s1', 1893553445, 'Editor', 'Screen', 'old OCR', 'screen'), ('m1', 1893553446, 'Reprise', 'Meeting', 'old transcript', 'meeting');`);
+    const onMemoryIndex = vi.fn(async () => {});
+    const run = () => migrateRepriseExport({ sourcePath, db, rules, onMemoryIndex });
+    expect(await run()).toMatchObject({ imported: 2, indexedInMemory: 2, errors: [] });
+    const ids = db.listRecords().map(r => r.id).sort();
+    const source = new DatabaseSync(sourcePath);
+    source.exec("UPDATE moments SET text = CASE id WHEN 's1' THEN 'new OCR' ELSE 'new transcript' END");
+    source.close();
+    expect(await run()).toMatchObject({ imported: 0, updated: 2, indexedInMemory: 2, errors: [] });
+    expect(db.listRecords().map(r => r.id).sort()).toEqual(ids);
+    expect(db.listRecords().map(r => r.body).sort()).toEqual(["new OCR", "new transcript"]);
+    expect(await run()).toMatchObject({ imported: 0, indexedInMemory: 0, errors: [] });
+    expect(onMemoryIndex).toHaveBeenCalledTimes(4);
+  });
+
+  it("preserves a locally edited native capture and retries a failed refresh without duplicates", async () => {
+    const sourcePath = sqlite(`CREATE TABLE moments (id TEXT PRIMARY KEY, app_name TEXT, window_title TEXT, text TEXT, kind TEXT);
+      INSERT INTO moments VALUES ('s1', 'Editor', 'Screen', 'old OCR', 'screen');`);
+    const update = (text: string) => {
+      const source = new DatabaseSync(sourcePath);
+      try { source.prepare("UPDATE moments SET text=?").run(text); } finally { source.close(); }
+    };
+    const onMemoryIndex = vi.fn(async () => ({ pageHash: "a".repeat(64) }));
+    const run = () => migrateRepriseExport({ sourcePath, db, rules, onMemoryIndex });
+    expect(await run()).toMatchObject({ imported: 1, indexedInMemory: 1, errors: [] });
+    const record = db.listRecords()[0]!;
+    db.updateRecord(record.id, { tags: ["my tag"], status: "done" });
+    update("new OCR");
+    onMemoryIndex.mockRejectedValueOnce(new Error("offline"));
+    expect(await run()).toMatchObject({ imported: 0, updated: 1, indexedInMemory: 0, errors: [expect.stringContaining("offline")] });
+    expect(await run()).toMatchObject({ imported: 0, indexedInMemory: 1, errors: [] });
+    expect(onMemoryIndex.mock.lastCall).toEqual([expect.objectContaining({
+      nativeMoment: { recordId: record.id, previousPageHash: "a".repeat(64) },
+    })]);
+    expect(db.getRecord(record.id)).toMatchObject({ body: "new OCR", tags: ["my tag"], status: "done" });
+    db.updateRecord(record.id, { body: "Local edit" });
+    update("Third OCR");
+    expect(await run()).toMatchObject({ imported: 0, indexedInMemory: 0, errors: [expect.stringContaining("local edits")] });
+    expect(db.getRecord(record.id)?.body).toBe("Local edit");
+  });
+
   it("inherits the app from linked rows before filtering", async () => {
     const sourcePath = sqlite(`
       CREATE TABLE captures (id INTEGER PRIMARY KEY, app_name TEXT, window_title TEXT, ocr_text TEXT, captured_at TEXT);
