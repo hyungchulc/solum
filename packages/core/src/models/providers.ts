@@ -8,6 +8,8 @@ export interface ModelRequest {
   /** Standing instructions. */
   system: string;
   prompt: string;
+  /** How long to think before answering. Models in Ollama have no such choice. Missing leaves it to the provider. */
+  effort?: "low" | "medium" | "high";
 }
 
 export interface ModelAnswer {
@@ -31,6 +33,7 @@ interface CliProvider {
   args: string[];
   /** Whether the instructions go in SYSTEM_FILE. Arguments are limited in length and visible to other programs. */
   systemFile?: boolean;
+  effort(level: string): string[];
   input(request: ModelRequest): string;
   /** Used where the user has not set the variable. */
   env?: Record<string, string>;
@@ -64,6 +67,7 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
       "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands",
       "--permission-mode", "dontAsk", "--no-session-persistence",
     ],
+    effort: (level) => ["--effort", level],
     input: ({ prompt }) => prompt,
     // The default keeps retrying for minutes, also when the sign-in is wrong.
     env: { CLAUDE_CODE_MAX_RETRIES: "2" },
@@ -96,6 +100,7 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
         "computer_use", "image_generation"].flatMap((feature) => ["-c", `features.${feature}=false`]),
       "-",
     ],
+    effort: (level) => ["-c", `model_reasoning_effort="${level}"`],
     input: ({ system, prompt }) => `${system}\n\n${prompt}`,
     parse(stdout) {
       const events = stdout.split("\n").flatMap((line) => parseJson(line) ?? []);
@@ -153,7 +158,9 @@ async function runCli(id: string, provider: CliProvider, request: ModelRequest, 
   try {
     if (provider.systemFile) await writeFile(join(cwd, SYSTEM_FILE), request.system);
     const { code, stdout, stderr } = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
-      const child = spawn(path, provider.args, {
+      // After "exec" or "-p", because the last argument of Codex stands for its input.
+      const args = request.effort ? provider.args.toSpliced(1, 0, ...provider.effort(request.effort)) : provider.args;
+      const child = spawn(path, args, {
         cwd, signal, stdio: "pipe", windowsHide: true, env: { ...provider.env, ...process.env },
       });
       let stdout = "";

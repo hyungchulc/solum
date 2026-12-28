@@ -62,6 +62,18 @@ describe("classifyTask", () => {
 });
 
 describe("Auto", () => {
+  it("passes on how long to think only when the user chose it", async () => {
+    install("claude", 'console.log(JSON.stringify({ type: "result", is_error: false, result: process.argv.slice(2).join(" ") }));');
+    install("codex", 'console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: process.argv.slice(2).join(" ") } })); console.log(JSON.stringify({ type: "turn.completed" }));');
+    const args = async (modelId: string) => (await chat({ modelId })).reply;
+    expect(await args("claude")).not.toContain("effort");
+    expect(await args("codex")).not.toContain("effort");
+    updateSettings(db, { models: { reasoningEffort: "high" } });
+    expect(await args("claude")).toMatch(/^-p --effort high --output-format/);
+    expect(await args("codex")).toMatch(/^exec -c model_reasoning_effort="high" --json .* -$/);
+    expect(await args("ollama/small")).toBe("From Ollama");
+  });
+
   it("gives each model the user's rules for it", async () => {
     const echo = 'const fs = require("node:fs"); console.log(JSON.stringify({ type: "result", is_error: false, result: fs.readFileSync("instructions.txt", "utf8") }));';
     install("claude", echo);
