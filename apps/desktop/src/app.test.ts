@@ -421,6 +421,51 @@ describe('redesign regression cases', () => {
     inspector.remove()
   })
 
+  it('adds a memory plugin only after a second step, and removes one that is not in use', async () => {
+    const data = fixture()
+    data.memoryStatuses.push({ kind: 'custom:notes', name: 'My notes', rootDir: '/state', fileCount: 2, pendingProposals: 0, currentRevision: '' })
+    vi.spyOn(api, 'memoryPlugins').mockResolvedValue({ plugins: [{ kind: 'custom:notes', dirPath: '/plugins/notes' }] })
+    const add = vi.spyOn(api, 'addMemoryPlugin').mockResolvedValue({ kind: 'custom:mail', status: { ...data.memoryStatuses[2], kind: 'custom:mail', name: 'Mail' } })
+    const remove = vi.spyOn(api, 'removeMemoryPlugin').mockResolvedValue({ removed: 'custom:notes' })
+    const migrate = vi.spyOn(api, 'migrate').mockResolvedValue({ migrated: 3, from: 'memory-forest', to: 'custom:notes' })
+    const { rerender } = render(h(MemoryView, { data, refresh }))
+    const click = async (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
+    expect(await screen.findByText('/plugins/notes')).toBeTruthy()
+    // A folder can be connected to the built-in systems only.
+    expect(screen.queryByLabelText('Existing folder of My notes')).toBeNull()
+    fireEvent.change(screen.getByLabelText('Plugin folder'), { target: { value: ' /plugins/mail ' } }); await click('Add')
+    expect(screen.getByText(/A plugin is a program/)).toBeTruthy()
+    expect(add).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByLabelText('Plugin folder'), { target: { value: '/plugins/other' } })
+    expect(screen.queryByRole('button', { name: 'Run and add' })).toBeNull()
+    fireEvent.change(screen.getByLabelText('Plugin folder'), { target: { value: '/plugins/mail' } }); await click('Add'); await click('Run and add')
+    expect(add).toHaveBeenCalledExactlyOnceWith('/plugins/mail')
+    expect(screen.getByRole('status').textContent).toBe('Mail is ready. Switch to it when you want to use it.')
+    fireEvent.change(screen.getByLabelText('Copy to'), { target: { value: 'custom:notes' } }); await click('Copy pages')
+    expect(migrate).toHaveBeenCalledWith('memory-forest', 'custom:notes')
+    await click('Remove My notes'); expect(remove).not.toHaveBeenCalled(); await click('Remove')
+    expect(remove).toHaveBeenCalledExactlyOnceWith('custom:notes')
+    rerender(h(MemoryView, { data: { ...data, activeMemorySystem: 'custom:notes' }, refresh }))
+    expect((screen.getByRole('button', { name: 'Remove My notes' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('shows what each part of a search says about a page', async () => {
+    const hit = { path: '02-ltm/a.md', title: 'A', layer: 'ltm' as const, line: 4, excerpt: 'About A', system: 'memory-forest' as const }
+    const search = vi.spyOn(api, 'search').mockResolvedValue([{ ...hit, score: 0.72, scores: { keyword: 1, hierarchy: 0.25, rerank: 0.5 } }])
+    const { rerender } = render(h(MemoryView, { data: fixture(), refresh }))
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search memory' }), { target: { value: 'a' } })
+    const details = (await screen.findByText('Score details')).closest('details')!
+    expect(details.open).toBe(false)
+    expect(within(details).getAllByRole('progressbar', { hidden: true }).map(bar => [bar.getAttribute('aria-label'), (bar as HTMLProgressElement).value])).toEqual([['Words', 1], ['Names and links', 0.25], ['Words close together', 0.5]])
+    expect(details.textContent).toContain('02-ltm/a.md · Line 4')
+    expect(details.textContent).toContain('Total: 72')
+    // A plugin with a search of its own gives only a number, on a scale of its own.
+    search.mockResolvedValue([{ ...hit, score: 12.5 }])
+    rerender(h(MemoryView, { data: { ...fixture(), activeMemorySystem: 'llm-wiki' }, refresh }))
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search memory' }), { target: { value: 'a' } })
+    expect((await screen.findByText('Score details')).closest('details')!.textContent).toContain('This memory ranks its pages itself.Total: 12.5')
+  })
+
   it('requires a record destination for the upload bar and uploads to that record', async () => {
     const upload = vi.spyOn(api, 'upload').mockResolvedValue({ attachment: { id: 'file-1', name: 'notes.txt', kind: 'file', mimeType: 'text/plain', sizeBytes: 5, relativePath: 'files/notes.txt', uploadedAt: '' } })
     const { container } = render(h(OneDbView, { data: fixture(), refresh }))

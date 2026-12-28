@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, ChevronRight, Copy, Inbox, X } from 'lucide-react'
 import type { Bootstrap, RecordStatus } from '../api'
+import type { SupportedLocale } from '../i18n'
 
 export interface ViewProps {
   data: Bootstrap
@@ -14,7 +15,7 @@ export const colors = {inbox:'var(--status-inbox)',todo:'var(--status-todo)',in_
 export const dateOf = (value:string) => new Date(value.length===10 ? value+'T00:00:00' : value)
 export const dayKey = (day:Date) => [day.getFullYear(),String(day.getMonth()+1).padStart(2,'0'),String(day.getDate()).padStart(2,'0')].join('-')
 export const shortDate = (value:string) => dateOf(value).toLocaleDateString('en-US',{month:'short',day:'numeric'})
-export const stamp = (value:string) => new Date(value).toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})
+export const stamp = (value:string,locale:SupportedLocale='en') => new Date(value).toLocaleString(locale==='ko'?'ko-KR':'en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})
 export const errorMessage = (error:unknown) => error instanceof Error ? error.message : String(error)
 
 export function useAction(refresh?:ViewProps['refresh']) {

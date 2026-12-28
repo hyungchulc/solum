@@ -1,9 +1,27 @@
-import { useEffect, useState } from 'react'
-import { ArrowRightLeft, BookOpen, Check, FolderOpen, Search, Trees, X } from 'lucide-react'
-import { api, type MemorySearchHit } from '../api'
+import { useCallback, useEffect, useState } from 'react'
+import { ArrowRightLeft, BookOpen, Check, FolderOpen, Plug, RefreshCw, Search, Trash2, Trees, X } from 'lucide-react'
+import { api, type MemoryHitScores, type MemorySearchHit, type MemorySystemKind } from '../api'
+import { useI18n, type MessageKey } from '../i18n'
 import { Disclosure, EmptyState, MetricWidget, SegmentedControl, StatusPill, errorMessage, memoryNames, stamp, useAction, type ViewProps } from './ui'
 
+const isPlugin = (kind:MemorySystemKind) => kind.startsWith('custom:')
+const layers = {'xltm':'Lasting','ltm':'Long term','mtm':'Medium term','stm':'Short term','daily':'Daily','wiki':'Wiki'} satisfies Record<MemorySearchHit['layer'],MessageKey>
+const parts = [['keyword','Words'],['vector','Meaning'],['hierarchy','Names and links'],['rerank','Words close together']] as const satisfies readonly (readonly [keyof MemoryHitScores,MessageKey])[]
+
+function Score({hit}:{hit:MemorySearchHit}) {
+  const {t} = useI18n()
+  return <Disclosure title={t('Score details')}>
+    <p className="muted">{hit.path} · {t('Line {line}',{line:hit.line})}</p>
+    {hit.scores ? <dl className="score-parts">{parts.map(([part,label])=>{
+      const value = hit.scores![part]
+      return value!==undefined && <div key={part}><dt>{t(label)}</dt><dd><progress max={1} value={value} aria-label={t(label)}/><span className="tabular-nums">{Math.round(value*100)}</span></dd></div>
+    })}</dl> : <p className="muted">{t('This memory ranks its pages itself.')}</p>}
+    <p>{t('Total: {score}',{score:hit.scores ? Math.round(hit.score*100) : hit.score})}{hit.scores && <span className="muted"> · {t('The weights in Settings, Memory decide how much each part counts.')}</span>}</p>
+  </Disclosure>
+}
+
 function MemorySearch({name}:{name:string}) {
+  const {t} = useI18n()
   const [query,setQuery] = useState('')
   const [hits,setHits] = useState<MemorySearchHit[]>()
   const [error,setError] = useState('')
@@ -26,109 +44,156 @@ function MemorySearch({name}:{name:string}) {
   },[term])
 
   return <section className="card space-y-3">
-    <h2>Search memory</h2>
+    <h2>{t('Search memory')}</h2>
     <div className="relative">
       <Search className="absolute left-3 top-2.5 text-tertiary"/>
-      <input className="field pl-10" type="search" placeholder={'Search '+name+'…'} aria-label="Search memory"
+      <input className="field pl-10" type="search" placeholder={t('Search {name}…',{name})} aria-label={t('Search memory')}
         value={query} onChange={e=>setQuery(e.target.value)}/>
     </div>
     {error ? <p role="alert">{error}</p> : term && <div aria-live="polite" className="divide-y">
-      {!hits ? <p className="muted">Searching…</p> : !hits.length ? <p className="muted">No matching pages.</p> :
+      {!hits ? <p className="muted">{t('Searching…')}</p> : !hits.length ? <p className="muted">{t('No matching pages.')}</p> :
         hits.map(hit=><article key={hit.path+':'+hit.line} className="py-3 space-y-1">
-          <div className="flex items-center gap-2"><strong>{hit.title}</strong><span className="chip uppercase">{hit.layer}</span></div>
-          <p>{hit.excerpt}</p><Disclosure title="Source details"><p className="muted">{hit.path} · Line {hit.line}</p></Disclosure>
+          <div className="flex items-center gap-2"><strong>{hit.title}</strong><span className="chip">{t(layers[hit.layer])}</span></div>
+          <p>{hit.excerpt}</p><Score hit={hit}/>
         </article>)}
     </div>}
   </section>
 }
 
+/** Adding a plugin runs its code, so that takes a second step which says so. */
+function AddPlugin({busy,add}:{busy:boolean; add:(dirPath:string)=>Promise<boolean>}) {
+  const {t} = useI18n()
+  const [path,setPath] = useState('')
+  const [asked,setAsked] = useState('')
+  return <form className="card space-y-3" onSubmit={e=>{e.preventDefault();setAsked(path.trim())}}>
+    <h3 className="flex items-center gap-2"><Plug className="text-accent"/>{t('Add another memory')}</h3>
+    <p className="muted">{t('A memory plugin is a folder with a solum-memory.json file. The guide is docs/memory-plugins.md.')}</p>
+    <div className="flex gap-2">
+      <input className="field" aria-label={t('Plugin folder')} placeholder={t('Absolute folder path')} value={path} disabled={busy} onChange={e=>{setPath(e.target.value);setAsked('')}}/>
+      <button className="btn" disabled={busy||!path.trim()||!!asked}>{t('Add')}</button>
+    </div>
+    {asked && <div role="group" aria-label={t('Run this plugin?')} className="warning rounded-lg p-3 space-y-2">
+      <p>{t('A plugin is a program. Solum runs it with all the rights you have on this computer, so add only one that you trust.')}</p>
+      <p className="font-mono break-all">{asked}</p>
+      <div className="actions"><button type="button" className="btn" disabled={busy} onClick={()=>setAsked('')}>{t('Cancel')}</button>
+        <button type="button" className="btn primary" disabled={busy} onClick={async()=>{if (await add(asked)) setPath('');setAsked('')}}>{t('Run and add')}</button></div>
+    </div>}
+  </form>
+}
+
 export function MemoryView({data,refresh}:ViewProps) {
+  const {t,locale} = useI18n()
   const {activeMemorySystem:active,memoryStatuses,memoryProposals} = data
   const current = memoryStatuses.find(s=>s.kind===active)
-  const destination = active==='memory-forest' ? 'llm-wiki' : 'memory-forest'
+  const names = Object.fromEntries(memoryStatuses.map(({kind,name})=>[kind,name??memoryNames[kind]])) as Record<MemorySystemKind,string>
+  const nameOf = (kind:MemorySystemKind) => names[kind]??memoryNames[kind]
+  const targets = memoryStatuses.filter(({kind,readOnly,problem})=>kind!==active&&!readOnly&&!problem).map(({kind})=>kind)
+  const [picked,setPicked] = useState<MemorySystemKind>()
+  const destination = picked&&targets.includes(picked) ? picked : targets[0]
   const pending = memoryProposals.filter(p=>p.status==='pending' && p.system===active)
   const [message,setMessage] = useState('')
+  const [plugins,setPlugins] = useState<Partial<Record<MemorySystemKind,string>>>({})
+  const [removing,setRemoving] = useState<MemorySystemKind>()
   const {busy,error,run} = useAction(refresh)
+  const act = (key:string,action:()=>Promise<string|void>) => run(key,async()=>{setMessage('');setMessage(await action()??'')})
+  const loadPlugins = useCallback(async()=>{
+    // Without the list, the cards only lack the folder.
+    const {plugins:list} = await api.memoryPlugins().catch(()=>({plugins:[]}))
+    setPlugins(Object.fromEntries(list.map(({kind,dirPath})=>[kind,dirPath])))
+  },[])
+  const some = memoryStatuses.some(({kind})=>isPlugin(kind))
+  useEffect(()=>{ if (some) void loadPlugins() },[some,loadPlugins])
+  const addPlugin = (dirPath:string) => act('plugin',async()=>{
+    const {kind,status} = await api.addMemoryPlugin(dirPath)
+    await loadPlugins()
+    return t('{name} is ready. Switch to it when you want to use it.',{name:status.name??memoryNames[kind]})
+  })
 
   return <>
     <div className="page">
       <div className="metric-grid">
-        <MetricWidget label="Active backend" value={memoryNames[active]} tone="success"/>
-        <MetricWidget label="Total items" value={current?.fileCount??0} hint="Pages in active memory"/>
-        <MetricWidget label="Pending proposals" value={pending.length} tone={pending.length?'warning':'neutral'} hint="Ready for your review"/>
+        <MetricWidget label={t('Active memory')} value={nameOf(active)} tone="success"/>
+        <MetricWidget label={t('Pages')} value={current?.fileCount??0} hint={t('In the active memory')}/>
+        <MetricWidget label={t('Pending proposals')} value={pending.length} tone={pending.length?'warning':'neutral'} hint={t('Ready for your review')}/>
       </div>
-      <SegmentedControl confirm label="Memory system" value={active} disabled={!!busy}
-        options={memoryStatuses.map(({kind})=>({value:kind,label:<>{kind==='memory-forest'?<Trees/>:<BookOpen/>}{memoryNames[kind]}</>}))}
-        onChange={kind=>{void run(kind,async()=>{setMessage('');await api.switchMemory(kind)})}}/>
+      <SegmentedControl confirm label={t('Memory system')} value={active} disabled={!!busy}
+        options={memoryStatuses.map(({kind})=>({value:kind,label:<>{kind==='memory-forest'?<Trees/>:isPlugin(kind)?<Plug/>:<BookOpen/>}{nameOf(kind)}</>}))}
+        onChange={kind=>{void act(kind,async()=>{await api.switchMemory(kind)})}}/>
       {memoryStatuses.filter(status=>status.unavailableDir||status.problem).map(({kind,unavailableDir,problem})=><p role="alert" key={kind}>
-        {memoryNames[kind]} is out of reach. {problem??'Its folder '+unavailableDir+' cannot be opened.'}</p>)}
-      <Disclosure title="Memory folders & migration">
+        {t('{name} is out of reach.',{name:nameOf(kind)})} {problem??t('Its folder {folder} cannot be opened.',{folder:unavailableDir!})}</p>)}
+      <Disclosure title={t('Memory folders, plugins and migration')}>
         <div className="grid md:grid-cols-2 gap-4">
-          {memoryStatuses.map(({kind,rootDir,fileCount,pendingProposals})=>{
-            const selected = kind===active
-            const Icon = kind==='memory-forest' ? Trees : BookOpen
+          {memoryStatuses.map(({kind,rootDir,fileCount,pendingProposals,readOnly})=>{
+            const selected = kind===active, name = nameOf(kind), pluginDir = plugins[kind]
+            const Icon = kind==='memory-forest' ? Trees : isPlugin(kind) ? Plug : BookOpen
             return <article key={kind} className={'card space-y-4 '+(selected?'border-accent/60':'')}>
               <div className="flex items-center gap-2 flex-wrap">
-                <Icon className="text-accent"/><h2>{memoryNames[kind]}</h2>
-                {selected ? <span className="ml-auto"><StatusPill tone="success">Active</StatusPill></span> :
-                  <button className="btn ml-auto py-1" disabled={!!busy} onClick={()=>run(kind,async()=>{
-                    setMessage('')
-                    await api.switchMemory(kind)
-                  })}>Switch</button>}
+                <Icon className="text-accent"/><h2>{name}</h2>{readOnly && <span className="chip">{t('Read only')}</span>}
+                {selected ? <span className="ml-auto"><StatusPill tone="success">{t('Active')}</StatusPill></span> :
+                  <button className="btn ml-auto py-1" disabled={!!busy} onClick={()=>void act(kind,async()=>{await api.switchMemory(kind)})}>{t('Switch')}</button>}
               </div>
-              <p>{fileCount} pages · {pendingProposals} pending</p>
-              <p className="muted font-mono break-all">{rootDir}</p>
-              <form className="flex gap-2" onSubmit={e=>{
+              <p>{t('Pages: {pages} · Pending: {pending}',{pages:fileCount,pending:pendingProposals})}</p>
+              <p className="muted font-mono break-all">{isPlugin(kind) ? pluginDir : rootDir}</p>
+              {isPlugin(kind) ? removing===kind ? <div role="group" aria-label={t('Remove {item}',{item:name})} className="space-y-2">
+                <p>{t('Solum forgets this plugin. Its pages stay where they are, and you can add it again.')}</p>
+                <div className="actions"><button className="btn" disabled={!!busy} onClick={()=>setRemoving(undefined)}>{t('Cancel')}</button>
+                  <button className="btn danger" disabled={!!busy} onClick={()=>void act('remove',async()=>{
+                    await api.removeMemoryPlugin(kind); setRemoving(undefined)
+                    return t('Removed {name}.',{name})
+                  })}>{t('Remove')}</button></div>
+              </div> : <div className="flex flex-wrap gap-2">
+                <button className="btn" disabled={!!busy||!pluginDir} title={t('After you changed its files')} onClick={()=>void addPlugin(pluginDir!)}><RefreshCw/>{t('Load again')}</button>
+                <button className="btn" disabled={!!busy||selected} title={selected?t('Switch to another memory first'):undefined} aria-label={t('Remove {item}',{item:name})} onClick={()=>setRemoving(kind)}><Trash2/>{t('Remove')}</button>
+              </div> : <form className="flex gap-2" onSubmit={e=>{
                 e.preventDefault()
                 const form = e.currentTarget
                 const path = String(new FormData(form).get('path')).trim()
-                if (path) void run('connect',async()=>{
-                  setMessage('')
+                if (path) void act('connect',async()=>{
                   await api.connect(kind,path)
                   form.reset()
-                  setMessage('Connected '+memoryNames[kind]+'.')
+                  return t('Connected {name}.',{name})
                 })
               }}>
-                <input className="field" name="path" aria-label={'Existing '+memoryNames[kind]+' folder'} required placeholder="Absolute folder path"/>
-                <button className="btn" disabled={!!busy} title="Connect and activate this folder"><FolderOpen/>Connect</button>
-              </form>
+                <input className="field" name="path" aria-label={t('Existing folder of {name}',{name})} required placeholder={t('Absolute folder path')}/>
+                <button className="btn" disabled={!!busy} title={t('Connect and activate this folder')}><FolderOpen/>{t('Connect')}</button>
+              </form>}
             </article>
           })}
+          <AddPlugin busy={!!busy} add={addPlugin}/>
         </div>
-        <div className="flex flex-wrap gap-3 items-center justify-between">
-          <p className="muted">Migration copies pages and leaves {memoryNames[active]} active.</p>
-          <button className="btn" disabled={!!busy} onClick={()=>run('migrate',async()=>{
-            setMessage('')
+        {destination && <div className="flex flex-wrap gap-3 items-center mt-4">
+          <p className="muted flex-1 min-w-52">{t('Migration copies the pages of {name} and leaves it active.',{name:nameOf(active)})}</p>
+          <label className="flex items-center gap-2">{t('Copy to')}<select className="field w-auto!" value={destination} disabled={!!busy} onChange={e=>setPicked(e.target.value as MemorySystemKind)}>
+            {targets.map(kind=><option key={kind} value={kind}>{nameOf(kind)}</option>)}</select></label>
+          <button className="btn" disabled={!!busy} onClick={()=>void act('migrate',async()=>{
             const result = await api.migrate(active,destination)
-            setMessage('Copied '+result.migrated+' pages to '+memoryNames[result.to]+'.')
-          })}><ArrowRightLeft/>{busy==='migrate'?'Migrating…':'Migrate '+memoryNames[active]+' → '+memoryNames[destination]}</button>
-        </div>
+            return t('Pages copied to {name}: {count}.',{name:nameOf(result.to),count:result.migrated})
+          })}><ArrowRightLeft/>{t(busy==='migrate'?'Copying…':'Copy pages')}</button>
+        </div>}
       </Disclosure>
       {error && <p role="alert">{error}</p>}
       {message && <p className="text-accent" role="status">{message}</p>}
-      <MemorySearch key={active+current?.rootDir+current?.currentRevision} name={memoryNames[active]}/>
+      <MemorySearch key={active+current?.rootDir+current?.currentRevision} name={nameOf(active)}/>
       <section className="card">
-        <h2>Proposal approval queue <span className="chip">{pending.length}</span></h2>
-        {!pending.length && <EmptyState icon={<Check/>} title="All caught up" description="New memory proposals will appear here for your approval."/>}
+        <h2>{t('Waiting for your approval')} <span className="chip">{pending.length}</span></h2>
+        {!pending.length && <EmptyState icon={<Check/>} title={t('All caught up')} description={t('New memory proposals will appear here for your approval.')}/>}
         {pending.map(p=>{
           const stale = !!p.stale
           return <article key={p.id} className="mt-4 pt-4 border-t space-y-3">
             <h3 className="break-all">{p.path}</h3>
-            <p className="muted tabular-nums">{p.mode==='replace'?'Replaces the page':'Adds to the page'} · {p.provenance} · {p.authorModel} · {stamp(p.createdAt)}</p>
+            <p className="muted tabular-nums">{t(p.mode==='replace'?'Replaces the page':'Adds to the page')} · {p.provenance} · {p.authorModel} · {stamp(p.createdAt,locale)}</p>
             <pre className="bg-canvas rounded-lg p-3 whitespace-pre-wrap max-h-64 overflow-auto text-xs">{p.content}</pre>
-            {!!p.evidenceRefs.length && <Disclosure title={'Evidence ('+p.evidenceRefs.length+')'}>{p.evidenceRefs.map(ref=><p key={ref}>{ref}</p>)}</Disclosure>}
-            {stale && <p className="text-warning">This page has changed since the proposal. Reject it, or request a fresh one.</p>}
+            {!!p.evidenceRefs.length && <Disclosure title={t('Evidence ({count})',{count:p.evidenceRefs.length})}>{p.evidenceRefs.map(ref=><p key={ref}>{ref}</p>)}</Disclosure>}
+            {stale && <p className="text-warning">{t('This page has changed since the proposal. Reject it, or request a fresh one.')}</p>}
             <div className="flex flex-wrap gap-2">
-            <button className="btn primary" disabled={!!busy||stale} onClick={()=>run(p.id,async()=>{
-              setMessage('')
+            <button className="btn primary" disabled={!!busy||stale} onClick={()=>void act(p.id,async()=>{
               await api.commit(p.id)
-              setMessage('Committed '+p.path+'.')
-            })}><Check/>Approve &amp; Commit</button>
-            <button className="btn" disabled={!!busy} onClick={()=>run('reject '+p.id,async()=>{
-              setMessage('')
+              return t('Saved {path}.',{path:p.path})
+            })}><Check/>{t('Approve & Commit')}</button>
+            <button className="btn" disabled={!!busy} onClick={()=>void act('reject '+p.id,async()=>{
               await api.reject(p.id)
-              setMessage('Rejected the change to '+p.path+'.')
-            })}><X/>Reject</button>
+              return t('Rejected the change to {path}.',{path:p.path})
+            })}><X/>{t('Reject')}</button>
             </div>
           </article>
         })}
