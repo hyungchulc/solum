@@ -12,10 +12,14 @@ import {
   resolveModels, SavedViews,
   SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, StaleRecordError, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS,
   updateSettings, UsageLog, validateSettingsPatch, VectorIndex, type AnswerMessage, type AttachmentMeta, type EarlierMessage, type ExclusionRules,
-  type ExecutionGateRequest,
+  type ExecutionGateRequest, MeetingError,
   type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type SettingsPatch, type SolumSettings,
   type UpdateRecordInput,
 } from "@solum/core";
+import {
+  deleteMeeting, listMeetings, meetingAudio, meetingDetection, proposeMeetingMemory, renameSpeaker, saveAudio, startMeeting,
+  stopMeeting, summarizeMeeting, transcriptionStatus, transcribeMeeting, updateMeeting, updateMeetingPrefs,
+} from "./meetings.js";
 import { handleMcpRequest, mcpParseError } from "./mcp.js";
 import {
   asObject, InputError, MEMORY_LAYERS, optBoolean, optCount, optDate, optEnum, optString, optStrings,
@@ -1001,6 +1005,20 @@ const ROUTES: Route[] = [
   route("GET", "/api/settings", ({ ctx }) => ({ settings: getSettings(ctx.db) })),
   route("PATCH", "/api/settings", changeSettings),
   route("POST", "/api/settings/reset", restoreSettings),
+  route("GET", "/api/meetings", listMeetings),
+  route("POST", "/api/meetings", startMeeting),
+  route("GET", "/api/meetings/detection", meetingDetection),
+  route("GET", "/api/meetings/transcription", transcriptionStatus),
+  route("PATCH", "/api/meetings/prefs", updateMeetingPrefs),
+  route("PATCH", "/api/meetings/:id", updateMeeting),
+  route("DELETE", "/api/meetings/:id", deleteMeeting),
+  route("POST", "/api/meetings/:id/stop", stopMeeting),
+  route("PUT", "/api/meetings/:id/audio", saveAudio),
+  route("GET", "/api/meetings/:id/audio", meetingAudio),
+  route("POST", "/api/meetings/:id/transcribe", transcribeMeeting),
+  route("POST", "/api/meetings/:id/speaker", renameSpeaker),
+  route("POST", "/api/meetings/:id/summary", summarizeMeeting),
+  route("POST", "/api/meetings/:id/memory", proposeMeetingMemory),
   route("GET", "/api/security", ({ ctx }) => securityStatus(ctx)),
   route("PUT", "/api/security/exclusions", changeExclusions),
   route("POST", "/api/security/test-gate", testGate),
@@ -1041,6 +1059,7 @@ function errorStatus(error: unknown): number {
   if (error instanceof HttpError) return error.status;
   if (error instanceof ModelError) return 502;
   if (error instanceof ChannelError) return error.refused ? 400 : 502;
+  if (error instanceof MeetingError) return /(not found|no recording).$/.test(error.message) ? 404 : 400;
   if (error instanceof InputError || error instanceof TypeError || error instanceof RangeError) return 400;
   if (!(error instanceof Error)) return 500;
   if ((error as NodeJS.ErrnoException).code === "ENOENT") return 404;

@@ -1,5 +1,5 @@
 import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { BarChart3, CalendarClock, Database, House, LoaderCircle, PanelLeft, PanelRight, Pin, Plug, RefreshCw, ScrollText, Search, Settings2, ShieldCheck, Trees } from 'lucide-react'
+import { BarChart3, CalendarClock, Database, House, LoaderCircle, PanelLeft, PanelRight, Pin, AudioLines, Plug, RefreshCw, ScrollText, Search, Settings2, ShieldCheck, Trees } from 'lucide-react'
 import { api, endpoint, type Bootstrap, type SolumSettings, type SettingsSection } from './api'
 import { accentColors, useTheme } from './theme'
 import { Disclosure, Mark, MetricWidget, SegmentedControl, StatusDot, errorMessage, memoryNames } from './components/ui'
@@ -11,6 +11,7 @@ import { RulesView } from './components/RulesView'
 import { SchedulerView } from './components/SchedulerView'
 import { ConnectionsView } from './components/ConnectionsView'
 import { SecurityView } from './components/SecurityView'
+import { MeetingsView } from './components/MeetingsView'
 import { NoticeCenter } from './components/NoticeCenter'
 import { OnboardingModal } from './components/OnboardingModal'
 import { SettingsModal, settingsTabFromUrl, syncSettingsPresentation } from './components/SettingsModal'
@@ -23,6 +24,7 @@ export const navigation = [
   { label: 'Search', icon: Search, group: 'Workspace', subtitle: 'Find it, or ask about it' },
   { label: 'One DB', icon: Database, group: 'Workspace', subtitle: 'Everything, together' },
   { label: 'Memory', icon: Trees, group: 'Workspace', subtitle: 'Knowledge that stays with you' },
+  { label: 'Meetings', icon: AudioLines, group: 'Workspace', subtitle: 'Record, transcribe, and summarize' },
   { label: 'Scheduler', icon: CalendarClock, group: 'Automation', subtitle: 'Your routines, on time' },
   { label: 'Rules', icon: ScrollText, group: 'Automation', subtitle: 'How models work for you' },
   { label: 'Connections', icon: Plug, group: 'Automation', subtitle: 'Models, channels, and services' },
@@ -167,7 +169,7 @@ export default function App() {
   const {budget} = data
   const budgetPct = budget.limitUsd > 0 ? Math.round(budget.spentUsd/budget.limitUsd*100) : undefined
   const usageTone = budget.usedUp ? 'destructive' : budget.warning ? 'warning' : 'neutral'
-  const View = page==='Home' || page==='One DB' || page==='Search' || page==='Rules' || page==='Usage' ? null : views[page]
+  const View = page==='Home' || page==='One DB' || page==='Search' || page==='Rules' || page==='Usage' || page==='Meetings' ? null : views[page]
   const openView = (view?:string) => setOneDb(({start})=>({view,start:start+1}))
   const pinnedView = data.savedViews.find(view=>view.pinned&&view.id===oneDb.view)?.id
   const props = {data,refresh,inspector,openInspector}
@@ -222,6 +224,7 @@ export default function App() {
           <HomeView key={data.workspaceDir} {...props} visible={page==='Home'} picked={picked} defaultModel={defaultModel} selectModel={setPicked}/>
           <SearchView key={'search '+data.workspaceDir} {...props} visible={page==='Search'} defaultModel={defaultModel}/>
           <RulesView key={'rules '+data.workspaceDir} {...props} visible={page==='Rules'}/>
+          <MeetingsView key={'meetings '+data.workspaceDir} {...props} visible={page==='Meetings'}/>
           {page==='One DB' && <OneDbView key={oneDb.start} {...props} savedId={oneDb.view} setSavedId={view=>setOneDb(now=>({...now,view}))}/>}
           {View && <View {...props}/>}
           {page==='Usage' && <Suspense fallback={<p role="status">{t('Loading usage…')}</p>}><UsageView {...props} openModelSettings={()=>setSettingsTab('models')}/></Suspense>}

@@ -20,12 +20,14 @@ import type { SignInCheck } from '../../../packages/core/src/models/providers'
 import type { BudgetStatus, ModelCall, ModelUsageTotal } from '../../../packages/core/src/models/usage'
 import type { RepriseCaptureStatus } from '../../../packages/core/src/reprise/repriseCapture'
 import type { McpServerCheck } from '../../../packages/core/src/adapters/mcpClient'
+import type { Meeting, MeetingPrefs } from '../../../packages/core/src/meetings/meetings'
 
 export type * from '../../../packages/core/src/types'
 export type { Conversation, ConversationTurn }
 export type { ChannelChat, CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
 export type { Notice, NoticeList, SavedView }
 export type { RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
+export type { Meeting, MeetingPrefs }
 export type { BudgetStatus, EvaluatedDashboard, McpServerCheck, ModelCall, ModelUsageTotal, SignInCheck, UpdateRecordInput }
 
 /** Today and the days before it. The budget has a period of its own. */
@@ -158,6 +160,20 @@ export const api = {
   usedRules: (ids:number[]) => request<{versions:HarnessVersion[]}>('harness/versions?ids='+ids.join()),
   previewRules: (model:string,draft:Record<string,string>,task?:string) =>
     post<{prompt:string}>('harness/preview',{model,draft,...(task==='local_private'?{onDevice:true}:{task})}),
+  meetings: () => request<{meetings:Meeting[]; active:Meeting|null; prefs:MeetingPrefs}>('meetings'),
+  startMeeting: (title:string) => post<{meeting:Meeting}>('meetings',{title}),
+  stopMeeting: (meeting:string) => post<{meeting:Meeting}>('meetings/'+id(meeting)+'/stop'),
+  updateMeeting: (meeting:string, patch:{title?:string; transcript?:string}) => request<{meeting:Meeting}>('meetings/'+id(meeting),'PATCH',patch),
+  deleteMeeting: (meeting:string) => request<{deleted:boolean}>('meetings/'+id(meeting),'DELETE'),
+  saveMeetingAudio: (meeting:string, contentBase64:string) => request<{meeting:Meeting}>('meetings/'+id(meeting)+'/audio','PUT',{contentBase64}),
+  meetingAudio: (meeting:string) => request<{mimeType:string; contentBase64:string}>('meetings/'+id(meeting)+'/audio'),
+  transcribeMeeting: (meeting:string) => post<{meeting:Meeting}>('meetings/'+id(meeting)+'/transcribe'),
+  meetingTranscription: () => request<{whisper:string|null}>('meetings/transcription'),
+  renameMeetingSpeaker: (meeting:string, speaker:string, name:string) => post<{meeting:Meeting}>('meetings/'+id(meeting)+'/speaker',{speaker,name}),
+  summarizeMeeting: (meeting:string, locale:string) => post<{meeting:Meeting; note?:string}>('meetings/'+id(meeting)+'/summary',{locale}),
+  proposeMeetingMemory: (meeting:string, locale:string) => post<{meeting:Meeting; proposal:MemoryProposal}>('meetings/'+id(meeting)+'/memory',{locale}),
+  meetingDetection: () => request<{apps:string[]; prefs:MeetingPrefs}>('meetings/detection'),
+  updateMeetingPrefs: (patch:Partial<MeetingPrefs>) => request<{prefs:MeetingPrefs}>('meetings/prefs','PATCH',patch),
   storage: () => request<StorageAudit>('storage'),
   planCleanup: (olderThanDays:number) => post<CleanupPlan>('storage/clean',{olderThanDays}),
   /** Removes what the plan showed. solumd removes nothing when that has changed. */
