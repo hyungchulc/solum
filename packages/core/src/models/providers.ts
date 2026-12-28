@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { access, constants, mkdtemp, rm, stat } from "node:fs/promises";
+import { access, constants, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import type { ModelProviderInfo } from "../types.js";
@@ -28,13 +28,17 @@ const LIMIT_REPORT = /\b(rate|usage|session|weekly|daily|monthly|5-hour|spend(in
 
 interface CliProvider {
   name: string;
-  args(request: ModelRequest): string[];
+  args: string[];
+  /** Whether the instructions go in SYSTEM_FILE. Arguments are limited in length and visible to other programs. */
+  systemFile?: boolean;
   input(request: ModelRequest): string;
   /** Used where the user has not set the variable. */
   env?: Record<string, string>;
   /** Throws a ModelError when the output reports a failure. Returns null when it holds no answer. */
   parse(stdout: string): ModelAnswer | null;
 }
+
+const SYSTEM_FILE = "instructions.txt";
 
 type Json = Record<string, any>;
 
@@ -54,8 +58,9 @@ const count = (value: unknown) => (typeof value === "number" && value > 0 ? valu
 const CLI_PROVIDERS: Record<string, CliProvider> = {
   claude: {
     name: "Claude",
-    args: ({ system }) => [
-      "-p", "--output-format", "json", "--system-prompt", system,
+    systemFile: true,
+    args: [
+      "-p", "--output-format", "json", "--system-prompt-file", SYSTEM_FILE,
       "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands",
       "--permission-mode", "dontAsk", "--no-session-persistence",
     ],
@@ -83,7 +88,7 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
   },
   codex: {
     name: "Codex",
-    args: () => [
+    args: [
       "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules",
       "--sandbox", "read-only", "-c", 'web_search="disabled"',
       // Codex has no single switch for its tools. What a newer version adds still meets the read-only sandbox.
@@ -146,8 +151,9 @@ async function runCli(id: string, provider: CliProvider, request: ModelRequest, 
   if (!path) throw new ModelError(`The ${id} command was not found on PATH.`);
   const cwd = await mkdtemp(join(tmpdir(), "solum-model-"));
   try {
+    if (provider.systemFile) await writeFile(join(cwd, SYSTEM_FILE), request.system);
     const { code, stdout, stderr } = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
-      const child = spawn(path, provider.args(request), {
+      const child = spawn(path, provider.args, {
         cwd, signal, stdio: "pipe", windowsHide: true, env: { ...provider.env, ...process.env },
       });
       let stdout = "";
@@ -198,6 +204,10 @@ async function runOllama(model: string, { system, prompt }: ModelRequest, signal
 }
 
 const OLLAMA_PREFIX = "ollama/";
+
+/** Whether askModel knows how to run this model. It may still not be installed. "ollama" stands for all of its models. */
+export const canAsk = (modelId: string) =>
+  Object.hasOwn(CLI_PROVIDERS, modelId) || modelId === "ollama" || (modelId.startsWith(OLLAMA_PREFIX) && modelId.slice(OLLAMA_PREFIX.length).trim() !== "");
 
 /** Asks one model once. It never falls back to another, because each one sends the user's text somewhere else. */
 export async function askModel(

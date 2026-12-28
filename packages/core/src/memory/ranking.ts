@@ -13,22 +13,25 @@ export interface RankedPage<P> {
   at: number;
 }
 
-const RUNS = /[\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー]+|(?:(?![\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])[\p{L}\p{N}])+/gu;
+const RUNS = /[\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー]+|(?:(?![\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])[\p{L}\p{N}\p{M}])+/gu;
 const SPACELESS = /^[\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
 
-/** Lowercase. The one letter that becomes longer, the Turkish İ, loses the extra dot, so it matches a plain i. */
-const lower = (text: string) => text.toLowerCase().replaceAll("\u0307", "");
+const MARKED = /([\p{Script=Latin}\p{Script=Greek}])[\u0300-\u036f]+/gu;
+
+/** Lowercase, and without accents on Latin and Greek letters: many people type "cafe" for "café". */
+const plain = (text: string) =>
+  /^[\x00-\x7f]*$/.test(text) ? text.toLowerCase() : text.toLowerCase().normalize("NFD").replace(MARKED, "$1").normalize("NFC");
 
 /**
  * Words, except that Korean, Chinese and Japanese text becomes overlapping pairs of characters. Korean attaches
  * particles to words (회의, 회의는, 회의에서) and the other two leave out spaces, so whole words would rarely match.
- * `at` is a position in the NFC text, before lowercasing.
+ * `at` is a position in the NFC text as it was written.
  */
 export function* terms(text: string): Generator<{ term: string; at: number }> {
   for (const { 0: run, index } of text.normalize("NFC").matchAll(RUNS)) {
     const chars = SPACELESS.test(run) ? [...run] : [];
     if (chars.length < 2) {
-      yield { term: lower(run), at: index };
+      yield { term: plain(run), at: index };
       continue;
     }
     let at = index;
@@ -49,7 +52,7 @@ const FILLER = new Set((
 
 /** The words of a query that name its subject, or all of them when there are no others. */
 function subject(query: string): string {
-  const words = (query.normalize("NFC").match(/[\p{L}\p{N}]+/gu) ?? []).map(lower);
+  const words = (query.normalize("NFC").match(/[\p{L}\p{N}\p{M}]+/gu) ?? []).map(plain);
   const telling = words.filter((word) => !FILLER.has(word));
   return (telling.length ? telling : words).join(" ");
 }

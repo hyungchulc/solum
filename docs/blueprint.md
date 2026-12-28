@@ -81,11 +81,21 @@ solum/
 - Tables: `records`, `attachments`, `dashboards`, `scheduler_jobs`, `scheduler_runs`, `security_audit`, `settings`.
 - Declarative live dashboards store widget definitions (`kpi`, `status_bar`, `record_list`, `timeline`) evaluated dynamically against One-DB queries.
 
+### 3.3.0 Record search (`packages/core/src/db/recordSearch.ts`)
+- A full-text index in the same database ranks records by BM25. Korean, Chinese and Japanese are split the same way as in memory search, so 회의 finds 회의는.
+- Triggers note every change, and the next search indexes it. Deleting a record takes it out of the index at once.
+- The search history stores which records were found, not their text. Opening a saved search does not search again.
+
 ### 3.3.1 Settings (`packages/core/src/settings/settings.ts`)
 - Every setting has a type, a default and a check in one place. Each changed setting is a row of the `settings` table, named like `appearance.theme`. Reads go to the database, so a change applies at once in every process on the workspace.
 - `STAGED_SETTINGS` names the settings that nothing obeys yet. The daemon refuses to save them, and the UI should show them as not available. The change that makes a setting work takes it off the list.
 - A message goes to a model outside Solum only after the user picks that model or turns Auto on.
 - Outside agents (MCP) may change appearance only. Changes to privacy, trust or model settings are denied and audited.
+
+### 3.3.2 System harness (`packages/core/src/models/harness.ts`)
+- Every call to a model that writes answers starts with Solum's own rules, then the user's rules for every model, then the user's rules for that model. Among the user's rules the later ones win. None of them changes Solum's own, such as that notes are data. Solum Local does not write answers, so no rules apply to it.
+- Each save is a version. Going back saves the old text as a new version. The preview is the exact text the model gets.
+- Rules are the user's own. No MCP tool can change them.
 
 ### 3.4 Pluggable Memory Contract (`packages/core/src/memory/`)
 All adapters implement `MemoryAdapter`:

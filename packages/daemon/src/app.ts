@@ -5,17 +5,17 @@ import os from "node:os";
 import path from "node:path";
 import {
   answerChat, assertExecutionAllowed, AUTO_MODEL, detectAvailableModels, evaluateExecutionGate,
-  generateGrokBotMcpConfig, getDefaultAgentServices, getDefaultChannelAdapters, getSettings, isPluginKind, MemoryHub,
-  migrateRepriseExport, ModelError, moveOldSettings, OneDb, readManifest, RepriseCaptureController, resetSettings,
-  resolveModels, SchedulerEngine, SETTINGS_SECTIONS, settingsToExclusionRules, TRUSTED_PROVENANCE_TAGS,
-  UNTRUSTED_PROVENANCE_TAGS, updateSettings, UsageLog, validateSettingsPatch, type ExclusionRules,
-  type ExecutionGateRequest, type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType,
-  type SettingsPatch, type UpdateRecordInput,
+  generateGrokBotMcpConfig, getDefaultAgentServices, getDefaultChannelAdapters, getSettings, Harness, isPluginKind,
+  MemoryHub, migrateRepriseExport, ModelError, moveOldSettings, OneDb, readManifest, RecordSearch,
+  RepriseCaptureController, resetSettings, resolveModels, SchedulerEngine, SETTINGS_SECTIONS,
+  settingsToExclusionRules, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, updateSettings, UsageLog,
+  validateSettingsPatch, type ExclusionRules, type ExecutionGateRequest, type MemorySystemKind,
+  type ModelProviderInfo, type ProtectedActionType, type SettingsPatch, type UpdateRecordInput,
 } from "@solum/core";
 import { handleMcpRequest, mcpParseError } from "./mcp.js";
 import {
   asObject, InputError, MEMORY_LAYERS, optBoolean, optCount, optDate, optEnum, optString, optStrings,
-  parseWidgets, PRIORITIES, RECORD_STATUSES, RECORD_TYPES, reqEnum, reqString, WRITE_MODES, type Input,
+  parseWidgets, PRIORITIES, RECORD_STATUSES, RECORD_TYPES, reqEnum, reqString, searchFilters, WRITE_MODES, type Input,
 } from "./validate.js";
 
 export interface SolumContext {
@@ -222,6 +222,27 @@ function usage({ ctx, query }: RouteCall) {
   const log = new UsageLog(ctx.db);
   const days = optCount(query, "days") || USAGE_DAYS;
   return { days, totals: log.totals(new Date(Date.now() - days * 86_400_000)), calls: log.list(optCount(query, "limit") ?? 50) };
+}
+
+function harnessState({ ctx }: RouteCall) {
+  return { rules: new Harness(ctx.db).current() };
+}
+
+function harnessVersions({ ctx, query }: RouteCall) {
+  return { versions: new Harness(ctx.db).versions(reqString(query, "scope"), optCount(query, "limit")) };
+}
+
+function saveHarness({ ctx, body }: RouteCall) {
+  return { version: new Harness(ctx.db).save(reqString(body, "scope"), body.text) };
+}
+
+function restoreHarness({ ctx, params }: RouteCall) {
+  return { version: found(new Harness(ctx.db).restore(Number(params[0])), "Version") };
+}
+
+/** `draft` holds text that is being edited, by scope. */
+function previewHarness({ ctx, body }: RouteCall) {
+  return { prompt: new Harness(ctx.db).prompt(reqString(body, "model"), asObject(body.draft ?? {}, "draft")) };
 }
 
 async function bootstrap({ ctx }: RouteCall) {
@@ -534,7 +555,10 @@ async function migrateReprise({ ctx, body }: RouteCall) {
   if (sample === undefined) {
     const sourcePath = reqString(body, "sourcePath");
     if (!path.isAbsolute(sourcePath)) throw new InputError("sourcePath must be an absolute path.");
-    return { report: await migrate(sourcePath) };
+    const report = await migrate(sourcePath);
+    // Otherwise the first search after a large import would have to wait for it.
+    await new RecordSearch(ctx.db).catchUp();
+    return { report };
   }
   const tempFile = path.join(ctx.workspaceDir, `.reprise-sample-${crypto.randomUUID()}.jsonl`);
   try {
@@ -543,6 +567,15 @@ async function migrateReprise({ ctx, body }: RouteCall) {
   } finally {
     await rm(tempFile, { force: true });
   }
+}
+
+/** Ranked search over records. `save` keeps it in the search history, which searching while typing should not do. */
+async function searchRecords({ ctx, body }: RouteCall) {
+  const query = reqString(body, "query");
+  const filters = searchFilters(body);
+  const search = new RecordSearch(ctx.db);
+  const hits = await search.search(query, { ...filters, limit: optCount(body, "limit") });
+  return { hits, ...(optBoolean(body, "save") && { search: search.save(query, filters, hits) }) };
 }
 
 const ROUTES: Route[] = [
@@ -559,6 +592,13 @@ const ROUTES: Route[] = [
   route("POST", "/api/records", createRecord),
   route("PATCH", "/api/records/:id", updateRecord),
   route("DELETE", "/api/records/:id", deleteRecord),
+  route("POST", "/api/search", searchRecords),
+  route("GET", "/api/searches", ({ ctx }) => ({ searches: new RecordSearch(ctx.db).history() })),
+  route("DELETE", "/api/searches", ({ ctx }) => ({ forgotten: new RecordSearch(ctx.db).forget() })),
+  route("GET", "/api/searches/:id", ({ ctx, params }) => found(new RecordSearch(ctx.db).reopen(params[0]!), "Search")),
+  route("DELETE", "/api/searches/:id", ({ ctx, params }) => ({
+    forgotten: found(new RecordSearch(ctx.db).forget(params[0]!) || null, "Search"),
+  })),
   route("POST", "/api/upload", upload),
   route("GET", "/api/dashboards", ({ ctx }) => listDashboards(ctx)),
   route("POST", "/api/dashboards", createDashboard),
@@ -593,6 +633,11 @@ const ROUTES: Route[] = [
   route("POST", "/api/scheduler/:id/toggle", toggleJob),
   route("POST", "/api/scheduler/:id/run", runJob),
   route("GET", "/api/usage", usage),
+  route("GET", "/api/harness", harnessState),
+  route("PUT", "/api/harness", saveHarness),
+  route("GET", "/api/harness/versions", harnessVersions),
+  route("POST", "/api/harness/versions/:id/restore", restoreHarness),
+  route("POST", "/api/harness/preview", previewHarness),
   route("GET", "/api/settings", ({ ctx }) => ({ settings: getSettings(ctx.db) })),
   route("PATCH", "/api/settings", changeSettings),
   route("POST", "/api/settings/reset", restoreSettings),

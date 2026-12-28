@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { rankPages } from "./ranking.js";
+import { queryTerms, rankPages } from "./ranking.js";
 
 const page = (path: string, content: string, title = path) => ({ path, title, content });
 const found = (query: string, ...pages: ReturnType<typeof page>[]) => rankPages(query, pages).map((hit) => hit.page.path);
@@ -50,5 +50,11 @@ describe("rankPages", () => {
     const same = [page("b", "heron", "t"), page("a", "heron", "t")];
     expect(found("heron", ...same)).toEqual(["a", "b"]);
     expect(rankPages("heron", same, 1)).toHaveLength(1);
+  });
+
+  it("finds words with and without their accents, and cites the text as written", () => {
+    const [hit] = rankPages("cafe", [{ path: "a.md", title: "A", content: "Nothing\nThe Café serves coffee" }]);
+    expect(hit).toMatchObject({ line: 1, at: 4 });
+    expect(queryTerms("CAFÉ")).toEqual(["cafe"]);
   });
 });
