@@ -293,6 +293,7 @@ async function bootstrap({ ctx }: RouteCall) {
     grokBotMcpConfig: generateGrokBotMcpConfig(ctx.mcpEndpointUrl),
     repriseStatus: ctx.repriseCapture.status(),
     settings: getSettings(ctx.db),
+    budget: budgetStatus(ctx.db),
     ...securityStatus(ctx),
   };
 }

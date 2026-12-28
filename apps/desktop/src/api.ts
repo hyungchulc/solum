@@ -2,15 +2,33 @@ import type {
   AgentServiceInfo, AttachmentMeta, ChannelAdapterInfo, ExclusionRules, ExecutionGateDecision,
   LiveDashboardSpec, MemoryAdapterStatus, MemoryProposal, MemorySearchHit, MemorySystemKind,
   ModelProviderInfo, OneDbRecord, ExecutionGateRequest, RepriseMigrationReport,
-  SchedulerJob, SchedulerRunRecord
+  SolumSettings, SettingsPatch, SettingsSection, SchedulerJob, SchedulerRunRecord
 } from '../../../packages/core/src/types'
 import type { CreateRecordInput, UpdateRecordInput, EvaluatedDashboard, SecurityAuditEntry } from '../../../packages/core/src/db/oneDb'
+import type { DatabaseRights } from '../../../packages/core/src/db/oneDb'
+import type { Routing } from '../../../packages/core/src/models/routing'
+import type { SignInCheck } from '../../../packages/core/src/models/providers'
+import type { BudgetStatus, ModelCall, ModelUsageTotal } from '../../../packages/core/src/models/usage'
 import type { RepriseCaptureStatus } from '../../../packages/core/src/reprise/repriseCapture'
 
 export type * from '../../../packages/core/src/types'
-export type { EvaluatedDashboard, UpdateRecordInput }
+export type { BudgetStatus, EvaluatedDashboard, ModelCall, ModelUsageTotal, SignInCheck, UpdateRecordInput }
+
+/** Today and the days before it. The budget has a period of its own. */
+export interface UsageReport {
+  days: number
+  totals: ModelUsageTotal[]
+  /** Only days with a request. */
+  daily: (ModelUsageTotal & {date:string})[]
+  budget: BudgetStatus
+  /** Newest first. */
+  calls: ModelCall[]
+}
 
 export interface Bootstrap {
+  settings: SolumSettings
+  budget: BudgetStatus
+  databaseRights: DatabaseRights
   workspaceDir: string
   models: ModelProviderInfo[]
   records: OneDbRecord[]
@@ -33,6 +51,8 @@ export interface Bootstrap {
 }
 
 interface Reply {
+  /** Only when Auto picked the model. */
+  routing?:Routing
   reply:string
   modelUsed:string
   contextSnippets:string[]
@@ -61,9 +81,14 @@ const id = encodeURIComponent
 type MemorySelection = {active:MemorySystemKind; status:MemoryAdapterStatus}
 
 export const api = {
+  usage: (signal?: AbortSignal) => request<UsageReport>('usage', 'GET', undefined, signal),
+  signIn: (model: string) => request<SignInCheck>('models/'+id(model)+'/sign-in'),
+  updateSettings: (patch: SettingsPatch) => request<{settings: SolumSettings}>('settings', 'PATCH', patch),
+  resetSettings: (section?: SettingsSection) => post<{settings: SolumSettings}>('settings/reset', section ? {section} : {}),
   bootstrap: () => request<Bootstrap>('bootstrap','GET',undefined,AbortSignal.timeout(12000)),
   security: (signal:AbortSignal) => request<Pick<Bootstrap,'audit'|'exclusionRules'>>('security','GET',undefined,signal),
-  chat: (message:string,modelId:string,attachmentIds:string[]) => post<Reply>('chat',{message,modelId,attachmentIds}),
+  /** Without a model, solumd uses the default of the workspace as it is at that moment. */
+  chat: (message:string,modelId:string|undefined,attachmentIds:string[]) => post<Reply>('chat',{message,modelId,attachmentIds}),
   upload: (file:Pick<AttachmentMeta,'kind'|'mimeType'|'name'> & {contentBase64:string}, recordId?:string) =>
     post<{attachment:AttachmentMeta}>('upload',{...file,recordId}),
   create: (input:CreateRecordInput) => post<{record:OneDbRecord}>('records',input),
