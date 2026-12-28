@@ -4,12 +4,12 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import {
-  answerChat, assertExecutionAllowed, AUTO_MODEL, budgetStatus, detectAvailableModels, embedOnDevice,
-  evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices, getDefaultChannelAdapters, getSettings,
-  Harness, isPluginKind, MemoryHub, migrateRepriseExport, ModelError, moveOldSettings, OneDb, readManifest,
-  RecordSearch, RepriseCaptureController, resetSettings, resolveModels, SchedulerEngine, SETTINGS_SECTIONS,
-  settingsToExclusionRules, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, updateSettings, UsageLog,
-  validateSettingsPatch, VectorIndex, type ExclusionRules, type ExecutionGateRequest, type MemorySystemKind,
+  answerChat, answerFromRecords, assertExecutionAllowed, AUTO_MODEL, budgetStatus, detectAvailableModels,
+  embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices, getDefaultChannelAdapters,
+  getSettings, Harness, isPluginKind, MemoryHub, migrateRepriseExport, ModelError, moveOldSettings, OneDb,
+  readManifest, RecordSearch, RepriseCaptureController, resetSettings, resolveModels, SchedulerEngine,
+  SETTINGS_SECTIONS, settingsToExclusionRules, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, updateSettings,
+  UsageLog, validateSettingsPatch, VectorIndex, type ExclusionRules, type ExecutionGateRequest, type MemorySystemKind,
   type ModelProviderInfo, type ProtectedActionType, type SettingsPatch, type SolumSettings, type UpdateRecordInput,
 } from "@solum/core";
 import { handleMcpRequest, mcpParseError } from "./mcp.js";
@@ -605,6 +605,18 @@ async function searchRecords({ ctx, body }: RouteCall) {
   return { hits, ...(optBoolean(body, "save") && { search: search.save(query, filters, hits) }) };
 }
 
+/** The records that are found go to the chosen model, so it is always the user's own request, never an agent's. */
+function askRecords({ ctx, body, signal }: RouteCall) {
+  const { routingMode, defaultProvider } = getSettings(ctx.db).models;
+  return answerFromRecords(ctx.db, {
+    question: reqString(body, "question"),
+    modelId: optString(body, "modelId") || (routingMode === "auto" ? AUTO_MODEL : defaultProvider),
+    onDevice: optBoolean(body, "onDevice"),
+    filters: searchFilters(body),
+    save: optBoolean(body, "save"),
+  }, { signal });
+}
+
 const ROUTES: Route[] = [
   route("GET", "/health", ({ ctx }) => ({ ok: true, workspaceDir: ctx.workspaceDir, version: VERSION })),
   route("GET", "/api/bootstrap", bootstrap),
@@ -620,6 +632,7 @@ const ROUTES: Route[] = [
   route("PATCH", "/api/records/:id", updateRecord),
   route("DELETE", "/api/records/:id", deleteRecord),
   route("POST", "/api/search", searchRecords),
+  route("POST", "/api/search/ask", askRecords),
   route("GET", "/api/searches", ({ ctx }) => ({ searches: new RecordSearch(ctx.db).history() })),
   route("DELETE", "/api/searches", ({ ctx }) => ({ forgotten: new RecordSearch(ctx.db).forget() })),
   route("GET", "/api/searches/:id", ({ ctx, params }) => found(new RecordSearch(ctx.db).reopen(params[0]!), "Search")),

@@ -295,6 +295,16 @@ describe("security and Reprise", () => {
     expect(audit.map((entry: { allowed: boolean }) => entry.allowed)).toEqual([true, false, true, false]);
   });
 
+  it("finds records for a question, and gives no agent that way in", async () => {
+    const sampleJsonl = JSON.stringify({ app_name: "Notes", window_title: "Plan", ocr_text: "The heron flies at noon", captured_at: "2030-01-01T00:00:00Z" });
+    await ok("POST", "/api/reprise/migrate", { sampleJsonl });
+    const found = await ok("POST", "/api/search/ask", { question: "When does the heron fly?", app: "notes" });
+    expect(found).toMatchObject({ answer: null, modelUsed: "solum-local", sources: [{ number: 1, app: "Notes" }], plan: { by: "question", filters: { app: "notes" } } });
+    expect((await call("POST", "/api/search/ask", {})).status).toBe(400);
+    const { tools } = ((await handleMcpRequest({ jsonrpc: "2.0", id: 1, method: "tools/list" }, ctx, "stdio")) as { result: { tools: { name: string }[] } }).result;
+    expect(tools.map(({ name }) => name)).not.toContainEqual(expect.stringContaining("ask"));
+  });
+
   it("imports Reprise samples without storing excluded apps", async () => {
     const rules = { excludeApps: ["Diary"], excludeNotifications: { apps: [], keywords: [] } };
     expect((await ok("PUT", "/api/security/exclusions", rules)).exclusionRules).toEqual(rules);

@@ -85,6 +85,7 @@ solum/
 - A full-text index in the same database ranks records by BM25. Korean, Chinese and Japanese are split the same way as in memory search, so 회의 finds 회의는.
 - Triggers note every change, and the next search indexes it. Deleting a record takes it out of the index at once.
 - The search history stores which records were found, not their text. Opening a saved search does not search again.
+- `POST /api/search/ask` (`packages/core/src/models/recordAnswers.ts`) answers a question from records: the chosen model plans the search before it sees any record, Solum searches, and the model answers with a number for each source.
 
 ### 3.3.1 Settings (`packages/core/src/settings/settings.ts`)
 - Every setting has a type, a default and a check in one place. Each changed setting is a row of the `settings` table, named like `appearance.theme`. Reads go to the database, so a change applies at once in every process on the workspace.
