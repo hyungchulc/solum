@@ -1,4 +1,4 @@
-import { assertExecutionAllowed } from "@solum/core";
+import { assertExecutionAllowed, getSettings, isAgentWritable, updateSettings, type ProtectedActionType } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import {
   asObject, InputError, MEMORY_LAYERS, optCount, optDate, optEnum, optString, optStrings, PRIORITIES,
@@ -37,10 +37,10 @@ const count = (description: string) => ({ type: "integer", minimum: 0, descripti
 const oneOf = (values: readonly string[]) => ({ type: "string", enum: values });
 const strings = (description: string) => ({ type: "array", items: { type: "string" }, description });
 
-function assertMemoryChange(ctx: SolumContext, actor: string, target: string, summary: string) {
+function assertAllowed(ctx: SolumContext, action: ProtectedActionType, actor: string, target: string, summary: string) {
   try {
     assertExecutionAllowed(
-      { action: "memory_commit_upper", target, provenance: MCP_PROVENANCE, actor },
+      { action, target, provenance: MCP_PROVENANCE, actor },
       (d) => ctx.db.recordAudit({ ...d, actor, summary }),
     );
   } catch (error) {
@@ -116,8 +116,8 @@ const TOOLS: Record<string, Tool> = {
       const id = reqString(args, "proposalId");
       const proposal = (await ctx.memoryHub.listProposals()).find((item) => item.id === id);
       // The memory adapters refuse untrusted commits on every layer, so every layer is gated and audited here.
-      assertMemoryChange(
-        ctx, actor, proposal?.path ?? id,
+      assertAllowed(
+        ctx, "memory_commit_upper", actor, proposal?.path ?? id,
         `memory_commit_write ${id} (${proposal ? `layer ${proposal.layer}` : "unknown proposal"})`,
       );
       return ctx.memoryHub.commitWrite(id, actor, MCP_PROVENANCE);
@@ -129,7 +129,7 @@ const TOOLS: Record<string, Tool> = {
     required: ["revisionId"],
     run: async (args, ctx, actor) => {
       const id = reqString(args, "revisionId");
-      assertMemoryChange(ctx, actor, id, "memory_rollback");
+      assertAllowed(ctx, "memory_commit_upper", actor, id, "memory_rollback");
       return ctx.memoryHub.rollback(id, actor, MCP_PROVENANCE);
     },
   },
@@ -174,6 +174,23 @@ const TOOLS: Record<string, Tool> = {
         provenance: MCP_PROVENANCE,
       }),
     }),
+  },
+  settings_get: {
+    description: "Read Solum's settings.",
+    properties: {},
+    run: async (_args, ctx) => ({ settings: getSettings(ctx.db) }),
+  },
+  settings_set: {
+    description: "Change appearance settings. Every other setting is the user's own, so agent calls are denied and audited.",
+    properties: { changes: { type: "object", description: "New values by setting name. Null restores the default." } },
+    required: ["changes"],
+    run: async (args, ctx, actor) => {
+      const changes = asObject(args.changes, "changes");
+      for (const key of Object.keys(changes)) {
+        if (!isAgentWritable(key)) assertAllowed(ctx, "settings_change", actor, key, `settings_set ${key}`);
+      }
+      return { settings: updateSettings(ctx.db, changes) };
+    },
   },
   scheduler_list: {
     description: "List scheduled jobs and recent runs.",

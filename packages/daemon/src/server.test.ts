@@ -51,7 +51,7 @@ describe("server basics", () => {
     expect(Object.keys(data).sort()).toEqual([
       "activeMemorySystem", "agentServices", "audit", "channels", "dashboards", "evaluatedDashboards",
       "exclusionRules", "grokBotMcpConfig", "jobs", "memoryProposals", "memoryStatuses", "models", "nextRuns",
-      "overlaps", "records", "repriseStatus", "runs", "workspaceDir",
+      "overlaps", "records", "repriseStatus", "runs", "settings", "workspaceDir",
     ]);
     expect(data.records.length).toBeGreaterThan(0);
     expect(data.evaluatedDashboards).toHaveLength(data.dashboards.length);
@@ -362,6 +362,43 @@ describe("security and Reprise", () => {
   });
 });
 
+describe("settings", () => {
+  it("saves changes that apply at once", async () => {
+    const rules = { excludeApps: ["Diary"], excludeNotifications: { apps: [], keywords: [] } };
+    const { settings } = await ok("PATCH", "/api/settings", { "appearance.accent": "green", "security.exclusionRules": rules });
+    expect(settings).toMatchObject({ "appearance.accent": "green", "security.exclusionRules": rules });
+    expect(await ok("GET", "/api/settings")).toEqual({ settings });
+    expect((await ok("GET", "/api/bootstrap")).settings).toEqual(settings);
+    expect((await ok("GET", "/api/security")).exclusionRules).toEqual(rules);
+
+    const sampleJsonl = JSON.stringify({ app_name: "Diary", window_title: "Private", ocr_text: "zebrasecret" });
+    expect((await ok("POST", "/api/reprise/migrate", { sampleJsonl })).report).toMatchObject({ imported: 0, filteredByExcludeApps: 1 });
+
+    const bad = await call("PATCH", "/api/settings", { "appearance.theme": "dark", "appearance.accent": "teal" });
+    expect(bad).toMatchObject({ status: 400, data: { error: expect.stringContaining("appearance.accent must be one of") } });
+    expect(await ok("GET", "/api/settings")).toEqual({ settings });
+  });
+
+  it("lets agents change appearance only, and audits the rest", async () => {
+    const dark = await tool("settings_set", { changes: { "appearance.theme": "dark" } });
+    expect(dark.result.structuredContent.settings["appearance.theme"]).toBe("dark");
+    const { settings } = (await tool("settings_get")).result.structuredContent;
+
+    for (const changes of [
+      { "appearance.theme": "light", "security.exclusionRules": null },
+      { "models.default": "codex" },
+    ]) {
+      expect((await tool("settings_set", { changes })).error.code).toBe(-32001);
+    }
+    expect((await tool("settings_set", { changes: { "security.gate": "off" } })).result.isError).toBe(true);
+    expect(await ok("GET", "/api/settings")).toEqual({ settings });
+    expect(ctx.db.listAudit({ allowed: false })).toMatchObject([
+      { action: "settings_change", target: "models.default", actor: "mcp_http" },
+      { action: "settings_change", target: "security.exclusionRules", actor: "mcp_http" },
+    ]);
+  });
+});
+
 describe("MCP", () => {
   it("initializes, lists tools and serves reads", async () => {
     const init = await rpc("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "t", version: "1" } });
@@ -371,7 +408,8 @@ describe("MCP", () => {
     const { result } = await rpc("tools/list");
     expect(result.tools.map((t: { name: string }) => t.name)).toEqual([
       "memory_search", "memory_read", "memory_timeline", "memory_propose_write", "memory_commit_write",
-      "memory_rollback", "db_query", "db_create_record", "scheduler_list", "scheduler_run",
+      "memory_rollback", "db_query", "db_create_record", "settings_get", "settings_set", "scheduler_list",
+      "scheduler_run",
     ]);
     const search = await tool("memory_search", { query: "enduring principles" });
     expect(search.result.isError).toBe(false);

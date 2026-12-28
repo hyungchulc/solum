@@ -39,6 +39,29 @@ export const DEFAULT_EXCLUSION_RULES: ExclusionRules = {
   },
 };
 
+const isStringArray = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((item) => typeof item === "string");
+
+/** Rejects bad shapes, because rules that fail to load later would silently stop filtering. */
+export function cleanExclusionRules(value: unknown): ExclusionRules {
+  const rules = value as ExclusionRules | null | undefined;
+  if (
+    !isStringArray(rules?.excludeApps) ||
+    !isStringArray(rules.excludeNotifications?.apps) ||
+    !isStringArray(rules.excludeNotifications.keywords)
+  ) {
+    throw new TypeError("must hold lists of strings");
+  }
+  const clean = (list: string[]) => [...new Set(list.map((item) => item.trim()).filter(Boolean))];
+  return {
+    excludeApps: clean(rules.excludeApps),
+    excludeNotifications: {
+      apps: clean(rules.excludeNotifications.apps),
+      keywords: clean(rules.excludeNotifications.keywords),
+    },
+  };
+}
+
 const SHORT_ASCII_RULE = /^[a-z0-9]{1,4}$/;
 
 function findRule(rules: readonly string[], values: readonly (string | undefined)[]): string | undefined {

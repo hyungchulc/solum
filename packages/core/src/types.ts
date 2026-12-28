@@ -20,7 +20,8 @@ export type ProtectedActionType =
   | "delete_record"
   | "memory_commit_upper"
   | "vm_command"
-  | "agent_service_call";
+  | "agent_service_call"
+  | "settings_change";
 
 export interface ExecutionGateRequest {
   action: ProtectedActionType;
