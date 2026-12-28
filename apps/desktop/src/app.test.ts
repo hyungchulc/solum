@@ -610,30 +610,43 @@ describe('redesign regression cases', () => {
     expect((await screen.findByText('Score details')).closest('details')!.textContent).toContain('This memory ranks its pages itself.Total: 12.5')
   })
 
-  it('lists what the memory dates in the days of the setting, newest first, once it is opened', async () => {
-    vi.useFakeTimers({ now: new Date(2026, 11, 28, 12), toFake: ['Date'] })
+  it('lists what the memory dates in the days of the setting, from the memory that is shown and nothing older', async () => {
+    vi.useFakeTimers({ now: new Date(2026, 11, 28, 23, 59, 40) })
     try {
+      const settle = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
       const entry = (date: string, title: string) => ({ date, title, path: `05-daily/${title}.md`, layer: 'daily' as const, excerpt: `<b>${title}</b>` })
-      const timeline = vi.spyOn(api, 'memoryTimeline').mockImplementation(async () => [entry('2026-12-26', 'old'), ...Array.from({ length: 50 }, (_, i) => entry('2026-12-27', `n${i}`)), entry('2026-12-28', 'new')])
+      const reply = (entries: ReturnType<typeof entry>[], truncated = false) => ({ system: 'memory-forest' as const, rootDir: '/m', readAt: '2026-12-28T14:59:41Z', truncated, entries })
+      const recent = vi.spyOn(api, 'recentMemory').mockResolvedValue(reply([entry('2026-12-28', 'new'), ...Array.from({ length: 50 }, (_, i) => entry('2026-12-27', `n${i}`)), entry('2026-12-26', 'old')], true))
       const data = fixture(); data.settings.memory.timelineWindowDays = 3
-      const { rerender } = render(h(MemoryView, { data, refresh }))
+      const memory = data.memoryStatuses.find(status => status.kind === data.activeMemorySystem)!
+      const show = (value: typeof data) => h(MemoryView, { data: value, refresh })
+      const { rerender } = render(show(data))
       const details = screen.getByText('Timeline of the last 3 days').closest('details')!
-      expect(timeline).not.toHaveBeenCalled()
-      details.open = true
-      expect(await screen.findByText('new')).toBeTruthy()
-      expect(timeline).toHaveBeenCalledExactlyOnceWith('2026-12-26', '2026-12-28', expect.any(AbortSignal))
-      const days = () => within(details).getAllByRole('heading', { level: 3 }).map(day => day.textContent)
+      const range = { system: memory.kind, root: memory.rootDir, since: '2026-12-26', until: '2026-12-28' }
+      expect(recent).not.toHaveBeenCalled()
+      details.open = true; fireEvent(details, new Event('toggle')); await settle()
+      expect(recent).toHaveBeenCalledExactlyOnceWith(range, expect.any(AbortSignal))
+      const days = () => within(details).queryAllByRole('heading', { level: 3 }).map(day => day.textContent)
       expect(days()).toEqual(['Dec 28, 2026', 'Dec 27, 2026'])
-      expect(screen.getByText('<b>new</b>')).toBeTruthy()
+      expect(screen.getByText('<b>new</b>')).toBeTruthy(); expect(screen.queryByText(/^These are the newest/)).toBeNull()
       fireEvent.click(screen.getByRole('button', { name: 'Show more' })); expect(days()).toEqual(['Dec 28, 2026', 'Dec 27, 2026', 'Dec 26, 2026'])
-      // A page has changed. It stays open and shows how things are now.
-      timeline.mockResolvedValue([])
-      const changed = structuredClone(data); changed.memoryStatuses[0].currentRevision = 'later'
-      rerender(h(MemoryView, { data: changed, refresh }))
-      expect(await screen.findByText('No page has a date from these days.')).toBeTruthy()
-      timeline.mockRejectedValue(new Error('The folder is away.')); changed.settings.memory.timelineWindowDays = 7
-      rerender(h(MemoryView, { data: structuredClone(changed), refresh }))
-      expect((await screen.findByRole('alert')).textContent).toBe('The folder is away.')
+      expect(screen.getByText('These are the newest 52. There are older ones in these days.')).toBeTruthy()
+      // Midnight. The same range of days ends today, and nothing is read by the clock otherwise.
+      recent.mockResolvedValue(reply([]))
+      await settle(30_000); expect(recent).toHaveBeenLastCalledWith({ ...range, since: '2026-12-27', until: '2026-12-29' }, expect.any(AbortSignal))
+      await settle(3600_000); expect(recent).toHaveBeenCalledTimes(2); expect(screen.getByText('No page has a date from these days.')).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'Read again' })); await settle(); expect(recent).toHaveBeenCalledTimes(3)
+      // A switch while an answer is on its way. The late answer shows nowhere.
+      let late = (_: ReturnType<typeof reply>) => {}
+      recent.mockImplementationOnce(() => new Promise(resolve => { late = resolve }))
+      fireEvent.click(screen.getByRole('button', { name: 'Read again' })); await settle(); expect(screen.queryByText('No page has a date from these days.')).toBeNull()
+      const signal = recent.mock.lastCall![1]!
+      recent.mockRejectedValue(new Error('Another memory is in use now.'))
+      const other = structuredClone(data); other.memoryStatuses.find(status => status.kind === memory.kind)!.rootDir = '/other'
+      rerender(show(other)); expect(signal.aborted).toBe(true)
+      late(reply([entry('2026-12-28', 'late')])); await settle()
+      expect(recent.mock.lastCall![0].root).toBe('/other'); expect(screen.queryByText('late')).toBeNull()
+      expect(screen.getByRole('alert').textContent).toBe('Another memory is in use now.')
     } finally { vi.useRealTimers() }
   })
 

@@ -4,9 +4,10 @@ import { basename, join, resolve } from "node:path";
 import type {
   MemoryAdapter, MemoryAdapterStatus, MemoryLayer, MemorySearchHit, MemoryTimelineEntry,
 } from "../types.js";
+import { isDay, Newest } from "./newest.js";
 
 /** Runs `forest <args>` and resolves to the JSON it printed. Rejects when the forest refuses. */
-export type ForestRunner = (args: string[]) => Promise<unknown>;
+export type ForestRunner = (args: string[], signal?: AbortSignal) => Promise<unknown>;
 
 export interface AgentForestOptions {
   /**
@@ -41,9 +42,9 @@ export async function isAgentForest(rootDir: string): Promise<boolean> {
   return false;
 }
 
-function runForest(args: string[]): Promise<unknown> {
+function runForest(args: string[], signal?: AbortSignal): Promise<unknown> {
   return new Promise((done, fail) => {
-    execFile("forest", args, { timeout: 60_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (error, stdout) => {
+    execFile("forest", args, { timeout: 60_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true, signal }, (error, stdout) => {
       if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") {
         fail(new Error("This is an Agent Memory Forest. Install agent-memory-forest so that `forest` is on PATH."));
         return;
@@ -59,6 +60,8 @@ function runForest(args: string[]): Promise<unknown> {
     });
   });
 }
+
+const dayBefore = (day: string, days: number) => new Date(Date.parse(day + "T00:00:00Z") - days * 86_400_000).toISOString().slice(0, 10);
 
 function layerOf(path: string): MemoryLayer | undefined {
   return layers[path.split("/", 1)[0]!];
@@ -84,10 +87,10 @@ export class AgentForestAdapter implements MemoryAdapter {
     this.run = options.run ?? runForest;
   }
 
-  private async ask(command: string[], value: string, flags: string[] = []): Promise<Answer> {
+  private async ask(command: string[], value: string, flags: string[] = [], signal?: AbortSignal): Promise<Answer> {
     const reader = this.reader === undefined ? [] : ["--as=" + this.reader];
     // Everything after "--" is text, so a query cannot pass options such as --root.
-    const answer = await this.run([...command, "--json", "--root", this.rootDir, ...reader, ...flags, "--", value]);
+    const answer = await this.run([...command, "--json", "--root", this.rootDir, ...reader, ...flags, "--", value], signal);
     return answer as Answer;
   }
 
@@ -182,14 +185,30 @@ export class AgentForestAdapter implements MemoryAdapter {
   async timeline(options: Parameters<MemoryAdapter["timeline"]>[0] = {}): Promise<MemoryTimelineEntry[]> {
     const since = options.since?.slice(0, 10) ?? "1000-01-01";
     const until = options.until?.slice(0, 10) ?? "9999-12-30";
-    const { results } = await this.ask(["timeline", "query"], `${since}..${until}`, ["--limit", "100000"]);
-    const subject = options.subject?.toLowerCase();
+    if (!options.newest) {
+      return (await this.dated(since, until, options.subject, options.signal)).sort((a, b) => a.date.localeCompare(b.date))
+        .slice(0, Math.max(0, options.limit ?? Infinity));
+    }
+    // The forest cannot start with the newest, so ask for a week, then for two before it and so on, until there are enough.
+    const newest = new Newest(Math.max(0, options.limit ?? Infinity));
+    for (let end = until, days = 7; end >= since && !newest.full && !options.signal?.aborted; days *= 2) {
+      const first = dayBefore(end, days - 1);
+      const start = first > since ? first : since;
+      for (const entry of await this.dated(start, end, options.subject, options.signal)) newest.add(entry);
+      end = dayBefore(start, 1);
+    }
+    return newest.list();
+  }
+
+  private async dated(since: string, until: string, about?: string, signal?: AbortSignal): Promise<MemoryTimelineEntry[]> {
+    const { results } = await this.ask(["timeline", "query"], `${since}..${until}`, ["--limit", "100000"], signal);
+    const subject = about?.toLowerCase();
     const entries: MemoryTimelineEntry[] = [];
     for (const { path, sections } of results) {
       const layer = layerOf(path);
       if (!layer) continue;
       const add = (date: string, excerpt: string) => {
-        if (date < since || date > until) return;
+        if (date < since || date > until || !isDay(date)) return;
         if (subject && !`${path} ${excerpt}`.toLowerCase().includes(subject)) return;
         entries.push({ date, path, title: pageOf(path), layer, excerpt: excerpt.slice(0, 280) });
       };
@@ -201,8 +220,7 @@ export class AgentForestAdapter implements MemoryAdapter {
         if (date) add(date, text.replace(/^<!--.*?-->\s*/, "").trim());
       }
     }
-    return entries.sort((a, b) => a.date.localeCompare(b.date))
-      .slice(0, Math.max(0, options.limit ?? entries.length));
+    return entries;
   }
 
   async listProposals() { return []; }

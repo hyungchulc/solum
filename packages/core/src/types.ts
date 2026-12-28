@@ -224,7 +224,8 @@ export interface MemoryAdapter {
   /** An adapter with a search of its own may ignore `retrieval`. */
   search(query: string, options?: { limit?: number; layer?: MemoryLayer; retrieval?: RetrievalOptions }): Promise<MemorySearchHit[]>;
   read(relPath: string, lineStart?: number, lineEnd?: number): Promise<{ path: string; content: string; totalLines: number; revision: string }>;
-  timeline(options?: { since?: string; until?: string; subject?: string; limit?: number }): Promise<MemoryTimelineEntry[]>;
+  /** Oldest first, and `limit` keeps the oldest. With `newest` it is the other way round. A call with an aborted `signal` ends early. */
+  timeline(options?: { since?: string; until?: string; subject?: string; limit?: number; newest?: boolean; signal?: AbortSignal }): Promise<MemoryTimelineEntry[]>;
   proposeWrite(input: {
     path: string;
     layer: MemoryLayer;

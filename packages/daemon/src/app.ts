@@ -7,7 +7,7 @@ import {
   answerChat, answerFromRecords, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   checkSignIn, Conversations,
   detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
-  getDefaultChannelAdapters, getSettings, Harness, isDashboardRequest, isPluginKind, MemoryHub, migrateRepriseExport, MODEL_TASKS,
+  getDefaultChannelAdapters, getSettings, Harness, isDashboardRequest, isDay, isPluginKind, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, moveOldSettings, Notices, OneDb, readManifest, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
   SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, StaleRecordError, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS,
@@ -736,6 +736,29 @@ function migrateMemory({ ctx, body }: RouteCall) {
   return ctx.memoryHub.migrate(from, to, UI_ACTOR);
 }
 
+const RECENT = { usual: 200, most: 500 };
+
+/**
+ * What the memory in use dates between two days, newest first. `system` and `root` are the memory that the user looks at. The
+ * answer is from that one only: not from another one after a switch, and not from the folder that stands in for one that is away.
+ */
+async function recentMemory({ ctx, query, signal }: RouteCall) {
+  const { memoryHub } = ctx;
+  memoryHub.requireReachable();
+  const memory = memoryHub.active;
+  if ((optString(query, "system") ?? memory.kind) !== memory.kind || (optString(query, "root") ?? memory.rootDir) !== memory.rootDir) {
+    throw new HttpError(409, "Another memory is in use now. Nothing was read.");
+  }
+  const day = (key: string) => {
+    const value = reqString(query, key);
+    if (!/^\d{4}-\d\d-\d\d$/.test(value) || !isDay(value)) throw new InputError(`${key} must be a day such as 2026-12-31.`);
+    return value;
+  };
+  const limit = Math.min(optCount(query, "limit") || RECENT.usual, RECENT.most);
+  const entries = await memory.timeline({ since: day("since"), until: day("until"), newest: true, limit: limit + 1, signal });
+  return { system: memory.kind, rootDir: memory.rootDir, readAt: new Date().toISOString(), truncated: entries.length > limit, entries: entries.slice(0, limit) };
+}
+
 async function proposeMemory({ ctx, body }: RouteCall) {
   return {
     proposal: await ctx.memoryHub.proposeWrite({
@@ -969,6 +992,7 @@ const ROUTES: Route[] = [
       limit: optCount(query, "limit"),
     }),
   })),
+  route("GET", "/api/memory/recent", recentMemory),
   route("GET", "/api/memory/plugins", listPlugins),
   route("POST", "/api/memory/plugins", addPlugin),
   route("DELETE", "/api/memory/plugins/:id", removePlugin),

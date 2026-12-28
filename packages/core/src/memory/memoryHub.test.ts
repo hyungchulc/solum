@@ -131,6 +131,23 @@ describe("MemoryForestAdapter", () => {
       .toEqual(["2001-02-03", "2001-03-09"]);
     expect((await forest.timeline({ subject: "KICKOFF" })).map(entry => entry.date)).toEqual(["2001-02-03"]);
     expect(await forest.timeline({ until, limit: 1 })).toEqual([all[0]]);
+    expect(await forest.timeline({ until, limit: 2, newest: true })).toEqual([all[2], all[1]]);
+  });
+
+  it("keeps only the newest of very many dated lines, in the same order each time", async () => {
+    const day = (n: number) => new Date(Date.UTC(2001, 0, 1 + n)).toISOString().slice(0, 10);
+    for (let page = 0; page < 40; page++) {
+      const lines = Array.from({ length: 500 }, (_, i) => `- ${day((i * 37 + page) % 900)} p${page} l${i}`);
+      writeFileSync(file(`04-stm/p${String(page).padStart(2, "0")}.md`), ["# P", "- 2001-02-31 no such day", ...lines].join("\n"));
+    }
+    const window = { since: "2001-01-01", until: "2003-12-31" };
+    const all = (await forest.timeline(window)).filter(({ path }) => path.startsWith("04-stm/p"));
+    expect(all).toHaveLength(20_000);
+    const place = new Map(all.map((entry, i) => [entry, i]));
+    const sorted = [...all].sort((a, b) => b.date.localeCompare(a.date) || a.path.localeCompare(b.path) || place.get(a)! - place.get(b)!);
+    expect(await forest.timeline({ ...window, newest: true, limit: 120 })).toEqual(sorted.slice(0, 120));
+    expect(await forest.timeline({ ...window, newest: true, limit: 0 })).toEqual([]);
+    expect(await forest.timeline({ ...window, newest: true, limit: 5, signal: AbortSignal.abort() })).toEqual([]);
   });
 
   it.each([

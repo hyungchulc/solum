@@ -179,6 +179,19 @@ describe("connecting an Agent Memory Forest", () => {
     expect(await hub.timeline({ subject: "Settings" })).toHaveLength(2);
   });
 
+  it("asks for the newest days first and only as far back as needed", async () => {
+    await connect();
+    const ranges = () => run.mock.calls.filter(([args]) => args[0] === "timeline").map(([args]) => args.at(-1));
+    const { signal } = new AbortController();
+    expect((await hub.timeline({ since: "2042-01-01", until: "2042-05-16", newest: true, limit: 2, signal })).map(({ date, layer }) => [date, layer]))
+      .toEqual([["2042-05-14", "stm"], ["2042-05-14", "daily"]]);
+    expect(ranges()).toEqual(["2042-05-10..2042-05-16"]);
+    expect(run.mock.lastCall![1]).toBe(signal);
+    run.mockClear();
+    expect((await hub.timeline({ since: "2042-02-20", until: "2042-05-16", newest: true, limit: 9 })).map(({ date }) => date)).toEqual(["2042-05-14", "2042-05-14", "2042-03-01"]);
+    expect(ranges()).toEqual(["2042-05-10..2042-05-16", "2042-04-26..2042-05-09", "2042-03-29..2042-04-25", "2042-02-20..2042-03-28"]);
+  });
+
   it("refuses every write", async () => {
     await connect();
     const write = { path: "04 stm/a.md", content: "x", baseRevision: "", authorModel: "m", evidenceRefs: [] };
