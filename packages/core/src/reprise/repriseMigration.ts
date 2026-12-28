@@ -439,7 +439,6 @@ function bringRest({ id }: OneDbRecord, now: Seen, db: OneDb): void {
 async function bringFile(recordId: string, item: CaptureItem, { db, files, signal }: RepriseMigrationOptions, staging: Staging | undefined, report: RepriseMigrationReport): Promise<void> {
   const from = item.meeting ? item.meeting.sound : item.picture;
   if (!files || !staging || !from || db.getRecord(recordId)?.properties.repriseFile === from) return;
-  let name: string | undefined;
   try {
     const found = await copyRepriseFile(files, item.meeting ? "sound" : "picture", from, staging.part, signal);
     if (!found) {
@@ -447,7 +446,7 @@ async function bringFile(recordId: string, item: CaptureItem, { db, files, signa
       return;
     }
     const id = randomUUID(), extension = EXTENSIONS[found.type]!;
-    name = id + extension;
+    const name = id + extension;
     await staging.announce(name);
     db.transaction(() => {
       // It can have been deleted, or changed, during the copy.
@@ -459,15 +458,14 @@ async function bringFile(recordId: string, item: CaptureItem, { db, files, signa
         kind: item.meeting ? "file" : "image", uploadedAt: new Date().toISOString(),
       }, recordId);
       db.updateRecord(recordId, { properties: { ...record.properties, repriseFile: from } });
-      staging.settle(name!);
+      staging.settle(name);
     });
+    await staging.arrived();
     const count = item.meeting ? "recordings" : "pictures";
     report[count] = (report[count] ?? 0) + 1;
     report.bytes = (report.bytes ?? 0) + found.bytes;
   } catch (error) {
-    await rm(staging.part, { force: true });
-    // The transaction may have failed after the file had its place.
-    if (name) await rm(join(db.workspaceDir, "uploads", name), { force: true });
+    await staging.discard();
     throw error;
   }
 }

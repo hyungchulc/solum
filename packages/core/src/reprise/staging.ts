@@ -1,19 +1,21 @@
 import { randomUUID } from "node:crypto";
-import { lstatSync, renameSync } from "node:fs";
-import { lstat, mkdir, open, readdir, readFile, rm, rmdir, writeFile } from "node:fs/promises";
+import { constants, lstatSync, renameSync } from "node:fs";
+import { lstat, mkdir, open, readdir, readFile, rm, rmdir } from "node:fs/promises";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type { OneDb } from "../db/oneDb.js";
 import { told } from "../texts.js";
 
 /**
  * Where an import keeps what is not a part of the workspace yet: the copy of the library without encryption, and the picture or
- * recording that is coming. An empty file with an id and MARK is there first, and says that Solum made the others with that id. The
+ * recording that is coming. A file with an id and MARK is there first, and says that Solum made the others with that id. The
  * database cannot say so, because an older one can take its place before the next start.
  */
 const FOLDER = ".reprise-import";
 const MARK = ".solum-copy", MARKED = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?=\.solum-copy$)/;
-const PARTS = [".sqlite", ".part"] as const;
-const UPLOADS = "uploads", UPLOADED = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.[a-z0-9]{1,4}$/;
+const UPLOADS = "uploads", DATABASE = "solum.db", SET_ASIDE = /^before-restore-[\d_-]+$/;
+/** What the mark says while a file is between two places: its new name, its device and its inode. */
+const ANNOUNCED = /^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.[a-z0-9]{1,4}) (\d+ \d+)$/;
 
 /** With what tells it from another folder that takes its place. */
 interface Folder {
@@ -38,39 +40,104 @@ async function kindOf(path: string): Promise<"file" | "other" | undefined> {
   }
 }
 
+async function requireSame({ path, key }: Folder): Promise<void> {
+  if ((await folderAt(path))?.key !== key) throw new Error(`${path} is another folder now.`);
+}
+
+/** Exactly this file, also after it was moved: a name alone could be a file of somebody else. */
+const isAt = async (path: string, key: string) => {
+  const found = await lstat(path, { bigint: true }).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return undefined; throw error; });
+  return !!found?.isFile() && `${found.dev} ${found.ino}` === key;
+};
+
+const isListed = (sqlite: DatabaseSync, name: string) => !!sqlite.prepare("SELECT 1 FROM attachments WHERE relative_path = ?").get(`${UPLOADS}/${name}`);
+
+/** The workspace, and what a restore has set aside since. Each has uploads and a database that belong together. */
+async function* homes(db: OneDb): AsyncGenerator<{ dir: string; listed(name: string): boolean }> {
+  yield { dir: db.workspaceDir, listed: (name) => isListed(db.sqlite, name) };
+  for (const entry of await readdir(db.workspaceDir, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !SET_ASIDE.test(entry.name)) continue;
+    const dir = join(db.workspaceDir, entry.name);
+    yield {
+      dir,
+      listed(name) {
+        const sqlite = new DatabaseSync(join(dir, DATABASE), { readOnly: true });
+        try {
+          return isListed(sqlite, name);
+        } finally {
+          sqlite.close();
+        }
+      },
+    };
+  }
+}
+
+/** Removes a file that was on its way: from the folder of the import, or from the uploads when no record got it. */
+async function removeFile(folder: Folder, id: string, db: OneDb): Promise<void> {
+  const note = join(folder.path, id + MARK), part = join(folder.path, `${id}.part`);
+  await requireSame(folder);
+  if ((await kindOf(note)) !== "file") throw new Error(`${note} is missing.`);
+  const text = await readFile(note, "utf8"), [, name, key] = ANNOUNCED.exec(text) ?? [];
+  const kind = await kindOf(part);
+  if (kind === "other") throw new Error(`${part} is not a file any more.`);
+  if (kind) {
+    await requireSame(folder);
+    await rm(part);
+  } else if (name && key) {
+    let found = false;
+    for await (const { dir, listed } of homes(db)) {
+      const uploads = await folderAt(join(dir, UPLOADS)).catch(() => undefined), file = uploads && join(uploads.path, name);
+      if (!uploads || !file || !(await isAt(file, key))) continue;
+      found = true;
+      if (listed(name)) break;
+      await requireSame(uploads);
+      if (await isAt(file, key)) await rm(file);
+      break;
+    }
+    // It has no record and is somewhere else now, so the mark stays.
+    if (!found) throw new Error(`${name} is not where the import has put it.`);
+  }
+  await writeNote(folder, id, "");
+}
+
+async function writeNote(folder: Folder, id: string, text: string): Promise<void> {
+  await requireSame(folder);
+  const file = await open(join(folder.path, id + MARK), constants.O_WRONLY | constants.O_NOFOLLOW);
+  try {
+    await file.truncate();
+    await file.write(text, 0);
+    await file.sync();
+  } finally {
+    await file.close();
+  }
+}
+
 /**
  * Only in the same folder as before, only with its mark, and only files. The mark goes last, so that what cannot be removed now is
  * tried again. The folder goes when nothing else is in it.
  */
-async function clear({ path, key }: Folder, id: string, db: OneDb): Promise<void> {
-  const note = join(path, id + MARK);
-  const same = async () => { if ((await folderAt(path))?.key !== key) throw new Error(`${path} is another folder now.`); };
-  await same();
-  if ((await kindOf(note)) !== "file") throw new Error(`${note} is missing.`);
-  // It had come over, but not its place in the database.
-  const name = await readFile(note, "utf8");
-  if (UPLOADED.test(name) && !db.sqlite.prepare("SELECT 1 FROM attachments WHERE relative_path = ?").get(`${UPLOADS}/${name}`)) {
-    const uploads = await folderAt(join(db.workspaceDir, UPLOADS)), file = uploads && join(uploads.path, name);
-    if (file && (await kindOf(file)) === "file") await rm(file);
-  }
-  for (const part of PARTS) {
-    const copy = join(path, id + part), kind = await kindOf(copy);
-    if (kind === "other") throw new Error(`${copy} is not a file any more.`);
-    await same();
-    if (kind) await rm(copy);
-  }
-  await rm(note);
-  await rmdir(path).catch(() => undefined);
+async function clear(folder: Folder, id: string, db: OneDb): Promise<void> {
+  await removeFile(folder, id, db);
+  const copy = join(folder.path, `${id}.sqlite`), kind = await kindOf(copy);
+  if (kind === "other") throw new Error(`${copy} is not a file any more.`);
+  await requireSame(folder);
+  if (kind) await rm(copy);
+  await rm(join(folder.path, id + MARK));
+  await rmdir(folder.path).catch(() => undefined);
 }
 
 export interface Staging {
   /** Neither is there yet. */
   readonly library: string;
   readonly part: string;
-  /** Brings the finished `part` into the uploads, inside the caller's transaction and as its last step. `name` is its new name there. */
-  settle(name: string): void;
-  /** To be called before the transaction. */
+  /** Notes which file will get which name in the uploads. To be called with the finished `part`, before the transaction that lists it. */
   announce(name: string): Promise<void>;
+  /** Moves it there, as the last step of that transaction. */
+  settle(name: string): void;
+  /** After that transaction: it belongs to its record now. */
+  arrived(): Promise<void>;
+  /** Instead of that: removes the file, wherever it has come to. */
+  discard(): Promise<void>;
   /** Removes what is left. */
   end(): Promise<void>;
 }
@@ -102,13 +169,18 @@ export async function openStaging(db: OneDb): Promise<Staging> {
         await mkdir(uploads, { recursive: true });
         into = await folderAt(uploads);
       }
-      await writeFile(note, name);
+      const { dev, ino } = await lstat(part, { bigint: true });
+      await writeNote(folder, id, `${name} ${dev} ${ino}`);
     },
     settle(name) {
-      const now = lstatSync(uploads, { bigint: true });
-      if (!now.isDirectory() || `${now.dev} ${now.ino}` !== into?.key) throw new Error(`${uploads} is another folder now.`);
+      for (const [path, key] of [[dir, folder.key], [uploads, into?.key]] as const) {
+        const now = lstatSync(path, { bigint: true });
+        if (!now.isDirectory() || `${now.dev} ${now.ino}` !== key) throw new Error(`${path} is another folder now.`);
+      }
       renameSync(part, join(uploads, name));
     },
+    arrived: () => writeNote(folder, id, ""),
+    discard: () => removeFile(folder, id, db),
     end: () => clear(folder, id, db).catch((cause: unknown) => {
       const error = told(Error, "Solum could not remove the copy without encryption that it made in {path} for this import. It tries again when it starts the next time.", { path: dir });
       throw Object.assign(error, { cause });

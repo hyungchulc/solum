@@ -1543,7 +1543,7 @@ export const en = {
   "Recordings": "Recordings",
   "And {count} more like these.": "And {count} more like these.",
   "Bring the pictures of the screen and the recordings of meetings too": "Bring the pictures of the screen and the recordings of meetings too",
-  "They can take many gigabytes. Solum keeps its own copies in your workspace without encryption, as it does with everything else there, and leaves those of Reprise as they are. You can stop at any time and go on later with another import.": "They can take many gigabytes. Solum keeps its own copies in your workspace without encryption, as it does with everything else there, and leaves those of Reprise as they are. You can stop at any time and go on later with another import.",
+  "They can take many gigabytes. Solum keeps its own copies in your workspace without encryption, as it does with everything else there, and leaves those of Reprise as they are. Your backups of the workspace hold them too, also after you delete them here. You can stop at any time and go on later with another import.": "They can take many gigabytes. Solum keeps its own copies in your workspace without encryption, as it does with everything else there, and leaves those of Reprise as they are. Your backups of the workspace hold them too, also after you delete them here. You can stop at any time and go on later with another import.",
   "Import from Reprise": "Import from Reprise",
   "Opening the library…": "Opening the library…",
   "Bringing what is in it…": "Bringing what is in it…",

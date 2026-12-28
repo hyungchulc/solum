@@ -1,9 +1,11 @@
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { statfs } from "node:fs/promises";
+import { rm, statfs } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createBackup } from "../backup/backup.js";
+import { applyRestore, prepareRestore } from "../backup/restore.js";
 import { OneDb } from "../db/oneDb.js";
 import { transcriptOf } from "../meetings/transcript.js";
 import { DEFAULT_EXCLUSION_RULES as rules } from "../security/ingestFilter.js";
@@ -227,17 +229,70 @@ it("removes at the start what did not arrive, wherever it was stopped, and never
   expect(await clearStaging(db)).toBe(0);
   expect([existsSync(inUploads), left()]).toEqual([true, 0]);
 
-  // A mark names nothing outside, and nothing goes through a folder that has taken the place of the uploads.
+  // It goes on being so when the import ends by itself.
   const fourth = await openStaging(db);
-  await fourth.announce("../solum.db");
-  await clearStaging(db);
-  expect(existsSync(db.dbPath)).toBe(true);
-  const fifth = await openStaging(db);
-  writeFileSync(fifth.part, "x");
-  await fifth.announce(name);
-  renameSync(join(db.workspaceDir, "uploads"), join(dir, "aside"));
-  symlinkSync(join(dir, "aside"), join(db.workspaceDir, "uploads"));
-  expect(() => fifth.settle(name)).toThrow("another folder");
+  await fourth.end();
+  expect([existsSync(inUploads), left()]).toEqual([true, 0]);
+});
+
+it("removes nothing by its name alone when another folder has taken the place of the uploads", async () => {
+  const name = "ab8f2b1e-6f0a-4d5e-9c1b-2a3d4e5f6a7b.png", uploadsDir = join(db.workspaceDir, "uploads"), aside = join(dir, "aside");
+  const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const swap = () => { renameSync(uploadsDir, aside); mkdirSync(uploadsDir); writeFileSync(join(uploadsDir, name), "mine"); };
+  const back = () => { rmSync(uploadsDir, { recursive: true }); renameSync(aside, uploadsDir); };
+  const begin = async () => {
+    const staging = await openStaging(db);
+    writeFileSync(staging.part, "x");
+    await staging.announce(name);
+    return staging;
+  };
+  // Before it was moved: it is still in the folder of the import, so that goes and nothing else.
+  for (const finish of ["discard", "end", "start"] as const) {
+    const staging = await begin();
+    swap();
+    expect(() => staging.settle(name)).toThrow("another folder");
+    if (finish === "discard") await staging.discard();
+    if (finish === "start") expect(await clearStaging(db)).toBe(0);
+    else await staging.end();
+    expect([readFileSync(join(uploadsDir, name), "utf8"), existsSync(staging.part), existsSync(join(db.workspaceDir, ".reprise-import"))]).toEqual(["mine", false, false]);
+    back();
+  }
+  // After it was moved: it is elsewhere, so its mark waits until it can be found.
+  const staging = await begin();
+  staging.settle(name);
+  swap();
+  await expect(staging.discard()).rejects.toThrow("not where");
+  await expect(staging.end()).rejects.toThrow("could not remove");
+  expect(await clearStaging(db)).toBe(1);
+  expect([readFileSync(join(uploadsDir, name), "utf8"), existsSync(join(aside, name))]).toEqual(["mine", true]);
+  back();
+  expect(await clearStaging(db)).toBe(0);
+  expect([existsSync(join(uploadsDir, name)), existsSync(join(db.workspaceDir, ".reprise-import"))]).toEqual([false, false]);
+  expect(said).toHaveBeenCalledTimes(1);
+});
+
+it("finds what did not arrive in what a restore has set aside, and leaves there what a record has", async () => {
+  const name = "ab8f2b1e-6f0a-4d5e-9c1b-2a3d4e5f6a7b.png", backups = join(dir, "backups"), workspaceDir = db.workspaceDir;
+  for (const listed of [false, true]) {
+    const { id } = db.createRecord({ type: "note", title: "x", provenance: "user_direct" });
+    const { name: backup } = await createBackup(db, backups);
+    const staging = await openStaging(db);
+    writeFileSync(staging.part, "x");
+    await staging.announce(name);
+    db.transaction(() => {
+      if (listed) db.listFile({ id: "file", name: "a.png", mimeType: "image/png", sizeBytes: 1, relativePath: `uploads/${name}`, kind: "image", uploadedAt: new Date().toISOString() }, id);
+      staging.settle(name);
+    });
+    await prepareRestore(db, backups, backup);
+    db.close();
+    await applyRestore(workspaceDir);
+    db = new OneDb({ workspaceDir });
+    const aside = readdirSync(workspaceDir).filter((entry) => entry.startsWith("before-restore-")).sort().at(-1)!;
+    expect(existsSync(join(workspaceDir, aside, "uploads", name))).toBe(true);
+    expect(await clearStaging(db)).toBe(0);
+    expect([existsSync(join(workspaceDir, aside, "uploads", name)), existsSync(join(workspaceDir, ".reprise-import"))]).toEqual([listed, false]);
+    await rm(join(workspaceDir, aside), { recursive: true });
+  }
 });
 
 it("brings the address, the bookmark and the end to what an earlier import brought without them", async () => {
