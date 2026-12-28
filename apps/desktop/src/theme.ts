@@ -8,28 +8,28 @@ export type AccentColor = typeof accentColors[number]
 export const themeStorageKeys = { mode: 'solum.theme', accent: 'solum.accent' } as const
 export const colorSchemeQuery = '(prefers-color-scheme: dark)'
 export const accentMetadata = {
-  blue: { label: 'Blue', light: '#007AFF', dark: '#0A84FF', contrast: '#FFFFFF', darkContrast: '#001E3D' },
-  purple: { label: 'Purple', light: '#AF52DE', dark: '#BF5AF2', contrast: '#1D0827', darkContrast: '#1D0827' },
-  pink: { label: 'Pink', light: '#FF2D55', dark: '#FF375F', contrast: '#35000C', darkContrast: '#35000C' },
-  orange: { label: 'Orange', light: '#FF9500', dark: '#FF9F0A', contrast: '#332000', darkContrast: '#332000' },
-  green: { label: 'Green', light: '#34C759', dark: '#30D158', contrast: '#082D13', darkContrast: '#082D13' },
-  graphite: { label: 'Graphite', light: '#6E6E73', dark: '#8E8E93', contrast: '#FFFFFF', darkContrast: '#171719' },
+  blue: { label: 'Blue', light: '#007AFF', dark: '#0A84FF', contrast: '#FFFFFF', darkContrast: '#FFFFFF' },
+  purple: { label: 'Purple', light: '#9F42D4', dark: '#BF5AF2', contrast: '#FFFFFF', darkContrast: '#FFFFFF' },
+  pink: { label: 'Pink', light: '#E52550', dark: '#FF375F', contrast: '#FFFFFF', darkContrast: '#FFFFFF' },
+  orange: { label: 'Orange', light: '#E67E00', dark: '#FF9F0A', contrast: '#FFFFFF', darkContrast: '#1A1200' },
+  green: { label: 'Green', light: '#24A148', dark: '#30D158', contrast: '#FFFFFF', darkContrast: '#041D0B' },
+  graphite: { label: 'Graphite', light: '#5C5C62', dark: '#8E8E93', contrast: '#FFFFFF', darkContrast: '#FFFFFF' },
 } as const
 export const appearanceTokens = {
   light: {
-    'bg-canvas': '#F5F5F7', 'bg-elevated': '#FFFFFF',
-    'surface-sidebar': 'rgba(242, 242, 247, 0.84)', 'surface-toolbar': 'rgba(255, 255, 255, 0.80)',
-    'surface-inspector': 'rgba(248, 248, 250, 0.86)', 'label-primary': '#1D1D1F',
-    'label-secondary': 'rgba(29, 29, 31, 0.66)', 'label-tertiary': 'rgba(29, 29, 31, 0.44)',
-    separator: 'rgba(0, 0, 0, 0.08)', 'fill-subtle': 'rgba(0, 0, 0, 0.04)',
-    success: '#28A745', warning: '#D97706', destructive: '#DC2626',
+    'bg-canvas': '#F6F6F8', 'bg-elevated': '#FFFFFF',
+    'surface-sidebar': 'rgba(244, 244, 247, 0.86)', 'surface-toolbar': 'rgba(255, 255, 255, 0.82)',
+    'surface-inspector': 'rgba(250, 250, 252, 0.90)', 'label-primary': '#18181B',
+    'label-secondary': 'rgba(24, 24, 27, 0.62)', 'label-tertiary': 'rgba(24, 24, 27, 0.42)',
+    separator: 'rgba(24, 24, 27, 0.08)', 'fill-subtle': 'rgba(24, 24, 27, 0.042)',
+    success: '#16A34A', warning: '#D97706', destructive: '#DC2626',
   },
   dark: {
-    'bg-canvas': '#161618', 'bg-elevated': '#1F1F22',
-    'surface-sidebar': 'rgba(30, 30, 34, 0.84)', 'surface-toolbar': 'rgba(26, 26, 29, 0.80)',
-    'surface-inspector': 'rgba(28, 28, 31, 0.88)', 'label-primary': '#F5F5F7',
-    'label-secondary': 'rgba(245, 245, 247, 0.68)', 'label-tertiary': 'rgba(245, 245, 247, 0.44)',
-    separator: 'rgba(255, 255, 255, 0.10)', 'fill-subtle': 'rgba(255, 255, 255, 0.06)',
+    'bg-canvas': '#111113', 'bg-elevated': '#1A1A1E',
+    'surface-sidebar': 'rgba(22, 22, 26, 0.88)', 'surface-toolbar': 'rgba(18, 18, 21, 0.84)',
+    'surface-inspector': 'rgba(21, 21, 25, 0.92)', 'label-primary': '#F4F4F6',
+    'label-secondary': 'rgba(244, 244, 246, 0.64)', 'label-tertiary': 'rgba(244, 244, 246, 0.40)',
+    separator: 'rgba(255, 255, 255, 0.085)', 'fill-subtle': 'rgba(255, 255, 255, 0.055)',
     success: '#30D158', warning: '#FF9F0A', destructive: '#FF453A',
   },
 } as const

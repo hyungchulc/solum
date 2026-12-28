@@ -38,17 +38,33 @@ Solum uses the canonical macOS 3-pane workspace geometry on an **8pt spacing gri
 
 ---
 
-## 3. Typography (SF System Font Stack)
+## 3. Typography (Bundled Inter Variable + Pretendard Variable)
 
-All prose and UI controls use Apple's native system font stack (never decorative serif fonts):
+To guarantee crisp, consistent typography across native macOS Tauri WebKit and headless Linux verification (never falling back to coarse system fonts), Solum bundles two SIL OFL variable fonts in `apps/desktop/src/assets/fonts/` and loads them via `@font-face`:
+
+- **Inter Variable** (`InterVariable.woff2`, `OFL-Inter.txt`): Latin text, UI labels, and optical tabular numerals (`font-feature-settings: "cv02", "cv03", "cv04", "cv11"`, `font-optical-sizing: auto`).
+- **Pretendard Variable** (`PretendardVariable.woff2`, `OFL-Pretendard.txt`): Korean (Hangul) typography with optical weight matching Inter.
 
 ```css
---font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Apple SD Gothic Neo", system-ui, sans-serif;
+--font-sans: "Inter Variable", "Pretendard Variable", -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, sans-serif;
 --font-mono: "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
 ```
 
 | Token | Size / Line Height | Weight | Tracking | Usage |
 | --- | --- | --- | --- | --- |
+| `largeTitle` | `28px / 34px` | 600 (Semibold) | `-0.032em` | Hero welcome heading, primary display |
+| `title1` | `21px / 27px` | 600 (Semibold) | `-0.024em` | Primary view headings |
+| `title2` | `16px / 22px` | 600 (Semibold) | `-0.018em` | Section & modal titles |
+| `title3` | `14px / 20px` | 600 (Semibold) | `-0.014em` | Toolbar title, card headers |
+| `headline` | `13px / 18px` | 500 (Medium) | `-0.008em` | Row titles, sidebar items, labels |
+| `body` | `13.5px / 20px` | 400 (Regular) | `-0.006em` | Default macOS body copy & controls |
+| `callout` | `12.5px / 17px` | 400 (Regular) | `-0.004em` | Secondary descriptions, helper text |
+| `subheadline` | `11px / 15px` | 500 (Medium) | `0.02em` | Sidebar section labels, table headers |
+| `caption` | `11.5px / 15px` | 400 (Regular) | `0` | Timestamps, muted metadata |
+
+All numbers, KPIs, scores, and timestamps use `font-variant-numeric: tabular-nums`.
+
+--- | --- | --- | --- | --- |
 | `largeTitle` | `26px / 32px` | 700 (Bold) | `-0.022em` | Hero widget numbers, welcome header |
 | `title1` | `22px / 28px` | 600 (Semibold) | `-0.018em` | Primary view headings |
 | `title2` | `17px / 22px` | 600 (Semibold) | `-0.014em` | Section & modal titles |

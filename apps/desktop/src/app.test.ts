@@ -148,12 +148,14 @@ describe('HIG design contracts', () => {
   })
 
   it('uses SF typography, tabular figures, native pane geometry, vibrancy, focus rings and reduced motion', () => {
+    expect(css).toContain('font-family: "Inter Variable"')
+    expect(css).toContain('font-family: "Pretendard Variable"')
     expect(css).toContain('"SF Pro Text"')
-    expect(css).toContain('--type-largeTitle: 700 26px/32px')
+    expect(css).toContain('--type-largeTitle: 600 28px/34px')
     expect(css).toContain('font-variant-numeric: tabular-nums')
-    expect(css).toContain('--sidebar-width: 232px')
+    expect(css).toContain('--sidebar-width: 228px')
     expect(css).toContain('--inspector-width: 296px')
-    expect(css).toContain('--toolbar-height: 52px')
+    expect(css).toContain('--toolbar-height: 50px')
     expect(css).toContain('blur(24px) saturate(180%)')
     expect(css).toContain('--motion-duration: 160ms')
     expect(css).toContain(':focus-visible')
