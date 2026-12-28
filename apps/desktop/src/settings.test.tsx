@@ -41,7 +41,7 @@ beforeEach(() => {
   })
 })
 afterEach(()=>{cleanup();vi.restoreAllMocks()})
-const saved=()=>waitFor(()=>expect(document.querySelector('.settings-footer [role="status"]')?.textContent).toMatch(/Saved|저장됨/))
+const saved=()=>waitFor(()=>expect(document.querySelector('.settings-footer [role="status"]')?.textContent).toMatch(/Saved|저장됨|保存しました/))
 const modal=(tab:SettingsSection='general')=>render(<SettingsModal data={fixture()} initialTab={tab} close={vi.fn()} onSettings={vi.fn()}/>)
 const select=(name:string,value:string)=>fireEvent.change(screen.getByRole('combobox',{name}),{target:{value}})
 const tab=(name:string)=>fireEvent.click(screen.getByRole('tab',{name}))
