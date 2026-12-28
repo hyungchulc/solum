@@ -336,6 +336,10 @@ async function commitMemory({ ctx, body }: RouteCall) {
   return ctx.memoryHub.commitWrite(id, UI_ACTOR, "user_direct");
 }
 
+async function rejectMemory({ ctx, body }: RouteCall) {
+  return { proposal: await ctx.memoryHub.rejectWrite(reqString(body, "proposalId"), "user_direct") };
+}
+
 async function runJob({ ctx, params }: RouteCall) {
   const id = params[0]!;
   found(await ctx.scheduler.getJob(id), "Job");
@@ -452,6 +456,7 @@ const ROUTES: Route[] = [
   route("POST", "/api/memory/migrate", migrateMemory),
   route("POST", "/api/memory/propose", proposeMemory),
   route("POST", "/api/memory/commit", commitMemory),
+  route("POST", "/api/memory/reject", rejectMemory),
   route("GET", "/api/scheduler", ({ ctx }) => schedulerStatus(ctx)),
   route("POST", "/api/scheduler/:id/toggle", toggleJob),
   route("POST", "/api/scheduler/:id/run", runJob),
