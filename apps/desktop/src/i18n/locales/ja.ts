@@ -1423,4 +1423,6 @@ export const ja = {
   "The last {time} may be missing.": "最後の{time}が欠けている可能性があります。",
   "The recording could not be played.": "録音を再生できませんでした。",
   "{time} of this recording is missing.": "この録音には欠けている部分があります（{time}）。",
+  "Stale recording: a part of what was kept is missing on the disk. Nothing was added to it.": "保存された録音の一部がディスクにありません。何も追加していません。",
+  "The disk took nothing more of the backup.": "ディスクにバックアップをこれ以上書き込めません。",
 } satisfies Record<MessageKey, string>

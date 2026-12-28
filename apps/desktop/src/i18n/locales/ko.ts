@@ -1423,4 +1423,6 @@ export const ko = {
   "The last {time} may be missing.": "마지막 {time} 분량이 빠졌을 수 있습니다.",
   "The recording could not be played.": "녹음을 재생하지 못했습니다.",
   "{time} of this recording is missing.": "이 녹음에서 {time} 분량이 빠져 있습니다.",
+  "Stale recording: a part of what was kept is missing on the disk. Nothing was added to it.": "저장된 녹음의 일부가 디스크에 없습니다. 더 추가하지 않았습니다.",
+  "The disk took nothing more of the backup.": "디스크에 백업을 더 쓸 수 없습니다.",
 } satisfies Record<MessageKey, string>
