@@ -646,6 +646,7 @@ export const en = {
   "Capabilities: {names}": "Capabilities: {names}",
   "Tools: {count}": "Tools: {count}",
   "The server lists no tools.": "The server lists no tools.",
-  "Could not reach the server.": "Could not reach the server."
+  "Could not reach the server.": "Could not reach the server.",
+  "The server lists more tools than are shown.": "The server lists more tools than are shown."
 } as const
 export type MessageKey = keyof typeof en

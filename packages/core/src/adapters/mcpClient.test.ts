@@ -3,20 +3,22 @@ import type { AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
 import { checkMcpServer, parseMcpEndpoint } from "./mcpClient.js";
 
-async function withServer(
-  handler: (req: http.IncomingMessage, res: http.ServerResponse, body: Record<string, unknown>, headers: http.IncomingHttpHeaders) => void,
-  work: (url: string) => Promise<void>,
-) {
+type Handler = (req: http.IncomingMessage, res: http.ServerResponse, body: Record<string, unknown>, headers: http.IncomingHttpHeaders) => void;
+
+async function withServer(handler: Handler, work: (url: string) => Promise<void>, listen = true) {
   const server = http.createServer((req, res) => {
     let raw = "";
     req.on("data", (chunk) => (raw += chunk));
     req.on("end", () => handler(req, res, raw ? JSON.parse(raw) : {}, req.headers));
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  if (listen) await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   try {
-    await work(`http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`);
+    const url = listen ? `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp` : "";
+    await work(url);
   } finally {
+    server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
+    if (!listen) server.close();
   }
 }
 
@@ -24,6 +26,24 @@ const json = (res: http.ServerResponse, value: unknown, status = 200, headers: R
   res.writeHead(status, { "Content-Type": "application/json", ...headers });
   res.end(JSON.stringify(value));
 };
+
+const initialization = (id: unknown, overrides: Record<string, unknown> = {}) => ({
+  jsonrpc: "2.0", id, result: {
+    protocolVersion: "2025-06-18", capabilities: { tools: { listChanged: false } },
+    serverInfo: { name: "Grok Bot VM", version: "1.2.0" }, ...overrides,
+  },
+});
+
+/** A server that answers initialize and notifications/initialized; `onList`/`onOther` handle the rest. */
+function standard(seen: { method: string; headers: http.IncomingHttpHeaders; params?: unknown }[], onList: (body: Record<string, unknown>, res: http.ServerResponse) => void = (_b, res) => json(res, { jsonrpc: "2.0", id: _b.id, result: { tools: [] } })): Handler {
+  return (_req, res, body, headers) => {
+    seen.push({ method: String(body.method), headers, params: body.params });
+    if (body.method === "initialize") json(res, initialization(body.id), 200, { "Mcp-Session-Id": "session-42" });
+    else if (body.method === "notifications/initialized") res.writeHead(202).end();
+    else if (body.method === "tools/list") onList(body, res);
+    else json(res, { jsonrpc: "2.0", id: body.id, error: { code: -32000, message: "Tools must not be called." } });
+  };
+}
 
 describe("parseMcpEndpoint", () => {
   it("accepts http and https endpoints and strips the hash", () => {
@@ -39,33 +59,21 @@ describe("parseMcpEndpoint", () => {
 });
 
 describe("checkMcpServer over plain JSON-RPC", () => {
-  it("performs initialize, notifications/initialized and paginated tools/list without calling a tool", async () => {
-    const seen: { method: string; session?: string; params?: unknown }[] = [];
-    await withServer((_req, res, body, headers) => {
-      seen.push({ method: String(body.method), session: headers["mcp-session-id"] as string | undefined, params: body.params });
-      if (body.method === "initialize") {
-        json(res, { jsonrpc: "2.0", id: body.id, result: {
-          protocolVersion: "2025-06-18", capabilities: { tools: { listChanged: false } },
-          serverInfo: { name: "Grok Bot VM", version: "1.2.0" },
-        } }, 200, { "Mcp-Session-Id": "session-42" });
-      } else if (body.method === "notifications/initialized") {
-        res.writeHead(202).end();
-      } else if (body.method === "tools/list") {
-        const cursor = (body.params as { cursor?: string }).cursor;
-        json(res, { jsonrpc: "2.0", id: body.id, result: cursor ? {
-          tools: [{ name: "vm_run", description: "Run a command on the VM." }],
-        } : {
-          tools: [{ name: "vm_health", description: "  " }, { name: "vm_sync", description: "Sync artifacts." }],
-          nextCursor: "page-2",
-        } });
-      } else if (body.method === "tools/call") {
-        json(res, { jsonrpc: "2.0", id: body.id, error: { code: -32000, message: "Tools must not be called." } });
-      }
-    }, async (endpoint) => {
+  it("performs a validated lifecycle with paginated tools/list, negotiated header and no tool call", async () => {
+    const seen: { method: string; headers: http.IncomingHttpHeaders; params?: unknown }[] = [];
+    await withServer(standard(seen, (body, res) => {
+      const cursor = (body.params as { cursor?: string }).cursor;
+      json(res, { jsonrpc: "2.0", id: body.id, result: cursor ? {
+        tools: [{ name: "vm_run", description: "Run a command on the VM." }],
+      } : {
+        tools: [{ name: "vm_health", description: "  " }, { name: "vm_sync", description: "Sync artifacts." }],
+        nextCursor: "page-2",
+      } });
+    }), async (endpoint) => {
       const check = await checkMcpServer(endpoint);
       expect(check).toMatchObject({
         ok: true, endpoint, protocolVersion: "2025-06-18", server: { name: "Grok Bot VM", version: "1.2.0" },
-        capabilities: { tools: { listChanged: false } },
+        capabilities: { tools: { listChanged: false } }, toolsTruncated: false,
         tools: [
           { name: "vm_health" },
           { name: "vm_sync", description: "Sync artifacts." },
@@ -78,10 +86,26 @@ describe("checkMcpServer over plain JSON-RPC", () => {
     });
     expect(seen.map((entry) => entry.method)).toEqual(["initialize", "notifications/initialized", "tools/list", "tools/list"]);
     expect(seen[0]!.params).toMatchObject({ clientInfo: { name: "solum" }, capabilities: {} });
-    expect(seen[0]!.session).toBeUndefined();
-    // Every request after initialize carries the session the server handed out.
-    expect(seen.slice(1).every((entry) => entry.session === "session-42")).toBe(true);
+    expect(seen[0]!.headers["mcp-session-id"]).toBeUndefined();
+    expect(seen[0]!.headers["mcp-protocol-version"]).toBeUndefined();
+    // Every request after initialize carries the session and the negotiated protocol version.
+    expect(seen.slice(1).every((entry) => entry.headers["mcp-session-id"] === "session-42")).toBe(true);
+    expect(seen.slice(1).every((entry) => entry.headers["mcp-protocol-version"] === "2025-06-18")).toBe(true);
     expect(seen[3]!.params).toEqual({ cursor: "page-2" });
+  });
+
+  it("sends the version the server negotiated, not the one Solum asked for", async () => {
+    const seen: { method: string; headers: http.IncomingHttpHeaders }[] = [];
+    await withServer((_req, res, body, headers) => {
+      seen.push({ method: String(body.method), headers });
+      if (body.method === "initialize") json(res, initialization(body.id, { protocolVersion: "2024-11-05", capabilities: {} }));
+      else if (body.method === "notifications/initialized") res.writeHead(202).end();
+    }, async (endpoint) => {
+      const check = await checkMcpServer(endpoint);
+      expect(check).toMatchObject({ ok: true, protocolVersion: "2024-11-05", tools: [], toolsTruncated: false });
+    });
+    expect(seen[1]!.headers["mcp-protocol-version"]).toBe("2024-11-05");
+    expect(seen.map((entry) => entry.method)).toEqual(["initialize", "notifications/initialized"]);
   });
 
   it("reads a Streamable HTTP server-sent-events answer", async () => {
@@ -90,7 +114,7 @@ describe("checkMcpServer over plain JSON-RPC", () => {
         res.writeHead(200, { "Content-Type": "text/event-stream", "Mcp-Session-Id": "sse-7" });
         res.write(": keep-alive\n\n");
         res.write(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: body.id, result: {
-          protocolVersion: "2025-03-26", capabilities: { tools: {} }, serverInfo: { name: "Muse bridge" },
+          protocolVersion: "2025-03-26", capabilities: { tools: {} }, serverInfo: { name: "Muse bridge", version: "0.1" },
         } })}\n\n`);
         res.end();
       } else if (body.method === "notifications/initialized") {
@@ -102,7 +126,22 @@ describe("checkMcpServer over plain JSON-RPC", () => {
       }
     }, async (endpoint) => {
       const check = await checkMcpServer(endpoint);
-      expect(check).toMatchObject({ ok: true, protocolVersion: "2025-03-26", server: { name: "Muse bridge" }, tools: [{ name: "muse_send" }] });
+      expect(check).toMatchObject({ ok: true, protocolVersion: "2025-03-26", server: { name: "Muse bridge", version: "0.1" }, tools: [{ name: "muse_send" }] });
+    });
+  });
+
+  it("stops reading an open event stream once the answer has arrived", async () => {
+    await withServer((_req, res, body) => {
+      if (body.method === "initialize") json(res, initialization(body.id));
+      else if (body.method === "notifications/initialized") res.writeHead(202).end();
+      else {
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        res.write(`data: ${JSON.stringify({ jsonrpc: "2.0", id: body.id, result: { tools: [{ name: "open_stream" }] } })}\n\n`);
+        // The server keeps the stream open, as a valid Streamable HTTP server may.
+      }
+    }, async (endpoint) => {
+      const check = await checkMcpServer(endpoint, { timeoutMs: 2_000 });
+      expect(check).toMatchObject({ ok: true, tools: [{ name: "open_stream" }] });
     });
   });
 
@@ -110,7 +149,7 @@ describe("checkMcpServer over plain JSON-RPC", () => {
     const methods: string[] = [];
     await withServer((_req, res, body) => {
       methods.push(String(body.method));
-      if (body.method === "initialize") json(res, { jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2024-11-05", capabilities: {}, serverInfo: { name: "No tools" } } });
+      if (body.method === "initialize") json(res, initialization(body.id, { protocolVersion: "2024-11-05", capabilities: {}, serverInfo: { name: "No tools", version: "1.0" } }));
       else res.writeHead(202).end();
     }, async (endpoint) => {
       const check = await checkMcpServer(endpoint);
@@ -120,9 +159,22 @@ describe("checkMcpServer over plain JSON-RPC", () => {
     });
     expect(methods).toEqual(["initialize", "notifications/initialized"]);
   });
+
+  it("flags a tool list that is longer than the check reads", async () => {
+    const pages: number[] = [];
+    await withServer(standard([], (body, res) => {
+      pages.push(1);
+      json(res, { jsonrpc: "2.0", id: body.id, result: { tools: [{ name: `tool_${pages.length}` }], nextCursor: `page-${pages.length + 1}` } });
+    }), async (endpoint) => {
+      const check = await checkMcpServer(endpoint);
+      expect(check.ok).toBe(true);
+      expect(check.tools).toHaveLength(5);
+      expect(check.toolsTruncated).toBe(true);
+    });
+  });
 });
 
-describe("checkMcpServer failures", () => {
+describe("checkMcpServer handshake validation", () => {
   it("reports a JSON-RPC error from initialize", async () => {
     await withServer((_req, res, body) => {
       json(res, { jsonrpc: "2.0", id: body.id, error: { code: -32600, message: "Unsupported protocol version." } });
@@ -134,6 +186,64 @@ describe("checkMcpServer failures", () => {
     });
   });
 
+  it.each([
+    ["a wrong JSON-RPC version", { jsonrpc: "1.0", id: 1, result: { protocolVersion: "2025-06-18", capabilities: {}, serverInfo: { name: "x", version: "1" } } }, "The server sent an invalid JSON-RPC message."],
+    ["an answer with a different id", { jsonrpc: "2.0", id: 99, result: { protocolVersion: "2025-06-18", capabilities: {}, serverInfo: { name: "x", version: "1" } } }, "The server sent no answer to the MCP request."],
+    ["an unsupported protocol version", { jsonrpc: "2.0", id: 1, result: { protocolVersion: "2099-01-01", capabilities: {}, serverInfo: { name: "x", version: "1" } } }, "The server chose protocol version 2099-01-01, which Solum does not support."],
+    ["a missing protocol version", { jsonrpc: "2.0", id: 1, result: { capabilities: {}, serverInfo: { name: "x", version: "1" } } }, "The server sent an invalid initialize result."],
+    ["missing capabilities", { jsonrpc: "2.0", id: 1, result: { protocolVersion: "2025-06-18", serverInfo: { name: "x", version: "1" } } }, "The server sent an invalid initialize result."],
+    ["missing server version", { jsonrpc: "2.0", id: 1, result: { protocolVersion: "2025-06-18", capabilities: {}, serverInfo: { name: "x" } } }, "The server sent an invalid initialize result."],
+    ["an empty server name", { jsonrpc: "2.0", id: 1, result: { protocolVersion: "2025-06-18", capabilities: {}, serverInfo: { name: " ", version: "1" } } }, "The server sent an invalid initialize result."],
+    ["a non-object result", { jsonrpc: "2.0", id: 1, result: "ok" }, "The server sent an invalid initialize result."],
+    ["both result and error", { jsonrpc: "2.0", id: 1, result: {}, error: { code: 1, message: "no" } }, "The server sent an invalid JSON-RPC message."],
+  ])("fails on %s", async (_label, answer, message) => {
+    await withServer((_req, res) => json(res, answer), async (endpoint) => {
+      expect(await checkMcpServer(endpoint)).toMatchObject({ ok: false, error: message });
+    });
+  });
+
+  it("fails when the server refuses notifications/initialized, and asks for no tools", async () => {
+    const methods: string[] = [];
+    await withServer((_req, res, body) => {
+      methods.push(String(body.method));
+      if (body.method === "initialize") json(res, initialization(body.id));
+      else res.writeHead(400).end("initialized was refused");
+    }, async (endpoint) => {
+      expect(await checkMcpServer(endpoint)).toMatchObject({ ok: false, error: "The server answered with HTTP 400." });
+    });
+    expect(methods).toEqual(["initialize", "notifications/initialized"]);
+  });
+
+  it.each([
+    ["tools is not an array", { tools: "none" }],
+    ["a tool has no name", { tools: [{ description: "nameless" }] }],
+    ["a tool name is empty", { tools: [{ name: " " }] }],
+    ["a tool description is not text", { tools: [{ name: "a", description: 5 }] }],
+    ["nextCursor is not text", { tools: [], nextCursor: 7 }],
+    ["the result is not an object", "none"],
+  ])("fails on a malformed tools/list result (%s)", async (_label, result) => {
+    await withServer(standard([], (body, res) => json(res, { jsonrpc: "2.0", id: body.id, result })), async (endpoint) => {
+      expect(await checkMcpServer(endpoint)).toMatchObject({ ok: false, error: "The server sent an invalid tools/list result." });
+    });
+  });
+
+  it("does not follow a redirect, so the endpoint and session never move", async () => {
+    let followed = 0;
+    await withServer((_req, res) => {
+      followed += 1;
+      json(res, { jsonrpc: "2.0", id: 1, result: {} });
+    }, async (other) => {
+      await withServer((_req, res) => {
+        res.writeHead(302, { Location: other }).end();
+      }, async (endpoint) => {
+        expect(await checkMcpServer(endpoint)).toMatchObject({ ok: false, error: "The server redirected to another address. Use its final address." });
+      });
+    });
+    expect(followed).toBe(0);
+  });
+});
+
+describe("checkMcpServer network failures", () => {
   it("reports an HTTP failure and a non-JSON answer", async () => {
     await withServer((_req, res) => {
       res.writeHead(503, { "Content-Type": "text/plain" }).end("busy");

@@ -648,5 +648,6 @@ export const ko = {
   "Capabilities: {names}": "기능: {names}",
   "Tools: {count}": "도구: {count}개",
   "The server lists no tools.": "서버가 제공하는 도구가 없습니다.",
-  "Could not reach the server.": "서버에 연결하지 못했습니다."
+  "Could not reach the server.": "서버에 연결하지 못했습니다.",
+  "The server lists more tools than are shown.": "서버가 표시한 것보다 많은 도구를 제공합니다."
 } satisfies Record<MessageKey, string>

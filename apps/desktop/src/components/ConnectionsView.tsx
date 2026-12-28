@@ -69,6 +69,7 @@ function McpServerCheckCard({defaultUrl}:{defaultUrl:string}) {
         {check.tools?.length ? <ul className="space-y-1">
           {check.tools.map(tool=><li key={tool.name}><strong>{tool.name}</strong>{tool.description && <span className="muted"> — {tool.description}</span>}</li>)}
         </ul> : <p className="muted">{t('The server lists no tools.')}</p>}
+        {check.toolsTruncated && <p className="muted">{t('The server lists more tools than are shown.')}</p>}
       </Disclosure>
     </div> : <p role="alert">{check.error ?? t('Could not reach the server.')}</p>)}
   </article>
