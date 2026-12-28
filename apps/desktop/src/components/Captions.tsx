@@ -45,11 +45,14 @@ export function Captions({ data, defaultModel, asked, save, savePause, close }: 
   const model = data.models.find(({ id }) => id === modelId), stays = onDevice || model?.kind === 'local'
   /** What the page says about a translation. When any of it changes, also from another window, it is not what the user allowed. */
   const terms = JSON.stringify([to, modelId, stays])
-  // What the user allowed is over with the end of what it was for. A recording can pause.
-  const source = playing ? 'recording ' + playing.key : heard.step !== 'off' ? 'microphone ' + heard.session : ''
+  const text = useMemo(() => JSON.stringify(playing?.lines), [playing?.lines])
+  // What the user allowed is over with the end of what it was for, and when somebody edits it. A recording can pause.
+  const source = playing ? 'recording ' + playing.key + ' ' + text : heard.step !== 'off' ? 'microphone ' + heard.session : ''
   const translator = session && session.terms === terms && (session.source === source || !source && session.source.startsWith('recording ')) ? session.translator : undefined
   useEffect(() => { if (!translator) setSession(undefined) }, [translator])
   useEffect(() => () => translator?.close(), [translator])
+  // It can be edited during the pause, so nothing of it that waits is sent before it is played again.
+  useEffect(() => { if (!playing && session?.source.startsWith('recording ')) translator?.rest() }, [playing, session, translator])
   // It would go on in the language from before.
   useEffect(() => { if (heard.step !== 'off' && heard.language !== spoken) speech.stop() }, [heard.step, heard.language, spoken])
   // The next time is another question, also after a failure or in another language.

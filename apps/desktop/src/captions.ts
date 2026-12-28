@@ -28,6 +28,8 @@ export interface Translator {
   /** Why nothing is translated any more. It does not go on by itself, because every try can cost something. */
   problem: () => unknown
   busy: () => boolean
+  /** Forgets what was not sent yet. It is wanted again when it is still there. */
+  rest: () => void
   again: () => void
   close: () => void
 }
@@ -45,7 +47,7 @@ export function createTranslator(ask: AskTranslations, changed: () => void): Tra
   /** Also by the words, because a transcript can be edited while it is played. */
   const follows = (line: Waiting, last: Waiting) => line.id === last.id + 1 && line.before.join('\n') === [...last.before, last.text].slice(-CONTEXT_LINES).join('\n')
   const stop = new AbortController(), known = new Map<string, string | null>()
-  let queue: Waiting[] = [], asked: Waiting[] = [], around = new Map<number, string>(), problem: unknown, failed = false, timer: ReturnType<typeof setTimeout> | undefined
+  let queue: Waiting[] = [], asked: Waiting[] = [], around = new Map<number, string>(), problem: unknown, failed = false, rests = 0, timer: ReturnType<typeof setTimeout> | undefined
 
   async function next(): Promise<void> {
     if (stop.signal.aborted || asked.length || problem !== undefined || !queue.length) return
@@ -55,6 +57,7 @@ export function createTranslator(ask: AskTranslations, changed: () => void): Tra
       || index > 0 && !follows(line, queue[index - 1]!))
     asked = queue.splice(0, count < 0 ? queue.length : count)
     changed()
+    const round = rests
     try {
       const last = asked.at(-1)!, following = around.get(last.id) === last.text ? around.get(last.id + 1) : undefined
       const { translations } = await ask({ lines: asked.map(({ text }) => text), before: asked[0]!.before, ...(following !== undefined && { after: following }) }, stop.signal)
@@ -64,6 +67,7 @@ export function createTranslator(ask: AskTranslations, changed: () => void): Tra
       failed = false; asked = []
     } catch (error) {
       if (stop.signal.aborted) return
+      if (round !== rests) { asked = []; changed(); void next(); return }
       queue = [...asked, ...queue]; asked = []
       // Once more, and then only when the user asks for it.
       if (failed) problem = error
@@ -86,6 +90,7 @@ export function createTranslator(ask: AskTranslations, changed: () => void): Tra
     of: line => known.get(keyOf(line)),
     problem: () => problem,
     busy: () => asked.length > 0 || failed && problem === undefined,
+    rest() { rests++; queue = []; failed = false; clearTimeout(timer) },
     again() { problem = undefined; failed = false; changed(); void next() },
     close() { stop.abort(); clearTimeout(timer); queue = []; known.clear() },
   }

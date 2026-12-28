@@ -288,3 +288,26 @@ it('has the words before the first line on the screen looked at, also after a ju
   expect(api.translateCaptions.mock.calls.map(([ask]) => ask)).toMatchObject([
     { lines: ['d', 'e'], before: ['b', 'c'] }, { lines: ['482913', 'ok', 'fine', 'bye', 'a', 'b', 'c'], before: ['The verification', 'code is'], after: 'd' }])
 })
+
+it('asks again before it translates a recording that was edited, and sends nothing that waited', async () => {
+  const release: (() => void)[] = []
+  const hold = () => api.translateCaptions.mockImplementationOnce(({ lines }) => new Promise(resolve => { release.push(() => resolve({ translations: lines, modelUsed: 'claude' })) }))
+  const play = async (lines: string[] | undefined, index: number) => { act(() => nowPlaying.set(lines && { key: 'm', title: 'Weekly', lines, index })); await act(async () => {}) }
+  const sent = () => api.translateCaptions.mock.calls.flatMap(([{ lines }]) => lines)
+  const first = ['one', 'two', ...Array.from({ length: 8 }, (_, i) => 'n' + i), 'the token', 'end'], edited = first.with(9, 'verification code')
+  await show({ captionTarget: 'ko-KR', captionLines: 1 })
+  await play(first, 0); hold(); fireEvent.click(button('Translate')); await act(async () => {})
+  // It waits behind the first request, with what was before it then.
+  await play(first, 10); await play(edited, 10)
+  await act(async () => release[0]!())
+  expect([sent().includes('the token'), button('Translate').disabled]).toEqual([false, false])
+  // The same when it is edited during a pause.
+  api.translateCaptions.mockClear(); hold(); await play(first, 0); fireEvent.click(button('Translate')); await act(async () => {})
+  await play(first, 10); await play(undefined, 0)
+  await act(async () => release[1]!())
+  expect(sent()).not.toContain('the token')
+  // Nothing was edited, so it goes on.
+  await play(first, 10)
+  expect([sent().includes('the token'), screen.queryByRole('button', { name: 'Translate' })]).toEqual([true, null])
+  await play(undefined, 0); await play(edited, 10); button('Translate')
+})

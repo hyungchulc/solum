@@ -162,6 +162,23 @@ describe('the translator', () => {
     expect((await asked()).slice(1)).toEqual([{ lines: ['x'], before: ['w'] }, { lines: ['y'], before: ['code is'] }])
   })
 
+  it('sends nothing that waited when it has to rest, also not after a failure', async () => {
+    let answer = (_?: Error) => {}
+    const ask = vi.fn(({ lines }: Ask) => new Promise<{ translations: string[] }>((resolve, reject) => { answer = error => error ? reject(error) : resolve({ translations: lines }) }))
+    const translator = createTranslator(ask, vi.fn()), all = said('a', 'b', 'c')
+    translator.want([all[0]!], all); translator.want([all[1]!], all); translator.rest()
+    answer(); await pass(60_000)
+    expect([ask.mock.calls.length, translator.of(all[0]!), translator.busy()]).toEqual([1, 'a', false])
+    translator.want([all[1]!], all); translator.want([all[2]!], all); translator.rest()
+    answer(new Error('Limit reached')); await pass(60_000)
+    expect([ask.mock.calls.length, translator.busy()]).toEqual([2, false])
+    // After a failure it waits to try once more.
+    translator.want([all[1]!], all); answer(new Error('Limit reached')); await settled(); translator.rest(); await pass(60_000)
+    expect([ask.mock.calls.length, translator.problem()]).toEqual([3, undefined])
+    translator.want([all[2]!], all); answer(); await settled()
+    expect(translator.of(all[2]!)).toBe('c')
+  })
+
   it('sends as much at once as solumd takes, and lets the oldest go when it is too slow', async () => {
     const ask = vi.fn(async ({ lines }: Ask) => ({ translations: lines }))
     const translator = createTranslator(ask, vi.fn())
