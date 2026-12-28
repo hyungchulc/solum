@@ -48,6 +48,20 @@ describe("cron schedules", () => {
     expect(nextSlot("30 1 * * *", fall!)?.toISOString()).toBe("2030-11-04T06:30:00.000Z");
   });
 
+  it("follows a chosen zone with the same results as a machine in it", () => {
+    const starts = ["2030-03-10T05:00:00Z", "2030-03-31T00:30:00Z", "2030-04-06T14:00:00Z", "2030-10-05T14:00:00Z", "2030-11-03T04:00:00Z", "2030-12-31T23:59:59Z"];
+    for (const timeZone of ["America/New_York", "Asia/Seoul", "Europe/London", "Australia/Lord_Howe", "Asia/Kathmandu", "Pacific/Kiritimati"]) {
+      for (const schedule of ["30 2 * * *", "30 1 * * *", "0 0 1 * *", "*/20 * * * 0"]) {
+        for (const start of starts.map((text) => new Date(text))) {
+          process.env.TZ = timeZone;
+          const there = [previousSlot(schedule, start), nextSlot(schedule, start)];
+          process.env.TZ = "America/Los_Angeles";
+          expect([previousSlot(schedule, start, timeZone), nextSlot(schedule, start, timeZone)], `${timeZone} ${schedule}`).toEqual(there);
+        }
+      }
+    }
+  });
+
   it("reads times in the machine's zone", () => {
     process.env.TZ = "Asia/Seoul";
     expect(nextSlot("0 2 * * *", new Date("2030-01-10T00:00:00Z"))?.toISOString()).toBe("2030-01-10T17:00:00.000Z");
