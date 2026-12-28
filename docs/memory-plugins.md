@@ -20,7 +20,9 @@ Copy [`examples/memory-plugin`](../examples/memory-plugin), a complete plugin in
 | `search(query, { limit })` | Optional. Returns `{ path, score, line?, excerpt? }`, best first. Without it, Solum reads and ranks the pages |
 | `updatedAt(path)` | Optional. Returns an ISO date |
 
-Several Solum processes can use a store at the same time, such as the app and an agent's connection. So read the data each time instead of keeping a copy in memory. A call that takes longer than 10 seconds counts as failed.
+Several Solum processes can use a store at the same time, such as the app and an agent's connection. So read the data each time instead of keeping a copy in memory.
+
+A `list`, `read`, `search` or `updatedAt` that takes longer than 10 seconds counts as failed. Solum always waits for `write` and `remove`, because a page must never be stored after Solum has reported that it was not. So let them fail by themselves when something they need is out of reach. A plugin that keeps the processor busy without a pause, also while it loads, holds up all of Solum, and no time limit can stop that.
 
 Paths look like `02-ltm/travel.md`. Pages under `01-xltm`, `02-ltm`, `03-mtm`, `04-stm` and `05-daily` belong to those layers, and all others count as wiki pages. The types are in [`plugin.ts`](../packages/core/src/memory/plugin.ts).
 

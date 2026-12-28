@@ -332,12 +332,17 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
       if (value === null) await this.remove(path);
       else await this.save(path, value);
     };
-    await write(after);
     try {
+      // Inside, because a store of a plugin can report a failure after it has kept the page.
+      await write(after);
       await this.onChange([path], action);
       await this.save(stateFile, JSON.stringify(state));
     } catch (error) {
-      await write(before);
+      try {
+        await write(before);
+      } catch {
+        throw new Error(`${path} could not be changed, and putting back its earlier text failed too. Check the page. The reason was: ${(error as Error).message}`, { cause: error });
+      }
       throw error;
     }
   }
@@ -424,8 +429,8 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
             existing = await this.load(path);
           }
           if (existing !== null) continue;
-          await this.save(path, entry.content);
           added.push(path);
+          await this.save(path, entry.content);
           const date = new Date(entry.updatedAt);
           if (Number.isFinite(date.getTime())) await this.setChangedAt(path, date);
         }

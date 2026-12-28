@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryHub } from "./memoryHub.js";
 import { checkStore, openStore, readManifest, type MemoryStore } from "./plugin.js";
 
@@ -86,6 +86,44 @@ describe("memory plugins", () => {
     await hub.switchSystem("memory-forest").catch(() => {});
     hub.removePlugin(kind);
     expect(hub.kinds).toEqual(["memory-forest", "llm-wiki"]);
+  });
+
+  it("waits for a slow write, and takes back one that failed after storing", async () => {
+    const hub = new MemoryHub(join(dir, "ws"));
+    const kind = await hub.usePlugin(await plugin(memory()
+      .replace("pages.set(p, c);", `await new Promise((done) => setTimeout(done, 10_400)); pages.set(p, c); if (c === "fails") throw new Error("connection lost");`)
+      .replace("async (p) => pages.get(p) ?? null", `async (p) => p === "slow.md" ? new Promise(() => {}) : pages.get(p) ?? null`)));
+    await hub.switchSystem(kind);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const later = async <T>(work: Promise<T>) => {
+        let settled = false;
+        work.catch(() => {}).finally(() => { settled = true; });
+        while (!settled) {
+          await vi.advanceTimersByTimeAsync(1000);
+          await new Promise((done) => setImmediate(done));
+        }
+        return work;
+      };
+      const propose = async (content: string) => (await hub.proposeWrite({
+        path: "a.md", layer: "wiki", content, mode: "replace", provenance: "user_direct",
+        baseRevision: (await hub.status()).currentRevision, authorModel: "test", evidenceRefs: [],
+      })).id;
+      const { revisionId } = await later(hub.commitWrite(await propose("kept"), "user", "user_direct"));
+      expect(await hub.status()).toMatchObject({ currentRevision: revisionId, pendingProposals: 0, fileCount: 1 });
+
+      const id = await propose("fails");
+      await expect(later(hub.commitWrite(id, "user", "user_direct"))).rejects.toThrow("connection lost");
+      expect((await hub.read("a.md")).content).toBe("kept");
+      expect(await hub.status()).toMatchObject({ currentRevision: revisionId, pendingProposals: 1 });
+      const entry = { path: "new.md", layer: "wiki" as const, content: "fails", title: "", updatedAt: "" };
+      await expect(later(hub.importEntries([entry], "user"))).rejects.toThrow("connection lost");
+      expect((await hub.status()).fileCount).toBe(1);
+
+      await expect(later(hub.read("slow.md"))).rejects.toThrow("read() gave no answer for 10 seconds");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("loads a changed main file again", async () => {

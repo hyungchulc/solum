@@ -18,7 +18,10 @@ export interface MemoryStore {
   list(): Promise<string[]>;
   /** The exact text that was written, or null when there is no such page. */
   read(path: string): Promise<string | null>;
-  /** Creates or replaces a page, also in a folder that does not exist yet. When it returns, the page is stored. */
+  /**
+   * Creates or replaces a page, also in a folder that does not exist yet. When it returns, the page is stored, and when it
+   * fails, it is not. Solum waits for either, however long it takes.
+   */
   write(path: string, content: string): Promise<void>;
   /** Does nothing when there is no such page. */
   remove(path: string): Promise<void>;
@@ -87,16 +90,19 @@ export async function openStore(mainPath: string, dataDir: string): Promise<Memo
   for (const method of ["list", "read", "write", "remove"] as const) {
     if (typeof store?.[method] !== "function") throw new TypeError(`The plugin's store has no ${method}().`);
   }
-  // Everything waits for the memory, so a call that never ends would stop Solum.
+  // Screens wait for these, so one that never answers must not keep the rest of Solum waiting. A write has no limit: giving up
+  // on it would not stop it, and nobody could say whether the page was kept.
   return new Proxy(store!, {
     get(target, name) {
       const value: unknown = Reflect.get(target, name);
       if (typeof value !== "function") return value;
+      if (!READS.has(name)) return value.bind(target);
       return async (...args: unknown[]) => inTime(`The plugin's ${String(name)}()`, value.apply(target, args));
     },
   });
 }
 
+const READS: ReadonlySet<string | symbol> = new Set(["list", "read", "search", "updatedAt"]);
 const TIME_LIMIT_MS = 10_000;
 
 async function inTime<T>(what: string, answer: T | Promise<T>): Promise<T> {
