@@ -215,6 +215,8 @@ export interface MemoryAdapter {
   listProposals(): Promise<MemoryProposal[]>;
   exportEntries(): Promise<MemoryExportEntry[]>;
   importEntries(entries: MemoryExportEntry[], actor: string): Promise<{ imported: number }>;
+  /** Refresh one importer-owned capture page, never overwriting a locally edited page. */
+  upsertImportedCapture?(entry: MemoryExportEntry, previousPageHash?: string, copiedPageHashes?: string[]): Promise<string>;
 }
 
 export type SchedulerJobType =
@@ -289,6 +291,7 @@ export interface RepriseMigrationReport {
   sourcePath: string;
   scanned: number;
   imported: number;
+  updated?: number;
   filteredByExcludeApps: number;
   indexedInMemory: number;
   errors: string[];
