@@ -255,6 +255,27 @@ describe("records, uploads and dashboards", () => {
     expect(JSON.parse((await tool("db_query", { limit: 5 })).result.content[0].text).records).toHaveLength(5);
   });
 
+  it("keeps a recording as it is made, and plays it", async () => {
+    const piece = (seconds: number) => Buffer.alloc(seconds * 32_000, 1).toString("base64");
+    const { record, lease } = await ok("POST", "/api/recording", { title: " Weekly " });
+    expect(record).toMatchObject({ title: "Weekly", type: "event", properties: { kind: "meeting" } });
+    expect((await call("POST", "/api/recording", { title: "Second" })).status).toBe(400);
+    expect(await ok("POST", "/api/recording/audio", { lease, offset: 0, contentBase64: piece(1) })).toEqual({ bytes: 32_000 });
+    expect((await ok("GET", "/api/recording")).recording).toMatchObject({ recordId: record.id, ms: 1000, alive: true });
+    expect((await call("POST", "/api/recording/audio", { lease: "other", offset: 0, contentBase64: "" })).status).toBe(409);
+    expect((await call("POST", "/api/recording/audio", { lease, offset: "0" })).status).toBe(400);
+    expect((await call("DELETE", `/api/records/${record.id}`)).status).toBe(409);
+    const ended = (await ok("POST", "/api/recording/end", { recordId: record.id })).record;
+    expect((await call("POST", "/api/recording/end", { lease })).status).toBe(409);
+    const url = `http://127.0.0.1:${ctx.port}/api/attachments/${ended.attachments[0].id}/audio`, response = await fetch(url);
+    expect([response.status, response.headers.get("content-type"), response.headers.get("x-content-type-options"), (await response.arrayBuffer()).byteLength]).toEqual([200, "audio/wav", "nosniff", 32_044]);
+    // Neither a page nor a picture is given out under the name of a recording.
+    const { attachment } = await ok("POST", "/api/upload", { name: "a.wav", mimeType: "audio/wav", contentBase64: Buffer.from("<script>alert(1)</script>").toString("base64") });
+    expect((await call("GET", `/api/attachments/${attachment.id}/audio`)).status).toBe(415);
+    await rm(path.join(workspaceDir, ended.attachments[0].relativePath));
+    expect([(await fetch(url)).status, (await call("GET", "/api/attachments/none/audio")).status, (await ok("GET", "/api/recording")).recording]).toEqual([404, 404, null]);
+  });
+
   it("gives out the timeline in parts", async () => {
     const start = Date.parse("2026-12-01T09:00:00.000Z");
     for (let i = 0; i < 5; i++) {

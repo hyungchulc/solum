@@ -129,8 +129,18 @@ export const ERROR_TEXTS = [
   "Solum or your other apps already use this shortcut. Choose another one.",
   "This is the shortcut of the timeline. Choose another one.",
   "This is the shortcut of quick capture. Choose another one.",
+  "This is the shortcut of recording a meeting. Choose another one.",
   // capture
   "The due date must be a day, such as 2026-12-31.",
+  // meetings
+  "The file of this recording is missing.",
+  "This file is not a recording that Solum can play.",
+  "Another recording is still running. End it first.",
+  "This piece of the recording is not audio that Solum can keep.",
+  "A piece of the recording before this one is missing.",
+  "A recording can be {hours} hours long.",
+  "Stale recording: it was ended somewhere else. What came until then is kept.",
+  "Stale choice: this meeting is being recorded. End the recording first.",
   // db
   "\"{model}\" cannot compare texts.",
   "Stale plan: the captures have changed since you checked. Nothing was removed. Check again.",

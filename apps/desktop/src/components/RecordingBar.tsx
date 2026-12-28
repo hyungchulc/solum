@@ -1,0 +1,42 @@
+import { useEffect, useSyncExternalStore } from 'react'
+import { Pause, Play, Square } from 'lucide-react'
+import { clockOf } from '../../../../packages/core/src/meetings/transcript'
+import { useI18n } from '../i18n'
+import { recorder, RecorderProblem } from '../recorder'
+import { errorMessage } from './ui'
+
+export const useRecorder = () => useSyncExternalStore(recorder.watch, recorder.get)
+
+/** What this window records, on every page, with what is needed to end it. */
+export function RecordingBar() {
+  const { t } = useI18n()
+  const { step, ms, quiet, waiting, record } = useRecorder()
+  const busy = step !== 'off'
+  useEffect(() => {
+    if (!busy) return
+    // The last seconds would be lost, and nobody would record any more.
+    const ask = (event: BeforeUnloadEvent) => event.preventDefault()
+    window.addEventListener('beforeunload', ask)
+    return () => window.removeEventListener('beforeunload', ask)
+  }, [busy])
+  if (!busy) return null
+  const words = step === 'starting' ? t('Starting the recording…') : step === 'ending' ? t('Keeping the recording…') : step === 'paused' ? t('Paused') : t('Recording')
+  return <div className="recording-bar" role="group" aria-label={t('Recording of {title}', { title: record?.title ?? '' })} data-step={step}>
+    <span className="recording-dot" aria-hidden="true"/><span role="status">{words}{waiting ? ' · ' + t('waiting for solumd') : quiet ? ' · ' + t('no sound') : ''}</span>
+    {(step === 'recording' || step === 'paused') && <>
+      <span className="recording-time">{clockOf(ms)}</span>
+      {step === 'recording' ? <button type="button" className="icon" aria-label={t('Pause the recording')} title={t('Pause the recording')} onClick={recorder.pause}><Pause/></button>
+        : <button type="button" className="icon" aria-label={t('Go on recording')} title={t('Go on recording')} onClick={recorder.resume}><Play/></button>}
+      <button type="button" className="icon" aria-label={t('End the recording')} title={t('End the recording')} onClick={recorder.stop}><Square/></button>
+    </>}
+  </div>
+}
+
+/** Why there is no recording, or none any more. It stays until it is closed, because nobody may have looked when it happened. */
+export function RecordingProblem() {
+  const { t } = useI18n()
+  const { problem } = useRecorder()
+  if (!problem) return null
+  return <div className="refresh-error" role="alert"><span>{problem instanceof RecorderProblem ? t(problem.key) : errorMessage(problem)}</span>
+    <button className="btn" onClick={recorder.seen}>{t('Close')}</button></div>
+}

@@ -125,6 +125,7 @@ export class RecordTrash {
     return this.db.transaction(() => {
       const record = sqlite.prepare("SELECT * FROM records WHERE id = ?").get(recordId);
       if (!record) return false;
+      if (sqlite.prepare("SELECT 1 FROM recordings WHERE record_id = ?").get(recordId)) throw told(Error, "Stale choice: this meeting is being recorded. End the recording first.");
       note(sqlite, recordId, actor, "trash");
       const attachments = sqlite.prepare("SELECT * FROM attachments WHERE record_id = ? ORDER BY rowid").all(recordId);
       const changes = sqlite.prepare("SELECT * FROM record_changes WHERE record_id = ? ORDER BY id").all(recordId);

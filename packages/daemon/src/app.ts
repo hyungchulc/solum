@@ -1,15 +1,16 @@
 import { createHash } from "node:crypto";
-import { chmod, mkdir, open, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, open, readFile, rm, stat, writeFile, type FileHandle } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { pipeline } from "node:stream/promises";
 import {
   applyRestore, assertNoExchange, cancelRestore, CONNECTED_DIRS_KEY, createBackup, listBackups, PLUGIN_DIRS_KEY, prepareRestore, restoreStatus, verifyBackup,
   answerChat, answerFromRecords, captureWindow, linesAround, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   checkSignIn, Conversations,
   detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, isDay, isPluginKind, LOCAL_MODEL, MemoryHub, migrateRepriseExport, MODEL_TASKS,
-  ModelError, moveOldSettings, Notices, OneDb, readManifest, reasonOf, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
+  ModelError, moveOldSettings, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
   SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type ChatRequest, type EarlierMessage, type ExclusionRules,
@@ -482,6 +483,44 @@ async function attachedImage({ ctx, params }: RouteCall) {
   const type = IMAGES.find(([, matches]) => matches(bytes))?.[0];
   if (!type) throw refuse(415, "This file is not a picture that Solum can show.");
   return { dataUrl: `data:${type};base64,${bytes.toString("base64")}` };
+}
+
+/** By what the file is, as for pictures. */
+const SOUNDS: readonly [type: string, matches: (start: string) => boolean][] = [
+  ["audio/wav", (start) => /^RIFF.{4}WAVE/s.test(start)],
+  ["audio/mpeg", (start) => start.startsWith("ID3")],
+  ["audio/ogg", (start) => start.startsWith("OggS")],
+  ["audio/flac", (start) => start.startsWith("fLaC")],
+  ["audio/mp4", (start) => /^.{4}ftypM4A/s.test(start)],
+];
+
+/** An answer that is a file. Its first bytes said that it is safe to give out as this type. */
+class FileAnswer {
+  constructor(readonly file: FileHandle, readonly type: string, readonly size: number) {}
+}
+
+async function attachedSound({ ctx, params }: RouteCall) {
+  const { relativePath } = found(ctx.db.listAttachments().find(({ id }) => id === params[0]), "Attachment");
+  const file = await open(path.join(ctx.workspaceDir, relativePath)).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") throw refuse(404, "The file of this recording is missing.");
+    throw error;
+  });
+  try {
+    const start = Buffer.alloc(16);
+    await file.read(start, 0, 16, 0);
+    const type = SOUNDS.find(([, matches]) => matches(start.toString("latin1")))?.[0];
+    if (!type) throw refuse(415, "This file is not a recording that Solum can play.");
+    return new FileAnswer(file, type, (await file.stat()).size);
+  } catch (error) {
+    await file.close();
+    throw error;
+  }
+}
+
+/** With the lease of the window that records, or for a record whose recording a user wants to end from another one. */
+function endRecording({ ctx, body }: RouteCall) {
+  const recordings = new Recordings(ctx.db), lease = optString(body, "lease");
+  return { record: lease === undefined ? recordings.end(reqString(body, "recordId")) : recordings.stop(lease) };
 }
 
 function rowId(value: string | undefined, name: string): number {
@@ -1030,6 +1069,15 @@ const ROUTES: Route[] = [
   route("PUT", "/api/records/:id/part-of/:whole", linkRecords(true)),
   route("DELETE", "/api/records/:id/part-of/:whole", linkRecords(false)),
   route("GET", "/api/attachments/:id/image", attachedImage),
+  route("GET", "/api/attachments/:id/audio", attachedSound),
+  route("GET", "/api/recording", ({ ctx }) => ({ recording: new Recordings(ctx.db).state() })),
+  route("POST", "/api/recording", ({ ctx, body }) => new Recordings(ctx.db).start(reqString(body, "title").trim().slice(0, 200))),
+  route("POST", "/api/recording/audio", ({ ctx, body }) => {
+    const { offset } = body;
+    if (typeof offset !== "number" || !Number.isSafeInteger(offset)) throw new InputError("offset must be a whole number.");
+    return new Recordings(ctx.db).add(reqString(body, "lease"), offset, Buffer.from(optString(body, "contentBase64") ?? "", "base64"));
+  }),
+  route("POST", "/api/recording/end", endRecording),
   route("POST", "/api/views", ({ ctx, body }) => ({ view: new SavedViews(ctx.db).create(reqString(body, "name"), body.view, optBoolean(body, "pinned")) })),
   route("PATCH", "/api/views/:id", ({ ctx, params, body }) => ({
     view: found(new SavedViews(ctx.db).update(params[0]!, { name: optString(body, "name"), view: body.view, pinned: optBoolean(body, "pinned") }), "View"),
@@ -1188,7 +1236,13 @@ function errorStatus(error: unknown): number {
   return 400;
 }
 
-function send(res: http.ServerResponse, status: number, body?: unknown) {
+async function send(res: http.ServerResponse, status: number, body?: unknown) {
+  if (body instanceof FileAnswer) {
+    res.writeHead(status, { "Content-Type": body.type, "Content-Length": body.size, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+    // Who asked can go away in the middle of it. The stream closes the file either way.
+    await pipeline(body.file.createReadStream({ start: 0, end: Math.max(0, body.size - 1) }), res).catch(() => res.destroy());
+    return;
+  }
   if (body === undefined) {
     res.writeHead(status).end();
     return;
@@ -1276,7 +1330,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   const gone = new AbortController();
   res.on("close", () => gone.abort());
   await ctx.followSettings();
-  send(res, 200, await match.handler({ ctx, params, query, body, signal: gone.signal, asked: req.headers["x-solum-request"] === "1" }));
+  await send(res, 200, await match.handler({ ctx, params, query, body, signal: gone.signal, asked: req.headers["x-solum-request"] === "1" }));
 }
 
 export function createSolumServer(ctx: SolumContext): http.Server {

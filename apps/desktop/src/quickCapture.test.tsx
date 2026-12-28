@@ -6,6 +6,7 @@ import type { SolumSettings } from '../../../packages/core/src/types'
 import { api } from './api'
 import App from './App'
 import { quickCaptures } from './components/QuickCapture'
+import { recorder } from './recorder'
 import { SettingsModal } from './components/SettingsModal'
 import { initializeTheme } from './theme'
 import { initializeI18n } from './i18n'
@@ -296,6 +297,32 @@ describe('the shortcut of the timeline', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('This is the shortcut of quick capture.')
     fireEvent.click(recorder); fireEvent.keyDown(recorder, { key: 'y', code: 'KeyY', ctrlKey: true, altKey: true })
     await waitFor(() => expect(stored.general.globalShortcut).toBe('CommandOrControl+Alt+Y'))
+  })
+})
+
+describe('the shortcut of a meeting', () => {
+  const press = () => fireEvent.keyDown(document.activeElement!, { key: 'M', code: 'KeyM', ctrlKey: true, shiftKey: true })
+
+  it('starts a recording from any page and ends it, and opens the meeting', async () => {
+    const start = vi.spyOn(recorder, 'start').mockResolvedValue(), stop = vi.spyOn(recorder, 'stop').mockReturnValue()
+    vi.spyOn(api, 'recording').mockResolvedValue({ recording: null })
+    await openApp(); press()
+    const [, workspace, title, ended] = start.mock.calls[0]!
+    expect([workspace, title]).toEqual(['key', expect.stringMatching(/^Meeting on .+/)])
+    const state = { step: 'recording' as const, ms: 0, keptMs: 0, quiet: false, waiting: false }
+    const get = vi.spyOn(recorder, 'get').mockReturnValue(state)
+    press(); expect([start.mock.calls.length, stop.mock.calls.length]).toEqual([1, 1])
+    get.mockRestore()
+    // Without any sound there is no meeting.
+    await act(async () => ended!(null)); expect(screen.getByRole('alert').textContent).toContain('Nothing was recorded')
+    const met = { id: 'm', type: 'event', title: 'Weekly', body: '', status: 'inbox', priority: 'medium', tags: [], properties: { kind: 'meeting' }, provenance: 'user_direct', attachments: [], startAt: '2026-12-01T09:00:00Z', createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z' }
+    vi.mocked(api.bootstrap).mockImplementation(async () => ({ ...fixture(), records: [met] as never }))
+    await act(async () => ended!(met as never))
+    // Nobody is taken away from what they are doing by then.
+    expect(screen.getByRole('heading', { name: 'Home', level: 1 })).toBeTruthy()
+    fireEvent.click(within(screen.getByText('The recording of “Weekly” is kept.').parentElement!).getByRole('button', { name: 'Open' }))
+    expect(screen.getByRole('heading', { name: 'Meetings', level: 1 })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Weekly' })).toBeTruthy()
   })
 })
 
