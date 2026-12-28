@@ -1484,4 +1484,7 @@ export const ko = {
   "Try again": "다시 시도",
   "Stale recording: a part of what was kept is missing on the disk. Nothing was added to it.": "저장된 녹음의 일부가 디스크에 없습니다. 더 추가하지 않았습니다.",
   "The disk took nothing more of the backup.": "디스크에 백업을 더 쓸 수 없습니다.",
+  "The name, the transcript or the summary of this meeting has changed since this was written. Compare them before you save it, or discard it and summarize again.": "이 요약을 쓴 뒤에 회의의 이름, 대화 내용 또는 요약이 바뀌었습니다. 비교해 보고 저장하거나, 버리고 다시 요약하세요.",
+  "Save it anyway": "그래도 저장",
+  "Auto gives the name of the meeting and the whole transcript, {count} characters, to the models that it picks. A long one goes in parts, and more than one model can get them.": "자동은 고른 모델에 회의 이름과 전체 대화 내용({count}자)을 보냅니다. 길면 나누어 보내며, 여러 모델이 받을 수 있습니다.",
 } satisfies Record<MessageKey, string>
