@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowUp, CalendarDays, File, Folder, Image, LoaderCircle, MessageSquarePlus, Monitor, Paperclip, Search, X } from 'lucide-react'
-import { useI18n } from '../i18n'
+import { useI18n, type MessageKey } from '../i18n'
 import { api, type AttachmentMeta, type EvaluatedDashboard } from '../api'
 import { Disclosure, Mark, errorMessage, type ViewProps } from './ui'
 import { useUploads } from './uploads'
@@ -12,7 +12,7 @@ const prompts = [
   {icon:Monitor,label:'Build a live dashboard',message:'Build a live dashboard for active projects'},
   {icon:CalendarDays,label:'Plan my week',message:'Plan my week around upcoming tasks and events'},
   {icon:Search,label:'Search memory',message:'Search memory for recent project notes'}
-]
+] as const satisfies readonly {icon:unknown;label:MessageKey;message:MessageKey}[]
 type Message = {text:string; model?:string; files?:string[]; context?:string[]; rationale?:string}
 
 export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,inspector,openInspector}:ViewProps & {
@@ -68,7 +68,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   const empty=!messages.length
   return <div className="home-view" hidden={!visible}>
       <div className="home-actions">
-        <button className="icon" disabled={busy||!!uploads.pending} title="New chat" aria-label="New chat" onClick={()=>{
+        <button className="icon" disabled={busy||!!uploads.pending} title={t('New chat')} aria-label={t('New chat')} onClick={()=>{
           setMessages([]);setError('');setDraft('');setFiles([]);selectModel('');composer.current?.focus()
         }}><MessageSquarePlus/></button>
       </div>
@@ -78,28 +78,28 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
             <div className="flex items-center gap-2 font-medium mb-2"><Mark width={12}/>{data.models.find(o=>o.id===m.model)?.name??m.model}</div>
             <p className="whitespace-pre-wrap break-words leading-7">{m.text}</p>
             {m.rationale && <p className="routing-rationale"><span>{t('Routing rationale')}</span> {m.rationale}</p>}
-            {!!m.context?.length&&<Disclosure title={"Context ("+m.context.length+")"}>
+            {!!m.context?.length&&<Disclosure title={t('Context ({count})',{count:m.context.length})}>
               {m.context.map((c,j)=><p key={j} className="mt-2 break-words">{c}</p>)}</Disclosure>}
           </article>:<div key={i} className="message-user">
             {m.text}{m.files?.map((f,j)=><div key={j} className="muted mt-1">{f}</div>)}
           </div>)}
-          {busy&&<div className="muted flex gap-2 items-center"><LoaderCircle className="animate-spin"/>Thinking…</div>}
+          {busy&&<div className="muted flex gap-2 items-center"><LoaderCircle className="animate-spin"/>{t('Thinking…')}</div>}
         </div>
       </div>}
       <div className={'compose-area '+(empty?'welcome':'')}>
-        {empty&&<><Mark width={40}/><h2>What’s on your mind?</h2><p>Make room for your next idea.</p></>}
+        {empty&&<><Mark width={40}/><h2>{t('What’s on your mind?')}</h2><p>{t('Make room for your next idea.')}</p></>}
         <form className="composer" {...(busy?{}:uploads.dropProps())} onSubmit={e=>{e.preventDefault();void send(draft)}}>
-          <div className="drop-overlay" aria-hidden="true"><Paperclip/>Drop files or folders to attach</div>
+          <div className="drop-overlay" aria-hidden="true"><Paperclip/>{t('Drop files or folders to attach')}</div>
           {(!!files.length||uploads.pending)&&<div className="flex flex-wrap gap-2 mb-3">
             {files.map(f=>{
               const Icon=f.kind==='folder'?Folder:f.kind==='image'?Image:File
               return <span className="chip max-w-full" key={f.id}><Icon/><span className="truncate">{f.name}</span>
-                <button type="button" aria-label={'Remove '+f.name} onClick={()=>setFiles(list=>list.filter(item=>item.id!==f.id))}><X/></button>
+                <button type="button" aria-label={t('Remove {item}',{item:f.name})} onClick={()=>setFiles(list=>list.filter(item=>item.id!==f.id))}><X/></button>
               </span>
             })}
-            {uploads.pending&&<span className="muted">Uploading…</span>}
+            {uploads.pending&&<span className="muted">{t('Uploading…')}</span>}
           </div>}
-          <textarea ref={composer} rows={3} disabled={busy} placeholder="Ask Solum anything…" aria-label="Message Solum" value={draft}
+          <textarea ref={composer} rows={3} disabled={busy} placeholder={t('Ask Solum anything…')} aria-label={t('Message Solum')} value={draft}
             onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{
               if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing) {e.preventDefault();void send(draft)}
             }}/>
@@ -107,19 +107,19 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
             <input hidden multiple type="file" ref={fileInput} onChange={e=>{
               void uploads.add(Array.from(e.target.files??[]));e.target.value=''
             }}/>
-            <button type="button" className="btn !px-2" disabled={busy||!!uploads.pending} title="Attach files or drop a folder" aria-label="Attach files" onClick={()=>fileInput.current?.click()}><Paperclip/></button>
-            <ModelPicker models={data.models} label="Chat model" picked={picked} defaultModel={defaultModel} disabled={busy} onChange={selectModel}/>
+            <button type="button" className="btn !px-2" disabled={busy||!!uploads.pending} title={t('Attach files or drop a folder')} aria-label={t('Attach files')} onClick={()=>fileInput.current?.click()}><Paperclip/></button>
+            <ModelPicker models={data.models} label={t('Chat model')} picked={picked} defaultModel={defaultModel} disabled={busy} onChange={selectModel}/>
             <OnDeviceSwitch checked={onDevice} disabled={busy} onChange={setOnDevice}/>
-            <button className="send" disabled={locked||!draft.trim()} aria-label="Send message"><ArrowUp/></button>
+            <button className="send" disabled={locked||!draft.trim()} aria-label={t('Send message')}><ArrowUp/></button>
           </div>
         </form>
         {(error||uploads.error)&&<p role="alert">{error||uploads.error}</p>}
         {empty&&<div className="prompts">
-          {prompts.map(({icon:Icon,label,message})=><button key={label} disabled={locked} title={message} onClick={()=>send(message)}><Icon/>{label}</button>)}
+          {prompts.map(({icon:Icon,label,message})=><button key={label} disabled={locked} title={t(message)} onClick={()=>send(t(message))}><Icon/>{t(label)}</button>)}
         </div>}
       </div>
     {inspector&&createPortal(<DashboardPicker key={dashboardId} boards={allBoards} records={data.records} initialId={dashboardId}/>,inspector)}
-    {visible&&!inspector&&<div className="px-6 pb-4"><Disclosure title="Live Dashboard">
+    {visible&&!inspector&&<div className="px-6 pb-4"><Disclosure title={t('Live Dashboard')}>
       <DashboardPicker key={dashboardId} boards={allBoards} records={data.records} initialId={dashboardId}/>
     </Disclosure></div>}
   </div>

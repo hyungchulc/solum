@@ -1,8 +1,8 @@
 import { useState, type DragEvent } from 'react'
 import { ArrowDown, ArrowUp, ArrowUpDown, CalendarDays, ChevronLeft, ChevronRight, Columns3, LayoutDashboard, Paperclip, Plus, Search, Star, Table2 } from 'lucide-react'
 import { api, type OneDbRecord, type RecordStatus } from '../api'
-import { useI18n } from '../i18n'
-import { colors, dateOf, dayKey, EmptyState, SegmentedControl, shortDate, statuses, useAction, type ViewProps } from './ui'
+import { useI18n, type MessageKey } from '../i18n'
+import { colors, dateOf, dayKey, EmptyState, priorities, recordTypes, SegmentedControl, shortDate, statuses, useAction, type ViewProps } from './ui'
 import { RecordForm, types } from './RecordForm'
 import { BookmarkButton } from './BookmarkButton'
 import { useUploads } from './uploads'
@@ -11,7 +11,7 @@ import { DashboardPicker } from './Dashboard'
 const modes={Table:Table2,Board:Columns3,Calendar:CalendarDays,Dashboard:LayoutDashboard}
 type Mode=keyof typeof modes
 const columns:RecordStatus[]=['inbox','todo','in_progress','done']
-const fields={title:'Title',type:'Type',status:'Status',priority:'Priority',dueAt:'Due date',tags:'Tags',attachments:'Files'}
+const fields={title:'Title',type:'Type',status:'Status',priority:'Priority',dueAt:'Due date',tags:'Tags',attachments:'Files'} satisfies Record<string,MessageKey>
 type Field=keyof typeof fields
 
 function sortValue(record:OneDbRecord,key:Field){
@@ -22,6 +22,7 @@ function sortValue(record:OneDbRecord,key:Field){
 }
 
 function Calendar({records,edit,drop}:{records:OneDbRecord[];edit:(record:OneDbRecord)=>void;drop:ReturnType<typeof useUploads>['dropProps']}) {
+  const {t,locale}=useI18n()
   const [cursor,setCursor]=useState(()=>new Date())
   const [weekly,setWeekly]=useState(false)
   const year=cursor.getFullYear(),month=cursor.getMonth()
@@ -40,14 +41,14 @@ function Calendar({records,edit,drop}:{records:OneDbRecord[];edit:(record:OneDbR
   }
   return <div className="card overflow-x-auto">
     <div className="flex gap-2 items-center mb-4">
-      <h3 className="mr-auto">{weekly?shortDate(dayKey(dates[0]))+' – '+shortDate(dayKey(dates[6]))+', '+year:cursor.toLocaleDateString('en-US',{month:'long',year:'numeric'})}</h3>
-      <button className="icon" aria-label="Previous" onClick={()=>move(-1)}><ChevronLeft/></button>
-      <button className="btn" onClick={()=>setCursor(new Date())}>Today</button>
-      <button className="icon" aria-label="Next" onClick={()=>move(1)}><ChevronRight/></button>
-      <select className="field !w-auto" aria-label="Calendar range" value={weekly?'Week':'Month'} onChange={e=>setWeekly(e.target.value==='Week')}><option>Month</option><option>Week</option></select>
+      <h3 className="mr-auto">{weekly?shortDate(dayKey(dates[0]),locale)+' – '+shortDate(dayKey(dates[6]),locale)+', '+year:cursor.toLocaleDateString(locale==='ko'?'ko-KR':'en-US',{month:'long',year:'numeric'})}</h3>
+      <button className="icon" aria-label={t('Previous')} onClick={()=>move(-1)}><ChevronLeft/></button>
+      <button className="btn" onClick={()=>setCursor(new Date())}>{t('Today')}</button>
+      <button className="icon" aria-label={t('Next')} onClick={()=>move(1)}><ChevronRight/></button>
+      <select className="field !w-auto" aria-label={t('Calendar range')} value={weekly?'Week':'Month'} onChange={e=>setWeekly(e.target.value==='Week')}><option value="Month">{t('Month')}</option><option value="Week">{t('Week')}</option></select>
     </div>
     <div className="grid grid-cols-7 min-w-[630px] border-l border-t">
-      {['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].map(d=><div key={d} className="muted text-center bg-canvas border-r border-b p-2">{d}</div>)}
+      {[1,2,3,4,5,6,7].map(d=><div key={d} className="muted text-center bg-canvas border-r border-b p-2">{new Date(2023,0,1+d).toLocaleDateString(locale==='ko'?'ko-KR':'en-US',{weekday:'short'})}</div>)}
       {dates.map(day=>{
         const key=dayKey(day)
         return <div key={key} className={'border-r border-b p-1.5 '+(weekly?'min-h-80':'min-h-24 ')+(day.getMonth()!==month&&!weekly?' bg-canvas text-tertiary':'')}>
@@ -61,7 +62,7 @@ function Calendar({records,edit,drop}:{records:OneDbRecord[];edit:(record:OneDbR
 }
 
 export function OneDbView({data,refresh}:ViewProps) {
-  const {t}=useI18n()
+  const {t,locale}=useI18n()
   const [mode,setMode]=useState<Mode>('Table')
   const [query,setQuery]=useState('')
   const [filter,setFilter]=useState('all')
@@ -76,62 +77,62 @@ export function OneDbView({data,refresh}:ViewProps) {
   const records=sort?[...filtered].sort((a,b)=>String(sortValue(a,sort.field)).localeCompare(String(sortValue(b,sort.field)),undefined,{numeric:true})*sort.direction):filtered
   const move=(record:OneDbRecord,status:RecordStatus)=>run(record.id,()=>api.update(record.id,{status}))
   return <>
-    <div className="view-actions"><button className="btn primary ml-auto" onClick={()=>setEditing('new')}><Plus/>New Record</button></div>
+    <div className="view-actions"><button className="btn primary ml-auto" onClick={()=>setEditing('new')}><Plus/>{t('New Record')}</button></div>
     <div className="page">
       <div className="flex flex-wrap gap-3 justify-between items-center">
-        <SegmentedControl label="Database view" value={mode} onChange={setMode} options={(Object.keys(modes) as Mode[]).map(m=>{
+        <SegmentedControl label={t('Database view')} value={mode} onChange={setMode} options={(Object.keys(modes) as Mode[]).map(m=>{
           const Icon=modes[m]
-          return {value:m,label:<><Icon/>{m}</>}
+          return {value:m,label:<><Icon/>{t(m)}</>}
         })}/>
-        {mode!=='Dashboard'&&<span className="muted">{uploads.pending?'Uploading…':records.length+' records · Drop files onto a record'}</span>}
+        {mode!=='Dashboard'&&<span className="muted">{uploads.pending?t('Uploading…'):t('Records: {count}',{count:records.length})+' · '+t('Drop files onto a record')}</span>}
       </div>
       {mode!=='Dashboard'&&<div className="flex flex-wrap gap-3 items-center">
         <div className="relative flex-1 min-w-40"><Search className="absolute left-3 top-2 text-tertiary"/>
-          <input className="field pl-9" type="search" aria-label="Search records" placeholder="Search records…" value={query} onChange={e=>setQuery(e.target.value)}/>
+          <input className="field pl-9" type="search" aria-label={t('Search records')} placeholder={t('Search records…')} value={query} onChange={e=>setQuery(e.target.value)}/>
         </div>
-        <select className="field !w-auto" aria-label="Filter record type" value={filter} onChange={e=>setFilter(e.target.value)}>
-          <option value="all">All types</option>{types.map(type=><option key={type} value={type}>{type[0].toUpperCase()+type.slice(1)}</option>)}
+        <select className="field !w-auto" aria-label={t('Filter record type')} value={filter} onChange={e=>setFilter(e.target.value)}>
+          <option value="all">{t('All types')}</option>{types.map(type=><option key={type} value={type}>{t(recordTypes[type])}</option>)}
         </select>
         <button className="btn" aria-pressed={bookmarked} onClick={()=>setBookmarked(!bookmarked)}><Star fill={bookmarked?'currentColor':'none'}/>{t('Bookmarks')}</button>
       </div>}
       <div className="upload-bar" {...(uploadTarget?uploads.dropProps(uploadTarget):{onDragOver:(e:DragEvent)=>e.preventDefault(),onDrop:(e:DragEvent)=>e.preventDefault()})}>
-        <Paperclip/><span>{uploads.pending?'Uploading…':'Attach files or folders'}</span>
-        <select className="field upload-target" aria-label="Upload destination record" value={uploadTarget} onChange={e=>setUploadRecord(e.target.value)} disabled={!!uploads.pending}>
-          <option value="">Choose a record…</option>{data.records.map(record=><option key={record.id} value={record.id}>{record.title}</option>)}
+        <Paperclip/><span>{t(uploads.pending?'Uploading…':'Attach files or folders')}</span>
+        <select className="field upload-target" aria-label={t('Upload destination record')} value={uploadTarget} onChange={e=>setUploadRecord(e.target.value)} disabled={!!uploads.pending}>
+          <option value="">{t('Choose a record…')}</option>{data.records.map(record=><option key={record.id} value={record.id}>{record.title}</option>)}
         </select>
-        <label className={'btn '+(!uploadTarget||uploads.pending?'upload-disabled':'')}>Choose files<input className="sr-only" type="file" multiple aria-label="Upload files to One DB" disabled={!uploadTarget||!!uploads.pending}
+        <label className={'btn '+(!uploadTarget||uploads.pending?'upload-disabled':'')}>{t('Choose files')}<input className="sr-only" type="file" multiple aria-label={t('Upload files to One DB')} disabled={!uploadTarget||!!uploads.pending}
           onChange={e=>{void uploads.add(Array.from(e.target.files??[]),uploadTarget);e.target.value=''}}/></label>
-        {uploadTarget&&<span className="upload-hint">Or drop them here</span>}
+        {uploadTarget&&<span className="upload-hint">{t('Or drop them here')}</span>}
       </div>
       {(error||uploads.error)&&<p role="alert">{error||uploads.error}</p>}
       {mode==='Table'&&<div className="table-wrap"><table><thead><tr>
         {(Object.keys(fields) as Field[]).map(field=>{
           const selected=field===sort?.field
           const Icon=selected?(sort.direction>0?ArrowUp:ArrowDown):ArrowUpDown
-          return <th key={field}><button className="flex items-center gap-1" onClick={()=>setSort({field,direction:selected?-sort.direction:1})}>{fields[field]}<Icon size={13}/></button></th>
+          return <th key={field}><button className="flex items-center gap-1" onClick={()=>setSort({field,direction:selected?-sort.direction:1})}>{t(fields[field])}<Icon size={13}/></button></th>
         })}
       </tr></thead><tbody>{records.map(r=><tr key={r.id} {...uploads.dropProps(r.id)}>
         <td><div className="flex items-center gap-1"><BookmarkButton record={r} busy={!!busy} run={run}/><button className="text-left font-medium hover:text-accent min-w-40 break-words" onClick={()=>setEditing(r)}>{r.title}</button></div></td>
-        <td><span className="chip capitalize">{r.type}</span></td>
-        <td><button className="chip hover:ring-1 ring-accent" disabled={!!busy} title="Cycle status" onClick={()=>move(r,columns[(columns.indexOf(r.status)+1)%columns.length])}>
-          <span className="size-2 rounded-full" style={{background:colors[r.status]}}/>{statuses[r.status]}</button></td>
-        <td className="capitalize">{r.priority}</td><td className="whitespace-nowrap">{r.dueAt||r.startAt?shortDate((r.dueAt||r.startAt)!):'—'}</td>
+        <td><span className="chip">{t(recordTypes[r.type])}</span></td>
+        <td><button className="chip hover:ring-1 ring-accent" disabled={!!busy} title={t('Cycle status')} onClick={()=>move(r,columns[(columns.indexOf(r.status)+1)%columns.length])}>
+          <span className="size-2 rounded-full" style={{background:colors[r.status]}}/>{t(statuses[r.status])}</button></td>
+        <td>{t(priorities[r.priority])}</td><td className="whitespace-nowrap">{r.dueAt||r.startAt?shortDate((r.dueAt||r.startAt)!,locale):'—'}</td>
         <td className="muted">{r.tags.join(', ')||'—'}</td>
-        <td><label className="inline-flex items-center gap-1 cursor-pointer hover:text-accent" title="Attach files"><Paperclip size={15}/>{r.attachments.length}
-          <input type="file" aria-label={'Attach files to '+r.title} multiple className="sr-only" disabled={!!uploads.pending} onChange={e=>{void uploads.add(Array.from(e.target.files??[]),r.id);e.target.value=''}}/></label></td>
-      </tr>)}</tbody></table>{!records.length&&<EmptyState icon={<Table2/>} title={query||filter!=='all'||bookmarked?'No matching records':'A place for everything'} description={query||filter!=='all'||bookmarked?'Try a different search or filter.':'Add a task, note, or project to get started.'} action={<button className="btn primary" onClick={()=>setEditing('new')}>New Record</button>}/>}</div>}
+        <td><label className="inline-flex items-center gap-1 cursor-pointer hover:text-accent" title={t('Attach files')}><Paperclip size={15}/>{r.attachments.length}
+          <input type="file" aria-label={t('Attach files to {title}',{title:r.title})} multiple className="sr-only" disabled={!!uploads.pending} onChange={e=>{void uploads.add(Array.from(e.target.files??[]),r.id);e.target.value=''}}/></label></td>
+      </tr>)}</tbody></table>{!records.length&&<EmptyState icon={<Table2/>} title={t(query||filter!=='all'||bookmarked?'No matching records':'A place for everything')} description={t(query||filter!=='all'||bookmarked?'Try a different search or filter.':'Add a task, note, or project to get started.')} action={<button className="btn primary" onClick={()=>setEditing('new')}>{t('New Record')}</button>}/>}</div>}
       {mode==='Calendar'&&<Calendar records={records} edit={setEditing} drop={uploads.dropProps}/>}
       {mode==='Board'&&<div className="grid grid-cols-2 xl:grid-cols-4 gap-4 items-start">{columns.map((status,i)=>{
         const items=records.filter(r=>r.status===status)
         return <section key={status} className="bg-subtle rounded-xl p-3 space-y-3">
-          <h3 className="flex gap-2 items-center !text-sm"><span className="size-2 rounded-full" style={{background:colors[status]}}/>{statuses[status]}<span className="muted">{items.length}</span></h3>
-          {!items.length&&<p className="muted py-4 text-center">No records</p>}
+          <h3 className="flex gap-2 items-center !text-sm"><span className="size-2 rounded-full" style={{background:colors[status]}}/>{t(statuses[status])}<span className="muted">{items.length}</span></h3>
+          {!items.length&&<p className="muted py-4 text-center">{t('No records')}</p>}
           {items.map(r=><article className="card !p-3 space-y-2" key={r.id} {...uploads.dropProps(r.id)}>
             <button className="font-medium text-left break-words w-full hover:text-accent" onClick={()=>setEditing(r)}>{r.title}</button>
             <div className="flex items-center gap-1">
-              <span className="muted mr-auto capitalize">{r.type}{r.dueAt&&' · '+shortDate(r.dueAt)}</span>
-              {i>0&&<button disabled={!!busy} className="icon" aria-label={'Move to '+statuses[columns[i-1]]} onClick={()=>move(r,columns[i-1])}><ChevronLeft/></button>}
-              {i<3&&<button disabled={!!busy} className="icon" aria-label={'Move to '+statuses[columns[i+1]]} onClick={()=>move(r,columns[i+1])}><ChevronRight/></button>}
+              <span className="muted mr-auto">{t(recordTypes[r.type])}{r.dueAt&&' · '+shortDate(r.dueAt,locale)}</span>
+              {i>0&&<button disabled={!!busy} className="icon" aria-label={t('Move to {status}',{status:t(statuses[columns[i-1]])})} onClick={()=>move(r,columns[i-1])}><ChevronLeft/></button>}
+              {i<3&&<button disabled={!!busy} className="icon" aria-label={t('Move to {status}',{status:t(statuses[columns[i+1]])})} onClick={()=>move(r,columns[i+1])}><ChevronRight/></button>}
             </div>
           </article>)}
         </section>

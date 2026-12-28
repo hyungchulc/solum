@@ -1,15 +1,14 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { LoaderCircle, Search, Sparkles, Square, X } from 'lucide-react'
 import { api, type OneDbRecord, type RecordAnswer, type RecordSearchFilters, type RecordSearchHit, type SavedSearch } from '../api'
-import { formatDate, useI18n, type MessageKey } from '../i18n'
+import { formatDate, useI18n } from '../i18n'
 import { BookmarkButton } from './BookmarkButton'
 import { ModelPicker, OnDeviceSwitch } from './ModelPicker'
 import { RecordForm, types } from './RecordForm'
-import { dateOf, EmptyState, errorMessage, useAction, type ViewProps } from './ui'
+import { dateOf, EmptyState, errorMessage, recordTypes, useAction, type ViewProps } from './ui'
 
 type Result = {query:string; hits:RecordSearchHit[]; answer?:RecordAnswer; searchedAt?:string}
 const none = {type:'',app:'',since:'',until:''}
-const typeNames = {task:'Task',event:'Event',project:'Project',note:'Note',artifact:'Artifact',capture:'Capture',dashboard:'Dashboard'} satisfies Record<OneDbRecord['type'],MessageKey>
 const chosen = (filters:typeof none) => Object.fromEntries(Object.entries(filters).flatMap(([key,value])=>value.trim()?[[key,value.trim()]]:[])) as RecordSearchFilters
 
 /** Stays mounted, so an answer is still there after a look at another view. */
@@ -84,7 +83,7 @@ export function SearchView({data,refresh,visible,defaultModel}:ViewProps & {visi
         <button className="flex-1 text-left font-medium hover:text-accent break-words" disabled={!record} onClick={()=>setEditing(record)}>{hit.title}</button>
         {record && <BookmarkButton record={record} busy={!!changing} run={run}/>}
       </div>
-      <p className="muted">{[t(typeNames[hit.type]),hit.app,day(hit.at)].filter(Boolean).join(' · ')}</p>
+      <p className="muted">{[t(recordTypes[hit.type]),hit.app,day(hit.at)].filter(Boolean).join(' · ')}</p>
       {hit.excerpt && <p className="mt-2 break-words">{hit.excerpt}</p>}
     </li>
   })}</ol>
@@ -101,7 +100,7 @@ export function SearchView({data,refresh,visible,defaultModel}:ViewProps & {visi
       </div>
       <fieldset className="search-filters" disabled={!!busy}>
         <label>{t('Type')}<select className="field" value={filters.type} onChange={e=>setFilters({...filters,type:e.target.value})}>
-          <option value="">{t('All types')}</option>{types.map(type=><option key={type} value={type}>{t(typeNames[type])}</option>)}
+          <option value="">{t('All types')}</option>{types.map(type=><option key={type} value={type}>{t(recordTypes[type])}</option>)}
         </select></label>
         <label>{t('App')}<input className="field" value={filters.app} onChange={e=>setFilters({...filters,app:e.target.value})}/></label>
         <label>{t('From')}<input className="field" type="date" value={filters.since.slice(0,10)} onChange={e=>setFilters({...filters,since:e.target.value})}/></label>
@@ -130,7 +129,7 @@ export function SearchView({data,refresh,visible,defaultModel}:ViewProps & {visi
         {answer.support==='partly' && <p className="warning rounded-lg p-3">{t('[?] marks a source that does not exist. Check those statements.')}</p>}
         <p className="routing-rationale"><span>{data.models.find(item=>item.id===answer.modelUsed)?.name??answer.modelUsed}</span> {answer.routing?.reason}</p>
       </article>}
-      {answer && <p className="muted">{t('Searched for')} {[...answer.plan.queries.map(text=>'“'+text+'”'),answer.plan.filters.type && t(typeNames[answer.plan.filters.type]),answer.plan.filters.app,
+      {answer && <p className="muted">{t('Searched for')} {[...answer.plan.queries.map(text=>'“'+text+'”'),answer.plan.filters.type && t(recordTypes[answer.plan.filters.type]),answer.plan.filters.app,
         answer.plan.filters.since && t('from {date}',{date:day(answer.plan.filters.since)}),answer.plan.filters.until && t('until {date}',{date:day(answer.plan.filters.until)})].filter(Boolean).join(' · ')}</p>}
       {result.hits.length ? <>{answer && !answer.answer && <p>{t('No answer was written. These records fit the question.')}</p>}{list(result.hits,answer)}</>
         : <EmptyState icon={<Search/>} title={t('No matching records')} description={t('Try other words, or fewer filters.')}/>}
@@ -147,7 +146,7 @@ export function SearchView({data,refresh,visible,defaultModel}:ViewProps & {visi
       </section>
       <section className="card space-y-3"><h2>{t('Bookmarks')}</h2>
         {bookmarks.length ? <ul>{bookmarks.map(record=><li key={record.id} className="flex items-center gap-2 py-1">
-          <button className="flex-1 min-w-0 text-left break-words hover:text-accent" onClick={()=>setEditing(record)}>{record.title}<span className="block muted">{t(typeNames[record.type])}</span></button>
+          <button className="flex-1 min-w-0 text-left break-words hover:text-accent" onClick={()=>setEditing(record)}>{record.title}<span className="block muted">{t(recordTypes[record.type])}</span></button>
           <BookmarkButton record={record} busy={!!changing} run={run}/>
         </li>)}</ul> : <p className="muted">{t('Mark a record with the star to find it here. Bookmarked captures are never deleted on their own.')}</p>}
       </section>

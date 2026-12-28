@@ -175,6 +175,19 @@ describe('HIG design contracts', () => {
     expect(Object.values(colors).every(value => value.startsWith('var(--'))).toBe(true)
   })
 
+  it('has no text in a component that the catalogs do not know', () => {
+    const names = ['Solum', 'One DB', 'Tailscale SSH VM Bridge']
+    for (const name of ['App.tsx', ...readdirSync(resolve(sourceDir, 'components')).filter(name => name.endsWith('.tsx')).map(name => 'components/' + name)]) {
+      const code = source('./' + name)
+      const shown = [
+        ...code.matchAll(/\b(?:aria-label|title|placeholder|label|hint|description)="([^"]*[A-Za-z]{2}[^"]*)"/g),
+        // Between a tag or an expression and the next one, on one line.
+        ...code.matchAll(/(?:\/>|["'}\w]>|\w\)}|"\})\s*([A-Z][a-z]+[^<>{}=();]*)(?=<\/|\{|<\w)/g),
+      ].map(([, text]) => text.trim()).filter(text => !names.includes(text))
+      expect(shown, name).toEqual([])
+    }
+  })
+
   it('integrates native traffic lights in the Tauri window', () => {
     const config = JSON.parse(source('../src-tauri/tauri.conf.json'))
     expect(config.app.windows[0]).toMatchObject({ label: 'main', titleBarStyle: 'Overlay', hiddenTitle: true })
@@ -539,7 +552,7 @@ describe('redesign regression cases', () => {
     data.jobs = [{ ...data.jobs[0], lastStatus: 'error', lastSummary: 'The folder is away.' }, { ...data.jobs[0], id: 'eval', name: 'Eval', schedule: '@memory-change' }]
     data.overlaps = [{ schedule: '0 9 * * *', jobIds: ['brief', 'eval'] }]
     render(h(SchedulerView, { data, refresh }))
-    for (const text of ['Last run failed. The folder is away.', /Schedule overlap at/, /scheduler is paused/, 'When memory changes']) {
+    for (const text of ['Last run failed. The folder is away.', /Schedule overlap: /, /scheduler is paused/, 'When memory changes']) {
       expect(screen.getByText(text).closest('details')).toBeNull()
     }
     expect(screen.getByRole('img', { name: 'Last run failed' })).toBeTruthy()

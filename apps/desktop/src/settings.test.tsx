@@ -189,7 +189,7 @@ describe('Settings window integration',()=>{
       await open();select('Chat model','ollama/small')
       vi.mocked(api.bootstrap).mockImplementation(async()=>({...fixture(),models:fixture().models.filter(model=>model.id!=='ollama/small')}))
       await act(async()=>{window.dispatchEvent(new Event('focus'))})
-      expect(shown()).toBe('ollama/small · unavailable');expect(await send()).toBe('ollama/small')
+      expect(shown()).toBe('ollama/small · Unavailable');expect(await send()).toBe('ollama/small')
     })
   })
   it('adds and removes privacy exclusions without overwriting the other lists',async()=>{
