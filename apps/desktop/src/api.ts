@@ -10,6 +10,7 @@ import type { PurgeResult, RecordChange, RecordField, TrashItem, TrashList } fro
 import type { RecordAnswer } from '../../../packages/core/src/models/recordAnswers'
 import type { CleanupPlan, CleanupResult, StorageAudit } from '../../../packages/core/src/db/storage'
 import type { HarnessVersion } from '../../../packages/core/src/models/harness'
+import type { ChannelChat } from '../../../packages/core/src/adapters/channels'
 import type { DatabaseRights } from '../../../packages/core/src/db/oneDb'
 import type { Routing } from '../../../packages/core/src/models/routing'
 import type { SignInCheck } from '../../../packages/core/src/models/providers'
@@ -18,7 +19,7 @@ import type { RepriseCaptureStatus } from '../../../packages/core/src/reprise/re
 import type { McpServerCheck } from '../../../packages/core/src/adapters/mcpClient'
 
 export type * from '../../../packages/core/src/types'
-export type { CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
+export type { ChannelChat, CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
 export type { RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
 export type { BudgetStatus, EvaluatedDashboard, McpServerCheck, ModelCall, ModelUsageTotal, SignInCheck, UpdateRecordInput }
 
@@ -135,6 +136,12 @@ export const api = {
     const {hits} = await request<{hits:MemorySearchHit[]}>('memory/search?q='+id(q),'GET',undefined,signal)
     return hits
   },
+  channelChats:(channel:ChannelAdapterInfo['id'],login:{url:string;password:string}) => post<{chats:ChannelChat[]}>('channels/'+channel+'/chats',login),
+  /** `people` are the ones on the screen. solumd refuses when others are in the chat by now. */
+  connectChannel:(channel:ChannelAdapterInfo['id'],login:{url:string;password:string},{id:chat,people}:ChannelChat,names:string[]) =>
+    post<{channel:ChannelAdapterInfo}>('channels/'+channel,{...login,chat,people,names}),
+  switchChannel:(channel:ChannelAdapterInfo['id'],enabled:boolean) => request<{channel:ChannelAdapterInfo}>('channels/'+channel,'PATCH',{enabled}),
+  disconnectChannel:(channel:ChannelAdapterInfo['id']) => request<{disconnected:string}>('channels/'+channel,'DELETE'),
   switchMemory:(kind:MemorySystemKind) => post<MemorySelection>('memory/switch',{kind}),
   connect:(kind:MemorySystemKind,dirPath:string) => post<MemorySelection>('memory/connect',{kind,dirPath}),
   /** Runs the code of the plugin. `reload` names one that was added before, and solumd refuses if it now comes from another folder. */

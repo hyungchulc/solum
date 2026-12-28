@@ -4,12 +4,13 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import {
-  answerChat, answerFromRecords, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, checkMcpServer, checkSignIn,
+  answerChat, answerFromRecords, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
+  checkSignIn,
   detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
-  getDefaultChannelAdapters, getSettings, Harness, isPluginKind, MemoryHub, migrateRepriseExport, ModelError,
+  getDefaultChannelAdapters, getSettings, Harness, isDashboardRequest, isPluginKind, MemoryHub, migrateRepriseExport, ModelError,
   moveOldSettings, OneDb, readManifest, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings, resolveModels,
   SchedulerEngine, SETTINGS_SECTIONS, settingsToExclusionRules, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS,
-  updateSettings, UsageLog, validateSettingsPatch, VectorIndex, type ExclusionRules, type ExecutionGateRequest,
+  updateSettings, UsageLog, validateSettingsPatch, VectorIndex, type AnswerMessage, type ExclusionRules, type ExecutionGateRequest,
   type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type SettingsPatch, type SolumSettings,
   type UpdateRecordInput,
 } from "@solum/core";
@@ -26,6 +27,7 @@ export interface SolumContext {
   vectors: VectorIndex;
   scheduler: SchedulerEngine;
   repriseCapture: RepriseCaptureController;
+  channels: ChannelRuntime;
   port: number;
   mcpEndpointUrl: string;
   /**
@@ -101,7 +103,11 @@ export async function createSolumContext(
     };
     const followSettings = settingsFollower(db, memoryHub, repriseCapture);
     await followSettings();
-    return { workspaceDir, db, memoryHub, vectors, scheduler, repriseCapture, port, mcpEndpointUrl: endpointUrl(port), followSettings };
+    const channels = new ChannelRuntime(db, (message, signal) => answerMessage(ctx, message, signal));
+    const ctx: SolumContext = {
+      workspaceDir, db, memoryHub, vectors, scheduler, repriseCapture, channels, port, mcpEndpointUrl: endpointUrl(port), followSettings,
+    };
+    return ctx;
   } catch (error) {
     db.close();
     throw error;
@@ -217,6 +223,9 @@ const memoryStatus = async ({ db, memoryHub, vectors }: SolumContext) => ({
   }),
 });
 
+const channelStatus = ({ channels }: SolumContext) =>
+  getDefaultChannelAdapters().map((adapter) => ({ ...adapter, ...channels.status(adapter.id) }));
+
 const schedulerStatus = async ({ db, scheduler }: SolumContext) => ({
   schedulerTimeZone: getSettings(db).scheduler.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone,
   jobs: await scheduler.listJobs(),
@@ -291,7 +300,7 @@ async function bootstrap({ ctx }: RouteCall) {
     memoryStatuses: memory.statuses,
     memoryProposals: memory.proposals,
     ...schedule,
-    channels: getDefaultChannelAdapters(),
+    channels: channelStatus(ctx),
     agentServices: getDefaultAgentServices(ctx.mcpEndpointUrl),
     grokBotMcpConfig: generateGrokBotMcpConfig(ctx.mcpEndpointUrl),
     repriseStatus: ctx.repriseCapture.status(),
@@ -446,21 +455,35 @@ async function attachmentSnippets(ctx: SolumContext, ids: string[]): Promise<str
   }));
 }
 
-async function chat({ ctx, body, signal }: RouteCall) {
-  const message = reqString(body, "message");
-  const attached = await attachmentSnippets(ctx, optStrings(body, "attachmentIds") ?? []);
+interface Question {
+  message: string;
+  attached?: string[];
+  modelId?: string;
+  onDevice?: boolean;
+}
+
+/** Answers with what the workspace knows. Changes nothing in it. */
+async function answerQuestion(ctx: SolumContext, { message, attached = [], modelId, onDevice }: Question, signal: AbortSignal) {
   const hits = await ctx.memoryHub.search(message, { limit: 5 });
   const contextSnippets = [...attached, ...hits.map((hit) => hit.excerpt).filter(Boolean)];
   const records = ctx.db.listRecords();
   const total = (type: string) => records.filter((record) => record.type === type).length;
   const { routingMode, defaultProvider } = getSettings(ctx.db).models;
-  const { reply, modelUsed, usage, routing, generatedDashboard } = await answerChat(ctx.db, {
-    onDevice: optBoolean(body, "onDevice"),
-    message,
-    modelId: optString(body, "modelId") || (routingMode === "auto" ? AUTO_MODEL : defaultProvider),
-    contextSnippets,
+  const answer = await answerChat(ctx.db, {
+    onDevice, message, contextSnippets,
+    modelId: modelId || (routingMode === "auto" ? AUTO_MODEL : defaultProvider),
     recordStats: { total: records.length, tasks: total("task"), projects: total("project"), events: total("event") },
   }, { signal });
+  return { ...answer, contextSnippets };
+}
+
+async function chat({ ctx, body, signal }: RouteCall) {
+  const { reply, modelUsed, usage, routing, generatedDashboard, contextSnippets } = await answerQuestion(ctx, {
+    message: reqString(body, "message"),
+    attached: await attachmentSnippets(ctx, optStrings(body, "attachmentIds") ?? []),
+    modelId: optString(body, "modelId"),
+    onDevice: optBoolean(body, "onDevice"),
+  }, signal);
   if (!generatedDashboard) return { reply, modelUsed, usage, routing, contextSnippets };
   const saved = ctx.db.createDashboard(generatedDashboard);
   return {
@@ -468,6 +491,24 @@ async function chat({ ctx, body, signal }: RouteCall) {
     generatedDashboard: saved,
     evaluatedDashboard: ctx.db.evaluateDashboard(saved.id),
   };
+}
+
+const CHAT_NOTICES = {
+  en: { dashboard: "I can only make dashboards in the Solum app.", failed: "I could not answer this. Solum says why under Connections." },
+  ko: { dashboard: "대시보드는 Solum 앱에서만 만들 수 있어요.", failed: "답하지 못했어요. 이유는 Solum의 연결 화면에 있어요." },
+};
+
+/** For a message from a connected chat. It is only ever text for a model that has no tools. */
+async function answerMessage(ctx: SolumContext, { text }: Parameters<AnswerMessage>[0], signal: AbortSignal): ReturnType<AnswerMessage> {
+  await ctx.followSettings();
+  const notices = CHAT_NOTICES[/[\u3131-\uD79D]/.test(text) ? "ko" : "en"];
+  if (isDashboardRequest(text)) return { reply: notices.dashboard };
+  try {
+    return { reply: (await answerQuestion(ctx, { message: text }, signal)).reply };
+  } catch (error) {
+    if (!(error instanceof ModelError) || signal.aborted) throw error;
+    return { reply: notices.failed, problem: `A message got no answer. ${error.message}` };
+  }
 }
 
 /** They are made from the user's notes, so nothing of them stays once they are switched off. */
@@ -535,6 +576,52 @@ function removePlugin({ ctx, params }: RouteCall) {
   ctx.memoryHub.removePlugin(`custom:${params[0]!}`);
   ctx.db.setSetting(MEMORY_PLUGINS_KEY, others);
   return { removed: `custom:${params[0]!}` };
+}
+
+function channelLogin({ ctx, params, body }: RouteCall) {
+  const id = params[0]!;
+  if (!ctx.channels.isAvailable(id)) throw new HttpError(404, "Solum cannot use this messenger yet.");
+  return { id, login: { url: reqString(body, "url"), password: reqString(body, "password") } };
+}
+
+/** Nothing is saved yet. The user picks one of them. */
+async function listChats(call: RouteCall) {
+  const { id, login } = channelLogin(call);
+  return { chats: await call.ctx.channels.chats(id, login) };
+}
+
+async function connectChannel(call: RouteCall) {
+  const { ctx, body } = call;
+  const { id, login } = channelLogin(call);
+  const chat = reqString(body, "chat");
+  const people = optStrings(body, "people") ?? [];
+  authorizeUserAction(ctx, "settings_change", `connect a chat of ${id}`);
+  await ctx.channels.connect(id, login, chat, people, optStrings(body, "names")?.map((name) => name.trim()).filter(Boolean));
+  return { channel: channelStatus(ctx).find((channel) => channel.id === id) };
+}
+
+function connectedChannel({ ctx, params }: RouteCall) {
+  const id = params[0]!;
+  if (!ctx.channels.isAvailable(id) || !ctx.channels.isConnected(id)) throw new HttpError(404, "Connected chat not found.");
+  return id;
+}
+
+async function switchChannel(call: RouteCall) {
+  const { ctx, body } = call;
+  const id = connectedChannel(call);
+  const on = optBoolean(body, "enabled");
+  if (on === undefined) throw new InputError("enabled must be true or false.");
+  authorizeUserAction(ctx, "settings_change", `switch the chat of ${id} ${on ? "on" : "off"}`);
+  await ctx.channels.setEnabled(id, on);
+  return { channel: channelStatus(ctx).find((channel) => channel.id === id) };
+}
+
+function disconnectChannel(call: RouteCall) {
+  const { ctx } = call;
+  const id = connectedChannel(call);
+  authorizeUserAction(ctx, "settings_change", `disconnect the chat of ${id}`);
+  ctx.channels.disconnect(id);
+  return { disconnected: id };
 }
 
 async function switchMemory({ ctx, body }: RouteCall) {
@@ -779,6 +866,10 @@ const ROUTES: Route[] = [
   route("POST", "/api/memory/propose", proposeMemory),
   route("POST", "/api/memory/commit", commitMemory),
   route("POST", "/api/memory/reject", rejectMemory),
+  route("POST", "/api/channels/:id/chats", listChats),
+  route("POST", "/api/channels/:id", connectChannel),
+  route("PATCH", "/api/channels/:id", switchChannel),
+  route("DELETE", "/api/channels/:id", disconnectChannel),
   route("GET", "/api/scheduler", ({ ctx }) => schedulerStatus(ctx)),
   route("GET", "/api/scheduler/:id/runs", async ({ ctx, params, query }) => {
     found(await ctx.scheduler.getJob(params[0]!), "Job");
@@ -830,6 +921,7 @@ async function readBody(req: http.IncomingMessage): Promise<string> {
 function errorStatus(error: unknown): number {
   if (error instanceof HttpError) return error.status;
   if (error instanceof ModelError) return 502;
+  if (error instanceof ChannelError) return error.refused ? 400 : 502;
   if (error instanceof InputError || error instanceof TypeError || error instanceof RangeError) return 400;
   if (!(error instanceof Error)) return 500;
   if ((error as NodeJS.ErrnoException).code === "ENOENT") return 404;

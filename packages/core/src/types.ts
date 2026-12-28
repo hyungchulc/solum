@@ -296,11 +296,17 @@ export interface ChannelAdapterInfo {
   id: "telegram" | "slack" | "whatsapp" | "imessage";
   name: string;
   protocol: string;
+  /** Whether this version of Solum can use it. */
+  available: boolean;
   configured: boolean;
   enabled: boolean;
+  /** The one chat that Solum answers in. */
+  chat?: { name: string; people: string[]; names: string[] };
+  /** Why the last check or answer failed. */
+  problem?: string;
+  /** When Solum last read the chat without a problem. */
+  checkedAt?: string;
   docsUrl: string;
-  requiredConfig: string[];
-  statusNote: string;
 }
 
 export interface AgentServiceInfo {
@@ -365,7 +371,7 @@ export interface SolumSettings {
   };
   connections: {
     mcpServerEnabled: boolean; mcpHttpEnabled: boolean; repriseCaptureEnabled: boolean;
-    captureIntervalSec: number; tailscaleBridgeEnabled: boolean; enabledChannels: string[];
+    captureIntervalSec: number; tailscaleBridgeEnabled: boolean;
   };
   scheduler: {
     /** Off pauses every job. Each one can still be run by hand. */
