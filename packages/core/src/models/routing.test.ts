@@ -8,7 +8,7 @@ import { OneDb } from "../db/oneDb.js";
 import { updateSettings } from "../settings/settings.js";
 import { EVERY_MODEL, Harness } from "./harness.js";
 import { answerChat, classifyTask, type ChatRequest } from "./routing.js";
-import { UsageLog } from "./usage.js";
+import { budgetStatus, UsageLog } from "./usage.js";
 
 let dir: string;
 let db: OneDb;
@@ -127,6 +127,30 @@ describe("Auto", () => {
       { model: "claude", reason: expect.stringContaining("budget") }, { model: "codex", reason: expect.stringContaining("budget") },
     ]);
     expect((await chat({}, new Date(2030, 1, 1, 1))).modelUsed).toBe("claude");
+  });
+
+  it("counts the budget from the user's reset day, and each local day by itself", async () => {
+    const log = new UsageLog(db);
+    const call = (at: Date, costUsd?: number, model = "claude") => log.record({
+      at: at.toISOString(), model, task: "chat", reason: "", status: "ok", inputTokens: 10, cachedInputTokens: 0, outputTokens: 1,
+      usageSource: "measured", ...(costUsd !== undefined && { costUsd }), durationMs: 1,
+    });
+    updateSettings(db, { models: { monthlyBudgetUsd: 10 }, usage: { resetDayOfMonth: 31, quotaWarningThresholdPct: 50 } });
+    call(new Date(2030, 0, 30, 23), 100);
+    call(new Date(2030, 0, 31, 0), 4);
+    expect(budgetStatus(db, new Date(2030, 1, 27, 12))).toEqual({
+      limitUsd: 10, spentUsd: 4, since: new Date(2030, 0, 31).toISOString(), resetsAt: new Date(2030, 1, 28).toISOString(),
+      warning: false, usedUp: false,
+    });
+    call(new Date(2030, 1, 27, 23, 59), 1);
+    call(new Date(2030, 1, 27, 23, 59), undefined, "codex");
+    expect(budgetStatus(db, new Date(2030, 1, 27, 23, 59))).toMatchObject({ spentUsd: 5, warning: true, usedUp: false });
+    // February ends before the 31st, and the reset is at midnight.
+    expect(budgetStatus(db, new Date(2030, 1, 28))).toMatchObject({ spentUsd: 0, resetsAt: new Date(2030, 2, 31).toISOString() });
+    expect(budgetStatus(db, new Date(2030, 0, 1))).toMatchObject({ since: new Date(2029, 11, 31).toISOString() });
+    expect(log.daily(new Date(2030, 0, 31)).map(({ date, model, calls, costUsd }) => [date, model, calls, costUsd])).toEqual([
+      ["2030-01-31", "claude", 1, 4], ["2030-02-27", "claude", 1, 1], ["2030-02-27", "codex", 1, undefined],
+    ]);
   });
 
   it("keeps an on-device message on this computer", async () => {

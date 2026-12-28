@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { OneDb } from "../db/oneDb.js";
+import { getSettings } from "../settings/settings.js";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS model_usage (
@@ -99,15 +100,25 @@ export class UsageLog {
   }
 
   totals(since: Date): ModelUsageTotal[] {
+    return this.sum("model", "calls DESC, model", since).map(({ day: _, ...total }) => total);
+  }
+
+  /** The same for each local day, oldest first. Days without a call are left out. */
+  daily(since: Date): (ModelUsageTotal & { date: string })[] {
+    return this.sum("day, model", "day, calls DESC, model", since).map(({ day, ...total }) => ({ date: day, ...total }));
+  }
+
+  private sum(group: string, order: string, since: Date) {
     return this.db.sqlite
       .prepare(
-        `SELECT model, COUNT(*) calls, SUM(status IN ('error', 'limit')) failures, SUM(input_tokens) input, SUM(cached_input_tokens) cached,
+        `SELECT model, date(at, 'localtime') day, COUNT(*) calls, SUM(status IN ('error', 'limit')) failures, SUM(input_tokens) input, SUM(cached_input_tokens) cached,
            SUM(output_tokens) output, SUM(usage_source = 'estimated') estimated, SUM(usage_source = 'unknown') unknown,
            SUM(cost_usd) cost
-         FROM model_usage WHERE at >= ? GROUP BY model ORDER BY calls DESC, model`,
+         FROM model_usage WHERE at >= ? GROUP BY ${group} ORDER BY ${order}`,
       )
       .all(since.toISOString())
       .map((row: Row) => ({
+        day: row.day as string,
         model: row.model as string,
         calls: row.calls as number,
         failures: row.failures as number,
@@ -126,4 +137,34 @@ export class UsageLog {
       .prepare("SELECT at, status FROM model_usage WHERE model = ? AND status IN ('ok', 'limit') ORDER BY rowid DESC LIMIT 1").get(model);
     return row && { at: row.at as string, status: row.status as ModelCall["status"] };
   }
+}
+
+export interface BudgetStatus {
+  /** 0 means that there is no limit. */
+  limitUsd: number;
+  /** What providers reported since `since`. A call without a reported cost is missing here. */
+  spentUsd: number;
+  since: string;
+  resetsAt: string;
+  /** The user's warning mark is reached. */
+  warning: boolean;
+  usedUp: boolean;
+}
+
+/** The budget runs from the user's reset day to the next one. A month that is too short resets on its last day. */
+export function budgetStatus(db: OneDb, now = new Date()): BudgetStatus {
+  const { models, usage } = getSettings(db);
+  const reset = (month: number) => {
+    const lastDay = new Date(now.getFullYear(), month + 1, 0).getDate();
+    return new Date(now.getFullYear(), month, Math.min(usage.resetDayOfMonth, lastDay));
+  };
+  const month = now.getMonth() - (now < reset(now.getMonth()) ? 1 : 0);
+  const since = reset(month);
+  const spentUsd = new UsageLog(db).totals(since).reduce((sum, { costUsd = 0 }) => sum + costUsd, 0);
+  const limitUsd = models.monthlyBudgetUsd;
+  return {
+    limitUsd, spentUsd, since: since.toISOString(), resetsAt: reset(month + 1).toISOString(),
+    warning: limitUsd > 0 && spentUsd >= (limitUsd * usage.quotaWarningThresholdPct) / 100,
+    usedUp: limitUsd > 0 && spentUsd >= limitUsd,
+  };
 }
