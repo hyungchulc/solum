@@ -351,17 +351,27 @@ function createRecord({ ctx, body }: RouteCall) {
   };
 }
 
-function updateRecord({ ctx, params, body }: RouteCall) {
+function recordPatch(body: Input): UpdateRecordInput {
   const date = (key: string) => (body[key] === null ? null : optDate(body, key));
-  const patch: UpdateRecordInput = {
+  return {
     ...recordFields(body),
     type: optEnum(body, "type", RECORD_TYPES),
-    title: body.title === undefined ? undefined : reqString(body, "title"),
+    title: optString(body, "title"),
     dueAt: date("dueAt"),
     startAt: date("startAt"),
     endAt: date("endAt"),
   };
-  return { record: found(ctx.db.updateRecord(params[0]!, patch, UI_ACTOR), "Record") };
+}
+
+/** `seen` holds what the changed fields were for the user. When one is something else by now, nothing is saved. */
+function updateRecord({ ctx, params, body }: RouteCall) {
+  const { seen, ...changes } = body;
+  if (changes.title !== undefined) reqString(changes, "title");
+  const patch = recordPatch(changes);
+  return {
+    record: found(seen === undefined ? ctx.db.updateRecord(params[0]!, patch, UI_ACTOR)
+      : ctx.db.updateRecordIf(params[0]!, recordPatch(asObject(seen, "seen")), patch, UI_ACTOR), "Record"),
+  };
 }
 
 function deleteRecord({ ctx, params }: RouteCall) {

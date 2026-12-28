@@ -308,6 +308,23 @@ function buildWhere(filter: ListRecordsFilter): { where: string; params: SQLInpu
   return { where: clauses.length ? `WHERE ${clauses.join(" AND ")}` : "", params };
 }
 
+/** The columns of the fields that are given, as they are stored. */
+function columnsOf(patch: UpdateRecordInput): [string, SQLInputValue][] {
+  const columns: [string, SQLInputValue | undefined][] = [
+    ["type", patch.type],
+    ["title", patch.title],
+    ["body", patch.body],
+    ["status", patch.status],
+    ["priority", patch.priority],
+    ["due_at", patch.dueAt],
+    ["start_at", patch.startAt],
+    ["end_at", patch.endAt],
+    ["tags", patch.tags && JSON.stringify(patch.tags)],
+    ["properties", patch.properties && JSON.stringify(patch.properties)],
+  ];
+  return columns.filter((entry): entry is [string, SQLInputValue] => entry[1] !== undefined);
+}
+
 function limitParam(limit: number | undefined): number {
   // SQLite treats a negative LIMIT as unlimited.
   return limit === undefined ? -1 : Math.max(0, Math.floor(limit));
@@ -408,30 +425,35 @@ export class OneDb {
     return this.hydrate(rows);
   }
 
+  /**
+   * Changes a record only when these fields still are what the caller has seen. Otherwise it fails, and nothing is written.
+   * For a form that was open while something else could change the record.
+   */
+  updateRecordIf(id: string, seen: UpdateRecordInput, patch: UpdateRecordInput, actor: string): OneDbRecord | null {
+    return this.transaction(() => {
+      const row = this.sqlite.prepare("SELECT * FROM records WHERE id = ?").get(id);
+      if (!row) return null;
+      if (columnsOf(seen).some(([name, value]) => row[name] !== value)) throw new Error("Stale record: it was changed elsewhere since it was opened. Nothing was saved.");
+      const set = columnsOf(patch);
+      noteEdit(this.sqlite, id, actor, set);
+      this.write(id, set);
+      return this.getRecord(id);
+    });
+  }
+
+  private write(id: string, set: [string, SQLInputValue][]): void {
+    const all: [string, SQLInputValue][] = [...set, ["updated_at", new Date().toISOString()]];
+    this.sqlite.prepare(`UPDATE records SET ${all.map(([name]) => `${name} = ?`).join(", ")} WHERE id = ?`).run(...all.map(([, value]) => value), id);
+  }
+
   /** With an `actor`, the history of the record keeps what it was like before. Solum's own upkeep, such as an import that goes on, names none. */
   updateRecord(id: string, patch: UpdateRecordInput, actor?: string): OneDbRecord | null {
-    const columns: [string, SQLInputValue | undefined][] = [
-      ["type", patch.type],
-      ["title", patch.title],
-      ["body", patch.body],
-      ["status", patch.status],
-      ["priority", patch.priority],
-      ["due_at", patch.dueAt],
-      ["start_at", patch.startAt],
-      ["end_at", patch.endAt],
-      ["tags", patch.tags && JSON.stringify(patch.tags)],
-      ["properties", patch.properties && JSON.stringify(patch.properties)],
-      ["updated_at", new Date().toISOString()],
-    ];
-    const set = columns.filter((entry): entry is [string, SQLInputValue] => entry[1] !== undefined);
-    const write = () => this.sqlite
-      .prepare(`UPDATE records SET ${set.map(([name]) => `${name} = ?`).join(", ")} WHERE id = ?`)
-      .run(...set.map(([, value]) => value), id);
-    if (actor === undefined) write();
+    const set = columnsOf(patch);
+    if (actor === undefined) this.write(id, set);
     else {
       this.transaction(() => {
         noteEdit(this.sqlite, id, actor, set);
-        write();
+        this.write(id, set);
       });
     }
     return this.getRecord(id);
