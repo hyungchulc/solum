@@ -742,7 +742,6 @@ export const en = {
   "Preview": "Preview",
   "Previous day": "Previous day",
   "Recent daily notes": "Recent daily notes",
-  "Save": "Save",
   "Sent to the approval queue. {path} changes after you approve it.": "Sent to the approval queue. {path} changes after you approve it.",
   "This memory does not list its pages, so backlinks are not available.": "This memory does not list its pages, so backlinks are not available.",
   "This memory does not list its pages. Open a page from search.": "This memory does not list its pages. Open a page from search.",

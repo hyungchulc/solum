@@ -744,7 +744,6 @@ export const ko = {
   "Preview": "미리보기",
   "Previous day": "이전 날",
   "Recent daily notes": "최근 데일리 노트",
-  "Save": "저장",
   "Sent to the approval queue. {path} changes after you approve it.": "승인 대기열로 보냈습니다. 승인하면 {path}이(가) 바뀝니다.",
   "This memory does not list its pages, so backlinks are not available.": "이 메모리는 페이지 목록을 주지 않아 백링크를 볼 수 없습니다.",
   "This memory does not list its pages. Open a page from search.": "이 메모리는 페이지 목록을 주지 않습니다. 검색에서 페이지를 여세요.",
