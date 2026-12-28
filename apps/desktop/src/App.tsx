@@ -1,5 +1,5 @@
 import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { BarChart3, CalendarClock, Database, House, LoaderCircle, PanelLeft, PanelRight, Pin, Plug, RefreshCw, ScrollText, Search, Settings2, ShieldCheck, Trees } from 'lucide-react'
+import { BarChart3, CalendarClock, Database, House, LoaderCircle, PanelLeft, PanelRight, Pin, Plug, RefreshCw, ScrollText, Search, Settings2, Sparkles, ShieldCheck, Trees } from 'lucide-react'
 import { api, endpoint, type Bootstrap, type SolumSettings, type SettingsSection } from './api'
 import { accentColors, useTheme } from './theme'
 import { Disclosure, Mark, MetricWidget, SegmentedControl, StatusDot, errorMessage, memoryNames } from './components/ui'
@@ -15,6 +15,8 @@ import { NoticeCenter } from './components/NoticeCenter'
 import { OnboardingModal } from './components/OnboardingModal'
 import { SettingsModal, settingsTabFromUrl, syncSettingsPresentation } from './components/SettingsModal'
 import { formatCurrency, useI18n, type MessageKey } from './i18n'
+import { MeetingAssistant, matchesAssistantShortcut, shortcutLabel as assistantShortcutLabel } from './components/MeetingAssistant'
+import { DEFAULT_ASSISTANT_PREFS, type AssistantPrefs } from '../../../packages/core/src/assistant/meetingAssistant'
 
 const UsageView = lazy(() => import('./components/UsageView').then(module => ({ default: module.UsageView })))
 
@@ -58,6 +60,27 @@ export default function App() {
   const settingsRef = useRef<SolumSettings | undefined>(undefined)
   const workspace = useRef('')
   const macOverlay = /Mac/.test(navigator.platform) && '__TAURI_INTERNALS__' in window
+  const [assistantOpen,setAssistantOpen] = useState(false)
+  const [assistantPrefs,setAssistantPrefs] = useState<AssistantPrefs>(DEFAULT_ASSISTANT_PREFS)
+  const assistantShortcut = useRef(assistantPrefs.shortcut)
+  assistantShortcut.current = assistantPrefs.shortcut
+  useEffect(()=>{
+    api.assistantPrefs().then(({prefs})=>setAssistantPrefs(prefs)).catch(()=>{})
+  },[])
+  useEffect(()=>{
+    const onKey = (event:KeyboardEvent) => {
+      if (!matchesAssistantShortcut(event, assistantShortcut.current)) return
+      event.preventDefault()
+      setAssistantOpen(value=>!value)
+    }
+    window.addEventListener('keydown',onKey)
+    return ()=>window.removeEventListener('keydown',onKey)
+  },[])
+  const saveAssistantPrefs = useCallback(async (patch:Partial<AssistantPrefs>) => {
+    setAssistantPrefs(now=>({...now,...patch}))
+    try { setAssistantPrefs((await api.saveAssistantPrefs(patch)).prefs) }
+    catch { api.assistantPrefs().then(({prefs})=>setAssistantPrefs(prefs)).catch(()=>{}) }
+  },[])
   const openInspector = useCallback(()=>setInspectorOpen(true),[])
 
   const refresh = useCallback(async () => {
@@ -210,6 +233,7 @@ export default function App() {
         <div className="toolbar-heading" data-tauri-drag-region><h1 data-tauri-drag-region>{t(page)}</h1><span data-tauri-drag-region>{t(current.subtitle)}</span></div>
         <div className="toolbar-actions">
           <NoticeCenter key={data.workspaceDir} fresh={data} popups={data.settings.general.noticePopups} memory={data.activeMemorySystem} go={next=>{setPage(next);void refresh()}}/>
+          <button className="icon" aria-label={t('Meeting assistant')} aria-pressed={assistantOpen} title={t('Meeting assistant')+(assistantPrefs.shortcut?' ('+assistantShortcutLabel(assistantPrefs.shortcut)+')':'')} onClick={()=>setAssistantOpen(value=>!value)}><Sparkles/></button>
           <button className="icon" aria-label={t('Settings')} title={t('Settings')+' (⌘,)'} onClick={()=>setSettingsTab('general')}><Settings2/></button>
           <button className="icon" aria-label={t('Refresh workspace')} title={t('Refresh workspace')} disabled={refreshing} onClick={refresh}><RefreshCw className={refreshing?'animate-spin':''}/></button>
           <span className="toolbar-divider"/>
@@ -240,6 +264,7 @@ export default function App() {
         </aside>
       </div>
     </div>
+    <MeetingAssistant open={assistantOpen} close={()=>setAssistantOpen(false)} prefs={assistantPrefs} savePrefs={saveAssistantPrefs}/>
     {settingsTab && <SettingsModal data={data} initialTab={settingsTab} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh}/>}
     {setup && <OnboardingModal {...props} defaultModel={defaultModel} close={()=>setSetup(false)}/>}
   </div>

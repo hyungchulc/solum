@@ -1,3 +1,4 @@
+import type { AssistantLine, AssistantPrefs } from '../../../packages/core/src/assistant/meetingAssistant'
 import type {
   AgentServiceInfo, AttachmentMeta, ChannelAdapterInfo, ExclusionRules, ExecutionGateDecision,
   LiveDashboardSpec, MemoryAdapterStatus, MemoryProposal, MemorySearchHit, MemorySystemKind, MemoryTimelineEntry,
@@ -114,6 +115,10 @@ export const api = {
   usage: (signal?: AbortSignal) => request<UsageReport>('usage', 'GET', undefined, signal),
   signIn: (model: string) => request<SignInCheck>('models/'+id(model)+'/sign-in','GET',undefined,undefined,ASKED),
   checkMcp: (endpoint: string) => post<{check: McpServerCheck}>('agents/check', {endpoint}),
+  assistantPrefs: () => request<{prefs: AssistantPrefs}>('assistant/prefs'),
+  saveAssistantPrefs: (patch: Partial<AssistantPrefs>) => request<{prefs: AssistantPrefs}>('assistant/prefs', 'PUT', patch),
+  answerMeetingTurn: (body: { lines: AssistantLine[]; answeredIds: string[]; earlierAnswers?: string[]; sourceApp?: string; language?: 'en' | 'ko' }) =>
+    post<{ answer: string; answeredIds: string[]; withheldIds: string[]; modelUsed: string; onDevice: boolean }>('assistant/answer', body),
   updateSettings: (patch: SettingsPatch) => request<{settings: SolumSettings}>('settings', 'PATCH', patch),
   resetSettings: (section?: SettingsSection) => post<{settings: SolumSettings}>('settings/reset', section ? {section} : {}),
   bootstrap: () => request<Bootstrap>('bootstrap','GET',undefined,AbortSignal.timeout(12000)),
