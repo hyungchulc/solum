@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -121,7 +121,10 @@ export async function applyRestore(workspaceDir: string): Promise<RestoreStatus 
       }
     } catch (error) {
       for (const item of ITEMS) if (existsSync(at(aside, item)) && !existsSync(at(workspaceDir, item))) renameSync(at(aside, item), at(workspaceDir, item));
-      rmSync(aside, { recursive: true, force: true });
+      try {
+        // Only when it is empty. Anything still in it has no other copy.
+        rmdirSync(aside);
+      } catch { /* It stays, or it was never made. */ }
       writeState(workspaceDir, { ...state, step: "ready", problem: (error as Error).message });
       return restoreStatus(workspaceDir);
     }
