@@ -1,13 +1,15 @@
 import { useState, type DragEvent } from 'react'
-import { ArrowDown, ArrowUp, ArrowUpDown, CalendarDays, ChevronLeft, ChevronRight, Columns3, LayoutDashboard, Paperclip, Plus, Search, Table2, Trash2 } from 'lucide-react'
-import { api, type OneDbRecord, type RecordStatus, type RecordType } from '../api'
-import { colors, dateOf, dayKey, EmptyState, Modal, SegmentedControl, shortDate, statuses, useAction, type ViewProps } from './ui'
+import { ArrowDown, ArrowUp, ArrowUpDown, CalendarDays, ChevronLeft, ChevronRight, Columns3, LayoutDashboard, Paperclip, Plus, Search, Star, Table2 } from 'lucide-react'
+import { api, type OneDbRecord, type RecordStatus } from '../api'
+import { useI18n } from '../i18n'
+import { colors, dateOf, dayKey, EmptyState, SegmentedControl, shortDate, statuses, useAction, type ViewProps } from './ui'
+import { RecordForm, types } from './RecordForm'
+import { BookmarkButton } from './BookmarkButton'
 import { useUploads } from './uploads'
 import { DashboardPicker } from './Dashboard'
 
 const modes={Table:Table2,Board:Columns3,Calendar:CalendarDays,Dashboard:LayoutDashboard}
 type Mode=keyof typeof modes
-const types:RecordType[]=['task','event','project','note','artifact','capture','dashboard']
 const columns:RecordStatus[]=['inbox','todo','in_progress','done']
 const fields={title:'Title',type:'Type',status:'Status',priority:'Priority',dueAt:'Due date',tags:'Tags',attachments:'Files'}
 type Field=keyof typeof fields
@@ -17,54 +19,6 @@ function sortValue(record:OneDbRecord,key:Field){
   if(key==='priority') return ['low','medium','high'].indexOf(record.priority)
   if(key==='dueAt') return record.dueAt||record.startAt||''
   return String(record[key])
-}
-
-function RecordForm({record,close,refresh}:{record?:OneDbRecord;close:()=>void;refresh:ViewProps['refresh']}) {
-  const [type,setType]=useState<RecordType>(record?.type??'task')
-  const [deleting,setDeleting]=useState(false)
-  const {run,busy,error}=useAction(refresh)
-  const initial=record?.type==='event'?record.startAt:record?.dueAt
-  const initialDay=initial?dayKey(dateOf(initial)):''
-  async function save(form:FormData) {
-    const value=(key:string)=>String(form.get(key)??'').trim()
-    const title=value('title')
-    if(!title) return
-    const common={title,type,body:value('body'),priority:value('priority') as OneDbRecord['priority'],
-      status:value('status') as RecordStatus,tags:[...new Set(value('tags').split(',').map(t=>t.trim()).filter(Boolean))]}
-    const day=value('day')
-    const date=day===initialDay?initial:day||undefined
-    const isEvent=type==='event'
-    const ok=await run('save',()=>record?api.update(record.id,{
-      ...common,
-      ...(day!==initialDay || isEvent!==(record.type==='event') ? isEvent
-        ? {startAt:date??null,endAt:null,dueAt:null}
-        : {dueAt:date??null,...(record.type==='event'&&{startAt:null,endAt:null})} : {})
-    }):api.create({...common,provenance:'user_direct',...(isEvent?{startAt:date}:{dueAt:date})}))
-    if(ok) close()
-  }
-  return <Modal title={deleting?'Delete record?':record?'Edit record':'New Record'} close={close} busy={!!busy}>
-    {deleting&&record?<div className="space-y-5"><p>Delete “{record.title}” and its attachments permanently?</p>
-      <div className="actions"><button className="btn" disabled={!!busy} onClick={()=>setDeleting(false)}>Cancel</button>
-        <button className="btn text-destructive" disabled={!!busy} onClick={async()=>{if(await run('delete',()=>api.remove(record.id))) close()}}>Delete record</button></div>
-    </div>:<form className="space-y-4" onSubmit={e=>{e.preventDefault();void save(new FormData(e.currentTarget))}}>
-      <label>Title<input autoFocus required pattern=".*\S.*" className="field" name="title" defaultValue={record?.title} placeholder="Record title"/></label>
-      <div className="grid grid-cols-2 gap-4">
-        <label>Type<select className="field capitalize" value={type} onChange={e=>setType(e.target.value as RecordType)}>{types.map(t=><option key={t}>{t}</option>)}</select></label>
-        <label>Status<select className="field" name="status" defaultValue={record?.status}>{Object.entries(statuses).map(([s,text])=><option key={s} value={s}>{text}</option>)}</select></label>
-        <label>Priority<select className="field capitalize" name="priority" defaultValue={record?.priority??'medium'}>{['low','medium','high'].map(p=><option key={p}>{p}</option>)}</select></label>
-        <label>{type==='event'?'Event date':'Due date'}<input type="date" className="field" name="day" defaultValue={initialDay}/></label>
-      </div>
-      <label>Tags<input className="field" name="tags" placeholder="Separate with commas" defaultValue={record?.tags.join(', ')}/></label>
-      <label>Notes<textarea className="field" rows={3} name="body" defaultValue={record?.body}/></label>
-      {record?.attachments.map(a=><p key={a.id} className="muted break-all">{a.name}</p>)}
-      <div className="actions">
-        {record&&<button type="button" className="icon mr-auto" aria-label="Delete record" onClick={()=>setDeleting(true)}><Trash2/></button>}
-        <button type="button" className="btn" onClick={close} disabled={!!busy}>Cancel</button>
-        <button className="btn primary" disabled={!!busy}>{record?'Save changes':'Create record'}</button>
-      </div>
-    </form>}
-    {error&&<p role="alert">{error}</p>}
-  </Modal>
 }
 
 function Calendar({records,edit,drop}:{records:OneDbRecord[];edit:(record:OneDbRecord)=>void;drop:ReturnType<typeof useUploads>['dropProps']}) {
@@ -107,16 +61,18 @@ function Calendar({records,edit,drop}:{records:OneDbRecord[];edit:(record:OneDbR
 }
 
 export function OneDbView({data,refresh}:ViewProps) {
+  const {t}=useI18n()
   const [mode,setMode]=useState<Mode>('Table')
   const [query,setQuery]=useState('')
   const [filter,setFilter]=useState('all')
+  const [bookmarked,setBookmarked]=useState(false)
   const [uploadRecord,setUploadRecord]=useState('')
   const uploadTarget=data.records.some(record=>record.id===uploadRecord)?uploadRecord:''
   const [editing,setEditing]=useState<OneDbRecord|'new'>()
   const [sort,setSort]=useState<{field:Field;direction:number}>()
   const {busy,error,run}=useAction(refresh)
   const uploads=useUploads(undefined,refresh)
-  const filtered=data.records.filter(record=>(filter==='all'||record.type===filter)&&[record.title,record.body,...record.tags].join(' ').toLowerCase().includes(query.toLowerCase().trim()))
+  const filtered=data.records.filter(record=>(filter==='all'||record.type===filter)&&(!bookmarked||record.bookmarkedAt)&&[record.title,record.body,...record.tags].join(' ').toLowerCase().includes(query.toLowerCase().trim()))
   const records=sort?[...filtered].sort((a,b)=>String(sortValue(a,sort.field)).localeCompare(String(sortValue(b,sort.field)),undefined,{numeric:true})*sort.direction):filtered
   const move=(record:OneDbRecord,status:RecordStatus)=>run(record.id,()=>api.update(record.id,{status}))
   return <>
@@ -136,6 +92,7 @@ export function OneDbView({data,refresh}:ViewProps) {
         <select className="field !w-auto" aria-label="Filter record type" value={filter} onChange={e=>setFilter(e.target.value)}>
           <option value="all">All types</option>{types.map(type=><option key={type} value={type}>{type[0].toUpperCase()+type.slice(1)}</option>)}
         </select>
+        <button className="btn" aria-pressed={bookmarked} onClick={()=>setBookmarked(!bookmarked)}><Star fill={bookmarked?'currentColor':'none'}/>{t('Bookmarks')}</button>
       </div>}
       <div className="upload-bar" {...(uploadTarget?uploads.dropProps(uploadTarget):{onDragOver:(e:DragEvent)=>e.preventDefault(),onDrop:(e:DragEvent)=>e.preventDefault()})}>
         <Paperclip/><span>{uploads.pending?'Uploading…':'Attach files or folders'}</span>
@@ -154,7 +111,7 @@ export function OneDbView({data,refresh}:ViewProps) {
           return <th key={field}><button className="flex items-center gap-1" onClick={()=>setSort({field,direction:selected?-sort.direction:1})}>{fields[field]}<Icon size={13}/></button></th>
         })}
       </tr></thead><tbody>{records.map(r=><tr key={r.id} {...uploads.dropProps(r.id)}>
-        <td><button className="text-left font-medium hover:text-accent min-w-40 break-words" onClick={()=>setEditing(r)}>{r.title}</button></td>
+        <td><div className="flex items-center gap-1"><BookmarkButton record={r} busy={!!busy} run={run}/><button className="text-left font-medium hover:text-accent min-w-40 break-words" onClick={()=>setEditing(r)}>{r.title}</button></div></td>
         <td><span className="chip capitalize">{r.type}</span></td>
         <td><button className="chip hover:ring-1 ring-accent" disabled={!!busy} title="Cycle status" onClick={()=>move(r,columns[(columns.indexOf(r.status)+1)%columns.length])}>
           <span className="size-2 rounded-full" style={{background:colors[r.status]}}/>{statuses[r.status]}</button></td>
@@ -162,7 +119,7 @@ export function OneDbView({data,refresh}:ViewProps) {
         <td className="muted">{r.tags.join(', ')||'—'}</td>
         <td><label className="inline-flex items-center gap-1 cursor-pointer hover:text-accent" title="Attach files"><Paperclip size={15}/>{r.attachments.length}
           <input type="file" aria-label={'Attach files to '+r.title} multiple className="sr-only" disabled={!!uploads.pending} onChange={e=>{void uploads.add(Array.from(e.target.files??[]),r.id);e.target.value=''}}/></label></td>
-      </tr>)}</tbody></table>{!records.length&&<EmptyState icon={<Table2/>} title={query||filter!=='all'?'No matching records':'A place for everything'} description={query||filter!=='all'?'Try a different search or filter.':'Add a task, note, or project to get started.'} action={<button className="btn primary" onClick={()=>setEditing('new')}>New Record</button>}/>}</div>}
+      </tr>)}</tbody></table>{!records.length&&<EmptyState icon={<Table2/>} title={query||filter!=='all'||bookmarked?'No matching records':'A place for everything'} description={query||filter!=='all'||bookmarked?'Try a different search or filter.':'Add a task, note, or project to get started.'} action={<button className="btn primary" onClick={()=>setEditing('new')}>New Record</button>}/>}</div>}
       {mode==='Calendar'&&<Calendar records={records} edit={setEditing} drop={uploads.dropProps}/>}
       {mode==='Board'&&<div className="grid grid-cols-2 xl:grid-cols-4 gap-4 items-start">{columns.map((status,i)=>{
         const items=records.filter(r=>r.status===status)

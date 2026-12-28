@@ -1,5 +1,9 @@
-import { Moon, Play, SearchCheck, MessageSquareText, TriangleAlert } from 'lucide-react'
+import { useState } from 'react'
+import { Moon, Play, Pencil, SearchCheck, MessageSquareText, TriangleAlert } from 'lucide-react'
 import { api, type SchedulerJob, type SchedulerRunRecord } from '../api'
+import { useI18n } from '../i18n'
+import { describeSchedule } from '../schedule'
+import { ScheduleForm } from './ScheduleForm'
 import { Disclosure, EmptyState, MetricWidget, StatusDot, StatusPill, stamp, Toggle, useAction, type ViewProps } from './ui'
 
 const highlights = [
@@ -22,7 +26,9 @@ function metric(run:SchedulerRunRecord|undefined,key:string) {
 
 export function SchedulerView({data,refresh}:ViewProps) {
   const {jobs,runs,nextRuns,overlaps} = data
-  const {busy,error,run} = useAction(refresh)
+  const {t,locale} = useI18n()
+  const {busy,error,run,clear} = useAction(refresh)
+  const [editing,setEditing] = useState<SchedulerJob>()
   const latestEval = runs.find(item=>jobs.some(job=>job.id===item.jobId&&(job.type==='retrieval_eval'||job.type==='answer_eval')))
   const evalKey = latestEval?.metrics.groundedPct!==undefined?'groundedPct':'top1Pct'
 
@@ -37,7 +43,7 @@ export function SchedulerView({data,refresh}:ViewProps) {
   return <>
     <div className="page">
       {!data.settings.scheduler.enabled && <p className="warning rounded-lg p-3">The scheduler is paused in Settings. Jobs run only when you start them.</p>}
-      {error && <p role="alert">{error}</p>}
+      {error && !editing && <p role="alert">{error}</p>}
       <div className="metric-grid">
         <MetricWidget label="Active jobs" value={jobs.filter(job=>job.enabled).length} tone="success" hint="Enabled routines"/>
         <MetricWidget label="Last eval score" value={metric(latestEval,evalKey)} hint={latestEval?.jobName??'No evaluations yet'}/>
@@ -73,7 +79,7 @@ export function SchedulerView({data,refresh}:ViewProps) {
       <section className="space-y-3">
         <h2>All jobs <span className="chip">{jobs.length}</span></h2>
         {overlaps.map(o=><p key={o.schedule} className="warning flex gap-2 items-center rounded-lg p-3">
-          <TriangleAlert/>Schedule overlap at {o.schedule} · {o.jobIds.map(id=>jobs.find(j=>j.id===id)?.name??id).join(', ')}
+          <TriangleAlert/>Schedule overlap at {describeSchedule(o.schedule,locale,t)} · {o.jobIds.map(id=>jobs.find(j=>j.id===id)?.name??id).join(', ')}
         </p>)}
         <div className="table-wrap"><table>
           <thead><tr><th>Job</th><th>Single owner</th><th>Schedule</th><th>Next run</th><th>Enabled</th><th>Manual run</th></tr></thead>
@@ -81,7 +87,8 @@ export function SchedulerView({data,refresh}:ViewProps) {
             <td className="min-w-44"><span className="flex items-center gap-2"><StatusDot label={job.lastStatus==='error'?'Last run failed':job.enabled?'On':'Off'} tone={job.lastStatus==='error'?'destructive':job.enabled?'success':'neutral'}/><strong className="font-medium">{job.name}</strong></span><p className="muted">{job.description}</p>
               {job.lastStatus==='error' && <p role="alert">Last run failed. {job.lastSummary}</p>}</td>
             <td><span className="chip">{owners[job.owner]}</span></td>
-            <td>{job.schedule==='@memory-change' ? 'When memory changes' : <code className="whitespace-nowrap">{job.schedule}</code>}</td>
+            <td><span className="flex items-center gap-1"><span title={job.schedule}>{describeSchedule(job.schedule,locale,t)}</span>
+              {job.owner==='solum_daemon' && <button className="icon" aria-label={t('Change the schedule of {job}',{job:job.name})} disabled={!!busy} onClick={()=>{clear();setEditing(job)}}><Pencil/></button>}</span></td>
             <td className="whitespace-nowrap">{nextRuns[job.id] ? stamp(nextRuns[job.id]) : '—'}</td>
             <td><Toggle label={'Enable '+job.name} checked={job.enabled} disabled={!!busy||job.owner==='disabled'}
               onChange={enabled=>run('toggle/'+job.id,()=>api.toggleJob(job.id,enabled))}/></td>
@@ -100,5 +107,7 @@ export function SchedulerView({data,refresh}:ViewProps) {
         </table> : <p className="empty">Run a job to see its results here.</p>}</div>
       </Disclosure>
     </div>
+    {editing && <ScheduleForm job={editing} timeZone={data.schedulerTimeZone} busy={!!busy} error={error} close={()=>{clear();setEditing(undefined)}}
+      save={async schedule=>{if (await run('schedule/'+editing.id,()=>api.schedule(editing.id,schedule))) setEditing(undefined)}}/>}
   </>
 }

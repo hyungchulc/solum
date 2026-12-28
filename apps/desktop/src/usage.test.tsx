@@ -155,7 +155,7 @@ describe('compact usage and chat routing',()=>{
     fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:'Hello'}})
     fireEvent.click(screen.getByRole('button',{name:'Send message'}))
     expect(await screen.findByText('First available in your list for chat.')).toBeTruthy()
-    expect(api.chat).toHaveBeenCalledWith('Hello',undefined,[])
+    expect(api.chat).toHaveBeenCalledWith('Hello',undefined,[],false)
     fireEvent.change(picker,{target:{value:'claude'}});expect(select).toHaveBeenCalledWith('claude')
   })
 })

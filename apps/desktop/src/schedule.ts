@@ -1,0 +1,48 @@
+import type { MessageKey, SupportedLocale } from './i18n'
+
+export const ON_MEMORY_CHANGE = '@memory-change'
+export type Every = 'hour' | 'day' | 'week' | 'change' | 'custom'
+export interface Choice {
+  every: Every
+  /** HH:MM */
+  time: string
+  /** 0 is Sunday. */
+  weekday: string
+  cron: string
+}
+
+const two = (value: string | number) => String(value).padStart(2, '0')
+
+/** Reads the schedules that the form can write. Any other stays as it is, as a custom one. */
+export function readSchedule(schedule: string): Choice {
+  const base = { time: '09:00', weekday: '1', cron: schedule }
+  if (schedule === ON_MEMORY_CHANGE) return { ...base, cron: '0 9 * * *', every: 'change' }
+  const [, minute, hour, weekday] = /^(\d{1,2}) (\d{1,2}|\*) \* \* ([0-7]|\*)$/.exec(schedule.trim()) ?? []
+  const custom = minute === undefined || Number(minute) > 59 || (hour === '*' ? weekday !== '*' : Number(hour) > 23)
+  if (custom) return { ...base, every: 'custom' }
+  if (hour === '*') return { ...base, every: 'hour', time: '09:' + two(minute) }
+  const time = two(hour) + ':' + two(minute)
+  return weekday === '*' ? { ...base, every: 'day', time } : { ...base, every: 'week', time, weekday: String(Number(weekday) % 7) }
+}
+
+export function writeSchedule({ every, time, weekday, cron }: Choice): string {
+  if (every === 'custom') return cron.trim()
+  if (every === 'change') return ON_MEMORY_CHANGE
+  const [hour, minute] = time.split(':').map(Number)
+  return [minute, every === 'hour' ? '*' : hour, '*', '*', every === 'week' ? weekday : '*'].join(' ')
+}
+
+const tag = (locale: SupportedLocale) => locale === 'ko' ? 'ko-KR' : 'en-US'
+/** The first day of 2023 was a Sunday. */
+export const weekdayName = (locale: SupportedLocale, weekday: string) => new Date(2023, 0, 1 + Number(weekday)).toLocaleDateString(tag(locale), { weekday: 'long' })
+
+/** In words, or the cron schedule itself when there are none for it. */
+export function describeSchedule(schedule: string, locale: SupportedLocale, t: (key: MessageKey, params?: Record<string, string | number>) => string): string {
+  const { every, time, weekday } = readSchedule(schedule)
+  if (every === 'custom') return schedule
+  if (every === 'change') return t('When memory changes')
+  const [hour, minute] = time.split(':').map(Number)
+  if (every === 'hour') return t('Every hour at :{minute}', { minute: two(minute) })
+  const at = new Date(2023, 0, 1, hour, minute).toLocaleTimeString(tag(locale), { hour: 'numeric', minute: '2-digit' })
+  return every === 'day' ? t('Every day at {time}', { time: at }) : t('Every {day} at {time}', { day: weekdayName(locale, weekday), time: at })
+}

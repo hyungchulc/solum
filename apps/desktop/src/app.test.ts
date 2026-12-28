@@ -288,7 +288,7 @@ describe('desktop workflow preservation', () => {
     expect((screen.getByRole('textbox', { name: 'Message Solum' }) as HTMLTextAreaElement).value).toBe('Remember this idea')
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
     await screen.findByRole('alert')
-    expect(chat).toHaveBeenCalledWith('Remember this idea', undefined, [])
+    expect(chat).toHaveBeenCalledWith('Remember this idea', undefined, [], false)
     expect((screen.getByRole('textbox', { name: 'Message Solum' }) as HTMLTextAreaElement).value).toBe('Remember this idea')
   })
 
@@ -320,7 +320,7 @@ describe('desktop workflow preservation', () => {
     expect(upload).toHaveBeenCalledWith(expect.objectContaining({ name: 'notes.txt', contentBase64: 'aGVsbG8=' }), undefined)
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Read this' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
-    await waitFor(() => expect(chat).toHaveBeenCalledWith('Read this', undefined, ['file-1']))
+    await waitFor(() => expect(chat).toHaveBeenCalledWith('Read this', undefined, ['file-1'], false))
   })
 
   it('filters records and opens a working edit sheet', async () => {
