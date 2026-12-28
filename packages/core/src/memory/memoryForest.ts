@@ -1,11 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
+import { rankPages, type SearchablePage } from "./ranking.js";
 import { assertExecutionAllowed } from "../security/provenanceGate.js";
 import type {
   ExecutionGateDecision, MemoryAdapter, MemoryAdapterStatus, MemoryApproval, MemoryExportEntry, MemoryLayer,
   MemoryProposal, MemorySearchHit, MemorySystemKind, MemoryTimelineEntry, ProvenanceTag,
 } from "../types.js";
+
+const READ_AT_ONCE = 32;
 
 export const folders = {
   xltm: "01-xltm", ltm: "02-ltm", mtm: "03-mtm", stm: "04-stm", daily: "05-daily",
@@ -182,37 +185,21 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   }
 
   async search(query: string, options: { limit?: number; layer?: MemoryLayer } = {}): Promise<MemorySearchHit[]> {
-    const tokens = [...new Set(query.toLowerCase().match(/[\p{L}\p{N}]+/gu))];
-    const hits: MemorySearchHit[] = [];
-    if (!tokens.length) return hits;
-    const score = (value: string) => {
-      const lower = value.toLowerCase();
-      return tokens.filter(token => lower.includes(token)).length;
-    };
-    for (const path of await this.pages()) {
-      const layer = this.checkPage(path);
-      if (options.layer && layer !== options.layer) continue;
-      const content = await this.load(path);
-      if (content === null) continue;
-      const title = titleOf(path, content);
-      const lines = content.split(/\r?\n/);
-      let best = 0, line = 0;
-      for (const [i, value] of lines.entries()) {
-        const weight = score(value);
-        if (weight > best) {
-          best = weight;
-          line = i;
-        }
+    const paths = (await this.pages()).filter((path) => !options.layer || this.checkPage(path) === options.layer);
+    const pages: (SearchablePage & { layer: MemoryLayer })[] = [];
+    for (let i = 0; i < paths.length; i += READ_AT_ONCE) {
+      const batch = paths.slice(i, i + READ_AT_ONCE);
+      for (const [j, content] of (await Promise.all(batch.map((path) => this.load(path)))).entries()) {
+        const path = batch[j]!;
+        if (content !== null) pages.push({ path, layer: this.checkPage(path), content, title: titleOf(path, content) });
       }
-      const weight = best * 4 + score(title) * 2 + score(path);
-      if (!weight) continue;
-      const value = lines[line].trim();
-      const start = Math.max(0, value.toLowerCase().search(new RegExp(tokens.join("|"), "u")) - 80);
-      hits.push({ path, title, layer, line: line + 1, excerpt: value.slice(start, start + 280),
-        score: weight, system: this.kind });
     }
-    return hits.sort((a, b) => b.score - a.score || a.path.localeCompare(b.path))
-      .slice(0, Math.max(0, options.limit ?? 20));
+    return rankPages(query, pages, Math.max(0, options.limit ?? 20)).map(({ page, score, line, at }) => {
+      const text = page.content.normalize("NFC").split(/\r?\n/)[line]!;
+      const start = Math.max(0, at - 80);
+      return { path: page.path, title: page.title, layer: page.layer, line: line + 1,
+        excerpt: text.slice(start, start + 280).trim(), score, system: this.kind };
+    });
   }
 
   async timeline(options: Parameters<MemoryAdapter["timeline"]>[0] = {}): Promise<MemoryTimelineEntry[]> {

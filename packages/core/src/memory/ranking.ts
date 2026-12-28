@@ -1,0 +1,125 @@
+export interface SearchablePage {
+  path: string;
+  title: string;
+  content: string;
+}
+
+export interface RankedPage<P> {
+  page: P;
+  score: number;
+  /** The line that says most about the query, counted from 0. */
+  line: number;
+  /** Where the first match starts in that line. */
+  at: number;
+}
+
+const RUNS = /[\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー]+|(?:(?![\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])[\p{L}\p{N}])+/gu;
+const SPACELESS = /^[\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+
+/**
+ * Words, except that Korean, Chinese and Japanese text becomes overlapping pairs of characters. Korean attaches
+ * particles to words (회의, 회의는, 회의에서) and the other two leave out spaces, so whole words would rarely match.
+ */
+function* terms(text: string): Generator<{ term: string; at: number }> {
+  for (const { 0: run, index } of text.normalize("NFC").toLowerCase().matchAll(RUNS)) {
+    const chars = SPACELESS.test(run) ? [...run] : [];
+    if (chars.length < 2) {
+      yield { term: run, at: index };
+      continue;
+    }
+    for (let i = 0; i + 1 < chars.length; i++) yield { term: chars[i]! + chars[i + 1]!, at: index + i };
+  }
+}
+
+/** Words that shape a question but say nothing about its subject. In a small memory they are too rare to rank low by themselves. */
+const FILLER = new Set((
+  "a about an and are as at be been but by can could did do does for from had has have how i in into is it its know me my of on or our " +
+  "please should show so tell than that the their them there these they this those to us was we were what when where which who whom whose why " +
+  "will with would you your 가장 그 그리고 누가 누구 대해 뭐 뭐가 뭐야 무슨 무엇 알려줘 어디 어디서 어떤 어떻게 언제 왜 이 있어 저 좀 찾아줘 해줘"
+).split(" "));
+
+/** The words of a query that name its subject, or all of them when there are no others. */
+function subject(query: string): string {
+  const words = query.normalize("NFC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  const telling = words.filter((word) => !FILLER.has(word));
+  return (telling.length ? telling : words).join(" ");
+}
+
+/** A word also counts, for less, where it begins a longer one: "plan" finds "planning". */
+function strength(query: string, term: string): number {
+  if (term === query) return 1;
+  return (query.length >= 3 || SPACELESS.test(query)) && term.startsWith(query) ? 0.5 : 0;
+}
+
+// The usual BM25 constants: how fast repeats stop counting, and how much long pages are held back.
+const K1 = 1.2;
+const B = 0.75;
+const TITLE_WEIGHT = 3;
+
+/** Ranks pages by BM25, so a rare word counts for more than a common one. Pages without a match are left out. */
+export function rankPages<P extends SearchablePage>(query: string, pages: readonly P[], limit = Infinity): RankedPage<P>[] {
+  const wanted = [...new Set([...terms(subject(query))].map(({ term }) => term))];
+  if (!wanted.length || !pages.length) return [];
+
+  // The same words come back on every page, so each one is compared with the query once.
+  const known = new Map<string, number[] | null>();
+  const matches = (term: string) => {
+    let found = known.get(term);
+    if (found === undefined) {
+      const strengths = wanted.map((word) => strength(word, term));
+      found = strengths.some(Boolean) ? strengths : null;
+      known.set(term, found);
+    }
+    return found;
+  };
+
+  const indexed = pages.map((page) => {
+    const counts = wanted.map(() => 0);
+    let length = 0;
+    const count = (text: string, weight: number) => {
+      for (const { term } of terms(text)) {
+        length += weight;
+        matches(term)?.forEach((value, i) => { counts[i]! += weight * value; });
+      }
+    };
+    count(page.content, 1);
+    count(page.title, TITLE_WEIGHT);
+    count(page.path, 1);
+    return { page, counts, length };
+  });
+
+  const averageLength = indexed.reduce((sum, { length }) => sum + length, 0) / indexed.length;
+  const rarity = wanted.map((_, i) => {
+    const found = indexed.filter(({ counts }) => counts[i]! > 0).length;
+    return Math.log(1 + (indexed.length - found + 0.5) / (found + 0.5));
+  });
+
+  return indexed
+    .filter(({ counts }) => counts.some((count) => count > 0))
+    .map(({ page, counts, length }) => {
+      const score = counts.reduce((sum, count, i) =>
+        sum + rarity[i]! * count * (K1 + 1) / (count + K1 * (1 - B + B * length / averageLength)), 0);
+      return { page, score };
+    })
+    .sort((a, b) => b.score - a.score || (a.page.path < b.page.path ? -1 : 1))
+    .slice(0, limit)
+    .map((ranked) => ({ ...ranked, ...bestLine(ranked.page.content, matches, rarity) }));
+}
+
+function bestLine(content: string, matches: (term: string) => number[] | null, rarity: number[]) {
+  let best = { value: 0, line: 0, at: 0 };
+  for (const [line, text] of content.split(/\r?\n/).entries()) {
+    const matched = rarity.map(() => 0);
+    let first = -1;
+    for (const { term, at } of terms(text)) {
+      const found = matches(term);
+      if (!found) continue;
+      if (first < 0) first = at;
+      found.forEach((value, i) => { matched[i] = Math.max(matched[i]!, value); });
+    }
+    // Between a heading and a line of text that match equally, the text says more.
+    const value = matched.reduce((sum, match, i) => sum + match * rarity[i]!, 0) * (/^#/.test(text) ? 0.99 : 1);
+    if (value > best.value) best = { value, line, at: first };
+  }
+  return { line: best.line, at: best.at };
+}
