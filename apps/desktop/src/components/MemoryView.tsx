@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ArrowRightLeft, BookOpen, Check, FolderOpen, Search, Trees } from 'lucide-react'
 import { api, type MemorySearchHit } from '../api'
-import { errorMessage, memoryNames, stamp, useAction, type ViewProps } from './ui'
+import { Disclosure, EmptyState, MetricWidget, SegmentedControl, StatusPill, errorMessage, memoryNames, stamp, useAction, type ViewProps } from './ui'
 
 function MemorySearch({name}:{name:string}) {
   const [query,setQuery] = useState('')
@@ -28,7 +28,7 @@ function MemorySearch({name}:{name:string}) {
   return <section className="card space-y-3">
     <h2>Search memory</h2>
     <div className="relative">
-      <Search className="absolute left-3 top-2.5 text-stone-400"/>
+      <Search className="absolute left-3 top-2.5 text-tertiary"/>
       <input className="field pl-10" type="search" placeholder={'Search '+name+'…'} aria-label="Search memory"
         value={query} onChange={e=>setQuery(e.target.value)}/>
     </div>
@@ -36,7 +36,7 @@ function MemorySearch({name}:{name:string}) {
       {!hits ? <p className="muted">Searching…</p> : !hits.length ? <p className="muted">No matching pages.</p> :
         hits.map(hit=><article key={hit.path+':'+hit.line} className="py-3 space-y-1">
           <div className="flex items-center gap-2"><strong>{hit.title}</strong><span className="chip uppercase">{hit.layer}</span></div>
-          <p>{hit.excerpt}</p><p className="muted">{hit.path} · Line {hit.line}</p>
+          <p>{hit.excerpt}</p><Disclosure title="Source details"><p className="muted">{hit.path} · Line {hit.line}</p></Disclosure>
         </article>)}
     </div>}
   </section>
@@ -51,17 +51,24 @@ export function MemoryView({data,refresh}:ViewProps) {
   const {busy,error,run} = useAction(refresh)
 
   return <>
-    <header className="topbar"><h1>Memory</h1></header>
     <div className="page">
-      <section className="space-y-4">
+      <div className="metric-grid">
+        <MetricWidget label="Active backend" value={memoryNames[active]} tone="success"/>
+        <MetricWidget label="Total items" value={current?.fileCount??0} hint="Pages in active memory"/>
+        <MetricWidget label="Pending proposals" value={pending.length} tone={pending.length?'warning':'neutral'} hint="Ready for your review"/>
+      </div>
+      <SegmentedControl label="Memory system" value={active} disabled={!!busy}
+        options={[{value:'memory-forest',label:<><Trees/>Memory Forest</>},{value:'llm-wiki',label:<><BookOpen/>LLM Wiki</>}]}
+        onChange={kind=>{void run(kind,async()=>{setMessage('');await api.switchMemory(kind)})}}/>
+      <Disclosure title="Memory folders & migration">
         <div className="grid md:grid-cols-2 gap-4">
           {memoryStatuses.map(({kind,rootDir,fileCount,pendingProposals})=>{
             const selected = kind===active
             const Icon = kind==='memory-forest' ? Trees : BookOpen
-            return <article key={kind} className={'card space-y-4 '+(selected?'border-teal-600/60':'')}>
+            return <article key={kind} className={'card space-y-4 '+(selected?'border-accent/60':'')}>
               <div className="flex items-center gap-2 flex-wrap">
-                <Icon className="text-teal-700"/><h2>{memoryNames[kind]}</h2>
-                {selected ? <span className="chip good ml-auto"><Check/>Active</span> :
+                <Icon className="text-accent"/><h2>{memoryNames[kind]}</h2>
+                {selected ? <span className="ml-auto"><StatusPill tone="success">Active</StatusPill></span> :
                   <button className="btn ml-auto py-1" disabled={!!busy} onClick={()=>run(kind,async()=>{
                     setMessage('')
                     await api.switchMemory(kind)
@@ -94,21 +101,21 @@ export function MemoryView({data,refresh}:ViewProps) {
             setMessage('Copied '+result.migrated+' pages to '+memoryNames[result.to]+'.')
           })}><ArrowRightLeft/>{busy==='migrate'?'Migrating…':'Migrate '+memoryNames[active]+' → '+memoryNames[destination]}</button>
         </div>
-        {error && <p role="alert">{error}</p>}
-        {message && <p className="text-teal-800" role="status">{message}</p>}
-      </section>
+      </Disclosure>
+      {error && <p role="alert">{error}</p>}
+      {message && <p className="text-accent" role="status">{message}</p>}
       <MemorySearch key={active+current?.rootDir+current?.currentRevision} name={memoryNames[active]}/>
       <section className="card">
         <h2>Proposal approval queue <span className="chip">{pending.length}</span></h2>
-        {!pending.length && <p className="muted mt-2">No changes awaiting review.</p>}
+        {!pending.length && <EmptyState icon={<Check/>} title="All caught up" description="New memory proposals will appear here for your approval."/>}
         {pending.map(p=>{
           const stale = p.baseRevision!==current?.currentRevision
           return <article key={p.id} className="mt-4 pt-4 border-t space-y-3">
-            <h3>{p.path}</h3>
-            <p className="muted">{p.mode} · {p.authorModel} · {p.provenance} · {stamp(p.createdAt)}</p>
-            <pre className="bg-stone-50 rounded-lg p-3 whitespace-pre-wrap max-h-64 overflow-auto text-xs">{p.content}</pre>
-            {!!p.evidenceRefs.length && <details className="muted"><summary>Evidence ({p.evidenceRefs.length})</summary>{p.evidenceRefs.map(ref=><p key={ref}>{ref}</p>)}</details>}
-            {stale && <p className="text-amber-800">Memory has changed. Request a fresh proposal before committing.</p>}
+            <h3>{p.path.split('/').pop()}</h3>
+            <p className="muted tabular-nums">{p.authorModel} · {stamp(p.createdAt)}</p>
+            <pre className="bg-canvas rounded-lg p-3 whitespace-pre-wrap max-h-64 overflow-auto text-xs">{p.content}</pre>
+            <Disclosure title="Proposal provenance"><p>{p.path} · {p.mode} · {p.provenance}</p>{p.evidenceRefs.map(ref=><p key={ref}>{ref}</p>)}</Disclosure>
+            {stale && <p className="text-warning">Memory has changed. Request a fresh proposal before committing.</p>}
             <button className="btn primary" disabled={!!busy||stale} onClick={()=>run(p.id,async()=>{
               setMessage('')
               await api.commit(p.id)

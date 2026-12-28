@@ -1,6 +1,6 @@
 import { Moon, Play, SearchCheck, MessageSquareText, TriangleAlert } from 'lucide-react'
 import { api, type SchedulerJob, type SchedulerRunRecord } from '../api'
-import { stamp, Toggle, useAction, type ViewProps } from './ui'
+import { Disclosure, EmptyState, MetricWidget, StatusDot, StatusPill, stamp, Toggle, useAction, type ViewProps } from './ui'
 
 const highlights = [
   {type:'nightly_maintenance', title:'Nightly Maintenance', Icon:Moon, metrics:[
@@ -23,6 +23,9 @@ function metric(run:SchedulerRunRecord|undefined,key:string) {
 export function SchedulerView({data,refresh}:ViewProps) {
   const {jobs,runs,overlaps} = data
   const {busy,error,run} = useAction(refresh)
+  const latestEval = runs.find(item=>jobs.some(job=>job.id===item.jobId&&(job.type==='retrieval_eval'||job.type==='answer_eval')))
+  const evalKey = latestEval?.metrics.groundedPct!==undefined?'groundedPct':'top1Pct'
+
   const runButton = (job:SchedulerJob)=>{
     const reason = !job.enabled ? 'Enable this job to run it' : job.owner!=='solum_daemon' ? 'Only the assigned owner can run this job' : ''
     return <button className="btn" title={reason||job.name} disabled={!!busy||!!reason}
@@ -32,9 +35,14 @@ export function SchedulerView({data,refresh}:ViewProps) {
   }
 
   return <>
-    <header className="topbar"><h1>Scheduler</h1></header>
     <div className="page">
       {error && <p role="alert">{error}</p>}
+      <div className="metric-grid">
+        <MetricWidget label="Active jobs" value={jobs.filter(job=>job.enabled).length} tone="success" hint="Enabled routines"/>
+        <MetricWidget label="Last eval score" value={metric(latestEval,evalKey)} hint={latestEval?.jobName??'No evaluations yet'}/>
+        <MetricWidget label="Total runs" value={runs.length} hint="Recorded runs"/>
+      </div>
+      <Disclosure title="Evaluation & maintenance details">
       <div className="grid gap-4 lg:grid-cols-3">
         {highlights.map(({type,title,Icon,metrics})=>{
           const job = jobs.find(j=>j.type===type)
@@ -42,7 +50,7 @@ export function SchedulerView({data,refresh}:ViewProps) {
           const latest = runs.find(r=>r.jobId===job.id)
           const [main,...rest] = metrics
           return <section key={type} className="card flex flex-col gap-4">
-            <h3 className="flex gap-2 items-center"><Icon className="text-teal-700"/>{title}</h3>
+            <h3 className="flex gap-2 items-center"><Icon className="text-accent"/>{title}</h3>
             <div>
               <strong className="text-3xl tracking-tight font-semibold tabular-nums">{metric(latest,main[0])}</strong>
               <div className="muted">{main[1]}</div>
@@ -60,34 +68,37 @@ export function SchedulerView({data,refresh}:ViewProps) {
           </section>
         })}
       </div>
+      </Disclosure>
       <section className="space-y-3">
         <h2>All jobs <span className="chip">{jobs.length}</span></h2>
+        <Disclosure title={"Schedule diagnostics ("+overlaps.length+")"}>
+        {!overlaps.length&&<p className="muted">No overlapping schedules.</p>}
         {overlaps.map(o=><p key={o.schedule} className="warning flex gap-2 items-center rounded-lg p-3">
           <TriangleAlert/>Schedule overlap at {o.schedule} · {o.jobIds.map(id=>jobs.find(j=>j.id===id)?.name??id).join(', ')}
         </p>)}
+        </Disclosure>
         <div className="table-wrap"><table>
           <thead><tr><th>Job</th><th>Single owner</th><th>Schedule</th><th>Enabled</th><th>Manual run</th></tr></thead>
           <tbody>{jobs.map(job=><tr key={job.id}>
-            <td className="min-w-44"><strong className="font-medium">{job.name}</strong><p className="muted">{job.description}</p></td>
+            <td className="min-w-44"><span className="flex items-center gap-2"><StatusDot tone={job.lastStatus==='error'?'destructive':job.enabled?'success':'neutral'}/><strong className="font-medium">{job.name}</strong></span><p className="muted">{job.description}</p></td>
             <td><span className="chip">{owners[job.owner]}</span></td>
             <td><code className="whitespace-nowrap">{job.schedule}</code></td>
             <td><Toggle label={'Enable '+job.name} checked={job.enabled} disabled={!!busy||job.owner==='disabled'}
               onChange={enabled=>run('toggle/'+job.id,()=>api.toggleJob(job.id,enabled))}/></td>
             <td>{runButton(job)}</td>
           </tr>)}</tbody>
-        </table>{!jobs.length && <p className="empty">No jobs registered.</p>}</div>
+        </table>{!jobs.length && <EmptyState icon={<Moon/>} title="A little more time for you" description="Your scheduled routines will appear here."/>}</div>
       </section>
-      <section className="space-y-3">
-        <h2>Recent runs</h2>
+      <Disclosure title="Recent run logs">
         <div className="table-wrap">{runs.length ? <table>
           <thead><tr><th>Finished</th><th>Job</th><th>Status</th><th>Summary</th></tr></thead>
           <tbody>{runs.map(r=><tr key={r.id}>
             <td className="whitespace-nowrap">{stamp(r.finishedAt)}</td><td>{r.jobName}</td>
-            <td><span className={'chip uppercase '+(r.status==='ok'?'good':'blocked')}>{r.status}</span></td>
+            <td><StatusPill tone={r.status==='ok'?'success':'destructive'}>{r.status}</StatusPill></td>
             <td className="whitespace-pre-line">{r.summary}</td>
           </tr>)}</tbody>
         </table> : <p className="empty">Run a job to see its results here.</p>}</div>
-      </section>
+      </Disclosure>
     </div>
   </>
 }
