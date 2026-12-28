@@ -71,16 +71,26 @@ function candidates(db: OneDb, task: ModelTask, onDevice: boolean, models: Model
   return { usable: usable.map((id) => ({ id, reason: why(id) })), skipped };
 }
 
-/** Answers a chat message with the chosen model, or with Auto's pick, and records every call. */
-export async function answerChat(
+export interface RoutedCall {
+  /** A model id, or AUTO_MODEL. */
+  modelId: string;
+  /** Ask only models that run on this computer. */
+  onDevice?: boolean;
+  task: ModelTask;
+  /** How much text goes in, to estimate the usage of a model that reports none. */
+  textLength: number;
+  /** `system` holds the standing rules for that model. Missing for a model that takes none. */
+  run(modelId: string, system?: string): Promise<AssistantReply>;
+}
+
+/** Makes one call with the chosen model, or with Auto's pick, and records it. With Auto, a model that cannot answer is followed by the next. */
+export async function runRouted(
   db: OneDb,
-  request: ChatRequest,
-  { now = () => new Date(), ...options }: CallOptions & { now?: () => Date } = {},
+  { modelId: wanted, onDevice, task, textLength, run }: RoutedCall,
+  { now = () => new Date() }: { now?: () => Date } = {},
 ): Promise<AssistantReply & { routing?: Routing }> {
-  if (isDashboardRequest(request.message)) return generateAssistantReply({ ...request, modelId: LOCAL_MODEL }, options);
   const usage = new UsageLog(db);
   const harness = new Harness(db);
-  const task = classifyTask(request.message);
 
   const ask = async (modelId: string, reason: string) => {
     const at = now();
@@ -90,11 +100,10 @@ export async function answerChat(
       durationMs: Math.round(performance.now() - started), ...call,
     });
     try {
-      const reply = await generateAssistantReply({ ...request, modelId, ...(canAsk(modelId) && { system: harness.prompt(modelId) }) }, options);
+      const reply = await run(modelId, canAsk(modelId) ? harness.prompt(modelId) : undefined);
       if (reply.modelUsed !== LOCAL_MODEL) {
-        const text = request.message.length + request.contextSnippets.join("").length;
         record({ status: "ok", ...(reply.usage ? { ...reply.usage, usageSource: "measured" } : {
-          inputTokens: Math.ceil(text / 4), outputTokens: Math.ceil(reply.reply.length / 4), usageSource: "estimated",
+          inputTokens: Math.ceil(textLength / 4), outputTokens: Math.ceil(reply.reply.length / 4), usageSource: "estimated",
         }) });
       }
       return reply;
@@ -106,14 +115,14 @@ export async function answerChat(
     }
   };
 
-  if (request.modelId !== AUTO_MODEL) {
-    if (request.onDevice && !isOnDevice(request.modelId, await detectAvailableModels())) {
+  if (wanted !== AUTO_MODEL) {
+    if (onDevice && !isOnDevice(wanted, await detectAvailableModels())) {
       throw new ModelError("This message may only go to a model on this computer. Choose one of those.");
     }
-    return ask(request.modelId, "Chosen by you.");
+    return ask(wanted, "Chosen by you.");
   }
 
-  const { usable, skipped } = candidates(db, task, request.onDevice === true, await detectAvailableModels(), usage, now());
+  const { usable, skipped } = candidates(db, task, onDevice === true, await detectAvailableModels(), usage, now());
   for (const { id, reason } of usable) {
     try {
       const reply = await ask(id, reason);
@@ -128,3 +137,18 @@ export async function answerChat(
   throw new ModelError(details ? `No model in your Auto list could answer. ${details}` : "Auto has no models to ask. Add some in Settings.");
 }
 
+/** Answers a chat message with the chosen model, or with Auto's pick, and records every call. */
+export async function answerChat(
+  db: OneDb,
+  request: ChatRequest,
+  { now, ...options }: CallOptions & { now?: () => Date } = {},
+): Promise<AssistantReply & { routing?: Routing }> {
+  if (isDashboardRequest(request.message)) return generateAssistantReply({ ...request, modelId: LOCAL_MODEL }, options);
+  return runRouted(db, {
+    modelId: request.modelId,
+    onDevice: request.onDevice,
+    task: classifyTask(request.message),
+    textLength: request.message.length + request.contextSnippets.join("").length,
+    run: (modelId, system) => generateAssistantReply({ ...request, modelId, ...(system !== undefined && { system }) }, options),
+  }, { now });
+}

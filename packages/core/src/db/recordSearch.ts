@@ -108,6 +108,21 @@ const toSaved = (row: Row): SavedSearch => ({
 
 const SAVED = "SELECT s.*, (SELECT COUNT(*) FROM saved_search_hits h WHERE h.search_id = s.id) AS hit_count FROM saved_searches s";
 
+function conditions({ type, app, since, until }: RecordSearchFilters) {
+  const clauses: string[] = [];
+  const params: SQLInputValue[] = [];
+  const filter = (clause: string, value: SQLInputValue | undefined) => {
+    if (value === undefined) return;
+    clauses.push(clause);
+    params.push(value);
+  };
+  filter("r.type = ?", type);
+  filter("lower(json_extract(r.properties, '$.appName')) = lower(?)", app);
+  filter(`${HAPPENED_MS} >= ?`, since && toMillis(since));
+  filter(`${HAPPENED_MS} <= ?`, until && toMillis(until, true));
+  return { clauses, params };
+}
+
 const indexed = (text: string) => [...terms(text)].map(({ term }) => term).join(" ");
 
 /** Ranked search over One DB, such as imported screen captures, and the searches the user ran before. */
@@ -128,27 +143,32 @@ export class RecordSearch {
     if (!wanted.length) return [];
     await this.catchUp();
 
-    const clauses = ["search_index MATCH ?"];
-    const params: SQLInputValue[] = [wanted.map((term) => `"${term}"${matchesPrefix(term) ? "*" : ""}`).join(" OR ")];
-    const filter = (clause: string, value: SQLInputValue | undefined) => {
-      if (value === undefined) return;
-      clauses.push(clause);
-      params.push(value);
-    };
-    filter("r.type = ?", type);
-    filter("lower(json_extract(r.properties, '$.appName')) = lower(?)", app);
-    filter(`${HAPPENED_MS} >= ?`, since && toMillis(since));
-    filter(`${HAPPENED_MS} <= ?`, until && toMillis(until, true));
+    const match = wanted.map((term) => `"${term}"${matchesPrefix(term) ? "*" : ""}`).join(" OR ");
+    const { clauses, params } = conditions({ type, app, since, until });
 
     const found = this.db.sqlite
       .prepare(
         `SELECT r.id, -bm25(search_index, ${TITLE_WEIGHT}, 1) AS score
          FROM search_index JOIN search_docs d ON d.doc = search_index.rowid JOIN records r ON r.id = d.record_id
-         WHERE ${clauses.join(" AND ")} ORDER BY score DESC, ${HAPPENED_MS} DESC, r.id LIMIT ?`,
+         WHERE ${["search_index MATCH ?", ...clauses].join(" AND ")} ORDER BY score DESC, ${HAPPENED_MS} DESC, r.id LIMIT ?`,
       )
-      .all(...params, Math.max(0, Math.floor(limit)))
+      .all(match, ...params, Math.max(0, Math.floor(limit)))
       .map((row) => [row.id as string, row.score as number] as const);
     return this.describe(query, found);
+  }
+
+  /** Records from a period without any words to look for, spread evenly over it, oldest first. */
+  browse(filters: RecordSearchFilters, limit = 50): RecordSearchHit[] {
+    const { clauses, params } = conditions(filters);
+    const count = Math.max(1, Math.floor(limit));
+    const found = this.db.sqlite
+      .prepare(
+        `SELECT id FROM (SELECT r.id, ${HAPPENED_MS} AS at, ROW_NUMBER() OVER (ORDER BY ${HAPPENED_MS}, r.id) - 1 AS place, COUNT(*) OVER () AS total
+           FROM records r ${clauses.length ? `WHERE ${clauses.join(" AND ")}` : ""})
+         WHERE place = 0 OR total <= ${count} OR place * ${count} / total > (place - 1) * ${count} / total ORDER BY place`,
+      )
+      .all(...params);
+    return this.describe("", found.map((row) => [row.id as string, 0] as const));
   }
 
   /** Keeps a search for later. The same search again replaces the earlier one. Only which records it found is stored, not their text. */

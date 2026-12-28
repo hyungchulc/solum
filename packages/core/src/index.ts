@@ -21,5 +21,6 @@ export * from "./models/harness.js";
 export * from "./models/modelRouter.js";
 export * from "./models/usage.js";
 export * from "./models/routing.js";
+export * from "./models/recordAnswers.js";
 export * from "./adapters/channels.js";
 export * from "./adapters/agentServices.js";
