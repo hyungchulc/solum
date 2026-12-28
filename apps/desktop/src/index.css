@@ -567,3 +567,44 @@ progress::-moz-progress-bar { background: var(--accent); border-radius: 5px; }
 .compact-usage.status-destructive progress::-moz-progress-bar { background: var(--status-destructive); }
 @media (max-width: 1100px) { .usage-kpis { grid-template-columns: repeat(2,minmax(0,1fr)); } .usage-charts { grid-template-columns: 1fr; } }
 @media (max-width: 600px) { .usage-kpis { grid-template-columns: 1fr; } .usage-panel { padding: 14px; } }
+
+/* Live captions (#14): an overlay inside the window, placed at the top, center or bottom. */
+.captions-overlay { position: fixed; left: 50%; z-index: 60; width: min(720px, calc(100vw - 32px)); display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; transition: opacity var(--motion-duration) var(--motion-ease); }
+.captions-overlay > * { pointer-events: auto; }
+.captions-top { top: calc(var(--toolbar-height) + 16px); }
+.captions-center { top: 50%; margin-top: -60px; }
+.captions-bottom { bottom: 24px; }
+.captions-ink-white { --caption-color: #FFFFFF; --caption-bg-rgb: 0, 0, 0; }
+.captions-ink-yellow { --caption-color: #FFE14D; --caption-bg-rgb: 0, 0, 0; }
+.captions-ink-black { --caption-color: #111111; --caption-bg-rgb: 255, 255, 255; }
+.captions-lines { display: flex; flex-direction: column; align-items: center; gap: 4px; max-width: 100%; }
+.captions-line, .captions-empty { margin: 0; max-width: 100%; padding: 4px 12px; border-radius: 8px; background: rgb(var(--caption-bg-rgb) / var(--caption-bg-opacity)); color: var(--caption-color); font-size: var(--caption-size); line-height: 1.35; font-weight: 500; text-align: center; overflow-wrap: anywhere; }
+.captions-line small { display: block; font-size: 0.62em; font-weight: 400; opacity: 0.78; }
+.captions-interim { opacity: 0.8; }
+.captions-empty { font-size: max(14px, calc(var(--caption-size) * 0.7)); font-weight: 400; opacity: 0.85; }
+.captions-bar, .captions-panel, .captions-status { background: var(--bg-elevated); color: var(--label-primary); border-radius: var(--radius-card); box-shadow: var(--composer-shadow); }
+.captions-bar { display: flex; align-items: center; gap: 6px; padding: 6px; max-width: 100%; flex-wrap: wrap; justify-content: center; }
+.captions-bar .btn { display: inline-flex; align-items: center; gap: 6px; }
+.captions-bar svg, .captions-grip svg { width: 15px; height: 15px; }
+.captions-grip { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: var(--radius-control); color: var(--label-secondary); cursor: grab; touch-action: none; }
+.captions-grip:hover { background: var(--fill-subtle); }
+.captions-time { color: var(--label-secondary); font-variant-numeric: tabular-nums; font-size: 11.5px; }
+.captions-panel { width: min(420px, calc(100vw - 32px)); padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; max-height: min(60vh, 520px); overflow: auto; }
+.captions-field { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) auto; align-items: center; gap: 10px; font: var(--type-callout); color: var(--label-secondary); }
+.captions-field > input[type="range"] { width: 100%; accent-color: var(--accent); }
+.captions-field output { min-width: 2.5em; text-align: right; color: var(--label-primary); font-variant-numeric: tabular-nums; }
+.captions-field select { min-width: 0; }
+.captions-wide { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.captions-wide textarea { width: 100%; resize: vertical; }
+.captions-colors { display: flex; gap: 8px; }
+.captions-color { width: 22px; height: 22px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--separator); transition: box-shadow var(--motion-duration) var(--motion-ease); }
+.captions-color-white { background: #FFFFFF; }
+.captions-color-yellow { background: #FFE14D; }
+.captions-color-black { background: #111111; }
+.captions-color[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--bg-elevated), 0 0 0 4px var(--accent); }
+.captions-shortcut { min-width: 96px; justify-content: center; }
+.captions-note { margin: 0; font: var(--type-caption); color: var(--label-tertiary); }
+.captions-actions { display: flex; justify-content: flex-end; }
+.captions-status { margin: 0; padding: 6px 10px; font: var(--type-caption); color: var(--label-secondary); max-width: 100%; overflow-wrap: anywhere; }
+.captions-problem { color: var(--destructive); }
+@media (max-width: 640px) { .captions-field { grid-template-columns: minmax(0, 1fr); gap: 4px; } }

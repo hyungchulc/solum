@@ -16,6 +16,7 @@ import {
   type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type SettingsPatch, type SolumSettings,
   type UpdateRecordInput,
 } from "@solum/core";
+import { captionPrefs, saveCaptionPrefs, translateCaptionLines } from "./captions.js";
 import { handleMcpRequest, mcpParseError } from "./mcp.js";
 import { diagnose } from "./doctor.js";
 import {
@@ -1062,6 +1063,9 @@ const ROUTES: Route[] = [
   route("POST", "/api/security/test-gate", testGate),
   route("POST", "/api/reprise/toggle", toggleReprise),
   route("POST", "/api/reprise/migrate", migrateReprise),
+  route("GET", "/api/captions/prefs", captionPrefs),
+  route("PUT", "/api/captions/prefs", saveCaptionPrefs),
+  route("POST", "/api/captions/translate", translateCaptionLines),
 ];
 
 /**

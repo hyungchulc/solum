@@ -1,3 +1,4 @@
+import type { CaptionPrefs } from '../../../packages/core/src/captions/captions'
 import type {
   AgentServiceInfo, AttachmentMeta, ChannelAdapterInfo, ExclusionRules, ExecutionGateDecision,
   LiveDashboardSpec, MemoryAdapterStatus, MemoryProposal, MemorySearchHit, MemorySystemKind, MemoryTimelineEntry,
@@ -114,6 +115,9 @@ export const api = {
   usage: (signal?: AbortSignal) => request<UsageReport>('usage', 'GET', undefined, signal),
   signIn: (model: string) => request<SignInCheck>('models/'+id(model)+'/sign-in','GET',undefined,undefined,ASKED),
   checkMcp: (endpoint: string) => post<{check: McpServerCheck}>('agents/check', {endpoint}),
+  captionPrefs: () => request<{prefs: CaptionPrefs}>('captions/prefs'),
+  saveCaptionPrefs: (patch: Partial<CaptionPrefs>) => request<{prefs: CaptionPrefs}>('captions/prefs', 'PUT', patch),
+  translateCaptions: (lines: string[], target: string) => post<{lines: string[]; modelUsed: string}>('captions/translate', {lines, target}),
   updateSettings: (patch: SettingsPatch) => request<{settings: SolumSettings}>('settings', 'PATCH', patch),
   resetSettings: (section?: SettingsSection) => post<{settings: SolumSettings}>('settings/reset', section ? {section} : {}),
   bootstrap: () => request<Bootstrap>('bootstrap','GET',undefined,AbortSignal.timeout(12000)),

@@ -36,3 +36,5 @@ export * from "./adapters/agentServices.js";
 export * from "./adapters/mcpClient.js";
 
 export * from "./doctorReport.js";
+export * from "./captions/captions.js";
+export * from "./captions/translate.js";
