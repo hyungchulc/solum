@@ -118,7 +118,8 @@ export const api = {
   previewRules: (model:string,draft:Record<string,string>) => post<{prompt:string}>('harness/preview',{model,draft}),
   storage: () => request<StorageAudit>('storage'),
   planCleanup: (olderThanDays:number) => post<CleanupPlan>('storage/clean',{olderThanDays}),
-  cleanStorage: (olderThanDays:number) => post<CleanupResult>('storage/clean',{olderThanDays,confirm:true}),
+  /** Removes what the plan showed. solumd removes nothing when that has changed. */
+  cleanStorage: ({before,receipt}:CleanupPlan) => post<CleanupResult>('storage/clean',{before,receipt,confirm:true}),
   schedule: (key:string,schedule:string) => post<{job:SchedulerJob}>('scheduler/'+id(key)+'/schedule',{schedule}),
   async search(q:string,signal:AbortSignal) {
     const {hits} = await request<{hits:MemorySearchHit[]}>('memory/search?q='+id(q),'GET',undefined,signal)

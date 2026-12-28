@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { lstat, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
@@ -11,6 +12,13 @@ const DAY_MS = 86_400_000;
 const REMOVABLE = `r.type = 'capture' AND r.status IN ('inbox', 'archived') AND NOT EXISTS (SELECT 1 FROM bookmarks b WHERE b.record_id = r.id)`;
 const TEXT_BYTES = "length(CAST(r.title AS BLOB)) + length(CAST(r.body AS BLOB))";
 const IN_MEMORY = `(json_extract(r.properties, '$.memoryIndexed') = 1)`;
+
+const CANDIDATE = `SELECT r.id, ${TEXT_BYTES} AS bytes, COALESCE(${IN_MEMORY}, 0) AS in_memory FROM records r`;
+
+type Row = Record<string, unknown>;
+
+const receiptOf = (before: number, rows: Row[]) =>
+  createHash("sha256").update(JSON.stringify([before, rows.map(({ id, updated_at, bytes }) => [id, updated_at, bytes])])).digest("hex");
 
 export interface CaptureAmount {
   captures: number;
@@ -36,6 +44,8 @@ export interface CleanupPlan extends CaptureAmount {
   kept: number;
   /** How many of the captures also have a page in memory. Those pages stay. */
   memoryPages: number;
+  /** Stands for exactly these captures, as they are now. `cleanPlanned` takes it. */
+  receipt: string;
 }
 
 const amount = (row: Record<string, unknown>): CaptureAmount => ({ captures: row.captures as number, textBytes: (row.bytes as number | null) ?? 0 });
@@ -86,7 +96,10 @@ export class CaptureStorage {
 
   /** What `clean` would remove now. */
   plan(days: number, now = new Date()): CleanupPlan {
-    const before = this.limit(days, now);
+    return this.db.transaction(() => this.planBefore(this.limit(days, now)));
+  }
+
+  private planBefore(before: number): CleanupPlan {
     const row = this.db.sqlite.prepare(
       `SELECT SUM(removable) captures, SUM(bytes * removable) bytes, SUM(NOT removable) kept, SUM(in_memory AND removable) pages FROM (
          SELECT (${REMOVABLE}) AS removable, ${TEXT_BYTES} AS bytes, COALESCE(${IN_MEMORY}, 0) AS in_memory
@@ -94,8 +107,12 @@ export class CaptureStorage {
     ).get(before)!;
     return {
       before: new Date(before).toISOString(), captures: (row.captures as number | null) ?? 0, textBytes: (row.bytes as number | null) ?? 0,
-      kept: (row.kept as number | null) ?? 0, memoryPages: (row.pages as number | null) ?? 0,
+      kept: (row.kept as number | null) ?? 0, memoryPages: (row.pages as number | null) ?? 0, receipt: receiptOf(before, this.removable(before)),
     };
+  }
+
+  private removable(before: number): Row[] {
+    return this.db.sqlite.prepare(`SELECT r.id, r.updated_at, ${TEXT_BYTES} AS bytes FROM records r WHERE ${REMOVABLE} AND ${HAPPENED_MS} < ? ORDER BY r.id`).all(before);
   }
 
   /**
@@ -104,28 +121,51 @@ export class CaptureStorage {
    * a setting: it ends when that says 0, and goes by the longer time when that has changed.
    */
   async clean(days: number, now = new Date(), current = () => days): Promise<CleanupResult> {
-    const { sqlite } = this.db;
-    const result = { ...this.plan(days, now), captures: 0, textBytes: 0, memoryPages: 0, stopped: false };
-    const next = sqlite.prepare(
-      `SELECT r.id, ${TEXT_BYTES} AS bytes, COALESCE(${IN_MEMORY}, 0) AS in_memory FROM records r
-       WHERE ${REMOVABLE} AND ${HAPPENED_MS} < ? LIMIT ${BATCH}`,
-    );
-    const remove = sqlite.prepare("DELETE FROM records WHERE id = ?");
+    const next = this.db.sqlite.prepare(`${CANDIDATE} WHERE ${REMOVABLE} AND ${HAPPENED_MS} < ? LIMIT ${BATCH}`);
+    return this.remove(this.plan(days, now), () => {
+      const keep = current();
+      if (keep === 0) return "stopped";
+      const rows = next.all(this.limit(Math.max(days, keep), now));
+      return { rows, more: rows.length === BATCH };
+    });
+  }
+
+  /**
+   * Removes the captures of a plan that the user has seen, and no others. Fails without removing anything when they are not
+   * the same any more, such as after an import. One that is bookmarked, used or edited while this goes on stays.
+   */
+  async cleanPlanned(before: string, receipt: string, now = new Date()): Promise<CleanupResult> {
+    const limit = Date.parse(before);
+    if (!(limit <= this.limit(1, now))) throw new TypeError("The time of the plan is not valid.");
+    const { plan, planned } = this.db.transaction(() => ({ plan: this.planBefore(limit), planned: this.removable(limit) }));
+    if (plan.receipt !== receipt) throw new Error("Stale plan: the captures have changed since you checked. Nothing was removed. Check again.");
+    const find = this.db.sqlite.prepare(`${CANDIDATE} WHERE r.id = ? AND r.updated_at = ? AND ${REMOVABLE} AND ${HAPPENED_MS} < ?`);
+    let done = 0;
+    return this.remove(plan, () => {
+      const batch = planned.slice(done, done += BATCH);
+      const rows = batch.map(({ id, updated_at }) => find.get(id as string, updated_at as string, limit)).filter((row) => row !== undefined);
+      return { rows, more: done < planned.length };
+    });
+  }
+
+  /** `next` runs in the same step as the removal of what it returns. */
+  private async remove(plan: CleanupPlan, next: () => { rows: Row[]; more: boolean } | "stopped"): Promise<CleanupResult> {
+    const result = { ...plan, captures: 0, textBytes: 0, memoryPages: 0, stopped: false };
+    const remove = this.db.sqlite.prepare("DELETE FROM records WHERE id = ?");
     for (;;) {
-      const removed = this.db.transaction(() => {
-        const keep = current();
-        result.stopped = keep === 0;
-        if (result.stopped) return 0;
-        const rows = next.all(this.limit(Math.max(days, keep), now));
-        for (const row of rows) {
-          remove.run(row.id!);
+      const more = this.db.transaction(() => {
+        const batch = next();
+        result.stopped = batch === "stopped";
+        if (batch === "stopped") return false;
+        for (const row of batch.rows) {
+          remove.run(row.id as string);
           result.captures++;
           result.textBytes += row.bytes as number;
           result.memoryPages += row.in_memory as number;
         }
-        return rows.length;
+        return batch.more;
       });
-      if (removed < BATCH) break;
+      if (!more) break;
       // Everything else goes on between the batches.
       await setImmediate();
     }

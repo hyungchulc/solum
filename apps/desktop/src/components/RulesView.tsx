@@ -16,16 +16,22 @@ export function RulesView({data,visible}:ViewProps & {visible:boolean}) {
   const [failure,setFailure] = useState('')
   const {run,busy,error} = useAction()
   const shown = useRef(scope)
+  /** Counts what makes a preview out of date, also while it is on its way. */
+  const state = useRef({changes:0,rules:''})
+  const outdated = useCallback(()=>{ state.current.changes++; setPreview(undefined) },[])
 
   const load = useCallback(async(of:string)=>{
     shown.current = of
     try {
       const [current,history] = await Promise.all([api.rules(),api.ruleVersions(of)])
       if (shown.current!==of) return
+      const ids = current.rules.map(rule=>rule.id).join()
+      if (ids!==state.current.rules) { state.current.rules = ids; outdated() }
       setRules(current.rules); setVersions(history.versions); setFailure('')
     } catch (e) { if (shown.current===of) setFailure(errorMessage(e)) }
-  },[])
-  useEffect(()=>{ if (visible) void load(scope) },[visible,scope,load])
+  },[outdated])
+  // The app loads its data again when its window gets the focus. The rules may have changed elsewhere by then.
+  useEffect(()=>{ if (visible) void load(scope) },[visible,scope,load,data])
 
   const saved = (of:string) => rules?.find(rule=>rule.scope===of)?.text ?? ''
   const scopes = ruleScopes(data.models,(rules??[]).map(rule=>rule.scope))
@@ -36,7 +42,7 @@ export function RulesView({data,visible}:ViewProps & {visible:boolean}) {
   const previewed = models.includes(model) ? model : models[0]
   function edit(next?:string) {
     const {[scope]:_,...others} = drafts
-    setDrafts(next===undefined ? others : {...others,[scope]:next}); setPreview(undefined)
+    setDrafts(next===undefined ? others : {...others,[scope]:next}); outdated()
   }
   const when = (value:string) => new Date(value).toLocaleString(locale==='ko'?'ko-KR':'en-US',{dateStyle:'medium',timeStyle:'short'})
 
@@ -58,9 +64,11 @@ export function RulesView({data,visible}:ViewProps & {visible:boolean}) {
     <section className="card space-y-3">
       <h2>{t('What a model gets')}</h2>
       {previewed ? <div className="flex flex-wrap gap-2">
-        <select className="field w-auto!" aria-label={t('Model to preview')} value={previewed} onChange={e=>{setModel(e.target.value);setPreview(undefined)}}>{models.map(of=><option key={of} value={of}>{name(of)}</option>)}</select>
+        <select className="field w-auto!" aria-label={t('Model to preview')} value={previewed} onChange={e=>{setModel(e.target.value);outdated()}}>{models.map(of=><option key={of} value={of}>{name(of)}</option>)}</select>
         <button className="btn" disabled={!!busy} onClick={()=>void run('preview',async()=>{
-          setPreview({model:previewed,prompt:(await api.previewRules(previewed,Object.fromEntries(Object.entries(drafts).filter(([of])=>changed(of))))).prompt})
+          const {changes} = state.current
+          const {prompt} = await api.previewRules(previewed,Object.fromEntries(Object.entries(drafts).filter(([of])=>changed(of))))
+          if (state.current.changes===changes) setPreview({model:previewed,prompt})
         })}>{t('Show')}</button>
       </div> : <p className="muted">{t('No model that takes rules was found. Solum Local does not.')}</p>}
       {preview && <><p className="muted">{t('The exact instructions for {model}, with your changes that are not saved yet.',{model:name(preview.model)})}</p><pre className="rules-text">{preview.prompt}</pre></>}

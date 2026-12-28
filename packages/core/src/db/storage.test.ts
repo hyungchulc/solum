@@ -74,7 +74,7 @@ describe("CaptureStorage", () => {
     db.setBookmark("marked", true);
     await new RecordSearch(db).catchUp();
 
-    const plan = { before: ago(30), captures: 2, textBytes: 22, kept: 2, memoryPages: 1 };
+    const plan = { before: ago(30), captures: 2, textBytes: 22, kept: 2, memoryPages: 1, receipt: expect.any(String) };
     expect(storage.plan(30, now)).toEqual(plan);
     expect(left()).toHaveLength(8);
     expect(await storage.clean(30, now)).toEqual({ ...plan, freedBytes: expect.any(Number), filesLeft: 0, stopped: false });
@@ -154,5 +154,43 @@ describe("CaptureStorage", () => {
     expect(left()).toEqual([spared!.id]);
     expect(freedBytes).toBeGreaterThan(1_000_000);
     other.close();
+  });
+
+  it("removes exactly what a plan showed, or nothing", async () => {
+    const make = () => { add("old", 40); add("older", 90); add("marked", 40); add("new", 1); db.setBookmark("marked", true); };
+    make();
+    const plan = storage.plan(30, now);
+    expect(plan).toMatchObject({ captures: 2, kept: 1 });
+    // Any of these makes it another set, also with the same number of captures.
+    for (const change of [
+      () => add("late", 50),
+      () => { db.deleteRecord("old"); add("substitute", 40); },
+      () => db.setBookmark("old", true),
+      () => { const { updatedAt } = db.getRecord("old")!; while (new Date().toISOString() === updatedAt); db.updateRecord("old", { body: "egret" }); },
+    ]) {
+      change();
+      const before = left();
+      await expect(storage.cleanPlanned(plan.before, plan.receipt, now)).rejects.toThrow("Stale plan");
+      expect(left()).toEqual(before);
+      for (const id of before) db.deleteRecord(id);
+      make();
+      Object.assign(plan, storage.plan(30, now));
+    }
+    await expect(storage.cleanPlanned(ago(20), plan.receipt, now)).rejects.toThrow("Stale plan");
+    for (const wrong of [now.toISOString(), "soon"]) await expect(storage.cleanPlanned(wrong, plan.receipt, now)).rejects.toThrow("not valid");
+    expect(await storage.cleanPlanned(plan.before, plan.receipt, now)).toMatchObject({ captures: 2, textBytes: plan.textBytes, stopped: false });
+    expect(left()).toEqual(["marked", "new"]);
+  });
+
+  it("leaves out what is added, bookmarked or edited while it removes the captures of a plan", async () => {
+    db.transaction(() => { for (let i = 0; i < 1200; i++) add(`c${String(i).padStart(4, "0")}`, 40); });
+    const plan = storage.plan(30, now);
+    const cleaning = storage.cleanPlanned(plan.before, plan.receipt, now);
+    // The first batch is gone. The others are still to come.
+    add("late", 50);
+    db.setBookmark("c1100", true);
+    db.updateRecord("c1101", { title: "Mine now" });
+    expect(await cleaning).toMatchObject({ captures: 1198 });
+    expect(left()).toEqual(["c1100", "c1101", "late"]);
   });
 });
