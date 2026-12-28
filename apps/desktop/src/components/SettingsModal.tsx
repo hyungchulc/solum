@@ -6,6 +6,7 @@ import { accentColors, initializeTheme } from '../theme'
 import { initializeI18n, LANGUAGE_OPTIONS, useI18n, type MessageKey } from '../i18n'
 import { StoragePanel } from './StoragePanel'
 import { DoctorPanel } from './DoctorPanel'
+import { isNativeNoticeAvailable, nativeNotices } from '../nativeNotices'
 import { SegmentedControl, StatusPill, errorMessage, memoryNames } from './ui'
 
 export const settingsTabs = [
@@ -71,6 +72,25 @@ function SignIn({ model }: { model: string }) {
       try { setResult(await api.signIn(model)) } catch (failure) { setError(errorMessage(failure)) } finally { setBusy(false) }
     }}>{t(busy ? 'Checking…' : 'Check sign-in')}</button>
   </>
+}
+function NativeNoticeSetting() {
+  const {t}=useI18n()
+  const [enabled,setEnabled]=useState(()=>nativeNotices.enabled())
+  const [busy,setBusy]=useState(false)
+  const [error,setError]=useState<MessageKey>()
+  if(!isNativeNoticeAvailable()) return null
+  const label=t('System notifications on this device')
+  return <Row label={label} id="native-notices" hint={t('Off by default. Only a generic message is shown, while Solum is open. Your operating system may block delivery.')}>
+    <button id="native-notices" type="button" role="switch" className="mac-switch" aria-label={label} aria-checked={enabled} disabled={busy} onClick={async()=>{
+      setBusy(true);setError(undefined)
+      const result=await nativeNotices.setEnabled(!enabled)
+      setEnabled(nativeNotices.enabled())
+      if(result==='denied') setError('Notification permission was not granted. Check system settings.')
+      if(result==='unavailable') setError('System notifications could not be enabled or saved. They are off for this session.')
+      setBusy(false)
+    }}><span/></button>
+    {error&&<span role="alert" className="muted">{t(error)}</span>}
+  </Row>
 }
 type Option = { value: string; label: string }
 
@@ -148,6 +168,7 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings,
           {field('general', 'language', 'Language', LANGUAGE_OPTIONS.map(option => ({ value: option.value, label: option.label[locale] })), 'Uses the first supported system language; otherwise English.')}
           {field('general', 'defaultLandingView', 'Default landing view', options(['Home', 'One DB', 'Memory', 'Scheduler', 'Connections', 'Security'].map(value => [value, value as MessageKey])), 'Saved for the next workspace launch.')}
           {field('general', 'noticePopups', 'Show new notices as they come', undefined, 'The bell at the top counts them either way.')}
+          <NativeNoticeSetting/>
         </Group>
         <Group title={t('Startup')} >
           {field('general', 'launchAtLogin', 'Launch at login')}

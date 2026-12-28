@@ -81,10 +81,13 @@ interface Reply {
 export const endpoint = 'http://127.0.0.1:47821'
 const base = '__TAURI_INTERNALS__' in window && location.port !== '1420' ? endpoint : ''
 
-async function request<T>(path:string, method='GET', body?:unknown, signal?:AbortSignal):Promise<T> {
+/** solumd wants it for a GET that starts programs, because another website cannot send it. */
+const ASKED = {'X-Solum-Request':'1'}
+
+async function request<T>(path:string, method='GET', body?:unknown, signal?:AbortSignal, headers?:Record<string,string>):Promise<T> {
   const response = await fetch(base+'/api/'+path, {
     method, signal, cache:'no-store',
-    ...(body !== undefined && {headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)})
+    ...(body === undefined ? headers && {headers} : {headers:{'Content-Type':'application/json',...headers}, body:JSON.stringify(body)})
   })
   const text = await response.text()
   let result
@@ -99,11 +102,11 @@ const id = encodeURIComponent
 type MemorySelection = {active:MemorySystemKind; status:MemoryAdapterStatus}
 
 export const api = {
-  doctor: (signal?:AbortSignal) => request<{report:DoctorReport}>('doctor','GET',undefined,signal),
+  doctor: (signal?:AbortSignal) => request<{report:DoctorReport}>('doctor','GET',undefined,signal,ASKED),
   notices: () => request<NoticeList>('notices'),
   seeNotices: (ids:string[]) => post<NoticeList>('notices/seen',{ids}),
   usage: (signal?: AbortSignal) => request<UsageReport>('usage', 'GET', undefined, signal),
-  signIn: (model: string) => request<SignInCheck>('models/'+id(model)+'/sign-in'),
+  signIn: (model: string) => request<SignInCheck>('models/'+id(model)+'/sign-in','GET',undefined,undefined,ASKED),
   checkMcp: (endpoint: string) => post<{check: McpServerCheck}>('agents/check', {endpoint}),
   updateSettings: (patch: SettingsPatch) => request<{settings: SolumSettings}>('settings', 'PATCH', patch),
   resetSettings: (section?: SettingsSection) => post<{settings: SolumSettings}>('settings/reset', section ? {section} : {}),

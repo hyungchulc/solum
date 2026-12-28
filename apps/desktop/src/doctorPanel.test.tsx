@@ -27,3 +27,9 @@ it('prevents overlapping checks, discards old success on failure and aborts on u
   await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'Check setup'}))});expect(screen.getByRole('alert').textContent).not.toContain('SECRET_RAW_PATH');expect(screen.queryByRole('status')).toBeNull()
   fireEvent.click(screen.getByRole('button',{name:'Check setup'}));const signal=check.mock.calls.at(-1)![0]!;unmount();expect(signal.aborted).toBe(true)
 })
+
+it('sends the explicit program-start intent header for a manual check',async()=>{
+  const send=vi.fn(async()=>new Response(JSON.stringify({report})));vi.stubGlobal('fetch',send)
+  try {await api.doctor()} finally {vi.unstubAllGlobals()}
+  expect(send).toHaveBeenCalledExactlyOnceWith('/api/doctor',expect.objectContaining({method:'GET',headers:{'X-Solum-Request':'1'}}))
+})

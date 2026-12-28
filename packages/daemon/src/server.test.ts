@@ -67,7 +67,16 @@ describe("server basics", () => {
     vi.stubEnv("PATH", bin); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
     try {
       const before = ctx.db.listRecords().length;
-      const report = (await ok("GET", "/api/doctor?full=true")).report;
+      const started = path.join(workspaceDir, "doctor-started");
+      await writeFile(path.join(bin, "codex"), `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(started)}, "x");`, { mode: 0o755 });
+      const asked = { "X-Solum-Request": "1" };
+      expect((await call("GET", "/api/doctor")).status).toBe(403);
+      expect((await call("GET", "/api/doctor", undefined, { Origin: "https://untrusted.example", ...asked })).status).toBe(403);
+      expect(await readFile(started, "utf8").catch(() => "")).toBe("");
+      const response = await call("GET", "/api/doctor?full=true", undefined, asked);
+      expect(response.status).toBe(200);
+      expect(await readFile(started, "utf8")).toBe("x");
+      const report = response.data.report;
       expect(report.version).toBe(1);
       expect(report.checks.find((check: {id:string})=>check.id==="port")).toMatchObject({status:"pass",message:"This Solum daemon is responding on the loopback port."});
       expect(report.checks.find((check: {id:string})=>check.id==="memory.runtime")).toMatchObject({status:"pass"});
@@ -76,9 +85,47 @@ describe("server basics", () => {
       expect(ctx.db.listRecords()).toHaveLength(before);
       expect((await call("GET","/api/doctor",undefined,{Origin:"https://untrusted.example"})).status).toBe(403);
       await ctx.memoryHub.markUnavailable("memory-forest", "/synthetic-gone");
-      const blocked=(await ok("GET","/api/doctor")).report;
+      const blockedResponse=await call("GET","/api/doctor",undefined,asked);
+      expect(blockedResponse.status).toBe(200);
+      const blocked=blockedResponse.data.report;
       expect(blocked.checks.find((check: {id:string})=>check.id==="memory.runtime")).toMatchObject({status:"fail"});
       expect(JSON.stringify(blocked)).not.toContain("synthetic-gone");
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it("starts a program for a GET only when the request says so itself, and refuses other websites without an Origin", async () => {
+    const bin = path.join(workspaceDir, "fixture-bin"), started = path.join(workspaceDir, "started");
+    await mkdir(bin);
+    await writeFile(path.join(bin, "codex"), `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(started)}, "x");`, { mode: 0o755 });
+    vi.stubEnv("PATH", bin);
+    // `fetch` does not let a program set these headers.
+    const get = (route: string, headers: http.OutgoingHttpHeaders) => new Promise((resolve, reject) => {
+      http.get({ host: "127.0.0.1", port: ctx.port, path: route, headers }, (res) => {
+        res.resume();
+        resolve(res.statusCode);
+      }).on("error", reject);
+    });
+    const starts = async () => (await readFile(started, "utf8").catch(() => "")).length;
+    const signIn = "/api/models/codex/sign-in", asked = { "X-Solum-Request": "1" };
+    try {
+      // A picture, a link or a no-cors request has no Origin. The browser tells where it comes from.
+      for (const site of ["cross-site", "same-site"]) {
+        expect(await get("/health", { "Sec-Fetch-Site": site })).toBe(403);
+        expect(await get(signIn, { "Sec-Fetch-Site": site, ...asked })).toBe(403);
+      }
+      // Its own page, an address typed by the user, and the app, for which the server is another site.
+      for (const headers of [{ "Sec-Fetch-Site": "same-origin" }, { "Sec-Fetch-Site": "none" }, { "Sec-Fetch-Site": "cross-site", Origin: "tauri://localhost" }, {}]) {
+        expect(await get("/health", headers)).toBe(200);
+        // An old browser tells nothing at all, like a script.
+        expect(await get(signIn, headers)).toBe(403);
+      }
+      expect(await get(signIn, { Origin: "https://evil.example", ...asked })).toBe(403);
+      expect((await call("OPTIONS", signIn, undefined, { Origin: "https://evil.example" })).status).toBe(403);
+      expect((await call("OPTIONS", signIn, undefined, { Origin: "tauri://localhost" })).headers.get("access-control-allow-headers")).toContain("X-Solum-Request");
+      expect(await starts()).toBe(0);
+      expect(await get(signIn, { "Sec-Fetch-Site": "cross-site", Origin: "tauri://localhost", ...asked })).toBe(200);
+      expect(await get(signIn, asked)).toBe(200);
+      expect(await starts()).toBe(2);
     } finally { vi.unstubAllEnvs(); }
   });
 
@@ -844,7 +891,7 @@ describe("models", () => {
       routing: { task: "quick_lookup", skipped: [{ model: "not-installed", reason: "It is not available." }] },
     });
     expect((await call("POST", "/api/chat", { message: "Hi", modelId: "not-installed" })).status).toBe(502);
-    expect((await call("GET", "/api/models/solum-local/sign-in")).status).toBe(404);
+    expect((await call("GET", "/api/models/solum-local/sign-in", undefined, { "X-Solum-Request": "1" })).status).toBe(404);
     const { totals, calls, daily, budget } = await ok("GET", "/api/usage?days=7");
     expect(daily).toEqual([{ date: expect.stringMatching(/^\d{4}-\d\d-\d\d$/), ...totals[0] }]);
     expect(budget).toMatchObject({ limitUsd: 0, spentUsd: 0, warning: false, usedUp: false });
