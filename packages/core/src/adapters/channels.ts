@@ -17,6 +17,8 @@ export interface ChannelMessage {
 
 /** What a messenger has to offer. Everything else is the same for all of them. */
 export interface ChannelConnector {
+  /** Where the service of the user is. Empty for one that is the same for everybody. */
+  readonly url: string;
   chats(): Promise<ChannelChat[]>;
   /** Who can read the chat at this moment. Empty when it is gone. */
   people(chatId: string, signal?: AbortSignal): Promise<string[]>;

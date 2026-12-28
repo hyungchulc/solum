@@ -771,7 +771,9 @@ function removePlugin({ ctx, params }: RouteCall) {
 function channelLogin({ ctx, params, body }: RouteCall) {
   const id = params[0]!;
   if (!ctx.channels.isAvailable(id)) throw refuse(404, "Solum cannot use this messenger yet.");
-  return { id, login: { url: reqString(body, "url"), password: reqString(body, "password") } };
+  // Only BlueBubbles has an address of its own.
+  const url = id === "imessage" ? reqString(body, "url") : "";
+  return { id, login: { url, password: reqString(body, "password"), code: optString(body, "code") } };
 }
 
 /** Nothing is saved yet. The user picks one of them. */

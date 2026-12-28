@@ -451,6 +451,30 @@ describe('desktop workflow preservation', () => {
     expect(disconnect).toHaveBeenCalledExactlyOnceWith('imessage')
   })
 
+  it('connects the Telegram chat that sent the code of this screen', async () => {
+    const data = fixture()
+    const telegram = { id: 'telegram' as const, name: 'Telegram', protocol: 'Telegram Bot API', available: true, configured: false, enabled: false, docsUrl: '' }
+    data.channels = [telegram]
+    const chat = { id: '7', name: 'Owner @owner', people: ['7'] }
+    const chats = vi.spyOn(api, 'channelChats').mockResolvedValueOnce({ chats: [] }).mockResolvedValue({ chats: [chat] })
+    const connect = vi.spyOn(api, 'connectChannel').mockResolvedValue({ channel: telegram })
+    render(h(ConnectionsView, { data, refresh }))
+    const click = async (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
+    const code = screen.getByText(/^solum-[0-9a-f]{16}$/).textContent
+    const token = screen.getByLabelText('Token of the bot') as HTMLInputElement
+    expect(token.type).toBe('password')
+    fireEvent.change(token, { target: { value: ' 42:token ' } })
+    await click('Find my chat')
+    expect(screen.getByText(/^The code has not arrived/)).toBeTruthy()
+    await click('Find my chat')
+    const login = { url: '', password: '42:token', code }
+    expect(chats).toHaveBeenLastCalledWith('telegram', login)
+    expect(within(screen.getByRole('group', { name: 'Connect this chat?' })).getByText('Owner @owner (7)')).toBeTruthy()
+    expect(connect).not.toHaveBeenCalled()
+    await click('Yes, connect')
+    expect(connect).toHaveBeenCalledExactlyOnceWith('telegram', login, chat, [])
+  })
+
   it('checks an external MCP server and shows its tools without calling any', async () => {
     const check = vi.spyOn(api, 'checkMcp').mockResolvedValue({ check: {
       ok: true, endpoint: 'http://127.0.0.1:47821/mcp', latencyMs: 12, protocolVersion: '2025-06-18',

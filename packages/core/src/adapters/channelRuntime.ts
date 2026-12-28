@@ -4,8 +4,9 @@ import { lockJob } from "../scheduler/jobLock.js";
 import { assertExecutionAllowed } from "../security/provenanceGate.js";
 import { Credentials } from "../security/credentials.js";
 import type { ChannelAdapterInfo } from "../types.js";
-import { BlueBubbles, bridgeUrl } from "./blueBubbles.js";
+import { BlueBubbles } from "./blueBubbles.js";
 import { ChannelError, type ChannelChat, type ChannelConnector, type ChannelMessage } from "./channels.js";
+import { Telegram } from "./telegram.js";
 import { reasonOf, textOf, told, type SolumText } from "../texts.js";
 
 export type ChannelId = ChannelAdapterInfo["id"];
@@ -29,11 +30,14 @@ interface Connection {
 export interface ChannelLogin {
   url: string;
   password: string;
+  /** What the user sent from the chat to show that it is theirs, where a messenger needs that. */
+  code?: string;
 }
 
 type Connect = (login: ChannelLogin) => ChannelConnector;
 const CONNECTORS: Partial<Record<ChannelId, Connect>> = {
   imessage: ({ url, password }) => new BlueBubbles(url, password),
+  telegram: (login) => new Telegram(login),
 };
 
 /**
@@ -105,11 +109,10 @@ export class ChannelRuntime {
     };
   }
 
-  chats(id: ChannelId, login: ChannelLogin) { return this.open(id, login).chats(); }
+  async chats(id: ChannelId, login: ChannelLogin) { return this.open(id, login).chats(); }
 
   /** `people` are the ones that the user saw and said may ask Solum. */
   async connect(id: ChannelId, login: ChannelLogin, chatId: string, people: string[], names: string[] = []) {
-    const url = bridgeUrl(login.url);
     const connector = this.open(id, login);
     const chat = (await connector.chats()).find((item) => item.id === chatId);
     if (!chat || !sameChat(chat.people, people)) {
@@ -125,7 +128,7 @@ export class ChannelRuntime {
         const before = this.connection(id);
         this.db.sqlite.prepare(`INSERT OR REPLACE INTO channel_connections (channel, id, consent, enabled, since, cursor, url, chat, names)
           VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?)`)
-          .run(id, connection, randomUUID(), this.now(), cursor, url, JSON.stringify(chat), JSON.stringify(names));
+          .run(id, connection, randomUUID(), this.now(), cursor, connector.url, JSON.stringify(chat), JSON.stringify(names));
         return before;
       });
     } catch (error) {
