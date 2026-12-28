@@ -368,6 +368,11 @@ export interface SolumSettings {
     routingMode: ModelRoutingMode; defaultProvider: string; openaiAuthMode: OpenAiAuthMode;
     reasoningEffort: ReasoningEffort; providerPriority: string[];
     taskOverrides: Record<TaskCategory, string>; monthlyBudgetUsd: number; autoFallbackOnRateLimit: boolean;
+    /**
+     * Where Auto stops asking a model in a budget period, in tokens in and out by model id. It is Solum's own count of finished
+     * requests and no hard cap. A model without one has no limit.
+     */
+    tokenLimits: Record<string, number>;
   };
   memory: {
     activeSystem: MemorySystemKind; autoIndexCaptures: boolean;

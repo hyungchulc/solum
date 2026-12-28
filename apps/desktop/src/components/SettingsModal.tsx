@@ -159,6 +159,9 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings,
   // What Solum can ask now, and what is already chosen. Auto is the routing mode and not a model of its own.
   const providerOptions = [...new Set([...data.models.filter(model => model.available && model.id !== 'auto').map(model => model.id), settings.models.defaultProvider, ...Object.values(settings.models.taskOverrides).filter(Boolean)])]
     .map(id => ({ value: id, label: data.models.find(model => model.id === id)?.name ?? id }))
+  // Models on this computer cost nothing. One that has a limit is shown wherever it is, so that it can be taken away.
+  const limited = [...new Set([...data.models.filter(model => model.available && model.kind === 'cli').map(model => model.id), ...Object.keys(settings.models.tokenLimits)])]
+    .map(id => ({ value: id, label: data.models.find(model => model.id === id)?.name ?? id }))
   const overrides: [TaskCategory, MessageKey][] = [['chat', 'Chat'], ['coding', 'Coding'], ['analysis', 'Analysis'], ['quick_lookup', 'Quick Lookup'], ['local_private', 'Local & Private']]
   const pane = () => {
     switch (tab) {
@@ -207,6 +210,11 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings,
               const next = [...order]; [next[index], next[index+direction]] = [next[index+direction], next[index]]; change('models','providerPriority',next)
             }}>{direction === -1 ? <ArrowUp/> : <ArrowDown/>}</button>)}</li>)}
           </ol></div>
+        </Group>
+        <Group title={t('Soft limits for Auto')} hint={t('Tokens in and out in a budget period, as Solum counts them. This is not the quota of the provider and no hard cap: only finished requests count, so a large one or several at once can go past it. Auto then passes over the model until the period starts over. A model that you pick yourself is always asked. 0 means no limit.')}>
+          {limited.map(({value:model,label}) => <Row key={model} id={`token-limit-${model}`} label={label}><ValueInput id={`token-limit-${model}`} label={t('Soft limit for {model}, in tokens a month',{model:label})} value={settings.models.tokenLimits[model]??0}
+            min={SETTING_RANGES['models.tokenLimits'][0]} max={SETTING_RANGES['models.tokenLimits'][1]} onChange={tokens=>change('models','tokenLimits',{[model]:tokens as number})}/></Row>)}
+          {!limited.length && <p className="muted">{t('No model outside this computer is installed.')}</p>}
         </Group>
         <Group title={t('Per-task overrides')}>{overrides.map(([category,label]) => <Row key={category} id={`override-${category}`} label={t(label)}><select id={`override-${category}`} value={settings.models.taskOverrides[category]} onChange={event => change('models','taskOverrides',{...settings.models.taskOverrides,[category]:event.target.value})}>
           <option value="">{t('Use default')}</option>{providerOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></Row>)}</Group>
