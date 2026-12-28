@@ -11,6 +11,7 @@ export * from "./memory/agentForest.js";
 export * from "./memory/memoryHub.js";
 export * from "./scheduler/scheduler.js";
 export * from "./scheduler/cron.js";
+export * from "./models/providers.js";
 export * from "./models/modelRouter.js";
 export * from "./adapters/channels.js";
 export * from "./adapters/agentServices.js";
