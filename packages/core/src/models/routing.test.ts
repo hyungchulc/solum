@@ -165,7 +165,7 @@ describe("Auto", () => {
     // 30 tokens by now. Codex reported none, so they are estimated.
     const { modelUsed, routing } = await chat();
     expect(modelUsed).toBe("codex");
-    expect(routing!.skipped).toEqual([{ model: "claude", reason: "Your limit of 30 tokens a month for it is reached." }]);
+    expect(routing!.skipped).toEqual([{ model: "claude", reason: "Your limit for Auto of 30 tokens a month for it is reached." }]);
     expect(budgetStatus(db, start).models).toEqual([
       { model: "claude", limitTokens: 30, usedTokens: 30, incomplete: false, usedUp: true },
       { model: "codex", limitTokens: 1_000_000, usedTokens: expect.any(Number), incomplete: true, usedUp: false },
@@ -175,6 +175,44 @@ describe("Auto", () => {
     updateSettings(db, { models: { tokenLimits: { claude: 0 } } });
     expect((await chat()).modelUsed).toBe("claude");
     expect(budgetStatus(db, start).models).toMatchObject([{ model: "codex" }]);
+  });
+
+  it("looks at the limits and the list again before each next model, because they can change while one is at work", async () => {
+    allow("claude", "codex", "grok", "ollama");
+    install("grok", "");
+    updateSettings(db, { models: { tokenLimits: { codex: 100 } } });
+    claude({ is_error: true, result: "You've hit your session limit" });
+    const log = new UsageLog(db), record = log.record.bind(log);
+    // As soon as the failed call is recorded, another request uses the rest and the user changes the list.
+    vi.spyOn(UsageLog.prototype, "record").mockImplementationOnce((call) => {
+      const saved = record(call);
+      record({ at: start.toISOString(), model: "codex", task: "chat", reason: "", status: "ok", inputTokens: 60, cachedInputTokens: 0, outputTokens: 40, usageSource: "measured", durationMs: 1 });
+      allow("claude", "codex", "ollama");
+      return saved;
+    });
+    const { modelUsed, routing } = await chat();
+    expect(modelUsed).toBe("ollama/small");
+    expect(routing!.skipped).toEqual([
+      { model: "claude", reason: expect.stringContaining("session limit") },
+      { model: "codex", reason: "Your limit for Auto of 100 tokens a month for it is reached." },
+      { model: "grok", reason: "It is no longer in your list." },
+    ]);
+  });
+
+  it("counts what a call reported, and says when one reported nothing", async () => {
+    updateSettings(db, { models: { tokenLimits: { claude: 100, codex: 100 } }, usage: { resetDayOfMonth: 5 } });
+    const log = new UsageLog(db);
+    const call = (model: string, usageSource: "measured" | "estimated" | "unknown", tokens: number, at = start) =>
+      log.record({ at: at.toISOString(), model, task: "chat", reason: "", status: "ok", inputTokens: tokens, cachedInputTokens: tokens, outputTokens: 1, usageSource, durationMs: 1 });
+    call("claude", "measured", 50, new Date(2030, 0, 4, 23));
+    call("claude", "measured", 20);
+    call("codex", "measured", 20);
+    call("codex", "unknown", 0);
+    expect(budgetStatus(db, start).models).toEqual([
+      { model: "claude", limitTokens: 100, usedTokens: 21, incomplete: false, usedUp: false },
+      { model: "codex", limitTokens: 100, usedTokens: 22, incomplete: true, usedUp: false },
+    ]);
+    expect(budgetStatus(db, new Date(2030, 1, 5)).models).toMatchObject([{ usedTokens: 0 }, { usedTokens: 0, incomplete: false }]);
   });
 
   it("counts the budget from the user's reset day, and each local day by itself", async () => {

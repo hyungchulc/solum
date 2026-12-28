@@ -45,32 +45,41 @@ export const resolveModels = (names: string[], models: ModelProviderInfo[]) => [
   return local.length ? local : [name];
 }))];
 
-/** The models Auto may ask, best first. It never adds one that is not in the user's settings. */
-function candidates(db: OneDb, task: ModelTask, onDevice: boolean, models: ModelProviderInfo[], usage: UsageLog, now: Date) {
+/** The user's choice for the task and the user's list, as they are now. */
+function listed(db: OneDb, task: ModelTask, onDevice: boolean, models: ModelProviderInfo[]) {
   const settings = getSettings(db).models;
-  const order = resolveModels(settings.providerPriority, models);
-  const chosen = resolveModels([settings.taskOverrides[onDevice ? "local_private" : task]].filter(Boolean), models);
-  const budget = budgetStatus(db, now);
+  return {
+    chosen: resolveModels([settings.taskOverrides[onDevice ? "local_private" : task]].filter(Boolean), models),
+    order: resolveModels(settings.providerPriority, models),
+  };
+}
 
+/** The models Auto may ask, best first. It never adds one that is not in the user's settings. */
+function candidates(db: OneDb, task: ModelTask, onDevice: boolean, models: ModelProviderInfo[]): { id: string; reason: string }[] {
+  const { chosen, order } = listed(db, task, onDevice, models);
   // Models on this computer are usually small, so harder work goes to the others first.
   const later = task === "coding" || task === "analysis" ? order.filter((id) => isOnDevice(id, models)) : [];
   const ranked = [...new Set([...chosen, ...order.filter((id) => !later.includes(id)), ...later])];
-
-  const skipped: Routing["skipped"] = [];
-  const usable = ranked.filter((id) => {
-    const last = usage.lastOutcome(id);
-    const reason = onDevice && !isOnDevice(id, models) ? "It does not run on this computer."
-      : !models.some((model) => model.id === id && model.available) ? "It is not available."
-      : budget.usedUp && !isOnDevice(id, models) ? `This month's budget of $${budget.limitUsd} is used up.`
-      : budget.models.some((model) => model.model === id && model.usedUp) ? `Your limit of ${settings.tokenLimits[id]!.toLocaleString("en-US")} tokens a month for it is reached.`
-      : settings.autoFallbackOnRateLimit && last?.status === "limit" && now.getTime() - Date.parse(last.at) < LIMIT_PAUSE_MS ? "Its limit was used up a moment ago."
-      : undefined;
-    if (reason) skipped.push({ model: id, reason });
-    return !reason;
-  });
   const why = (id: string) => chosen.includes(id) ? `Your choice for ${onDevice ? "messages that stay on this computer" : task.replace("_", " ")}.`
     : later.includes(id) ? "The others in your list come first for this kind of task." : `First available in your list for ${task.replace("_", " ")}.`;
-  return { usable: usable.map((id) => ({ id, reason: why(id) })), skipped };
+  return ranked.map((id) => ({ id, reason: why(id) }));
+}
+
+/**
+ * Why Auto must not ask a model now. Checked right before each attempt: while the model before it was at work, another request
+ * can have used up the budget, and the user can have changed the settings.
+ */
+function refusal(db: OneDb, id: string, task: ModelTask, onDevice: boolean, models: ModelProviderInfo[], now: Date): string | undefined {
+  const { chosen, order } = listed(db, task, onDevice, models);
+  if (!chosen.includes(id) && !order.includes(id)) return "It is no longer in your list.";
+  if (onDevice && !isOnDevice(id, models)) return "It does not run on this computer.";
+  if (!models.some((model) => model.id === id && model.available)) return "It is not available.";
+  const budget = budgetStatus(db, now);
+  if (budget.usedUp && !isOnDevice(id, models)) return `This month's budget of $${budget.limitUsd} is used up.`;
+  const limit = budget.models.find(({ model }) => model === id);
+  if (limit?.usedUp) return `Your limit for Auto of ${limit.limitTokens.toLocaleString("en-US")} tokens a month for it is reached.`;
+  const last = new UsageLog(db).lastOutcome(id);
+  if (getSettings(db).models.autoFallbackOnRateLimit && last?.status === "limit" && now.getTime() - Date.parse(last.at) < LIMIT_PAUSE_MS) return "Its limit was used up a moment ago.";
 }
 
 export interface RoutedCall {
@@ -129,8 +138,14 @@ export async function runRouted(
     return ask(wanted, "Chosen by you.");
   }
 
-  const { usable, skipped } = candidates(db, task, onDevice === true, await detectAvailableModels(), usage, now());
-  for (const { id, reason } of usable) {
+  const models = await detectAvailableModels();
+  const skipped: Routing["skipped"] = [];
+  for (const { id, reason } of candidates(db, task, onDevice === true, models)) {
+    const refused = refusal(db, id, task, onDevice === true, models, now());
+    if (refused) {
+      skipped.push({ model: id, reason: refused });
+      continue;
+    }
     try {
       const reply = await ask(id, reason);
       return { ...reply, routing: { task, reason, skipped } };

@@ -64,7 +64,7 @@ describe('Usage dashboard',()=>{
     expect(spend.textContent).toContain('$8.00');expect(within(spend).getByText('Incomplete')).toBeTruthy()
     expect(screen.getByRole('img',{name:'Budget used: 80%'})).toBeTruthy()
     expect(screen.getByRole('img',{name:'Limit of Claude used: 25%'})).toBeTruthy()
-    expect(screen.getByRole('list',{name:'Monthly token limits'}).textContent).toMatch(/Codex.*Incomplete.*1,200 of 1,000 tokens since Dec 1, 2026.*Auto passes over it.*Claude.*Measured/)
+    expect(screen.getByRole('list',{name:'Soft limits for Auto'}).textContent).toMatch(/^Codex120%1,200 of 1,000 tokens\. Starts over on Jan 1, 2027\.Incomplete: .*Auto passes over it\.ClaudeMeasured/)
     expect(screen.getByText(/^3 requests reported no cost/)).toBeTruthy()
     expect(screen.getByText(/^1 requests reported no usage/)).toBeTruthy()
     expect(screen.getByText('You reached your warning mark for this budget.')).toBeTruthy()

@@ -117,12 +117,12 @@ describe('Settings window integration',()=>{
   })
   it('sets a monthly limit of tokens for one model, and shows one of a model that is gone until it is taken away',async()=>{
     stored.models.tokenLimits={grok:500};modal('models')
-    const limits=()=>screen.getAllByRole('spinbutton',{name:/^Monthly token limit of/}).map(input=>[input.getAttribute('aria-label'),(input as HTMLInputElement).value])
-    expect(limits()).toEqual([['Monthly token limit of Codex','0'],['Monthly token limit of grok','500']])
+    const limits=()=>screen.getAllByRole('spinbutton',{name:/^Soft limit for/}).map(input=>[input.getAttribute('aria-label'),(input as HTMLInputElement).value])
+    expect(limits()).toEqual([['Soft limit for Codex, in tokens a month','0'],['Soft limit for grok, in tokens a month','500']])
     const set=(name:string,value:string)=>{const input=screen.getByRole('spinbutton',{name});fireEvent.change(input,{target:{value}});fireEvent.blur(input)}
-    set('Monthly token limit of Codex','200000');await saved();expect(stored.models.tokenLimits).toEqual({codex:200000,grok:500})
-    set('Monthly token limit of grok','0');await saved();expect(stored.models.tokenLimits).toEqual({codex:200000})
-    expect(limits()).toEqual([['Monthly token limit of Codex','200000']])
+    set('Soft limit for Codex, in tokens a month','200000');await saved();expect(stored.models.tokenLimits).toEqual({codex:200000,grok:500})
+    set('Soft limit for grok, in tokens a month','0');await saved();expect(stored.models.tokenLimits).toEqual({codex:200000})
+    expect(limits()).toEqual([['Soft limit for Codex, in tokens a month','200000']])
   })
   it('asks a command about its sign-in only when told to',async()=>{
     const signIn=vi.spyOn(api,'signIn').mockResolvedValue({signedIn:false,note:'Run "codex" in a terminal and sign in there.'})
