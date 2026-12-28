@@ -34,6 +34,8 @@ interface CliProvider {
   /** Whether the instructions go in SYSTEM_FILE. Arguments are limited in length and visible to other programs. */
   systemFile?: boolean;
   effort(level: string): string[];
+  /** Asks the command itself whether an account is signed in. It exits with 0 when one is. */
+  signInStatus: string[];
   input(request: ModelRequest): string;
   /** Used where the user has not set the variable. */
   env?: Record<string, string>;
@@ -68,6 +70,7 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
       "--permission-mode", "dontAsk", "--no-session-persistence",
     ],
     effort: (level) => ["--effort", level],
+    signInStatus: ["auth", "status"],
     input: ({ prompt }) => prompt,
     // The default keeps retrying for minutes, also when the sign-in is wrong.
     env: { CLAUDE_CODE_MAX_RETRIES: "2" },
@@ -101,6 +104,7 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
       "-",
     ],
     effort: (level) => ["-c", `model_reasoning_effort="${level}"`],
+    signInStatus: ["login", "status"],
     input: ({ system, prompt }) => `${system}\n\n${prompt}`,
     parse(stdout) {
       const events = stdout.split("\n").flatMap((line) => parseJson(line) ?? []);
@@ -273,6 +277,34 @@ export async function embedOnDevice(model: string, texts: string[]): Promise<num
     throw new ModelError(`Ollama: ${typeof error === "string" ? error : `"${model}" cannot compare texts.`}`);
   }
   return embeddings as number[][];
+}
+
+export interface SignInCheck {
+  /** Null when the command gave no clear answer. */
+  signedIn: boolean | null;
+  note: string;
+}
+
+/**
+ * Whether the command of a model has an account signed in, without asking the model anything. Null for a model that needs none.
+ * Only the exit code is used: the output can name the account, which Solum has no reason to read.
+ */
+export async function checkSignIn(modelId: string, { signal, timeoutMs = 15_000 }: CallOptions = {}): Promise<SignInCheck | null> {
+  if (!Object.hasOwn(CLI_PROVIDERS, modelId)) return null;
+  const { name, signInStatus, env } = CLI_PROVIDERS[modelId]!;
+  const path = await findExecutable(modelId);
+  if (!path) return { signedIn: null, note: `The ${modelId} command was not found on PATH.` };
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const code = await new Promise<number | null>((resolve) => {
+    const child = spawn(path, signInStatus, {
+      cwd: tmpdir(), signal: signal ? AbortSignal.any([signal, timeout]) : timeout, stdio: "ignore", windowsHide: true, env: { ...env, ...process.env },
+    });
+    child.on("error", () => resolve(null));
+    child.on("close", resolve);
+  });
+  if (code === 0) return { signedIn: true, note: `${name} is signed in.` };
+  if (code === 1) return { signedIn: false, note: `${name} is not signed in. Run "${modelId}" in a terminal and sign in there.` };
+  return { signedIn: null, note: `${name} did not say whether an account is signed in. An older version may not be able to.` };
 }
 
 async function ollamaModels(): Promise<ModelProviderInfo[]> {

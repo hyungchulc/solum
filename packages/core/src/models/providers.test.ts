@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { generateAssistantReply } from "./modelRouter.js";
-import { askModel, embedOnDevice, detectAvailableModels } from "./providers.js";
+import { askModel, checkSignIn, embedOnDevice, detectAvailableModels } from "./providers.js";
 
 let dir: string;
 
@@ -73,6 +73,28 @@ describe("embedOnDevice", () => {
     await withOllama((path) => (path === "/api/tags" ? { models } : { error: "this model does not support embeddings" }), async () => {
       await expect(embedOnDevice("small", ["a"])).rejects.toThrow("does not support embeddings");
     });
+  });
+});
+
+describe("checkSignIn", () => {
+  it("goes by the exit code of the command and never passes on what it prints", async () => {
+    const status = (command: string, code: number) => {
+      writeFileSync(join(dir, command), `#!${process.execPath}\nconsole.log("john@example.com", ...process.argv.slice(2)); process.exit(${code});`);
+      chmodSync(join(dir, command), 0o755);
+      return checkSignIn(command);
+    };
+    expect(await status("claude", 0)).toEqual({ signedIn: true, note: "Claude is signed in." });
+    expect(await status("codex", 1)).toEqual({ signedIn: false, note: expect.stringContaining("codex") });
+    expect(await status("codex", 2)).toMatchObject({ signedIn: null });
+    expect(JSON.stringify([await status("claude", 0), await status("claude", 1)])).not.toContain("john");
+    writeFileSync(join(dir, "claude"), `#!${process.execPath}\nprocess.exit(process.argv.slice(2).join(" ") === "auth status" ? 0 : 7);`);
+    writeFileSync(join(dir, "codex"), `#!${process.execPath}\nprocess.exit(process.argv.slice(2).join(" ") === "login status" ? 0 : 7);`);
+    expect([(await checkSignIn("claude"))!.signedIn, (await checkSignIn("codex"))!.signedIn]).toEqual([true, true]);
+    writeFileSync(join(dir, "claude"), `#!${process.execPath}\nsetTimeout(() => {}, 60_000);`);
+    expect(await checkSignIn("claude", { timeoutMs: 300 })).toMatchObject({ signedIn: null });
+    rmSync(join(dir, "claude"));
+    expect(await checkSignIn("claude")).toMatchObject({ signedIn: null, note: expect.stringContaining("not found") });
+    for (const none of ["solum-local", "ollama/small", "toString"]) expect(await checkSignIn(none)).toBeNull();
   });
 });
 
