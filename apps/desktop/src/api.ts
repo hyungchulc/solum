@@ -9,6 +9,7 @@ import type { RecordSearchFilters, RecordSearchHit, SavedSearch } from '../../..
 import type { RecordAnswer } from '../../../packages/core/src/models/recordAnswers'
 import type { CleanupPlan, CleanupResult, StorageAudit } from '../../../packages/core/src/db/storage'
 import type { HarnessVersion } from '../../../packages/core/src/models/harness'
+import type { Conversation, ConversationTurn } from '../../../packages/core/src/db/conversations'
 import type { ChannelChat } from '../../../packages/core/src/adapters/channels'
 import type { DatabaseRights } from '../../../packages/core/src/db/oneDb'
 import type { Routing } from '../../../packages/core/src/models/routing'
@@ -18,6 +19,7 @@ import type { RepriseCaptureStatus } from '../../../packages/core/src/reprise/re
 import type { McpServerCheck } from '../../../packages/core/src/adapters/mcpClient'
 
 export type * from '../../../packages/core/src/types'
+export type { Conversation, ConversationTurn }
 export type { ChannelChat, CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
 export type { RecordAnswer, RecordSearchFilters, RecordSearchHit, SavedSearch }
 export type { BudgetStatus, EvaluatedDashboard, McpServerCheck, ModelCall, ModelUsageTotal, SignInCheck, UpdateRecordInput }
@@ -64,6 +66,7 @@ interface Reply {
   reply:string
   modelUsed:string
   contextSnippets:string[]
+  conversation:Conversation
   generatedDashboard?:LiveDashboardSpec
   evaluatedDashboard?:EvaluatedDashboard | null
 }
@@ -97,7 +100,13 @@ export const api = {
   bootstrap: () => request<Bootstrap>('bootstrap','GET',undefined,AbortSignal.timeout(12000)),
   security: (signal:AbortSignal) => request<Pick<Bootstrap,'audit'|'exclusionRules'>>('security','GET',undefined,signal),
   /** Without a model, solumd uses the default of the workspace as it is at that moment. */
-  chat: (message:string,modelId:string|undefined,attachmentIds:string[],onDevice=false) => post<Reply>('chat',{message,modelId,attachmentIds,onDevice}),
+  /** Without a conversation, solumd starts one. Otherwise its earlier messages go along. */
+  chat: (message:string,modelId:string|undefined,attachmentIds:string[],onDevice=false,conversationId?:string) =>
+    post<Reply>('chat',{message,modelId,attachmentIds,onDevice,conversationId}),
+  conversations: (q:string,signal?:AbortSignal) => request<{conversations:Conversation[]}>('conversations?q='+id(q),'GET',undefined,signal),
+  conversation: (key:string) => request<{conversation:Conversation; turns:ConversationTurn[]}>('conversations/'+id(key)),
+  updateConversation: (key:string,patch:{title?:string; pinned?:boolean}) => request<{conversation:Conversation}>('conversations/'+id(key),'PATCH',patch),
+  deleteConversation: (key:string) => request<{deleted:boolean}>('conversations/'+id(key),'DELETE'),
   upload: (file:Pick<AttachmentMeta,'kind'|'mimeType'|'name'> & {contentBase64:string}, recordId?:string) =>
     post<{attachment:AttachmentMeta}>('upload',{...file,recordId}),
   create: (input:CreateRecordInput) => post<{record:OneDbRecord}>('records',input),

@@ -213,6 +213,7 @@ const fixture = (): Bootstrap => ({
   exclusionRules: { excludeApps: ['Diary'], excludeNotifications: { apps: [], keywords: [] } },
   repriseStatus: { enabled: false, capturing: false, stage: 'staged', platform: 'linux', platformSupported: false, nativeBackendAvailable: false, requiredPermissions: [], note: 'Capture is staged', config: { enabled: false, captureScreen: true, captureAudio: false, intervalSeconds: 10 } }, audit: [],
 })
+const conversation = { id: 'c1', title: 'Chat', pinned: false, onDevice: false, createdAt: '', updatedAt: '' }
 const refresh = vi.fn(async () => {})
 beforeEach(() => {
   vi.clearAllMocks()
@@ -301,7 +302,7 @@ describe('desktop workflow preservation', () => {
     expect((screen.getByRole('textbox', { name: 'Message Solum' }) as HTMLTextAreaElement).value).toBe('Remember this idea')
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
     await screen.findByRole('alert')
-    expect(chat).toHaveBeenCalledWith('Remember this idea', undefined, [], false)
+    expect(chat).toHaveBeenCalledWith('Remember this idea', undefined, [], false, undefined)
     expect((screen.getByRole('textbox', { name: 'Message Solum' }) as HTMLTextAreaElement).value).toBe('Remember this idea')
   })
 
@@ -309,7 +310,7 @@ describe('desktop workflow preservation', () => {
     const inspector = document.createElement('aside'); document.body.append(inspector)
     const openInspector = vi.fn()
     const board = { dashboard: { id: 'board-1', title: 'Launch', description: '', widgets: [], createdAt: '', updatedAt: '' }, widgets: [], evaluatedAt: '' }
-    vi.spyOn(api, 'chat').mockResolvedValue({ reply: 'Here is your dashboard', modelUsed: 'solum-local', contextSnippets: ['source note'], evaluatedDashboard: board })
+    vi.spyOn(api, 'chat').mockResolvedValue({ reply: 'Here is your dashboard', modelUsed: 'solum-local', contextSnippets: ['source note'], conversation, evaluatedDashboard: board })
     render(h(HomeView, { data: fixture(), refresh, visible: true, picked: '', defaultModel: 'solum-local', selectModel: vi.fn(), inspector, openInspector }))
     fireEvent.click(screen.getByRole('button', { name: 'Build a live dashboard' }))
     await screen.findByText('Here is your dashboard')
@@ -321,7 +322,7 @@ describe('desktop workflow preservation', () => {
 
   it('uploads dropped files through the unchanged upload API and includes attachments in chat', async () => {
     const upload = vi.spyOn(api, 'upload').mockResolvedValue({ attachment: { id: 'file-1', name: 'notes.txt', kind: 'file', mimeType: 'text/plain', sizeBytes: 5, relativePath: 'files/notes.txt', uploadedAt: '' } })
-    const chat = vi.spyOn(api, 'chat').mockResolvedValue({ reply: 'Noted', modelUsed: 'solum-local', contextSnippets: [] })
+    const chat = vi.spyOn(api, 'chat').mockResolvedValue({ reply: 'Noted', modelUsed: 'solum-local', contextSnippets: [], conversation })
     const { container } = render(h(HomeView, { data: fixture(), refresh, visible: true, picked: '', defaultModel: 'solum-local', selectModel: vi.fn() }))
     const file = new File(['hello'], 'notes.txt', { type: 'text/plain' })
     const dataTransfer = { types: ['Files'], files: [file], items: [] }
@@ -333,7 +334,7 @@ describe('desktop workflow preservation', () => {
     expect(upload).toHaveBeenCalledWith(expect.objectContaining({ name: 'notes.txt', contentBase64: 'aGVsbG8=' }), undefined)
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Read this' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
-    await waitFor(() => expect(chat).toHaveBeenCalledWith('Read this', undefined, ['file-1'], false))
+    await waitFor(() => expect(chat).toHaveBeenCalledWith('Read this', undefined, ['file-1'], false, undefined))
   })
 
   it('filters records and opens a working edit sheet', async () => {

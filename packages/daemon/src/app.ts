@@ -5,12 +5,13 @@ import os from "node:os";
 import path from "node:path";
 import {
   answerChat, answerFromRecords, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
-  checkSignIn,
+  checkSignIn, Conversations,
   detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, isDashboardRequest, isPluginKind, MemoryHub, migrateRepriseExport, ModelError,
   moveOldSettings, OneDb, readManifest, RecordSearch, RepriseCaptureController, resetSettings, resolveModels,
   SchedulerEngine, SETTINGS_SECTIONS, settingsToExclusionRules, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS,
-  updateSettings, UsageLog, validateSettingsPatch, VectorIndex, type AnswerMessage, type ExclusionRules, type ExecutionGateRequest,
+  updateSettings, UsageLog, validateSettingsPatch, VectorIndex, type AnswerMessage, type AttachmentMeta, type EarlierMessage, type ExclusionRules,
+  type ExecutionGateRequest,
   type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type SettingsPatch, type SolumSettings,
   type UpdateRecordInput,
 } from "@solum/core";
@@ -407,11 +408,14 @@ function createDashboard({ ctx, body }: RouteCall) {
   return { dashboard, evaluated: ctx.db.evaluateDashboard(dashboard.id) };
 }
 
-async function attachmentSnippets(ctx: SolumContext, ids: string[]): Promise<string[]> {
+function attachmentsOf({ db }: SolumContext, ids: string[]): AttachmentMeta[] {
   if (!ids.length) return [];
-  const attachments = new Map(ctx.db.listAttachments().map((item) => [item.id, item]));
-  return Promise.all(ids.map(async (id) => {
-    const item = found(attachments.get(id), "Attachment");
+  const attachments = new Map(db.listAttachments().map((item) => [item.id, item]));
+  return ids.map((id) => found(attachments.get(id), "Attachment"));
+}
+
+async function attachmentSnippets(ctx: SolumContext, items: AttachmentMeta[]): Promise<string[]> {
+  return Promise.all(items.map(async (item) => {
     const label = `Attached ${item.kind}: ${item.name}`;
     if (!/^text\/|json|xml|yaml/.test(item.mimeType)) return label;
     const bytes = await readFile(path.join(ctx.workspaceDir, item.relativePath));
@@ -422,20 +426,22 @@ async function attachmentSnippets(ctx: SolumContext, ids: string[]): Promise<str
 
 interface Question {
   message: string;
+  /** What was said in the same chat before. */
+  history?: EarlierMessage[];
   attached?: string[];
   modelId?: string;
   onDevice?: boolean;
 }
 
 /** Answers with what the workspace knows. Changes nothing in it. */
-async function answerQuestion(ctx: SolumContext, { message, attached = [], modelId, onDevice }: Question, signal: AbortSignal) {
+async function answerQuestion(ctx: SolumContext, { message, history, attached = [], modelId, onDevice }: Question, signal: AbortSignal) {
   const hits = await ctx.memoryHub.search(message, { limit: 5 });
   const contextSnippets = [...attached, ...hits.map((hit) => hit.excerpt).filter(Boolean)];
   const records = ctx.db.listRecords();
   const total = (type: string) => records.filter((record) => record.type === type).length;
   const { routingMode, defaultProvider } = getSettings(ctx.db).models;
   const answer = await answerChat(ctx.db, {
-    onDevice, message, contextSnippets,
+    onDevice, message, history, contextSnippets,
     modelId: modelId || (routingMode === "auto" ? AUTO_MODEL : defaultProvider),
     recordStats: { total: records.length, tasks: total("task"), projects: total("project"), events: total("event") },
   }, { signal });
@@ -443,16 +449,26 @@ async function answerQuestion(ctx: SolumContext, { message, attached = [], model
 }
 
 async function chat({ ctx, body, signal }: RouteCall) {
+  const message = reqString(body, "message");
+  const conversationId = optString(body, "conversationId");
+  const modelId = optString(body, "modelId") || undefined;
+  const onDevice = optBoolean(body, "onDevice") ?? false;
+  const conversations = new Conversations(ctx.db);
+  if (conversationId !== undefined) found(conversations.get(conversationId), "Chat");
+  const files = attachmentsOf(ctx, optStrings(body, "attachmentIds") ?? []);
   const { reply, modelUsed, usage, routing, generatedDashboard, contextSnippets } = await answerQuestion(ctx, {
-    message: reqString(body, "message"),
-    attached: await attachmentSnippets(ctx, optStrings(body, "attachmentIds") ?? []),
-    modelId: optString(body, "modelId"),
-    onDevice: optBoolean(body, "onDevice"),
+    message, modelId, onDevice,
+    history: conversationId === undefined ? [] : conversations.history(conversationId, onDevice),
+    attached: await attachmentSnippets(ctx, files),
   }, signal);
-  if (!generatedDashboard) return { reply, modelUsed, usage, routing, contextSnippets };
+  const conversation = conversations.add(conversationId, {
+    message, reply, modelId, modelUsed, routing, onDevice, context: contextSnippets, files: files.map(({ id, name }) => ({ id, name })),
+  });
+  if (!conversation) throw new HttpError(409, "This chat was deleted while Solum was answering.");
+  if (!generatedDashboard) return { reply, modelUsed, usage, routing, contextSnippets, conversation };
   const saved = ctx.db.createDashboard(generatedDashboard);
   return {
-    reply, modelUsed, contextSnippets,
+    reply, modelUsed, contextSnippets, conversation,
     generatedDashboard: saved,
     evaluatedDashboard: ctx.db.evaluateDashboard(saved.id),
   };
@@ -797,6 +813,15 @@ const ROUTES: Route[] = [
   route("GET", "/api/dashboards", ({ ctx }) => listDashboards(ctx)),
   route("POST", "/api/dashboards", createDashboard),
   route("POST", "/api/chat", chat),
+  route("GET", "/api/conversations", ({ ctx, query }) => ({ conversations: new Conversations(ctx.db).list(optString(query, "q")) })),
+  route("GET", "/api/conversations/:id", ({ ctx, params }) => {
+    const conversations = new Conversations(ctx.db);
+    return { conversation: found(conversations.get(params[0]!), "Chat"), turns: conversations.turns(params[0]!) };
+  }),
+  route("PATCH", "/api/conversations/:id", ({ ctx, params, body }) => ({
+    conversation: found(new Conversations(ctx.db).update(params[0]!, { title: optString(body, "title"), pinned: optBoolean(body, "pinned") }), "Chat"),
+  })),
+  route("DELETE", "/api/conversations/:id", ({ ctx, params }) => ({ deleted: found(new Conversations(ctx.db).delete(params[0]!) || null, "Chat") })),
   route("GET", "/api/models/:id/sign-in", modelSignIn),
   route("POST", "/api/agents/check", checkAgent),
   route("GET", "/api/memory/status", ({ ctx }) => memoryStatus(ctx)),
