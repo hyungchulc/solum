@@ -14,21 +14,34 @@ import { lockJob } from "./jobLock.js";
 type Row = Record<string, unknown>;
 type Result = Pick<SchedulerRunRecord, "metrics" | "summary">;
 
+const SKIP_PAST_SLOTS = `UPDATE scheduler_cursors SET handled_until = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  WHERE handled_until < strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`;
+
+function onChange(setting: "enabled" | "timeZone", trigger: string, statement: string) {
+  return ([["INSERT", "new"], ["UPDATE", "new"], ["DELETE", "old"]] as const).map(([event, row]) => `
+CREATE TRIGGER IF NOT EXISTS ${trigger}_${event.toLowerCase()} AFTER ${event} ON settings
+WHEN ${row}.key = 'scheduler.${setting}'
+  AND ${row}.value <> ${event === "UPDATE" ? "old.value" : `'${JSON.stringify(DEFAULT_SOLUM_SETTINGS.scheduler[setting])}'`} BEGIN
+  ${statement};
+END;`).join("");
+}
+
 // Every slot up to `handled_until` has run or is deliberately skipped. Moving it forward is what claims a slot.
 // The triggers do that when the user pauses, resumes or picks another zone, in the same step as the setting and whoever writes
 // it. So nothing from before is caught up, since 2:00 in another zone is not a time that was missed, and nothing after is lost.
+// A job that waits for a change has no moment to compare, so it forgets the memory it saw and starts from the next look.
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS scheduler_cursors (
   job_id TEXT PRIMARY KEY REFERENCES scheduler_jobs(id) ON DELETE CASCADE,
   handled_until TEXT NOT NULL
 );
-${(["enabled", "timeZone"] as const).flatMap((name) => ([["INSERT", "new"], ["UPDATE", "new"], ["DELETE", "old"]] as const).map(([event, row]) => `
-CREATE TRIGGER IF NOT EXISTS scheduler_${name}_${event.toLowerCase()} AFTER ${event} ON settings
-WHEN ${row}.key = 'scheduler.${name}'
-  AND ${row}.value <> ${event === "UPDATE" ? "old.value" : `'${JSON.stringify(DEFAULT_SOLUM_SETTINGS.scheduler[name])}'`} BEGIN
-  UPDATE scheduler_cursors SET handled_until = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-  WHERE handled_until < strftime('%Y-%m-%dT%H:%M:%fZ', 'now');
-END;`)).join("")}
+CREATE TABLE IF NOT EXISTS scheduler_seen_memory (
+  job_id TEXT PRIMARY KEY REFERENCES scheduler_jobs(id) ON DELETE CASCADE,
+  revision TEXT NOT NULL
+);
+${onChange("enabled", "scheduler_enabled", SKIP_PAST_SLOTS)}
+${onChange("timeZone", "scheduler_timeZone", SKIP_PAST_SLOTS)}
+${onChange("enabled", "scheduler_seen_memory", "DELETE FROM scheduler_seen_memory")}
 `;
 
 function defaultJobs(): SchedulerJob[] {
@@ -72,9 +85,18 @@ function toRun(row: Row): SchedulerRunRecord {
   };
 }
 
+/** In place of a cron schedule: the job runs after the memory in use has changed, at most once every 15 minutes. */
+export const ON_MEMORY_CHANGE = "@memory-change";
+const CHANGE_GAP_MS = 15 * 60_000;
+
+/** Throws for a schedule that is neither. */
+function checkSchedule(schedule: string) {
+  if (schedule !== ON_MEMORY_CHANGE) parseCron(schedule);
+}
+
 function isValid(schedule: string) {
   try {
-    parseCron(schedule);
+    checkSchedule(schedule);
     return true;
   } catch {
     return false;
@@ -135,6 +157,7 @@ export class SchedulerEngine {
       this.db.sqlite
         .prepare("INSERT OR REPLACE INTO scheduler_cursors (job_id, handled_until) VALUES (?, ?)")
         .run(job.id, now.toISOString());
+      this.db.sqlite.prepare("DELETE FROM scheduler_seen_memory WHERE job_id = ?").run(job.id);
     }
     return job;
   }
@@ -176,7 +199,7 @@ export class SchedulerEngine {
   }
 
   async registerJob(job: SchedulerJob) {
-    parseCron(job.schedule);
+    checkSchedule(job.schedule);
     return this.db.transaction(() => {
       if (this.find(job.id)) throw new Error("Job already registered with an owner");
       return this.save({ ...job, enabled: job.enabled && job.owner !== "disabled" });
@@ -185,7 +208,7 @@ export class SchedulerEngine {
 
   async upsertJob(job: SchedulerJob) {
     if (!this.find(job.id)) return this.registerJob(job);
-    parseCron(job.schedule);
+    checkSchedule(job.schedule);
     return this.edit(job.id, (current) => {
       const enabled = job.enabled && job.owner !== "disabled";
       if (current.enabled && enabled && current.owner !== job.owner) {
@@ -203,6 +226,12 @@ export class SchedulerEngine {
     });
   }
 
+  /** A cron schedule or `ON_MEMORY_CHANGE`. The job waits for its next time, or for the next change. */
+  async setSchedule(id: string, schedule: string) {
+    checkSchedule(schedule);
+    return this.edit(id, (job) => ({ ...job, schedule }));
+  }
+
   async setOwner(id: string, owner: SchedulerOwner) {
     return this.edit(id, (job) => ({ ...job, owner, enabled: owner !== "disabled" }));
   }
@@ -210,7 +239,7 @@ export class SchedulerEngine {
   async detectOverlaps() {
     const groups = new Map<string, string[]>();
     for (const job of await this.listJobs()) {
-      if (!job.enabled || job.owner === "disabled") continue;
+      if (!job.enabled || job.owner === "disabled" || job.schedule === ON_MEMORY_CHANGE) continue;
       const group = groups.get(job.schedule) ?? [];
       group.push(job.id);
       groups.set(job.schedule, group);
@@ -218,12 +247,12 @@ export class SchedulerEngine {
     return [...groups].filter(([, ids]) => ids.length > 1).map(([schedule, jobIds]) => ({ schedule, jobIds }));
   }
 
-  /** When Solum will next run each job on its own. Jobs that are off or owned elsewhere are left out. */
+  /** When Solum will next run each job on its own. Jobs that are off, owned elsewhere or waiting for a change are left out. */
   async nextRuns(now = new Date()): Promise<Record<string, string>> {
     const { enabled, timeZone } = getSettings(this.db).scheduler;
     const next: Record<string, string> = {};
     if (!enabled) return next;
-    for (const job of (await this.listJobs()).filter(isScheduled)) {
+    for (const job of (await this.listJobs()).filter((job) => isScheduled(job) && job.schedule !== ON_MEMORY_CHANGE)) {
       const slot = nextSlot(job.schedule, now, timeZone);
       if (slot) next[job.id] = slot.toISOString();
     }
@@ -252,15 +281,41 @@ export class SchedulerEngine {
       .run(slot, jobId, slot, jobId).changes > 0;
   }
 
-  /** Runs the jobs whose time has come. After a break, only the latest missed time of each job runs. */
+  /**
+   * Like `claim`, for a job that waits for a change. The first look at the memory, also after a pause, only notes
+   * where it stands.
+   */
+  private claimChange(id: string, revision: string, now: Date) {
+    return this.db.transaction(() => {
+      if (!getSettings(this.db).scheduler.enabled) return false;
+      const job = this.find(id);
+      const seen = this.db.sqlite.prepare("SELECT revision FROM scheduler_seen_memory WHERE job_id = ?").get(id)?.revision;
+      if (!job || !isScheduled(job) || seen === revision) return false;
+      const run = seen !== undefined;
+      // The change stays open until then, so the last one of a busy hour is never missed.
+      if (run && job.lastRunAt && Math.abs(now.getTime() - Date.parse(job.lastRunAt)) < CHANGE_GAP_MS) return false;
+      this.db.sqlite.prepare("INSERT OR REPLACE INTO scheduler_seen_memory (job_id, revision) VALUES (?, ?)").run(id, revision);
+      return run;
+    });
+  }
+
+  /** Runs the jobs whose time has come, or whose memory has changed. After a break, only the latest missed time of each job runs. */
   async runDue(hub: MemoryHub, now = new Date()): Promise<SchedulerRunRecord[]> {
     const runs: SchedulerRunRecord[] = [];
-    for (const job of (await this.listJobs()).filter(isScheduled)) {
+    for (const { id } of (await this.listJobs()).filter(isScheduled)) {
       // A run in progress, here or in another process, keeps the slot open for the next check.
-      const unlock = lockJob(this.db, job.id);
+      const unlock = lockJob(this.db, id);
       if (!unlock) continue;
       try {
-        if (this.claim(job, now)) runs.push(await this.run(job.id, hub));
+        // Only now can nobody change it. The user may have while an earlier job was running.
+        const job = this.find(id);
+        if (!job || !isScheduled(job)) continue;
+        let due: boolean;
+        if (job.schedule === ON_MEMORY_CHANGE) {
+          const revision = await memoryRevision(hub);
+          due = revision !== null && this.claimChange(job.id, revision, now);
+        } else due = this.claim(job, now);
+        if (due) runs.push(await this.run(job.id, hub));
       } finally {
         unlock();
       }
@@ -347,6 +402,14 @@ export function startScheduler(
   };
 }
 
+/** Null while the memory is out of reach. A connected folder that Solum only reads has one fixed revision. */
+async function memoryRevision(hub: MemoryHub): Promise<string | null> {
+  // The hub answers with its built-in folder then, which is another memory.
+  if (hub.unavailableDir()) return null;
+  const status = await hub.status().catch(() => null);
+  return status && !status.problem ? JSON.stringify([status.kind, status.rootDir, status.currentRevision]) : null;
+}
+
 const maintenance: SchedulerJob["type"][] = ["nightly_maintenance", "retrieval_eval", "answer_eval"];
 
 async function execute(job: SchedulerJob, hub: MemoryHub): Promise<Result> {
@@ -372,7 +435,8 @@ async function execute(job: SchedulerJob, hub: MemoryHub): Promise<Result> {
 
 async function compact(hub: MemoryHub): Promise<Result> {
   const { currentRevision, kind } = await hub.status();
-  const notes = (await hub.exportEntries()).filter(entry => entry.layer === "daily")
+  const pages = await hub.exportEntries();
+  const notes = pages.filter(entry => entry.layer === "daily")
     .sort((a, b) => noteDate(b).localeCompare(noteDate(a))).slice(0, 7);
   const lines = new Map<string, string>();
   let scanned = 0;
@@ -391,6 +455,10 @@ async function compact(hub: MemoryHub): Promise<Result> {
   const date = new Date().toISOString().slice(0, 10);
   const path = (kind === "llm-wiki" ? "topics/" : "") + "03-mtm/nightly/" + date + ".md";
   const content = ["# Daily highlights " + date, "", ...facts.map(line => "- " + line.slice(0, 500))].join("\n");
+  // Approved before. Without this, a job that waits for a change would propose it again after every approval.
+  if (pages.some(page => page.path === path && page.content.trim() === content.trim())) {
+    return { summary: "The highlights are up to date.", metrics: { ...metrics, proposalsCreated: 0 } };
+  }
   // An unrelated write leaves an earlier proposal valid, so reuse it unless its own page changed.
   const existing = (await hub.listProposals()).find(p => p.path === path && p.content === content &&
     p.status === "pending" && !p.stale);
