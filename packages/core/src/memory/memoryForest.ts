@@ -239,7 +239,14 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   }
 
   async listProposals() {
-    return (await this.state()).proposals;
+    return this.exclusive(async () => {
+      const { proposals, baseHashes } = await this.state();
+      for (const item of proposals) {
+        if (item.status !== "pending") continue;
+        if (hash(await this.load(item.path)) !== baseHashes[item.id]) item.stale = true;
+      }
+      return proposals;
+    });
   }
 
   async proposeWrite(input: WriteInput): Promise<MemoryProposal> {

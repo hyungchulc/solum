@@ -1,9 +1,10 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import type { MemoryLayer, MemorySystemKind, ProvenanceTag } from "../types.js";
+import { SchedulerEngine } from "../scheduler/scheduler.js";
 import { MemoryHub } from "./memoryHub.js";
 
 const systems: { kind: MemorySystemKind; prefix: string }[] = [
@@ -78,6 +79,40 @@ describe.each(systems)("$kind proposals", ({ kind, prefix }) => {
     await hub.rollback(revisionId, "owner", "user_direct");
     expect(await read("02-ltm/a.md")).toBe("# Original\n");
     await expect(approve(stale.id)).rejects.toThrow(/Page changed/);
+  });
+
+  it("marks a pending proposal stale when its page changes, also outside Solum", async () => {
+    const { id, path } = await propose("02-ltm/a.md", "ltm");
+    const other = await propose("02-ltm/b.md", "ltm");
+    const stale = async () => (await hub.listProposals()).filter((p) => p.stale).map((p) => p.id);
+    await approve(other.id);
+    expect(await stale()).toEqual([]);
+    mkdirSync(dirname(join(hub.rootDir, path)), { recursive: true });
+    writeFileSync(join(hub.rootDir, path), "# Edited by hand\n");
+    expect(await stale()).toEqual([id]);
+    await expect(approve(id)).rejects.toThrow(/Page changed/);
+  });
+
+  it("queues a nightly proposal once across unrelated writes, and again when it went stale", async () => {
+    await propose("05-daily/2030-01-02.md", "daily", { provenance: "user_direct", content: "# Day\n\n- Shipped docs\n" });
+    const scheduler = new SchedulerEngine(dir);
+    await scheduler.init();
+    const nightly = async () => (await scheduler.runJobNow("nightly_maintenance", hub)).metrics;
+    const pending = async () => (await hub.listProposals()).filter((p) => p.status === "pending");
+
+    const first = await nightly();
+    expect(first.proposalsCreated).toBe(1);
+    await propose("04-stm/a.md", "stm", { provenance: "user_direct" });
+    expect(await nightly()).toMatchObject({ proposalsCreated: 0, proposalId: first.proposalId });
+    expect(await pending()).toHaveLength(1);
+
+    const [{ path }] = await pending();
+    mkdirSync(dirname(join(hub.rootDir, path)), { recursive: true });
+    writeFileSync(join(hub.rootDir, path), "# Edited by hand\n");
+    const second = await nightly();
+    expect(second.proposalsCreated).toBe(1);
+    expect(second.proposalId).not.toBe(first.proposalId);
+    await expect(approve(String(second.proposalId))).resolves.toBeDefined();
   });
 
   it("accepts approved_plan only with an approval for that exact proposal", async () => {
