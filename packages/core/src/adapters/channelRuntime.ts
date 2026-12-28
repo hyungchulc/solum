@@ -50,7 +50,10 @@ const TOO_OLD_MS = 24 * 60 * 60 * 1000;
 const KEPT_DAYS = 30;
 /** How much later than its sending an answer can come back in a chat of the user with themselves. */
 const ECHO_MS = 60_000;
-/** More answers than a person asks for in that time. Whatever makes Solum answer itself or another machine, it ends there. */
+/**
+ * More answers than a person asks for in that time. Whatever makes Solum answer itself or another machine that fast ends there.
+ * Something slower goes on, because it looks like a person who writes often.
+ */
 const MOST_ANSWERS = 12, ANSWERS_MS = 5 * 60_000;
 /** What is left for Solum of a message, without its name. Undefined when the message is for someone else. */
 export function calledText(text: string, names: string[]): string | undefined {
@@ -152,6 +155,8 @@ export class ChannelRuntime {
     try {
       old = this.db.transaction(() => {
         const before = this.connection(id);
+        this.goOn(id);
+        this.db.sqlite.prepare("DELETE FROM channel_sent WHERE channel = ?").run(id);
         this.db.sqlite.prepare(`INSERT OR REPLACE INTO channel_connections (channel, id, consent, enabled, since, cursor, url, chat, names)
           VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?)`)
           .run(id, connection, randomUUID(), this.now(), cursor, connector.url, JSON.stringify(chat), JSON.stringify(names));
@@ -177,6 +182,7 @@ export class ChannelRuntime {
       const before = this.connection(id);
       this.db.sqlite.prepare("DELETE FROM channel_connections WHERE channel = ?").run(id);
       this.db.sqlite.prepare("DELETE FROM channel_messages WHERE channel = ?").run(id);
+      this.db.sqlite.prepare("DELETE FROM channel_sent WHERE channel = ?").run(id);
       return before;
     });
     if (old) this.credentials.delete(old.id);
@@ -200,8 +206,12 @@ export class ChannelRuntime {
     const connector = this.connector(id, connection);
     await this.alone(id, connector, async () => {
       const cursor = await connector.start();
-      const { changes } = this.db.sqlite.prepare("UPDATE channel_connections SET enabled = 1, consent = ?, since = ?, cursor = ? WHERE channel = ? AND consent = ?")
-        .run(randomUUID(), this.now(), cursor, id, connection.consent);
+      const changes = this.db.transaction(() => {
+        const { changes } = this.db.sqlite.prepare("UPDATE channel_connections SET enabled = 1, consent = ?, since = ?, cursor = ? WHERE channel = ? AND consent = ?")
+          .run(randomUUID(), this.now(), cursor, id, connection.consent);
+        if (changes) this.goOn(id);
+        return changes;
+      });
       if (!changes) throw told(ChannelError, "This chat was changed or switched off meanwhile, so it was not switched on.", undefined, true);
     }, true);
     this.problems.delete(id);
@@ -213,6 +223,9 @@ export class ChannelRuntime {
 
   /** Answers what is new in every connected chat. */
   async run(signal: AbortSignal) {
+    // Also for chats that are off. A pause stays, however long ago it began.
+    this.db.sqlite.prepare("DELETE FROM channel_messages WHERE received_at < ? AND state <> 'halted'").run(new Date(this.now() - KEPT_DAYS * 86_400_000).toISOString());
+    this.db.sqlite.prepare("DELETE FROM channel_sent WHERE began_at < ?").run(this.now() - TOO_OLD_MS);
     for (const id of Object.keys(this.connectors) as ChannelId[]) {
       if (signal.aborted) return;
       if (!this.status(id).enabled) continue;
@@ -243,7 +256,7 @@ export class ChannelRuntime {
       if (!this.isCurrent(id, connection)) return;
       throw error;
     }
-    if (this.isHalted(id, connection)) throw tooMany();
+    if (this.isHalted(id)) throw tooMany();
     const since = Math.max(connection.since, this.now() - TOO_OLD_MS);
     const { messages, cursor } = await connector.receive(connection.chat.id, connection.cursor, since, signal);
     let failed: ChannelError | undefined;
@@ -262,16 +275,18 @@ export class ChannelRuntime {
       }
     }
     this.db.sqlite.prepare("UPDATE channel_connections SET cursor = ? WHERE channel = ? AND consent = ?").run(cursor, id, connection.consent);
-    this.db.sqlite.prepare("DELETE FROM channel_messages WHERE received_at < ?").run(new Date(this.now() - KEPT_DAYS * 86_400_000).toISOString());
-    this.db.sqlite.prepare("DELETE FROM channel_sent WHERE began_at < ?").run(this.now() - TOO_OLD_MS);
     if (failed) throw failed;
     // A reply that failed stays on show until the next one works.
     if (messages.length || !this.lastReplyFailed(id)) this.problems.delete(id);
   }
 
   /** Until the user switches the chat off and on, or connects it again. */
-  private isHalted(id: ChannelId, { since }: Connection) {
-    return !!this.db.sqlite.prepare("SELECT 1 FROM channel_messages WHERE channel = ? AND state = 'halted' AND received_at >= ?").get(id, new Date(since).toISOString());
+  private isHalted(id: ChannelId) {
+    return !!this.db.sqlite.prepare("SELECT 1 FROM channel_messages WHERE channel = ? AND state = 'halted'").get(id);
+  }
+
+  private goOn(id: ChannelId) {
+    this.db.sqlite.prepare("UPDATE channel_messages SET state = 'failed' WHERE channel = ? AND state = 'halted'").run(id);
   }
 
   /**
