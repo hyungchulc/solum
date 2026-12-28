@@ -265,12 +265,14 @@ describe("Markdown folder memory plugin example (#71)", () => {
     await mkdir(bin);
     await writeFile(join(notes, "a.md"), "old");
     // Stands in for a file system with access rules, which a test computer may not have.
-    await writeFile(join(bin, "ls"), "#!/bin/sh\necho '-rw-r--r--+ 1 me me 3 Jan 1 00:00 a.md'\n", { mode: 0o755 });
+    await writeFile(join(bin, "ls"), `#!/bin/sh\ncat "$2" >> '${join(dir, "seen")}'\necho '-rw-r--r--+ 1 me me 3 Jan 1 00:00 a.md'\n`, { mode: 0o755 });
     await useNotesFolder(notes);
     const { store: opened } = await store();
     process.env.PATH = bin + ":" + before;
     try {
       await expect(opened.write("a.md", "new")).rejects.toThrow(/cannot be kept/);
+      // Both files were looked at, and there was nothing yet in the new one.
+      expect(await readFile(join(dir, "seen"), "utf8")).toBe("old");
       await opened.write("new.md", "new");
     } finally {
       process.env.PATH = before;

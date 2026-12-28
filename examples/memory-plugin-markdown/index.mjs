@@ -78,6 +78,10 @@ async function sameAccess(note, next) {
   return rules === others;
 }
 
+async function keepsAccess(note, next, path) {
+  if (!(await sameAccess(note, next))) throw new Error(`Who may open this note cannot be kept, so it is not changed: ${path}`);
+}
+
 /** So that a new name lasts through a power cut too. Not every system can do that for a folder. */
 async function syncFolder(dir) {
   const handle = await open(dir, "r").catch(() => undefined);
@@ -149,21 +153,21 @@ export default async function createStore({ dataDir }) {
       try {
         const file = await open(temporary, "wx", 0o600);
         try {
-          await file.writeFile(content, "utf8");
-          // A new note is for its owner only. One that was there keeps who may read and write it.
+          // While it is still empty: nobody else may read the new text, not even for a moment.
           if (old) {
             // Only an administrator can give a file to someone else, and only to a group of their own can others.
             const made = await file.stat();
             if (made.uid !== old.uid || made.gid !== old.gid) await file.chown(old.uid, old.gid).catch(() => {});
             await file.chmod(old.mode & 0o777);
+            await keepsAccess(target, temporary, path);
           }
+          await file.writeFile(content, "utf8");
           await file.sync();
         } finally {
           await file.close();
         }
-        if (old && !(await sameAccess(target, temporary))) {
-          throw new Error(`Who may open this note cannot be kept, so it is not changed: ${path}`);
-        }
+        // Once more, because the rules of either can have changed meanwhile.
+        if (old) await keepsAccess(target, temporary, path);
         await rename(temporary, target);
         await syncFolder(dirname(target));
       } finally {
