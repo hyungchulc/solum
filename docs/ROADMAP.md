@@ -33,6 +33,13 @@ Every feature below is tracked as a GitHub Issue grouped by milestone and delive
   - All settings persisted in SQLite (`settings` table) via typed REST + MCP endpoints and applied live across daemon and desktop UI.
   - Automated unit and daemon integration tests covering persistence and runtime effect.
 
+### 1.3 Full Internationalization (i18n) & Multi-Language Localization (#31)
+- **Acceptance Criteria:**
+  - Externalized, typed UI string catalogs with **English (`en`)** and **Korean (`ko`)** shipped first, followed by wave-2 global locales (`ja`, `zh-Hans`, `zh-Hant`, `es`, `fr`, `de`, `sv`) and a documented community translation contribution path.
+  - Automatic system locale detection plus manual language picker in **Settings > General**, persisted in SQLite and applied live without restarting.
+  - Locale-aware date, time, number, and currency formatting via `Intl`, per-script font fallbacks (bundled Inter + Pretendard for Latin/Korean plus CJK/global fallbacks), and RTL layout readiness (`dir` + logical CSS properties).
+  - Automated unit tests that fail on missing keys, orphan keys, or mismatched interpolation placeholders across locale catalogs.
+
 ---
 
 ## Phase 2: Intelligent Model Routing & Usage
