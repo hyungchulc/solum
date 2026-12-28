@@ -6,6 +6,8 @@ Status snapshot: **2026-12-29 (KST)**, `main` at the merge of #60.
 
 ## 1. Zero personal paths, credentials or private data
 
+> **Scope of this scan.** The commands below are a limited snapshot of **tracked files** and **added lines in `main`'s history** at the date above. They are not a clean bill for everything that will become public. Before publishing, re-run them on the final release candidate and also check **all refs and content that will become public**: committer as well as author identities, tags, remote branches, PR/issue descriptions and attachments, release assets, plus a manual look at images and binaries. Never paste a personal email address or secret into PR descriptions, issues or commit messages either — metadata is public too.
+
 ### Tracked files (current tree)
 
 ```bash
@@ -27,9 +29,10 @@ git log main -p --no-merges | grep -E "^\+.*(/Users/[A-Za-z]|/home/[a-z]+/|gmail
 ```
 
 - [x] `main` history contains **no** personal filesystem paths and **no** secret patterns in added lines.
-- [ ] **Owner decision — author email in history.** Five commits on `main` are authored with a personal Gmail address instead of the GitHub noreply identity: `394d019`, `d464158`, `2953cc6` (initial repo commits) and `a016d4c`, `9cbe714` (roadmap docs, merged via #22). The other 139 commits use `64293163+hyungchulc@users.noreply.github.com` / `hyungchulc@users.noreply.github.com`.
-  - Either accept that the Gmail address will be visible with the public history, or rewrite those authors to the GitHub noreply address with `git filter-repo --mailmap` **before** publishing. Rewriting changes every commit SHA and requires re-checking open PR branches.
-- [ ] **Owner decision — remote branches.** About 30 leftover branches from merged/closed PRs still exist on `origin` (e.g. `feat/apple-hig-design-system`, `screens`, `korean-views`, `ci/issue-70-github-actions`). Deleting merged/closed branch tips is clean; do not delete active lanes (`aria/native-screen-ocr-foundation-20261228`, `aria/native-capture-lifecycle-20261228`).
+- [ ] **Owner decision — author email in history.** Five commits on `main` are authored with a personal Gmail address instead of the GitHub noreply identity: `394d019`, `d464158`, `2953cc6` (initial repo commits) and `a016d4c`, `9cbe714` (roadmap docs, merged via #22). The other 139 commits use the GitHub noreply identities. (This checklist deliberately does not repeat the address.)
+  - Either accept that the address will be visible with the public history, or rewrite those authors to the GitHub noreply address with `git filter-repo --mailmap` **before** publishing. Rewriting changes every commit SHA and requires re-checking open PR branches and any other refs that will be public.
+- [ ] **Owner decision — remote branches.** About 30 leftover branches from merged/closed PRs still exist on `origin`. Deleting merged/closed branch tips is clean; do not delete active lanes (`aria/native-screen-ocr-foundation-20261228`, `aria/native-capture-lifecycle-20261228`). PR/issue text and attachments on old closed PRs remain public after publishing — review them too.
+- [ ] Re-run the scans on the final release candidate commit/refs and inspect the six screenshots and other binary assets by eye.
 
 ### Screenshots and fixtures
 
@@ -45,7 +48,9 @@ See [`docs/security.md`](docs/security.md) for the full boundary description and
 - [ ] Known limits to decide before public release (from `docs/security.md`):
   - same-user programs are trusted (the REST API has no password) — the per-launch secret belongs with the packaged app (#20);
   - memory plugins are code — only the user can add one, and the UI warns before running it;
-  - the Tauri window has no content security policy (`csp: null` in `tauri.conf.json`) — needs a check in the packaged app (#20).
+  - the Tauri window has no content security policy (`csp: null` in `tauri.conf.json`) — needs a check in the packaged app (#20);
+  - **the local vault/database is not encrypted (#16)** — anyone who can read the user's files or a backup can read the database; optional encryption (SQLCipher + AES-GCM) is open in #16;
+  - **file modes only** — Solum relies on POSIX modes (700/600) and does not check access lists (ACLs); Windows has no such modes, and some drives (e.g. external drives without file modes) cannot take them.
 
 ## 3. Documentation and developer essentials
 
@@ -65,4 +70,4 @@ See [`docs/security.md`](docs/security.md) for the full boundary description and
 - [ ] CI enabled (#70).
 - [ ] Visibility changed to public and release tagged by the owner.
 
-Workflow rule (from `docs/ROADMAP.md`): releases, tags and making the repository public are the owner's; a PR is merged once an independent reviewer and its author both give FINAL on the same head and all tests pass.
+Workflow rule (from `docs/ROADMAP.md` and `CONTRIBUTING.md`): releases, tags and making the repository public are the owner's. A PR is merged once **all active independent reviewers** and its author give FINAL on the same head, the branch is verified against current `main`, and the required checks pass; a standing HOLD blocks the merge even with one FINAL.

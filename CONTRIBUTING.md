@@ -20,12 +20,13 @@ Useful commands:
 | `pnpm typecheck` | `tsc --noEmit` in all three packages |
 | `pnpm build` | Builds `@solum/core`, `@solum/daemon` and `@solum/desktop` |
 | `pnpm test` | Runs the Vitest suites (core, desktop, daemon) |
-| `pnpm --filter @solum/core test -- <file>` | Runs one test file |
+| `pnpm --filter @solum/core exec vitest run src/path/to/file.test.ts` | Runs one test file |
 | `pnpm tauri:dev` / `pnpm tauri:build` | Native desktop shell (needs Rust/Tauri prerequisites) |
 
-The macOS-only Swift package under `native/macos-capture` is built and tested separately on a Mac:
+The macOS-only Swift package under `native/macos-capture` is **not part of `main` yet** (#29/#32 are drafts). Once it is merged (#11), build and test it on a Mac:
 
 ```bash
+# only when native/macos-capture exists in the checkout
 swift test --package-path native/macos-capture
 ```
 
@@ -55,7 +56,7 @@ Things that are easy to get wrong:
 - **Keep the boundary crisp.** No new runtime dependency without a clear reason; prefer Node built-ins and the existing React/Tailwind stack.
 - **Progressive disclosure and calm UI.** Follow `docs/design-system.md`: semantic CSS variables, accessible labels, logical CSS properties (`margin-inline`, `border-inline-start`, …) and keyboard operation.
 - **Verification in the PR description.** Paste the exact commands you ran and their results (`pnpm typecheck`, `pnpm build`, `pnpm test` and any package-specific test). For UI changes, describe or attach before/after screenshots taken with synthetic data only.
-- **Review and merge.** A PR is merged once an independent reviewer and its author both give **FINAL on the same head commit** and all tests pass. Address review comments with new commits on the same branch and ask for a re-check on the new head. Releases, tags and making the repository public belong to the owner.
+- **Review and merge.** A PR is merged once **all active independent reviewers** and its author give **FINAL on the same head commit**, the branch has been verified against current `main` (no unresolved conflicts; tests re-run on that base), and the required checks pass. A standing HOLD from any reviewer blocks the merge until it is resolved or withdrawn — an author plus one reviewer is not enough while another reviewer holds. Address review comments with new commits on the same branch and ask for a re-check on the new head. Releases, tags and making the repository public belong to the owner.
 - **Draft PRs** are for work in progress; mark ready only when the checklist above is complete.
 
 ## Adding a memory plugin
