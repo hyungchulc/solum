@@ -7,6 +7,7 @@ const builtInJobs: Record<string, {name: MessageKey; description: MessageKey}> =
   brief: {name: "Daily Workspace Brief", description: "Review recent memory and pending proposals."},
   nightly_maintenance: {name: "Nightly Memory Maintenance", description: "Compact daily notes for owner review."},
   retrieval_eval: {name: "Memory Retrieval Eval", description: "Measure search accuracy against stored pages."},
+  backup: {name: "Workspace Backup", description: "Copy the workspace to the folder you chose."},
   answer_eval: {name: "Answer & Provenance Eval", description: "Check answer evidence and write authorization."},
 }
 function knownLabel(id: string, type: string, value: string, field: 'name'|'description', t: Translator) {

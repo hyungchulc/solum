@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -47,8 +47,11 @@ describe("jobs", () => {
       ["nightly_maintenance", "nightly_maintenance", "0 2 * * *"],
       ["retrieval_eval", "retrieval_eval", "30 10 * * *"],
       ["answer_eval", "answer_eval", "0 11 * * *"],
+      ["backup", "backup", "30 3 * * *"],
     ]);
-    expect(jobs.every(item => item.enabled && item.owner === "solum_daemon")).toBe(true);
+    // A backup needs a folder that only the user can choose.
+    expect(jobs.filter(item => !item.enabled).map(({ id }) => id)).toEqual(["backup"]);
+    expect(jobs.every(item => item.owner === "solum_daemon")).toBe(true);
     expect(await engine.listRuns()).toEqual([]);
   });
 
@@ -57,7 +60,7 @@ describe("jobs", () => {
     await expect(engine.registerJob({ ...brief, owner: "external_mcp" })).rejects.toThrow("already registered");
     await expect(engine.upsertJob({ ...brief, owner: "external_mcp" })).rejects.toThrow("active owner");
     expect(await engine.getJob("brief")).toEqual(brief);
-    expect(await engine.listJobs()).toHaveLength(4);
+    expect(await engine.listJobs()).toHaveLength(5);
 
     await engine.setOwner("brief", "external_mcp");
     expect(await engine.getJob("brief")).toMatchObject({ owner: "external_mcp", enabled: true });
@@ -96,10 +99,27 @@ describe("jobs", () => {
     const imported = new SchedulerEngine(old);
     await imported.init();
     await imported.init();
-    expect((await imported.listJobs()).map(({ id, enabled }) => [id, enabled])).toEqual([["off", false], ["bad", false]]);
+    expect((await imported.listJobs()).map(({ id, enabled }) => [id, enabled])).toEqual([["off", false], ["bad", false], ["backup", false]]);
     expect(await imported.listRuns()).toEqual([run]);
     expect([existsSync(file), existsSync(file + ".imported")]).toEqual([false, true]);
     old.close();
+  });
+
+  it("add the backup to a workspace from before, and make one only once a folder is chosen", async () => {
+    db.sqlite.exec("DELETE FROM scheduler_jobs WHERE id = 'backup'");
+    await engine.init();
+    await engine.init();
+    expect((await engine.listJobs()).filter(({ id }) => id === "backup")).toHaveLength(1);
+    await engine.toggleJob("backup", true);
+    expect(await engine.runJobNow("backup", hub)).toMatchObject({ status: "error", summary: "Choose a folder for backups first." });
+    const folder = mkdtempSync(join(tmpdir(), "solum-backups-"));
+    updateSettings(db, { advanced: { backupDir: folder, backupsKept: 1 } });
+    // Also while the memory is away: its folder in the workspace is still there.
+    await hub.markUnavailable("memory-forest", "/gone");
+    expect((await engine.runJobNow("backup", hub)).status).toBe("ok");
+    expect((await engine.runJobNow("backup", hub)).metrics).toMatchObject({ removed: 1 });
+    expect(readdirSync(folder)).toHaveLength(1);
+    rmSync(folder, { recursive: true, force: true });
   });
 
   it("detects enabled jobs that share a schedule", async () => {

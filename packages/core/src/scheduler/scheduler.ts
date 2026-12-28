@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import type { OneDb } from "../db/oneDb.js";
+import { createBackup, removeOldBackups } from "../backup/backup.js";
 import { RecordTrash } from "../db/recordTrash.js";
 import { CaptureStorage } from "../db/storage.js";
 import type { MemoryHub } from "../memory/memoryHub.js";
@@ -56,6 +57,12 @@ function defaultJobs(): SchedulerJob[] {
     job("answer_eval", "Answer & Provenance Eval", "0 11 * * *", "Check answer evidence and write authorization."),
   ];
 }
+
+/** Off until the user turns it on, because it needs a folder that only they can choose. */
+const backupJob: SchedulerJob = {
+  id: "backup", name: "Workspace Backup", type: "backup", schedule: "30 3 * * *", owner: "solum_daemon", enabled: false,
+  description: "Copy the workspace to the folder you chose.",
+};
 
 function toJob(row: Row): SchedulerJob {
   return {
@@ -114,10 +121,15 @@ export class SchedulerEngine {
 
   async init() {
     this.db.transaction(() => {
-      if (this.db.sqlite.prepare("SELECT 1 FROM scheduler_jobs LIMIT 1").get()) return;
+      if (this.db.sqlite.prepare("SELECT 1 FROM scheduler_jobs LIMIT 1").get()) {
+        // A workspace from before there were backups.
+        if (!this.find(backupJob.id)) this.save(backupJob);
+        return;
+      }
       const { jobs, runs } = this.readLegacyFile() ?? { jobs: defaultJobs(), runs: [] };
       // The file accepted any text as a schedule, because nothing ran by it.
       for (const job of jobs) this.save({ ...job, enabled: job.enabled && isValid(job.schedule) });
+      if (!jobs.some((job) => job.id === backupJob.id)) this.save(backupJob);
       for (const run of [...runs].reverse()) this.saveRun(run);
     });
     try {
@@ -358,6 +370,19 @@ export class SchedulerEngine {
     return removed ? { summary: `Removed ${removed} records from the trash.`, metrics: { trashRemoved: removed } } : null;
   }
 
+  private async backup(): Promise<Result> {
+    const { backupDir, backupsKept } = getSettings(this.db).advanced;
+    const { name, bytes, counts } = await createBackup(this.db, backupDir, { scheduled: true });
+    const { removed, damaged } = await removeOldBackups(this.db, backupDir, backupsKept);
+    return {
+      summary: [
+        `Saved ${name} with ${counts.records} records and ${counts.memoryFiles} memory files.`, removed && `Removed ${removed} older backups.`,
+        damaged && `Damaged and kept: ${damaged} older backups. Check them in Settings.`,
+      ].filter(Boolean).join("\n"),
+      metrics: { bytes, records: counts.records, memoryFiles: counts.memoryFiles, removed, damaged },
+    };
+  }
+
   /** The caller holds the job's lock. */
   private async run(jobId: string, hub: MemoryHub): Promise<SchedulerRunRecord> {
     const job = this.find(jobId);
@@ -372,7 +397,7 @@ export class SchedulerEngine {
       const removed = cleanups.length
         ? { summary: cleanups.map(({ summary }) => summary).join("\n"), metrics: Object.assign({}, ...cleanups.map(({ metrics }) => metrics)) as Result["metrics"] }
         : null;
-      result = await execute(job, hub).catch((error: Error) => {
+      result = await (job.type === "backup" ? this.backup() : execute(job, hub)).catch((error: Error) => {
         if (removed) error.message += `\n${removed.summary}`;
         throw error;
       });

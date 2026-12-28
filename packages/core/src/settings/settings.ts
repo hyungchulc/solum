@@ -39,7 +39,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     excludeNotificationKeywords: DEFAULT_EXCLUSION_RULES.excludeNotifications.keywords,
   },
   usage: { showCompactIndicator: true, showEstimatedBadges: true, quotaWarningThresholdPct: 80, resetDayOfMonth: 1 },
-  advanced: { dataRetentionDays: 0, trashRetentionDays: 0 },
+  advanced: { dataRetentionDays: 0, trashRetentionDays: 0, backupDir: "", backupsKept: 7 },
 };
 
 export const SETTINGS_SECTIONS = Object.keys(DEFAULT_SOLUM_SETTINGS) as SettingsSection[];
@@ -86,6 +86,7 @@ export const SETTING_RANGES: Record<string, readonly [min: number, max: number]>
   "scheduler.evalAlertPct": [0, 100],
   "advanced.dataRetentionDays": [0, 36_500],
   "advanced.trashRetentionDays": [0, 36_500],
+  "advanced.backupsKept": [1, 1000],
 };
 
 function entries(value: unknown, path: string): [string, unknown][] {
