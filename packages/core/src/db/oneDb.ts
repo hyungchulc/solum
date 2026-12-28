@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { chmodSync, closeSync, mkdirSync, openSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, extname, join, resolve } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import type {
@@ -105,17 +105,25 @@ type Row = Record<string, unknown>;
 const STATUSES: readonly RecordStatus[] = ["inbox", "todo", "in_progress", "done", "archived"];
 const UPLOADS_DIR = "uploads";
 
-/** Notes and screen text are in here, so other accounts on the computer must not read it. SQLite gives new side files the same rights. */
-function keepPrivate(dbPath: string) {
+/**
+ * Whether the file modes keep other accounts on the computer from reading the database. "unknown" on Windows, which has no such
+ * modes. Access lists are not looked at.
+ */
+export type DatabaseRights = "private" | "shared" | "unknown";
+
+/** Notes and screen text are in the database. SQLite gives new side files the same mode. */
+function restrict(dbPath: string): DatabaseRights {
   closeSync(openSync(dbPath, "a", 0o600));
-  for (const path of [dbPath, dbPath + "-wal", dbPath + "-shm"]) {
+  if (process.platform === "win32") return "unknown";
+  const modes = [dbPath, dbPath + "-wal", dbPath + "-shm"].filter((path) => existsSync(path)).map((path) => {
     try {
       chmodSync(path, 0o600);
-    } catch (error) {
-      // A side file may not exist, and some drives have no such rights.
-      if (!["ENOENT", "EPERM", "ENOTSUP", "EINVAL"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+    } catch {
+      // Some drives refuse it, or accept it without effect. Either way, the mode that the file has now is what counts.
     }
-  }
+    return statSync(path, { throwIfNoEntry: false })?.mode ?? 0;
+  });
+  return modes.some((mode) => mode & 0o077) ? "shared" : "private";
 }
 
 const SCHEMA = `
@@ -301,6 +309,7 @@ export class OneDb {
   readonly dbPath: string;
   /** Raw handle for modules that own their tables, such as the scheduler. */
   readonly sqlite: DatabaseSync;
+  readonly rights: DatabaseRights = "private";
 
   constructor(options: OneDbOptions) {
     this.workspaceDir = resolve(options.workspaceDir);
@@ -308,7 +317,7 @@ export class OneDb {
     mkdirSync(this.workspaceDir, { recursive: true, mode: 0o700 });
     if (this.dbPath !== ":memory:") {
       mkdirSync(dirname(this.dbPath), { recursive: true, mode: 0o700 });
-      keepPrivate(this.dbPath);
+      this.rights = restrict(this.dbPath);
     }
     this.sqlite = new DatabaseSync(this.dbPath);
     this.sqlite.exec(

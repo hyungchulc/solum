@@ -22,8 +22,11 @@ An agent cannot claim more: what it says about its own provenance is ignored, an
 
 ## Files
 
-- A new workspace, and the default one in `~/.solum`, can be opened by the user's account only. A folder that the user chose keeps its rights.
-- The database, uploads and every memory page that Solum writes can be read by the user's account only, in any folder.
+This is about file modes on macOS and Linux. Access lists are not checked, and Windows has no such modes.
+
+- A new workspace, and the default one in `~/.solum`, get mode 700. If that fails for the default one, Solum does not start. A folder that the user chose keeps its mode.
+- The database gets mode 600 at every start, an older one too. Some drives, such as an external one without file modes, do not take it. Solum then still opens the database, because the user chose that place, but says so at the start and as `databaseRights: "shared"` in `GET /api/security`.
+- Uploads and memory pages get mode 600 when Solum writes them. Pages that were already in a connected folder keep theirs until then.
 - Memory paths cannot leave the memory folder, by `..` or by a symbolic link.
 - The database is not encrypted. Anyone who can read the user's files, or a backup of them, can read it. Encryption is open in #16.
 
