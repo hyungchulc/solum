@@ -10,7 +10,7 @@ import {
   getDefaultChannelAdapters, getSettings, Harness, isDashboardRequest, isPluginKind, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, moveOldSettings, Notices, OneDb, readManifest, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
-  SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS,
+  SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, StaleRecordError, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS,
   updateSettings, UsageLog, validateSettingsPatch, VectorIndex, type AnswerMessage, type AttachmentMeta, type EarlierMessage, type ExclusionRules,
   type ExecutionGateRequest,
   type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type SettingsPatch, type SolumSettings,
@@ -1130,7 +1130,7 @@ export function createSolumServer(ctx: SolumContext): http.Server {
       if (status === 500) console.error(error);
       const missingFile = (error as NodeJS.ErrnoException)?.code === "ENOENT";
       const message = status === 500 ? "Internal error." : missingFile ? "Not found." : (error as Error).message;
-      send(res, status, { error: message });
+      send(res, status, { error: message, ...(error instanceof StaleRecordError && { record: error.record }) });
     });
   });
   // Port 0 is resolved only once the server is listening.

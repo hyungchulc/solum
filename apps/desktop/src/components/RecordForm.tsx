@@ -30,7 +30,7 @@ export function RecordForm(props:Props) {
 
 function Form({record,records,close,open,refresh,restart}:Props & {restart:(record:OneDbRecord)=>void}) {
   const {t}=useI18n()
-  const fieldText=useFieldText()
+  const fieldText=useFieldText(true)
   const [type,setType]=useState<RecordType>(record?.type??'task')
   const [deleting,setDeleting]=useState(false)
   const [history,setHistory]=useState(false)
@@ -42,13 +42,16 @@ function Form({record,records,close,open,refresh,restart}:Props & {restart:(reco
   const {run,busy,error,clear}=useAction(refresh)
   /** The record as the user has seen it here. A draft is what differs from it. A ticked box is in both. */
   const seen=useRef(record&&seenOf(record))
-  /** The fields of the draft that something else has changed meanwhile. */
-  const [conflict,setConflict]=useState<RecordField[]>()
-  const latest=records.find(({id})=>id===record?.id)
-  const stale=async(error:unknown)=>{
-    if((error as {status?:number}).status!==409) throw error
+  /**
+   * Fields of the draft that something else has changed meanwhile, and the record at that refusal. It stays what the user
+   * looks at and decides about, also when the list is refreshed. Only another refusal puts a newer one in its place.
+   */
+  const [conflict,setConflict]=useState<{names:RecordField[];stored:OneDbRecord}>()
+  const stale=async(error:unknown,names:RecordField[])=>{
+    const {status,record:stored}=error as {status?:number;record?:OneDbRecord}
+    if(status!==409||!stored) throw error
+    setConflict({names,stored})
     await refresh()
-    return true
   }
   async function tick(line:number,done:boolean) {
     const next=setTask(body,line,done), base=seen.current
@@ -59,7 +62,7 @@ function Form({record,records,close,open,refresh,restart}:Props & {restart:(reco
     let saved=false
     await run('tick',async()=>{
       try {await api.update(record.id,{body:next},{body:base.body});saved=true}
-      catch(e) {if(await stale(e)) setConflict(['body'])}
+      catch(e) {await stale(e,['body'])}
     })
     if(saved) seen.current={...base,body:next}
     else setBody(body)
@@ -87,13 +90,12 @@ function Form({record,records,close,open,refresh,restart}:Props & {restart:(reco
     if(!mine.length) {close();return}
     let other=false
     // The user has seen what is stored now for the fields of a conflict. It is compared once more, because it can change again.
-    const now=latest&&conflict?.length?{...base,...pickFields(seenOf(latest),conflict)}:base
+    const now=conflict?{...base,...pickFields(seenOf(conflict.stored),conflict.names)}:base
     const ok=await run('save',async()=>{
       try {await api.update(record.id,pickFields(next,mine),pickFields(now,mine))}
-      catch(e) {other=await stale(e)}
+      catch(e) {await stale(e,mine);other=true}
     })
-    if(other) setConflict(mine)
-    else if(ok) close()
+    if(ok&&!other) close()
   }
   return <Modal title={t(deleting?'Delete record?':record?'Edit record':'New Record')} close={close} busy={!!busy}>
     {deleting&&record?<div className="space-y-5"><p>{t('Move “{title}” and its attachments to the trash? You can restore it there.',{title:record.title})}</p>
@@ -115,14 +117,14 @@ function Form({record,records,close,open,refresh,restart}:Props & {restart:(reco
       <RecordProperties values={properties} change={values=>{setProperties(values);setChanged(true)}} records={records} fixed={record?.type==='capture'}/>
       {record?.attachments.map(a=><p key={a.id} className="muted break-all">{a.name}</p>)}
       {record&&<RecordLinks record={record} records={records} busy={!!busy} run={run} open={changed?undefined:open}/>}
-      {conflict&&latest&&<div className="card !p-3 space-y-2" role="alert"><p>{t('This record was changed elsewhere while it was open here. Nothing was saved. This is what is stored now:')}</p>
-        <dl className="muted break-words whitespace-pre-wrap max-h-48 overflow-y-auto">{conflict.map(name=><div key={name}><dt className="inline font-medium">{t(fields[name])}: </dt><dd className="inline">{fieldText(name,latest[name])}</dd></div>)}</dl>
-        <button type="button" className="btn" disabled={!!busy} onClick={()=>{clear();restart(latest)}}>{t('Go on with what is stored')}</button></div>}
+      {conflict&&<div className="card !p-3 space-y-2"><p role="alert">{t('This record was changed elsewhere while it was open here. Nothing was saved. This is what is stored now:')}</p>
+        <dl className="muted break-words whitespace-pre-wrap max-h-64 overflow-y-auto" tabIndex={0} aria-label={t('What is stored now')}>{conflict.names.map(name=><div key={name}><dt className="inline font-medium">{t(fields[name])}: </dt><dd className="inline">{fieldText(name,conflict.stored[name])}</dd></div>)}</dl>
+        <button type="button" className="btn" disabled={!!busy} onClick={()=>{clear();restart(conflict.stored)}}>{t('Go on with what is stored')}</button></div>}
       <div className="actions">
         {record&&<button type="button" className="icon" aria-label={t('Delete record')} onClick={()=>setDeleting(true)}><Trash2/></button>}
         {record&&<button type="button" className="icon" aria-label={t('History')} aria-expanded={history} onClick={()=>setHistory(!history)}><History/></button>}
         <button type="button" className="btn ml-auto" onClick={close} disabled={!!busy}>{t('Cancel')}</button>
-        <button className="btn primary" disabled={!!busy}>{t(conflict&&latest&&changed?'Save mine anyway':record?'Save changes':'Create record')}</button>
+        <button className="btn primary" disabled={!!busy}>{t(conflict&&changed?'Save mine anyway':record?'Save changes':'Create record')}</button>
       </div>
     </form>}
     {history&&!deleting&&record&&<div className="mt-4"><RecordHistory recordId={record.id} busy={!!busy} revert={async change=>{if(await run('revert',()=>api.revertRecord(record.id,change.id))) close()}}/></div>}

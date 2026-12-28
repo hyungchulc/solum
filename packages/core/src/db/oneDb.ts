@@ -309,6 +309,13 @@ function buildWhere(filter: ListRecordsFilter): { where: string; params: SQLInpu
 }
 
 /** The columns of the fields that are given, as they are stored. */
+/** `record` is what was stored when the change was refused, so the user can look at exactly that. */
+export class StaleRecordError extends Error {
+  constructor(readonly record: OneDbRecord) {
+    super("Stale record: it was changed elsewhere since it was opened. Nothing was saved.");
+  }
+}
+
 function columnsOf(patch: UpdateRecordInput): [string, SQLInputValue][] {
   const columns: [string, SQLInputValue | undefined][] = [
     ["type", patch.type],
@@ -427,14 +434,16 @@ export class OneDb {
 
   /**
    * Changes a record only when these fields still are what the caller has seen. Otherwise it fails, and nothing is written.
+   * `seen` has every field of the patch, and can have more. A field without it could be overwritten unseen, so that fails too.
    * For a form that was open while something else could change the record.
    */
   updateRecordIf(id: string, seen: UpdateRecordInput, patch: UpdateRecordInput, actor: string): OneDbRecord | null {
     return this.transaction(() => {
       const row = this.sqlite.prepare("SELECT * FROM records WHERE id = ?").get(id);
       if (!row) return null;
-      if (columnsOf(seen).some(([name, value]) => row[name] !== value)) throw new Error("Stale record: it was changed elsewhere since it was opened. Nothing was saved.");
-      const set = columnsOf(patch);
+      const set = columnsOf(patch), was = new Map(columnsOf(seen));
+      if (set.some(([name]) => !was.has(name))) throw new Error("seen must hold what each changed field was.");
+      if ([...was].some(([name, value]) => row[name] !== value)) throw new StaleRecordError(this.getRecord(id)!);
       noteEdit(this.sqlite, id, actor, set);
       this.write(id, set);
       return this.getRecord(id);

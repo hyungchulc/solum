@@ -18,6 +18,8 @@ export const colors = {inbox:'var(--status-inbox)',todo:'var(--status-todo)',in_
 export const dateOf = (value:string) => new Date(value.length===10 ? value+'T00:00:00' : value)
 export const dayKey = (day:Date) => [day.getFullYear(),String(day.getMonth()+1).padStart(2,'0'),String(day.getDate()).padStart(2,'0')].join('-')
 export const shortDate = (value:string,locale:SupportedLocale='en') => dateOf(value).toLocaleDateString(intl(locale),{month:'short',day:'numeric'})
+/** With the year, and the time to the second when there is one. */
+export const longDate = (value:string,locale:SupportedLocale='en') => dateOf(value).toLocaleString(intl(locale),{dateStyle:'medium',...(value.length>10&&{timeStyle:'medium'})})
 export const stamp = (value:string,locale:SupportedLocale='en') => new Date(value).toLocaleString(intl(locale),{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})
 export const errorMessage = (error:unknown) => error instanceof Error ? error.message : String(error)
 

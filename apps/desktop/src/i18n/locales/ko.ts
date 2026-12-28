@@ -306,6 +306,7 @@ export const ko = {
   "{count} more. Type to narrow it down.": "{count}개 더 있습니다. 입력해서 좁혀 보세요.",
   "Link a record": "기록 연결",
   "This record was changed elsewhere while it was open here. Nothing was saved. This is what is stored now:": "이 기록이 열려 있는 동안 다른 곳에서 바뀌었습니다. 아무것도 저장하지 않았습니다. 지금 저장된 내용:",
+  "What is stored now": "지금 저장된 내용",
   "Go on with what is stored": "저장된 내용으로 계속하기",
   "Save mine anyway": "그래도 내 것으로 저장",
   "Heading 1": "제목 1",
