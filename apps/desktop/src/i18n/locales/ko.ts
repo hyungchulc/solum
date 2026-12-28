@@ -1555,4 +1555,6 @@ export const ko = {
   "The import has ended.": "가져오기가 끝났습니다.",
   "Solum could not remove the copy without encryption that it made in {path} for this import. It tries again when it starts the next time.": "이번 가져오기에 쓰려고 {path}에 만든 암호화되지 않은 복사본을 지우지 못했습니다. Solum이 다음에 시작할 때 다시 지웁니다.",
   "{count} older pictures are in movies that Reprise has made to save room. Solum cannot bring them yet, so only their text came. Keep Reprise’s folder until it can.": "오래된 화면 사진 {count}장은 Reprise가 용량을 줄이려고 만든 동영상에 들어 있습니다. Solum은 아직 이 사진을 가져오지 못해 글자만 가져왔습니다. 가져올 수 있게 될 때까지 Reprise 폴더를 지우지 마세요.",
+  "This is not a picture or a recording that Solum knows.": "Solum이 아는 사진이나 녹음이 아닙니다.",
+  "Stale request: this import has ended, and another one may be running.": "이 가져오기는 이미 끝났습니다. 다른 가져오기가 진행 중일 수 있습니다.",
 } satisfies Record<MessageKey, string>

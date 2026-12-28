@@ -1,17 +1,19 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdir, open, rm } from "node:fs/promises";
-import { basename, dirname, extname, join } from "node:path";
+import { open, rm } from "node:fs/promises";
+import { basename, extname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import { setImmediate } from "node:timers/promises";
 import type { OneDb } from "../db/oneDb.js";
+import { RecordTrash } from "../db/recordTrash.js";
 import { evaluateIngestFilter } from "../security/ingestFilter.js";
 import { copyRepriseFile, NoRoomError, type RepriseFiles } from "./repriseFiles.js";
 import { meetingText } from "./repriseMeeting.js";
 import { repriseLibraryAt } from "./repriseVault.js";
+import { openStaging, type Staging } from "./staging.js";
 import type { Language } from "../languages.js";
-import type { ExclusionRules, RepriseMigrationReport } from "../types.js";
+import type { ExclusionRules, OneDbRecord, RepriseMigrationReport } from "../types.js";
 
 export interface RepriseMigrationOptions {
   sourcePath: string;
@@ -60,16 +62,17 @@ interface CaptureItem {
 
 type Row = Record<string, unknown>;
 
-/** The file that an import is bringing, until it belongs to a record. */
-const ARRIVING_KEY = "reprise.arrivingFile";
-const ARRIVING = /^uploads\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.[a-z0-9]{1,4}$/;
-
-/** For the start: a file that came only in part when Solum was stopped. Nothing may be importing. */
-export async function removeArrivingFile(db: OneDb): Promise<void> {
-  const path = db.getSetting<unknown>(ARRIVING_KEY);
-  if (typeof path === "string" && ARRIVING.test(path) && !db.listAttachments().some(({ relativePath }) => relativePath === path)) await rm(join(db.workspaceDir, path), { force: true });
-  if (path !== null) db.setSetting(ARRIVING_KEY, null);
+/** What was last brought besides the text, to see what is new and what the user has changed since. */
+interface Seen {
+  url?: string;
+  endAt?: string;
+  bookmarked?: true;
 }
+
+const EXTENSIONS: Record<string, string> = {
+  "image/heic": ".heic", "image/jpeg": ".jpg", "image/png": ".png", "image/gif": ".gif", "image/webp": ".webp",
+  "audio/mp4": ".m4a", "audio/wav": ".wav", "audio/mpeg": ".mp3", "audio/ogg": ".ogg", "audio/flac": ".flac",
+};
 
 const SQLITE_HEADER = "SQLite format 3\0";
 const DB_EXTENSIONS = new Set([".db", ".sqlite", ".sqlite3"]);
@@ -308,6 +311,7 @@ async function importItem(
   item: CaptureItem,
   options: RepriseMigrationOptions,
   report: RepriseMigrationReport,
+  staging?: Staging,
 ): Promise<void> {
   const { db, rules, onMemoryIndex } = options;
   const { meeting } = item;
@@ -353,9 +357,8 @@ async function importItem(
   if (!record) {
     record = db.createRecord({
       id, type, title, body, provenance: "ocr", startAt: item.capturedAt, endAt,
-      tags: ["reprise"], properties: sourceProps,
+      tags: ["reprise"], properties: { ...sourceProps, ...(native && { repriseSeen: { ...(item.url && { url: item.url }), ...(endAt && { endAt }) } }) },
     });
-    if (item.bookmarked) db.setBookmark(id, true);
     report.imported += 1;
     // An earlier version brought meetings as captures.
   } else if (native && (record.type !== type && record.type !== "capture" || record.properties.sourceId !== item.sourceId)) {
@@ -369,16 +372,18 @@ async function importItem(
       return;
     }
     const properties = { ...record.properties };
-    for (const key of ["appName", "bundleId", "capturedAt", "url"]) delete properties[key];
+    for (const key of ["appName", "bundleId", "capturedAt"]) delete properties[key];
+    const { url: _, ...text } = sourceProps;
     record = db.updateRecord(id, {
-      type, title, body, startAt: item.capturedAt ?? null, ...(endAt && { endAt }),
-      properties: { ...properties, ...sourceProps, memoryIndexed: false },
+      type, title, body, startAt: item.capturedAt ?? null,
+      properties: { ...properties, ...text, memoryIndexed: false },
     })!;
     report.updated = (report.updated ?? 0) + 1;
   }
+  if (native) bringRest(record, { ...(item.url && { url: item.url }), ...(endAt && { endAt }), ...(item.bookmarked && { bookmarked: true }) }, db);
 
   if (options.files && item.inMovie) report.inMovies = (report.inMovies ?? 0) + 1;
-  await bringFile(record.id, item, options, report);
+  await bringFile(record.id, item, options, staging, report);
   if (!onMemoryIndex) return;
   const indexKey = options.memoryIndexKey ?? "default";
   const priorIndexes = (record.properties.nativeMemoryIndexes ?? {}) as NativeIndexState;
@@ -413,42 +418,56 @@ async function importItem(
   report.indexedInMemory += 1;
 }
 
+/** The address, the end and the bookmark, also for a record that an earlier import brought without them. What the user has changed stays. */
+function bringRest({ id }: OneDbRecord, now: Seen, db: OneDb): void {
+  const { properties, endAt, bookmarkedAt } = db.getRecord(id)!, seen = (properties.repriseSeen ?? {}) as Seen;
+  if (now.url === seen.url && now.endAt === seen.endAt && now.bookmarked === seen.bookmarked && properties.repriseSeen) return;
+  // Somebody who took the bookmark off does not want it back.
+  if (now.bookmarked && !seen.bookmarked && !bookmarkedAt && !new RecordTrash(db).history(id).some(({ action }) => action === "unbookmark")) db.setBookmark(id, true);
+  const next: Record<string, unknown> = { ...properties, repriseSeen: now };
+  if (properties.url === seen.url) {
+    delete next.url;
+    if (now.url) next.url = now.url;
+  }
+  db.updateRecord(id, { properties: next, ...((endAt ?? undefined) === seen.endAt && now.endAt !== seen.endAt && { endAt: now.endAt ?? null }) });
+}
+
 /**
  * The picture or the recording of a record, once. A file that the user has removed since does not come back, and a record that got
  * only its text in an earlier import gets it now.
  */
-async function bringFile(recordId: string, item: CaptureItem, { db, files, signal }: RepriseMigrationOptions, report: RepriseMigrationReport): Promise<void> {
+async function bringFile(recordId: string, item: CaptureItem, { db, files, signal }: RepriseMigrationOptions, staging: Staging | undefined, report: RepriseMigrationReport): Promise<void> {
   const from = item.meeting ? item.meeting.sound : item.picture;
-  if (!files || !from || db.getRecord(recordId)?.properties.repriseFile === from) return;
-  const id = randomUUID(), extension = extname(from).toLowerCase();
-  const mimeType = ({ ".heic": "image/heic", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".m4a": "audio/mp4", ".wav": "audio/wav" } as Record<string, string>)[extension];
-  if (!mimeType) {
-    report.errors.push(`${item.source}: its file has a type that Solum does not know.`);
-    return;
-  }
-  const relativePath = `uploads/${id}${extension}`, target = join(db.workspaceDir, relativePath);
-  await mkdir(dirname(target), { recursive: true });
-  db.setSetting(ARRIVING_KEY, relativePath);
+  if (!files || !staging || !from || db.getRecord(recordId)?.properties.repriseFile === from) return;
+  let name: string | undefined;
   try {
-    const sizeBytes = await copyRepriseFile(files, from, target, signal);
-    if (sizeBytes === null) {
-      db.setSetting(ARRIVING_KEY, null);
+    const found = await copyRepriseFile(files, item.meeting ? "sound" : "picture", from, staging.part, signal);
+    if (!found) {
       report.errors.push(`${item.source}: its file is missing in the folder of Reprise.`);
       return;
     }
+    const id = randomUUID(), extension = EXTENSIONS[found.type]!;
+    name = id + extension;
+    await staging.announce(name);
     db.transaction(() => {
       // It can have been deleted, or changed, during the copy.
       const record = db.getRecord(recordId);
       if (!record) throw new Error("the record was deleted meanwhile.");
-      db.listFile({ id, name: basename(from), mimeType, sizeBytes, relativePath, kind: item.meeting ? "file" : "image", uploadedAt: new Date().toISOString() }, recordId);
+      const relativePath = `uploads/${name}`;
+      db.listFile({
+        id, name: basename(from, extname(from)) + extension, mimeType: found.type, sizeBytes: found.bytes, relativePath,
+        kind: item.meeting ? "file" : "image", uploadedAt: new Date().toISOString(),
+      }, recordId);
       db.updateRecord(recordId, { properties: { ...record.properties, repriseFile: from } });
-      db.setSetting(ARRIVING_KEY, null);
+      staging.settle(name!);
     });
-    report[item.meeting ? "recordings" : "pictures"] = (report[item.meeting ? "recordings" : "pictures"] ?? 0) + 1;
-    report.bytes = (report.bytes ?? 0) + sizeBytes;
+    const count = item.meeting ? "recordings" : "pictures";
+    report[count] = (report[count] ?? 0) + 1;
+    report.bytes = (report.bytes ?? 0) + found.bytes;
   } catch (error) {
-    await rm(target, { force: true });
-    db.setSetting(ARRIVING_KEY, null);
+    await rm(staging.part, { force: true });
+    // The transaction may have failed after the file had its place.
+    if (name) await rm(join(db.workspaceDir, "uploads", name), { force: true });
     throw error;
   }
 }
@@ -464,6 +483,7 @@ export async function migrateRepriseExport(options: RepriseMigrationOptions): Pr
     errors: [],
   };
 
+  let staging: Staging | undefined;
   try {
     const sourcePath = await repriseLibraryAt(options.sourcePath);
     const format = await detectFormat(sourcePath);
@@ -475,6 +495,7 @@ export async function migrateRepriseExport(options: RepriseMigrationOptions): Pr
     }
     const items =
       format === "sqlite" ? readSqlite(sourcePath, report) : readJsonl(sourcePath, report);
+    if (options.files) staging = await openStaging(options.db);
     let rested = Date.now();
     for await (const item of items) {
       // The user goes on working meanwhile, and may want to stop it.
@@ -484,7 +505,7 @@ export async function migrateRepriseExport(options: RepriseMigrationOptions): Pr
       }
       if (options.signal?.aborted) break;
       try {
-        await importItem(item, options, report);
+        await importItem(item, options, report, staging);
       } catch (error) {
         if (options.signal?.aborted) break;
         report.errors.push(`${item.source}: ${message(error)}`);
@@ -497,6 +518,8 @@ export async function migrateRepriseExport(options: RepriseMigrationOptions): Pr
     if (options.signal?.aborted) report.stopped = true;
   } catch (error) {
     report.errors.push(`Could not read the export: ${message(error)}`);
+  } finally {
+    await staging?.end();
   }
   return report;
 }

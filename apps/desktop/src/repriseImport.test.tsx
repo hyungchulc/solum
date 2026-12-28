@@ -6,7 +6,7 @@ import { api } from './api'
 import { RepriseImport } from './components/RepriseImport'
 
 const state = (more: Partial<RepriseImportState> = {}, report: Partial<RepriseImportState['report']> = {}): RepriseImportState => ({
-  running: false, step: 'reading', withFiles: true, problems: 0, ...more,
+  id: 'job', running: false, step: 'reading', withFiles: true, problems: 0, ...more,
   report: { sourcePath: '/r', scanned: 0, imported: 0, filteredByExcludeApps: 0, indexedInMemory: 0, errors: [], ...report },
 })
 const refresh = vi.fn(async () => undefined)
@@ -52,6 +52,7 @@ describe('the import from Reprise', () => {
     vi.spyOn(api, 'stopRepriseImport').mockResolvedValue(ended)
     look.mockResolvedValue(ended)
     await press('Stop')
+    expect(api.stopRepriseImport).toHaveBeenCalledWith('job')
     expect(screen.getByRole('status').textContent).toContain('goes on from there')
     expect(screen.getByText(/12 older pictures are in movies/)).toBeTruthy()
     expect(screen.queryByRole('progressbar')).toBeNull()

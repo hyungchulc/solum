@@ -1,7 +1,9 @@
-import { createDecipheriv, createHash, createHmac, hkdfSync, pbkdf2Sync, randomUUID, timingSafeEqual } from "node:crypto";
-import { lstat, mkdir, open, readdir, rm, rmdir, stat, statfs } from "node:fs/promises";
+import { createDecipheriv, createHash, createHmac, hkdfSync, pbkdf2Sync, timingSafeEqual } from "node:crypto";
+import { open, stat, statfs } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import type { OneDb } from "../db/oneDb.js";
 import type { RepriseFiles } from "./repriseFiles.js";
+import { openStaging } from "./staging.js";
 import { told } from "../texts.js";
 
 /**
@@ -12,12 +14,6 @@ import { told } from "../texts.js";
 
 const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const LIBRARY = "library.sqlite";
-/**
- * In the workspace, for the copy without encryption. An empty file with the same name and MARK is there before the copy is, and says
- * that Solum made it. The database cannot say so, because an older one can take its place before the next start.
- */
-const COPIES = ".reprise-import";
-const MARK = ".solum-copy", MARKED = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?=\.solum-copy$)/;
 
 const PLAIN = "SQLite format 3\0";
 const PAGE = 4096;
@@ -144,7 +140,7 @@ async function isPlain(library: string): Promise<boolean> {
  * that only the user's account can open, and is removed afterwards. A library from before version 0.6 is read as it is.
  */
 export async function withRepriseLibrary<T>(
-  { source, recoveryKey, workspaceDir, signal }: { source: string; recoveryKey: string; workspaceDir: string; signal?: AbortSignal },
+  { source, recoveryKey, db, signal }: { source: string; recoveryKey: string; db: OneDb; signal?: AbortSignal },
   use: (path: string, files: RepriseFiles) => Promise<T>,
 ): Promise<T> {
   const master = readRecoveryKey(recoveryKey);
@@ -152,100 +148,11 @@ export async function withRepriseLibrary<T>(
   if (!(await stat(library).then((found) => found.isFile(), () => false))) throw told(TypeError, "No library of Reprise was found there.");
   const files = { root: dirname(library), key: keyFor(master, "media") };
   if (await isPlain(library)) return use(library, files);
-  const folder = await copiesFolder(workspaceDir), id = randomUUID(), copy = join(folder.path, `${id}.sqlite`);
-  await mark(folder, id);
+  const staging = await openStaging(db);
   try {
-    await decrypt(library, copy, keyFor(master, "database"), signal);
-    return await use(copy, files);
+    await decrypt(library, staging.library, keyFor(master, "database"), signal);
+    return await use(staging.library, files);
   } finally {
-    await removeCopy(folder, id).catch((cause: unknown) => {
-      const error = told(Error, "Solum could not remove the copy without encryption that it made in {path} for this import. It tries again when it starts the next time.", { path: folder.path });
-      throw Object.assign(error, { cause });
-    });
+    await staging.end();
   }
-}
-
-/** With what tells it from another folder that takes its place. */
-interface CopiesFolder {
-  path: string;
-  key: string;
-}
-
-/** Nothing when it is not there. A link is not a folder. */
-async function folderAt(path: string): Promise<(CopiesFolder & { mode: number }) | undefined> {
-  const found = await lstat(path, { bigint: true }).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return undefined; throw error; });
-  if (!found) return undefined;
-  if (!found.isDirectory()) throw new Error(`${path} is not a folder.`);
-  return { path, key: `${found.dev} ${found.ino}`, mode: Number(found.mode) };
-}
-
-/** The folder, made when it is missing. Something else at its place, a link too, is left alone. */
-async function copiesFolder(workspaceDir: string): Promise<CopiesFolder> {
-  const dir = join(workspaceDir, COPIES);
-  await mkdir(dir, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => { if (error.code !== "EEXIST") throw error; });
-  const found = await folderAt(dir).catch(() => undefined);
-  if (!found || found.mode & 0o077) throw told(Error, "Solum needs {path} for the import, but something else is there. Move it away and try again.", { path: dir });
-  return found;
-}
-
-/** On the disk before the copy is, also when the power goes. */
-async function mark({ path }: CopiesFolder, id: string): Promise<void> {
-  const file = await open(join(path, id + MARK), "wx", 0o600);
-  try {
-    await file.sync();
-  } finally {
-    await file.close();
-  }
-  // Not every system can do this with a folder.
-  const folder = await open(path, "r").catch(() => undefined);
-  await folder?.sync().catch(() => undefined);
-  await folder?.close();
-}
-
-async function kindOf(path: string): Promise<"file" | "other" | undefined> {
-  try {
-    return (await lstat(path)).isFile() ? "file" : "other";
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw error;
-  }
-}
-
-/**
- * Only in the same folder as before, only with its mark, and only a file. The mark goes last, so that a copy which cannot be removed
- * now is tried again. The folder goes when nothing else is in it.
- */
-async function removeCopy({ path, key }: CopiesFolder, id: string): Promise<void> {
-  const copy = join(path, `${id}.sqlite`), note = join(path, id + MARK);
-  const same = async () => { if ((await folderAt(path))?.key !== key) throw new Error(`${path} is another folder now.`); };
-  await same();
-  if ((await kindOf(note)) !== "file") throw new Error(`${note} is missing.`);
-  const kind = await kindOf(copy);
-  if (kind === "other") throw new Error(`${copy} is not a file any more.`);
-  await same();
-  if (kind) await rm(copy);
-  await rm(note);
-  await rmdir(path).catch(() => undefined);
-}
-
-/** For the start: a copy that is still there when Solum was stopped in the middle. Nothing may be importing. Returns how many are left. */
-export async function removeRepriseCopies(workspaceDir: string): Promise<number> {
-  const dir = join(workspaceDir, COPIES);
-  let left = 0;
-  try {
-    const folder = await folderAt(dir);
-    if (!folder) return 0;
-    for (const name of await readdir(dir)) {
-      const [id] = MARKED.exec(name) ?? [];
-      if (!id || (await kindOf(join(dir, name))) !== "file") continue;
-      await removeCopy(folder, id).catch((error: Error) => {
-        left++;
-        console.error(`A copy of a library of Reprise without encryption could not be removed yet: ${error.message}`);
-      });
-    }
-  } catch (error) {
-    left++;
-    console.error(`${dir} could not be checked for copies of an import: ${(error as Error).message}`);
-  }
-  return left;
 }

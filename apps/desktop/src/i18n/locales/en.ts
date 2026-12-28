@@ -1553,5 +1553,7 @@ export const en = {
   "The import has ended.": "The import has ended.",
   "Solum could not remove the copy without encryption that it made in {path} for this import. It tries again when it starts the next time.": "Solum could not remove the copy without encryption that it made in {path} for this import. It tries again when it starts the next time.",
   "{count} older pictures are in movies that Reprise has made to save room. Solum cannot bring them yet, so only their text came. Keep Reprise’s folder until it can.": "{count} older pictures are in movies that Reprise has made to save room. Solum cannot bring them yet, so only their text came. Keep Reprise’s folder until it can.",
+  "This is not a picture or a recording that Solum knows.": "This is not a picture or a recording that Solum knows.",
+  "Stale request: this import has ended, and another one may be running.": "Stale request: this import has ended, and another one may be running.",
 } as const
 export type MessageKey = keyof typeof en

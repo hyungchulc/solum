@@ -371,6 +371,7 @@ export interface RepriseMigrationReport {
 
 /** An import of a library that solumd does while the user goes on working. */
 export interface RepriseImportState {
+  id: string;
   running: boolean;
   /** The first makes a copy that Solum can read, and the last makes what came over ready for the search. */
   step: "opening" | "reading" | "finishing";

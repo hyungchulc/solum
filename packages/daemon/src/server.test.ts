@@ -520,7 +520,9 @@ describe("a library of Reprise", () => {
       expect((await ok("POST", "/api/reprise/import", request)).import).toMatchObject({ running: true, withFiles: true });
       const second = await call("POST", "/api/reprise/import", request);
       expect([second.status, second.data.error]).toEqual([409, expect.stringContaining("running already")]);
-      const stopped = (await ok("DELETE", "/api/reprise/import")).import;
+      const { id } = (await ok("GET", "/api/reprise/import")).import;
+      expect((await call("DELETE", "/api/reprise/import/of-an-older-window")).status).toBe(409);
+      const stopped = (await ok("DELETE", `/api/reprise/import/${id}`)).import;
       expect(stopped).toMatchObject({ running: false, report: { stopped: true } });
       expect(stopped.report.scanned).toBeLessThan(all);
 

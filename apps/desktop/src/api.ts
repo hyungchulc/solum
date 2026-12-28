@@ -342,7 +342,7 @@ export const api = {
   /** The one that solumd is doing, or the last one since it has started. */
   repriseImport:async() => (await request<{import:RepriseImportState|null}>('reprise/import')).import,
   startRepriseImport:async(input:{sourcePath:string;recoveryKey?:string;withFiles:boolean;language:Language}) => (await post<{import:RepriseImportState}>('reprise/import',input)).import,
-  stopRepriseImport:async() => (await request<{import:RepriseImportState|null}>('reprise/import','DELETE')).import,
+  stopRepriseImport:async(which:string) => (await request<{import:RepriseImportState|null}>('reprise/import/'+id(which),'DELETE')).import,
 }
 
 export type Api = typeof api

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { dirname } from "node:path";
 import {
   readRecoveryKey, RecordSearch, repriseLibraryAt, textOf, told, withRepriseLibrary,
@@ -34,7 +35,7 @@ export class RepriseImport {
     if (recoveryKey) readRecoveryKey(recoveryKey);
     const { signal } = (this.stopping = new AbortController());
     const state: RepriseImportState = this.state = {
-      running: true, step: "opening", withFiles, problems: 0,
+      id: randomUUID(), running: true, step: "opening", withFiles, problems: 0,
       report: { sourcePath, scanned: 0, imported: 0, filteredByExcludeApps: 0, indexedInMemory: 0, errors: [] },
     };
     // The path that the user gave, not the one of the copy.
@@ -45,7 +46,7 @@ export class RepriseImport {
     };
     this.done = (async () => {
       try {
-        if (recoveryKey) await withRepriseLibrary({ source: sourcePath, recoveryKey, workspaceDir: this.db.workspaceDir, signal }, read);
+        if (recoveryKey) await withRepriseLibrary({ source: sourcePath, recoveryKey, db: this.db, signal }, read);
         else await read(sourcePath, { root: dirname(await repriseLibraryAt(sourcePath)) });
         // Otherwise the first search after a large import would have to wait for it. After a stop it does.
         state.step = "finishing";
@@ -64,15 +65,18 @@ export class RepriseImport {
     return this.current()!;
   }
 
-  /** Resolves when nothing is written any more. What has come stays. */
-  async stop(): Promise<void> {
+  /** Resolves when nothing is written any more. What has come stays. A window that has not seen the end of its import stops no newer one. */
+  async stop(id: string): Promise<RepriseImportState | null> {
+    if (this.state?.id !== id) throw told(Error, "Stale request: this import has ended, and another one may be running.");
     this.stopping.abort();
     await this.done;
+    return this.current();
   }
 
   /** For the end of solumd, before the database closes. */
   async close(): Promise<void> {
     this.closed = true;
-    await this.stop();
+    this.stopping.abort();
+    await this.done;
   }
 }

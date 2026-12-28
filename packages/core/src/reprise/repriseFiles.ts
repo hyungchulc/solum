@@ -1,7 +1,8 @@
 import { createDecipheriv, hkdfSync } from "node:crypto";
 import { constants } from "node:fs";
 import { open, realpath, statfs, type FileHandle } from "node:fs/promises";
-import { dirname, join, sep } from "node:path";
+import { dirname, join } from "node:path";
+import { mediaType } from "../mediaType.js";
 import { told } from "../texts.js";
 
 /** The pictures and recordings beside a library of Reprise. See VaultCipher in its source for how it encrypts them. */
@@ -12,8 +13,8 @@ export interface RepriseFiles {
   key?: Buffer;
 }
 
-/** Only what Reprise itself writes, so a path in a library cannot name another file of the user. */
-const PATH = /^(?:captures|archive|meetings|imports)\/(?!\.|.*\/\.)[^\\\0]+$/;
+/** Only where Reprise itself writes them, so a path in a library cannot name another file of the user. */
+const PATHS = { picture: /^(?:captures|imports)\/(?!\.|.*\/\.)[^\\\0]+$/, sound: /^(?:meetings|imports)\/(?!\.|.*\/\.)[^\\\0]+$/ };
 const MAGIC = "RPV1", HEADER = 32, TAG = 16;
 const PIECE = 1024 * 1024;
 /** Left free on the disk of the workspace. */
@@ -23,6 +24,7 @@ const ROOM = 512 * 1024 * 1024;
 export class NoRoomError extends Error {}
 
 const damaged = () => told(Error, "A file of Reprise is damaged, or it was encrypted with another key.");
+const notMedia = () => told(Error, "This is not a picture or a recording that Solum knows.");
 
 async function readFully(file: FileHandle, target: Buffer, position: number): Promise<void> {
   for (let done = 0; done < target.length;) {
@@ -67,22 +69,29 @@ async function* contentOf(file: FileHandle, key: Buffer | undefined): AsyncGener
   }
 }
 
-/** Writes the content of one of its files to `target`, which must not be there yet. Tells how long it is, and null when it is gone. */
-export async function copyRepriseFile({ root, key }: RepriseFiles, path: string, target: string, signal?: AbortSignal): Promise<number | null> {
-  if (!PATH.test(path)) throw damaged();
-  const source = await realpath(join(root, path)).catch(() => null);
+/**
+ * Writes the content of one of its files to `target`, which must not be there yet. Tells how long and what it is, and null when it is
+ * gone. A file that is no picture or recording by its content is refused, so nothing else comes over, encrypted or not.
+ */
+export async function copyRepriseFile({ root, key }: RepriseFiles, kind: "picture" | "sound", path: string, target: string, signal?: AbortSignal): Promise<{ bytes: number; type: string } | null> {
+  if (!PATHS[kind].test(path)) throw notMedia();
+  const place = join(await realpath(root), path), source = await realpath(place).catch(() => null);
   if (source === null) return null;
-  // Also not through a link.
-  if (!source.startsWith((await realpath(root)) + sep)) throw damaged();
+  // Not through a link on the way either, also when it stays in the folder of Reprise.
+  if (source !== place) throw notMedia();
   const input = await open(source, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
-    const { size } = await input.stat(), { bavail, bsize } = await statfs(dirname(target));
+    const info = await input.stat(), { size } = info;
+    if (!info.isFile()) throw notMedia();
+    const { bavail, bsize } = await statfs(dirname(target));
     if (bavail * bsize < size + ROOM) throw told(NoRoomError, "There is not enough free space for the rest of the pictures and recordings.");
     const output = await open(target, "wx", 0o600);
     try {
-      let written = 0;
+      let written = 0, type: string | undefined;
       for await (const piece of contentOf(input, key)) {
         signal?.throwIfAborted();
+        type ??= mediaType(kind, piece);
+        if (!type) throw notMedia();
         for (let done = 0; done < piece.length;) {
           const { bytesWritten } = await output.write(piece, done, piece.length - done, written + done);
           if (!bytesWritten) throw new Error("The file could not be written.");
@@ -90,7 +99,10 @@ export async function copyRepriseFile({ root, key }: RepriseFiles, path: string,
         }
         written += piece.length;
       }
-      return written;
+      if (!type) throw notMedia();
+      // Reprise's own may be deleted after the import.
+      await output.sync();
+      return { bytes: written, type };
     } finally {
       await output.close();
     }

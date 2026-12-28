@@ -96,7 +96,7 @@ export function RepriseImport({ status, refresh }: { status: RepriseCaptureStatu
     {work && <div className="rounded-lg p-3 bg-canvas space-y-2">
       {running && <div className="flex gap-3 items-center">
         <progress className="flex-1" aria-label={t('Import from Reprise')} {...(work.step === 'reading' && work.report.total && { value: work.report.scanned, max: work.report.total })}/>
-        <button type="button" className="btn" disabled={busy === 'stop'} onClick={() => run('stop', async () => setWork(await api.stopRepriseImport()))}>{t('Stop')}</button>
+        <button type="button" className="btn" disabled={busy === 'stop'} onClick={() => run('stop', async () => setWork(await api.stopRepriseImport(work.id)))}>{t('Stop')}</button>
       </div>}
       <p role="status">{t(running ? ({ opening: 'Opening the library…', reading: 'Bringing what is in it…', finishing: 'Making it ready for the search…' } as const)[work.step]
         : work.error !== undefined ? 'The import has failed.' : work.report.stopped ? 'The import was stopped. Another one goes on from there.' : 'The import has ended.')}</p>

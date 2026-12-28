@@ -7,7 +7,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { DEFAULT_EXCLUSION_RULES as rules } from "../security/ingestFilter.js";
 import { migrateRepriseExport } from "./repriseMigration.js";
-import { readRecoveryKey, removeRepriseCopies, withRepriseLibrary } from "./repriseVault.js";
+import { readRecoveryKey, withRepriseLibrary } from "./repriseVault.js";
+import { clearStaging } from "./staging.js";
 import { MOMENTS, recoveryKeyOf, writeEncryptedLibrary } from "./testVault.js";
 
 const master = randomBytes(32), recoveryKey = recoveryKeyOf(master);
@@ -28,7 +29,7 @@ const copies = () => (existsSync(folder()) ? [folder(), ...readdirSync(folder())
 const read = (more: object = {}, use: (path: string) => Promise<unknown> = async (path) => {
   const db = new DatabaseSync(path, { readOnly: true });
   try { return db.prepare("SELECT count(*) AS n, max(length(text)) AS longest FROM moments").get(); } finally { db.close(); }
-}) => withRepriseLibrary({ source, recoveryKey, workspaceDir, ...more }, use);
+}) => withRepriseLibrary({ source, recoveryKey, db, ...more }, use);
 
 const many = `${MOMENTS}
   WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000)
@@ -106,7 +107,7 @@ it("reads a library from before Reprise encrypted it where it is", async () => {
 it("removes only the copies that it has marked, and keeps trying what it cannot remove yet", async () => {
   const id = (start: string) => `${start}b8f2b1e-6f0a-4d5e-9c1b-2a3d4e5f6a7b`;
   const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
-  expect(await removeRepriseCopies(workspaceDir)).toBe(0);
+  expect(await clearStaging(db)).toBe(0);
   mkdirSync(join(workspaceDir, ".reprise-import-personal"));
   writeFileSync(join(workspaceDir, ".reprise-import-personal", "note.txt"), "mine");
   mkdirSync(folder(), { mode: 0o700 });
@@ -117,26 +118,26 @@ it("removes only the copies that it has marked, and keeps trying what it cannot 
   symlinkSync(join(dir, "elsewhere"), join(folder(), `${id("d")}.sqlite`));
   symlinkSync(join(dir, "elsewhere"), join(folder(), `${id("e")}.solum-copy`));
   const kept = [`${id("c")}.sqlite`, `${id("d")}.solum-copy`, `${id("d")}.sqlite`, `${id("e")}.solum-copy`, `${id("e")}.sqlite`, "note.solum-copy", "note.sqlite"];
-  expect(await removeRepriseCopies(workspaceDir)).toBe(1);
+  expect(await clearStaging(db)).toBe(1);
   expect(readdirSync(folder()).sort()).toEqual(kept);
   expect([existsSync(join(workspaceDir, ".reprise-import-personal", "note.txt")), existsSync(join(dir, "elsewhere"))]).toEqual([true, true]);
   // It can be removed now.
   rmSync(join(folder(), `${id("d")}.sqlite`));
   put(`${id("d")}.sqlite`);
-  expect(await removeRepriseCopies(workspaceDir)).toBe(0);
+  expect(await clearStaging(db)).toBe(0);
   expect(readdirSync(folder()).sort()).toEqual(kept.filter((name) => !name.startsWith("d")));
 
   // The folder itself is a link for a while.
   put(`${id("a")}.sqlite`, `${id("a")}.solum-copy`);
   renameSync(folder(), join(dir, "theirs"));
   symlinkSync(join(dir, "theirs"), folder());
-  expect(await removeRepriseCopies(workspaceDir)).toBe(1);
+  expect(await clearStaging(db)).toBe(1);
   writeEncryptedLibrary(library, master, many);
   await expect(read()).rejects.toThrow("something else is there");
   expect(readdirSync(join(dir, "theirs"))).toContain(`${id("a")}.sqlite`);
   rmSync(folder());
   renameSync(join(dir, "theirs"), folder());
-  expect(await removeRepriseCopies(workspaceDir)).toBe(0);
+  expect(await clearStaging(db)).toBe(0);
   expect(readdirSync(folder())).not.toContain(`${id("a")}.sqlite`);
   expect(said).toHaveBeenCalledTimes(2);
 });
@@ -161,7 +162,7 @@ it("removes nothing through another folder that takes the place of its own durin
     expect(readdirSync(aside)).toHaveLength(2);
     rmSync(folder(), { recursive: true, force: true });
     renameSync(aside, folder());
-    expect(await removeRepriseCopies(workspaceDir)).toBe(0);
+    expect(await clearStaging(db)).toBe(0);
     expect(existsSync(folder())).toBe(false);
   }
 });

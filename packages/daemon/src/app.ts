@@ -5,11 +5,11 @@ import os from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import {
-  applyRestore, assertNoExchange, cancelRestore, CONNECTED_DIRS_KEY, createBackup, listBackups, PLUGIN_DIRS_KEY, prepareRestore, removeArrivingFile, removeRepriseCopies, restoreStatus, verifyBackup,
+  applyRestore, assertNoExchange, cancelRestore, CONNECTED_DIRS_KEY, createBackup, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, verifyBackup,
   answerChat, answerFromRecords, CAPTION_LIMITS, captureWindow, CONTEXT_LINES, linesAround, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   checkSignIn, Conversations,
   detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
-  getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, MemoryHub, migrateRepriseExport, MODEL_TASKS,
+  getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, moveOldSettings, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
   summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
@@ -105,10 +105,7 @@ export async function createSolumContext(
     // Solum may have stopped after deleting a record and before removing its files.
     db.removeDeletedFiles();
     // The same in the middle of an import. Only solumd knows that nobody is importing.
-    if (options.finishRestore) {
-      await removeRepriseCopies(workspaceDir);
-      await removeArrivingFile(db);
-    }
+    if (options.finishRestore) await clearStaging(db);
     const memoryHub = new MemoryHub(workspaceDir);
     await memoryHub.init();
     const scheduler = new SchedulerEngine(db);
@@ -461,15 +458,6 @@ const linkRecords = (on: boolean): Handler => ({ ctx, params }) =>
   ({ record: found(setPartOf(ctx.db, params[0]!, params[1]!, on), "Record") });
 
 /** For <img>. Every other kind of file, SVG with its scripts included, is refused. */
-const IMAGES: readonly [type: string, matches: (bytes: Buffer) => boolean][] = [
-  ["image/png", (bytes) => bytes.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"))],
-  ["image/jpeg", (bytes) => bytes.subarray(0, 3).equals(Buffer.from("ffd8ff", "hex"))],
-  ["image/gif", (bytes) => /^GIF8[79]a/.test(bytes.toString("latin1", 0, 6))],
-  ["image/webp", (bytes) => /^RIFF.{4}WEBP/s.test(bytes.toString("latin1", 0, 12))],
-  ["image/heic", (bytes) => HEIC.test(bytes.toString("latin1", 0, 12))],
-];
-// Only macOS can show it. Elsewhere the text of the capture stays.
-const HEIC = /^.{4}ftyp(?:hei[cxms]|hev[cx]|mif1|msf1)/s;
 const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
 
 /** An attached picture, by what the file is and not by what its name or the upload said. */
@@ -490,19 +478,10 @@ async function attachedImage({ ctx, params }: RouteCall) {
   } finally {
     await handle.close();
   }
-  const type = IMAGES.find(([, matches]) => matches(bytes))?.[0];
+  const type = mediaType("picture", bytes);
   if (!type) throw refuse(415, "This file is not a picture that Solum can show.");
   return { dataUrl: `data:${type};base64,${bytes.toString("base64")}` };
 }
-
-/** By what the file is, as for pictures. */
-const SOUNDS: readonly [type: string, matches: (start: string) => boolean][] = [
-  ["audio/wav", (start) => /^RIFF.{4}WAVE/s.test(start)],
-  ["audio/mpeg", (start) => start.startsWith("ID3")],
-  ["audio/ogg", (start) => start.startsWith("OggS")],
-  ["audio/flac", (start) => start.startsWith("fLaC")],
-  ["audio/mp4", (start) => /^.{4}ftypM4A/s.test(start)],
-];
 
 /** An answer that is a file. Its first bytes said that it is safe to give out as this type. */
 class FileAnswer {
@@ -518,7 +497,7 @@ async function attachedSound({ ctx, params }: RouteCall) {
   try {
     const start = Buffer.alloc(16);
     await file.read(start, 0, 16, 0);
-    const type = SOUNDS.find(([, matches]) => matches(start.toString("latin1")))?.[0];
+    const type = mediaType("sound", start);
     if (!type) throw refuse(415, "This file is not a recording that Solum can play.");
     return new FileAnswer(file, type, (await file.stat()).size);
   } catch (error) {
@@ -1237,10 +1216,7 @@ const ROUTES: Route[] = [
   route("POST", "/api/reprise/migrate", migrateSample),
   route("GET", "/api/reprise/import", ({ ctx }) => ({ import: ctx.repriseImport.current() })),
   route("POST", "/api/reprise/import", startRepriseImport),
-  route("DELETE", "/api/reprise/import", async ({ ctx }) => {
-    await ctx.repriseImport.stop();
-    return { import: ctx.repriseImport.current() };
-  }),
+  route("DELETE", "/api/reprise/import/:id", async ({ ctx, params }) => ({ import: await ctx.repriseImport.stop(params[0]!) })),
 ];
 
 /**

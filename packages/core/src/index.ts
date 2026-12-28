@@ -26,6 +26,8 @@ export * from "./settings/settings.js";
 export * from "./languages.js";
 export * from "./reprise/repriseMigration.js";
 export * from "./reprise/repriseVault.js";
+export { clearStaging } from "./reprise/staging.js";
+export { mediaType } from "./mediaType.js";
 export type { RepriseFiles } from "./reprise/repriseFiles.js";
 export * from "./reprise/repriseCapture.js";
 export * from "./reprise/nativeCaptureWriter.js";
