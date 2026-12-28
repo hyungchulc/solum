@@ -13,7 +13,7 @@ export interface RepriseFiles {
 }
 
 /** Only what Reprise itself writes, so a path in a library cannot name another file of the user. */
-const PATH = /^(?:captures|archive|meetings|imports)\/(?!.*(?:^|\/)\.)[^\\\0]+$/;
+const PATH = /^(?:captures|archive|meetings|imports)\/(?!\.|.*\/\.)[^\\\0]+$/;
 const MAGIC = "RPV1", HEADER = 32, TAG = 16;
 const PIECE = 1024 * 1024;
 /** Left free on the disk of the workspace. */

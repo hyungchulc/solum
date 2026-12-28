@@ -4,6 +4,7 @@ import { mkdir, open, rm } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
+import { setImmediate } from "node:timers/promises";
 import type { OneDb } from "../db/oneDb.js";
 import { evaluateIngestFilter } from "../security/ingestFilter.js";
 import { copyRepriseFile, NoRoomError, type RepriseFiles } from "./repriseFiles.js";
@@ -56,6 +57,17 @@ interface CaptureItem {
 }
 
 type Row = Record<string, unknown>;
+
+/** The file that an import is bringing, until it belongs to a record. */
+const ARRIVING_KEY = "reprise.arrivingFile";
+const ARRIVING = /^uploads\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.[a-z0-9]{1,4}$/;
+
+/** For the start: a file that came only in part when Solum was stopped. Nothing may be importing. */
+export async function removeArrivingFile(db: OneDb): Promise<void> {
+  const path = db.getSetting<unknown>(ARRIVING_KEY);
+  if (typeof path === "string" && ARRIVING.test(path) && !db.listAttachments().some(({ relativePath }) => relativePath === path)) await rm(join(db.workspaceDir, path), { force: true });
+  if (path !== null) db.setSetting(ARRIVING_KEY, null);
+}
 
 const SQLITE_HEADER = "SQLite format 3\0";
 const DB_EXTENSIONS = new Set([".db", ".sqlite", ".sqlite3"]);
@@ -300,7 +312,7 @@ async function importItem(
     : [item.ocrText, item.transcript].filter(Boolean).join("\n\n");
 
   const verdict = evaluateIngestFilter(
-    { kind: "capture", appName: item.appName, bundleId: item.bundleId, title: [item.windowTitle, item.url].filter(Boolean).join(" "), body },
+    { kind: "capture", appName: item.appName, bundleId: item.bundleId, title: item.windowTitle, body, site: item.url && (URL.canParse(item.url) ? new URL(item.url).host : item.url) },
     rules,
   );
   if (!verdict.allowed) {
@@ -336,13 +348,11 @@ async function importItem(
   const endAt = meeting?.seconds && item.capturedAt ? new Date(Date.parse(item.capturedAt) + meeting.seconds * 1000).toISOString() : undefined;
   let record = db.getRecord(id);
   if (!record) {
-    record = db.transaction(() => {
-      db.createRecord({
-        id, type, title, body, provenance: "ocr", startAt: item.capturedAt, endAt,
-        tags: ["reprise"], properties: sourceProps,
-      });
-      return (item.bookmarked ? db.setBookmark(id, true) : db.getRecord(id))!;
+    record = db.createRecord({
+      id, type, title, body, provenance: "ocr", startAt: item.capturedAt, endAt,
+      tags: ["reprise"], properties: sourceProps,
     });
+    if (item.bookmarked) db.setBookmark(id, true);
     report.imported += 1;
     // An earlier version brought meetings as captures.
   } else if (native && (record.type !== type && record.type !== "capture" || record.properties.sourceId !== item.sourceId)) {
@@ -414,9 +424,11 @@ async function bringFile(recordId: string, item: CaptureItem, { db, files, signa
   }
   const relativePath = `uploads/${id}${extension}`, target = join(db.workspaceDir, relativePath);
   await mkdir(dirname(target), { recursive: true });
+  db.setSetting(ARRIVING_KEY, relativePath);
   try {
     const sizeBytes = await copyRepriseFile(files, from, target, signal);
     if (sizeBytes === null) {
+      db.setSetting(ARRIVING_KEY, null);
       report.errors.push(`${item.source}: its file is missing in the folder of Reprise.`);
       return;
     }
@@ -426,11 +438,13 @@ async function bringFile(recordId: string, item: CaptureItem, { db, files, signa
       if (!record) throw new Error("the record was deleted meanwhile.");
       db.listFile({ id, name: basename(from), mimeType, sizeBytes, relativePath, kind: item.meeting ? "file" : "image", uploadedAt: new Date().toISOString() }, recordId);
       db.updateRecord(recordId, { properties: { ...record.properties, repriseFile: from } });
+      db.setSetting(ARRIVING_KEY, null);
     });
     report[item.meeting ? "recordings" : "pictures"] = (report[item.meeting ? "recordings" : "pictures"] ?? 0) + 1;
     report.bytes = (report.bytes ?? 0) + sizeBytes;
   } catch (error) {
     await rm(target, { force: true });
+    db.setSetting(ARRIVING_KEY, null);
     throw error;
   }
 }
@@ -457,7 +471,13 @@ export async function migrateRepriseExport(options: RepriseMigrationOptions): Pr
     }
     const items =
       format === "sqlite" ? readSqlite(sourcePath, report) : readJsonl(sourcePath, report);
+    let rested = Date.now();
     for await (const item of items) {
+      // The user goes on working meanwhile, and may want to stop it.
+      if (Date.now() - rested > 30) {
+        await setImmediate();
+        rested = Date.now();
+      }
       if (options.signal?.aborted) break;
       try {
         await importItem(item, options, report);
@@ -468,6 +488,7 @@ export async function migrateRepriseExport(options: RepriseMigrationOptions): Pr
         if (error instanceof NoRoomError) break;
       }
       options.onProgress?.(report);
+      if (options.signal?.aborted) break;
     }
     if (options.signal?.aborted) report.stopped = true;
   } catch (error) {

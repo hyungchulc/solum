@@ -59,7 +59,7 @@ function FramePicture({ frame, thumbnail, large }: { frame: TimelineFrame; thumb
     }, 120)
     return () => { clearTimeout(wait); stop.abort() }
   }, [api, large, picture, thumbnail])
-  if (url) return <img src={url} alt="" draggable={false}/>
+  if (url) return <img src={url} alt="" draggable={false} onError={() => setUrl('')}/>
   return <span className="timeline-text">{large ? frame.text : frame.text.slice(0, 160)}</span>
 }
 

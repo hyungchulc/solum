@@ -271,6 +271,7 @@ export const ERROR_TEXTS = [
   "There is not enough free space to read this library.",
   "Reprise is open, or it was not closed cleanly. Open Reprise, quit it, and try again.",
   "Reprise changed this library meanwhile. Quit Reprise and try again.",
+  "Stale request: an import from Reprise is running already.",
   "A file of Reprise is damaged, or it was encrypted with another key.",
   "There is not enough free space for the rest of the pictures and recordings.",
   "Solum needs {path} for the import, but something else is there. Move it away and try again.",

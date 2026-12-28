@@ -2,7 +2,7 @@ import { initializeI18n, translate } from './i18n'
 import type {
   AgentServiceInfo, AttachmentMeta, ChannelAdapterInfo, ExclusionRules, ExecutionGateDecision,
   LiveDashboardSpec, MemoryAdapterStatus, MemoryProposal, MemorySearchHit, MemorySystemKind, MemoryTimelineEntry,
-  ModelProviderInfo, OneDbRecord, ExecutionGateRequest, RepriseMigrationReport,
+  ModelProviderInfo, OneDbRecord, ExecutionGateRequest, RepriseImportState, RepriseMigrationReport,
   SolumSettings, SettingsPatch, SettingsSection, SchedulerJob, SchedulerRunRecord
 } from '../../../packages/core/src/types'
 import type { CreateRecordInput, UpdateRecordInput, EvaluatedDashboard, SecurityAuditEntry } from '../../../packages/core/src/db/oneDb'
@@ -35,6 +35,7 @@ import type { ImportSource } from '../../../packages/core/src/transfer/notes'
 import type { ExportedNotes } from '../../../packages/core/src/transfer/exportNotes'
 export type { ExportedNotes, ImportOptions, ImportPreview, ImportResult, ImportSource }
 import type { BudgetStatus, ModelCall, ModelUsageTotal } from '../../../packages/core/src/models/usage'
+import type { Language } from '../../../packages/core/src/languages'
 import type { RepriseCaptureStatus } from '../../../packages/core/src/reprise/repriseCapture'
 import type { McpServerCheck } from '../../../packages/core/src/adapters/mcpClient'
 import type { SolumText } from '../../../packages/core/src/texts'
@@ -337,9 +338,11 @@ export const api = {
     return (await post<{decision:ExecutionGateDecision}>('security/test-gate',input)).decision
   },
   capture:(enabled:boolean) => post<{status:RepriseCaptureStatus}>('reprise/toggle',{enabled}),
-  async importReprise(input:{sourcePath:string;recoveryKey?:string}|{sampleJsonl:string}) {
-    return (await post<{report:RepriseMigrationReport}>('reprise/migrate',input)).report
-  },
+  importSample:async(sampleJsonl:string) => (await post<{report:RepriseMigrationReport}>('reprise/migrate',{sampleJsonl})).report,
+  /** The one that solumd is doing, or the last one since it has started. */
+  repriseImport:async() => (await request<{import:RepriseImportState|null}>('reprise/import')).import,
+  startRepriseImport:async(input:{sourcePath:string;recoveryKey?:string;withFiles:boolean;language:Language}) => (await post<{import:RepriseImportState}>('reprise/import',input)).import,
+  stopRepriseImport:async() => (await request<{import:RepriseImportState|null}>('reprise/import','DELETE')).import,
 }
 
 export type Api = typeof api

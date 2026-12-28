@@ -23,6 +23,7 @@ export * from "./db/recordViews.js";
 export * from "./db/savedViews.js";
 export * from "./db/conversations.js";
 export * from "./settings/settings.js";
+export * from "./languages.js";
 export * from "./reprise/repriseMigration.js";
 export * from "./reprise/repriseVault.js";
 export type { RepriseFiles } from "./reprise/repriseFiles.js";
