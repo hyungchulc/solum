@@ -6,6 +6,7 @@ import { accentColors, initializeTheme } from '../theme'
 import { initializeI18n, LOCALES, SUPPORTED_LOCALES, useI18n, type MessageKey } from '../i18n'
 import { said } from '../i18n/said'
 import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
+import { BackupPanel } from './BackupPanel'
 import { ShortcutRecorder } from './ShortcutRecorder'
 import type { NativeCaptureStatus } from '../nativeQuickCapture'
 import { StoragePanel } from './StoragePanel'
@@ -270,6 +271,11 @@ export function SettingsModal({ data, nativeCaptureStatus='fallback', initialTab
         <Group title={t('Local daemon')}>
           {field('advanced','dataRetentionDays','Keep captures for (days)',undefined,'Older ones are deleted every night, except bookmarked ones and those in use. 0 keeps them all.')}
           {field('advanced','trashRetentionDays','Keep the trash for (days)',undefined,'Records that have been in the trash for longer are removed for good every night. 0 keeps them all. Captures in the trash also go when they are older than captures are kept.')}
+        </Group>
+        <Group title={t('Backups')}>
+          {field('advanced','backupDir','Folder for backups',undefined,'A whole path, outside the workspace. Solum does not send backups anywhere.')}
+          {field('advanced','backupsKept','Scheduled backups to keep',undefined,'Older scheduled ones of this workspace are deleted. The ones you make yourself stay.')}
+          <BackupPanel folder={data.settings.advanced.backupDir} jobs={data.jobs} changed={onData}/>
         </Group>
         <Group title={t('Setup health')}><DoctorPanel/></Group>
         <Group title={t('Storage of captures')}><StoragePanel removed={onData}/></Group>

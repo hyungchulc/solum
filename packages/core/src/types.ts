@@ -272,6 +272,7 @@ export type SchedulerJobType =
   | "nightly_maintenance"
   | "retrieval_eval"
   | "answer_eval"
+  | "backup"
   | "reprise_sync"
   | "custom";
 
@@ -427,6 +428,10 @@ export interface SolumSettings {
     dataRetentionDays: number;
     /** Records that have been in the trash for longer are removed for good every night. 0 keeps them all. */
     trashRetentionDays: number;
+    /** Where backups go. Empty until the user has chosen a folder. */
+    backupDir: string;
+    /** How many of the backups that the scheduler makes stay. */
+    backupsKept: number;
   };
 }
 

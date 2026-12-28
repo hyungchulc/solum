@@ -11,6 +11,8 @@ import type { RecordAnswer } from '../../../packages/core/src/models/recordAnswe
 import type { SavedView } from '../../../packages/core/src/db/savedViews'
 import type { DoctorReport } from '../../../packages/core/src/doctorReport'
 import type { CleanupPlan, CleanupResult, StorageAudit } from '../../../packages/core/src/db/storage'
+import type { BackupSummary } from '../../../packages/core/src/backup/backup'
+import type { RestoreStatus } from '../../../packages/core/src/backup/restore'
 import type { Notice, NoticeList } from '../../../packages/core/src/notices'
 import type { HarnessVersion } from '../../../packages/core/src/models/harness'
 import type { MemoryPageOutline } from '../../../packages/core/src/memory/links'
@@ -28,9 +30,17 @@ import type { SolumText } from '../../../packages/core/src/texts'
 export type * from '../../../packages/core/src/types'
 export type { Conversation, ConversationTurn }
 export type { ChannelChat, CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
-export type { Notice, NoticeList, SavedView, DoctorReport }
+export type { BackupSummary, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus }
 export type { RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
 export type { BudgetStatus, EvaluatedDashboard, McpServerCheck, ModelCall, ModelUsageTotal, SignInCheck, UpdateRecordInput }
+
+export interface Backups {
+  workspace: string
+  folder: string
+  restore: RestoreStatus | null
+  /** Newest first. */
+  backups: (BackupSummary | {name:string; problem:string; text?:SolumText})[]
+}
 
 /** Today and the days before it. The budget has a period of its own. */
 export interface UsageReport {
@@ -127,6 +137,13 @@ export interface MemoryPage {
 type MemorySelection = {active:MemorySystemKind; status:MemoryAdapterStatus}
 
 export const api = {
+  backups: () => request<Backups>('backups'),
+  createBackup: () => post<{backup:BackupSummary}>('backups'),
+  verifyBackup: (name:string) => post<{backup:BackupSummary}>('backups/verify',{name}),
+  /** Only the backup that was shown, from the folder and for the workspace that were shown with it. */
+  restoreBackup: ({workspace,folder}:Backups,{name,digest}:BackupSummary) => post<{restore:RestoreStatus}>('backups/restore',{workspace,folder,name,digest,confirm:true}),
+  /** Also forgets the note about the last one. */
+  cancelRestore: (restore:string) => request<{restore:null}>('backups/restore/'+id(restore),'DELETE'),
   doctor: (signal?:AbortSignal) => request<{report:DoctorReport}>('doctor','GET',undefined,signal,ASKED),
   notices: () => request<NoticeList>('notices'),
   seeNotices: (ids:string[]) => post<NoticeList>('notices/seen',{ids}),
