@@ -1,0 +1,172 @@
+import { randomUUID } from "node:crypto";
+import { performance } from "node:perf_hooks";
+import type { OneDb } from "../db/oneDb.js";
+import { evaluateIngestFilter } from "../security/ingestFilter.js";
+import { getSettings, settingsToExclusionRules } from "../settings/settings.js";
+import type { OneDbRecord, SolumSettings } from "../types.js";
+
+export interface NativeCaptureApp { name: string; bundleId: string }
+
+/** Metadata from the trusted native window owner, not reconstructed from OCR or accepted from REST/MCP. */
+export interface NativeCaptureContext {
+  activeApp: NativeCaptureApp;
+  windowTitle: string;
+  windowIdentity: string;
+  displayId: number;
+  visibleApps: NativeCaptureApp[];
+  visibleNotificationApps: NativeCaptureApp[];
+  visibleWindowTitles: string[];
+  hasCompleteSourceInventory: boolean;
+}
+
+export interface NativeCaptureSample {
+  context: NativeCaptureContext;
+  text: string;
+  /** Acquisition time, not the time OCR completed. */
+  capturedAt: string;
+}
+
+const POLICY_KEYS = [
+  "connections.repriseCaptureEnabled", "privacy.excludeApps",
+  "privacy.excludeNotificationApps", "privacy.excludeNotificationKeywords",
+].map(key => `'${key}'`).join(",");
+const BUMP = "UPDATE native_capture_policy SET generation = generation + 1 WHERE singleton = 1";
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS native_capture_policy (
+  singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+  generation INTEGER NOT NULL
+);
+INSERT OR IGNORE INTO native_capture_policy VALUES (1, 0);
+CREATE TRIGGER IF NOT EXISTS native_capture_policy_insert AFTER INSERT ON settings
+WHEN new.key IN (${POLICY_KEYS}) BEGIN ${BUMP}; END;
+CREATE TRIGGER IF NOT EXISTS native_capture_policy_update AFTER UPDATE ON settings
+WHEN (new.key IN (${POLICY_KEYS}) OR old.key IN (${POLICY_KEYS}))
+  AND (old.key <> new.key OR old.value <> new.value) BEGIN ${BUMP}; END;
+CREATE TRIGGER IF NOT EXISTS native_capture_policy_delete AFTER DELETE ON settings
+WHEN old.key IN (${POLICY_KEYS}) BEGIN ${BUMP}; END;
+`;
+
+// Allow cold Vision startup but never persist results from an indefinitely stuck capture.
+const TICKET_MS = 5 * 60_000;
+const MAX_TEXT_BYTES = 1024 * 1024;
+const isNonempty = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
+const knownApp = (app: NativeCaptureApp) => !!app && isNonempty(app.name) && isNonempty(app.bundleId);
+
+/** A complete inventory and unchanged source identity are required at both ends of the native handoff. */
+function fingerprint(context: NativeCaptureContext): string | null {
+  if (!context || context.hasCompleteSourceInventory !== true || !knownApp(context.activeApp) ||
+      !isNonempty(context.windowTitle) || !isNonempty(context.windowIdentity) ||
+      !Number.isSafeInteger(context.displayId) || context.displayId <= 0 ||
+      !Array.isArray(context.visibleApps) || !Array.isArray(context.visibleNotificationApps) ||
+      !Array.isArray(context.visibleWindowTitles) || !context.visibleWindowTitles.every(isNonempty)) return null;
+  const apps = [...context.visibleApps, ...context.visibleNotificationApps];
+  if (!apps.every(knownApp)) return null;
+  const pair = (app: NativeCaptureApp) => [app.name, app.bundleId];
+  return JSON.stringify([pair(context.activeApp), context.windowTitle, context.windowIdentity, context.displayId,
+    context.visibleApps.map(pair), context.visibleNotificationApps.map(pair), context.visibleWindowTitles]);
+}
+
+function allows(context: NativeCaptureContext, settings: SolumSettings, text?: string): boolean {
+  if (!settings.connections.repriseCaptureEnabled || !fingerprint(context)) return false;
+  const rules = settingsToExclusionRules(settings);
+  const apps = [context.activeApp, ...context.visibleApps, ...context.visibleNotificationApps];
+  if (apps.some(app => app.bundleId.toLowerCase() === "dev.solum.app" ||
+      !evaluateIngestFilter({ kind: "capture", appName: app.name, bundleId: app.bundleId }, rules).allowed)) return false;
+  if (context.visibleNotificationApps.some(app =>
+      !evaluateIngestFilter({ kind: "notification", appName: app.name, bundleId: app.bundleId }, rules).allowed)) return false;
+  // OCR can contain a notification even if the source is a window. Reject all text from that capture, not just a substring.
+  return [context.windowTitle, ...context.visibleWindowTitles, text].every(value =>
+    evaluateIngestFilter({ kind: "notification", body: value }, rules).allowed);
+}
+
+interface PendingCapture {
+  ticket: string;
+  generation: number;
+  fingerprint: string;
+  startedAt: number;
+  startedMonotonic: number;
+}
+
+/**
+ * Internal, text-only persistence boundary. The native owner must preflight the OS permission and policy
+ * before reading pixels and recheck identity and permission after capture/OCR. This is the final DB check,
+ * not a capture backend, a permission requester or an authority offered to external callers.
+ *
+ * No image bytes, rejected metadata/text, memory pages, or model calls are written by this class.
+ * A later native transport must keep this instance and tickets private to the local capture owner.
+ */
+export class NativeCaptureWriter {
+  private armed = false;
+  private pending: PendingCapture | null = null;
+
+  constructor(private readonly db: OneDb, private readonly ownerCanCapture: () => boolean) {
+    // Install before a ticket can be issued. A second DB connection can pause/resume or change/revert the rules
+    // without us polling; the settings triggers invalidate outstanding tickets atomically.
+    db.transaction(() => db.sqlite.exec(SCHEMA));
+  }
+
+  private permission(): boolean {
+    try { return this.ownerCanCapture() === true; } catch { return false; }
+  }
+
+  private generation(): number {
+    return Number(this.db.sqlite.prepare("SELECT generation FROM native_capture_policy WHERE singleton = 1").get()!.generation);
+  }
+
+  /** Explicit process-local opt-in as well as the persisted setting. Arming never starts capture. */
+  arm(): boolean {
+    this.pause();
+    this.armed = this.permission() && getSettings(this.db).connections.repriseCaptureEnabled;
+    return this.armed;
+  }
+
+  pause(): void {
+    this.armed = false;
+    this.pending = null;
+  }
+
+  /** A native attempt which skipped or failed must release its ticket without writing anything. */
+  cancel(ticket: string): void {
+    if (this.pending?.ticket === ticket) this.pending = null;
+  }
+
+  /** Issue at most one short-lived ticket to the trusted owner, before image acquisition. */
+  begin(context: NativeCaptureContext): string | null {
+    if (this.pending && performance.now() - this.pending.startedMonotonic > TICKET_MS) this.pending = null;
+    if (!this.armed || this.pending || !this.permission()) return null;
+    const source = fingerprint(context);
+    if (!source) return null;
+    this.pending = this.db.transaction(() => {
+      if (!allows(context, getSettings(this.db))) return null;
+      return { ticket: randomUUID(), generation: this.generation(), fingerprint: source,
+        startedAt: Date.now(), startedMonotonic: performance.now() };
+    });
+    return this.pending?.ticket ?? null;
+  }
+
+  /** Consume once, even on rejection. The final policy check and record insert share SQLite's write lock. */
+  commit(ticket: string, sample: NativeCaptureSample): OneDbRecord | null {
+    const pending = this.pending;
+    if (!pending || pending.ticket !== ticket) return null;
+    this.pending = null;
+    if (!this.armed || !sample || !this.permission() ||
+        performance.now() - pending.startedMonotonic > TICKET_MS ||
+        pending.fingerprint !== fingerprint(sample.context) ||
+        !isNonempty(sample.text) || Buffer.byteLength(sample.text, "utf8") > MAX_TEXT_BYTES) return null;
+    const capturedAt = typeof sample.capturedAt === "string" ? Date.parse(sample.capturedAt) : NaN;
+    if (!Number.isFinite(capturedAt) || capturedAt < pending.startedAt || capturedAt > Date.now()) return null;
+
+    return this.db.transaction(() => {
+      const settings = getSettings(this.db);
+      if (this.generation() !== pending.generation || !this.permission() ||
+          !allows(sample.context, settings, sample.text)) return null;
+      const timestamp = new Date(capturedAt).toISOString();
+      return this.db.createRecord({
+        type: "capture", provenance: "ocr", title: sample.context.windowTitle, body: sample.text,
+        startAt: timestamp, tags: ["native-screen"],
+        properties: { source: "solum-native-screen", appName: sample.context.activeApp.name,
+          bundleId: sample.context.activeApp.bundleId, capturedAt: timestamp },
+      });
+    });
+  }
+}
