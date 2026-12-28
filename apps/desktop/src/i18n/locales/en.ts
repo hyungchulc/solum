@@ -1176,5 +1176,9 @@ export const en = {
   "This memory was connected again meanwhile. Look at it once more, then switch.": "This memory was connected again meanwhile. Look at it once more, then switch.",
   "This is still running.": "This is still running.",
   "Search in Memory": "Search in Memory",
+  "These memory folders were not connected, because this workspace did not have them connected: {folders}. Connect them again in Memory if they are yours.": "These memory folders were not connected, because this workspace did not have them connected: {folders}. Connect them again in Memory if they are yours.",
+  "These jobs are off, as they were before the restore: {names}. Turn them on in the Scheduler if you want them.": "These jobs are off, as they were before the restore: {names}. Turn them on in the Scheduler if you want them.",
+  "Damaged and kept: {count} older backups. Check them in Settings.": "Damaged and kept: {count} older backups. Check them in Settings.",
+  "Another restore is being prepared or cancelled. Try again in a moment.": "Another restore is being prepared or cancelled. Try again in a moment.",
 } as const
 export type MessageKey = keyof typeof en

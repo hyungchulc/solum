@@ -310,18 +310,35 @@ export async function listBackups(db: OneDb, folder: string): Promise<(BackupSum
 }
 
 /**
- * Keeps the newest scheduled backups of this workspace, and the newest complete one also when all of those have gaps: it may
- * have the only copy of what is missing. Everything else in the folder stays: the user's own, those of other workspaces, damaged
- * ones.
+ * Makes room for newer scheduled backups of this workspace. The newest ones stay, and always one that has just been checked and is
+ * complete, however old it is. One that turns out to be damaged does not count, and it stays: a part of it may still be of use.
+ * So do the user's own and those of other workspaces.
  */
-export async function removeOldBackups(db: OneDb, folder: string, keep: number): Promise<number> {
+export async function removeOldBackups(db: OneDb, folder: string, keep: number): Promise<{ removed: number; damaged: number }> {
   if (!Number.isInteger(keep) || keep < 1) throw new TypeError("At least one backup must be kept.");
   const root = await backupFolder(db.workspaceDir, folder);
   const id = workspaceId(db);
   const mine = (await listBackups(db, folder))
-    .filter((item): item is BackupSummary => !("problem" in item) && item.scheduled && item.workspaceId === id);
-  const complete = mine.find((item) => !item.leftOut.length);
-  const old = mine.slice(keep).filter((item) => item !== complete);
-  for (const { name } of old) await rm(join(root, name), { recursive: true, force: true });
-  return old.length;
+    .filter((item): item is BackupSummary => !("problem" in item) && item.scheduled && item.workspaceId === id)
+    // By the moment and not by the name, which has the time of the clock on the wall.
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || (a.name < b.name ? 1 : -1));
+  // Any reason why it cannot be read is one to keep it.
+  const isGood = (item: BackupSummary) => verifyFolder(join(root, item.name)).then((found) => found.workspaceId === id && found.createdAt === item.createdAt, () => false);
+  const old: { item: BackupSummary; checked: boolean }[] = [];
+  let kept = 0, removed = 0, damaged = 0, safe = false;
+  for (const item of mine) {
+    // Checking reads every byte. After the first good one, only those that are about to go are checked.
+    const checked = !safe;
+    if (checked && !await isGood(item)) { damaged++; continue; }
+    const first = checked && !item.leftOut.length;
+    if (first) safe = true;
+    if (kept < keep) kept++;
+    else if (!first) old.push({ item, checked });
+  }
+  for (const { item, checked } of old) {
+    if (!checked && !await isGood(item)) { damaged++; continue; }
+    await rm(join(root, item.name), { recursive: true, force: true });
+    removed++;
+  }
+  return { removed, damaged };
 }

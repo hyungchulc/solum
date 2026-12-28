@@ -1178,4 +1178,8 @@ export const ko = {
   "This memory was connected again meanwhile. Look at it once more, then switch.": "그사이 이 메모리가 다시 연결되었습니다. 다시 확인한 뒤 전환하세요.",
   "This is still running.": "아직 실행 중입니다.",
   "Search in Memory": "메모리에서 검색",
+  "These memory folders were not connected, because this workspace did not have them connected: {folders}. Connect them again in Memory if they are yours.": "이 작업 공간에 연결되어 있지 않던 메모리 폴더라 연결하지 않았습니다: {folders}. 직접 쓰는 폴더라면 메모리에서 다시 연결하세요.",
+  "These jobs are off, as they were before the restore: {names}. Turn them on in the Scheduler if you want them.": "복원 전에 꺼져 있던 작업은 꺼진 채로 두었습니다: {names}. 필요하면 스케줄러에서 켜세요.",
+  "Damaged and kept: {count} older backups. Check them in Settings.": "손상되어 지우지 않은 이전 백업: {count}개. 설정에서 확인하세요.",
+  "Another restore is being prepared or cancelled. Try again in a moment.": "다른 복원을 준비하거나 취소하는 중입니다. 잠시 후 다시 시도하세요.",
 } satisfies Record<MessageKey, string>

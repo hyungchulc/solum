@@ -13,11 +13,11 @@ A backup is a folder named `solum-backup-` and its date, in the folder that you 
 | `memory-forest/`, `llm-wiki/`, `memory-plugins/`: memory in the workspace | Memory folders elsewhere and the code of plugins. `manifest.json` says where they are. Back them up on their own |
 | `manifest.json`: format, date, counts, and the size and SHA-256 of every file | What Claude, Codex or Ollama keep. Solum never reads it |
 
-The database is copied with `VACUUM INTO`, so it is right even while Solum writes. The files are the ones that this copy lists. Memory folders are copied again when something changes in them meanwhile. A backup gets its name only when everything is in it and on the disk.
+The database is copied with `VACUUM INTO`, so it is right even while Solum writes. The files are the ones that this copy lists. Memory folders are copied again when something changes in them meanwhile. A backup gets its name only when everything is in it. Solum asks the system to write it to the disk before that. Some network and removable drives do not support this or answer too early, so check a backup there before you rely on it.
 
-A file that the database lists and the disk does not have, and a link to another place, cannot be copied. Such a backup is still made, and says "Not complete" with the path of each in the list, after a check, and before a restore.
+A file that the database lists and the disk does not have, and a link inside one of the folders, cannot be copied. (The folders themselves may be links. What they lead to is copied.) Such a backup is still made, and says "Not complete" with the path of each in the list, after a check, and before a restore.
 
-"Back up on a schedule" turns on the job "Workspace Backup". Its time can be changed in the Scheduler. It keeps the number of backups that you set, and the newest complete one also when all of those have gaps. It never deletes the ones that you made yourself, those of another workspace, or anything else in the folder.
+"Back up on a schedule" turns on the job "Workspace Backup". Its time can be changed in the Scheduler. It keeps the number of backups that you set. Before it removes older ones, it checks the newest. When that is damaged or has gaps, it also keeps the newest one that is complete and undamaged, however old it is. It never deletes a damaged one, the ones that you made yourself, those of another workspace, or anything else in the folder.
 
 When the folder is not there, such as on a disk that is not connected, no backup is made and the job fails. Solum tells you so.
 
@@ -29,9 +29,14 @@ When the folder is not there, such as on a disk that is not connected, no backup
 
 After a crash in the middle, the next start goes on where it stopped. Until then, nothing else opens the workspace.
 
-Two things are changed on purpose:
+Some things are changed on purpose:
 
 - **Messengers are off.** The backup would otherwise answer everything that arrived since it was made. Turning one on starts at the newest message. On another computer, connect it again, because its password is not in the backup.
 - **Memory plugins** start only when this workspace already had the same plugin from the same folder. A plugin is a program, and a backup from someone else must not start one.
+- **Memory folders elsewhere** are connected only when this workspace already had the same folder connected.
+- **Jobs** are on only when they were on in this workspace too.
+- **The folder for backups** stays the one that is set now.
+
+Settings, Advanced, Backups says which of these were left out, so you can turn them on again.
 
 To move to another computer, copy the backup folder there, choose the folder that it is in, and restore.

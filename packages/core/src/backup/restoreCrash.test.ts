@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
-import { createBackup } from "./backup.js";
+import { createBackup, PLUGIN_DIRS_KEY } from "./backup.js";
 import { applyRestore, assertNoExchange, prepareRestore, restoreStatus } from "./restore.js";
 
 /** Counts every change on the disk. From number `last` on, each one fails, as if the program had been killed there: nothing that comes after can clean up. */
@@ -31,7 +31,9 @@ it("gets to the same end from a stop before any change on the disk, with the old
       };
       const then = add("then");
       page("memory-forest/a.md", "old");
+      db.setSetting(PLUGIN_DIRS_KEY, { theirs: "/plugins/theirs" });
       const { name } = await createBackup(db, folder);
+      db.setSetting(PLUGIN_DIRS_KEY, {});
       const since = add("since");
       page("memory-forest/a.md", "new");
       page("llm-wiki/w.md", "new");
@@ -49,6 +51,8 @@ it("gets to the same end from a stop before any change on the disk, with the old
         expect(await applyRestore(workspace), `stop ${last}`).toMatchObject({ done: true });
       } else expect(first).toMatchObject({ done: true });
 
+      // What the user has to be told is not lost with the program that found it.
+      expect(restoreStatus(workspace), `stop ${last}`).toMatchObject({ done: true, pluginsLeftOut: ["theirs"] });
       const read = (dir: string, path: string) => (existsSync(join(dir, path)) ? readFileSync(join(dir, path), "utf8") : null);
       const ids = (dir: string) => {
         const opened = new OneDb({ workspaceDir: dir });

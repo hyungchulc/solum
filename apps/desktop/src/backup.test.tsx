@@ -66,12 +66,14 @@ it('restores only after it has said what that does, and can take it back',async(
   fireEvent.click(question.getByRole('button',{name:'Restore at the next start'}))
   expect((await screen.findByRole('alert')).textContent).toMatch(/nothing was changed\. Another program/)
   expect(restore).toHaveBeenCalledExactlyOnceWith('one')
-  get.mockResolvedValue(list({restore:{backup:backup('one'),aside:'before-restore-1',done:true,pluginsLeftOut:['notes']}}))
+  get.mockResolvedValue(list({restore:{backup:backup('one'),aside:'before-restore-1',done:true,pluginsLeftOut:['notes'],foldersLeftOut:['/elsewhere'],jobsOff:['backup']}}))
   await waitFor(()=>expect((button('Cancel the restore') as HTMLButtonElement).disabled).toBe(false))
   fireEvent.click(button('Cancel the restore'))
   expect(await screen.findByText(/in the folder before-restore-1/)).toBeTruthy()
   expect(cancel).toHaveBeenCalledOnce()
   expect(screen.getByText(/did not have them: notes/)).toBeTruthy()
+  expect(screen.getByText(/did not have them connected: \/elsewhere/)).toBeTruthy()
+  expect(screen.getByText(/as they were before the restore: backup/)).toBeTruthy()
 })
 
 it('says what is wrong with a backup in the language of the app',async()=>{

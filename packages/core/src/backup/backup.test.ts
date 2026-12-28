@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { RecordTrash } from "../db/recordTrash.js";
 import { getSettings, updateSettings } from "../settings/settings.js";
-import { createBackup, listBackups, PLUGIN_DIRS_KEY, removeOldBackups, verifyBackup, type BackupManifest, type BackupSummary } from "./backup.js";
+import { CONNECTED_DIRS_KEY, createBackup, listBackups, PLUGIN_DIRS_KEY, removeOldBackups, verifyBackup, type BackupManifest, type BackupSummary } from "./backup.js";
 import { applyRestore, assertNoExchange, cancelRestore, prepareRestore, restoreStatus } from "./restore.js";
 
 let base: string, workspace: string, folder: string, db: OneDb;
@@ -27,6 +27,8 @@ const page = (path: string, text: string) => { mkdirSync(join(workspace, path, "
 const note = (id: string) => db.createRecord({ id, type: "note", title: id, provenance: "user_direct" });
 const attach = (recordId: string, text: string) => db.addAttachment({ name: "파일.txt", bytes: Buffer.from(text), recordId });
 const manifest = (name: string) => JSON.parse(readFileSync(join(folder, name, "manifest.json"), "utf8")) as BackupManifest;
+/** The copy that the next start would use. */
+const prepared = () => join(workspace, "restore", JSON.parse(readFileSync(join(workspace, "restore/state.json"), "utf8")).copy as string);
 const restart = async () => { db.close(); const result = await applyRestore(workspace); db = new OneDb({ workspaceDir: workspace }); return result; };
 
 describe("a backup", () => {
@@ -92,6 +94,33 @@ describe("a backup", () => {
     if (process.platform !== "win32") expect(leftOut).toContain("memory-forest/outside");
   });
 
+  it("lets no damaged one push out the last good one, and removes none that is damaged", async () => {
+    const at = (day: number) => createBackup(db, folder, { scheduled: true, now: new Date(2030, 0, day) });
+    mkdirSync(folder);
+    const names: string[] = [];
+    for (const day of [1, 2, 3, 4]) names.push((await at(day)).name);
+    const damage = (n: number) => appendFileSync(join(folder, names[n]!, "solum.db"), "x");
+    const left = () => readdirSync(folder).sort();
+    // Both have a manifest that reads well.
+    damage(3); damage(0);
+    expect(await removeOldBackups(db, folder, 1)).toEqual({ removed: 1, damaged: 2 });
+    expect(left()).toEqual([names[0], names[2], names[3]]);
+    damage(2);
+    expect(await removeOldBackups(db, folder, 1)).toEqual({ removed: 0, damaged: 3 });
+    expect(left()).toHaveLength(3);
+  });
+
+  it("goes by the moment and not by the name", async () => {
+    mkdirSync(folder);
+    const older = await createBackup(db, folder, { scheduled: true, now: new Date(2030, 9, 27, 2, 30) });
+    const newer = await createBackup(db, folder, { scheduled: true, now: new Date(2030, 9, 27, 2, 40) });
+    // As if the clock had been put back in between.
+    renameSync(join(folder, newer.name), join(folder, "solum-backup-20301027-020000"));
+    expect(await removeOldBackups(db, folder, 1)).toEqual({ removed: 1, damaged: 0 });
+    expect(readdirSync(folder)).toEqual(["solum-backup-20301027-020000"]);
+    expect(older.name > "solum-backup-20301027-020000").toBe(true);
+  });
+
   it("needs a folder outside the workspace", async () => {
     for (const [dir, why] of [["", /Choose a folder/], ["backups", /whole path/], [workspace, /outside the workspace/], [join(workspace, "b"), /outside the workspace/]] as const) {
       await expect(createBackup(db, dir)).rejects.toThrow(why);
@@ -114,7 +143,7 @@ describe("a backup", () => {
     other.close();
     mkdirSync(join(folder, "solum-backup-20280101-000000"));
     mkdirSync(join(folder, "holiday photos"));
-    expect(await removeOldBackups(db, folder, 2)).toBe(1);
+    expect(await removeOldBackups(db, folder, 2)).toEqual({ removed: 1, damaged: 0 });
     expect((await listBackups(db, folder)).map(({ name }) => name)).toEqual([
       "solum-backup-20300104-000000", "solum-backup-20300103-000000", mine.name, theirs.name, "solum-backup-20280101-000000",
     ]);
@@ -135,7 +164,7 @@ describe("a backup", () => {
     symlinkSync(join(base, "private.txt"), join(workspace, path));
     for (const day of [3, 4, 5]) expect((await at(day)).leftOut).toEqual([path]);
     expect(existsSync(join(folder, "solum-backup-20300105-000000", path))).toBe(false);
-    expect(await removeOldBackups(db, folder, 2)).toBe(2);
+    expect(await removeOldBackups(db, folder, 2)).toEqual({ removed: 2, damaged: 0 });
     expect((await listBackups(db, folder)).map(({ name }) => name)).toEqual(["solum-backup-20300105-000000", "solum-backup-20300104-000000", complete.name]);
   });
 });
@@ -246,7 +275,7 @@ describe("a restore", () => {
     const { name } = await createBackup(db, folder);
     note("since");
     await prepareRestore(db, folder, name);
-    appendFileSync(join(workspace, "restore/ready/solum.db"), "x");
+    appendFileSync(join(prepared(), "solum.db"), "x");
     expect(await restart()).toMatchObject({ done: false, problem: expect.stringContaining("damaged") });
     expect(db.getRecord("since")).not.toBeNull();
     expect(readdirSync(workspace).filter((name) => name.startsWith("before-restore"))).toEqual([]);
@@ -264,7 +293,6 @@ describe("a restore", () => {
     const state = join(workspace, "restore/state.json");
     const set = (step: string) => writeFileSync(state, JSON.stringify({ ...JSON.parse(readFileSync(state, "utf8")), step }));
     const aside = join(workspace, restoreStatus(workspace)!.aside);
-    const { renameSync } = await import("node:fs");
     // It stopped after some of the old workspace was set aside.
     mkdirSync(aside);
     set("setting_aside");
@@ -275,11 +303,45 @@ describe("a restore", () => {
     renameSync(join(workspace, "solum.db"), join(aside, "solum.db"));
     renameSync(join(workspace, "memory-forest"), join(aside, "memory-forest"));
     set("moving_in");
-    renameSync(join(workspace, "restore/ready/solum.db"), join(workspace, "solum.db"));
+    renameSync(join(prepared(), "solum.db"), join(workspace, "solum.db"));
     expect(await applyRestore(workspace)).toMatchObject({ done: true });
     db = new OneDb({ workspaceDir: workspace });
     expect([db.listRecords().map(({ id }) => id), readFileSync(join(workspace, "memory-forest/a.md"), "utf8")]).toEqual([["then"], "old"]);
     expect([existsSync(join(workspace, "llm-wiki")), readFileSync(join(aside, "llm-wiki/w.md"), "utf8")]).toEqual([false, "new"]);
+  });
+
+  it("is prepared by one request at a time, and the one before stays until the next is ready", async () => {
+    note("then");
+    const one = await createBackup(db, folder, { now: new Date(2030, 0, 1) }), two = await createBackup(db, folder, { now: new Date(2030, 0, 2) });
+    const ready = async (name: string) => {
+      expect(restoreStatus(workspace)).toMatchObject({ done: false, backup: { name } });
+      expect(readdirSync(join(workspace, "restore"))).toHaveLength(2);
+      expect(existsSync(join(prepared(), "solum.db"))).toBe(true);
+    };
+    for (let i = 0; i < 5; i++) {
+      const results = await Promise.allSettled([prepareRestore(db, folder, one.name), prepareRestore(db, folder, two.name)]);
+      const done = results.findIndex(({ status }) => status === "fulfilled");
+      expect(results.filter(({ status }) => status === "rejected")).toMatchObject([{ reason: { message: expect.stringContaining("Another restore") } }]);
+      await ready([one, two][done]!.name);
+      // Taking it back while the next one is prepared: either of them, but never half of each.
+      const [prepare, cancel] = await Promise.allSettled([prepareRestore(db, folder, one.name), cancelRestore(workspace)]);
+      expect([prepare.status, cancel.status].sort()).toEqual(["fulfilled", "rejected"]);
+      if (prepare.status === "fulfilled") await ready(one.name);
+      else expect(existsSync(join(workspace, "restore"))).toBe(false);
+    }
+    await prepareRestore(db, folder, one.name);
+    // A later one that fails, before and after it was copied, and what a stop in the middle leaves.
+    appendFileSync(join(folder, two.name, "solum.db"), "x");
+    await expect(prepareRestore(db, folder, two.name)).rejects.toThrow(/damaged/);
+    await ready(one.name);
+    mkdirSync(join(workspace, "restore/ready-stopped"));
+    await expect(prepareRestore(db, folder, two.name)).rejects.toThrow(/damaged/);
+    mkdirSync(join(workspace, "restore/ready-stopped"), { recursive: true });
+    await prepareRestore(db, folder, one.name);
+    await ready(one.name);
+    expect(await restart()).toMatchObject({ done: true });
+    await cancelRestore(workspace);
+    expect(existsSync(join(workspace, "restore"))).toBe(false);
   });
 
   it("is done by one program at a time", async () => {
@@ -319,6 +381,25 @@ describe("a restore", () => {
     expect(db.sqlite.prepare("SELECT enabled FROM channel_connections").get()!.enabled).toBe(0);
     expect(db.getSetting(PLUGIN_DIRS_KEY)).toEqual({ mine: "/plugins/mine" });
     expect(getSettings(db).memory.activeSystem).toBe("memory-forest");
+  });
+
+  it("connects no folder and turns on no job that this workspace did not have on, and says which", async () => {
+    const jobs = (on: string[]) => {
+      db.sqlite.exec("DELETE FROM scheduler_jobs");
+      for (const id of ["a", "b", "backup"]) db.sqlite.prepare("INSERT INTO scheduler_jobs (id, name, type, schedule, owner, enabled, description) VALUES (?, ?, 'backup', '0 0 * * *', 'x', ?, '')").run(id, id, on.includes(id) ? 1 : 0);
+    };
+    db.setSetting(CONNECTED_DIRS_KEY, { "llm-wiki": "/mine/wiki", "memory-forest": "/theirs/forest" });
+    updateSettings(db, { advanced: { backupDir: "/theirs/backups" } });
+    jobs(["a", "b", "backup"]);
+    const { name } = await createBackup(db, folder);
+    db.setSetting(CONNECTED_DIRS_KEY, { "llm-wiki": "/mine/wiki" });
+    updateSettings(db, { advanced: { backupDir: folder } });
+    jobs(["a"]);
+    await prepareRestore(db, folder, name);
+    expect(await restart()).toMatchObject({ done: true, foldersLeftOut: ["/theirs/forest"], jobsOff: ["b", "backup"] });
+    expect(db.getSetting(CONNECTED_DIRS_KEY)).toEqual({ "llm-wiki": "/mine/wiki" });
+    expect(getSettings(db).advanced.backupDir).toBe(folder);
+    expect(db.sqlite.prepare("SELECT id FROM scheduler_jobs WHERE enabled = 1").all()).toEqual([{ id: "a" }]);
   });
 
   it("works in an empty workspace on another computer", async () => {

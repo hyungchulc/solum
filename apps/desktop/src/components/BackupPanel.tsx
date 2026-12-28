@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, type Backups, type BackupSummary, type SchedulerJob } from '../api'
 import { formatNumber, useI18n } from '../i18n'
+import { jobName } from '../i18n/jobLabels'
 import { errorText } from '../i18n/said'
 import { describeSchedule } from '../schedule'
 import { formatBytes } from './StoragePanel'
@@ -43,6 +44,8 @@ export function BackupPanel({folder,jobs,changed}:{folder:string;jobs:SchedulerJ
       <p>{t('Restored the backup from {date}. The workspace from before is in the folder {folder} of your workspace. Delete it when you no longer need it.',{date:stamp(restore.backup.createdAt,locale),folder:restore.aside})}</p>
       <p>{t('Messengers are off. Turn them on again in Connections.')}</p>
       {!!restore.pluginsLeftOut?.length && <p>{t('These memory plugins were not started, because this workspace did not have them: {names}. Add them again in Memory if you trust them.',{names:restore.pluginsLeftOut.join(', ')})}</p>}
+      {!!restore.foldersLeftOut?.length && <p>{t('These memory folders were not connected, because this workspace did not have them connected: {folders}. Connect them again in Memory if they are yours.',{folders:restore.foldersLeftOut.join(', ')})}</p>}
+      {!!restore.jobsOff?.length && <p>{t('These jobs are off, as they were before the restore: {names}. Turn them on in the Scheduler if you want them.',{names:restore.jobsOff.map(id=>{ const job = jobs.find(item=>item.id===id); return job?jobName(job.id,job.type,job.name,t):id }).join(', ')})}</p>}
       <div className="actions"><button type="button" className="btn" disabled={!!busy} onClick={()=>void act('cancel',async()=>{ await api.cancelRestore(); return '' })}>{t('Got it')}</button></div>
     </div>}
     {!folder ? <p>{t('Choose a folder for backups above. Best on another disk.')}</p> : <>

@@ -373,12 +373,13 @@ export class SchedulerEngine {
   private async backup(): Promise<Result> {
     const { backupDir, backupsKept } = getSettings(this.db).advanced;
     const { name, bytes, counts } = await createBackup(this.db, backupDir, { scheduled: true });
-    const removed = await removeOldBackups(this.db, backupDir, backupsKept);
+    const { removed, damaged } = await removeOldBackups(this.db, backupDir, backupsKept);
     return {
       summary: [
         `Saved ${name} with ${counts.records} records and ${counts.memoryFiles} memory files.`, removed && `Removed ${removed} older backups.`,
+        damaged && `Damaged and kept: ${damaged} older backups. Check them in Settings.`,
       ].filter(Boolean).join("\n"),
-      metrics: { bytes, records: counts.records, memoryFiles: counts.memoryFiles, removed },
+      metrics: { bytes, records: counts.records, memoryFiles: counts.memoryFiles, removed, damaged },
     };
   }
 

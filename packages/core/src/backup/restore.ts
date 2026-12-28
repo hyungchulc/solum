@@ -1,19 +1,22 @@
 import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
-import { mkdir, rename, rm } from "node:fs/promises";
+import { mkdir, readdir, rm } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { OneDb } from "../db/oneDb.js";
 import { textOf, told, type SolumText } from "../texts.js";
 import {
-  backupFolder, backupPath, BackupError, cannotFlush, copyPrivate, DATABASE, MEMORY_FOLDERS, PLUGIN_DIRS_KEY, summary, verifyFolder, type BackupSummary,
+  backupFolder, backupPath, BackupError, cannotFlush, CONNECTED_DIRS_KEY, copyPrivate, DATABASE, MEMORY_FOLDERS, PLUGIN_DIRS_KEY, summary, verifyFolder, type BackupSummary,
 } from "./backup.js";
 
 /** Everything of a workspace that a backup replaces. Passwords of messengers and Solum's locks stay as they are. */
 const ITEMS = [DATABASE, `${DATABASE}-wal`, `${DATABASE}-shm`, "uploads", ...MEMORY_FOLDERS];
 
-/** `restore` in the workspace holds a checked copy of the backup in `ready`, and `state.json`. */
+/** `restore` in the workspace holds `state.json` and the checked copy of the backup that it names. Anything else in there is left over. */
 interface RestoreState {
   backup: BackupSummary;
+  /** The folder in `restore` with the copy. */
+  copy: string;
   /** Where the workspace of before goes. */
   aside: string;
   /** How far the exchange is. A start after a crash goes on from here. */
@@ -23,10 +26,15 @@ interface RestoreState {
   problemText?: SolumText;
   /** Plugins that the backup knew and that were not started, because this workspace did not have them. */
   pluginsLeftOut?: string[];
+  /** The same for memory folders outside the workspace. */
+  foldersLeftOut?: string[];
+  /** The ids of jobs that the backup had on and this workspace had off. They are off. */
+  jobsOff?: string[];
   finishedAt?: string;
 }
-export type RestoreStatus = Omit<RestoreState, "step"> & { done: boolean };
+export type RestoreStatus = Omit<RestoreState, "step" | "copy"> & { done: boolean };
 
+const ACTIVE_MEMORY_KEY = "memory.activeSystem", BACKUP_DIR_KEY = "advanced.backupDir";
 const home = (workspaceDir: string) => join(workspaceDir, "restore");
 const stateFile = (workspaceDir: string) => join(home(workspaceDir), "state.json");
 
@@ -67,33 +75,8 @@ function writeState(workspaceDir: string, state: RestoreState): void {
 export function restoreStatus(workspaceDir: string): RestoreStatus | null {
   const state = readState(workspaceDir);
   if (!state) return null;
-  const { step, ...rest } = state;
+  const { step, copy: _copy, ...rest } = state;
   return { ...rest, done: step === "done" };
-}
-
-/**
- * Checks a backup and copies it into the workspace. Nothing is replaced yet: the database is in use now, so that happens when
- * solumd starts the next time. Until then, `cancelRestore` takes it back.
- */
-export async function prepareRestore(db: OneDb, folder: string, name: string): Promise<RestoreStatus> {
-  const from = backupPath(await backupFolder(db.workspaceDir, folder), name);
-  const manifest = await verifyFolder(from);
-  const dir = home(db.workspaceDir), copy = join(dir, "copying");
-  await cancelRestore(db.workspaceDir);
-  await mkdir(copy, { recursive: true, mode: 0o700 });
-  try {
-    for (const path of [...manifest.files.map((file) => file.path), "manifest.json"]) await copyPrivate(join(from, path), join(copy, path));
-    // What is used later is the copy, so the copy is what has to be right.
-    await verifyFolder(copy);
-    await rename(copy, join(dir, "ready"));
-  } catch (error) {
-    await rm(dir, { recursive: true, force: true });
-    throw error;
-  }
-  let aside = `before-restore-${new Date().toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-")}`;
-  for (let n = 2; existsSync(join(db.workspaceDir, aside)); n++) aside = `${aside.replace(/_\d+$/, "")}_${n}`;
-  writeState(db.workspaceDir, { backup: summary(name, manifest), aside, step: "ready" });
-  return restoreStatus(db.workspaceDir)!;
 }
 
 const started = () => told(BackupError, "This restore has started. Restart Solum to finish it.");
@@ -104,10 +87,69 @@ export function assertNoExchange(workspaceDir: string): void {
   if (step === "setting_aside" || step === "moving_in") throw started();
 }
 
+/** Only one program, and one request in it, works on the restore of a workspace. The lock goes away with whoever has it. */
+async function alone<T>(workspaceDir: string, busy: () => Error, work: () => Promise<T>): Promise<T> {
+  const lock = new DatabaseSync(join(workspaceDir, "restore.lock"));
+  try {
+    try {
+      lock.exec("BEGIN EXCLUSIVE");
+    } catch {
+      throw busy();
+    }
+    return await work();
+  } finally {
+    lock.close();
+  }
+}
+const busy = () => told(BackupError, "Another restore is being prepared or cancelled. Try again in a moment.");
+
+/**
+ * Checks a backup and copies it into the workspace. Nothing is replaced yet: the database is in use now, so that happens when
+ * solumd starts the next time. Until then, `cancelRestore` takes it back. One that was prepared before stays until this one is
+ * ready, also when this one fails.
+ */
+export async function prepareRestore(db: OneDb, folder: string, name: string): Promise<RestoreStatus> {
+  const { workspaceDir } = db;
+  const from = backupPath(await backupFolder(workspaceDir, folder), name);
+  return alone(workspaceDir, busy, async () => {
+    assertNoExchange(workspaceDir);
+    const manifest = await verifyFolder(from);
+    const copy = `ready-${randomUUID()}`, dir = join(home(workspaceDir), copy);
+    await removeLeftovers(workspaceDir);
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    try {
+      for (const path of [...manifest.files.map((file) => file.path), "manifest.json"]) await copyPrivate(join(from, path), join(dir, path));
+      // What is used later is the copy, so the copy is what has to be right.
+      await verifyFolder(dir);
+      const base = `before-restore-${new Date().toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-")}`;
+      let aside = base;
+      for (let n = 2; there(join(workspaceDir, aside)); n++) aside = `${base}_${n}`;
+      writeState(workspaceDir, { backup: summary(name, manifest), copy, aside, step: "ready" });
+    } catch (error) {
+      await rm(dir, { recursive: true, force: true });
+      throw error;
+    }
+    await removeLeftovers(workspaceDir);
+    return restoreStatus(workspaceDir)!;
+  });
+}
+
+/** Copies that no state names: of a restore that another one has replaced, or that was stopped before it was ready. */
+async function removeLeftovers(workspaceDir: string): Promise<void> {
+  const copy = readState(workspaceDir)?.copy;
+  const names = await readdir(home(workspaceDir)).catch((error: NodeJS.ErrnoException) => { if (error.code !== "ENOENT") throw error; return []; });
+  for (const name of names) if (name !== "state.json" && name !== copy) await rm(join(home(workspaceDir), name), { recursive: true, force: true });
+}
+
 /** Forgets a restore that waits, or the note about the last one. */
 export async function cancelRestore(workspaceDir: string): Promise<void> {
-  assertNoExchange(workspaceDir);
-  await rm(home(workspaceDir), { recursive: true, force: true });
+  if (!there(home(workspaceDir))) return;
+  await alone(workspaceDir, busy, async () => {
+    assertNoExchange(workspaceDir);
+    // First what makes it one. A stop after this leaves a copy that the next one clears away.
+    await rm(stateFile(workspaceDir), { force: true });
+    await rm(home(workspaceDir), { recursive: true, force: true });
+  });
 }
 
 /** Fails when any other program has the database open. Also writes everything into its main file. */
@@ -132,24 +174,14 @@ function closeDatabase(path: string): void {
  */
 export async function applyRestore(workspaceDir: string): Promise<RestoreStatus | null> {
   if ((readState(workspaceDir)?.step ?? "done") === "done") return null;
-  // Two that start at the same time would move each other's folders. The lock goes away with the program that has it.
-  const lock = new DatabaseSync(join(home(workspaceDir), "lock"));
-  try {
-    try {
-      lock.exec("BEGIN EXCLUSIVE");
-    } catch {
-      throw started();
-    }
-    return await exchange(workspaceDir);
-  } finally {
-    lock.close();
-  }
+  // Two that start at the same time would move each other's folders.
+  return alone(workspaceDir, started, () => exchange(workspaceDir));
 }
 
 async function exchange(workspaceDir: string): Promise<RestoreStatus | null> {
   const state = readState(workspaceDir);
   if (!state || state.step === "done") return null;
-  const ready = join(home(workspaceDir), "ready"), aside = join(workspaceDir, state.aside);
+  const ready = join(home(workspaceDir), state.copy), aside = join(workspaceDir, state.aside);
   const at = (dir: string, item: string) => join(dir, item);
 
   if (state.step === "ready" || state.step === "setting_aside") {
@@ -181,7 +213,7 @@ async function exchange(workspaceDir: string): Promise<RestoreStatus | null> {
   // The old workspace is safe and the way back is closed, so from here on a restart only goes on.
   for (const item of ITEMS) if (existsSync(at(ready, item))) renameSync(at(ready, item), at(workspaceDir, item));
   // In place first: a changed copy would not pass its check after a crash.
-  prepareDatabase(at(workspaceDir, DATABASE), at(aside, DATABASE), state);
+  prepareDatabase(workspaceDir, at(aside, DATABASE), state);
   flush(workspaceDir, "r");
   rmSync(ready, { recursive: true, force: true });
   writeState(workspaceDir, { ...state, step: "done", finishedAt: new Date().toISOString() });
@@ -190,36 +222,53 @@ async function exchange(workspaceDir: string): Promise<RestoreStatus | null> {
 
 /**
  * Makes an old state safe to go on from. A connected chat would answer everything that came in since the backup, so messengers
- * are off until the user turns them on, which starts at the newest message. A plugin is code. It runs only if this workspace
- * already had it, from the same folder, so that a backup from elsewhere cannot start a program.
+ * are off until the user turns them on, which starts at the newest message. What reaches beyond the workspace is on only if this
+ * workspace already had it on: plugins, which are programs, and memory folders, each from the same place, and jobs. So a backup
+ * from elsewhere starts nothing and opens nothing by itself. The folder for backups stays the one of now.
  */
-function prepareDatabase(path: string, before: string, state: RestoreState): void {
-  const plugins = (sqlite: DatabaseSync) => {
-    const row = sqlite.prepare("SELECT value FROM settings WHERE key = ?").get(PLUGIN_DIRS_KEY);
-    return (row ? JSON.parse(row.value as string) : {}) as Record<string, string>;
+function prepareDatabase(workspaceDir: string, before: string, state: RestoreState): void {
+  const setting = (sqlite: DatabaseSync, key: string) => {
+    const row = sqlite.prepare("SELECT value FROM settings WHERE key = ?").get(key);
+    return row ? JSON.parse(row.value as string) as unknown : undefined;
   };
-  let known: Record<string, string> = {};
+  const dirs = (sqlite: DatabaseSync, key: string) => (setting(sqlite, key) ?? {}) as Record<string, string>;
+  const jobsOn = (sqlite: DatabaseSync) => sqlite.prepare("SELECT id FROM scheduler_jobs WHERE enabled = 1").all().map((row) => row.id as string);
+  const now = { plugins: {} as Record<string, string>, folders: {} as Record<string, string>, jobs: [] as string[], backupDir: undefined as unknown };
   if (existsSync(before)) {
     const old = new DatabaseSync(before, { readOnly: true });
     try {
-      known = plugins(old);
+      Object.assign(now, { plugins: dirs(old, PLUGIN_DIRS_KEY), folders: dirs(old, CONNECTED_DIRS_KEY), jobs: jobsOn(old), backupDir: setting(old, BACKUP_DIR_KEY) });
     } finally {
       old.close();
     }
   }
-  const sqlite = new DatabaseSync(path);
+  const sqlite = new DatabaseSync(join(workspaceDir, DATABASE));
   try {
+    const split = (key: string, known: Record<string, string>) => {
+      const all = Object.entries(dirs(sqlite, key));
+      return { kept: Object.fromEntries(all.filter(([id, dir]) => known[id] === dir)), out: all.filter(([id, dir]) => known[id] !== dir) };
+    };
+    const plugins = split(PLUGIN_DIRS_KEY, now.plugins), folders = split(CONNECTED_DIRS_KEY, now.folders);
+    const jobs = jobsOn(sqlite).filter((id) => !now.jobs.includes(id));
+    const add = (list: string[] | undefined, more: string[]) => { const both = [...new Set([...list ?? [], ...more])]; return both.length ? both : undefined; };
+    state.pluginsLeftOut = add(state.pluginsLeftOut, plugins.out.map(([id]) => id));
+    state.foldersLeftOut = add(state.foldersLeftOut, folders.out.map(([, dir]) => dir));
+    state.jobsOff = add(state.jobsOff, jobs);
+    // Written down first. After a stop below, the database no longer tells what was taken out of it.
+    writeState(workspaceDir, state);
+
+    sqlite.exec("BEGIN IMMEDIATE");
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'channel_connections'").get()) sqlite.exec("UPDATE channel_connections SET enabled = 0");
-    const all = Object.entries(plugins(sqlite));
-    const kept = all.filter(([id, dir]) => known[id] === dir);
-    if (kept.length === all.length) return;
-    state.pluginsLeftOut = all.filter(([id, dir]) => known[id] !== dir).map(([id]) => id);
-    const set = sqlite.prepare("UPDATE settings SET value = ? WHERE key = ?");
-    set.run(JSON.stringify(Object.fromEntries(kept)), PLUGIN_DIRS_KEY);
-    const active = sqlite.prepare("SELECT value FROM settings WHERE key = 'memory.activeSystem'").get();
-    if (active && state.pluginsLeftOut.includes((JSON.parse(active.value as string) as string).slice("custom:".length))) {
-      set.run(JSON.stringify("memory-forest"), "memory.activeSystem");
-    }
+    for (const id of jobs) sqlite.prepare("UPDATE scheduler_jobs SET enabled = 0 WHERE id = ?").run(id);
+    const set = (key: string, value: unknown) => sqlite.prepare("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
+      .run(key, JSON.stringify(value), new Date().toISOString());
+    if (plugins.out.length) set(PLUGIN_DIRS_KEY, plugins.kept);
+    if (folders.out.length) set(CONNECTED_DIRS_KEY, folders.kept);
+    if (now.backupDir === undefined) sqlite.prepare("DELETE FROM settings WHERE key = ?").run(BACKUP_DIR_KEY);
+    else set(BACKUP_DIR_KEY, now.backupDir);
+    const active = setting(sqlite, ACTIVE_MEMORY_KEY);
+    if (plugins.out.some(([id]) => active === `custom:${id}`)) set(ACTIVE_MEMORY_KEY, "memory-forest");
+    sqlite.exec("COMMIT");
   } finally {
     sqlite.close();
   }

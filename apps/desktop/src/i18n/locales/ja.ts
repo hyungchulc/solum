@@ -1178,4 +1178,8 @@ export const ja = {
   "This memory was connected again meanwhile. Look at it once more, then switch.": "その間にこのメモリが接続し直されました。もう一度確認してから切り替えてください。",
   "This is still running.": "まだ実行中です。",
   "Search in Memory": "メモリで検索",
+  "These memory folders were not connected, because this workspace did not have them connected: {folders}. Connect them again in Memory if they are yours.": "このワークスペースに接続されていなかったメモリのフォルダは接続しませんでした: {folders}。ご自分のフォルダであれば「メモリ」でもう一度接続してください。",
+  "These jobs are off, as they were before the restore: {names}. Turn them on in the Scheduler if you want them.": "復元前にオフだったジョブはオフのままです: {names}。必要であれば「スケジューラ」でオンにしてください。",
+  "Damaged and kept: {count} older backups. Check them in Settings.": "破損しているため削除しなかった古いバックアップ: {count} 件。「設定」で確認してください。",
+  "Another restore is being prepared or cancelled. Try again in a moment.": "別の復元を準備中、または取り消し中です。少し待ってからもう一度お試しください。",
 } satisfies Record<MessageKey, string>

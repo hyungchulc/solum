@@ -25,6 +25,7 @@ export const RUN_TEXTS = [
   "No daily notes to compact.",
   "Saved {name} with {records} records and {memory} memory files.",
   "Removed {count} older backups.",
+  "Damaged and kept: {count} older backups. Check them in Settings.",
   "The highlights are up to date.",
   "Compacted {notes} daily notes into {facts} highlights for owner review.",
   "{grounded}/{count} answers cited stored evidence. Rejected {rejected} untrusted sources.",
@@ -203,6 +204,7 @@ export const ERROR_TEXTS = [
   "This backup is damaged: {path} is not what it was.",
   "This backup was changed: {path} does not belong to it.",
   "This restore has started. Restart Solum to finish it.",
+  "Another restore is being prepared or cancelled. Try again in a moment.",
   "Another program is using this workspace, such as an agent that is connected through solum-mcp. Close it and restart Solum.",
   // daemon
   "The memories are being connected at the moment. Try again.",
