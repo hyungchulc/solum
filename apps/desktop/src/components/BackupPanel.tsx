@@ -48,35 +48,35 @@ export function BackupPanel({ restored }: { restored: () => Promise<void> }) {
         {status.settings.automatic && status.nextRun && <span className="muted">{t('Next automatic backup: {date}', { date: stamp(locale, status.nextRun) })}</span>}
       </div>
 
-      <div className="flex flex-wrap items-end gap-3">
-        <label className="flex flex-col gap-1">{t('Backup folder')}
+      <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
+        <label className="flex items-center gap-2">{t('Backup folder')}
           <input className="field w-72!" aria-label={t('Backup folder')} placeholder={t('Default: backups in the workspace')} value={directory} disabled={!!busy}
             onChange={e => setDirectory(e.target.value)} onBlur={() => { if (directory !== status.settings.directory) void save({ directory }) }} /></label>
         <label className="flex items-center gap-2">
           <button type="button" role="switch" className="mac-switch" aria-label={t('Automatic backup')} aria-checked={status.settings.automatic} disabled={!!busy}
             onClick={() => void save({ automatic: !status.settings.automatic })}><span/></button>
           {t('Automatic backup')}</label>
-        <label className="flex flex-col gap-1">{t('Schedule (cron)')}
-          <input className="field w-32!" aria-label={t('Schedule (cron)')} value={schedule} disabled={!!busy}
+        <label className="flex items-center gap-2">{t('Schedule (cron)')}
+          <input className="field w-40!" aria-label={t('Schedule (cron)')} value={schedule} disabled={!!busy}
             onChange={e => setSchedule(e.target.value)} onBlur={() => { if (schedule !== status.settings.schedule) void save({ schedule }) }} /></label>
-        <label className="flex flex-col gap-1">{t('Backups to keep')}
+        <label className="flex items-center gap-2">{t('Backups to keep')}
           <input className="field w-24!" type="number" min={0} max={1000} aria-label={t('Backups to keep')} value={keep} disabled={!!busy}
             onChange={e => setKeep(e.target.value)} onBlur={() => { if (/^\d+$/.test(keep) && Number(keep) !== status.settings.keep) void save({ keep: Number(keep) }); else setKeep(String(status.settings.keep)) }} /></label>
       </div>
       <p className="muted">{t('0 keeps them all. The automatic backup runs through the scheduler.')}</p>
 
-      {status.backups.length ? <div className="table-wrap"><table aria-label={t('Backups')}>
-        <thead><tr><th>{t('Created')}</th><th>{t('Kind')}</th><th>{t('Contents')}</th><th>{t('Size')}</th><th>{t('Check')}</th><th>{t('Actions')}</th></tr></thead>
-        <tbody>{status.backups.map(backup => {
+      {status.backups.length ? <ul aria-label={t('Backups')} className="card divide-y divide-[var(--separator)]">
+        {status.backups.map(backup => {
           const check = checks[backup.id]
-          return <tr key={backup.id}>
-            <td className="whitespace-nowrap">{backup.createdAt ? stamp(locale, backup.createdAt) : backup.id}</td>
-            <td>{kindLabel(backup.kind)}</td>
-            <td>{backup.counts ? t('{records} records, {attachments} attachments, {pages} memory pages', { records: count(backup.counts.records), attachments: count(backup.counts.attachments), pages: count(backup.counts.memoryPages) }) : backup.problem}</td>
-            <td className="whitespace-nowrap">{formatBytes(locale, backup.sizeBytes)}</td>
-            <td>{check ? <StatusPill tone={check.ok ? 'success' : 'destructive'}>{check.ok ? t('Verified, {count} files', { count: count(check.checkedFiles) }) : t('Damaged')}</StatusPill>
-              : backup.problem ? <StatusPill tone="destructive">{t('Damaged')}</StatusPill> : <span className="muted">{t('Not checked')}</span>}</td>
-            <td><div className="flex flex-wrap gap-1">
+          return <li key={backup.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2"><strong className="font-medium whitespace-nowrap">{backup.createdAt ? stamp(locale, backup.createdAt) : backup.id}</strong><span className="chip">{kindLabel(backup.kind)}</span></div>
+              <p className="muted whitespace-nowrap">{backup.counts ? t('{records} records, {attachments} attachments, {pages} memory pages', { records: count(backup.counts.records), attachments: count(backup.counts.attachments), pages: count(backup.counts.memoryPages) }) + ' · ' + formatBytes(locale, backup.sizeBytes) : backup.problem}</p>
+              {check && !check.ok && <ul className="muted">{check.problems.slice(0, 5).map(problem => <li key={problem}>{problem}</li>)}</ul>}
+            </div>
+            {check ? <StatusPill tone={check.ok ? 'success' : 'destructive'}>{check.ok ? t('Verified, {count} files', { count: count(check.checkedFiles) }) : t('Damaged')}</StatusPill>
+              : backup.problem ? <StatusPill tone="destructive">{t('Damaged')}</StatusPill> : <span className="muted">{t('Not checked')}</span>}
+            <div className="flex gap-1">
               <button type="button" className="btn" disabled={!!busy} aria-label={t('Verify {id}', { id: backup.id })} onClick={() => void run('verify/' + backup.id, async () => {
                 setDone('')
                 const { result } = await api.verifyBackup(backup.id)
@@ -87,10 +87,9 @@ export function BackupPanel({ restored }: { restored: () => Promise<void> }) {
                 setPreview((await api.previewRestore(backup.id)).preview)
               })}>{t('Restore')}</button>
             </div>
-            {check && !check.ok && <ul className="muted">{check.problems.slice(0, 5).map(problem => <li key={problem}>{problem}</li>)}</ul>}</td>
-          </tr>
-        })}</tbody>
-      </table></div> : <p className="muted">{t('No backups yet.')}</p>}
+          </li>
+        })}
+      </ul> : <p className="muted">{t('No backups yet.')}</p>}
     </>}
 
     {preview && <div role="group" aria-label={t('Restore a backup')} className="card space-y-2">
