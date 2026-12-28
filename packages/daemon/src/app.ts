@@ -16,6 +16,7 @@ import {
   type UpdateRecordInput,
 } from "@solum/core";
 import { handleMcpRequest, mcpParseError } from "./mcp.js";
+import { dailyPage, listPages, PageError, readPage, savePage } from "./memoryPages.js";
 import {
   asObject, InputError, MEMORY_LAYERS, optBoolean, optCount, optDate, optEnum, optString, optStrings,
   parseWidgets, PRIORITIES, RECORD_STATUSES, RECORD_TYPES, reqEnum, reqString, searchFilters, WRITE_MODES, type Input,
@@ -895,6 +896,10 @@ const ROUTES: Route[] = [
   route("POST", "/api/memory/propose", proposeMemory),
   route("POST", "/api/memory/commit", commitMemory),
   route("POST", "/api/memory/reject", rejectMemory),
+  route("GET", "/api/memory/pages", ({ ctx }) => listPages(ctx.memoryHub)),
+  route("GET", "/api/memory/page", ({ ctx, query }) => readPage(ctx.memoryHub, query.path)),
+  route("POST", "/api/memory/page", ({ ctx, body }) => savePage(ctx.memoryHub, body)),
+  route("POST", "/api/memory/daily", ({ ctx, body }) => dailyPage(ctx.memoryHub, body)),
   route("POST", "/api/channels/:id/chats", listChats),
   route("POST", "/api/channels/:id", connectChannel),
   route("PATCH", "/api/channels/:id", switchChannel),
@@ -949,6 +954,7 @@ async function readBody(req: http.IncomingMessage): Promise<string> {
 
 function errorStatus(error: unknown): number {
   if (error instanceof HttpError) return error.status;
+  if (error instanceof PageError) return error.status;
   if (error instanceof ModelError) return 502;
   if (error instanceof ChannelError) return error.refused ? 400 : 502;
   if (error instanceof InputError || error instanceof TypeError || error instanceof RangeError) return 400;

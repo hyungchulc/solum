@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { ArrowRightLeft, BookOpen, Check, FolderOpen, Plug, RefreshCw, Search, Trash2, Trees, X } from 'lucide-react'
 import { api, type MemoryHitScores, type MemorySearchHit, type MemorySystemKind } from '../api'
 import { useI18n, type MessageKey } from '../i18n'
+import { MemoryPages } from './MemoryPages'
 import { Disclosure, EmptyState, MetricWidget, SegmentedControl, StatusPill, errorMessage, memoryNames, stamp, useAction, type ViewProps } from './ui'
 
 const isPlugin = (kind:MemorySystemKind) => kind.startsWith('custom:')
@@ -20,7 +21,7 @@ function Score({hit}:{hit:MemorySearchHit}) {
   </Disclosure>
 }
 
-function MemorySearch({name}:{name:string}) {
+function MemorySearch({name,onOpen}:{name:string; onOpen:(path:string)=>void}) {
   const {t} = useI18n()
   const [query,setQuery] = useState('')
   const [hits,setHits] = useState<MemorySearchHit[]>()
@@ -53,7 +54,7 @@ function MemorySearch({name}:{name:string}) {
     {error ? <p role="alert">{error}</p> : term && <div aria-live="polite" className="divide-y">
       {!hits ? <p className="muted">{t('Searching…')}</p> : !hits.length ? <p className="muted">{t('No matching pages.')}</p> :
         hits.map(hit=><article key={hit.path+':'+hit.line} className="py-3 space-y-1">
-          <div className="flex items-center gap-2"><strong>{hit.title}</strong><span className="chip">{t(layers[hit.layer])}</span></div>
+          <div className="flex items-center gap-2"><button type="button" className="memory-hit" onClick={()=>onOpen(hit.path)}><strong>{hit.title}</strong></button><span className="chip">{t(layers[hit.layer])}</span></div>
           <p>{hit.excerpt}</p><Score hit={hit}/>
         </article>)}
     </div>}
@@ -96,6 +97,7 @@ export function MemoryView({data,refresh}:ViewProps) {
   const pending = memoryProposals.filter(p=>p.status==='pending' && p.system===active)
   const [message,setMessage] = useState('')
   const [removing,setRemoving] = useState<MemorySystemKind>()
+  const [requested,setRequested] = useState<{path:string;n:number}>()
   const {busy,error,run} = useAction(refresh)
   const act = (key:string,action:()=>Promise<string|void>) => run(key,async()=>{setMessage('');setMessage(await action()??'')})
   const addPlugin = (dirPath:string,reload?:MemorySystemKind) => act('plugin',async()=>{
@@ -172,7 +174,8 @@ export function MemoryView({data,refresh}:ViewProps) {
       </Disclosure>
       {error && <p role="alert">{error}</p>}
       {message && <p className="text-accent" role="status">{message}</p>}
-      <MemorySearch key={active+current?.rootDir+current?.currentRevision} name={nameOf(active)}/>
+      <MemoryPages key={'pages'+active+(current?.rootDir??'')} version={active+(current?.rootDir??'')+(current?.currentRevision??'')+pending.length} requested={requested} onChanged={refresh}/>
+      <MemorySearch key={active+current?.rootDir+current?.currentRevision} name={nameOf(active)} onOpen={path=>setRequested(r=>({path,n:(r?.n??0)+1}))}/>
       <section className="card">
         <h2>{t('Waiting for your approval')} <span className="chip">{pending.length}</span></h2>
         {!pending.length && <EmptyState icon={<Check/>} title={t('All caught up')} description={t('New memory proposals will appear here for your approval.')}/>}

@@ -90,6 +90,48 @@ async function request<T>(path:string, method='GET', body?:unknown, signal?:Abor
 const post = <T = unknown>(path:string, body:unknown={}) => request<T>(path,'POST',body)
 const id = encodeURIComponent
 
+export interface MemoryPageSummary { path:string; title:string; layer:MemorySearchHit['layer']; updatedAt?:string }
+export interface MemoryDailyNote { date:string; path:string; title:string }
+export interface MemoryPageList {
+  system: MemorySystemKind
+  readOnly: boolean
+  listed: boolean
+  revision: string
+  pages: MemoryPageSummary[]
+  dailyNotes: MemoryDailyNote[]
+}
+export interface MemoryPageLink {
+  kind: 'wiki' | 'markdown'
+  raw: string
+  target: string
+  label: string
+  line: number
+  path: string | null
+  suggestedPath: string
+}
+export interface MemoryBacklink { path:string; title:string; layer:MemorySearchHit['layer']; line:number; excerpt:string }
+export interface MemoryPage {
+  path: string
+  content: string
+  title: string
+  layer: MemorySearchHit['layer']
+  revision: string
+  totalLines: number
+  system: MemorySystemKind
+  readOnly: boolean
+  listed: boolean
+  links: MemoryPageLink[]
+  backlinks: MemoryBacklink[]
+}
+export interface MemorySaveResult {
+  saved: boolean
+  unchanged: boolean
+  path: string
+  revision?: string
+  created?: boolean
+  proposal?: MemoryProposal
+}
+
 type MemorySelection = {active:MemorySystemKind; status:MemoryAdapterStatus}
 
 export const api = {
@@ -153,6 +195,10 @@ export const api = {
     post<{channel:ChannelAdapterInfo}>('channels/'+channel,{...login,chat,people,names}),
   switchChannel:(channel:ChannelAdapterInfo['id'],enabled:boolean) => request<{channel:ChannelAdapterInfo}>('channels/'+channel,'PATCH',{enabled}),
   disconnectChannel:(channel:ChannelAdapterInfo['id']) => request<{disconnected:string}>('channels/'+channel,'DELETE'),
+  memoryPages: () => request<MemoryPageList>('memory/pages'),
+  memoryPage: (path:string) => request<MemoryPage>('memory/page?path='+id(path)),
+  saveMemoryPage: (input:{path:string;content:string;baseRevision?:string;createOnly?:boolean}) => post<MemorySaveResult>('memory/page',input),
+  dailyNote: (date:string,create=true) => post<MemorySaveResult & {date:string;previous:string;next:string;dailyNotes:MemoryDailyNote[]}>('memory/daily',{date,create}),
   switchMemory:(kind:MemorySystemKind) => post<MemorySelection>('memory/switch',{kind}),
   connect:(kind:MemorySystemKind,dirPath:string) => post<MemorySelection>('memory/connect',{kind,dirPath}),
   /** Runs the code of the plugin. `reload` names one that was added before, and solumd refuses if it now comes from another folder. */
