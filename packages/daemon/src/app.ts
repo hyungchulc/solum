@@ -11,7 +11,7 @@ import {
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, isDay, isPluginKind, LOCAL_MODEL, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, moveOldSettings, Notices, OneDb, readManifest, reasonOf, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
-  SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, pageHash, StaleBackupError, StalePageError, StaleRecordError, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
+  SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type ChatRequest, type EarlierMessage, type ExclusionRules,
   type ExecutionGateRequest,
   type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type SettingsPatch, type SolumSettings, type SolumText,
@@ -20,6 +20,7 @@ import {
 import { handleMcpRequest, mcpParseError } from "./mcp.js";
 import { diagnose } from "./doctor.js";
 import { HttpError, refuse } from "./refuse.js";
+import { bringNotes, previewNotes, takeNotes } from "./noteTransfer.js";
 import { listPages, readPage, requireInstance, savePage } from "./memoryPages.js";
 import {
   asObject, InputError, MEMORY_LAYERS, optBoolean, optCount, optDate, optEnum, optString, optStrings,
@@ -1092,6 +1093,9 @@ const ROUTES: Route[] = [
   route("POST", "/api/scheduler/:id/schedule", scheduleJob),
   route("POST", "/api/scheduler/:id/run", runJob),
   route("GET", "/api/usage", usage),
+  route("POST", "/api/notes/preview", ({ ctx, body }) => previewNotes(ctx, body)),
+  route("POST", "/api/notes/import", ({ ctx, body }) => bringNotes(ctx, body)),
+  route("POST", "/api/notes/export", ({ ctx, body }) => takeNotes(ctx, body)),
   route("GET", "/api/backups", backups),
   route("POST", "/api/backups", async ({ ctx }) => ({ backup: await createBackup(ctx.db, backupDir(ctx)) })),
   route("POST", "/api/backups/verify", async ({ ctx, body }) => ({ backup: await verifyBackup(ctx.db, backupDir(ctx), reqString(body, "name")) })),
@@ -1149,7 +1153,7 @@ async function readBody(req: http.IncomingMessage): Promise<string> {
 
 function errorStatus(error: unknown): number {
   if (error instanceof HttpError) return error.status;
-  if (error instanceof StalePageError || error instanceof StaleBackupError) return 409;
+  if ([StalePageError, StaleBackupError, StaleImportError].some((Kind) => error instanceof Kind)) return 409;
   if (error instanceof ModelError) return 502;
   if (error instanceof ChannelError) return error.refused ? 400 : 502;
   if (error instanceof InputError || error instanceof TypeError || error instanceof RangeError) return 400;

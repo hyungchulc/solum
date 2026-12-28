@@ -23,6 +23,10 @@ import type { ChannelChat } from '../../../packages/core/src/adapters/channels'
 import type { DatabaseRights } from '../../../packages/core/src/db/oneDb'
 import type { Routing } from '../../../packages/core/src/models/routing'
 import type { SignInCheck } from '../../../packages/core/src/models/providers'
+import type { ImportOptions, ImportPreview, ImportResult } from '../../../packages/core/src/transfer/importNotes'
+import type { ImportSource } from '../../../packages/core/src/transfer/notes'
+import type { ExportedNotes } from '../../../packages/core/src/transfer/exportNotes'
+export type { ExportedNotes, ImportOptions, ImportPreview, ImportResult, ImportSource }
 import type { BudgetStatus, ModelCall, ModelUsageTotal } from '../../../packages/core/src/models/usage'
 import type { RepriseCaptureStatus } from '../../../packages/core/src/reprise/repriseCapture'
 import type { McpServerCheck } from '../../../packages/core/src/adapters/mcpClient'
@@ -100,6 +104,9 @@ export interface RecentMemory {
   changed:boolean; incomplete:boolean; truncated:boolean; entries:MemoryTimelineEntry[]
 }
 
+/** What is imported, exactly as the preview was made for it. */
+export interface NotesToImport { workspace:string; source:ImportSource; options:ImportOptions }
+
 export const endpoint = 'http://127.0.0.1:47821'
 const base = '__TAURI_INTERNALS__' in window && location.port !== '1420' ? endpoint : ''
 
@@ -162,6 +169,12 @@ export interface MemoryPage {
 type MemorySelection = {active:MemorySystemKind; status:MemoryAdapterStatus}
 
 export const api = {
+  previewNotes: ({workspace,source,options}:NotesToImport,signal?:AbortSignal) => request<{preview:ImportPreview}>('notes/preview','POST',{workspace,...source,...options},signal),
+  /** Does what the preview with this receipt showed, or nothing. */
+  importNotes: ({workspace,source,options}:NotesToImport,receipt:string) => post<{result:ImportResult}>('notes/import',{workspace,...source,...options,receipt}),
+  /** Into a new folder on this computer, or as a zip. */
+  exportNotes: (workspace:string,what:{ids?:string[]; records:boolean; memory:boolean; folder?:string}) =>
+    post<Omit<ExportedNotes,'files'>&{folder?:string; zipBase64?:string}>('notes/export',{workspace,...what}),
   backups: () => request<Backups>('backups'),
   createBackup: () => post<{backup:BackupSummary}>('backups'),
   verifyBackup: (name:string) => post<{backup:BackupSummary}>('backups/verify',{name}),

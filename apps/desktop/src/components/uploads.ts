@@ -3,7 +3,7 @@ import type { Api, AttachmentMeta } from '../api'
 import { useApi } from '../workspace'
 import { errorMessage } from './ui'
 
-function encode(blob:Blob) {
+export function encode(blob:Blob) {
   return new Promise<string>((resolve,reject)=>{
     const reader=new FileReader()
     reader.onerror=()=>reject(reader.error)
