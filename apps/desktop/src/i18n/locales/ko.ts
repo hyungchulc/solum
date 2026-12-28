@@ -1179,4 +1179,5 @@ export const ko = {
   "Solum or your other apps already use this shortcut. Choose another one.": "Solum이나 다른 앱에서 이미 쓰는 단축키입니다. 다른 단축키를 고르세요.",
   "This is the shortcut of the timeline. Choose another one.": "타임라인 단축키와 같습니다. 다른 단축키를 고르세요.",
   "The due date must be a day, such as 2026-12-31.": "마감일은 2026-12-31처럼 날짜로 입력하세요.",
+  "Solum has another workspace open now, so nothing was saved there.": "Solum이 이제 다른 작업 공간을 열고 있어서 그곳에는 아무것도 저장하지 않았습니다.",
 } satisfies Record<MessageKey, string>

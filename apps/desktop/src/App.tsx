@@ -335,7 +335,11 @@ export default function App() {
     {settingsTab && <SettingsModal data={data} initialTab={settingsTab} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh}/>}
     {palette && <CommandPalette data={data} running={running} mode={palette} dark={theme.resolved==='dark'} actions={paletteActions} close={closePalette}/>}
     {capture>0 && <QuickCapture key={data.workspaceDir} workspace={data.workspaceDir} shortcut={data.settings.general.quickCaptureShortcut} asked={capture} close={closeCapture} onSaved={()=>void refresh()}
-      onFailed={problem=>{ if (!captureNow.current) setCommandError(t('What you wrote in quick capture is not saved. It is still there. {reason}',{reason:errorMessage(problem)})) }}/>}
+      onFailed={problem=>{
+        // Another workspace is open by now. The panel goes there too, and what was written waits in its own.
+        if ((problem as {status?:number}).status===409) void refresh()
+        if (!captureNow.current) setCommandError(t('What you wrote in quick capture is not saved. It is still there. {reason}',{reason:errorMessage(problem)}))
+      }}/>}
     {setup && <OnboardingModal {...props} defaultModel={defaultModel} close={()=>setSetup(false)}/>}
   </div>
 }

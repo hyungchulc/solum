@@ -46,7 +46,7 @@ async function save(workspace: string, saved: () => void, failed: (problem: Erro
   if (!record) { quickCaptures.change(workspace, { problem: 'Write something first.' }); return }
   quickCaptures.change(workspace, { saving: true, pasting: undefined, problem: undefined })
   try {
-    const { record: { title } } = await api.create(record)
+    const { record: { title } } = await api.create(record, workspace)
     quickCaptures.put(workspace, { ...EMPTY, type: now.type, saved: { title, type: now.type } })
     saved()
   } catch (problem) {

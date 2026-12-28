@@ -147,7 +147,8 @@ export const api = {
   deleteConversation: (key:string) => request<{deleted:boolean}>('conversations/'+id(key),'DELETE'),
   upload: (file:Pick<AttachmentMeta,'kind'|'mimeType'|'name'> & {contentBase64:string}, recordId?:string) =>
     post<{attachment:AttachmentMeta}>('upload',{...file,recordId}),
-  create: (input:CreateRecordInput) => post<{record:OneDbRecord}>('records',input),
+  /** With a workspace, only there: solumd refuses when it has another one open by now. */
+  create: (input:CreateRecordInput,workspace?:string) => post<{record:OneDbRecord}>('records',{...input,...(workspace!==undefined&&{workspace})}),
   /** With `seen`, what the changed fields were for the user. solumd saves nothing (409) when one is something else by now. */
   update: (key:string,patch:UpdateRecordInput,seen?:UpdateRecordInput) => request<{record:OneDbRecord}>('records/'+id(key),'PATCH',{...patch,...(seen&&{seen})}),
   /** `part` is or is no longer part of `whole`. */

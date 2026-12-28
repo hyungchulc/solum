@@ -27,6 +27,7 @@ describe("quick capture text", () => {
   it("changes nothing else in the text", () => {
     const code = "def f():\n    #include <stdio.h>\n    return  1\n\n- one\n  - two   words";
     expect(parseQuickCaptureText("Code  for\tSam\r\n\r\n" + code.replaceAll("\n", "\r\n") + "  \n\n")).toEqual({ title: "Code for Sam", body: code, tags: ["include"] });
+    expect(parseQuickCaptureText("Poem\n  \nOne line  \nand the next #verse\nand one more  \n")).toEqual({ title: "Poem", body: "One line  \nand the next\nand one more", tags: ["verse"] });
     expect(parseQuickCaptureText("Fix #3, #4 and #a1 today")).toEqual({ title: "Fix #3, #4 and #a1 today", body: "", tags: ["a1"] });
     // No half of a letter that takes two units.
     const { title, body } = parseQuickCaptureText("🌿".repeat(201));

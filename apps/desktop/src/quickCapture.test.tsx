@@ -58,7 +58,7 @@ describe('quick capture', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'Tags' }), { target: { value: 'calls' } })
     // Enter twice before anything is drawn again.
     act(() => { fireEvent.keyDown(text(), { key: 'Enter' }); fireEvent.keyDown(text(), { key: 'Enter' }) })
-    expect(create).toHaveBeenCalledExactlyOnceWith({ type: 'task', title: 'Call Sam', body: 'About the invoice', status: 'inbox', tags: ['work', 'calls'], provenance: 'user_direct' })
+    expect(create).toHaveBeenCalledExactlyOnceWith({ type: 'task', title: 'Call Sam', body: 'About the invoice', status: 'inbox', tags: ['work', 'calls'], provenance: 'user_direct' }, '/workspace/solum')
     expect(text().readOnly).toBe(true)
     await answer('ok')
     expect(within(panel()!).getByRole('status').textContent).toBe('Saved the task “Call Sam” in the inbox of One DB.')
@@ -116,6 +116,21 @@ describe('quick capture', () => {
     expect(text().value).toBe('Only for A')
     await change('/workspace/b')
     expect(text().value).toBe('Only for B')
+  })
+
+  it('saves nothing in another workspace that solumd has open by now, and shows that one', async () => {
+    await openCapture()
+    write('Only for A')
+    // solumd was started again elsewhere, and the app has not asked yet.
+    vi.mocked(api.bootstrap).mockImplementation(async () => ({ ...fixture(), workspaceDir: '/workspace/b' }))
+    const create = vi.spyOn(api, 'create').mockRejectedValue(Object.assign(new Error('Another workspace.'), { status: 409 }))
+    fireEvent.click(button('Save'))
+    await waitFor(() => expect(text().value).toBe(''))
+    expect(create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ title: 'Only for A' }), '/workspace/solum')
+    expect(document.body.textContent).not.toContain('Only for A')
+    vi.mocked(api.bootstrap).mockImplementation(async () => fixture())
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    expect([text().value, text().readOnly, screen.getByRole('alert').textContent]).toEqual(['Only for A', false, 'Another workspace.'])
   })
 
   it('loses nothing when a save fails, also when it is closed by then', async () => {

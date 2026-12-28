@@ -42,13 +42,14 @@ export function parseQuickCaptureText(text: string): { title: string; body: stri
   const tags: string[] = [];
   const lines = text.replace(/\r\n?/g, "\n").split("\n").map((line) => {
     for (const [, tag] of line.matchAll(TAG)) addTag(tags, tag!.replace(/[/-]+$/, ""));
-    return line.replace(LAST_TAGS, "").trimEnd();
+    // Two spaces at the end of a line are a line break in Markdown, so only what a tag leaves behind goes.
+    return LAST_TAGS.test(line) ? line.replace(LAST_TAGS, "") : line;
   });
-  const first = lines.findIndex((line) => line !== "");
+  const first = lines.findIndex((line) => line.trim());
   if (first === -1) return { title: "", body: "", tags };
   const title = lines[first]!.replace(/\s+/g, " ").trim();
   // The rest keeps its spaces, which mean something in a list or in code.
-  const rest = lines.slice(first + 1).join("\n").replace(/^\n+/, "").trimEnd();
+  const rest = lines.slice(first + 1).join("\n").replace(/^(?:[ \t]*\n)+/, "").trimEnd();
   const letters = [...title];
   if (letters.length > QUICK_CAPTURE_TITLE_LIMIT) {
     return { title: letters.slice(0, QUICK_CAPTURE_TITLE_LIMIT).join("").trim(), body: [title, rest].filter(Boolean).join("\n"), tags };

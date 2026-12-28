@@ -206,6 +206,7 @@ export const ERROR_TEXTS = [
   "Nothing was sent. The default model of this workspace is now \"{model}\". Check where your records would go and ask again.",
   "Solum cannot use this messenger yet.",
   "Request body is too large.",
+  "Solum has another workspace open now, so nothing was saved there.",
 ] as const;
 
 export const SOLUM_TEXTS = [...PICK_TEXTS, ...RUN_TEXTS, ...GATE_TEXTS, ...LOCAL_TEXTS, ...DASHBOARD_TEXTS, ...NOTE_TEXTS, ...ERROR_TEXTS] as const;
