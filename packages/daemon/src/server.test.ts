@@ -158,6 +158,11 @@ describe("records, uploads and dashboards", () => {
     expect(built.evaluatedDashboard.widgets.length).toBeGreaterThan(0);
     expect(ctx.db.getDashboard(built.generatedDashboard.id)).toEqual(built.generatedDashboard);
   });
+
+  it("says why a model could not answer instead of answering with another", async () => {
+    const { status, data } = await call("POST", "/api/chat", { message: "Hello", modelId: "no-such-model" });
+    expect([status, data.error]).toEqual([502, 'Solum cannot run the model "no-such-model".']);
+  });
 });
 
 describe("memory", () => {

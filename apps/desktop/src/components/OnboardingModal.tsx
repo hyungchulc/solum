@@ -38,7 +38,7 @@ export function OnboardingModal({data,refresh,modelId,selectModel,close}:ViewPro
       </label>
     </div>}
     {step===1 && <div className="space-y-2">
-      <p className="muted">Choose a preferred chat model. This build generates replies with Solum Local.</p>
+      <p className="muted">Choose a preferred chat model. Solum Local works offline.</p>
       {data.models.map(m=><label key={m.id} className="flex items-center gap-3 py-2 border-b">
         <input type="radio" name="model" className="accent-teal-700" checked={model===m.id} disabled={!m.available} onChange={()=>setModel(m.id)}/>
         <span>{m.name}<span className="block muted">{m.note}</span></span>

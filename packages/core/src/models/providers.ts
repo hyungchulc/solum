@@ -1,0 +1,256 @@
+import { spawn } from "node:child_process";
+import { access, constants, mkdtemp, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import type { ModelProviderInfo } from "../types.js";
+
+export interface ModelRequest {
+  /** Standing instructions. */
+  system: string;
+  prompt: string;
+}
+
+export interface ModelAnswer {
+  text: string;
+  /** As reported by the provider. Missing when it reports nothing. */
+  usage?: { inputTokens: number; cachedInputTokens: number; outputTokens: number; costUsd?: number };
+}
+
+/** A model that could not answer. The message is written for the user. */
+export class ModelError extends Error {}
+
+interface CliProvider {
+  name: string;
+  args(request: ModelRequest): string[];
+  input(request: ModelRequest): string;
+  /** Used where the user has not set the variable. */
+  env?: Record<string, string>;
+  /** Throws a ModelError when the output reports a failure. Returns null when it holds no answer. */
+  parse(stdout: string): ModelAnswer | null;
+}
+
+type Json = Record<string, any>;
+
+function parseJson(text: string): Json | null {
+  try {
+    const value: unknown = JSON.parse(text);
+    return typeof value === "object" ? (value as Json | null) : null;
+  } catch {
+    return null;
+  }
+}
+
+const count = (value: unknown) => (typeof value === "number" && value > 0 ? value : 0);
+
+// Notes and captures in a prompt can hold text written by others. Each command therefore runs without tools, without
+// the user's own agent setup and in an empty folder, so that text can shape an answer but cannot act.
+const CLI_PROVIDERS: Record<string, CliProvider> = {
+  claude: {
+    name: "Claude",
+    args: ({ system }) => [
+      "-p", "--output-format", "json", "--system-prompt", system,
+      "--tools", "", "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands",
+      "--permission-mode", "dontAsk", "--no-session-persistence",
+    ],
+    input: ({ prompt }) => prompt,
+    // The default keeps retrying for minutes, also when the sign-in is wrong.
+    env: { CLAUDE_CODE_MAX_RETRIES: "2" },
+    parse(stdout) {
+      const result = parseJson(stdout);
+      if (typeof result?.result !== "string") return null;
+      // Failures such as a missing sign-in or a rate limit arrive as the result text.
+      if (result.is_error) throw new ModelError(result.result);
+      const usage = result.usage;
+      return {
+        text: result.result,
+        ...(usage && {
+          usage: {
+            inputTokens: count(usage.input_tokens) + count(usage.cache_creation_input_tokens) + count(usage.cache_read_input_tokens),
+            cachedInputTokens: count(usage.cache_read_input_tokens),
+            outputTokens: count(usage.output_tokens),
+            ...(typeof result.total_cost_usd === "number" && { costUsd: result.total_cost_usd }),
+          },
+        }),
+      };
+    },
+  },
+  codex: {
+    name: "Codex",
+    args: () => [
+      "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules",
+      "--sandbox", "read-only", "-c", 'web_search="disabled"',
+      // Codex has no single switch for its tools. What a newer version adds still meets the read-only sandbox.
+      ...["shell_tool", "unified_exec", "view_image", "apps", "plugins", "hooks", "multi_agent", "browser_use",
+        "computer_use", "image_generation"].flatMap((feature) => ["-c", `features.${feature}=false`]),
+      "-",
+    ],
+    input: ({ system, prompt }) => `${system}\n\n${prompt}`,
+    parse(stdout) {
+      const events = stdout.split("\n").flatMap((line) => parseJson(line) ?? []);
+      const done = events.findLast((event) => event.type === "turn.completed");
+      const text = events.findLast((event) => event.type === "item.completed" && event.item?.type === "agent_message")?.item.text;
+      if (done && typeof text === "string") {
+        return {
+          text,
+          ...(done.usage && {
+            usage: {
+              inputTokens: count(done.usage.input_tokens),
+              cachedInputTokens: count(done.usage.cached_input_tokens),
+              outputTokens: count(done.usage.output_tokens),
+            },
+          }),
+        };
+      }
+      const failed = events.findLast((event) => event.type === "turn.failed")?.error?.message
+        ?? events.findLast((event) => event.type === "error")?.message;
+      if (failed) throw new ModelError(String(failed));
+      return null;
+    },
+  },
+};
+
+/** Commands Solum can find but not run yet. */
+const UNSUPPORTED = { grok: "Grok", agy: "Gemini" };
+
+async function findExecutable(command: string): Promise<string | undefined> {
+  const extensions = process.platform === "win32"
+    ? (process.env.PATHEXT ?? ".EXE;.CMD;.BAT").split(";") : [""];
+  for (const dir of (process.env.PATH ?? "").split(delimiter).filter(Boolean)) {
+    for (const ext of extensions) {
+      const path = join(dir, command + ext);
+      try {
+        await access(path, constants.X_OK);
+        if ((await stat(path)).isFile()) return path;
+      } catch {
+        // Continue to later PATH entries.
+      }
+    }
+  }
+  return undefined;
+}
+
+export interface CallOptions {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
+async function runCli(id: string, provider: CliProvider, request: ModelRequest, signal: AbortSignal): Promise<ModelAnswer> {
+  const path = await findExecutable(id);
+  if (!path) throw new ModelError(`The ${id} command was not found on PATH.`);
+  const cwd = await mkdtemp(join(tmpdir(), "solum-model-"));
+  try {
+    const { code, stdout, stderr } = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+      const child = spawn(path, provider.args(request), {
+        cwd, signal, stdio: "pipe", windowsHide: true, env: { ...provider.env, ...process.env },
+      });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.setEncoding("utf8").on("data", (chunk: string) => { stdout += chunk; });
+      child.stderr.setEncoding("utf8").on("data", (chunk: string) => { stderr = (stderr + chunk).slice(-2000); });
+      child.on("error", reject);
+      child.on("close", (code) => resolve({ code, stdout, stderr }));
+      // A command that exits before reading its input closes the pipe. Its exit code says why.
+      child.stdin.on("error", () => {});
+      child.stdin.end(provider.input(request));
+    });
+    const answer = provider.parse(stdout);
+    if (code === 0 && answer?.text.trim()) return answer;
+    throw new ModelError(stderr.trim() || (code === 0 ? "It returned no answer." : `It stopped with exit code ${code}.`));
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+}
+
+function ollamaUrl(path: string) {
+  const host = process.env.OLLAMA_HOST || "127.0.0.1:11434";
+  const url = new URL(host.includes("://") ? host : `http://${host}`);
+  if (!url.port && !host.includes("://")) url.port = "11434";
+  // Ollama uses this address to listen everywhere. It is not one to connect to.
+  if (url.hostname === "0.0.0.0") url.hostname = "127.0.0.1";
+  return new URL(path, url);
+}
+
+async function runOllama(model: string, { system, prompt }: ModelRequest, signal: AbortSignal): Promise<ModelAnswer> {
+  const response = await fetch(ollamaUrl("/api/chat"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model, stream: false, messages: [{ role: "system", content: system }, { role: "user", content: prompt }],
+    }),
+    signal,
+  });
+  const body = parseJson(await response.text());
+  const text = body?.message?.content;
+  if (!response.ok || typeof text !== "string" || !text.trim()) {
+    throw new ModelError(typeof body?.error === "string" ? body.error : `It returned no answer (${response.status}).`);
+  }
+  return {
+    text,
+    usage: { inputTokens: count(body!.prompt_eval_count), cachedInputTokens: 0, outputTokens: count(body!.eval_count) },
+  };
+}
+
+const OLLAMA_PREFIX = "ollama/";
+
+/** Asks one model once. It never falls back to another, because each one sends the user's text somewhere else. */
+export async function askModel(
+  modelId: string,
+  request: ModelRequest,
+  { signal, timeoutMs = 300_000 }: CallOptions = {},
+): Promise<ModelAnswer> {
+  const cli = Object.hasOwn(CLI_PROVIDERS, modelId) ? CLI_PROVIDERS[modelId]! : undefined;
+  if (!cli && !modelId.startsWith(OLLAMA_PREFIX)) throw new ModelError(`Solum cannot run the model "${modelId}".`);
+  const name = cli?.name ?? "Ollama";
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  try {
+    return cli
+      ? await runCli(modelId, cli, request, combined)
+      : await runOllama(modelId.slice(OLLAMA_PREFIX.length), request, combined);
+  } catch (error) {
+    if (timeout.aborted) throw new ModelError(`${name} did not answer within ${Math.round(timeoutMs / 1000)} seconds.`);
+    if (signal?.aborted) throw new ModelError(`${name} was stopped.`);
+    if (error instanceof ModelError) throw new ModelError(`${name}: ${error.message}`);
+    if (!cli) throw new ModelError("Ollama is not running. Open it and try again.");
+    throw new ModelError(`${name} could not start: ${(error as Error).message}`);
+  }
+}
+
+async function ollamaModels(): Promise<ModelProviderInfo[]> {
+  const entry = { id: "ollama", name: "Ollama", kind: "local", command: "ollama", available: false } as const;
+  if (!(await findExecutable("ollama"))) return [{ ...entry, note: "Command unavailable on PATH." }];
+  let models: Json[];
+  try {
+    const response = await fetch(ollamaUrl("/api/tags"), { signal: AbortSignal.timeout(1500) });
+    models = ((await response.json()) as Json).models ?? [];
+  } catch {
+    return [{ ...entry, note: "Installed but not running. Open Ollama to use its models." }];
+  }
+  if (!models.length) return [{ ...entry, note: "Running, but no model is downloaded yet." }];
+  return models.map(({ name, remote_host }) => ({
+    id: OLLAMA_PREFIX + name, name: `${name} (Ollama)`, kind: "local", command: "ollama", model: name, available: true,
+    note: remote_host ? "Runs on Ollama's servers, not on this computer." : "Runs on this computer.",
+  }));
+}
+
+export async function detectAvailableModels(): Promise<ModelProviderInfo[]> {
+  const commands = [
+    ...Object.entries(CLI_PROVIDERS).map(([id, { name }]) => ({ id, name, supported: true })),
+    ...Object.entries(UNSUPPORTED).map(([id, name]) => ({ id, name, supported: false })),
+  ];
+  const clis = commands.map(async ({ id, name, supported }): Promise<ModelProviderInfo> => {
+    const found = (await findExecutable(id)) !== undefined;
+    return {
+      id, name, kind: "cli", command: id, available: found && supported,
+      note: !found ? "Command unavailable on PATH."
+        : supported ? `Runs through the ${id} command, with the account signed in there. It receives your message and matching notes.`
+        : "Installed, but Solum cannot use it yet.",
+    };
+  });
+  return [
+    { id: "solum-local", name: "Solum Local", kind: "builtin", available: true,
+      note: "Offline workspace search and live dashboards." },
+    ...(await Promise.all(clis)),
+    ...(await ollamaModels()),
+  ];
+}
