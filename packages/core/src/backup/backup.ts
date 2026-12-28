@@ -140,7 +140,7 @@ async function copyRecording(sqlite: DatabaseSync, workspaceDir: string, target:
 }
 
 /** The files that a database lists for its attachments, also of records in the trash. */
-function attachmentPaths(sqlite: DatabaseSync): string[] {
+export function attachmentPaths(sqlite: DatabaseSync): string[] {
   return sqlite.prepare(
     `SELECT relative_path AS path FROM attachments
      UNION SELECT json_extract(a.value, '$.relative_path') FROM trash, json_each(trash.attachments) a ORDER BY path`,

@@ -63,6 +63,8 @@ export interface IngestCandidate {
   kind: "capture" | "notification" | "file" | "message";
   appName?: string;
   bundleId?: string;
+  /** The host of the page that a capture shows. */
+  site?: string;
   title?: string;
   body?: string;
 }
@@ -354,7 +356,33 @@ export interface RepriseMigrationReport {
   /** Older than the user keeps captures. */
   tooOld?: number;
   indexedInMemory: number;
+  /** How many there are to look at, when the file says so. */
+  total?: number;
+  pictures?: number;
+  recordings?: number;
+  /** Pictures that Reprise has put into a movie, which Solum cannot take out yet. */
+  inMovies?: number;
+  /** Of the pictures and recordings. */
+  bytes?: number;
+  /** The user stopped it. Another import goes on from there. */
+  stopped?: true;
   errors: string[];
+}
+
+/** An import of a library that solumd does while the user goes on working. */
+export interface RepriseImportState {
+  id: string;
+  running: boolean;
+  /** The first makes a copy that Solum can read, and the last makes what came over ready for the search. */
+  step: "opening" | "reading" | "finishing";
+  withFiles: boolean;
+  /** With only the first of its problems. */
+  report: RepriseMigrationReport;
+  /** How many problems there are. */
+  problems: number;
+  /** Why it ended early. */
+  error?: string;
+  errorText?: SolumText;
 }
 
 export type ThemePreference = "light" | "dark" | "system";

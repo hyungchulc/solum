@@ -488,12 +488,75 @@ describe("a library of Reprise", () => {
     library.exec(`CREATE TABLE moments (id TEXT, timestamp REAL, app_name TEXT, window_title TEXT, text TEXT, kind TEXT);
       INSERT INTO moments VALUES ('a', ${Math.floor(Date.now() / 1000)}, 'Notes', 'Plan', 'A heron', 'screen');`);
     library.close();
-    const ask = async (recoveryKey?: string) => { const { status, data } = await call("POST", "/api/reprise/migrate", { sourcePath, recoveryKey }); return { status, ...data }; };
-    const key = "R1-00000-00000-00000-00000-00000-00000-00000-00000-00000-00000-0CTX8";
+    const ask = async (recoveryKey?: string) => { const { status, data } = await call("POST", "/api/reprise/import", { sourcePath, recoveryKey }); return { status, ...data }; };
+    const key = "R1-00000-00000-00000-00000-00000-00000-00000-00000-00000-00000-06CT0";
     expect(await ask("R1-1")).toMatchObject({ status: 400, error: expect.stringContaining("not a recovery key") });
-    expect(JSON.stringify(await ask(key.replace("8", "9")))).not.toContain("0CTX");
-    expect(await ask()).toMatchObject({ status: 200, report: { sourcePath, scanned: 1, imported: 1 } });
+    expect(JSON.stringify(await ask(key.replace("06CT0", "06CT8")))).not.toContain("06CT");
+    expect((await call("POST", "/api/reprise/import", { sourcePath: "library.sqlite" })).status).toBe(400);
+    expect((await ok("GET", "/api/reprise/import")).import).toBe(null);
+    expect(await importLibrary({ sourcePath })).toMatchObject({ report: { sourcePath, scanned: 1, imported: 1, total: 1 }, problems: 0 });
+    // Neither the key nor what went wrong with a path is kept as more than a text.
+    const wrong = await importLibrary({ sourcePath: path.join(workspaceDir, "gone"), recoveryKey: key });
+    expect(wrong).toMatchObject({ error: "No library of Reprise was found there.", errorText: { key: "No library of Reprise was found there." } });
+    expect(JSON.stringify(wrong)).not.toContain("06CT");
     expect(ctx.db.listRecords({ type: "capture" }).some(({ body }) => body === "A heron")).toBe(true);
+  });
+
+  // Each file is synced to the disk before it counts, which takes a while on some.
+  it("goes on with an import when nobody waits for it, one at a time, and stops when told to or at the end", { timeout: 60_000 }, async () => {
+    const folder = await mkdtemp(path.join(os.tmpdir(), "solum-reprise-"));
+    try {
+      await mkdir(path.join(folder, "captures"));
+      const library = new DatabaseSync(path.join(folder, "library.sqlite"));
+      library.exec("CREATE TABLE moments (id TEXT PRIMARY KEY, timestamp REAL, app_name TEXT, window_title TEXT, text TEXT, kind TEXT, image_path TEXT)");
+      const add = library.prepare("INSERT INTO moments VALUES (?, ?, 'Notes', ?, 'ibis', 'screen', ?)");
+      const at = Math.floor(Date.now() / 1000), all = 400;
+      for (let index = 0; index < all; index++) {
+        add.run(`job-${index}`, at - index, `Ibis ${index}`, `captures/${index}.heic`);
+        // The first 60 are missing.
+        if (index >= 60) await writeFile(path.join(folder, "captures", `${index}.heic`), Buffer.concat([Buffer.from("\0\0\0\x18ftypheic"), Buffer.alloc(5000)]));
+      }
+      library.close();
+      const request = { sourcePath: folder, withFiles: true, language: "ko" };
+      expect((await ok("POST", "/api/reprise/import", request)).import).toMatchObject({ running: true, withFiles: true });
+      const second = await call("POST", "/api/reprise/import", request);
+      expect([second.status, second.data.error]).toEqual([409, expect.stringContaining("running already")]);
+      const { id } = (await ok("GET", "/api/reprise/import")).import;
+      expect((await call("DELETE", "/api/reprise/import/of-an-older-window")).status).toBe(409);
+      const stopped = (await ok("DELETE", `/api/reprise/import/${id}`)).import;
+      expect(stopped).toMatchObject({ running: false, report: { stopped: true } });
+      expect(stopped.report.scanned).toBeLessThan(all);
+
+      const done = await importLibrary(request);
+      expect(done).toMatchObject({ running: false, problems: 60, report: { total: all, scanned: all } });
+      expect(done.report.errors).toHaveLength(50);
+      expect((stopped.report.imported) + done.report.imported).toBe(all);
+      const { hits } = await ok("POST", "/api/search", { query: "ibis", limit: 1 });
+      expect(hits).toHaveLength(1);
+      const [record] = ctx.db.listRecords({ search: "Ibis 399" });
+      const [file] = ctx.db.listAttachments(record!.id);
+      expect((await ask(`/api/attachments/${file!.id}/image`)).dataUrl).toMatch(/^data:image\/heic;base64,/);
+
+      // The end of solumd waits for what it is writing, and takes no other import.
+      const dir = await mkdtemp(path.join(os.tmpdir(), "solum-closing-"));
+      const other = await createSolumContext({ workspaceDir: dir, port: 0 });
+      let writing = 0;
+      const slow = async (_: string, { signal }: { signal?: AbortSignal }) => {
+        writing++;
+        await new Promise((resolve) => signal!.addEventListener("abort", () => setTimeout(resolve, 30)));
+        writing--;
+        return { sourcePath: "", scanned: 1, imported: 1, filteredByExcludeApps: 0, indexedInMemory: 0, errors: [], stopped: true as const };
+      };
+      other.repriseImport.start({ sourcePath: folder, withFiles: false }, slow);
+      await vi.waitFor(() => expect(writing).toBe(1));
+      await other.repriseImport.close();
+      expect(writing).toBe(0);
+      expect(() => other.repriseImport.start({ sourcePath: folder, withFiles: false }, slow)).toThrow("running already");
+      other.db.close();
+      await rm(dir, { recursive: true, force: true });
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
   });
 
   it("leaves no copy when solumd was stopped in the middle, also when it starts with an older backup", async () => {
@@ -546,6 +609,16 @@ describe("search", () => {
     expect((await call("POST", "/api/search", { query: " " })).status).toBe(400);
   });
 });
+
+/** Begins an import and waits for its end. */
+async function importLibrary(request: object) {
+  await ok("POST", "/api/reprise/import", request);
+  return vi.waitFor(async () => {
+    const { import: state } = await ok("GET", "/api/reprise/import");
+    if (state.running) throw new Error("It is still running.");
+    return state;
+  }, { timeout: 40_000, interval: 5 });
+}
 
 describe("memory", () => {
   it("searches, reads, proposes and commits", async () => {
@@ -805,7 +878,7 @@ describe("security and Reprise", () => {
     try {
       source.exec(`CREATE TABLE moments (id TEXT PRIMARY KEY, timestamp REAL, app_name TEXT, window_title TEXT, text TEXT, kind TEXT);
         INSERT INTO moments VALUES ('m1', 1893553445, 'Reprise', 'Meeting', 'Oldheron', 'meeting');`);
-      const run = async () => (await ok("POST", "/api/reprise/migrate", { sourcePath })).report;
+      const run = async () => (await importLibrary({ sourcePath })).report;
       expect(await run()).toMatchObject({ imported: 1, indexedInMemory: 1, errors: [] });
       const before = (await ask("/api/memory/search?q=oldheron&layer=daily")).hits;
       expect(before).toHaveLength(1);
@@ -815,7 +888,7 @@ describe("security and Reprise", () => {
       const after = (await ask("/api/memory/search?q=newosprey&layer=daily")).hits;
       expect(after).toHaveLength(1);
       expect(after[0].path).toBe(before[0].path);
-      expect(ctx.db.listRecords({ type: "capture" })).toHaveLength(1);
+      expect(ctx.db.listRecords().filter(({ tags }) => tags.includes("reprise"))).toHaveLength(1);
       expect(await run()).toMatchObject({ imported: 0, indexedInMemory: 0, errors: [] });
       // A user-edited index page is not silently overwritten or suffixed.
       await writeFile(path.join(ctx.memoryHub.rootDir, after[0].path), "# Annotated locally\n");
@@ -829,7 +902,7 @@ describe("security and Reprise", () => {
       await ok("POST", "/api/memory/switch", { kind: other });
       expect(await run()).toMatchObject({ imported: 0, indexedInMemory: 1, errors: [] });
       expect((await ask("/api/memory/search?q=thirdpelican&layer=daily")).hits).toHaveLength(1);
-      expect(ctx.db.listRecords({ type: "capture" })).toHaveLength(1);
+      expect(ctx.db.listRecords().filter(({ tags }) => tags.includes("reprise"))).toHaveLength(1);
     } finally { source.close(); }
   });
 
@@ -840,7 +913,7 @@ describe("security and Reprise", () => {
     try {
       source.exec(`CREATE TABLE moments (id TEXT PRIMARY KEY, timestamp REAL, app_name TEXT, window_title TEXT, text TEXT, kind TEXT);
         INSERT INTO moments VALUES ('m1', 1893553445, 'Reprise', 'Meeting', 'Initialheron', 'meeting');`);
-      const run = async () => (await ok("POST", "/api/reprise/migrate", { sourcePath })).report;
+      const run = async () => (await importLibrary({ sourcePath })).report;
       expect(await run()).toMatchObject({ imported: 1, indexedInMemory: 1, errors: [] });
       const other = kind === "memory-forest" ? "llm-wiki" : "memory-forest";
       await ok("POST", "/api/memory/migrate", { from: kind, to: other });
@@ -858,7 +931,7 @@ describe("security and Reprise", () => {
       expect(await run()).toMatchObject({ imported: 0, indexedInMemory: 1, errors: [] });
       expect((await ask("/api/memory/search?q=initialheron&layer=daily")).hits).toHaveLength(0);
       expect((await ask("/api/memory/search?q=updatedosprey&layer=daily")).hits).toHaveLength(1);
-      expect(ctx.db.listRecords({ type: "capture" })).toHaveLength(1);
+      expect(ctx.db.listRecords().filter(({ tags }) => tags.includes("reprise"))).toHaveLength(1);
     } finally { source.close(); }
   });
 

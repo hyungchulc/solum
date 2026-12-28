@@ -237,7 +237,7 @@ export class RecordSearch {
   }
 
   /** Indexes what changed since the last time. It pauses between batches, so a large import does not hold up everything else. */
-  async catchUp(): Promise<void> {
+  async catchUp(signal?: AbortSignal): Promise<void> {
     const { sqlite } = this.db;
     const batch = sqlite.prepare(
       `SELECT p.record_id AS id, d.doc, r.title, r.body, r.tags, json_extract(r.properties, '$.appName') AS app
@@ -247,7 +247,7 @@ export class RecordSearch {
     const drop = sqlite.prepare("DELETE FROM search_index WHERE rowid = ?");
     const add = sqlite.prepare("INSERT INTO search_index (rowid, title, body) VALUES (?, ?, ?)");
     const done = sqlite.prepare("DELETE FROM search_pending WHERE record_id = ?");
-    while (sqlite.prepare("SELECT 1 FROM search_pending LIMIT 1").get()) {
+    while (!signal?.aborted && sqlite.prepare("SELECT 1 FROM search_pending LIMIT 1").get()) {
       this.db.transaction(() => {
         for (const row of batch.all()) {
           if (row.doc !== null) drop.run(row.doc as number);
