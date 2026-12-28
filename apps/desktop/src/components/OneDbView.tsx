@@ -1,4 +1,4 @@
-import { useState, type DragEvent } from 'react'
+import { useEffect, useRef, useState, type DragEvent } from 'react'
 import { ArrowDown, ArrowUp, ArrowUpDown, CalendarDays, ChevronLeft, ChevronRight, Columns3, Images, LayoutDashboard, Paperclip, Plus, Search, Star, Table2, Trash2 } from 'lucide-react'
 import { api, type OneDbRecord, type RecordStatus, type SavedView } from '../api'
 import { applyView, DEFAULT_VIEW, partsOf, propertyText, rollup, type RecordViewSpec, type SortField } from '../../../../packages/core/src/db/recordViews'
@@ -69,6 +69,16 @@ export function OneDbView({data,refresh,savedId,setSavedId}:ViewProps & {savedId
   const {t,locale}=useI18n()
   const saved=data.savedViews.find(({id})=>id===savedId)
   const [view,setView]=useState<RecordViewSpec>(saved?.view??{...DEFAULT_VIEW})
+  /** The open view as it was last there. Another window can delete it. Its filters would then hide records under "All records". */
+  const known=useRef(saved?.id)
+  useEffect(()=>{
+    if(saved) known.current=saved.id
+    else if(savedId&&known.current===savedId) {
+      known.current=undefined
+      setSavedId(undefined)
+      setView(now=>({...DEFAULT_VIEW,mode:now.mode}))
+    }
+  },[saved,savedId,setSavedId])
   const change=(patch:Partial<RecordViewSpec>)=>setView(now=>({...now,...patch}))
   const [dashboard,setDashboard]=useState(false)
   const mode:Mode=dashboard?'Dashboard':view.mode
