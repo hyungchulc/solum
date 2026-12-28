@@ -1,0 +1,5 @@
+{
+  "id": "markdown-folder",
+  "name": "Markdown folder",
+  "main": "index.mjs"
+}

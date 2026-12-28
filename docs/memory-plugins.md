@@ -28,6 +28,14 @@ Paths look like `02-ltm/travel.md`. Pages under `01-xltm`, `02-ltm`, `03-mtm`, `
 
 If your plugin works with data outside `dataDir`, read its own settings from a file in the plugin's folder.
 
+## Use an existing Markdown notes folder
+
+[`examples/memory-plugin-markdown`](../examples/memory-plugin-markdown) is a ready-made plugin that treats a folder of Markdown files (Obsidian, Logseq, git notes, …) as Solum pages. Copy the folder, then set `"folder"` in its `config.json` to the absolute path of your notes folder. Leave `"folder"` empty to keep pages in Solum's own workspace data folder instead.
+
+- Only `.md` files inside the folder are pages; paths are relative to the folder and become layer folders (`02-ltm/…`) or wiki pages like any other memory.
+- Hidden folders (names starting with `.`, such as `.git` or `.obsidian`) and symbolic links are skipped, and a page path that would leave the folder or pass through a symbolic link is refused.
+- The folder is read and written in place: Solum's proposals, approvals and revisions are kept in the workspace, so edits to your files are seen directly. Run `solum-memory-check` against an empty folder (or with the default empty config) because the check expects a new, empty store.
+
 ## Check it
 
 ```sh
