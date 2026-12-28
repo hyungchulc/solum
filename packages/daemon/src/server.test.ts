@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, truncate, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -52,7 +52,7 @@ describe("server basics", () => {
     expect(Object.keys(data).sort()).toEqual([
       "activeMemorySystem", "agentServices", "audit", "budget", "channels", "dashboards", "databaseRights", "evaluatedDashboards",
       "exclusionRules", "grokBotMcpConfig", "jobs", "memoryProposals", "memoryStatuses", "models", "nextRuns",
-      "overlaps", "records", "repriseStatus", "runs", "schedulerTimeZone", "settings", "workspaceDir",
+      "overlaps", "records", "repriseStatus", "runs", "savedViews", "schedulerTimeZone", "settings", "workspaceDir",
     ]);
     expect(data.records.length).toBeGreaterThan(0);
     expect(data.evaluatedDashboards).toHaveLength(data.dashboards.length);
@@ -149,6 +149,38 @@ describe("records, uploads and dashboards", () => {
     expect(ctx.db.listAudit()[0]).toMatchObject({
       action: "delete_record", target: record.id, allowed: true, provenance: "user_direct", actor: "desktop_ui",
     });
+  });
+
+  it("links records, keeps views with a name, and shows attached pictures only", async () => {
+    const create = async (title: string) => (await ok("POST", "/api/records", { type: "task", title })).record.id as string;
+    const [part, whole] = [await create("part"), await create("whole")];
+    expect((await ok("PUT", `/api/records/${part}/part-of/${whole}`)).record.partOf).toEqual([whole]);
+    expect((await ok("GET", "/api/bootstrap")).records.find((record: { id: string }) => record.id === part).partOf).toEqual([whole]);
+    expect([await call("PUT", `/api/records/${whole}/part-of/${part}`), await call("PUT", `/api/records/${part}/part-of/gone`)].map(({ status }) => status)).toEqual([400, 404]);
+    expect((await ok("DELETE", `/api/records/${part}/part-of/${whole}`)).record).not.toHaveProperty("partOf");
+
+    const { view } = await ok("POST", "/api/views", { name: "Mine", view: { mode: "Board", type: "task" }, pinned: true });
+    expect(view).toMatchObject({ name: "Mine", pinned: true, view: { mode: "Board", type: "task", status: "" } });
+    expect((await ok("PATCH", `/api/views/${view.id}`, { pinned: false })).view).toEqual({ ...view, pinned: false });
+    expect((await ok("GET", "/api/bootstrap")).savedViews).toHaveLength(1);
+    expect((await call("POST", "/api/views", { name: "Bad", view: { mode: "x" } })).status).toBe(400);
+    await ok("DELETE", `/api/views/${view.id}`);
+    expect([await call("DELETE", `/api/views/${view.id}`), await call("PATCH", `/api/views/${view.id}`, { name: "x" })].map(({ status }) => status)).toEqual([404, 404]);
+
+    const upload = async (name: string, mimeType: string, bytes: Buffer) =>
+      `/api/attachments/${(await ok("POST", "/api/upload", { name, mimeType, contentBase64: bytes.toString("base64") })).attachment.id}/image`;
+    const gif = Buffer.from("R0lGODlhAQABAAAAACw=", "base64");
+    expect(await ok("GET", await upload("a.bin", "text/plain", gif))).toEqual({ dataUrl: `data:image/gif;base64,${gif.toString("base64")}` });
+    expect((await call("GET", await upload("a.svg", "image/svg+xml", Buffer.from("<svg onload='x()'/>")))).status).toBe(415);
+    expect((await call("GET", await upload("a.png", "image/png", Buffer.from("<html>")))).status).toBe(415);
+    expect((await call("GET", "/api/attachments/gone/image")).status).toBe(404);
+    // The file counts, and not what was noted when it came in.
+    const route = await upload("b.gif", "image/gif", gif);
+    const file = path.join(workspaceDir, ctx.db.listAttachments().find(({ name }) => name === "b.gif")!.relativePath);
+    await truncate(file, 15 * 1024 * 1024 + 1);
+    expect((await call("GET", route)).status).toBe(415);
+    await rm(file);
+    expect(await call("GET", route)).toMatchObject({ status: 404, data: { error: "The file of this picture is missing." } });
   });
 
   it("keeps a deleted record in the trash, and what a record was before each change", async () => {

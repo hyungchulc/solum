@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { SchedulerJob } from '../api'
 import { useI18n } from '../i18n'
+import { jobName } from '../i18n/jobLabels'
 import { readSchedule, weekdayName, writeSchedule, type Every } from '../schedule'
 import { Modal } from './ui'
 
@@ -11,7 +12,7 @@ export function ScheduleForm({job,timeZone,busy,error,save,close}:{
   const [choice,setChoice] = useState(()=>readSchedule(job.schedule))
   const {every} = choice
   const timed = every==='day' || every==='week'
-  return <Modal title={t('Schedule of {job}',{job:job.name})} close={close} busy={busy}>
+  return <Modal title={t('Schedule of {job}',{job:jobName(job.id,job.type,job.name,t)})} close={close} busy={busy}>
     <form className="space-y-4" onSubmit={e=>{e.preventDefault();save(writeSchedule(choice))}}>
       <label>{t('Runs')}<select className="field" value={every} onChange={e=>setChoice({...choice,every:e.target.value as Every})}>
         <option value="hour">{t('Every hour')}</option>

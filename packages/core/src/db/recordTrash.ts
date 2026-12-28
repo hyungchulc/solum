@@ -1,6 +1,7 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import type { AttachmentMeta, OneDbRecord } from "../types.js";
 import type { OneDb } from "./oneDb.js";
+import { bringLinksBack, keepLinks } from "./recordLinks.js";
 import { HAPPENED_MS } from "./recordSearch.js";
 
 const DAY_MS = 86_400_000;
@@ -117,7 +118,7 @@ export function noteBookmark(sqlite: DatabaseSync, recordId: string, actor: stri
 export class RecordTrash {
   constructor(private readonly db: OneDb) {}
 
-  /** Takes a record out of One DB, with its attachments, bookmark and history. Its files stay until it is purged. */
+  /** Takes a record out of One DB, with its attachments, bookmark, links and history. Its files stay until it is purged. */
   put(recordId: string, actor: string): boolean {
     const { sqlite } = this.db;
     return this.db.transaction(() => {
@@ -127,10 +128,11 @@ export class RecordTrash {
       const attachments = sqlite.prepare("SELECT * FROM attachments WHERE record_id = ? ORDER BY rowid").all(recordId);
       const changes = sqlite.prepare("SELECT * FROM record_changes WHERE record_id = ? ORDER BY id").all(recordId);
       const bookmark = sqlite.prepare("SELECT created_at FROM bookmarks WHERE record_id = ?").get(recordId);
-      sqlite.prepare("INSERT INTO trash (record, attachments, changes, bookmarked_at, deleted_at, deleted_by) VALUES (?, ?, ?, ?, ?, ?)").run(
+      const { lastInsertRowid } = sqlite.prepare("INSERT INTO trash (record, attachments, changes, bookmarked_at, deleted_at, deleted_by) VALUES (?, ?, ?, ?, ?, ?)").run(
         JSON.stringify(record), JSON.stringify(attachments), JSON.stringify(changes),
         (bookmark?.created_at as string | undefined) ?? null, new Date().toISOString(), actor,
       );
+      keepLinks(sqlite, lastInsertRowid, recordId);
       sqlite.prepare("DELETE FROM records WHERE id = ?").run(recordId);
       // Removing the attachments has noted their files for removal. These stay.
       const keep = sqlite.prepare("DELETE FROM deleted_files WHERE relative_path = ?");
@@ -180,6 +182,7 @@ export class RecordTrash {
         for (const item of JSON.parse(row[table] as string) as Row[]) insert(sqlite, table === "changes" ? "record_changes" : table, item);
       }
       if (row.bookmarked_at !== null) insert(sqlite, "bookmarks", { record_id: recordId, created_at: row.bookmarked_at! });
+      bringLinksBack(sqlite, id, recordId);
       note(sqlite, recordId, actor, "restore");
       sqlite.prepare("DELETE FROM trash WHERE id = ?").run(id);
       return this.db.getRecord(recordId);
