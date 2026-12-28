@@ -40,12 +40,6 @@ const count = (description: string) => ({ type: "integer", minimum: 0, descripti
 const oneOf = (values: readonly string[]) => ({ type: "string", enum: values });
 const strings = (description: string) => ({ type: "array", items: { type: "string" }, description });
 
-/** Without this, new notes would land in the built-in folder and be missing from the connected one. */
-export function requireConnectedMemory({ memoryHub, unavailableDirs }: SolumContext) {
-  const dir = unavailableDirs[memoryHub.activeKind];
-  if (dir) throw new Error(`The connected memory folder cannot be reached: ${dir}. Make it available again or connect another one.`);
-}
-
 function assertAllowed(ctx: SolumContext, action: ProtectedActionType, actor: string, target: string, summary: string) {
   try {
     assertExecutionAllowed(
@@ -105,7 +99,6 @@ const TOOLS: Record<string, Tool> = {
     },
     required: ["path", "layer", "content"],
     run: async (args, ctx) => {
-      requireConnectedMemory(ctx);
       const proposal = await ctx.memoryHub.proposeWrite({
         path: reqString(args, "path"),
         layer: reqEnum(args, "layer", MEMORY_LAYERS),
@@ -219,10 +212,7 @@ const TOOLS: Record<string, Tool> = {
     description: "Run a Solum-owned job now.",
     properties: { jobId: text("Job id from scheduler_list") },
     required: ["jobId"],
-    run: async (args, ctx) => {
-      requireConnectedMemory(ctx);
-      return { run: await ctx.scheduler.runJobNow(reqString(args, "jobId"), ctx.memoryHub) };
-    },
+    run: async (args, ctx) => ({ run: await ctx.scheduler.runJobNow(reqString(args, "jobId"), ctx.memoryHub) }),
   },
 };
 

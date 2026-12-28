@@ -312,6 +312,7 @@ export function startScheduler(
 const maintenance: SchedulerJob["type"][] = ["nightly_maintenance", "retrieval_eval", "answer_eval"];
 
 async function execute(job: SchedulerJob, hub: MemoryHub): Promise<Result> {
+  hub.requireReachable();
   if (maintenance.includes(job.type) && (await hub.status()).readOnly) {
     return { summary: "Skipped. The connected memory is maintained outside Solum.", metrics: {} };
   }
