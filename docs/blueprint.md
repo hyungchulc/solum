@@ -87,7 +87,8 @@ All adapters implement `MemoryAdapter`:
 - `read(path, lineStart?, lineEnd?)`
 - `timeline(options)`
 - `proposeWrite(input)` (requires `baseRevision`, `authorModel`, `provenance`, `evidenceRefs`)
-- `commitWrite(proposalId, actor)` (auto-commit for STM/Daily; owner approval required for LTM/XLTM/Rules)
+- `commitWrite(proposalId, actor, provenance, approval?)` (trusted STM/Daily writes commit on proposal; everything else waits for the owner). Passes through the Provenance Execution Gate with the proposal id as target, so `approved_plan` needs an approval for that exact proposal. A proposal goes stale when its own page changes, not when another page does.
+- `rejectWrite(proposalId, provenance)` (`user_direct` only)
 - `rollback(revisionId, actor)`
 - `exportEntries()` / `importEntries()` (enables lossless migration between Memory Forest, LLM Wiki, and future adapters)
 

@@ -144,7 +144,6 @@ describe("MemoryForestAdapter", () => {
   it("rejects stale revisions and mismatched layers", async () => {
     const pending = await propose(forest, "02-ltm/fact.md", "ltm", "fact");
     await propose(forest, "04-stm/note.md", "stm", "note");
-    await expect(forest.commitWrite(pending.id, "owner", "user_direct")).rejects.toThrow("Stale baseRevision");
     await expect(forest.proposeWrite({ ...pending, baseRevision: "0" })).rejects.toThrow("Stale baseRevision");
     await expect(propose(forest, "01-xltm/fact.md", "stm", "fact")).rejects.toThrow("do not match");
   });
@@ -155,7 +154,7 @@ describe("MemoryForestAdapter", () => {
   ] as const)("denies untrusted %s commits, then accepts user_direct", async (layer, path) => {
     const { id } = await propose(forest, path, layer, "durable fact");
     for (const tag of ["web", "tool_output", "agent_service"] as const) {
-      await expect(forest.commitWrite(id, "agent", tag)).rejects.toThrow("Untrusted provenance");
+      await expect(forest.commitWrite(id, "agent", tag)).rejects.toThrow("untrusted data");
     }
     expect((await forest.listProposals())[0].status).toBe("pending");
     expect(existsSync(file(path))).toBe(false);

@@ -1,12 +1,12 @@
 import { join } from "node:path";
 import type { MemoryAdapter, MemorySystemKind } from "../types.js";
-import { MemoryForestAdapter } from "./memoryForest.js";
+import { MemoryForestAdapter, type MemoryAudit } from "./memoryForest.js";
 import { LlmWikiAdapter } from "./llmWiki.js";
 
-function builtIn(kind: MemorySystemKind, rootDir: string): MemoryAdapter {
+function builtIn(kind: MemorySystemKind, rootDir: string, onAudit?: MemoryAudit): MemoryAdapter {
   switch (kind) {
-    case "memory-forest": return new MemoryForestAdapter(rootDir);
-    case "llm-wiki": return new LlmWikiAdapter(rootDir);
+    case "memory-forest": return new MemoryForestAdapter(rootDir, onAudit);
+    case "llm-wiki": return new LlmWikiAdapter(rootDir, onAudit);
     default: throw new Error("Unknown memory system");
   }
 }
@@ -15,10 +15,14 @@ export class MemoryHub {
   private readonly adapters = new Map<MemorySystemKind, MemoryAdapter>();
   private selected: MemorySystemKind;
 
-  constructor(workspaceDir: string, activeKind: MemorySystemKind = "memory-forest") {
+  constructor(
+    workspaceDir: string,
+    activeKind: MemorySystemKind = "memory-forest",
+    private readonly onAudit?: MemoryAudit,
+  ) {
     this.selected = activeKind;
-    this.registerAdapter(builtIn("memory-forest", join(workspaceDir, "memory-forest")));
-    this.registerAdapter(builtIn("llm-wiki", join(workspaceDir, "llm-wiki")));
+    this.registerAdapter(builtIn("memory-forest", join(workspaceDir, "memory-forest"), onAudit));
+    this.registerAdapter(builtIn("llm-wiki", join(workspaceDir, "llm-wiki"), onAudit));
   }
 
   registerAdapter(adapter: MemoryAdapter) {
@@ -46,7 +50,7 @@ export class MemoryHub {
   }
 
   async connectExisting(kind: MemorySystemKind, dirPath: string) {
-    const adapter = builtIn(kind, dirPath);
+    const adapter = builtIn(kind, dirPath, this.onAudit);
     await adapter.init();
     this.registerAdapter(adapter);
     return this.switchSystem(kind);
@@ -66,6 +70,7 @@ export class MemoryHub {
   timeline(...args: Parameters<MemoryAdapter["timeline"]>) { return this.active.timeline(...args); }
   proposeWrite(...args: Parameters<MemoryAdapter["proposeWrite"]>) { return this.active.proposeWrite(...args); }
   commitWrite(...args: Parameters<MemoryAdapter["commitWrite"]>) { return this.active.commitWrite(...args); }
+  rejectWrite(...args: Parameters<MemoryAdapter["rejectWrite"]>) { return this.active.rejectWrite(...args); }
   rollback(...args: Parameters<MemoryAdapter["rollback"]>) { return this.active.rollback(...args); }
   listProposals() { return this.active.listProposals(); }
   exportEntries() { return this.active.exportEntries(); }

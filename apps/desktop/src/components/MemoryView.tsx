@@ -102,13 +102,13 @@ export function MemoryView({data,refresh}:ViewProps) {
         <h2>Proposal approval queue <span className="chip">{pending.length}</span></h2>
         {!pending.length && <p className="muted mt-2">No changes awaiting review.</p>}
         {pending.map(p=>{
-          const stale = p.baseRevision!==current?.currentRevision
+          const stale = !!p.stale
           return <article key={p.id} className="mt-4 pt-4 border-t space-y-3">
             <h3>{p.path}</h3>
             <p className="muted">{p.mode} · {p.authorModel} · {p.provenance} · {stamp(p.createdAt)}</p>
             <pre className="bg-stone-50 rounded-lg p-3 whitespace-pre-wrap max-h-64 overflow-auto text-xs">{p.content}</pre>
             {!!p.evidenceRefs.length && <details className="muted"><summary>Evidence ({p.evidenceRefs.length})</summary>{p.evidenceRefs.map(ref=><p key={ref}>{ref}</p>)}</details>}
-            {stale && <p className="text-amber-800">Memory has changed. Request a fresh proposal before committing.</p>}
+            {stale && <p className="text-amber-800">This page has changed. Request a fresh proposal before committing.</p>}
             <button className="btn primary" disabled={!!busy||stale} onClick={()=>run(p.id,async()=>{
               setMessage('')
               await api.commit(p.id)

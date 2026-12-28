@@ -176,6 +176,24 @@ describe("memory", () => {
     expect((await call("POST", "/api/memory/commit", { proposalId: proposal.id })).status).toBe(409);
   });
 
+  it("commits every queued proposal and marks only a changed page as stale", async () => {
+    const propose = async (page: string, content: string) =>
+      (await ok("POST", "/api/memory/propose", { path: `02-ltm/${page}.md`, layer: "ltm", mode: "replace", content })).proposal.id;
+    const first = await propose("first", "# First");
+    const second = await propose("second", "# Second");
+    const outdated = await propose("first", "# Outdated");
+    await ok("POST", "/api/memory/commit", { proposalId: first });
+
+    const { memoryProposals } = await ok("GET", "/api/bootstrap");
+    const queued = memoryProposals.filter((item: { status: string }) => item.status === "pending");
+    expect(queued.map((item: { id: string; stale?: boolean }) => [item.id, item.stale])).toEqual([
+      [second, undefined], [outdated, true],
+    ]);
+    await ok("POST", "/api/memory/commit", { proposalId: second });
+    expect((await call("POST", "/api/memory/commit", { proposalId: outdated })).status).toBe(409);
+    expect((await ok("GET", "/api/memory/read?path=02-ltm/first.md")).content).toBe("# First");
+  });
+
   it("migrates and switches systems, and keeps the choice after a restart", async () => {
     const migrated = await ok("POST", "/api/memory/migrate", { from: "memory-forest", to: "llm-wiki" });
     expect(migrated).toEqual({ migrated: 2, from: "memory-forest", to: "llm-wiki" });
