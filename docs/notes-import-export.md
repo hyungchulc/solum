@@ -13,7 +13,7 @@ Choose a folder, a zip file or notes, or give the path of a folder or zip file. 
 
 You see first what would happen to each note. The import then does exactly that or, when a note, one of its files, the records, the memory or the workspace changed since, nothing. You get a new preview in that case.
 
-**Records.** The title is `title` at the top, or else the heading that the note starts with, or else its file name. `tags`, `status`, `type`, `priority`, `due`, `start` and `end` get the fields of a record. Everything else, also a status that Solum does not know, becomes a property. Lines at the top that Solum does not understand stay in the text. Links between the notes become links between the records, and the files that a note links to become its attachments. All records of an import are made together with their files, or none.
+**Records.** The title is `title` at the top, or else the heading that the note starts with, or else its file name. `tags`, `status`, `type`, `priority`, `due`, `start` and `end` get the fields of a record. Everything else, also a status that Solum does not know, becomes a property. Lines at the top that Solum does not understand stay in the text. Links between the notes become links between the records, and the files that a note links to become its attachments, also a table (`.csv`). A table that no note links to becomes a record for each row. All records of an import are made together with their files, or none.
 
 **Memory pages.** They go into a folder `imported` of the memory in use, through the same approval as every other page, and only where there is no page. Files are not copied into a memory.
 
@@ -30,4 +30,4 @@ Records that are shown, all of them or chosen ones, and the pages of the memory 
 - `memory/` has the pages as they are.
 - `solum-export.json` tells Solum what this is.
 
-An import into an empty workspace gives back the same titles, texts, fields, properties, links, relations and files. Records get new ids, and the times when they were made and changed, their history and bookmarks do not come along. For all of that there are [backups](backups.md).
+Captures are not exported. They are what Solum saw at that moment, and a file that comes back could not say that. An import into an empty workspace gives back the same titles, texts, fields, properties, links, relations and files. Records get new ids, and the times when they were made and changed, their history and bookmarks do not come along. For all of that there are [backups](backups.md).

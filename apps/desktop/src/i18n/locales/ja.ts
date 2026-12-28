@@ -1298,6 +1298,7 @@ export const ja = {
   "All records: {count}": "すべてのレコード: {count}",
   "Only chosen ones": "選んだものだけ",
   "Also the pages of the memory in use": "使用中のメモリのページも",
+  "Captures stay out: {count}. A backup has them.": "キャプチャは含まれません: {count}。バックアップには入っています。",
   "New folder on this computer": "このコンピュータの新しいフォルダ",
   "Whole path of a new folder, or empty for a zip file": "新しいフォルダのフルパス。空なら zip ファイル",
   "Save a zip file": "zip ファイルを保存",

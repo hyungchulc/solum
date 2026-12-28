@@ -84,7 +84,6 @@ const STATUSES: Record<string, RecordStatus> = {
 const NOTION_ID = /[ _-]([0-9a-f]{32})$/i;
 const isMarkdown = (path: string) => /\.(?:md|markdown)$/i.test(path);
 const isCsv = (path: string) => /\.csv$/i.test(path);
-const isText = (path: string) => isMarkdown(path) || isCsv(path) || path === EXPORT_MARK;
 const lower = (text: string) => text.trim().toLowerCase();
 export const sha256 = (content: string | Uint8Array) => createHash("sha256").update(content).digest("hex");
 
@@ -222,7 +221,7 @@ export function dateOf(text: string): string | undefined {
 type Fields = Pick<ReadNote, "type" | "status" | "priority" | "dueAt" | "startAt" | "endAt" | "tags" | "properties">;
 
 /** What has a field of its own goes there. Everything else, also a status that Solum does not know, becomes a property. */
-function fieldsOf(values: Iterable<[string, unknown]>, isRow = false): Fields {
+function fieldsOf(values: Iterable<[string, unknown]>, isRow = false, types = TYPES): Fields {
   const fields: Fields = { tags: [], properties: {} }, rest: [string, unknown][] = [];
   const oneOf = <T extends string>(all: readonly T[], value: unknown) => all.find((item) => item === lower(String(value ?? "")));
   const put = (key: string, value: unknown): boolean => {
@@ -233,7 +232,7 @@ function fieldsOf(values: Iterable<[string, unknown]>, isRow = false): Fields {
       fields.tags.push(...list.map((item) => String(item ?? "").trim().replace(/^#/, "")).filter(Boolean));
       return true;
     }
-    if (name === "type") return !!(fields.type = oneOf(TYPES, value));
+    if (name === "type") return !!(fields.type = oneOf(types, value));
     if (name === "priority") return !!(fields.priority = oneOf(PRIORITIES, value));
     if (name === "status") return !!(fields.status = STATUSES[lower(text).replace(/[\s-]+/g, "_")]);
     const isDue = /^(?:due|due_date|due_at|dueat)$/.test(name) || (isRow && name === "date");
@@ -283,7 +282,8 @@ const texts = (value: unknown) => (Array.isArray(value) ? value.filter((item): i
 /** A record as `recordText` wrote it. Its files are those that it had, and not what its text links to. */
 function recordOf(path: string, front: Front, body: string): Draft & { attached: string[] } {
   const own = ["title", "solum_id", "part_of", "attachments", "solum_properties"];
-  const { properties, ...fields } = fieldsOf([...front].filter(([key]) => !own.includes(key)));
+  // The other kind is left: a capture is what Solum saw at that time, and no file can say that.
+  const { properties, ...fields } = fieldsOf([...front].filter(([key]) => !own.includes(key)), false, [...TYPES, "dashboard"]);
   const id = String(front.get("solum_id")), more = front.get("solum_properties");
   return {
     ...fields, source: path, identity: "solum:" + id, kind: "note", title: String(front.get("title") ?? ""), body, recordId: id,
@@ -345,8 +345,11 @@ const linkOf = ({ target }: WrittenLink) => target.replace(/\\$/, "").trim();
 export async function readNotes(source: ImportSource): Promise<Bundle> {
   const { files: all, leftOut, origin } = await filesOf(source), room = counter();
   const files = all.filter(({ path }) => isOurs(path)).sort((a, b) => (a.path < b.path ? -1 : 1));
+  const isExport = files.some(({ path }) => path === EXPORT_MARK);
+  // What a record had attached is only that, also when it is a note or a table itself.
+  const isNote = (path: string) => isMarkdown(path) && !(isExport && path.startsWith("attachments/"));
   const contents = new Map<string, string>();
-  for (const file of files.filter(({ path }) => isText(path))) {
+  for (const file of files.filter(({ path }) => isNote(path) || (isCsv(path) && !isExport))) {
     room(file.size);
     try {
       contents.set(file.path, new TextDecoder("utf-8", { fatal: true }).decode(await file.read()));
@@ -355,8 +358,8 @@ export async function readNotes(source: ImportSource): Promise<Bundle> {
       leftOut.push({ path: file.path, reason: "encoding" });
     }
   }
-  const byPath = new Map(files.map((file) => [file.path, file])), markdown = [...contents].filter(([path]) => isMarkdown(path));
-  const isExport = contents.has(EXPORT_MARK), drafts: (Draft & { attached?: string[] })[] = [], pages: ReadNote[] = [], tables = new Set<string>();
+  const byPath = new Map(files.map((file) => [file.path, file])), markdown = [...contents].filter(([path]) => isNote(path));
+  const drafts: (Draft & { attached?: string[] })[] = [], pages: ReadNote[] = [], tables = new Set<string>();
   for (const [path, text] of markdown) {
     if (isExport && path.startsWith("memory/")) {
       const page = path.slice("memory/".length);
@@ -366,14 +369,21 @@ export async function readNotes(source: ImportSource): Promise<Bundle> {
     const { front, body } = isExport ? splitFront(text) : { front: undefined, body: "" };
     drafts.push(front?.has("solum_id") ? recordOf(path, front, body) : noteOf(path, text, origin));
   }
+  const notePath = finder(markdown.map(([path]) => path)), filePath = finder(files.map(({ path }) => path).filter((path) => !isNote(path)));
+  // A table that a note links to is a file of that note. In an export of Notion, the link is where the table was.
+  const linked = new Set<string>();
+  for (const { source, body } of drafts) mapLinks(body, (link) => {
+    const path = isCsv(link.target) ? filePath(source, link.kind === "wiki" ? linkOf(link) : decoded(linkOf(link)), link.kind === "wiki").path : undefined;
+    if (path && !nameOf(path.replace(/_all(?=\.csv$)/i, "")).id) linked.add(path);
+    return undefined;
+  });
   for (const [path, text] of contents) {
-    if (!isCsv(path)) continue;
+    if (!isCsv(path) || linked.has(path)) continue;
     tables.add(path);
     // The other one of the two that Notion writes holds only what its view shows.
     if (!contents.has(path.replace(/\.csv$/i, "_all.csv"))) drafts.push(...rowsOf(path, text, origin, drafts));
   }
 
-  const notePath = finder(markdown.map(([path]) => path)), filePath = finder(files.map(({ path }) => path).filter((path) => !isMarkdown(path)));
   const bySource = new Map<string, ReadNote>(), byTitle = new Map<string, ReadNote | null>();
   const fileOf = async (path: string): Promise<NoteFile> => {
     const file = byPath.get(path)!;

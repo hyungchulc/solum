@@ -15,6 +15,8 @@ export interface ExportedNotes {
   files: BundleFile[];
   records: number;
   pages: number;
+  /** How many of the records are captures. They stay out: they are what Solum saw, and a file that comes back could not say that. */
+  captures: number;
   /** Attachments that are not in it, because they are gone or are folders. */
   leftOut: { record: string; name: string; reason: "missing" | "folder" }[];
 }
@@ -35,7 +37,7 @@ function recordText(record: OneDbRecord, body: string, attachments: string[]): s
 }
 
 export async function exportNotes(db: OneDb, options: { ids?: string[]; records: boolean; memory?: MemoryAdapter }): Promise<ExportedNotes> {
-  const result: ExportedNotes = { files: [], records: 0, pages: 0, leftOut: [] };
+  const result: ExportedNotes = { files: [], records: 0, pages: 0, captures: 0, leftOut: [] };
   let bytes = 0;
   const add = (path: string, content: Uint8Array) => {
     if ((bytes += content.byteLength) > TRANSFER_LIMITS.bytes || result.files.length >= TRANSFER_LIMITS.files) throw tooMuch();
@@ -43,7 +45,9 @@ export async function exportNotes(db: OneDb, options: { ids?: string[]; records:
   };
   if (options.records) {
     const wanted = options.ids && new Set(options.ids), names = new Set<string>();
-    const records = db.listRecords().filter(({ id }) => !wanted || wanted.has(id)).sort((a, b) => a.title.localeCompare(b.title) || (a.id < b.id ? -1 : 1));
+    const all = db.listRecords().filter(({ id }) => !wanted || wanted.has(id));
+    const records = all.filter(({ type }) => type !== "capture").sort((a, b) => a.title.localeCompare(b.title) || (a.id < b.id ? -1 : 1));
+    result.captures = all.length - records.length;
     const stems = new Map(records.map(({ id, title }) => [id, freeName(safeName(title), "", names)]));
     for (const record of records) {
       const stem = stems.get(record.id)!, attached: string[] = [], taken = new Set<string>();

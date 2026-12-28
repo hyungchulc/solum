@@ -162,7 +162,7 @@ function Planned({ note, memory }: { note: Note; memory: boolean }) {
   </li>
 }
 
-function Export({ workspace, busy, run, records, shown }: Shared & { records: OneDbRecord[]; shown: OneDbRecord[] }) {
+function Export({ workspace, busy, run, records: all, shown: inView }: Shared & { records: OneDbRecord[]; shown: OneDbRecord[] }) {
   const { t, locale } = useI18n()
   const count = (value: number) => ({ count: formatNumber(locale, value) })
   const [scope, setScope] = useState<Scope>('shown')
@@ -170,6 +170,7 @@ function Export({ workspace, busy, run, records, shown }: Shared & { records: On
   const [memory, setMemory] = useState(false)
   const [folder, setFolder] = useState('')
   const [done, setDone] = useState<Awaited<ReturnType<typeof api.exportNotes>>>()
+  const [records, shown] = useMemo(() => [all, inView].map(list => list.filter(({ type }) => type !== 'capture')), [all, inView])
   const sorted = useMemo(() => [...records].sort((a, b) => a.title.localeCompare(b.title)), [records])
   const scopes: [Scope, string][] = [['shown', t('What is shown now: {count}', count(shown.length))], ['all', t('All records: {count}', count(records.length))], ['chosen', t('Only chosen ones')], ['none', t('No records')]]
   // One that was deleted since it was chosen is not asked for.
@@ -191,6 +192,7 @@ function Export({ workspace, busy, run, records, shown }: Shared & { records: On
         <label key={id} className="flex gap-2 items-center"><input type="checkbox" checked={chosen.has(id)} onChange={() => toggle(id)}/><span className="break-words min-w-0">{title}</span></label>)}</div>}
       <label className="flex gap-2 items-center"><input type="checkbox" checked={memory} onChange={e => setMemory(e.target.checked)}/>{t('Also the pages of the memory in use')}</label>
     </fieldset>
+    {records.length < all.length && <p className="muted">{t('Captures stay out: {count}. A backup has them.', count(all.length - records.length))}</p>}
     <label className="block space-y-1">{t('New folder on this computer')}<input className="field" placeholder={t('Whole path of a new folder, or empty for a zip file')} value={folder} disabled={!!busy} onChange={e => setFolder(e.target.value)}/></label>
     <div className="actions"><button className="btn primary" disabled={!!busy || (!wanted.length && !memory)} onClick={take}><Download />{t(target ? 'Save into the folder' : 'Save a zip file')}</button></div>
     {done && <div role="status" className="space-y-2">

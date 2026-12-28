@@ -82,7 +82,10 @@ describe("zip files", () => {
 
   it("can hold one another, as Notion makes them", () => {
     const inner = writeZip([{ path: "Note.md", bytes: Buffer.from("# Note") }]);
-    expect(readZip(writeZip([{ path: "Export.zip", bytes: inner }])).map((file) => file.path)).toEqual(["Export/Note.md"]);
+    const other = writeZip([{ path: "Sub/Other.md", bytes: Buffer.from("[a](../Note.md)") }]), paths = (...zips: Buffer[]) => readZip(writeZip(zips.map((bytes, i) => ({ path: `Part-${i + 1}.zip`, bytes })))).map((file) => file.path);
+    expect([paths(inner), paths(inner, other), paths(inner, inner)]).toEqual([["Note.md"], ["Note.md", "Sub/Other.md"], ["Part-1/Note.md", "Part-2/Note.md"]]);
+    // One that lies among notes is a file of theirs.
+    expect(readZip(writeZip([{ path: "a.md", bytes: Buffer.from("a") }, { path: "inner.zip", bytes: inner }])).map((file) => file.path)).toEqual(["a.md", "inner.zip"]);
   });
 
   it("never take two files of the same name, nor more than the limit", () => {
@@ -266,6 +269,11 @@ describe("importing into One DB", () => {
     expect((await bring(root)).created).toBe(2);
   });
 
+  it("takes a table that a note links to as its file, and any other as rows", async () => {
+    const root = await put("tables", { "Note.md": "[data](data.csv)", "data.csv": "Name\nOne\n", "other.csv": "Name\nTwo\n" });
+    expect((await bring(root)).seen.notes.map(({ title, files }) => [title, files])).toEqual([["Note", 1], ["Two", 0]]);
+  });
+
   it("says which files are missing, and does not guess between two of one name", async () => {
     const { seen } = await bring(await put("files", {
       "a/same.txt": "1", "b/same.txt": "2",
@@ -377,6 +385,28 @@ describe("exporting", () => {
     }
     // Here they still are.
     expect((await preview({ files: files.map(({ path, bytes }) => ({ path: "x/" + path, contentBase64: Buffer.from(bytes).toString("base64") })) })).notes.map(({ because }) => because)).toEqual(["record", "record"]);
+  });
+
+  it("keeps notes and tables that are attached to a record as its files, and every kind of record", async () => {
+    const record = db.createRecord({ type: "note", title: "With files", provenance: "user_direct" });
+    db.createRecord({ type: "dashboard", title: "Board", provenance: "user_direct" });
+    db.createRecord({ type: "capture", title: "Seen", provenance: "ocr" });
+    const attached: [string, Buffer][] = [
+      ["attachment.md", Buffer.from("---\nsolum_id: x\n---\n# Not a note\n[[With files]]")], ["rows.csv", Buffer.from("Name,Status\nTest row,done")], ["plain.txt", Buffer.from("x")],
+      ["korean.md", Buffer.from([0xb0, 0xa1, 0xff, 0])], ["inner.zip", writeZip([{ path: "a.md", bytes: Buffer.from("a") }])],
+    ];
+    for (const [name, bytes] of attached) db.addAttachment({ recordId: record.id, name, mimeType: "application/octet-stream", bytes });
+    const { files, records, captures } = await exportNotes(db, { records: true });
+    expect([records, captures]).toEqual([2, 1]);
+    const zip = { files: [{ path: "solum.zip", contentBase64: writeZip(files).toString("base64") }] }, other = new OneDb({ workspaceDir: path.join(dir, "other") });
+    try {
+      expect(await bring(zip, RECORDS, other)).toMatchObject({ created: 2, seen: { leftOut: [], notes: [{ title: "Board", missing: [] }, { title: "With files", files: 5, missing: [], unclear: [] }] } });
+      expect(titled("Board", other)).toMatchObject({ type: "dashboard", properties: {}, provenance: "file" });
+      const back = titled("With files", other).attachments;
+      expect(await Promise.all(back.map(async ({ name, relativePath }) => [name, await readFile(path.join(other.workspaceDir, relativePath))]))).toEqual(attached);
+    } finally {
+      other.close();
+    }
   });
 
   it("takes only the chosen records, and says which attachments are not in it", async () => {

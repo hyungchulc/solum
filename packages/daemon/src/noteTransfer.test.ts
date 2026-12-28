@@ -63,7 +63,7 @@ it("goes only to the workspace and the connection of the memory that the user sa
 it("exports to a zip or a new folder, and takes that zip back", async () => {
   const note = ctx.db.createRecord({ type: "note", title: "한글 노트", body: "Text", provenance: "user_direct" });
   const zip = (await call("export", { records: true, ids: [note.id] })).data;
-  expect(zip).toEqual({ records: 1, pages: 0, leftOut: [], zipBase64: expect.any(String) });
+  expect(zip).toEqual({ records: 1, pages: 0, captures: 0, leftOut: [], zipBase64: expect.any(String) });
   ctx.db.deleteRecord(note.id);
   const chosen = { files: [{ path: "solum.zip", contentBase64: zip.zipBase64 }], ...records }, { data } = await call("preview", chosen);
   expect(data.preview.notes).toMatchObject([{ title: "한글 노트", action: "create" }]);

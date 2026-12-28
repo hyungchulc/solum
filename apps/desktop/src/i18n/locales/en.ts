@@ -1296,6 +1296,7 @@ export const en = {
   "All records: {count}": "All records: {count}",
   "Only chosen ones": "Only chosen ones",
   "Also the pages of the memory in use": "Also the pages of the memory in use",
+  "Captures stay out: {count}. A backup has them.": "Captures stay out: {count}. A backup has them.",
   "New folder on this computer": "New folder on this computer",
   "Whole path of a new folder, or empty for a zip file": "Whole path of a new folder, or empty for a zip file",
   "Save a zip file": "Save a zip file",

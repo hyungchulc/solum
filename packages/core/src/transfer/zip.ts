@@ -101,15 +101,15 @@ export function readZip(data: Uint8Array, odd: string[] = [], budget = { entries
     } else throw unreadable();
     if (bytes.length !== size || (crc32(bytes) >>> 0) !== crc) throw damaged();
     budget.bytes += bytes.length;
-    if (/\.zip$/i.test(path) && depth < TRANSFER_LIMITS.zipsInZips) {
-      // Notion puts a zip inside the zip it gives you.
-      const folder = path.slice(0, -4);
-      for (const inner of readZip(bytes, odd, budget, depth + 1)) files.push({ path: folder + "/" + inner.path, bytes: inner.bytes });
-      continue;
-    }
     files.push({ path, bytes });
   }
-  return files;
+  // Notion puts zips into the zip it gives you, and nothing else. A zip among other files is one of the files.
+  if (depth >= TRANSFER_LIMITS.zipsInZips || !files.every((file) => /\.zip$/i.test(file.path))) return files;
+  const parts = files.map((file) => ({ name: file.path.slice(0, -4), files: readZip(file.bytes, odd, budget, depth + 1) }));
+  const all = parts.flatMap((part) => part.files);
+  // The parts of a large export are one folder, with links between them.
+  if (new Set(all.map((file) => file.path)).size === all.length) return all;
+  return parts.flatMap((part) => part.files.map((file) => ({ path: part.name + "/" + file.path, bytes: file.bytes })));
 }
 
 function dosTime(date: Date): { time: number; date: number } {

@@ -1298,6 +1298,7 @@ export const ko = {
   "All records: {count}": "모든 기록: {count}",
   "Only chosen ones": "고른 것만",
   "Also the pages of the memory in use": "사용 중인 메모리의 페이지도",
+  "Captures stay out: {count}. A backup has them.": "캡처는 내보내지 않습니다: {count}. 백업에는 들어 있습니다.",
   "New folder on this computer": "이 컴퓨터의 새 폴더",
   "Whole path of a new folder, or empty for a zip file": "새 폴더의 전체 경로. 비워 두면 zip 파일",
   "Save a zip file": "zip 파일 저장",
