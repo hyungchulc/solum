@@ -255,6 +255,52 @@ describe("records, uploads and dashboards", () => {
     expect(JSON.parse((await tool("db_query", { limit: 5 })).result.content[0].text).records).toHaveLength(5);
   });
 
+  it("summarizes the transcript that the user sees, by the model that was named", async () => {
+    const body = "## Transcript\n\n- [00:01] Ana: We agreed on Monday.\n";
+    const { record } = await ok("POST", "/api/records", { type: "event", title: "Weekly", body, properties: { kind: "meeting" } });
+    const ask = (more: object) => call("POST", `/api/records/${record.id}/summary`, { seen: { title: "Weekly", body }, modelId: "solum-local", ...more });
+    expect((await ok("POST", `/api/records/${record.id}/summary`, { seen: { title: "Weekly", body }, modelId: "solum-local" })).summary).toMatchObject({ decisions: ["Ana: We agreed on Monday."], modelsUsed: ["solum-local"] });
+    // Nothing is saved, nothing is sent for another text, and there is no default.
+    expect(ctx.db.getRecord(record.id)!.body).toBe(body);
+    const statuses = [{ seen: { title: "Weekly", body: "older" } }, { seen: { title: "Another name", body } }, { seen: { body } }, { seen: body }, { modelId: undefined }];
+    expect(await Promise.all(statuses.map(async (more) => (await ask(more)).status))).toEqual([409, 409, 409, 400, 400]);
+    expect((await call("POST", "/api/records/none/summary", { seen: {}, modelId: "solum-local" })).status).toBe(404);
+  });
+
+  it("translates captions only with a model that was named", async () => {
+    const ask = async (body: object) => { const { status, data } = await call("POST", "/api/captions/translate", { lines: ["Hello"], to: "ko-KR", ...body }); return [status, data.error]; };
+    expect((await ask({}))[0]).toBe(400);
+    expect(await ask({ modelId: "solum-local" })).toEqual([502, "Solum Local cannot translate. Choose another model."]);
+    expect((await ask({ modelId: "claude", lines: [] }))[0]).toBe(400);
+  });
+
+  it("keeps a recording as it is made, and plays it", async () => {
+    const piece = (seconds: number) => Buffer.alloc(seconds * 32_000, 1).toString("base64");
+    const { record, lease } = await ok("POST", "/api/recording", { title: " Weekly " });
+    expect(record).toMatchObject({ title: "Weekly", type: "event", properties: { kind: "meeting" } });
+    expect((await call("POST", "/api/recording", { title: "Second" })).status).toBe(400);
+    expect(await ok("POST", "/api/recording/audio", { lease, offset: 0, contentBase64: piece(1) })).toEqual({ bytes: 32_000 });
+    expect((await ok("GET", "/api/recording")).recording).toMatchObject({ recordId: record.id, ms: 1000, alive: true });
+    expect((await call("POST", "/api/recording/audio", { lease: "other", offset: 0, contentBase64: "" })).status).toBe(409);
+    expect((await call("POST", "/api/recording/audio", { lease, offset: "0" })).status).toBe(400);
+    expect((await call("DELETE", `/api/records/${record.id}`)).status).toBe(409);
+    const ended = (await ok("POST", "/api/recording/end", { recordId: record.id })).record;
+    expect((await call("POST", "/api/recording/end", { lease })).status).toBe(409);
+    const url = `http://127.0.0.1:${ctx.port}/api/attachments/${ended.attachments[0].id}/audio`, response = await fetch(url);
+    expect([response.status, response.headers.get("content-type"), response.headers.get("x-content-type-options"), (await response.arrayBuffer()).byteLength]).toEqual([200, "audio/wav", "nosniff", 32_044]);
+    // In parts, so that one can jump in a long one, and only of the workspace that is open.
+    const part = async (range: string) => { const got = await fetch(url, { headers: { range } }); return [got.status, got.headers.get("content-range"), (await got.arrayBuffer()).byteLength]; };
+    expect(await Promise.all(["bytes=0-0", "bytes=32000-", "bytes=-4", "bytes=100-999999", "bytes=32044-", "lines=1-2"].map(part))).toEqual([
+      [206, "bytes 0-0/32044", 1], [206, "bytes 32000-32043/32044", 44], [206, "bytes 32040-32043/32044", 4], [206, "bytes 100-32043/32044", 31_944], [416, "bytes */32044", 0], [200, null, 32_044],
+    ]);
+    expect([(await fetch(`${url}?workspace=${ctx.workspaceKey}`)).status, (await fetch(`${url}?workspace=other`)).status]).toEqual([200, 409]);
+    // Neither a page nor a picture is given out under the name of a recording.
+    const { attachment } = await ok("POST", "/api/upload", { name: "a.wav", mimeType: "audio/wav", contentBase64: Buffer.from("<script>alert(1)</script>").toString("base64") });
+    expect((await call("GET", `/api/attachments/${attachment.id}/audio`)).status).toBe(415);
+    await rm(path.join(workspaceDir, ended.attachments[0].relativePath));
+    expect([(await fetch(url)).status, (await call("GET", "/api/attachments/none/audio")).status, (await ok("GET", "/api/recording")).recording]).toEqual([404, 404, null]);
+  });
+
   it("gives out the timeline in parts", async () => {
     const start = Date.parse("2026-12-01T09:00:00.000Z");
     for (let i = 0; i < 5; i++) {

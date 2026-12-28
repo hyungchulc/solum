@@ -1,3 +1,4 @@
+import { CAPTION_LANGUAGES } from "../captions/captions.js";
 import type { OneDb } from "../db/oneDb.js";
 import { LANGUAGES } from "../languages.js";
 import { zoneOffset } from "../scheduler/cron.js";
@@ -11,10 +12,11 @@ import { told } from "../texts.js";
 export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
   general: {
     launchAtLogin: false, defaultLandingView: "Home", globalShortcut: "CommandOrControl+Shift+Space",
-    quickCaptureShortcut: "CommandOrControl+Shift+C", language: "system", noticePopups: true,
+    quickCaptureShortcut: "CommandOrControl+Shift+C", meetingShortcut: "CommandOrControl+Shift+M", captionsShortcut: "CommandOrControl+Shift+L", language: "system", noticePopups: true,
   },
   appearance: {
     theme: "system", accent: "blue", density: "comfortable", sidebarDefaultOpen: true, inspectorDefaultOpen: true, reducedMotion: false,
+    captionSize: 28, captionColor: "white", captionBackdrop: 75, captionLines: 2, captionX: 50, captionY: 90, captionSpoken: "", captionTarget: "",
   },
   models: {
     // Messages and notes leave this computer only once the user picks a model or turns Auto on.
@@ -63,6 +65,9 @@ const CHOICES: Record<string, readonly string[]> = {
   "appearance.theme": ["light", "dark", "system"],
   "appearance.accent": ["blue", "purple", "pink", "orange", "green", "graphite"],
   "appearance.density": ["compact", "comfortable", "spacious"],
+  "appearance.captionColor": ["white", "yellow", "black"],
+  "appearance.captionSpoken": ["", ...CAPTION_LANGUAGES],
+  "appearance.captionTarget": ["", ...CAPTION_LANGUAGES],
   "models.routingMode": ["auto", "manual"],
   "memory.retrievalMode": ["hybrid", "keyword", "vector", "hierarchy"],
   "models.openaiAuthMode": ["codex-cli", "chatgpt-oauth"],
@@ -70,9 +75,22 @@ const CHOICES: Record<string, readonly string[]> = {
   "privacy.gateStrictness": ["strict", "standard"],
 };
 
+/** What each shortcut of the app is for. No two of them can be the same keys. */
+const SHORTCUTS = {
+  "general.globalShortcut": { name: "globalShortcut", taken: "This is the shortcut of the timeline. Choose another one." },
+  "general.quickCaptureShortcut": { name: "quickCaptureShortcut", taken: "This is the shortcut of quick capture. Choose another one." },
+  "general.meetingShortcut": { name: "meetingShortcut", taken: "This is the shortcut of recording a meeting. Choose another one." },
+  "general.captionsShortcut": { name: "captionsShortcut", taken: "This is the shortcut of the captions. Choose another one." },
+} as const;
+
 /** Inclusive. All are whole numbers except the budget. */
 export const SETTING_RANGES: Record<string, readonly [min: number, max: number]> = {
   "models.monthlyBudgetUsd": [0, 1_000_000],
+  "appearance.captionSize": [12, 96],
+  "appearance.captionBackdrop": [0, 100],
+  "appearance.captionLines": [1, 6],
+  "appearance.captionX": [0, 100],
+  "appearance.captionY": [0, 100],
   /** Of each model. 0 takes the limit away. */
   "models.tokenLimits": [0, 1_000_000_000_000],
   "memory.defaultSearchLimit": [1, 1000],
@@ -131,7 +149,7 @@ function parse(path: string, value: unknown, fallback: unknown): unknown {
     }
     // An empty text is only an answer where the default is empty too.
     if (fallback && !value.trim()) throw told(TypeError, "{setting} must not be empty.", { setting: path });
-    if (path === "general.quickCaptureShortcut" || path === "general.globalShortcut") {
+    if (Object.hasOwn(SHORTCUTS, path)) {
       if (!isValidShortcut(value)) throw told(TypeError, "{setting} must be a shortcut with Command, Control or Alt, such as CommandOrControl+Shift+C.", { setting: path });
       if (isTakenShortcut(value)) throw told(TypeError, "Solum or your other apps already use this shortcut. Choose another one.");
       return normalizeShortcut(value)!;
@@ -162,11 +180,10 @@ export function mergeSettings(current: SolumSettings, patch: SettingsPatch): Sol
   const valid = validateSettingsPatch(patch);
   const next = structuredClone(current);
   for (const section of SETTINGS_SECTIONS) Object.assign(next[section], valid[section]);
-  if (valid.general?.quickCaptureShortcut && shortcutsClash(next.general.quickCaptureShortcut, next.general.globalShortcut)) {
-    throw told(TypeError, "This is the shortcut of the timeline. Choose another one.");
-  }
-  if (valid.general?.globalShortcut && shortcutsClash(next.general.quickCaptureShortcut, next.general.globalShortcut)) {
-    throw told(TypeError, "This is the shortcut of quick capture. Choose another one.");
+  for (const { name } of Object.values(SHORTCUTS)) {
+    if (!valid.general?.[name]) continue;
+    const other = Object.values(SHORTCUTS).find((item) => item.name !== name && shortcutsClash(next.general[name], next.general[item.name]));
+    if (other) throw told(TypeError, other.taken);
   }
   next.models.taskOverrides = { ...current.models.taskOverrides, ...valid.models?.taskOverrides };
   next.models.tokenLimits = Object.fromEntries(

@@ -1,5 +1,5 @@
 import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { BarChart3, CalendarClock, Database, History, House, LoaderCircle, PanelLeft, PanelRight, Pin, Plug, RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, Trees } from 'lucide-react'
+import { Captions as CaptionsIcon, BarChart3, CalendarClock, Database, History, House, LoaderCircle, PanelLeft, PanelRight, Pin, Plug, RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, Trees, Users } from 'lucide-react'
 import { api, apiOf, endpoint, showWorkspace, WorkspaceGone, type Bootstrap, type SolumSettings, type SettingsSection } from './api'
 import { WorkspaceApi } from './workspace'
 import { accentColors, useTheme } from './theme'
@@ -20,6 +20,10 @@ import { isApplePlatform, isImeEvent, paletteShortcut } from './commandPalette'
 import { QuickCapture, quickCaptures } from './components/QuickCapture'
 import { isNativeQuickCapture, nativeQuickCapture, type NativeCaptureStatus } from './nativeQuickCapture'
 import { Timeline } from './components/Timeline'
+import { MeetingsView } from './components/MeetingsView'
+import { Captions } from './components/Captions'
+import { RecordingBar, RecordingProblem } from './components/RecordingBar'
+import { recorder } from './recorder'
 import { formatShortcut, matchesShortcut } from '../../../packages/core/src/shortcuts/shortcuts'
 import type { OneDbIntent } from './components/OneDbView'
 import { formatCurrency, useI18n, type MessageKey } from './i18n'
@@ -31,6 +35,7 @@ export const navigation = [
   { label: 'Search', icon: Search, group: 'Workspace', subtitle: 'Find it, or ask about it' },
   { label: 'One DB', icon: Database, group: 'Workspace', subtitle: 'Everything, together' },
   { label: 'Memory', icon: Trees, group: 'Workspace', subtitle: 'Knowledge that stays with you' },
+  { label: 'Meetings', icon: Users, group: 'Workspace', subtitle: 'What was said, and by whom' },
   { label: 'Scheduler', icon: CalendarClock, group: 'Automation', subtitle: 'Your routines, on time' },
   { label: 'Rules', icon: ScrollText, group: 'Automation', subtitle: 'How models work for you' },
   { label: 'Connections', icon: Plug, group: 'Automation', subtitle: 'Models, channels, and services' },
@@ -76,6 +81,12 @@ export default function App() {
   const nativeOpening=useRef(false)
   const captureNow = useRef(0)
   const [timeline,setTimeline] = useState(false)
+  const [captions,setCaptions] = useState(false)
+  const [meeting,setMeeting] = useState<string>()
+  /** The name of the meeting that was just recorded. It is only offered, because the user may be writing something by now. */
+  const [kept,setKept] = useState('')
+  /** The keyboard handler takes the newest one from here. */
+  const toggleMeeting = useRef(()=>{})
   const timelineNow = useRef(false)
   const theme = useTheme()
   const latest = useRef(0)
@@ -96,7 +107,7 @@ export default function App() {
       if (request === latest.current) {
         showWorkspace(state.workspaceKey)
         setData(state)
-        if (workspace.current !== state.workspaceKey) { setPicked(''); setMemoryPage(undefined); setOneDbIntent(undefined); setChatIntent(undefined); setOneDb(({start})=>({start:start+1})) }
+        if (workspace.current !== state.workspaceKey) { setPicked(''); setMemoryPage(undefined); setMeeting(undefined); setKept(''); setOneDbIntent(undefined); setChatIntent(undefined); setOneDb(({start})=>({start:start+1})) }
         workspace.current = state.workspaceKey
         workspaceFolder.current = state.workspaceDir
         settingsRef.current = state.settings
@@ -145,6 +156,18 @@ export default function App() {
         event.preventDefault()
         // Not over another dialog, because a record can be opened from here and would close what is being written there.
         if (!event.repeat && (timelineNow.current || !document.querySelector('dialog[open]'))) showTimeline(!timelineNow.current)
+        return
+      }
+      const meetingKeys = settingsRef.current?.general.meetingShortcut
+      if (meetingKeys && !isImeEvent(event) && matchesShortcut(event,meetingKeys,isApplePlatform())) {
+        event.preventDefault()
+        if (!event.repeat) toggleMeeting.current()
+        return
+      }
+      const captionKeys = settingsRef.current?.general.captionsShortcut
+      if (captionKeys && !isImeEvent(event) && matchesShortcut(event,captionKeys,isApplePlatform())) {
+        event.preventDefault()
+        if (!event.repeat) setCaptions(open=>!open)
         return
       }
       const paletteMode = paletteShortcut(event)
@@ -265,9 +288,25 @@ export default function App() {
   const {budget} = data
   const budgetPct = budget.limitUsd > 0 ? Math.round(budget.spentUsd/budget.limitUsd*100) : undefined
   const usageTone = budget.usedUp ? 'destructive' : budget.warning ? 'warning' : 'neutral'
-  const View = page==='Home' || page==='One DB' || page==='Memory' || page==='Search' || page==='Rules' || page==='Usage' ? null : views[page]
+  const View = page==='Home' || page==='One DB' || page==='Memory' || page==='Meetings' || page==='Search' || page==='Rules' || page==='Usage' ? null : views[page]
   const openView = (view?:string) => setOneDb(({start})=>({view,start:start+1}))
   const pinnedView = data.savedViews.find(view=>view.pinned&&view.id===oneDb.view)?.id
+  const recordMeeting = (name = '') => {
+    const {workspaceKey} = data
+    const title = name || t('Meeting on {time}',{time:new Intl.DateTimeFormat(locale,{dateStyle:'medium',timeStyle:'short'}).format(Date.now())})
+    void recorder.start(here,workspaceKey,title,async record=>{
+      if (workspace.current!==workspaceKey) return
+      if (!record) { if (!recorder.get().problem) setCommandError(t('Nothing was recorded, so no meeting was made.')); return }
+      setMeeting(record.id)
+      await refresh()
+      if (workspace.current===workspaceKey) setKept(record.title)
+    })
+  }
+  toggleMeeting.current = () => {
+    const {step} = recorder.get()
+    if (step==='recording' || step==='paused') recorder.stop()
+    else if (step==='off') recordMeeting()
+  }
   const paletteActions: PaletteActions = {
     goToView: view => { openView(); showView(view as Page) },
     openSettings: tab => setSettingsTab(tab),
@@ -280,6 +319,8 @@ export default function App() {
     newRecord: () => { setOneDbIntent({kind:'new'}); showView('One DB') },
     quickCapture: openCapture,
     timeline: () => showTimeline(true),
+    meeting: () => toggleMeeting.current(),
+    captions: () => setCaptions(open=>!open),
     openMemoryPage: hit => { showView('Memory'); setMemoryPage({path:hit.path}) },
     newChat: () => { setChatIntent({}); showView('Home') },
     openChat: id => { setChatIntent({id}); showView('Home') },
@@ -340,8 +381,10 @@ export default function App() {
           <button className="command-palette-trigger" aria-label={t('Open command palette')} aria-keyshortcuts={isApplePlatform()?'Meta+K':'Control+K'} aria-haspopup="dialog"
             title={t('Open command palette')} onClick={()=>openPalette('commands')}>
             <Search/><span>{t('Search')}</span><kbd>{isApplePlatform()?'⌘K':'Ctrl K'}</kbd></button>
+          <RecordingBar/>
           <button className="icon" aria-label={t('Quick capture')} aria-haspopup="dialog" title={t('Quick capture')+' ('+formatShortcut(data.settings.general.quickCaptureShortcut,isApplePlatform())+')'} onClick={openCapture}><SquarePen/></button>
           <button className="icon" aria-label={t('Timeline')} aria-haspopup="dialog" title={t('Timeline')+' ('+formatShortcut(data.settings.general.globalShortcut,isApplePlatform())+')'} onClick={()=>showTimeline(true)}><History/></button>
+          <button className="icon" aria-label={t('Live captions')} aria-pressed={captions} title={t('Live captions')+' ('+formatShortcut(data.settings.general.captionsShortcut,isApplePlatform())+')'} onClick={()=>setCaptions(open=>!open)}><CaptionsIcon/></button>
           <NoticeCenter key={data.workspaceKey} fresh={data} popups={data.settings.general.noticePopups} memory={data.activeMemorySystem} go={next=>{setPage(next);void refresh()}}/>
           <button className="icon" aria-label={t('Settings')} title={t('Settings')+' (⌘,)'} onClick={()=>setSettingsTab('general')}><Settings2/></button>
           <button className="icon" aria-label={t('Refresh workspace')} title={t('Refresh workspace')} disabled={refreshing} onClick={refresh}><RefreshCw className={refreshing?'animate-spin':''}/></button>
@@ -351,6 +394,9 @@ export default function App() {
       </header>
       <div className="workspace-body">
         <main className="content-canvas" aria-label={t(page)}>
+          <RecordingProblem/>
+          {kept && <div className="refresh-notice" role="status"><span>{t('The recording of “{title}” is kept.',{title:kept})}</span>
+            <button className="btn" onClick={()=>{ setKept('');showView('Meetings') }}>{t('Open')}</button><button className="btn" onClick={()=>setKept('')}>{t('Close')}</button></div>}
           {commandError && <div className="refresh-error" role="alert"><span>{commandError}</span><button className="btn" onClick={()=>setCommandError('')}>{t('Close')}</button></div>}
           {error && <div className="refresh-error" role="alert">{t('Couldn’t refresh workspace.')} {error}<button className="btn" onClick={refresh}>{t('Retry')}</button></div>}
           {/* Nothing of one workspace stays on the screen of another, or of the same one after a restore. */}
@@ -360,6 +406,7 @@ export default function App() {
           <RulesView {...props} visible={page==='Rules'}/>
           {page==='One DB' && <OneDbView key={oneDb.start} {...props} savedId={oneDb.view} setSavedId={view=>setOneDb(now=>({...now,view}))} intent={oneDbIntent} onIntentDone={()=>setOneDbIntent(undefined)}/>}
           {page==='Memory' && <MemoryView {...props} page={memoryPage}/>}
+          <MeetingsView {...props} visible={page==='Meetings'} defaultModel={defaultModel} opened={meeting} open={setMeeting} start={recordMeeting}/>
           {View && <View {...props}/>}
           {page==='Usage' && <Suspense fallback={<p role="status">{t('Loading usage…')}</p>}><UsageView {...props} openModelSettings={()=>setSettingsTab('models')}/></Suspense>}
           </Fragment>
@@ -386,6 +433,7 @@ export default function App() {
         if ((problem as {status?:number}).status===409) void refresh()
         if (!captureNow.current) setCommandError(t('What you wrote in quick capture is not saved. It is still there. {reason}',{reason:errorMessage(problem)}))
       }}/>}
+    {captions && <Captions key={'captions '+data.workspaceKey} data={data} defaultModel={defaultModel} save={saveAppearance} close={()=>setCaptions(false)}/>}
     {timeline && <Timeline key={'timeline '+data.workspaceKey} shortcut={data.settings.general.globalShortcut} close={()=>showTimeline(false)} openRecord={id=>{
       showTimeline(false);setCommandError('')
       void paletteActions.openRecord(id).catch(failure=>setCommandError(errorMessage(failure)))

@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import {
-  BarChart3, CalendarClock, CornerDownLeft, Database, House, History, Languages, Moon, PanelLeft, PanelRight, Play, Plug, Plus,
-  RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, MessageSquare, MessageSquarePlus, Sun, Trees, ArrowRightLeft, BookOpen
+  BarChart3, CalendarClock, Captions, CornerDownLeft, Database, House, History, Languages, Moon, PanelLeft, PanelRight, Play, Plug, Plus,
+  RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, MessageSquare, MessageSquarePlus, Mic, Sun, Users, Trees, ArrowRightLeft, BookOpen
 } from 'lucide-react'
+import { useRecorder } from './RecordingBar'
 import { type Bootstrap, type Conversation, type MemorySearchHit, type MemorySystemKind, type OneDbRecord, type RecordSearchHit, type SettingsSection } from '../api'
 import { useApi } from '../workspace'
 import { LOCALES, SUPPORTED_LOCALES, useI18n, type MessageKey, type SupportedLocale } from '../i18n'
@@ -23,6 +24,9 @@ export interface PaletteActions {
   newRecord: () => void
   quickCapture: () => void
   timeline: () => void
+  /** Starts the recording of a meeting, or ends the one that is running. */
+  meeting: () => void
+  captions: () => void
   openMemoryPage: (hit: { path: string; title: string }) => void
   newChat: () => void
   openChat: (id: string) => void
@@ -61,7 +65,7 @@ interface Item {
 }
 
 const views = [
-  { label: 'Home', icon: House }, { label: 'Search', icon: Search }, { label: 'One DB', icon: Database }, { label: 'Memory', icon: Trees },
+  { label: 'Home', icon: House }, { label: 'Search', icon: Search }, { label: 'One DB', icon: Database }, { label: 'Memory', icon: Trees }, { label: 'Meetings', icon: Users },
   { label: 'Scheduler', icon: CalendarClock }, { label: 'Rules', icon: ScrollText }, { label: 'Connections', icon: Plug },
   { label: 'Usage', icon: BarChart3 }, { label: 'Security', icon: ShieldCheck },
 ] as const
@@ -155,6 +159,7 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scope])
 
+  const recording = ['recording', 'paused'].includes(useRecorder().step)
   const catalog = useMemo(() => {
     const items: Item[] = []
     for (const view of views) items.push({
@@ -170,6 +175,8 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
     command({ id: 'action:new-record', title: t('New record'), keywords: ['new record', 'create', '새 기록', '추가'], icon: <Plus />, run: actions.newRecord })
     command({ id: 'action:quick-capture', title: t('Quick capture'), keywords: ['quick capture', 'note', 'task', '빠른 캡처', '메모'], icon: <SquarePen />, shortcut: formatShortcut(data.settings.general.quickCaptureShortcut, apple), run: actions.quickCapture })
     command({ id: 'action:timeline', title: t('Timeline'), keywords: ['timeline', 'history', 'screen', 'rewind', '타임라인', '화면 기록'], icon: <History />, shortcut: formatShortcut(data.settings.general.globalShortcut, apple), run: actions.timeline })
+    command({ id: 'action:captions', title: t('Live captions'), keywords: ['captions', 'subtitles', 'translate', 'listen', '자막', '번역'], icon: <Captions />, shortcut: formatShortcut(data.settings.general.captionsShortcut, apple), run: actions.captions }),
+    command({ id: 'action:meeting', title: t(recording ? 'End the recording' : 'Record a meeting'), keywords: ['meeting', 'record', 'microphone', '회의', '녹음'], icon: <Mic />, shortcut: formatShortcut(data.settings.general.meetingShortcut, apple), run: actions.meeting })
     command({ id: 'action:new-chat', title: t('New chat'), keywords: ['new chat', '새 채팅'], icon: <MessageSquarePlus />, run: actions.newChat })
     command({ id: 'action:search', title: t('Search records'), keywords: ['search', 'find', '검색'], icon: <Search />, run: actions.openSearch })
     command({ id: 'action:theme', title: t(dark ? 'Switch to light theme' : 'Switch to dark theme'), keywords: ['theme', 'dark', 'light', '테마', '다크', '라이트'], icon: dark ? <Sun /> : <Moon />, run: actions.toggleTheme })
@@ -191,7 +198,7 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
       })
     }
     return items
-  }, [actions, dark, data.activeMemorySystem, data.jobs, data.memoryStatuses, locale, t])
+  }, [actions, dark, data.activeMemorySystem, data.jobs, data.memoryStatuses, locale, recording, t])
 
   /** Only a command that is still there can be confirmed. */
   const pending = asked === undefined ? undefined : catalog.find(item => item.confirm && targetOf(item) === asked)
