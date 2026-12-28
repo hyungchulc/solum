@@ -340,8 +340,8 @@ export class OneDb {
   readonly workspaceDir: string;
   readonly dbPath: string;
   /** Raw handle for modules that own their tables, such as the scheduler. */
-  readonly sqlite: DatabaseSync;
-  readonly rights: DatabaseRights = "private";
+  sqlite: DatabaseSync;
+  rights: DatabaseRights = "private";
 
   constructor(options: OneDbOptions) {
     this.workspaceDir = resolve(options.workspaceDir);
@@ -361,6 +361,24 @@ export class OneDb {
 
   close(): void {
     this.sqlite.close();
+  }
+
+  /**
+   * Opens the database file again after it was replaced, such as by a restore. Modules keep this object and read
+   * \`sqlite\` when they need it, so they see the new handle.
+   */
+  reopen(): void {
+    try {
+      this.sqlite.close();
+    } catch {
+      // Already closed.
+    }
+    this.rights = restrict(this.dbPath);
+    this.sqlite = new DatabaseSync(this.dbPath);
+    this.sqlite.exec(
+      "PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
+    );
+    this.sqlite.exec(SCHEMA + TRASH_SCHEMA);
   }
 
   // Records

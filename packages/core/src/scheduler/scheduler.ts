@@ -9,6 +9,7 @@ import { trustedWrite } from "../memory/memoryForest.js";
 import { generateAssistantReply } from "../models/modelRouter.js";
 import { DEFAULT_SOLUM_SETTINGS, getSettings } from "../settings/settings.js";
 import type { MemoryExportEntry, ProvenanceTag, SchedulerJob, SchedulerOwner, SchedulerRunRecord } from "../types.js";
+import { BACKUP_JOB_ID } from "../backup/backup.js";
 import { nextSlot, parseCron, previousSlot } from "./cron.js";
 import { lockJob } from "./jobLock.js";
 
@@ -110,6 +111,12 @@ export class SchedulerEngine {
   constructor(private readonly db: OneDb) {
     db.sqlite.exec(SCHEMA);
   }
+
+  /**
+   * Runs the workspace backup job. Set by the daemon, which knows the backup settings. The job is a scheduler job like the
+   * others, so it runs at its time, is logged with the other runs, and can be started by hand.
+   */
+  backupRunner?: () => Promise<Result>;
 
   async init() {
     this.db.transaction(() => {
@@ -354,6 +361,32 @@ export class SchedulerEngine {
     return removed ? { summary: `Removed ${removed} records from the trash.`, metrics: { trashRemoved: removed } } : null;
   }
 
+  private async runBackup(hub: MemoryHub): Promise<Result> {
+    if (!this.backupRunner) throw new Error("Backups are not set up in this process.");
+    const result = await this.backupRunner();
+    // The nightly cleanup belongs to maintenance, not here. Memory being away does not stop a backup.
+    void hub;
+    return result;
+  }
+
+  /**
+   * Runs the backup job when its time has come, also while the connected memory is away and the other jobs wait.
+   * Does nothing when the scheduler already ran it.
+   */
+  async runDueBackup(hub: MemoryHub, now = new Date()): Promise<SchedulerRunRecord | null> {
+    const job = this.find(BACKUP_JOB_ID);
+    if (!job || job.type !== "backup" || !isScheduled(job)) return null;
+    const unlock = lockJob(this.db, job.id);
+    if (!unlock) return null;
+    try {
+      const current = this.find(job.id);
+      if (!current || !isScheduled(current) || !this.claim(current, now)) return null;
+      return await this.run(job.id, hub);
+    } finally {
+      unlock();
+    }
+  }
+
   /** The caller holds the job's lock. */
   private async run(jobId: string, hub: MemoryHub): Promise<SchedulerRunRecord> {
     const job = this.find(jobId);
@@ -368,7 +401,7 @@ export class SchedulerEngine {
       const removed = cleanups.length
         ? { summary: cleanups.map(({ summary }) => summary).join(" "), metrics: Object.assign({}, ...cleanups.map(({ metrics }) => metrics)) as Result["metrics"] }
         : null;
-      result = await execute(job, hub).catch((error: Error) => {
+      result = await (job.type === "backup" ? this.runBackup(hub) : execute(job, hub)).catch((error: Error) => {
         if (removed) error.message += ` ${removed.summary}`;
         throw error;
       });

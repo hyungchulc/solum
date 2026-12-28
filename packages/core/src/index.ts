@@ -5,6 +5,7 @@ export * from "./db/oneDb.js";
 export * from "./db/recordSearch.js";
 export * from "./db/recordTrash.js";
 export * from "./db/storage.js";
+export * from "./backup/backup.js";
 export * from "./db/conversations.js";
 export * from "./settings/settings.js";
 export * from "./reprise/repriseMigration.js";

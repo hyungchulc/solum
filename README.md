@@ -113,6 +113,7 @@ pnpm test
 - [Architecture & Owner Decisions](docs/decisions.md)
 - [Memory Plugins](docs/memory-plugins.md)
 - [Security Boundaries](docs/security.md)
+- [Backup and Restore](docs/backup.md)
 
 ## License
 

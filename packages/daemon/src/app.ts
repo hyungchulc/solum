@@ -5,16 +5,17 @@ import os from "node:os";
 import path from "node:path";
 import {
   answerChat, answerFromRecords, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
-  checkSignIn, Conversations,
+  checkSignIn, Conversations, createBackup,
   detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, isDashboardRequest, isPluginKind, MemoryHub, migrateRepriseExport, MODEL_TASKS, ModelError,
-  moveOldSettings, OneDb, readManifest, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings, resolveModels,
-  SchedulerEngine, SETTINGS_SECTIONS, settingsToExclusionRules, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS,
-  updateSettings, UsageLog, validateSettingsPatch, VectorIndex, type AnswerMessage, type AttachmentMeta, type EarlierMessage, type ExclusionRules,
+  moveOldSettings, OneDb, previewRestore, readManifest, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings, resolveModels,
+  saveBackupSettings, SchedulerEngine, SETTINGS_SECTIONS, settingsToExclusionRules, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS,
+  updateSettings, UsageLog, verifyBackup, validateSettingsPatch, VectorIndex, type AnswerMessage, type AttachmentMeta, type EarlierMessage, type ExclusionRules,
   type ExecutionGateRequest,
   type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type SettingsPatch, type SolumSettings,
   type UpdateRecordInput,
 } from "@solum/core";
+import { backupRunner, backupStatus, restoreAndReload, syncBackupJob } from "./backup.js";
 import { handleMcpRequest, mcpParseError } from "./mcp.js";
 import {
   asObject, InputError, MEMORY_LAYERS, optBoolean, optCount, optDate, optEnum, optString, optStrings,
@@ -90,6 +91,7 @@ export async function createSolumContext(
     await memoryHub.init();
     const scheduler = new SchedulerEngine(db);
     await scheduler.init();
+    scheduler.backupRunner = backupRunner(db);
     const repriseCapture = new RepriseCaptureController({ getRules: () => exclusionRules(db) });
     const vectors = new VectorIndex(db, embedOnDevice, (model) => getSettings(db).memory.embeddingModel === model);
     memoryHub.retrieval = (kind) => {
@@ -849,6 +851,16 @@ const ROUTES: Route[] = [
   route("DELETE", "/api/trash/:id", purgeRecord),
   route("PUT", "/api/records/:id/bookmark", ({ ctx, params }) => ({ record: found(ctx.db.setBookmark(params[0]!, true, UI_ACTOR), "Record") })),
   route("DELETE", "/api/records/:id/bookmark", ({ ctx, params }) => ({ record: found(ctx.db.setBookmark(params[0]!, false, UI_ACTOR), "Record") })),
+  route("GET", "/api/backup", ({ ctx }) => backupStatus(ctx.db, ctx.scheduler)),
+  route("POST", "/api/backup", async ({ ctx }) => ({ backup: await createBackup(ctx.db, { kind: "manual" }) })),
+  route("PATCH", "/api/backup/settings", async ({ ctx, body }) => {
+    saveBackupSettings(ctx.db, body);
+    await syncBackupJob(ctx.db, ctx.scheduler);
+    return backupStatus(ctx.db, ctx.scheduler);
+  }),
+  route("POST", "/api/backup/verify", async ({ ctx, body }) => ({ result: await verifyBackup(ctx.db, body.id) })),
+  route("POST", "/api/backup/restore/preview", async ({ ctx, body }) => ({ preview: await previewRestore(ctx.db, body.id) })),
+  route("POST", "/api/backup/restore", async ({ ctx, body }) => ({ result: await restoreAndReload(ctx, body.id, body.confirm) })),
   route("GET", "/api/storage", ({ ctx }) => new CaptureStorage(ctx.db).audit()),
   route("POST", "/api/storage/clean", cleanStorage),
   route("POST", "/api/search", searchRecords),

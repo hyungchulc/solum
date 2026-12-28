@@ -9,6 +9,7 @@ import type { RecordSearchFilters, RecordSearchHit, SavedSearch } from '../../..
 import type { PurgeResult, RecordChange, RecordField, TrashItem, TrashList } from '../../../packages/core/src/db/recordTrash'
 import type { RecordAnswer } from '../../../packages/core/src/models/recordAnswers'
 import type { CleanupPlan, CleanupResult, StorageAudit } from '../../../packages/core/src/db/storage'
+import type { BackupSettings, BackupSummary, RestorePreview, VerifyResult } from '../../../packages/core/src/backup/backup'
 import type { HarnessVersion } from '../../../packages/core/src/models/harness'
 import type { Conversation, ConversationTurn } from '../../../packages/core/src/db/conversations'
 import type { ChannelChat } from '../../../packages/core/src/adapters/channels'
@@ -22,6 +23,16 @@ import type { McpServerCheck } from '../../../packages/core/src/adapters/mcpClie
 export type * from '../../../packages/core/src/types'
 export type { Conversation, ConversationTurn }
 export type { ChannelChat, CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
+export type { BackupSettings, BackupSummary, RestorePreview, VerifyResult }
+export interface BackupStatus {
+  settings: BackupSettings
+  directory: string
+  backups: BackupSummary[]
+  nextRun: string | null
+  lastScheduledRun: { at: string; status?: string; summary?: string } | null
+  included: string[]
+  excluded: string[]
+}
 export type { RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
 export type { BudgetStatus, EvaluatedDashboard, McpServerCheck, ModelCall, ModelUsageTotal, SignInCheck, UpdateRecordInput }
 
@@ -142,6 +153,12 @@ export const api = {
   usedRules: (ids:number[]) => request<{versions:HarnessVersion[]}>('harness/versions?ids='+ids.join()),
   previewRules: (model:string,draft:Record<string,string>,task?:string) =>
     post<{prompt:string}>('harness/preview',{model,draft,...(task==='local_private'?{onDevice:true}:{task})}),
+  backup: () => request<BackupStatus>('backup'),
+  createBackup: () => post<{backup:BackupSummary}>('backup'),
+  saveBackupSettings: (patch:Partial<BackupSettings>) => request<BackupStatus>('backup/settings','PATCH',patch),
+  verifyBackup: (id:string) => post<{result:VerifyResult}>('backup/verify',{id}),
+  previewRestore: (id:string) => post<{preview:RestorePreview}>('backup/restore/preview',{id}),
+  restoreBackup: (id:string) => post<{result:{restored:string;safetyBackup:string}}>('backup/restore',{id,confirm:true}),
   storage: () => request<StorageAudit>('storage'),
   planCleanup: (olderThanDays:number) => post<CleanupPlan>('storage/clean',{olderThanDays}),
   /** Removes what the plan showed. solumd removes nothing when that has changed. */
