@@ -369,8 +369,7 @@ export interface SolumSettings {
     /** Off pauses every job. Each one can still be run by hand. */
     enabled: boolean;
     /** Such as Asia/Seoul. Empty means the zone of this computer. */
-    timeZone: string; singleOwnerEnforcement: boolean; nightlyMaintenanceHour: number;
-    runRetrievalEval: boolean; runAnswerEval: boolean;
+    timeZone: string;
   };
   privacy: {
     gateStrictness: GateStrictness; flagSuspiciousDirectives: boolean; auditAllDecisions: boolean;
