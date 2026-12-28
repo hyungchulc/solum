@@ -6,7 +6,7 @@ import path from "node:path";
 import {
   assertExecutionAllowed, detectAvailableModels, evaluateExecutionGate, generateAssistantReply,
   generateGrokBotMcpConfig, getDefaultAgentServices, getDefaultChannelAdapters, getSettings, MemoryHub,
-  migrateRepriseExport, moveOldSettings, OneDb, RepriseCaptureController, resetSettings, SchedulerEngine, SETTINGS_SECTIONS,
+  migrateRepriseExport, ModelError, moveOldSettings, OneDb, RepriseCaptureController, resetSettings, SchedulerEngine, SETTINGS_SECTIONS,
   settingsToExclusionRules, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, updateSettings,
   type ExclusionRules, type ExecutionGateRequest, type MemorySystemKind, type ProtectedActionType, type SettingsPatch,
   type UpdateRecordInput,
@@ -125,6 +125,8 @@ interface RouteCall {
   params: string[];
   query: Input;
   body: Input;
+  /** Aborts when the client goes away. */
+  signal: AbortSignal;
 }
 
 type Handler = (call: RouteCall) => unknown;
@@ -284,20 +286,20 @@ async function attachmentSnippets(ctx: SolumContext, ids: string[]): Promise<str
   }));
 }
 
-async function chat({ ctx, body }: RouteCall) {
+async function chat({ ctx, body, signal }: RouteCall) {
   const message = reqString(body, "message");
   const attached = await attachmentSnippets(ctx, optStrings(body, "attachmentIds") ?? []);
   const hits = await ctx.memoryHub.search(message, { limit: 5 });
   const contextSnippets = [...attached, ...hits.map((hit) => hit.excerpt).filter(Boolean)];
   const records = ctx.db.listRecords();
   const total = (type: string) => records.filter((record) => record.type === type).length;
-  const { reply, modelUsed, generatedDashboard } = await generateAssistantReply({
+  const { reply, modelUsed, usage, generatedDashboard } = await generateAssistantReply({
     message,
     modelId: optString(body, "modelId") || getSettings(ctx.db).models.defaultProvider,
     contextSnippets,
     recordStats: { total: records.length, tasks: total("task"), projects: total("project"), events: total("event") },
-  });
-  if (!generatedDashboard) return { reply, modelUsed, contextSnippets };
+  }, { signal });
+  if (!generatedDashboard) return { reply, modelUsed, usage, contextSnippets };
   const saved = ctx.db.createDashboard(generatedDashboard);
   return {
     reply, modelUsed, contextSnippets,
@@ -536,6 +538,7 @@ async function readBody(req: http.IncomingMessage): Promise<string> {
 
 function errorStatus(error: unknown): number {
   if (error instanceof HttpError) return error.status;
+  if (error instanceof ModelError) return 502;
   if (error instanceof InputError || error instanceof TypeError || error instanceof RangeError) return 400;
   if (!(error instanceof Error)) return 500;
   if ((error as NodeJS.ErrnoException).code === "ENOENT") return 404;
@@ -624,8 +627,10 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   }
   // Empty parameters mean "no filter", as sent by cleared form fields.
   const query = Object.fromEntries([...url.searchParams].filter(([, value]) => value !== ""));
+  const gone = new AbortController();
+  res.on("close", () => gone.abort());
   await ctx.followSettings();
-  send(res, 200, await match.handler({ ctx, params, query, body }));
+  send(res, 200, await match.handler({ ctx, params, query, body, signal: gone.signal }));
 }
 
 export function createSolumServer(ctx: SolumContext): http.Server {
