@@ -1,0 +1,112 @@
+import type { DensityMode, SolumSettings } from '../../../packages/core/src/types'
+import { useSyncExternalStore } from 'react'
+
+export const themeModes = ['system', 'light', 'dark'] as const
+export type ThemeMode = typeof themeModes[number]
+export type ResolvedTheme = Exclude<ThemeMode, 'system'>
+export const accentColors = ['blue', 'purple', 'pink', 'orange', 'green', 'graphite'] as const
+export type AccentColor = typeof accentColors[number]
+export const themeStorageKeys = { mode: 'solum.theme', accent: 'solum.accent', density: 'solum.density', reducedMotion: 'solum.reducedMotion' } as const
+export const colorSchemeQuery = '(prefers-color-scheme: dark)'
+export const accentMetadata = {
+  blue: { label: 'Blue', light: '#2563EB', dark: '#4D8BFF', contrast: '#FFFFFF', darkContrast: '#FFFFFF' },
+  purple: { label: 'Purple', light: '#7C3AED', dark: '#A78BFA', contrast: '#FFFFFF', darkContrast: '#161124' },
+  pink: { label: 'Pink', light: '#D93860', dark: '#F47296', contrast: '#FFFFFF', darkContrast: '#240911' },
+  orange: { label: 'Orange', light: '#C96A2B', dark: '#E08A4B', contrast: '#FFFFFF', darkContrast: '#1E1107' },
+  green: { label: 'Green', light: '#1F8A4C', dark: '#4ADE80', contrast: '#FFFFFF', darkContrast: '#062111' },
+  graphite: { label: 'Graphite', light: '#1A1918', dark: '#EDEDEF', contrast: '#FFFFFF', darkContrast: '#141416' },
+} as const
+export const appearanceTokens = {
+  light: {
+    'bg-canvas': '#FAF9F6', 'bg-elevated': '#FFFFFF',
+    'surface-sidebar': 'rgba(243, 242, 237, 0.90)', 'surface-toolbar': 'rgba(250, 249, 246, 0.86)',
+    'surface-inspector': 'rgba(247, 246, 242, 0.92)', 'label-primary': '#1A1918',
+    'label-secondary': 'rgba(26, 25, 24, 0.62)', 'label-tertiary': 'rgba(26, 25, 24, 0.42)',
+    separator: 'rgba(26, 25, 24, 0.08)', 'fill-subtle': 'rgba(26, 25, 24, 0.045)',
+    success: '#1F8A4C', warning: '#C47A12', destructive: '#C93B3B',
+  },
+  dark: {
+    'bg-canvas': '#18181A', 'bg-elevated': '#202023',
+    'surface-sidebar': 'rgba(19, 19, 20, 0.92)', 'surface-toolbar': 'rgba(24, 24, 26, 0.86)',
+    'surface-inspector': 'rgba(21, 21, 23, 0.94)', 'label-primary': '#EDEDEF',
+    'label-secondary': 'rgba(237, 237, 239, 0.60)', 'label-tertiary': 'rgba(237, 237, 239, 0.38)',
+    separator: 'rgba(255, 255, 255, 0.08)', 'fill-subtle': 'rgba(255, 255, 255, 0.05)',
+    success: '#34C759', warning: '#E5A024', destructive: '#E5534B',
+  },
+} as const
+
+export const isThemeMode = (value: unknown): value is ThemeMode => themeModes.includes(value as ThemeMode)
+export const isAccentColor = (value: unknown): value is AccentColor => accentColors.includes(value as AccentColor)
+export const resolveTheme = (mode: ThemeMode, prefersDark: boolean): ResolvedTheme => mode === 'system' ? prefersDark ? 'dark' : 'light' : mode
+export function resolveTokens(theme: ResolvedTheme, accent: AccentColor) {
+  const color = accentMetadata[accent]
+  return { ...appearanceTokens[theme], accent: color[theme],
+    'accent-hover': `color-mix(in srgb, ${color[theme]}, ${theme === 'dark' ? 'white' : 'black'} 12%)`,
+    'accent-soft': `color-mix(in srgb, ${color[theme]} 12%, transparent)`,
+    'accent-contrast': theme === 'dark' ? color.darkContrast : color.contrast }
+}
+
+export interface ThemeState { mode: ThemeMode; accent: AccentColor; resolved: ResolvedTheme; density: DensityMode; reducedMotion: boolean }
+// Dependencies are injectable so persistence and OS changes can be tested without a browser.
+export interface ThemeEnvironment {
+  storage: Pick<Storage, 'getItem' | 'setItem'>
+  root: Pick<HTMLElement, 'setAttribute'>
+  media: Pick<MediaQueryList, 'matches' | 'addEventListener' | 'removeEventListener'>
+  events?: Pick<Window, 'addEventListener' | 'removeEventListener'>
+}
+const densityOf = (value: unknown): DensityMode => value === 'compact' || value === 'spacious' ? value : 'comfortable'
+export function createThemeController({ storage, root, media, events }: ThemeEnvironment) {
+  const read = (key: string) => { try { return storage.getItem(key) } catch { return null } }
+  const write = (key: string, value: string) => { try { storage.setItem(key, value) } catch { /* In-memory appearance still works. */ } }
+  const savedMode = read(themeStorageKeys.mode), savedAccent = read(themeStorageKeys.accent)
+  let state: ThemeState = { mode: isThemeMode(savedMode) ? savedMode : 'system', accent: isAccentColor(savedAccent) ? savedAccent : 'blue', resolved: 'light', density: densityOf(read(themeStorageKeys.density)), reducedMotion: read(themeStorageKeys.reducedMotion) === 'true' }
+  const listeners = new Set<() => void>()
+  const apply = () => {
+    state = { ...state, resolved: resolveTheme(state.mode, media.matches) }
+    root.setAttribute('data-theme', state.resolved)
+    root.setAttribute('data-accent', state.accent)
+    root.setAttribute('data-density', state.density)
+    root.setAttribute('data-reduced-motion', String(state.reducedMotion))
+    listeners.forEach(listener => listener())
+  }
+  const onSystemChange = () => { if (state.mode === 'system') apply() }
+  const onStorage = (event: StorageEvent) => {
+    if (Object.values(themeStorageKeys).includes(event.key as typeof themeStorageKeys[keyof typeof themeStorageKeys]) || event.key === null) {
+      const mode = read(themeStorageKeys.mode), accent = read(themeStorageKeys.accent)
+      state = { ...state, mode: isThemeMode(mode) ? mode : 'system', accent: isAccentColor(accent) ? accent : 'blue', density: densityOf(read(themeStorageKeys.density)), reducedMotion: read(themeStorageKeys.reducedMotion) === 'true' }
+      apply()
+    }
+  }
+  media.addEventListener('change', onSystemChange)
+  events?.addEventListener('storage', onStorage)
+  apply()
+  return {
+    getSnapshot: () => state,
+    subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener) } },
+    setMode(mode: ThemeMode) { if (!isThemeMode(mode)) return; state = { ...state, mode }; write(themeStorageKeys.mode, mode); apply() },
+    setAccent(accent: AccentColor) { if (!isAccentColor(accent)) return; state = { ...state, accent }; write(themeStorageKeys.accent, accent); apply() },
+    setDensity(density: DensityMode) { state = { ...state, density: densityOf(density) }; write(themeStorageKeys.density, state.density); apply() },
+    setReducedMotion(reducedMotion: boolean) { state = { ...state, reducedMotion }; write(themeStorageKeys.reducedMotion, String(reducedMotion)); apply() },
+    syncFromSettings(appearance: SolumSettings['appearance']) {
+      state = { ...state, mode: appearance.theme, accent: appearance.accent, density: appearance.density, reducedMotion: appearance.reducedMotion }
+      write(themeStorageKeys.mode, state.mode); write(themeStorageKeys.accent, state.accent)
+      write(themeStorageKeys.density, state.density); write(themeStorageKeys.reducedMotion, String(state.reducedMotion)); apply()
+    },
+    dispose() { media.removeEventListener('change', onSystemChange); events?.removeEventListener('storage', onStorage); listeners.clear() },
+  }
+}
+let controller: ReturnType<typeof createThemeController> | undefined
+export function initializeTheme() {
+  if (!controller) {
+    // Access to localStorage itself can throw in restricted webviews.
+    let storage: ThemeEnvironment['storage']
+    try { storage = window.localStorage } catch { storage = { getItem: () => null, setItem: () => {} } }
+    controller = createThemeController({ storage, root: document.documentElement, media: window.matchMedia(colorSchemeQuery), events: window })
+  }
+  return controller
+}
+export function useTheme() {
+  const theme = initializeTheme()
+  const state = useSyncExternalStore(theme.subscribe, theme.getSnapshot)
+  return { ...state, setMode: theme.setMode, setAccent: theme.setAccent, setDensity: theme.setDensity, setReducedMotion: theme.setReducedMotion, syncFromSettings: theme.syncFromSettings }
+}

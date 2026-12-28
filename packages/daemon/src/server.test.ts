@@ -50,7 +50,7 @@ describe("server basics", () => {
     expect(await ok("GET", "/health")).toEqual({ ok: true, workspaceDir, version: "0.1.0" });
     const data = await ok("GET", "/api/bootstrap");
     expect(Object.keys(data).sort()).toEqual([
-      "activeMemorySystem", "agentServices", "audit", "channels", "dashboards", "databaseRights", "evaluatedDashboards",
+      "activeMemorySystem", "agentServices", "audit", "budget", "channels", "dashboards", "databaseRights", "evaluatedDashboards",
       "exclusionRules", "grokBotMcpConfig", "jobs", "memoryProposals", "memoryStatuses", "models", "nextRuns",
       "overlaps", "records", "repriseStatus", "runs", "schedulerTimeZone", "settings", "workspaceDir",
     ]);
@@ -196,6 +196,14 @@ describe("records, uploads and dashboards", () => {
   it("says why a model could not answer instead of answering with another", async () => {
     const { status, data } = await call("POST", "/api/chat", { message: "Hello", modelId: "no-such-model" });
     expect([status, data.error]).toEqual([502, 'Solum cannot run the model "no-such-model".']);
+  });
+
+  it("follows the default of the workspace at the moment of a message that names no model", async () => {
+    await ok("PATCH", "/api/settings", { models: { defaultProvider: "no-such-model" } });
+    expect((await call("POST", "/api/chat", { message: "Hello" })).status).toBe(502);
+    expect((await ok("POST", "/api/chat", { message: "Hello", modelId: "solum-local" })).modelUsed).toBe("solum-local");
+    await ok("PATCH", "/api/settings", { models: { defaultProvider: "solum-local" } });
+    expect((await ok("POST", "/api/chat", { message: "Hello" })).modelUsed).toBe("solum-local");
   });
 });
 

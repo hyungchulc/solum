@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { ArrowUpFromLine, ExternalLink, Monitor, Plug, Send } from 'lucide-react'
 import { api, type Bootstrap, type RepriseMigrationReport } from '../api'
-import { CopyText, Toggle, useAction, type ViewProps } from './ui'
+import { CopyText, Disclosure, EmptyState, StatusPill, Toggle, useAction, type ViewProps } from './ui'
 
 function GrokConfig({config}:{config:Bootstrap['grokBotMcpConfig']}) {
   const [bridge,setBridge] = useState(false)
@@ -23,9 +23,9 @@ function GrokConfig({config}:{config:Bootstrap['grokBotMcpConfig']}) {
     </>}
     <p className="muted">{bridge?'Forwarded MCP URL on the VM':'Local MCP URL'}</p>
     <CopyText text={url}/>
-    <details><summary className="mb-2 text-[13px] font-medium">MCP client configuration</summary>
+    <Disclosure title="MCP Connection Config">
       <CopyText text={JSON.stringify(client,null,2)}/>
-    </details>
+    </Disclosure>
   </div>
 }
 
@@ -47,11 +47,49 @@ export function ConnectionsView({data,refresh}:ViewProps) {
   }
 
   return <>
-    <header className="topbar"><h1>Connections</h1></header>
     <div className="page">
+      <section className="space-y-3">
+        <h2>Installed Models</h2>
+        <div className="card divide-y">
+          {data.models.map(model=><article key={model.id} className="flex items-center gap-4 py-3 first:pt-0 last:pb-0">
+            <div className="icon-well !size-8 !mb-0"><Monitor/></div>
+            <div className="min-w-0 flex-1"><h3>{model.name}</h3><p className="muted mt-1">{model.note}</p></div>
+            <StatusPill tone={model.available?'success':'neutral'}>{model.available?'Available':'Unavailable'}</StatusPill>
+          </article>)}
+          {!data.models.length&&<EmptyState icon={<Monitor/>} title="No models detected" description="Open Setup to review your model configuration."/>}
+        </div>
+      </section>
+      <section className="space-y-3">
+        <h2>Messaging Channels</h2>
+        <div className="grid md:grid-cols-2 gap-4">
+          {channels.map(channel=><article className="card space-y-2" key={channel.id}>
+            <div className="flex items-center gap-2 flex-wrap">
+              <Send className="text-accent"/><h3>{channel.name}</h3>
+              <span className="ml-auto"><StatusPill tone={channel.enabled?'success':'neutral'}>{channel.configured?channel.enabled?'Enabled':'Disabled':'Not configured'}</StatusPill></span>
+            </div>
+            <a className="inline-flex items-center gap-1 text-accent hover:underline" href={channel.docsUrl} target="_blank" rel="noreferrer">{channel.protocol}<ExternalLink/></a>
+            <p>{channel.statusNote}</p>
+            <Disclosure title="Configuration details"><p className="muted">Required fields · {channel.requiredConfig.join(', ')}</p></Disclosure>
+          </article>)}
+        </div>
+      </section>
+      <section className="space-y-3">
+        <h2>External Agents</h2>
+        <div className="grid md:grid-cols-2 gap-4 items-start">
+          {agentServices.map(service=><article className="card space-y-3" key={service.id}>
+            <div className="flex items-center gap-2 flex-wrap">
+              <Plug className="text-accent"/><h3>{service.name}</h3>
+              {service.id==='pickle' && service.provenanceRequired && <span className="chip good">Provenance-Gated</span>}
+              <span className="ml-auto"><StatusPill tone={service.connected?'success':'neutral'}>{service.connected?'Connected':'Disconnected'}</StatusPill></span>
+            </div>
+            <p>{service.description}</p>
+            {service.id==='grok-bot' ? <GrokConfig config={grokBotMcpConfig}/> : <p className="muted">{service.configHint}</p>}
+          </article>)}
+        </div>
+      </section>
       <section className="card space-y-4">
         <div className="flex gap-2 items-center flex-wrap">
-          <Monitor className="text-teal-700"/><h2>Reprise Absorption</h2>
+          <Monitor className="text-accent"/><h2>Reprise Import</h2>
           <span className="ml-auto">Capture</span>
           <Toggle checked={repriseStatus.enabled} label="Reprise capture" disabled={!!busy}
             onChange={enabled=>run('capture',()=>api.capture(enabled))}/>
@@ -67,38 +105,10 @@ export function ConnectionsView({data,refresh}:ViewProps) {
           <span className="muted">Adds a sample capture to One DB and active memory, subject to exclusions.</span>
         </div>
         {error && <p role="alert">{error}</p>}
-        {report && <div role="status" className="rounded-lg p-3 bg-stone-50">
-          {report.scanned} scanned · {report.imported} imported · {report.updated??0} updated · {report.filteredByExcludeApps} excluded · {report.indexedInMemory} indexed in memory
+        {report && <div role="status" className="rounded-lg p-3 bg-canvas">
+          {report.scanned} scanned · {report.imported} imported · {report.updated??0} updated · {report.filteredByExcludeApps} excluded{report.tooOld?' · '+report.tooOld+' too old':''} · {report.indexedInMemory} indexed in memory
           {report.errors.map((message,i)=><p role="alert" key={i}>{message}</p>)}
         </div>}
-      </section>
-      <section className="space-y-3">
-        <h2>Agent Services</h2>
-        <div className="grid md:grid-cols-2 gap-4 items-start">
-          {agentServices.map(service=><article className="card space-y-3" key={service.id}>
-            <div className="flex items-center gap-2 flex-wrap">
-              <Plug className="text-teal-700"/><h3>{service.name}</h3>
-              {service.id==='pickle' && service.provenanceRequired && <span className="chip good">Provenance-Gated</span>}
-              <span className={'chip ml-auto '+(service.connected?'good':'')}>{service.connected?'Connected':'Disconnected'}</span>
-            </div>
-            <p>{service.description}</p>
-            {service.id==='grok-bot' ? <GrokConfig config={grokBotMcpConfig}/> : <p className="muted">{service.configHint}</p>}
-          </article>)}
-        </div>
-      </section>
-      <section className="space-y-3">
-        <h2>Channel Adapters</h2>
-        <div className="grid md:grid-cols-2 gap-4">
-          {channels.map(channel=><article className="card space-y-2" key={channel.id}>
-            <div className="flex items-center gap-2 flex-wrap">
-              <Send className="text-teal-700"/><h3>{channel.name}</h3>
-              <span className={'chip ml-auto '+(channel.enabled?'good':'')}>{channel.configured?channel.enabled?'Enabled':'Disabled':'Not configured'}</span>
-            </div>
-            <a className="inline-flex items-center gap-1 text-teal-800 hover:underline" href={channel.docsUrl} target="_blank" rel="noreferrer">{channel.protocol}<ExternalLink/></a>
-            <p>{channel.statusNote}</p>
-            <p className="muted">Required fields · {channel.requiredConfig.join(', ')}</p>
-          </article>)}
-        </div>
       </section>
     </div>
   </>

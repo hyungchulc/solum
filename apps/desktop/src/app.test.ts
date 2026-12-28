@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 
 describe("@solum/desktop build contract", () => {
@@ -7,3 +8,512 @@ describe("@solum/desktop build contract", () => {
     expect(routes).toContain("/api/upload");
   });
 });
+
+import { readFileSync, readdirSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { createElement as h } from 'react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, vi } from 'vitest'
+import {
+  accentColors, accentMetadata, appearanceTokens, colorSchemeQuery, createThemeController,
+  initializeTheme, isAccentColor, isThemeMode, resolveTheme, resolveTokens, themeModes, themeStorageKeys,
+} from './theme'
+import { Disclosure, EmptyState, Mark, MetricWidget, SegmentedControl, StatusDot, StatusPill, colors, dateOf, dayKey, errorMessage, shortDate, statuses } from './components/ui'
+import { api, type Bootstrap, type OneDbRecord } from './api'
+import App from './App'
+import { DEFAULT_SOLUM_SETTINGS, mergeSettings } from '../../../packages/core/src/settings/settings'
+import { HomeView } from './components/HomeView'
+import { OneDbView } from './components/OneDbView'
+import { MemoryView } from './components/MemoryView'
+import { SchedulerView } from './components/SchedulerView'
+import { ConnectionsView } from './components/ConnectionsView'
+import { SecurityView } from './components/SecurityView'
+import { OnboardingModal } from './components/OnboardingModal'
+
+const sourceDir = dirname(fileURLToPath(import.meta.url))
+const source = (name: string) => readFileSync(resolve(sourceDir, name), 'utf8')
+const css = source('./index.css')
+
+function themeHarness(saved: Record<string, string> = {}, dark = false) {
+  const values = new Map(Object.entries(saved))
+  const media = Object.assign(new EventTarget(), { matches: dark })
+  const events = new EventTarget()
+  const root = document.createElement('html')
+  const storage = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => { values.set(key, value) } }
+  const controller = createThemeController({ root, media: media as unknown as MediaQueryList, storage, events: events as unknown as Window })
+  return { controller, root, values, events, system(value: boolean) { media.matches = value; media.dispatchEvent(new Event('change')) } }
+}
+
+describe('appearance preferences', () => {
+  it('defaults to the system appearance and blue without writing a preference', () => {
+    const env = themeHarness({}, true)
+    expect(env.controller.getSnapshot()).toEqual({ mode: 'system', resolved: 'dark', accent: 'blue', density: 'comfortable', reducedMotion: false })
+    expect(env.root.dataset).toMatchObject({ theme: 'dark', accent: 'blue', density: 'comfortable', reducedMotion: 'false' })
+    expect(env.values.size).toBe(0)
+    env.controller.dispose()
+  })
+
+  it.each(themeModes)('restores and persists the %s mode', mode => {
+    const env = themeHarness({ 'solum.theme': mode, 'solum.accent': 'purple' }, true)
+    expect(env.controller.getSnapshot().resolved).toBe(mode === 'light' ? 'light' : 'dark')
+    expect(env.root.dataset.accent).toBe('purple')
+    env.controller.setMode(mode)
+    expect(env.values.get(themeStorageKeys.mode)).toBe(mode)
+    env.controller.dispose()
+  })
+
+  it.each(accentColors)('persists and applies the %s accent', accent => {
+    const env = themeHarness()
+    env.controller.setAccent(accent)
+    expect(env.root.dataset.accent).toBe(accent)
+    expect(env.values.get(themeStorageKeys.accent)).toBe(accent)
+    const restored = themeHarness(Object.fromEntries(env.values))
+    expect(restored.controller.getSnapshot().accent).toBe(accent)
+    env.controller.dispose(); restored.controller.dispose()
+  })
+
+  it('tracks OS changes only in system mode and resolves immediately when returning to system', () => {
+    const env = themeHarness()
+    env.system(true)
+    expect(env.root.dataset.theme).toBe('dark')
+    env.controller.setMode('light'); env.system(false); env.system(true)
+    expect(env.root.dataset.theme).toBe('light')
+    env.controller.setMode('system')
+    expect(env.root.dataset.theme).toBe('dark')
+    env.controller.dispose()
+  })
+
+  it('falls back on corrupt saved values and rejects invalid setters', () => {
+    const env = themeHarness({ 'solum.theme': 'sepia', 'solum.accent': 'red' })
+    expect(env.controller.getSnapshot()).toEqual({ mode: 'system', resolved: 'light', accent: 'blue', density: 'comfortable', reducedMotion: false })
+    env.controller.setMode('invalid' as never); env.controller.setAccent('invalid' as never)
+    expect(env.root.dataset).toMatchObject({ theme: 'light', accent: 'blue' })
+    expect(isThemeMode(null)).toBe(false); expect(isAccentColor('constructor')).toBe(false)
+    env.controller.dispose()
+  })
+
+  it('keeps appearance usable if storage is blocked', () => {
+    const root = document.createElement('html')
+    const controller = createThemeController({ root,
+      media: Object.assign(new EventTarget(), { matches: false }) as unknown as MediaQueryList,
+      storage: { getItem() { throw new Error('blocked') }, setItem() { throw new Error('full') } },
+    })
+    expect(() => { controller.setMode('dark'); controller.setAccent('green') }).not.toThrow()
+    expect(root.dataset).toMatchObject({ theme: 'dark', accent: 'green' })
+    controller.dispose()
+  })
+
+  it('syncs storage changes and clears from another window', () => {
+    const env = themeHarness()
+    env.values.set('solum.theme', 'dark'); env.values.set('solum.accent', 'pink')
+    env.events.dispatchEvent(new StorageEvent('storage', { key: 'solum.accent' }))
+    expect(env.root.dataset).toMatchObject({ theme: 'dark', accent: 'pink' })
+    env.values.clear(); env.events.dispatchEvent(new StorageEvent('storage', { key: null }))
+    expect(env.root.dataset).toMatchObject({ theme: 'light', accent: 'blue' })
+    env.controller.dispose()
+  })
+
+  it('notifies subscribers and releases OS and storage listeners on disposal', () => {
+    const env = themeHarness()
+    const listener = vi.fn(), unsubscribe = env.controller.subscribe(listener)
+    env.system(true)
+    expect(listener).toHaveBeenCalledTimes(1)
+    unsubscribe(); env.controller.setAccent('orange')
+    expect(listener).toHaveBeenCalledTimes(1)
+    env.controller.dispose(); env.system(false)
+    expect(env.root.dataset.theme).toBe('dark')
+  })
+
+  it.each([false, true])('resolves each mode with OS dark=%s', dark => {
+    expect(resolveTheme('system', dark)).toBe(dark ? 'dark' : 'light')
+    expect(resolveTheme('light', dark)).toBe('light')
+    expect(resolveTheme('dark', dark)).toBe('dark')
+    expect(colorSchemeQuery).toBe('(prefers-color-scheme: dark)')
+  })
+})
+
+describe('HIG design contracts', () => {
+  it.each(['light', 'dark'] as const)('matches the %s semantic CSS tokens to exported metadata', appearance => {
+    const block = css.match(new RegExp('\\[data-theme="' + appearance + '"\\] \\{([^}]+)\\}'))![1]
+    for (const [key, value] of Object.entries(appearanceTokens[appearance])) {
+      expect(block, key).toContain('--' + key + ': ' + value + ';')
+    }
+    for (const accent of accentColors) {
+      const tokens = resolveTokens(appearance, accent)
+      expect(tokens.accent).toBe(accentMetadata[accent][appearance])
+      expect(css).toContain('--accent: ' + tokens.accent + '; --accent-contrast: ' + tokens['accent-contrast'])
+      expect(tokens['accent-hover']).toContain('12%')
+      expect(tokens['accent-soft']).toContain(tokens.accent + ' 12%')
+    }
+  })
+
+  it('uses SF typography, tabular figures, native pane geometry, vibrancy, focus rings and reduced motion', () => {
+    expect(css).toContain('font-family: "Inter Variable"')
+    expect(css).toContain('font-family: "Pretendard Variable"')
+    expect(css).toContain('"SF Pro Text"')
+    expect(css).toContain('--type-largeTitle: 600 28px/34px')
+    expect(css).toContain('font-variant-numeric: tabular-nums')
+    expect(css).toContain('--sidebar-width: 224px')
+    expect(css).toContain('--inspector-width: 292px')
+    expect(css).toContain('--toolbar-height: 48px')
+    expect(css).toContain('blur(24px) saturate(180%)')
+    expect(css).toContain('--motion-duration: 160ms')
+    expect(css).toContain(':focus-visible')
+    expect(css).toContain('@media (prefers-reduced-motion: reduce)')
+    expect(css).toContain('transition: none !important; animation: none !important')
+    expect(css).toContain('[hidden] { display: none !important; }')
+  })
+
+  it('keeps all component colors semantic and removes light-only document styling', () => {
+    for (const name of readdirSync(resolve(sourceDir, 'components')).filter(name => name.endsWith('.tsx'))) {
+      expect(source('./components/' + name), name).not.toMatch(/#[0-9a-f]{3,8}\b|(?:bg|text)-(?:white|black|stone|teal|rose|amber)(?:\b|-)|Georgia|Times New Roman/i)
+    }
+    expect(source('../index.html')).not.toMatch(/class=".*(?:bg-|text-)/)
+    expect(css).not.toMatch(/Georgia|Times New Roman/)
+    expect(Object.keys(colors)).toEqual(Object.keys(statuses))
+    expect(Object.values(colors).every(value => value.startsWith('var(--'))).toBe(true)
+  })
+
+  it('integrates native traffic lights in the Tauri window', () => {
+    const config = JSON.parse(source('../src-tauri/tauri.conf.json'))
+    expect(config.app.windows[0]).toMatchObject({ label: 'main', titleBarStyle: 'Overlay', hiddenTitle: true })
+    expect(source('./App.tsx')).toContain('data-tauri-drag-region')
+    expect(source('./App.tsx')).toContain('pt-9')
+  })
+})
+
+const record: OneDbRecord = { id: 'task-1', type: 'task', title: 'Plan the launch', body: 'Review the checklist', status: 'todo', priority: 'medium', tags: ['launch'], properties: {}, provenance: 'user_direct', attachments: [], createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-01T10:00:00Z' }
+const fixture = (): Bootstrap => ({
+  settings: structuredClone(DEFAULT_SOLUM_SETTINGS),
+  budget: { limitUsd: 0, spentUsd: 0, callsWithoutCost: 0, since: '2026-12-01T00:00:00Z', resetsAt: '2027-01-01T00:00:00Z', warning: false, usedUp: false },
+  databaseRights: 'private', nextRuns: {}, schedulerTimeZone: 'UTC',
+  workspaceDir: '/tmp/solum-test', models: [{ id: 'solum-local', name: 'Solum Local', kind: 'builtin', available: true, note: 'Local model' }],
+  records: [{ ...record }], dashboards: [], evaluatedDashboards: [], activeMemorySystem: 'memory-forest',
+  memoryStatuses: [
+    { kind: 'memory-forest', rootDir: '/memory/forest', fileCount: 12, pendingProposals: 0, currentRevision: 'revision-1' },
+    { kind: 'llm-wiki', rootDir: '/memory/wiki', fileCount: 3, pendingProposals: 0, currentRevision: 'revision-2' },
+  ], memoryProposals: [],
+  jobs: [{ id: 'brief', name: 'Daily brief', type: 'brief', schedule: '0 9 * * *', owner: 'solum_daemon', enabled: true, description: 'Start the day' }], runs: [], overlaps: [], channels: [],
+  agentServices: [{ id: 'grok-bot', name: 'Grok Bot', kind: 'mcp-client', connected: false, enabled: true, provenanceRequired: true, description: 'External assistant', configHint: 'Connect MCP' }],
+  grokBotMcpConfig: { mcpServers: { solum: { type: 'http', url: 'http://127.0.0.1:47821/mcp' } } },
+  exclusionRules: { excludeApps: ['Diary'], excludeNotifications: { apps: [], keywords: [] } },
+  repriseStatus: { enabled: false, capturing: false, stage: 'staged', platform: 'linux', platformSupported: false, nativeBackendAvailable: false, requiredPermissions: [], note: 'Capture is staged', config: { enabled: false, captureScreen: true, captureAudio: false, intervalSeconds: 10 } }, audit: [],
+})
+const refresh = vi.fn(async () => {})
+beforeEach(() => {
+  vi.clearAllMocks()
+  let savedSettings = structuredClone(DEFAULT_SOLUM_SETTINGS)
+  vi.spyOn(api, 'updateSettings').mockImplementation(async patch => { savedSettings=mergeSettings(savedSettings,patch); return {settings:savedSettings} })
+  window.matchMedia = vi.fn(() => Object.assign(new EventTarget(), { matches: false, media: colorSchemeQuery })) as unknown as typeof window.matchMedia
+  HTMLDialogElement.prototype.showModal = function () { this.open = true }
+  HTMLDialogElement.prototype.close = function () { this.open = false }
+  localStorage.clear()
+  act(() => { initializeTheme().setMode('system'); initializeTheme().setAccent('blue') })
+})
+afterEach(() => { cleanup(); vi.restoreAllMocks() })
+
+describe('reusable HIG controls', () => {
+  it('keeps technical disclosures closed by default and allows opening', () => {
+    render(h(Disclosure, { title: 'Diagnostic details', children: 'Private plumbing' }))
+    const details = screen.getByText('Diagnostic details').closest('details')!
+    expect(details.open).toBe(false)
+    fireEvent.click(screen.getByText('Diagnostic details'))
+    expect(details.open).toBe(true)
+  })
+
+  it('supports arrow-key segmented selection with roving focus', () => {
+    const onChange = vi.fn()
+    render(h(SegmentedControl, { label: 'View', value: 'table', options: [{ value: 'table', label: 'Table' }, { value: 'board', label: 'Board' }], onChange }))
+    const first = screen.getByRole('radio', { name: 'Table' })
+    expect(first.tabIndex).toBe(0)
+    fireEvent.keyDown(first, { key: 'ArrowRight' })
+    expect(onChange).toHaveBeenCalledWith('board')
+    expect(document.activeElement).toBe(screen.getByRole('radio', { name: 'Board' }))
+  })
+
+  it('renders accessible metrics, empty state actions, status text, and the accent mark', () => {
+    const action = vi.fn()
+    render(h('div', {}, h(MetricWidget, { label: 'Active jobs', value: 24, tone: 'success', hint: 'Ready' }),
+      h(EmptyState, { title: 'No records', description: 'Add your first idea.', action: h('button', { onClick: action }, 'Create') }),
+      h(StatusDot, { label: 'Connected', tone: 'success' }), h(StatusPill, { children: 'Pending', tone: 'warning' }), h(Mark)))
+    expect(screen.getByText('24').className).toBe('metric-value')
+    expect(screen.getByRole('img', { name: 'Connected' })).toBeTruthy()
+    expect(screen.getByText('Pending')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+    expect(action).toHaveBeenCalledOnce()
+    expect(document.querySelector('.app-mark path')?.getAttribute('fill')).toBe('currentColor')
+  })
+
+  it('preserves date and error helpers', () => {
+    expect(dayKey(dateOf('2026-12-28'))).toBe('2026-12-28')
+    expect(shortDate('2026-12-28')).toBe('Dec 28')
+    expect(errorMessage(new Error('offline'))).toBe('offline')
+    expect(errorMessage('offline')).toBe('offline')
+  })
+})
+
+describe('desktop workflow preservation', () => {
+  it('navigates the six views, persists appearance, and toggles panes with physical macOS shortcuts', async () => {
+    vi.spyOn(api, 'bootstrap').mockResolvedValue(fixture())
+    render(h(App))
+    await screen.findByRole('heading', { name: 'Home' })
+    const sidebar = document.getElementById('workspace-sidebar')!
+    fireEvent.keyDown(window, { code: 'KeyS', key: 'ß', metaKey: true, altKey: true })
+    expect(sidebar.hidden).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle sidebar' }))
+    expect(sidebar.hidden).toBe(false)
+    const inspector = document.getElementById('workspace-inspector')!
+    const wasHidden = inspector.hidden
+    fireEvent.keyDown(window, { code: 'KeyI', key: 'ˆ', metaKey: true, altKey: true })
+    expect(inspector.hidden).toBe(!wasHidden)
+    fireEvent.click(screen.getByRole('radio', { name: 'Dark' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Purple accent' }))
+    expect(document.documentElement.dataset).toMatchObject({ theme: 'dark', accent: 'purple' })
+    expect(localStorage.getItem('solum.theme')).toBe('dark')
+    expect(localStorage.getItem('solum.accent')).toBe('purple')
+    for (const page of ['One DB', 'Memory', 'Scheduler', 'Connections', 'Security', 'Home']) {
+      fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: page }))
+      expect(await screen.findByRole('heading', { name: page })).toBeTruthy()
+    }
+  })
+
+  it('keeps the chat draft across navigation and restores a failed message', async () => {
+    vi.spyOn(api, 'bootstrap').mockResolvedValue(fixture())
+    const chat = vi.spyOn(api, 'chat').mockRejectedValue(new Error('Model offline'))
+    render(h(App)); await screen.findByRole('heading', { name: 'Home' })
+    fireEvent.change(screen.getByRole('textbox', { name: 'Message Solum' }), { target: { value: 'Remember this idea' } })
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Memory' }))
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Home' }))
+    expect((screen.getByRole('textbox', { name: 'Message Solum' }) as HTMLTextAreaElement).value).toBe('Remember this idea')
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
+    await screen.findByRole('alert')
+    expect(chat).toHaveBeenCalledWith('Remember this idea', undefined, [])
+    expect((screen.getByRole('textbox', { name: 'Message Solum' }) as HTMLTextAreaElement).value).toBe('Remember this idea')
+  })
+
+  it('sends chat and renders a generated dashboard in the Inspector', async () => {
+    const inspector = document.createElement('aside'); document.body.append(inspector)
+    const openInspector = vi.fn()
+    const board = { dashboard: { id: 'board-1', title: 'Launch', description: '', widgets: [], createdAt: '', updatedAt: '' }, widgets: [], evaluatedAt: '' }
+    vi.spyOn(api, 'chat').mockResolvedValue({ reply: 'Here is your dashboard', modelUsed: 'solum-local', contextSnippets: ['source note'], evaluatedDashboard: board })
+    render(h(HomeView, { data: fixture(), refresh, visible: true, picked: '', defaultModel: 'solum-local', selectModel: vi.fn(), inspector, openInspector }))
+    fireEvent.click(screen.getByRole('button', { name: 'Build a live dashboard' }))
+    await screen.findByText('Here is your dashboard')
+    expect(within(inspector).getByRole('combobox', { name: 'Live dashboard' })).toBeTruthy()
+    expect(openInspector).toHaveBeenCalledOnce()
+    expect(screen.getByText('Context (1)').closest('details')?.open).toBe(false)
+    inspector.remove()
+  })
+
+  it('uploads dropped files through the unchanged upload API and includes attachments in chat', async () => {
+    const upload = vi.spyOn(api, 'upload').mockResolvedValue({ attachment: { id: 'file-1', name: 'notes.txt', kind: 'file', mimeType: 'text/plain', sizeBytes: 5, relativePath: 'files/notes.txt', uploadedAt: '' } })
+    const chat = vi.spyOn(api, 'chat').mockResolvedValue({ reply: 'Noted', modelUsed: 'solum-local', contextSnippets: [] })
+    const { container } = render(h(HomeView, { data: fixture(), refresh, visible: true, picked: '', defaultModel: 'solum-local', selectModel: vi.fn() }))
+    const file = new File(['hello'], 'notes.txt', { type: 'text/plain' })
+    const dataTransfer = { types: ['Files'], files: [file], items: [] }
+    const composer = container.querySelector('.composer')!
+    fireEvent.dragOver(composer, { dataTransfer })
+    expect(composer.getAttribute('data-dragging')).toBe('true')
+    fireEvent.drop(composer, { dataTransfer })
+    await screen.findByRole('button', { name: 'Remove notes.txt' })
+    expect(upload).toHaveBeenCalledWith(expect.objectContaining({ name: 'notes.txt', contentBase64: 'aGVsbG8=' }), undefined)
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Read this' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }))
+    await waitFor(() => expect(chat).toHaveBeenCalledWith('Read this', undefined, ['file-1']))
+  })
+
+  it('filters records and opens a working edit sheet', async () => {
+    const update = vi.spyOn(api, 'update').mockResolvedValue({ record })
+    render(h(OneDbView, { data: fixture(), refresh }))
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search records' }), { target: { value: 'missing' } })
+    expect(screen.getByText('No matching records')).toBeTruthy()
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'launch' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Plan the launch' }))
+    expect(screen.getByRole('dialog', { name: 'Edit record' })).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Launch review' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() => expect(update).toHaveBeenCalledWith('task-1', expect.objectContaining({ title: 'Launch review' })))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    for (const mode of ['Board', 'Calendar', 'Dashboard', 'Table']) {
+      fireEvent.click(screen.getByRole('radio', { name: mode }))
+      expect(screen.getByRole('radio', { name: mode }).getAttribute('aria-checked')).toBe('true')
+    }
+  })
+
+  it('switches memory and keeps folder paths and provenance closed', async () => {
+    const switchMemory = vi.spyOn(api, 'switchMemory').mockResolvedValue({ active: 'llm-wiki', status: fixture().memoryStatuses[1] })
+    render(h(MemoryView, { data: fixture(), refresh }))
+    expect(screen.getByText('/memory/forest').closest('details')?.open).toBe(false)
+    fireEvent.click(screen.getByRole('radio', { name: 'LLM Wiki' }))
+    await waitFor(() => expect(switchMemory).toHaveBeenCalledWith('llm-wiki'))
+    expect(screen.getByText('All caught up')).toBeTruthy()
+  })
+
+  it('runs and toggles jobs while keeping logs closed', async () => {
+    const run = vi.spyOn(api, 'run').mockResolvedValue({ job: fixture().jobs[0], run: {} as never })
+    const toggle = vi.spyOn(api, 'toggleJob').mockResolvedValue({ job: fixture().jobs[0] })
+    render(h(SchedulerView, { data: fixture(), refresh }))
+    expect(screen.getByText('Recent run logs').closest('details')?.open).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Run Now' }))
+    await waitFor(() => expect(run).toHaveBeenCalledWith('brief'))
+    await waitFor(() => expect((screen.getByRole('switch') as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(screen.getByRole('switch'))
+    await waitFor(() => expect(toggle).toHaveBeenCalledWith('brief', false))
+  })
+
+  it('groups connections and keeps MCP configuration collapsed', () => {
+    render(h(ConnectionsView, { data: fixture(), refresh }))
+    for (const name of ['Installed Models', 'Messaging Channels', 'External Agents', 'Reprise Import']) expect(screen.getByRole('heading', { name })).toBeTruthy()
+    expect(screen.getByText('MCP Connection Config').closest('details')?.open).toBe(false)
+  })
+
+  it('keeps the security test and exclusion editor functional with a closed audit log', async () => {
+    const testGate = vi.spyOn(api, 'testGate').mockResolvedValue({ allowed: false, reason: 'Untrusted source', provenance: 'web', action: 'send_message', target: 'team-chat', checkedAt: '' })
+    const save = vi.spyOn(api, 'saveRules').mockResolvedValue({ exclusionRules: fixture().exclusionRules })
+    render(h(SecurityView, { data: fixture(), refresh }))
+    expect(screen.getByText('Security Audit Log').closest('details')?.open).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Test Gate' }))
+    await screen.findByText('Blocked')
+    expect(testGate).toHaveBeenCalledWith({ action: 'send_message', target: 'team-chat', provenance: 'web' })
+    fireEvent.change(screen.getByLabelText('App name or bundle ID'), { target: { value: 'Journal' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save exclusions' }))
+    await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ excludeApps: ['Diary', 'Journal'] })))
+  })
+
+  it('completes all onboarding steps and saves the chosen default model and exclusions', async () => {
+    const save = vi.spyOn(api, 'saveRules').mockResolvedValue({ exclusionRules: fixture().exclusionRules })
+    const settings = vi.spyOn(api, 'updateSettings').mockResolvedValue({ settings: fixture().settings })
+    const close = vi.fn()
+    render(h(OnboardingModal, { data: fixture(), refresh, defaultModel: 'other', close }))
+    expect(screen.getByRole('dialog', { name: 'Setup Wizard' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    expect(screen.getByText('Detected Models')).toBeTruthy()
+    fireEvent.click(screen.getByRole('radio', { name: /Solum Local/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Finish setup' }))
+    await waitFor(() => expect(close).toHaveBeenCalledOnce())
+    expect(save).toHaveBeenCalledWith(fixture().exclusionRules)
+    expect(settings).toHaveBeenCalledExactlyOnceWith({ models: { routingMode: 'manual', defaultProvider: 'solum-local' } })
+  })
+})
+
+
+describe('redesign regression cases', () => {
+  it('retries a bootstrap failure without losing the recovery control', async () => {
+    vi.spyOn(api, 'bootstrap').mockRejectedValueOnce(new Error('Daemon offline')).mockResolvedValue(fixture())
+    render(h(App))
+    await screen.findByText('Couldn’t load your workspace')
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByRole('heading', { name: 'Home' })).toBeTruthy()
+  })
+
+  it('retains the selected dashboard when Home is hidden and shown', () => {
+    const data = fixture()
+    data.evaluatedDashboards = ['First', 'Second'].map((title, i) => ({ dashboard: { id: String(i), title, description: '', widgets: [], createdAt: '', updatedAt: '' }, widgets: [], evaluatedAt: '' }))
+    const inspector = document.createElement('aside'); document.body.append(inspector)
+    const props = { data, refresh, visible: true, picked: '', defaultModel: 'solum-local', selectModel: vi.fn(), inspector }
+    const { rerender } = render(h(HomeView, props))
+    fireEvent.change(within(inspector).getByRole('combobox'), { target: { value: '1' } })
+    rerender(h(HomeView, { ...props, visible: false }))
+    rerender(h(HomeView, props))
+    expect((within(inspector).getByRole('combobox') as HTMLSelectElement).value).toBe('1')
+    inspector.remove()
+  })
+
+  it('requires a record destination for the upload bar and uploads to that record', async () => {
+    const upload = vi.spyOn(api, 'upload').mockResolvedValue({ attachment: { id: 'file-1', name: 'notes.txt', kind: 'file', mimeType: 'text/plain', sizeBytes: 5, relativePath: 'files/notes.txt', uploadedAt: '' } })
+    const { container } = render(h(OneDbView, { data: fixture(), refresh }))
+    expect((screen.getByLabelText('Upload files to One DB') as HTMLInputElement).disabled).toBe(true)
+    const file = new File(['hello'], 'notes.txt', { type: 'text/plain' })
+    fireEvent.drop(container.querySelector('.upload-bar')!, { dataTransfer: { types: ['Files'], items: [], files: [file] } })
+    expect(upload).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByLabelText('Upload destination record'), { target: { value: 'task-1' } })
+    expect((screen.getByLabelText('Upload files to One DB') as HTMLInputElement).disabled).toBe(false)
+    fireEvent.drop(container.querySelector('.upload-bar')!, { dataTransfer: { types: ['Files'], items: [], files: [file] } })
+    await waitFor(() => expect(upload).toHaveBeenCalledWith(expect.objectContaining({ name: 'notes.txt' }), 'task-1'))
+    await waitFor(() => expect(refresh).toHaveBeenCalled())
+  })
+
+  it('preserves nested folder uploads and their manifest', async () => {
+    const upload = vi.spyOn(api, 'upload').mockImplementation(async input => ({ attachment: { ...input, id: input.name, sizeBytes: 5, relativePath: 'files/' + input.name, uploadedAt: '' } }))
+    const { container } = render(h(HomeView, { data: fixture(), refresh, visible: true, picked: '', defaultModel: 'solum-local', selectModel: vi.fn() }))
+    const file = new File(['hello'], 'notes.txt', { type: 'text/plain' })
+    const child = { isFile: true, isDirectory: false, name: 'notes.txt', fullPath: '/project/sub/notes.txt', file: (done: (file: File) => void) => done(file) }
+    const directory = (name: string, fullPath: string, children: unknown[]) => ({ isFile: false, isDirectory: true, name, fullPath, createReader() { let read = false; return { readEntries(done: (entries: unknown[]) => void) { done(read ? [] : children); read = true } } } })
+    const root = directory('project', '/project', [directory('sub', '/project/sub', [child])])
+    fireEvent.drop(container.querySelector('.composer')!, { dataTransfer: { types: ['Files'], items: [{ webkitGetAsEntry: () => root }], files: [] } })
+    await screen.findByRole('button', { name: 'Remove project' })
+    expect(upload).toHaveBeenCalledTimes(2)
+    const manifest = upload.mock.calls[1][0]
+    expect(manifest.kind).toBe('folder')
+    expect(JSON.parse(atob(manifest.contentBase64))).toEqual([{ path: 'sub/notes.txt', id: 'notes.txt' }])
+  })
+
+  it('preserves approval actions and disables stale memory proposals', async () => {
+    const data = fixture()
+    const proposal = { id: 'proposal-1', system: 'memory-forest' as const, path: '02-ltm/launch.md', layer: 'ltm' as const, content: 'Launch notes', mode: 'append' as const, baseRevision: 'revision-1', authorModel: 'Solum Local', provenance: 'agent_service' as const, evidenceRefs: ['note-1'], status: 'pending' as const, createdAt: '2026-12-01T10:00:00Z' }
+    data.memoryProposals = [proposal]
+    const commit = vi.spyOn(api, 'commit').mockResolvedValue({ revisionId: 'revision-2', path: proposal.path })
+    const reject = vi.spyOn(api, 'reject').mockResolvedValue({ proposal: { ...proposal, status: 'rejected' } })
+    const { rerender } = render(h(MemoryView, { data, refresh }))
+    // What the user approves stays in view: the whole path, whether it overwrites, and who sent it.
+    expect(screen.getByRole('heading', { name: '02-ltm/launch.md' }).closest('details')).toBeNull()
+    const origin = screen.getByText(/Adds to the page · agent_service · Solum Local/)
+    expect(origin.closest('details')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Approve & Commit' }))
+    await waitFor(() => expect(commit).toHaveBeenCalledWith('proposal-1'))
+    await screen.findByRole('status')
+    // Another page has changed since. That does not make this proposal stale.
+    rerender(h(MemoryView, { data: { ...data, memoryProposals: [{ ...proposal, mode: 'replace', baseRevision: 'old' }] }, refresh }))
+    expect((screen.getByRole('button', { name: 'Approve & Commit' }) as HTMLButtonElement).disabled).toBe(false)
+    expect(screen.getByText(/Replaces the page/)).toBeTruthy()
+    rerender(h(MemoryView, { data: { ...data, memoryProposals: [{ ...proposal, stale: true }] }, refresh }))
+    expect((screen.getByRole('button', { name: 'Approve & Commit' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Reject' }))
+    await waitFor(() => expect(reject).toHaveBeenCalledWith('proposal-1'))
+  })
+
+  it('moves through the memory systems with the arrow keys without switching', async () => {
+    const data = fixture()
+    data.memoryStatuses.push({ kind: 'custom:notes', rootDir: '/notes', fileCount: 0, pendingProposals: 0, currentRevision: '', problem: 'It could not be loaded.' })
+    const switchMemory = vi.spyOn(api, 'switchMemory').mockResolvedValue({ active: 'custom:notes', status: data.memoryStatuses[2] })
+    render(h(MemoryView, { data, refresh }))
+    expect(screen.getByRole('alert').textContent).toContain('It could not be loaded.')
+    fireEvent.keyDown(screen.getByRole('radio', { name: 'Memory Forest' }), { key: 'End' })
+    const plugin = screen.getByRole('radio', { name: 'notes' })
+    expect(document.activeElement).toBe(plugin)
+    expect(switchMemory).not.toHaveBeenCalled()
+    fireEvent.click(plugin)
+    await waitFor(() => expect(switchMemory).toHaveBeenCalledWith('custom:notes'))
+  })
+
+  it('shows a failed job, an overlap and a pause without opening anything', () => {
+    const data = fixture()
+    data.settings.scheduler.enabled = false
+    data.jobs = [{ ...data.jobs[0], lastStatus: 'error', lastSummary: 'The folder is away.' }, { ...data.jobs[0], id: 'eval', name: 'Eval', schedule: '@memory-change' }]
+    data.overlaps = [{ schedule: '0 9 * * *', jobIds: ['brief', 'eval'] }]
+    render(h(SchedulerView, { data, refresh }))
+    for (const text of ['Last run failed. The folder is away.', /Schedule overlap at/, /scheduler is paused/, 'When memory changes']) {
+      expect(screen.getByText(text).closest('details')).toBeNull()
+    }
+    expect(screen.getByRole('img', { name: 'Last run failed' })).toBeTruthy()
+  })
+
+  it('warns when the drive does not keep the database private', () => {
+    const { rerender } = render(h(SecurityView, { data: fixture(), refresh }))
+    expect(screen.queryByRole('alert')).toBeNull()
+    rerender(h(SecurityView, { data: { ...fixture(), databaseRights: 'shared' }, refresh }))
+    expect(screen.getByRole('alert').textContent).toContain('Other accounts')
+    rerender(h(SecurityView, { data: { ...fixture(), databaseRights: 'unknown' }, refresh }))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByText(/^Unverified: /)).toBeTruthy()
+  })
+
+  it('keeps externally owned and disabled scheduler jobs from running', () => {
+    const data = fixture()
+    data.jobs = [{ ...data.jobs[0], enabled: false }, { ...data.jobs[0], id: 'external', name: 'External job', owner: 'external_mcp' }]
+    render(h(SchedulerView, { data, refresh }))
+    expect(screen.getAllByRole('button', { name: 'Run Now' }).every(button => (button as HTMLButtonElement).disabled)).toBe(true)
+  })
+})

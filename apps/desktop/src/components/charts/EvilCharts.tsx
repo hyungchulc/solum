@@ -1,0 +1,79 @@
+/**
+ * Adapted from EvilCharts (MIT), Copyright (c) 2026 Gurbinder.
+ * https://github.com/legions-developer/evilcharts
+ * Dotted/hatched area and duotone bar patterns simplified for Solum's semantic tokens.
+ * See EvilCharts.LICENSE for the license and original component paths.
+ */
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { Area, AreaChart, Bar, BarChart, CartesianGrid, Tooltip, XAxis, YAxis } from 'recharts'
+import type { ModelUsageTotal } from '../../api'
+import { formatDate, formatNumber, useI18n } from '../../i18n'
+
+function ChartFrame({ label, children }: { label: string; children: (width: number) => ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [width, setWidth] = useState(640)
+  useEffect(() => {
+    const element = ref.current!
+    const update = (size: number) => { if (size > 0) setWidth(Math.max(120, Math.round(size))) }
+    update(element.getBoundingClientRect().width)
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(entries => update(entries[0]?.contentRect.width ?? 0))
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+  return <div className="evil-chart" ref={ref} role="group" aria-label={label}>{children(width)}</div>
+}
+
+function ChartTooltip({ label, rows }: { label: ReactNode; rows: { name: string; value: number }[] }) {
+  const { locale } = useI18n()
+  return <div className="usage-chart-tooltip"><strong>{label}</strong>{rows.map(row => <div key={row.name}><span>{row.name}</span><b>{formatNumber(locale, row.value)}</b></div>)}</div>
+}
+
+export function UsageTrendAreaChart({ data, metric = 'tokens' }: { data: { date: string; tokens: number; requests: number }[]; metric?: 'tokens' | 'requests' }) {
+  const id = useId().replace(/:/g, '')
+  const { t, locale } = useI18n()
+  const label = t(metric === 'tokens' ? 'Tokens' : 'Requests')
+  return <ChartFrame label={t('Daily usage over time')}>{width => <AreaChart width={width} height={240} data={data} margin={{ top: 16, right: 12, bottom: 0, left: 0 }}>
+    <defs>
+      <linearGradient id={`${id}-fade`} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="var(--accent)" stopOpacity={0.28}/><stop offset="100%" stopColor="var(--accent)" stopOpacity={0.02}/></linearGradient>
+      <pattern id={`${id}-dots`} width="6" height="6" patternUnits="userSpaceOnUse"><circle cx="4" cy="4" r="0.6" fill="var(--accent)" fillOpacity={0.5}/></pattern>
+    </defs>
+    <CartesianGrid vertical={false} stroke="var(--border-subtle)" strokeDasharray="3 5"/>
+    <XAxis dataKey="date" tickLine={false} axisLine={false} minTickGap={36} tick={{ fill: 'var(--label-tertiary)', fontSize: 11 }} tickFormatter={value => formatDate(locale, value + 'T00:00:00')}/>
+    <YAxis width={50} tickLine={false} axisLine={false} allowDecimals={false} tick={{ fill: 'var(--label-tertiary)', fontSize: 11 }}/>
+    <Tooltip cursor={{ stroke: 'var(--accent)', strokeDasharray: '3 3' }} content={({ active, payload, label: date }) => active && payload?.length ? <ChartTooltip label={formatDate(locale, String(date) + 'T00:00:00')} rows={[{ name: label, value: Number(payload[0].value) }]}/> : null}/>
+    <Area type="monotone" dataKey={metric} name={label} stroke="var(--accent)" strokeWidth={2} fill={`url(#${id}-fade)`} isAnimationActive={false}/>
+    <Area type="monotone" dataKey={metric} name={label} stroke="none" fill={`url(#${id}-dots)`} tooltipType="none" isAnimationActive={false}/>
+  </AreaChart>}</ChartFrame>
+}
+
+export function ModelBreakdownBarChart({ totals }: { totals: (ModelUsageTotal & { name: string })[] }) {
+  const id = useId().replace(/:/g, '')
+  const { t } = useI18n()
+  return <ChartFrame label={t('Usage by model')}>{width => <BarChart width={width} height={248} data={totals} margin={{ top: 16, right: 12, bottom: 8, left: 0 }}>
+    <defs><linearGradient id={`${id}-duotone`} x1="0" y1="0" x2="1" y2="0"><stop offset="50%" stopColor="var(--accent)" stopOpacity={0.45}/><stop offset="50%" stopColor="var(--accent)"/></linearGradient></defs>
+    <CartesianGrid vertical={false} stroke="var(--border-subtle)" strokeDasharray="3 5"/>
+    <XAxis dataKey="name" interval={0} height={36} tickLine={false} axisLine={false} padding={{ left: 6, right: 6 }} tick={(props: { x?: string | number; y?: string | number; payload?: { value?: string | number } }) => {
+      const parts = String(props.payload?.value ?? '').split(' ')
+      return <g transform={`translate(${Number(props.x ?? 0)},${Number(props.y ?? 0) + 10})`}>
+        <text textAnchor="middle" fill="var(--label-secondary)" fontSize={10.5}>
+          {parts.map((part, index) => <tspan key={index} x={0} dy={index === 0 ? 0 : 12}>{part}</tspan>)}
+        </text>
+      </g>
+    }}/>
+    <YAxis width={50} tickLine={false} axisLine={false} allowDecimals={false} tick={{ fill: 'var(--label-tertiary)', fontSize: 11 }}/>
+    <Tooltip cursor={{ fill: 'var(--border-subtle)' }} content={({ active, payload, label }) => active && payload?.length ? <ChartTooltip label={String(label)} rows={payload.map(p => ({ name: String(p.name), value: Number(p.value) }))}/> : null}/>
+    <Bar dataKey="inputTokens" name={t('Input tokens')} stackId="tokens" fill={`url(#${id}-duotone)`} maxBarSize={40} isAnimationActive={false}/>
+    <Bar dataKey="outputTokens" name={t('Output tokens')} stackId="tokens" fill="var(--label-secondary)" radius={[5, 5, 0, 0]} maxBarSize={40} isAnimationActive={false}/>
+  </BarChart>}</ChartFrame>
+}
+
+export function BudgetGauge({ percent, label, warning = false }: { percent: number; label: string; warning?: boolean }) {
+  const safe = Math.max(0, Math.min(100, percent))
+  const color = percent >= 100 ? 'var(--status-destructive)' : warning ? 'var(--status-warning)' : 'var(--accent)'
+  return <svg className="quota-radial" width="56" height="56" viewBox="0 0 56 56" role="img" aria-label={`${label}: ${Math.round(percent)}%`}>
+    <circle cx="28" cy="28" r="22" fill="none" stroke="var(--border-subtle)" strokeWidth="5"/>
+    <circle cx="28" cy="28" r="22" fill="none" stroke={color} strokeWidth="5" pathLength="100" strokeDasharray={`${safe} 100`} strokeLinecap={safe ? 'round' : 'butt'} transform="rotate(-90 28 28)"/>
+    <text x="28" y="32" textAnchor="middle" fill="var(--label-primary)" fontSize="11">{Math.round(percent)}%</text>
+  </svg>
+}
