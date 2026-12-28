@@ -101,3 +101,20 @@ it('does not show an empty list before the first answer, or without one',async()
   get.mockResolvedValue({notices:[],unchecked:[]}); rerender(<NoticeCenter fresh={2} popups memory="llm-wiki" go={go}/>); await settle()
   expect(panel()).toBe('NoticesNothing needs you.')
 })
+
+
+it('localizes only verified canonical scheduler notice labels, keeping custom names and summaries',async()=>{
+  const canonical={...failed('canonical'),job:{id:'nightly_maintenance',type:'nightly_maintenance' as const,name:'Nightly Memory Maintenance'},summary:'Synthetic summary stays English'}
+  const sameTextCustom={...failed('custom'),job:{...canonical.job,id:'custom'}}
+  const renamed={...failed('renamed'),job:{...canonical.job,name:'My personal routine'}}
+  vi.spyOn(api,'notices').mockResolvedValue({notices:[canonical,sameTextCustom,renamed],unchecked:[]})
+  act(()=>initializeI18n().setPreference('ko'))
+  render(<NoticeCenter fresh={1} popups memory="memory-forest" go={go}/>); await settle()
+  fireEvent.click(screen.getByRole('button',{name:'알림, 새 알림 3개'}))
+  expect(screen.getByText('야간 메모리 정리 실패')).toBeTruthy()
+  expect(screen.getByText('Nightly Memory Maintenance 실패')).toBeTruthy()
+  expect(screen.getByText('My personal routine 실패')).toBeTruthy()
+  expect(screen.getByText('Synthetic summary stays English')).toBeTruthy()
+  act(()=>initializeI18n().setPreference('en'))
+  expect(screen.getAllByText('Nightly Memory Maintenance failed')).toHaveLength(2)
+})

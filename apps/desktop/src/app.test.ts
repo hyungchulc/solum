@@ -28,6 +28,8 @@ import { HomeView } from './components/HomeView'
 import { OneDbView } from './components/OneDbView'
 import { MemoryView } from './components/MemoryView'
 import { SchedulerView } from './components/SchedulerView'
+import { initializeI18n } from './i18n'
+
 import { ConnectionsView } from './components/ConnectionsView'
 import { SecurityView } from './components/SecurityView'
 import { OnboardingModal } from './components/OnboardingModal'
@@ -701,5 +703,47 @@ describe('redesign regression cases', () => {
     data.jobs = [{ ...data.jobs[0], enabled: false }, { ...data.jobs[0], id: 'external', name: 'External job', owner: 'external_mcp' }]
     render(h(SchedulerView, { data, refresh }))
     expect(screen.getAllByRole('button', { name: 'Run Now' }).every(button => (button as HTMLButtonElement).disabled)).toBe(true)
+  })
+})
+
+describe('runtime localization', () => {
+  it('translates the actual built-in job label, description, run history and modal on live locale changes without translating custom text', () => {
+    const data = fixture()
+    const builtin = {...data.jobs[0], name:'Daily Workspace Brief',description:'Review recent memory and pending proposals.'}
+    data.jobs = [builtin, {...builtin,id:'custom-brief'}, {...builtin,id:'retrieval_eval',type:'retrieval_eval', name:'My custom eval'}]
+    data.runs = [{id:'run-1',jobId:'brief',jobName:builtin.name,jobType:'brief',owner:'solum_daemon',startedAt:'2026-12-28T12:00:00Z',finishedAt:'2026-12-28T12:00:01Z',status:'ok',summary:'Original run summary',metrics:{}}]
+    act(()=>initializeI18n().setPreference('en'))
+    try {
+      render(h(SchedulerView,{data,refresh}))
+      expect(screen.getAllByText(builtin.name)).toHaveLength(3)
+      fireEvent.click(screen.getAllByRole('button',{name:'Change the schedule of Daily Workspace Brief'})[0])
+      act(()=>initializeI18n().setPreference('ko'))
+      expect(screen.getAllByText('일일 작업 공간 브리핑')).toHaveLength(2)
+      expect(screen.getByText('일일 작업 공간 브리핑 일정')).toBeTruthy()
+      expect(screen.getByText('최근 메모리와 검토 대기 중인 제안을 확인합니다.')).toBeTruthy()
+      expect(screen.getByText(builtin.name)).toBeTruthy()
+      expect(screen.getByText('My custom eval')).toBeTruthy()
+      expect(screen.getByText('Original run summary')).toBeTruthy()
+      expect(data.jobs[0].name).toBe(builtin.name)
+      expect(data.runs[0].jobName).toBe(builtin.name)
+    } finally { act(()=>initializeI18n().setPreference('en')) }
+  })
+
+  it('renders an already-completed memory notice using the current locale and preserves the plugin name', async () => {
+    const data = fixture()
+    const add = vi.spyOn(api,'addMemoryPlugin').mockResolvedValue({kind:'custom:mail',status:{...data.memoryStatuses[0],kind:'custom:mail',name:'My English Notes'}})
+    act(()=>initializeI18n().setPreference('en'))
+    try {
+      render(h(MemoryView,{data,refresh}))
+      fireEvent.change(screen.getByLabelText('Plugin folder'),{target:{value:'/plugins/mail'}})
+      fireEvent.click(screen.getByRole('button',{name:'Add'}))
+      await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Run and add'})))
+      expect(screen.getByRole('status').textContent).toBe('My English Notes is ready. Switch to it when you want to use it.')
+      act(()=>initializeI18n().setPreference('ko'))
+      expect(screen.getByRole('status').textContent).toBe('My English Notes을(를) 사용할 수 있습니다. 쓰려면 전환하세요.')
+      act(()=>initializeI18n().setPreference('en'))
+      expect(screen.getByRole('status').textContent).toBe('My English Notes is ready. Switch to it when you want to use it.')
+      expect(add).toHaveBeenCalledExactlyOnceWith('/plugins/mail',undefined)
+    } finally { act(()=>initializeI18n().setPreference('en')) }
   })
 })
