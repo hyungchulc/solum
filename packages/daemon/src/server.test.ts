@@ -272,6 +272,10 @@ describe("records, uploads and dashboards", () => {
     expect((await ask({}))[0]).toBe(400);
     expect(await ask({ modelId: "solum-local" })).toEqual([502, "Solum Local cannot translate. Choose another model."]);
     expect((await ask({ modelId: "claude", lines: [] }))[0]).toBe(400);
+    const help = async (more: object) => { const { status, data } = await call("POST", "/api/captions/answer", { lines: ["Hello?"], ...more }); return [status, data.error]; };
+    expect((await help({}))[0]).toBe(400);
+    expect(await help({ modelId: "solum-local" })).toEqual([502, "Solum Local cannot answer this. Choose another model."]);
+    expect(await help({ modelId: "claude", lines: ["482913"], before: "Your verification code is" })).toEqual([400, "What was said has words that you have excluded, so nothing was sent."]);
   });
 
   it("keeps a recording as it is made, and plays it", async () => {

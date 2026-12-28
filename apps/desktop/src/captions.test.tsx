@@ -10,16 +10,18 @@ import { speech, type SpeechState } from './speech'
 import { WorkspaceApi } from './workspace'
 
 const models = [{ id: 'auto', name: 'Auto', kind: 'builtin', available: true }, { id: 'claude', name: 'Claude', kind: 'cli', available: true }]
-const api = { translateCaptions: vi.fn(async ({ lines }: { lines: string[] }, _signal: AbortSignal) => ({ translations: lines.map(line => line.toUpperCase()), modelUsed: 'claude' })) }
-const save = vi.fn(async (_: Partial<SolumSettings['appearance']>) => {}), close = vi.fn()
+const api = { translateCaptions: vi.fn(async ({ lines }: { lines: string[] }, _signal: AbortSignal) => ({ translations: lines.map(line => line.toUpperCase()), modelUsed: 'claude' })),
+  answerTurn: vi.fn(async ({ lines }: { lines: string[]; before?: string }, _signal: AbortSignal) => ({ help: { answer: 'About ' + lines.at(-1), modelUsed: 'claude', withheld: [] as number[], rules: [] as number[] } })) }
+const savePause = vi.fn(), save = vi.fn(async (_: Partial<SolumSettings['appearance']>) => {}), close = vi.fn()
 const start = vi.spyOn(speech, 'start'), clear = vi.spyOn(speech, 'clear'), here = vi.spyOn(speech, 'staysHere')
 let state: SpeechState, tell: () => void
 const hear = (next: Partial<SpeechState>) => act(() => { state = { ...state, ...next }; tell() })
 const show = async (look: Partial<SolumSettings['appearance']> = {}) => {
   const data = { workspaceKey: 'key', models, settings: { ...DEFAULT_SOLUM_SETTINGS, appearance: { ...DEFAULT_SOLUM_SETTINGS.appearance, ...look } } } as unknown as Bootstrap
-  const page = render(<WorkspaceApi value={api as unknown as Api}><Captions data={data} defaultModel="claude" save={save} close={close}/></WorkspaceApi>)
+  const view = (asked: number) => <WorkspaceApi value={api as unknown as Api}><Captions data={data} defaultModel="claude" asked={asked} save={save} savePause={savePause} close={close}/></WorkspaceApi>
+  const page = render(view(0))
   await act(async () => {})
-  return page
+  return { ...page, shortcut: (count: number) => page.rerender(view(count)) }
 }
 const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement
 const box = () => screen.getByRole('region', { name: 'Live captions' })
@@ -51,9 +53,9 @@ it('translates only after a press, on this computer unless one chooses otherwise
   const page = await show({ captionTarget: 'ko-KR' })
   hear({ step: 'listening', lines: said('one', 'two', 'three'), interim: 'fo' })
   expect([shown(), api.translateCaptions.mock.calls.length]).toEqual([['two', 'three', 'fo'], 0])
-  screen.getByText('Only a model on this computer gets the captions.')
+  screen.getByText('Only a model on this computer gets what is said.')
   fireEvent.click(screen.getByRole('checkbox', { name: 'Only on this computer' }))
-  screen.getByText('Claude gets every caption while this is on. That can be many requests.')
+  screen.getByText(/^Claude gets every caption while it translates, and what was said last for every answer/)
   fireEvent.click(button('Translate'))
   await waitFor(() => expect(shown()).toEqual(['TWOtwo', 'THREEthree', 'fo']))
   expect(api.translateCaptions.mock.calls[0]![0]).toEqual({ lines: ['two', 'three'], to: 'ko-KR', modelId: 'claude', onDevice: false })
@@ -103,11 +105,64 @@ it('can be moved with the keys and the mouse, but never out of the window', asyn
 })
 
 it('changes its look', async () => {
-  await show(); fireEvent.click(button('Options'))
+  await show()
   fireEvent.change(screen.getByRole('combobox', { name: 'Text size' }), { target: { value: '42' } })
   fireEvent.change(screen.getByRole('combobox', { name: 'Text color' }), { target: { value: 'black' } })
   expect(save.mock.calls).toEqual([[{ captionSize: 42 }], [{ captionColor: 'black' }]])
   const lines = box().querySelector<HTMLElement>('.captions-lines')!
   expect([lines.style.fontSize, lines.dataset.color]).toEqual(['42px', 'black'])
   fireEvent.click(button('Close')); expect(close).toHaveBeenCalled()
+})
+
+it('answers what was said last when it is asked to, and does not send that again', async () => {
+  const page = await show()
+  expect(button('Answer').disabled).toBe(true)
+  hear({ step: 'listening', lines: said('Hello', 'When do we ship?') })
+  expect(api.answerTurn).not.toHaveBeenCalled()
+  fireEvent.click(button('Answer'))
+  const answers = within(await screen.findByRole('region', { name: 'Answers' }))
+  await answers.findByText('About When do we ship?')
+  expect(api.answerTurn.mock.calls[0]![0]).toEqual({ lines: ['Hello', 'When do we ship?'], before: undefined, modelId: 'claude', onDevice: true })
+  expect(button('Answer').disabled).toBe(true)
+  hear({ lines: said('Hello', 'When do we ship?', 'And who tests?') })
+  api.answerTurn.mockResolvedValueOnce({ help: { answer: 'Bob', modelUsed: 'claude', withheld: [0], rules: [] } })
+  // The shortcut asks once each time.
+  page.shortcut(1); page.shortcut(1)
+  await answers.findByText('Bob')
+  expect(api.answerTurn.mock.calls.slice(1).map(([ask]) => ask)).toEqual([{ lines: ['And who tests?'], before: 'When do we ship?', modelId: 'claude', onDevice: true }])
+  answers.getByText('Lines that were not sent because of your excluded words: 1.'); answers.getByText('Earlier answers')
+})
+
+it('looks for answers by itself only while that is on, once for each pause', async () => {
+  await show(); vi.useFakeTimers()
+  try {
+    const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+    hear({ step: 'listening', lines: said('One?') }); await pass(60_000); expect(api.answerTurn).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Look for an answer after every pause' }))
+    await pass(2000); hear({ interim: 'and' }); await pass(60_000); expect(api.answerTurn).not.toHaveBeenCalled()
+    hear({ interim: '', lines: said('One?', 'and two?') }); await pass(2499); expect(api.answerTurn).not.toHaveBeenCalled()
+    await pass(1); expect(api.answerTurn.mock.calls.map(([{ lines }]) => lines)).toEqual([['One?', 'and two?']])
+    await pass(60_000); expect(api.answerTurn).toHaveBeenCalledTimes(1)
+    // A failure turns it off, because every try can cost something.
+    api.answerTurn.mockRejectedValueOnce(new Error('Limit'))
+    hear({ lines: said('One?', 'and two?', 'three?') }); await pass(2500)
+    expect([screen.getByRole('alert').textContent, (screen.getByRole('checkbox', { name: 'Look for an answer after every pause' }) as HTMLInputElement).checked]).toEqual(['Limit', false])
+    hear({ lines: said('One?', 'and two?', 'three?', 'four?') }); await pass(60_000); expect(api.answerTurn).toHaveBeenCalledTimes(2)
+  } finally { vi.useRealTimers() }
+})
+
+it('lets an answer go when somebody else would get it, when it is stopped and when it is closed', async () => {
+  const never = () => new Promise<never>(() => {}), signal = () => api.answerTurn.mock.calls.at(-1)![1]
+  const page = await show(); hear({ step: 'listening', lines: said('One?') })
+  api.answerTurn.mockImplementationOnce(never); fireEvent.click(button('Answer')); screen.getByText('Looking for an answer…')
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Only on this computer' }))
+  expect([signal().aborted, screen.queryByText('Looking for an answer…')]).toEqual([true, null])
+  api.answerTurn.mockImplementationOnce(never); fireEvent.click(button('Answer')); expect(signal().aborted).toBe(false)
+  fireEvent.click(button('Stop')); expect([signal().aborted, button('Answer').disabled]).toEqual([true, false])
+  api.answerTurn.mockImplementationOnce(never); fireEvent.click(button('Answer')); page.unmount(); expect(signal().aborted).toBe(true)
+})
+
+it('saves how long a pause is', async () => {
+  await show(); fireEvent.change(screen.getByRole('combobox', { name: 'Length of a pause' }), { target: { value: '4000' } })
+  expect(savePause).toHaveBeenCalledWith(4000)
 })
