@@ -62,6 +62,37 @@ describe("server basics", () => {
     expect(data.grokBotMcpConfig.mcpServers.solum.url).toBe(`http://127.0.0.1:${ctx.port}/mcp`);
   });
 
+  it("returns a redacted manual doctor report about the running daemon, without creating records or exposing paths", async () => {
+    const bin = path.join(workspaceDir, "fixture-bin"); await mkdir(bin);
+    vi.stubEnv("PATH", bin); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
+    try {
+      const before = ctx.db.listRecords().length;
+      const started = path.join(workspaceDir, "doctor-started");
+      await writeFile(path.join(bin, "codex"), `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(started)}, "x");`, { mode: 0o755 });
+      const asked = { "X-Solum-Request": "1" };
+      expect((await call("GET", "/api/doctor")).status).toBe(403);
+      expect((await call("GET", "/api/doctor", undefined, { Origin: "https://untrusted.example", ...asked })).status).toBe(403);
+      expect(await readFile(started, "utf8").catch(() => "")).toBe("");
+      const response = await call("GET", "/api/doctor?full=true", undefined, asked);
+      expect(response.status).toBe(200);
+      expect(await readFile(started, "utf8")).toBe("x");
+      const report = response.data.report;
+      expect(report.version).toBe(1);
+      expect(report.checks.find((check: {id:string})=>check.id==="port")).toMatchObject({status:"pass",message:"This Solum daemon is responding on the loopback port."});
+      expect(report.checks.find((check: {id:string})=>check.id==="memory.runtime")).toMatchObject({status:"pass"});
+      expect(JSON.stringify(report)).not.toContain(workspaceDir);
+      expect(report).not.toHaveProperty("workspace");
+      expect(ctx.db.listRecords()).toHaveLength(before);
+      expect((await call("GET","/api/doctor",undefined,{Origin:"https://untrusted.example"})).status).toBe(403);
+      await ctx.memoryHub.markUnavailable("memory-forest", "/synthetic-gone");
+      const blockedResponse=await call("GET","/api/doctor",undefined,asked);
+      expect(blockedResponse.status).toBe(200);
+      const blocked=blockedResponse.data.report;
+      expect(blocked.checks.find((check: {id:string})=>check.id==="memory.runtime")).toMatchObject({status:"fail"});
+      expect(JSON.stringify(blocked)).not.toContain("synthetic-gone");
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it("starts a program for a GET only when the request says so itself, and refuses other websites without an Origin", async () => {
     const bin = path.join(workspaceDir, "fixture-bin"), started = path.join(workspaceDir, "started");
     await mkdir(bin);

@@ -102,6 +102,8 @@ The installed Tauri desktop app can optionally show an operating-system notifica
 
 After building, run `node packages/daemon/dist/solum.js doctor` (or `solum doctor` when the daemon package's CLI is installed). It checks Node, workspace access and database file modes, loopback port availability, supported CLI sign-in status, connected memory folder/manifest reachability, scheduler settings and the configured local Ollama inventory. Use `--json` for a versioned machine-readable report; warnings alone exit 0, failures exit 1. Set `SOLUM_WORKSPACE_DIR` or `SOLUM_PORT` to inspect a non-default setup.
 
+When the daemon is running, open Settings → Advanced → **Setup health** and choose **Check setup**. The same redacted diagnostics are returned by `GET /api/doctor` (requires `X-Solum-Request: 1`), with daemon reachability and the current memory adapter registration checked instead of probing a port that is already in use. The panel does not run checks automatically; warnings are not failures. An unreachable daemon can be diagnosed with the offline CLI above.
+
 The report omits paths and user/provider output; `--full` adds the workspace path, so review before sharing. It does not initialize or repair the workspace, change settings, open memory pages, load plugin code, call a model or sign in. It asks installed supported CLIs only for their existing sign-in status (output discarded), and only probes local Ollama model inventory when embeddings are configured. SQLite may maintain its normal temporary sidecars for a read-only connection. A manifest check does not verify plugin runtime health; use Memory settings for that. An occupied port may simply mean Solum is already running.
 
 ## Testing & Verification
