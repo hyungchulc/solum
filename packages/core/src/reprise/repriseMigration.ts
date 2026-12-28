@@ -12,6 +12,8 @@ export interface RepriseMigrationOptions {
   sourcePath: string;
   db: OneDb;
   rules: ExclusionRules;
+  /** Leaves out captures from before this time, which the next cleanup would remove again. */
+  notBefore?: Date;
   /** Identifies the destination memory, so switching adapters does not suppress native refreshes. */
   memoryIndexKey?: string;
   onMemoryIndex?: (entry: {
@@ -273,6 +275,10 @@ async function importItem(
   );
   if (!verdict.allowed) {
     report.filteredByExcludeApps += 1;
+    return;
+  }
+  if (options.notBefore && item.capturedAt && Date.parse(item.capturedAt) < options.notBefore.getTime()) {
+    report.tooOld = (report.tooOld ?? 0) + 1;
     return;
   }
   if (!body && !item.windowTitle) {

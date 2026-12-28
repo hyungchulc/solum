@@ -4,7 +4,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import {
-  answerChat, assertExecutionAllowed, AUTO_MODEL, budgetStatus, detectAvailableModels, embedOnDevice,
+  answerChat, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, detectAvailableModels, embedOnDevice,
   evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices, getDefaultChannelAdapters, getSettings,
   Harness, isPluginKind, MemoryHub, migrateRepriseExport, ModelError, moveOldSettings, OneDb, readManifest,
   RecordSearch, RepriseCaptureController, resetSettings, resolveModels, SchedulerEngine, SETTINGS_SECTIONS,
@@ -76,6 +76,8 @@ export async function createSolumContext(
   try {
     moveOldSettings(db);
     db.seedDemoDataIfEmpty();
+    // Solum may have stopped after deleting a record and before removing its files.
+    db.removeDeletedFiles();
     const memoryHub = new MemoryHub(workspaceDir);
     await memoryHub.init();
     const scheduler = new SchedulerEngine(db);
@@ -333,6 +335,17 @@ function deleteRecord({ ctx, params }: RouteCall) {
   return { deleted: ctx.db.deleteRecord(id) };
 }
 
+/** Without `confirm`, it only says what would be removed. */
+async function cleanStorage({ ctx, body }: RouteCall) {
+  const { olderThanDays } = body;
+  if (typeof olderThanDays !== "number") throw new InputError("olderThanDays must be a number.");
+  const storage = new CaptureStorage(ctx.db);
+  const plan = storage.plan(olderThanDays);
+  if (optBoolean(body, "confirm") !== true) return { removed: false, ...plan };
+  authorizeUserAction(ctx, "delete_record", `${plan.captures} captures older than ${olderThanDays} days`);
+  return { removed: true, ...(await storage.clean(olderThanDays)) };
+}
+
 function decodeBase64(value: unknown): Buffer {
   if (typeof value !== "string") throw new InputError("contentBase64 must be a string.");
   const data = value.replace(/^data:[^,]{0,300};base64,/, "").replace(/\s+/g, "");
@@ -555,11 +568,13 @@ async function migrateReprise({ ctx, body }: RouteCall) {
   ctx.memoryHub.requireReachable();
   const sample = optString(body, "sampleJsonl");
   const adapter = ctx.memoryHub.active;
+  const keepDays = getSettings(ctx.db).advanced.dataRetentionDays;
   const migrate = (sourcePath: string) =>
     migrateRepriseExport({
       sourcePath,
       db: ctx.db,
       rules: exclusionRules(ctx.db),
+      notBefore: keepDays ? new Date(Date.now() - keepDays * 86_400_000) : undefined,
       memoryIndexKey: createHash("sha256").update(adapter.kind + "\0" + adapter.rootDir).digest("hex"),
       onMemoryIndex: async ({ title, content, appName, capturedAt, nativeMoment }) => {
         const heading = title.replace(/\s+/g, " ");
@@ -614,11 +629,16 @@ const ROUTES: Route[] = [
       status: optEnum(query, "status", RECORD_STATUSES),
       tag: optString(query, "tag"),
       search: optString(query, "q"),
+      bookmarked: optEnum(query, "bookmarked", ["true"]) && true,
     }),
   })),
   route("POST", "/api/records", createRecord),
   route("PATCH", "/api/records/:id", updateRecord),
   route("DELETE", "/api/records/:id", deleteRecord),
+  route("PUT", "/api/records/:id/bookmark", ({ ctx, params }) => ({ record: found(ctx.db.setBookmark(params[0]!, true), "Record") })),
+  route("DELETE", "/api/records/:id/bookmark", ({ ctx, params }) => ({ record: found(ctx.db.setBookmark(params[0]!, false), "Record") })),
+  route("GET", "/api/storage", ({ ctx }) => new CaptureStorage(ctx.db).audit()),
+  route("POST", "/api/storage/clean", cleanStorage),
   route("POST", "/api/search", searchRecords),
   route("GET", "/api/searches", ({ ctx }) => ({ searches: new RecordSearch(ctx.db).history() })),
   route("DELETE", "/api/searches", ({ ctx }) => ({ forgotten: new RecordSearch(ctx.db).forget() })),

@@ -204,6 +204,26 @@ describe("runJobNow", () => {
   });
 });
 
+describe("old captures", () => {
+  const capture = (id: string, year: number) => db.createRecord({ id, type: "capture", title: id, provenance: "ocr", startAt: `${year}-01-01T00:00:00Z` });
+
+  it("are removed by the nightly run only when the user has set how long to keep them, also when the memory is away", async () => {
+    capture("old", 2001);
+    capture("marked", 2001);
+    db.setBookmark("marked", true);
+    expect((await engine.runJobNow("nightly_maintenance", hub)).metrics).not.toHaveProperty("capturesRemoved");
+    expect(db.getRecord("old")).not.toBeNull();
+    updateSettings(db, { advanced: { dataRetentionDays: 365 } });
+    await hub.markUnavailable("memory-forest", "/gone");
+    const run = await engine.runJobNow("nightly_maintenance", hub);
+    expect(run).toMatchObject({ status: "error", summary: expect.stringMatching(/cannot be reached.*Removed 1 capture/s) });
+    expect([db.getRecord("old"), db.getRecord("marked")?.id]).toEqual([null, "marked"]);
+    await hub.useFolder("memory-forest", join(dir, "memory-forest"));
+    capture("old", 2001);
+    expect((await engine.runJobNow("nightly_maintenance", hub)).metrics).toMatchObject({ capturesRemoved: 1, capturesKept: 1 });
+  });
+});
+
 describe("runDue", () => {
   const start = new Date(2030, 0, 10, 12, 0);
   const at = (day: number, hour: number, minute = 0) => new Date(2030, 0, day, hour, minute);

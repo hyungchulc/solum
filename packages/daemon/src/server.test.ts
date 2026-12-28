@@ -295,6 +295,30 @@ describe("security and Reprise", () => {
     expect(audit.map((entry: { allowed: boolean }) => entry.allowed)).toEqual([true, false, true, false]);
   });
 
+  it("bookmarks captures, shows what they take and removes old ones only when told to", async () => {
+    const line = (window_title: string, captured_at: string) => JSON.stringify({ app_name: "Notes", window_title, ocr_text: "heron", captured_at });
+    const sampleJsonl = [line("Old", "2001-01-01T00:00:00Z"), line("Kept", "2001-01-02T00:00:00Z")].join("\n");
+    await ok("POST", "/api/reprise/migrate", { sampleJsonl });
+    const { records } = await ok("GET", "/api/records?type=capture");
+    const kept = records.find((record: { title: string }) => record.title.includes("Kept"));
+    expect((await ok("PUT", `/api/records/${kept.id}/bookmark`)).record.bookmarkedAt).toBeTruthy();
+    expect((await ok("GET", "/api/records?bookmarked=true")).records).toHaveLength(1);
+    expect((await call("PUT", "/api/records/none/bookmark")).status).toBe(404);
+    const before = await ok("GET", "/api/storage");
+    expect(before.apps).toContainEqual({ app: "Notes", captures: 2, textBytes: expect.any(Number) });
+
+    const clean = (body: object) => call("POST", "/api/storage/clean", body);
+    expect((await clean({ olderThanDays: 365 })).data).toMatchObject({ removed: false, captures: 1, kept: 1, memoryPages: 1 });
+    expect((await ok("GET", "/api/storage")).captures).toBe(before.captures);
+    for (const body of [{}, { olderThanDays: 0 }, { olderThanDays: "30", confirm: true }]) expect((await clean(body)).status).toBe(400);
+    expect((await clean({ olderThanDays: 365, confirm: true })).data).toMatchObject({ removed: true, captures: 1 });
+    expect((await ok("GET", "/api/storage")).captures).toBe(before.captures - 1);
+
+    // What is too old to keep does not come back with the next import.
+    await ok("PATCH", "/api/settings", { advanced: { dataRetentionDays: 365 } });
+    expect((await ok("POST", "/api/reprise/migrate", { sampleJsonl })).report).toMatchObject({ imported: 0, tooOld: 2 });
+  });
+
   it("imports Reprise samples without storing excluded apps", async () => {
     const rules = { excludeApps: ["Diary"], excludeNotifications: { apps: [], keywords: [] } };
     expect((await ok("PUT", "/api/security/exclusions", rules)).exclusionRules).toEqual(rules);
