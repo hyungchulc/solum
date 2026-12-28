@@ -23,12 +23,14 @@ const timeline = vi.fn(async (place: Parameters<Api['timeline']>[0]) => {
     : place.around === undefined ? [all.length - 200, all.length] : [middle - 100, middle + 100]
   return { frames: all.slice(Math.max(0, from), to), older: from > 0, newer: to < all.length }
 })
-const timelineLines = vi.fn(async (_at: number): Promise<TimelineLines> => ({ lines: [] }))
+const timelineLines = vi.fn(async (_place: Parameters<Api['timelineLines']>[0]): Promise<TimelineLines> => ({ lines: [] }))
 const picture = vi.fn(async () => ({ dataUrl: 'data:image/png;base64,eA==' }))
 const close = vi.fn(), openRecord = vi.fn()
 const strip = () => screen.getByRole('slider')
 const title = () => screen.getByRole('figure').querySelector('.timeline-title')!.textContent
 const key = (name: string, shiftKey = false) => fireEvent.keyDown(strip(), { key: name, shiftKey })
+/** That many captures to the left, at once. */
+const back = (count: number) => fireEvent.wheel(strip(), { deltaY: -136 * count })
 const show = async () => {
   render(<WorkspaceApi value={{ timeline, timelineLines, picture } as unknown as Api}><Timeline shortcut="CommandOrControl+Shift+Space" close={close} openRecord={openRecord}/></WorkspaceApi>)
   await waitFor(() => expect(screen.queryByText('Loading the timeline…')).toBeNull())
@@ -60,13 +62,13 @@ describe('Timeline', () => {
 
   it('loads what comes next before it is reached, and nothing moves by that', async () => {
     await show()
-    for (let i = 0; i < 139; i++) key('ArrowLeft')
+    back(139)
     expect(asked).toEqual(['newest'])
     key('ArrowLeft')
     const before = strip().innerHTML
     await waitFor(() => expect(strip().getAttribute('aria-valuemax')).toBe('399'))
     expect([title(), asked, strip().innerHTML === before]).toEqual(['Window 359', ['newest', 'before c300'], true])
-    for (let i = 0; i < 59; i++) key('ArrowLeft')
+    back(59)
     expect(screen.getByText('1 day without captures')).toBeTruthy()
     // Over a gap it goes on, although it is longer than 30 seconds.
     key('ArrowLeft'); key('ArrowRight'); key('ArrowRight', true); expect(title()).toBe('Window 301')
@@ -128,19 +130,21 @@ describe('Timeline', () => {
     all = all.slice(0, 5)
     const line = (id: string, at: number) => ({ id, at, app: '', text: 'Said ' + id })
     const at = all[4]!.at
-    timelineLines.mockImplementation(async moment => moment === at ? { lines: [line('now', at)], earlier: at - 3_600_000 } : { lines: [line('then', moment)], later: at })
+    timelineLines.mockImplementation(async place => 'at' in place ? { lines: [line('now', place.at)], earlier: { at, id: 'tied' } }
+      : 'until' in place ? { lines: [line(place.until.id, at)], later: { at, id: 'now' } } : { lines: [line(place.from.id + ' again', at)] })
     await show()
     // Nothing is claimed before it is known.
     expect([screen.getByText('Loading what was said…').tagName, screen.queryByText('There is no transcript of this moment.')]).toEqual(['P', null])
     await screen.findByText('Said now')
-    fireEvent.click(screen.getByRole('button', { name: /^Said before, at/ })); await screen.findByText('Said then')
-    expect(screen.queryByText('Said now')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /^Said before, at/ })); await screen.findByText('Said tied')
+    expect([timelineLines.mock.lastCall, screen.queryByText('Said now')]).toEqual([[{ until: { at, id: 'tied' } }], null])
+    fireEvent.click(screen.getByRole('button', { name: /^Said after, at/ })); await screen.findByText('Said now again')
     fireEvent.click(screen.getByRole('button', { name: 'Back to this capture' })); await screen.findByText('Said now')
     // Captures that are only passed by are not asked about.
     timelineLines.mockClear(); timelineLines.mockRejectedValueOnce(new Error('No connection'))
     key('ArrowLeft'); key('ArrowLeft'); key('ArrowLeft')
     expect((await screen.findByRole('alert')).textContent).toContain('What was said could not be loaded. No connection')
-    expect(timelineLines.mock.calls).toEqual([[all[1]!.at]])
+    expect(timelineLines.mock.calls).toEqual([[{ at: all[1]!.at }]])
     timelineLines.mockResolvedValue({ lines: [] })
     fireEvent.click(screen.getByRole('button', { name: 'Retry' })); await screen.findByText('There is no transcript of this moment.')
   })
@@ -149,16 +153,16 @@ describe('Timeline', () => {
     await show()
     const late: { resolve: (part: TimelineWindow) => void; reject: (error: Error) => void }[] = []
     const hold = () => timeline.mockImplementationOnce(() => new Promise((resolve, reject) => { late.push({ resolve, reject }) }))
-    hold(); for (let i = 0; i < 150; i++) key('ArrowLeft')
+    hold(); back(150)
     key('End'); await waitFor(() => expect(title()).toBe('Window 499'))
     await act(async () => late[0]!.reject(new Error('Too late')))
     expect(screen.queryByRole('alert')).toBeNull()
-    hold(); for (let i = 0; i < 150; i++) key('ArrowLeft')
+    hold(); back(150)
     key('End'); await waitFor(() => expect(title()).toBe('Window 499'))
     await act(async () => late[1]!.resolve({ frames: all.slice(100, 300), older: true, newer: true }))
     expect([title(), strip().getAttribute('aria-valuemax')]).toEqual(['Window 499', '199'])
     // The next one is still loaded.
-    for (let i = 0; i < 150; i++) key('ArrowLeft')
+    back(150)
     await waitFor(() => expect(strip().getAttribute('aria-valuemax')).toBe('399'))
   })
 
@@ -169,7 +173,7 @@ describe('Timeline', () => {
     fail = false; fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     await waitFor(() => expect(title()).toBe('Window 499'))
     fail = true
-    for (let i = 0; i < 150; i++) key('ArrowLeft')
+    back(150)
     await screen.findByRole('alert'); key('ArrowLeft'); key('ArrowLeft')
     expect(asked.filter(ask => ask === 'before c300')).toHaveLength(1)
     fail = false; fireEvent.click(screen.getByRole('button', { name: 'Retry' }))

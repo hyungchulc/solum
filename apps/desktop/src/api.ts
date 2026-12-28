@@ -8,7 +8,7 @@ import type {
 import type { CreateRecordInput, UpdateRecordInput, EvaluatedDashboard, SecurityAuditEntry } from '../../../packages/core/src/db/oneDb'
 import type { RecordSearchFilters, RecordSearchHit, SavedSearch } from '../../../packages/core/src/db/recordSearch'
 import type { PurgeResult, RecordChange, RecordField, TrashItem, TrashList } from '../../../packages/core/src/db/recordTrash'
-import type { TimelineLines, TimelineWindow } from '../../../packages/core/src/timeline/timeline'
+import type { LinePlace, TimelineLines, TimelineWindow } from '../../../packages/core/src/timeline/timeline'
 import type { RecordAnswer } from '../../../packages/core/src/models/recordAnswers'
 import type { SavedView } from '../../../packages/core/src/db/savedViews'
 import type { DoctorReport } from '../../../packages/core/src/doctorReport'
@@ -218,8 +218,12 @@ export const api = {
     const query = new URLSearchParams(near ? {[place.before?'before':'after']:new Date(near.at).toISOString(),id:near.id} : place.around===undefined ? {} : {around:new Date(place.around).toISOString()})
     return request<TimelineWindow>('timeline'+(query.size?'?'+query:''))
   },
-  /** What was said around a moment. */
-  timelineLines: (at:number) => request<TimelineLines>('timeline/lines?'+new URLSearchParams({at:new Date(at).toISOString()})),
+  /** What was said around a moment, or on one side of a line. */
+  timelineLines: (place:{at:number}|{until:LinePlace}|{from:LinePlace}) => {
+    const line = 'until' in place ? place.until : 'from' in place ? place.from : undefined
+    const time = new Date(line?.at ?? (place as {at:number}).at).toISOString()
+    return request<TimelineLines>('timeline/lines?'+new URLSearchParams(line ? {['until' in place?'until':'from']:time,id:line.id} : {at:time}))
+  },
   picture: (attachment:string,signal?:AbortSignal) => request<{dataUrl:string}>('attachments/'+id(attachment)+'/image','GET',undefined,signal),
   createView: (name:string,view:SavedView['view']) => post<{view:SavedView}>('views',{name,view}),
   updateView: (key:string,patch:Partial<Omit<SavedView,'id'>>) => request<{view:SavedView}>('views/'+id(key),'PATCH',patch),

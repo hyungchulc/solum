@@ -22,11 +22,14 @@ export interface TimelineLine {
   text: string;
 }
 
-/** What was said around a moment. `earlier` and `later` are when the nearest lines that are not in here were said. */
+/** One line. Many can have the same time, so it takes both to tell where one is. */
+export type LinePlace = Pick<TimelineLine, "at" | "id">;
+
+/** What was said around a moment. `earlier` and `later` are the nearest lines that are not in here. */
 export interface TimelineLines {
   lines: TimelineLine[];
-  earlier?: number;
-  later?: number;
+  earlier?: LinePlace;
+  later?: LinePlace;
 }
 
 /** A part of the history, oldest first. */

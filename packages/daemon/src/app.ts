@@ -15,7 +15,7 @@ import {
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type ChatRequest, type EarlierMessage, type ExclusionRules,
   type ExecutionGateRequest,
   type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type SettingsPatch, type SolumSettings, type SolumText,
-  type UpdateRecordInput,
+  type LinesPlace, type UpdateRecordInput,
 } from "@solum/core";
 import { handleMcpRequest, mcpParseError } from "./mcp.js";
 import { diagnose } from "./doctor.js";
@@ -1049,9 +1049,11 @@ const ROUTES: Route[] = [
       : typeof around === "number" ? { around } : {});
   }),
   route("GET", "/api/timeline/lines", ({ ctx, query }) => {
-    const at = optDate(query, "at");
+    const [at, until, from] = (["at", "until", "from"] as const).map((key) => optDate(query, key)).map((date) => (date === undefined ? undefined : Date.parse(date)));
+    const place = until ?? from;
+    if (place !== undefined) return linesAround(ctx.db, { [until === undefined ? "from" : "until"]: { at: place, id: reqString(query, "id") } } as LinesPlace);
     if (at === undefined) throw new InputError("at is required.");
-    return linesAround(ctx.db, Date.parse(at));
+    return linesAround(ctx.db, { at });
   }),
   route("GET", "/api/searches", ({ ctx }) => ({ searches: new RecordSearch(ctx.db).history() })),
   route("DELETE", "/api/searches", ({ ctx }) => ({ forgotten: new RecordSearch(ctx.db).forget() })),

@@ -267,7 +267,9 @@ describe("records, uploads and dashboards", () => {
     expect(await part("?around=2026-12-01T09:00:02.000Z")).toBe("c0 c1 c2 c3 c4");
     ctx.db.createRecord({ type: "capture", title: "", body: "Hello", startAt: new Date(start).toISOString(), provenance: "ocr", properties: { kind: "transcript" } });
     expect(await ok("GET", "/api/timeline/lines?at=2026-12-01T09:00:10.000Z")).toMatchObject({ lines: [{ at: start, text: "Hello" }] });
-    for (const wrong of ["?around=yesterday", "/lines", "/lines?at=x"]) expect((await call("GET", "/api/timeline" + wrong)).status).toBe(400);
+    expect((await ok("GET", "/api/timeline/lines?until=2026-12-01T09:00:10.000Z&id=x")).lines).toHaveLength(1);
+    expect((await ok("GET", "/api/timeline/lines?from=2026-12-01T09:00:10.000Z&id=x")).lines).toEqual([]);
+    for (const wrong of ["?around=yesterday", "/lines", "/lines?at=x", "/lines?until=2026-12-01T09:00:10.000Z"]) expect((await call("GET", "/api/timeline" + wrong)).status).toBe(400);
   });
 
   it("links records, keeps views with a name, and shows attached pictures only", async () => {

@@ -67,7 +67,8 @@ function FramePicture({ frame, thumbnail, large }: { frame: TimelineFrame; thumb
 function Said({ frame }: { frame: TimelineFrame }) {
   const { t, locale } = useI18n()
   const api = useApi()
-  const [moment, setMoment] = useState(frame.at)
+  /** Where one has gone on to. */
+  const [place, setPlace] = useState<Parameters<typeof api.timelineLines>[0]>()
   const [said, setSaid] = useState<TimelineLines>()
   const [problem, setProblem] = useState<unknown>()
   const [tries, setTries] = useState(0)
@@ -75,20 +76,20 @@ function Said({ frame }: { frame: TimelineFrame }) {
     let live = true
     setSaid(undefined); setProblem(undefined)
     // Not for one that is only passed by.
-    const wait = setTimeout(() => void api.timelineLines(moment).then(found => { if (live) setSaid(found) }).catch(error => { if (live) setProblem(error) }), 120)
+    const wait = setTimeout(() => void api.timelineLines(place ?? { at: frame.at }).then(found => { if (live) setSaid(found) }).catch(error => { if (live) setProblem(error) }), 120)
     return () => { live = false; clearTimeout(wait) }
-  }, [api, moment, tries])
+  }, [api, frame.at, place, tries])
   const time = new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit', second: '2-digit' })
   const full = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' })
-  const when = (at: number) => (localDay(at) === localDay(moment) ? time : full).format(at)
+  const when = (at: number) => (localDay(at) === localDay(frame.at) ? time : full).format(at)
   if (problem) return <p role="alert">{t('What was said could not be loaded.')} {errorMessage(problem)} <button type="button" className="btn" onClick={() => setTries(tries + 1)}>{t('Retry')}</button></p>
   if (!said) return <p className="muted" role="status">{t('Loading what was said…')}</p>
   return <>
-    {said.earlier !== undefined && <button type="button" className="btn" onClick={() => setMoment(said.earlier!)}><ChevronLeft/>{t('Said before, at {time}', { time: when(said.earlier) })}</button>}
-    {moment !== frame.at && <button type="button" className="btn" onClick={() => setMoment(frame.at)}>{t('Back to this capture')}</button>}
+    {said.earlier && <button type="button" className="btn" onClick={() => setPlace({ until: said.earlier! })}><ChevronLeft/>{t('Said before, at {time}', { time: when(said.earlier.at) })}</button>}
+    {place && <button type="button" className="btn" onClick={() => setPlace(undefined)}>{t('Back to this capture')}</button>}
     {said.lines.length ? <ol>{said.lines.map(line => <li key={line.id}><time>{when(line.at)}</time>{line.app && <strong>{line.app}</strong>}<p>{line.text}</p></li>)}</ol>
       : <p className="muted">{t('There is no transcript of this moment.')}</p>}
-    {said.later !== undefined && <button type="button" className="btn" onClick={() => setMoment(said.later!)}>{t('Said after, at {time}', { time: when(said.later) })}<ChevronRight/></button>}
+    {said.later && <button type="button" className="btn" onClick={() => setPlace({ from: said.later! })}>{t('Said after, at {time}', { time: when(said.later.at) })}<ChevronRight/></button>}
   </>
 }
 

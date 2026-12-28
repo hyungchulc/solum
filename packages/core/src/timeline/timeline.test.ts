@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { OneDb } from "../db/oneDb.js";
-import { captureWindow, linesAround } from "./captureWindow.js";
+import { captureWindow, linesAround, type LinesPlace } from "./captureWindow.js";
 import { appLook, frameOfDay, moveStrip, nearestFrame, stripAround, type StripSizes } from "./timeline.js";
 
 const start = Date.parse("2026-12-01T09:00:00.000Z");
@@ -101,26 +101,43 @@ describe("the history", () => {
     db.transaction(() => { for (let i = 0; i < 2001; i++) say("x" + i, i); });
     say("long", year - 7200, year + 600); say("short", year - 7000, year - 6990); say("now", year + 1, undefined, { sourceId: "transcripts:1", appName: "Zoom" }); say("end", year + 40);
     expect(captureWindow(db).frames.map(({ id }) => id)).toEqual(["old", "new"]);
-    expect(linesAround(db, start + year * 1000)).toEqual({
+    expect(linesAround(db, { at: start + year * 1000 })).toEqual({
       lines: [{ id: "long", at: start + (year - 7200) * 1000, app: "", text: "Said long" }, { id: "now", at: start + (year + 1) * 1000, app: "Zoom", text: "Said now" }],
-      earlier: start + (year - 7000) * 1000, later: start + (year + 40) * 1000,
+      earlier: { id: "short", at: start + (year - 7000) * 1000 }, later: { id: "end", at: start + (year + 40) * 1000 },
     });
-    // Everything can be reached from the oldest frame, once and in order.
+    expect(linesAround(db, { at: start - 86_400_000 })).toEqual({ lines: [], later: { id: "x0", at: start } });
+    expect(walk({ at: start }, "later").slice(-5)).toEqual(["x2000", "long", "short", "now", "end"]);
+  });
+
+  /** Every line that is reached from a place in one direction. */
+  const walk = (place: LinesPlace, way: "earlier" | "later") => {
     const seen: string[] = [];
-    for (let time: number | undefined = start; time !== undefined;) {
-      const { lines, later }: ReturnType<typeof linesAround> = linesAround(db, time);
-      seen.push(...lines.map(({ id }) => id).filter((id) => !seen.includes(id)));
-      time = later;
+    for (let next: LinesPlace | undefined = place; next;) {
+      const found = linesAround(db, next), ids = found.lines.map(({ id }) => id);
+      seen.push(...(way === "later" ? ids : ids.reverse()));
+      next = found[way] && (way === "later" ? { from: found.later! } : { until: found.earlier! });
     }
-    expect(seen.slice(0, 2001)).toEqual(Array.from({ length: 2001 }, (_, i) => "x" + i));
-    expect(seen.slice(2001)).toEqual(["long", "short", "now", "end"]);
-    expect(linesAround(db, start - 86_400_000)).toEqual({ lines: [], later: start });
+    return seen;
+  };
+
+  it("goes through lines of the same time once each, in both directions", () => {
+    const say = (id: string, s: number) => db.createRecord({ id, type: "capture", title: "", body: id, startAt: new Date(start + s * 1000).toISOString(), provenance: "ocr", properties: { kind: "transcript" } });
+    const tied = Array.from({ length: 321 }, (_, i) => "t" + String(i).padStart(3, "0"));
+    db.transaction(() => { say("before", -300); for (const id of [...tied].reverse()) say(id, 0); say("next", 1); say("later", 500); });
+    const all = ["before", ...tied, "next", "later"];
+    const { lines, earlier, later } = linesAround(db, { at: start });
+    expect([lines.map(({ id }) => id), earlier, later]).toEqual([[...tied.slice(-60), "next"], { id: "t260", at: start }, { id: "later", at: start + 500_000 }]);
+    expect([...walk({ until: earlier! }, "earlier").reverse(), ...lines.map(({ id }) => id), ...walk({ from: later! }, "later")]).toEqual(all);
+    expect(walk({ from: { id: "before", at: start - 300_000 } }, "later")).toEqual(all);
+    expect(walk({ until: { id: "later", at: start + 500_000 } }, "earlier").reverse()).toEqual(all);
+    // One that was deleted meanwhile is only a place.
+    expect(linesAround(db, { until: { id: "t0005", at: start } }).lines.at(-1)!.id).toBe("t000");
   });
 
   it("leaves out what is further away when a lot is said at once, and cuts what is very long", () => {
     db.transaction(() => { for (let i = 0; i < 400; i++) db.createRecord({ id: "x" + i, type: "capture", title: "", body: "x".repeat(i === 200 ? 5000 : 1), startAt: new Date(start + i * 100).toISOString(), provenance: "ocr", properties: { kind: "transcript" } }); });
-    const { lines, earlier, later } = linesAround(db, start + 20_000);
-    expect([lines.length, lines[0]!.id, lines.at(-1)!.id, earlier, later]).toEqual([120, "x141", "x260", start + 14_000, start + 26_100]);
+    const { lines, earlier, later } = linesAround(db, { at: start + 20_000 });
+    expect([lines.length, lines[0]!.id, lines.at(-1)!.id, earlier, later]).toEqual([120, "x141", "x260", { id: "x140", at: start + 14_000 }, { id: "x261", at: start + 26_100 }]);
     expect(lines.find(({ id }) => id === "x200")!.text).toBe("x".repeat(2000) + "…");
   });
 

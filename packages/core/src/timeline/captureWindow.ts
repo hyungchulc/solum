@@ -1,5 +1,5 @@
 import type { OneDb } from "../db/oneDb.js";
-import type { TimelineFrame, TimelineLines, TimelineWindow } from "./timeline.js";
+import type { LinePlace, TimelineFrame, TimelineLine, TimelineLines, TimelineWindow } from "./timeline.js";
 
 const FORM = "'%Y-%m-%dT%H:%M:%fZ'";
 /** As one form, so that times sort as texts. Nothing for one that is no time. */
@@ -67,22 +67,34 @@ export function captureWindow(db: OneDb, place: TimelinePlace = {}, limit = 200)
   return { frames: [...left.frames, ...right.frames], older: left.more, newer: right.more };
 }
 
+/** A moment, or a line up to which or from which on it goes. */
+export type LinesPlace = { at: number } | { until: LinePlace } | { from: LinePlace };
+
 /**
  * What was said within half a minute of a moment, also when it began long before. What is nearest to the moment is never left out for
- * something else, and what is not in here can be reached through `earlier` and `later`.
+ * something else. From there, `until: earlier` and `from: later` go on through everything else, each line once and in order.
  */
-export function linesAround(db: OneDb, moment: number): TimelineLines {
-  const at = iso(moment), from = iso(moment - NEAR_MS), to = iso(moment + NEAR_MS), oldest = iso(moment - LONGEST_MS);
-  const read = (where: string, params: string[], order: "ASC" | "DESC") =>
+export function linesAround(db: OneDb, place: LinesPlace): TimelineLines {
+  const read = (where: string, params: string[], order: "ASC" | "DESC", limit = MOST.lines) =>
     db.sqlite.prepare(
       `SELECT id, substr(body, 1, ${MOST.lineText + 1}) AS text, ${TIME} AS at, json_extract(properties, '$.appName') AS app FROM ${LINES} AND ${where} ORDER BY ${TIME} ${order}, id ${order} LIMIT ?`,
-    ).all(...params, MOST.lines + 1).map((row) => ({ id: row.id as string, at: Date.parse(row.at as string), app: text(row.app), text: cut(row.text, MOST.lineText) }));
-  const next = (where: string, params: string[], order: "ASC" | "DESC") => {
-    const row = db.sqlite.prepare(`SELECT ${TIME} AS at FROM ${LINES} AND ${where} ORDER BY ${TIME} ${order}, id ${order} LIMIT 1`).get(...params);
-    return row ? [Date.parse(row.at as string)] : [];
-  };
-  const before = read(`${TIME} >= ? AND ${TIME} <= ? AND ${END} >= ?`, [oldest, at, from], "DESC"), after = read(`${TIME} > ? AND ${TIME} <= ?`, [at, to], "ASC");
-  const earlier = [...before.splice(MOST.lines).map((line) => line.at), ...next(`${TIME} <= ? AND ${END} < ?`, [at, from], "DESC")];
-  const later = [...after.splice(MOST.lines).map((line) => line.at), ...next(`${TIME} > ?`, [to], "ASC")];
-  return { lines: [...before.reverse(), ...after], ...(earlier.length && { earlier: Math.max(...earlier) }), ...(later.length && { later: Math.min(...later) }) };
+    ).all(...params, limit).map((row): TimelineLine => ({ id: row.id as string, at: Date.parse(row.at as string), app: text(row.app), text: cut(row.text, MOST.lineText) }));
+  const only = ({ at, id }: LinePlace): LinePlace => ({ at, id });
+  const answer = (lines: TimelineLine[], [earlier]: LinePlace[], [later]: LinePlace[]) => ({ lines, ...(earlier && { earlier: only(earlier) }), ...(later && { later: only(later) }) });
+  const BEFORE = `${TIME} <= ? AND (${TIME} < ? OR id < ?)`, AFTER = `${TIME} >= ? AND (${TIME} > ? OR id > ?)`;
+  const next = (where: string, { at, id }: LinePlace, order: "ASC" | "DESC") => read(where, [iso(at), iso(at), id], order, 1);
+
+  if (!("at" in place)) {
+    const back = "until" in place, line = back ? place.until : place.from, at = iso(line.at);
+    // The line itself, and what was said within a minute on that side of it.
+    const lines = back ? read(`${TIME} <= ? AND (${TIME} < ? OR id <= ?) AND ${TIME} >= ?`, [at, at, line.id, iso(line.at - 2 * NEAR_MS)], "DESC").reverse()
+      : read(`${TIME} >= ? AND (${TIME} > ? OR id >= ?) AND ${TIME} <= ?`, [at, at, line.id, iso(line.at + 2 * NEAR_MS)], "ASC");
+    return answer(lines, next(BEFORE, lines[0] ?? line, "DESC"), next(AFTER, lines.at(-1) ?? line, "ASC"));
+  }
+  const at = iso(place.at), from = iso(place.at - NEAR_MS), to = iso(place.at + NEAR_MS);
+  const before = read(`${TIME} >= ? AND ${TIME} <= ? AND ${END} >= ?`, [iso(place.at - LONGEST_MS), at, from], "DESC", MOST.lines + 1), after = read(`${TIME} > ? AND ${TIME} <= ?`, [at, to], "ASC", MOST.lines + 1);
+  // Those that did not fit any more are nearer than those that are further than half a minute away, unless they began long before.
+  const left = [...before.splice(MOST.lines), ...read(`${TIME} <= ? AND ${END} < ?`, [at, from], "DESC", 1)].sort((a, b) => b.at - a.at || (a.id < b.id ? 1 : -1));
+  const right = [...after.splice(MOST.lines), ...read(`${TIME} > ?`, [to], "ASC", 1)];
+  return answer([...before.reverse(), ...after], left, right);
 }
