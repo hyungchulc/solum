@@ -18,6 +18,7 @@ export * from "./memory/llmWiki.js";
 export * from "./memory/agentForest.js";
 export * from "./memory/memoryHub.js";
 export * from "./scheduler/scheduler.js";
+export * from "./notices.js";
 export * from "./scheduler/cron.js";
 export * from "./models/providers.js";
 export * from "./models/harness.js";
