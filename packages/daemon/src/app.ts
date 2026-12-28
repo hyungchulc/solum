@@ -10,7 +10,7 @@ import {
   getDefaultChannelAdapters, getSettings, Harness, isDashboardRequest, isPluginKind, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, moveOldSettings, Notices, OneDb, readManifest, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
-  SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS,
+  SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, StaleRecordError, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS,
   updateSettings, UsageLog, validateSettingsPatch, VectorIndex, type AnswerMessage, type AttachmentMeta, type EarlierMessage, type ExclusionRules,
   type ExecutionGateRequest,
   type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type SettingsPatch, type SolumSettings,
@@ -363,17 +363,27 @@ function createRecord({ ctx, body }: RouteCall) {
   };
 }
 
-function updateRecord({ ctx, params, body }: RouteCall) {
+function recordPatch(body: Input): UpdateRecordInput {
   const date = (key: string) => (body[key] === null ? null : optDate(body, key));
-  const patch: UpdateRecordInput = {
+  return {
     ...recordFields(body),
     type: optEnum(body, "type", RECORD_TYPES),
-    title: body.title === undefined ? undefined : reqString(body, "title"),
+    title: optString(body, "title"),
     dueAt: date("dueAt"),
     startAt: date("startAt"),
     endAt: date("endAt"),
   };
-  return { record: found(ctx.db.updateRecord(params[0]!, patch, UI_ACTOR), "Record") };
+}
+
+/** `seen` holds what the changed fields were for the user. When one is something else by now, nothing is saved. */
+function updateRecord({ ctx, params, body }: RouteCall) {
+  const { seen, ...changes } = body;
+  if (changes.title !== undefined) reqString(changes, "title");
+  const patch = recordPatch(changes);
+  return {
+    record: found(seen === undefined ? ctx.db.updateRecord(params[0]!, patch, UI_ACTOR)
+      : ctx.db.updateRecordIf(params[0]!, recordPatch(asObject(seen, "seen")), patch, UI_ACTOR), "Record"),
+  };
 }
 
 function deleteRecord({ ctx, params }: RouteCall) {
@@ -1142,7 +1152,7 @@ export function createSolumServer(ctx: SolumContext): http.Server {
       if (status === 500) console.error(error);
       const missingFile = (error as NodeJS.ErrnoException)?.code === "ENOENT";
       const message = status === 500 ? "Internal error." : missingFile ? "Not found." : (error as Error).message;
-      send(res, status, { error: message });
+      send(res, status, { error: message, ...(error instanceof StaleRecordError && { record: error.record }) });
     });
   });
   // Port 0 is resolved only once the server is listening.

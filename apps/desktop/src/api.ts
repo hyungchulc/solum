@@ -93,7 +93,7 @@ async function request<T>(path:string, method='GET', body?:unknown, signal?:Abor
   let result
   try { result = text ? JSON.parse(text) : null }
   catch { throw new Error('Unexpected response from solumd ('+response.status+').') }
-  if (!response.ok) throw new Error(result?.error?.message || result?.error || result?.message || 'Request failed ('+response.status+').')
+  if (!response.ok) throw Object.assign(new Error(result?.error?.message || result?.error || result?.message || 'Request failed ('+response.status+').'),{status:response.status,record:result?.record as OneDbRecord|undefined})
   return result
 }
 const post = <T = unknown>(path:string, body:unknown={}) => request<T>(path,'POST',body)
@@ -123,7 +123,8 @@ export const api = {
   upload: (file:Pick<AttachmentMeta,'kind'|'mimeType'|'name'> & {contentBase64:string}, recordId?:string) =>
     post<{attachment:AttachmentMeta}>('upload',{...file,recordId}),
   create: (input:CreateRecordInput) => post<{record:OneDbRecord}>('records',input),
-  update: (key:string,patch:UpdateRecordInput) => request<{record:OneDbRecord}>('records/'+id(key),'PATCH',patch),
+  /** With `seen`, what the changed fields were for the user. solumd saves nothing (409) when one is something else by now. */
+  update: (key:string,patch:UpdateRecordInput,seen?:UpdateRecordInput) => request<{record:OneDbRecord}>('records/'+id(key),'PATCH',{...patch,...(seen&&{seen})}),
   /** `part` is or is no longer part of `whole`. */
   linkRecord: (part:string,whole:string,on:boolean) => request<{record:OneDbRecord}>('records/'+id(part)+'/part-of/'+id(whole),on?'PUT':'DELETE'),
   picture: (attachment:string,signal?:AbortSignal) => request<{dataUrl:string}>('attachments/'+id(attachment)+'/image','GET',undefined,signal),

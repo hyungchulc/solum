@@ -1,15 +1,30 @@
 import { useEffect, useState } from 'react'
 import { api, type OneDbRecord, type RecordChange, type RecordField, type RecordStatus, type RecordType } from '../api'
 import { useI18n, type MessageKey } from '../i18n'
-import { errorMessage, priorities, recordTypes, shortDate, stamp, statuses } from './ui'
+import { errorMessage, longDate, priorities, recordTypes, shortDate, stamp, statuses } from './ui'
 
-const fields={title:'Title',body:'Notes',type:'Type',status:'Status',priority:'Priority',dueAt:'Due date',startAt:'Event date',endAt:'Event end',tags:'Tags',properties:'Other details'} satisfies Record<RecordField,MessageKey>
+export const fields={title:'Title',body:'Notes',type:'Type',status:'Status',priority:'Priority',dueAt:'Due date',startAt:'Event date',endAt:'Event end',tags:'Tags',properties:'Other details'} satisfies Record<RecordField,MessageKey>
 const actions={edit:'Changed',revert:'Went back to an earlier version',bookmark:'Bookmarked',unbookmark:'Bookmark removed',trash:'Deleted',restore:'Restored from the trash'} satisfies Record<RecordChange['action'],MessageKey>
 const SHOWN=240
+
+/** `whole` leaves nothing out, for a user who decides about this very value. */
+export function useFieldText(whole=false) {
+  const {t,locale}=useI18n()
+  return (field:RecordField,value:unknown)=>{
+    if(value===undefined||value===null||value===''||(Array.isArray(value)&&!value.length)) return t('Empty')
+    if(field==='status') return t(statuses[value as RecordStatus])
+    if(field==='type') return t(recordTypes[value as RecordType])
+    if(field==='priority') return t(priorities[value as OneDbRecord['priority']])
+    if(field==='dueAt'||field==='startAt'||field==='endAt') return whole?longDate(value as string,locale):shortDate(value as string,locale)
+    const text=Array.isArray(value)?value.join(', '):typeof value==='string'?value:JSON.stringify(value,null,whole?2:undefined)
+    return !whole&&text.length>SHOWN?text.slice(0,SHOWN)+'…':text
+  }
+}
 
 /** What happened to a record, newest first. `revert` gives it the fields from before a change. */
 export function RecordHistory({recordId,busy,revert}:{recordId:string;busy:boolean;revert:(change:RecordChange)=>void}) {
   const {t,locale}=useI18n()
+  const shown=useFieldText()
   const [history,setHistory]=useState<{changes:RecordChange[];createdAt:string}>()
   const [failure,setFailure]=useState('')
   useEffect(()=>{
@@ -17,15 +32,6 @@ export function RecordHistory({recordId,busy,revert}:{recordId:string;busy:boole
     api.recordHistory(recordId).then(found=>{ if(current) setHistory(found) },e=>{ if(current) setFailure(errorMessage(e)) })
     return ()=>{ current=false }
   },[recordId])
-  function shown(field:RecordField,value:unknown) {
-    if(value===null||value===''||(Array.isArray(value)&&!value.length)) return t('Empty')
-    if(field==='status') return t(statuses[value as RecordStatus])
-    if(field==='type') return t(recordTypes[value as RecordType])
-    if(field==='priority') return t(priorities[value as OneDbRecord['priority']])
-    if(field==='dueAt'||field==='startAt'||field==='endAt') return shortDate(value as string,locale)
-    const text=Array.isArray(value)?value.join(', '):typeof value==='string'?value:JSON.stringify(value)
-    return text.length>SHOWN?text.slice(0,SHOWN)+'…':text
-  }
   if(failure) return <p role="alert">{failure}</p>
   if(!history) return <p role="status">{t('Loading…')}</p>
   return <><p className="muted mb-3">{t('Earlier versions keep the old text, also after you change it. They go when the record is deleted for good.')}</p><ol className="space-y-3 max-h-72 overflow-y-auto" aria-label={t('History')}>
