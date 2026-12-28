@@ -183,7 +183,7 @@ export function MemoryView({data,refresh,page}:ViewProps & {page?:{path:string}}
       </Disclosure>
       {error && <p role="alert">{error}</p>}
       {message && <p className="text-accent" role="status">{t(message.key,message.params)}</p>}
-      {current?.instance && !current.unavailableDir && <MemoryPages key={current.instance} memory={current} requested={requested?.instance===current.instance?requested.page:undefined} refresh={refresh}/>}
+      {current?.instance && !current.unavailableDir && <MemoryPages key={JSON.stringify([data.workspaceDir,current.instance])} workspace={data.workspaceDir} memory={current} requested={requested?.instance===current.instance?requested.page:undefined} refresh={refresh}/>}
       <MemorySearch key={active+current?.rootDir+current?.currentRevision} name={nameOf(active)} open={path=>request({path})}/>
       {current && <MemoryTimeline memory={current} refresh={refresh} days={data.settings.memory.timelineWindowDays}/>}
       <section className="card">

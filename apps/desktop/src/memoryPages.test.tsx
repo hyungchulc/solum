@@ -51,7 +51,7 @@ const saves = () => vi.spyOn(api, 'saveMemoryPage').mockImplementation(async ({ 
 const browser = () => screen.getByRole('group', { name: 'Pages by layer' })
 const pick = async (title: string) => fireEvent.click(await within(browser()).findByRole('button', { name: title }))
 const openTrip = async () => {
-  const view = render(<MemoryPages memory={memory()} refresh={refresh}/>)
+  const view = render(<MemoryPages workspace="/a" memory={memory()} refresh={refresh}/>)
   await pick('여행 계획')
   await screen.findByRole('heading', { name: '여행 계획', level: 3 })
   return view
@@ -112,7 +112,7 @@ describe('memory pages', () => {
 
   it('gives a page its own line ends back', async () => {
     const save = saves()
-    render(<MemoryPages memory={memory()} refresh={refresh}/>)
+    render(<MemoryPages workspace="/a" memory={memory()} refresh={refresh}/>)
     await pick('Today notes')
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
     expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true)
@@ -171,11 +171,11 @@ describe('memory pages', () => {
     const { seen } = stored[trip]!
     write('Mine')
     stored[trip] = page(trip, '여행 계획', 'Elsewhere')
-    view.rerender(<MemoryPages memory={memory()} refresh={refresh}/>)
+    view.rerender(<MemoryPages workspace="/a" memory={memory()} refresh={refresh}/>)
     await waitFor(() => expect(api.memoryPages).toHaveBeenCalledTimes(2))
     expect(field().value).toBe('Mine')
     view.unmount()
-    render(<MemoryPages memory={memory()} refresh={refresh}/>)
+    render(<MemoryPages workspace="/a" memory={memory()} refresh={refresh}/>)
     expect(field().value).toBe('Mine')
     // Still against the text it started from, not against the one that nobody has shown.
     press('Save')
@@ -193,7 +193,7 @@ describe('memory pages', () => {
     }))
     return { save, answer: async (what: 'ok' | Error) => act(async () => { if (what === 'ok') answer.ok(); else answer.fail(what) }) }
   }
-  const at = (instance: string, requested?: { path: string }) => <MemoryPages key={instance} memory={memory(instance)} requested={requested} refresh={refresh}/>
+  const at = (instance: string, requested?: { path: string }, workspace = '/a') => <MemoryPages key={workspace + instance} workspace={workspace} memory={memory(instance)} requested={requested} refresh={refresh}/>
 
   it('saves once, and takes no text and goes nowhere until the answer is there', async () => {
     const { save, answer } = heldSave()
@@ -225,7 +225,7 @@ describe('memory pages', () => {
     expect(field().value).toBe('Mine')
     await answer('ok')
     await screen.findByRole('heading', { name: 'Today notes', level: 3 })
-    expect(memoryDrafts.size).toBe(0)
+    expect(memoryDrafts.all().length).toBe(0)
     // When the save fails, the user decides first.
     write('More'); press('Save')
     view.rerender(at('one', { path: trip }))
@@ -248,7 +248,7 @@ describe('memory pages', () => {
       await answer(end)
       if (end === 'ok') {
         await waitFor(() => expect(screen.queryByRole('textbox', { name: /^Markdown source of/ })).toBeNull())
-        expect(memoryDrafts.size).toBe(0)
+        expect(memoryDrafts.all().length).toBe(0)
       } else {
         expect(field().readOnly).toBe(false)
         expect(screen.getByRole('alert').textContent).toContain('No space left.')
@@ -290,6 +290,52 @@ describe('memory pages', () => {
     await waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ instance: 'one', path: trip, content: 'In the first' })))
   })
 
+  it('keeps a text inside its workspace, also after solumd was started again', async () => {
+    const save = saves()
+    const view = render(at('one'))
+    await pick('여행 계획'); await screen.findByRole('heading', { name: '여행 계획', level: 3 })
+    write('Only for A')
+    // Even a connection of the same name.
+    for (const instance of ['two', 'one']) {
+      view.rerender(at(instance, undefined, '/b'))
+      await within(browser()).findByRole('button', { name: '여행 계획' })
+      expect(document.body.textContent).not.toContain('Only for A')
+      expect(screen.queryByRole('group', { name: 'Text that was not saved' })).toBeNull()
+      expect(screen.queryByRole('textbox', { name: /^Markdown source of/ })).toBeNull()
+    }
+    await pick('Today notes'); await screen.findByRole('heading', { name: 'Today notes', level: 3 })
+    write('Only for B')
+    view.rerender(at('one'))
+    expect(field().value).toBe('Only for A')
+    expect(document.body.textContent).not.toContain('Only for B')
+    view.rerender(at('one, started again'))
+    expect(within(screen.getByRole('group', { name: 'Text that was not saved' })).getByText('Only for A')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    view.rerender(at('one', undefined, '/b'))
+    expect(field().value).toBe('Only for B')
+    expect(save).not.toHaveBeenCalled()
+  })
+
+  it('takes a text off the other memory once its save is through', async () => {
+    const { answer } = heldSave()
+    const view = render(at('one', { path: trip }))
+    await screen.findByRole('heading', { name: '여행 계획', level: 3 })
+    const other = () => screen.queryByRole('group', { name: 'Text that was not saved' })
+    write('Mine'); press('Save')
+    view.rerender(at('two'))
+    expect(within(other()!).getByText('Saving…')).toBeTruthy()
+    expect(within(other()!).queryByRole('button', { name: 'Discard' })).toBeNull()
+    await answer('ok')
+    expect(other()).toBeNull()
+    view.rerender(at('one', { path: trip }))
+    await screen.findByText('Mine')
+    write('More'); press('Save')
+    view.rerender(at('two'))
+    await answer(new Error('No space left.'))
+    expect(within(other()!).getByText('More')).toBeTruthy()
+    expect(within(other()!).getByRole('button', { name: 'Discard' })).toBeTruthy()
+  })
+
   it('shows no answer of another connection', async () => {
     vi.mocked(api.memoryPages).mockImplementation(async () => ({ ...structuredClone(list), instance: 'two' }))
     render(at('one'))
@@ -302,7 +348,7 @@ describe('memory pages', () => {
     const view = await openTrip()
     write('Mine')
     view.unmount()
-    render(<MemoryPages memory={memory('two')} refresh={refresh}/>)
+    render(<MemoryPages workspace="/a" memory={memory('two')} refresh={refresh}/>)
     const kept = within(screen.getByRole('group', { name: 'Text that was not saved' }))
     expect(kept.getByText('Mine')).toBeTruthy()
     expect(screen.queryByRole('textbox', { name: /^Markdown source of/ })).toBeNull()
@@ -313,7 +359,7 @@ describe('memory pages', () => {
 
   it('creates the note of today, and goes to other days without creating them', async () => {
     const save = saves(), path = '05-daily/' + today + '.md'
-    render(<MemoryPages memory={memory()} refresh={refresh}/>)
+    render(<MemoryPages workspace="/a" memory={memory()} refresh={refresh}/>)
     await pick('2026-12-20')
     fireEvent.click(await screen.findByRole('button', { name: 'Next day' }))
     await screen.findByText('05-daily/2026-12-21.md does not exist yet.')
@@ -331,7 +377,7 @@ describe('memory pages', () => {
       stored[path] = page(path, today, 'Already here')
       throw Object.assign(new Error('Changed.'), { status: 409, page: { content: 'Already here', seen: 'x' } })
     })
-    render(<MemoryPages memory={memory()} refresh={refresh}/>)
+    render(<MemoryPages workspace="/a" memory={memory()} refresh={refresh}/>)
     await within(browser()).findByRole('button', { name: 'Today notes' })
     press('Today')
     await screen.findByText('Already here')
@@ -361,7 +407,7 @@ describe('memory pages', () => {
 
   it('shows a long list in parts', async () => {
     list.pages = Array.from({ length: 60 }, (_, i) => ({ path: `02-ltm/${i}.md`, title: 'Page ' + i, layer: 'ltm', updatedAt: '' }))
-    render(<MemoryPages memory={memory()} refresh={refresh}/>)
+    render(<MemoryPages workspace="/a" memory={memory()} refresh={refresh}/>)
     await screen.findByRole('button', { name: 'Page 49' })
     expect(screen.queryByRole('button', { name: 'Page 50' })).toBeNull()
     press('Show more')

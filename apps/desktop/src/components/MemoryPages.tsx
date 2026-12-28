@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
 import { CalendarDays, ChevronLeft, ChevronRight, FileText, Folder, Link2, Pencil, Plus } from 'lucide-react'
 import { api, type MemoryAdapterStatus, type MemoryPage, type MemoryPageList } from '../api'
 import { useI18n, type MessageKey } from '../i18n'
@@ -11,20 +11,34 @@ const layerOrder = Object.keys(layers) as (keyof typeof layers)[]
 
 /** What the user writes. `seen` stands for the text it started from, or is null when there was no page. */
 interface Draft {
-  instance:string; path:string; text:string; base:string; seen:string|null; crlf:boolean
+  workspace:string; instance:string; path:string; text:string; base:string; seen:string|null; crlf:boolean
   /** A save that solumd has not answered yet. It gives what went wrong, if anything did. */
   saving?:Promise<{failure?:unknown}>
 }
 /**
- * Every text that is not saved, by its connection. It is put here with each key, and stays until it is saved or the user lets go
- * of it. So neither another view nor another memory loses it. It is never written to the disk.
+ * Every text that is not saved, by its workspace and connection. It is put here with each key, and stays until it is saved or
+ * the user lets go of it. So neither another view nor another memory loses it, and another workspace never sees it. It is never
+ * written to the disk.
  */
-export const memoryDrafts = new Map<string,Draft>()
+export const memoryDrafts = (()=>{
+  const texts = new Map<string,Draft>(), watchers = new Set<()=>void>()
+  let all:Draft[] = []
+  const changed = () => { all = [...texts.values()];watchers.forEach(tell=>tell()) }
+  const keyOf = ({workspace,instance}:Pick<Draft,'workspace'|'instance'>) => JSON.stringify([workspace,instance])
+  return {
+    all:()=>all,
+    get:(place:Pick<Draft,'workspace'|'instance'>)=>texts.get(keyOf(place)),
+    set(draft:Draft) { texts.set(keyOf(draft),draft);changed() },
+    delete(place:Pick<Draft,'workspace'|'instance'>) { if (texts.delete(keyOf(place))) changed() },
+    clear() { texts.clear();changed() },
+    watch(tell:()=>void) { watchers.add(tell); return ()=>{ watchers.delete(tell) } },
+  }
+})()
 
 /** A text field knows only one kind of line end, so the page gets its own back when it is saved. */
-const draftOf = (instance:string,{path,content,seen}:Pick<MemoryPage,'path'|'content'|'seen'>):Draft => {
+const draftOf = (workspace:string,instance:string,{path,content,seen}:Pick<MemoryPage,'path'|'content'|'seen'>):Draft => {
   const text = content.replace(/\r\n/g,'\n')
-  return {instance,path,text,base:text,seen,crlf:text!==content&&!/(^|[^\r])\n/.test(content)}
+  return {workspace,instance,path,text,base:text,seen,crlf:text!==content&&!/(^|[^\r])\n/.test(content)}
 }
 const composes = (event:KeyboardEvent) => event.nativeEvent.isComposing||event.keyCode===229
 const nameOf = (path:string) => path.split('/').pop()!.replace(/\.md$/,'')
@@ -33,16 +47,16 @@ const shifted = (day:string,days:number) => { const date = new Date(day+'T00:00:
 type Shown = {path:string; page?:MemoryPage; missing?:boolean; error?:string}
 type Notice = {key:MessageKey; params?:Record<string,string>}
 
-/** Reads and changes the pages of one connection of a memory. Another connection needs another key. */
-export function MemoryPages({memory,requested,refresh}:{memory:MemoryAdapterStatus; requested?:{path:string}; refresh:()=>Promise<void>}) {
+/** Reads and changes the pages of one connection of a memory. Another workspace or connection needs another key. */
+export function MemoryPages({workspace,memory,requested,refresh}:{workspace:string; memory:MemoryAdapterStatus; requested?:{path:string}; refresh:()=>Promise<void>}) {
   const {t,locale} = useI18n()
-  const {instance=''} = memory
+  const {instance=''} = memory, here = {workspace,instance}
   const [list,setList] = useState<MemoryPageList>()
   const [listError,setListError] = useState('')
-  const [draft,setDraftHere] = useState(()=>memoryDrafts.get(instance))
+  const [draft,setDraftHere] = useState(()=>memoryDrafts.get(here))
   const [shown,setShown] = useState<Shown|undefined>(draft&&{path:draft.path})
-  /** Written for other connections. Here they can only be copied. */
-  const [others,setOthers] = useState(()=>[...memoryDrafts.values()].filter(item=>item.instance!==instance))
+  /** Written in this workspace for other connections. Here they can only be copied. */
+  const others = useSyncExternalStore(memoryDrafts.watch,memoryDrafts.all).filter(item=>item.workspace===workspace&&item.instance!==instance)
   /** What is stored now instead of the text that the draft started from. */
   const [conflict,setConflict] = useState<{content:string|null; seen:string|null}>()
   const [preview,setPreview] = useState(false)
@@ -66,8 +80,8 @@ export function MemoryPages({memory,requested,refresh}:{memory:MemoryAdapterStat
   const {page} = shown??{}
 
   function setDraft(next?:Draft) {
-    if (next&&next.text!==next.base) memoryDrafts.set(instance,next)
-    else memoryDrafts.delete(instance)
+    if (next&&next.text!==next.base) memoryDrafts.set(next)
+    else memoryDrafts.delete(here)
     setDraftHere(next)
   }
   useEffect(()=>{
@@ -77,7 +91,7 @@ export function MemoryPages({memory,requested,refresh}:{memory:MemoryAdapterStat
     void draft.saving.then(({failure})=>{
       if (gone) return
       busy.current = false;setSaving(false)
-      const still = memoryDrafts.get(instance)
+      const still = memoryDrafts.get(here)
       if (still) {setDraftHere(still);notSaved(failure)}
       else show(asked()??draft.path)
     })
@@ -139,11 +153,11 @@ export function MemoryPages({memory,requested,refresh}:{memory:MemoryAdapterStat
     if (draft) {
       // The user can be elsewhere, or back again, by the time it answers.
       const settle = (failure?:unknown) => {
-        if (memoryDrafts.get(instance)===mine) { if (failure) memoryDrafts.set(instance,draft); else memoryDrafts.delete(instance) }
+        if (memoryDrafts.get(here)===mine) { if (failure) memoryDrafts.set(draft); else memoryDrafts.delete(here) }
         return {failure}
       }
       const mine:Draft = {...draft,saving:answer.then(()=>settle(),settle)}
-      memoryDrafts.set(instance,mine)
+      memoryDrafts.set(mine)
     }
     try {
       const {saved,unchanged} = await answer
@@ -190,9 +204,9 @@ export function MemoryPages({memory,requested,refresh}:{memory:MemoryAdapterStat
       <button className="btn" disabled={saving||!list} onClick={openToday}><CalendarDays/>{t('Today')}</button></div>
     {listError && <p role="alert">{listError}</p>}
     {others.map(other=><div key={other.instance} className="warning rounded-lg p-3 space-y-2" role="group" aria-label={t('Text that was not saved')}>
-      <p>{t('You wrote this for {path} in another memory, and it is not saved. It is in the editor again when you switch back, unless that memory was connected again meanwhile.',{path:other.path})}</p>
+      <p>{other.saving?t('Saving…'):t('You wrote this for {path} in another memory, and it is not saved. It is in the editor again when you switch back, unless that memory was connected again meanwhile.',{path:other.path})}</p>
       <pre className="whitespace-pre-wrap max-h-64 overflow-auto text-xs" tabIndex={0}>{other.text}</pre>
-      <div className="flex gap-2"><CopyButton text={other.text} label={t('Copy')}/><button className="btn" onClick={()=>{ memoryDrafts.delete(other.instance);setOthers(others.filter(item=>item!==other)) }}>{t('Discard')}</button></div>
+      <div className="flex gap-2"><CopyButton text={other.text} label={t('Copy')}/>{!other.saving&&<button className="btn" onClick={()=>memoryDrafts.delete(other)}>{t('Discard')}</button>}</div>
     </div>)}
     <div className="memory-reader-grid" aria-busy={saving}>
       <div className="memory-browser" role="group" aria-label={t('Pages by layer')}>
@@ -221,7 +235,7 @@ export function MemoryPages({memory,requested,refresh}:{memory:MemoryAdapterStat
             <button className="icon" aria-label={t('Back')} title={t('Back')} disabled={!history.length||saving} onClick={()=>leave(()=>{ setHistory(history.slice(0,-1)); show(history.at(-1)!,true) })}><ChevronLeft/></button>
             <ol className="memory-crumbs" aria-label={t('Breadcrumbs')}>{parts.map((part,i)=><li key={i}>{i>0&&<ChevronRight/>}<span>{i===parts.length-1&&page?page.title:part}</span></li>)}</ol>
             {page && <span className="chip">{t(layers[page.layer])}</span>}
-            {page&&!draft&&!readOnly && <button className="btn" onClick={()=>{setNotice(undefined);setDraft(draftOf(instance,page))}}><Pencil/>{t('Edit')}</button>}
+            {page&&!draft&&!readOnly && <button className="btn" onClick={()=>{setNotice(undefined);setDraft(draftOf(workspace,instance,page))}}><Pencil/>{t('Edit')}</button>}
             {draft && <><button className="btn" aria-pressed={preview} onClick={()=>setPreview(!preview)}>{t(preview?'Write':'Preview')}</button>
               <button className="btn" disabled={saving} onClick={stop}>{t('Cancel')}</button>
               <button className="btn primary" disabled={saving||!dirty} onClick={saveDraft}>{t(saving?'Saving…':conflict?'Save mine instead':'Save')}</button></>}
