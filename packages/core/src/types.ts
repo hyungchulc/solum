@@ -369,7 +369,7 @@ export interface SolumSettings {
     taskOverrides: Record<TaskCategory, string>; monthlyBudgetUsd: number; autoFallbackOnRateLimit: boolean;
   };
   memory: {
-    activeSystem: MemorySystemKind; autoIndexCaptures: boolean; 
+    activeSystem: MemorySystemKind; autoIndexCaptures: boolean;
     defaultSearchLimit: number; timelineWindowDays: number;
     retrievalMode: "hybrid" | "keyword" | "vector" | "hierarchy";
     keywordWeight: number; vectorWeight: number; hierarchyWeight: number; rerank: boolean;

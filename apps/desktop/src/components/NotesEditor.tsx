@@ -31,6 +31,7 @@ function topOf(field:HTMLTextAreaElement,at:number) {
 export function NotesEditor({value,change,records,own}:{value:string;change:(text:string)=>void;records:OneDbRecord[];own?:string}) {
   const {t}=useI18n()
   const field=useRef<HTMLTextAreaElement>(null)
+  const list=useRef<HTMLUListElement>(null)
   const composing=useRef(false)
   /** `linking` once a record is to be chosen. What is typed after that finds one. */
   const [menu,setMenu]=useState<{from:number;query:string;top:number;linking:boolean}>()
@@ -42,7 +43,6 @@ export function NotesEditor({value,change,records,own}:{value:string;change:(tex
     element.style.height='auto'
     element.style.height=Math.max(96,element.scrollHeight+2)+'px'
   },[value])
-  useEffect(()=>{field.current?.querySelector('[aria-selected=true]')?.scrollIntoView?.({block:'nearest'})},[active])
 
   const query=menu?.query.trim().toLowerCase()??''
   const items:{key:string;label:string;icon:LucideIcon;pick:()=>void}[]=!menu?[]:menu.linking
@@ -55,6 +55,9 @@ export function NotesEditor({value,change,records,own}:{value:string;change:(tex
         setActive(0); setMenu({...menu,query:'',linking:true})
       }}))
   const open=!!menu&&(!!items.length||menu.linking)
+  // The menu can open below what is in sight of the window around it.
+  useEffect(()=>{if(open) list.current?.scrollIntoView?.({block:'nearest'})},[open])
+  useEffect(()=>{list.current?.children[active]?.scrollIntoView?.({block:'nearest'})},[active])
 
   /** As if it was typed, so that undo takes it back. */
   function write({from,to,text,select}:Edit) {
@@ -106,7 +109,7 @@ export function NotesEditor({value,change,records,own}:{value:string;change:(tex
       onChange={e=>change(e.target.value)} onSelect={follow} onKeyDown={onKeyDown} onInput={follow}
       onCompositionStart={()=>{composing.current=true}} onCompositionEnd={()=>{composing.current=false;follow()}} onBlur={()=>setMenu(undefined)}/>
     <p id="notes-hint" className="muted mt-1">{t('Type / at the start of a line for headings, lists, tables and links to records.')}</p>
-    {open&&<ul id="notes-menu" role="listbox" aria-label={t(menu!.linking?'Records':'Blocks')} className="absolute z-10 left-2 w-64 max-h-56 overflow-y-auto card !p-1 shadow-lg" style={{top:menu!.top+4}}>
+    {open&&<ul ref={list} id="notes-menu" role="listbox" aria-label={t(menu!.linking?'Records':'Blocks')} className="absolute z-10 left-2 w-64 max-h-56 overflow-y-auto card !p-1 shadow-lg" style={{top:menu!.top+4}}>
       {items.map(({key,label,icon:Icon,pick},i)=><li key={key} id={'notes-menu-'+i} role="option" aria-selected={i===active} className={'flex items-center gap-2 rounded-md px-2 py-1.5 cursor-pointer break-words '+(i===active?'bg-accent-soft':'')}
         onMouseMove={()=>setActive(i)} onMouseDown={e=>e.preventDefault()} onClick={pick}><Icon size={16} className="shrink-0"/>{label}</li>)}
       {!items.length&&<li className="muted p-2">{t('No matching records')}</li>}

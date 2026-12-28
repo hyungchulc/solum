@@ -183,6 +183,24 @@ describe("records, uploads and dashboards", () => {
     expect(await call("GET", route)).toMatchObject({ status: 404, data: { error: "The file of this picture is missing." } });
   });
 
+  it("changes a record only when the changed fields are still what the user saw", async () => {
+    const { record } = await ok("POST", "/api/records", { type: "task", title: "a", body: "    code  \n\n", tags: ["x"], properties: { n: 1, deep: { b: [1] } }, dueAt: "2030-01-02" });
+    expect(record.body).toBe("    code  \n\n");
+    const route = `/api/records/${record.id}`;
+    await ok("PATCH", route, { body: "external", status: "done" });
+    const stale = await call("PATCH", route, { body: "mine", title: "mine", seen: { body: record.body, title: "a" } });
+    expect(stale).toMatchObject({ status: 409, data: { error: expect.stringMatching(/^Stale record/) } });
+    expect((await ok("GET", "/api/records")).records.find(({ id }: { id: string }) => id === record.id)).toMatchObject({ body: "external", title: "a" });
+    // A field that is not changed does not count, whatever happened to it.
+    expect((await ok("PATCH", route, {
+      title: "mine", tags: [], dueAt: null, startAt: "2030-01-03", properties: { n: 2 },
+      seen: { title: "a", tags: ["x"], dueAt: "2030-01-02", startAt: null, properties: { n: 1, deep: { b: [1] } } },
+    })).record).toMatchObject({ title: "mine", body: "external", status: "done", startAt: "2030-01-03", properties: { n: 2 } });
+    expect((await call("PATCH", route, { title: " ", seen: {} })).status).toBe(400);
+    expect((await call("PATCH", "/api/records/gone", { title: "x", seen: { title: "a" } })).status).toBe(404);
+    expect((await ok("GET", `${route}/history`)).changes).toHaveLength(2);
+  });
+
   it("keeps a deleted record in the trash, and what a record was before each change", async () => {
     const { record: { id } } = await ok("POST", "/api/records", { type: "note", title: "One" });
     await ok("PATCH", `/api/records/${id}`, { title: "Two" });
