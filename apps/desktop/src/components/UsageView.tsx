@@ -95,7 +95,7 @@ export function UsageView({ data, refresh, openModelSettings }: ViewProps & { op
       </div>
       <section aria-label={t('Models')}><h3 className="usage-section-title">{t('Models')}</h3>
         {!!report.budget.models.length && <ul className="provider-quota-grid" aria-label={t('Monthly token limits')}>{report.budget.models.map(limit => <li className="usage-panel provider-quota-card" key={limit.model}>
-          <div className="usage-panel-heading"><h4>{modelName(limit.model)}</h4><SourceBadge source={limit.incomplete ? 'Incomplete' : 'Measured'} show={showBadges}/></div>
+          <div className="usage-panel-heading"><strong>{modelName(limit.model)}</strong><SourceBadge source={limit.incomplete ? 'Incomplete' : 'Measured'} show={showBadges}/></div>
           <div className="flex items-center gap-3"><BudgetGauge percent={limit.usedTokens / limit.limitTokens * 100} label={t('Limit of {model} used', { model: modelName(limit.model) })}/>
             <p>{t('{used} of {limit} tokens since {date}', { used: number(limit.usedTokens), limit: number(limit.limitTokens), date: formatDate(locale, report.budget.since) })}{limit.usedUp && <><br/>{t('Limit reached. Auto passes over it.')}</>}</p></div>
         </li>)}</ul>}
