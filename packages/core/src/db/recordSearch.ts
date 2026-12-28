@@ -60,9 +60,10 @@ CREATE TABLE IF NOT EXISTS saved_search_hits (
 CREATE INDEX IF NOT EXISTS saved_search_hits_record ON saved_search_hits(record_id);
 `;
 
-/** When something happened, in milliseconds. A date without a time is a local day. */
-const HAPPENED = "COALESCE(r.start_at, r.due_at, r.created_at)";
-const HAPPENED_MS = `unixepoch(${HAPPENED}, CASE length(${HAPPENED}) WHEN 10 THEN 'utc' ELSE 'subsec' END) * 1000`;
+/** When something happened. */
+export const HAPPENED = "COALESCE(r.start_at, r.due_at, r.created_at)";
+/** The same in milliseconds. A date without a time is a local day. */
+export const HAPPENED_MS = `unixepoch(${HAPPENED}, CASE length(${HAPPENED}) WHEN 10 THEN 'utc' ELSE 'subsec' END) * 1000`;
 
 export interface RecordSearchFilters {
   type?: RecordType;

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import type { OneDb } from "../db/oneDb.js";
+import { CaptureStorage } from "../db/storage.js";
 import type { MemoryHub } from "../memory/memoryHub.js";
 import { trustedWrite } from "../memory/memoryForest.js";
 import { generateAssistantReply } from "../models/modelRouter.js";
@@ -277,6 +278,18 @@ export class SchedulerEngine {
     }
   }
 
+  /** Only when the user has set how long captures are kept. */
+  private async removeOldCaptures(): Promise<Result | null> {
+    const keepDays = () => getSettings(this.db).advanced.dataRetentionDays;
+    const days = keepDays();
+    if (!days) return null;
+    const { captures, kept, filesLeft, stopped } = await new CaptureStorage(this.db).clean(days, new Date(), keepDays);
+    return {
+      summary: `Removed ${captures} captures older than ${days} days${kept ? ` and kept ${kept} that are bookmarked or in use` : ""}.${stopped ? " Stopped, because you chose to keep them all." : ""}${filesLeft ? ` ${filesLeft} of their files could not be removed yet.` : ""}`,
+      metrics: { capturesRemoved: captures, capturesKept: kept, ...(filesLeft && { filesLeft }) },
+    };
+  }
+
   /** The caller holds the job's lock. */
   private async run(jobId: string, hub: MemoryHub): Promise<SchedulerRunRecord> {
     const job = this.find(jobId);
@@ -286,7 +299,13 @@ export class SchedulerEngine {
     let result: Result;
     let status: SchedulerRunRecord["status"] = "ok";
     try {
-      result = await execute(job, hub);
+      // First, because it does not depend on the memory being within reach.
+      const removed = job.type === "nightly_maintenance" ? await this.removeOldCaptures() : null;
+      result = await execute(job, hub).catch((error: Error) => {
+        if (removed) error.message += ` ${removed.summary}`;
+        throw error;
+      });
+      if (removed) result = { summary: `${result.summary} ${removed.summary}`, metrics: { ...result.metrics, ...removed.metrics } };
     } catch (error) {
       status = "error";
       result = { summary: error instanceof Error ? error.message : String(error), metrics: {} };

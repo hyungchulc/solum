@@ -97,6 +97,8 @@ export interface OneDbRecord {
   dueAt?: string;
   startAt?: string;
   endAt?: string;
+  /** Set while the record is bookmarked. */
+  bookmarkedAt?: string;
   tags: string[];
   properties: Record<string, unknown>;
   provenance: ProvenanceTag;
@@ -316,6 +318,8 @@ export interface RepriseMigrationReport {
   imported: number;
   updated?: number;
   filteredByExcludeApps: number;
+  /** Older than the user keeps captures. */
+  tooOld?: number;
   indexedInMemory: number;
   errors: string[];
 }
@@ -377,7 +381,9 @@ export interface SolumSettings {
   };
   advanced: {
     daemonPort: number; logLevel: "error" | "warn" | "info" | "debug";
-    dataRetentionDays: number; developerMode: boolean;
+    /** Captures older than this are removed every night. 0 keeps them all. */
+    dataRetentionDays: number;
+    developerMode: boolean;
   };
 }
 
