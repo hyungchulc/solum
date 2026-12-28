@@ -8,7 +8,7 @@ import { OneDb } from "../db/oneDb.js";
 import { MemoryHub } from "../memory/memoryHub.js";
 import { resetSettings, updateSettings } from "../settings/settings.js";
 import type { MemoryLayer, SchedulerJob } from "../types.js";
-import { SchedulerEngine, startScheduler } from "./scheduler.js";
+import { ON_MEMORY_CHANGE, SchedulerEngine, startScheduler } from "./scheduler.js";
 
 let dir: string;
 let db: OneDb;
@@ -430,5 +430,98 @@ describe("startScheduler", () => {
     expect([stopped, runDue.mock.calls.length]).toEqual([false, 2]);
     finish();
     await stopping;
+  });
+});
+
+describe("jobs that wait for a change of the memory", () => {
+  const later = (minutes: number) => new Date(Date.now() + minutes * 60_000);
+  const ran = async (now = new Date(), on = engine, memory = hub) => (await on.runDue(memory, now)).map((run) => run.jobId);
+  const approve = async () => {
+    for (const proposal of await hub.listProposals()) {
+      if (proposal.status === "pending") await hub.commitWrite(proposal.id, "test", "user_direct");
+    }
+  };
+
+  beforeEach(async () => {
+    for (const { id } of await engine.listJobs()) await engine.toggleJob(id, false);
+    await engine.setSchedule("brief", ON_MEMORY_CHANGE);
+    await engine.toggleJob("brief", true);
+  });
+
+  it("runs once for each change and not on the first look", async () => {
+    await addPages("daily", { "05-daily/2030-01-01.md": "Before the first look" });
+    expect(await ran()).toEqual([]);
+    expect(await ran(later(60))).toEqual([]);
+    await addPages("daily", { "05-daily/2030-01-02.md": "A change" });
+    expect(await ran()).toEqual(["brief"]);
+    expect(await ran(later(60))).toEqual([]);
+    expect(await engine.nextRuns()).toEqual({});
+  });
+
+  it("waits 15 minutes between runs and does not miss the last change", async () => {
+    await ran();
+    await addPages("daily", { "05-daily/2030-01-02.md": "One" });
+    expect(await ran()).toEqual(["brief"]);
+    await addPages("daily", { "05-daily/2030-01-03.md": "Two" });
+    expect(await ran(later(10))).toEqual([]);
+    expect(await ran(later(16))).toEqual(["brief"]);
+  });
+
+  it("does not catch up on what changed while it was off or the scheduler paused", async () => {
+    await ran();
+    await engine.toggleJob("brief", false);
+    await addPages("daily", { "05-daily/2030-01-02.md": "While off" });
+    await engine.toggleJob("brief", true);
+    expect(await ran()).toEqual([]);
+    updateSettings(db, { scheduler: { enabled: false } });
+    await addPages("daily", { "05-daily/2030-01-03.md": "While paused" });
+    expect(await ran()).toEqual([]);
+    updateSettings(db, { scheduler: { enabled: true } });
+    expect(await ran()).toEqual([]);
+    await addPages("daily", { "05-daily/2030-01-04.md": "After" });
+    expect(await ran()).toEqual(["brief"]);
+  });
+
+  it("runs one change once with two processes, also after a restart", async () => {
+    await ran();
+    await addPages("daily", { "05-daily/2030-01-02.md": "A change" });
+    const otherDb = new OneDb({ workspaceDir: dir });
+    const otherHub = new MemoryHub(dir);
+    await otherHub.init();
+    const other = new SchedulerEngine(otherDb);
+    try {
+      expect((await Promise.all([ran(), ran(new Date(), other, otherHub)])).flat()).toEqual(["brief"]);
+      expect(await ran(later(60), other, otherHub)).toEqual([]);
+    } finally {
+      otherDb.close();
+    }
+  });
+
+  it("skips a memory out of reach without holding up the other jobs", async () => {
+    await ran();
+    await engine.registerJob(job({ id: "timed", type: "brief", schedule: "* * * * *" }));
+    const away = vi.spyOn(hub, "status").mockRejectedValueOnce(new Error("Away"));
+    expect(await ran(later(2))).toEqual(["timed"]);
+    away.mockRestore();
+    expect(await ran(later(2))).toEqual([]);
+  });
+
+  it("does not propose highlights again after they were approved", async () => {
+    await engine.toggleJob("brief", false);
+    await engine.setSchedule("nightly_maintenance", ON_MEMORY_CHANGE);
+    await engine.toggleJob("nightly_maintenance", true);
+    await ran();
+    await addPages("daily", { "05-daily/2030-01-02.md": "- Shipped Heron" });
+    expect(await ran()).toEqual(["nightly_maintenance"]);
+    await approve();
+    const [run] = await engine.runDue(hub, later(20));
+    expect(run).toMatchObject({ status: "ok", metrics: { proposalsCreated: 0 } });
+    expect((await hub.listProposals()).filter((proposal) => proposal.status === "pending")).toEqual([]);
+    expect(await ran(later(60))).toEqual([]);
+  });
+
+  it("refuses an unknown event", async () => {
+    await expect(engine.setSchedule("brief", "@reboot")).rejects.toThrow("Invalid schedule");
+    expect((await engine.getJob("brief"))!.schedule).toBe(ON_MEMORY_CHANGE);
   });
 });
