@@ -84,7 +84,7 @@ export function ConnectionsView({data,refresh}:ViewProps) {
   const api = useApi()
   const {repriseStatus,agentServices,channels,grokBotMcpConfig} = data
   const {t,locale} = useI18n()
-  const [path,setPath] = useState('')
+  const [path,setPath] = useState(''), [recoveryKey,setRecoveryKey] = useState('')
   const [report,setReport] = useState<RepriseMigrationReport>()
   const {busy,error,run} = useAction(refresh)
 
@@ -95,7 +95,8 @@ export function ConnectionsView({data,refresh}:ViewProps) {
         app_name:'Notes', window_title:'Sample Reprise capture',
         captured_at:new Date().toISOString(), ocr_text:'Project Orion · Review the launch checklist on Thursday.',
       })
-      setReport(await api.importReprise(sample?{sampleJsonl}:{sourcePath:path.trim()}))
+      setReport(await api.importReprise(sample?{sampleJsonl}:{sourcePath:path.trim(),...(recoveryKey.trim()&&{recoveryKey:recoveryKey.trim()})}))
+      if(!sample) setRecoveryKey('')
     })
   }
 
@@ -141,10 +142,13 @@ export function ConnectionsView({data,refresh}:ViewProps) {
             onChange={enabled=>run('capture',()=>api.capture(enabled))}/>
         </div>
         <p className="muted">{said(repriseStatus.note,NOTE_TEXTS,locale)}</p>
-        <form className="flex gap-2" onSubmit={e=>{e.preventDefault(); migrate(false)}}>
-          <input className="field" required aria-label={t('Reprise export path')} value={path} onChange={e=>setPath(e.target.value)}
-            placeholder={t('Absolute path to a Reprise SQLite or JSONL export')}/>
-          <button className="btn primary" disabled={!!busy||!path.trim()}><ArrowUpFromLine/>{t(busy==='import'?'Importing…':'Import')}</button>
+        <form className="space-y-2" onSubmit={e=>{e.preventDefault(); migrate(false)}}>
+          <div className="flex gap-2"><input className="field" required aria-label={t('Reprise export path')} value={path} onChange={e=>setPath(e.target.value)}
+            placeholder={t('Path of the Reprise folder, a SQLite database or a JSONL export')}/>
+          <button className="btn primary" disabled={!!busy||!path.trim()}><ArrowUpFromLine/>{t(busy==='import'?'Importing…':'Import')}</button></div>
+          <label className="block space-y-1"><span>{t('Recovery key, if the library is encrypted')}</span>
+            <input className="field" type="password" autoComplete="off" spellCheck={false} value={recoveryKey} disabled={!!busy} onChange={e=>setRecoveryKey(e.target.value)} placeholder="R1-…"/></label>
+          <p className="muted">{t('Reprise 0.6 and later encrypt the library. Its recovery key is in the settings of Reprise, under Privacy. Quit Reprise first. Solum uses the key for this import only and does not store it. While it reads, a copy without encryption lies in your workspace, which only your account can open. It is removed afterwards.')}</p>
         </form>
         <div className="flex gap-3 flex-wrap items-center">
           <button className="btn" disabled={!!busy} onClick={()=>migrate(true)}>{t(busy==='sample'?'Importing…':'Try Sample Reprise Migration')}</button>

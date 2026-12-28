@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import {
-  applyRestore, assertNoExchange, cancelRestore, CONNECTED_DIRS_KEY, createBackup, listBackups, PLUGIN_DIRS_KEY, prepareRestore, restoreStatus, verifyBackup,
+  applyRestore, assertNoExchange, cancelRestore, CONNECTED_DIRS_KEY, createBackup, listBackups, PLUGIN_DIRS_KEY, prepareRestore, removeRepriseCopies, restoreStatus, verifyBackup, withRepriseLibrary,
   answerChat, answerFromRecords, CAPTION_LIMITS, captureWindow, CONTEXT_LINES, linesAround, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   checkSignIn, Conversations,
   detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
@@ -84,6 +84,8 @@ export async function createSolumContext(
     const restored = await applyRestore(workspaceDir);
     if (restored?.problem) console.error(`The backup was not restored: ${restored.problem}`);
     else if (restored) console.log(`Restored ${restored.backup.name}. The workspace from before is in ${path.join(workspaceDir, restored.aside)}.`);
+    // Solum may have stopped in the middle of an import.
+    await removeRepriseCopies(workspaceDir);
   }
   assertNoExchange(workspaceDir);
   const db = new OneDb({ workspaceDir });
@@ -951,7 +953,7 @@ async function toggleReprise({ ctx, body }: RouteCall) {
   return { status: ctx.repriseCapture.status() };
 }
 
-async function migrateReprise({ ctx, body }: RouteCall) {
+async function migrateReprise({ ctx, body, signal }: RouteCall) {
   const { advanced: { dataRetentionDays: keepDays }, memory: { autoIndexCaptures } } = getSettings(ctx.db);
   if (autoIndexCaptures) ctx.memoryHub.requireReachable();
   const sample = optString(body, "sampleJsonl");
@@ -987,7 +989,9 @@ async function migrateReprise({ ctx, body }: RouteCall) {
   if (sample === undefined) {
     const sourcePath = reqString(body, "sourcePath");
     if (!path.isAbsolute(sourcePath)) throw new InputError("sourcePath must be an absolute path.");
-    const report = await migrate(sourcePath);
+    const recoveryKey = optString(body, "recoveryKey");
+    const report = !recoveryKey ? await migrate(sourcePath)
+      : { ...(await withRepriseLibrary({ source: sourcePath, recoveryKey, workspaceDir: ctx.workspaceDir, signal }, migrate)), sourcePath };
     // Otherwise the first search after a large import would have to wait for it.
     await new RecordSearch(ctx.db).catchUp();
     return { report };

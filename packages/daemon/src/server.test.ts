@@ -480,6 +480,37 @@ describe("records, uploads and dashboards", () => {
   });
 });
 
+describe("a library of Reprise", () => {
+  it("is imported from its folder, and a recovery key is checked before anything is read", async () => {
+    const sourcePath = path.join(workspaceDir, "Reprise");
+    await mkdir(sourcePath);
+    const library = new DatabaseSync(path.join(sourcePath, "library.sqlite"));
+    library.exec(`CREATE TABLE moments (id TEXT, timestamp REAL, app_name TEXT, window_title TEXT, text TEXT, kind TEXT);
+      INSERT INTO moments VALUES ('a', ${Math.floor(Date.now() / 1000)}, 'Notes', 'Plan', 'A heron', 'screen');`);
+    library.close();
+    const ask = async (recoveryKey?: string) => { const { status, data } = await call("POST", "/api/reprise/migrate", { sourcePath, recoveryKey }); return { status, ...data }; };
+    const key = "R1-00000-00000-00000-00000-00000-00000-00000-00000-00000-00000-0CTX8";
+    expect(await ask("R1-1")).toMatchObject({ status: 400, error: expect.stringContaining("not a recovery key") });
+    expect(JSON.stringify(await ask(key.replace("8", "9")))).not.toContain("0CTX");
+    expect(await ask()).toMatchObject({ status: 200, report: { sourcePath, scanned: 1, imported: 1 } });
+    expect(ctx.db.listRecords({ type: "capture" }).some(({ body }) => body === "A heron")).toBe(true);
+  });
+
+  it("leaves no copy when solumd was stopped in the middle", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "solum-leftover-"));
+    try {
+      await mkdir(path.join(dir, ".reprise-import-x"));
+      // Another program on the same workspace may be reading while it runs.
+      (await createSolumContext({ workspaceDir: dir, port: 0 })).db.close();
+      expect(await readdir(dir)).toContain(".reprise-import-x");
+      (await createSolumContext({ workspaceDir: dir, port: 0, finishRestore: true })).db.close();
+      expect(await readdir(dir)).not.toContain(".reprise-import-x");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("search", () => {
   it("finds an imported capture, keeps the search and opens it again", async () => {
     const sampleJsonl = [["Safari", "The heron migration plan"], ["Slack", "회의는 세 시에 시작"]]
