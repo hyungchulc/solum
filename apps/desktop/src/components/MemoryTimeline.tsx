@@ -56,7 +56,7 @@ export function MemoryTimeline({memory,days,refresh}:{memory:MemoryAdapterStatus
       {error && <p role="alert">{error}</p>}
       {found?.changed && <p className="text-warning">{t('The memory changed while it was read. Read it again to be sure.')}</p>}
       {found?.incomplete && <p className="text-warning">{t('The memory gave too much or took too long, so some of these days can be missing.')}</p>}
-      {found && !entries.length && <p className="muted">{t('No page has a date from these days.')}</p>}
+      {found && !entries.length && !found.incomplete && <p className="muted">{t('No page has a date from these days.')}</p>}
       {[...new Set(entries.map(({date})=>date))].map(date=><section key={date} className="space-y-2">
         <h3>{longDate(date,locale)}</h3>
         <ul className="divide-y">{entries.filter(entry=>entry.date===date).map((entry,index)=><li key={index} className="py-2 space-y-1">
@@ -65,7 +65,7 @@ export function MemoryTimeline({memory,days,refresh}:{memory:MemoryAdapterStatus
         </li>)}</ul>
       </section>)}
       {found && found.entries.length>count ? <button className="btn" onClick={()=>setPart({scope,count:count+PART})}>{t('Show more')}</button>
-        : found?.truncated && <p className="muted">{t('These are the newest {count}. There are older ones in these days.',{count:found.entries.length})}</p>}
+        : found?.truncated && <p className="muted">{t(found.incomplete?'Only {count} are shown. There are more in these days.':'These are the newest {count}. There are older ones in these days.',{count:found.entries.length})}</p>}
       <p className="muted">{t('How many days it goes back is in Settings, Memory.')}</p>
     </div>}
   </Disclosure>

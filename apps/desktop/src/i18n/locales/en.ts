@@ -167,6 +167,7 @@ export const en = {
   "This answer is from another memory.": "This answer is from another memory.",
   "The memory changed while it was read. Read it again to be sure.": "The memory changed while it was read. Read it again to be sure.",
   "The memory gave too much or took too long, so some of these days can be missing.": "The memory gave too much or took too long, so some of these days can be missing.",
+  "Only {count} are shown. There are more in these days.": "Only {count} are shown. There are more in these days.",
   "Timeline window (days)": "Timeline window (days)",
   "MCP server enabled": "MCP server enabled",
   "HTTP MCP transport enabled": "HTTP MCP transport enabled",

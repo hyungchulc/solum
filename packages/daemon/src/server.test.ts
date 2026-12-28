@@ -419,6 +419,32 @@ describe("memory", () => {
     expect((await call("POST", "/api/memory/commit", { proposalId: proposal.id })).status).toBe(409);
   });
 
+  it("never pairs the folder of one connection with the id of the next", async () => {
+    const { kind } = ctx.memoryHub.active, other = path.join(workspaceDir, "other-forest");
+    await mkdir(path.join(other, "02-ltm"), { recursive: true });
+    const old = ctx.memoryHub.active, status = old.status.bind(old);
+    // The old connection has given its status when another folder takes its place.
+    vi.spyOn(old, "status").mockImplementationOnce(async () => {
+      const found = await status();
+      await ctx.memoryHub.useFolder(kind, other);
+      return found;
+    });
+    const { memoryStatuses } = await ok("GET", "/api/bootstrap");
+    expect(memoryStatuses.find((found: { kind: string }) => found.kind === kind)).toMatchObject({ rootDir: other, instance: ctx.memoryHub.instance(kind) });
+    // One that is never at rest gives no mixed answer either.
+    const restless = () => {
+      const memory = ctx.memoryHub.active, give = memory.status.bind(memory);
+      vi.spyOn(memory, "status").mockImplementation(async () => {
+        const found = await give();
+        await ctx.memoryHub.useFolder(kind, other);
+        restless();
+        return found;
+      });
+    };
+    restless();
+    expect((await call("GET", "/api/bootstrap")).status).toBe(409);
+  });
+
   it("commits every queued proposal and marks only a changed page as stale", async () => {
     const propose = async (page: string, content: string) =>
       (await ok("POST", "/api/memory/propose", { path: `02-ltm/${page}.md`, layer: "ltm", mode: "replace", content })).proposal.id;

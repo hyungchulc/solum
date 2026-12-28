@@ -169,6 +169,7 @@ export const ko = {
   "This answer is from another memory.": "다른 메모리의 답변입니다.",
   "The memory changed while it was read. Read it again to be sure.": "읽는 동안 메모리가 바뀌었습니다. 정확히 보려면 다시 읽으세요.",
   "The memory gave too much or took too long, so some of these days can be missing.": "메모리의 내용이 너무 많거나 시간이 오래 걸려 일부 날짜가 빠졌을 수 있습니다.",
+  "Only {count} are shown. There are more in these days.": "{count}개만 표시됩니다. 이 기간에 항목이 더 있습니다.",
   "Timeline window (days)": "타임라인 기간 (일)",
   "MCP server enabled": "MCP 서버 사용",
   "HTTP MCP transport enabled": "HTTP MCP 전송 사용",
