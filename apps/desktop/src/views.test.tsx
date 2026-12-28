@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api, type Bootstrap, type OneDbRecord, type SavedView } from './api'
 import { DEFAULT_VIEW } from '../../../packages/core/src/db/recordViews'
+import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
 import { OneDbView } from './components/OneDbView'
 import { createThumbnails } from './thumbnails'
 
@@ -26,7 +27,7 @@ beforeEach(()=>{
   data={records:[
     record('a',{partOf:['p'],status:'done',properties:{cost:3}}),record('b',{partOf:['p'],dueAt:'2030-01-02',tags:['work'],properties:{cost:20}}),
     record('p',{type:'project',priority:'high'}),record('c',{attachments:[image]}),
-  ],savedViews:[],evaluatedDashboards:[]} as unknown as Bootstrap
+  ],savedViews:[],evaluatedDashboards:[],settings:DEFAULT_SOLUM_SETTINGS} as unknown as Bootstrap
 })
 afterEach(()=>{ cleanup(); vi.restoreAllMocks(); refresh.mockReset() })
 
