@@ -189,7 +189,7 @@ describe("records, uploads and dashboards", () => {
     const route = `/api/records/${record.id}`;
     await ok("PATCH", route, { body: "external", status: "done" });
     const stale = await call("PATCH", route, { body: "mine", title: "mine", seen: { body: record.body, title: "a" } });
-    expect(stale).toMatchObject({ status: 409, data: { error: expect.stringMatching(/^Stale record/) } });
+    expect(stale).toMatchObject({ status: 409, data: { error: expect.stringMatching(/^Stale record/), record: { id: record.id, title: "a", body: "external", status: "done" } } });
     expect((await ok("GET", "/api/records")).records.find(({ id }: { id: string }) => id === record.id)).toMatchObject({ body: "external", title: "a" });
     // A field that is not changed does not count, whatever happened to it.
     expect((await ok("PATCH", route, {
@@ -197,6 +197,8 @@ describe("records, uploads and dashboards", () => {
       seen: { title: "a", tags: ["x"], dueAt: "2030-01-02", startAt: null, properties: { n: 1, deep: { b: [1] } } },
     })).record).toMatchObject({ title: "mine", body: "external", status: "done", startAt: "2030-01-03", properties: { n: 2 } });
     expect((await call("PATCH", route, { title: " ", seen: {} })).status).toBe(400);
+    // What was seen must be there for every changed field, or one could be overwritten unnoticed.
+    expect((await call("PATCH", route, { title: "x", body: "y", seen: { title: "mine" } })).status).toBe(400);
     expect((await call("PATCH", "/api/records/gone", { title: "x", seen: { title: "a" } })).status).toBe(404);
     expect((await ok("GET", `${route}/history`)).changes).toHaveLength(2);
   });

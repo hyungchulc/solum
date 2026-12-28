@@ -89,7 +89,7 @@ async function request<T>(path:string, method='GET', body?:unknown, signal?:Abor
   let result
   try { result = text ? JSON.parse(text) : null }
   catch { throw new Error('Unexpected response from solumd ('+response.status+').') }
-  if (!response.ok) throw Object.assign(new Error(result?.error?.message || result?.error || result?.message || 'Request failed ('+response.status+').'),{status:response.status})
+  if (!response.ok) throw Object.assign(new Error(result?.error?.message || result?.error || result?.message || 'Request failed ('+response.status+').'),{status:response.status,record:result?.record as OneDbRecord|undefined})
   return result
 }
 const post = <T = unknown>(path:string, body:unknown={}) => request<T>(path,'POST',body)

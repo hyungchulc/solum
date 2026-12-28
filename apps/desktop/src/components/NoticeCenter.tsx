@@ -3,6 +3,8 @@ import { Bell, X } from 'lucide-react'
 import { api, type MemorySystemKind, type Notice, type NoticeList } from '../api'
 import { formatCurrency, formatNumber, useI18n, type MessageKey } from '../i18n'
 import { errorMessage, memoryNames, stamp } from './ui'
+import { nativeNotices } from '../nativeNotices'
+import { jobName } from '../i18n/jobLabels'
 
 const EVERY = 60_000
 export type NoticePage = 'Scheduler'|'Memory'|'Usage'
@@ -13,8 +15,8 @@ function useWords(memory:MemorySystemKind) {
   const {t,locale} = useI18n()
   return (notice:Notice):{title:string;detail:string} => {
     switch (notice.kind) {
-      case 'job_failed': return {title:t('{job} failed',{job:notice.job.name}),detail:notice.summary}
-      case 'eval_low': return {title:t('{job} scored {score}%',{job:notice.job.name,score:formatNumber(locale,notice.score)}),detail:t('That is below your mark of {mark}%.',{mark:formatNumber(locale,notice.mark)})}
+      case 'job_failed': return {title:t('{job} failed',{job:jobName(notice.job.id,notice.job.type,notice.job.name,t)}),detail:notice.summary}
+      case 'eval_low': return {title:t('{job} scored {score}%',{job:jobName(notice.job.id,notice.job.type,notice.job.name,t),score:formatNumber(locale,notice.score)}),detail:t('That is below your mark of {mark}%.',{mark:formatNumber(locale,notice.mark)})}
       case 'proposal': return {title:t('A memory page waits for your approval'),detail:t('{page} in {memory}, proposed by {author}',{page:notice.title,memory:memoryNames[notice.system],author:notice.author})
         +(notice.system===memory?'':' '+t('Memory shows {current} now. Choose {other} there to decide.',{current:memoryNames[memory],other:memoryNames[notice.system]}))}
       case 'budget': return {title:t(notice.usedUp?'This month’s budget is used up':'This month’s budget is running low'),
@@ -36,6 +38,8 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
   const [read,setRead] = useState<boolean|null>(null)
   const known = useRef<Set<string>>(undefined)
   const asked = useRef(0)
+  const mounted = useRef(true)
+  const unread = useRef(new Set<string>())
   const root = useRef<HTMLDivElement>(null)
   const announce = useRef(popups)
   announce.current = popups
@@ -45,7 +49,11 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
     const before = known.current
     known.current = new Set([...before??[],...list.map(notice=>notice.id)])
     // While the user has these messages off, none is kept for later. The bell counts them all the same.
-    const added = before&&announce.current ? list.filter(notice=>!notice.seen&&!before.has(notice.id)).map(notice=>notice.id) : []
+    const newlyFound = before ? list.filter(notice=>!notice.seen&&!before.has(notice.id)).map(notice=>notice.id) : []
+    unread.current = new Set(list.filter(notice=>!notice.seen).map(notice=>notice.id))
+    // Keep an in-flight native delivery eligible across routine refreshes; only a removed/seen notice or unmount cancels it.
+    void nativeNotices.observe(newlyFound.length>0,locale,()=>mounted.current&&newlyFound.some(id=>unread.current.has(id)))
+    const added = announce.current ? newlyFound : []
     setNotices(list); setUnchecked(away)
     setPopup(shown=>[...added,...shown].filter(id=>list.some(notice=>notice.id===id&&!notice.seen)))
   }
@@ -61,6 +69,7 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
   }
   useEffect(()=>{ if (!popups) setPopup([]) },[popups])
   useEffect(()=>{ void load() },[fresh])
+  useEffect(()=>{ mounted.current=true; return ()=>{ mounted.current=false; ++asked.current } },[])
   useEffect(()=>{ const timer = setInterval(()=>void load(),EVERY); return ()=>clearInterval(timer) },[])
   useEffect(()=>{
     if (!open) return

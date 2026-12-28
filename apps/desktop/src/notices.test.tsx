@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api, type Notice } from './api'
 import { NoticeCenter } from './components/NoticeCenter'
 import { initializeI18n } from './i18n'
+import { nativeNotices } from './nativeNotices'
 
 const at='2026-12-28T10:00:00Z', job={id:'nightly',type:'nightly_maintenance' as const,name:'Nightly'}
 const failed=(id:string,seen=false):Notice=>({id,at,seen,kind:'job_failed',job,summary:'Out of reach'})
@@ -100,4 +101,45 @@ it('does not show an empty list before the first answer, or without one',async()
   expect(panel()).toMatch(/could not look for notices/); expect(panel()).not.toMatch(/Nothing needs you/)
   get.mockResolvedValue({notices:[],unchecked:[]}); rerender(<NoticeCenter fresh={2} popups memory="llm-wiki" go={go}/>); await settle()
   expect(panel()).toBe('NoticesNothing needs you.')
+})
+
+
+it('offers native delivery only a new-notice boolean and locale, independent of in-app popups',async()=>{
+  const native=vi.spyOn(nativeNotices,'observe').mockResolvedValue(undefined)
+  const get=vi.spyOn(api,'notices').mockResolvedValue({notices:[failed('existing')],unchecked:[]})
+  const {rerender,unmount}=render(<NoticeCenter fresh={1} popups={false} memory="memory-forest" go={go}/>);await settle()
+  expect(native).toHaveBeenLastCalledWith(false,'en',expect.any(Function))
+  get.mockResolvedValue({notices:[proposal,failed('existing')],unchecked:[]})
+  rerender(<NoticeCenter fresh={2} popups={false} memory="memory-forest" go={go}/>);await settle()
+  expect(native).toHaveBeenLastCalledWith(true,'en',expect.any(Function))
+  const current=native.mock.calls.at(-1)![2]!
+  expect(current()).toBe(true)
+  rerender(<NoticeCenter fresh={3} popups={false} memory="memory-forest" go={go}/>);await settle()
+  expect(native).toHaveBeenLastCalledWith(false,'en',expect.any(Function));expect(current()).toBe(true)
+  // A second refresh completed while permission was pending. The original unread notice is still eligible.
+  get.mockResolvedValue({notices:[{...proposal,seen:true}],unchecked:[]})
+  rerender(<NoticeCenter fresh={4} popups={false} memory="memory-forest" go={go}/>);await settle()
+  expect(current()).toBe(false)
+  get.mockResolvedValue({notices:[failed('new')],unchecked:[]})
+  rerender(<NoticeCenter fresh={5} popups={false} memory="memory-forest" go={go}/>);await settle()
+  const current2=native.mock.calls.at(-1)![2]!
+  expect(current2()).toBe(true)
+  expect(screen.getByRole('status').textContent).toBe('')
+  unmount();expect(current2()).toBe(false)
+})
+
+it('localizes only verified canonical scheduler notice labels, keeping custom names and summaries',async()=>{
+  const canonical={...failed('canonical'),job:{id:'nightly_maintenance',type:'nightly_maintenance' as const,name:'Nightly Memory Maintenance'},summary:'Synthetic summary stays English'}
+  const sameTextCustom={...failed('custom'),job:{...canonical.job,id:'custom'}}
+  const renamed={...failed('renamed'),job:{...canonical.job,name:'My personal routine'}}
+  vi.spyOn(api,'notices').mockResolvedValue({notices:[canonical,sameTextCustom,renamed],unchecked:[]})
+  act(()=>initializeI18n().setPreference('ko'))
+  render(<NoticeCenter fresh={1} popups memory="memory-forest" go={go}/>); await settle()
+  fireEvent.click(screen.getByRole('button',{name:'알림, 새 알림 3개'}))
+  expect(screen.getByText('야간 메모리 정리 실패')).toBeTruthy()
+  expect(screen.getByText('Nightly Memory Maintenance 실패')).toBeTruthy()
+  expect(screen.getByText('My personal routine 실패')).toBeTruthy()
+  expect(screen.getByText('Synthetic summary stays English')).toBeTruthy()
+  act(()=>initializeI18n().setPreference('en'))
+  expect(screen.getAllByText('Nightly Memory Maintenance failed')).toHaveLength(2)
 })

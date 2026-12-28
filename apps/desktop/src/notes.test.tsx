@@ -152,27 +152,30 @@ describe('the record form',()=>{
     await waitFor(()=>expect(update).toHaveBeenCalledExactlyOnceWith('a',{title:'Newer'},{title:'Title a'}))
   })
   it('saves over nothing that was changed elsewhere, and leaves the choice to the user',async()=>{
-    const conflict=Object.assign(new Error('Stale record'),{status:409})
-    const update=vi.spyOn(api,'update').mockRejectedValue(conflict)
     let stored=record('a',{body:'- [ ] one\n\nold'})
+    const update=vi.spyOn(api,'update').mockImplementation(async()=>{throw Object.assign(new Error('Stale record'),{status:409,record:stored})})
     const props=()=>({record:record('a',{body:'- [ ] one\n\nold'}),records:[stored,other],open,close,refresh:async()=>{rerender(<RecordForm {...props()} flagDirectives/>)}})
     const {rerender}=render(<RecordForm {...props()} flagDirectives/>)
-    stored={...stored,body:'- [ ] one\n\nnew',title:'Elsewhere'}
+    const shown=()=>screen.getByLabelText('What is stored now').textContent
+    const long='- [ ] one\n\nnew'+' word'.repeat(80)
+    stored={...stored,body:long+' FIRST',title:'Elsewhere'}
     // A box: what was seen stays, and what is stored is shown.
     fireEvent.click(screen.getByRole('checkbox',{name:'one'}))
-    expect((await screen.findByRole('alert')).textContent).toMatch(/Nothing was saved.*Notes: - \[ \] one\n\nnew/s)
+    expect((await screen.findByRole('alert')).textContent).toMatch(/Nothing was saved/); expect(shown()).toBe('Notes: '+long+' FIRST')
+    // It changes once more and the list is refreshed. The user still decides about what is on the screen.
+    const first=stored; stored={...stored,body:long+' SECOND'}; rerender(<RecordForm {...props()} flagDirectives/>); expect(shown()).toBe('Notes: '+long+' FIRST')
     expect((screen.getByRole('checkbox',{name:'one'}) as HTMLInputElement).checked).toBe(false)
     await waitFor(()=>expect((screen.getByRole('button',{name:'Edit notes'}) as HTMLButtonElement).disabled).toBe(false))
     // A draft of the notes and the title. The user has seen the new notes, and not yet the new title.
     fireEvent.click(screen.getByRole('button',{name:'Edit notes'})); fireEvent.change(screen.getByLabelText('Notes'),{target:{value:'mine'}}); fireEvent.change(screen.getByLabelText('Title'),{target:{value:'Mine'}})
-    save('Save mine anyway'); await waitFor(()=>expect(update).toHaveBeenLastCalledWith('a',{title:'Mine',body:'mine'},{title:'Title a',body:stored.body}))
-    await waitFor(()=>expect(screen.getByRole('alert').textContent).toMatch(/Title: Elsewhere/))
+    save('Save mine anyway'); await waitFor(()=>expect(update).toHaveBeenLastCalledWith('a',{title:'Mine',body:'mine'},{title:'Title a',body:first.body}))
+    await waitFor(()=>expect(shown()).toBe('Title: ElsewhereNotes: '+long+' SECOND'))
     expect((screen.getByLabelText('Notes') as HTMLTextAreaElement).value).toBe('mine')
     update.mockResolvedValue({record:other}); await waitFor(()=>expect((screen.getByRole('button',{name:'Save mine anyway'}) as HTMLButtonElement).disabled).toBe(false))
     save('Save mine anyway'); await waitFor(()=>expect(update).toHaveBeenLastCalledWith('a',{title:'Mine',body:'mine'},{title:'Elsewhere',body:stored.body}))
     await waitFor(()=>expect(close).toHaveBeenCalledOnce())
     fireEvent.click(screen.getByRole('button',{name:'Go on with what is stored'}))
-    expect([(screen.getByLabelText('Title') as HTMLInputElement).value,screen.getByText('new').tagName]).toEqual(['Elsewhere','P'])
+    expect([(screen.getByLabelText('Title') as HTMLInputElement).value,screen.getByText(/SECOND$/).tagName]).toEqual(['Elsewhere','P'])
   })
   it('keeps a box that is ticked in changed notes for the save, and opens nothing over them',async()=>{
     const update=vi.spyOn(api,'update').mockResolvedValue({record:other})
