@@ -49,7 +49,7 @@ export const SETTINGS_SECTIONS = Object.keys(DEFAULT_SOLUM_SETTINGS) as Settings
  * The change that makes a setting work takes it off this list.
  */
 export const STAGED_SETTINGS: ReadonlySet<string> = new Set([
-  "general.launchAtLogin", "general.globalShortcut",
+  "general.launchAtLogin",
   "models.openaiAuthMode",
   "connections.tailscaleBridgeEnabled",
 ]);
@@ -131,7 +131,7 @@ function parse(path: string, value: unknown, fallback: unknown): unknown {
     }
     // An empty text is only an answer where the default is empty too.
     if (fallback && !value.trim()) throw told(TypeError, "{setting} must not be empty.", { setting: path });
-    if (path === "general.quickCaptureShortcut") {
+    if (path === "general.quickCaptureShortcut" || path === "general.globalShortcut") {
       if (!isValidShortcut(value)) throw told(TypeError, "{setting} must be a shortcut with Command, Control or Alt, such as CommandOrControl+Shift+C.", { setting: path });
       if (isTakenShortcut(value)) throw told(TypeError, "Solum or your other apps already use this shortcut. Choose another one.");
       return normalizeShortcut(value)!;
@@ -164,6 +164,9 @@ export function mergeSettings(current: SolumSettings, patch: SettingsPatch): Sol
   for (const section of SETTINGS_SECTIONS) Object.assign(next[section], valid[section]);
   if (valid.general?.quickCaptureShortcut && shortcutsClash(next.general.quickCaptureShortcut, next.general.globalShortcut)) {
     throw told(TypeError, "This is the shortcut of the timeline. Choose another one.");
+  }
+  if (valid.general?.globalShortcut && shortcutsClash(next.general.quickCaptureShortcut, next.general.globalShortcut)) {
+    throw told(TypeError, "This is the shortcut of quick capture. Choose another one.");
   }
   next.models.taskOverrides = { ...current.models.taskOverrides, ...valid.models?.taskOverrides };
   next.models.tokenLimits = Object.fromEntries(

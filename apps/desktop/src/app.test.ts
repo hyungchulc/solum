@@ -206,7 +206,7 @@ const fixture = (): Bootstrap => ({
   budget: { limitUsd: 0, spentUsd: 0, callsWithoutCost: 0, since: '2026-12-01T00:00:00Z', resetsAt: '2027-01-01T00:00:00Z', warning: false, usedUp: false,models:[] },
   databaseRights: 'private', nextRuns: {}, schedulerTimeZone: 'UTC',
   workspaceDir: '/tmp/solum-test', workspaceKey: 'key', models: [{ id: 'solum-local', name: 'Solum Local', kind: 'builtin', available: true, note: 'Local model' }],
-  savedViews: [], records: [{ ...record }], dashboards: [], evaluatedDashboards: [], activeMemorySystem: 'memory-forest',
+  savedViews: [], captures: { total: 0, listed: 0 }, records: [{ ...record }], dashboards: [], evaluatedDashboards: [], activeMemorySystem: 'memory-forest',
   memoryStatuses: [
     { kind: 'memory-forest', rootDir: '/memory/forest', fileCount: 12, pendingProposals: 0, currentRevision: 'revision-1' },
     { kind: 'llm-wiki', rootDir: '/memory/wiki', fileCount: 3, pendingProposals: 0, currentRevision: 'revision-2' },

@@ -8,6 +8,7 @@ import type {
 import type { CreateRecordInput, UpdateRecordInput, EvaluatedDashboard, SecurityAuditEntry } from '../../../packages/core/src/db/oneDb'
 import type { RecordSearchFilters, RecordSearchHit, SavedSearch } from '../../../packages/core/src/db/recordSearch'
 import type { PurgeResult, RecordChange, RecordField, TrashItem, TrashList } from '../../../packages/core/src/db/recordTrash'
+import type { LinePlace, TimelineLines, TimelineWindow } from '../../../packages/core/src/timeline/timeline'
 import type { RecordAnswer } from '../../../packages/core/src/models/recordAnswers'
 import type { SavedView } from '../../../packages/core/src/db/savedViews'
 import type { DoctorReport } from '../../../packages/core/src/doctorReport'
@@ -66,7 +67,9 @@ export interface Bootstrap {
   /** Goes back with every request. Another one after a restore, too. */
   workspaceKey: string
   models: ModelProviderInfo[]
+  /** All but older captures. See `captures`, and `recordsOf` for one that is not here. */
   records: OneDbRecord[]
+  captures: {total:number;listed:number}
   savedViews: SavedView[]
   dashboards: LiveDashboardSpec[]
   evaluatedDashboards: EvaluatedDashboard[]
@@ -203,11 +206,24 @@ export const api = {
   upload: (file:Pick<AttachmentMeta,'kind'|'mimeType'|'name'> & {contentBase64:string}, recordId?:string) =>
     post<{attachment:AttachmentMeta}>('upload',{...file,recordId}),
   /** With a workspace, only there: solumd refuses when it has another one open by now. */
+  recordsOf: (ids:string[]) => request<{records:OneDbRecord[]}>('records?'+new URLSearchParams({ids:JSON.stringify(ids)})),
   create: (input:CreateRecordInput,workspace?:string) => post<{record:OneDbRecord}>('records',{...input,...(workspace!==undefined&&{workspace})}),
   /** With `seen`, what the changed fields were for the user. solumd saves nothing (409) when one is something else by now. */
   update: (key:string,patch:UpdateRecordInput,seen?:UpdateRecordInput) => request<{record:OneDbRecord}>('records/'+id(key),'PATCH',{...patch,...(seen&&{seen})}),
   /** `part` is or is no longer part of `whole`. */
   linkRecord: (part:string,whole:string,on:boolean) => request<{record:OneDbRecord}>('records/'+id(part)+'/part-of/'+id(whole),on?'PUT':'DELETE'),
+  /** A part of what was captured: around a moment, next to a frame that is known, or the newest. */
+  timeline: (place:{around?:number;before?:{at:number;id:string};after?:{at:number;id:string}}) => {
+    const near = place.before ?? place.after
+    const query = new URLSearchParams(near ? {[place.before?'before':'after']:new Date(near.at).toISOString(),id:near.id} : place.around===undefined ? {} : {around:new Date(place.around).toISOString()})
+    return request<TimelineWindow>('timeline'+(query.size?'?'+query:''))
+  },
+  /** What was said around a moment, or on one side of a line. */
+  timelineLines: (place:{at:number}|{until:LinePlace}|{from:LinePlace}) => {
+    const line = 'until' in place ? place.until : 'from' in place ? place.from : undefined
+    const time = new Date(line?.at ?? (place as {at:number}).at).toISOString()
+    return request<TimelineLines>('timeline/lines?'+new URLSearchParams(line ? {['until' in place?'until':'from']:time,id:line.id} : {at:time}))
+  },
   picture: (attachment:string,signal?:AbortSignal) => request<{dataUrl:string}>('attachments/'+id(attachment)+'/image','GET',undefined,signal),
   createView: (name:string,view:SavedView['view']) => post<{view:SavedView}>('views',{name,view}),
   updateView: (key:string,patch:Partial<Omit<SavedView,'id'>>) => request<{view:SavedView}>('views/'+id(key),'PATCH',patch),

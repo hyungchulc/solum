@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { assertExecutionAllowed } from "../security/provenanceGate.js";
 import type { DashboardWidgetSpec } from "../types.js";
 import { OneDb, type CreateRecordInput } from "./oneDb.js";
+import { setPartOf } from "./recordLinks.js";
 
 let dir: string;
 let db: OneDb;
@@ -79,6 +80,22 @@ describe("records", () => {
     expect(db.deleteRecord(id)).toBe(true);
     expect(db.getRecord(id)).toBeNull();
     expect(db.deleteRecord(id)).toBe(false);
+  });
+
+  it("has at hand every record, but of the captures the newest and those with a star, a status or a link", () => {
+    const add = (id: string, minute: number, type: "capture" | "note" = "capture") =>
+      db.createRecord({ id, type, title: id, startAt: new Date(Date.UTC(2026, 11, 1, 9, minute)).toISOString(), provenance: "ocr" });
+    for (const [i, id] of ["plain", "star", "part", "whole", "todo", "archived", "new", "newest"].entries()) add(id, i);
+    add("note", 0, "note");
+    db.setBookmark("star", true);
+    setPartOf(db, "part", "whole", true);
+    db.updateRecord("todo", { status: "todo" });
+    db.updateRecord("archived", { status: "archived" });
+    const { records, captures } = db.recordsAtHand(2);
+    expect(records.map(({ id }) => id).sort()).toEqual(["new", "newest", "note", "part", "star", "todo", "whole"]);
+    expect(captures).toEqual({ total: 8, listed: 6 });
+    expect(records.find(({ id }) => id === "part")).toEqual(db.getRecord("part"));
+    expect([db.countRecords(), db.countRecords({ captures: false }), db.countRecords({ ids: ["star", "note", "gone"] })]).toEqual([9, 1, 2]);
   });
 
   it("filters by type, status, tag and search", () => {

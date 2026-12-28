@@ -15,7 +15,7 @@ let stored: SolumSettings
 const fixture = () => ({
   settings: structuredClone(stored), workspaceDir: '/workspace/solum', workspaceKey: 'key', databaseRights: 'private', nextRuns: {}, schedulerTimeZone: 'UTC',
   budget: { limitUsd: 0, spentUsd: 0, callsWithoutCost: 0, since: '2026-12-01T00:00:00Z', resetsAt: '2027-01-01T00:00:00Z', warning: false, usedUp: false },
-  models: [], savedViews: [], records: [], dashboards: [], evaluatedDashboards: [], activeMemorySystem: 'memory-forest', memoryStatuses: [], memoryProposals: [],
+  models: [], savedViews: [], captures: {total:0,listed:0}, records: [], dashboards: [], evaluatedDashboards: [], activeMemorySystem: 'memory-forest', memoryStatuses: [], memoryProposals: [],
   jobs: [], runs: [], overlaps: [], channels: [], agentServices: [], grokBotMcpConfig: { mcpServers: {} },
   exclusionRules: { excludeApps: [], excludeNotifications: { apps: [], keywords: [] } }, audit: [],
   repriseStatus: { enabled: false, capturing: false, stage: 'staged', platform: 'linux', platformSupported: true, nativeBackendAvailable: false, requiredPermissions: [], note: 'Staged', config: { enabled: false, captureScreen: true, captureAudio: false, intervalSeconds: 10 } },
@@ -229,6 +229,74 @@ describe('quick capture', () => {
     fireEvent.keyDown(text(), { key: 'Escape' })
     expect(panel()).toBeNull()
     expect(screen.getByRole('button', { name: /^Quick capture shortcut/ })).toBeTruthy()
+  })
+})
+
+describe('the shortcut of the timeline', () => {
+  const press = (init: KeyboardEventInit = {}) => fireEvent.keyDown(document.activeElement!, { key: ' ', code: 'Space', ctrlKey: true, shiftKey: true, ...init })
+  const timeline = () => screen.queryByRole('dialog', { name: 'Timeline' })
+  beforeEach(() => {
+    vi.spyOn(api, 'timeline').mockResolvedValue({ frames: [{ id: 'c', at: 0, app: 'Safari', title: 'A page', text: 'Text', bookmarked: false }], older: false, newer: false })
+    vi.spyOn(api, 'timelineLines').mockResolvedValue({ lines: [] })
+  })
+
+  it('opens and closes it, and nothing is loaded before', async () => {
+    await openApp()
+    expect(api.timeline).not.toHaveBeenCalled()
+    press(); expect(timeline()).toBeTruthy()
+    await screen.findByText('A page')
+    press({ repeat: true }); expect(timeline()).toBeTruthy()
+    // Quick capture is over it, and only that one is closed.
+    pressCapture(); fireEvent.keyDown(text(), { key: 'Escape' }); expect([panel(), !!timeline()]).toEqual([null, true])
+    press(); expect(timeline()).toBeNull()
+  })
+
+  it('stays away from another dialog, where something may be written', async () => {
+    await openCapture(); write('Not saved yet')
+    press(); expect(timeline()).toBeNull()
+    fireEvent.keyDown(text(), { key: 'Escape' })
+    press(); await screen.findByText('A page')
+    // The app does not hold every capture.
+    const record = { id: 'c', type: 'capture', title: 'A page', body: 'Text', status: 'inbox', priority: 'medium', tags: [], properties: {}, provenance: 'ocr', attachments: [], createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z' }
+    vi.spyOn(api, 'recordsOf').mockResolvedValueOnce({ records: [] }).mockResolvedValue({ records: [record] as never })
+    fireEvent.click(screen.getByRole('button', { name: 'Open the record' }))
+    expect((await screen.findByText('This record is no longer there.')).closest('[role=alert]')).toBeTruthy()
+    press(); await screen.findByText('A page')
+    fireEvent.click(screen.getByRole('button', { name: 'Open the record' }))
+    expect(timeline()).toBeNull()
+    await screen.findByRole('heading', { name: 'One DB', level: 1 })
+    expect((within(await screen.findByRole('dialog')).getByRole('textbox', { name: 'Title' }) as HTMLInputElement).value).toBe('A page')
+  })
+
+  it('opens no record of another workspace, also when it has the same id', async () => {
+    let answer!: (response: Response) => void
+    const asked: string[] = []
+    vi.stubGlobal('fetch', (url: string, init: RequestInit) => {
+      if (!url.includes('/api/records?')) return Promise.reject(new Error('Not in this test'))
+      asked.push((init.headers as Record<string, string>)['X-Solum-Workspace']!)
+      return new Promise<Response>(resolve => { answer = resolve })
+    })
+    await openApp()
+    press(); await screen.findByText('A page')
+    fireEvent.click(screen.getByRole('button', { name: 'Open the record' }))
+    await waitFor(() => expect(asked).toEqual(['key']))
+    // Another workspace is shown before the answer is there, such as after a restore in the same folder.
+    vi.mocked(api.bootstrap).mockImplementation(async () => ({ ...fixture(), workspaceKey: 'other' }))
+    fireEvent.focus(window)
+    await waitFor(() => expect(api.bootstrap).toHaveBeenCalledTimes(2))
+    await act(async () => answer(new Response(JSON.stringify({ records: [{ id: 'c', type: 'note', title: 'Of the other one' }] }))))
+    expect(await screen.findByText('Solum shows another workspace by now. Nothing was done.')).toBeTruthy()
+    expect([screen.queryByRole('dialog'), screen.queryByText('Of the other one'), !!screen.getByRole('heading', { name: 'Home' })]).toEqual([null, null, true])
+  })
+
+  it('is not the one of quick capture', async () => {
+    await openApp()
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    const recorder = screen.getByRole('button', { name: /^Timeline shortcut/ })
+    fireEvent.click(recorder); fireEvent.keyDown(recorder, { key: 'C', code: 'KeyC', ctrlKey: true, shiftKey: true })
+    expect((await screen.findByRole('alert')).textContent).toContain('This is the shortcut of quick capture.')
+    fireEvent.click(recorder); fireEvent.keyDown(recorder, { key: 'y', code: 'KeyY', ctrlKey: true, altKey: true })
+    await waitFor(() => expect(stored.general.globalShortcut).toBe('CommandOrControl+Alt+Y'))
   })
 })
 

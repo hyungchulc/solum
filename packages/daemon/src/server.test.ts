@@ -54,7 +54,7 @@ describe("server basics", () => {
     expect(await ok("GET", "/health")).toEqual({ ok: true, workspaceDir, version: "0.1.0" });
     const data = await ok("GET", "/api/bootstrap");
     expect(Object.keys(data).sort()).toEqual([
-      "activeMemorySystem", "agentServices", "audit", "budget", "channels", "dashboards", "databaseRights", "evaluatedDashboards",
+      "activeMemorySystem", "agentServices", "audit", "budget", "captures", "channels", "dashboards", "databaseRights", "evaluatedDashboards",
       "exclusionRules", "grokBotMcpConfig", "jobs", "memoryProposals", "memoryStatuses", "models", "nextRuns",
       "overlaps", "records", "repriseStatus", "runs", "savedViews", "schedulerTimeZone", "settings", "workspaceDir", "workspaceKey",
     ]);
@@ -234,6 +234,42 @@ describe("records, uploads and dashboards", () => {
     expect(ctx.db.listAudit()[0]).toMatchObject({
       action: "delete_record", target: record.id, allowed: true, provenance: "user_direct", actor: "desktop_ui",
     });
+  });
+
+  it("sends the app only the captures it needs, and any other one when it asks", async () => {
+    for (let i = 0; i < 320; i++) {
+      ctx.db.createRecord({ id: `c${i}`, type: "capture", title: `Window ${i}`, startAt: new Date(Date.UTC(2026, 11, 1) + i * 1000).toISOString(), provenance: "ocr" });
+    }
+    ctx.db.createRecord({ id: "note", type: "note", title: "A note", provenance: "user_direct" });
+    ctx.db.setBookmark("c3", true);
+    const { records, captures } = await ok("GET", "/api/bootstrap");
+    expect(captures).toEqual({ total: 320, listed: 301 });
+    expect(records.map(({ id }: { id: string }) => id)).toEqual(expect.arrayContaining(["note", "c3", "c20", "c319"]));
+    const of = (ids: string) => "/api/records?ids=" + encodeURIComponent(ids);
+    expect((await ok("GET", of('["c1","gone","note"]'))).records.map(({ id }: { id: string }) => id)).toEqual(["note", "c1"]);
+    expect((await ok("GET", of("[]"))).records).toEqual([]);
+    for (const wrong of ["c1", '{"a":1}', "[1]", JSON.stringify(Array(201).fill("a"))]) expect((await call("GET", of(wrong))).status).toBe(400);
+    // An agent gets no endless list either, and learns how many there are.
+    const found = JSON.parse((await tool("db_query", { type: "capture" })).result.content[0].text);
+    expect([found.records.length, found.total]).toEqual([200, 320]);
+    expect(JSON.parse((await tool("db_query", { limit: 5 })).result.content[0].text).records).toHaveLength(5);
+  });
+
+  it("gives out the timeline in parts", async () => {
+    const start = Date.parse("2026-12-01T09:00:00.000Z");
+    for (let i = 0; i < 5; i++) {
+      ctx.db.createRecord({ id: `c${i}`, type: "capture", title: `Window ${i}`, body: "Text", startAt: new Date(start + i * 1000).toISOString(), provenance: "ocr" });
+    }
+    const part = async (query: string) => (await ok("GET", "/api/timeline" + query)).frames.map(({ id }: { id: string }) => id).join(" ");
+    expect(await ok("GET", "/api/timeline")).toMatchObject({ older: false, newer: false, frames: [{ id: "c0", at: start, title: "Window 0", text: "Text" }, {}, {}, {}, {}] });
+    expect(await part("?before=2026-12-01T09:00:02.000Z&id=c2")).toBe("c0 c1");
+    expect(await part("?after=2026-12-01T09:00:02.000Z&id=c2")).toBe("c3 c4");
+    expect(await part("?around=2026-12-01T09:00:02.000Z")).toBe("c0 c1 c2 c3 c4");
+    ctx.db.createRecord({ type: "capture", title: "", body: "Hello", startAt: new Date(start).toISOString(), provenance: "ocr", properties: { kind: "transcript" } });
+    expect(await ok("GET", "/api/timeline/lines?at=2026-12-01T09:00:10.000Z")).toMatchObject({ lines: [{ at: start, text: "Hello" }] });
+    expect((await ok("GET", "/api/timeline/lines?until=2026-12-01T09:00:10.000Z&id=x")).lines).toHaveLength(1);
+    expect((await ok("GET", "/api/timeline/lines?from=2026-12-01T09:00:10.000Z&id=x")).lines).toEqual([]);
+    for (const wrong of ["?around=yesterday", "/lines", "/lines?at=x", "/lines?until=2026-12-01T09:00:10.000Z"]) expect((await call("GET", "/api/timeline" + wrong)).status).toBe(400);
   });
 
   it("links records, keeps views with a name, and shows attached pictures only", async () => {

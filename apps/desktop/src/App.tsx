@@ -1,5 +1,5 @@
 import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { BarChart3, CalendarClock, Database, House, LoaderCircle, PanelLeft, PanelRight, Pin, Plug, RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, Trees } from 'lucide-react'
+import { BarChart3, CalendarClock, Database, History, House, LoaderCircle, PanelLeft, PanelRight, Pin, Plug, RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, Trees } from 'lucide-react'
 import { api, apiOf, endpoint, showWorkspace, WorkspaceGone, type Bootstrap, type SolumSettings, type SettingsSection } from './api'
 import { WorkspaceApi } from './workspace'
 import { accentColors, useTheme } from './theme'
@@ -19,6 +19,7 @@ import { CommandPalette, type PaletteActions, type PaletteMode } from './compone
 import { isApplePlatform, isImeEvent, paletteShortcut } from './commandPalette'
 import { QuickCapture, quickCaptures } from './components/QuickCapture'
 import { isNativeQuickCapture, nativeQuickCapture, type NativeCaptureStatus } from './nativeQuickCapture'
+import { Timeline } from './components/Timeline'
 import { formatShortcut, matchesShortcut } from '../../../packages/core/src/shortcuts/shortcuts'
 import type { OneDbIntent } from './components/OneDbView'
 import { formatCurrency, useI18n, type MessageKey } from './i18n'
@@ -74,6 +75,8 @@ export default function App() {
   const [nativeCaptureStatus,setNativeCaptureStatus] = useState<NativeCaptureStatus>(isNativeQuickCapture() ? 'checking' : 'fallback')
   const nativeOpening=useRef(false)
   const captureNow = useRef(0)
+  const [timeline,setTimeline] = useState(false)
+  const timelineNow = useRef(false)
   const theme = useTheme()
   const latest = useRef(0)
   const appearanceSave = useRef(Promise.resolve())
@@ -93,7 +96,7 @@ export default function App() {
       if (request === latest.current) {
         showWorkspace(state.workspaceKey)
         setData(state)
-        if (workspace.current !== state.workspaceKey) { setPicked(''); setMemoryPage(undefined); setOneDb(({start})=>({start:start+1})) }
+        if (workspace.current !== state.workspaceKey) { setPicked(''); setMemoryPage(undefined); setOneDbIntent(undefined); setChatIntent(undefined); setOneDb(({start})=>({start:start+1})) }
         workspace.current = state.workspaceKey
         workspaceFolder.current = state.workspaceDir
         settingsRef.current = state.settings
@@ -137,6 +140,13 @@ export default function App() {
         if (!event.repeat) openCapture()
         return
       }
+      const timelineKeys = settingsRef.current?.general.globalShortcut
+      if (timelineKeys && !isImeEvent(event) && matchesShortcut(event,timelineKeys,isApplePlatform())) {
+        event.preventDefault()
+        // Not over another dialog, because a record can be opened from here and would close what is being written there.
+        if (!event.repeat && (timelineNow.current || !document.querySelector('dialog[open]'))) showTimeline(!timelineNow.current)
+        return
+      }
       const paletteMode = paletteShortcut(event)
       if (paletteMode && !isImeEvent(event)) {
         // Works from every view and while typing, and the same shortcut closes the palette again.
@@ -176,6 +186,7 @@ export default function App() {
     nativeOpening.current=true
     void nativeQuickCapture.open().catch(()=>setCapture(++captureNow.current)).finally(()=>{nativeOpening.current=false})
   }
+  const showTimeline = (open: boolean) => { timelineNow.current = open;setTimeline(open) }
   const closeCapture = () => { captureNow.current = 0;setCapture(0) }
   function openPalette(mode: PaletteMode) {
     setCommandError('')
@@ -260,9 +271,15 @@ export default function App() {
   const paletteActions: PaletteActions = {
     goToView: view => { openView(); showView(view as Page) },
     openSettings: tab => setSettingsTab(tab),
-    openRecord: id => { setOneDbIntent({kind:'record',id}); showView('One DB') },
+    openRecord: async id => {
+      // An older capture is not among the records that the app holds.
+      const record = data.records.find(item=>item.id===id) ?? (await here.recordsOf([id])).records[0]
+      if (!record) throw new Error(t('This record is no longer there.'))
+      setOneDbIntent({kind:'record',record}); showView('One DB')
+    },
     newRecord: () => { setOneDbIntent({kind:'new'}); showView('One DB') },
     quickCapture: openCapture,
+    timeline: () => showTimeline(true),
     openMemoryPage: hit => { showView('Memory'); setMemoryPage({path:hit.path}) },
     newChat: () => { setChatIntent({}); showView('Home') },
     openChat: id => { setChatIntent({id}); showView('Home') },
@@ -324,6 +341,7 @@ export default function App() {
             title={t('Open command palette')} onClick={()=>openPalette('commands')}>
             <Search/><span>{t('Search')}</span><kbd>{isApplePlatform()?'⌘K':'Ctrl K'}</kbd></button>
           <button className="icon" aria-label={t('Quick capture')} aria-haspopup="dialog" title={t('Quick capture')+' ('+formatShortcut(data.settings.general.quickCaptureShortcut,isApplePlatform())+')'} onClick={openCapture}><SquarePen/></button>
+          <button className="icon" aria-label={t('Timeline')} aria-haspopup="dialog" title={t('Timeline')+' ('+formatShortcut(data.settings.general.globalShortcut,isApplePlatform())+')'} onClick={()=>showTimeline(true)}><History/></button>
           <NoticeCenter key={data.workspaceKey} fresh={data} popups={data.settings.general.noticePopups} memory={data.activeMemorySystem} go={next=>{setPage(next);void refresh()}}/>
           <button className="icon" aria-label={t('Settings')} title={t('Settings')+' (⌘,)'} onClick={()=>setSettingsTab('general')}><Settings2/></button>
           <button className="icon" aria-label={t('Refresh workspace')} title={t('Refresh workspace')} disabled={refreshing} onClick={refresh}><RefreshCw className={refreshing?'animate-spin':''}/></button>
@@ -351,7 +369,7 @@ export default function App() {
           <div ref={setInspector} className="inspector-content" hidden={page!=='Home'}/>
           {page!=='Home'&&<div className="inspector-content space-y-4">
             <Mark width={32}/><h3>{t('Your local workspace')}</h3><p className="muted">{t('Your ideas, knowledge, and routines in one place.')}</p>
-            <MetricWidget label={t('Records')} value={data.records.length}/>
+            <MetricWidget label={t('Records')} value={data.records.length+data.captures.total-data.captures.listed}/>
             <MetricWidget label={t('Scheduled jobs')} value={data.jobs.filter(job=>job.enabled).length} hint={t('Enabled routines')}/>
             <div className="inspector-property"><span>{t('Memory')}</span><strong>{t(memoryNames[data.activeMemorySystem] as MessageKey)}</strong></div>
             <div className="inspector-property"><span>{t('Model')}</span><strong>{data.models.find(model=>model.id===modelId)?.name??modelId}</strong></div>
@@ -368,6 +386,10 @@ export default function App() {
         if ((problem as {status?:number}).status===409) void refresh()
         if (!captureNow.current) setCommandError(t('What you wrote in quick capture is not saved. It is still there. {reason}',{reason:errorMessage(problem)}))
       }}/>}
+    {timeline && <Timeline key={'timeline '+data.workspaceKey} shortcut={data.settings.general.globalShortcut} close={()=>showTimeline(false)} openRecord={id=>{
+      showTimeline(false);setCommandError('')
+      void paletteActions.openRecord(id).catch(failure=>setCommandError(errorMessage(failure)))
+    }}/>}
     {setup && <OnboardingModal {...props} defaultModel={defaultModel} close={()=>setSetup(false)}/>}
   </div></WorkspaceApi>
 }
