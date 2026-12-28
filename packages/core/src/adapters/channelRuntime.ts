@@ -4,8 +4,9 @@ import { lockJob } from "../scheduler/jobLock.js";
 import { assertExecutionAllowed } from "../security/provenanceGate.js";
 import { Credentials } from "../security/credentials.js";
 import type { ChannelAdapterInfo } from "../types.js";
-import { BlueBubbles, bridgeUrl } from "./blueBubbles.js";
+import { BlueBubbles } from "./blueBubbles.js";
 import { ChannelError, type ChannelChat, type ChannelConnector, type ChannelMessage } from "./channels.js";
+import { Telegram } from "./telegram.js";
 import { reasonOf, textOf, told, type SolumText } from "../texts.js";
 
 export type ChannelId = ChannelAdapterInfo["id"];
@@ -29,11 +30,14 @@ interface Connection {
 export interface ChannelLogin {
   url: string;
   password: string;
+  /** What the user sent from the chat to show that it is theirs, where a messenger needs that. */
+  code?: string;
 }
 
 type Connect = (login: ChannelLogin) => ChannelConnector;
 const CONNECTORS: Partial<Record<ChannelId, Connect>> = {
   imessage: ({ url, password }) => new BlueBubbles(url, password),
+  telegram: (login) => new Telegram(login),
 };
 
 /**
@@ -105,12 +109,31 @@ export class ChannelRuntime {
     };
   }
 
-  chats(id: ChannelId, login: ChannelLogin) { return this.open(id, login).chats(); }
+  async chats(id: ChannelId, login: ChannelLogin) {
+    const connector = this.open(id, login);
+    return this.alone(id, connector, () => connector.chats());
+  }
+
+  /** Where a service has one reader, nobody asks for messages while somebody else does. A chat is looked for only while none is connected. */
+  private async alone<T>(id: ChannelId, { oneReader }: ChannelConnector, run: () => Promise<T>, connected = false): Promise<T> {
+    if (!oneReader) return run();
+    const release = lockJob(this.db, `channel ${id}`);
+    if (!release) throw told(ChannelError, "Solum is still busy with this messenger. Try again in a moment.", undefined, true);
+    try {
+      if (!connected && this.isConnected(id)) throw told(ChannelError, "A chat is connected already. Disconnect it first.", undefined, true);
+      return await run();
+    } finally {
+      release();
+    }
+  }
 
   /** `people` are the ones that the user saw and said may ask Solum. */
   async connect(id: ChannelId, login: ChannelLogin, chatId: string, people: string[], names: string[] = []) {
-    const url = bridgeUrl(login.url);
     const connector = this.open(id, login);
+    await this.alone(id, connector, () => this.store(id, connector, login.password, chatId, people, names));
+  }
+
+  private async store(id: ChannelId, connector: ChannelConnector, password: string, chatId: string, people: string[], names: string[]) {
     const chat = (await connector.chats()).find((item) => item.id === chatId);
     if (!chat || !sameChat(chat.people, people)) {
       throw told(ChannelError, "The people in this chat have changed. Look at it again before you connect it.", undefined, true);
@@ -118,14 +141,14 @@ export class ChannelRuntime {
     const cursor = await connector.start();
     const connection = randomUUID();
     // The password is there before anyone can see the connection, and the old one stays until the new connection is in place.
-    this.credentials.add(connection, login.password);
+    this.credentials.add(connection, password);
     let old: Connection | null;
     try {
       old = this.db.transaction(() => {
         const before = this.connection(id);
         this.db.sqlite.prepare(`INSERT OR REPLACE INTO channel_connections (channel, id, consent, enabled, since, cursor, url, chat, names)
           VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?)`)
-          .run(id, connection, randomUUID(), this.now(), cursor, url, JSON.stringify(chat), JSON.stringify(names));
+          .run(id, connection, randomUUID(), this.now(), cursor, connector.url, JSON.stringify(chat), JSON.stringify(names));
         return before;
       });
     } catch (error) {
@@ -158,14 +181,23 @@ export class ChannelRuntime {
   /**
    * A switch and its new consent are one statement, so no other process sees one without the other. Switching on first asks the
    * service for its newest message. So what arrived during the pause is left out whatever the clocks say, and a service that
-   * cannot be reached stays off.
+   * cannot be reached stays off. Switching off counts even when it is off already, because something may be switching it on.
    */
   async setEnabled(id: ChannelId, on: boolean) {
+    if (!on) {
+      this.db.sqlite.prepare("UPDATE channel_connections SET enabled = 0, consent = ? WHERE channel = ?").run(randomUUID(), id);
+      this.problems.delete(id);
+      return;
+    }
     const connection = this.connection(id);
-    if (!connection || connection.enabled === on) return;
-    const cursor = on ? await this.connector(id, connection).start() : connection.cursor;
-    this.db.sqlite.prepare("UPDATE channel_connections SET enabled = ?, consent = ?, since = ?, cursor = ? WHERE channel = ? AND consent = ?")
-      .run(Number(on), randomUUID(), this.now(), cursor, id, connection.consent);
+    if (!connection || connection.enabled) return;
+    const connector = this.connector(id, connection);
+    await this.alone(id, connector, async () => {
+      const cursor = await connector.start();
+      const { changes } = this.db.sqlite.prepare("UPDATE channel_connections SET enabled = 1, consent = ?, since = ?, cursor = ? WHERE channel = ? AND consent = ?")
+        .run(randomUUID(), this.now(), cursor, id, connection.consent);
+      if (!changes) throw told(ChannelError, "This chat was changed or switched off meanwhile, so it was not switched on.", undefined, true);
+    }, true);
     this.problems.delete(id);
   }
 
@@ -281,15 +313,30 @@ export class ChannelRuntime {
       provenance: "approved_plan", approvalId: connection.consent, approvedAction: "send_message", approvedTarget: this.connection(id)!.chat.id,
     }, (decision) => this.db.recordAudit({ ...decision, actor }));
     mark("sending");
-    try {
-      await connector.send(chat.id, reply, signal);
-      mark(problem ? "failed" : "answered");
-    } catch (error) {
-      const refused = error instanceof ChannelError && error.refused;
-      mark(refused ? "failed" : "unsure");
-      throw refused ? told(ChannelError, "An answer was not sent. {reason}", { reason: reasonOf(error) })
-        : told(ChannelError, "Solum cannot tell whether its last answer arrived, so it did not send it again.");
+    const parts = connector.parts?.(reply) ?? [reply];
+    const partly = () => told(ChannelError, "Only the first part of an answer was sent. Solum does not send it again.");
+    for (const [index, part] of parts.entries()) {
+      if (index) {
+        // What is out stays out. The rest goes only where the user still wants it, and to nobody else.
+        const same = await connector.people(chat.id, signal).then((people) => sameChat(people, chat.people), () => false);
+        const wanted = this.isCurrent(id, connection);
+        if (!same || !wanted) {
+          mark("unsure");
+          if (wanted) throw partly();
+          return;
+        }
+      }
+      try {
+        await connector.send(chat.id, part, signal);
+      } catch (error) {
+        const refused = error instanceof ChannelError && error.refused;
+        mark(refused && !index ? "failed" : "unsure");
+        if (index) throw partly();
+        throw refused ? told(ChannelError, "An answer was not sent. {reason}", { reason: reasonOf(error) })
+          : told(ChannelError, "Solum cannot tell whether its last answer arrived, so it did not send it again.");
+      }
     }
+    mark(problem ? "failed" : "answered");
     if (problem) throw told(ChannelError, problem.key, problem.params);
   }
 }
