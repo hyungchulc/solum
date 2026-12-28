@@ -1,3 +1,4 @@
+import { memoryBackendFixtures } from './memoryTestFixtures'
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -17,7 +18,7 @@ function fixture(): Bootstrap {
       {id:'codex',name:'Codex',kind:'cli',command:'codex',available:true,note:'Detected'},
       {id:'claude',name:'Claude',kind:'cli',command:'claude',available:false,note:'Unavailable'},
       {id:'ollama',name:'Ollama',kind:'local',command:'ollama',available:true,note:'Detected'},
-    ], records:[],dashboards:[],evaluatedDashboards:[],activeMemorySystem:'memory-forest',memoryStatuses:[],memoryProposals:[],
+    ], records:[],dashboards:[],evaluatedDashboards:[],activeMemorySystem:'memory-forest',memoryBackends:memoryBackendFixtures(),memoryStatuses:[],memoryProposals:[],
     jobs:[],runs:[],overlaps:[],channels:[{id:'slack',name:'Slack',protocol:'api',configured:false,enabled:false,docsUrl:'',requiredConfig:[],statusNote:''}],agentServices:[],
     grokBotMcpConfig:{mcpServers:{solum:{type:'http',url:'http://localhost:47821/mcp'}}},
     exclusionRules:{excludeApps:[],excludeNotifications:{apps:[],keywords:[]}},audit:[],

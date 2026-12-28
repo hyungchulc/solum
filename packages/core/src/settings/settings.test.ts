@@ -29,7 +29,7 @@ describe("settings contract", () => {
     null, [], "dark", { unknown: {} }, { general: null }, { appearance: { theme: "sepia" } },
     { general: { language: "fr" } }, { appearance: { accent: "red" } }, { appearance: { density: "dense" } },
     { models: { routingMode: "random" } }, { models: { openaiAuthMode: "api-key" } },
-    { models: { reasoningEffort: "extreme" } }, { memory: { activeSystem: "other" } },
+    { models: { reasoningEffort: "extreme" } }, { memory: { activeSystem: "Invalid Backend" } },
     { privacy: { gateStrictness: "off" } }, { advanced: { logLevel: "trace" } },
     { general: { defaultLandingView: "unknown" } }, { models: { taskOverrides: { other: "codex" } } },
     { models: { claudeAuthMode: "oauth" } }, { models: { grokOAuth: true } }, { models: { geminiAuthMode: "oauth" } },
@@ -97,4 +97,14 @@ describe("settings contract", () => {
     db.resetSettings();
     expect(db.getSetting("memory.connectedDirs")).toEqual({ "llm-wiki": "/existing" });
   });
+});
+
+// Custom slugs are valid settings; the daemon checks that they are registered.
+it("accepts built-in and custom memory backend slugs", () => {
+  for (const activeSystem of ["memory-forest", "llm-wiki", "other", "my-notes"]) {
+    expect(validateSettingsPatch({ memory: { activeSystem } })).toEqual({ memory: { activeSystem } });
+  }
+  for (const activeSystem of ["", "a", "My-notes", "my_notes", "../notes", "my notes", "x".repeat(50), "notes\n"]) {
+    expect(() => validateSettingsPatch({ memory: { activeSystem } })).toThrow();
+  }
 });

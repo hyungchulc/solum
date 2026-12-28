@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdir, writeFile, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -75,7 +75,7 @@ describe("server basics", () => {
     const data = await ok("GET", "/api/bootstrap");
     expect(Object.keys(data).sort()).toEqual([
       "activeMemorySystem", "agentServices", "audit", "channels", "dashboards", "evaluatedDashboards",
-      "exclusionRules", "grokBotMcpConfig", "jobs", "memoryProposals", "memoryStatuses", "models", "overlaps",
+      "exclusionRules", "grokBotMcpConfig", "jobs", "memoryBackends", "memoryProposals", "memoryStatuses", "models", "overlaps",
       "records", "repriseStatus", "runs", "settings", "usageSummary", "workspaceDir",
     ]);
     expect(data.records.length).toBeGreaterThan(0);
@@ -299,7 +299,7 @@ describe("MCP", () => {
     expect(initialized).toMatchObject({ status: 202, data: undefined });
     const { result } = await rpc("tools/list");
     expect(result.tools.map((t: { name: string }) => t.name)).toEqual([
-      "usage_summary", "settings_get", "settings_update", "memory_search", "memory_read", "memory_timeline", "memory_propose_write", "memory_commit_write",
+      "usage_summary", "settings_get", "settings_update", "memory_backends", "memory_search", "memory_read", "memory_timeline", "memory_propose_write", "memory_commit_write",
       "memory_rollback", "db_query", "db_create_record", "scheduler_list", "scheduler_run",
     ]);
     const search = await tool("memory_search", { query: "enduring principles" });
@@ -528,4 +528,127 @@ describe("usage endpoints and live routing", () => {
     expect(ctx.db.listModelUsage()).toEqual([]);
     expect(ctx.db.listRoutingDecisions()).toEqual([]);
   });
+});
+
+describe("custom memory backends", () => {
+  const register = () => ok("POST", "/api/memory/backends", { id: "personal-notes", name: "Personal notes",
+    description: "My own system", rootDir: path.join(workspaceDir, "personal"), templateKind: "markdown-folder", createStarter: true });
+
+  it("lists schema and health and registers a starter through REST and bootstrap", async () => {
+    const initial = await ok("GET", "/api/memory/backends");
+    expect(initial.active).toBe("memory-forest");
+    expect(initial.backends.map((b: any) => b.id)).toEqual(["memory-forest", "llm-wiki"]);
+    expect(initial.backends.every((b: any) => b.schema.builtIn && b.health.status === "healthy")).toBe(true);
+    const result = await register();
+    expect(result.backend).toMatchObject({ id: "personal-notes", schema: { builtIn: false, templateKind: "markdown-folder" }, health: { status: "healthy" } });
+    expect(result.backends).toHaveLength(3);
+    expect((await ok("GET", "/api/bootstrap")).memoryBackends).toHaveLength(3);
+    expect(await readFile(path.join(workspaceDir, "personal", "welcome.md"), "utf8")).toContain("Personal notes");
+    expect((await call("POST", "/api/memory/backends", { id: "personal-notes", name: "Duplicate", rootDir: workspaceDir })).status).toBe(409);
+  });
+
+  it("attaches existing notes, reconnects and persists the selected custom backend across restart", async () => {
+    const rootDir = path.join(workspaceDir, "existing");
+    await mkdir(rootDir); await writeFile(path.join(rootDir, "note.md"), "# Persistent quokka\n");
+    await ok("POST", "/api/memory/backends", { id: "existing-notes", name: "Existing notes", rootDir, templateKind: "flat-notes" });
+    await ok("POST", "/api/memory/switch", { kind: "existing-notes" });
+    expect(ctx.db.getSettings().memory.activeSystem).toBe("existing-notes");
+    expect((await ok("GET", "/api/memory/search?q=quokka")).hits[0].path).toBe("note.md");
+    const reconnected = path.join(workspaceDir, "new-folder");
+    await mkdir(reconnected); await writeFile(path.join(reconnected, "second.md"), "# Reconnected orchard\n");
+    await ok("POST", "/api/memory/connect", { kind: "existing-notes", dirPath: reconnected });
+    const reopened = await createSolumContext({ workspaceDir, port: 0 });
+    try {
+      expect(reopened.memoryHub.activeKind).toBe("existing-notes");
+      expect(reopened.memoryHub.rootDir).toBe(reconnected);
+      expect(reopened.db.listMemoryBackends()[0]?.rootDir).toBe(reconnected);
+      expect((await reopened.memoryHub.search("orchard"))[0]?.path).toBe("second.md");
+    } finally { reopened.db.close(); }
+  });
+
+  it("migrates Forest → custom → Wiki and applies custom selection via settings", async () => {
+    await register();
+    await ok("POST", "/api/memory/propose", { path: "04-stm/orchard.md", layer: "stm", content: "# Orchard\n\nbackendmigrationquokka\n" });
+    const copied = await ok("POST", "/api/memory/migrate", { from: "memory-forest", to: "personal-notes" });
+    expect(copied.migrated).toBeGreaterThan(0);
+    await ok("PATCH", "/api/settings", { memory: { activeSystem: "personal-notes" } });
+    expect(ctx.memoryHub.activeKind).toBe("personal-notes");
+    expect((await ok("GET", "/api/memory/search?q=backendmigrationquokka")).hits).toHaveLength(1);
+    await ok("POST", "/api/memory/migrate", { from: "personal-notes", to: "llm-wiki" });
+    await ok("POST", "/api/memory/switch", { kind: "llm-wiki" });
+    expect((await ok("GET", "/api/memory/search?q=backendmigrationquokka")).hits).toHaveLength(1);
+  });
+
+  it("removes active custom registration, retains files and refuses built-in removal", async () => {
+    await register(); await ok("POST", "/api/memory/switch", { kind: "personal-notes" });
+    const result = await ok("DELETE", "/api/memory/backends/personal-notes");
+    expect(result).toMatchObject({ deleted: true, active: "memory-forest" });
+    expect(result.backends).toHaveLength(2);
+    expect(ctx.db.getSettings().memory.activeSystem).toBe("memory-forest");
+    expect(ctx.db.getMemoryBackend("personal-notes")).toBeNull();
+    expect(await readFile(path.join(workspaceDir, "personal", "welcome.md"), "utf8")).toContain("Welcome");
+    for (const kind of ["memory-forest", "llm-wiki"]) expect((await call("DELETE", `/api/memory/backends/${kind}`)).status).toBe(400);
+    expect((await call("DELETE", "/api/memory/backends/unknown")).status).toBe(404);
+    const reopened = await createSolumContext({ workspaceDir, port: 0 });
+    try { expect(await reopened.memoryHub.listBackends()).toHaveLength(2); }
+    finally { reopened.db.close(); }
+  });
+
+  it("rejects invalid and unknown backend ids without changing settings", async () => {
+    const before = ctx.db.getSettings();
+    for (const body of [ { id: "memory-forest", name: "Reserved", rootDir: workspaceDir },
+      { id: "../notes", name: "Bad slug", rootDir: workspaceDir }, { id: "good-notes", name: "", rootDir: workspaceDir },
+      { id: "good-notes", name: "Notes", rootDir: "relative" }, { id: "good-notes", name: "Notes", rootDir: workspaceDir, templateKind: "unknown" } ]) {
+      expect((await call("POST", "/api/memory/backends", body)).status).toBe(400);
+    }
+    for (const [route, body] of [["switch", { kind: "unknown" }], ["connect", { kind: "unknown", dirPath: workspaceDir }],
+      ["migrate", { from: "memory-forest", to: "unknown" }]] as const) {
+      expect((await call("POST", `/api/memory/${route}`, body)).status).toBe(404);
+    }
+    expect((await call("PATCH", "/api/settings", { memory: { activeSystem: "unknown" } })).status).toBe(404);
+    expect(ctx.db.getSettings()).toEqual(before);
+  });
+
+  it("exposes read-only MCP registry on HTTP and stdio", async () => {
+    await register();
+    const before = ctx.db.listMemoryBackends();
+    const listing = await rpc("tools/list");
+    expect(listing.result.tools.find((t: any) => t.name === "memory_backends").annotations.readOnlyHint).toBe(true);
+    for (const transport of ["http", "stdio"] as const) {
+      const result = await handleMcpRequest({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "memory_backends" } }, ctx, transport) as any;
+      expect(result.result.structuredContent.active).toBe("memory-forest");
+      expect(result.result.structuredContent.backends).toHaveLength(3);
+      expect(result.result.isError).toBe(false);
+    }
+    expect(ctx.db.listMemoryBackends()).toEqual(before);
+  });
+});
+
+it("keeps unavailable custom backends visible after restart without recreating their folder", async () => {
+  const rootDir = path.join(workspaceDir, "unavailable-notes");
+  await ok("POST", "/api/memory/backends", { id: "unavailable-notes", name: "Offline notes", rootDir, createStarter: true });
+  await ok("POST", "/api/memory/switch", { kind: "unavailable-notes" });
+  await rm(rootDir, { recursive: true });
+  const reopened = await createSolumContext({ workspaceDir, port: 0 });
+  try {
+    expect(reopened.memoryHub.activeKind).toBe("memory-forest");
+    expect(reopened.db.getSettings().memory.activeSystem).toBe("memory-forest");
+    expect((await reopened.memoryHub.listBackends()).find(b => b.id === "unavailable-notes")?.health.status).toBe("error");
+    await expect(readdir(rootDir)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally { reopened.db.close(); }
+  // A live session can still render health and remove a backend after its drive disappears.
+  expect((await ok("GET", "/api/bootstrap")).memoryBackends.find((b: any) => b.id === "unavailable-notes").health.status).toBe("error");
+  await ok("DELETE", "/api/memory/backends/unavailable-notes");
+});
+
+it("serializes custom selection and removal so settings and runtime stay consistent", async () => {
+  await ok("POST", "/api/memory/backends", { id: "racing-notes", name: "Notes", rootDir: path.join(workspaceDir, "racing"), createStarter: true });
+  const results = await Promise.all([
+    call("POST", "/api/memory/switch", { kind: "racing-notes" }),
+    call("DELETE", "/api/memory/backends/racing-notes"),
+  ]);
+  expect(results[1]?.status).toBe(200);
+  expect([200,404]).toContain(results[0]?.status);
+  expect(ctx.memoryHub.activeKind).toBe("memory-forest");
+  expect(ctx.db.getSettings().memory.activeSystem).toBe("memory-forest");
 });

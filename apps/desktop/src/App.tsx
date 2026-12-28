@@ -201,7 +201,7 @@ export default function App() {
             <Mark width={32}/><h3>{t('Your local workspace')}</h3><p className="muted">{t('Your ideas, knowledge, and routines in one place.')}</p>
             <MetricWidget label={t('Records')} value={data.records.length}/>
             <MetricWidget label={t('Scheduled jobs')} value={data.jobs.filter(job=>job.enabled).length} hint={t('Enabled routines')}/>
-            <div className="inspector-property"><span>{t('Memory')}</span><strong>{t(memoryNames[data.activeMemorySystem] as MessageKey)}</strong></div>
+            <div className="inspector-property"><span>{t('Memory')}</span><strong>{memoryNames[data.activeMemorySystem] ? t(memoryNames[data.activeMemorySystem] as MessageKey) : data.memoryBackends.find(backend => backend.id === data.activeMemorySystem)?.schema.name ?? data.activeMemorySystem}</strong></div>
             <div className="inspector-property"><span>{t('Model')}</span><strong>{data.models.find(model=>model.id===modelId)?.name??t('None available')}</strong></div>
             <Disclosure title={t('Workspace details')}><p className="break-all font-mono">{data.workspaceDir}</p><p className="mt-2 break-all">{endpoint}</p></Disclosure>
           </div>}

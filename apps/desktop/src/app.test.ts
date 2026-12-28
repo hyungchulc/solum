@@ -1,3 +1,4 @@
+import { memoryBackendFixtures } from './memoryTestFixtures'
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
 
@@ -188,7 +189,7 @@ const fixture = (): Bootstrap => ({
   settings: structuredClone(DEFAULT_SOLUM_SETTINGS),
   workspaceDir: '/tmp/solum-test', models: [{ id: 'solum-local', name: 'Solum Local', kind: 'builtin', available: true, note: 'Local model' }],
   records: [{ ...record }], dashboards: [], evaluatedDashboards: [], activeMemorySystem: 'memory-forest',
-  memoryStatuses: [
+  memoryBackends:memoryBackendFixtures(),memoryStatuses: [
     { kind: 'memory-forest', rootDir: '/memory/forest', fileCount: 12, pendingProposals: 0, currentRevision: 'revision-1' },
     { kind: 'llm-wiki', rootDir: '/memory/wiki', fileCount: 3, pendingProposals: 0, currentRevision: 'revision-2' },
   ], memoryProposals: [],

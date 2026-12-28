@@ -3,6 +3,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import {
+  BUILT_IN_MEMORY_IDS, MarkdownFolderMemoryPlugin, createMemoryBackendStarterTemplate, validateMemoryPluginManifest,
   buildUsageDashboardSnapshot, buildCompactUsageSummary, selectModelRoute, ModelExecutionError,
   SETTINGS_SECTIONS, validateSettingsPatch, evaluateIngestFilter, type SolumSettings,
   assertExecutionAllowed, detectAvailableModels, evaluateExecutionGate, generateAssistantReply,
@@ -87,6 +88,16 @@ async function openMemory(db: OneDb, workspaceDir: string): Promise<MemoryHub> {
   const active = db.getSettings().memory.activeSystem;
   const hub = new MemoryHub(workspaceDir, active);
   await hub.init();
+  for (const manifest of db.listMemoryBackends()) {
+    try {
+      await requireDirectory(manifest.rootDir);
+      await hub.registerCustomBackend(manifest);
+    } catch (error) {
+      // Keep unavailable folders visible in health reporting; never recreate an unmounted store.
+      hub.registerAdapter(new MarkdownFolderMemoryPlugin(manifest));
+      console.error(`Memory backend ${manifest.id} unavailable: ${(error as Error).message}`);
+    }
+  }
   const dirs = db.getSetting<Partial<Record<MemorySystemKind, string>>>(MEMORY_DIRS_KEY) ?? {};
   for (const kind of MEMORY_KINDS) {
     const dir = dirs[kind];
@@ -99,7 +110,11 @@ async function openMemory(db: OneDb, workspaceDir: string): Promise<MemoryHub> {
       console.error(`Using the built-in ${kind} folder: ${(error as Error).message}`);
     }
   }
-  await hub.switchSystem(active);
+  try { await hub.switchSystem(active); }
+  catch {
+    await hub.switchSystem("memory-forest");
+    db.updateSettings({ memory: { activeSystem: "memory-forest" } });
+  }
   return hub;
 }
 
@@ -140,11 +155,12 @@ const listDashboards = ({ db }: SolumContext) => {
   return { dashboards, evaluated: dashboards.map(({ id }) => db.evaluateDashboard(id)!) };
 };
 
-const memoryStatus = async ({ memoryHub }: SolumContext) => ({
-  active: memoryHub.activeKind,
-  statuses: await Promise.all(MEMORY_KINDS.map((kind) => memoryHub.getAdapter(kind).status())),
-  proposals: await memoryHub.listProposals(),
-});
+const memoryStatus = async ({ memoryHub }: SolumContext) => {
+  const backends = await memoryHub.listBackends();
+  return { active: memoryHub.activeKind, backends, statuses: backends.map(backend => backend.status),
+    proposals: backends.find(backend => backend.id === memoryHub.activeKind)?.health.status === "error"
+      ? [] : await memoryHub.listProposals() };
+};
 
 const schedulerStatus = async ({ scheduler }: SolumContext) => ({
   jobs: await scheduler.listJobs(),
@@ -173,6 +189,7 @@ async function bootstrap({ ctx }: RouteCall) {
     evaluatedDashboards: evaluated,
     activeMemorySystem: memory.active,
     memoryStatuses: memory.statuses,
+    memoryBackends: memory.backends,
     memoryProposals: memory.proposals,
     ...schedule,
     channels: getDefaultChannelAdapters(),
@@ -335,26 +352,65 @@ async function chat({ ctx, body }: RouteCall) {
   throw new HttpError(503, "No eligible model could complete the request.");
 }
 
+function registeredMemoryKind(ctx: SolumContext, kind: string) {
+  try { ctx.memoryHub.getAdapter(kind); }
+  catch { throw new HttpError(404, `Unknown memory backend: ${kind}`); }
+  return kind;
+}
+
+async function registerMemoryBackend({ ctx, body }: RouteCall) {
+  const createStarter = optBoolean(body, "createStarter") ?? false;
+  let manifest = validateMemoryPluginManifest({
+    id: body.id, name: body.name, description: body.description ?? "", version: body.version ?? "1.0.0",
+    rootDir: body.rootDir, templateKind: body.templateKind ?? "markdown-folder",
+    ...(body.defaultLayer !== undefined && { defaultLayer: body.defaultLayer }),
+    createdAt: body.createdAt ?? new Date().toISOString(),
+  });
+  if ((await ctx.memoryHub.listBackends()).some(backend => backend.id === manifest.id)) throw new HttpError(409, "Memory backend is already registered");
+  if (!path.isAbsolute(manifest.rootDir)) throw new InputError("rootDir must be an absolute path.");
+  if (createStarter) {
+    manifest = (await createMemoryBackendStarterTemplate(manifest)).manifest;
+  } else await requireDirectory(manifest.rootDir);
+  const backend = await ctx.memoryHub.registerCustomBackend(manifest);
+  try { ctx.db.saveMemoryBackend({ ...manifest, rootDir: backend.status.rootDir }); }
+  catch (error) { ctx.memoryHub.unregisterCustomBackend(manifest.id); throw error; }
+  return { backend, backends: await ctx.memoryHub.listBackends() };
+}
+
+async function removeMemoryBackend({ ctx, params }: RouteCall) {
+  const id = registeredMemoryKind(ctx, params[0]!);
+  if ((BUILT_IN_MEMORY_IDS as readonly string[]).includes(id)) throw new InputError("Cannot remove a built-in memory backend");
+  if (ctx.memoryHub.activeKind === id) {
+    await ctx.memoryHub.switchSystem("memory-forest");
+    ctx.db.updateSettings({ memory: { activeSystem: "memory-forest" } });
+  }
+  ctx.memoryHub.unregisterCustomBackend(id);
+  ctx.db.deleteMemoryBackend(id);
+  return { deleted: true, active: ctx.memoryHub.activeKind, backends: await ctx.memoryHub.listBackends() };
+}
+
 async function switchMemory({ ctx, body }: RouteCall) {
-  const kind = reqEnum(body, "kind", MEMORY_KINDS);
+  const kind = registeredMemoryKind(ctx, reqString(body, "kind"));
   const status = await ctx.memoryHub.switchSystem(kind);
   ctx.db.updateSettings({ memory: { activeSystem: kind } });
   return { active: kind, status };
 }
 
 async function connectMemory({ ctx, body }: RouteCall) {
-  const kind = reqEnum(body, "kind", MEMORY_KINDS);
+  const kind = registeredMemoryKind(ctx, reqString(body, "kind"));
   const dirPath = reqString(body, "dirPath");
   await requireDirectory(dirPath);
   const status = await ctx.memoryHub.connectExisting(kind, dirPath);
-  ctx.db.setSetting(MEMORY_DIRS_KEY, { ...ctx.db.getSetting<Input>(MEMORY_DIRS_KEY), [kind]: dirPath });
+  const manifest = ctx.db.getMemoryBackend(kind);
+  if (manifest) ctx.db.saveMemoryBackend({ ...manifest, rootDir: status.rootDir });
+  else ctx.db.setSetting(MEMORY_DIRS_KEY, { ...ctx.db.getSetting<Input>(MEMORY_DIRS_KEY), [kind]: dirPath });
   ctx.db.updateSettings({ memory: { activeSystem: kind } });
   return { active: kind, status };
 }
 
 function migrateMemory({ ctx, body }: RouteCall) {
-  const from = reqEnum(body, "from", MEMORY_KINDS);
-  const to = reqEnum(body, "to", MEMORY_KINDS);
+  const from = registeredMemoryKind(ctx, reqString(body, "from"));
+  const to = registeredMemoryKind(ctx, reqString(body, "to"));
   if (from === to) throw new InputError("Choose a different destination memory system.");
   return ctx.memoryHub.migrate(from, to, UI_ACTOR);
 }
@@ -470,13 +526,19 @@ async function applySettings(ctx: SolumContext, settings: SolumSettings, previou
   return { settings, applied };
 }
 
-// Serialize mutations so an asynchronous memory switch cannot race another settings request.
+// Settings and registry changes share a queue: a switch cannot race removal or reconnect.
 const settingsQueues = new WeakMap<SolumContext, Promise<unknown>>();
+function serializeContextMutation<T>(ctx: SolumContext, action: () => Promise<T>): Promise<T> {
+  const work = (settingsQueues.get(ctx) ?? Promise.resolve()).catch(() => {}).then(action);
+  settingsQueues.set(ctx, work);
+  return work;
+}
 function updateSettings({ ctx, body }: RouteCall, reset = false) {
   const patch = reset ? undefined : validateSettingsPatch(body);
   const section = reset ? optEnum(body, "section", SETTINGS_SECTIONS) : undefined;
   if (reset && Object.keys(body).some(key => key !== "section")) throw new InputError("Unknown reset field.");
-  const work = (settingsQueues.get(ctx) ?? Promise.resolve()).catch(() => {}).then(async () => {
+  return serializeContextMutation(ctx, async () => {
+    if (patch?.memory?.activeSystem) registeredMemoryKind(ctx, patch.memory.activeSystem);
     const previous = ctx.db.getSettings();
     const settings = reset ? ctx.db.resetSettings(section) : ctx.db.updateSettings(patch!);
     try {
@@ -488,8 +550,6 @@ function updateSettings({ ctx, body }: RouteCall, reset = false) {
       throw error;
     }
   });
-  settingsQueues.set(ctx, work);
-  return work;
 }
 
 const ROUTES: Route[] = [
@@ -543,6 +603,9 @@ const ROUTES: Route[] = [
     return { cooldowns: ctx.db.listProviderCooldowns() };
   }),
   route("POST", "/api/chat", chat),
+  route("GET", "/api/memory/backends", async ({ ctx }) => ({ active: ctx.memoryHub.activeKind, backends: await ctx.memoryHub.listBackends() })),
+  route("POST", "/api/memory/backends", call => serializeContextMutation(call.ctx, () => registerMemoryBackend(call))),
+  route("DELETE", "/api/memory/backends/:id", call => serializeContextMutation(call.ctx, () => removeMemoryBackend(call))),
   route("GET", "/api/memory/status", ({ ctx }) => memoryStatus(ctx)),
   route("GET", "/api/memory/search", async ({ ctx, query }) => ({
     hits: await ctx.memoryHub.search(optString(query, "q") ?? "", {
@@ -560,9 +623,9 @@ const ROUTES: Route[] = [
       limit: optCount(query, "limit"),
     }),
   })),
-  route("POST", "/api/memory/switch", switchMemory),
-  route("POST", "/api/memory/connect", connectMemory),
-  route("POST", "/api/memory/migrate", migrateMemory),
+  route("POST", "/api/memory/switch", call => serializeContextMutation(call.ctx, () => switchMemory(call))),
+  route("POST", "/api/memory/connect", call => serializeContextMutation(call.ctx, () => connectMemory(call))),
+  route("POST", "/api/memory/migrate", call => serializeContextMutation(call.ctx, () => migrateMemory(call))),
   route("POST", "/api/memory/propose", proposeMemory),
   route("POST", "/api/memory/commit", commitMemory),
   route("GET", "/api/scheduler", ({ ctx }) => schedulerStatus(ctx)),

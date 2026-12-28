@@ -125,7 +125,25 @@ export interface LiveDashboardSpec {
   updatedAt: string;
 }
 
-export type MemorySystemKind = "memory-forest" | "llm-wiki";
+export type BuiltInMemorySystemKind = "memory-forest" | "llm-wiki";
+export type MemorySystemKind = BuiltInMemorySystemKind | (string & {});
+export type MemoryBackendTemplateKind = "markdown-folder" | "flat-notes";
+export interface MemoryBackendSchema {
+  id: string; name: string; description: string; version: string; builtIn: boolean;
+  supportedLayers: MemoryLayer[]; supportsHierarchy: boolean; supportsBacklinks: boolean;
+  supportsMigration: boolean; templateKind?: MemoryBackendTemplateKind; author?: string;
+}
+export interface MemoryBackendHealth {
+  status: "healthy" | "degraded" | "error"; rootDir: string; fileCount: number;
+  pendingProposals: number; currentRevision: string; writable: boolean; lastCheckedAt: string; message?: string;
+}
+export interface CustomMemoryBackendManifest {
+  id: string; name: string; description: string; version: string; rootDir: string;
+  templateKind: MemoryBackendTemplateKind; defaultLayer?: MemoryLayer; createdAt: string;
+}
+export interface MemoryBackendSummary {
+  id: string; schema: MemoryBackendSchema; status: MemoryAdapterStatus; health: MemoryBackendHealth;
+}
 export type MemoryLayer = "xltm" | "ltm" | "mtm" | "stm" | "daily" | "wiki";
 
 export interface MemorySearchHit {
@@ -179,7 +197,14 @@ export interface MemoryAdapterStatus {
   currentRevision: string;
 }
 
+export type MemoryBackendPlugin = MemoryAdapter;
+
 export interface MemoryAdapter {
+  readonly schema: MemoryBackendSchema;
+  /** Optional factory for reconnecting programmatically registered backends. */
+  connectExisting?(rootDir: string): Promise<MemoryBackendPlugin>;
+  health(): Promise<MemoryBackendHealth>;
+  listPages(): Promise<MemoryExportEntry[]>;
   readonly kind: MemorySystemKind;
   readonly rootDir: string;
   init(): Promise<void>;
@@ -335,7 +360,7 @@ export interface SolumSettings {
   };
 }
 
-type DeepPartial<T> = T extends unknown[] ? T : T extends object ? { [K in keyof T]?: DeepPartial<T[K]> } : T;
+type DeepPartial<T> = T extends string | number | boolean ? T : T extends unknown[] ? T : T extends object ? { [K in keyof T]?: DeepPartial<T[K]> } : T;
 export type SettingsPatch = DeepPartial<SolumSettings>;
 
 export type UsageProvenance = "measured" | "estimated";

@@ -170,7 +170,7 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings 
           <option value="">{t('Use default')}</option>{providerOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></Row>)}</Group>
       </>
       case 'memory': return <Group title={t('Indexing & retrieval')} hint={t('Memory indexing preferences are saved. Active system changes apply immediately.')}>
-        {field('memory','activeSystem','Active memory system',options([['memory-forest','Memory Forest'],['llm-wiki','LLM Wiki']]),'Applies immediately.')}
+        {field('memory','activeSystem','Active memory system',data.memoryBackends.map(backend => ({ value: backend.id, label: backend.schema.builtIn ? t(backend.schema.name as MessageKey) : backend.schema.name })),'Applies immediately.')}
         {field('memory','autoIndexCaptures','Auto-index captures')}{field('memory','requireApprovalForUpperLayers','Require approval for upper layers')}
         {field('memory','defaultSearchLimit','Default search limit')}{field('memory','timelineWindowDays','Timeline window (days)')}
       </Group>

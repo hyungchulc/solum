@@ -15,3 +15,7 @@ export * from "./adapters/agentServices.js";
 export * from "./settings/settings.js";
 export * from "./models/autoRouter.js";
 export * from "./models/cliExecutor.js";
+
+export * from "./memory/memoryPluginSdk.js";
+
+export * from "./memory/memoryPluginContract.js";

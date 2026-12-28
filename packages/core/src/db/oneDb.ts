@@ -1,10 +1,11 @@
+import { validateMemoryPluginManifest } from "../memory/memoryManifest.js";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, extname, join, resolve } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { DEFAULT_SOLUM_SETTINGS, SETTINGS_SECTIONS, mergeSettings, settingsToExclusionRules, validateSettingsPatch } from "../settings/settings.js";
 import type {
-  SettingsPatch, SettingsSection, SolumSettings, ModelUsageEntry, RoutingDecisionRecord,
+  CustomMemoryBackendManifest, SettingsPatch, SettingsSection, SolumSettings, ModelUsageEntry, RoutingDecisionRecord,
   AttachmentMeta,
   DashboardWidgetSpec,
   ExclusionRules,
@@ -109,6 +110,18 @@ const UPLOADS_DIR = "uploads";
 const EXCLUSION_RULES_KEY = "security.exclusionRules";
 
 const SCHEMA = `
+CREATE TABLE IF NOT EXISTS memory_backends (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL,
+  version TEXT NOT NULL,
+  root_dir TEXT NOT NULL,
+  template_kind TEXT NOT NULL,
+  default_layer TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS model_usage (
   id TEXT PRIMARY KEY, provider_id TEXT NOT NULL, model_name TEXT NOT NULL, task_category TEXT NOT NULL,
   input_tokens INTEGER NOT NULL, output_tokens INTEGER NOT NULL, cost_usd REAL NOT NULL,
@@ -282,6 +295,12 @@ function toAttachment(row: Row): AttachmentMeta {
     kind: row.kind as AttachmentMeta["kind"],
     uploadedAt: row.uploaded_at as string,
   };
+}
+
+function toMemoryBackend(row: Row): CustomMemoryBackendManifest {
+  return validateMemoryPluginManifest({ id: row.id, name: row.name, description: row.description,
+    version: row.version, rootDir: row.root_dir, templateKind: row.template_kind,
+    ...(row.default_layer !== null && { defaultLayer: row.default_layer }), createdAt: row.created_at });
 }
 
 function toDashboard(row: Row): LiveDashboardSpec {
@@ -614,6 +633,31 @@ export class OneDb {
         ...(row.summary !== null && { summary: row.summary as string }),
         checkedAt: row.checked_at as string,
       }));
+  }
+
+  // Custom backend registration is independent of settings and page storage.
+  saveMemoryBackend(input: CustomMemoryBackendManifest): void {
+    const m = validateMemoryPluginManifest(input);
+    this.sqlite.prepare(`INSERT INTO memory_backends
+      (id, name, description, version, root_dir, template_kind, default_layer, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET name=excluded.name, description=excluded.description,
+        version=excluded.version, root_dir=excluded.root_dir, template_kind=excluded.template_kind,
+        default_layer=excluded.default_layer, updated_at=excluded.updated_at`)
+      .run(m.id, m.name, m.description, m.version, m.rootDir, m.templateKind, m.defaultLayer ?? null, m.createdAt, new Date().toISOString());
+  }
+
+  listMemoryBackends(): CustomMemoryBackendManifest[] {
+    return this.sqlite.prepare("SELECT * FROM memory_backends ORDER BY created_at, id").all().map(toMemoryBackend);
+  }
+
+  getMemoryBackend(id: string): CustomMemoryBackendManifest | null {
+    const row = this.sqlite.prepare("SELECT * FROM memory_backends WHERE id = ?").get(id);
+    return row ? toMemoryBackend(row) : null;
+  }
+
+  deleteMemoryBackend(id: string): boolean {
+    return this.sqlite.prepare("DELETE FROM memory_backends WHERE id = ?").run(id).changes > 0;
   }
 
   // Settings

@@ -1,3 +1,4 @@
+import { MEMORY_BACKEND_ID_PATTERN } from "../memory/memoryManifest.js";
 import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
 import type { ExclusionRules, SettingsPatch, SettingsSection, SolumSettings } from "../types.js";
 
@@ -26,7 +27,6 @@ const enums: Record<string, readonly string[]> = {
   "models.routingMode": ["auto", "manual"],
   "models.openaiAuthMode": ["codex-cli", "chatgpt-oauth"],
   "models.reasoningEffort": ["low", "medium", "high"],
-  "memory.activeSystem": ["memory-forest", "llm-wiki"],
   "privacy.gateStrictness": ["strict", "standard"],
   "advanced.logLevel": ["error", "warn", "info", "debug"],
 };
@@ -63,7 +63,7 @@ export function validateSettingsPatch(raw: unknown): SettingsPatch {
     }
     if (typeof value !== typeof template) throw new TypeError(`${path} must be a ${typeof template}.`);
     if (typeof value === "string") {
-      if (value.length > 256 || (enums[path] && !enums[path]!.includes(value))) throw new TypeError(`Invalid value for ${path}.`);
+      if ((path === "memory.activeSystem" && !MEMORY_BACKEND_ID_PATTERN.test(value)) || value.length > 256 || (enums[path] && !enums[path]!.includes(value))) throw new TypeError(`Invalid value for ${path}.`);
       if (path === "models.defaultProvider" && !value.trim()) throw new TypeError(`${path} must not be empty.`);
     }
     if (typeof value === "number") {

@@ -1,4 +1,4 @@
-import type { MemoryAdapter, MemoryExportEntry, MemoryLayer } from "../types.js";
+import type { MemoryAdapter, MemoryBackendSchema, MemoryExportEntry, MemoryLayer } from "../types.js";
 import { folders, MarkdownAdapter } from "./memoryForest.js";
 
 const start = "<!-- solum:pages -->";
@@ -6,6 +6,11 @@ const end = "<!-- /solum:pages -->";
 
 export class LlmWikiAdapter extends MarkdownAdapter implements MemoryAdapter {
   readonly kind = "llm-wiki";
+  readonly schema: MemoryBackendSchema = {
+    id: this.kind, name: "LLM Wiki", description: "Linked Markdown topics and entities with an index and change log.",
+    version: "1.0.0", builtIn: true, supportedLayers: ["wiki", "xltm", "ltm", "mtm", "stm", "daily"],
+    supportsHierarchy: true, supportsBacklinks: false, supportsMigration: true,
+  };
   protected readonly directories = ["entities", "topics"];
 
   protected layerOf(path: string): MemoryLayer | undefined {

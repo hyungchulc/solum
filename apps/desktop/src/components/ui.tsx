@@ -120,4 +120,4 @@ export function CopyText({text}:{text:string}) {
   </div>
 }
 
-export const memoryNames = {'memory-forest':'Memory Forest', 'llm-wiki':'LLM Wiki'}
+export const memoryNames: Record<string, string> = {'memory-forest':'Memory Forest', 'llm-wiki':'LLM Wiki'}

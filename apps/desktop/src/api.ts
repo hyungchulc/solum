@@ -1,7 +1,7 @@
 import type {
   CompactUsageSummary, UsageDashboardSnapshot, RoutingDecisionRecord,
   AgentServiceInfo, AttachmentMeta, ChannelAdapterInfo, ExclusionRules, ExecutionGateDecision,
-  LiveDashboardSpec, MemoryAdapterStatus, MemoryProposal, MemorySearchHit, MemorySystemKind,
+  MemoryBackendSummary, CustomMemoryBackendManifest, LiveDashboardSpec, MemoryAdapterStatus, MemoryProposal, MemorySearchHit, MemorySystemKind,
   ModelProviderInfo, OneDbRecord, ExecutionGateRequest, RepriseMigrationReport,
   SolumSettings, SettingsPatch, SettingsSection, SchedulerJob, SchedulerRunRecord
 } from '../../../packages/core/src/types'
@@ -21,6 +21,7 @@ export interface Bootstrap {
   dashboards: LiveDashboardSpec[]
   evaluatedDashboards: EvaluatedDashboard[]
   activeMemorySystem: MemorySystemKind
+  memoryBackends: MemoryBackendSummary[]
   memoryStatuses: MemoryAdapterStatus[]
   memoryProposals: MemoryProposal[]
   jobs: SchedulerJob[]
@@ -64,7 +65,13 @@ const id = encodeURIComponent
 
 type MemorySelection = {active:MemorySystemKind; status:MemoryAdapterStatus}
 
+export type RegisterMemoryBackendInput = Pick<CustomMemoryBackendManifest, 'id' | 'name' | 'rootDir'> &
+  Partial<Pick<CustomMemoryBackendManifest, 'description' | 'version' | 'templateKind' | 'defaultLayer'>> & { createStarter?: boolean }
+
 export const api = {
+  listMemoryBackends: () => request<{active: MemorySystemKind; backends: MemoryBackendSummary[]}>('memory/backends'),
+  registerMemoryBackend: (input: RegisterMemoryBackendInput) => post<{backend: MemoryBackendSummary; backends: MemoryBackendSummary[]}>('memory/backends', input),
+  removeMemoryBackend: (key: string) => request<{deleted: boolean; active: MemorySystemKind; backends: MemoryBackendSummary[]}>('memory/backends/'+id(key), 'DELETE'),
   usage: (signal?: AbortSignal) => request<UsageDashboardSnapshot>('usage', 'GET', undefined, signal),
   getSettings: () => request<{settings: SolumSettings}>('settings'),
   updateSettings: (patch: SettingsPatch) => request<{settings: SolumSettings; applied: string[]}>('settings', 'PATCH', patch),

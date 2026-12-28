@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { ArrowRight, Check } from 'lucide-react'
 import { api } from '../api'
 import { ExclusionEditor } from './SecurityView'
-import { Disclosure, Mark, memoryNames, Modal, StatusPill, useAction, type ViewProps } from './ui'
+import { Disclosure, Mark, Modal, StatusPill, useAction, type ViewProps } from './ui'
 
 const steps = ['Workspace & Memory','Detected Models','Exclusions & Ready']
 
@@ -29,9 +29,9 @@ export function OnboardingModal({data,refresh,modelId,selectModel,close}:ViewPro
       </div>
       <fieldset className="space-y-2">
         <legend className="mb-2">Memory system</legend>
-        {data.memoryStatuses.map(({kind:id})=><label key={id} className="flex gap-3 items-center rounded-lg border p-3 cursor-pointer has-checked:border-accent">
+        {data.memoryBackends.map(({id,schema})=><label key={id} className="flex gap-3 items-center rounded-lg border p-3 cursor-pointer has-checked:border-accent">
           <input type="radio" name="memory" className="accent-accent" checked={kind===id} onChange={()=>setKind(id)}/>
-          <span>{memoryNames[id]}<span className="block muted">{id==='memory-forest'?'Organize notes automatically by memory layer.':'Keep a wiki of linked Markdown pages.'}</span></span>
+          <span>{schema.name}<span className="block muted">{schema.description}</span></span>
         </label>)}
       </fieldset>
       <label>Connect an existing memory folder (optional)
@@ -50,7 +50,7 @@ export function OnboardingModal({data,refresh,modelId,selectModel,close}:ViewPro
       <button className="btn primary" onClick={()=>setStep(step+1)}>Next<ArrowRight/></button>
     </div>}
     <div hidden={step!==2} className="space-y-4">
-      <p className="muted">Review what Solum filters before saving content to {memoryNames[kind]}.</p>
+      <p className="muted">Review what Solum filters before saving content to {data.memoryBackends.find(backend=>backend.id===kind)?.schema.name ?? kind}.</p>
       <ExclusionEditor rules={data.exclusionRules} busy={!!busy} save={async rules=>{
         const ok = await run('finish',async()=>{
           if (folder.trim()) await api.connect(kind,folder.trim())

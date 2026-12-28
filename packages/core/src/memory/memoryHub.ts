@@ -1,6 +1,7 @@
 import { join } from "node:path";
-import type { MemoryAdapter, MemorySystemKind } from "../types.js";
+import type { CustomMemoryBackendManifest, MemoryBackendPlugin, MemoryBackendSummary, MemoryAdapter, MemorySystemKind } from "../types.js";
 import { MemoryForestAdapter } from "./memoryForest.js";
+import { BUILT_IN_MEMORY_IDS, MarkdownFolderMemoryPlugin, validateMemoryPluginManifest } from "./memoryPluginSdk.js";
 import { LlmWikiAdapter } from "./llmWiki.js";
 
 function builtIn(kind: MemorySystemKind, rootDir: string): MemoryAdapter {
@@ -21,8 +22,36 @@ export class MemoryHub {
     this.registerAdapter(builtIn("llm-wiki", join(workspaceDir, "llm-wiki")));
   }
 
-  registerAdapter(adapter: MemoryAdapter) {
+  registerAdapter(adapter: MemoryBackendPlugin) {
+    if (adapter.schema.id !== adapter.kind) throw new Error("Backend schema id must match kind");
+    if (this.adapters.has(adapter.kind)) throw new Error("Memory backend is already registered: " + adapter.kind);
     this.adapters.set(adapter.kind, adapter);
+  }
+
+  async listBackends(): Promise<MemoryBackendSummary[]> {
+    return Promise.all([...this.adapters.values()].map(async adapter => {
+      const health = await adapter.health();
+      const status = { kind: adapter.kind, rootDir: health.rootDir,
+        fileCount: health.fileCount, pendingProposals: health.pendingProposals, currentRevision: health.currentRevision };
+      return { id: adapter.kind, schema: adapter.schema, status, health };
+    }));
+  }
+
+  async registerCustomBackend(raw: CustomMemoryBackendManifest): Promise<MemoryBackendSummary> {
+    const manifest = validateMemoryPluginManifest(raw);
+    if (this.adapters.has(manifest.id)) throw new Error("Memory backend is already registered: " + manifest.id);
+    const adapter = new MarkdownFolderMemoryPlugin(manifest);
+    await adapter.init();
+    const summary = { id: adapter.kind, schema: adapter.schema, status: await adapter.status(), health: await adapter.health() };
+    this.registerAdapter(adapter);
+    return summary;
+  }
+
+  unregisterCustomBackend(id: string): void {
+    if ((BUILT_IN_MEMORY_IDS as readonly string[]).includes(id)) throw new Error("Cannot unregister a built-in memory backend");
+    this.getAdapter(id);
+    this.adapters.delete(id);
+    if (this.selected === id) this.selected = "memory-forest";
   }
 
   async init() {
@@ -45,14 +74,22 @@ export class MemoryHub {
 
   switchSystem(kind: MemorySystemKind) {
     const adapter = this.getAdapter(kind);
-    this.selected = kind;
-    return adapter.status();
+    return adapter.status().then(status => {
+      this.selected = kind;
+      return status;
+    });
   }
 
   async connectExisting(kind: MemorySystemKind, dirPath: string) {
-    const adapter = builtIn(kind, dirPath);
+    const previous = this.getAdapter(kind);
+    const adapter = previous instanceof MarkdownFolderMemoryPlugin
+      ? new MarkdownFolderMemoryPlugin({ ...previous.manifest, rootDir: dirPath })
+      : (BUILT_IN_MEMORY_IDS as readonly string[]).includes(kind) ? builtIn(kind, dirPath)
+      : await previous.connectExisting?.(dirPath);
+    if (!adapter) throw new Error("This backend does not support connecting a local folder");
+    if (adapter.kind !== kind || adapter.schema.id !== kind) throw new Error("Connected backend must retain its id");
     await adapter.init();
-    this.registerAdapter(adapter);
+    this.adapters.set(kind, adapter);
     return this.switchSystem(kind);
   }
 

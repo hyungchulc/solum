@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdir, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { access, constants, lstat, mkdir, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import type {
-  MemoryAdapter, MemoryAdapterStatus, MemoryExportEntry, MemoryLayer, MemoryProposal,
+  MemoryBackendHealth, MemoryBackendSchema, MemoryAdapter, MemoryAdapterStatus, MemoryExportEntry, MemoryLayer, MemoryProposal,
   MemorySearchHit, MemorySystemKind, MemoryTimelineEntry, ProvenanceTag,
 } from "../types.js";
 
@@ -55,11 +55,15 @@ function titleOf(path: string, content: string) {
 
 export abstract class MarkdownAdapter implements MemoryAdapter {
   abstract readonly kind: MemorySystemKind;
+  abstract readonly schema: MemoryBackendSchema;
   readonly rootDir: string;
   protected abstract readonly directories: string[];
   protected abstract layerOf(path: string): MemoryLayer | undefined;
   protected abstract seed(paths: string[]): Promise<void>;
   protected abstract importPath(entry: MemoryExportEntry): string;
+  protected shouldWalk(parent: string, name: string) {
+    return !!parent || this.directories.includes(name);
+  }
   protected async onChange(_paths: string[], _action: string) {}
 
   constructor(rootDir: string) {
@@ -86,7 +90,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   }
 
   // Validate every component, including existing parents of files yet to be created.
-  private async local(path: string) {
+  protected async local(path: string) {
     validatePath(path);
     let current = this.rootDir;
     for (const part of path.split("/")) {
@@ -134,7 +138,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
       const dir = parent ? await this.local(parent) : this.rootDir;
       for (const item of await readdir(dir, { withFileTypes: true })) {
         const path = parent ? parent + "/" + item.name : item.name;
-        if (item.isDirectory() && (parent || this.directories.includes(item.name))) {
+        if (item.isDirectory() && this.shouldWalk(parent, item.name)) {
           await walk(path);
         } else if (item.isFile() && path.endsWith(".md") && this.layerOf(path)) {
           paths.push(path);
@@ -156,6 +160,24 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
       await this.seed(await this.pages());
     });
   }
+
+  async health(): Promise<MemoryBackendHealth> {
+    const base = { rootDir: this.rootDir, fileCount: 0, pendingProposals: 0, currentRevision: "unknown", writable: false, lastCheckedAt: new Date().toISOString() };
+    try {
+      const { kind: _kind, ...status } = await this.status();
+      const targets = [this.rootDir, await this.local(meta), await this.local(meta + "/revisions"),
+        ...await Promise.all((await this.pages()).map(path => this.local(path)))];
+      const writable = await Promise.all(targets.map(async target => {
+        const info = await stat(target);
+        return !!(info.mode & 0o222) && await access(target, constants.W_OK).then(() => true, () => false);
+      })).then(results => results.every(Boolean));
+      return { ...base, ...status, writable, status: writable ? "healthy" : "degraded", ...(!writable && { message: "Memory folder or pages are read-only" }) };
+    } catch (error) {
+      return { ...base, status: "error", message: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  listPages() { return this.exportEntries(); }
 
   async status(): Promise<MemoryAdapterStatus> {
     const state = await this.state();
@@ -338,12 +360,16 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   async importEntries(entries: MemoryExportEntry[], actor: string) {
     return this.exclusive(async () => {
       const state = await this.state();
-      const pages = entries.map(entry => {
+      const mapped = await Promise.all(entries.map(async entry => {
         validatePath(entry.path);
+        // A round-trip export may include generated pages (for example a wiki index).
+        // Preserve an identical existing page before applying cross-backend path mapping.
+        if (this.layerOf(entry.path) && await this.load(entry.path) === entry.content) return null;
         const path = this.importPath(entry);
         this.checkPage(path);
         return { ...entry, path };
-      });
+      }));
+      const pages = mapped.filter((entry): entry is MemoryExportEntry => entry !== null);
       const added: string[] = [];
       try {
         for (const entry of pages) {
@@ -375,6 +401,11 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
 
 export class MemoryForestAdapter extends MarkdownAdapter implements MemoryAdapter {
   readonly kind = "memory-forest";
+  readonly schema: MemoryBackendSchema = {
+    id: this.kind, name: "Memory Forest", description: "Layered Markdown memory from daily notes to enduring principles.",
+    version: "1.0.0", builtIn: true, supportedLayers: ["xltm", "ltm", "mtm", "stm", "daily"],
+    supportsHierarchy: true, supportsBacklinks: false, supportsMigration: true,
+  };
   protected readonly directories = Object.values(folders);
 
   protected layerOf(path: string) {
