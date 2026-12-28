@@ -1,23 +1,27 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { OneDb } from "../db/oneDb.js";
 import { MemoryHub } from "../memory/memoryHub.js";
 import type { MemoryLayer, SchedulerJob } from "../types.js";
-import { SchedulerEngine } from "./scheduler.js";
+import { SchedulerEngine, startScheduler } from "./scheduler.js";
 
 let dir: string;
+let db: OneDb;
 let engine: SchedulerEngine;
 let hub: MemoryHub;
 
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "solum-scheduler-"));
-  engine = new SchedulerEngine(dir);
+  db = new OneDb({ workspaceDir: dir });
+  engine = new SchedulerEngine(db);
   hub = new MemoryHub(dir);
   await Promise.all([engine.init(), hub.init()]);
 });
 
 afterEach(() => {
+  db.close();
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -62,12 +66,36 @@ describe("jobs", () => {
   });
 
   it("accepts only one of two concurrent registrations", async () => {
-    const other = new SchedulerEngine(dir);
+    const otherDb = new OneDb({ workspaceDir: dir });
+    const other = new SchedulerEngine(otherDb);
     const results = await Promise.allSettled([
       engine.registerJob(job()), other.registerJob(job({ owner: "external_mcp" })),
     ]);
     expect(results.map(result => result.status)).toEqual(["fulfilled", "rejected"]);
     expect((await engine.listJobs()).filter(item => item.id === "extra")).toEqual([job()]);
+    otherDb.close();
+  });
+
+  it("refuses a schedule it cannot run by", async () => {
+    await expect(engine.registerJob(job({ schedule: "every night" }))).rejects.toThrow("Invalid schedule");
+    await expect(engine.upsertJob(job({ schedule: "0 25 * * *" }))).rejects.toThrow("not a valid hour");
+  });
+
+  it("imports jobs and runs from the earlier file once", async () => {
+    const workspaceDir = join(dir, "old");
+    const old = new OneDb({ workspaceDir });
+    const file = join(workspaceDir, "scheduler.json");
+    const run = await engine.runJobNow("brief", hub);
+    writeFileSync(file, JSON.stringify({
+      jobs: [job({ id: "off", enabled: false }), job({ id: "bad", schedule: "whenever" })], runs: [run],
+    }));
+    const imported = new SchedulerEngine(old);
+    await imported.init();
+    await imported.init();
+    expect((await imported.listJobs()).map(({ id, enabled }) => [id, enabled])).toEqual([["off", false], ["bad", false]]);
+    expect(await imported.listRuns()).toEqual([run]);
+    expect([existsSync(file), existsSync(file + ".imported")]).toEqual([false, true]);
+    old.close();
   });
 
   it("detects enabled jobs that share a schedule", async () => {
@@ -151,7 +179,7 @@ describe("runJobNow", () => {
     const second = await engine.runJobNow("retrieval_eval", hub);
     expect(first).toMatchObject({ status: "ok", metrics: { fileCount: 2, pendingProposals: 0 } });
 
-    const reopened = new SchedulerEngine(dir);
+    const reopened = new SchedulerEngine(db);
     expect(await reopened.listRuns()).toEqual([second, first]);
     expect(await reopened.listRuns(1)).toEqual([second]);
     expect(await reopened.getJob("brief")).toMatchObject({
@@ -170,5 +198,99 @@ describe("runJobNow", () => {
     await expect(engine.runJobNow("extra", hub)).rejects.toThrow("disabled");
     await expect(engine.runJobNow("missing", hub)).rejects.toThrow("Unknown scheduler job");
     expect(await engine.listRuns()).toHaveLength(1);
+  });
+});
+
+describe("runDue", () => {
+  const start = new Date(2030, 0, 10, 12, 0);
+  const at = (day: number, hour: number, minute = 0) => new Date(2030, 0, day, hour, minute);
+  const ran = async (now: Date, scheduler = engine) => (await scheduler.runDue(hub, now)).map((run) => run.jobId);
+
+  // Jobs created at noon on the 10th, whatever today is.
+  beforeEach(() => {
+    db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ?").run(start.toISOString());
+  });
+
+  it("runs each job once when its time comes", async () => {
+    expect(await ran(start)).toEqual([]);
+    expect(await ran(at(11, 1, 59))).toEqual([]);
+    expect(await ran(at(11, 2))).toEqual(["nightly_maintenance"]);
+    expect(await ran(at(11, 2, 1))).toEqual([]);
+    expect(await ran(at(11, 8))).toEqual(["brief"]);
+    expect((await engine.listRuns()).map((run) => run.jobId)).toEqual(["brief", "nightly_maintenance"]);
+  });
+
+  it("catches up once after several missed days, also after a restart", async () => {
+    const reopened = new OneDb({ workspaceDir: dir });
+    const later = new SchedulerEngine(reopened);
+    await later.init();
+    expect(await ran(at(15, 9), later)).toEqual(["brief", "nightly_maintenance", "retrieval_eval", "answer_eval"]);
+    expect(await ran(at(15, 9, 1), later)).toEqual([]);
+    expect(await ran(at(15, 10, 30), later)).toEqual(["retrieval_eval"]);
+    reopened.close();
+  });
+
+  it("gives a slot to only one of two daemons", async () => {
+    const otherDb = new OneDb({ workspaceDir: dir });
+    const both = await Promise.all([ran(at(11, 2)), ran(at(11, 2), new SchedulerEngine(otherDb))]);
+    expect(both.flat()).toEqual(["nightly_maintenance"]);
+    otherDb.close();
+  });
+
+  it("leaves jobs alone that are off or owned elsewhere, without catching up later", async () => {
+    await engine.toggleJob("brief", false);
+    await engine.setOwner("nightly_maintenance", "external_mcp");
+    expect(await ran(at(11, 9))).toEqual([]);
+    expect(await engine.nextRuns(at(11, 9))).toEqual({
+      retrieval_eval: at(11, 10, 30).toISOString(), answer_eval: at(11, 11).toISOString(),
+    });
+
+    vi.useFakeTimers({ now: at(11, 9), toFake: ["Date"] });
+    try {
+      await engine.toggleJob("brief", true);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(await ran(at(11, 9, 1))).toEqual([]);
+    expect(await ran(at(12, 8))).toContain("brief");
+  });
+
+  it("keeps the slot open while the job is already running", async () => {
+    const manual = engine.runJobNow("brief", hub);
+    expect(await ran(at(11, 1))).not.toContain("brief");
+    await manual;
+    db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ?").run(start.toISOString());
+    const again = engine.runJobNow("nightly_maintenance", hub);
+    expect(await ran(at(11, 2))).toEqual([]);
+    await again;
+    expect(await ran(at(11, 2, 1))).toEqual(["nightly_maintenance"]);
+  });
+
+  it("goes on with the next job after one fails", async () => {
+    await engine.registerJob(job({ schedule: "0 2 * * *" }));
+    db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ?").run(start.toISOString());
+    const runs = await engine.runDue(hub, at(11, 2));
+    expect(runs.map((run) => [run.jobId, run.status])).toEqual([["nightly_maintenance", "ok"], ["extra", "error"]]);
+  });
+});
+
+describe("startScheduler", () => {
+  it("checks at once, survives an error and waits for a run when stopped", async () => {
+    let finish = () => {};
+    const runDue = vi.spyOn(engine, "runDue")
+      .mockRejectedValueOnce(new Error("disk full"))
+      .mockImplementation(() => new Promise((resolve) => { finish = () => resolve([]); }));
+    const onError = vi.fn();
+    const stop = startScheduler(engine, hub, { intervalMs: 5, onError });
+    expect(runDue).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(runDue).toHaveBeenCalledTimes(2));
+    expect(onError).toHaveBeenCalledTimes(1);
+
+    let stopped = false;
+    const stopping = stop().then(() => { stopped = true; });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect([stopped, runDue.mock.calls.length]).toEqual([false, 2]);
+    finish();
+    await stopping;
   });
 });

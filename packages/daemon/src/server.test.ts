@@ -49,8 +49,8 @@ describe("server basics", () => {
     const data = await ok("GET", "/api/bootstrap");
     expect(Object.keys(data).sort()).toEqual([
       "activeMemorySystem", "agentServices", "audit", "channels", "dashboards", "evaluatedDashboards",
-      "exclusionRules", "grokBotMcpConfig", "jobs", "memoryProposals", "memoryStatuses", "models", "overlaps",
-      "records", "repriseStatus", "runs", "workspaceDir",
+      "exclusionRules", "grokBotMcpConfig", "jobs", "memoryProposals", "memoryStatuses", "models", "nextRuns",
+      "overlaps", "records", "repriseStatus", "runs", "workspaceDir",
     ]);
     expect(data.records.length).toBeGreaterThan(0);
     expect(data.evaluatedDashboards).toHaveLength(data.dashboards.length);
@@ -237,6 +237,7 @@ describe("scheduler", () => {
     expect((await call("POST", "/api/scheduler/brief/run")).status).toBe(409);
     expect((await call("POST", "/api/scheduler/missing/run")).status).toBe(404);
     const state = await ok("GET", "/api/scheduler");
+    expect(Object.keys(state.nextRuns).sort()).toEqual(["answer_eval", "nightly_maintenance", "retrieval_eval"]);
     expect(state.runs).toHaveLength(2);
     expect(state.overlaps).toEqual([]);
   });

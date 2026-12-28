@@ -21,6 +21,7 @@ export interface Bootstrap {
   memoryProposals: MemoryProposal[]
   jobs: SchedulerJob[]
   runs: SchedulerRunRecord[]
+  nextRuns: Record<string,string>
   overlaps: {schedule:string; jobIds:string[]}[]
   channels: ChannelAdapterInfo[]
   agentServices: AgentServiceInfo[]

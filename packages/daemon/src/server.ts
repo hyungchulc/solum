@@ -1,9 +1,11 @@
 #!/usr/bin/env node
+import { startScheduler } from "@solum/core";
 import { createSolumContext, createSolumServer } from "./app.js";
 
 const port = Number(process.env.SOLUM_PORT) || 47821;
 const ctx = await createSolumContext({ port });
 const server = createSolumServer(ctx);
+let stopScheduler = async () => {};
 
 server.on("error", (error) => {
   console.error(`Solum daemon could not start: ${error.message}`);
@@ -11,10 +13,14 @@ server.on("error", (error) => {
 });
 server.listen(port, "127.0.0.1", () => {
   console.log(`Solum daemon listening on http://127.0.0.1:${ctx.port}`);
+  // Only after the port is ours, so a second daemon that fails to start runs nothing.
+  stopScheduler = startScheduler(ctx.scheduler, ctx.memoryHub);
 });
 
 function shutdown() {
-  server.close(() => {
+  const stopped = stopScheduler();
+  server.close(async () => {
+    await stopped;
     ctx.db.close();
     process.exit(0);
   });
