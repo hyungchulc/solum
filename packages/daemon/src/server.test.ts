@@ -945,3 +945,33 @@ describe("MCP", () => {
     expect(ctx.db.listAudit()[0]).toMatchObject({ allowed: false, target: "none", actor: "mcp_stdio" });
   });
 });
+
+describe("external agent connections", () => {
+  it("checks an MCP endpoint with a read-only handshake and lists its tools", async () => {
+    const endpoint = `http://127.0.0.1:${ctx.port}/mcp`;
+    const { check } = await ok("POST", "/api/agents/check", { endpoint });
+    expect(check).toMatchObject({
+      ok: true, endpoint, protocolVersion: "2025-06-18", server: { name: "solum", version: "0.1.0" },
+      capabilities: { tools: { listChanged: false } },
+    });
+    expect(Number.isInteger(check.latencyMs) && check.latencyMs >= 0).toBe(true);
+    const names = check.tools.map((tool: { name: string }) => tool.name);
+    expect(names).toContain("memory_search");
+    expect(names).toContain("db_search");
+    expect(names).toContain("scheduler_list");
+    expect(check.error).toBeUndefined();
+    // Checking a server runs no tool and writes nothing.
+    expect(ctx.db.listAudit()).toHaveLength(0);
+  });
+
+  it("refuses a non-http endpoint and reports one that cannot be reached", async () => {
+    for (const endpoint of ["file:///etc/passwd", "not a url", "http://user:secret@127.0.0.1/mcp"]) {
+      expect((await call("POST", "/api/agents/check", { endpoint })).status).toBe(400);
+    }
+    expect((await call("POST", "/api/agents/check", {})).status).toBe(400);
+    const { check } = await ok("POST", "/api/agents/check", { endpoint: "http://127.0.0.1:1/mcp" });
+    expect(check.ok).toBe(false);
+    expect(check.error).toEqual(expect.any(String));
+    expect(check.latencyMs).toBeGreaterThanOrEqual(0);
+  });
+});
