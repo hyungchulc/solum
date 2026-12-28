@@ -78,7 +78,7 @@ solum/
 
 ### 3.3 One Database (`packages/core/src/db/oneDb.ts`)
 - Uses Node 24's built-in `node:sqlite` (`DatabaseSync`) in WAL mode—zero native C++ build friction across macOS, Linux, and Windows.
-- Tables: `records`, `attachments`, `dashboards`, `scheduler_jobs`, `scheduler_runs`, `security_audit`, `settings`.
+- Tables: `records`, `attachments`, `record_changes`, `trash`, `dashboards`, `scheduler_jobs`, `scheduler_runs`, `security_audit`, `settings`.
 - Declarative live dashboards store widget definitions (`kpi`, `status_bar`, `record_list`, `timeline`) evaluated dynamically against One-DB queries.
 
 ### 3.3.0 Record search (`packages/core/src/db/recordSearch.ts`)
@@ -92,6 +92,12 @@ solum/
 - Captures are kept forever unless the user sets `advanced.dataRetentionDays`. Then the nightly job removes older ones, and an import leaves out what is already too old. `POST /api/storage/clean` does it once, and without `confirm` only says what it would remove. That plan has a `receipt`: with `before`, `receipt` and `confirm`, exactly the captures of the plan are removed, or none when they have changed. With `olderThanDays` and `confirm`, it goes by the age alone at that moment.
 - A bookmarked capture is never removed by age, and neither is one with a status other than inbox or archived. Each batch checks that in the same step as it removes, so a bookmark set meanwhile counts.
 - Removing a capture takes its files, its index entries and its saved search hits with it, and the space goes back to the disk. A file that cannot be removed is remembered and tried again. The page that an import made for it in memory stays, because pages follow the memory's own rules.
+
+### 3.3.0 Trash and history (`packages/core/src/db/recordTrash.ts`)
+- Deleting a record moves it, with its attachments, bookmark and history, into one row of `trash`. It is no longer in `records`, so no list, search, dashboard or cleanup has to leave it out. Its files stay until it is removed for good.
+- Removing for good, one record or all of the trash, asks in the app first and is audited as `delete_record`. "Empty Trash" removes only what the list held when the user saw it.
+- `advanced.trashRetentionDays` empties old trash every night. It is 0 at first, which keeps everything. A deleted capture never stays longer than `dataRetentionDays`.
+- `record_changes` keeps what the changed fields were before each change by the user, 200 per record. Going back to an earlier version is a change too. What an import does to its own captures is not noted, because that would keep every reading of a screen.
 
 ### 3.3.1 Settings (`packages/core/src/settings/settings.ts`)
 - Every setting has a type, a default and a check in one place. Each changed setting is a row of the `settings` table, named like `appearance.theme`. Reads go to the database, so a change applies at once in every process on the workspace.

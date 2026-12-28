@@ -230,7 +230,8 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings,
       case 'advanced': return <>
         <Group title={t('Local daemon')}>
           {field('advanced','daemonPort','Daemon port')}{field('advanced','logLevel','Log level',options([['error','Error'],['warn','Warning'],['info','Info'],['debug','Debug']]))}
-          {field('advanced','dataRetentionDays','Keep captures for (days)',undefined,'Older ones are deleted every night, except bookmarked ones and those in use. 0 keeps them all.')}{field('advanced','developerMode','Developer mode')}
+          {field('advanced','dataRetentionDays','Keep captures for (days)',undefined,'Older ones are deleted every night, except bookmarked ones and those in use. 0 keeps them all.')}
+          {field('advanced','trashRetentionDays','Keep the trash for (days)',undefined,'Records that have been in the trash for longer are removed for good every night. 0 keeps them all. A deleted capture stays no longer than captures are kept.')}{field('advanced','developerMode','Developer mode')}
         </Group>
         <Group title={t('Storage of captures')}><StoragePanel removed={onData}/></Group>
         <Group title={t('Restore defaults')}><Row label={t('Reset all settings')}><button type="button" className="btn danger" onClick={() => setReset('all')}>{t('Reset all settings')}</button></Row></Group>

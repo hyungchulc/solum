@@ -151,6 +151,34 @@ describe("records, uploads and dashboards", () => {
     });
   });
 
+  it("keeps a deleted record in the trash, and what a record was before each change", async () => {
+    const { record: { id } } = await ok("POST", "/api/records", { type: "note", title: "One" });
+    await ok("PATCH", `/api/records/${id}`, { title: "Two" });
+    const { changes } = await ok("GET", `/api/records/${id}/history`);
+    expect(changes).toMatchObject([{ action: "edit", actor: "desktop_ui", before: { title: "One" } }]);
+    expect((await ok("POST", `/api/records/${id}/revert`, { before: changes[0].id })).record.title).toBe("One");
+    expect((await call("POST", `/api/records/${id}/revert`, { before: 9_999 })).status).toBe(404);
+    expect((await call("POST", `/api/records/${id}/revert`, {})).status).toBe(400);
+
+    const pages = (await ok("GET", "/api/memory/status")).statuses;
+    await ok("DELETE", `/api/records/${id}`);
+    expect((await call("GET", `/api/records/${id}/history`)).status).toBe(404);
+    const { items, through } = await ok("GET", "/api/trash");
+    expect(items[0]).toMatchObject({ recordId: id, deletedBy: "desktop_ui", record: { title: "One" } });
+    expect((await ok("POST", `/api/trash/${items[0].id}/restore`)).record.id).toBe(id);
+    expect((await call("POST", `/api/trash/${items[0].id}/restore`)).status).toBe(404);
+
+    await ok("DELETE", `/api/records/${id}`);
+    for (const url of ["/api/trash", "/api/trash?through=x", "/api/trash/x"]) expect((await call("DELETE", url)).status, url).toBe(400);
+    await ok("DELETE", `/api/trash?through=${through}`);
+    const [again] = (await ok("GET", "/api/trash")).items;
+    expect(again.recordId).toBe(id);
+    expect(await ok("DELETE", `/api/trash/${again.id}`)).toEqual({ removed: 1, filesLeft: 0 });
+    expect((await call("DELETE", `/api/trash/${again.id}`)).status).toBe(404);
+    expect(ctx.db.listAudit().filter((entry) => entry.target.endsWith("for good")).length).toBeGreaterThan(1);
+    expect((await ok("GET", "/api/memory/status")).statuses).toEqual(pages);
+  });
+
   it("stores dropped files byte for byte", async () => {
     const { record } = await ok("POST", "/api/records", { type: "note", title: "With file" });
     const bytes = Buffer.from([0, 1, 2, 253, 254, 255]);

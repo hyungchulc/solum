@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import type { OneDb } from "../db/oneDb.js";
+import { RecordTrash } from "../db/recordTrash.js";
 import { CaptureStorage } from "../db/storage.js";
 import type { MemoryHub } from "../memory/memoryHub.js";
 import { trustedWrite } from "../memory/memoryForest.js";
@@ -345,6 +346,14 @@ export class SchedulerEngine {
     };
   }
 
+  /** Only when the user has set how long the trash is kept. A capture in it is not kept for longer than captures are. */
+  private emptyOldTrash(): Result | null {
+    const { dataRetentionDays, trashRetentionDays: days } = getSettings(this.db).advanced;
+    const trash = new RecordTrash(this.db);
+    const removed = (days ? trash.purgeOld(days).removed : 0) + (dataRetentionDays ? trash.purgeOld(dataRetentionDays, { capturesOnly: true }).removed : 0);
+    return removed ? { summary: `Removed ${removed} records from the trash.`, metrics: { trashRemoved: removed } } : null;
+  }
+
   /** The caller holds the job's lock. */
   private async run(jobId: string, hub: MemoryHub): Promise<SchedulerRunRecord> {
     const job = this.find(jobId);
@@ -355,7 +364,10 @@ export class SchedulerEngine {
     let status: SchedulerRunRecord["status"] = "ok";
     try {
       // First, because it does not depend on the memory being within reach.
-      const removed = job.type === "nightly_maintenance" ? await this.removeOldCaptures() : null;
+      const cleanups = job.type === "nightly_maintenance" ? [await this.removeOldCaptures(), this.emptyOldTrash()].filter((done) => done !== null) : [];
+      const removed = cleanups.length
+        ? { summary: cleanups.map(({ summary }) => summary).join(" "), metrics: Object.assign({}, ...cleanups.map(({ metrics }) => metrics)) as Result["metrics"] }
+        : null;
       result = await execute(job, hub).catch((error: Error) => {
         if (removed) error.message += ` ${removed.summary}`;
         throw error;

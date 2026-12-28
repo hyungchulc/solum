@@ -7,7 +7,7 @@ import {
   answerChat, answerFromRecords, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, checkMcpServer, checkSignIn,
   detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, isPluginKind, MemoryHub, migrateRepriseExport, ModelError,
-  moveOldSettings, OneDb, readManifest, RecordSearch, RepriseCaptureController, resetSettings, resolveModels,
+  moveOldSettings, OneDb, readManifest, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings, resolveModels,
   SchedulerEngine, SETTINGS_SECTIONS, settingsToExclusionRules, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS,
   updateSettings, UsageLog, validateSettingsPatch, VectorIndex, type ExclusionRules, type ExecutionGateRequest,
   type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type SettingsPatch, type SolumSettings,
@@ -335,14 +335,49 @@ function updateRecord({ ctx, params, body }: RouteCall) {
     startAt: date("startAt"),
     endAt: date("endAt"),
   };
-  return { record: found(ctx.db.updateRecord(params[0]!, patch), "Record") };
+  return { record: found(ctx.db.updateRecord(params[0]!, patch, UI_ACTOR), "Record") };
 }
 
 function deleteRecord({ ctx, params }: RouteCall) {
   const id = params[0]!;
   found(ctx.db.getRecord(id), "Record");
   authorizeUserAction(ctx, "delete_record", id);
-  return { deleted: ctx.db.deleteRecord(id) };
+  return { deleted: new RecordTrash(ctx.db).put(id, UI_ACTOR) };
+}
+
+function rowId(value: string | undefined, name: string): number {
+  if (!/^\d{1,15}$/.test(value ?? "")) throw new InputError(`${name} must be a whole number.`);
+  return Number(value);
+}
+
+function restoreRecord({ ctx, params }: RouteCall) {
+  return { record: found(new RecordTrash(ctx.db).restore(rowId(params[0], "The id"), UI_ACTOR), "Record in the trash") };
+}
+
+function purgeRecord({ ctx, params }: RouteCall) {
+  const id = rowId(params[0], "The id");
+  authorizeUserAction(ctx, "delete_record", `${id} in the trash, for good`);
+  const result = new RecordTrash(ctx.db).purge(id);
+  if (!result.removed) throw new HttpError(404, "Record in the trash not found.");
+  return result;
+}
+
+/** `through` comes with the list that the user has seen. What was deleted after that stays. */
+function emptyTrash({ ctx, query }: RouteCall) {
+  const through = rowId(optString(query, "through"), "through");
+  authorizeUserAction(ctx, "delete_record", `everything in the trash up to ${through}, for good`);
+  return new RecordTrash(ctx.db).empty(through);
+}
+
+function recordHistory({ ctx, params }: RouteCall) {
+  const { createdAt, provenance } = found(ctx.db.getRecord(params[0]!), "Record");
+  return { changes: new RecordTrash(ctx.db).history(params[0]!), createdAt, provenance };
+}
+
+function revertRecord({ ctx, params, body }: RouteCall) {
+  const { before } = body;
+  if (typeof before !== "number") throw new InputError("before must be the id of a change.");
+  return { record: found(new RecordTrash(ctx.db).revert(params[0]!, before, UI_ACTOR), "Change") };
 }
 
 /** Without `confirm`, it only says what would be removed. */
@@ -694,8 +729,14 @@ const ROUTES: Route[] = [
   route("POST", "/api/records", createRecord),
   route("PATCH", "/api/records/:id", updateRecord),
   route("DELETE", "/api/records/:id", deleteRecord),
-  route("PUT", "/api/records/:id/bookmark", ({ ctx, params }) => ({ record: found(ctx.db.setBookmark(params[0]!, true), "Record") })),
-  route("DELETE", "/api/records/:id/bookmark", ({ ctx, params }) => ({ record: found(ctx.db.setBookmark(params[0]!, false), "Record") })),
+  route("GET", "/api/records/:id/history", recordHistory),
+  route("POST", "/api/records/:id/revert", revertRecord),
+  route("GET", "/api/trash", ({ ctx }) => new RecordTrash(ctx.db).list()),
+  route("DELETE", "/api/trash", emptyTrash),
+  route("POST", "/api/trash/:id/restore", restoreRecord),
+  route("DELETE", "/api/trash/:id", purgeRecord),
+  route("PUT", "/api/records/:id/bookmark", ({ ctx, params }) => ({ record: found(ctx.db.setBookmark(params[0]!, true, UI_ACTOR), "Record") })),
+  route("DELETE", "/api/records/:id/bookmark", ({ ctx, params }) => ({ record: found(ctx.db.setBookmark(params[0]!, false, UI_ACTOR), "Record") })),
   route("GET", "/api/storage", ({ ctx }) => new CaptureStorage(ctx.db).audit()),
   route("POST", "/api/storage/clean", cleanStorage),
   route("POST", "/api/search", searchRecords),

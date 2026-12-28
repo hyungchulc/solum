@@ -385,6 +385,8 @@ export interface SolumSettings {
     daemonPort: number; logLevel: "error" | "warn" | "info" | "debug";
     /** Captures older than this are removed every night. 0 keeps them all. */
     dataRetentionDays: number;
+    /** Records that have been in the trash for longer are removed for good every night. 0 keeps them all. */
+    trashRetentionDays: number;
     developerMode: boolean;
   };
 }
