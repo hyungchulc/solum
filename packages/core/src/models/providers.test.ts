@@ -151,11 +151,26 @@ describe("detectAvailableModels", () => {
     const models = [{ name: "qwen3:8b" }, { name: "big:cloud", remote_host: "https://ollama.com:443" }];
     await withOllama(() => ({ models }), async () => {
       const found = (await detectAvailableModels()).filter((model) => model.command === "ollama");
-      expect(found.map(({ id, note }) => [id, note])).toEqual([
-        ["ollama/qwen3:8b", "Runs on this computer."],
-        ["ollama/big:cloud", "Runs on Ollama's servers, not on this computer."],
+      expect(found.map(({ id, kind, note }) => [id, kind, note])).toEqual([
+        ["ollama/qwen3:8b", "local", "Runs on this computer."],
+        ["ollama/big:cloud", "api", "Runs on Ollama's servers, not on this computer."],
       ]);
     });
+  });
+
+  it("does not call a model local when the Ollama server is another computer", async () => {
+    install("ollama");
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ models: [{ name: "small" }] })));
+    try {
+      for (const [host, kind] of [
+        ["gpu.lan:11434", "api"], ["https://10.0.0.5", "api"], ["127.0.0.1.example.com", "api"], ["localhost", "local"], ["[::1]:11434", "local"], ["0.0.0.0", "local"],
+      ] as const) {
+        vi.stubEnv("OLLAMA_HOST", host);
+        expect((await detectAvailableModels()).find(({ id }) => id === "ollama/small"), host).toMatchObject({ kind });
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 
