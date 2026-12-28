@@ -13,6 +13,22 @@ export function recoveryKeyOf(key: Buffer): string {
   return ["R1", ...letters.match(/.{1,5}/g)!].join("-");
 }
 
+/** A picture or a recording as Reprise encrypts it. */
+export function sealFile(content: Buffer, master: Buffer, piece = 1 << 16): Buffer {
+  const header = Buffer.concat([Buffer.from("RPV1\x01\0\0\0", "latin1"), Buffer.alloc(8), randomBytes(16)]);
+  header.writeUInt32LE(piece, 8);
+  const key = Buffer.from(hkdfSync("sha256", Buffer.from(hkdfSync("sha256", master, "Reprise vault", "media", 32)), header.subarray(16), "Reprise file", 32));
+  const count = Math.max(1, Math.ceil(content.length / piece)), out = [header];
+  for (let index = 0; index < count; index++) {
+    const nonce = Buffer.alloc(12);
+    nonce.writeBigUInt64BE(BigInt(index));
+    nonce[11] = Number(index === count - 1);
+    const cipher = createCipheriv("aes-256-gcm", key, nonce).setAAD(header);
+    out.push(cipher.update(content.subarray(index * piece, (index + 1) * piece)), cipher.final(), cipher.getAuthTag());
+  }
+  return Buffer.concat(out);
+}
+
 /** SQLCipher keeps 80 bytes of every page for itself, which only a new database can be told. */
 function plainWithRoom(path: string, sql: string) {
   rmSync(path, { force: true });

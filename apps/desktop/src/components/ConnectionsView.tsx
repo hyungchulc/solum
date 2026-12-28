@@ -1,11 +1,12 @@
 import { useState, type FormEvent } from 'react'
-import { ArrowUpFromLine, Monitor, Plug } from 'lucide-react'
-import { type Bootstrap, type McpServerCheck, type RepriseMigrationReport } from '../api'
+import { Monitor, Plug } from 'lucide-react'
+import { type Bootstrap, type McpServerCheck } from '../api'
 import { useApi } from '../workspace'
 import { useI18n } from '../i18n'
 import { errorText, said } from '../i18n/said'
 import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
 import { ChannelCard } from './ChannelCard'
+import { RepriseImport } from './RepriseImport'
 import { CopyText, Disclosure, EmptyState, StatusPill, Toggle, errorMessage, useAction, type ViewProps } from './ui'
 
 function GrokConfig({config}:{config:Bootstrap['grokBotMcpConfig']}) {
@@ -81,27 +82,8 @@ function McpServerCheckCard({defaultUrl}:{defaultUrl:string}) {
 }
 
 export function ConnectionsView({data,refresh}:ViewProps) {
-  const api = useApi()
   const {repriseStatus,agentServices,channels,grokBotMcpConfig} = data
   const {t,locale} = useI18n()
-  const [path,setPath] = useState(''), [recoveryKey,setRecoveryKey] = useState('')
-  const [report,setReport] = useState<RepriseMigrationReport>()
-  const {busy,error,run} = useAction(refresh)
-
-  function migrate(sample:boolean) {
-    void run(sample?'sample':'import',async()=>{
-      setReport(undefined)
-      // It is not kept any longer than the request, also when the import fails.
-      const key = sample ? '' : recoveryKey.trim()
-      if(!sample) setRecoveryKey('')
-      const sampleJsonl = JSON.stringify({
-        app_name:'Notes', window_title:'Sample Reprise capture',
-        captured_at:new Date().toISOString(), ocr_text:'Project Orion · Review the launch checklist on Thursday.',
-      })
-      setReport(await api.importReprise(sample?{sampleJsonl}:{sourcePath:path.trim(),...(key&&{recoveryKey:key})}))
-    })
-  }
-
   return <>
     <div className="page">
       <section className="space-y-3">
@@ -136,32 +118,7 @@ export function ConnectionsView({data,refresh}:ViewProps) {
           </article>)}
         </div>
       </section>
-      <section className="card space-y-4">
-        <div className="flex gap-2 items-center flex-wrap">
-          <Monitor className="text-accent"/><h2>{t('Reprise Import')}</h2>
-          <span className="ml-auto">{t('Capture')}</span>
-          <Toggle checked={repriseStatus.enabled} label={t('Reprise capture')} disabled={!!busy}
-            onChange={enabled=>run('capture',()=>api.capture(enabled))}/>
-        </div>
-        <p className="muted">{said(repriseStatus.note,NOTE_TEXTS,locale)}</p>
-        <form className="space-y-2" onSubmit={e=>{e.preventDefault(); migrate(false)}}>
-          <div className="flex gap-2"><input className="field" required aria-label={t('Reprise export path')} value={path} onChange={e=>setPath(e.target.value)}
-            placeholder={t('Path of the Reprise folder, a SQLite database or a JSONL export')}/>
-          <button className="btn primary" disabled={!!busy||!path.trim()}><ArrowUpFromLine/>{t(busy==='import'?'Importing…':'Import')}</button></div>
-          <label className="block space-y-1"><span>{t('Recovery key, if the library is encrypted')}</span>
-            <input className="field" type="password" autoComplete="off" spellCheck={false} value={recoveryKey} disabled={!!busy} onChange={e=>setRecoveryKey(e.target.value)} placeholder="R1-…"/></label>
-          <p className="muted">{t('Reprise 0.6 and later encrypt the library. Its recovery key is in the settings of Reprise, under Privacy. Quit Reprise first. Solum uses the key for this import only and does not store it. While it reads, a copy without encryption lies in your workspace, which only your account can open. It is removed afterwards.')}</p>
-        </form>
-        <div className="flex gap-3 flex-wrap items-center">
-          <button className="btn" disabled={!!busy} onClick={()=>migrate(true)}>{t(busy==='sample'?'Importing…':'Try Sample Reprise Migration')}</button>
-          <span className="muted">{t('Adds a sample capture to One DB and active memory, subject to exclusions.')}</span>
-        </div>
-        {error && <p role="alert">{error}</p>}
-        {report && <div role="status" className="rounded-lg p-3 bg-canvas">
-          {([['Scanned',report.scanned],['Imported',report.imported],['Updated',report.updated??0],['Excluded',report.filteredByExcludeApps],...(report.tooOld?[['Too old',report.tooOld] as const]:[]),['Added to memory',report.indexedInMemory]] as const).map(([label,count])=>t(label)+': '+count).join(' · ')}
-          {report.errors.map((message,i)=><p role="alert" key={i}>{message}</p>)}
-        </div>}
-      </section>
+      <RepriseImport status={repriseStatus} refresh={refresh}/>
     </div>
   </>
 }

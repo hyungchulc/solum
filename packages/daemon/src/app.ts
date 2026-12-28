@@ -5,15 +5,15 @@ import os from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import {
-  applyRestore, assertNoExchange, cancelRestore, CONNECTED_DIRS_KEY, createBackup, listBackups, PLUGIN_DIRS_KEY, prepareRestore, removeRepriseCopies, restoreStatus, verifyBackup, withRepriseLibrary,
+  applyRestore, assertNoExchange, cancelRestore, CONNECTED_DIRS_KEY, createBackup, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, verifyBackup,
   answerChat, answerFromRecords, CAPTION_LIMITS, captureWindow, CONTEXT_LINES, linesAround, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   checkSignIn, Conversations,
   detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
-  getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, isDay, isPluginKind, LOCAL_MODEL, MemoryHub, migrateRepriseExport, MODEL_TASKS,
+  getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, moveOldSettings, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
   summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
-  textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type ChatRequest, type EarlierMessage, type ExclusionRules,
+  textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language,
   type ExecutionGateRequest,
   type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type SettingsPatch, type SolumSettings, type SolumText,
   type LinesPlace, type UpdateRecordInput,
@@ -21,6 +21,7 @@ import {
 import { handleMcpRequest, mcpParseError } from "./mcp.js";
 import { diagnose } from "./doctor.js";
 import { HttpError, refuse } from "./refuse.js";
+import { RepriseImport, type Migrate } from "./repriseImport.js";
 import { bringNotes, previewNotes, takeNotes } from "./noteTransfer.js";
 import { listPages, readPage, requireInstance, savePage } from "./memoryPages.js";
 import {
@@ -37,6 +38,7 @@ export interface SolumContext {
   vectors: VectorIndex;
   scheduler: SchedulerEngine;
   repriseCapture: RepriseCaptureController;
+  repriseImport: RepriseImport;
   channels: ChannelRuntime;
   port: number;
   mcpEndpointUrl: string;
@@ -102,8 +104,8 @@ export async function createSolumContext(
     db.seedDemoDataIfEmpty();
     // Solum may have stopped after deleting a record and before removing its files.
     db.removeDeletedFiles();
-    // The same for the copy of an import. Only solumd knows that nobody is importing.
-    if (options.finishRestore) await removeRepriseCopies(workspaceDir);
+    // The same in the middle of an import. Only solumd knows that nobody is importing.
+    if (options.finishRestore) await clearStaging(db);
     const memoryHub = new MemoryHub(workspaceDir);
     await memoryHub.init();
     const scheduler = new SchedulerEngine(db);
@@ -124,7 +126,7 @@ export async function createSolumContext(
     await followSettings();
     const channels = new ChannelRuntime(db, (message, signal) => answerMessage(ctx, message, signal));
     const ctx: SolumContext = {
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, channels, port, mcpEndpointUrl: endpointUrl(port), followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), channels, port, mcpEndpointUrl: endpointUrl(port), followSettings,
     };
     return ctx;
   } catch (error) {
@@ -456,12 +458,6 @@ const linkRecords = (on: boolean): Handler => ({ ctx, params }) =>
   ({ record: found(setPartOf(ctx.db, params[0]!, params[1]!, on), "Record") });
 
 /** For <img>. Every other kind of file, SVG with its scripts included, is refused. */
-const IMAGES: readonly [type: string, matches: (bytes: Buffer) => boolean][] = [
-  ["image/png", (bytes) => bytes.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"))],
-  ["image/jpeg", (bytes) => bytes.subarray(0, 3).equals(Buffer.from("ffd8ff", "hex"))],
-  ["image/gif", (bytes) => /^GIF8[79]a/.test(bytes.toString("latin1", 0, 6))],
-  ["image/webp", (bytes) => /^RIFF.{4}WEBP/s.test(bytes.toString("latin1", 0, 12))],
-];
 const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
 
 /** An attached picture, by what the file is and not by what its name or the upload said. */
@@ -482,19 +478,10 @@ async function attachedImage({ ctx, params }: RouteCall) {
   } finally {
     await handle.close();
   }
-  const type = IMAGES.find(([, matches]) => matches(bytes))?.[0];
+  const type = mediaType("picture", bytes);
   if (!type) throw refuse(415, "This file is not a picture that Solum can show.");
   return { dataUrl: `data:${type};base64,${bytes.toString("base64")}` };
 }
-
-/** By what the file is, as for pictures. */
-const SOUNDS: readonly [type: string, matches: (start: string) => boolean][] = [
-  ["audio/wav", (start) => /^RIFF.{4}WAVE/s.test(start)],
-  ["audio/mpeg", (start) => start.startsWith("ID3")],
-  ["audio/ogg", (start) => start.startsWith("OggS")],
-  ["audio/flac", (start) => start.startsWith("fLaC")],
-  ["audio/mp4", (start) => /^.{4}ftypM4A/s.test(start)],
-];
 
 /** An answer that is a file. Its first bytes said that it is safe to give out as this type. */
 class FileAnswer {
@@ -510,7 +497,7 @@ async function attachedSound({ ctx, params }: RouteCall) {
   try {
     const start = Buffer.alloc(16);
     await file.read(start, 0, 16, 0);
-    const type = SOUNDS.find(([, matches]) => matches(start.toString("latin1")))?.[0];
+    const type = mediaType("sound", start);
     if (!type) throw refuse(415, "This file is not a recording that Solum can play.");
     return new FileAnswer(file, type, (await file.stat()).size);
   } catch (error) {
@@ -955,14 +942,16 @@ async function toggleReprise({ ctx, body }: RouteCall) {
   return { status: ctx.repriseCapture.status() };
 }
 
-async function migrateReprise({ ctx, body, signal }: RouteCall) {
+/** `language` is the one of the window, because the setting can leave it to the system. */
+function repriseMigration(ctx: SolumContext, language?: Language): Migrate {
   const { advanced: { dataRetentionDays: keepDays }, memory: { autoIndexCaptures } } = getSettings(ctx.db);
   if (autoIndexCaptures) ctx.memoryHub.requireReachable();
-  const sample = optString(body, "sampleJsonl");
   const adapter = ctx.memoryHub.active;
-  const migrate = (sourcePath: string) =>
+  return (sourcePath, more) =>
     migrateRepriseExport({
+      ...more,
       sourcePath,
+      language,
       db: ctx.db,
       // The user can change this and the setting below during a large import. Both count from the next capture on.
       get rules() { return exclusionRules(ctx.db); },
@@ -970,7 +959,8 @@ async function migrateReprise({ ctx, body, signal }: RouteCall) {
       memoryIndexKey: createHash("sha256").update(adapter.kind + "\0" + adapter.rootDir).digest("hex"),
       // Without it, captures are only records. An import after switching it on adds the pages that are missing.
       onMemoryIndex: !autoIndexCaptures ? undefined : async ({ title, content, appName, capturedAt, nativeMoment }) => {
-        if (!getSettings(ctx.db).memory.autoIndexCaptures) return false;
+        // Nor after the user has changed to another memory.
+        if (!getSettings(ctx.db).memory.autoIndexCaptures || ctx.memoryHub.active !== adapter) return false;
         const heading = title.replace(/\s+/g, " ");
         const entry = {
           path: `05-daily/reprise/${nativeMoment?.recordId ?? capturedAt.replace(/[:.]/g, "-")}.md`,
@@ -988,20 +978,22 @@ async function migrateReprise({ ctx, body, signal }: RouteCall) {
       },
     });
 
-  if (sample === undefined) {
-    const sourcePath = reqString(body, "sourcePath");
-    if (!path.isAbsolute(sourcePath)) throw new InputError("sourcePath must be an absolute path.");
-    const recoveryKey = optString(body, "recoveryKey");
-    const report = !recoveryKey ? await migrate(sourcePath)
-      : { ...(await withRepriseLibrary({ source: sourcePath, recoveryKey, workspaceDir: ctx.workspaceDir, signal }, migrate)), sourcePath };
-    // Otherwise the first search after a large import would have to wait for it.
-    await new RecordSearch(ctx.db).catchUp();
-    return { report };
-  }
+}
+
+function startRepriseImport({ ctx, body }: RouteCall) {
+  const sourcePath = reqString(body, "sourcePath");
+  if (!path.isAbsolute(sourcePath)) throw new InputError("sourcePath must be an absolute path.");
+  const request = { sourcePath, recoveryKey: optString(body, "recoveryKey"), withFiles: optBoolean(body, "withFiles") ?? false };
+  return { import: ctx.repriseImport.start(request, repriseMigration(ctx, optEnum(body, "language", LANGUAGES))) };
+}
+
+/** A few lines to try it with. */
+async function migrateSample({ ctx, body }: RouteCall) {
+  const sample = reqString(body, "sampleJsonl");
   const tempFile = path.join(ctx.workspaceDir, `.reprise-sample-${crypto.randomUUID()}.jsonl`);
   try {
     await writeFile(tempFile, sample, { flag: "wx", mode: 0o600 });
-    return { report: { ...(await migrate(tempFile)), sourcePath: "sampleJsonl" } };
+    return { report: { ...(await repriseMigration(ctx)(tempFile, {})), sourcePath: "sampleJsonl" } };
   } finally {
     await rm(tempFile, { force: true });
   }
@@ -1221,7 +1213,10 @@ const ROUTES: Route[] = [
   route("PUT", "/api/security/exclusions", changeExclusions),
   route("POST", "/api/security/test-gate", testGate),
   route("POST", "/api/reprise/toggle", toggleReprise),
-  route("POST", "/api/reprise/migrate", migrateReprise),
+  route("POST", "/api/reprise/migrate", migrateSample),
+  route("GET", "/api/reprise/import", ({ ctx }) => ({ import: ctx.repriseImport.current() })),
+  route("POST", "/api/reprise/import", startRepriseImport),
+  route("DELETE", "/api/reprise/import/:id", async ({ ctx, params }) => ({ import: await ctx.repriseImport.stop(params[0]!) })),
 ];
 
 /**
