@@ -4,7 +4,8 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import {
-  answerChat, answerFromRecords, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, checkSignIn, Conversations,
+  answerChat, answerFromRecords, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, checkMcpServer, checkSignIn,
+  Conversations,
   detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, isPluginKind, MemoryHub, migrateRepriseExport, MODEL_TASKS, ModelError,
   moveOldSettings, OneDb, readManifest, RecordSearch, RepriseCaptureController, resetSettings, resolveModels,
@@ -692,6 +693,11 @@ async function modelSignIn({ params, signal }: RouteCall) {
   return found(await checkSignIn(params[0]!, { signal }), "Model with a sign-in");
 }
 
+/** Checks an external MCP server with the read-only handshake of `initialize` and `tools/list`. No tool is called. */
+async function checkAgent({ body, signal }: RouteCall) {
+  return { check: await checkMcpServer(reqString(body, "endpoint"), { signal }) };
+}
+
 const ROUTES: Route[] = [
   route("GET", "/health", ({ ctx }) => ({ ok: true, workspaceDir: ctx.workspaceDir, version: VERSION })),
   route("GET", "/api/bootstrap", bootstrap),
@@ -733,6 +739,7 @@ const ROUTES: Route[] = [
   })),
   route("DELETE", "/api/conversations/:id", ({ ctx, params }) => ({ deleted: found(new Conversations(ctx.db).delete(params[0]!) || null, "Chat") })),
   route("GET", "/api/models/:id/sign-in", modelSignIn),
+  route("POST", "/api/agents/check", checkAgent),
   route("GET", "/api/memory/status", ({ ctx }) => memoryStatus(ctx)),
   route("GET", "/api/memory/search", async ({ ctx, query }) => ({
     hits: await ctx.memoryHub.search(optString(query, "q") ?? "", {
