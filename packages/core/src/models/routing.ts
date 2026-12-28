@@ -1,14 +1,15 @@
 import type { OneDb } from "../db/oneDb.js";
 import { getSettings } from "../settings/settings.js";
 import type { ModelProviderInfo, TaskCategory } from "../types.js";
+import { Harness } from "./harness.js";
 import { AUTO_MODEL, generateAssistantReply, isDashboardRequest, LOCAL_MODEL, type AssistantReply, type AssistantRequest } from "./modelRouter.js";
-import { detectAvailableModels, ModelError, type CallOptions } from "./providers.js";
+import { canAsk, detectAvailableModels, ModelError, type CallOptions } from "./providers.js";
 import { UsageLog, type ModelCall } from "./usage.js";
 
 /** How long Auto leaves a model alone after it said that its limit is used up. */
 const LIMIT_PAUSE_MS = 15 * 60_000;
 
-export interface ChatRequest extends AssistantRequest {
+export interface ChatRequest extends Omit<AssistantRequest, "system"> {
   /** Ask only models that run on this computer. */
   onDevice?: boolean;
 }
@@ -79,6 +80,7 @@ export async function answerChat(
 ): Promise<AssistantReply & { routing?: Routing }> {
   if (isDashboardRequest(request.message)) return generateAssistantReply({ ...request, modelId: LOCAL_MODEL }, options);
   const usage = new UsageLog(db);
+  const harness = new Harness(db);
   const task = classifyTask(request.message);
 
   const ask = async (modelId: string, reason: string) => {
@@ -89,7 +91,7 @@ export async function answerChat(
       durationMs: Math.round(performance.now() - started), ...call,
     });
     try {
-      const reply = await generateAssistantReply({ ...request, modelId }, options);
+      const reply = await generateAssistantReply({ ...request, modelId, ...(canAsk(modelId) && { system: harness.prompt(modelId) }) }, options);
       if (reply.modelUsed !== LOCAL_MODEL) {
         const text = request.message.length + request.contextSnippets.join("").length;
         record({ status: "ok", ...(reply.usage ?? {

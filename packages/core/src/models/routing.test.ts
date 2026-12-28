@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { updateSettings } from "../settings/settings.js";
+import { EVERY_MODEL, Harness } from "./harness.js";
 import { answerChat, classifyTask, type ChatRequest } from "./routing.js";
 import { UsageLog } from "./usage.js";
 
@@ -61,6 +62,21 @@ describe("classifyTask", () => {
 });
 
 describe("Auto", () => {
+  it("gives each model the user's rules for it", async () => {
+    const echo = 'const fs = require("node:fs"); console.log(JSON.stringify({ type: "result", is_error: false, result: fs.readFileSync("instructions.txt", "utf8") }));';
+    install("claude", echo);
+    allow("codex", "claude");
+    install("codex", "process.exitCode = 1;");
+    const harness = new Harness(db);
+    harness.save(EVERY_MODEL, "Call me John.");
+    harness.save("claude", "Use short sentences.");
+    harness.save("codex", "Use long sentences.");
+    const { reply } = await chat();
+    expect(reply).toBe(harness.prompt("claude"));
+    expect(reply).toMatch(/Call me John\.[^]*Use short sentences\./);
+    expect(reply).not.toContain("long");
+  });
+
   it("asks nobody when the user's list is empty", async () => {
     allow();
     await expect(chat()).rejects.toThrow("Auto has no models to ask");
