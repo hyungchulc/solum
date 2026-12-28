@@ -106,7 +106,7 @@ export async function createSolumContext(
     db.removeDeletedFiles();
     // The same in the middle of an import. Only solumd knows that nobody is importing.
     if (options.finishRestore) {
-      await removeRepriseCopies(db);
+      await removeRepriseCopies(workspaceDir);
       await removeArrivingFile(db);
     }
     const memoryHub = new MemoryHub(workspaceDir);

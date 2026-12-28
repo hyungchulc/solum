@@ -32,7 +32,7 @@ const put = (path: string, content: Buffer) => writeFileSync(join(root, path), c
 const uploads = () => (existsSync(join(db.workspaceDir, "uploads")) ? readdirSync(join(db.workspaceDir, "uploads")) : []);
 /** Through the library, so with the keys that the import itself derives. */
 const run = (more: Partial<RepriseMigrationOptions> = {}, withFiles = true) =>
-  withRepriseLibrary({ source: root, recoveryKey: recoveryKeyOf(master), db }, (sourcePath, files) =>
+  withRepriseLibrary({ source: root, recoveryKey: recoveryKeyOf(master), workspaceDir: db.workspaceDir }, (sourcePath, files) =>
     migrateRepriseExport({ sourcePath, db, rules, ...(withFiles && { files }), ...more }));
 const library = (rows: string) => writeEncryptedLibrary(join(root, "library.sqlite"), master, `
   ${MOMENTS} ALTER TABLE moments ADD COLUMN transcript_segments TEXT; ALTER TABLE moments ADD COLUMN audio_duration REAL;
@@ -45,7 +45,7 @@ it("opens a file of several pieces only when each is whole and in its place", as
   const content = randomBytes(150_000), sealed = sealFile(content, master), piece = (1 << 16) + 16;
   let files!: Parameters<typeof copyRepriseFile>[0];
   library("");
-  await withRepriseLibrary({ source: root, recoveryKey: recoveryKeyOf(master), db }, async (_, found) => { files = found; });
+  await withRepriseLibrary({ source: root, recoveryKey: recoveryKeyOf(master), workspaceDir: db.workspaceDir }, async (_, found) => { files = found; });
   const target = join(dir, "out");
   const copy = async (bytes: Buffer, key = files.key) => {
     rmSync(target, { force: true });

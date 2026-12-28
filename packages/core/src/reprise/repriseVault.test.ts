@@ -1,9 +1,9 @@
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { DEFAULT_EXCLUSION_RULES as rules } from "../security/ingestFilter.js";
 import { migrateRepriseExport } from "./repriseMigration.js";
@@ -24,11 +24,11 @@ beforeEach(() => {
 afterEach(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
 
 const folder = () => join(workspaceDir, ".reprise-import");
-const copies = () => [...(existsSync(folder()) ? [folder()] : []), ...(db.getSetting<string[]>("reprise.importCopies") ?? [])];
+const copies = () => (existsSync(folder()) ? [folder(), ...readdirSync(folder())] : []);
 const read = (more: object = {}, use: (path: string) => Promise<unknown> = async (path) => {
   const db = new DatabaseSync(path, { readOnly: true });
   try { return db.prepare("SELECT count(*) AS n, max(length(text)) AS longest FROM moments").get(); } finally { db.close(); }
-}) => withRepriseLibrary({ source, recoveryKey, db, ...more }, use);
+}) => withRepriseLibrary({ source, recoveryKey, workspaceDir, ...more }, use);
 
 const many = `${MOMENTS}
   WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000)
@@ -103,28 +103,42 @@ it("reads a library from before Reprise encrypted it where it is", async () => {
   expect(await read()).toMatchObject({ n: 3001 });
 });
 
-it("removes only the copies that it has noted, and nothing that somebody else has put there", async () => {
-  const own = "0b8f2b1e-6f0a-4d5e-9c1b-2a3d4e5f6a7b.sqlite", other = own.replace("0b", "1c"), linked = own.replace("0b", "2d");
+it("removes only the copies that it has marked, and keeps trying what it cannot remove yet", async () => {
+  const id = (start: string) => `${start}b8f2b1e-6f0a-4d5e-9c1b-2a3d4e5f6a7b`;
+  const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  expect(await removeRepriseCopies(workspaceDir)).toBe(0);
   mkdirSync(join(workspaceDir, ".reprise-import-personal"));
-  mkdirSync(folder(), { mode: 0o700 });
   writeFileSync(join(workspaceDir, ".reprise-import-personal", "note.txt"), "mine");
-  for (const name of [own, other]) writeFileSync(join(folder(), name), "x");
+  mkdirSync(folder(), { mode: 0o700 });
+  const put = (...names: string[]) => names.forEach((name) => writeFileSync(join(folder(), name), "x"));
   writeFileSync(join(dir, "elsewhere"), "mine");
-  symlinkSync(join(dir, "elsewhere"), join(folder(), linked));
-  db.setSetting("reprise.importCopies", [own, linked, "../solum.db", "gone.sqlite", 5]);
-  await removeRepriseCopies(db);
-  expect(readdirSync(folder()).sort()).toEqual([other, linked]);
-  expect([existsSync(join(workspaceDir, ".reprise-import-personal", "note.txt")), existsSync(join(dir, "elsewhere")), existsSync(join(workspaceDir, "solum.db"))]).toEqual([true, true, true]);
-  // The folder itself is a link.
-  rmSync(folder(), { recursive: true });
-  mkdirSync(join(dir, "theirs"), { mode: 0o700 });
-  writeFileSync(join(dir, "theirs", own), "mine");
+  // One is whole, one was not begun yet, one has no mark, one has become a link, and the mark of one is a link.
+  put(`${id("a")}.sqlite`, `${id("a")}.solum-copy`, `${id("b")}.solum-copy`, `${id("c")}.sqlite`, `${id("d")}.solum-copy`, `${id("e")}.sqlite`, "note.sqlite", "note.solum-copy");
+  symlinkSync(join(dir, "elsewhere"), join(folder(), `${id("d")}.sqlite`));
+  symlinkSync(join(dir, "elsewhere"), join(folder(), `${id("e")}.solum-copy`));
+  const kept = [`${id("c")}.sqlite`, `${id("d")}.solum-copy`, `${id("d")}.sqlite`, `${id("e")}.solum-copy`, `${id("e")}.sqlite`, "note.solum-copy", "note.sqlite"];
+  expect(await removeRepriseCopies(workspaceDir)).toBe(1);
+  expect(readdirSync(folder()).sort()).toEqual(kept);
+  expect([existsSync(join(workspaceDir, ".reprise-import-personal", "note.txt")), existsSync(join(dir, "elsewhere"))]).toEqual([true, true]);
+  // It can be removed now.
+  rmSync(join(folder(), `${id("d")}.sqlite`));
+  put(`${id("d")}.sqlite`);
+  expect(await removeRepriseCopies(workspaceDir)).toBe(0);
+  expect(readdirSync(folder()).sort()).toEqual(kept.filter((name) => !name.startsWith("d")));
+
+  // The folder itself is a link for a while.
+  put(`${id("a")}.sqlite`, `${id("a")}.solum-copy`);
+  renameSync(folder(), join(dir, "theirs"));
   symlinkSync(join(dir, "theirs"), folder());
-  db.setSetting("reprise.importCopies", [own]);
-  await removeRepriseCopies(db);
+  expect(await removeRepriseCopies(workspaceDir)).toBe(1);
   writeEncryptedLibrary(library, master, many);
   await expect(read()).rejects.toThrow("something else is there");
-  expect(readdirSync(join(dir, "theirs"))).toEqual([own]);
+  expect(readdirSync(join(dir, "theirs"))).toContain(`${id("a")}.sqlite`);
+  rmSync(folder());
+  renameSync(join(dir, "theirs"), folder());
+  expect(await removeRepriseCopies(workspaceDir)).toBe(0);
+  expect(readdirSync(folder())).not.toContain(`${id("a")}.sqlite`);
+  expect(said).toHaveBeenCalledTimes(2);
 });
 
 it("imports it as it does an unencrypted one, without excluded apps and without doubles", async () => {

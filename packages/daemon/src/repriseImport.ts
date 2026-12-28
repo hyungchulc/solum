@@ -45,11 +45,11 @@ export class RepriseImport {
     };
     this.done = (async () => {
       try {
-        if (recoveryKey) await withRepriseLibrary({ source: sourcePath, recoveryKey, db: this.db, signal }, read);
+        if (recoveryKey) await withRepriseLibrary({ source: sourcePath, recoveryKey, workspaceDir: this.db.workspaceDir, signal }, read);
         else await read(sourcePath, { root: dirname(await repriseLibraryAt(sourcePath)) });
-        // Otherwise the first search after a large import would have to wait for it.
+        // Otherwise the first search after a large import would have to wait for it. After a stop it does.
         state.step = "finishing";
-        if (!this.closed) await new RecordSearch(this.db).catchUp();
+        await new RecordSearch(this.db).catchUp(signal);
       } catch (error) {
         if (signal.aborted) state.report = { ...state.report, stopped: true };
         else {
