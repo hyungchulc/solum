@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { Trash2 } from 'lucide-react'
+import { History, Trash2 } from 'lucide-react'
 import { api, type OneDbRecord, type RecordStatus, type RecordType } from '../api'
 import { useI18n } from '../i18n'
+import { RecordHistory } from './RecordHistory'
 import { dateOf, dayKey, Modal, priorities, recordTypes, statuses, useAction, type ViewProps } from './ui'
 
 export const types:RecordType[]=['task','event','project','note','artifact','capture','dashboard']
@@ -10,6 +11,7 @@ export function RecordForm({record,close,refresh}:{record?:OneDbRecord;close:()=
   const {t}=useI18n()
   const [type,setType]=useState<RecordType>(record?.type??'task')
   const [deleting,setDeleting]=useState(false)
+  const [history,setHistory]=useState(false)
   const {run,busy,error}=useAction(refresh)
   const initial=record?.type==='event'?record.startAt:record?.dueAt
   const initialDay=initial?dayKey(dateOf(initial)):''
@@ -31,7 +33,7 @@ export function RecordForm({record,close,refresh}:{record?:OneDbRecord;close:()=
     if(ok) close()
   }
   return <Modal title={t(deleting?'Delete record?':record?'Edit record':'New Record')} close={close} busy={!!busy}>
-    {deleting&&record?<div className="space-y-5"><p>{t('Delete “{title}” and its attachments permanently?',{title:record.title})}</p>
+    {deleting&&record?<div className="space-y-5"><p>{t('Move “{title}” and its attachments to the trash? You can restore it there.',{title:record.title})}</p>
       <div className="actions"><button className="btn" disabled={!!busy} onClick={()=>setDeleting(false)}>{t('Cancel')}</button>
         <button className="btn text-destructive" disabled={!!busy} onClick={async()=>{if(await run('delete',()=>api.remove(record.id))) close()}}>{t('Delete record')}</button></div>
     </div>:<form className="space-y-4" onSubmit={e=>{e.preventDefault();void save(new FormData(e.currentTarget))}}>
@@ -46,11 +48,13 @@ export function RecordForm({record,close,refresh}:{record?:OneDbRecord;close:()=
       <label>{t('Notes')}<textarea className="field" rows={3} name="body" defaultValue={record?.body}/></label>
       {record?.attachments.map(a=><p key={a.id} className="muted break-all">{a.name}</p>)}
       <div className="actions">
-        {record&&<button type="button" className="icon mr-auto" aria-label={t('Delete record')} onClick={()=>setDeleting(true)}><Trash2/></button>}
-        <button type="button" className="btn" onClick={close} disabled={!!busy}>{t('Cancel')}</button>
+        {record&&<button type="button" className="icon" aria-label={t('Delete record')} onClick={()=>setDeleting(true)}><Trash2/></button>}
+        {record&&<button type="button" className="icon" aria-label={t('History')} aria-expanded={history} onClick={()=>setHistory(!history)}><History/></button>}
+        <button type="button" className="btn ml-auto" onClick={close} disabled={!!busy}>{t('Cancel')}</button>
         <button className="btn primary" disabled={!!busy}>{t(record?'Save changes':'Create record')}</button>
       </div>
     </form>}
+    {history&&!deleting&&record&&<div className="mt-4"><RecordHistory recordId={record.id} busy={!!busy} revert={async change=>{if(await run('revert',()=>api.revertRecord(record.id,change.id))) close()}}/></div>}
     {error&&<p role="alert">{error}</p>}
   </Modal>
 }

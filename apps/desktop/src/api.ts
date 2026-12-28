@@ -6,6 +6,7 @@ import type {
 } from '../../../packages/core/src/types'
 import type { CreateRecordInput, UpdateRecordInput, EvaluatedDashboard, SecurityAuditEntry } from '../../../packages/core/src/db/oneDb'
 import type { RecordSearchFilters, RecordSearchHit, SavedSearch } from '../../../packages/core/src/db/recordSearch'
+import type { PurgeResult, RecordChange, RecordField, TrashItem, TrashList } from '../../../packages/core/src/db/recordTrash'
 import type { RecordAnswer } from '../../../packages/core/src/models/recordAnswers'
 import type { CleanupPlan, CleanupResult, StorageAudit } from '../../../packages/core/src/db/storage'
 import type { HarnessVersion } from '../../../packages/core/src/models/harness'
@@ -21,7 +22,7 @@ import type { McpServerCheck } from '../../../packages/core/src/adapters/mcpClie
 export type * from '../../../packages/core/src/types'
 export type { Conversation, ConversationTurn }
 export type { ChannelChat, CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
-export type { RecordAnswer, RecordSearchFilters, RecordSearchHit, SavedSearch }
+export type { RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
 export type { BudgetStatus, EvaluatedDashboard, McpServerCheck, ModelCall, ModelUsageTotal, SignInCheck, UpdateRecordInput }
 
 /** Today and the days before it. The budget has a period of its own. */
@@ -113,6 +114,15 @@ export const api = {
   create: (input:CreateRecordInput) => post<{record:OneDbRecord}>('records',input),
   update: (key:string,patch:UpdateRecordInput) => request<{record:OneDbRecord}>('records/'+id(key),'PATCH',patch),
   remove: (key:string) => request<{deleted:boolean}>('records/'+id(key),'DELETE'),
+  recordHistory: (key:string) => request<{changes:RecordChange[];createdAt:string}>('records/'+id(key)+'/history'),
+  revertRecord: (key:string,before:number) => post<{record:OneDbRecord}>('records/'+id(key)+'/revert',{before}),
+  /** `before` is the last id of the page before. */
+  trash: ({query='',before,limit}:{query?:string;before?:number;limit?:number}={}) =>
+    request<TrashList>('trash?'+new URLSearchParams({...(query.trim()&&{q:query.trim()}),...(before!==undefined&&{before:String(before)}),...(limit!==undefined&&{limit:String(limit)})})),
+  restore: (item:number) => post<{record:OneDbRecord}>('trash/'+item+'/restore'),
+  purge: (item:number) => request<PurgeResult>('trash/'+item,'DELETE'),
+  /** `through` comes with the list that the user has seen. */
+  emptyTrash: (through:number) => request<PurgeResult>('trash?through='+through,'DELETE'),
   bookmark: (key:string,on:boolean) => request<{record:OneDbRecord}>('records/'+id(key)+'/bookmark',on?'PUT':'DELETE'),
   /** Runs on this computer only. Both keep the search in the history. */
   searchRecords: (query:string,filters:RecordSearchFilters,signal?:AbortSignal) =>
