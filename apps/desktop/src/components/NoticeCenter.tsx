@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Bell, X } from 'lucide-react'
-import { api, type Notice, type NoticeList } from '../api'
+import { api, type MemorySystemKind, type Notice, type NoticeList } from '../api'
 import { formatCurrency, formatNumber, useI18n, type MessageKey } from '../i18n'
 import { errorMessage, memoryNames, stamp } from './ui'
 
@@ -9,13 +9,14 @@ export type NoticePage = 'Scheduler'|'Memory'|'Usage'
 const pages = {job_failed:'Scheduler',eval_low:'Scheduler',proposal:'Memory',budget:'Usage'} as const satisfies Record<Notice['kind'],NoticePage>
 const actions = {Scheduler:'Open Scheduler',Memory:'Open Memory',Usage:'Open Usage'} as const satisfies Record<NoticePage,MessageKey>
 
-function useWords() {
+function useWords(memory:MemorySystemKind) {
   const {t,locale} = useI18n()
   return (notice:Notice):{title:string;detail:string} => {
     switch (notice.kind) {
       case 'job_failed': return {title:t('{job} failed',{job:notice.job.name}),detail:notice.summary}
       case 'eval_low': return {title:t('{job} scored {score}%',{job:notice.job.name,score:formatNumber(locale,notice.score)}),detail:t('That is below your mark of {mark}%.',{mark:formatNumber(locale,notice.mark)})}
-      case 'proposal': return {title:t('A memory page waits for your approval'),detail:t('{page} in {memory}, proposed by {author}',{page:notice.title,memory:memoryNames[notice.system],author:notice.author})}
+      case 'proposal': return {title:t('A memory page waits for your approval'),detail:t('{page} in {memory}, proposed by {author}',{page:notice.title,memory:memoryNames[notice.system],author:notice.author})
+        +(notice.system===memory?'':' '+t('Memory shows {current} now. Choose {other} there to decide.',{current:memoryNames[memory],other:memoryNames[notice.system]}))}
       case 'budget': return {title:t(notice.usedUp?'This month’s budget is used up':'This month’s budget is running low'),
         detail:t('{spent} of {limit} reported so far.',{spent:formatCurrency(locale,notice.spentUsd),limit:formatCurrency(locale,notice.limitUsd)})}
     }
@@ -23,14 +24,16 @@ function useWords() {
 }
 
 /** The bell in the toolbar, and a small message when something new comes up while the app is open. `fresh` changes when the workspace was read again. */
-export function NoticeCenter({fresh,popups,go}:{fresh:unknown; popups:boolean; go:(page:NoticePage)=>void}) {
+export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boolean; /** The one in use, which is what the Memory view shows. */ memory:MemorySystemKind; go:(page:NoticePage)=>void}) {
   const {t,locale} = useI18n()
-  const words = useWords()
+  const words = useWords(memory)
   const [notices,setNotices] = useState<Notice[]>([])
   const [unchecked,setUnchecked] = useState<NoticeList['unchecked']>([])
   const [open,setOpen] = useState(false)
   const [popup,setPopup] = useState<string[]>([])
   const [error,setError] = useState('')
+  /** Whether the last look worked. Null before the first one. */
+  const [read,setRead] = useState<boolean|null>(null)
   const known = useRef<Set<string>>(undefined)
   const asked = useRef(0)
   const root = useRef<HTMLDivElement>(null)
@@ -49,12 +52,12 @@ export function NoticeCenter({fresh,popups,go}:{fresh:unknown; popups:boolean; g
   async function load() {
     const mine = ++asked.current
     // The app says itself when solumd is out of reach.
-    try { const list = await api.notices(); if (asked.current===mine) take(list) } catch { /* The next try is a minute away. */ }
+    try { const list = await api.notices(); if (asked.current===mine) { take(list); setRead(true) } } catch { if (asked.current===mine) setRead(false) }
   }
   async function see(ids:string[]) {
     const mine = ++asked.current
     setError('')
-    try { const list = await api.seeNotices(ids); if (asked.current===mine) take(list) } catch (e) { setError(errorMessage(e)) }
+    try { const list = await api.seeNotices(ids); if (asked.current===mine) { take(list); setRead(true) } } catch (e) { setError(errorMessage(e)) }
   }
   useEffect(()=>{ if (!popups) setPopup([]) },[popups])
   useEffect(()=>{ void load() },[fresh])
@@ -68,7 +71,8 @@ export function NoticeCenter({fresh,popups,go}:{fresh:unknown; popups:boolean; g
   },[open])
   function follow(notice:Notice) {
     setOpen(false); setPopup([]); go(pages[notice.kind])
-    if (!notice.seen) void see([notice.id])
+    // The Memory view does not show a page of another memory, so the user has not seen it by going there.
+    if (!notice.seen&&!(notice.kind==='proposal'&&notice.system!==memory)) void see([notice.id])
   }
 
   const unseen = notices.filter(notice=>!notice.seen)
@@ -80,6 +84,7 @@ export function NoticeCenter({fresh,popups,go}:{fresh:unknown; popups:boolean; g
       <header className="flex items-center gap-2"><h2 className="me-auto">{t('Notices')}</h2>
         {!!unseen.length && <button className="btn" onClick={()=>void see(unseen.map(notice=>notice.id))}>{t('Mark all as seen')}</button>}</header>
       {error && <p role="alert">{error}</p>}
+      {!read && <p className="muted">{t(read===null?'Loading…':notices.length?'Solum could not look again just now, so this can be out of date.':'Solum could not look for notices. It tries again in a minute.')}</p>}
       {!!unchecked.length && <p className="muted">{t('Not looked at, because it is out of reach: {memories}.',{memories:unchecked.map(kind=>memoryNames[kind]).join(', ')})}</p>}
       {notices.length ? <ul>{notices.map(notice=>{
         const {title,detail} = words(notice)
@@ -89,7 +94,7 @@ export function NoticeCenter({fresh,popups,go}:{fresh:unknown; popups:boolean; g
             {!notice.seen && <button className="btn" aria-label={t('Mark as seen: {title}',{title})} onClick={()=>void see([notice.id])}>{t('Mark as seen')}</button>}
             <button className="btn" onClick={()=>follow(notice)}>{t(actions[pages[notice.kind]])}</button></div>
         </li>
-      })}</ul> : !unchecked.length && <p className="muted">{t('Nothing needs you.')}</p>}
+      })}</ul> : read && !unchecked.length && <p className="muted">{t('Nothing needs you.')}</p>}
     </section>}
     <div role="status">{first && <div className="notice-popup">
       <div className="min-w-0 flex-1"><strong>{words(first).title}</strong><p className="break-words line-clamp-3">{words(first).detail}</p>

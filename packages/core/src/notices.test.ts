@@ -129,21 +129,35 @@ describe("the budget", () => {
     updateSettings(db, { models: { monthlyBudgetUsd: 10 } });
     await notices.markSeen((await list(now)).map(({ id }) => id), now);
     const left = () => db.sqlite.prepare("SELECT COUNT(*) AS n FROM notices_seen").get()!.n;
-    await list(new Date(2030, 1, 10));
+    // It is over from the first look at which it is not there, however late that is.
+    await list(new Date(2031, 1, 10));
     expect(left()).toBe(1);
-    await list(new Date(2030, 5, 10));
+    await list(new Date(2031, 4, 1));
+    expect(left()).toBe(1);
+    await list(new Date(2031, 5, 10));
     expect(left()).toBe(0);
   });
 
-  it("counts from when a notice was last there, not from when it was seen", async () => {
-    const id = `run:${ran("brief", "error")}`;
+  it("does not take what it could not look at for over, also after Solum was closed for long", async () => {
     const day = (n: number) => new Date(2030, 0, 1 + n);
-    await notices.markSeen([id], day(0));
-    // It stays open for half a year, and then the job is switched off for a week.
-    for (let n = 0; n <= 180; n += 30) expect(await list(day(n))).toMatchObject([{ id, seen: true }]);
+    const run = `run:${ran("brief", "error")}`;
+    await hub.proposeWrite({
+      path: "02-ltm/a.md", layer: "ltm", mode: "replace", content: "x", baseRevision: (await hub.status()).currentRevision, authorModel: "claude", provenance: "agent_service", evidenceRefs: [],
+    });
+    const ids = (await list(day(0))).map(({ id }) => id);
+    expect(ids).toHaveLength(2);
+    await notices.markSeen(ids, day(0));
+    // Closed for half a year. The first looks after that find the folder away and the scheduler paused, and so do those a year later.
+    await hub.markUnavailable("memory-forest", "/gone");
+    updateSettings(db, { scheduler: { enabled: false } });
+    for (const n of [180, 181, 600]) expect(await notices.list(day(n))).toEqual({ notices: [], unchecked: ["memory-forest"] });
+    await hub.useFolder("memory-forest", join(dir, "memory-forest"));
+    updateSettings(db, { scheduler: { enabled: true } });
+    expect((await list(day(601))).map(({ id, seen }) => [id, seen]).sort()).toEqual(ids.map((id) => [id, true]).sort());
+    // One that was away for a while and came back starts from nothing again.
     db.sqlite.exec("UPDATE scheduler_jobs SET enabled = 0 WHERE id = 'brief'");
-    expect(await list(day(187))).toEqual([]);
+    await list(day(800));
     db.sqlite.exec("UPDATE scheduler_jobs SET enabled = 1 WHERE id = 'brief'");
-    expect(await list(day(188))).toMatchObject([{ id, seen: true }]);
+    expect((await list(day(801))).find(({ id }) => id === run)).toMatchObject({ seen: true });
   });
 });
