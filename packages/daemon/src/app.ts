@@ -6,14 +6,14 @@ import path from "node:path";
 import {
   assertExecutionAllowed, detectAvailableModels, evaluateExecutionGate, generateAssistantReply,
   generateGrokBotMcpConfig, getDefaultAgentServices, getDefaultChannelAdapters, MemoryHub, migrateRepriseExport,
-  OneDb, RepriseCaptureController, SchedulerEngine, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS,
+  OneDb, RecordSearch, RepriseCaptureController, SchedulerEngine, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS,
   type ExclusionRules, type ExecutionGateRequest, type MemorySystemKind, type ProtectedActionType,
   type UpdateRecordInput,
 } from "@solum/core";
 import { handleMcpRequest, mcpParseError } from "./mcp.js";
 import {
   asObject, InputError, MEMORY_LAYERS, optBoolean, optCount, optDate, optEnum, optString, optStrings,
-  parseWidgets, PRIORITIES, RECORD_STATUSES, RECORD_TYPES, reqEnum, reqString, WRITE_MODES, type Input,
+  parseWidgets, PRIORITIES, RECORD_STATUSES, RECORD_TYPES, reqEnum, reqString, searchFilters, WRITE_MODES, type Input,
 } from "./validate.js";
 
 export interface SolumContext {
@@ -406,7 +406,10 @@ async function migrateReprise({ ctx, body }: RouteCall) {
   if (sample === undefined) {
     const sourcePath = reqString(body, "sourcePath");
     if (!path.isAbsolute(sourcePath)) throw new InputError("sourcePath must be an absolute path.");
-    return { report: await migrate(sourcePath) };
+    const report = await migrate(sourcePath);
+    // Otherwise the first search after a large import would have to wait for it.
+    await new RecordSearch(ctx.db).catchUp();
+    return { report };
   }
   const tempFile = path.join(ctx.workspaceDir, `.reprise-sample-${crypto.randomUUID()}.jsonl`);
   try {
@@ -415,6 +418,15 @@ async function migrateReprise({ ctx, body }: RouteCall) {
   } finally {
     await rm(tempFile, { force: true });
   }
+}
+
+/** Ranked search over records. `save` keeps it in the search history, which searching while typing should not do. */
+async function searchRecords({ ctx, body }: RouteCall) {
+  const query = reqString(body, "query");
+  const filters = searchFilters(body);
+  const search = new RecordSearch(ctx.db);
+  const hits = await search.search(query, { ...filters, limit: optCount(body, "limit") });
+  return { hits, ...(optBoolean(body, "save") && { search: search.save(query, filters, hits) }) };
 }
 
 const ROUTES: Route[] = [
@@ -431,6 +443,13 @@ const ROUTES: Route[] = [
   route("POST", "/api/records", createRecord),
   route("PATCH", "/api/records/:id", updateRecord),
   route("DELETE", "/api/records/:id", deleteRecord),
+  route("POST", "/api/search", searchRecords),
+  route("GET", "/api/searches", ({ ctx }) => ({ searches: new RecordSearch(ctx.db).history() })),
+  route("DELETE", "/api/searches", ({ ctx }) => ({ forgotten: new RecordSearch(ctx.db).forget() })),
+  route("GET", "/api/searches/:id", ({ ctx, params }) => found(new RecordSearch(ctx.db).reopen(params[0]!), "Search")),
+  route("DELETE", "/api/searches/:id", ({ ctx, params }) => ({
+    forgotten: found(new RecordSearch(ctx.db).forget(params[0]!) || null, "Search"),
+  })),
   route("POST", "/api/upload", upload),
   route("GET", "/api/dashboards", ({ ctx }) => listDashboards(ctx)),
   route("POST", "/api/dashboards", createDashboard),

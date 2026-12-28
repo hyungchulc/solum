@@ -1,0 +1,102 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { OneDb, type CreateRecordInput } from "./oneDb.js";
+import { RecordSearch } from "./recordSearch.js";
+
+let dir: string;
+let db: OneDb;
+let search: RecordSearch;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "solum-search-"));
+  db = new OneDb({ workspaceDir: dir });
+  search = new RecordSearch(db);
+});
+
+afterEach(() => {
+  db.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const add = (id: string, body: string, more: Partial<CreateRecordInput> = {}) =>
+  db.createRecord({ id, type: "capture", title: "Window", body, provenance: "ocr", ...more });
+const ids = async (query: string, options?: Parameters<RecordSearch["search"]>[1]) =>
+  (await search.search(query, options)).map(({ recordId }) => recordId);
+const stored = (table: string) => db.sqlite.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()!.n;
+
+describe("RecordSearch", () => {
+  it("ranks a telling word and a title above common words, in Korean with particles too", async () => {
+    for (let i = 0; i < 20; i++) add(`noise${i}`, "회의 자료와 the meeting notes");
+    add("korean", "아무 내용\n예산안은 다음 주에 확정한다");
+    add("english", "Budgets are planned here");
+    add("title", "Nothing else", { title: "Budget overview" });
+    expect((await ids("예산안 회의"))[0]).toBe("korean");
+    expect(await ids("what is the budget?")).toEqual(["title", "english"]);
+    expect((await search.search("예산안"))[0]).toMatchObject({ excerpt: "예산안은 다음 주에 확정한다", type: "capture", title: "Window" });
+    expect(await ids("?!")).toEqual([]);
+    expect(await ids('" OR title:* NEAR(')).toEqual([]);
+  });
+
+  it("follows every change to a record, also from before the index existed or from another process", async () => {
+    const other = new OneDb({ workspaceDir: dir });
+    other.createRecord({ id: "a", type: "note", title: "Heron", provenance: "user_direct" });
+    expect(await ids("heron")).toEqual(["a"]);
+    db.updateRecord("a", { title: "Osprey", tags: ["birds"] });
+    expect(await Promise.all([ids("heron"), ids("osprey"), ids("birds")])).toEqual([[], ["a"], ["a"]]);
+    other.deleteRecord("a");
+    expect([stored("search_docs"), stored("search_pending"), stored("search_index")]).toEqual([0, 0, 0]);
+
+    add("b", "Kestrel");
+    db.setSetting("search.indexVersion", 0);
+    search = new RecordSearch(other);
+    expect(await ids("kestrel")).toEqual(["b"]);
+    other.close();
+  });
+
+  it("does not index a record again when only its bookkeeping changed", async () => {
+    add("a", "Heron");
+    await ids("heron");
+    db.updateRecord("a", { status: "done", properties: { memoryIndexed: true } });
+    expect(stored("search_pending")).toBe(0);
+    db.updateRecord("a", { properties: { appName: "Safari" } });
+    expect(await ids("safari")).toEqual(["a"]);
+  });
+
+  it("filters by type, app and day", async () => {
+    add("early", "Heron", { startAt: "2027-01-10T09:00:00Z", properties: { appName: "Safari" } });
+    add("late", "Heron", { startAt: "2027-01-12T09:00:00Z", properties: { appName: "Slack" } });
+    add("day", "Heron", { type: "task", dueAt: "2027-01-11" });
+    expect(await ids("heron", { type: "task" })).toEqual(["day"]);
+    expect(await ids("heron", { app: "slack" })).toEqual(["late"]);
+    expect(await ids("heron", { since: "2027-01-11", until: "2027-01-11" })).toEqual(["day"]);
+    expect((await ids("heron", { since: "2027-01-11" })).sort()).toEqual(["day", "late"]);
+    expect(await ids("heron", { limit: 1 })).toHaveLength(1);
+  });
+
+  it("opens a saved search as it was, without records deleted since and without keeping their text", async () => {
+    add("a", "The heron flies");
+    add("b", "Heron");
+    const hits = await search.search("heron");
+    const saved = search.save("heron", { type: "capture" }, hits);
+    expect(saved).toMatchObject({ query: "heron", filters: { type: "capture" }, hitCount: 2 });
+    add("c", "Heron");
+    expect(search.reopen(saved.id)).toEqual({ search: saved, hits });
+    expect(JSON.stringify(db.sqlite.prepare("SELECT * FROM search_history").all())).not.toContain("flies");
+    db.deleteRecord("a");
+    expect(search.reopen(saved.id)!.hits.map(({ recordId }) => recordId)).toEqual(["b"]);
+  });
+
+  it("keeps each search once, newest first, up to a limit, and forgets on request", async () => {
+    for (let i = 0; i < 203; i++) search.save(`q${i}`, {}, []);
+    search.save("q50", {}, []);
+    const history = search.history();
+    expect(history).toHaveLength(200);
+    expect(history.slice(0, 2).map(({ query }) => query)).toEqual(["q50", "q202"]);
+    expect(search.forget(history[0]!.id)).toBe(1);
+    expect(search.reopen(history[0]!.id)).toBeNull();
+    expect(search.forget()).toBe(199);
+    expect(search.history()).toEqual([]);
+  });
+});

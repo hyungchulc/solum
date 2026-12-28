@@ -20,7 +20,7 @@ const SPACELESS = /^[\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script
  * Words, except that Korean, Chinese and Japanese text becomes overlapping pairs of characters. Korean attaches
  * particles to words (회의, 회의는, 회의에서) and the other two leave out spaces, so whole words would rarely match.
  */
-function* terms(text: string): Generator<{ term: string; at: number }> {
+export function* terms(text: string): Generator<{ term: string; at: number }> {
   for (const { 0: run, index } of text.normalize("NFC").toLowerCase().matchAll(RUNS)) {
     const chars = SPACELESS.test(run) ? [...run] : [];
     if (chars.length < 2) {
@@ -45,10 +45,16 @@ function subject(query: string): string {
   return (telling.length ? telling : words).join(" ");
 }
 
+/** The terms that a page has to match, without repeats. */
+export const queryTerms = (query: string) => [...new Set([...terms(subject(query))].map(({ term }) => term))];
+
+/** Whether a word may also stand for longer words that begin with it. Short Latin words would match too much. */
+export const matchesPrefix = (word: string) => word.length >= 3 || SPACELESS.test(word);
+
 /** A word also counts, for less, where it begins a longer one: "plan" finds "planning". */
 function strength(query: string, term: string): number {
   if (term === query) return 1;
-  return (query.length >= 3 || SPACELESS.test(query)) && term.startsWith(query) ? 0.5 : 0;
+  return matchesPrefix(query) && term.startsWith(query) ? 0.5 : 0;
 }
 
 // The usual BM25 constants: how fast repeats stop counting, and how much long pages are held back.
@@ -58,7 +64,7 @@ const TITLE_WEIGHT = 3;
 
 /** Ranks pages by BM25, so a rare word counts for more than a common one. Pages without a match are left out. */
 export function rankPages<P extends SearchablePage>(query: string, pages: readonly P[], limit = Infinity): RankedPage<P>[] {
-  const wanted = [...new Set([...terms(subject(query))].map(({ term }) => term))];
+  const wanted = queryTerms(query);
   if (!wanted.length || !pages.length) return [];
 
   // The same words come back on every page, so each one is compared with the query once.

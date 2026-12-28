@@ -160,6 +160,26 @@ describe("records, uploads and dashboards", () => {
   });
 });
 
+describe("search", () => {
+  it("finds an imported capture, keeps the search and opens it again", async () => {
+    const sampleJsonl = [["Safari", "The heron migration plan"], ["Slack", "회의는 세 시에 시작"]]
+      .map(([app_name, ocr_text]) => JSON.stringify({ app_name, window_title: "Window", ocr_text, timestamp: "2027-01-10T09:00:00Z" })).join("\n");
+    await ok("POST", "/api/reprise/migrate", { sampleJsonl });
+
+    const { hits, search } = await ok("POST", "/api/search", { query: "회의", type: "capture", save: true });
+    expect(hits).toMatchObject([{ app: "Slack", excerpt: "회의는 세 시에 시작", at: expect.stringContaining("2027-01-10") }]);
+    expect((await ok("POST", "/api/search", { query: "heron", app: "slack" })).hits).toEqual([]);
+    expect((await tool("db_search", { query: "heron" })).result.structuredContent.hits).toHaveLength(1);
+
+    expect((await ok("GET", "/api/searches")).searches).toEqual([search]);
+    expect(await ok("GET", `/api/searches/${search.id}`)).toEqual({ search, hits });
+    await ok("DELETE", `/api/searches/${search.id}`);
+    expect((await call("GET", `/api/searches/${search.id}`)).status).toBe(404);
+    expect((await call("DELETE", `/api/searches/${search.id}`)).status).toBe(404);
+    expect((await call("POST", "/api/search", { query: " " })).status).toBe(400);
+  });
+});
+
 describe("memory", () => {
   it("searches, reads, proposes and commits", async () => {
     const { proposal } = await ok("POST", "/api/memory/propose", {
@@ -366,7 +386,7 @@ describe("MCP", () => {
     const { result } = await rpc("tools/list");
     expect(result.tools.map((t: { name: string }) => t.name)).toEqual([
       "memory_search", "memory_read", "memory_timeline", "memory_propose_write", "memory_commit_write",
-      "memory_rollback", "db_query", "db_create_record", "scheduler_list", "scheduler_run",
+      "memory_rollback", "db_query", "db_search", "db_create_record", "scheduler_list", "scheduler_run",
     ]);
     const search = await tool("memory_search", { query: "enduring principles" });
     expect(search.result.isError).toBe(false);
