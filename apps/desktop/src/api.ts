@@ -9,6 +9,7 @@ import type { CreateRecordInput, UpdateRecordInput, EvaluatedDashboard, Security
 import type { RecordSearchFilters, RecordSearchHit, SavedSearch } from '../../../packages/core/src/db/recordSearch'
 import type { PurgeResult, RecordChange, RecordField, TrashItem, TrashList } from '../../../packages/core/src/db/recordTrash'
 import type { MeetingSummary } from '../../../packages/core/src/meetings/summary'
+import type { CaptionContext } from '../../../packages/core/src/captions/captions'
 import type { TurnAnswer } from '../../../packages/core/src/captions/answer'
 import type { TranslatedCaptions } from '../../../packages/core/src/captions/translate'
 import type { RecordingState } from '../../../packages/core/src/meetings/recordings'
@@ -242,8 +243,8 @@ export const api = {
   },
   /** Of the transcript in exactly this text. The model has to be named, so nobody else gets it. */
   /** Nothing of it is kept. The model has to be named, so nobody else gets it. */
-  translateCaptions: (ask:{lines:string[];before?:string;to:string;modelId:string;onDevice:boolean},signal?:AbortSignal) => request<TranslatedCaptions>('captions/translate','POST',ask,signal),
-  answerTurn: (ask:{lines:string[];before?:string;modelId:string;onDevice:boolean},signal?:AbortSignal) => request<{help:TurnAnswer}>('captions/answer','POST',ask,signal),
+  translateCaptions: (ask:CaptionContext&{lines:string[];to:string;modelId:string;onDevice:boolean},signal?:AbortSignal) => request<TranslatedCaptions>('captions/translate','POST',ask,signal),
+  answerTurn: (ask:CaptionContext&{lines:string[];modelId:string;onDevice:boolean},signal?:AbortSignal) => request<{help:TurnAnswer}>('captions/answer','POST',ask,signal),
   summarize: (key:string,ask:{seen:{title:string;body:string};modelId:string;onDevice:boolean},signal?:AbortSignal) => request<{summary:MeetingSummary}>('records/'+id(key)+'/summary','POST',ask,signal),
   audio: (attachment:string,signal?:AbortSignal) => fileAddress('attachments/'+id(attachment)+'/audio',signal),
   /** The recording that is being made, here or in another window. */

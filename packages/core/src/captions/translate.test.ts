@@ -43,7 +43,7 @@ it("does not send lines with excluded words, and says which", async () => {
   expect(await translateCaptions(db, { lines: ["one", "your verification code is", "482913", "four"], to: "ko-KR", modelId: "claude" })).toEqual({ translations: ["하나", null, null, "넷"], modelUsed: "claude" });
   expect([asked()!.includes('["one","four"]'), asked()!.includes("482913")]).toEqual([true, false]);
   rmSync(join(dir, "asked"));
-  expect(await translateCaptions(db, { lines: ["482913"], before: "the verification code is", to: "ko-KR", modelId: "claude" })).toEqual({ translations: [null] });
+  expect(await translateCaptions(db, { lines: ["482913"], before: ["the verification", "code is"], to: "ko-KR", modelId: "claude" })).toEqual({ translations: [null] });
   expect(asked()).toBeUndefined();
 });
 

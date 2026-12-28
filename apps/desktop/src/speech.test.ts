@@ -127,47 +127,75 @@ describe('the one that listens', () => {
 
 describe('the translator', () => {
   const settled = () => pass(0)
+  const said = (...texts: string[]) => texts.map((text, id) => ({ id, text }))
+  type Ask = { lines: string[]; before: string[]; after?: string }
 
   it('asks for each line once, together with what was said meanwhile', async () => {
     let answer = () => {}
-    const ask = vi.fn((lines: string[], _before?: string, _signal?: AbortSignal) => new Promise<{ translations: string[] }>(resolve => { answer = () => resolve({ translations: lines.map(line => line + '!') }) }))
-    const translator = createTranslator(ask, vi.fn())
-    translator.want(['a', 'a', ' ']); translator.want(['a', 'b']); translator.want(['b', 'c'])
-    expect([ask.mock.calls.map(([lines]) => lines), translator.busy()]).toEqual([[['a']], true])
-    answer(); await settled(); expect(ask.mock.calls.at(-1)!.slice(0, 2)).toEqual([['b', 'c'], 'a'])
-    answer(); await settled(); translator.want(['a', 'b', 'c'])
-    expect([ask.mock.calls.length, translator.of('a'), translator.of('c'), translator.busy()]).toEqual([2, 'a!', 'c!', false])
+    const ask = vi.fn(({ lines }: Ask) => new Promise<{ translations: string[] }>(resolve => { answer = () => resolve({ translations: lines.map(line => line + '!') }) }))
+    const translator = createTranslator(ask, vi.fn()), all = said('a', 'b', 'c', ' '), [a, b, c] = all
+    translator.want([a!], [a!]); translator.want([a!, b!], [a!, b!]); translator.want([b!, c!, all[3]!], all)
+    expect([ask.mock.calls.map(([ask]) => ask), translator.busy()]).toEqual([[{ lines: ['a'], before: [] }], true])
+    answer(); await settled(); expect(ask.mock.calls.at(-1)![0]).toEqual({ lines: ['b', 'c'], before: ['a'], after: ' ' })
+    answer(); await settled(); translator.want(all, all)
+    expect([ask.mock.calls.length, translator.of(a!), translator.of(c!), translator.busy()]).toEqual([2, 'a!', 'c!', false])
+  })
+
+  it('shows solumd what was really said before each line, whatever is on the screen', async () => {
+    const ask = vi.fn(async ({ lines }: Ask) => ({ translations: lines }))
+    const translator = createTranslator(ask, vi.fn()), all = said('hi', 'The verification', 'code is', '482913', 'ok', 'fine', 'ok', 'bye')
+    const asked = async () => { await settled(); const asks = ask.mock.calls.map(([ask]) => ask); ask.mockClear(); return asks }
+    // Only one line is on the screen when it begins.
+    translator.want([all[3]!], all.slice(0, 4))
+    expect(await asked()).toEqual([{ lines: ['482913'], before: ['The verification', 'code is'] }])
+    // Another place in a recording, and back again. What lies between was never asked for.
+    translator.want([all[7]!], all); translator.want([all[2]!], all)
+    expect(await asked()).toEqual([{ lines: ['bye'], before: ['fine', 'ok'] }, { lines: ['code is'], before: ['hi', 'The verification'], after: '482913' }])
+    // The same word at another place has something else before it. What is known already makes a gap.
+    translator.want(all.slice(1), all)
+    expect(await asked()).toEqual([{ lines: ['The verification'], before: ['hi'], after: 'code is' }, { lines: ['ok', 'fine', 'ok'], before: ['code is', '482913'], after: 'bye' }])
+    // A transcript that is edited meanwhile has other lines at these places.
+    let answer = () => {}
+    ask.mockImplementationOnce(({ lines }) => new Promise(resolve => { answer = () => resolve({ translations: lines }) }))
+    translator.want(said('new'), said('new')); translator.want([{ id: 20, text: 'x' }], [{ id: 19, text: 'w' }, { id: 20, text: 'x' }]); translator.want([{ id: 21, text: 'y' }], [{ id: 20, text: 'code is' }, { id: 21, text: 'y' }])
+    answer()
+    expect((await asked()).slice(1)).toEqual([{ lines: ['x'], before: ['w'] }, { lines: ['y'], before: ['code is'] }])
   })
 
   it('sends as much at once as solumd takes, and lets the oldest go when it is too slow', async () => {
-    const ask = vi.fn(async (lines: string[]) => ({ translations: lines }))
+    const ask = vi.fn(async ({ lines }: Ask) => ({ translations: lines }))
     const translator = createTranslator(ask, vi.fn())
-    translator.want(['x'.repeat(3000), 'y'.repeat(3000), 'z'.repeat(4001), ...Array.from({ length: 30 }, (_, i) => 'n' + i)])
+    const long = said('x'.repeat(3000), 'y'.repeat(3000), 'z'.repeat(4001), ...Array.from({ length: 30 }, (_, i) => 'n' + i))
+    translator.want(long, long)
     await settled()
-    expect(ask.mock.calls.map(([lines]) => lines.length)).toEqual([1, 20, 11])
+    expect(ask.mock.calls.map(([{ lines }]) => lines.length)).toEqual([1, 1, 20, 10])
+    // Each part goes on from the one before it.
+    expect(ask.mock.calls[3]![0]).toMatchObject({ before: ['n18', 'n19'] })
     ask.mockClear()
-    translator.want(Array.from({ length: 100 }, (_, i) => 'm' + i)); await settled()
-    expect(ask.mock.calls.flatMap(([lines]) => lines)).toEqual(Array.from({ length: 60 }, (_, i) => 'm' + (i + 40)))
+    const many = said(...Array.from({ length: 100 }, (_, i) => 'm' + i))
+    translator.want(many, many); await settled()
+    expect(ask.mock.calls.flatMap(([{ lines }]) => lines)).toEqual(Array.from({ length: 60 }, (_, i) => 'm' + (i + 40)))
+    expect(ask.mock.calls[0]![0].before).toEqual(['m38', 'm39'])
   })
 
   it('tries once more after a failure and then waits for the user', async () => {
-    const ask = vi.fn(async (lines: string[]) => { if (ask.mock.calls.length < 4) throw new Error('Limit reached'); return { translations: lines } })
-    const translator = createTranslator(ask, vi.fn())
-    translator.want(['a']); await settled(); translator.want(['b']); await settled()
+    const ask = vi.fn(async ({ lines }: Ask) => { if (ask.mock.calls.length < 4) throw new Error('Limit reached'); return { translations: lines } })
+    const translator = createTranslator(ask, vi.fn()), all = said('a', 'b', 'c')
+    translator.want([all[0]!], all); await settled(); translator.want([all[1]!], all); await settled()
     expect([ask.mock.calls.length, translator.problem()]).toEqual([1, undefined])
     await pass(2000); expect([ask.mock.calls.length, (translator.problem() as Error).message]).toEqual([2, 'Limit reached'])
-    translator.want(['c']); await pass(60_000); expect(ask).toHaveBeenCalledTimes(2)
+    translator.want([all[2]!], all); await pass(60_000); expect(ask).toHaveBeenCalledTimes(2)
     translator.again(); await pass(2000)
-    expect([translator.problem(), translator.of('a'), translator.of('c')]).toEqual([undefined, 'a', 'c'])
+    expect([translator.problem(), translator.of(all[0]!), translator.of(all[2]!)]).toEqual([undefined, 'a', 'c'])
   })
 
   it('takes no late answer after it was closed, and asks for nothing', async () => {
     let answer = (_: { translations: string[] }) => {}
-    const changed = vi.fn(), ask = vi.fn((_lines: string[], _before: string | undefined, _signal: AbortSignal) => new Promise<{ translations: string[] }>(resolve => { answer = resolve }))
-    const translator = createTranslator(ask, changed)
-    translator.want(['a']); translator.want(['b']); translator.close()
-    expect(ask.mock.calls[0]![2].aborted).toBe(true)
-    changed.mockClear(); answer({ translations: ['A'] }); translator.want(['c']); await pass(60_000)
-    expect([ask.mock.calls.length, translator.of('a'), changed.mock.calls.length]).toEqual([1, undefined, 0])
+    const changed = vi.fn(), ask = vi.fn((_ask: Ask, _signal: AbortSignal) => new Promise<{ translations: string[] }>(resolve => { answer = resolve }))
+    const translator = createTranslator(ask, changed), all = said('a', 'b', 'c')
+    translator.want([all[0]!], all); translator.want([all[1]!], all); translator.close()
+    expect(ask.mock.calls[0]![1].aborted).toBe(true)
+    changed.mockClear(); answer({ translations: ['A'] }); translator.want([all[2]!], all); await pass(60_000)
+    expect([ask.mock.calls.length, translator.of(all[0]!), changed.mock.calls.length]).toEqual([1, undefined, 0])
   })
 })

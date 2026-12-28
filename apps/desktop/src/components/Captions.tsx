@@ -2,7 +2,7 @@ import { useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore,
 import { CircleStop, GripVertical, Languages, LoaderCircle, Mic, SlidersHorizontal, X } from 'lucide-react'
 import { CAPTION_LANGUAGES } from '../../../../packages/core/src/captions/captions'
 import type { Bootstrap, SolumSettings } from '../api'
-import { createTranslator, nowPlaying, type Translator } from '../captions'
+import { createTranslator, nowPlaying, type SaidLine, type Translator } from '../captions'
 import { formatNumber, useI18n, type MessageKey } from '../i18n'
 import { speech } from '../speech'
 import { useApi } from '../workspace'
@@ -68,11 +68,10 @@ export function Captions({ data, defaultModel, asked, save, savePause, close }: 
   }
 
   // What is played goes first, because the user has just started it.
-  const lines = playing ? playing.lines.slice(Math.max(0, playing.index + 1 - look.captionLines), playing.index + 1)
-    : heard.lines.slice(-look.captionLines).map(({ text }) => text)
-  const next = playing?.lines.slice(playing.index + 1, playing.index + 1 + AHEAD)
-  const wanted = JSON.stringify([...lines, ...next ?? []])
-  useEffect(() => { translator?.want(JSON.parse(wanted) as string[]) }, [translator, wanted])
+  const said = useMemo((): readonly SaidLine[] => playing ? playing.lines.map((text, id) => ({ id, text })) : heard.lines, [playing?.lines, heard.lines])
+  const end = playing ? playing.index + 1 : said.length, start = Math.max(0, end - look.captionLines), lines = said.slice(start, end)
+  const ahead = playing ? end + AHEAD : end
+  useEffect(() => { translator?.want(said.slice(start, ahead), said) }, [translator, said, start, ahead])
   // Of this language and no other.
   const local = able?.language === spoken ? able.local : undefined
   const interim = playing ? '' : heard.interim, listening = heard.step !== 'off'
@@ -81,7 +80,7 @@ export function Captions({ data, defaultModel, asked, save, savePause, close }: 
   const help = useTurnHelp({ heard, modelId, onDevice: stays, pauseMs: data.settings.general.answerPauseMs })
   const answered = useRef(asked)
   useEffect(() => { if (answered.current !== asked) { answered.current = asked; help.ask() } })
-  const translate = () => setSession({ source, terms, translator: createTranslator((texts, before, signal) => api.translateCaptions({ lines: texts, before, to, modelId, onDevice: stays }, signal), redraw) })
+  const translate = () => setSession({ source, terms, translator: createTranslator((ask, signal) => api.translateCaptions({ ...ask, to, modelId, onDevice: stays }, signal), redraw) })
   const problem = translator?.problem()
 
   /** The box is always inside of the window, because its place is a part of the room that is left around it. */
@@ -119,7 +118,7 @@ export function Captions({ data, defaultModel, asked, save, savePause, close }: 
     </div>
     <div className="captions-lines" data-color={look.captionColor} style={{ fontSize: look.captionSize, ['--captions-backdrop' as string]: `${look.captionBackdrop}%` }}>
       {!lines.length && !interim && <p>{t(listening ? 'Say something.' : 'What is said appears here.')}</p>}
-      {lines.map((line, index) => { const other = translator?.of(line); return <p key={index}>{other ?? line}{other ? other !== line && <small>{line}</small> : other === null && <small>{t('Not sent, because of your excluded words')}</small>}</p> })}
+      {lines.map(line => { const other = translator?.of(line); return <p key={line.id}>{other ?? line.text}{other ? other !== line.text && <small>{line.text}</small> : other === null && <small>{t('Not sent, because of your excluded words')}</small>}</p> })}
       {interim && <p className="captions-interim">{interim}</p>}
     </div>
     <TurnAnswers help={help} models={data.models}/>

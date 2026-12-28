@@ -30,22 +30,25 @@ it("gives the model what was said last, as data, and stores nothing of it", asyn
 });
 
 it("keeps lines with excluded words here, and the code that comes after them", async () => {
-  const withheld = (lines: string[], before?: string) => withheldLines(db, lines, before);
+  const withheld = (lines: string[], before?: string[], after?: string) => withheldLines(db, lines, before, after);
   expect(withheld(["Hello", "Your verification code is", "482913", "Thanks"])).toEqual([1, 2]);
   // Speech is cut anywhere, also in the middle of the words.
   expect(withheld(["Hello", "your verification", "code is 482913", "ok", "bye"])).toEqual([1, 2, 3]);
-  expect([withheld(["482913", "ok"], "the verification code is"), withheld(["code is 482913", "ok", "bye"], "your verification")]).toEqual([[0], [0, 1]]);
+  expect([withheld(["482913", "ok"], ["the verification code is"]), withheld(["code is 482913", "ok", "bye"], ["your verification"])]).toEqual([[0], [0, 1]]);
+  // The words are cut in half right before the first line, or go on right after the last one.
+  expect([withheld(["482913", "ok"], ["your verification", "code is"]), withheld(["482913"], ["code is", "ok"]), withheld(["ok", "my verification"], [], "code is")]).toEqual([[0], [], [1]]);
+  expect(withheld(["Ana: hi", "Ana: my verification", "Ana: code is 482913", "Ben: ok", "Ben: bye"])).toEqual([1, 2, 3]);
   expect([withheld(["We walk to the office"]), withheld([])]).toEqual([[], []]);
   // Also in the middle of a word, and across the line before.
   updateSettings(db, { privacy: { excludeNotificationKeywords: ["verification code", "Bluebird", "비밀번호"] } });
   expect([withheld(["hi", "verification co", "de is 482913", "ok", "bye"]), withheld(["Blue", "bird", "x", "y"]), withheld(["비밀", "번호는", "1234", "끝"])]).toEqual([[1, 2, 3], [0, 1, 2], [0, 1, 2]]);
-  expect([withheld(["bird is ready", "x", "y"], "the Blue"), withheld(["a blue", "a bird"])]).toEqual([[0, 1], []]);
+  expect([withheld(["bird is ready", "x", "y"], ["the Blue"]), withheld(["a blue", "a bird"])]).toEqual([[0, 1], []]);
   updateSettings(db, { privacy: { excludeNotificationKeywords: ["verification code"] } });
 
   expect((await answerTurn(db, { lines: ["What is the plan?", "The verification code is", "482913"], modelId: "claude" })).withheld).toEqual([1, 2]);
   expect([asked()!.includes("What is the plan?"), asked()!.includes("482913"), asked()!.includes("verification")]).toEqual([true, false, false]);
   rmSync(join(dir, "asked"));
-  await expect(answerTurn(db, { lines: ["482913"], before: "The verification code is", modelId: "claude" })).rejects.toThrow("nothing was sent");
+  await expect(answerTurn(db, { lines: ["482913"], before: ["The verification", "code is"], modelId: "claude" })).rejects.toThrow("nothing was sent");
   updateSettings(db, { privacy: { excludeNotificationKeywords: ["Bluebird"] } });
   await expect(answerTurn(db, { lines: ["About project bluebird"], modelId: "claude" })).rejects.toThrow("nothing was sent");
   expect(asked()).toBeUndefined();

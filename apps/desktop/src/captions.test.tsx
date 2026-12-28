@@ -10,8 +10,8 @@ import { speech, type SpeechState } from './speech'
 import { WorkspaceApi } from './workspace'
 
 const models = [{ id: 'auto', name: 'Auto', kind: 'builtin', available: true }, { id: 'claude', name: 'Claude', kind: 'cli', available: true }]
-const api = { translateCaptions: vi.fn(async ({ lines }: { lines: string[]; before?: string }, _signal: AbortSignal) => ({ translations: lines.map((line): string | null => line.toUpperCase()), modelUsed: 'claude' })),
-  answerTurn: vi.fn(async ({ lines }: { lines: string[]; before?: string }, _signal: AbortSignal) => ({ help: { answer: 'About ' + lines.at(-1), modelUsed: 'claude', withheld: [] as number[], rules: [] as number[] } })) }
+const api = { translateCaptions: vi.fn(async ({ lines }: { lines: string[]; before?: string[] }, _signal: AbortSignal) => ({ translations: lines.map((line): string | null => line.toUpperCase()), modelUsed: 'claude' })),
+  answerTurn: vi.fn(async ({ lines }: { lines: string[]; before?: string[] }, _signal: AbortSignal) => ({ help: { answer: 'About ' + lines.at(-1), modelUsed: 'claude', withheld: [] as number[], rules: [] as number[] } })) }
 const savePause = vi.fn(), save = vi.fn(async (_: Partial<SolumSettings['appearance']>) => {}), close = vi.fn()
 const start = vi.spyOn(speech, 'start'), clear = vi.spyOn(speech, 'clear'), here = vi.spyOn(speech, 'staysHere')
 let state: SpeechState, tell: () => void
@@ -31,6 +31,8 @@ const button = (name: string) => screen.getByRole('button', { name }) as HTMLBut
 const box = () => screen.getByRole('region', { name: 'Live captions' })
 const shown = () => [...box().querySelectorAll('.captions-lines p')].map(line => line.textContent)
 const said = (...texts: string[]) => texts.map((text, id) => ({ id, text, at: 0 }))
+/** What is left of it when the oldest lines are forgotten. */
+const later = (from: number, ...texts: string[]) => texts.map((text, index) => ({ id: from + index, text, at: 0 }))
 
 beforeEach(() => {
   act(() => initializeI18n().setPreference('en'))
@@ -62,14 +64,14 @@ it('translates only after a press, on this computer unless one chooses otherwise
   screen.getByText(/^Claude gets every caption while it translates, and what was said last for every answer/)
   fireEvent.click(button('Translate'))
   await waitFor(() => expect(shown()).toEqual(['TWOtwo', 'THREEthree', 'fo']))
-  expect(api.translateCaptions.mock.calls[0]![0]).toEqual({ lines: ['two', 'three'], before: undefined, to: 'ko-KR', modelId: 'claude', onDevice: false })
-  hear({ lines: said('two', 'three', 'four'), interim: '' })
+  expect(api.translateCaptions.mock.calls[0]![0]).toEqual({ lines: ['two', 'three'], before: ['one'], to: 'ko-KR', modelId: 'claude', onDevice: false })
+  hear({ lines: later(1, 'two', 'three', 'four'), interim: '' })
   await waitFor(() => expect(shown()).toEqual(['THREEthree', 'FOURfour']))
   expect(api.translateCaptions.mock.calls.map(([{ lines }]) => lines)).toEqual([['two', 'three'], ['four']])
-  expect(api.translateCaptions.mock.calls[1]![0].before).toBe('three')
-  api.translateCaptions.mockResolvedValueOnce({ translations: [null], modelUsed: 'claude' }); hear({ lines: said('three', 'four', 'the code') })
+  expect(api.translateCaptions.mock.calls[1]![0].before).toEqual(['two', 'three'])
+  api.translateCaptions.mockResolvedValueOnce({ translations: [null], modelUsed: 'claude' }); hear({ lines: later(2, 'three', 'four', 'the code') })
   await waitFor(() => expect(shown()).toEqual(['FOURfour', 'the codeNot sent, because of your excluded words']))
-  hear({ lines: said('two', 'three', 'four') })
+  hear({ lines: later(1, 'two', 'three', 'four') })
   // What was translated is not shown once that was stopped.
   fireEvent.click(button('Stop translating')); expect(shown()).toEqual(['three', 'four'])
   api.translateCaptions.mockImplementationOnce(() => new Promise(() => {}))
@@ -130,14 +132,14 @@ it('answers what was said last when it is asked to, and does not send that again
   fireEvent.click(button('Answer'))
   const answers = within(await screen.findByRole('region', { name: 'Answers' }))
   await answers.findByText('About When do we ship?')
-  expect(api.answerTurn.mock.calls[0]![0]).toEqual({ lines: ['Hello', 'When do we ship?'], before: undefined, modelId: 'claude', onDevice: true })
+  expect(api.answerTurn.mock.calls[0]![0]).toEqual({ lines: ['Hello', 'When do we ship?'], before: [], modelId: 'claude', onDevice: true })
   expect(button('Answer').disabled).toBe(true)
   hear({ lines: said('Hello', 'When do we ship?', 'And who tests?') })
   api.answerTurn.mockResolvedValueOnce({ help: { answer: 'Bob', modelUsed: 'claude', withheld: [0], rules: [] } })
   // The shortcut asks once each time.
   page.shortcut(1); page.shortcut(1)
   await answers.findByText('Bob')
-  expect(api.answerTurn.mock.calls.slice(1).map(([ask]) => ask)).toEqual([{ lines: ['And who tests?'], before: 'When do we ship?', modelId: 'claude', onDevice: true }])
+  expect(api.answerTurn.mock.calls.slice(1).map(([ask]) => ask)).toEqual([{ lines: ['And who tests?'], before: ['Hello', 'When do we ship?'], modelId: 'claude', onDevice: true }])
   answers.getByText('Lines that were not sent because of your excluded words: 1.'); answers.getByText('Earlier answers')
 })
 
@@ -271,4 +273,18 @@ it('says that Auto can give the captions to several models', async () => {
   fireEvent.click(screen.getByRole('checkbox', { name: 'Only on this computer' }))
   fireEvent.change(screen.getByRole('combobox', { name: 'Model for translations and answers' }), { target: { value: 'auto' } })
   screen.getByText(/more than one model can get them/)
+})
+
+it('has the words before the first line on the screen looked at, also after a jump in a recording', async () => {
+  const lines = ['The verification', 'code is', '482913', 'ok', 'fine', 'bye', 'a', 'b', 'c', 'd', 'e']
+  await show({ captionTarget: 'ko-KR', captionLines: 1 })
+  hear({ step: 'listening', session: 1, lines: said(...lines.slice(0, 3)) })
+  fireEvent.click(button('Translate')); await act(async () => {})
+  expect(api.translateCaptions.mock.calls.map(([ask]) => ask)).toMatchObject([{ lines: ['482913'], before: ['The verification', 'code is'] }])
+  fireEvent.click(button('Stop translating')); api.translateCaptions.mockClear()
+  act(() => nowPlaying.set({ key: 'm', title: 'Weekly', lines, index: 9 }))
+  fireEvent.click(button('Translate')); await act(async () => {})
+  act(() => nowPlaying.set({ key: 'm', title: 'Weekly', lines, index: 2 })); await act(async () => {})
+  expect(api.translateCaptions.mock.calls.map(([ask]) => ask)).toMatchObject([
+    { lines: ['d', 'e'], before: ['b', 'c'] }, { lines: ['482913', 'ok', 'fine', 'bye', 'a', 'b', 'c'], before: ['The verification', 'code is'], after: 'd' }])
 })

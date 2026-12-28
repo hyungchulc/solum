@@ -4,7 +4,7 @@ import { LOCAL_MODEL } from "../models/modelRouter.js";
 import { askModel, ModelError, type CallOptions } from "../models/providers.js";
 import { runRouted } from "../models/routing.js";
 import { told } from "../texts.js";
-import { CAPTION_LIMITS } from "./captions.js";
+import { CAPTION_LIMITS, type CaptionContext } from "./captions.js";
 import { withheldLines } from "./withheld.js";
 
 export interface TurnAnswer {
@@ -23,7 +23,7 @@ If nothing in it needs an answer, say so in one sentence. Do not make up facts a
 /** Helps with what was said last, with the model that the user chose for it. Nothing of it is stored. */
 export async function answerTurn(
   db: OneDb,
-  { lines, before, modelId, onDevice }: { lines: readonly string[]; before?: string; modelId: string; onDevice?: boolean },
+  { lines, before, after, modelId, onDevice }: { /** One after the other, as they were said. */ lines: readonly string[]; modelId: string; onDevice?: boolean } & CaptionContext,
   options: CallOptions = {},
 ): Promise<TurnAnswer> {
   if (!lines.length || lines.length > CAPTION_LIMITS.lines || lines.some((line) => !line.trim()) || lines.join("").length > CAPTION_LIMITS.characters) {
@@ -31,7 +31,7 @@ export async function answerTurn(
   }
   const unable = () => told(ModelError, "Solum Local cannot answer this. Choose another model.");
   if (modelId === LOCAL_MODEL) throw unable();
-  const withheld = withheldLines(db, lines, before);
+  const withheld = withheldLines(db, lines, before, after);
   const kept = lines.filter((_, index) => !withheld.includes(index));
   if (!kept.length) throw told(TypeError, "What was said has words that you have excluded, so nothing was sent.");
   const prompt = `${REQUEST}\n\n${JSON.stringify(kept)}`;

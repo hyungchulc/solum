@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { LoaderCircle, MessageCircleQuestion, Square } from 'lucide-react'
 import { CAPTION_LIMITS } from '../../../../packages/core/src/captions/captions'
 import type { Bootstrap } from '../api'
+import { linesBefore } from '../captions'
 import { formatNumber, useI18n } from '../i18n'
 import type { SpeechState } from '../speech'
 import { useApi } from '../workspace'
@@ -26,20 +27,21 @@ export function useTurnHelp({ heard, modelId, onDevice, pauseMs }: { heard: Spee
   const terms = JSON.stringify([modelId, onDevice, heard.session]), byItself = heard.step !== 'off' && allowed === terms
   const setByItself = (on: boolean) => setAllowed(on ? terms : undefined)
   const fresh = heard.lines.filter(({ id }) => id > done), last = fresh.at(-1)
-  // The newest ones, as many as solumd takes.
+  // The newest ones without a gap, as many as solumd takes.
   let room = CAPTION_LIMITS.characters
-  const turn = fresh.slice(-CAPTION_LIMITS.lines).reverse().filter(({ text }) => (room -= text.length) >= 0).reverse()
+  const newest = fresh.slice(-CAPTION_LIMITS.lines).reverse(), full = newest.findIndex(({ text }) => (room -= text.length) < 0)
+  const turn = newest.slice(0, full < 0 ? newest.length : full).reverse()
 
   /** Taken away first, so that whatever comes late belongs to nobody. */
   const letGo = () => { const mine = running.current; running.current = undefined; mine?.abort() }
   const stop = () => { letGo(); setAsking(false); setAllowed(undefined) }
   const ask = async () => {
     if (!turn.length || running.current) return
-    const mine = running.current = new AbortController(), upTo = turn.at(-1)!, first = heard.lines.indexOf(turn[0]!)
+    const mine = running.current = new AbortController(), upTo = turn.at(-1)!, before = linesBefore(heard.lines, heard.lines.indexOf(turn[0]!))
     tried.current = upTo.id
     setAsking(true); setProblem(undefined)
     try {
-      const { help } = await api.answerTurn({ lines: turn.map(({ text }) => text), before: heard.lines[first - 1]?.text, modelId, onDevice }, mine.signal)
+      const { help } = await api.answerTurn({ lines: turn.map(({ text }) => text), before, modelId, onDevice }, mine.signal)
       if (running.current !== mine) return
       setDone(upTo.id)
       setGiven(all => [{ id: upTo.id, about: upTo.text, answer: help.answer, modelUsed: help.modelUsed, withheld: help.withheld.length, rules: help.rules }, ...all].slice(0, KEPT))

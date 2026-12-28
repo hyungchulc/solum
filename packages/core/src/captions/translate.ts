@@ -4,7 +4,7 @@ import { LOCAL_MODEL } from "../models/modelRouter.js";
 import { askModel, ModelError, type CallOptions } from "../models/providers.js";
 import { runRouted } from "../models/routing.js";
 import { told } from "../texts.js";
-import { CAPTION_LANGUAGES, CAPTION_LIMITS, type CaptionLanguage } from "./captions.js";
+import { CAPTION_LANGUAGES, CAPTION_LIMITS, type CaptionContext, type CaptionLanguage } from "./captions.js";
 import { withheldLines } from "./withheld.js";
 
 export interface TranslatedCaptions {
@@ -35,7 +35,7 @@ function readTranslations(reply: string, count: number): string[] | undefined {
 /** Translates what somebody said, with the model that the user chose for it. Nothing of it is stored. */
 export async function translateCaptions(
   db: OneDb,
-  { lines, before, to, modelId, onDevice }: { lines: readonly string[]; /** What was said right before them. It is not sent. */ before?: string; to: string; modelId: string; onDevice?: boolean },
+  { lines, before, after, to, modelId, onDevice }: { /** One after the other, as they were said. */ lines: readonly string[]; to: string; modelId: string; onDevice?: boolean } & CaptionContext,
   options: CallOptions = {},
 ): Promise<TranslatedCaptions> {
   if (!CAPTION_LANGUAGES.includes(to as CaptionLanguage)) throw new TypeError(`to must be one of: ${CAPTION_LANGUAGES.join(", ")}.`);
@@ -44,7 +44,7 @@ export async function translateCaptions(
   }
   const unable = () => told(ModelError, "Solum Local cannot translate. Choose another model.");
   if (modelId === LOCAL_MODEL) throw unable();
-  const withheld = withheldLines(db, lines, before), kept = lines.filter((_, index) => !withheld.includes(index));
+  const withheld = withheldLines(db, lines, before, after), kept = lines.filter((_, index) => !withheld.includes(index));
   if (!kept.length) return { translations: lines.map(() => null) };
   const prompt = request(new Intl.DisplayNames(["en"], { type: "language" }).of(to)!, kept);
   let translations: string[] | undefined;
