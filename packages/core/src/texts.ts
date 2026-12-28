@@ -122,6 +122,11 @@ export const ERROR_TEXTS = [
   "{setting} must be a time zone such as Asia/Seoul, or empty for this computer's.",
   "{setting} must be a whole number from {min} to {max}.",
   "{setting} must not be empty.",
+  "{setting} must be a shortcut with Command, Control or Alt, such as CommandOrControl+Shift+C.",
+  "Solum or your other apps already use this shortcut. Choose another one.",
+  "This is the shortcut of the timeline. Choose another one.",
+  // capture
+  "The due date must be a day, such as 2026-12-31.",
   // db
   "\"{model}\" cannot compare texts.",
   "Stale plan: the captures have changed since you checked. Nothing was removed. Check again.",
