@@ -30,18 +30,24 @@ export function Captions({ data, defaultModel, save, close }: {
   const [options, setOptions] = useState(false)
   const [able, setAble] = useState<{ language: string; local: boolean }>(), [elsewhere, setElsewhere] = useState(false)
   const [picked, setPicked] = useState(''), [onDevice, setOnDevice] = useState(true)
-  const [session, setSession] = useState<{ translator: Translator; source: string }>()
+  const [session, setSession] = useState<{ translator: Translator; source: string; terms: string }>()
   const [, redraw] = useReducer((count: number) => count + 1, 0)
   const box = useRef<HTMLElement>(null), grabbed = useRef<{ x: number; y: number }>(undefined)
   const spoken = look.captionSpoken || SPOKEN[locale], to = look.captionTarget
   const names = useMemo(() => { const names = new Intl.DisplayNames([locale], { type: 'language' }); return (code: string) => names.of(code) ?? code }, [locale])
 
   useEffect(() => () => speech.clear(), [])
+  const modelId = picked || (defaultModel === 'solum-local' ? 'auto' : defaultModel)
+  const model = data.models.find(({ id }) => id === modelId), stays = onDevice || model?.kind === 'local'
+  /** What the page says about a translation. When any of it changes, also from another window, it is not what the user allowed. */
+  const terms = JSON.stringify([to, modelId, stays])
   // What the user allowed is over with the end of what it was for. A recording can pause.
   const source = playing ? 'recording ' + playing.key : heard.step !== 'off' ? 'microphone ' + heard.session : ''
-  const translator = session && (session.source === source || !source && session.source.startsWith('recording ')) ? session.translator : undefined
+  const translator = session && session.terms === terms && (session.source === source || !source && session.source.startsWith('recording ')) ? session.translator : undefined
   useEffect(() => { if (!translator) setSession(undefined) }, [translator])
   useEffect(() => () => translator?.close(), [translator])
+  // It would go on in the language from before.
+  useEffect(() => { if (heard.step !== 'off' && heard.language !== spoken) speech.stop() }, [heard.step, heard.language, spoken])
   // The next time is another question, also after a failure or in another language.
   useEffect(() => setElsewhere(false), [heard.session, heard.step, spoken])
   // Another window, or an agent, may have changed it. Not over a change of here that is on its way.
@@ -67,10 +73,8 @@ export function Captions({ data, defaultModel, save, close }: {
   const local = able?.language === spoken ? able.local : undefined
   const interim = playing ? '' : heard.interim, listening = heard.step !== 'off'
 
-  const modelId = picked || (defaultModel === 'solum-local' ? 'auto' : defaultModel)
-  const model = data.models.find(({ id }) => id === modelId), stays = onDevice || model?.kind === 'local'
   const stopTranslating = () => setSession(undefined)
-  const translate = () => setSession({ source, translator: createTranslator((texts, signal) => api.translateCaptions({ lines: texts, to, modelId, onDevice: stays }, signal), redraw) })
+  const translate = () => setSession({ source, terms, translator: createTranslator((texts, signal) => api.translateCaptions({ lines: texts, to, modelId, onDevice: stays }, signal), redraw) })
   const problem = translator?.problem()
 
   /** The box is always inside of the window, because its place is a part of the room that is left around it. */

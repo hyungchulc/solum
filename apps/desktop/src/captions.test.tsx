@@ -16,10 +16,14 @@ const start = vi.spyOn(speech, 'start'), clear = vi.spyOn(speech, 'clear'), here
 let state: SpeechState, tell: () => void
 const hear = (next: Partial<SpeechState>) => act(() => { state = { ...state, ...next }; tell() })
 const show = async (look: Partial<SolumSettings['appearance']> = {}) => {
-  const data = { workspaceKey: 'key', models, settings: { ...DEFAULT_SOLUM_SETTINGS, appearance: { ...DEFAULT_SOLUM_SETTINGS.appearance, ...look } } } as unknown as Bootstrap
-  const page = render(<WorkspaceApi value={api as unknown as Api}><Captions data={data} defaultModel="claude" save={save} close={close}/></WorkspaceApi>)
+  const view = (look: Partial<SolumSettings['appearance']>, defaultModel = 'claude') => {
+    const data = { workspaceKey: 'key', models, settings: { ...DEFAULT_SOLUM_SETTINGS, appearance: { ...DEFAULT_SOLUM_SETTINGS.appearance, ...look } } } as unknown as Bootstrap
+    return <WorkspaceApi value={api as unknown as Api}><Captions data={data} defaultModel={defaultModel} save={save} close={close}/></WorkspaceApi>
+  }
+  const page = render(view(look))
   await act(async () => {})
-  return page
+  /** As after a refresh, when another window has changed the settings. */
+  return { ...page, settings: async (look: Partial<SolumSettings['appearance']>, defaultModel?: string) => { page.rerender(view(look, defaultModel)); await act(async () => {}) } }
 }
 const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement
 const box = () => screen.getByRole('region', { name: 'Live captions' })
@@ -28,7 +32,7 @@ const said = (...texts: string[]) => texts.map((text, id) => ({ id, text, at: 0 
 
 beforeEach(() => {
   act(() => initializeI18n().setPreference('en'))
-  state = { step: 'off', session: 0, lines: [], interim: '', local: true }
+  state = { step: 'off', session: 0, language: 'en-US', lines: [], interim: '', local: true }
   vi.spyOn(speech, 'supported').mockReturnValue(true); vi.spyOn(speech, 'get').mockImplementation(() => state)
   vi.spyOn(speech, 'watch').mockImplementation(listener => { tell = listener; return () => {} })
   start.mockReturnValue(undefined); clear.mockReturnValue(undefined); here.mockResolvedValue(false)
@@ -150,6 +154,29 @@ it('translates only what it was allowed for', async () => {
   act(() => nowPlaying.set(undefined)); act(() => nowPlaying.set({ ...weekly, index: 1 })); expect(shown()).toEqual(['Aa', 'Bb'])
   act(() => nowPlaying.set({ key: 'n', title: 'Weekly', lines: ['c'], index: 0 })); await act(async () => {})
   expect([shown(), sent().slice(2)]).toEqual([['c'], [['a', 'b']]])
+})
+
+it('ends a translation when a setting that it was allowed with changes elsewhere', async () => {
+  for (const [look, model] of [[{ captionTarget: 'ja-JP' }], [{ captionTarget: '' }], [{ captionTarget: 'ko-KR' }, 'auto']] as const) {
+    const page = await show({ captionTarget: 'ko-KR' }); api.translateCaptions.mockClear()
+    hear({ step: 'listening', session: 1, lines: said('one') })
+    let signal: AbortSignal | undefined
+    api.translateCaptions.mockImplementationOnce((_, given) => { signal = given; return new Promise(() => {}) })
+    fireEvent.click(button('Translate')); hear({ lines: said('one', 'two') })
+    await page.settings(look, model)
+    expect([signal!.aborted, screen.queryByRole('button', { name: 'Stop translating' })]).toEqual([true, null])
+    hear({ lines: said('one', 'two', 'three') }); await act(async () => {})
+    expect([shown(), api.translateCaptions.mock.calls.length]).toEqual([['two', 'three'], 1])
+    cleanup(); state = { ...state, step: 'off', lines: [] }
+  }
+})
+
+it('stops listening when another language is spoken now', async () => {
+  const stop = vi.spyOn(speech, 'stop').mockReturnValue(undefined)
+  const page = await show(); hear({ step: 'listening', session: 1, lines: said('one') })
+  await page.settings({ captionSize: 42 }); expect(stop).not.toHaveBeenCalled()
+  await page.settings({ captionSpoken: 'ja-JP' }); expect(stop).toHaveBeenCalled()
+  stop.mockRestore()
 })
 
 it('says that Auto can give the captions to several models', async () => {
