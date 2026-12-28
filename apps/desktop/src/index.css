@@ -32,7 +32,27 @@
   --motion-duration: 160ms; --motion-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --sidebar-width: 224px; --inspector-width: 292px; --toolbar-height: 48px;
   --radius-control: 7px; --radius-card: 11px;
+  --panel-shadow-direction: 1;
 }
+
+/* Prefer a script's own regional glyphs rather than another CJK font's Han glyphs.
+   Only Inter and Pretendard ship with Solum; these fallbacks use available local fonts. */
+:root:lang(ko) {
+  --font-sans: "Inter Variable", "Pretendard Variable", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", system-ui, sans-serif;
+}
+:root:lang(ja) {
+  --font-sans: "Inter Variable", "Hiragino Sans", "Yu Gothic UI", "Meiryo", "Noto Sans CJK JP", "Noto Sans JP", system-ui, sans-serif;
+}
+:root:lang(zh), :root:lang(zh-Hans), :root:lang(zh-CN), :root:lang(zh-SG) {
+  --font-sans: "Inter Variable", "PingFang SC", "Microsoft YaHei UI", "Noto Sans CJK SC", "Noto Sans SC", system-ui, sans-serif;
+}
+:root:lang(zh-Hant), :root:lang(zh-TW), :root:lang(zh-HK), :root:lang(zh-MO) {
+  --font-sans: "Inter Variable", "PingFang TC", "Microsoft JhengHei UI", "Noto Sans CJK TC", "Noto Sans TC", system-ui, sans-serif;
+}
+:root:lang(es), :root:lang(fr), :root:lang(de), :root:lang(sv) {
+  --font-sans: "Inter Variable", "SF Pro Text", "Segoe UI", "Noto Sans", -apple-system, system-ui, sans-serif;
+}
+:root[dir="rtl"] { --panel-shadow-direction: -1; }
 
 :root, [data-theme="light"] {
   color-scheme: light;
@@ -150,7 +170,7 @@
   time, td, dd, input[type="date"], .tabular-nums { font-variant-numeric: tabular-nums; }
   dialog { margin: auto; width: 540px; max-width: 94vw; max-height: 90dvh; overflow: auto; border: 1px solid var(--separator); border-radius: 14px; padding: 24px; background: var(--bg-elevated); color: var(--label-primary); box-shadow: 0 24px 80px var(--shadow-color); }
   dialog::backdrop { background: var(--scrim); backdrop-filter: blur(8px); }
-  table { width: 100%; text-align: left; font-size: 13px; border-collapse: separate; border-spacing: 0; }
+  table { width: 100%; text-align: start; font-size: 13px; border-collapse: separate; border-spacing: 0; }
   th, td { padding: 10px 14px; overflow-wrap: anywhere; }
   th { font: 500 11px/15px var(--font-sans); letter-spacing: 0.02em; color: var(--label-tertiary); background: var(--fill-subtle); white-space: nowrap; }
   td { border-top: 1px solid var(--separator); }
@@ -168,12 +188,12 @@
   .sidebar, .unified-toolbar, .inspector { backdrop-filter: blur(24px) saturate(180%); -webkit-backdrop-filter: blur(24px) saturate(180%); }
 
   /* Linear / Cursor / Claude calm monochrome sidebar */
-  .sidebar { width: var(--sidebar-width); flex-shrink: 0; display: flex; flex-direction: column; padding: 12px 10px; background: var(--surface-sidebar); border-right: 1px solid var(--separator); overflow-y: auto; }
+  .sidebar { width: var(--sidebar-width); flex-shrink: 0; display: flex; flex-direction: column; padding: 12px 10px; background: var(--surface-sidebar); border-inline-end: 1px solid var(--separator); overflow-y: auto; }
   .brand { display: flex; align-items: center; gap: 9px; padding: 6px 10px 20px; font: 600 14.5px/20px var(--font-sans); letter-spacing: -0.024em; user-select: none; color: var(--label-primary); }
   .app-mark { color: var(--label-primary); flex-shrink: 0; }
   .nav-group { margin-bottom: 18px; }
   .nav-group h2 { font: 500 10.5px/14px var(--font-sans); text-transform: uppercase; letter-spacing: 0.05em; color: var(--label-tertiary); padding: 0 10px 6px; }
-  .source-row { display: flex; align-items: center; width: 100%; height: 29px; gap: 9px; padding: 0 10px; border-radius: 7px; text-align: left; margin-bottom: 2px; color: var(--label-secondary); font: 450 13px/18px var(--font-sans); letter-spacing: -0.008em; }
+  .source-row { display: flex; align-items: center; width: 100%; height: 29px; gap: 9px; padding: 0 10px; border-radius: 7px; text-align: start; margin-bottom: 2px; color: var(--label-secondary); font: 450 13px/18px var(--font-sans); letter-spacing: -0.008em; }
   .source-row svg { color: var(--label-tertiary); transition: color var(--motion-duration) var(--motion-ease); }
   .source-row:hover { background: var(--fill-subtle); color: var(--label-primary); }
   .source-row:hover svg { color: var(--label-secondary); }
@@ -187,10 +207,11 @@
   .accent-swatch { width: 11px; height: 11px; border-radius: 50%; background: var(--accent); border: 1px solid rgba(128,128,128,0.22); }
   .accent-swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--bg-canvas), 0 0 0 3.2px var(--label-secondary); }
   .daemon-row { display: flex; gap: 7px; align-items: center; padding: 0 4px; font: var(--type-caption); color: var(--label-tertiary); }
-  .daemon-row .icon { margin-left: auto; }
+  .daemon-row .icon { margin-inline-start: auto; }
 
   /* Thin Linear / Codex unified toolbar */
   .unified-toolbar { display: flex; align-items: center; gap: 12px; flex-shrink: 0; height: var(--toolbar-height); padding: 0 16px; border-bottom: 1px solid var(--separator); background: var(--surface-toolbar); user-select: none; }
+  /* macOS window controls stay at the physical left edge regardless of text direction. */
   [data-macos-overlay="true"] .unified-toolbar[data-sidebar-hidden="true"] { padding-left: 88px; }
   .toolbar-heading { min-width: 0; flex: 1; display: flex; align-items: baseline; gap: 10px; }
   .toolbar-heading h1 { font: 600 13.5px/18px var(--font-sans); letter-spacing: -0.016em; }
@@ -199,7 +220,7 @@
   .toolbar-divider { height: 15px; width: 1px; background: var(--separator); }
 
   /* Clean right Inspector (Notion Calendar / Cursor style) */
-  .inspector { width: var(--inspector-width); flex-shrink: 0; overflow-y: auto; background: var(--surface-inspector); border-left: 1px solid var(--separator); }
+  .inspector { width: var(--inspector-width); flex-shrink: 0; overflow-y: auto; background: var(--surface-inspector); border-inline-start: 1px solid var(--separator); }
   .inspector-heading { display: flex; justify-content: space-between; align-items: center; padding: 16px 18px 10px; }
   .inspector-heading h2 { font: 600 12.5px/16px var(--font-sans); letter-spacing: -0.01em; color: var(--label-primary); }
   .inspector-content { padding: 0 18px 24px; }
@@ -209,7 +230,7 @@
 
   .view-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 16px 24px 0; }
   .page { flex: 1; overflow: auto; padding: 24px 28px; }
-  .page > * { max-width: 1120px; margin-left: auto; margin-right: auto; }
+  .page > * { max-width: 1120px; margin-inline: auto; }
   .page > * + * { margin-top: 20px; }
   .card, .table-wrap { min-width: 0; background: var(--bg-elevated); border-radius: var(--radius-card); border: 1px solid var(--separator); box-shadow: var(--card-shadow); }
   .card { padding: 20px; overflow-wrap: anywhere; }
@@ -225,7 +246,7 @@
   .icon:enabled:hover { background: var(--fill-subtle); color: var(--label-primary); }
   .primary, .send { color: var(--accent-contrast); background: var(--accent); border-color: transparent; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 1px 2px var(--shadow-color); }
   .primary:enabled:hover, .send:enabled:hover { background: var(--accent-hover); }
-  .send { width: 30px; height: 30px; margin-left: auto; border-radius: 50%; }
+  .send { width: 30px; height: 30px; margin-inline-start: auto; border-radius: 50%; }
 
   .field { display: block; min-width: 0; width: 100%; padding: 6px 10px; border: 1px solid var(--separator); border-radius: var(--radius-control); background: var(--bg-elevated); color: var(--label-primary); font: var(--type-body); font-weight: 400; }
   label > .field { margin-top: 6px; }
@@ -273,7 +294,7 @@
   .sheet-title { font: var(--type-title2); }
   .loading-screen { display: grid; height: 100dvh; place-content: center; justify-items: center; gap: 16px; padding: 24px; text-align: center; }
   .refresh-error { display: flex; align-items: center; gap: 16px; padding: 8px 24px; background: color-mix(in srgb, var(--destructive) 8%, transparent); }
-  .refresh-error .btn { margin-left: auto; }
+  .refresh-error .btn { margin-inline-start: auto; }
 
   /* Claude Desktop + Codex calm floating composer */
   .home-view { display: flex; flex: 1; min-height: 0; position: relative; flex-direction: column; }
@@ -297,12 +318,12 @@
   .chat-thread { flex: 1; overflow: auto; }
   .chat-thread-inner { max-width: 720px; margin: auto; padding: 24px 28px; }
   .chat-thread-inner > * + * { margin-top: 20px; }
-  .message-user { background: var(--fill-active); border-radius: 14px 14px 4px 14px; margin-left: auto; width: fit-content; max-width: 85%; padding: 11px 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .message-user { background: var(--fill-active); border-radius: 14px; border-end-end-radius: 4px; margin-inline-start: auto; width: fit-content; max-width: 85%; padding: 11px 15px; white-space: pre-wrap; overflow-wrap: anywhere; }
   .message-assistant { padding: 4px 0; line-height: 1.65; }
   .drop-overlay { display: none; position: absolute; inset: 0; z-index: 3; border: 2px solid var(--accent); border-radius: 16px; background: var(--surface-toolbar); backdrop-filter: blur(8px); color: var(--accent); pointer-events: none; align-items: center; justify-content: center; gap: 12px; font: var(--type-title3); }
   .composer[data-dragging="true"] .drop-overlay { display: flex; }
   .upload-bar { display: flex; align-items: center; gap: 12px; border: 1px dashed var(--separator); border-radius: 9px; padding: 11px 14px; color: var(--label-secondary); flex-wrap: wrap; }
-  .upload-bar .upload-target { width: auto; flex: 1; min-width: 140px; max-width: 280px; margin-left: auto; }
+  .upload-bar .upload-target { width: auto; flex: 1; min-width: 140px; max-width: 280px; margin-inline-start: auto; }
   .upload-disabled { opacity: .45; cursor: not-allowed; }
   .upload-hint { flex-basis: 100%; font: var(--type-caption); }
 
@@ -323,7 +344,7 @@
   .widgets > * + * { margin-top: 18px; }
   .widgets > section { border-top: 1px solid var(--separator); padding-top: 15px; }
   .widgets h3 { font: 500 11px/15px var(--font-sans); text-transform: uppercase; letter-spacing: 0.04em; color: var(--label-tertiary); margin-bottom: 10px; }
-  .dashboard-record { display: flex; width: 100%; align-items: center; gap: 8px; padding: 9px 11px; border: 1px solid var(--separator); border-radius: 8px; background: var(--bg-elevated); text-align: left; font: 500 12.5px/17px var(--font-sans); }
+  .dashboard-record { display: flex; width: 100%; align-items: center; gap: 8px; padding: 9px 11px; border: 1px solid var(--separator); border-radius: 8px; background: var(--bg-elevated); text-align: start; font: 500 12.5px/17px var(--font-sans); }
   .dashboard-record:hover { background: var(--fill-subtle); }
   .dashboard-record span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .dashboard-metrics { display: grid; grid-template-columns: repeat(auto-fit,minmax(100px,1fr)); gap: 8px; }
@@ -337,16 +358,16 @@
   .page { padding: 20px; }
 }
 @media (max-width: 900px) {
-  .inspector { position: absolute; top: var(--toolbar-height); right: 0; bottom: 0; z-index: 20; box-shadow: -8px 0 32px var(--shadow-color); }
+  .inspector { position: absolute; inset-block: var(--toolbar-height) 0; inset-inline-end: 0; z-index: 20; box-shadow: calc(-8px * var(--panel-shadow-direction)) 0 32px var(--shadow-color); }
   .metric-grid { grid-template-columns: repeat(auto-fit,minmax(130px,1fr)); }
 }
 @media (max-width: 640px) {
   .search-filters { grid-template-columns: repeat(2,minmax(0,1fr)); }
-  .sidebar { position: absolute; inset: 48px auto 0 0; z-index: 21; box-shadow: 8px 0 32px var(--shadow-color); }
+  .sidebar { position: absolute; inset-block: var(--toolbar-height) 0; inset-inline-start: 0; inset-inline-end: auto; z-index: 21; box-shadow: calc(8px * var(--panel-shadow-direction)) 0 32px var(--shadow-color); }
   .unified-toolbar { gap: 8px; }
   .toolbar-heading span { display: none; }
   .page, .compose-area, .chat-thread-inner { padding: 16px; }
-  .home-actions, .view-actions { padding-right: 16px; }
+  .home-actions, .view-actions { padding-inline-end: 16px; }
   .metric-grid { grid-template-columns: 1fr; }
   .upload-bar { flex-wrap: wrap; }
 }
