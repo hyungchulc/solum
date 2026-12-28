@@ -13,7 +13,7 @@ import {
   ModelError, moveOldSettings, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
   summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
-  textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language,
+  textOf, updateSettings, UsageLog, validateSettingsPatch, VaultError, vaultFor, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language,
   type ExecutionGateRequest,
   type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type SettingsPatch, type SolumSettings, type SolumText,
   type LinesPlace, type UpdateRecordInput,
@@ -24,6 +24,7 @@ import { HttpError, refuse } from "./refuse.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
 import { bringNotes, previewNotes, takeNotes } from "./noteTransfer.js";
 import { listPages, readPage, requireInstance, savePage } from "./memoryPages.js";
+import { VaultRuntime } from "./vaultRuntime.js";
 import {
   asObject, InputError, MEMORY_LAYERS, optBoolean, optCount, optDate, optEnum, optString, optStrings,
   parseWidgets, PRIORITIES, RECORD_STATUSES, RECORD_TYPES, reqEnum, reqString, searchFilters, WRITE_MODES, type Input,
@@ -473,8 +474,14 @@ async function attachedImage({ ctx, params }: RouteCall) {
     const { size } = await handle.stat();
     const room = Buffer.alloc(Math.min(size, MAX_IMAGE_BYTES) + 1);
     const { bytesRead } = await handle.read(room, 0, room.length, 0);
-    if (size > MAX_IMAGE_BYTES || bytesRead > MAX_IMAGE_BYTES) throw refuse(415, "This picture is too large to show.");
     bytes = room.subarray(0, bytesRead);
+    // An encrypted picture is a little larger than the picture, and has to be read whole to be opened.
+    const sealed = vaultFor(ctx.workspaceDir).enabled && bytes.subarray(0, 8).toString("latin1") === "SOLUMVAU";
+    if (sealed && size > bytesRead) bytes = await readFile(path.join(ctx.workspaceDir, file.relativePath));
+    bytes = vaultFor(ctx.workspaceDir).revealFile(bytes);
+    if ((!sealed && (size > MAX_IMAGE_BYTES || bytesRead > MAX_IMAGE_BYTES)) || bytes.length > MAX_IMAGE_BYTES) {
+      throw new HttpError(415, "This picture is too large to show.");
+    }
   } finally {
     await handle.close();
   }
@@ -610,7 +617,7 @@ async function attachmentSnippets(ctx: SolumContext, items: AttachmentMeta[]): P
   return Promise.all(items.map(async (item) => {
     const label = `Attached ${item.kind}: ${item.name}`;
     if (!/^text\/|json|xml|yaml/.test(item.mimeType)) return label;
-    const bytes = await readFile(path.join(ctx.workspaceDir, item.relativePath));
+    const bytes = vaultFor(ctx.workspaceDir).revealFile(await readFile(path.join(ctx.workspaceDir, item.relativePath)));
     const excerpt = bytes.subarray(0, ATTACHMENT_EXCERPT_BYTES).toString("utf8").trim();
     return excerpt ? `${label}\n${excerpt}` : label;
   }));
@@ -1248,11 +1255,61 @@ async function readBody(req: http.IncomingMessage): Promise<string> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
+
+async function readJson(req: http.IncomingMessage): Promise<Input> {
+  if (req.method === "GET") return {};
+  const text = await readBody(req);
+  try {
+    return asObject(text.trim() ? JSON.parse(text) : {}, "Request body");
+  } catch (error) {
+    if (error instanceof InputError) throw error;
+    throw new HttpError(400, "Request body is not valid JSON.");
+  }
+}
+
+/**
+ * The vault routes (#16). They work while the workspace is locked, and only the user in the app may change the vault:
+ * an agent has no route to them through MCP.
+ */
+async function handleVault(req: http.IncomingMessage, res: http.ServerResponse, runtime: VaultRuntime, pathname: string) {
+  const body = await readJson(req);
+  const { vault } = runtime;
+  const method = req.method;
+  if (pathname === "/api/vault" && method === "GET") return send(res, 200, vault.status());
+  if (pathname === "/api/vault" && method === "PATCH") {
+    if (runtime.locked) throw new VaultError("The vault is locked. Unlock it with its passphrase.", 423);
+    vault.setSealOnStop(body.sealOnStop);
+    return send(res, 200, vault.status());
+  }
+  if (method !== "POST") {
+    res.setHeader("Allow", pathname === "/api/vault" ? "GET, PATCH" : "POST");
+    throw new HttpError(405, "Method not allowed.");
+  }
+  switch (pathname) {
+    case "/api/vault/enable":
+      return send(res, 200, await runtime.enable(body.passphrase));
+    case "/api/vault/unlock":
+      return send(res, 200, await runtime.unlock(body.passphrase));
+    case "/api/vault/lock":
+      return send(res, 200, await runtime.lock());
+    case "/api/vault/disable":
+      return send(res, 200, await runtime.disable(body.passphrase));
+    case "/api/vault/passphrase": {
+      if (runtime.locked) throw new VaultError("The vault is locked. Unlock it with its passphrase.", 423);
+      vault.changePassphrase(body.current, body.next);
+      return send(res, 200, vault.status());
+    }
+    default:
+      throw new HttpError(404, "Route not found.");
+  }
+}
+
 function errorStatus(error: unknown): number {
   if (error instanceof HttpError) return error.status;
   if ([StalePageError, StaleBackupError, StaleImportError].some((Kind) => error instanceof Kind)) return 409;
   if (error instanceof ModelError) return 502;
   if (error instanceof ChannelError) return error.refused ? 400 : 502;
+  if (error instanceof VaultError) return error.status;
   if (error instanceof InputError || error instanceof TypeError || error instanceof RangeError) return 400;
   if (!(error instanceof Error)) return 500;
   if ((error as NodeJS.ErrnoException).code === "ENOENT") return 404;
@@ -1311,7 +1368,8 @@ async function handleMcp(req: http.IncomingMessage, res: http.ServerResponse, ct
   send(res, response === undefined ? 202 : 200, response);
 }
 
-async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: SolumContext) {
+async function handle(req: http.IncomingMessage, res: http.ServerResponse, given: SolumContext | undefined, runtime?: VaultRuntime) {
+  let ctx = given as SolumContext;
   // REST calls carry the user's authority, so other websites and rebound DNS names must not reach them.
   const { origin } = req.headers;
   const foreign = origin === undefined ? fromOtherSite(req.headers["sec-fetch-site"]) : !isOwnOrigin(origin, req.headers.host!);
@@ -1327,6 +1385,22 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   if (req.method === "OPTIONS") {
     send(res, 204);
     return;
+  }
+
+  if (runtime) {
+    const pathname = URL.canParse(`http://127.0.0.1${req.url}`) ? new URL(`http://127.0.0.1${req.url}`).pathname : "";
+    if (pathname === "/api/vault" || pathname.startsWith("/api/vault/")) {
+      await handleVault(req, res, runtime, pathname);
+      return;
+    }
+    if (!runtime.ctx) {
+      if (pathname === "/health" && req.method === "GET") {
+        send(res, 200, { ok: true, locked: true, workspaceDir: runtime.workspaceDir, version: VERSION });
+        return;
+      }
+      throw new VaultError("The vault is locked. Unlock it with its passphrase.", 423);
+    }
+    ctx = runtime.ctx;
   }
 
   const target = `http://127.0.0.1${req.url}`;
@@ -1377,9 +1451,13 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   await send(res, 200, await match.handler({ ctx, params, query, body, signal: gone.signal, asked: req.headers["x-solum-request"] === "1" }));
 }
 
-export function createSolumServer(ctx: SolumContext, server = http.createServer()): http.Server {
+export function createSolumServer(ctx: SolumContext | undefined, server: http.Server | VaultRuntime = http.createServer(), runtime?: VaultRuntime): http.Server {
+  if (server instanceof VaultRuntime) {
+    runtime = server;
+    server = http.createServer();
+  }
   server.on("request", (req, res) => {
-    handle(req, res, ctx).catch((error: unknown) => {
+    handle(req, res, runtime ? runtime.ctx : ctx, runtime).catch((error: unknown) => {
       if (res.headersSent || req.destroyed && !req.complete) {
         res.destroy();
         return;
@@ -1397,8 +1475,11 @@ export function createSolumServer(ctx: SolumContext, server = http.createServer(
   const publishAddress = () => {
     const address = server.address();
     if (address && typeof address === "object") {
-      ctx.port = address.port;
-      ctx.mcpEndpointUrl = endpointUrl(address.port);
+      if (runtime) runtime.port = address.port;
+      if (ctx) {
+        ctx.port = address.port;
+        ctx.mcpEndpointUrl = endpointUrl(address.port);
+      }
     }
   };
   if (server.listening) publishAddress();

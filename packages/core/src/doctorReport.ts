@@ -1,6 +1,7 @@
 // Wire contract: messages are static system labels, never raw provider output or file paths.
 export const DOCTOR_MESSAGES = [
   "Database not initialized. Start Solum once to create it.",
+  "Database is sealed by the encrypted vault. Unlock Solum with the vault passphrase to open it.",
   "Cannot access the database file. Check the workspace location and permissions.",
   "POSIX file modes are unavailable. Check the database access controls manually.",
   "Database or SQLite sidecar is accessible to other accounts. Restrict access before storing private data.",

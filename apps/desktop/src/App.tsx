@@ -25,6 +25,7 @@ import { RecordingBar, RecordingProblem } from './components/RecordingBar'
 import { recorder } from './recorder'
 import { formatShortcut, matchesShortcut } from '../../../packages/core/src/shortcuts/shortcuts'
 import type { OneDbIntent } from './components/OneDbView'
+import { VaultUnlock } from './components/VaultPanel'
 import { formatCurrency, useI18n, type MessageKey } from './i18n'
 
 const UsageView = lazy(() => import('./components/UsageView').then(module => ({ default: module.UsageView })))
@@ -59,6 +60,7 @@ export default function App() {
   const [error,setError] = useState('')
   /** What went wrong with a command after the palette was closed. */
   const [commandError,setCommandError] = useState('')
+  const [vaultLocked,setVaultLocked] = useState(false)
   const [refreshing,setRefreshing] = useState(false)
   // Only for the chat that is open, and never stored: a forgotten choice could send later chats to another provider.
   const [picked,setPicked] = useState('')
@@ -100,6 +102,10 @@ export default function App() {
     setError('')
     setRefreshing(true)
     try {
+      // While the vault is locked the workspace cannot be read, so ask about the vault first.
+      const vault = await api.vault().catch(()=>undefined)
+      if (request === latest.current) setVaultLocked(!!vault?.locked)
+      if (vault?.locked) return
       const state = await api.bootstrap()
       if (request === latest.current) {
         showWorkspace(state.workspaceKey)
@@ -260,6 +266,8 @@ export default function App() {
     return appearanceSave.current
   }
 
+  const lockWorkspace = () => { ++latest.current; setData(undefined); setSettingsTab(undefined); setVaultLocked(true) }
+  if (vaultLocked) return <VaultUnlock unlocked={() => { setVaultLocked(false); void refresh() }}/>
   if (!data) return <main className="loading-screen">
     <Mark width={40}/>
     {error ? <>
@@ -414,7 +422,7 @@ export default function App() {
         </aside>
       </div>
     </div>
-    {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} initialTab={settingsTab} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh}/>}
+    {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} initialTab={settingsTab} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh} onLocked={lockWorkspace}/>}
     {palette && <CommandPalette key={'palette '+data.workspaceKey} data={data} running={running} mode={palette} dark={theme.resolved==='dark'} actions={paletteActions} close={closePalette}/>}
     {capture>0 && <QuickCapture key={data.workspaceKey} workspace={data.workspaceKey} folder={data.workspaceDir} shortcut={data.settings.general.quickCaptureShortcut} asked={capture} close={closeCapture} onSaved={()=>void refresh()}
       onFailed={problem=>{

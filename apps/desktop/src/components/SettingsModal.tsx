@@ -12,6 +12,7 @@ import { ShortcutRecorder } from './ShortcutRecorder'
 import { StoragePanel } from './StoragePanel'
 import { DoctorPanel } from './DoctorPanel'
 import { isNativeNoticeAvailable, nativeNotices } from '../nativeNotices'
+import { VaultPanel } from './VaultPanel'
 import { SegmentedControl, StatusPill, errorMessage, memoryNames } from './ui'
 
 export const settingsTabs = [
@@ -100,10 +101,10 @@ function NativeNoticeSetting() {
 }
 type Option = { value: string; label: string }
 
-export function SettingsModal({ data, initialTab = 'general', close, onSettings, onData = async () => {} }: {
+export function SettingsModal({ data, initialTab = 'general', close, onSettings, onData = async () => {}, onLocked = () => {} }: {
   data: Bootstrap; initialTab?: SettingsSection; close: () => void; onSettings: (settings: SolumSettings) => void
   /** Records were removed. */
-  onData?: () => Promise<void>
+  onData?: () => Promise<void>; onLocked?: () => void
 }) {
   const api = useApi()
   const { t, locale } = useI18n()
@@ -279,6 +280,7 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings,
         <Group title={t('Capture exclusions')} hint={t('Exclusions apply before ingestion and take effect immediately.')}>
           {([['excludeApps','Excluded Apps'],['excludeNotificationApps','Excluded Notification Apps'],['excludeNotificationKeywords','Excluded Notification Keywords']] as const).map(([key,label]) => <PillList key={key} label={t(label)} items={settings.privacy[key]} onChange={value => change('privacy',key,value)}/>)}
         </Group>
+        <Group title={t('Encrypted vault')}><VaultPanel locked={onLocked}/></Group>
       </>
       case 'usage': return <Group title={t('Usage preferences')} hint={t('Every request to a model is counted. Its text is not stored there.')}>
         {field('usage','showCompactIndicator','Show compact usage indicator')}{field('usage','showEstimatedBadges','Show Measured vs Estimated badges')}

@@ -2,6 +2,7 @@ export * from "./types.js";
 export * from "./texts.js";
 export * from "./security/provenanceGate.js";
 export * from "./security/ingestFilter.js";
+export * from "./security/vault.js";
 export * from "./db/oneDb.js";
 export * from "./db/recordSearch.js";
 export * from "./db/recordTrash.js";

@@ -2,9 +2,9 @@
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { startChannels, startScheduler } from "@solum/core";
-import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { createSolumServer } from "./app.js";
 import { acquireDaemonWorkspace } from "./daemonOwnership.js";
+import { VaultRuntime } from "./vaultRuntime.js";
 
 const port = Number(process.env.SOLUM_PORT) || 47821;
 // Own the port before constructing a database, applying a restore, loading
@@ -14,10 +14,8 @@ const starting: http.RequestListener = (_req, res) => {
   res.end('{"error":"Solum is starting."}');
 };
 const server = http.createServer(starting);
-let ctx: SolumContext | undefined;
+let runtime: VaultRuntime | undefined;
 let release: (() => void) | undefined;
-let stopScheduler = async () => {};
-let stopChannels = async () => {};
 let stopping = false;
 let ready = false;
 let shuttingDown = false;
@@ -44,14 +42,12 @@ function shutdown() {
   clearTimeout(startupDeadline);
   shuttingDown = true;
   // Stop accepting/writing new work. Keep the lease until existing work is
-  // drained and the database is closed; a crash releases it automatically.
-  const stopped = Promise.all([stopScheduler(), stopChannels(), ctx?.repriseImport.close()]);
+  // drained and the database is closed (and sealed, when the vault says so); a crash releases it automatically.
   const deadline = setTimeout(() => exitDaemon(1), 3000);
   deadline.unref();
   server.close(async () => {
     try {
-      await stopped;
-      ctx?.db.close();
+      await runtime?.stop();
       clearTimeout(deadline);
       exitDaemon(0);
     } catch {
@@ -74,19 +70,18 @@ try {
   });
   const workspace = path.resolve(process.env.SOLUM_WORKSPACE_DIR || path.join(os.homedir(), ".solum"));
   if (!stopping) release = await acquireDaemonWorkspace(workspace);
-  if (!stopping) ctx = await createSolumContext({ port, finishRestore: true });
-  if (!stopping && ctx) {
+  // While the vault is locked no workspace is opened; the vault routes answer until it is unlocked.
+  if (!stopping) runtime = await VaultRuntime.open({ workspaceDir: workspace, port, finishRestore: true });
+  if (!stopping && runtime) {
     server.off("request", starting);
-    createSolumServer(ctx, server);
+    createSolumServer(runtime.ctx, server, runtime);
     // The listener was bound before the context. A production port is fixed;
     // do not announce readiness until the actual context and handler exist.
     ready = true;
-    console.log(`Solum daemon listening on http://127.0.0.1:${ctx.port}`);
-    stopScheduler = startScheduler(ctx.scheduler, async () => {
-      await ctx!.followSettings();
-      return ctx!.memoryHub.unavailableDir() ? null : ctx!.memoryHub;
-    });
-    stopChannels = startChannels(ctx.channels);
+    console.log(`Solum daemon listening on http://127.0.0.1:${runtime.port}`);
+    if (runtime.locked) console.log("The vault is locked. Unlock it in Solum with its passphrase.");
+    // Only after the port is ours, so a second daemon that fails to start runs nothing.
+    await runtime.startBackground();
     server.on("error", (error) => {
       console.error(`Solum daemon error: ${error.message}`);
       shutdown();
@@ -98,7 +93,7 @@ try {
 } catch (error) {
   clearTimeout(startupDeadline);
   console.error(`Solum daemon could not start: ${(error as Error).message}`);
-  ctx?.db.close();
+  await runtime?.stop().catch(() => {});
   if (server.listening) {
     server.close();
     server.closeAllConnections();

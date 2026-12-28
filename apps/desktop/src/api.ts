@@ -146,11 +146,13 @@ export class WorkspaceGone extends Error {
 
 async function request<T>(path:string, method='GET', body?:unknown, signal?:AbortSignal, headers?:Record<string,string>):Promise<T> {
   // Before anything is waited for, because the next call may be for another one. Only this one asks which workspace is open.
-  const workspace = path === 'bootstrap' ? undefined : acting
-  if (path !== 'bootstrap') {
-    if (workspace === undefined) throw new Error('This request is for no workspace. Use useApi() or apiOf().')
-    if (workspace !== shown) throw new WorkspaceGone(false)
+  // The vault answers before the workspace is open, and while it is locked there is no workspace to name.
+  const vault = path === 'vault' || path.startsWith('vault/')
+  const workspace = path === 'bootstrap' || (vault && acting === undefined) ? undefined : acting
+  if (workspace === undefined && path !== 'bootstrap' && !vault) {
+    throw new Error('This request is for no workspace. Use useApi() or apiOf().')
   }
+  if (workspace !== undefined && workspace !== shown) throw new WorkspaceGone(false)
   const all = {...(body !== undefined && {'Content-Type':'application/json'}),...(workspace !== undefined && {'X-Solum-Workspace':workspace}),...headers}
   const response = await fetch(base+'/api/'+path, {
     method, signal, cache:'no-store', ...(Object.keys(all).length>0 && {headers:all}), ...(body !== undefined && {body:JSON.stringify(body)})
@@ -175,6 +177,18 @@ async function fileAddress(path:string, signal?:AbortSignal):Promise<string> {
   if (!response.ok) throw Object.assign(new Error(problem?.error || 'Request failed ('+response.status+').'),{status:response.status,text:problem?.text})
   return base+'/api/'+path+'?'+new URLSearchParams({workspace})
 }
+/** The encrypted local vault (#16). */
+export interface VaultStatus {
+  enabled: boolean
+  locked: boolean
+  databaseSealed: boolean
+  sealOnStop: boolean
+  cipher: 'AES-256-GCM'
+  kdf: 'scrypt'
+  attachments: {encrypted:number; plain:number}
+  createdAt?: string
+}
+
 const post = <T = unknown>(path:string, body:unknown={}) => request<T>(path,'POST',body)
 const id = encodeURIComponent
 
@@ -212,6 +226,13 @@ export const api = {
   cancelRestore: (restore:string) => request<{restore:null}>('backups/restore/'+id(restore),'DELETE'),
   doctor: (signal?:AbortSignal) => request<{report:DoctorReport}>('doctor','GET',undefined,signal,ASKED),
   notices: () => request<NoticeList>('notices'),
+  vault: () => request<VaultStatus>('vault'),
+  enableVault: (passphrase:string) => post<VaultStatus>('vault/enable',{passphrase}),
+  unlockVault: (passphrase:string) => post<VaultStatus>('vault/unlock',{passphrase}),
+  lockVault: () => post<VaultStatus>('vault/lock'),
+  disableVault: (passphrase:string) => post<VaultStatus>('vault/disable',{passphrase}),
+  changeVaultPassphrase: (current:string, next:string) => post<VaultStatus>('vault/passphrase',{current,next}),
+  setVaultSealOnStop: (sealOnStop:boolean) => request<VaultStatus>('vault','PATCH',{sealOnStop}),
   seeNotices: (ids:string[]) => post<NoticeList>('notices/seen',{ids}),
   usage: (signal?: AbortSignal) => request<UsageReport>('usage', 'GET', undefined, signal),
   signIn: (model: string) => request<SignInCheck>('models/'+id(model)+'/sign-in','GET',undefined,undefined,ASKED),

@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { access, constants, stat } from "node:fs/promises";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
@@ -39,6 +40,10 @@ async function database(workspace: string, checks: DoctorCheck[]): Promise<Confi
   try {
     if (!(await stat(dbPath)).isFile()) throw new Error("Not a file");
   } catch (error) {
+    if (missing(error) && existsSync(join(workspace, "vault", "solum.db.enc"))) {
+      checks.push(row("database", "pass", "Database is sealed by the encrypted vault. Unlock Solum with the vault passphrase to open it."));
+      return freshConfig();
+    }
     if (missing(error)) { checks.push(row("database", "warn", "Database not initialized. Start Solum once to create it.")); return freshConfig(); }
     checks.push(row("database", "fail", "Cannot access the database file. Check the workspace location and permissions.")); return null;
   }

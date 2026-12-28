@@ -17,6 +17,7 @@ import { LINKS_SCHEMA } from "./recordLinks.js";
 import { RECORDINGS_SCHEMA } from "../meetings/recordings.js";
 import { NEWEST_CAPTURES, TIMELINE_SCHEMA } from "../timeline/captureWindow.js";
 import { noteBookmark, noteEdit, TRASH_SCHEMA } from "./recordTrash.js";
+import { vaultFor } from "../security/vault.js";
 
 export interface OneDbOptions {
   /** Holds the database and the uploads directory. Created when missing. */
@@ -589,7 +590,7 @@ export class OneDb {
     const absolutePath = join(this.workspaceDir, meta.relativePath);
     mkdirSync(dirname(absolutePath), { recursive: true });
     try {
-      writeFileSync(absolutePath, input.bytes, { flag: "wx", mode: 0o600 });
+      writeFileSync(absolutePath, vaultFor(this.workspaceDir).protectFile(input.bytes), { flag: "wx", mode: 0o600 });
     } catch (error) {
       this.dropFile(meta);
       throw error;
