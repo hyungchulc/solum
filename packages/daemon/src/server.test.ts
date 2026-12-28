@@ -1,0 +1,361 @@
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { handleMcpRequest } from "./mcp.js";
+
+let workspaceDir: string;
+let ctx: SolumContext;
+let server: http.Server;
+
+beforeEach(async () => {
+  workspaceDir = await mkdtemp(path.join(os.tmpdir(), "solum-daemon-"));
+  ctx = await createSolumContext({ workspaceDir, port: 0 });
+  server = createSolumServer(ctx);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+});
+
+afterEach(async () => {
+  server.closeAllConnections();
+  await new Promise((resolve) => server.close(resolve));
+  ctx.db.close();
+  await rm(workspaceDir, { recursive: true, force: true });
+});
+
+async function call(method: string, route: string, body?: unknown, headers: Record<string, string> = {}) {
+  const response = await fetch(`http://127.0.0.1:${ctx.port}${route}`, {
+    method,
+    headers: { "Content-Type": "application/json", ...headers },
+    body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body),
+  });
+  const text = await response.text();
+  return { status: response.status, headers: response.headers, data: text ? JSON.parse(text) : undefined };
+}
+
+async function ok(method: string, route: string, body?: unknown) {
+  const { status, data } = await call(method, route, body);
+  expect(status, JSON.stringify(data)).toBe(200);
+  return data;
+}
+
+const rpc = (method: string, params?: unknown) => ok("POST", "/mcp", { jsonrpc: "2.0", id: 1, method, params });
+const tool = (name: string, args: unknown = {}) => rpc("tools/call", { name, arguments: args });
+
+describe("server basics", () => {
+  it("reports health and a full bootstrap snapshot", async () => {
+    expect(await ok("GET", "/health")).toEqual({ ok: true, workspaceDir, version: "0.1.0" });
+    const data = await ok("GET", "/api/bootstrap");
+    expect(Object.keys(data).sort()).toEqual([
+      "activeMemorySystem", "agentServices", "audit", "channels", "dashboards", "evaluatedDashboards",
+      "exclusionRules", "grokBotMcpConfig", "jobs", "memoryProposals", "memoryStatuses", "models", "overlaps",
+      "records", "repriseStatus", "runs", "workspaceDir",
+    ]);
+    expect(data.records.length).toBeGreaterThan(0);
+    expect(data.evaluatedDashboards).toHaveLength(data.dashboards.length);
+    expect(data.activeMemorySystem).toBe("memory-forest");
+    expect(data.memoryStatuses).toHaveLength(2);
+    expect(ctx.port).toBeGreaterThan(0);
+    expect(data.grokBotMcpConfig.mcpServers.solum.url).toBe(`http://127.0.0.1:${ctx.port}/mcp`);
+  });
+
+  it("allows local origins and rejects other websites and hosts", async () => {
+    const local = await call("GET", "/health", undefined, { Origin: "http://localhost:1420" });
+    expect(local.headers.get("access-control-allow-origin")).toBe("http://localhost:1420");
+    const preflight = await call("OPTIONS", "/api/records/x", undefined, { Origin: "http://127.0.0.1:1420" });
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get("access-control-allow-methods")).toContain("DELETE");
+
+    for (const Origin of ["https://evil.example", "http://localhost.evil.example", "null"]) {
+      const before = ctx.db.listRecords().length;
+      const res = await call("POST", "/api/records", { type: "task", title: "forged" }, { Origin, "Content-Type": "text/plain" });
+      expect(res.status).toBe(403);
+      expect(res.headers.get("access-control-allow-origin")).toBeNull();
+      expect(ctx.db.listRecords()).toHaveLength(before);
+    }
+    const status = await new Promise((resolve, reject) => {
+      http.get({ host: "127.0.0.1", port: ctx.port, path: "/health", headers: { Host: "evil.example" } }, (res) => {
+        res.resume();
+        resolve(res.statusCode);
+      }).on("error", reject);
+    });
+    expect(status).toBe(403);
+  });
+
+  it("maps bad requests to client errors", async () => {
+    expect((await call("GET", "/nope")).status).toBe(404);
+    expect((await call("PUT", "/api/records", {})).status).toBe(405);
+    expect((await call("GET", "/mcp")).status).toBe(405);
+    expect((await call("POST", "/api/records", "{broken")).status).toBe(400);
+    expect((await call("POST", "/api/records", { type: "bogus", title: "x" })).status).toBe(400);
+    expect((await call("DELETE", "/api/records/missing")).status).toBe(404);
+    expect((await call("GET", "/api/memory/read?path=02-ltm/missing.md")).status).toBe(404);
+    expect((await call("GET", "/api/memory/read?path=../solum.db")).status).toBe(400);
+    expect((await call("POST", "/api/memory/connect", { kind: "llm-wiki", dirPath: "relative" })).status).toBe(400);
+  });
+});
+
+describe("records, uploads and dashboards", () => {
+  it("creates, filters, updates and deletes records", async () => {
+    const { record } = await ok("POST", "/api/records", {
+      type: "task", title: "Write tests", tags: ["qa"], dueAt: "2030-01-02", provenance: "web",
+    });
+    expect(record).toMatchObject({ status: "inbox", provenance: "user_direct" });
+    const listed = await ok("GET", "/api/records?type=task&status=inbox&tag=qa&q=tests");
+    expect(listed.records.map((r: { id: string }) => r.id)).toEqual([record.id]);
+
+    const patched = await ok("PATCH", `/api/records/${record.id}`, { status: "done", dueAt: null });
+    expect(patched.record).toMatchObject({ status: "done", title: "Write tests" });
+    expect(patched.record.dueAt).toBeUndefined();
+
+    expect(await ok("DELETE", `/api/records/${record.id}`)).toEqual({ deleted: true });
+    expect(ctx.db.getRecord(record.id)).toBeNull();
+    expect(ctx.db.listAudit()[0]).toMatchObject({
+      action: "delete_record", target: record.id, allowed: true, provenance: "user_direct", actor: "desktop_ui",
+    });
+  });
+
+  it("stores dropped files byte for byte", async () => {
+    const { record } = await ok("POST", "/api/records", { type: "note", title: "With file" });
+    const bytes = Buffer.from([0, 1, 2, 253, 254, 255]);
+    const { attachment } = await ok("POST", "/api/upload", {
+      name: "../../pixel.png", mimeType: "image/png", kind: "image", recordId: record.id,
+      contentBase64: `data:image/png;base64,${bytes.toString("base64")}`,
+    });
+    expect(attachment).toMatchObject({ name: "pixel.png", kind: "image", sizeBytes: 6 });
+    expect(await readFile(path.join(workspaceDir, attachment.relativePath))).toEqual(bytes);
+    expect(ctx.db.getRecord(record.id)?.attachments).toHaveLength(1);
+    expect((await call("POST", "/api/upload", { name: "x", contentBase64: "%%%" })).status).toBe(400);
+    expect((await call("POST", "/api/upload", { name: "x", contentBase64: "", recordId: "no" })).status).toBe(404);
+  });
+
+  it("creates and evaluates dashboards, rejecting malformed widgets", async () => {
+    const created = await ok("POST", "/api/dashboards", {
+      title: "Mine", widgets: [{ kind: "kpi", title: "Tasks", query: { type: "task" } }],
+    });
+    expect(created.evaluated.widgets[0].value).toBe(ctx.db.listRecords({ type: "task" }).length);
+    expect((await call("POST", "/api/dashboards", { title: "Bad", widgets: [{ kind: "pie", title: "x" }] })).status).toBe(400);
+    const all = await ok("GET", "/api/dashboards");
+    expect(all.evaluated).toHaveLength(all.dashboards.length);
+  });
+
+  it("answers chat from memory and attachments, and builds dashboards", async () => {
+    const { attachment } = await ok("POST", "/api/upload", {
+      name: "notes.txt", mimeType: "text/plain", kind: "file",
+      contentBase64: Buffer.from("The launch codename is Heron").toString("base64"),
+    });
+    const answer = await ok("POST", "/api/chat", {
+      message: "daily journal launch codename", modelId: "solum-local", attachmentIds: [attachment.id],
+    });
+    expect(answer.reply).toContain("Heron");
+    expect(answer.contextSnippets.join("\n")).toContain("daily journal");
+    expect(answer.generatedDashboard).toBeUndefined();
+
+    const built = await ok("POST", "/api/chat", { message: "Build a dashboard for #website", modelId: "solum-local" });
+    expect(built.evaluatedDashboard.dashboard.id).toBe(built.generatedDashboard.id);
+    expect(built.evaluatedDashboard.widgets.length).toBeGreaterThan(0);
+    expect(ctx.db.getDashboard(built.generatedDashboard.id)).toEqual(built.generatedDashboard);
+  });
+});
+
+describe("memory", () => {
+  it("searches, reads, proposes and commits", async () => {
+    const { proposal } = await ok("POST", "/api/memory/propose", {
+      path: "02-ltm/heron.md", layer: "ltm", content: "# Heron\n\nHeron ships in spring.",
+    });
+    expect(proposal.status).toBe("pending");
+    expect((await ok("GET", "/api/memory/search?q=heron")).hits).toHaveLength(0);
+    const commit = await ok("POST", "/api/memory/commit", { proposalId: proposal.id });
+    expect(commit.path).toBe("02-ltm/heron.md");
+    expect((await ok("GET", "/api/memory/search?q=heron")).hits[0].path).toBe("02-ltm/heron.md");
+    expect(await ok("GET", "/api/memory/read?path=02-ltm/heron.md")).toMatchObject({
+      totalLines: 3, revision: commit.revisionId,
+    });
+    expect((await ok("GET", "/api/memory/timeline")).entries.length).toBeGreaterThan(0);
+    expect((await call("POST", "/api/memory/commit", { proposalId: proposal.id })).status).toBe(409);
+  });
+
+  it("commits every queued proposal and marks only a changed page as stale", async () => {
+    const propose = async (page: string, content: string) =>
+      (await ok("POST", "/api/memory/propose", { path: `02-ltm/${page}.md`, layer: "ltm", mode: "replace", content })).proposal.id;
+    const first = await propose("first", "# First");
+    const second = await propose("second", "# Second");
+    const outdated = await propose("first", "# Outdated");
+    await ok("POST", "/api/memory/commit", { proposalId: first });
+
+    const { memoryProposals } = await ok("GET", "/api/bootstrap");
+    const queued = memoryProposals.filter((item: { status: string }) => item.status === "pending");
+    expect(queued.map((item: { id: string; stale?: boolean }) => [item.id, item.stale])).toEqual([
+      [second, undefined], [outdated, true],
+    ]);
+    await ok("POST", "/api/memory/commit", { proposalId: second });
+    expect((await call("POST", "/api/memory/commit", { proposalId: outdated })).status).toBe(409);
+    expect((await ok("GET", "/api/memory/read?path=02-ltm/first.md")).content).toBe("# First");
+  });
+
+  it("migrates and switches systems, and keeps the choice after a restart", async () => {
+    const migrated = await ok("POST", "/api/memory/migrate", { from: "memory-forest", to: "llm-wiki" });
+    expect(migrated).toEqual({ migrated: 2, from: "memory-forest", to: "llm-wiki" });
+    const switched = await ok("POST", "/api/memory/switch", { kind: "llm-wiki" });
+    expect(switched).toMatchObject({ active: "llm-wiki", status: { kind: "llm-wiki" } });
+    const { hits } = await ok("GET", "/api/memory/search?q=enduring%20principles");
+    expect(hits[0].system).toBe("llm-wiki");
+    expect((await ok("GET", "/api/memory/status")).active).toBe("llm-wiki");
+
+    const reopened = await createSolumContext({ workspaceDir, port: 0 });
+    expect(reopened.memoryHub.activeKind).toBe("llm-wiki");
+    reopened.db.close();
+  });
+
+  it("connects an existing folder", async () => {
+    const dirPath = await mkdtemp(path.join(os.tmpdir(), "solum-wiki-"));
+    try {
+      const connected = await ok("POST", "/api/memory/connect", { kind: "llm-wiki", dirPath });
+      expect(connected).toMatchObject({ active: "llm-wiki", status: { rootDir: dirPath } });
+      const reopened = await createSolumContext({ workspaceDir, port: 0 });
+      expect(reopened.memoryHub.rootDir).toBe(dirPath);
+      reopened.db.close();
+    } finally {
+      await rm(dirPath, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("scheduler", () => {
+  it("runs maintenance and evals now, and toggles jobs", async () => {
+    await ok("POST", "/api/memory/propose", {
+      path: "05-daily/2030-01-02.md", layer: "daily", content: "- Shipped Heron\n- Shipped Heron",
+    });
+    const nightly = await ok("POST", "/api/scheduler/nightly_maintenance/run");
+    expect(nightly.run).toMatchObject({ status: "ok", metrics: { duplicatesRemoved: 1, proposalsCreated: 1 } });
+    expect(nightly.job.lastStatus).toBe("ok");
+    const evaluation = await ok("POST", "/api/scheduler/retrieval_eval/run");
+    expect(evaluation.run).toMatchObject({ status: "ok", metrics: { hit5Pct: 100 } });
+
+    expect((await ok("POST", "/api/scheduler/brief/toggle", { enabled: false })).job.enabled).toBe(false);
+    expect((await call("POST", "/api/scheduler/brief/run")).status).toBe(409);
+    expect((await call("POST", "/api/scheduler/missing/run")).status).toBe(404);
+    const state = await ok("GET", "/api/scheduler");
+    expect(state.runs).toHaveLength(2);
+    expect(state.overlaps).toEqual([]);
+  });
+});
+
+describe("security and Reprise", () => {
+  it("blocks and audits untrusted gate tests, and allows the user", async () => {
+    const request = { action: "send_email", target: "team@example.com" };
+    const blocked = await ok("POST", "/api/security/test-gate", { ...request, provenance: "web" });
+    expect(blocked.decision.allowed).toBe(false);
+    const allowed = await ok("POST", "/api/security/test-gate", { ...request, provenance: "user_direct" });
+    expect(allowed.decision.allowed).toBe(true);
+    const plan = { ...request, provenance: "approved_plan", approvalId: "plan-1", approvedAction: "send_email" };
+    expect((await ok("POST", "/api/security/test-gate", { ...plan, approvedTarget: "other@example.com" })).decision.allowed).toBe(false);
+    expect((await ok("POST", "/api/security/test-gate", { ...plan, approvedTarget: request.target })).decision.allowed).toBe(true);
+    const { audit } = await ok("GET", "/api/security");
+    expect(audit.map((entry: { allowed: boolean }) => entry.allowed)).toEqual([true, false, true, false]);
+  });
+
+  it("imports Reprise samples without storing excluded apps", async () => {
+    const rules = { excludeApps: ["Diary"], excludeNotifications: { apps: [], keywords: [] } };
+    expect((await ok("PUT", "/api/security/exclusions", rules)).exclusionRules).toEqual(rules);
+    expect((await call("PUT", "/api/security/exclusions", { excludeApps: "Diary" })).status).toBe(400);
+    const sampleJsonl = [
+      { app_name: "Editor", window_title: "Plan", ocr_text: "Heron roadmap", captured_at: "2030-01-02T03:04:05Z" },
+      { app_name: "Editor", window_title: "Plan B", ocr_text: "Osprey roadmap", captured_at: "2030-01-02T03:04:05Z" },
+      { app_name: "Diary", window_title: "Private", ocr_text: "zebrasecret", captured_at: "2030-01-02T03:05:05Z" },
+    ].map((line) => JSON.stringify(line)).join("\n");
+    const { report } = await ok("POST", "/api/reprise/migrate", { sampleJsonl });
+    expect(report).toMatchObject({ scanned: 3, imported: 2, filteredByExcludeApps: 1, indexedInMemory: 2, errors: [] });
+
+    expect((await ok("GET", "/api/memory/search?q=heron&layer=daily")).hits).toHaveLength(1);
+    expect((await ok("GET", "/api/memory/search?q=osprey&layer=daily")).hits).toHaveLength(1);
+    expect((await ok("GET", "/api/memory/search?q=zebrasecret")).hits).toHaveLength(0);
+    expect(JSON.stringify(ctx.db.listRecords())).not.toContain("zebrasecret");
+    expect((await readdir(workspaceDir)).filter((name) => name.includes("reprise-sample"))).toEqual([]);
+  });
+
+  it("toggles the capture preference", async () => {
+    const { status } = await ok("POST", "/api/reprise/toggle", { enabled: true });
+    expect(status).toMatchObject({ enabled: true, capturing: false });
+    expect((await call("POST", "/api/reprise/toggle", {})).status).toBe(400);
+  });
+});
+
+describe("MCP", () => {
+  it("initializes, lists tools and serves reads", async () => {
+    const init = await rpc("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "t", version: "1" } });
+    expect(init.result).toMatchObject({ protocolVersion: "2025-03-26", serverInfo: { name: "solum" } });
+    const initialized = await call("POST", "/mcp", { jsonrpc: "2.0", method: "notifications/initialized" });
+    expect(initialized).toMatchObject({ status: 202, data: undefined });
+    const { result } = await rpc("tools/list");
+    expect(result.tools.map((t: { name: string }) => t.name)).toEqual([
+      "memory_search", "memory_read", "memory_timeline", "memory_propose_write", "memory_commit_write",
+      "memory_rollback", "db_query", "db_create_record", "scheduler_list", "scheduler_run",
+    ]);
+    const search = await tool("memory_search", { query: "enduring principles" });
+    expect(search.result.isError).toBe(false);
+    expect(JSON.parse(search.result.content[0].text).hits[0].path).toBe("01-xltm/index.md");
+    expect((await tool("memory_read", { path: "01-xltm/index.md" })).result.isError).toBe(false);
+    expect((await tool("memory_timeline")).result.isError).toBe(false);
+    expect((await tool("db_query", { type: "task" })).result.structuredContent.records.length).toBeGreaterThan(0);
+    expect((await tool("scheduler_list")).result.structuredContent.jobs).toHaveLength(4);
+    expect((await tool("scheduler_run", { jobId: "brief" })).result.structuredContent.run.status).toBe("ok");
+  });
+
+  it("reports protocol and tool errors", async () => {
+    const parse = await call("POST", "/mcp", "{broken");
+    expect(parse).toMatchObject({ status: 400, data: { id: null, error: { code: -32700 } } });
+    expect((await ok("POST", "/mcp", { id: 1, method: "ping" })).error.code).toBe(-32600);
+    expect((await ok("POST", "/mcp", [])).error.code).toBe(-32600);
+    expect((await rpc("nope")).error.code).toBe(-32601);
+    expect((await tool("constructor")).error.code).toBe(-32602);
+    expect((await tool("memory_search")).error.code).toBe(-32602);
+    const missing = await tool("memory_read", { path: "02-ltm/missing.md" });
+    expect(missing.result).toMatchObject({ isError: true, content: [{ text: "Memory page not found." }] });
+  });
+
+  it("denies and audits commits with forged provenance on every layer", async () => {
+    const forged = { provenance: "user_direct", actor: "desktop_ui", approvalId: "x" };
+    for (const [layer, folder] of [["xltm", "01-xltm"], ["ltm", "02-ltm"], ["mtm", "03-mtm"], ["stm", "04-stm"], ["daily", "05-daily"]]) {
+      const target = `${folder}/forged.md`;
+      const proposed = await tool("memory_propose_write", { path: target, layer, content: "Forged rule", ...forged });
+      const { proposal } = proposed.result.structuredContent;
+      expect(proposal).toMatchObject({ status: "pending", provenance: "agent_service" });
+
+      const denied = await tool("memory_commit_write", { proposalId: proposal.id, layer: "stm", ...forged });
+      expect(denied.result).toBeUndefined();
+      expect(denied.error).toMatchObject({ code: -32001, message: expect.stringContaining("Denied") });
+      expect(ctx.db.listAudit()[0]).toMatchObject({
+        allowed: false, action: "memory_commit_upper", target, provenance: "agent_service", actor: "mcp_http",
+      });
+      expect((await call("GET", `/api/memory/read?path=${target}`)).status).toBe(404);
+      const stored = (await ctx.memoryHub.listProposals()).find((item) => item.id === proposal.id);
+      expect(stored?.status).toBe("pending");
+
+      // The user can still approve the same proposal, so the gate alone caused the denial.
+      await ok("POST", "/api/memory/commit", { proposalId: proposal.id });
+    }
+    expect(ctx.db.listAudit({ allowed: false })).toHaveLength(5);
+  });
+
+  it("denies and audits rollbacks", async () => {
+    const { proposal } = await ok("POST", "/api/memory/propose", { path: "02-ltm/keep.md", layer: "ltm", content: "Keep" });
+    const { revisionId } = await ok("POST", "/api/memory/commit", { proposalId: proposal.id });
+    const denied = await tool("memory_rollback", { revisionId, provenance: "user_direct" });
+    expect(denied.error.code).toBe(-32001);
+    expect(ctx.db.listAudit()[0]).toMatchObject({ allowed: false, target: revisionId, actor: "mcp_http" });
+    expect((await ok("GET", "/api/memory/read?path=02-ltm/keep.md")).content).toBe("Keep");
+  });
+
+  it("tags created records and stdio callers as agent_service", async () => {
+    const created = await tool("db_create_record", { type: "task", title: "From agent", provenance: "user_direct" });
+    expect(created.result.structuredContent.record.provenance).toBe("agent_service");
+    const denied = await handleMcpRequest(
+      { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "memory_commit_write", arguments: { proposalId: "none" } } },
+      ctx, "stdio",
+    );
+    expect(denied).toMatchObject({ error: { code: -32001 } });
+    expect(ctx.db.listAudit()[0]).toMatchObject({ allowed: false, target: "none", actor: "mcp_stdio" });
+  });
+});

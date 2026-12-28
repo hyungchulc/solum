@@ -1,0 +1,322 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { MemoryAdapter, MemoryLayer, MemorySystemKind, ProvenanceTag } from "../types.js";
+import { LlmWikiAdapter } from "./llmWiki.js";
+import { MemoryForestAdapter } from "./memoryForest.js";
+import { MemoryHub } from "./memoryHub.js";
+
+let dir: string;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "solum-memory-"));
+});
+
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true });
+});
+
+type Target = Pick<MemoryAdapter, "status" | "proposeWrite">;
+
+async function propose(target: Target, path: string, layer: MemoryLayer, content: string,
+  options: { provenance?: ProvenanceTag; mode?: "append" | "replace" } = {}) {
+  return target.proposeWrite({
+    path, layer, content, mode: options.mode, provenance: options.provenance ?? "user_direct",
+    baseRevision: (await target.status()).currentRevision, authorModel: "test-model", evidenceRefs: [],
+  });
+}
+
+describe("MemoryForestAdapter", () => {
+  let root: string;
+  let forest: MemoryForestAdapter;
+
+  beforeEach(async () => {
+    root = join(dir, "forest");
+    forest = new MemoryForestAdapter(root);
+    await forest.init();
+  });
+
+  const file = (path: string) => join(root, path);
+
+  it("creates and seeds every layer once", async () => {
+    for (const folder of ["01-xltm", "02-ltm", "03-mtm", "04-stm", "05-daily"]) {
+      expect(existsSync(file(folder))).toBe(true);
+    }
+    const initial = await forest.status();
+    expect(initial).toEqual({
+      kind: "memory-forest", rootDir: root, fileCount: 2, pendingProposals: 0, currentRevision: "0",
+    });
+
+    writeFileSync(file("01-xltm/index.md"), "# Mine\n");
+    await forest.init();
+    expect(await forest.status()).toEqual(initial);
+    expect(readFileSync(file("01-xltm/index.md"), "utf8")).toBe("# Mine\n");
+  });
+
+  it("requires initialization", async () => {
+    await expect(new MemoryForestAdapter(join(dir, "new")).status()).rejects.toThrow("not initialized");
+  });
+
+  it("searches with line numbers, ranking, layer filters and limits", async () => {
+    await propose(forest, "04-stm/alpha.md", "stm", "# Alpha\n\nzebrafish and quokka sighting\n");
+    await propose(forest, "05-daily/2001-01-01.md", "daily", "# Day\n\nzebrafish only\n");
+
+    const hits = await forest.search("Zebrafish quokka");
+    expect(hits.map(hit => hit.path)).toEqual(["04-stm/alpha.md", "05-daily/2001-01-01.md"]);
+    expect(hits[0]).toMatchObject({
+      title: "Alpha", layer: "stm", line: 3, excerpt: "zebrafish and quokka sighting", system: "memory-forest",
+    });
+    expect(hits[0].score).toBeGreaterThan(hits[1].score);
+    expect((await forest.search("zebrafish", { layer: "daily" })).map(hit => hit.path))
+      .toEqual(["05-daily/2001-01-01.md"]);
+    expect(await forest.search("zebrafish", { limit: 1 })).toHaveLength(1);
+    expect(await forest.search("nonexistentword")).toEqual([]);
+    expect(await forest.search(" !? ")).toEqual([]);
+  });
+
+  it("reads whole pages and line ranges", async () => {
+    const { revisionId } = await propose(forest, "04-stm/lines.md", "stm", "one\ntwo\nthree\nfour\n");
+    expect(await forest.read("04-stm/lines.md")).toEqual({
+      path: "04-stm/lines.md", content: "one\ntwo\nthree\nfour\n", totalLines: 4, revision: revisionId,
+    });
+    expect((await forest.read("04-stm/lines.md", 2, 3)).content).toBe("two\nthree");
+    expect((await forest.read("04-stm/lines.md", 3)).content).toBe("three\nfour");
+  });
+
+  it("rejects path traversal for reads and writes", async () => {
+    // Real files, so a missing-file error cannot satisfy the test.
+    writeFileSync(join(dir, "secret.md"), "secret");
+    for (const path of ["../secret.md", "05-daily/../../secret.md", "05-daily/./x.md", "..\\secret.md",
+      join(dir, "secret.md")]) {
+      await expect(forest.read(path), path).rejects.toThrow("Invalid relative memory path");
+      await expect(propose(forest, path, "daily", "x", { mode: "replace" }), path)
+        .rejects.toThrow("Invalid relative memory path");
+    }
+    expect(readFileSync(join(dir, "secret.md"), "utf8")).toBe("secret");
+    await expect(forest.read(".solum-meta/state.json")).rejects.toThrow("Invalid memory page path");
+  });
+
+  it("lists dated entries in order with filters", async () => {
+    await propose(forest, "05-daily/2001-02-03.md", "daily", "# Kickoff\n\nOrchard planning\n");
+    await propose(forest, "04-stm/orchard.md", "stm", "# Orchard\n\n- 2001-01-05 bought seeds\n- 2001-03-09 harvest\n");
+
+    const until = "2001-12-31";
+    const all = await forest.timeline({ until });
+    expect(all.map(entry => [entry.date, entry.path])).toEqual([
+      ["2001-01-05", "04-stm/orchard.md"],
+      ["2001-02-03", "05-daily/2001-02-03.md"],
+      ["2001-03-09", "04-stm/orchard.md"],
+    ]);
+    expect(all[0]).toMatchObject({ title: "Orchard", layer: "stm", excerpt: "- 2001-01-05 bought seeds" });
+    expect((await forest.timeline({ since: "2001-02-01", until })).map(entry => entry.date))
+      .toEqual(["2001-02-03", "2001-03-09"]);
+    expect((await forest.timeline({ subject: "KICKOFF" })).map(entry => entry.date)).toEqual(["2001-02-03"]);
+    expect(await forest.timeline({ until, limit: 1 })).toEqual([all[0]]);
+  });
+
+  it.each([
+    ["daily", "05-daily/2001-01-01.md"],
+    ["stm", "04-stm/note.md"],
+  ] as const)("auto-commits user_direct writes to %s", async (layer, path) => {
+    const proposal = await propose(forest, path, layer, "first");
+    expect(proposal).toMatchObject({ status: "committed", layer, path, mode: "append", system: "memory-forest" });
+    expect(proposal.committedAt).toBeTruthy();
+    expect(await forest.status()).toMatchObject({ currentRevision: proposal.revisionId, pendingProposals: 0 });
+
+    await propose(forest, path, layer, "second");
+    expect(readFileSync(file(path), "utf8")).toBe("first\nsecond");
+  });
+
+  it.each([
+    ["ltm", "02-ltm/fact.md", "user_direct"],
+    ["xltm", "01-xltm/principle.md", "user_direct"],
+    ["stm", "04-stm/clip.md", "web"],
+  ] as const)("keeps %s writes to %s from %s pending", async (layer, path, provenance) => {
+    const proposal = await propose(forest, path, layer, "content", { provenance });
+    expect(proposal.status).toBe("pending");
+    expect(proposal.revisionId).toBeUndefined();
+    expect(existsSync(file(path))).toBe(false);
+    expect(await forest.status()).toMatchObject({ pendingProposals: 1, currentRevision: "0" });
+    expect(await forest.listProposals()).toEqual([proposal]);
+  });
+
+  it("rejects stale revisions and mismatched layers", async () => {
+    const pending = await propose(forest, "02-ltm/fact.md", "ltm", "fact");
+    await propose(forest, "04-stm/note.md", "stm", "note");
+    await expect(forest.proposeWrite({ ...pending, baseRevision: "0" })).rejects.toThrow("Stale baseRevision");
+    await expect(propose(forest, "01-xltm/fact.md", "stm", "fact")).rejects.toThrow("do not match");
+  });
+
+  it.each([
+    ["ltm", "02-ltm/fact.md"],
+    ["xltm", "01-xltm/principle.md"],
+  ] as const)("denies untrusted %s commits, then accepts user_direct", async (layer, path) => {
+    const { id } = await propose(forest, path, layer, "durable fact");
+    for (const tag of ["web", "tool_output", "agent_service"] as const) {
+      await expect(forest.commitWrite(id, "agent", tag)).rejects.toThrow("untrusted data");
+    }
+    expect((await forest.listProposals())[0].status).toBe("pending");
+    expect(existsSync(file(path))).toBe(false);
+
+    const result = await forest.commitWrite(id, "owner", "user_direct");
+    expect(result.path).toBe(path);
+    expect(readFileSync(file(path), "utf8")).toBe("durable fact");
+    expect((await forest.listProposals())[0]).toMatchObject({ status: "committed", revisionId: result.revisionId });
+    expect(await forest.status()).toMatchObject({ pendingProposals: 0, currentRevision: result.revisionId });
+    await expect(forest.commitWrite(id, "owner", "user_direct")).rejects.toThrow("No pending proposal");
+  });
+
+  it("rolls back replaced and newly created pages", async () => {
+    const path = "04-stm/note.md";
+    const created = await propose(forest, path, "stm", "original");
+    const replaced = await propose(forest, path, "stm", "changed", { mode: "replace" });
+
+    await expect(forest.rollback(created.revisionId!, "owner", "user_direct")).rejects.toThrow("Page changed");
+    const { restoredRevision } = await forest.rollback(replaced.revisionId!, "owner", "user_direct");
+    expect(readFileSync(file(path), "utf8")).toBe("original");
+    expect((await forest.status()).currentRevision).toBe(restoredRevision);
+    expect(restoredRevision).not.toBe(created.revisionId);
+
+    await forest.rollback(created.revisionId!, "owner", "user_direct");
+    expect(existsSync(file(path))).toBe(false);
+  });
+
+  it("only rolls back known revisions for user_direct", async () => {
+    const path = "04-stm/note.md";
+    const { revisionId } = await propose(forest, path, "stm", "original");
+    for (const tag of ["web", "approved_plan"] as const) {
+      await expect(forest.rollback(revisionId!, "agent", tag)).rejects.toThrow("requires user_direct");
+    }
+    await expect(forest.rollback("../state", "owner", "user_direct")).rejects.toThrow("Invalid revision id");
+    await expect(forest.rollback("00000000-0000-0000-0000-000000000000", "owner", "user_direct"))
+      .rejects.toThrow("Unknown revision");
+    expect(readFileSync(file(path), "utf8")).toBe("original");
+  });
+});
+
+describe("LlmWikiAdapter", () => {
+  let root: string;
+  let wiki: LlmWikiAdapter;
+
+  beforeEach(async () => {
+    root = join(dir, "wiki");
+    wiki = new LlmWikiAdapter(root);
+    await wiki.init();
+  });
+
+  const text = (path: string) => readFileSync(join(root, path), "utf8");
+
+  it("creates folders, index and log", async () => {
+    expect(existsSync(join(root, "entities"))).toBe(true);
+    expect(existsSync(join(root, "topics"))).toBe(true);
+    expect(text("index.md")).toContain("# LLM Wiki");
+    expect(text("log.md")).toBe("# Wiki log\n");
+    expect(await wiki.status()).toMatchObject({ kind: "llm-wiki", fileCount: 2, currentRevision: "0" });
+  });
+
+  it("updates index.md and log.md on commit and rollback", async () => {
+    const path = "entities/ada.md";
+    const link = "- [Ada Lovelace](entities/ada.md)";
+    const proposal = await propose(wiki, path, "wiki", "# Ada Lovelace\n\nWrote about looms.\n");
+    expect(proposal.status).toBe("pending");
+    expect(text("index.md")).not.toContain(link);
+    expect(text("log.md")).not.toContain(path);
+
+    const { revisionId } = await wiki.commitWrite(proposal.id, "owner", "user_direct");
+    expect(text("index.md")).toContain(link);
+    expect(text("log.md")).toContain("Committed " + path);
+
+    const topic = await propose(wiki, "topics/looms.md", "wiki", "# Looms\n");
+    await wiki.commitWrite(topic.id, "owner", "user_direct");
+    expect(text("index.md").split(link)).toHaveLength(2);
+    expect(text("index.md")).toContain("- [Looms](topics/looms.md)");
+
+    await wiki.rollback(revisionId, "owner", "user_direct");
+    expect(text("index.md")).not.toContain(link);
+    expect(text("log.md")).toContain("Restored " + path);
+  });
+
+  it("finds wiki pages by body text", async () => {
+    const { id } = await propose(wiki, "topics/looms.md", "wiki", "# Looms\n\nJacquard punchcards\n");
+    expect(await wiki.search("punchcards")).toEqual([]);
+    await wiki.commitWrite(id, "owner", "user_direct");
+    const hits = await wiki.search("punchcards");
+    expect(hits).toHaveLength(1);
+    expect(hits[0]).toMatchObject({
+      path: "topics/looms.md", title: "Looms", layer: "wiki", line: 3,
+      excerpt: "Jacquard punchcards", system: "llm-wiki",
+    });
+  });
+});
+
+describe("MemoryHub", () => {
+  let hub: MemoryHub;
+
+  beforeEach(async () => {
+    hub = new MemoryHub(join(dir, "workspace"));
+    await hub.init();
+  });
+
+  it("switches the system that receives calls", async () => {
+    expect(hub.activeKind).toBe("memory-forest");
+    await propose(hub, "04-stm/note.md", "stm", "zebrafish");
+    expect(await hub.search("zebrafish")).toHaveLength(1);
+
+    expect(await hub.switchSystem("llm-wiki")).toMatchObject({ kind: "llm-wiki" });
+    expect(hub.activeKind).toBe("llm-wiki");
+    expect(hub.rootDir).toBe(join(dir, "workspace", "llm-wiki"));
+    expect(await hub.search("zebrafish")).toEqual([]);
+
+    expect(() => hub.switchSystem("other" as MemorySystemKind)).toThrow("Unknown memory system");
+    expect(hub.activeKind).toBe("llm-wiki");
+    await hub.switchSystem("memory-forest");
+    expect(await hub.search("zebrafish")).toHaveLength(1);
+  });
+
+  it("connects an existing folder without reseeding it", async () => {
+    const root = join(dir, "existing");
+    mkdirSync(join(root, "02-ltm"), { recursive: true });
+    writeFileSync(join(root, "02-ltm/fact.md"), "# Fact\n\nzebrafish\n");
+    await hub.switchSystem("llm-wiki");
+
+    expect(await hub.connectExisting("memory-forest", root)).toMatchObject({
+      kind: "memory-forest", rootDir: root, fileCount: 1,
+    });
+    expect(hub.activeKind).toBe("memory-forest");
+    expect(hub.rootDir).toBe(root);
+    expect((await hub.search("zebrafish")).map(hit => hit.path)).toEqual(["02-ltm/fact.md"]);
+    expect(readFileSync(join(root, "02-ltm/fact.md"), "utf8")).toBe("# Fact\n\nzebrafish\n");
+  });
+
+  it("migrates forest entries to a searchable wiki", async () => {
+    const pages = [
+      { path: "02-ltm/fact.md", layer: "ltm", title: "Fact", content: "# Fact\n\nzebrafish\n" },
+      { path: "05-daily/2001-01-01.md", layer: "daily", title: "Day", content: "# Day\n\nquokka\n" },
+    ] as const;
+    await hub.importEntries(pages.map(page => ({ ...page, updatedAt: "2001-01-01T00:00:00.000Z" })), "test");
+    const source = await hub.exportEntries();
+
+    // Both pages plus the two seeded ones.
+    expect(await hub.migrate("memory-forest", "llm-wiki", "owner"))
+      .toEqual({ migrated: 4, from: "memory-forest", to: "llm-wiki" });
+    expect(hub.activeKind).toBe("memory-forest");
+    expect(await hub.exportEntries()).toEqual(source);
+
+    await hub.switchSystem("llm-wiki");
+    for (const [page, word] of [[pages[0], "zebrafish"], [pages[1], "quokka"]] as const) {
+      const path = "topics/" + page.path;
+      expect(await hub.search(word)).toEqual([
+        expect.objectContaining({ path, title: page.title, layer: page.layer, excerpt: word, system: "llm-wiki" }),
+      ]);
+      expect((await hub.read(path)).content).toBe(page.content);
+      expect((await hub.read("index.md")).content).toContain("(" + path + ")");
+      expect((await hub.read("log.md")).content).toContain("Imported by owner " + path);
+    }
+    expect((await hub.migrate("memory-forest", "llm-wiki", "owner")).migrated).toBe(0);
+  });
+
+  it("rejects migration to the same system", async () => {
+    await expect(hub.migrate("llm-wiki", "llm-wiki", "owner")).rejects.toThrow("different destination");
+  });
+});

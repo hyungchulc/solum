@@ -1,0 +1,122 @@
+import { useEffect, useState } from 'react'
+import { ArrowRightLeft, BookOpen, Check, FolderOpen, Search, Trees } from 'lucide-react'
+import { api, type MemorySearchHit } from '../api'
+import { errorMessage, memoryNames, stamp, useAction, type ViewProps } from './ui'
+
+function MemorySearch({name}:{name:string}) {
+  const [query,setQuery] = useState('')
+  const [hits,setHits] = useState<MemorySearchHit[]>()
+  const [error,setError] = useState('')
+  const term = query.trim()
+
+  useEffect(()=>{
+    setHits(undefined)
+    setError('')
+    if (!term) return
+    const controller = new AbortController()
+    const timer = setTimeout(async ()=>{
+      try {
+        const results = await api.search(term,controller.signal)
+        if (!controller.signal.aborted) setHits(results)
+      } catch (e) {
+        if (!controller.signal.aborted) setError(errorMessage(e))
+      }
+    },220)
+    return ()=>{ clearTimeout(timer); controller.abort() }
+  },[term])
+
+  return <section className="card space-y-3">
+    <h2>Search memory</h2>
+    <div className="relative">
+      <Search className="absolute left-3 top-2.5 text-stone-400"/>
+      <input className="field pl-10" type="search" placeholder={'Search '+name+'…'} aria-label="Search memory"
+        value={query} onChange={e=>setQuery(e.target.value)}/>
+    </div>
+    {error ? <p role="alert">{error}</p> : term && <div aria-live="polite" className="divide-y">
+      {!hits ? <p className="muted">Searching…</p> : !hits.length ? <p className="muted">No matching pages.</p> :
+        hits.map(hit=><article key={hit.path+':'+hit.line} className="py-3 space-y-1">
+          <div className="flex items-center gap-2"><strong>{hit.title}</strong><span className="chip uppercase">{hit.layer}</span></div>
+          <p>{hit.excerpt}</p><p className="muted">{hit.path} · Line {hit.line}</p>
+        </article>)}
+    </div>}
+  </section>
+}
+
+export function MemoryView({data,refresh}:ViewProps) {
+  const {activeMemorySystem:active,memoryStatuses,memoryProposals} = data
+  const current = memoryStatuses.find(s=>s.kind===active)
+  const destination = active==='memory-forest' ? 'llm-wiki' : 'memory-forest'
+  const pending = memoryProposals.filter(p=>p.status==='pending' && p.system===active)
+  const [message,setMessage] = useState('')
+  const {busy,error,run} = useAction(refresh)
+
+  return <>
+    <header className="topbar"><h1>Memory</h1></header>
+    <div className="page">
+      <section className="space-y-4">
+        <div className="grid md:grid-cols-2 gap-4">
+          {memoryStatuses.map(({kind,rootDir,fileCount,pendingProposals})=>{
+            const selected = kind===active
+            const Icon = kind==='memory-forest' ? Trees : BookOpen
+            return <article key={kind} className={'card space-y-4 '+(selected?'border-teal-600/60':'')}>
+              <div className="flex items-center gap-2 flex-wrap">
+                <Icon className="text-teal-700"/><h2>{memoryNames[kind]}</h2>
+                {selected ? <span className="chip good ml-auto"><Check/>Active</span> :
+                  <button className="btn ml-auto py-1" disabled={!!busy} onClick={()=>run(kind,async()=>{
+                    setMessage('')
+                    await api.switchMemory(kind)
+                  })}>Switch</button>}
+              </div>
+              <p>{fileCount} pages · {pendingProposals} pending</p>
+              <p className="muted font-mono break-all">{rootDir}</p>
+              <form className="flex gap-2" onSubmit={e=>{
+                e.preventDefault()
+                const form = e.currentTarget
+                const path = String(new FormData(form).get('path')).trim()
+                if (path) void run('connect',async()=>{
+                  setMessage('')
+                  await api.connect(kind,path)
+                  form.reset()
+                  setMessage('Connected '+memoryNames[kind]+'.')
+                })
+              }}>
+                <input className="field" name="path" aria-label={'Existing '+memoryNames[kind]+' folder'} required placeholder="Absolute folder path"/>
+                <button className="btn" disabled={!!busy} title="Connect and activate this folder"><FolderOpen/>Connect</button>
+              </form>
+            </article>
+          })}
+        </div>
+        <div className="flex flex-wrap gap-3 items-center justify-between">
+          <p className="muted">Migration copies pages and leaves {memoryNames[active]} active.</p>
+          <button className="btn" disabled={!!busy} onClick={()=>run('migrate',async()=>{
+            setMessage('')
+            const result = await api.migrate(active,destination)
+            setMessage('Copied '+result.migrated+' pages to '+memoryNames[result.to]+'.')
+          })}><ArrowRightLeft/>{busy==='migrate'?'Migrating…':'Migrate '+memoryNames[active]+' → '+memoryNames[destination]}</button>
+        </div>
+        {error && <p role="alert">{error}</p>}
+        {message && <p className="text-teal-800" role="status">{message}</p>}
+      </section>
+      <MemorySearch key={active+current?.rootDir+current?.currentRevision} name={memoryNames[active]}/>
+      <section className="card">
+        <h2>Proposal approval queue <span className="chip">{pending.length}</span></h2>
+        {!pending.length && <p className="muted mt-2">No changes awaiting review.</p>}
+        {pending.map(p=>{
+          const stale = !!p.stale
+          return <article key={p.id} className="mt-4 pt-4 border-t space-y-3">
+            <h3>{p.path}</h3>
+            <p className="muted">{p.mode} · {p.authorModel} · {p.provenance} · {stamp(p.createdAt)}</p>
+            <pre className="bg-stone-50 rounded-lg p-3 whitespace-pre-wrap max-h-64 overflow-auto text-xs">{p.content}</pre>
+            {!!p.evidenceRefs.length && <details className="muted"><summary>Evidence ({p.evidenceRefs.length})</summary>{p.evidenceRefs.map(ref=><p key={ref}>{ref}</p>)}</details>}
+            {stale && <p className="text-amber-800">This page has changed. Request a fresh proposal before committing.</p>}
+            <button className="btn primary" disabled={!!busy||stale} onClick={()=>run(p.id,async()=>{
+              setMessage('')
+              await api.commit(p.id)
+              setMessage('Committed '+p.path+'.')
+            })}><Check/>Approve &amp; Commit</button>
+          </article>
+        })}
+      </section>
+    </div>
+  </>
+}
