@@ -73,6 +73,26 @@ it('finds a record in the trash, and shows only the answer to the last search',a
   expect(screen.getByText('Nothing in the trash fits this search.')).toBeTruthy()
 })
 
+it('asks about the list as it was read, and lets nothing be pressed while another list is on its way',async()=>{
+  const answers:(()=>void)[]=[]
+  vi.spyOn(api,'trash').mockImplementation(()=>new Promise(resolve=>{const n=answers.length+1;answers.push(()=>resolve({items:Array.from({length:n},(_,i)=>item(n-i,'Item '+(n-i))),found:n,total:n,through:n}))}))
+  const empty=vi.spyOn(api,'emptyTrash').mockResolvedValue({removed:2,filesLeft:0})
+  render(<TrashView close={close} refresh={refresh}/>)
+  await act(async()=>answers[0]())
+  const search=(value:string)=>fireEvent.change(screen.getByRole('searchbox'),{target:{value}})
+  const off=(name:string)=>(button(name) as HTMLButtonElement).disabled
+  fireEvent.click(button('Empty Trash')); expect(screen.getByText(/Records: 1\./)).toBeTruthy()
+  // The question goes away with the list that it was about.
+  search('x'); expect(screen.queryByRole('group')).toBeNull()
+  search(''); expect(['Empty Trash','Restore Item 1','Delete Item 1 for good'].map(off)).toEqual([true,true,true])
+  fireEvent.click(button('Empty Trash')); expect(screen.queryByRole('group')).toBeNull()
+  await act(async()=>answers[2]())
+  expect(off('Empty Trash')).toBe(false)
+  fireEvent.click(button('Empty Trash')); expect(screen.getByText(/Records: 3\./)).toBeTruthy()
+  fireEvent.click(button('Yes, delete for good'))
+  await waitFor(()=>expect(empty).toHaveBeenCalledExactlyOnceWith(3))
+})
+
 it('moves a record to the trash, and says that it can come back',async()=>{
   const remove=vi.spyOn(api,'remove').mockResolvedValue({deleted:true})
   render(<RecordForm record={record} close={close} refresh={refresh}/>)
