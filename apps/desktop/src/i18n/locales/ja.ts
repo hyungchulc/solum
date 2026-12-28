@@ -1545,7 +1545,7 @@ export const ja = {
   "Recordings": "録音",
   "And {count} more like these.": "ほかに同様の問題が {count} 件あります。",
   "Bring the pictures of the screen and the recordings of meetings too": "画面の画像と会議の録音も取り込む",
-  "They can take many gigabytes. Solum keeps its own copies in your workspace without encryption, as it does with everything else there, and leaves those of Reprise as they are. You can stop at any time and go on later with another import.": "何十 GB にもなることがあります。Solum は、ワークスペースのほかの内容と同じく暗号化せずに自分のコピーを保管し、Reprise のファイルはそのまま残します。いつでも停止でき、後でもう一度取り込むと続きから進みます。",
+  "They can take many gigabytes. Solum keeps its own copies in your workspace without encryption, as it does with everything else there, and leaves those of Reprise as they are. Your backups of the workspace hold them too, also after you delete them here. You can stop at any time and go on later with another import.": "何十 GB にもなることがあります。Solum は、ワークスペースのほかの内容と同じく暗号化せずに自分のコピーを保管し、Reprise のファイルはそのまま残します。ワークスペースのバックアップにも含まれ、ここで削除してもバックアップには残ります。いつでも停止でき、後でもう一度取り込むと続きから進みます。",
   "Import from Reprise": "Reprise からの取り込み",
   "Opening the library…": "ライブラリを開いています…",
   "Bringing what is in it…": "内容を取り込んでいます…",

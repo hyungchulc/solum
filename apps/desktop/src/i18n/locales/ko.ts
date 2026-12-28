@@ -1545,7 +1545,7 @@ export const ko = {
   "Recordings": "녹음",
   "And {count} more like these.": "이런 문제가 {count}개 더 있습니다.",
   "Bring the pictures of the screen and the recordings of meetings too": "화면 사진과 회의 녹음도 가져오기",
-  "They can take many gigabytes. Solum keeps its own copies in your workspace without encryption, as it does with everything else there, and leaves those of Reprise as they are. You can stop at any time and go on later with another import.": "수십 GB가 될 수도 있습니다. Solum은 작업 공간의 다른 내용과 마찬가지로 암호화하지 않은 복사본을 따로 보관하며, Reprise의 파일은 그대로 둡니다. 언제든지 멈췄다가 나중에 다시 가져오면 이어서 진행됩니다.",
+  "They can take many gigabytes. Solum keeps its own copies in your workspace without encryption, as it does with everything else there, and leaves those of Reprise as they are. Your backups of the workspace hold them too, also after you delete them here. You can stop at any time and go on later with another import.": "수십 GB가 될 수도 있습니다. Solum은 작업 공간의 다른 내용과 마찬가지로 암호화하지 않은 복사본을 따로 보관하며, Reprise의 파일은 그대로 둡니다. 작업 공간의 백업에도 들어가며, 여기에서 지워도 백업에는 남습니다. 언제든지 멈췄다가 나중에 다시 가져오면 이어서 진행됩니다.",
   "Import from Reprise": "Reprise에서 가져오기",
   "Opening the library…": "라이브러리를 여는 중…",
   "Bringing what is in it…": "내용을 가져오는 중…",

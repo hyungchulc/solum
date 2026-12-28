@@ -91,7 +91,7 @@ export function RepriseImport({ status, refresh }: { status: RepriseCaptureStatu
       <p className="muted">{t('Reprise 0.6 and later encrypt the library. Its recovery key is in the settings of Reprise, under Privacy. Quit Reprise first. Solum uses the key for this import only and does not store it. While it reads, a copy without encryption lies in your workspace, which only your account can open. It is removed afterwards.')}</p>
       <label className="flex gap-2 items-center"><input type="checkbox" checked={withFiles} disabled={!!busy || running} onChange={event => setWithFiles(event.target.checked)}/>
         <span>{t('Bring the pictures of the screen and the recordings of meetings too')}</span></label>
-      <p className="muted">{t('They can take many gigabytes. Solum keeps its own copies in your workspace without encryption, as it does with everything else there, and leaves those of Reprise as they are. You can stop at any time and go on later with another import.')}</p>
+      <p className="muted">{t('They can take many gigabytes. Solum keeps its own copies in your workspace without encryption, as it does with everything else there, and leaves those of Reprise as they are. Your backups of the workspace hold them too, also after you delete them here. You can stop at any time and go on later with another import.')}</p>
     </form>
     {work && <div className="rounded-lg p-3 bg-canvas space-y-2">
       {running && <div className="flex gap-3 items-center">
