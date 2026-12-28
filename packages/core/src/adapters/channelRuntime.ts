@@ -3,21 +3,24 @@ import type { OneDb } from "../db/oneDb.js";
 import { lockJob } from "../scheduler/jobLock.js";
 import { assertExecutionAllowed } from "../security/provenanceGate.js";
 import { Credentials } from "../security/credentials.js";
-import { getSettings } from "../settings/settings.js";
 import type { ChannelAdapterInfo } from "../types.js";
 import { BlueBubbles, bridgeUrl } from "./blueBubbles.js";
 import { ChannelError, type ChannelChat, type ChannelConnector, type ChannelMessage } from "./channels.js";
 
 export type ChannelId = ChannelAdapterInfo["id"];
 
-/** One chat that the user connected. A new connection has a new id, so the consent of an old one never covers it. */
+/** One chat that the user connected. */
 interface Connection {
-  id: string;
+  /** New each time the user connects the chat or switches it on or off. What began under an earlier one is dropped. */
+  consent: string;
+  enabled: boolean;
+  /** When this consent began. Older messages are not answered. */
+  since: number;
+  cursor: string;
   url: string;
   chat: ChannelChat;
   /** When there are any, only messages that start with one of them are for Solum. */
   names: string[];
-  connectedAt: number;
 }
 
 export interface ChannelLogin {
@@ -71,7 +74,13 @@ export class ChannelRuntime {
 
   isConnected(id: ChannelId) { return !!this.connection(id); }
 
-  private connection(id: ChannelId) { return this.db.getSetting<Connection>(`channel.${id}`); }
+  private connection(id: ChannelId): Connection | null {
+    const row = this.db.sqlite.prepare("SELECT * FROM channel_connections WHERE channel = ?").get(id);
+    return row ? {
+      consent: row.consent as string, enabled: row.enabled === 1, since: row.since as number, cursor: row.cursor as string, url: row.url as string,
+      chat: JSON.parse(row.chat as string) as ChannelChat, names: JSON.parse(row.names as string) as string[],
+    } : null;
+  }
 
   private open(id: ChannelId, login: ChannelLogin): ChannelConnector {
     const connect = this.connectors[id];
@@ -84,7 +93,7 @@ export class ChannelRuntime {
     return {
       available: this.isAvailable(id),
       configured: !!connection,
-      enabled: !!connection && getSettings(this.db).connections.enabledChannels.includes(id),
+      enabled: !!connection?.enabled,
       ...(connection && { chat: { name: connection.chat.name, people: connection.chat.people, names: connection.names } }),
       ...(this.problems.has(id) && { problem: this.problems.get(id) }),
       ...(this.checked.has(id) && { checkedAt: this.checked.get(id) }),
@@ -102,47 +111,34 @@ export class ChannelRuntime {
       throw new ChannelError("The people in this chat have changed. Look at it again before you connect it.", true);
     }
     const cursor = await connector.start();
-    const name = `channel.${id}`;
-    this.credentials.set(name, login.password);
-    this.db.transaction(() => {
-      this.db.setSetting(name, { id: randomUUID(), url, chat, names, connectedAt: this.now() } satisfies Connection);
-      this.db.setSetting(`${name}.cursor`, cursor);
-      this.enable(id, true);
-    });
+    this.credentials.set(`channel.${id}`, login.password);
+    this.db.sqlite.prepare(`INSERT OR REPLACE INTO channel_connections (channel, consent, enabled, since, cursor, url, chat, names)
+      VALUES (?, ?, 1, ?, ?, ?, ?, ?)`).run(id, randomUUID(), this.now(), cursor, url, JSON.stringify(chat), JSON.stringify(names));
     this.problems.delete(id);
   }
 
   disconnect(id: ChannelId) {
-    const name = `channel.${id}`;
     this.db.transaction(() => {
-      this.db.sqlite.prepare("DELETE FROM settings WHERE key = ?").run(name);
-      this.forgetCursor(id);
+      this.db.sqlite.prepare("DELETE FROM channel_connections WHERE channel = ?").run(id);
       this.db.sqlite.prepare("DELETE FROM channel_messages WHERE channel = ?").run(id);
-      this.enable(id, false);
     });
-    this.credentials.delete(name);
+    this.credentials.delete(`channel.${id}`);
     this.problems.delete(id);
     this.checked.delete(id);
   }
 
-  private enable(id: ChannelId, on: boolean) {
-    const others = getSettings(this.db).connections.enabledChannels.filter((other) => other !== id);
-    this.db.setSetting("connections.enabledChannels", on ? [...others, id] : others);
-  }
-
-  private forgetCursor(id: ChannelId) {
-    this.db.sqlite.prepare("DELETE FROM settings WHERE key = ?").run(`channel.${id}.cursor`);
+  /** One statement, so that another process never sees a switch without its new consent. */
+  setEnabled(id: ChannelId, on: boolean) {
+    this.db.sqlite.prepare("UPDATE channel_connections SET enabled = ?, consent = ?, since = ? WHERE channel = ? AND enabled <> ?")
+      .run(Number(on), randomUUID(), this.now(), id, Number(on));
+    this.problems.delete(id);
   }
 
   /** Answers what is new in every connected chat. */
   async run(signal: AbortSignal) {
     for (const id of Object.keys(this.connectors) as ChannelId[]) {
       if (signal.aborted) return;
-      if (!this.status(id).enabled) {
-        // What people write while the chat is off is not answered later.
-        this.forgetCursor(id);
-        continue;
-      }
+      if (!this.status(id).enabled) continue;
       // Another Solum on this workspace may be answering already.
       const release = lockJob(this.db, `channel ${id}`);
       if (!release) continue;
@@ -164,13 +160,13 @@ export class ChannelRuntime {
     const password = this.credentials.get(`channel.${id}`);
     if (password === undefined) throw new ChannelError("The saved password is gone. Connect this chat again.");
     const connector = this.open(id, { url: connection.url, password });
-    const cursorKey = `channel.${id}.cursor`;
-    const { messages, cursor } = await connector.receive(connection.chat.id, this.db.getSetting<string>(cursorKey) ?? await connector.start(), signal);
+    const since = Math.max(connection.since, this.now() - TOO_OLD_MS);
+    const { messages, cursor } = await connector.receive(connection.chat.id, connection.cursor, since, signal);
     let failed: ChannelError | undefined;
     for (const message of messages) {
       if (!this.isCurrent(id, connection)) return;
       const text = calledText(message.text, connection.names);
-      if (!text || message.sentAt < connection.connectedAt || message.sentAt < this.now() - TOO_OLD_MS) continue;
+      if (!text || message.sentAt < since) continue;
       if (!connection.chat.people.some((address) => normal(address) === normal(message.sender))) continue;
       try {
         await this.reply(id, connection, connector, { ...message, text }, signal);
@@ -180,7 +176,7 @@ export class ChannelRuntime {
         failed = error;
       }
     }
-    if (this.isCurrent(id, connection)) this.db.setSetting(cursorKey, cursor);
+    this.db.sqlite.prepare("UPDATE channel_connections SET cursor = ? WHERE channel = ? AND consent = ?").run(cursor, id, connection.consent);
     this.db.sqlite.prepare("DELETE FROM channel_messages WHERE received_at < ?").run(new Date(this.now() - KEPT_DAYS * 86_400_000).toISOString());
     if (failed) throw failed;
     // A reply that failed stays on show until the next one works.
@@ -196,9 +192,10 @@ export class ChannelRuntime {
     return !!last && last.state !== "answered";
   }
 
-  /** The user can switch the chat off, or connect another one, while a model is still answering. */
-  private isCurrent(id: ChannelId, { id: consent }: Connection) {
-    return this.connection(id)?.id === consent && getSettings(this.db).connections.enabledChannels.includes(id);
+  /** The user can switch the chat off and on, or connect another one, while a model is still answering. */
+  private isCurrent(id: ChannelId, { consent }: Connection) {
+    const now = this.connection(id);
+    return now?.consent === consent && now.enabled;
   }
 
   private async requireSamePeople({ chat }: Connection, connector: ChannelConnector, mark: (state: "failed") => unknown, signal: AbortSignal) {
@@ -220,6 +217,7 @@ export class ChannelRuntime {
     if (state !== "received") return;
 
     await this.requireSamePeople(connection, connector, mark, signal);
+    if (!this.isCurrent(id, connection)) return;
     const { reply, problem } = await this.answer({ text: message.text, provenance: "message" }, signal).catch((error: unknown) => {
       signal.throwIfAborted();
       // Asking again at every check could cost money each time.
@@ -235,7 +233,7 @@ export class ChannelRuntime {
     // The message itself allows nothing. What allows the answer is the user's choice of this one chat.
     assertExecutionAllowed({
       action: "send_message", target: chat.id, actor, summary: "Answer in the connected chat",
-      provenance: "approved_plan", approvalId: connection.id, approvedAction: "send_message", approvedTarget: this.connection(id)!.chat.id,
+      provenance: "approved_plan", approvalId: connection.consent, approvedAction: "send_message", approvedTarget: this.connection(id)!.chat.id,
     }, (decision) => this.db.recordAudit({ ...decision, actor }));
     mark("sending");
     try {

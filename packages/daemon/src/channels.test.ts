@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { getSettings, updateSettings } from "@solum/core";
+import { updateSettings } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 
@@ -10,7 +10,7 @@ const PASSWORD = "made-up password";
 const OWNER = "owner@example.com";
 const CHAT = "iMessage;-;owner@example.com";
 
-interface Row { originalROWID: number; guid: string; text: string | null; handle: { address: string } | null; isFromMe: boolean; dateCreated: number; chat: string; [key: string]: unknown }
+interface Row { originalROWID: number; guid: string; text: string | null; service: string; handle: { address: string; service?: string } | null; isFromMe: boolean; dateCreated: number; chat: string; [key: string]: unknown }
 
 /** Answers like the REST API of BlueBubbles Server 1.9.9. */
 class FakeBlueBubbles {
@@ -24,6 +24,7 @@ class FakeBlueBubbles {
   requests: string[] = [];
   sendStatus = 200;
   onSend = () => {};
+  onPeople = () => {};
   readonly server = http.createServer(async (req, res) => {
     let raw = "";
     for await (const chunk of req) raw += chunk;
@@ -32,12 +33,15 @@ class FakeBlueBubbles {
     const reply = (status: number, data?: unknown) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify({ status, data })); };
     this.requests.push(url.pathname);
     if (url.searchParams.get("password") !== PASSWORD) return reply(401);
+    if (body.guid) this.onPeople();
     if (url.pathname === "/api/v1/chat/query") return reply(200, this.chats.filter(({ guid }) => !body.guid || guid === body.guid));
     if (url.pathname === "/api/v1/message/query") {
-      const after = body.where?.[0].args.row ?? -1;
-      const rows = this.rows.filter((row) => (!body.chatGuid || row.chat === body.chatGuid) && row.originalROWID > after)
+      const args = Object.assign({}, ...(body.where ?? []).map((item: { args: object }) => item.args));
+      const rows = this.rows.filter((row) => (!body.chatGuid || row.chat === body.chatGuid) && row.originalROWID > (args.row ?? -1)
+        && (!args.service || row.service === args.service) && row.dateCreated >= (body.after ?? 0))
         .sort((a, b) => (a.dateCreated - b.dateCreated) * (body.sort === "DESC" ? -1 : 1));
-      return reply(200, rows.slice(body.offset ?? 0, (body.offset ?? 0) + body.limit));
+      // The real one does not send the service of a message along.
+      return reply(200, rows.slice(body.offset ?? 0, (body.offset ?? 0) + body.limit).map(({ service, ...row }) => row));
     }
     if (url.pathname === "/api/v1/message/text") {
       this.onSend();
@@ -51,7 +55,7 @@ class FakeBlueBubbles {
 
   write(text: string | null, extra: Partial<Row> = {}) {
     const row = this.rows.length + 1;
-    this.rows.push({ originalROWID: row, guid: `m${row}`, text, handle: { address: OWNER }, isFromMe: false, dateCreated: Date.now() + row, chat: CHAT, ...extra });
+    this.rows.push({ originalROWID: row, guid: `m${row}`, text, service: "iMessage", handle: { address: OWNER, service: "iMessage" }, isFromMe: false, dateCreated: Date.now() + row, chat: CHAT, ...extra });
   }
 }
 
@@ -87,6 +91,9 @@ async function call(method: string, route: string, body?: unknown) {
 const login = () => ({ url: mac.url, password: PASSWORD });
 const connect = (extra: object = {}) => call("POST", "/api/channels/imessage", { ...login(), chat: CHAT, people: [OWNER], ...extra });
 const channel = async () => (await call("GET", "/api/bootstrap")).data.channels.find(({ id }: { id: string }) => id === "imessage");
+const enable = (enabled: boolean) => call("PATCH", "/api/channels/imessage", { enabled });
+/** So that times differ by more than the clock shows. */
+const later = () => new Promise((resolve) => setTimeout(resolve, 5));
 const check = (signal = new AbortController().signal) => ctx.channels.run(signal);
 
 describe("iMessage", () => {
@@ -123,7 +130,7 @@ describe("iMessage", () => {
     expect(JSON.stringify(gone.data)).not.toContain("made-up");
     await listen(mac.server);
     expect((await call("POST", "/api/channels/telegram/chats", login())).status).toBe(404);
-    expect((await call("PATCH", "/api/settings", { connections: { enabledChannels: ["imessage"] } })).status).toBe(400);
+    expect((await call("PATCH", "/api/channels/imessage", { enabled: true })).status).toBe(404);
   });
 
   it("answers only new text of the owner, once", async () => {
@@ -134,7 +141,7 @@ describe("iMessage", () => {
     mac.write("Loved it", { associatedMessageGuid: "m2" });
     mac.write("\uFFFC");
     mac.write(null);
-    mac.write("Someone else", { handle: { address: "stranger@example.com" } });
+    mac.write("Someone else", { handle: { address: "stranger@example.com", service: "iMessage" } });
     mac.write("Another chat", { chat: "iMessage;+;chat1" });
     mac.write("Arrived late with an old date", { dateCreated: Date.now() - 1000 });
     await check();
@@ -241,11 +248,12 @@ describe("iMessage", () => {
 
   it("answers nothing that was written while it was off or after it was disconnected", async () => {
     await connect();
-    expect((await call("PATCH", "/api/settings", { connections: { enabledChannels: [] } })).status).toBe(200);
-    mac.write("While off");
+    expect((await enable(false)).data.channel).toMatchObject({ configured: true, enabled: false });
+    mac.write("While off", { dateCreated: Date.now() });
     await check();
-    expect(await channel()).toMatchObject({ configured: true, enabled: false });
-    expect((await call("PATCH", "/api/settings", { connections: { enabledChannels: ["imessage"] } })).status).toBe(200);
+    expect(mac.sent).toEqual([]);
+    await later();
+    expect((await enable(true)).data.channel).toMatchObject({ enabled: true });
     await check();
     expect(mac.sent).toEqual([]);
     mac.write("While on");
@@ -257,7 +265,6 @@ describe("iMessage", () => {
     await check();
     expect(mac.sent).toHaveLength(1);
     expect(await readFile(path.join(workspaceDir, "credentials.json"), "utf8")).toBe("{}");
-    expect(getSettings(ctx.db).connections.enabledChannels).toEqual([]);
   });
 
   it("drops an answer when the user switches the chat off meanwhile, and lets only one Solum answer", async () => {
@@ -268,11 +275,65 @@ describe("iMessage", () => {
       const other = await createSolumContext({ workspaceDir, port: 0 });
       await other.channels.run(new AbortController().signal);
       other.db.close();
-      updateSettings(ctx.db, { connections: { enabledChannels: [] } });
+      ctx.channels.setEnabled("imessage", false);
       return search(...args);
     });
     await check();
     expect(mac.sent).toEqual([]);
+  });
+
+  it("answers nothing from a pause that it did not see itself", async () => {
+    await connect();
+    // Off and on again between two checks.
+    await enable(false);
+    mac.write("While off", { dateCreated: Date.now() });
+    await later();
+    await enable(true);
+    await check();
+    expect(mac.sent).toEqual([]);
+    // Off and on again while a model answers, from another process on the workspace.
+    mac.write("Before the pause", { dateCreated: Date.now() });
+    await later();
+    const search = ctx.memoryHub.search.bind(ctx.memoryHub);
+    vi.spyOn(ctx.memoryHub, "search").mockImplementationOnce(async (...args) => {
+      const other = await createSolumContext({ workspaceDir, port: 0 });
+      other.channels.setEnabled("imessage", false);
+      other.channels.setEnabled("imessage", true);
+      other.db.close();
+      return search(...args);
+    });
+    await check();
+    await check();
+    expect(mac.sent).toEqual([]);
+    // The same while Solum asks who is in the chat, so no model is asked.
+    const asked = vi.spyOn(ctx.memoryHub, "search");
+    mac.write("Another one", { dateCreated: Date.now() });
+    await later();
+    mac.onPeople = () => { mac.onPeople = () => {}; ctx.channels.setEnabled("imessage", false); ctx.channels.setEnabled("imessage", true); };
+    await check();
+    expect(asked).not.toHaveBeenCalled();
+    // Switching on what is on changes nothing.
+    mac.write("After", { dateCreated: Date.now() });
+    await enable(true);
+    await check();
+    expect(mac.sent).toHaveLength(1);
+  });
+
+  it("answers only what the bridge shows to be an iMessage", async () => {
+    // Newer versions of macOS keep iMessage and SMS of one person in one chat.
+    mac.chats[0]!.guid = "any;-;owner@example.com";
+    const chat = mac.chats[0]!.guid;
+    expect((await connect({ chat })).status).toBe(200);
+    mac.write("A faked SMS", { chat, service: "SMS", handle: { address: OWNER, service: "SMS" } });
+    mac.write("The handle says SMS", { chat, handle: { address: OWNER, service: "SMS" } });
+    mac.write("The handle says nothing", { chat, handle: { address: OWNER } });
+    mac.write("The message says SMS", { chat, service: "SMS" });
+    mac.write("No handle", { chat, handle: null });
+    await check();
+    expect(mac.sent).toEqual([]);
+    mac.write("A real one", { chat });
+    await check();
+    expect(mac.sent).toHaveLength(1);
   });
 
   it("asks again for a message when Solum stops while a model is answering", async () => {

@@ -62,10 +62,7 @@ export function ChannelCard({channel,data,refresh}:{channel:Channel} & ViewProps
   const {routingMode,defaultProvider} = data.settings.models
   const asked = routingMode==='auto' ? 'auto' : defaultProvider
   const model = data.models.find(({id})=>id===asked)?.name ?? asked
-  const enable = (on:boolean) => run('switch',async()=>{
-    const others = data.settings.connections.enabledChannels.filter(id=>id!==channel.id)
-    await api.updateSettings({connections:{enabledChannels:on?[...others,channel.id]:others}})
-  })
+  const enable = (on:boolean) => run('switch',()=>api.switchChannel(channel.id,on))
 
   return <article className="card space-y-2">
     <div className="flex items-center gap-2 flex-wrap">

@@ -371,7 +371,7 @@ export interface SolumSettings {
   };
   connections: {
     mcpServerEnabled: boolean; mcpHttpEnabled: boolean; repriseCaptureEnabled: boolean;
-    captureIntervalSec: number; tailscaleBridgeEnabled: boolean; enabledChannels: string[];
+    captureIntervalSec: number; tailscaleBridgeEnabled: boolean;
   };
   scheduler: {
     /** Off pauses every job. Each one can still be run by hand. */

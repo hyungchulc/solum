@@ -22,8 +22,11 @@ export interface ChannelConnector {
   people(chatId: string, signal?: AbortSignal): Promise<string[]>;
   /** The place after the newest message. */
   start(): Promise<string>;
-  /** New messages of other people that can be read as text, and the place to go on from. */
-  receive(chatId: string, cursor: string, signal?: AbortSignal): Promise<{ messages: ChannelMessage[]; cursor: string }>;
+  /**
+   * New messages of other people that can be read as text, and the place to go on from. `since` is in milliseconds. Leaves out
+   * every message that the service does not show to come from its sender.
+   */
+  receive(chatId: string, cursor: string, since: number, signal?: AbortSignal): Promise<{ messages: ChannelMessage[]; cursor: string }>;
   send(chatId: string, text: string, signal?: AbortSignal): Promise<void>;
 }
 

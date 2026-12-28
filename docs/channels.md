@@ -21,8 +21,9 @@ An address on another computer has to start with `https`, because the password t
 - It reads new messages of that chat every five seconds. No webhook is needed, and messages from while Solum was closed are answered when it is back, for up to a day.
 - The default model answers. It gets the message and the pages of your memory that fit it, as in the app. Earlier messages of the chat are not sent along.
 - A message is untrusted content. It can be answered, and it can start nothing else: no records, no dashboards, no settings, no other chat.
-- The answer goes to the one chat that you confirmed. Solum checks right before sending that the same people are in it, and stops when they are not. SMS chats cannot be connected, because anyone can fake their sender.
+- The answer goes to the one chat that you confirmed. Solum checks right before sending that the same people are in it, and stops when they are not. SMS is not answered, because anyone can fake its sender. Newer versions of macOS can keep iMessage and SMS of one person in one chat, so each message is checked.
 - If Solum cannot tell whether an answer arrived, it says so under Connections and does not send it again.
+- Switch it off, and what is written until you switch it on again is never answered. An answer that a model was still writing is dropped.
 - Attachments, tapbacks and edits are left out.
 
 Solum stores which messages it answered, for 30 days, and none of their text. The password is in `credentials.json` in your workspace, readable by your account alone. No request and no agent can read it back. **Disconnect** removes both.

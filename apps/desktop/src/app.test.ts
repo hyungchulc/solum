@@ -410,13 +410,12 @@ describe('desktop workflow preservation', () => {
     expect(connect).toHaveBeenCalledExactlyOnceWith('imessage', login, chat, ['Solum', '솔룸'])
 
     const connected = { ...imessage, configured: true, enabled: true, chat: { name: 'Me', people: chat.people, names: ['Solum'] }, problem: 'It cannot be reached.' }
-    data.settings.connections.enabledChannels = ['imessage']
-    const update = vi.spyOn(api, 'updateSettings').mockResolvedValue({ settings: data.settings })
+    const update = vi.spyOn(api, 'switchChannel').mockResolvedValue({ channel: imessage })
     const disconnect = vi.spyOn(api, 'disconnectChannel').mockResolvedValue({ disconnected: 'imessage' })
     rerender(h(ConnectionsView, { data: { ...data, channels: [connected] }, refresh }))
     expect(screen.getByRole('alert').textContent).toBe('It cannot be reached.')
     await act(async () => { fireEvent.click(screen.getByRole('switch', { name: 'Answer in iMessage' })) })
-    expect(update).toHaveBeenCalledWith({ connections: { enabledChannels: [] } })
+    expect(update).toHaveBeenCalledWith('imessage', false)
     await click('Disconnect iMessage'); expect(disconnect).not.toHaveBeenCalled(); await click('Disconnect')
     expect(disconnect).toHaveBeenCalledExactlyOnceWith('imessage')
   })

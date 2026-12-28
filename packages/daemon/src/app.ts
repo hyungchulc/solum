@@ -481,10 +481,8 @@ function forgetVectors({ vectors }: SolumContext, { memory }: SolumSettings) {
 }
 
 async function changeSettings({ ctx, body }: RouteCall) {
-  const { memory, connections } = validateSettingsPatch(body);
-  if (memory?.activeSystem) requireKind(ctx, memory.activeSystem);
-  const unknown = connections?.enabledChannels?.find((id) => !ctx.channels.isAvailable(id) || !ctx.channels.isConnected(id));
-  if (unknown) throw new InputError(`Connect a chat of ${unknown} first.`);
+  const active = validateSettingsPatch(body).memory?.activeSystem;
+  if (active) requireKind(ctx, active);
   const settings = updateSettings(ctx.db, body);
   forgetVectors(ctx, settings);
   await ctx.followSettings();
@@ -566,9 +564,25 @@ async function connectChannel(call: RouteCall) {
   return { channel: channelStatus(ctx).find((channel) => channel.id === id) };
 }
 
-function disconnectChannel({ ctx, params }: RouteCall) {
+function connectedChannel({ ctx, params }: RouteCall) {
   const id = params[0]!;
   if (!ctx.channels.isAvailable(id) || !ctx.channels.isConnected(id)) throw new HttpError(404, "Connected chat not found.");
+  return id;
+}
+
+function switchChannel(call: RouteCall) {
+  const { ctx, body } = call;
+  const id = connectedChannel(call);
+  const on = optBoolean(body, "enabled");
+  if (on === undefined) throw new InputError("enabled must be true or false.");
+  authorizeUserAction(ctx, "settings_change", `switch the chat of ${id} ${on ? "on" : "off"}`);
+  ctx.channels.setEnabled(id, on);
+  return { channel: channelStatus(ctx).find((channel) => channel.id === id) };
+}
+
+function disconnectChannel(call: RouteCall) {
+  const { ctx } = call;
+  const id = connectedChannel(call);
   authorizeUserAction(ctx, "settings_change", `disconnect the chat of ${id}`);
   ctx.channels.disconnect(id);
   return { disconnected: id };
@@ -806,6 +820,7 @@ const ROUTES: Route[] = [
   route("POST", "/api/memory/reject", rejectMemory),
   route("POST", "/api/channels/:id/chats", listChats),
   route("POST", "/api/channels/:id", connectChannel),
+  route("PATCH", "/api/channels/:id", switchChannel),
   route("DELETE", "/api/channels/:id", disconnectChannel),
   route("GET", "/api/scheduler", ({ ctx }) => schedulerStatus(ctx)),
   route("GET", "/api/scheduler/:id/runs", async ({ ctx, params, query }) => {

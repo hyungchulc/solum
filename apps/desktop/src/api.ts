@@ -130,6 +130,7 @@ export const api = {
   /** `people` are the ones on the screen. solumd refuses when others are in the chat by now. */
   connectChannel:(channel:ChannelAdapterInfo['id'],login:{url:string;password:string},{id:chat,people}:ChannelChat,names:string[]) =>
     post<{channel:ChannelAdapterInfo}>('channels/'+channel,{...login,chat,people,names}),
+  switchChannel:(channel:ChannelAdapterInfo['id'],enabled:boolean) => request<{channel:ChannelAdapterInfo}>('channels/'+channel,'PATCH',{enabled}),
   disconnectChannel:(channel:ChannelAdapterInfo['id']) => request<{disconnected:string}>('channels/'+channel,'DELETE'),
   switchMemory:(kind:MemorySystemKind) => post<MemorySelection>('memory/switch',{kind}),
   connect:(kind:MemorySystemKind,dirPath:string) => post<MemorySelection>('memory/connect',{kind,dirPath}),

@@ -134,7 +134,6 @@ describe('Settings window integration',()=>{
     }
     expect((screen.getAllByRole('tab')).length).toBe(9)
     expect(disabled.sort()).toEqual([...STAGED_SETTINGS].sort())
-    tab('Connections');expect((screen.getByRole('switch',{name:'Slack'}) as HTMLButtonElement).disabled).toBe(true)
   })
   it('puts back a value that is refused and stays usable',async()=>{
     modal('scheduler');const zone=screen.getByRole('textbox',{name:'Time zone'}) as HTMLInputElement

@@ -26,7 +26,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
   },
   connections: {
     mcpServerEnabled: true, mcpHttpEnabled: true, repriseCaptureEnabled: false, captureIntervalSec: 10,
-    tailscaleBridgeEnabled: false, enabledChannels: [],
+    tailscaleBridgeEnabled: false,
   },
   scheduler: { enabled: true, timeZone: "" },
   privacy: {

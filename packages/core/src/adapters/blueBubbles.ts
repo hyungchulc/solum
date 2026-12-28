@@ -7,7 +7,7 @@ const SEND_TIMEOUT_MS = 90_000;
 const PAGE = 100;
 const MAX_CHATS = 200;
 
-interface Handle { address?: string }
+interface Handle { address?: string; service?: string }
 interface Chat { guid?: string; displayName?: string; chatIdentifier?: string; participants?: Handle[]; lastMessage?: { dateCreated?: number } | null }
 interface Message {
   originalROWID?: number; guid?: string; text?: string | null; handle?: Handle | null; isFromMe?: boolean; dateCreated?: number | null;
@@ -31,8 +31,9 @@ export function bridgeUrl(value: string): string {
   return url.href.replace(/\/+$/, "");
 }
 
-/** Anyone can fake the sender of an SMS. "any" is what newer versions of macOS call a chat that may use iMessage. */
-const isIMessage = (guid: string) => /^(imessage|any);/i.test(guid);
+/** Anyone can fake the sender of an SMS. Newer versions of macOS call a chat "any" that can hold both, so each message is checked too. */
+const IMESSAGE = "iMessage";
+const mayBeIMessage = (guid: string) => /^(imessage|any);/i.test(guid);
 const people = (chat: Chat) => [...new Set((chat.participants ?? []).map(({ address }) => address?.trim() ?? "").filter(Boolean))];
 
 /** iMessage, through the REST API of a BlueBubbles Server that the user runs on a Mac. https://docs.bluebubbles.app/server */
@@ -73,13 +74,13 @@ export class BlueBubbles implements ChannelConnector {
 
   async chats(): Promise<ChannelChat[]> {
     const chats = await this.list<Chat>("chat/query", { with: ["lastMessage"], limit: 1000 });
-    return chats.filter(({ guid }) => guid && isIMessage(guid)).slice(0, MAX_CHATS)
+    return chats.filter(({ guid }) => guid && mayBeIMessage(guid)).slice(0, MAX_CHATS)
       .map((chat) => ({ id: chat.guid!, name: chat.displayName?.trim() || people(chat).join(", "), people: people(chat) }))
       .filter((chat) => chat.people.length);
   }
 
   async people(chatId: string, signal?: AbortSignal): Promise<string[]> {
-    if (!isIMessage(chatId)) return [];
+    if (!mayBeIMessage(chatId)) return [];
     const [chat] = await this.list<Chat>("chat/query", { guid: chatId, limit: 1 }, signal);
     return chat?.guid === chatId ? people(chat) : [];
   }
@@ -89,20 +90,24 @@ export class BlueBubbles implements ChannelConnector {
     return String(last?.originalROWID ?? 0);
   }
 
-  async receive(chatId: string, cursor: string, signal?: AbortSignal): Promise<{ messages: ChannelMessage[]; cursor: string }> {
+  async receive(chatId: string, cursor: string, since: number, signal?: AbortSignal): Promise<{ messages: ChannelMessage[]; cursor: string }> {
     const rows: Message[] = [];
     // By row, not by date, because a message can arrive late with an old date.
-    const where = [{ statement: "message.ROWID > :row", args: { row: Number(cursor) } }];
+    const where = [
+      { statement: "message.ROWID > :row", args: { row: Number(cursor) } },
+      // The server compares the service of the message itself, which it does not send along.
+      { statement: "message.service = :service", args: { service: IMESSAGE } },
+    ];
     let page: Message[];
     do {
-      page = await this.list<Message>("message/query", { chatGuid: chatId, where, sort: "ASC", limit: PAGE, offset: rows.length }, signal);
+      page = await this.list<Message>("message/query", { chatGuid: chatId, where, after: since, sort: "ASC", limit: PAGE, offset: rows.length }, signal);
       rows.push(...page);
     } while (page.length === PAGE);
     const last = rows.reduce((max, { originalROWID }) => Math.max(max, originalROWID ?? 0), Number(cursor));
     return {
       cursor: String(last),
-      messages: rows.filter(({ guid, isFromMe, itemType, associatedMessageGuid, dateRetracted }) =>
-        guid && !isFromMe && !itemType && !associatedMessageGuid && !dateRetracted,
+      messages: rows.filter(({ guid, isFromMe, handle, itemType, associatedMessageGuid, dateRetracted }) =>
+        guid && !isFromMe && handle?.service === IMESSAGE && !itemType && !associatedMessageGuid && !dateRetracted,
       ).map(({ guid, text, handle, dateCreated }) => ({
         id: guid!, sender: handle?.address?.trim() ?? "", text: (text ?? "").replaceAll("\uFFFC", "").trim(), sentAt: dateCreated ?? 0,
       })),
