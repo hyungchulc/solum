@@ -108,6 +108,38 @@ describe("JSONL migration", () => {
 });
 
 describe("SQLite migration", () => {
+  it("imports native Reprise moments from a plaintext SQLite export", async () => {
+    // Reprise MomentStore.swift schema at ac7fc332, using synthetic rows only.
+    const sourcePath = sqlite(`
+      CREATE TABLE moments (
+        id TEXT PRIMARY KEY, timestamp REAL NOT NULL, app_name TEXT NOT NULL,
+        bundle_id TEXT NOT NULL, window_title TEXT NOT NULL, text TEXT NOT NULL,
+        image_path TEXT NOT NULL, thumbnail_path TEXT NOT NULL, video_path TEXT,
+        video_offset REAL, bookmarked INTEGER NOT NULL, kind TEXT NOT NULL,
+        byte_count INTEGER NOT NULL CHECK(byte_count >= 0), url TEXT, text_revision INTEGER
+      );
+      INSERT INTO moments (id, timestamp, app_name, bundle_id, window_title, text, image_path, thumbnail_path, bookmarked, kind, byte_count)
+      VALUES ('screen-1', 1893553445.125, 'Editor', 'example.editor', 'Plan', 'Ship docs', '', '', 1, 'screen', 0),
+             ('meeting-1', 1893553446.5, 'Reprise', 'example.reprise', 'Standup', 'Discussed tests', '', '', 0, 'meeting', 0),
+             ('excluded-1', 1893553447, '1Password', 'example.password', 'Vault', 'Not imported', '', '', 0, 'screen', 0);
+    `);
+    const onMemoryIndex = vi.fn(async () => {});
+    const run = () => migrateRepriseExport({ sourcePath, db, rules, onMemoryIndex });
+    const report = await run();
+    expect(report).toMatchObject({ scanned: 3, imported: 2, filteredByExcludeApps: 1, indexedInMemory: 2, errors: [] });
+    const records = db.listRecords();
+    expect(records).toHaveLength(2);
+    expect(records.find(r => r.title === "Plan")).toMatchObject({
+      body: "Ship docs", provenance: "ocr", startAt: "2030-01-02T03:04:05.125Z",
+      properties: { sourceId: "moments:screen-1", appName: "Editor", bundleId: "example.editor" },
+    });
+    expect(records.find(r => r.title === "Standup")).toMatchObject({
+      body: "Discussed tests", provenance: "ocr", startAt: "2030-01-02T03:04:06.500Z",
+    });
+    expect(await run()).toMatchObject({ imported: 0, indexedInMemory: 0, errors: [] });
+    expect(onMemoryIndex).toHaveBeenCalledTimes(2);
+  });
+
   it("inherits the app from linked rows before filtering", async () => {
     const sourcePath = sqlite(`
       CREATE TABLE captures (id INTEGER PRIMARY KEY, app_name TEXT, window_title TEXT, ocr_text TEXT, captured_at TEXT);

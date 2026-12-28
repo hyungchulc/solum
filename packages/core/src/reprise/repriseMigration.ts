@@ -35,7 +35,8 @@ type Row = Record<string, unknown>;
 
 const SQLITE_HEADER = "SQLite format 3\0";
 const DB_EXTENSIONS = new Set([".db", ".sqlite", ".sqlite3"]);
-const CAPTURE_TABLES = ["captures", "frames", "transcripts"] as const;
+// Reprise itself stores both screen OCR and meeting transcripts in `moments`.
+const CAPTURE_TABLES = ["moments", "captures", "frames", "transcripts"] as const;
 
 // Export layouts vary, so each field takes the first column that exists and has a value.
 const COLUMNS = {
@@ -143,7 +144,7 @@ function* readSqlite(path: string, report: RepriseMigrationReport): Generator<Ca
     );
     const tables = CAPTURE_TABLES.filter((table) => present.has(table));
     if (tables.length === 0) {
-      report.errors.push("No captures, frames or transcripts table found.");
+      report.errors.push("No captures, frames, transcripts or moments table found.");
       return;
     }
 
@@ -214,7 +215,8 @@ function* readSqlite(path: string, report: RepriseMigrationReport): Generator<Ca
         }
 
         const text = pick(row, COLUMNS.genericText);
-        const isTranscript = table === "transcripts";
+        const isTranscript = table === "transcripts" ||
+          (table === "moments" && pick(row, ["kind"]) === "meeting");
         yield {
           source: label,
           sourceId: `${table}:${pick(row, COLUMNS.id) ?? index}`,
