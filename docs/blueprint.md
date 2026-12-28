@@ -87,13 +87,15 @@ All adapters implement `MemoryAdapter`:
 - `read(path, lineStart?, lineEnd?)`
 - `timeline(options)`
 - `proposeWrite(input)` (requires `baseRevision`, `authorModel`, `provenance`, `evidenceRefs`)
-- `commitWrite(proposalId, actor)` (auto-commit for STM/Daily; owner approval required for LTM/XLTM/Rules)
+- `commitWrite(proposalId, actor, provenance, approval?)` (trusted STM/Daily writes commit on proposal; everything else waits for the owner). Passes through the Provenance Execution Gate with the proposal id as target, so `approved_plan` needs an approval for that exact proposal. A proposal goes stale when its own page changes, not when another page does.
+- `rejectWrite(proposalId, provenance)` (`user_direct` only)
 - `rollback(revisionId, actor)`
 - `exportEntries()` / `importEntries()` (enables lossless migration between Memory Forest, LLM Wiki, and future adapters)
 
 Implementations in v1:
 1. **MemoryForestAdapter** (default): Hierarchical markdown (`01-xltm`, `02-ltm`, `03-mtm`, `04-stm`, `05-daily`) managed automatically behind the UI.
-2. **LlmWikiAdapter**: Karpathy-style markdown wiki (`index.md`, `entities/`, `topics/`, `log.md`) with automatic cross-link index updates.
+2. **AgentForestAdapter** (connect existing): A forest kept by the `agent-memory-forest` package (`01 xltm`, `02 ltm`, ...). Read-only, through its `forest` command, so its reader scopes, masking and retractions still apply. Without a `reader` only shared trees are visible.
+3. **LlmWikiAdapter**: Karpathy-style markdown wiki (`index.md`, `entities/`, `topics/`, `log.md`) with automatic cross-link index updates.
 
 ### 3.5 Unified Scheduler, Nightly Maintenance & Evals (`packages/core/src/scheduler/`)
 - Enforces **one executor owner per job** (`solum_daemon | external_mcp | disabled`) and detects schedule overlaps.

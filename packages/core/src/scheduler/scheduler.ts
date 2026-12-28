@@ -172,7 +172,12 @@ export class SchedulerEngine {
   }
 }
 
+const maintenance: SchedulerJob["type"][] = ["nightly_maintenance", "retrieval_eval", "answer_eval"];
+
 async function execute(job: SchedulerJob, hub: MemoryHub): Promise<Result> {
+  if (maintenance.includes(job.type) && (await hub.status()).readOnly) {
+    return { summary: "Skipped. The connected memory is maintained outside Solum.", metrics: {} };
+  }
   switch (job.type) {
     case "nightly_maintenance": return compact(hub);
     case "retrieval_eval": return evaluate(hub, false);
@@ -210,8 +215,9 @@ async function compact(hub: MemoryHub): Promise<Result> {
   const date = new Date().toISOString().slice(0, 10);
   const path = (kind === "llm-wiki" ? "topics/" : "") + "03-mtm/nightly/" + date + ".md";
   const content = ["# Daily highlights " + date, "", ...facts.map(line => "- " + line.slice(0, 500))].join("\n");
+  // An unrelated write leaves an earlier proposal valid, so reuse it unless its own page changed.
   const existing = (await hub.listProposals()).find(p => p.path === path && p.content === content &&
-    p.baseRevision === currentRevision && p.status === "pending");
+    p.status === "pending" && !p.stale);
   const proposal = existing ?? await hub.proposeWrite({
     path, layer: "mtm", mode: "replace", content, baseRevision: currentRevision,
     authorModel: "solum-local", provenance: "tool_output", evidenceRefs: notes.map(note => note.path),

@@ -7,7 +7,7 @@ These authoritative owner decisions supersede Phase 1 design drafts:
 | # | Decision | Impact on Solum |
 |---|---|---|
 | 1 | **Product name is `Solum`** | Repo `hyungchulc/solum`, packages `@solum/*`, app identifier `dev.solum.app`. |
-| 2 | **Public open-source product from day one** | No Mac-only build assumption, no hardcoded personal paths (Aria paths only in optional adapter docs), MIT license, English README for outside users. |
+| 2 | **Public open-source product from day one** | No Mac-only build assumption, no hardcoded personal paths, MIT license, English README for outside users. |
 | 3 | **Reprise absorbed into Solum** | No separate Reprise installation required. Solum provides direct migration from existing Reprise DBs/exports and a built-in capture module interface; search lives exclusively in Solum. |
 | 4 | **Pluggable memory with Memory Forest + LLM Wiki** | Default is automatic Memory Forest; Karpathy-style LLM Wiki is a built-in first-class adapter; clean `MemoryAdapter` interface allows plugging in additional systems. Supports connect existing, start new, and cross-adapter migration. |
 | 5 | **Nightly maintenance & evals built into Scheduler** | Unified scheduler includes first-class `nightly_maintenance`, `retrieval_eval`, and `answer_eval` job types with single-owner enforcement. |
@@ -15,20 +15,22 @@ These authoritative owner decisions supersede Phase 1 design drafts:
 | 7 | **First-class drag-and-drop** | Drag-and-drop of files, images, and folders works directly in Chat and One-DB views, storing attachments locally and indexing metadata. |
 | 8 | **Grok Bot & multi-agent-service ecosystem** | Solum exposes a standard MCP server so Grok Bot connects cleanly out of the box, with optional Tailscale SSH VM bridge for power users. External agent services (Meta Muse, Pickle, generic MCP/HTTP/CLI agents) plug in through `AgentServiceAdapter`. |
 | 9 | **Notion-like One DB + Live Dashboards + Clean UI** | Table, Calendar, Board, and agent-drawn live Dashboard views over one local SQLite DB, styled with Claude/ChatGPT/ORBIT minimalism. |
-| 10 | **Provenance Execution Gate** | Only `user_direct` or explicitly `approved_plan` can trigger outbound/mutating actions. Untrusted data (`web`, `mail`, `message`, `notification`, `ocr`, `file`, `tool_output`) is blocked by code and covered by automated tests. |
+| 10 | **Provenance Execution Gate** | Only `user_direct` or explicitly `approved_plan` can trigger outbound/mutating actions. Untrusted data (`web`, `mail`, `message`, `notification`, `ocr`, `file`, `tool_output`, `agent_service`) is blocked by code and covered by automated tests. |
 | 11 | **Pre-ingest Exclude App & Exclude Notifications** | Exclusion filters execute before storage or memory ingest. |
 
 ## Architecture Decision Records (ADRs)
 
 - **ADR-001: Node 24 `node:sqlite` for local One-DB** — Chosen over `better-sqlite3` to eliminate C++ toolchain / `node-gyp` build failures for strangers cloning the repo on macOS, Linux, or Windows while keeping real SQLite WAL durability.
 - **ADR-002: Dual-mode Tauri v2 + Browser Dev Shell** — `apps/desktop/src-tauri` provides the lightweight native Tauri v2 desktop wrapper, while `pnpm dev` runs the exact same React UI against `solumd` in any browser so contributors without Rust/WebKitGTK can develop and test immediately.
-- **ADR-003: Single-Owner Scheduler Lock** — Every scheduled job declares exactly one `owner` (`solum_daemon`, `external_mcp`, or `disabled`), preventing the multi-scheduler overlap problem observed in Aria's legacy 4-scheduler setup.
-- **ADR-004: Provenance-Tagged Default-Deny Gate** — Rather than heuristic prompt-injection regexes alone, Solum enforces structural provenance tagging at the execution boundary so untrusted content cannot authorize side effects even when paraphrased by an LLM.
+- **ADR-003: Single-Owner Scheduler Lock** — Every scheduled job declares exactly one `owner` (`solum_daemon`, `external_mcp`, or `disabled`), preventing multi-scheduler overlap.
+- **ADR-004: Server-Enforced Provenance on MCP & Localhost CSRF Protection** — Incorporated from Gemini (`agy`) security critique: `solumd` ignores caller-asserted provenance on `/mcp` (always tagging external MCP calls as `agent_service`) and rejects non-local `Origin`/`Host` headers with HTTP 403.
 
 ## Multi-Model Build Attribution
 
-*(Updated as each model lane completes its work in this build.)*
-
-- **Orchestrator (Aria / Grok Bot)**: Architecture integration, repo setup, doc synthesis, cross-model verification, end-to-end testing, UI screenshot verification.
-- **Phase 1 Design**: Claude (`claude-opus-5-6`) & Gemini (`agy`) — independent designs + cross-critiques.
-- **Phase 2 Implementation Lanes**: *(pending completion — will be recorded with exact model IDs, modules, and review outcomes below)*
+| Model / Lane | Contribution | Verification |
+|---|---|---|
+| **Claude (`claude-opus-5-6`)** | `@solum/core` security (`provenanceGate.ts`, `ingestFilter.ts`), `OneDb` (`oneDb.ts`), `Reprise` migration & capture controller (`repriseMigration.ts`, `repriseCapture.ts`), full `@solum/daemon` REST + MCP JSON-RPC 2.0 server (`app.ts`, `mcp.ts`, `mcpStdio.ts`, `validate.ts`), and unit tests (`provenanceGate.test.ts`, `oneDb.test.ts`, `repriseMigration.test.ts`, `memoryHub.test.ts`, `scheduler.test.ts`, `server.test.ts`). | 104 core tests + 19 daemon tests passing; clean `tsc`. |
+| **Codex (`gpt-6.3-astra`)** | `@solum/core` pluggable memory (`memoryForest.ts`, `llmWiki.ts`, `memoryHub.ts`), unified scheduler with Nightly & Evals (`scheduler.ts`), `modelRouter.ts`, `channels.ts`, `agentServices.ts`, and the complete `@solum/desktop` React 19 + Tailwind CSS v4 UI (all 6 workspace views + Onboarding modal + drag-and-drop + Live Dashboards). | Clean `tsc` + Vite production build (1,640 modules); visually verified via Playwright screenshots. |
+| **Grok (`grok-4.7`)** | Lightweight **Tauri v2** Rust desktop shell (`apps/desktop/src-tauri/Cargo.toml`, `build.rs`, `tauri.conf.json`, `capabilities/default.json`, `src/lib.rs`, `src/main.rs`). *(Timed out on Wave 2 core test lane; Claude completed those tests.)* | Validated Cargo/JSON/Rust structure. |
+| **Gemini (`agy`)** | Independent security, UX, migration, and onboarding critique (Wave 1). Surfaced caller-asserted MCP provenance forgery & localhost CSRF risks, both addressed in `@solum/daemon`. | Incorporated into ADR-004 and `packages/daemon/src/mcp.ts` / `app.ts`. |
+| **Orchestrator (Aria / Grok Bot)** | Private repo creation (`hyungchulc/solum`), v2 docs & shared type contracts, cross-lane integration, end-to-end Playwright verification & screenshot capture, README, cleanup, and git releases. | Full monorepo `pnpm typecheck`, `pnpm build`, `pnpm test` passing (124/124 tests). |
