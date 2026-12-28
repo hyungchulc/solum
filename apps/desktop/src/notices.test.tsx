@@ -107,7 +107,7 @@ it('does not show an empty list before the first answer, or without one',async()
 it('offers native delivery only a new-notice boolean and locale, independent of in-app popups',async()=>{
   const native=vi.spyOn(nativeNotices,'observe').mockResolvedValue(undefined)
   const get=vi.spyOn(api,'notices').mockResolvedValue({notices:[failed('existing')],unchecked:[]})
-  const {rerender}=render(<NoticeCenter fresh={1} popups={false} memory="memory-forest" go={go}/>);await settle()
+  const {rerender,unmount}=render(<NoticeCenter fresh={1} popups={false} memory="memory-forest" go={go}/>);await settle()
   expect(native).toHaveBeenLastCalledWith(false,'en',expect.any(Function))
   get.mockResolvedValue({notices:[proposal,failed('existing')],unchecked:[]})
   rerender(<NoticeCenter fresh={2} popups={false} memory="memory-forest" go={go}/>);await settle()
@@ -115,6 +115,15 @@ it('offers native delivery only a new-notice boolean and locale, independent of 
   const current=native.mock.calls.at(-1)![2]!
   expect(current()).toBe(true)
   rerender(<NoticeCenter fresh={3} popups={false} memory="memory-forest" go={go}/>);await settle()
-  expect(native).toHaveBeenLastCalledWith(false,'en',expect.any(Function));expect(current()).toBe(false)
+  expect(native).toHaveBeenLastCalledWith(false,'en',expect.any(Function));expect(current()).toBe(true)
+  // A second refresh completed while permission was pending. The original unread notice is still eligible.
+  get.mockResolvedValue({notices:[{...proposal,seen:true}],unchecked:[]})
+  rerender(<NoticeCenter fresh={4} popups={false} memory="memory-forest" go={go}/>);await settle()
+  expect(current()).toBe(false)
+  get.mockResolvedValue({notices:[failed('new')],unchecked:[]})
+  rerender(<NoticeCenter fresh={5} popups={false} memory="memory-forest" go={go}/>);await settle()
+  const current2=native.mock.calls.at(-1)![2]!
+  expect(current2()).toBe(true)
   expect(screen.getByRole('status').textContent).toBe('')
+  unmount();expect(current2()).toBe(false)
 })

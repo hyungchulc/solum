@@ -37,6 +37,8 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
   const [read,setRead] = useState<boolean|null>(null)
   const known = useRef<Set<string>>(undefined)
   const asked = useRef(0)
+  const mounted = useRef(true)
+  const unread = useRef(new Set<string>())
   const root = useRef<HTMLDivElement>(null)
   const announce = useRef(popups)
   announce.current = popups
@@ -47,8 +49,9 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
     known.current = new Set([...before??[],...list.map(notice=>notice.id)])
     // While the user has these messages off, none is kept for later. The bell counts them all the same.
     const newlyFound = before ? list.filter(notice=>!notice.seen&&!before.has(notice.id)).map(notice=>notice.id) : []
-    const mine = asked.current
-    void nativeNotices.observe(newlyFound.length>0,locale,()=>asked.current===mine)
+    unread.current = new Set(list.filter(notice=>!notice.seen).map(notice=>notice.id))
+    // Keep an in-flight native delivery eligible across routine refreshes; only a removed/seen notice or unmount cancels it.
+    void nativeNotices.observe(newlyFound.length>0,locale,()=>mounted.current&&newlyFound.some(id=>unread.current.has(id)))
     const added = announce.current ? newlyFound : []
     setNotices(list); setUnchecked(away)
     setPopup(shown=>[...added,...shown].filter(id=>list.some(notice=>notice.id===id&&!notice.seen)))
@@ -65,7 +68,7 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
   }
   useEffect(()=>{ if (!popups) setPopup([]) },[popups])
   useEffect(()=>{ void load() },[fresh])
-  useEffect(()=>()=>{ ++asked.current },[])
+  useEffect(()=>{ mounted.current=true; return ()=>{ mounted.current=false; ++asked.current } },[])
   useEffect(()=>{ const timer = setInterval(()=>void load(),EVERY); return ()=>clearInterval(timer) },[])
   useEffect(()=>{
     if (!open) return

@@ -85,7 +85,7 @@ function NativeNoticeSetting() {
       const result=await nativeNotices.setEnabled(!enabled)
       setEnabled(nativeNotices.enabled())
       if(result==='denied') setError('Notification permission was not granted. Check system settings.')
-      if(result==='unavailable') setError('System notification preference could not be saved. Notifications are off for this session.')
+      if(result==='unavailable') setError('System notifications could not be enabled or saved. They are off for this session.')
       setBusy(false)
     }}><span/></button>
     {error&&<span role="alert" className="muted">{t(error)}</span>}

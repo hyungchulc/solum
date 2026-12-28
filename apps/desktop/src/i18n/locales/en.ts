@@ -554,7 +554,7 @@ export const en = {
   "System notifications on this device": "System notifications on this device",
   "Off by default. Only a generic message is shown, while Solum is open. Your operating system may block delivery.": "Off by default. Only a generic message is shown, while Solum is open. Your operating system may block delivery.",
   "Notification permission was not granted. Check system settings.": "Notification permission was not granted. Check system settings.",
-  "System notification preference could not be saved. Notifications are off for this session.": "System notification preference could not be saved. Notifications are off for this session.",
+  "System notifications could not be enabled or saved. They are off for this session.": "System notifications could not be enabled or saved. They are off for this session.",
   "Notices": "Notices",
   "Notices, {count} new": "Notices, {count} new",
   "Mark all as seen": "Mark all as seen",
