@@ -34,3 +34,10 @@ These authoritative owner decisions supersede Phase 1 design drafts:
 | **Grok (`grok-4.7`)** | Lightweight **Tauri v2** Rust desktop shell (`apps/desktop/src-tauri/Cargo.toml`, `build.rs`, `tauri.conf.json`, `capabilities/default.json`, `src/lib.rs`, `src/main.rs`). *(Timed out on Wave 2 core test lane; Claude completed those tests.)* | Validated Cargo/JSON/Rust structure. |
 | **Gemini (`agy`)** | Independent security, UX, migration, and onboarding critique (Wave 1). Surfaced caller-asserted MCP provenance forgery & localhost CSRF risks, both addressed in `@solum/daemon`. | Incorporated into ADR-004 and `packages/daemon/src/mcp.ts` / `app.ts`. |
 | **Orchestrator (Aria / Grok Bot)** | Private repo creation (`hyungchulc/solum`), v2 docs & shared type contracts, cross-lane integration, end-to-end Playwright verification & screenshot capture, README, cleanup, and git releases. | Full monorepo `pnpm typecheck`, `pnpm build`, `pnpm test` passing (124/124 tests). |
+
+## CLI-First Model Execution (No Custom OAuth / No Token Harvesting)
+
+- **Decision (2026-12-28):** Every model provider runs exclusively through its official installed CLI (`claude`, `codex`, `grok`, `gemini`/`agy`, `cursor-agent`, `ollama`, etc.) using that CLI's own existing login.
+- **Hard boundary:** Solum must never implement custom OAuth flows for model providers, never read/harvest/reuse CLI credential files or tokens, and never call provider HTTP APIs directly with harvested credentials.
+- **Single exception (GPT / OpenAI only):** In Settings > Models, GPT/OpenAI alone offers a user choice between **Codex CLI (default)** and **ChatGPT-account OAuth sign-in**. No other provider exposes an OAuth option.
+- **Detection contract:** Provider availability is determined strictly by checking whether the CLI binary exists on `PATH` and querying its own login/status command.
