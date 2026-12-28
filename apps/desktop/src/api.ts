@@ -21,7 +21,7 @@ import type { SignInCheck } from '../../../packages/core/src/models/providers'
 import type { BudgetStatus, ModelCall, ModelUsageTotal } from '../../../packages/core/src/models/usage'
 import type { RepriseCaptureStatus } from '../../../packages/core/src/reprise/repriseCapture'
 import type { McpServerCheck } from '../../../packages/core/src/adapters/mcpClient'
-import { said } from './i18n/said'
+import type { SolumText } from '../../../packages/core/src/texts'
 
 export type * from '../../../packages/core/src/types'
 export type { Conversation, ConversationTurn }
@@ -100,7 +100,7 @@ async function request<T>(path:string, method='GET', body?:unknown, signal?:Abor
   let result
   try { result = text ? JSON.parse(text) : null }
   catch { throw new Error('Unexpected response from solumd ('+response.status+').') }
-  if (!response.ok) throw Object.assign(new Error(said(result?.error?.message || result?.error || result?.message || 'Request failed ('+response.status+').')),{status:response.status,record:result?.record as OneDbRecord|undefined})
+  if (!response.ok) throw Object.assign(new Error(result?.error?.message || result?.error || result?.message || 'Request failed ('+response.status+').'),{status:response.status,text:result?.text as SolumText|undefined,record:result?.record as OneDbRecord|undefined})
   return result
 }
 const post = <T = unknown>(path:string, body:unknown={}) => request<T>(path,'POST',body)

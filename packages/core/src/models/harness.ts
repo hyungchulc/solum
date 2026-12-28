@@ -1,6 +1,7 @@
 import type { OneDb } from "../db/oneDb.js";
 import type { TaskCategory } from "../types.js";
 import { canAsk } from "./providers.js";
+import { told } from "../texts.js";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS harness_versions (
@@ -54,7 +55,7 @@ function checkScope(scope: string) {
 
 function clean(text: unknown): string {
   if (typeof text !== "string") throw new TypeError("Rules must be text.");
-  if (text.length > MAX_RULES_LENGTH) throw new TypeError(`Rules can be at most ${MAX_RULES_LENGTH} characters long.`);
+  if (text.length > MAX_RULES_LENGTH) throw told(TypeError, "Rules can be at most {count} characters long.", { count: MAX_RULES_LENGTH });
   return text.trim();
 }
 

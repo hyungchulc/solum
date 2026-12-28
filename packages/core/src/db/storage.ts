@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import type { OneDb } from "./oneDb.js";
 import { HAPPENED, HAPPENED_MS } from "./recordSearch.js";
+import { told } from "../texts.js";
 
 const BATCH = 500;
 const DAY_MS = 86_400_000;
@@ -149,7 +150,7 @@ export class CaptureStorage {
     const limit = Date.parse(before);
     if (!(limit <= this.limit(1, now))) throw new TypeError("The time of the plan is not valid.");
     const { plan, planned } = this.db.transaction(() => ({ plan: this.planBefore(limit), planned: this.removable(limit) }));
-    if (plan.receipt !== receipt) throw new Error("Stale plan: the captures have changed since you checked. Nothing was removed. Check again.");
+    if (plan.receipt !== receipt) throw told(Error, "Stale plan: the captures have changed since you checked. Nothing was removed. Check again.");
     const find = this.db.sqlite.prepare(`${CANDIDATE} WHERE r.id = ? AND r.updated_at = ? AND ${REMOVABLE} AND ${HAPPENED_MS} < ?`);
     let done = 0;
     return this.remove(plan, () => {

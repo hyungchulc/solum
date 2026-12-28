@@ -1,3 +1,5 @@
+import { told } from "../texts.js";
+
 /** A five-field cron schedule: minute, hour, day of month, month, day of week. */
 interface Cron {
   minutes: number[];
@@ -26,7 +28,7 @@ function parseField(text: string, { name, min, max }: (typeof FIELDS)[number]): 
     const to = match?.[2] !== undefined ? Number(match[2]) : match?.[1] === undefined || match[3] ? max : from;
     const step = match?.[3] === undefined ? 1 : Number(match[3]);
     if (!match || from < min || to > max || from > to || step < 1) {
-      throw new TypeError(`Invalid schedule: "${part}" is not a valid ${name}.`);
+      throw told(TypeError, "Invalid schedule: \"{part}\" is not a valid {field}.", { part, field: name });
     }
     for (let value = from; value <= to; value += step) values.add(value);
   }
@@ -36,7 +38,7 @@ function parseField(text: string, { name, min, max }: (typeof FIELDS)[number]): 
 export function parseCron(schedule: string): Cron {
   const fields = schedule.trim().split(/\s+/);
   if (fields.length !== FIELDS.length) {
-    throw new TypeError("Invalid schedule: expected minute, hour, day of month, month and day of week.");
+    throw told(TypeError, "Invalid schedule: expected minute, hour, day of month, month and day of week.");
   }
   const [minutes, hours, days, months, weekdays] = fields.map((field, i) => parseField(field, FIELDS[i]!)) as
     [Set<number>, Set<number>, Set<number>, Set<number>, Set<number>];

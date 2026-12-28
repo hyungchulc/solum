@@ -14,7 +14,7 @@ function dashboard(prompt: string): LiveDashboardSpec {
   const scope = tag ? { tag } : {};
   const tasks = { type: "task", ...scope } as const;
   return {
-    id: randomUUID(), title: tag ? `#${tag} overview` : "Workspace overview",
+    id: randomUUID(), drawnBySolum: true, title: tag ? `#${tag} overview` : "Workspace overview",
     description: "Track task progress, projects and events in One DB.",
     prompt, createdAt: timestamp, updatedAt: timestamp,
     widgets: [

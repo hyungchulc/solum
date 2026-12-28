@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { Moon, Pause, Play, Pencil, SearchCheck, MessageSquareText, TriangleAlert } from 'lucide-react'
 import { api, type SchedulerJob, type SchedulerRunRecord } from '../api'
 import { useI18n, type MessageKey } from '../i18n'
-import { said, saidFirstLine } from '../i18n/said'
+import { saidFirst, saidLines } from '../i18n/said'
+import { RUN_TEXTS } from '../../../../packages/core/src/texts'
 import { jobName, jobDescription } from '../i18n/jobLabels'
 import { describeSchedule, timeLeft } from '../schedule'
 import { useClock } from '../dueRuns'
@@ -79,7 +80,7 @@ export function SchedulerView({data,refresh}:ViewProps) {
               </div>)}
             </dl>
             <div className="mt-auto space-y-3">
-              {job.lastStatus==='error' && <p role="alert">{said(job.lastSummary??'',locale)}</p>}
+              {job.lastStatus==='error' && <p role="alert">{job.lastSummary}</p>}
               <p className="muted">{job.lastRunAt?t('Last run: {date}',{date:stamp(job.lastRunAt,locale)}):t('No runs yet')}{nextRuns[job.id] && ' · '+t('Next: {date}',{date:stamp(nextRuns[job.id],locale)})}</p>
               {runButton(job)}
             </div>
@@ -97,7 +98,7 @@ export function SchedulerView({data,refresh}:ViewProps) {
           <thead><tr><th>{t('Job')}</th><th>{t('Single owner')}</th><th>{t('Schedule')}</th><th>{t('Next run')}</th><th>{t('Enabled')}</th><th>{t('Manual run')}</th></tr></thead>
           <tbody>{jobs.map(job=><tr key={job.id}>
             <td className="min-w-44"><span className="flex items-center gap-2"><StatusDot label={t(job.lastStatus==='error'?'Last run failed':job.enabled?'On':'Off')} tone={job.lastStatus==='error'?'destructive':job.enabled?'success':'neutral'}/><strong className="font-medium">{nameOf(job)}</strong></span><p className="muted">{jobDescription(job.id,job.type,job.description,t)}</p>
-              {job.lastStatus==='error' && <p role="alert">{t('Last run failed.')} {said(job.lastSummary??'',locale)}</p>}</td>
+              {job.lastStatus==='error' && <p role="alert">{t('Last run failed.')} {job.lastSummary}</p>}</td>
             <td><span className="chip">{t(owners[job.owner])}</span></td>
             <td><span className="flex items-center gap-1"><span title={job.schedule}>{describeSchedule(job.schedule,locale,t)}</span>
               {job.owner==='solum_daemon' && <button className="icon" aria-label={t('Change the schedule of {job}',{job:nameOf(job)})} disabled={!!busy} onClick={()=>{clear();setEditing(job)}}><Pencil/></button>}</span></td>
@@ -114,7 +115,7 @@ export function SchedulerView({data,refresh}:ViewProps) {
           <tbody>{runs.map(r=><tr key={r.id}>
             <td className="whitespace-nowrap">{stamp(r.finishedAt,locale)}</td><td>{runName(r)}</td>
             <td><StatusPill tone={r.status==='ok'?'success':'destructive'}>{t(r.status==='ok'?'Succeeded':'Failed')}</StatusPill></td>
-            <td className="whitespace-pre-line">{r.jobType==='brief'&&r.status==='ok'?saidFirstLine(r.summary,locale):said(r.summary,locale)}</td>
+            <td className="whitespace-pre-line">{r.status!=='ok'?r.summary:r.jobType==='brief'?saidFirst(r.summary,RUN_TEXTS,locale):saidLines(r.summary,RUN_TEXTS,locale)}</td>
           </tr>)}</tbody>
         </table> : <p className="empty">{t('Run a job to see its results here.')}</p>}</div>
       </Disclosure>

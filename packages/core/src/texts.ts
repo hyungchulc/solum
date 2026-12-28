@@ -1,15 +1,66 @@
 /**
- * What Solum itself says to the user from here: errors, the outcome of a job, why a model was picked. The code writes it in
- * English, and so it is stored and sent to agents. The app looks a text up in this list to show it in the user's language,
- * and shows it as it is when it is not here. `texts.test.ts` checks that the code still says each of them.
+ * What Solum itself says to the user from core and solumd. The code writes it in English, and so it is stored and sent to
+ * agents. The app shows it in the user's language: an error by the key that comes with it, and the other texts by looking
+ * them up in the one list for a field that only Solum writes. `{name}` stands for what the code puts in.
  */
-export const SOLUM_TEXTS = [
-  // models/routing.ts
+
+/** Why a model was asked: `routing.reason`, and `reason` in the usage log. */
+export const PICK_TEXTS = [
   "Chosen by you.",
   "Your choice for messages that stay on this computer.",
   "Your choice for {task}.",
   "First available in your list for {task}.",
   "The others in your list come first for this kind of task.",
+] as const;
+
+/** What a scheduled run did: each line of `summary` when it went well. The later lines of a daily brief are titles of pages. */
+export const RUN_TEXTS = [
+  "Removed {count} captures older than {days} days.",
+  "Kept {count} that are bookmarked or in use.",
+  "Stopped, because you chose to keep them all.",
+  "{count} of their files could not be removed yet.",
+  "Removed {count} records from the trash.",
+  "Skipped. The connected memory is maintained outside Solum.",
+  "{pages} memory pages and {proposals} pending proposals.",
+  "No daily notes to compact.",
+  "The highlights are up to date.",
+  "Compacted {notes} daily notes into {facts} highlights for owner review.",
+  "{grounded}/{count} answers cited stored evidence. Rejected {rejected} untrusted sources.",
+  "Top 1 {top1}%, top 3 {top3}%, hit at 5 {hit5}% across {count} queries.",
+] as const;
+
+/** Why the execution gate allowed or denied something. */
+export const GATE_TEXTS = [
+  "Requested directly by the user.",
+  "Denied: approved_plan requires a non-empty approvalId.",
+  "Denied: approval covers action \"{approved}\", not \"{action}\".",
+  "Denied: approval is bound to a different target.",
+  "Approved plan {approval} matches this action and target.",
+  "Denied: \"{provenance}\" content is untrusted data and cannot authorize \"{action}\".",
+] as const;
+
+/** The first line of an answer of Solum Local. The lines after it are the user's notes. */
+export const LOCAL_TEXTS = [
+  "Created “{title}” with live One DB queries.",
+  "From your workspace",
+  "I couldn’t find supporting notes for that question. One DB has {total} records, including {tasks} tasks, {projects} projects and {events} events. Try a project name or a tag.",
+] as const;
+
+/** Titles in a dashboard with `drawnBySolum`. */
+export const DASHBOARD_TEXTS = [
+  "Workspace overview",
+  "#{tag} overview",
+  "Tasks",
+  "Overdue tasks",
+  "Completed tasks",
+  "Tasks by status",
+  "Projects",
+  "Events",
+] as const;
+
+/** Errors. The code makes them with `told`, so each one carries its key and never has to be recognized by its words. */
+export const ERROR_TEXTS = [
+  // models/routing.ts
   "It is no longer in your list.",
   "It does not run on this computer.",
   "It is not available.",
@@ -27,39 +78,16 @@ export const SOLUM_TEXTS = [
   "Solum cannot run the model \"{model}\".",
   "{name} did not answer within {seconds} seconds.",
   "{name} was stopped.",
+  "{name}: {reason}",
   "{name} could not start: {reason}",
   "Ollama is not running. Open it and try again.",
   "Ollama did not answer within 60 seconds.",
   "Ollama has no model \"{model}\". Download it with: ollama pull {model}",
   "\"{model}\" runs on Ollama's servers, not on this computer.",
-  // models/modelRouter.ts
-  "Created “{title}” with live One DB queries.",
-  "From your workspace",
-  "I couldn’t find supporting notes for that question. One DB has {total} records, including {tasks} tasks, {projects} projects and {events} events. Try a project name or a tag.",
-  "Workspace overview",
-  "#{tag} overview",
-  "Tasks",
-  "Overdue tasks",
-  "Completed tasks",
-  "Tasks by status",
-  "Projects",
-  "Events",
   // scheduler
   "Job is already running",
   "Assign an owner before enabling the job",
   "Job is disabled or has an external owner",
-  "Removed {count} captures older than {days} days.",
-  "Kept {count} that are bookmarked or in use.",
-  "Stopped, because you chose to keep them all.",
-  "{count} of their files could not be removed yet.",
-  "Removed {count} records from the trash.",
-  "Skipped. The connected memory is maintained outside Solum.",
-  "{pages} memory pages and {proposals} pending proposals.",
-  "No daily notes to compact.",
-  "The highlights are up to date.",
-  "Compacted {notes} daily notes into {facts} highlights for owner review.",
-  "{grounded}/{count} answers cited stored evidence. Rejected {rejected} untrusted sources.",
-  "Top 1 {top1}%, top 3 {top3}%, hit at 5 {hit5}% across {count} queries.",
   "Invalid schedule: \"{part}\" is not a valid {field}.",
   "Invalid schedule: expected minute, hour, day of month, month and day of week.",
   // settings
@@ -67,6 +95,7 @@ export const SOLUM_TEXTS = [
   "{setting} must be a whole number from {min} to {max}.",
   "{setting} must not be empty.",
   // db
+  "\"{model}\" cannot compare texts.",
   "Stale plan: the captures have changed since you checked. Nothing was removed. Check again.",
   "Stale item: this record is in One DB again, such as after another import. Nothing was restored.",
   "The title must not be empty.",
@@ -95,6 +124,8 @@ export const SOLUM_TEXTS = [
   // adapters
   "MCP endpoint must be an http or https URL.",
   "MCP endpoint must not contain a user name or password.",
+  "Could not reach the server.",
+  "The server did not answer within {seconds}s.",
   "The server's answer is too large.",
   "The server refused the MCP request.",
   "The server chose protocol version {version}, which Solum does not support.",
@@ -123,12 +154,6 @@ export const SOLUM_TEXTS = [
   "Solum cannot tell whether its last answer arrived, so it did not send it again.",
   "A message got no answer. {reason}",
   // security
-  "Requested directly by the user.",
-  "Denied: approved_plan requires a non-empty approvalId.",
-  "Denied: approval covers action \"{approved}\", not \"{action}\".",
-  "Denied: approval is bound to a different target.",
-  "Approved plan {approval} matches this action and target.",
-  "Denied: \"{provenance}\" content is untrusted data and cannot authorize \"{action}\".",
   "Solum saves no password here, because the drive of this workspace lets other accounts read it.",
   "The file with a saved password cannot be read.",
   // daemon
@@ -143,3 +168,38 @@ export const SOLUM_TEXTS = [
   "Solum cannot use this messenger yet.",
   "Request body is too large.",
 ] as const;
+
+export const SOLUM_TEXTS = [...PICK_TEXTS, ...RUN_TEXTS, ...GATE_TEXTS, ...LOCAL_TEXTS, ...DASHBOARD_TEXTS, ...ERROR_TEXTS] as const;
+
+/** One of the errors, before it is put into words. What is put in is shown as it is, unless it is such a text itself. */
+export interface SolumText {
+  key: typeof ERROR_TEXTS[number];
+  params?: { [name: string]: string | number | SolumText | SolumText[] };
+}
+
+export function inEnglish({ key, params = {} }: SolumText): string {
+  const put = (value: string | number | SolumText | SolumText[]): string =>
+    Array.isArray(value) ? value.map(inEnglish).join("\n") : typeof value === "object" ? inEnglish(value) : String(value);
+  return key.replace(/\{(\w+)\}/g, (hole, name: string) => Object.hasOwn(params, name) ? put(params[name]!) : hole);
+}
+
+const texts = new WeakMap<Error, SolumText>();
+
+export function withText<E extends Error>(error: E, text: SolumText): E {
+  texts.set(error, text);
+  return error;
+}
+
+/** An error whose message is one of the texts, in English. */
+export const told = <E extends Error, R extends unknown[]>(
+  Kind: new (message: string, ...rest: R) => E, key: SolumText["key"], params?: SolumText["params"], ...rest: R
+): E => {
+  const text = { key, ...(params && { params }) };
+  return withText(new Kind(inEnglish(text), ...rest), text);
+};
+
+/** Missing for an error in anyone else's words, such as those of a model's command or a plugin. */
+export const textOf = (error: unknown): SolumText | undefined => error instanceof Error ? texts.get(error) : undefined;
+
+/** An error as a part of another one. */
+export const reasonOf = (error: Error): string | SolumText => texts.get(error) ?? error.message;

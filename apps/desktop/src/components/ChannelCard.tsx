@@ -2,7 +2,7 @@ import { useId, useState } from 'react'
 import { ExternalLink, Send } from 'lucide-react'
 import { api, type Bootstrap, type ChannelChat } from '../api'
 import { useI18n } from '../i18n'
-import { said } from '../i18n/said'
+import { errorText } from '../i18n/said'
 import { StatusPill, Toggle, stamp, useAction, type ViewProps } from './ui'
 
 type Channel = Bootstrap['channels'][number]
@@ -78,7 +78,7 @@ export function ChannelCard({channel,data,refresh}:{channel:Channel} & ViewProps
       <p className="break-words">{t('Solum answers in the chat {name}.',{name:chat.name})}</p>
       {!!chat.names.length && <p className="break-words">{t('Only messages that start with {names}.',{names:chat.names.join(', ')})}</p>}
       <p className="muted">{t('{model} answers. It gets the message and the pages of your memory that fit it.',{model})}</p>
-      {channel.enabled && channel.problem && <p role="alert">{said(channel.problem,locale)}</p>}
+      {channel.enabled && channel.problem && <p role="alert">{errorText(channel.problem,channel.problemText,locale)}</p>}
       {channel.enabled && channel.checkedAt && <p className="muted">{t('Last checked {time}',{time:stamp(channel.checkedAt,locale)})}</p>}
       {leaving ? <div role="group" aria-label={t('Disconnect {name}',{name:channel.name})} className="space-y-2">
         <p>{t('Solum forgets this chat and the password. Messages that were sent stay where they are.')}</p>

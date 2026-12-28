@@ -3,6 +3,7 @@ import { ArrowRight, RefreshCw } from 'lucide-react'
 import { api, type ModelCall, type ModelUsageTotal, type UsageReport } from '../api'
 import { intlLocale, formatCurrency, formatDate, formatNumber, useI18n, type MessageKey } from '../i18n'
 import { said } from '../i18n/said'
+import { PICK_TEXTS } from '../../../../packages/core/src/texts'
 import { dateOf, dayKey, MetricWidget, SegmentedControl, StatusPill, errorMessage, type StatusTone, type ViewProps } from './ui'
 import { BudgetGauge, ModelBreakdownBarChart, UsageTrendAreaChart } from './charts/EvilCharts'
 
@@ -114,7 +115,7 @@ export function UsageView({ data, refresh, openModelSettings }: ViewProps & { op
           <div className="routing-feed-header"><span className="usage-provenance">{taskNames[call.task] ? t(taskNames[call.task]) : call.task}</span><strong>{modelName(call.model)}</strong>
             <StatusPill tone={outcomes[call.status].tone}>{t(outcomes[call.status].label)}</StatusPill>
             <time dateTime={call.at}>{dateOf(call.at).toLocaleString(intlLocale(locale))}</time></div>
-          <p>{said(call.reason,locale)}</p>{call.error && <p>{said(call.error,locale)}</p>}
+          <p>{said(call.reason,PICK_TEXTS,locale)}</p>{call.error && <p>{call.error}</p>}
         </li>)}</ol>}
       </section>
     </>}

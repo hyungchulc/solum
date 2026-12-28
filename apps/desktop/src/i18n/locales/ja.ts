@@ -1070,4 +1070,7 @@ export const ja = {
   "Tasks": "タスク",
   "Projects": "プロジェクト",
   "Events": "予定",
+  "{name}: {reason}": "{name}:{reason}",
+  "\"{model}\" cannot compare texts.": "「{model}」では文章を比較できません。",
+  "The server did not answer within {seconds}s.": "サーバは {seconds} 秒以内に応答しませんでした。",
 } satisfies Record<MessageKey, string>

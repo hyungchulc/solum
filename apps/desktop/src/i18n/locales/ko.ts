@@ -1070,4 +1070,7 @@ export const ko = {
   "Tasks": "작업",
   "Projects": "프로젝트",
   "Events": "일정",
+  "{name}: {reason}": "{name}: {reason}",
+  "\"{model}\" cannot compare texts.": "\"{model}\" 모델로는 글을 비교할 수 없습니다.",
+  "The server did not answer within {seconds}s.": "서버가 {seconds}초 안에 답하지 않았습니다.",
 } satisfies Record<MessageKey, string>

@@ -1,3 +1,5 @@
+import { textOf, told, type SolumText } from "../texts.js";
+
 /**
  * A small, read-only MCP client used to check an external agent service before the user relies on it.
  *
@@ -38,6 +40,8 @@ export interface McpServerCheck {
   toolsTruncated?: boolean;
   /** A message for the user when `ok` is false. */
   error?: string;
+  /** For the app, when the error is in Solum's own words. */
+  errorText?: SolumText;
 }
 
 export interface CheckMcpServerOptions {
@@ -59,13 +63,13 @@ export function parseMcpEndpoint(raw: string): URL {
   try {
     url = new URL(raw.trim());
   } catch {
-    throw new TypeError("MCP endpoint must be an http or https URL.");
+    throw told(TypeError, "MCP endpoint must be an http or https URL.");
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") {
-    throw new TypeError("MCP endpoint must be an http or https URL.");
+    throw told(TypeError, "MCP endpoint must be an http or https URL.");
   }
   if (url.username || url.password) {
-    throw new TypeError("MCP endpoint must not contain a user name or password.");
+    throw told(TypeError, "MCP endpoint must not contain a user name or password.");
   }
   url.hash = "";
   return url;
@@ -106,7 +110,7 @@ async function readLimited(response: Response, limit: number): Promise<string> {
       const { done, value } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > limit) throw new Error("The server's answer is too large.");
+      if (size > limit) throw told(Error, "The server's answer is too large.");
       chunks.push(value);
     }
   } finally {
@@ -134,31 +138,32 @@ function findAnswer(messages: unknown[], wantId: unknown): JsonObject | undefine
 
 /** Validates the JSON-RPC envelope and returns `result`, or throws the server's error message. */
 function resultOf(message: JsonObject): unknown {
-  if (message.jsonrpc !== "2.0" || (typeof message.id !== "string" && typeof message.id !== "number")) throw new Error(INVALID_MESSAGE);
+  if (message.jsonrpc !== "2.0" || (typeof message.id !== "string" && typeof message.id !== "number")) throw told(Error, INVALID_MESSAGE);
   const hasResult = Object.hasOwn(message, "result");
   const hasError = Object.hasOwn(message, "error");
-  if (hasResult === hasError) throw new Error(INVALID_MESSAGE);
+  if (hasResult === hasError) throw told(Error, INVALID_MESSAGE);
   if (hasError) {
     const detail = asObject(message.error);
-    if (!detail) throw new Error(INVALID_MESSAGE);
-    throw new Error(typeof detail.message === "string" && detail.message ? detail.message : "The server refused the MCP request.");
+    if (!detail) throw told(Error, INVALID_MESSAGE);
+    throw typeof detail.message === "string" && detail.message ? new Error(detail.message)
+      : told(Error, "The server refused the MCP request.");
   }
   return message.result;
 }
 
 function validInitialize(result: unknown): { protocolVersion: string; server: { name: string; version: string }; capabilities: JsonObject } {
   const object = asObject(result);
-  if (!object) throw new Error(INVALID_INITIALIZE);
+  if (!object) throw told(Error, INVALID_INITIALIZE);
   const { protocolVersion, capabilities, serverInfo } = object;
   if (typeof protocolVersion !== "string" || !(MCP_CLIENT_PROTOCOL_VERSIONS as readonly string[]).includes(protocolVersion)) {
-    throw new Error(typeof protocolVersion === "string" && protocolVersion
-      ? `The server chose protocol version ${protocolVersion}, which Solum does not support.`
-      : INVALID_INITIALIZE);
+    throw typeof protocolVersion === "string" && protocolVersion
+      ? told(Error, "The server chose protocol version {version}, which Solum does not support.", { version: protocolVersion })
+      : told(Error, INVALID_INITIALIZE);
   }
   const caps = asObject(capabilities);
   const info = asObject(serverInfo);
   if (!caps || !info || typeof info.name !== "string" || !info.name.trim() || typeof info.version !== "string") {
-    throw new Error(INVALID_INITIALIZE);
+    throw told(Error, INVALID_INITIALIZE);
   }
   return { protocolVersion, server: { name: info.name, version: info.version }, capabilities: caps };
 }
@@ -198,11 +203,11 @@ export async function checkMcpServer(rawEndpoint: string, options: CheckMcpServe
     const session = res.headers.get("mcp-session-id") ?? undefined;
     if (res.status >= 300 && res.status < 400) {
       await res.body?.cancel().catch(() => undefined);
-      throw new Error("The server redirected to another address. Use its final address.");
+      throw told(Error, "The server redirected to another address. Use its final address.");
     }
     if (!res.ok) {
       await res.body?.cancel().catch(() => undefined);
-      throw new Error(`The server answered with HTTP ${res.status}.`);
+      throw told(Error, "The server answered with HTTP {status}.", { status: res.status });
     }
     // A notification or any response without an id needs no answer.
     if (message.id === undefined) {
@@ -213,16 +218,16 @@ export async function checkMcpServer(rawEndpoint: string, options: CheckMcpServe
     const type = res.headers.get("content-type") ?? "";
     if (type.includes("text/event-stream")) {
       const reader = res.body?.getReader();
-      if (!reader) throw new Error("The server sent an empty answer.");
+      if (!reader) throw told(Error, "The server sent an empty answer.");
       const decoder = new TextDecoder();
       let buffer = "";
       let size = 0;
       try {
         for (;;) {
           const { done, value } = await reader.read();
-          if (done) throw new Error("The server sent no answer to the MCP request.");
+          if (done) throw told(Error, "The server sent no answer to the MCP request.");
           size += value.byteLength;
-          if (size > MAX_RESPONSE_BYTES) throw new Error("The server's answer is too large.");
+          if (size > MAX_RESPONSE_BYTES) throw told(Error, "The server's answer is too large.");
           buffer += decoder.decode(value, { stream: true });
           for (let boundary = nextEventBoundary(buffer); boundary; boundary = nextEventBoundary(buffer)) {
             const event = buffer.slice(0, boundary.index);
@@ -241,10 +246,10 @@ export async function checkMcpServer(rawEndpoint: string, options: CheckMcpServe
     try {
       parsed = text.trim() ? JSON.parse(text) : null;
     } catch {
-      throw new Error("The server did not answer with JSON-RPC.");
+      throw told(Error, "The server did not answer with JSON-RPC.");
     }
     const answer = findAnswer(Array.isArray(parsed) ? parsed : [parsed], wantId);
-    if (!answer) throw new Error("The server sent no answer to the MCP request.");
+    if (!answer) throw told(Error, "The server sent no answer to the MCP request.");
     return { result: resultOf(answer), session };
   }
 
@@ -278,12 +283,12 @@ export async function checkMcpServer(rawEndpoint: string, options: CheckMcpServe
           params: cursor ? { cursor } : {},
         });
         const listResult = asObject(list.result);
-        if (!listResult || !Array.isArray(listResult.tools)) throw new Error(INVALID_TOOLS);
+        if (!listResult || !Array.isArray(listResult.tools)) throw told(Error, INVALID_TOOLS);
         let full = false;
         for (const item of listResult.tools) {
           const tool = asObject(item);
-          if (!tool || typeof tool.name !== "string" || !tool.name.trim()) throw new Error(INVALID_TOOLS);
-          if (tool.description !== undefined && typeof tool.description !== "string") throw new Error(INVALID_TOOLS);
+          if (!tool || typeof tool.name !== "string" || !tool.name.trim()) throw told(Error, INVALID_TOOLS);
+          if (tool.description !== undefined && typeof tool.description !== "string") throw told(Error, INVALID_TOOLS);
           if (tools.length >= MAX_TOOLS) {
             full = true;
             break;
@@ -297,7 +302,7 @@ export async function checkMcpServer(rawEndpoint: string, options: CheckMcpServe
         }
         const next = listResult.nextCursor;
         if (next === undefined || next === null) break;
-        if (typeof next !== "string" || !next) throw new Error(INVALID_TOOLS);
+        if (typeof next !== "string" || !next) throw told(Error, INVALID_TOOLS);
         if (page === MAX_TOOL_PAGES - 1) {
           // The server says another page exists, but this check reads no further.
           toolsTruncated = true;
@@ -318,13 +323,14 @@ export async function checkMcpServer(rawEndpoint: string, options: CheckMcpServe
       toolsTruncated,
     };
   } catch (error) {
-    const message = timeout.aborted
-      ? `The server did not answer within ${Math.max(1, Math.round(timeoutMs / 1000))}s.`
+    const failure = timeout.aborted
+      ? told(Error, "The server did not answer within {seconds}s.", { seconds: Math.max(1, Math.round(timeoutMs / 1000)) })
       : error instanceof TypeError
-        ? "Could not reach the server."
+        ? told(Error, "Could not reach the server.")
         : error instanceof Error
-          ? error.message
-          : String(error);
-    return { ok: false, endpoint: endpoint.href, latencyMs: Math.round(performance.now() - started), error: message };
+          ? error
+          : new Error(String(error));
+    const errorText = textOf(failure);
+    return { ok: false, endpoint: endpoint.href, latencyMs: Math.round(performance.now() - started), error: failure.message, ...(errorText && { errorText }) };
   }
 }

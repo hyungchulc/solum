@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { OneDb } from "./oneDb.js";
 import { parseView, type RecordViewSpec } from "./recordViews.js";
+import { told } from "../texts.js";
 
 const NAME_MAX = 80;
 
@@ -61,8 +62,8 @@ export class SavedViews {
 
   private freeName(name: string, own = ""): string {
     const text = name.trim();
-    if (!text || text.length > NAME_MAX) throw new TypeError(`A view needs a name of at most ${NAME_MAX} characters.`);
-    if (this.db.sqlite.prepare("SELECT 1 FROM saved_views WHERE name = ? AND id <> ?").get(text, own)) throw new TypeError(`There is already a view "${text}".`);
+    if (!text || text.length > NAME_MAX) throw told(TypeError, "A view needs a name of at most {count} characters.", { count: NAME_MAX });
+    if (this.db.sqlite.prepare("SELECT 1 FROM saved_views WHERE name = ? AND id <> ?").get(text, own)) throw told(TypeError, "There is already a view \"{name}\".", { name: text });
     return text;
   }
 }

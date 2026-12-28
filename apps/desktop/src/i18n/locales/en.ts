@@ -1068,5 +1068,8 @@ export const en = {
   "Tasks": "Tasks",
   "Projects": "Projects",
   "Events": "Events",
+  "{name}: {reason}": "{name}: {reason}",
+  "\"{model}\" cannot compare texts.": "\"{model}\" cannot compare texts.",
+  "The server did not answer within {seconds}s.": "The server did not answer within {seconds}s.",
 } as const
 export type MessageKey = keyof typeof en

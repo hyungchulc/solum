@@ -11,6 +11,7 @@ import { DEFAULT_SOLUM_SETTINGS, getSettings } from "../settings/settings.js";
 import type { MemoryExportEntry, ProvenanceTag, SchedulerJob, SchedulerOwner, SchedulerRunRecord } from "../types.js";
 import { nextSlot, parseCron, previousSlot } from "./cron.js";
 import { lockJob } from "./jobLock.js";
+import { told } from "../texts.js";
 
 type Row = Record<string, unknown>;
 type Result = Pick<SchedulerRunRecord, "metrics" | "summary">;
@@ -187,7 +188,7 @@ export class SchedulerEngine {
   /** Changes a job while nobody runs it, in this process or another. */
   private edit(id: string, change: (job: SchedulerJob) => SchedulerJob) {
     const unlock = lockJob(this.db, id);
-    if (!unlock) throw new Error("Job is already running");
+    if (!unlock) throw told(Error, "Job is already running");
     try {
       return this.db.transaction(() => {
         const job = this.find(id);
@@ -222,7 +223,7 @@ export class SchedulerEngine {
   async toggleJob(id: string, enabled?: boolean) {
     return this.edit(id, (job) => {
       const next = { ...job, enabled: enabled ?? !job.enabled };
-      if (next.enabled && next.owner === "disabled") throw new Error("Assign an owner before enabling the job");
+      if (next.enabled && next.owner === "disabled") throw told(Error, "Assign an owner before enabling the job");
       return next;
     });
   }
@@ -326,7 +327,7 @@ export class SchedulerEngine {
 
   async runJobNow(jobId: string, hub: MemoryHub): Promise<SchedulerRunRecord> {
     const unlock = lockJob(this.db, jobId);
-    if (!unlock) throw new Error("Job is already running");
+    if (!unlock) throw told(Error, "Job is already running");
     try {
       return await this.run(jobId, hub);
     } finally {
@@ -361,7 +362,7 @@ export class SchedulerEngine {
   private async run(jobId: string, hub: MemoryHub): Promise<SchedulerRunRecord> {
     const job = this.find(jobId);
     if (!job) throw new Error("Unknown scheduler job: " + jobId);
-    if (!isScheduled(job)) throw new Error("Job is disabled or has an external owner");
+    if (!isScheduled(job)) throw told(Error, "Job is disabled or has an external owner");
     const startedAt = new Date().toISOString();
     let result: Result;
     let status: SchedulerRunRecord["status"] = "ok";

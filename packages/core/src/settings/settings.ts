@@ -3,6 +3,7 @@ import { LANGUAGES } from "../languages.js";
 import { zoneOffset } from "../scheduler/cron.js";
 import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
 import type { ExclusionRules, SettingsPatch, SettingsSection, SolumSettings } from "../types.js";
+import { told } from "../texts.js";
 
 // The desktop app imports this file too, so nothing here may need Node at run time.
 
@@ -123,18 +124,19 @@ function parse(path: string, value: unknown, fallback: unknown): unknown {
       try {
         zoneOffset(value.trim());
       } catch {
-        throw new TypeError(`${path} must be a time zone such as Asia/Seoul, or empty for this computer's.`);
+        throw told(TypeError, "{setting} must be a time zone such as Asia/Seoul, or empty for this computer's.", { setting: path });
       }
     }
     // An empty text is only an answer where the default is empty too.
-    if (fallback && !value.trim()) throw new TypeError(`${path} must not be empty.`);
+    if (fallback && !value.trim()) throw told(TypeError, "{setting} must not be empty.", { setting: path });
     return value.trim();
   }
   if (typeof value === "number") {
     const [min, max] = SETTING_RANGES[path]!;
     const whole = path !== "models.monthlyBudgetUsd";
     if (!(value >= min && value <= max) || (whole && !Number.isInteger(value))) {
-      throw new TypeError(whole ? `${path} must be a whole number from ${min} to ${max}.` : `${path} must be a number from ${min} to ${max}.`);
+      throw whole ? told(TypeError, "{setting} must be a whole number from {min} to {max}.", { setting: path, min, max })
+        : new TypeError(`${path} must be a number from ${min} to ${max}.`);
     }
   }
   return value;

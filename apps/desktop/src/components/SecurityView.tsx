@@ -3,6 +3,7 @@ import { Plus, ShieldCheck, X } from 'lucide-react'
 import { api, type Bootstrap, type ExclusionRules, type ExecutionGateDecision, type ProtectedActionType, type ProvenanceTag } from '../api'
 import { useI18n } from '../i18n'
 import { said } from '../i18n/said'
+import { GATE_TEXTS } from '../../../../packages/core/src/texts'
 import { Disclosure, MetricWidget, StatusPill, errorMessage, stamp, useAction, type ViewProps } from './ui'
 
 function tags(values:string[],draft:string) {
@@ -104,7 +105,7 @@ function GateTester({refresh}:Pick<ViewProps,'refresh'>) {
         </>}
         <div className="flex flex-wrap items-center gap-3 md:col-span-3">
           <button className="btn primary">{t(busy?'Testing…':'Test Gate')}</button>
-          {decision && <p role="status" className="flex-1"><Verdict allowed={decision.allowed}/> {said(decision.reason,locale)}</p>}
+          {decision && <p role="status" className="flex-1"><Verdict allowed={decision.allowed}/> {said(decision.reason,GATE_TEXTS,locale)}</p>}
         </div>
       </fieldset>
     </form>
@@ -143,7 +144,7 @@ function AuditLog({initial}:{initial:Bootstrap['audit']}) {
         <td><Verdict allowed={entry.allowed}/></td>
         <td>{entry.provenance}<div className="muted">{entry.actor}</div></td>
         <td>{entry.action}<div className="muted">{entry.target}</div></td>
-        <td>{said(entry.reason,locale)}<p className="muted">{entry.summary}</p></td>
+        <td>{said(entry.reason,GATE_TEXTS,locale)}<p className="muted">{entry.summary}</p></td>
       </tr>)}</tbody>
     </table> : <p className="empty">{t('No gate decisions yet.')}</p>}</div>
   </Disclosure>

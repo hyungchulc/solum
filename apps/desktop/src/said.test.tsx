@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { api, type Bootstrap, type Conversation } from './api'
-import { Dashboard } from './components/Dashboard'
+import { api, type Bootstrap, type EvaluatedDashboard, type Conversation } from './api'
+import { DashboardPicker } from './components/Dashboard'
+import { errorMessage } from './components/ui'
 import { HomeView } from './components/HomeView'
 import { initializeI18n } from './i18n'
 
@@ -10,13 +11,15 @@ beforeEach(()=>{ localStorage.clear(); act(()=>initializeI18n().setPreference('k
 afterEach(()=>{ cleanup(); vi.restoreAllMocks(); act(()=>initializeI18n().setPreference('en')) })
 
 const list = (id:string,title:string) => ({id,title,kind:'record_list' as const,records:[],query:{}})
-const board = (ids:string[]) => ({dashboard:{id:'d',title:'Workspace overview'},widgets:ids.map(id=>list(id,'Projects'))}) as unknown as Parameters<typeof Dashboard>[0]['board']
+const ids = ['tasks','overdue','completion','progress','projects','events']
+const board = (drawnBySolum?:true) => ({dashboard:{id:'d',title:'Workspace overview',drawnBySolum},widgets:ids.map(id=>list(id,'Projects')),evaluatedAt:''}) as unknown as EvaluatedDashboard
 
 it('translates the titles of a dashboard that Solum drew, and no others',()=>{
-  const {rerender} = render(<Dashboard board={board(['tasks','overdue','completion','progress','projects','events'])} records={[]}/>)
-  expect(screen.getAllByRole('heading',{name:'프로젝트'})).toHaveLength(6)
-  rerender(<Dashboard board={board(['projects'])} records={[]}/>)
-  expect(screen.getByRole('heading',{name:'Projects'})).toBeTruthy()
+  const {rerender} = render(<DashboardPicker boards={[board(true)]} records={[]}/>)
+  expect(screen.getAllByRole('heading',{name:'프로젝트'})).toHaveLength(6); expect(screen.getByRole('option',{name:'작업 공간 한눈에 보기'})).toBeTruthy()
+  // The same parts and names from an agent, or from a version that did not say who drew it.
+  rerender(<DashboardPicker boards={[board()]} records={[]}/>)
+  expect(screen.getAllByRole('heading',{name:'Projects'})).toHaveLength(6); expect(screen.getByRole('option',{name:'Workspace overview'})).toBeTruthy()
 })
 
 it('translates what Solum Local says, but neither the notes it quotes nor another model',async()=>{
@@ -33,4 +36,15 @@ it('translates what Solum Local says, but neither the notes it quotes nor anothe
   expect(screen.getByText(/목록에서 대화에 쓸 수 있는 첫 모델입니다\./)).toBeTruthy()
   await answer('claude')
   expect(screen.getByText('From your workspace')).toBeTruthy()
+})
+
+it('keeps what solumd sent in an error, and shows it in the language of the moment',async()=>{
+  const text = {key:'A view needs a name of at most {count} characters.',params:{count:80}}
+  vi.stubGlobal('fetch',vi.fn(async()=>new Response(JSON.stringify({error:'A view needs a name of at most 80 characters.',text}),{status:400})))
+  const error = await api.notices().then(()=>undefined,(e:Error)=>e)
+  vi.unstubAllGlobals()
+  expect(error!.message).toBe('A view needs a name of at most 80 characters.')
+  expect(errorMessage(error)).toBe('보기 이름은 1자 이상 80자 이하여야 합니다.')
+  act(()=>initializeI18n().setPreference('en')); expect(errorMessage(error)).toBe(error!.message)
+  act(()=>initializeI18n().setPreference('ko')); expect(errorMessage(new Error('The title must not be empty.'))).toBe('The title must not be empty.')
 })

@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowUp, CalendarDays, File, Folder, History, Image, LoaderCircle, MessageSquarePlus, Monitor, Paperclip, Search, X } from 'lucide-react'
 import { useI18n, type MessageKey } from '../i18n'
-import { said, saidFirstLine } from '../i18n/said'
+import { said, saidFirst } from '../i18n/said'
+import { LOCAL_TEXTS, PICK_TEXTS } from '../../../../packages/core/src/texts'
 import { api, type AttachmentMeta, type Conversation, type EvaluatedDashboard } from '../api'
 import { Disclosure, Mark, errorMessage, type ViewProps } from './ui'
 import { useUploads } from './uploads'
@@ -121,12 +122,12 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
         <div className="chat-thread-inner">
           {messages.map((m,i)=>{
             // Solum Local quotes the user's notes under its first line.
-            const text=m.model==='solum-local'?saidFirstLine(m.text,locale):m.text
+            const text=m.model==='solum-local'?saidFirst(m.text,LOCAL_TEXTS,locale):m.text
             return m.model?<article key={i} className="message-assistant">
             <div className="flex items-center gap-2 font-medium mb-2"><Mark width={12}/>{data.models.find(o=>o.id===m.model)?.name??m.model}
               <span className="ms-auto"><CopyButton text={text} label={t('Copy answer')}/></span></div>
             <Markdown text={text}/>
-            {m.rationale && <p className="routing-rationale"><span>{t('Routing rationale')}</span> {said(m.rationale,locale)}</p>}
+            {m.rationale && <p className="routing-rationale"><span>{t('Routing rationale')}</span> {said(m.rationale,PICK_TEXTS,locale)}</p>}
             {!!m.rules?.length&&<RulesUsed ids={m.rules} models={data.models}/>}
             {!!m.context?.length&&<Disclosure title={t('Context ({count})',{count:m.context.length})}>
               {m.context.map((c,j)=><p key={j} className="mt-2 break-words">{c}</p>)}</Disclosure>}

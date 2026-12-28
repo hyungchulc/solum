@@ -1,55 +1,69 @@
-import { SOLUM_TEXTS } from '../../../../packages/core/src/texts'
+import { SOLUM_TEXTS, type SolumText } from '../../../../packages/core/src/texts'
 import { initializeI18n, translate, type MessageKey, type SupportedLocale } from './index'
 
 /** The type checker wants every one of them in the catalogs. */
-const texts: readonly MessageKey[] = SOLUM_TEXTS
-const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-const plain = new Set<string>(texts.filter(text => !text.includes('{')))
-const patterns = texts.filter(text => text.includes('{')).map(key => {
-  const names: string[] = []
-  // `reasons` holds several lines. A name that comes twice stands for the same text.
-  const source = key.split(/\{(\w+)\}/).map((part, i) => {
-    if (i % 2 === 0) return escape(part)
-    if (names.includes(part)) return `\\k<${part}>`
-    names.push(part)
-    return `(?<${part}>${part === 'reasons' ? '[^]+' : '.+?'})`
-  }).join('')
-  return { key, pattern: new RegExp(`^${source}$`) }
-})
-/** Words that Solum puts into its texts. Everything else that is put in stays as it is, because it can be the user's. */
+const texts: ReadonlySet<MessageKey> = new Set<MessageKey>(SOLUM_TEXTS)
+const localeNow = () => initializeI18n().getSnapshot().locale
+
+/** The words that core puts in for a kind of task or a field of a schedule. */
 const words: Record<string, Record<string, MessageKey>> = {
   task: { chat: 'Chat', coding: 'Coding', analysis: 'Analysis', 'quick lookup': 'Quick Lookup' },
   field: { minute: 'Minute', hour: 'Hour', 'day of month': 'Day of the month', month: 'Month', 'day of week': 'Day of the week' },
 }
+const word = (locale: SupportedLocale, name: string, value: string) =>
+  Object.hasOwn(words, name) && Object.hasOwn(words[name], value) ? translate(locale, words[name][value]) : value
 
-function known(text: string, locale: SupportedLocale): string | undefined {
-  if (plain.has(text)) return translate(locale, text as MessageKey)
-  for (const { key, pattern } of patterns) {
-    const found = pattern.exec(text)?.groups
-    if (!found) continue
-    return translate(locale, key, Object.fromEntries(Object.entries(found).map(([name, value]) => {
-      const word = Object.hasOwn(words, name) && Object.hasOwn(words[name], value) ? words[name][value] : undefined
-      return [name, word ? translate(locale, word) : name === 'reason' || name === 'reasons' || name === 'title' ? said(value, locale) : value]
-    })))
+/** A text by its key. What is put in stays as it is, unless it came with a key itself. Undefined for one that this app does not know. */
+export function inLocale(text: SolumText, locale: SupportedLocale = localeNow()): string | undefined {
+  if (!texts.has(text.key)) return undefined
+  const params: Record<string, string> = {}
+  for (const [name, value] of Object.entries(text.params ?? {})) {
+    const parts = (Array.isArray(value) ? value : [value]).map(part => typeof part === 'object' ? inLocale(part, locale) : word(locale, name, String(part)))
+    if (parts.includes(undefined)) return undefined
+    params[name] = parts.join('\n')
   }
+  return translate(locale, text.key, params)
+}
+
+/** An error for the user: in the language of the app when Solum wrote it, and in its own words otherwise. */
+export function errorText(message: string, text?: SolumText, locale?: SupportedLocale) {
+  return text && inLocale(text, locale) || message
+}
+
+const LONGEST = 1000
+const patterns = new Map<MessageKey, RegExp>()
+function pattern(key: MessageKey) {
+  let found = patterns.get(key)
+  if (!found) {
+    const source = key.split(/\{(\w+)\}/).map((part, i) => i % 2 ? `(?<${part}>.+?)` : part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('')
+    patterns.set(key, found = new RegExp(`^${source}$`))
+  }
+  return found
 }
 
 /**
- * Something that Solum itself wrote, such as an error or the outcome of a job, in the language of the app. A text that is not
- * in the list of core stays as it is. Only for fields that Solum writes, never for a title, a note or an answer of a model.
+ * What stands in a field that only Solum writes, by the list of core for that field. History has no keys, so this goes by the
+ * words. A text that is not in the list stays as it is, and so does everything that was put in. Never for an error, a title
+ * or a note: those can be anyone's.
  */
-export function said(text: string, locale: SupportedLocale = initializeI18n().getSnapshot().locale): string {
-  if (locale === 'en') return text
-  const whole = known(text, locale)
-  if (whole !== undefined) return whole
-  if (text.includes('\n')) return text.split('\n').map(line => said(line, locale)).join('\n')
-  // "Ollama: It returned no answer." names who it is about first.
-  const at = text.indexOf(': '), rest = at > 0 ? known(text.slice(at + 2), locale) : undefined
-  return rest === undefined ? text : text.slice(0, at + 2) + rest
+export function said(text: string, list: readonly MessageKey[], locale: SupportedLocale = localeNow()): string {
+  if (locale === 'en' || text.length > LONGEST) return text
+  for (const key of list) {
+    if (!key.includes('{')) {
+      if (key === text) return translate(locale, key)
+      continue
+    }
+    const found = pattern(key).exec(text)?.groups
+    if (found) return translate(locale, key, Object.fromEntries(Object.entries(found).map(([name, value]) => [name, word(locale, name, value)])))
+  }
+  return text
 }
 
-/** For a text whose later lines quote the user's own pages. */
-export function saidFirstLine(text: string, locale?: SupportedLocale) {
+/** For a text whose later lines are the user's own. */
+export function saidFirst(text: string, list: readonly MessageKey[], locale?: SupportedLocale) {
   const [first, ...rest] = text.split('\n')
-  return [said(first, locale), ...rest].join('\n')
+  return [said(first, list, locale), ...rest].join('\n')
 }
+
+export const saidLines = (text: string, list: readonly MessageKey[], locale?: SupportedLocale) =>
+  text.split('\n').map(line => said(line, list, locale)).join('\n')

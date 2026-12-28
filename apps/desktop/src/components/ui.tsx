@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Check, ChevronRight, Copy, Inbox, X } from 'lucide-react'
 import type { Bootstrap, OneDbRecord, RecordStatus, RecordType } from '../api'
 import { intlLocale, useI18n, type MessageKey, type SupportedLocale } from '../i18n'
+import { errorText } from '../i18n/said'
+import type { SolumText } from '../../../../packages/core/src/texts'
 
 export interface ViewProps {
   data: Bootstrap
@@ -20,7 +22,8 @@ export const shortDate = (value:string,locale:SupportedLocale='en') => dateOf(va
 /** With the year, and the time to the second when there is one. */
 export const longDate = (value:string,locale:SupportedLocale='en') => dateOf(value).toLocaleString(intlLocale(locale),{dateStyle:'medium',...(value.length>10&&{timeStyle:'medium'})})
 export const stamp = (value:string,locale:SupportedLocale='en') => new Date(value).toLocaleString(intlLocale(locale),{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})
-export const errorMessage = (error:unknown) => error instanceof Error ? error.message : String(error)
+/** For the user. `error.message` itself stays as solumd sent it, for code that goes by it. */
+export const errorMessage = (error:unknown) => error instanceof Error ? errorText(error.message,(error as {text?:SolumText}).text) : String(error)
 
 export function useAction(refresh?:ViewProps['refresh']) {
   const [busy,setBusy] = useState('')

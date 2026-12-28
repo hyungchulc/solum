@@ -3,6 +3,7 @@ import { LoaderCircle, Search, Sparkles, Square, X } from 'lucide-react'
 import { api, type OneDbRecord, type RecordAnswer, type RecordSearchFilters, type RecordSearchHit, type SavedSearch } from '../api'
 import { formatDate, useI18n } from '../i18n'
 import { said } from '../i18n/said'
+import { PICK_TEXTS } from '../../../../packages/core/src/texts'
 import { BookmarkButton } from './BookmarkButton'
 import { RulesUsed } from './RulesUsed'
 import { ModelPicker, OnDeviceSwitch } from './ModelPicker'
@@ -129,7 +130,7 @@ export function SearchView({data,refresh,visible,defaultModel}:ViewProps & {visi
         })}</p>
         {answer.support==='none' && <p className="warning rounded-lg p-3">{t('The answer names none of the records. Check it before you rely on it.')}</p>}
         {answer.support==='partly' && <p className="warning rounded-lg p-3">{t('[?] marks a source that does not exist. Check those statements.')}</p>}
-        <p className="routing-rationale"><span>{data.models.find(item=>item.id===answer.modelUsed)?.name??answer.modelUsed}</span> {answer.routing&&said(answer.routing.reason,locale)}</p>
+        <p className="routing-rationale"><span>{data.models.find(item=>item.id===answer.modelUsed)?.name??answer.modelUsed}</span> {answer.routing&&said(answer.routing.reason,PICK_TEXTS,locale)}</p>
         {!!answer.rules?.length && <RulesUsed ids={answer.rules} models={data.models}/>}
       </article>}
       {answer && <p className="muted">{t('Searched for')} {[...answer.plan.queries.map(text=>'“'+text+'”'),answer.plan.filters.type && t(recordTypes[answer.plan.filters.type]),answer.plan.filters.app,

@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react'
 import { ArrowRightLeft, BookOpen, Check, FolderOpen, Plug, RefreshCw, Search, Trash2, Trees, X } from 'lucide-react'
 import { api, type MemoryHitScores, type MemorySearchHit, type MemorySystemKind } from '../api'
 import { useI18n, type MessageKey } from '../i18n'
-import { said } from '../i18n/said'
 import { DirectiveWarning } from './DirectiveWarning'
 import { layers } from './memoryLayers'
 import { MemoryTimeline } from './MemoryTimeline'
@@ -123,7 +122,7 @@ export function MemoryView({data,refresh}:ViewProps) {
         options={memoryStatuses.map(({kind})=>({value:kind,label:<>{kind==='memory-forest'?<Trees/>:isPlugin(kind)?<Plug/>:<BookOpen/>}{nameOf(kind)}</>}))}
         onChange={kind=>{void act(kind,async()=>{await api.switchMemory(kind)})}}/>
       {memoryStatuses.filter(status=>status.unavailableDir||status.problem).map(({kind,unavailableDir,problem})=><p role="alert" key={kind}>
-        {t('{name} is out of reach.',{name:nameOf(kind)})} {problem?said(problem,locale):t('Its folder {folder} cannot be opened.',{folder:unavailableDir!})}</p>)}
+        {t('{name} is out of reach.',{name:nameOf(kind)})} {problem??t('Its folder {folder} cannot be opened.',{folder:unavailableDir!})}</p>)}
       <Disclosure title={t('Memory folders, plugins and migration')}>
         <div className="grid md:grid-cols-2 gap-4">
           {memoryStatuses.map(({kind,rootDir,fileCount,pendingProposals,readOnly,unavailableDir,pluginDir})=>{

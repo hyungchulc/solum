@@ -3,6 +3,7 @@ import { useState } from 'react'
 import type { EvaluatedDashboard, OneDbRecord } from '../api'
 import { intlLocale, useI18n, type SupportedLocale } from '../i18n'
 import { said } from '../i18n/said'
+import { DASHBOARD_TEXTS } from '../../../../packages/core/src/texts'
 import { colors, dateOf, EmptyState, MetricWidget, shortDate, statuses } from './ui'
 
 type RecordSelection = (record:OneDbRecord)=>void
@@ -23,10 +24,8 @@ function RecordRow({record,onSelect}:{record:OneDbRecord;onSelect?:RecordSelecti
   </details>
 }
 
-/** The titles of a dashboard that Solum drew itself. An agent's or the user's stay as they are. */
-const drawn='tasks overdue completion progress projects events'
-const titlesOf = (board:EvaluatedDashboard,locale:SupportedLocale) => board.widgets.map(w=>w.id).join(' ')===drawn
-  ? (title:string)=>said(title,locale) : (title:string)=>title
+/** Solum's own titles. The user's and an agent's stay as they are, whatever they say. */
+const titlesOf = (board:EvaluatedDashboard,locale:SupportedLocale) => (title:string) => board.dashboard.drawnBySolum?said(title,DASHBOARD_TEXTS,locale):title
 
 export function Dashboard({board,records,onRecordSelect}:{board:EvaluatedDashboard; records:OneDbRecord[];onRecordSelect?:RecordSelection}) {
   const {t,locale} = useI18n()
