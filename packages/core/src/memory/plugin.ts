@@ -1,7 +1,7 @@
 import { access, readFile, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { MemoryAdapterStatus, MemoryExportEntry, MemoryLayer, MemorySearchHit, MemorySystemKind } from "../types.js";
+import type { MemoryAdapter, MemoryAdapterStatus, MemoryExportEntry, MemoryLayer, MemorySearchHit, MemorySystemKind } from "../types.js";
 import { folders, MarkdownAdapter, meta, titleOf, validatePath, type MemoryAudit } from "./memoryForest.js";
 
 /**
@@ -191,7 +191,7 @@ export class PluginAdapter extends MarkdownAdapter {
     }
   }
 
-  override async search(query: string, options: { limit?: number; layer?: MemoryLayer } = {}): Promise<MemorySearchHit[]> {
+  override async search(query: string, options: Parameters<MemoryAdapter["search"]>[1] = {}): Promise<MemorySearchHit[]> {
     const limit = Math.max(0, options.limit ?? 20);
     if (!this.store.search || !limit) return super.search(query, options);
     // The store knows nothing of layers, so more is asked for when some of it may be dropped.

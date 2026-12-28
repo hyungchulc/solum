@@ -17,7 +17,7 @@ Copy [`examples/memory-plugin`](../examples/memory-plugin), a complete plugin in
 | `read(path)` | Returns the exact text of a page, or `null` |
 | `write(path, content)` | Creates or replaces a page. It is stored when the call returns |
 | `remove(path)` | Deletes a page, if it exists |
-| `search(query, { limit })` | Optional. Returns `{ path, score, line?, excerpt? }`, best first. Without it, Solum reads and ranks the pages |
+| `search(query, { limit })` | Optional. Returns `{ path, score, line?, excerpt? }`, best first. It replaces the search settings of Solum. Without it, Solum reads and ranks the pages |
 | `updatedAt(path)` | Optional. Returns an ISO date |
 
 Several Solum processes can use a store at the same time, such as the app and an agent's connection. So read the data each time instead of keeping a copy in memory.

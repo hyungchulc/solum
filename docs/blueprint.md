@@ -114,6 +114,19 @@ Implementations in v1:
 3. **LlmWikiAdapter**: Karpathy-style markdown wiki (`index.md`, `entities/`, `topics/`, `log.md`) with automatic cross-link index updates.
 4. **PluginAdapter**: Runs a user's [memory plugin](memory-plugins.md), which only stores pages. Its kind is `custom:` and the plugin's id.
 
+### 3.4.1 Memory search (`packages/core/src/memory/retrieval.ts`)
+The `memory` settings choose how the active memory is searched, for chat, the Memory view and agents alike.
+- **Keyword** ranks pages by the words of the query (BM25).
+- **Vector** compares pages with the query by meaning. It needs an embedding model in Ollama on this computer, named in `embeddingModel`. One that runs anywhere else is refused, because it would get every page. For Korean and English together, `bge-m3` is a good choice.
+- **Hierarchy** finds pages by their names, folders and headings, then follows the links on them, two steps far.
+- **Hybrid** (default) adds the three up by their weights. Without an embedding model, it uses the other two.
+- `rerank` looks at the best pages once more and prefers those with the words of the query close together. It uses no model.
+- Each hit says in `scores` what every part gave it, from 0 to 1.
+
+Vectors are stored in One DB, under a hash of the page. They are made on the first search and when a page changes. A search waits two seconds for new ones at most. Vectors of a changed or deleted page go away with the next search, and all of them when `embeddingModel` is emptied. If Ollama does not answer, the words decide alone, and the memory status says why.
+
+A connected Agent Memory Forest and a plugin with its own `search` keep their own way of searching.
+
 ### 3.5 Unified Scheduler, Nightly Maintenance & Evals (`packages/core/src/scheduler/`)
 - Enforces **one executor owner per job** (`solum_daemon | external_mcp | disabled`) and detects schedule overlaps.
 - Jobs, runs and claims live in One DB. `solumd` checks for due jobs; the stdio MCP process never starts one by itself.

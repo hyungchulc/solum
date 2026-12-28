@@ -1,3 +1,5 @@
+import type { RetrievalOptions } from "./memory/retrieval.js";
+
 // Shared contracts for @solum/core, @solum/daemon, and @solum/desktop.
 
 export type ProvenanceTag =
@@ -137,7 +139,19 @@ export interface MemorySearchHit {
   line: number;
   excerpt: string;
   score: number;
+  /** What each part of the search says, from 0 to 1. Only parts that were used are here. */
+  scores?: MemoryHitScores;
   system: MemorySystemKind;
+}
+
+export interface MemoryHitScores {
+  keyword?: number;
+  /** Similar in meaning. */
+  vector?: number;
+  /** By names, folders, headings and links. */
+  hierarchy?: number;
+  /** How close together the words of the query are. */
+  rerank?: number;
 }
 
 export interface MemoryTimelineEntry {
@@ -199,7 +213,8 @@ export interface MemoryAdapter {
   readonly rootDir: string;
   init(): Promise<void>;
   status(): Promise<MemoryAdapterStatus>;
-  search(query: string, options?: { limit?: number; layer?: MemoryLayer }): Promise<MemorySearchHit[]>;
+  /** An adapter with a search of its own may ignore `retrieval`. */
+  search(query: string, options?: { limit?: number; layer?: MemoryLayer; retrieval?: RetrievalOptions }): Promise<MemorySearchHit[]>;
   read(relPath: string, lineStart?: number, lineEnd?: number): Promise<{ path: string; content: string; totalLines: number; revision: string }>;
   timeline(options?: { since?: string; until?: string; subject?: string; limit?: number }): Promise<MemoryTimelineEntry[]>;
   proposeWrite(input: {
@@ -336,6 +351,10 @@ export interface SolumSettings {
   memory: {
     activeSystem: MemorySystemKind; autoIndexCaptures: boolean; requireApprovalForUpperLayers: boolean;
     defaultSearchLimit: number; timelineWindowDays: number;
+    retrievalMode: "hybrid" | "keyword" | "vector" | "hierarchy";
+    keywordWeight: number; vectorWeight: number; hierarchyWeight: number; rerank: boolean;
+    /** An embedding model in Ollama on this computer. Empty means that pages are not compared by meaning. */
+    embeddingModel: string;
   };
   connections: {
     mcpServerEnabled: boolean; mcpHttpEnabled: boolean; repriseCaptureEnabled: boolean;

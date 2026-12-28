@@ -4,13 +4,13 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import {
-  answerChat, assertExecutionAllowed, AUTO_MODEL, detectAvailableModels, evaluateExecutionGate,
+  answerChat, assertExecutionAllowed, AUTO_MODEL, detectAvailableModels, embedOnDevice, evaluateExecutionGate,
   generateGrokBotMcpConfig, getDefaultAgentServices, getDefaultChannelAdapters, getSettings, Harness, isPluginKind,
   MemoryHub, migrateRepriseExport, ModelError, moveOldSettings, OneDb, readManifest, RecordSearch,
   RepriseCaptureController, resetSettings, resolveModels, SchedulerEngine, SETTINGS_SECTIONS,
   settingsToExclusionRules, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, updateSettings, UsageLog,
-  validateSettingsPatch, type ExclusionRules, type ExecutionGateRequest, type MemorySystemKind,
-  type ModelProviderInfo, type ProtectedActionType, type SettingsPatch, type UpdateRecordInput,
+  validateSettingsPatch, VectorIndex, type ExclusionRules, type ExecutionGateRequest, type MemorySystemKind,
+  type ModelProviderInfo, type ProtectedActionType, type SettingsPatch, type SolumSettings, type UpdateRecordInput,
 } from "@solum/core";
 import { handleMcpRequest, mcpParseError } from "./mcp.js";
 import {
@@ -22,6 +22,7 @@ export interface SolumContext {
   workspaceDir: string;
   db: OneDb;
   memoryHub: MemoryHub;
+  vectors: VectorIndex;
   scheduler: SchedulerEngine;
   repriseCapture: RepriseCaptureController;
   port: number;
@@ -80,9 +81,20 @@ export async function createSolumContext(
     const scheduler = new SchedulerEngine(db);
     await scheduler.init();
     const repriseCapture = new RepriseCaptureController({ getRules: () => exclusionRules(db) });
+    const vectors = new VectorIndex(db, embedOnDevice, (model) => getSettings(db).memory.embeddingModel === model);
+    memoryHub.retrieval = (kind) => {
+      const { memory } = getSettings(db);
+      return {
+        mode: memory.retrievalMode,
+        weights: { keyword: memory.keywordWeight, vector: memory.vectorWeight, hierarchy: memory.hierarchyWeight },
+        rerank: memory.rerank,
+        limit: memory.defaultSearchLimit,
+        ...(memory.embeddingModel && { similar: (query, pages) => vectors.similar(kind, memory.embeddingModel, query, pages) }),
+      };
+    };
     const followSettings = settingsFollower(db, memoryHub, repriseCapture);
     await followSettings();
-    return { workspaceDir, db, memoryHub, scheduler, repriseCapture, port, mcpEndpointUrl: endpointUrl(port), followSettings };
+    return { workspaceDir, db, memoryHub, vectors, scheduler, repriseCapture, port, mcpEndpointUrl: endpointUrl(port), followSettings };
   } catch (error) {
     db.close();
     throw error;
@@ -184,7 +196,8 @@ const listDashboards = ({ db }: SolumContext) => {
   return { dashboards, evaluated: dashboards.map(({ id }) => db.evaluateDashboard(id)!) };
 };
 
-const memoryStatus = async ({ memoryHub }: SolumContext) => ({
+const memoryStatus = async ({ memoryHub, vectors }: SolumContext) => ({
+  vectors: vectors.status(),
   active: memoryHub.activeKind,
   statuses: await Promise.all(memoryHub.kinds.map((kind) => memoryHub.getAdapter(kind).status())),
   // A failing plugin says so in its status. The user still needs the rest of the app to switch away from it.
@@ -384,16 +397,23 @@ async function chat({ ctx, body, signal }: RouteCall) {
   };
 }
 
+/** They are made from the user's notes, so nothing of them stays once they are switched off. */
+function forgetVectors({ vectors }: SolumContext, { memory }: SolumSettings) {
+  if (!memory.embeddingModel) vectors.clear();
+}
+
 async function changeSettings({ ctx, body }: RouteCall) {
   const active = validateSettingsPatch(body).memory?.activeSystem;
   if (active) requireKind(ctx, active);
   const settings = updateSettings(ctx.db, body);
+  forgetVectors(ctx, settings);
   await ctx.followSettings();
   return { settings };
 }
 
 async function restoreSettings({ ctx, body }: RouteCall) {
   const settings = resetSettings(ctx.db, optEnum(body, "section", SETTINGS_SECTIONS));
+  forgetVectors(ctx, settings);
   await ctx.followSettings();
   return { settings };
 }
