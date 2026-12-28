@@ -1005,6 +1005,9 @@ describe("settings", () => {
 describe("models", () => {
   it("asks Auto when the user turned it on, and shows what it did", async () => {
     expect((await ok("POST", "/api/chat", { message: "Hi" })).routing).toBeUndefined();
+    await ok("PATCH", "/api/settings", { models: { routingMode: "auto", providerPriority: ["not-installed"] } });
+    expect((await ok("GET", "/api/bootstrap")).models.find((model: { id: string }) => model.id === "auto"))
+      .toMatchObject({ available: false, note: "None of the models Auto may ask is available." });
     await ok("PATCH", "/api/settings", { models: { routingMode: "auto", providerPriority: ["not-installed", "solum-local"] } });
     expect((await ok("GET", "/api/bootstrap")).models.find((model: { id: string }) => model.id === "auto"))
       .toMatchObject({ available: true, note: expect.stringContaining("It may ask Solum Local.") });

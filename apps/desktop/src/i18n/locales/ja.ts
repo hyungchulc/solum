@@ -1073,6 +1073,8 @@ export const ja = {
   "{name}: {reason}": "{name}:{reason}",
   "\"{model}\" cannot compare texts.": "「{model}」では文章を比較できません。",
   "The server did not answer within {seconds}s.": "サーバは {seconds} 秒以内に応答しませんでした。",
+  "Picks for each message and says why. It may ask {models}.": "メッセージごとにモデルを選び、その理由を示します。使う可能性のあるモデル:{models}。",
+  "None of the models Auto may ask is available.": "自動選択で使えるモデルがありません。",
   "Offline workspace search and live dashboards.": "オフラインでワークスペースを検索し、ライブダッシュボードを作ります。",
   "Command unavailable on PATH.": "PATH にコマンドが見つかりません。",
   "Runs through the {command} command, with the account signed in there. It receives your message and matching notes.": "{command} コマンドと、そこでサインインしているアカウントで動きます。メッセージと、それに合うノートが送られます。",

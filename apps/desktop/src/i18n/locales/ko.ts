@@ -1073,6 +1073,8 @@ export const ko = {
   "{name}: {reason}": "{name}: {reason}",
   "\"{model}\" cannot compare texts.": "\"{model}\" 모델로는 글을 비교할 수 없습니다.",
   "The server did not answer within {seconds}s.": "서버가 {seconds}초 안에 답하지 않았습니다.",
+  "Picks for each message and says why. It may ask {models}.": "메시지마다 모델을 고르고 이유를 알려줍니다. 사용할 수 있는 모델: {models}.",
+  "None of the models Auto may ask is available.": "자동 선택에 쓸 수 있는 모델이 없습니다.",
   "Offline workspace search and live dashboards.": "인터넷 없이 작업 공간을 검색하고 라이브 대시보드를 만듭니다.",
   "Command unavailable on PATH.": "PATH에서 명령을 찾을 수 없습니다.",
   "Runs through the {command} command, with the account signed in there. It receives your message and matching notes.": "{command} 명령과 그 명령에 로그인된 계정으로 실행됩니다. 메시지와 관련 노트가 전달됩니다.",

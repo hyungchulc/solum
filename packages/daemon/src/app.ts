@@ -11,7 +11,7 @@ import {
   ModelError, moveOldSettings, Notices, OneDb, readManifest, reasonOf, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
   SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, StaleRecordError, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS,
-  textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type EarlierMessage, type ExclusionRules,
+  textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type ChatRequest, type EarlierMessage, type ExclusionRules,
   type ExecutionGateRequest,
   type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type SettingsPatch, type SolumSettings, type SolumText,
   type UpdateRecordInput,
@@ -568,12 +568,12 @@ async function answerQuestion(ctx: SolumContext, { message, history, attached = 
   const records = ctx.db.listRecords();
   const total = (type: string) => records.filter((record) => record.type === type).length;
   const { routingMode, defaultProvider } = getSettings(ctx.db).models;
+  const recordStats = { total: records.length, tasks: total("task"), projects: total("project"), events: total("event") };
   const answer = await answerChat(ctx.db, {
-    onDevice, message, history, contextSnippets,
+    onDevice, message, history, contextSnippets, recordStats,
     modelId: modelId || (routingMode === "auto" ? AUTO_MODEL : defaultProvider),
-    recordStats: { total: records.length, tasks: total("task"), projects: total("project"), events: total("event") },
   }, { signal });
-  return { ...answer, contextSnippets };
+  return { ...answer, contextSnippets, recordStats };
 }
 
 async function chat({ ctx, body, signal }: RouteCall) {
@@ -602,10 +602,11 @@ async function chat({ ctx, body, signal }: RouteCall) {
   };
 }
 
+type Counts = ChatRequest["recordStats"];
 const CHAT_NOTICES = {
-  en: { dashboard: "I can only make dashboards in the Solum app.", failed: "I could not answer this. Solum says why under Connections.", notes: "From your workspace", none: "I couldn’t find supporting notes for that question. Try a project name or a tag." },
-  ko: { dashboard: "대시보드는 Solum 앱에서만 만들 수 있어요.", failed: "답하지 못했어요. 이유는 Solum의 연결 화면에 있어요.", notes: "작업 공간에서 찾은 내용이에요.", none: "이 질문에 맞는 노트를 찾지 못했어요. 프로젝트 이름이나 태그로 물어보세요." },
-  ja: { dashboard: "ダッシュボードは Solum アプリでだけ作れます。", failed: "お答えできませんでした。理由は Solum の「接続」画面にあります。", notes: "ワークスペースで見つかった内容です。", none: "その質問に合うノートは見つかりませんでした。プロジェクトの名前やタグで試してください。" },
+  en: { dashboard: "I can only make dashboards in the Solum app.", failed: "I could not answer this. Solum says why under Connections." },
+  ko: { dashboard: "대시보드는 Solum 앱에서만 만들 수 있어요.", failed: "답하지 못했어요. 이유는 Solum의 연결 화면에 있어요.", notes: "작업 공간에서 찾은 내용이에요.", none: ({ total, tasks, projects, events }: Counts) => `이 질문에 맞는 노트를 찾지 못했어요. One DB에는 기록이 ${total}개 있고, 그중 작업은 ${tasks}개, 프로젝트는 ${projects}개, 일정은 ${events}개예요. 프로젝트 이름이나 태그로 물어보세요.` },
+  ja: { dashboard: "ダッシュボードは Solum アプリでだけ作れます。", failed: "お答えできませんでした。理由は Solum の「接続」画面にあります。", notes: "ワークスペースで見つかった内容です。", none: ({ total, tasks, projects, events }: Counts) => `その質問に合うノートは見つかりませんでした。One DB にはレコードが ${total} 件あり、そのうちタスクは ${tasks} 件、プロジェクトは ${projects} 件、予定は ${events} 件です。プロジェクトの名前やタグで試してください。` },
 };
 
 /** For a message from a connected chat. It is only ever text for a model that has no tools. */
@@ -614,11 +615,11 @@ async function answerMessage(ctx: SolumContext, { text }: Parameters<AnswerMessa
   const notices = CHAT_NOTICES[/\p{Script=Hangul}/u.test(text) ? "ko" : /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text) ? "ja" : "en"];
   if (isDashboardRequest(text)) return { reply: notices.dashboard };
   try {
-    const { reply, modelUsed } = await answerQuestion(ctx, { message: text }, signal);
-    if (modelUsed !== LOCAL_MODEL) return { reply };
+    const { reply, modelUsed, recordStats } = await answerQuestion(ctx, { message: text }, signal);
+    if (modelUsed !== LOCAL_MODEL || !("notes" in notices)) return { reply };
     // Solum Local writes one line itself. Under it are the user's notes, if there are any.
     const [, ...notes] = reply.split("\n");
-    return { reply: notes.length ? [notices.notes, ...notes].join("\n") : notices.none };
+    return { reply: notes.length ? [notices.notes, ...notes].join("\n") : notices.none(recordStats) };
   } catch (error) {
     if (!(error instanceof ModelError) || signal.aborted) throw error;
     return { reply: notices.failed, problem: { key: "A message got no answer. {reason}", params: { reason: reasonOf(error) } } };

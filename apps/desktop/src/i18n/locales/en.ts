@@ -1071,6 +1071,8 @@ export const en = {
   "{name}: {reason}": "{name}: {reason}",
   "\"{model}\" cannot compare texts.": "\"{model}\" cannot compare texts.",
   "The server did not answer within {seconds}s.": "The server did not answer within {seconds}s.",
+  "Picks for each message and says why. It may ask {models}.": "Picks for each message and says why. It may ask {models}.",
+  "None of the models Auto may ask is available.": "None of the models Auto may ask is available.",
   "Offline workspace search and live dashboards.": "Offline workspace search and live dashboards.",
   "Command unavailable on PATH.": "Command unavailable on PATH.",
   "Runs through the {command} command, with the account signed in there. It receives your message and matching notes.": "Runs through the {command} command, with the account signed in there. It receives your message and matching notes.",

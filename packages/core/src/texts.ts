@@ -60,6 +60,8 @@ export const DASHBOARD_TEXTS = [
 
 /** About a model (`note`), a sign-in, an agent service (`description` and `configHint`) and the capture. */
 export const NOTE_TEXTS = [
+  "Picks for each message and says why. It may ask {models}.",
+  "None of the models Auto may ask is available.",
   "Offline workspace search and live dashboards.",
   "Command unavailable on PATH.",
   "Runs through the {command} command, with the account signed in there. It receives your message and matching notes.",
