@@ -601,7 +601,9 @@ describe("models", () => {
       routing: { task: "quick_lookup", skipped: [{ model: "not-installed", reason: "It is not available." }] },
     });
     expect((await call("POST", "/api/chat", { message: "Hi", modelId: "not-installed" })).status).toBe(502);
-    const { totals, calls } = await ok("GET", "/api/usage?days=7");
+    const { totals, calls, daily, budget } = await ok("GET", "/api/usage?days=7");
+    expect(daily).toEqual([{ date: expect.stringMatching(/^\d{4}-\d\d-\d\d$/), ...totals[0] }]);
+    expect(budget).toMatchObject({ limitUsd: 0, spentUsd: 0, warning: false, usedUp: false });
     expect(totals).toMatchObject([{ model: "not-installed", calls: 1, failures: 1 }]);
     expect(calls).toMatchObject([{ status: "error", reason: "Chosen by you." }]);
   });

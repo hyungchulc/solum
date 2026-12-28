@@ -52,7 +52,7 @@ export const STAGED_SETTINGS: ReadonlySet<string> = new Set([
   "scheduler.singleOwnerEnforcement", "scheduler.nightlyMaintenanceHour", "scheduler.runRetrievalEval",
   "scheduler.runAnswerEval",
   "privacy.gateStrictness", "privacy.flagSuspiciousDirectives", "privacy.auditAllDecisions",
-  "usage.trackUsage", "usage.showCompactIndicator", "usage.showEstimatedBadges", "usage.quotaWarningThresholdPct", "usage.resetDayOfMonth",
+  "usage.trackUsage", "usage.showCompactIndicator", "usage.showEstimatedBadges",
   "advanced.daemonPort", "advanced.logLevel", "advanced.dataRetentionDays", "advanced.developerMode",
 ]);
 

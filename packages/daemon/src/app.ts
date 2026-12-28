@@ -4,7 +4,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import {
-  answerChat, assertExecutionAllowed, AUTO_MODEL, detectAvailableModels, evaluateExecutionGate,
+  answerChat, assertExecutionAllowed, AUTO_MODEL, budgetStatus, detectAvailableModels, evaluateExecutionGate,
   generateGrokBotMcpConfig, getDefaultAgentServices, getDefaultChannelAdapters, getSettings, Harness, isPluginKind,
   MemoryHub, migrateRepriseExport, ModelError, moveOldSettings, OneDb, readManifest, RecordSearch,
   RepriseCaptureController, resetSettings, resolveModels, SchedulerEngine, SETTINGS_SECTIONS,
@@ -222,7 +222,13 @@ const USAGE_DAYS = 30;
 function usage({ ctx, query }: RouteCall) {
   const log = new UsageLog(ctx.db);
   const days = optCount(query, "days") || USAGE_DAYS;
-  return { days, totals: log.totals(new Date(Date.now() - days * 86_400_000)), calls: log.list(optCount(query, "limit") ?? 50) };
+  const today = new Date();
+  // Today and the days before it, from midnight, so that totals and days add up.
+  const since = new Date(today.getFullYear(), today.getMonth(), today.getDate() - days + 1);
+  return {
+    days, totals: log.totals(since, today), daily: log.daily(since, today), budget: budgetStatus(ctx.db, today),
+    calls: log.list(optCount(query, "limit") ?? 50),
+  };
 }
 
 function harnessState({ ctx }: RouteCall) {
