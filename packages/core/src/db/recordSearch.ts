@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { SQLInputValue } from "node:sqlite";
 import { setImmediate } from "node:timers/promises";
-import { matchesPrefix, queryTerms, rankPages, terms } from "../memory/ranking.js";
+import { excerptAround, matchesPrefix, queryTerms, rankPages, terms } from "../memory/ranking.js";
 import type { RecordType } from "../types.js";
 import { toMillis, type OneDb } from "./oneDb.js";
 
@@ -11,7 +11,6 @@ const VERSION_KEY = "search.indexVersion";
 const BATCH = 500;
 const HISTORY_LIMIT = 200;
 const TITLE_WEIGHT = 3;
-const EXCERPT_LENGTH = 280;
 
 // Triggers note what changed, whichever process or module wrote it, and the next search indexes it. Deleted text leaves at
 // once. The index holds terms only, so the text itself is not stored twice.
@@ -181,14 +180,13 @@ export class RecordSearch {
       if (!row) return [];
       const [best] = rankPages(query, [{ path: "", title: "", content: row.body as string }]);
       const text = (row.body as string).normalize("NFC").split(/\r?\n/)[best?.line ?? 0]!;
-      const start = Math.max(0, (best?.at ?? 0) - 80);
       return [{
         recordId: id,
         type: row.type as RecordType,
         title: row.title as string,
         at: row.at as string,
         ...(row.app !== null && { app: String(row.app) }),
-        excerpt: text.slice(start, start + EXCERPT_LENGTH).trim(),
+        excerpt: excerptAround(text, best?.at ?? 0),
         score,
       }];
     });

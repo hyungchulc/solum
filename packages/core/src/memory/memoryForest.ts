@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { rankPages, type SearchablePage } from "./ranking.js";
+import { excerptAround, queryTerms, rankPages, type SearchablePage } from "./ranking.js";
 import { assertExecutionAllowed } from "../security/provenanceGate.js";
 import type {
   ExecutionGateDecision, MemoryAdapter, MemoryAdapterStatus, MemoryApproval, MemoryExportEntry, MemoryLayer,
@@ -185,6 +185,9 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   }
 
   async search(query: string, options: { limit?: number; layer?: MemoryLayer } = {}): Promise<MemorySearchHit[]> {
+    const limit = Math.max(0, options.limit ?? 20);
+    // Asked before reading, because a memory can be large.
+    if (!limit || !queryTerms(query).length) return [];
     const paths = (await this.pages()).filter((path) => !options.layer || this.checkPage(path) === options.layer);
     const pages: (SearchablePage & { layer: MemoryLayer })[] = [];
     for (let i = 0; i < paths.length; i += READ_AT_ONCE) {
@@ -194,11 +197,10 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
         if (content !== null) pages.push({ path, layer: this.checkPage(path), content, title: titleOf(path, content) });
       }
     }
-    return rankPages(query, pages, Math.max(0, options.limit ?? 20)).map(({ page, score, line, at }) => {
+    return rankPages(query, pages, limit).map(({ page, score, line, at }) => {
       const text = page.content.normalize("NFC").split(/\r?\n/)[line]!;
-      const start = Math.max(0, at - 80);
       return { path: page.path, title: page.title, layer: page.layer, line: line + 1,
-        excerpt: text.slice(start, start + 280).trim(), score, system: this.kind };
+        excerpt: excerptAround(text, at), score, system: this.kind };
     });
   }
 
