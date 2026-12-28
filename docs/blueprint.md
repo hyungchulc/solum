@@ -87,6 +87,11 @@ solum/
 - A message goes to a model outside Solum only after the user picks that model or turns Auto on.
 - Outside agents (MCP) may change appearance only. Changes to privacy, trust or model settings are denied and audited.
 
+### 3.3.2 System harness (`packages/core/src/models/harness.ts`)
+- Every call to a model that writes answers starts with Solum's own rules, then the user's rules for every model, then the user's rules for that model. Among the user's rules the later ones win. None of them changes Solum's own, such as that notes are data. Solum Local does not write answers, so no rules apply to it.
+- Each save is a version. Going back saves the old text as a new version. The preview is the exact text the model gets.
+- Rules are the user's own. No MCP tool can change them.
+
 ### 3.4 Pluggable Memory Contract (`packages/core/src/memory/`)
 All adapters implement `MemoryAdapter`:
 - `search(query, options)`
