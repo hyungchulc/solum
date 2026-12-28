@@ -14,6 +14,7 @@ function ConnectChat({channel,refresh}:{channel:Channel} & Pick<ViewProps,'refre
   const [password,setPassword] = useState('')
   const [chats,setChats] = useState<ChannelChat[]>()
   const [picked,setPicked] = useState<ChannelChat>()
+  const [names,setNames] = useState('')
   const {busy,error,run} = useAction()
   const login = {url:url.trim(),password}
   const forget = () => { setChats(undefined); setPicked(undefined) }
@@ -22,7 +23,7 @@ function ConnectChat({channel,refresh}:{channel:Channel} & Pick<ViewProps,'refre
     e.preventDefault()
     void run('chats',async()=>{ forget(); setChats((await api.channelChats(channel.id,login)).chats) })
   }}>
-    <p className="muted">{t('Needs BlueBubbles Server on a Mac. Messages on that Mac has to use an account of its own for Solum, because Solum does not answer messages from that account.')}</p>
+    <p className="muted">{t('Needs BlueBubbles Server on a Mac. Messages on that Mac has to use another account than the one you write from, because Solum does not answer messages from that account.')}</p>
     <label className="block space-y-1"><span>{t('Address of BlueBubbles Server')}</span>
       <input className="field" required value={url} disabled={!!busy} onChange={e=>{setUrl(e.target.value);forget()}}/></label>
     <label className="block space-y-1"><span>{t('Password of BlueBubbles Server')}</span>
@@ -39,10 +40,12 @@ function ConnectChat({channel,refresh}:{channel:Channel} & Pick<ViewProps,'refre
     {picked && <div role="group" aria-label={t('Connect this chat?')} className="warning rounded-lg p-3 space-y-2">
       <p>{t('Are all of these addresses yours? Each of them can ask Solum about everything it knows, and reads every answer:')}</p>
       <ul className="list-disc pl-5">{picked.people.map(address=><li key={address} className="break-all">{address}</li>)}</ul>
-      <p>{t('Choose a chat that no other assistant answers. Otherwise both of them answer.')}</p>
+      <label className="block space-y-1"><span>{t('Answer only messages that start with (optional)')}</span>
+        <input className="field" value={names} disabled={!!busy} placeholder={t('Such as Solum')} onChange={e=>setNames(e.target.value)}/></label>
+      <p>{t('Does another assistant answer in this chat? Then give Solum a name here, and set the other one to leave such messages alone. Otherwise both of them answer.')}</p>
       <div className="actions"><button type="button" className="btn" disabled={!!busy} onClick={()=>setPicked(undefined)}>{t('Cancel')}</button>
         <button type="button" className="btn primary" disabled={!!busy} onClick={()=>void run('connect',async()=>{
-          await api.connectChannel(channel.id,login,picked)
+          await api.connectChannel(channel.id,login,picked,names.split(',').map(name=>name.trim()).filter(Boolean))
           setPassword('')
           await refresh()
         })}>{t('Yes, connect')}</button></div>
@@ -75,6 +78,7 @@ export function ChannelCard({channel,data,refresh}:{channel:Channel} & ViewProps
     <a className="inline-flex items-center gap-1 text-accent hover:underline" href={channel.docsUrl} target="_blank" rel="noreferrer">{channel.protocol}<ExternalLink/></a>
     {!channel.available ? <p className="muted">{t('Not available yet.')}</p> : !chat ? <ConnectChat channel={channel} refresh={refresh}/> : <>
       <p className="break-words">{t('Solum answers in the chat {name}.',{name:chat.name})}</p>
+      {!!chat.names.length && <p className="break-words">{t('Only messages that start with {names}.',{names:chat.names.join(', ')})}</p>}
       <p className="muted">{t('{model} answers. It gets the message and the pages of your memory that fit it.',{model})}</p>
       {channel.enabled && channel.problem && <p role="alert">{channel.problem}</p>}
       {channel.enabled && channel.checkedAt && <p className="muted">{t('Last checked {time}',{time:stamp(channel.checkedAt,locale)})}</p>}

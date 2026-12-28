@@ -404,11 +404,12 @@ describe('desktop workflow preservation', () => {
     expect(screen.queryByRole('radio')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Yes, connect' })).toBeNull()
     await fill()
+    fireEvent.change(screen.getByLabelText('Answer only messages that start with (optional)'), { target: { value: 'Solum, 솔룸,' } })
     expect(connect).not.toHaveBeenCalled()
     await click('Yes, connect')
-    expect(connect).toHaveBeenCalledExactlyOnceWith('imessage', login, chat)
+    expect(connect).toHaveBeenCalledExactlyOnceWith('imessage', login, chat, ['Solum', '솔룸'])
 
-    const connected = { ...imessage, configured: true, enabled: true, chat: { name: 'Me', people: chat.people }, problem: 'It cannot be reached.' }
+    const connected = { ...imessage, configured: true, enabled: true, chat: { name: 'Me', people: chat.people, names: ['Solum'] }, problem: 'It cannot be reached.' }
     data.settings.connections.enabledChannels = ['imessage']
     const update = vi.spyOn(api, 'updateSettings').mockResolvedValue({ settings: data.settings })
     const disconnect = vi.spyOn(api, 'disconnectChannel').mockResolvedValue({ disconnected: 'imessage' })

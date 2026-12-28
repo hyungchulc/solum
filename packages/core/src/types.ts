@@ -301,7 +301,7 @@ export interface ChannelAdapterInfo {
   configured: boolean;
   enabled: boolean;
   /** The one chat that Solum answers in. */
-  chat?: { name: string; people: string[] };
+  chat?: { name: string; people: string[]; names: string[] };
   /** Why the last check or answer failed. */
   problem?: string;
   /** When Solum last read the chat without a problem. */

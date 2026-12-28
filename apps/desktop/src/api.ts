@@ -128,8 +128,8 @@ export const api = {
   },
   channelChats:(channel:ChannelAdapterInfo['id'],login:{url:string;password:string}) => post<{chats:ChannelChat[]}>('channels/'+channel+'/chats',login),
   /** `people` are the ones on the screen. solumd refuses when others are in the chat by now. */
-  connectChannel:(channel:ChannelAdapterInfo['id'],login:{url:string;password:string},{id:chat,people}:ChannelChat) =>
-    post<{channel:ChannelAdapterInfo}>('channels/'+channel,{...login,chat,people}),
+  connectChannel:(channel:ChannelAdapterInfo['id'],login:{url:string;password:string},{id:chat,people}:ChannelChat,names:string[]) =>
+    post<{channel:ChannelAdapterInfo}>('channels/'+channel,{...login,chat,people,names}),
   disconnectChannel:(channel:ChannelAdapterInfo['id']) => request<{disconnected:string}>('channels/'+channel,'DELETE'),
   switchMemory:(kind:MemorySystemKind) => post<MemorySelection>('memory/switch',{kind}),
   connect:(kind:MemorySystemKind,dirPath:string) => post<MemorySelection>('memory/connect',{kind,dirPath}),

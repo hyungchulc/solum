@@ -562,7 +562,7 @@ async function connectChannel(call: RouteCall) {
   const chat = reqString(body, "chat");
   const people = optStrings(body, "people") ?? [];
   authorizeUserAction(ctx, "settings_change", `connect a chat of ${id}`);
-  await ctx.channels.connect(id, login, chat, people);
+  await ctx.channels.connect(id, login, chat, people, optStrings(body, "names")?.map((name) => name.trim()).filter(Boolean));
   return { channel: channelStatus(ctx).find((channel) => channel.id === id) };
 }
 

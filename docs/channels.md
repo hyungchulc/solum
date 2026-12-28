@@ -7,10 +7,12 @@ Solum can answer in one chat of a messenger. iMessage is the first one. Telegram
 You need:
 
 - [BlueBubbles Server](https://bluebubbles.app/install) on a Mac that stays on. Its Private API is not needed.
-- An Apple account of its own for Solum, signed in to Messages on that Mac. Solum never answers messages from that account, because its own answers come from there too.
-- A chat between you and that account that no other assistant answers. Otherwise both of them answer.
+- An Apple account in Messages on that Mac that is not the one you write from. Solum never answers messages from that account, because its own answers come from there too.
+- A chat between you and that account.
 
 Then open **Connections** in Solum, enter the address and the password of BlueBubbles Server, and choose the chat. Solum shows every address in it. Confirm only if all of them are yours.
+
+If another assistant answers in the same chat, give Solum a name when you connect it, such as `Solum, 솔룸`. Solum then takes only messages that start with it, and the other assistant has to leave those alone. Without that, both of them answer.
 
 An address on another computer has to start with `https`, because the password travels with every request.
 

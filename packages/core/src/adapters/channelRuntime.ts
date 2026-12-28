@@ -15,6 +15,8 @@ interface Connection {
   id: string;
   url: string;
   chat: ChannelChat;
+  /** When there are any, only messages that start with one of them are for Solum. */
+  names: string[];
   connectedAt: number;
 }
 
@@ -36,6 +38,17 @@ export type AnswerMessage = (message: { text: string; provenance: "message" }, s
 
 const TOO_OLD_MS = 24 * 60 * 60 * 1000;
 const KEPT_DAYS = 30;
+/** What is left for Solum of a message, without its name. Undefined when the message is for someone else. */
+export function calledText(text: string, names: string[]): string | undefined {
+  if (!names.length) return text;
+  const name = names.find((item) => text.slice(0, item.length).toLowerCase() === item.toLowerCase());
+  if (name === undefined) return undefined;
+  const rest = text.slice(name.length);
+  // In Korean, a name that calls someone can end in 아 or 야. Any other letter makes it another word.
+  const [ending] = /^[아야]?(?=[^\p{L}\p{N}]|$)/u.exec(rest) ?? [];
+  return ending === undefined ? undefined : rest.slice(ending.length).replace(/^[\s,.:;!?~-]+/, "");
+}
+
 const normal = (address: string) => address.trim().toLowerCase();
 const sameChat = (a: string[], b: string[]) => a.length === b.length && a.every((address) => b.some((other) => normal(other) === normal(address)));
 
@@ -72,7 +85,7 @@ export class ChannelRuntime {
       available: this.isAvailable(id),
       configured: !!connection,
       enabled: !!connection && getSettings(this.db).connections.enabledChannels.includes(id),
-      ...(connection && { chat: { name: connection.chat.name, people: connection.chat.people } }),
+      ...(connection && { chat: { name: connection.chat.name, people: connection.chat.people, names: connection.names } }),
       ...(this.problems.has(id) && { problem: this.problems.get(id) }),
       ...(this.checked.has(id) && { checkedAt: this.checked.get(id) }),
     };
@@ -81,7 +94,7 @@ export class ChannelRuntime {
   chats(id: ChannelId, login: ChannelLogin) { return this.open(id, login).chats(); }
 
   /** `people` are the ones that the user saw and said may ask Solum. */
-  async connect(id: ChannelId, login: ChannelLogin, chatId: string, people: string[]) {
+  async connect(id: ChannelId, login: ChannelLogin, chatId: string, people: string[], names: string[] = []) {
     const url = bridgeUrl(login.url);
     const connector = this.open(id, login);
     const chat = (await connector.chats()).find((item) => item.id === chatId);
@@ -92,7 +105,7 @@ export class ChannelRuntime {
     const name = `channel.${id}`;
     this.credentials.set(name, login.password);
     this.db.transaction(() => {
-      this.db.setSetting(name, { id: randomUUID(), url, chat, connectedAt: this.now() } satisfies Connection);
+      this.db.setSetting(name, { id: randomUUID(), url, chat, names, connectedAt: this.now() } satisfies Connection);
       this.db.setSetting(`${name}.cursor`, cursor);
       this.enable(id, true);
     });
@@ -156,10 +169,11 @@ export class ChannelRuntime {
     let failed: ChannelError | undefined;
     for (const message of messages) {
       if (!this.isCurrent(id, connection)) return;
-      if (!message.text || message.sentAt < connection.connectedAt || message.sentAt < this.now() - TOO_OLD_MS) continue;
+      const text = calledText(message.text, connection.names);
+      if (!text || message.sentAt < connection.connectedAt || message.sentAt < this.now() - TOO_OLD_MS) continue;
       if (!connection.chat.people.some((address) => normal(address) === normal(message.sender))) continue;
       try {
-        await this.reply(id, connection, connector, message, signal);
+        await this.reply(id, connection, connector, { ...message, text }, signal);
       } catch (error) {
         // Nothing was sent yet, so the next check tries again.
         if (!(error instanceof ChannelError) || signal.aborted || this.state(id, message) === "received") throw error;

@@ -101,7 +101,7 @@ describe("iMessage", () => {
     expect((await channel()).configured).toBe(false);
     expect((await connect({ people: [] })).status).toBe(400);
     expect((await connect({ chat: "iMessage;+;chat1" })).data.error).toContain("have changed");
-    expect(await connect()).toMatchObject({ status: 200, data: { channel: { configured: true, enabled: true, chat: { name: OWNER, people: [OWNER] } } } });
+    expect(await connect()).toMatchObject({ status: 200, data: { channel: { configured: true, enabled: true, chat: { name: OWNER, people: [OWNER], names: [] } } } });
     const file = path.join(workspaceDir, "credentials.json");
     expect((await stat(file)).mode & 0o777).toBe(0o600);
     expect(await readFile(file, "utf8")).toContain(PASSWORD);
@@ -147,6 +147,16 @@ describe("iMessage", () => {
     expect(audit).toMatchObject({ allowed: true, provenance: "approved_plan", actor: "channel:imessage", target: CHAT });
     // Neither text is kept.
     expect(ctx.db.sqlite.prepare("SELECT * FROM channel_messages").all()).toEqual([expect.objectContaining({ message_id: "m2", state: "answered" })]);
+  });
+
+  it("leaves messages for another assistant alone once it has a name", async () => {
+    await connect({ names: ["Solum", " 솔룸 "] });
+    expect((await channel()).chat.names).toEqual(["Solum", "솔룸"]);
+    const asked = vi.spyOn(ctx.memoryHub, "search");
+    for (const text of ["What is next?", "Solumn is a word", "솔룸이 뭐야?", "Aria, ask Solum", "Solum", "SOLUM: what is next?", "솔룸아, 오늘 뭐 있어?", "솔룸 내일은?"]) mac.write(text);
+    await check();
+    expect(asked.mock.calls.map(([text]) => text)).toEqual(["what is next?", "오늘 뭐 있어?", "내일은?"]);
+    expect(mac.sent).toHaveLength(3);
   });
 
   it("reads more than one page and goes on after a restart", async () => {
