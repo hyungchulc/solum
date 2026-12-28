@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -40,6 +40,18 @@ describe("schema", () => {
         "settings",
       ]),
     );
+  });
+});
+
+describe("rights", () => {
+  it.skipIf(process.platform === "win32")("keeps a new and an older database from other accounts", () => {
+    const rights = () => readdirSync(dir).filter((name) => name.startsWith("solum.db")).map((name) => [name, statSync(join(dir, name)).mode & 0o777]);
+    const all = [["solum.db", 0o600], ["solum.db-shm", 0o600], ["solum.db-wal", 0o600]];
+    expect(rights()).toEqual(all);
+    for (const [name] of all) chmodSync(join(dir, name as string), 0o644);
+    const again = new OneDb({ workspaceDir: dir });
+    expect(rights()).toEqual(all);
+    again.close();
   });
 });
 

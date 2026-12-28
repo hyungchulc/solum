@@ -1,0 +1,51 @@
+# Security boundaries
+
+What Solum protects, how, and what it does not protect against. Checked against the code for #21.
+
+## Who can do what
+
+| Caller | How Solum knows | What it may do |
+| --- | --- | --- |
+| The user, in the app | REST calls under `/api` | Everything. Deleting, approving memory and adding a plugin are written to the audit log. |
+| An agent | `/mcp` over HTTP, or the stdio program | Read memory and records, add records, propose memory, run a Solum job now, change appearance. Everything else is denied and written to the audit log. |
+| A website | The browser sends its `Origin` | Nothing. |
+| Text in mail, pages, captures and files | Its provenance tag | Nothing. It is data, and the execution gate refuses it whatever it says. |
+
+An agent cannot claim more: what it says about its own provenance is ignored, and its calls always count as `agent_service`.
+
+## The local server
+
+- It listens on `127.0.0.1` only.
+- A request needs a local `Host`, so a website cannot reach it through a domain name that points to this computer.
+- A request with an `Origin` must come from the Solum app or from a page with the same address as the request. A page on another port of this computer is refused like any other website.
+- The development server passes requests on with their `Host` unchanged (`changeOrigin: false`), so its own page counts as the same address.
+
+## Files
+
+This is about file modes on macOS and Linux. Access lists are not checked, and Windows has no such modes.
+
+- A new workspace, and the default one in `~/.solum`, get mode 700. If that fails for the default one, Solum does not start. A folder that the user chose keeps its mode.
+- The database gets mode 600 at every start, an older one too. Some drives, such as an external one without file modes, do not take it. Solum then still opens the database, because the user chose that place, but says so at the start and as `databaseRights: "shared"` in `GET /api/security`.
+- Uploads and memory pages get mode 600 when Solum writes them. Pages that were already in a connected folder keep theirs until then.
+- Memory paths cannot leave the memory folder, by `..` or by a symbolic link.
+- The database is not encrypted. Anyone who can read the user's files, or a backup of them, can read it. Encryption is open in #16.
+
+## Models
+
+- Claude and Codex run as commands in an empty folder, with the account that is signed in there. Claude runs without tools. Codex has no single switch for that, so every tool that Solum knows of is switched off, and a new one still meets its read-only sandbox. Solum never reads their credentials.
+- What they receive is the message, the user's rules, and the notes and records that match. "On this device" keeps all of it on the computer.
+- Notes are marked as data in every call. A model can still be misled by them, so nothing that it answers is carried out.
+
+## Known limits
+
+1. **Programs of the same user are trusted.** The REST API has no password. A program that runs under the user's account can call it, and so can an agent with a shell, including to approve its own memory proposal. MCP refuses that, but it cannot stop an agent from going around MCP. To close this, the app has to start the daemon itself and hand it a secret that no file or process list shows. That belongs with the packaged app (#20). Until then, connect only agents that you would trust with your files.
+2. **Memory plugins are code.** They run with the user's rights. Only the user can add one.
+3. **The app window has no content security policy** (`csp: null` in `tauri.conf.json`). The interface does not insert HTML from notes, so nothing is known to get through. A policy would limit the damage if that changes. It needs a check in the built Mac app (#20).
+4. **The settings that switch MCP off do nothing yet** and are refused, so they cannot give a false impression.
+
+## Before the repository becomes public
+
+- [ ] The limits above are decided or closed.
+- [ ] Screenshots and examples show made-up data only.
+- [ ] The history is checked for secrets and private paths.
+- [ ] The owner signs off (#21).

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -68,12 +68,16 @@ const endpointUrl = (port: number) => `http://127.0.0.1:${port}/mcp`;
 export async function createSolumContext(
   options: { workspaceDir?: string; port?: number } = {},
 ): Promise<SolumContext> {
-  const workspaceDir = path.resolve(
-    options.workspaceDir || process.env.SOLUM_WORKSPACE_DIR || path.join(os.homedir(), ".solum"),
-  );
-  await mkdir(workspaceDir, { recursive: true });
+  const chosen = options.workspaceDir || process.env.SOLUM_WORKSPACE_DIR;
+  const workspaceDir = path.resolve(chosen || path.join(os.homedir(), ".solum"));
+  await mkdir(workspaceDir, { recursive: true, mode: 0o700 });
+  // Earlier versions left it readable for other accounts. A folder that the user chose keeps its own rights.
+  if (!chosen) await chmod(workspaceDir, 0o700);
   const port = options.port ?? (Number(process.env.SOLUM_PORT) || DEFAULT_PORT);
   const db = new OneDb({ workspaceDir });
+  if (db.rights === "shared") {
+    console.warn(`Other accounts on this computer may be able to read ${db.dbPath}, because its drive does not take file modes.`);
+  }
   try {
     moveOldSettings(db);
     db.seedDemoDataIfEmpty();
@@ -219,6 +223,7 @@ const schedulerStatus = async ({ db, scheduler }: SolumContext) => ({
 });
 
 const securityStatus = ({ db }: SolumContext) => ({
+  databaseRights: db.rights,
   exclusionRules: exclusionRules(db),
   audit: db.listAudit({ limit: 100 }),
 });
@@ -724,12 +729,11 @@ const ROUTES: Route[] = [
   route("POST", "/api/reprise/migrate", migrateReprise),
 ];
 
-function isLocalOrigin(origin: string): boolean {
-  if (APP_ORIGINS.has(origin)) return true;
-  if (!URL.canParse(origin)) return false;
-  const { protocol, hostname } = new URL(origin);
-  return /^https?:$/.test(protocol) && LOCAL_HOSTS.has(hostname);
-}
+/**
+ * The app itself, or a page that came from the same address as the request, such as the development server that passes requests
+ * on. A page from another port of this computer is another website, and must not act as the user.
+ */
+const isOwnOrigin = (origin: string, host: string) => APP_ORIGINS.has(origin) || origin === `http://${host}`;
 
 function isLocalHost(host: string | undefined): boolean {
   const url = `http://${host}`;
@@ -791,8 +795,8 @@ async function handleMcp(req: http.IncomingMessage, res: http.ServerResponse, ct
 async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: SolumContext) {
   // REST calls carry the user's authority, so other websites and rebound DNS names must not reach them.
   const { origin } = req.headers;
-  if (!isLocalHost(req.headers.host) || (origin !== undefined && !isLocalOrigin(origin))) {
-    throw new HttpError(403, "Only local clients may use this server.");
+  if (!isLocalHost(req.headers.host) || (origin !== undefined && !isOwnOrigin(origin, req.headers.host!))) {
+    throw new HttpError(403, "Only Solum and local programs may use this server.");
   }
   res.setHeader("Vary", "Origin");
   if (origin !== undefined) {

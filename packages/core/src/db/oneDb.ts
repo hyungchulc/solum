@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, extname, join, resolve } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import type {
@@ -104,6 +104,27 @@ type Row = Record<string, unknown>;
 
 const STATUSES: readonly RecordStatus[] = ["inbox", "todo", "in_progress", "done", "archived"];
 const UPLOADS_DIR = "uploads";
+
+/**
+ * Whether the file modes keep other accounts on the computer from reading the database. "unknown" on Windows, which has no such
+ * modes. Access lists are not looked at.
+ */
+export type DatabaseRights = "private" | "shared" | "unknown";
+
+/** Notes and screen text are in the database. SQLite gives new side files the same mode. */
+function restrict(dbPath: string): DatabaseRights {
+  closeSync(openSync(dbPath, "a", 0o600));
+  if (process.platform === "win32") return "unknown";
+  const modes = [dbPath, dbPath + "-wal", dbPath + "-shm"].filter((path) => existsSync(path)).map((path) => {
+    try {
+      chmodSync(path, 0o600);
+    } catch {
+      // Some drives refuse it, or accept it without effect. Either way, the mode that the file has now is what counts.
+    }
+    return statSync(path, { throwIfNoEntry: false })?.mode ?? 0;
+  });
+  return modes.some((mode) => mode & 0o077) ? "shared" : "private";
+}
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS records (
@@ -288,12 +309,16 @@ export class OneDb {
   readonly dbPath: string;
   /** Raw handle for modules that own their tables, such as the scheduler. */
   readonly sqlite: DatabaseSync;
+  readonly rights: DatabaseRights = "private";
 
   constructor(options: OneDbOptions) {
     this.workspaceDir = resolve(options.workspaceDir);
     this.dbPath = options.dbPath ?? join(this.workspaceDir, "solum.db");
-    mkdirSync(this.workspaceDir, { recursive: true });
-    if (this.dbPath !== ":memory:") mkdirSync(dirname(this.dbPath), { recursive: true });
+    mkdirSync(this.workspaceDir, { recursive: true, mode: 0o700 });
+    if (this.dbPath !== ":memory:") {
+      mkdirSync(dirname(this.dbPath), { recursive: true, mode: 0o700 });
+      this.rights = restrict(this.dbPath);
+    }
     this.sqlite = new DatabaseSync(this.dbPath);
     this.sqlite.exec(
       // The timeout comes first: switching to WAL needs a lock that another starting process may hold.
