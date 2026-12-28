@@ -210,6 +210,14 @@ CREATE TABLE IF NOT EXISTS security_audit (
   summary TEXT,
   checked_at TEXT NOT NULL
 );
+-- Which messages of a connected chat were answered. Holds none of their text.
+CREATE TABLE IF NOT EXISTS channel_messages (
+  channel TEXT NOT NULL,
+  message_id TEXT NOT NULL,
+  received_at TEXT NOT NULL,
+  state TEXT NOT NULL,
+  PRIMARY KEY (channel, message_id)
+);
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL,

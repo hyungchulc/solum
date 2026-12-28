@@ -1,0 +1,253 @@
+import { randomUUID } from "node:crypto";
+import type { OneDb } from "../db/oneDb.js";
+import { lockJob } from "../scheduler/jobLock.js";
+import { assertExecutionAllowed } from "../security/provenanceGate.js";
+import { Credentials } from "../security/credentials.js";
+import { getSettings } from "../settings/settings.js";
+import type { ChannelAdapterInfo } from "../types.js";
+import { BlueBubbles, bridgeUrl } from "./blueBubbles.js";
+import { ChannelError, type ChannelChat, type ChannelConnector, type ChannelMessage } from "./channels.js";
+
+export type ChannelId = ChannelAdapterInfo["id"];
+
+/** One chat that the user connected. A new connection has a new id, so the consent of an old one never covers it. */
+interface Connection {
+  id: string;
+  url: string;
+  chat: ChannelChat;
+  connectedAt: number;
+}
+
+export interface ChannelLogin {
+  url: string;
+  password: string;
+}
+
+type Connect = (login: ChannelLogin) => ChannelConnector;
+const CONNECTORS: Partial<Record<ChannelId, Connect>> = {
+  imessage: ({ url, password }) => new BlueBubbles(url, password),
+};
+
+/**
+ * `text` is what someone wrote in a chat, so it is untrusted. It may be answered, and nothing else may come of it.
+ * `problem` says for the user why the reply is only an apology.
+ */
+export type AnswerMessage = (message: { text: string; provenance: "message" }, signal: AbortSignal) => Promise<{ reply: string; problem?: string }>;
+
+const TOO_OLD_MS = 24 * 60 * 60 * 1000;
+const KEPT_DAYS = 30;
+const normal = (address: string) => address.trim().toLowerCase();
+const sameChat = (a: string[], b: string[]) => a.length === b.length && a.every((address) => b.some((other) => normal(other) === normal(address)));
+
+export class ChannelRuntime {
+  private readonly credentials: Credentials;
+  private readonly problems = new Map<ChannelId, string>();
+  private readonly checked = new Map<ChannelId, string>();
+
+  constructor(
+    private readonly db: OneDb,
+    private readonly answer: AnswerMessage,
+    private readonly connectors: Partial<Record<ChannelId, Connect>> = CONNECTORS,
+    private readonly now: () => number = Date.now,
+  ) {
+    this.credentials = new Credentials(db.workspaceDir);
+  }
+
+  /** Whether this version can use the messenger at all. */
+  isAvailable(id: string): id is ChannelId { return Object.hasOwn(this.connectors, id); }
+
+  isConnected(id: ChannelId) { return !!this.connection(id); }
+
+  private connection(id: ChannelId) { return this.db.getSetting<Connection>(`channel.${id}`); }
+
+  private open(id: ChannelId, login: ChannelLogin): ChannelConnector {
+    const connect = this.connectors[id];
+    if (!connect) throw new ChannelError("This version of Solum cannot use this messenger yet.");
+    return connect(login);
+  }
+
+  status(id: ChannelId): Pick<ChannelAdapterInfo, "available" | "configured" | "enabled" | "chat" | "problem" | "checkedAt"> {
+    const connection = this.connection(id);
+    return {
+      available: this.isAvailable(id),
+      configured: !!connection,
+      enabled: !!connection && getSettings(this.db).connections.enabledChannels.includes(id),
+      ...(connection && { chat: { name: connection.chat.name, people: connection.chat.people } }),
+      ...(this.problems.has(id) && { problem: this.problems.get(id) }),
+      ...(this.checked.has(id) && { checkedAt: this.checked.get(id) }),
+    };
+  }
+
+  chats(id: ChannelId, login: ChannelLogin) { return this.open(id, login).chats(); }
+
+  /** `people` are the ones that the user saw and said may ask Solum. */
+  async connect(id: ChannelId, login: ChannelLogin, chatId: string, people: string[]) {
+    const url = bridgeUrl(login.url);
+    const connector = this.open(id, login);
+    const chat = (await connector.chats()).find((item) => item.id === chatId);
+    if (!chat || !sameChat(chat.people, people)) {
+      throw new ChannelError("The people in this chat have changed. Look at it again before you connect it.", true);
+    }
+    const cursor = await connector.start();
+    const name = `channel.${id}`;
+    this.credentials.set(name, login.password);
+    this.db.transaction(() => {
+      this.db.setSetting(name, { id: randomUUID(), url, chat, connectedAt: this.now() } satisfies Connection);
+      this.db.setSetting(`${name}.cursor`, cursor);
+      this.enable(id, true);
+    });
+    this.problems.delete(id);
+  }
+
+  disconnect(id: ChannelId) {
+    const name = `channel.${id}`;
+    this.db.transaction(() => {
+      this.db.sqlite.prepare("DELETE FROM settings WHERE key = ?").run(name);
+      this.forgetCursor(id);
+      this.db.sqlite.prepare("DELETE FROM channel_messages WHERE channel = ?").run(id);
+      this.enable(id, false);
+    });
+    this.credentials.delete(name);
+    this.problems.delete(id);
+    this.checked.delete(id);
+  }
+
+  private enable(id: ChannelId, on: boolean) {
+    const others = getSettings(this.db).connections.enabledChannels.filter((other) => other !== id);
+    this.db.setSetting("connections.enabledChannels", on ? [...others, id] : others);
+  }
+
+  private forgetCursor(id: ChannelId) {
+    this.db.sqlite.prepare("DELETE FROM settings WHERE key = ?").run(`channel.${id}.cursor`);
+  }
+
+  /** Answers what is new in every connected chat. */
+  async run(signal: AbortSignal) {
+    for (const id of Object.keys(this.connectors) as ChannelId[]) {
+      if (signal.aborted) return;
+      if (!this.status(id).enabled) {
+        // What people write while the chat is off is not answered later.
+        this.forgetCursor(id);
+        continue;
+      }
+      // Another Solum on this workspace may be answering already.
+      const release = lockJob(this.db, `channel ${id}`);
+      if (!release) continue;
+      try {
+        await this.check(id, signal);
+        this.checked.set(id, new Date(this.now()).toISOString());
+      } catch (error) {
+        if (signal.aborted) return;
+        if (!(error instanceof ChannelError)) console.error(`${id}:`, error);
+        this.problems.set(id, error instanceof ChannelError ? error.message : "Something went wrong in Solum. Its log says more.");
+      } finally {
+        release();
+      }
+    }
+  }
+
+  private async check(id: ChannelId, signal: AbortSignal) {
+    const connection = this.connection(id)!;
+    const password = this.credentials.get(`channel.${id}`);
+    if (password === undefined) throw new ChannelError("The saved password is gone. Connect this chat again.");
+    const connector = this.open(id, { url: connection.url, password });
+    const cursorKey = `channel.${id}.cursor`;
+    const { messages, cursor } = await connector.receive(connection.chat.id, this.db.getSetting<string>(cursorKey) ?? await connector.start(), signal);
+    let failed: ChannelError | undefined;
+    for (const message of messages) {
+      if (!this.isCurrent(id, connection)) return;
+      if (!message.text || message.sentAt < connection.connectedAt || message.sentAt < this.now() - TOO_OLD_MS) continue;
+      if (!connection.chat.people.some((address) => normal(address) === normal(message.sender))) continue;
+      try {
+        await this.reply(id, connection, connector, message, signal);
+      } catch (error) {
+        // Nothing was sent yet, so the next check tries again.
+        if (!(error instanceof ChannelError) || signal.aborted || this.state(id, message) === "received") throw error;
+        failed = error;
+      }
+    }
+    if (this.isCurrent(id, connection)) this.db.setSetting(cursorKey, cursor);
+    this.db.sqlite.prepare("DELETE FROM channel_messages WHERE received_at < ?").run(new Date(this.now() - KEPT_DAYS * 86_400_000).toISOString());
+    if (failed) throw failed;
+    // A reply that failed stays on show until the next one works.
+    if (messages.length || !this.lastReplyFailed(id)) this.problems.delete(id);
+  }
+
+  private state(id: ChannelId, message: ChannelMessage) {
+    return this.db.sqlite.prepare("SELECT state FROM channel_messages WHERE channel = ? AND message_id = ?").get(id, message.id)?.state;
+  }
+
+  private lastReplyFailed(id: ChannelId) {
+    const last = this.db.sqlite.prepare("SELECT state FROM channel_messages WHERE channel = ? ORDER BY received_at DESC, rowid DESC LIMIT 1").get(id);
+    return !!last && last.state !== "answered";
+  }
+
+  /** The user can switch the chat off, or connect another one, while a model is still answering. */
+  private isCurrent(id: ChannelId, { id: consent }: Connection) {
+    return this.connection(id)?.id === consent && getSettings(this.db).connections.enabledChannels.includes(id);
+  }
+
+  private async requireSamePeople({ chat }: Connection, connector: ChannelConnector, mark: (state: "failed") => unknown, signal: AbortSignal) {
+    if (!sameChat(await connector.people(chat.id, signal), chat.people)) {
+      mark("failed");
+      throw new ChannelError("The people in this chat have changed, so Solum answers nothing there. Connect the chat again if that is right.", true);
+    }
+  }
+
+  private async reply(id: ChannelId, connection: Connection, connector: ChannelConnector, message: ChannelMessage, signal: AbortSignal) {
+    const { chat } = connection;
+    const mark = (state: "sending" | "answered" | "failed" | "unsure") =>
+      this.db.sqlite.prepare("UPDATE channel_messages SET state = ? WHERE channel = ? AND message_id = ?").run(state, id, message.id);
+    this.db.sqlite.prepare("INSERT OR IGNORE INTO channel_messages (channel, message_id, received_at, state) VALUES (?, ?, ?, 'received')")
+      .run(id, message.id, new Date(this.now()).toISOString());
+    const state = this.state(id, message);
+    // Solum stopped while it was sending. The answer may have arrived, so it is not sent again.
+    if (state === "sending") mark("unsure");
+    if (state !== "received") return;
+
+    await this.requireSamePeople(connection, connector, mark, signal);
+    const { reply, problem } = await this.answer({ text: message.text, provenance: "message" }, signal).catch((error: unknown) => {
+      signal.throwIfAborted();
+      // Asking again at every check could cost money each time.
+      mark("failed");
+      console.error(`${id}:`, error);
+      throw new ChannelError("Solum could not make an answer. Its log says more.");
+    });
+    signal.throwIfAborted();
+    // The answer can hold the user's notes, so who reads it is checked right before it goes out.
+    await this.requireSamePeople(connection, connector, mark, signal);
+    if (!this.isCurrent(id, connection)) return;
+    const actor = `channel:${id}`;
+    // The message itself allows nothing. What allows the answer is the user's choice of this one chat.
+    assertExecutionAllowed({
+      action: "send_message", target: chat.id, actor, summary: "Answer in the connected chat",
+      provenance: "approved_plan", approvalId: connection.id, approvedAction: "send_message", approvedTarget: this.connection(id)!.chat.id,
+    }, (decision) => this.db.recordAudit({ ...decision, actor }));
+    mark("sending");
+    try {
+      await connector.send(chat.id, reply, signal);
+      mark(problem ? "failed" : "answered");
+    } catch (error) {
+      const refused = error instanceof ChannelError && error.refused;
+      mark(refused ? "failed" : "unsure");
+      throw new ChannelError(refused ? `An answer was not sent. ${error.message}` : "Solum cannot tell whether its last answer arrived, so it did not send it again.");
+    }
+    if (problem) throw new ChannelError(problem);
+  }
+}
+
+export function startChannels(runtime: ChannelRuntime, { intervalMs = 5_000 }: { intervalMs?: number } = {}): () => Promise<void> {
+  const stop = new AbortController();
+  let current: Promise<unknown> | undefined;
+  const check = () => {
+    current ??= runtime.run(stop.signal).catch(console.error).finally(() => { current = undefined; });
+  };
+  const timer = setInterval(check, intervalMs);
+  timer.unref();
+  check();
+  return async () => {
+    clearInterval(timer);
+    stop.abort();
+    await current;
+  };
+}

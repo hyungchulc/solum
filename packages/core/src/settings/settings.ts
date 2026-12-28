@@ -49,7 +49,7 @@ export const STAGED_SETTINGS: ReadonlySet<string> = new Set([
   "general.launchAtLogin", "general.globalShortcut", "general.quickCaptureShortcut",
   "models.openaiAuthMode",
   "memory.requireApprovalForUpperLayers", "memory.timelineWindowDays",
-  "connections.tailscaleBridgeEnabled", "connections.enabledChannels",
+  "connections.tailscaleBridgeEnabled",
   "privacy.gateStrictness", "privacy.flagSuspiciousDirectives", "privacy.auditAllDecisions",
   "usage.trackUsage",
   "advanced.daemonPort", "advanced.logLevel", "advanced.developerMode",

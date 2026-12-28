@@ -1,0 +1,115 @@
+import { randomUUID } from "node:crypto";
+import { ChannelError, type ChannelChat, type ChannelConnector, type ChannelMessage } from "./channels.js";
+
+const READ_TIMEOUT_MS = 20_000;
+/** The server answers only after Messages has the message, which can take a while. */
+const SEND_TIMEOUT_MS = 90_000;
+const PAGE = 100;
+const MAX_CHATS = 200;
+
+interface Handle { address?: string }
+interface Chat { guid?: string; displayName?: string; chatIdentifier?: string; participants?: Handle[]; lastMessage?: { dateCreated?: number } | null }
+interface Message {
+  originalROWID?: number; guid?: string; text?: string | null; handle?: Handle | null; isFromMe?: boolean; dateCreated?: number | null;
+  itemType?: number; associatedMessageGuid?: string | null; dateRetracted?: number | null;
+}
+
+const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/** The password travels in the address, so it leaves this computer only over HTTPS. */
+export function bridgeUrl(value: string): string {
+  let url: URL;
+  try {
+    url = new URL(value.trim());
+  } catch {
+    throw new ChannelError("Enter the address of BlueBubbles Server, such as http://127.0.0.1:1234.", true);
+  }
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && LOOPBACK.has(url.hostname))) {
+    throw new ChannelError("Use an address on this computer, or one that starts with https.", true);
+  }
+  if (url.username || url.password || url.search || url.hash) throw new ChannelError("Enter the address alone, without a password or other parts.", true);
+  return url.href.replace(/\/+$/, "");
+}
+
+/** Anyone can fake the sender of an SMS. "any" is what newer versions of macOS call a chat that may use iMessage. */
+const isIMessage = (guid: string) => /^(imessage|any);/i.test(guid);
+const people = (chat: Chat) => [...new Set((chat.participants ?? []).map(({ address }) => address?.trim() ?? "").filter(Boolean))];
+
+/** iMessage, through the REST API of a BlueBubbles Server that the user runs on a Mac. https://docs.bluebubbles.app/server */
+export class BlueBubbles implements ChannelConnector {
+  private readonly url: string;
+
+  constructor(url: string, private readonly password: string, private readonly request: typeof fetch = fetch) {
+    this.url = bridgeUrl(url);
+  }
+
+  private async post<T>(path: string, body: object, timeoutMs: number, signal?: AbortSignal): Promise<T> {
+    const url = new URL(`${this.url}/api/v1/${path}`);
+    url.searchParams.set("password", this.password);
+    const timeout = AbortSignal.timeout(timeoutMs);
+    let response: Response;
+    let data: unknown;
+    try {
+      response = await this.request(url, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+        // Following it would hand the password to another address.
+        redirect: "error", signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
+      });
+      data = ((await response.json()) as { data?: unknown } | null)?.data;
+    } catch {
+      // The cause is left out, because it can hold the address with the password.
+      throw new ChannelError(timeout.aborted ? "BlueBubbles Server did not answer in time." : "BlueBubbles Server cannot be reached. Check that it is running.");
+    }
+    if (response.status === 401) throw new ChannelError("BlueBubbles Server refused the password.", true);
+    if (!response.ok) throw new ChannelError(`BlueBubbles Server answered with error ${response.status}.`, response.status >= 400 && response.status < 500);
+    return data as T;
+  }
+
+  private async list<T>(path: string, body: object, signal?: AbortSignal): Promise<T[]> {
+    const data = await this.post<unknown>(path, body, READ_TIMEOUT_MS, signal);
+    if (!Array.isArray(data)) throw new ChannelError("This address does not answer like BlueBubbles Server.");
+    return data as T[];
+  }
+
+  async chats(): Promise<ChannelChat[]> {
+    const chats = await this.list<Chat>("chat/query", { with: ["lastMessage"], limit: 1000 });
+    return chats.filter(({ guid }) => guid && isIMessage(guid)).slice(0, MAX_CHATS)
+      .map((chat) => ({ id: chat.guid!, name: chat.displayName?.trim() || people(chat).join(", "), people: people(chat) }))
+      .filter((chat) => chat.people.length);
+  }
+
+  async people(chatId: string, signal?: AbortSignal): Promise<string[]> {
+    if (!isIMessage(chatId)) return [];
+    const [chat] = await this.list<Chat>("chat/query", { guid: chatId, limit: 1 }, signal);
+    return chat?.guid === chatId ? people(chat) : [];
+  }
+
+  async start(): Promise<string> {
+    const [last] = await this.list<Message>("message/query", { limit: 1, sort: "DESC" });
+    return String(last?.originalROWID ?? 0);
+  }
+
+  async receive(chatId: string, cursor: string, signal?: AbortSignal): Promise<{ messages: ChannelMessage[]; cursor: string }> {
+    const rows: Message[] = [];
+    // By row, not by date, because a message can arrive late with an old date.
+    const where = [{ statement: "message.ROWID > :row", args: { row: Number(cursor) } }];
+    let page: Message[];
+    do {
+      page = await this.list<Message>("message/query", { chatGuid: chatId, where, sort: "ASC", limit: PAGE, offset: rows.length }, signal);
+      rows.push(...page);
+    } while (page.length === PAGE);
+    const last = rows.reduce((max, { originalROWID }) => Math.max(max, originalROWID ?? 0), Number(cursor));
+    return {
+      cursor: String(last),
+      messages: rows.filter(({ guid, isFromMe, itemType, associatedMessageGuid, dateRetracted }) =>
+        guid && !isFromMe && !itemType && !associatedMessageGuid && !dateRetracted,
+      ).map(({ guid, text, handle, dateCreated }) => ({
+        id: guid!, sender: handle?.address?.trim() ?? "", text: (text ?? "").replaceAll("\uFFFC", "").trim(), sentAt: dateCreated ?? 0,
+      })),
+    };
+  }
+
+  async send(chatId: string, text: string, signal?: AbortSignal): Promise<void> {
+    await this.post("message/text", { chatGuid: chatId, message: text, method: "apple-script", tempGuid: randomUUID() }, SEND_TIMEOUT_MS, signal);
+  }
+}

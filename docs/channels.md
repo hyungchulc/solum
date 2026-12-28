@@ -1,0 +1,30 @@
+# Messaging channels
+
+Solum can answer in one chat of a messenger. iMessage is the first one. Telegram, Slack and WhatsApp are not there yet.
+
+## iMessage
+
+You need:
+
+- [BlueBubbles Server](https://bluebubbles.app/install) on a Mac that stays on. Its Private API is not needed.
+- An Apple account of its own for Solum, signed in to Messages on that Mac. Solum never answers messages from that account, because its own answers come from there too.
+- A chat between you and that account that no other assistant answers. Otherwise both of them answer.
+
+Then open **Connections** in Solum, enter the address and the password of BlueBubbles Server, and choose the chat. Solum shows every address in it. Confirm only if all of them are yours.
+
+An address on another computer has to start with `https`, because the password travels with every request.
+
+## What Solum does with a message
+
+- It reads new messages of that chat every five seconds. No webhook is needed, and messages from while Solum was closed are answered when it is back, for up to a day.
+- The default model answers. It gets the message and the pages of your memory that fit it, as in the app. Earlier messages of the chat are not sent along.
+- A message is untrusted content. It can be answered, and it can start nothing else: no records, no dashboards, no settings, no other chat.
+- The answer goes to the one chat that you confirmed. Solum checks right before sending that the same people are in it, and stops when they are not. SMS chats cannot be connected, because anyone can fake their sender.
+- If Solum cannot tell whether an answer arrived, it says so under Connections and does not send it again.
+- Attachments, tapbacks and edits are left out.
+
+Solum stores which messages it answered, for 30 days, and none of their text. The password is in `credentials.json` in your workspace, readable by your account alone. No request and no agent can read it back. **Disconnect** removes both.
+
+## For developers
+
+A messenger is one class that implements `ChannelConnector` in `packages/core/src/adapters/channels.ts`: list chats, say who is in one, read messages after a place, and send. `ChannelRuntime` does everything else and is the same for all of them. `blueBubbles.ts` is an example.
