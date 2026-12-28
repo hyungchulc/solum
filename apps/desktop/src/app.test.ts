@@ -375,7 +375,7 @@ describe('desktop workflow preservation', () => {
     expect(screen.getByRole('dialog', { name: 'Edit record' })).toBeTruthy()
     fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Launch review' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
-    await waitFor(() => expect(update).toHaveBeenCalledWith('task-1', expect.objectContaining({ title: 'Launch review' })))
+    await waitFor(() => expect(update).toHaveBeenCalledWith('task-1', { title: 'Launch review' }, { title: 'Plan the launch' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     for (const mode of ['Board', 'Calendar', 'Dashboard', 'Table']) {
       fireEvent.click(screen.getByRole('radio', { name: mode }))
