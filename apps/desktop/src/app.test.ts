@@ -22,6 +22,7 @@ import {
 import { Disclosure, EmptyState, Mark, MetricWidget, SegmentedControl, StatusDot, StatusPill, colors, dateOf, dayKey, errorMessage, shortDate, statuses } from './components/ui'
 import { api, type Bootstrap, type OneDbRecord } from './api'
 import App from './App'
+import { DEFAULT_SOLUM_SETTINGS, mergeSettings } from '../../../packages/core/src/settings/settings'
 import { HomeView } from './components/HomeView'
 import { OneDbView } from './components/OneDbView'
 import { MemoryView } from './components/MemoryView'
@@ -47,8 +48,8 @@ function themeHarness(saved: Record<string, string> = {}, dark = false) {
 describe('appearance preferences', () => {
   it('defaults to the system appearance and blue without writing a preference', () => {
     const env = themeHarness({}, true)
-    expect(env.controller.getSnapshot()).toEqual({ mode: 'system', resolved: 'dark', accent: 'blue' })
-    expect(env.root.dataset).toMatchObject({ theme: 'dark', accent: 'blue' })
+    expect(env.controller.getSnapshot()).toEqual({ mode: 'system', resolved: 'dark', accent: 'blue', density: 'comfortable', reducedMotion: false })
+    expect(env.root.dataset).toMatchObject({ theme: 'dark', accent: 'blue', density: 'comfortable', reducedMotion: 'false' })
     expect(env.values.size).toBe(0)
     env.controller.dispose()
   })
@@ -85,7 +86,7 @@ describe('appearance preferences', () => {
 
   it('falls back on corrupt saved values and rejects invalid setters', () => {
     const env = themeHarness({ 'solum.theme': 'sepia', 'solum.accent': 'red' })
-    expect(env.controller.getSnapshot()).toEqual({ mode: 'system', resolved: 'light', accent: 'blue' })
+    expect(env.controller.getSnapshot()).toEqual({ mode: 'system', resolved: 'light', accent: 'blue', density: 'comfortable', reducedMotion: false })
     env.controller.setMode('invalid' as never); env.controller.setAccent('invalid' as never)
     expect(env.root.dataset).toMatchObject({ theme: 'light', accent: 'blue' })
     expect(isThemeMode(null)).toBe(false); expect(isAccentColor('constructor')).toBe(false)
@@ -184,6 +185,7 @@ describe('HIG design contracts', () => {
 
 const record: OneDbRecord = { id: 'task-1', type: 'task', title: 'Plan the launch', body: 'Review the checklist', status: 'todo', priority: 'medium', tags: ['launch'], properties: {}, provenance: 'user_direct', attachments: [], createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-01T10:00:00Z' }
 const fixture = (): Bootstrap => ({
+  settings: structuredClone(DEFAULT_SOLUM_SETTINGS),
   workspaceDir: '/tmp/solum-test', models: [{ id: 'solum-local', name: 'Solum Local', kind: 'builtin', available: true, note: 'Local model' }],
   records: [{ ...record }], dashboards: [], evaluatedDashboards: [], activeMemorySystem: 'memory-forest',
   memoryStatuses: [
@@ -199,6 +201,8 @@ const fixture = (): Bootstrap => ({
 const refresh = vi.fn(async () => {})
 beforeEach(() => {
   vi.clearAllMocks()
+  let savedSettings = structuredClone(DEFAULT_SOLUM_SETTINGS)
+  vi.spyOn(api, 'updateSettings').mockImplementation(async patch => { savedSettings=mergeSettings(savedSettings,patch); return {settings:savedSettings,applied:[]} })
   window.matchMedia = vi.fn(() => Object.assign(new EventTarget(), { matches: false, media: colorSchemeQuery })) as unknown as typeof window.matchMedia
   HTMLDialogElement.prototype.showModal = function () { this.open = true }
   HTMLDialogElement.prototype.close = function () { this.open = false }

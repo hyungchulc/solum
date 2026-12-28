@@ -280,3 +280,60 @@ export interface RepriseMigrationReport {
   indexedInMemory: number;
   errors: string[];
 }
+
+export type ThemePreference = "light" | "dark" | "system";
+export type AccentPreference = "blue" | "purple" | "pink" | "orange" | "green" | "graphite";
+export type DensityMode = "compact" | "comfortable" | "spacious";
+export type LanguagePreference = "system" | "en" | "ko";
+export type ModelRoutingMode = "auto" | "manual";
+export type OpenAiAuthMode = "codex-cli" | "chatgpt-oauth";
+export type ReasoningEffort = "low" | "medium" | "high";
+export type TaskCategory = "chat" | "coding" | "analysis" | "quick_lookup" | "local_private";
+export type GateStrictness = "strict" | "standard";
+export type SettingsSection = "general" | "appearance" | "models" | "memory" | "connections" | "scheduler" | "privacy" | "usage" | "advanced";
+
+export interface SolumSettings {
+  general: {
+    launchAtLogin: boolean;
+    defaultLandingView: "Home" | "One DB" | "Memory" | "Scheduler" | "Connections" | "Security";
+    globalShortcut: string;
+    quickCaptureShortcut: string;
+    language: LanguagePreference;
+  };
+  appearance: {
+    theme: ThemePreference; accent: AccentPreference; density: DensityMode;
+    sidebarDefaultOpen: boolean; inspectorDefaultOpen: boolean; reducedMotion: boolean;
+  };
+  models: {
+    routingMode: ModelRoutingMode; defaultProvider: string; openaiAuthMode: OpenAiAuthMode;
+    reasoningEffort: ReasoningEffort; providerPriority: string[];
+    taskOverrides: Record<TaskCategory, string>; monthlyBudgetUsd: number; autoFallbackOnRateLimit: boolean;
+  };
+  memory: {
+    activeSystem: MemorySystemKind; autoIndexCaptures: boolean; requireApprovalForUpperLayers: boolean;
+    defaultSearchLimit: number; timelineWindowDays: number;
+  };
+  connections: {
+    mcpServerEnabled: boolean; mcpHttpEnabled: boolean; repriseCaptureEnabled: boolean;
+    captureIntervalSec: number; tailscaleBridgeEnabled: boolean; enabledChannels: string[];
+  };
+  scheduler: {
+    enabled: boolean; singleOwnerEnforcement: boolean; nightlyMaintenanceHour: number;
+    runRetrievalEval: boolean; runAnswerEval: boolean;
+  };
+  privacy: {
+    gateStrictness: GateStrictness; flagSuspiciousDirectives: boolean; auditAllDecisions: boolean;
+    excludeApps: string[]; excludeNotificationApps: string[]; excludeNotificationKeywords: string[];
+  };
+  usage: {
+    trackUsage: boolean; showCompactIndicator: boolean; showEstimatedBadges: boolean;
+    quotaWarningThresholdPct: number; resetDayOfMonth: number;
+  };
+  advanced: {
+    daemonPort: number; logLevel: "error" | "warn" | "info" | "debug";
+    dataRetentionDays: number; developerMode: boolean;
+  };
+}
+
+type DeepPartial<T> = T extends unknown[] ? T : T extends object ? { [K in keyof T]?: DeepPartial<T[K]> } : T;
+export type SettingsPatch = DeepPartial<SolumSettings>;

@@ -1,3 +1,4 @@
+import type { DensityMode, SolumSettings } from '../../../packages/core/src/types'
 import { useSyncExternalStore } from 'react'
 
 export const themeModes = ['system', 'light', 'dark'] as const
@@ -5,7 +6,7 @@ export type ThemeMode = typeof themeModes[number]
 export type ResolvedTheme = Exclude<ThemeMode, 'system'>
 export const accentColors = ['blue', 'purple', 'pink', 'orange', 'green', 'graphite'] as const
 export type AccentColor = typeof accentColors[number]
-export const themeStorageKeys = { mode: 'solum.theme', accent: 'solum.accent' } as const
+export const themeStorageKeys = { mode: 'solum.theme', accent: 'solum.accent', density: 'solum.density', reducedMotion: 'solum.reducedMotion' } as const
 export const colorSchemeQuery = '(prefers-color-scheme: dark)'
 export const accentMetadata = {
   blue: { label: 'Blue', light: '#2563EB', dark: '#4D8BFF', contrast: '#FFFFFF', darkContrast: '#FFFFFF' },
@@ -45,7 +46,7 @@ export function resolveTokens(theme: ResolvedTheme, accent: AccentColor) {
     'accent-contrast': theme === 'dark' ? color.darkContrast : color.contrast }
 }
 
-export interface ThemeState { mode: ThemeMode; accent: AccentColor; resolved: ResolvedTheme }
+export interface ThemeState { mode: ThemeMode; accent: AccentColor; resolved: ResolvedTheme; density: DensityMode; reducedMotion: boolean }
 // Dependencies are injectable so persistence and OS changes can be tested without a browser.
 export interface ThemeEnvironment {
   storage: Pick<Storage, 'getItem' | 'setItem'>
@@ -53,23 +54,26 @@ export interface ThemeEnvironment {
   media: Pick<MediaQueryList, 'matches' | 'addEventListener' | 'removeEventListener'>
   events?: Pick<Window, 'addEventListener' | 'removeEventListener'>
 }
+const densityOf = (value: unknown): DensityMode => value === 'compact' || value === 'spacious' ? value : 'comfortable'
 export function createThemeController({ storage, root, media, events }: ThemeEnvironment) {
   const read = (key: string) => { try { return storage.getItem(key) } catch { return null } }
   const write = (key: string, value: string) => { try { storage.setItem(key, value) } catch { /* In-memory appearance still works. */ } }
   const savedMode = read(themeStorageKeys.mode), savedAccent = read(themeStorageKeys.accent)
-  let state: ThemeState = { mode: isThemeMode(savedMode) ? savedMode : 'system', accent: isAccentColor(savedAccent) ? savedAccent : 'blue', resolved: 'light' }
+  let state: ThemeState = { mode: isThemeMode(savedMode) ? savedMode : 'system', accent: isAccentColor(savedAccent) ? savedAccent : 'blue', resolved: 'light', density: densityOf(read(themeStorageKeys.density)), reducedMotion: read(themeStorageKeys.reducedMotion) === 'true' }
   const listeners = new Set<() => void>()
   const apply = () => {
     state = { ...state, resolved: resolveTheme(state.mode, media.matches) }
     root.setAttribute('data-theme', state.resolved)
     root.setAttribute('data-accent', state.accent)
+    root.setAttribute('data-density', state.density)
+    root.setAttribute('data-reduced-motion', String(state.reducedMotion))
     listeners.forEach(listener => listener())
   }
   const onSystemChange = () => { if (state.mode === 'system') apply() }
   const onStorage = (event: StorageEvent) => {
-    if (event.key === themeStorageKeys.mode || event.key === themeStorageKeys.accent || event.key === null) {
+    if (Object.values(themeStorageKeys).includes(event.key as typeof themeStorageKeys[keyof typeof themeStorageKeys]) || event.key === null) {
       const mode = read(themeStorageKeys.mode), accent = read(themeStorageKeys.accent)
-      state = { ...state, mode: isThemeMode(mode) ? mode : 'system', accent: isAccentColor(accent) ? accent : 'blue' }
+      state = { ...state, mode: isThemeMode(mode) ? mode : 'system', accent: isAccentColor(accent) ? accent : 'blue', density: densityOf(read(themeStorageKeys.density)), reducedMotion: read(themeStorageKeys.reducedMotion) === 'true' }
       apply()
     }
   }
@@ -81,6 +85,13 @@ export function createThemeController({ storage, root, media, events }: ThemeEnv
     subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener) } },
     setMode(mode: ThemeMode) { if (!isThemeMode(mode)) return; state = { ...state, mode }; write(themeStorageKeys.mode, mode); apply() },
     setAccent(accent: AccentColor) { if (!isAccentColor(accent)) return; state = { ...state, accent }; write(themeStorageKeys.accent, accent); apply() },
+    setDensity(density: DensityMode) { state = { ...state, density: densityOf(density) }; write(themeStorageKeys.density, state.density); apply() },
+    setReducedMotion(reducedMotion: boolean) { state = { ...state, reducedMotion }; write(themeStorageKeys.reducedMotion, String(reducedMotion)); apply() },
+    syncFromSettings(appearance: SolumSettings['appearance']) {
+      state = { ...state, mode: appearance.theme, accent: appearance.accent, density: appearance.density, reducedMotion: appearance.reducedMotion }
+      write(themeStorageKeys.mode, state.mode); write(themeStorageKeys.accent, state.accent)
+      write(themeStorageKeys.density, state.density); write(themeStorageKeys.reducedMotion, String(state.reducedMotion)); apply()
+    },
     dispose() { media.removeEventListener('change', onSystemChange); events?.removeEventListener('storage', onStorage); listeners.clear() },
   }
 }
@@ -97,5 +108,5 @@ export function initializeTheme() {
 export function useTheme() {
   const theme = initializeTheme()
   const state = useSyncExternalStore(theme.subscribe, theme.getSnapshot)
-  return { ...state, setMode: theme.setMode, setAccent: theme.setAccent }
+  return { ...state, setMode: theme.setMode, setAccent: theme.setAccent, setDensity: theme.setDensity, setReducedMotion: theme.setReducedMotion, syncFromSettings: theme.syncFromSettings }
 }

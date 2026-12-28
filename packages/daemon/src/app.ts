@@ -3,6 +3,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import {
+  SETTINGS_SECTIONS, validateSettingsPatch, evaluateIngestFilter, type SolumSettings,
   assertExecutionAllowed, detectAvailableModels, evaluateExecutionGate, generateAssistantReply,
   generateGrokBotMcpConfig, getDefaultAgentServices, getDefaultChannelAdapters, MemoryHub, migrateRepriseExport,
   OneDb, RepriseCaptureController, SchedulerEngine, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS,
@@ -70,7 +71,7 @@ export async function createSolumContext(
     await scheduler.init();
     const repriseCapture = new RepriseCaptureController({
       getRules: () => db.getExclusionRules(),
-      config: { enabled: db.getSetting<boolean>(REPRISE_ENABLED_KEY) === true },
+      config: { enabled: db.getSettings().connections.repriseCaptureEnabled, intervalSeconds: db.getSettings().connections.captureIntervalSec },
     });
     return { workspaceDir, db, memoryHub, scheduler, repriseCapture, port, mcpEndpointUrl: endpointUrl(port) };
   } catch (error) {
@@ -80,7 +81,7 @@ export async function createSolumContext(
 }
 
 async function openMemory(db: OneDb, workspaceDir: string): Promise<MemoryHub> {
-  const active = db.getSetting<MemorySystemKind>(ACTIVE_MEMORY_KEY) ?? "memory-forest";
+  const active = db.getSettings().memory.activeSystem;
   const hub = new MemoryHub(workspaceDir, active);
   await hub.init();
   const dirs = db.getSetting<Partial<Record<MemorySystemKind, string>>>(MEMORY_DIRS_KEY) ?? {};
@@ -160,6 +161,7 @@ async function bootstrap({ ctx }: RouteCall) {
   ]);
   return {
     workspaceDir: ctx.workspaceDir,
+    settings: ctx.db.getSettings(),
     models,
     records: ctx.db.listRecords(),
     dashboards,
@@ -292,7 +294,7 @@ async function chat({ ctx, body }: RouteCall) {
 async function switchMemory({ ctx, body }: RouteCall) {
   const kind = reqEnum(body, "kind", MEMORY_KINDS);
   const status = await ctx.memoryHub.switchSystem(kind);
-  ctx.db.setSetting(ACTIVE_MEMORY_KEY, kind);
+  ctx.db.updateSettings({ memory: { activeSystem: kind } });
   return { active: kind, status };
 }
 
@@ -302,7 +304,7 @@ async function connectMemory({ ctx, body }: RouteCall) {
   await requireDirectory(dirPath);
   const status = await ctx.memoryHub.connectExisting(kind, dirPath);
   ctx.db.setSetting(MEMORY_DIRS_KEY, { ...ctx.db.getSetting<Input>(MEMORY_DIRS_KEY), [kind]: dirPath });
-  ctx.db.setSetting(ACTIVE_MEMORY_KEY, kind);
+  ctx.db.updateSettings({ memory: { activeSystem: kind } });
   return { active: kind, status };
 }
 
@@ -366,7 +368,7 @@ function toggleReprise({ ctx, body }: RouteCall) {
   const enabled = optBoolean(body, "enabled");
   if (enabled === undefined) throw new InputError("enabled is required.");
   const status = enabled ? ctx.repriseCapture.enable() : ctx.repriseCapture.disable();
-  ctx.db.setSetting(REPRISE_ENABLED_KEY, enabled);
+  ctx.db.updateSettings({ connections: { repriseCaptureEnabled: enabled } });
   return { status };
 }
 
@@ -404,9 +406,62 @@ async function migrateReprise({ ctx, body }: RouteCall) {
   }
 }
 
+// Share one application path for PATCH, PUT and reset. The gate itself remains structural.
+async function applySettings(ctx: SolumContext, settings: SolumSettings, previous: SolumSettings) {
+  const applied: string[] = [];
+  if (settings.memory.activeSystem !== ctx.memoryHub.activeKind) {
+    await ctx.memoryHub.setActiveSystem(settings.memory.activeSystem);
+    applied.push("memory.activeSystem");
+  }
+  if (settings.connections.repriseCaptureEnabled !== ctx.repriseCapture.status().enabled) {
+    if (settings.connections.repriseCaptureEnabled) ctx.repriseCapture.enable();
+    else ctx.repriseCapture.disable();
+    applied.push("connections.repriseCaptureEnabled");
+  }
+  if (settings.connections.captureIntervalSec !== ctx.repriseCapture.status().config.intervalSeconds) {
+    ctx.repriseCapture.updateConfig({ intervalSeconds: settings.connections.captureIntervalSec });
+    applied.push("connections.captureIntervalSec");
+  }
+  if (JSON.stringify(settings.privacy) !== JSON.stringify(previous.privacy)) applied.push("privacy");
+  return { settings, applied };
+}
+
+// Serialize mutations so an asynchronous memory switch cannot race another settings request.
+const settingsQueues = new WeakMap<SolumContext, Promise<unknown>>();
+function updateSettings({ ctx, body }: RouteCall, reset = false) {
+  const patch = reset ? undefined : validateSettingsPatch(body);
+  const section = reset ? optEnum(body, "section", SETTINGS_SECTIONS) : undefined;
+  if (reset && Object.keys(body).some(key => key !== "section")) throw new InputError("Unknown reset field.");
+  const work = (settingsQueues.get(ctx) ?? Promise.resolve()).catch(() => {}).then(async () => {
+    const previous = ctx.db.getSettings();
+    const settings = reset ? ctx.db.resetSettings(section) : ctx.db.updateSettings(patch!);
+    try {
+      const result = await applySettings(ctx, settings, previous);
+      return reset ? { settings: result.settings } : result;
+    } catch (error) {
+      ctx.db.updateSettings(previous);
+      await applySettings(ctx, previous, settings);
+      throw error;
+    }
+  });
+  settingsQueues.set(ctx, work);
+  return work;
+}
+
 const ROUTES: Route[] = [
   route("GET", "/health", ({ ctx }) => ({ ok: true, workspaceDir: ctx.workspaceDir, version: VERSION })),
   route("GET", "/api/bootstrap", bootstrap),
+  route("GET", "/api/settings", ({ ctx }) => ({ settings: ctx.db.getSettings() })),
+  route("PATCH", "/api/settings", call => updateSettings(call)),
+  route("PUT", "/api/settings", call => updateSettings(call)),
+  route("POST", "/api/settings/reset", call => updateSettings(call, true)),
+  route("POST", "/api/security/ingest-check", ({ ctx, body }) => ({
+    result: evaluateIngestFilter({
+      kind: reqEnum(body, "kind", ["capture", "notification", "file", "message"] as const),
+      appName: optString(body, "appName"), bundleId: optString(body, "bundleId"),
+      title: optString(body, "title"), body: optString(body, "body"),
+    }, ctx.db.getExclusionRules()),
+  })),
   route("GET", "/api/records", ({ ctx, query }) => ({
     records: ctx.db.listRecords({
       type: optEnum(query, "type", RECORD_TYPES),

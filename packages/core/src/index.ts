@@ -11,3 +11,5 @@ export * from "./scheduler/scheduler.js";
 export * from "./models/modelRouter.js";
 export * from "./adapters/channels.js";
 export * from "./adapters/agentServices.js";
+
+export * from "./settings/settings.js";

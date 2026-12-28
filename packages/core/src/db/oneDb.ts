@@ -2,8 +2,9 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, extname, join, resolve } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
-import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
+import { DEFAULT_SOLUM_SETTINGS, SETTINGS_SECTIONS, mergeSettings, settingsToExclusionRules, validateSettingsPatch } from "../settings/settings.js";
 import type {
+  SettingsPatch, SettingsSection, SolumSettings,
   AttachmentMeta,
   DashboardWidgetSpec,
   ExclusionRules,
@@ -183,6 +184,11 @@ CREATE TABLE IF NOT EXISTS security_audit (
   checked_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS settings (
+  section TEXT PRIMARY KEY,
+  value_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS internal_preferences (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL,
   updated_at TEXT NOT NULL
@@ -294,7 +300,24 @@ export class OneDb {
     this.sqlite.exec(
       "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;",
     );
-    this.sqlite.exec(SCHEMA);
+    // Earlier builds used settings for arbitrary internal keys. Preserve them during migration.
+    this.transaction(() => {
+      const columns = this.sqlite.prepare("PRAGMA table_info(settings)").all();
+      if (columns.some(column => column.name === "key")) {
+        this.sqlite.exec("ALTER TABLE settings RENAME TO internal_preferences");
+      }
+      this.sqlite.exec(SCHEMA);
+    });
+    if (!this.sqlite.prepare("SELECT 1 FROM settings LIMIT 1").get()) {
+      const rules = this.getSetting<ExclusionRules>(EXCLUSION_RULES_KEY);
+      const activeSystem = this.getSetting<SolumSettings["memory"]["activeSystem"]>("memory.active");
+      const enabled = this.getSetting<boolean>("reprise.enabled");
+      this.updateSettings({
+        ...(rules && { privacy: { excludeApps: rules.excludeApps, excludeNotificationApps: rules.excludeNotifications.apps, excludeNotificationKeywords: rules.excludeNotifications.keywords } }),
+        ...(activeSystem && { memory: { activeSystem } }),
+        ...(typeof enabled === "boolean" && { connections: { repriseCaptureEnabled: enabled } }),
+      });
+    }
   }
 
   close(): void {
@@ -522,22 +545,49 @@ export class OneDb {
   // Settings
 
   getSetting<T = unknown>(key: string): T | null {
-    const row = this.sqlite.prepare("SELECT value FROM settings WHERE key = ?").get(key);
+    const row = this.sqlite.prepare("SELECT value FROM internal_preferences WHERE key = ?").get(key);
     return row ? (JSON.parse(row.value as string) as T) : null;
   }
 
   setSetting(key: string, value: unknown): void {
     this.sqlite
       .prepare(
-        `INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?)
+        `INSERT INTO internal_preferences (key, value, updated_at) VALUES (?, ?, ?)
          ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
       )
       .run(key, JSON.stringify(value ?? null), new Date().toISOString());
   }
 
+  getSettings(): SolumSettings {
+    let settings = structuredClone(DEFAULT_SOLUM_SETTINGS);
+    for (const row of this.sqlite.prepare("SELECT section, value_json FROM settings").all()) {
+      settings = mergeSettings(settings, validateSettingsPatch({ [row.section as string]: JSON.parse(row.value_json as string) }));
+    }
+    return settings;
+  }
+
+  updateSettings(patch: SettingsPatch): SolumSettings {
+    const valid = validateSettingsPatch(patch);
+    let next!: SolumSettings;
+    this.transaction(() => {
+      next = mergeSettings(this.getSettings(), valid);
+      const statement = this.sqlite.prepare(`INSERT INTO settings (section, value_json, updated_at) VALUES (?, ?, ?)
+        ON CONFLICT(section) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`);
+      for (const section of SETTINGS_SECTIONS) statement.run(section, JSON.stringify(next[section]), new Date().toISOString());
+      this.setSetting(EXCLUSION_RULES_KEY, settingsToExclusionRules(next));
+      this.setSetting("memory.active", next.memory.activeSystem);
+      this.setSetting("reprise.enabled", next.connections.repriseCaptureEnabled);
+    });
+    return next;
+  }
+
+  resetSettings(section?: SettingsSection): SolumSettings {
+    if (section !== undefined && !SETTINGS_SECTIONS.includes(section)) throw new TypeError("Unknown settings section.");
+    return this.updateSettings(section ? { [section]: DEFAULT_SOLUM_SETTINGS[section] } : DEFAULT_SOLUM_SETTINGS);
+  }
+
   getExclusionRules(): ExclusionRules {
-    const stored = this.getSetting<ExclusionRules>(EXCLUSION_RULES_KEY);
-    return stored ?? structuredClone(DEFAULT_EXCLUSION_RULES);
+    return settingsToExclusionRules(this.getSettings());
   }
 
   setExclusionRules(rules: ExclusionRules): ExclusionRules {
@@ -557,7 +607,7 @@ export class OneDb {
         keywords: clean(rules.excludeNotifications.keywords),
       },
     };
-    this.setSetting(EXCLUSION_RULES_KEY, next);
+    this.updateSettings({ privacy: { excludeApps: next.excludeApps, excludeNotificationApps: next.excludeNotifications.apps, excludeNotificationKeywords: next.excludeNotifications.keywords } });
     return next;
   }
 

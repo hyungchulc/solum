@@ -21,7 +21,7 @@ async function executable(command: string) {
 }
 
 export async function detectAvailableModels(): Promise<ModelProviderInfo[]> {
-  const names = { claude: "Claude", codex: "Codex", grok: "Grok", agy: "Gemini", ollama: "Ollama" };
+  const names = { claude: "Claude", codex: "Codex", grok: "Grok", agy: "Gemini", "cursor-agent": "Cursor", ollama: "Ollama" };
   const providers = await Promise.all(Object.entries(names).map(async ([command, name]): Promise<ModelProviderInfo> => {
     const available = await executable(command);
     return {

@@ -50,7 +50,7 @@ describe("server basics", () => {
     expect(Object.keys(data).sort()).toEqual([
       "activeMemorySystem", "agentServices", "audit", "channels", "dashboards", "evaluatedDashboards",
       "exclusionRules", "grokBotMcpConfig", "jobs", "memoryProposals", "memoryStatuses", "models", "overlaps",
-      "records", "repriseStatus", "runs", "workspaceDir",
+      "records", "repriseStatus", "runs", "settings", "workspaceDir",
     ]);
     expect(data.records.length).toBeGreaterThan(0);
     expect(data.evaluatedDashboards).toHaveLength(data.dashboards.length);
@@ -272,7 +272,7 @@ describe("MCP", () => {
     expect(initialized).toMatchObject({ status: 202, data: undefined });
     const { result } = await rpc("tools/list");
     expect(result.tools.map((t: { name: string }) => t.name)).toEqual([
-      "memory_search", "memory_read", "memory_timeline", "memory_propose_write", "memory_commit_write",
+      "settings_get", "settings_update", "memory_search", "memory_read", "memory_timeline", "memory_propose_write", "memory_commit_write",
       "memory_rollback", "db_query", "db_create_record", "scheduler_list", "scheduler_run",
     ]);
     const search = await tool("memory_search", { query: "enduring principles" });
@@ -339,5 +339,76 @@ describe("MCP", () => {
     );
     expect(denied).toMatchObject({ error: { code: -32001 } });
     expect(ctx.db.listAudit()[0]).toMatchObject({ allowed: false, target: "none", actor: "mcp_stdio" });
+  });
+});
+
+describe("persistent settings and runtime application", () => {
+  it("reads, patches, replaces partial settings and resets sections or everything", async () => {
+    const initial = (await ok("GET", "/api/settings")).settings;
+    expect(initial.general.language).toBe("system");
+    const changed = await ok("PATCH", "/api/settings", { general: { language: "ko" }, appearance: { theme: "dark" } });
+    expect(changed.settings.general.language).toBe("ko");
+    expect(changed.applied).toEqual([]);
+    expect((await ok("GET", "/api/bootstrap")).settings).toEqual(changed.settings);
+    await ok("PUT", "/api/settings", { models: { reasoningEffort: "high" } });
+    const reset = (await ok("POST", "/api/settings/reset", { section: "appearance" })).settings;
+    expect(reset.appearance).toEqual(initial.appearance);
+    expect(reset.general.language).toBe("ko");
+    expect(reset.models.reasoningEffort).toBe("high");
+    expect((await ok("POST", "/api/settings/reset")).settings).toEqual(initial);
+  });
+
+  it("switches memory and capture live, preserves them on restart, and applies reset live", async () => {
+    const result = await ok("PATCH", "/api/settings", { memory: { activeSystem: "llm-wiki" }, connections: { repriseCaptureEnabled: true, captureIntervalSec: 15 } });
+    expect(result.applied).toEqual(["memory.activeSystem", "connections.repriseCaptureEnabled", "connections.captureIntervalSec"]);
+    expect(ctx.memoryHub.activeKind).toBe("llm-wiki");
+    expect(ctx.repriseCapture.status()).toMatchObject({ enabled: true, capturing: false, config: { intervalSeconds: 15 } });
+    const reopened = await createSolumContext({ workspaceDir, port: 0 });
+    try {
+      expect(reopened.db.getSettings()).toEqual(result.settings);
+      expect(reopened.memoryHub.activeKind).toBe("llm-wiki");
+      expect(reopened.repriseCapture.status().enabled).toBe(true);
+    } finally { reopened.db.close(); }
+    await ok("POST", "/api/settings/reset", { section: "memory" });
+    expect(ctx.memoryHub.activeKind).toBe("memory-forest");
+    await ok("POST", "/api/settings/reset");
+    expect(ctx.repriseCapture.status()).toMatchObject({ enabled: false, config: { intervalSeconds: 10 } });
+  });
+
+  it("applies privacy exclusions to ingestion immediately and syncs the older endpoints", async () => {
+    await ok("PATCH", "/api/settings", { privacy: { excludeApps: ["Private Journal"], excludeNotificationApps: ["Private Chat"], excludeNotificationKeywords: ["confidential"] } });
+    for (const candidate of [{ kind: "capture", appName: "Private Journal" }, { kind: "notification", appName: "Private Chat" }, { kind: "notification", body: "confidential message" }]) {
+      expect((await ok("POST", "/api/security/ingest-check", candidate)).result.allowed).toBe(false);
+    }
+    expect(ctx.repriseCapture.shouldCapture({appName:"Private Journal"}).allowed).toBe(false);
+    await ok("PUT", "/api/security/exclusions", { excludeApps: ["Updated"], excludeNotifications: { apps: [], keywords: [] } });
+    expect((await ok("GET", "/api/settings")).settings.privacy.excludeApps).toEqual(["Updated"]);
+    expect((await ok("POST", "/api/security/ingest-check", { kind: "capture", appName: "Private Journal" })).result.allowed).toBe(true);
+    await ok("POST", "/api/memory/switch", { kind: "llm-wiki" });
+    expect(ctx.db.getSettings().memory.activeSystem).toBe("llm-wiki");
+    await ok("POST", "/api/reprise/toggle", { enabled: true });
+    expect(ctx.db.getSettings().connections.repriseCaptureEnabled).toBe(true);
+  });
+
+  it("rejects invalid patches and reset sections without partial changes", async () => {
+    const before = ctx.db.getSettings();
+    for (const patch of [{ general: { language: "ja" } }, { models: { claudeAuthMode: "oauth" } }, { usage: { resetDayOfMonth: 32 } }, { appearance: { theme: "dark" }, advanced: { daemonPort: 0 } }]) {
+      expect((await call("PATCH", "/api/settings", patch)).status).toBe(400);
+      expect(ctx.db.getSettings()).toEqual(before);
+    }
+    expect((await call("POST", "/api/settings/reset", { section: "other" })).status).toBe(400);
+    expect((await call("POST", "/api/settings/reset", { everything: true })).status).toBe(400);
+  });
+
+  it("allows MCP reads but denies and audits settings mutation on both transports", async () => {
+    expect((await tool("settings_get")).result.structuredContent.settings).toEqual(ctx.db.getSettings());
+    expect((await tool("settings_get", { section: "appearance" })).result.structuredContent.settings).toEqual(ctx.db.getSettings().appearance);
+    const before = ctx.db.getSettings();
+    for (const transport of ["http", "stdio"] as const) {
+      const response = await handleMcpRequest({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "settings_update", arguments: { patch: { appearance: { theme: "dark" } } } } }, ctx, transport);
+      expect(response).toMatchObject({ error: { code: -32001 } });
+      expect(ctx.db.getSettings()).toEqual(before);
+      expect(ctx.db.listAudit({limit:1})[0]).toMatchObject({ allowed: false, provenance: "agent_service", actor: `mcp_${transport}`, target: "settings", summary: "settings_update" });
+    }
   });
 });

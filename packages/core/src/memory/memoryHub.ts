@@ -39,6 +39,10 @@ export class MemoryHub {
     return adapter;
   }
 
+  setActiveSystem(kind: MemorySystemKind) {
+    return this.switchSystem(kind);
+  }
+
   switchSystem(kind: MemorySystemKind) {
     const adapter = this.getAdapter(kind);
     this.selected = kind;
