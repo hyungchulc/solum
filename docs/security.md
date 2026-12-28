@@ -32,6 +32,12 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 - Memory paths cannot leave the memory folder, by `..` or by a symbolic link.
 - The database is not encrypted. Anyone who can read the user's files, or a backup of them, can read it. Encryption is open in #16.
 
+## Deleted and changed records
+
+- A deleted record goes to the trash with its text, history and files. They stay in the workspace until the user deletes them for good, or until the days in the settings have passed. An old capture in the trash also goes with the nightly cleanup of captures.
+- The history of a record keeps what each field was before a change, so text that the user has removed from a record is still in the database. It goes when the record is deleted for good.
+- Deleting for good removes the rows and the files. It is not a secure erase: SQLite can keep old pages in the database and its `-wal` file until it reuses them, and backups and disk snapshots keep what they had.
+
 ## Models
 
 - Claude and Codex run as commands in an empty folder, with the account that is signed in there. Claude runs without tools. Codex has no single switch for that, so every tool that Solum knows of is switched off, and a new one still meets its read-only sandbox. Solum never reads their credentials.

@@ -85,7 +85,7 @@ describe('Rules',()=>{
 })
 
 describe('Storage of captures',()=>{
-  const audit:StorageAudit={captures:1200,textBytes:3_400_000,bookmarked:3,oldest:'2025-01-02T10:00:00Z',newest:'2026-12-02T10:00:00Z',apps:[{app:'Safari',captures:1000,textBytes:3_000_000},{app:'',captures:200,textBytes:400_000}],months:[],disk:[{name:'solum.db',bytes:9_000_000}]}
+  const audit:StorageAudit={captures:1200,textBytes:3_400_000,bookmarked:3,oldest:'2025-01-02T10:00:00Z',newest:'2026-12-02T10:00:00Z',apps:[{app:'Safari',captures:1000,textBytes:3_000_000},{app:'',captures:200,textBytes:400_000}],months:[],disk:[{name:'solum.db',bytes:9_000_000}],trash:{records:2,bytes:5000},historyBytes:300}
   const plan={captures:40,textBytes:5000,before:'2026-09-29T10:00:00Z',kept:2,memoryPages:7,receipt:'r1'}
   it('removes nothing before the user has seen what goes and confirmed that same number of days',async()=>{
     vi.spyOn(api,'storage').mockResolvedValue(audit)

@@ -106,7 +106,9 @@ export const api = {
   remove: (key:string) => request<{deleted:boolean}>('records/'+id(key),'DELETE'),
   recordHistory: (key:string) => request<{changes:RecordChange[];createdAt:string}>('records/'+id(key)+'/history'),
   revertRecord: (key:string,before:number) => post<{record:OneDbRecord}>('records/'+id(key)+'/revert',{before}),
-  trash: () => request<TrashList>('trash'),
+  /** `before` is the last id of the page before. */
+  trash: ({query='',before,limit}:{query?:string;before?:number;limit?:number}={}) =>
+    request<TrashList>('trash?'+new URLSearchParams({...(query.trim()&&{q:query.trim()}),...(before!==undefined&&{before:String(before)}),...(limit!==undefined&&{limit:String(limit)})})),
   restore: (item:number) => post<{record:OneDbRecord}>('trash/'+item+'/restore'),
   purge: (item:number) => request<PurgeResult>('trash/'+item,'DELETE'),
   /** `through` comes with the list that the user has seen. */

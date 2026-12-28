@@ -28,7 +28,7 @@ export function RecordHistory({recordId,busy,revert}:{recordId:string;busy:boole
   }
   if(failure) return <p role="alert">{failure}</p>
   if(!history) return <p role="status">{t('Loading…')}</p>
-  return <ol className="space-y-3 max-h-72 overflow-y-auto" aria-label={t('History')}>
+  return <><p className="muted mb-3">{t('Earlier versions keep the old text, also after you change it. They go when the record is deleted for good.')}</p><ol className="space-y-3 max-h-72 overflow-y-auto" aria-label={t('History')}>
     {history.changes.map(change=>{
       const before=Object.entries(change.before) as [RecordField,unknown][]
       return <li key={change.id} className="card !p-3 space-y-1">
@@ -40,5 +40,5 @@ export function RecordHistory({recordId,busy,revert}:{recordId:string;busy:boole
       </li>
     })}
     <li className="muted">{t('Created')} · {stamp(history.createdAt,locale)}</li>
-  </ol>
+  </ol></>
 }

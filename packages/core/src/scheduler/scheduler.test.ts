@@ -228,11 +228,12 @@ describe("old captures", () => {
 describe("the trash", () => {
   it("is emptied by the nightly run only of what has been there for longer than the user has set", async () => {
     const trash = new RecordTrash(db);
-    for (const [id, type] of [["note", "note"], ["shot", "capture"], ["new", "note"]] as const) {
-      db.createRecord({ id, type, title: id, provenance: "ocr" });
+    // The capture is old and was deleted just now. The note is new and was deleted long ago.
+    for (const [id, type] of [["note", "note"], ["shot", "capture"], ["new", "capture"]] as const) {
+      db.createRecord({ id, type, title: id, provenance: "ocr", ...(id === "shot" && { startAt: "2001-01-01T00:00:00Z" }) });
       trash.put(id, "me");
     }
-    db.sqlite.prepare("UPDATE trash SET deleted_at = '2001-01-01T00:00:00Z' WHERE json_extract(record, '$.id') <> 'new'").run();
+    db.sqlite.prepare("UPDATE trash SET deleted_at = '2001-01-01T00:00:00Z' WHERE json_extract(record, '$.id') = 'note'").run();
     const night = async () => {
       const { metrics } = await engine.runJobNow("nightly_maintenance", hub);
       return [metrics.trashRemoved, trash.list().items.map((item) => item.recordId)];

@@ -818,7 +818,11 @@ const ROUTES: Route[] = [
   route("DELETE", "/api/records/:id", deleteRecord),
   route("GET", "/api/records/:id/history", recordHistory),
   route("POST", "/api/records/:id/revert", revertRecord),
-  route("GET", "/api/trash", ({ ctx }) => new RecordTrash(ctx.db).list()),
+  route("GET", "/api/trash", ({ ctx, query }) => new RecordTrash(ctx.db).list({
+    query: optString(query, "q"),
+    before: query.before === undefined ? undefined : rowId(optString(query, "before"), "before"),
+    limit: Math.min(optCount(query, "limit") || 100, 500),
+  })),
   route("DELETE", "/api/trash", emptyTrash),
   route("POST", "/api/trash/:id/restore", restoreRecord),
   route("DELETE", "/api/trash/:id", purgeRecord),

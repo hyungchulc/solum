@@ -1,6 +1,7 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import type { AttachmentMeta, OneDbRecord } from "../types.js";
 import type { OneDb } from "./oneDb.js";
+import { HAPPENED_MS } from "./recordSearch.js";
 
 const DAY_MS = 86_400_000;
 /** An older change of the same record is forgotten. */
@@ -66,6 +67,8 @@ export interface TrashItem {
 export interface TrashList {
   /** Newest first. */
   items: TrashItem[];
+  /** How many fit the search, on every page. */
+  found: number;
   total: number;
   /** Everything in the trash now has an id up to this. `purge` takes it, so nothing that comes in later goes with it. */
   through: number;
@@ -75,6 +78,12 @@ export interface PurgeResult {
   removed: number;
   /** Files that could not be removed yet. A later cleanup tries them again. */
   filesLeft: number;
+}
+
+function limitOf(days: number, now: Date): number {
+  // Zero would mean everything, and stands for "never" in the settings.
+  if (!Number.isInteger(days) || days < 1) throw new TypeError("The number of days must be a whole number of at least 1.");
+  return now.getTime() - days * DAY_MS;
 }
 
 function note(sqlite: DatabaseSync, recordId: string, actor: string, action: RecordAction, before: Row = {}): void {
@@ -130,11 +139,16 @@ export class RecordTrash {
     });
   }
 
-  list(limit = 200): TrashList {
+  /** Pages go by id, so what comes in or goes out meanwhile does not shift them. `before` is the last id of the page before. */
+  list({ query = "", before = Number.MAX_SAFE_INTEGER, limit = 100 }: { query?: string; before?: number; limit?: number } = {}): TrashList {
     const { sqlite } = this.db;
     return this.db.transaction(() => {
       const { total, through } = sqlite.prepare("SELECT COUNT(*) AS total, COALESCE(MAX(id), 0) AS through FROM trash").get()!;
-      const items = sqlite.prepare("SELECT id, record, attachments, deleted_at, deleted_by FROM trash ORDER BY id DESC LIMIT ?").all(limit).map((row) => {
+      const pattern = `%${query.trim().replace(/[\\%_]/g, "\\$&")}%`;
+      const fits = ["title", "body", "tags"].map((name) => `json_extract(record, '$.${name}') LIKE ?1 ESCAPE '\\'`).join(" OR ");
+      const { found } = sqlite.prepare(`SELECT COUNT(*) AS found FROM trash WHERE ${fits}`).get(pattern)!;
+      const rows = sqlite.prepare(`SELECT id, record, attachments, deleted_at, deleted_by FROM trash WHERE (${fits}) AND id < ?2 ORDER BY id DESC LIMIT ?3`);
+      const items = rows.all(pattern, before, limit).map((row) => {
         const record = JSON.parse(row.record as string) as Record<string, string>;
         return {
           id: row.id as number,
@@ -148,7 +162,7 @@ export class RecordTrash {
           deletedBy: row.deleted_by as string,
         };
       });
-      return { items, total: total as number, through: through as number };
+      return { items, found: found as number, total: total as number, through: through as number };
     });
   }
 
@@ -183,12 +197,20 @@ export class RecordTrash {
   }
 
   /** Removes what has been in the trash for longer than this. */
-  purgeOld(days: number, { capturesOnly = false, now = new Date() } = {}): PurgeResult {
-    // Zero would mean everything, and stands for "never" in the settings.
-    if (!Number.isInteger(days) || days < 1) throw new TypeError("The number of days must be a whole number of at least 1.");
+  purgeOld(days: number, now = new Date()): PurgeResult {
+    return this.remove("deleted_at < ?", new Date(limitOf(days, now)).toISOString());
+  }
+
+  /**
+   * Removes the captures in the trash that the cleanup of captures would remove, by when they were taken and not by when they
+   * were deleted. One that was bookmarked or in use would have stayed there too, so only `purgeOld` ends its time.
+   */
+  purgeOldCaptures(days: number, now = new Date()): PurgeResult {
+    const column = (name: string) => `json_extract(record, '$.${name}') AS ${name}`;
     return this.remove(
-      `deleted_at < ?${capturesOnly ? " AND json_extract(record, '$.type') = 'capture'" : ""}`,
-      new Date(now.getTime() - days * DAY_MS).toISOString(),
+      `id IN (SELECT r.id FROM (SELECT id, bookmarked_at, ${["type", "status", "start_at", "due_at", "created_at"].map(column).join(", ")} FROM trash) r
+         WHERE r.type = 'capture' AND r.status IN ('inbox', 'archived') AND r.bookmarked_at IS NULL AND ${HAPPENED_MS} < ?)`,
+      limitOf(days, now),
     );
   }
 

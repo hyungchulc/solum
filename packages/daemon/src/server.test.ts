@@ -165,6 +165,9 @@ describe("records, uploads and dashboards", () => {
     expect((await call("GET", `/api/records/${id}/history`)).status).toBe(404);
     const { items, through } = await ok("GET", "/api/trash");
     expect(items[0]).toMatchObject({ recordId: id, deletedBy: "desktop_ui", record: { title: "One" } });
+    expect((await ok("GET", `/api/trash?q=one&before=${items[0].id + 1}&limit=1`)).items).toHaveLength(1);
+    expect((await ok("GET", `/api/trash?before=${items[0].id}`)).items).toEqual(items.slice(1));
+    expect((await call("GET", "/api/trash?before=x")).status).toBe(400);
     expect((await ok("POST", `/api/trash/${items[0].id}/restore`)).record.id).toBe(id);
     expect((await call("POST", `/api/trash/${items[0].id}/restore`)).status).toBe(404);
 

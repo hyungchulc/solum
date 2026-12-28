@@ -22,7 +22,7 @@ beforeEach(()=>{
 afterEach(()=>{cleanup();vi.restoreAllMocks()})
 
 it('restores a record, and deletes one for good only after a second press',async()=>{
-  const list=vi.spyOn(api,'trash').mockResolvedValue({items:[item(2,'Trip'),item(1,'Old')],total:2,through:2})
+  const list=vi.spyOn(api,'trash').mockResolvedValue({items:[item(2,'Trip'),item(1,'Old')],found:2,total:2,through:2})
   const restore=vi.spyOn(api,'restore').mockResolvedValue({record}), purge=vi.spyOn(api,'purge').mockResolvedValue({removed:1,filesLeft:1})
   render(<TrashView close={close} refresh={refresh}/>)
   fireEvent.click(await screen.findByRole('button',{name:'Restore Trip'}))
@@ -38,11 +38,17 @@ it('restores a record, and deletes one for good only after a second press',async
 })
 
 it('empties only what the list was read with, and shows a refusal',async()=>{
-  vi.spyOn(api,'trash').mockResolvedValue({items:[item(7,'Trip')],total:3,through:7})
+  const list=vi.spyOn(api,'trash').mockResolvedValueOnce({items:[item(7,'Trip')],found:3,total:3,through:7})
+    .mockResolvedValueOnce({items:[item(6,'Sixth'),item(5,'Fifth')],found:4,total:4,through:8}).mockResolvedValue({items:[item(7,'Trip')],found:1,total:3,through:7})
   const empty=vi.spyOn(api,'emptyTrash').mockResolvedValue({removed:3,filesLeft:0})
   vi.spyOn(api,'restore').mockRejectedValue(new Error('Stale item'))
   render(<TrashView close={close} refresh={refresh}/>)
-  expect(await screen.findByText('2 older ones are not listed.')).toBeTruthy()
+  fireEvent.click(await screen.findByRole('button',{name:'Show more'}))
+  expect(await screen.findByText('Fifth')).toBeTruthy()
+  expect(list).toHaveBeenLastCalledWith({query:'',before:7,limit:100})
+  expect(screen.queryByRole('button',{name:'Show more'})).toBeNull()
+  // The dialog still speaks of the list as it was first read.
+  fireEvent.click(button('Empty Trash')); expect(screen.getByText(/Records: 3\./)).toBeTruthy(); fireEvent.click(button('Cancel'))
   fireEvent.click(button('Restore Trip'))
   expect((await screen.findByRole('alert')).textContent).toBe('Stale item')
   await waitFor(()=>expect((button('Empty Trash') as HTMLButtonElement).disabled).toBe(false))
@@ -50,6 +56,21 @@ it('empties only what the list was read with, and shows a refusal',async()=>{
   expect(screen.getByText(/Records: 3\./)).toBeTruthy()
   fireEvent.click(button('Yes, delete for good'))
   await waitFor(()=>expect(empty).toHaveBeenCalledExactlyOnceWith(7))
+})
+
+it('finds a record in the trash, and shows only the answer to the last search',async()=>{
+  const answers:Record<string,()=>void>={}
+  vi.spyOn(api,'trash').mockImplementation(({query=''}={})=>new Promise(resolve=>{answers[query]=()=>resolve({items:query==='none'?[]:[item(1,'For '+query)],found:query==='none'?0:1,total:9,through:9})}))
+  render(<TrashView close={close} refresh={refresh}/>)
+  await act(async()=>answers['']())
+  const search=(value:string)=>fireEvent.change(screen.getByRole('searchbox'),{target:{value}})
+  search('a'); search('ab')
+  await act(async()=>answers.ab()); await act(async()=>answers.a())
+  expect(screen.getByText('For ab')).toBeTruthy()
+  // It would remove more than what is shown.
+  expect(screen.queryByRole('button',{name:'Empty Trash'})).toBeNull()
+  search('none'); await act(async()=>answers.none())
+  expect(screen.getByText('Nothing in the trash fits this search.')).toBeTruthy()
 })
 
 it('moves a record to the trash, and says that it can come back',async()=>{

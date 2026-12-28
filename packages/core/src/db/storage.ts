@@ -36,6 +36,10 @@ export interface StorageAudit extends CaptureAmount {
   months: (CaptureAmount & { month: string })[];
   /** What the workspace folder takes on disk, by the files and folders in it. Largest first. Folders it only links to do not count. */
   disk: { name: string; bytes: number }[];
+  /** Deleted records of any type, with their text, history and files. */
+  trash: { records: number; bytes: number };
+  /** What records were like before each change. */
+  historyBytes: number;
 }
 
 export interface CleanupPlan extends CaptureAmount {
@@ -81,6 +85,11 @@ export class CaptureStorage {
     const grouped = (key: string, order: string) => sqlite.prepare(
       `SELECT ${key} AS name, COUNT(*) captures, SUM(${TEXT_BYTES}) bytes FROM records r WHERE r.type = 'capture' GROUP BY name ORDER BY ${order}`,
     ).all();
+    const trash = sqlite.prepare(
+      `SELECT COUNT(*) records, COALESCE(SUM(length(CAST(record AS BLOB)) + length(CAST(changes AS BLOB))
+         + (SELECT COALESCE(SUM(json_extract(value, '$.size_bytes')), 0) FROM json_each(trash.attachments))), 0) bytes FROM trash`,
+    ).get()!;
+    const history = sqlite.prepare("SELECT COALESCE(SUM(length(CAST(before AS BLOB))), 0) bytes FROM record_changes").get()!;
     const disk: StorageAudit["disk"] = [];
     for (const name of await readdir(workspaceDir)) disk.push({ name, bytes: await sizeOf(join(workspaceDir, name)) });
     return {
@@ -91,6 +100,8 @@ export class CaptureStorage {
       months: grouped(`strftime('%Y-%m', ${HAPPENED}, CASE length(${HAPPENED}) WHEN 10 THEN '+0 days' ELSE 'localtime' END)`, "name DESC")
         .map((row) => ({ month: String(row.name ?? ""), ...amount(row) })),
       disk: disk.sort((a, b) => b.bytes - a.bytes),
+      trash: { records: trash.records as number, bytes: trash.bytes as number },
+      historyBytes: history.bytes as number,
     };
   }
 

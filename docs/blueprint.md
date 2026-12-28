@@ -96,7 +96,7 @@ solum/
 ### 3.3.0 Trash and history (`packages/core/src/db/recordTrash.ts`)
 - Deleting a record moves it, with its attachments, bookmark and history, into one row of `trash`. It is no longer in `records`, so no list, search, dashboard or cleanup has to leave it out. Its files stay until it is removed for good.
 - Removing for good, one record or all of the trash, asks in the app first and is audited as `delete_record`. "Empty Trash" removes only what the list held when the user saw it.
-- `advanced.trashRetentionDays` empties old trash every night. It is 0 at first, which keeps everything. A deleted capture never stays longer than `dataRetentionDays`.
+- `advanced.trashRetentionDays` empties old trash every night. It is 0 at first, which keeps everything. Captures in the trash follow `dataRetentionDays` as well, by when they were taken, with the same rule as in One DB: one that was bookmarked or in use when it was deleted is left to `trashRetentionDays`.
 - `record_changes` keeps what the changed fields were before each change by the user, 200 per record. Going back to an earlier version is a change too. What an import does to its own captures is not noted, because that would keep every reading of a screen.
 
 ### 3.3.1 Settings (`packages/core/src/settings/settings.ts`)
