@@ -8,6 +8,7 @@ const SEND_TIMEOUT_MS = 30_000;
 const PAGE = 100;
 /** The longest message that Telegram takes, in UTF-16 units. */
 const MAX_TEXT = 4096;
+const MESSAGES = ["message"];
 /** Telegram keeps a message no longer than this. */
 const KEPT_MS = 24 * 60 * 60 * 1000;
 
@@ -70,9 +71,12 @@ export class Telegram implements ChannelConnector {
     throw told(ChannelError, "Telegram answered with error {status}.", { status }, status >= 400 && status < 500);
   }
 
-  /** Telegram forgets everything before `offset`, or all but the newest ones when it is negative. */
-  private updates(offset: number | undefined, limit: number, signal?: AbortSignal) {
-    return this.post<Update[]>("getUpdates", { ...(offset !== undefined && { offset }), limit, timeout: 0, allowed_updates: ["message"] }, READ_TIMEOUT_MS, signal);
+  /**
+   * Telegram forgets everything before `offset`, or all but the newest ones when it is negative, and it keeps what kinds the bot
+   * gets. Without `more` it only shows what is there, and the bot stays as it is.
+   */
+  private updates(limit: number, more: { offset?: number; allowed_updates?: string[] } = {}, signal?: AbortSignal) {
+    return this.post<Update[]>("getUpdates", { limit, timeout: 0, ...more }, READ_TIMEOUT_MS, signal);
   }
 
   /** What people wrote themselves in a private chat with the bot. */
@@ -87,7 +91,7 @@ export class Telegram implements ChannelConnector {
     if (!this.code || !/^[\w-]{12,}$/.test(this.code)) throw told(ChannelError, "Send the code that Solum shows to your bot first.", undefined, true);
     const chats = new Map<number, ChannelChat>();
     // Without an offset, so that nothing is forgotten before the user has confirmed anything.
-    const waiting = await this.updates(undefined, PAGE);
+    const waiting = await this.updates(PAGE);
     for (const { chat, text } of this.messages(waiting)) {
       if (text.trim() !== this.code) continue;
       const id = String(chat.id);
@@ -106,7 +110,7 @@ export class Telegram implements ChannelConnector {
   }
 
   async start(): Promise<string> {
-    return this.placeAfter(await this.updates(-1, 1));
+    return this.placeAfter(await this.updates(1, { offset: -1, allowed_updates: MESSAGES }));
   }
 
   /**
@@ -126,7 +130,7 @@ export class Telegram implements ChannelConnector {
 
   async receive(chatId: string, cursor: string, _since: number, signal?: AbortSignal): Promise<{ messages: ChannelMessage[]; cursor: string }> {
     // One page, because asking for the next one says that this one is handled.
-    const updates = await this.updates(this.offsetOf(cursor), PAGE, signal);
+    const updates = await this.updates(PAGE, { offset: this.offsetOf(cursor), allowed_updates: MESSAGES }, signal);
     const [bot] = this.token.split(":");
     return {
       cursor: this.placeAfter(updates),

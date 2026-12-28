@@ -212,6 +212,7 @@ export const ERROR_TEXTS = [
   "Too many messages wait for this bot, so Solum cannot see whether the code is there. Make a new bot for Solum.",
   "Solum is still busy with this messenger. Try again in a moment.",
   "A chat is connected already. Disconnect it first.",
+  "This chat was changed or switched off meanwhile, so it was not switched on.",
   "Only the first part of an answer was sent. Solum does not send it again.",
   "The people in this chat have changed. Look at it again before you connect it.",
   "The people in this chat have changed, so Solum answers nothing there. Connect the chat again if that is right.",

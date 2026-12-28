@@ -1524,5 +1524,6 @@ export const en = {
   "Not sent, because of your excluded words": "Not sent, because of your excluded words",
   "It gets only what was said since the last answer. Answers go away when nobody listens any more.": "It gets only what was said since the last answer. Answers go away when nobody listens any more.",
   "Lines with words that you have excluded in the privacy settings are not sent, and neither is the line after them. A word that was misheard is not found.": "Lines with words that you have excluded in the privacy settings are not sent, and neither is the line after them. A word that was misheard is not found.",
+  "This chat was changed or switched off meanwhile, so it was not switched on.": "This chat was changed or switched off meanwhile, so it was not switched on.",
 } as const
 export type MessageKey = keyof typeof en

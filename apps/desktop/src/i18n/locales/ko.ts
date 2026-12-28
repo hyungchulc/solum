@@ -1526,4 +1526,5 @@ export const ko = {
   "Not sent, because of your excluded words": "제외한 단어 때문에 보내지 않음",
   "It gets only what was said since the last answer. Answers go away when nobody listens any more.": "마지막 답변 뒤에 말한 내용만 보냅니다. 듣기를 멈추면 답변도 사라집니다.",
   "Lines with words that you have excluded in the privacy settings are not sent, and neither is the line after them. A word that was misheard is not found.": "개인정보 설정에서 제외한 단어가 있는 줄과 그다음 줄은 보내지 않습니다. 잘못 알아들은 단어는 찾지 못합니다.",
+  "This chat was changed or switched off meanwhile, so it was not switched on.": "그사이 이 채팅이 바뀌었거나 꺼져서 켜지 않았습니다.",
 } satisfies Record<MessageKey, string>

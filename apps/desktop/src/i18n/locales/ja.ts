@@ -1526,4 +1526,5 @@ export const ja = {
   "Not sent, because of your excluded words": "除外した言葉のため送っていません",
   "It gets only what was said since the last answer. Answers go away when nobody listens any more.": "前回の回答より後に話された内容だけを送ります。聞き取りを止めると回答も消えます。",
   "Lines with words that you have excluded in the privacy settings are not sent, and neither is the line after them. A word that was misheard is not found.": "プライバシー設定で除外した言葉を含む行と、その次の行は送りません。聞き間違えた言葉は見つけられません。",
+  "This chat was changed or switched off meanwhile, so it was not switched on.": "その間にこのチャットが変更されたかオフにされたため、オンにしませんでした。",
 } satisfies Record<MessageKey, string>

@@ -114,13 +114,13 @@ export class ChannelRuntime {
     return this.alone(id, connector, () => connector.chats());
   }
 
-  /** Where a service has one reader, one Solum at a time looks for the chat, and only while none is connected. */
-  private async alone<T>(id: ChannelId, { oneReader }: ChannelConnector, run: () => Promise<T>): Promise<T> {
+  /** Where a service has one reader, nobody asks for messages while somebody else does. A chat is looked for only while none is connected. */
+  private async alone<T>(id: ChannelId, { oneReader }: ChannelConnector, run: () => Promise<T>, connected = false): Promise<T> {
     if (!oneReader) return run();
     const release = lockJob(this.db, `channel ${id}`);
     if (!release) throw told(ChannelError, "Solum is still busy with this messenger. Try again in a moment.", undefined, true);
     try {
-      if (this.isConnected(id)) throw told(ChannelError, "A chat is connected already. Disconnect it first.", undefined, true);
+      if (!connected && this.isConnected(id)) throw told(ChannelError, "A chat is connected already. Disconnect it first.", undefined, true);
       return await run();
     } finally {
       release();
@@ -181,14 +181,23 @@ export class ChannelRuntime {
   /**
    * A switch and its new consent are one statement, so no other process sees one without the other. Switching on first asks the
    * service for its newest message. So what arrived during the pause is left out whatever the clocks say, and a service that
-   * cannot be reached stays off.
+   * cannot be reached stays off. Switching off counts even when it is off already, because something may be switching it on.
    */
   async setEnabled(id: ChannelId, on: boolean) {
+    if (!on) {
+      this.db.sqlite.prepare("UPDATE channel_connections SET enabled = 0, consent = ? WHERE channel = ?").run(randomUUID(), id);
+      this.problems.delete(id);
+      return;
+    }
     const connection = this.connection(id);
-    if (!connection || connection.enabled === on) return;
-    const cursor = on ? await this.connector(id, connection).start() : connection.cursor;
-    this.db.sqlite.prepare("UPDATE channel_connections SET enabled = ?, consent = ?, since = ?, cursor = ? WHERE channel = ? AND consent = ?")
-      .run(Number(on), randomUUID(), this.now(), cursor, id, connection.consent);
+    if (!connection || connection.enabled) return;
+    const connector = this.connector(id, connection);
+    await this.alone(id, connector, async () => {
+      const cursor = await connector.start();
+      const { changes } = this.db.sqlite.prepare("UPDATE channel_connections SET enabled = 1, consent = ?, since = ?, cursor = ? WHERE channel = ? AND consent = ?")
+        .run(randomUUID(), this.now(), cursor, id, connection.consent);
+      if (!changes) throw told(ChannelError, "This chat was changed or switched off meanwhile, so it was not switched on.", undefined, true);
+    }, true);
     this.problems.delete(id);
   }
 

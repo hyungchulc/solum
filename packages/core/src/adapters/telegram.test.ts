@@ -17,12 +17,14 @@ class FakeTelegram {
   next = 500;
   sent: { chat_id: number; text: string }[] = [];
   calls: string[] = [];
+  bodies: Record<string, unknown>[] = [];
   status: Record<string, number> = {};
   chat: object = OWNER;
   readonly fetch = vi.fn(async (input: unknown, init?: RequestInit) => {
     const [, token, method] = /^https:\/\/api\.telegram\.org\/bot([^/]+)\/(\w+)$/.exec(String(input))!;
     const body = JSON.parse(String(init!.body));
     this.calls.push(method!);
+    this.bodies.push(body);
     const answer = (status: number, result?: unknown) => new Response(JSON.stringify(status === 200 ? { ok: true, result } : { ok: false, error_code: status, description: "x" }), { status });
     if (token !== TOKEN) return answer(401);
     await onCall[method!]?.();
@@ -95,6 +97,8 @@ describe("Telegram", () => {
     await expect(channels.connect("telegram", login, "8", ["8"])).rejects.toThrow("have changed");
     // Looking makes Telegram forget nothing.
     expect(telegram.pending).toHaveLength(5);
+    // Nor does it change what the bot gets.
+    expect(telegram.bodies.every((body) => !("offset" in body) && !("allowed_updates" in body))).toBe(true);
     expect(channels.isConnected("telegram")).toBe(false);
   });
 
@@ -206,7 +210,11 @@ describe("Telegram", () => {
 
   it.each([
     ["switched off", () => channels.setEnabled("telegram", false)],
-    ["switched off and on again", async () => { await channels.setEnabled("telegram", false); await channels.setEnabled("telegram", true); }],
+    ["switched off and on again", async () => {
+      await channels.setEnabled("telegram", false);
+      // It reads nothing while the check before is still under way.
+      await expect(channels.setEnabled("telegram", true)).rejects.toThrow("still busy");
+    }],
     ["disconnected", () => channels.disconnect("telegram")],
     ["switched off by another Solum", () => { db.sqlite.exec("UPDATE channel_connections SET enabled = 0, consent = 'other'"); }],
   ])("sends no other part of an answer once it is %s", async (_, change) => {
@@ -249,6 +257,21 @@ describe("Telegram", () => {
     await channels.setEnabled("telegram", true);
     await check();
     expect(asked).toEqual([]);
+  });
+
+  it("stays off when it is switched off while it is being switched on", async () => {
+    await connect();
+    await channels.setEnabled("telegram", false);
+    for (const off of [
+      () => channels.setEnabled("telegram", false),
+      () => new ChannelRuntime(db, async () => ({ reply }), { telegram: (to) => new Telegram(to, telegram.fetch) }).setEnabled("telegram", false),
+    ]) {
+      onCall.getUpdates = async () => { onCall = {}; await off(); };
+      await expect(channels.setEnabled("telegram", true)).rejects.toThrow("not switched on");
+      expect(channels.status("telegram").enabled).toBe(false);
+    }
+    await channels.setEnabled("telegram", true);
+    expect(channels.status("telegram").enabled).toBe(true);
   });
 
   it("sends a long answer in parts, and does not repeat one that arrived in part", async () => {
