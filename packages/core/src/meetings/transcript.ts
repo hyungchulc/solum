@@ -54,11 +54,10 @@ export function readTranscript(input: string): SpokenLine[] {
 }
 
 const written = ({ ms, speaker, text }: SpokenLine) => `- ${ms === undefined ? "" : `[${clockOf(ms)}] `}${speaker && `${speaker}: `}${text.replace(/\s+/g, " ")}`;
-const HEADING = new RegExp(`^## (?:${Object.values(TRANSCRIPT_HEADINGS).join("|")})[ \\t]*$`, "m");
 
-/** Where the transcript is in the text of a record: from its heading to the next one, or to the end. */
-function place(body: string): { from: number; start: number; end: number } | undefined {
-  const heading = HEADING.exec(body);
+/** Where a section is in the text of a record: from its heading to the next one, or to the end. */
+function place(body: string, headings: Record<string, string>): { from: number; start: number; end: number } | undefined {
+  const heading = new RegExp(`^## (?:${Object.values(headings).join("|")})[ \\t]*$`, "m").exec(body);
   if (!heading) return undefined;
   const start = heading.index + heading[0].length, next = /^#{1,2} /m.exec(body.slice(start));
   return { from: heading.index, start, end: next ? start + next.index : body.length };
@@ -68,7 +67,7 @@ const ITEM = new RegExp(`^- (?:\\[${CLOCK}\\] )?(.*)$`);
 
 /** The transcript in the text of a record. */
 export function transcriptOf(body: string): SpokenLine[] {
-  const at = place(body);
+  const at = place(body, TRANSCRIPT_HEADINGS);
   return (at ? body.slice(at.start, at.end) : "").split("\n").flatMap((row) => {
     const item = ITEM.exec(row.trimEnd());
     if (!item?.[5]) return [];
@@ -79,10 +78,26 @@ export function transcriptOf(body: string): SpokenLine[] {
 
 /** The text of the record with this transcript in place of the one it had. Everything else in it stays as it is. */
 export function withTranscript(body: string, lines: readonly SpokenLine[], heading: string): string {
-  const at = place(body), section = `## ${heading}\n\n${lines.map(written).join("\n")}\n`;
+  const at = place(body, TRANSCRIPT_HEADINGS), section = `## ${heading}\n\n${lines.map(written).join("\n")}\n`;
   if (!at) return `${body.trimEnd()}${body.trim() && "\n\n"}${section}`;
   const after = body.slice(at.end);
   return body.slice(0, at.from) + section + (after && "\n" + after);
+}
+
+/** The summary of a meeting stands above its transcript, under its own heading. */
+export const SUMMARY_HEADINGS = { en: "Summary", ko: "요약", ja: "要約" } as const;
+
+export function summaryOf(body: string): string {
+  const at = place(body, SUMMARY_HEADINGS);
+  return at ? body.slice(at.start, at.end).trim() : "";
+}
+
+/** The text of the record with this summary in place of the one it had. A heading in it would end it, so it becomes a smaller one. */
+export function withSummary(body: string, summary: string, heading: string): string {
+  const section = `## ${heading}\n\n${summary.trim().replace(/^#{1,2} /gm, "### ")}\n`;
+  const old = place(body, SUMMARY_HEADINGS), at = old ?? place(body, TRANSCRIPT_HEADINGS);
+  const before = body.slice(0, at?.from ?? body.length).trimEnd(), after = old ? body.slice(old.end) : body.slice(at?.from ?? body.length);
+  return `${before}${before && "\n\n"}${section}${after && "\n" + after}`;
 }
 
 /** The lines with another name for one speaker. A name that a line could not be read back with is not taken. */

@@ -11,6 +11,7 @@ export type { BackupManifest, BackupSummary } from "./backup/backup.js";
 export * from "./backup/restore.js";
 export * from "./db/recordLinks.js";
 export * from "./meetings/recordings.js";
+export * from "./meetings/summary.js";
 export * from "./meetings/transcript.js";
 export * from "./timeline/captureWindow.js";
 export { workspaceKey } from "./db/workspaceKey.js";
