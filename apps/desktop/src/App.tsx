@@ -3,7 +3,7 @@ import { BarChart3, CalendarClock, Database, House, LoaderCircle, PanelLeft, Pan
 import { api, endpoint, type Bootstrap, type SolumSettings, type SettingsSection } from './api'
 import { accentColors, useTheme } from './theme'
 import { Disclosure, Mark, MetricWidget, SegmentedControl, StatusDot, errorMessage, memoryNames } from './components/ui'
-import { HomeView } from './components/HomeView'
+import { HomeView, type ChatIntent } from './components/HomeView'
 import { SearchView } from './components/SearchView'
 import { OneDbView } from './components/OneDbView'
 import { MemoryView } from './components/MemoryView'
@@ -14,6 +14,9 @@ import { SecurityView } from './components/SecurityView'
 import { NoticeCenter } from './components/NoticeCenter'
 import { OnboardingModal } from './components/OnboardingModal'
 import { SettingsModal, settingsTabFromUrl, syncSettingsPresentation } from './components/SettingsModal'
+import { CommandPalette, type PaletteActions, type PaletteMode } from './components/CommandPalette'
+import { isApplePlatform, isImeEvent, paletteShortcut } from './commandPalette'
+import type { OneDbIntent } from './components/OneDbView'
 import { formatCurrency, useI18n, type MessageKey } from './i18n'
 
 const UsageView = lazy(() => import('./components/UsageView').then(module => ({ default: module.UsageView })))
@@ -29,7 +32,7 @@ export const navigation = [
   { label: 'Usage', icon: BarChart3, group: 'Automation', subtitle: 'Usage and routing, at a glance' },
   { label: 'Security', icon: ShieldCheck, group: 'Automation', subtitle: 'You stay in control' },
 ] as const
-const views = { Memory: MemoryView, Scheduler: SchedulerView, Connections: ConnectionsView, Security: SecurityView }
+const views = { Scheduler: SchedulerView, Connections: ConnectionsView, Security: SecurityView }
 type Page = typeof navigation[number]['label']
 /** Below these widths, a panel lies over the content instead of beside it. The same as in index.css. */
 const overlays = { sidebar: '(max-width: 640px)', inspector: '(max-width: 900px)' }
@@ -45,12 +48,20 @@ export default function App() {
   const [setup,setSetup] = useState(false)
   const [data,setData] = useState<Bootstrap>()
   const [error,setError] = useState('')
+  /** What went wrong with a command after the palette was closed. */
+  const [commandError,setCommandError] = useState('')
   const [refreshing,setRefreshing] = useState(false)
   // Only for the chat that is open, and never stored: a forgotten choice could send later chats to another provider.
   const [picked,setPicked] = useState('')
   const [sidebarOpen,setSidebarOpen] = useState(true)
   const [inspectorOpen,setInspectorOpen] = useState(()=>window.innerWidth>=1200)
   const [inspector,setInspector] = useState<HTMLElement|null>(null)
+  const [palette,setPalette] = useState<PaletteMode>()
+  const [chatIntent,setChatIntent] = useState<ChatIntent>()
+  const [oneDbIntent,setOneDbIntent] = useState<OneDbIntent>()
+  const [memoryQuery,setMemoryQuery] = useState<string>()
+  const paletteReturn = useRef<HTMLElement|null>(null)
+  const paletteNow = useRef<PaletteMode>(undefined)
   const theme = useTheme()
   const latest = useRef(0)
   const appearanceSave = useRef(Promise.resolve())
@@ -104,10 +115,21 @@ export default function App() {
   },[])
   useEffect(()=>{
     const onKey = (event:KeyboardEvent) => {
+      const paletteMode = paletteShortcut(event)
+      if (paletteMode && !isImeEvent(event)) {
+        // Works from every view and while typing, and the same shortcut closes the palette again.
+        event.preventDefault()
+        // Not over another dialog: a record that is being edited there would lose its text.
+        if (event.repeat || !paletteNow.current && document.querySelector('dialog[open]')) return
+        if (paletteNow.current===paletteMode) closePalette()
+        else openPalette(paletteMode)
+        return
+      }
       if(event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey && !event.repeat && (event.key===',' || event.code==='Comma')) {
         event.preventDefault(); setSettingsTab(value=>value ? undefined : 'general'); return
       }
-      if(event.key==='Escape') setSettingsTab(undefined)
+      // Escape inside the palette belongs to the palette, not to Settings behind it.
+      if(event.key==='Escape' && !paletteNow.current) setSettingsTab(undefined)
       if (!event.metaKey || !event.altKey || event.ctrlKey || event.shiftKey || event.repeat) return
       // Option changes event.key on macOS; physical codes keep these shortcuts reliable.
       if(event.code==='KeyS') {event.preventDefault();setSidebarOpen(value=>!value)}
@@ -116,6 +138,22 @@ export default function App() {
     window.addEventListener('keydown',onKey)
     return ()=>window.removeEventListener('keydown',onKey)
   },[])
+
+  function openPalette(mode: PaletteMode) {
+    setCommandError('')
+    if (!paletteNow.current) paletteReturn.current = document.activeElement as HTMLElement | null
+    paletteNow.current = mode
+    setPalette(mode)
+  }
+  function closePalette() {
+    const target = paletteReturn.current
+    paletteReturn.current = null
+    paletteNow.current = undefined
+    setPalette(undefined)
+    // What a command has opened keeps the focus.
+    requestAnimationFrame(()=>{ if (target?.isConnected && !document.querySelector('dialog[open]')) target.focus() })
+  }
+  const showView = (view: Page) => { setPage(view); setMemoryQuery(undefined); if (over('sidebar')) setSidebarOpen(false) }
 
   function applySettings(settings: SolumSettings) {
     const previousSettings = settingsRef.current
@@ -167,9 +205,32 @@ export default function App() {
   const {budget} = data
   const budgetPct = budget.limitUsd > 0 ? Math.round(budget.spentUsd/budget.limitUsd*100) : undefined
   const usageTone = budget.usedUp ? 'destructive' : budget.warning ? 'warning' : 'neutral'
-  const View = page==='Home' || page==='One DB' || page==='Search' || page==='Rules' || page==='Usage' ? null : views[page]
+  const View = page==='Home' || page==='One DB' || page==='Memory' || page==='Search' || page==='Rules' || page==='Usage' ? null : views[page]
   const openView = (view?:string) => setOneDb(({start})=>({view,start:start+1}))
   const pinnedView = data.savedViews.find(view=>view.pinned&&view.id===oneDb.view)?.id
+  const paletteActions: PaletteActions = {
+    goToView: view => { openView(); showView(view as Page) },
+    openSettings: tab => setSettingsTab(tab),
+    openRecord: id => { setOneDbIntent({kind:'record',id}); showView('One DB') },
+    newRecord: () => { setOneDbIntent({kind:'new'}); showView('One DB') },
+    openMemoryPage: hit => { showView('Memory'); setMemoryQuery(hit.title || hit.path) },
+    newChat: () => { setChatIntent({}); showView('Home') },
+    openChat: id => { setChatIntent({id}); showView('Home') },
+    openSearch: () => {
+      showView('Search')
+      requestAnimationFrame(()=>document.querySelector<HTMLInputElement>('[data-record-search]')?.focus())
+    },
+    toggleTheme: () => saveAppearance({theme: theme.resolved==='dark' ? 'light' : 'dark'}),
+    switchLanguage: language => {
+      void api.updateSettings({general:{language}}).then(result=>applySettings(result.settings)).catch(failure=>setCommandError(errorMessage(failure)))
+    },
+    refresh: () => { void refresh() },
+    toggleSidebar: () => setSidebarOpen(value=>!value),
+    toggleInspector: () => setInspectorOpen(value=>!value),
+    runJob: async id => { await api.run(id); await refresh() },
+    switchMemory: async kind => { await api.switchMemory(kind); setMemoryQuery(undefined); await refresh() },
+    failed: setCommandError,
+  }
   const props = {data,refresh,inspector,openInspector}
   const current = navigation.find(item=>item.label===page)!
   return <div className="workspace-window" data-macos-overlay={macOverlay}>
@@ -179,7 +240,7 @@ export default function App() {
         {(['Workspace','Automation'] as const).map(group=><div className="nav-group" key={group}>
           <h2>{t(group)}</h2>
           {navigation.filter(item=>item.group===group).map(({label,icon:Icon})=><Fragment key={label}><button className="source-row" aria-current={page===label&&!(label==='One DB'&&pinnedView)?'page':undefined}
-            onClick={()=>{setPage(label);openView();if (over('sidebar')) setSidebarOpen(false);void refresh()}}><Icon/><span>{t(label)}</span></button>
+            onClick={()=>{setPage(label);setMemoryQuery(undefined);openView();if (over('sidebar')) setSidebarOpen(false);void refresh()}}><Icon/><span>{t(label)}</span></button>
             {label==='One DB' && data.savedViews.filter(view=>view.pinned).map(view=><button className="source-row !pl-7" key={view.id} aria-current={page===label&&pinnedView===view.id?'page':undefined}
               onClick={()=>{setPage(label);openView(view.id);if (over('sidebar')) setSidebarOpen(false);void refresh()}}><Pin/><span className="truncate">{view.name}</span></button>)}
           </Fragment>)}
@@ -209,6 +270,9 @@ export default function App() {
         <button className="icon" title={t('Toggle sidebar')+' (⌘⌥S)'} aria-label={t('Toggle sidebar')} aria-keyshortcuts="Meta+Alt+S" aria-controls="workspace-sidebar" aria-expanded={sidebarOpen} onClick={()=>setSidebarOpen(value=>!value)}><PanelLeft/></button>
         <div className="toolbar-heading" data-tauri-drag-region><h1 data-tauri-drag-region>{t(page)}</h1><span data-tauri-drag-region>{t(current.subtitle)}</span></div>
         <div className="toolbar-actions">
+          <button className="command-palette-trigger" aria-label={t('Open command palette')} aria-keyshortcuts={isApplePlatform()?'Meta+K':'Control+K'} aria-haspopup="dialog"
+            title={t('Open command palette')} onClick={()=>openPalette('commands')}>
+            <Search/><span>{t('Search')}</span><kbd>{isApplePlatform()?'⌘K':'Ctrl K'}</kbd></button>
           <NoticeCenter key={data.workspaceDir} fresh={data} popups={data.settings.general.noticePopups} memory={data.activeMemorySystem} go={next=>{setPage(next);void refresh()}}/>
           <button className="icon" aria-label={t('Settings')} title={t('Settings')+' (⌘,)'} onClick={()=>setSettingsTab('general')}><Settings2/></button>
           <button className="icon" aria-label={t('Refresh workspace')} title={t('Refresh workspace')} disabled={refreshing} onClick={refresh}><RefreshCw className={refreshing?'animate-spin':''}/></button>
@@ -218,11 +282,13 @@ export default function App() {
       </header>
       <div className="workspace-body">
         <main className="content-canvas" aria-label={t(page)}>
+          {commandError && <div className="refresh-error" role="alert"><span>{commandError}</span><button className="btn" onClick={()=>setCommandError('')}>{t('Close')}</button></div>}
           {error && <div className="refresh-error" role="alert">{t('Couldn’t refresh workspace.')} {error}<button className="btn" onClick={refresh}>{t('Retry')}</button></div>}
-          <HomeView key={data.workspaceDir} {...props} visible={page==='Home'} picked={picked} defaultModel={defaultModel} selectModel={setPicked}/>
+          <HomeView key={data.workspaceDir} {...props} visible={page==='Home'} picked={picked} defaultModel={defaultModel} selectModel={setPicked} intent={chatIntent} onIntentDone={()=>setChatIntent(undefined)}/>
           <SearchView key={'search '+data.workspaceDir} {...props} visible={page==='Search'} defaultModel={defaultModel}/>
           <RulesView key={'rules '+data.workspaceDir} {...props} visible={page==='Rules'}/>
-          {page==='One DB' && <OneDbView key={oneDb.start} {...props} savedId={oneDb.view} setSavedId={view=>setOneDb(now=>({...now,view}))}/>}
+          {page==='One DB' && <OneDbView key={oneDb.start} {...props} savedId={oneDb.view} setSavedId={view=>setOneDb(now=>({...now,view}))} intent={oneDbIntent} onIntentDone={()=>setOneDbIntent(undefined)}/>}
+          {page==='Memory' && <MemoryView {...props} focusQuery={memoryQuery}/>}
           {View && <View {...props}/>}
           {page==='Usage' && <Suspense fallback={<p role="status">{t('Loading usage…')}</p>}><UsageView {...props} openModelSettings={()=>setSettingsTab('models')}/></Suspense>}
         </main>
@@ -241,6 +307,7 @@ export default function App() {
       </div>
     </div>
     {settingsTab && <SettingsModal data={data} initialTab={settingsTab} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh}/>}
+    {palette && <CommandPalette data={data} mode={palette} dark={theme.resolved==='dark'} actions={paletteActions} close={closePalette}/>}
     {setup && <OnboardingModal {...props} defaultModel={defaultModel} close={()=>setSetup(false)}/>}
   </div>
 }

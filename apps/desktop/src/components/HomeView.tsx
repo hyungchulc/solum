@@ -20,7 +20,11 @@ const prompts = [
 ] as const satisfies readonly {icon:unknown;label:MessageKey;message:MessageKey}[]
 type Message = {text:string; model?:string; files?:string[]; context?:string[]; rationale?:string; rules?:number[]; onDevice?:boolean}
 
-export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,inspector,openInspector}:ViewProps & {
+/** What the command palette asked for: the chat with this id, or a new one. */
+export type ChatIntent = {id?:string}
+
+export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,intent,onIntentDone,inspector,openInspector}:ViewProps & {
+  intent?:ChatIntent; onIntentDone?:()=>void
   /** The model for this chat only. Empty follows the default of the workspace. */
   picked:string; defaultModel:string; selectModel:(id:string)=>void; visible:boolean
 }) {
@@ -105,6 +109,17 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
     const keep=waiting.current
     setOnDevice(on=>result.conversation.onDevice||(on&&keep));selectModel(result.conversation.modelId??'')
   }
+  useEffect(()=>{
+    if(!intent) return
+    // The same as for the buttons: not while an answer or a file is on its way.
+    if(!busy&&!uploads.pending) {
+      if(intent.id) void open(intent.id)
+      else startNew()
+    }
+    onIntentDone?.()
+    // It is done once, when it arrives.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[intent])
   const empty=!messages.length
   const alone=(picked||defaultModel)==='solum-local'
   const withheld=!onDevice&&messages.some(m=>m.onDevice)
