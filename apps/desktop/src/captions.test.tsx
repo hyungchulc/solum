@@ -172,6 +172,25 @@ it('gives records to a model, and lets it search, only for this session and this
   fireEvent.click(screen.getByRole('checkbox', { name: 'Only on this computer' }))
   expect([records().checked, web().checked, web().disabled]).toEqual([false, false, true])
   screen.getByText('Only Claude and Codex can search the web here.')
+  // Coming back is not a yes, neither to the same way nor to the same model, and what was on its way does not come.
+  const model = screen.getByRole('combobox', { name: 'Model for translations and answers' })
+  const roundTrips = [() => { fireEvent.click(screen.getByRole('checkbox', { name: 'Only on this computer' })); fireEvent.click(screen.getByRole('checkbox', { name: 'Only on this computer' })) },
+    () => { fireEvent.change(model, { target: { value: 'auto' } }); fireEvent.change(model, { target: { value: 'claude' } }) }]
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Only on this computer' })); fireEvent.change(model, { target: { value: 'claude' } })
+  for (const goAndComeBack of roundTrips) {
+    fireEvent.click(records()); fireEvent.click(web()); expect([records().checked, web().checked]).toEqual([true, true])
+    api.answerTurn.mockImplementationOnce(() => new Promise<never>(() => {})); fireEvent.click(button('Answer'))
+    const { aborted } = api.answerTurn.mock.calls.at(-1)![1]; goAndComeBack()
+    expect([aborted, api.answerTurn.mock.calls.at(-1)![1].aborted, records().checked, web().checked]).toEqual([false, true, false, false])
+    fireEvent.click(button('Answer')); await act(async () => {})
+    const [asked] = api.answerTurn.mock.calls.at(-1)!
+    expect(asked).toMatchObject({ modelId: 'claude', onDevice: false }); expect(['records' in asked, 'web' in asked]).toEqual([false, false])
+    hear({ lines: [...state.lines, { id: state.lines.length, text: 'More', at: 0 }] })
+  }
+  // An answer from a search that names no page says so.
+  api.answerTurn.mockResolvedValueOnce({ help: { answer: 'Perhaps.', modelUsed: 'claude', withheld: [], rules: [], searched: ['heron'], sources: [] } })
+  fireEvent.click(web()); fireEvent.click(button('Answer'))
+  await screen.findByText('The search named no page, so check this answer yourself.')
   view.unmount()
 })
 

@@ -64,11 +64,11 @@ it("asks nobody for what it cannot or may not do", async () => {
 
 describe("with sources", () => {
   /** Answers a search of the web when it may search, and otherwise with what it got. */
-  const install = (reply: string, web?: { answer: string; pages: object[] }) => {
+  const install = (reply: string, web?: { answer: string; pages: object[] }, words = web?.answer ? ["heron flight"] : []) => {
     writeFileSync(join(dir, "claude"), `#!${process.execPath}
       const fs = require("node:fs"), web = process.argv.includes("WebSearch"), input = fs.readFileSync(0, "utf8");
       fs.writeFileSync(${JSON.stringify(dir)} + (web ? "/looked" : "/asked"), input);
-      if (web) console.log(JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "WebSearch", input: { query: "heron flight" } }] } }));
+      if (web) for (const query of ${JSON.stringify(words)}) console.log(JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "WebSearch", input: { query } }] } }));
       console.log(JSON.stringify({ type: "result", is_error: false, result: web ? ${JSON.stringify(JSON.stringify(web))} : ${JSON.stringify(reply)} }));`);
     chmodSync(join(dir, "claude"), 0o755);
   };
@@ -117,6 +117,11 @@ describe("with sources", () => {
     install("Hello.", { answer: "", pages: [] });
     expect(await answerTurn(db, question)).toMatchObject({ answer: "Hello.", sources: [] });
     expect(asked()).not.toContain("Sources");
+    // What it says without a search is no finding, and a number for a source that nobody gave stands for nothing.
+    install("Far [1].", { answer: "Herons fly far.", pages: [page] }, []);
+    expect(await answerTurn(db, question)).toMatchObject({ answer: "Far [?].", sources: [], searched: [] });
+    expect(asked()).not.toContain("Herons fly far.");
+    expect(await answerTurn(db, { lines: ["Zebra?"], modelId: "claude", records: true })).toMatchObject({ answer: "Far [?].", sources: [] });
     rmSync(join(dir, "looked"));
     await expect(answerTurn(db, { ...question, onDevice: true })).rejects.toThrow("leaves this computer");
     await expect(answerTurn(db, { ...question, modelId: "auto" })).rejects.toThrow("Choose Claude or Codex");

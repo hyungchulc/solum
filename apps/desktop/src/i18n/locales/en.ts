@@ -1567,5 +1567,6 @@ export const en = {
   "Nothing was searched for on the web.": "Nothing was searched for on the web.",
   "Also given, but not named in the answer: {count}": "Also given, but not named in the answer: {count}",
   "Records and memories that were not sent because of your excluded words: {count}.": "Records and memories that were not sent because of your excluded words: {count}.",
+  "The search named no page, so check this answer yourself.": "The search named no page, so check this answer yourself.",
 } as const
 export type MessageKey = keyof typeof en

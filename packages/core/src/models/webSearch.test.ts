@@ -66,7 +66,7 @@ it("believes no page without a search, and no answer that it cannot read", async
   claude({ answer: "", pages: [] });
   expect(await searchWeb(db, { about: "Hello", modelId: "claude" })).toEqual({ answer: "", pages: [], searched: [] });
   claude({ answer: "I know it.", pages: [{ title: "Made up", url: "https://x.example/" }] });
-  expect(await searchWeb(db, { about: "Hello", modelId: "claude" })).toEqual({ answer: "I know it.", pages: [], searched: [] });
+  expect(await searchWeb(db, { about: "Hello", modelId: "claude" })).toEqual({ answer: "", pages: [], searched: [] });
   claude("no JSON", search("a"));
   await expect(searchWeb(db, { about: "Hello", modelId: "claude" })).rejects.toThrow("in a form that Solum can read");
   claude({ answer: "x", pages: [] }, { name: "Bash", input: { command: "ls" } });

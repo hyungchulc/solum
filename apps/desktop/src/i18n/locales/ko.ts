@@ -1569,4 +1569,5 @@ export const ko = {
   "Nothing was searched for on the web.": "웹에서는 찾지 않았습니다.",
   "Also given, but not named in the answer: {count}": "답에는 나오지 않았지만 함께 전달된 것: {count}개",
   "Records and memories that were not sent because of your excluded words: {count}.": "제외한 단어 때문에 보내지 않은 기록과 기억: {count}개.",
+  "The search named no page, so check this answer yourself.": "검색에서 근거가 된 페이지를 밝히지 않았으니, 이 답은 직접 확인하세요.",
 } satisfies Record<MessageKey, string>

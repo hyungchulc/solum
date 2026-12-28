@@ -5,7 +5,7 @@ import { askModel, cannotSearch, canSearchWeb, ModelError, type CallOptions } fr
 import { runRouted } from "./routing.js";
 
 export interface WebFindings {
-  /** Empty when nothing had to be searched for. */
+  /** Empty when nothing was searched for. What the model knows by itself is not from the web. */
   answer: string;
   /** The pages that the model says it has used. */
   pages: { title: string; url: string }[];
@@ -55,8 +55,9 @@ export async function searchWeb(
     return [{ title: (typeof page.title === "string" && page.title.replace(/\s+/g, " ").trim().slice(0, 200)) || url.host, url: url.href }];
   });
   return {
-    answer: typeof found.answer === "string" ? found.answer.trim() : "", searched,
+    searched,
     // Without a search there was no page, whatever the model says.
+    answer: searched.length && typeof found.answer === "string" ? found.answer.trim() : "",
     pages: searched.length ? [...new Map(pages.map((page) => [page.url, page])).values()].slice(0, MAX_PAGES) : [],
   };
 }

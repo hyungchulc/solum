@@ -1569,4 +1569,5 @@ export const ja = {
   "Nothing was searched for on the web.": "ウェブでは検索しませんでした。",
   "Also given, but not named in the answer: {count}": "回答には出ていないが、一緒に渡されたもの: {count} 件",
   "Records and memories that were not sent because of your excluded words: {count}.": "除外した言葉のために送らなかった記録とメモリ: {count} 件。",
+  "The search named no page, so check this answer yourself.": "検索で根拠となるページが示されなかったため、この回答はご自身で確認してください。",
 } satisfies Record<MessageKey, string>
