@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createBackup } from "../backup/backup.js";
 import { applyRestore, prepareRestore } from "../backup/restore.js";
 import { OneDb } from "../db/oneDb.js";
+import { RecordTrash } from "../db/recordTrash.js";
 import { transcriptOf } from "../meetings/transcript.js";
 import { DEFAULT_EXCLUSION_RULES as rules } from "../security/ingestFilter.js";
 import { copyRepriseFile } from "./repriseFiles.js";
@@ -229,6 +230,33 @@ it("removes at the start what did not arrive, wherever it was stopped, and never
   expect(await clearStaging(db)).toBe(0);
   expect([existsSync(inUploads), left()]).toEqual([true, 0]);
 
+  // Another window puts the record into the trash before the mark is emptied. The trash keeps its files.
+  const trashed = await openStaging(db), other = name.replace("ab", "cd"), { id: recordOfOther } = db.createRecord({ type: "note", title: "y", provenance: "user_direct" });
+  writeFileSync(trashed.part, "x");
+  await trashed.announce(other);
+  db.transaction(() => {
+    db.listFile({ id: "other", name: "a.png", mimeType: "image/png", sizeBytes: 1, relativePath: `uploads/${other}`, kind: "image", uploadedAt: new Date().toISOString() }, recordOfOther);
+    trashed.settle(other);
+  });
+  const trash = new RecordTrash(db);
+  trash.put(recordOfOther, "desktop_ui");
+  expect(await clearStaging(db)).toBe(0);
+  expect(existsSync(join(db.workspaceDir, "uploads", other))).toBe(true);
+  // For good is for good.
+  trash.purge(trash.list().items[0]!.id);
+  expect([existsSync(join(db.workspaceDir, "uploads", other)), left()]).toEqual([false, 0]);
+
+  // Neither another file nor one that is there already is moved.
+  const strict = await openStaging(db);
+  writeFileSync(strict.part, "x");
+  await strict.announce(name);
+  expect(() => strict.settle(name)).toThrow("there already");
+  writeFileSync(`${strict.part}2`, "y");
+  renameSync(`${strict.part}2`, strict.part);
+  expect(() => strict.settle(name.replace("ab", "ef"))).toThrow("another file");
+  await strict.end();
+  expect(existsSync(inUploads)).toBe(true);
+
   // It goes on being so when the import ends by itself.
   const fourth = await openStaging(db);
   await fourth.end();
@@ -273,7 +301,7 @@ it("removes nothing by its name alone when another folder has taken the place of
 
 it("finds what did not arrive in what a restore has set aside, and leaves there what a record has", async () => {
   const name = "ab8f2b1e-6f0a-4d5e-9c1b-2a3d4e5f6a7b.png", backups = join(dir, "backups"), workspaceDir = db.workspaceDir;
-  for (const listed of [false, true]) {
+  for (const listed of [false, true, "trashed"] as const) {
     const { id } = db.createRecord({ type: "note", title: "x", provenance: "user_direct" });
     const { name: backup } = await createBackup(db, backups);
     const staging = await openStaging(db);
@@ -283,6 +311,7 @@ it("finds what did not arrive in what a restore has set aside, and leaves there 
       if (listed) db.listFile({ id: "file", name: "a.png", mimeType: "image/png", sizeBytes: 1, relativePath: `uploads/${name}`, kind: "image", uploadedAt: new Date().toISOString() }, id);
       staging.settle(name);
     });
+    if (listed === "trashed") new RecordTrash(db).put(id, "desktop_ui");
     await prepareRestore(db, backups, backup);
     db.close();
     await applyRestore(workspaceDir);
@@ -290,7 +319,7 @@ it("finds what did not arrive in what a restore has set aside, and leaves there 
     const aside = readdirSync(workspaceDir).filter((entry) => entry.startsWith("before-restore-")).sort().at(-1)!;
     expect(existsSync(join(workspaceDir, aside, "uploads", name))).toBe(true);
     expect(await clearStaging(db)).toBe(0);
-    expect([existsSync(join(workspaceDir, aside, "uploads", name)), existsSync(join(workspaceDir, ".reprise-import"))]).toEqual([listed, false]);
+    expect([existsSync(join(workspaceDir, aside, "uploads", name)), existsSync(join(workspaceDir, ".reprise-import"))]).toEqual([!!listed, false]);
     await rm(join(workspaceDir, aside), { recursive: true });
   }
 });
