@@ -16,7 +16,7 @@ const call = (id: string, values: Partial<ModelCall> = {}): ModelCall => ({
   id, at: '2026-12-28T12:00:00Z', model: 'claude', task: 'coding', reason: 'Your choice for coding.', status: 'ok', inputTokens: 1, cachedInputTokens: 0, outputTokens: 1,
   usageSource: 'measured', durationMs: 5, ...values,
 })
-const budget: BudgetStatus = { limitUsd: 10, spentUsd: 8, callsWithoutCost: 3, since: '2026-12-01T00:00:00', resetsAt: '2027-01-01T00:00:00', warning: true, usedUp: false }
+const budget: BudgetStatus = { limitUsd: 10, spentUsd: 8, callsWithoutCost: 3, since: '2026-12-01T00:00:00', resetsAt: '2027-01-01T00:00:00', warning: true, usedUp: false,models:[] }
 const report = (): UsageReport => ({
   days: 30, budget: { ...budget },
   totals: [
@@ -55,12 +55,16 @@ describe('Usage dashboard',()=>{
 
   it('shows what was reported, and how much of it is estimated or missing',async()=>{
     const warn=vi.spyOn(console,'warn'), error=vi.spyOn(console,'error'), openModelSettings=vi.fn()
+    const limited=report();limited.budget.models=[{model:'codex',limitTokens:1000,usedTokens:1200,incomplete:true,usedUp:true},{model:'claude',limitTokens:4000,usedTokens:1000,incomplete:false,usedUp:false}]
+    vi.mocked(api.usage).mockResolvedValue(limited)
     view(fixture(),undefined,openModelSettings)
     const tokens=(await screen.findByText('Tokens in 30 days')).closest('.usage-kpi') as HTMLElement
     expect(within(tokens).getByText('1,600')).toBeTruthy();expect(within(tokens).getByText('Incomplete')).toBeTruthy()
     const spend=screen.getByText('Reported spend').closest('.usage-kpi') as HTMLElement
     expect(spend.textContent).toContain('$8.00');expect(within(spend).getByText('Incomplete')).toBeTruthy()
     expect(screen.getByRole('img',{name:'Budget used: 80%'})).toBeTruthy()
+    expect(screen.getByRole('img',{name:'Limit of Claude used: 25%'})).toBeTruthy()
+    expect(screen.getByRole('list',{name:'Soft limits for Auto'}).textContent).toMatch(/^Codex120%1,200 of 1,000 tokens\. Starts over on Jan 1, 2027\.Incomplete: .*Auto passes over it\.ClaudeMeasured/)
     expect(screen.getByText(/^3 requests reported no cost/)).toBeTruthy()
     expect(screen.getByText(/^1 requests reported no usage/)).toBeTruthy()
     expect(screen.getByText('You reached your warning mark for this budget.')).toBeTruthy()

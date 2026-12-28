@@ -148,6 +148,16 @@ export class UsageLog {
   }
 }
 
+export interface ModelLimitStatus {
+  model: string;
+  limitTokens: number;
+  /** In and out since the start of the budget period. */
+  usedTokens: number;
+  /** Some of these calls reported no tokens, so they are estimated or missing. */
+  incomplete: boolean;
+  usedUp: boolean;
+}
+
 export interface BudgetStatus {
   /** 0 means that there is no limit. */
   limitUsd: number;
@@ -160,6 +170,8 @@ export interface BudgetStatus {
   /** The user's warning mark is reached. */
   warning: boolean;
   usedUp: boolean;
+  /** Of the models that have a limit of their own. */
+  models: ModelLimitStatus[];
 }
 
 /** The budget runs from the user's reset day to the next one. A month that is too short resets on its last day. */
@@ -180,5 +192,10 @@ export function budgetStatus(db: OneDb, now = new Date()): BudgetStatus {
     since: since.toISOString(), resetsAt: reset(month + 1).toISOString(),
     warning: limitUsd > 0 && spentUsd >= (limitUsd * usage.quotaWarningThresholdPct) / 100,
     usedUp: limitUsd > 0 && spentUsd >= limitUsd,
+    models: Object.entries(models.tokenLimits).map(([model, limitTokens]) => {
+      const total = totals.find((item) => item.model === model);
+      const usedTokens = total ? total.inputTokens + total.outputTokens : 0;
+      return { model, limitTokens, usedTokens, incomplete: !!total && total.estimatedCalls + total.unknownCalls > 0, usedUp: usedTokens >= limitTokens };
+    }),
   };
 }

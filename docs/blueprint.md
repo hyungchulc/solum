@@ -118,6 +118,7 @@ solum/
 - Every setting has a type, a default and a check in one place. Each changed setting is a row of the `settings` table, named like `appearance.theme`. Reads go to the database, so a change applies at once in every process on the workspace.
 - `STAGED_SETTINGS` names the settings that nothing obeys yet. The daemon refuses to save them, and the UI should show them as not available. The change that makes a setting work takes it off the list.
 - A message goes to a model outside Solum only after the user picks that model or turns Auto on.
+- Auto stops asking a model when the monthly budget (in reported dollars) or the soft limit of that model (in tokens) is reached, until the reset day in Settings. Both are checked before each attempt, from what Solum has recorded. They are no hard cap and not the provider's quota: a request counts once it has finished, so a large one or several at once can go past them. What a provider does not report is estimated or missing, and a model that the user picks is always asked.
 - Outside agents (MCP) may change appearance only. Changes to privacy, trust or model settings are denied and audited.
 
 ### 3.3.2 System harness (`packages/core/src/models/harness.ts`)

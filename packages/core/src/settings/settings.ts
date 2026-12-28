@@ -18,7 +18,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     routingMode: "manual", defaultProvider: "solum-local", openaiAuthMode: "codex-cli", reasoningEffort: "auto",
     providerPriority: ["codex", "claude", "grok", "agy", "cursor-agent", "ollama"],
     taskOverrides: { chat: "", coding: "", analysis: "", quick_lookup: "", local_private: "" },
-    monthlyBudgetUsd: 0, autoFallbackOnRateLimit: true,
+    monthlyBudgetUsd: 0, autoFallbackOnRateLimit: true, tokenLimits: {},
   },
   memory: {
     activeSystem: "memory-forest", autoIndexCaptures: true, defaultSearchLimit: 20, timelineWindowDays: 30,
@@ -71,6 +71,8 @@ const CHOICES: Record<string, readonly string[]> = {
 /** Inclusive. All are whole numbers except the budget. */
 export const SETTING_RANGES: Record<string, readonly [min: number, max: number]> = {
   "models.monthlyBudgetUsd": [0, 1_000_000],
+  /** Of each model. 0 takes the limit away. */
+  "models.tokenLimits": [0, 1_000_000_000_000],
   "memory.defaultSearchLimit": [1, 1000],
   "memory.keywordWeight": [0, 100],
   "memory.vectorWeight": [0, 100],
@@ -94,6 +96,15 @@ function parse(path: string, value: unknown, fallback: unknown): unknown {
   if (Array.isArray(fallback)) {
     if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) throw new TypeError(`${path} must be a list of strings.`);
     return [...new Set(value.map((item: string) => item.trim()).filter(Boolean))];
+  }
+  // Any model can have one, also one that is not installed now.
+  if (path === "models.tokenLimits") {
+    const [min, max] = SETTING_RANGES[path]!;
+    return Object.fromEntries(entries(value, path).map(([model, tokens]) => {
+      if (!model.trim() || model.length > 200) throw new TypeError(`${path} must name models.`);
+      if (!Number.isInteger(tokens) || (tokens as number) < min || (tokens as number) > max) throw new TypeError(`${path} must hold whole numbers from ${min} to ${max}.`);
+      return [model, tokens];
+    }));
   }
   if (typeof fallback === "object") {
     return Object.fromEntries(entries(value, path).map(([key, item]) => {
@@ -143,6 +154,9 @@ export function mergeSettings(current: SolumSettings, patch: SettingsPatch): Sol
   const next = structuredClone(current);
   for (const section of SETTINGS_SECTIONS) Object.assign(next[section], valid[section]);
   next.models.taskOverrides = { ...current.models.taskOverrides, ...valid.models?.taskOverrides };
+  next.models.tokenLimits = Object.fromEntries(
+    Object.entries({ ...current.models.tokenLimits, ...valid.models?.tokenLimits as Record<string, number> | undefined }).filter(([, tokens]) => tokens > 0),
+  );
   return next;
 }
 
