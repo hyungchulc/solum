@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { MAX_RULES_LENGTH as CORE_LIMIT } from '../../../packages/core/src/models/harness'
+import { MAX_RULES_LENGTH as CORE_LIMIT, TASK_SCOPES } from '../../../packages/core/src/models/harness'
 import { canAsk, detectAvailableModels } from '../../../packages/core/src/models/providers'
 import { api, type Bootstrap, type HarnessVersion, type StorageAudit } from './api'
 import { RulesView } from './components/RulesView'
 import { formatBytes, StoragePanel } from './components/StoragePanel'
 import { initializeI18n } from './i18n'
-import { MAX_RULES_LENGTH, ruleScopes } from './rules'
+import { MAX_RULES_LENGTH, RULE_TASKS, ruleScopes } from './rules'
+import { RulesUsed } from './components/RulesUsed'
 
 const models=[
   {id:'solum-local',name:'Solum Local',kind:'builtin',available:true,note:''},{id:'claude',name:'Claude',kind:'cli',available:true,note:''},
@@ -25,7 +26,7 @@ beforeEach(()=>{
   vi.spyOn(api,'ruleVersions').mockImplementation(async scope=>({versions:of(scope)}))
   vi.spyOn(api,'saveStandingRules').mockImplementation(async(scope,text)=>add(scope,text))
   vi.spyOn(api,'restoreRules').mockImplementation(async id=>{const old=stored.find(item=>item.id===id)!;return add(old.scope,old.text)})
-  vi.spyOn(api,'previewRules').mockImplementation(async(model,draft)=>({prompt:model+' '+JSON.stringify(draft)}))
+  vi.spyOn(api,'previewRules').mockImplementation(async(model,draft,task)=>({prompt:model+' '+JSON.stringify(draft)+(task?' '+task:'')}))
 })
 afterEach(()=>{cleanup();vi.restoreAllMocks()})
 const button=(name:string|RegExp)=>screen.getByRole('button',{name}) as HTMLButtonElement
@@ -40,7 +41,8 @@ describe('Rules',()=>{
   it('offers what solumd accepts rules for',()=>{
     expect(MAX_RULES_LENGTH).toBe(CORE_LIMIT)
     expect(ruleScopes(models,['codex'])).toEqual(['global','claude','ollama','ollama/small','codex'])
-    expect(ruleScopes(models.slice(0,1),[])).toEqual(['global'])
+    expect(ruleScopes(models.slice(0,1),['task:coding'])).toEqual(['global'])
+    expect(RULE_TASKS.map(([scope])=>scope).sort()).toEqual([...TASK_SCOPES].sort())
   })
   it('knows the same commands as solumd',async()=>{
     const known=(await detectAvailableModels()).filter(model=>model.kind==='cli')
@@ -60,6 +62,21 @@ describe('Rules',()=>{
     await open();write('Be exact.');await click('Show')
     expect(screen.getByText('claude {"global":"Be exact."}')).toBeTruthy()
     write('Be exact!');expect(screen.queryByText(/^claude \{/)).toBeNull()
+  })
+  it('has rules for a kind of message, and previews them with a model',async()=>{
+    await open();fireEvent.click(screen.getByRole('radio',{name:/^Coding/}));await waitFor(()=>expect(box().value).toBe(''))
+    write('Show the code.');await click('Save rules');expect(api.saveStandingRules).toHaveBeenCalledExactlyOnceWith('task:coding','Show the code.')
+    const kind=screen.getByRole('combobox',{name:'Kind of message to preview'})
+    fireEvent.change(kind,{target:{value:'task:coding'}});await click('Show');expect(screen.getByText('claude {} coding')).toBeTruthy()
+    fireEvent.change(kind,{target:{value:'task:local_private'}});expect(screen.queryByText('claude {} coding')).toBeNull()
+    await click('Show');expect(api.previewRules).toHaveBeenLastCalledWith('claude',{},'local_private')
+  })
+  it('shows what an answer was written with once it is opened',async()=>{
+    const used=vi.spyOn(api,'usedRules').mockResolvedValue({versions:[version(1,'global','Be brief.'),version(3,'task:coding','Show the code.')]})
+    const {container}=render(<RulesUsed ids={[1,3]} models={models}/>);const details=container.querySelector('details')!
+    expect(screen.getByText('Your rules in this answer (2)')).toBeTruthy();expect(used).not.toHaveBeenCalled()
+    await act(async()=>{details.open=true;fireEvent(details,new Event('toggle'))})
+    expect(used).toHaveBeenCalledExactlyOnceWith([1,3]);expect(screen.getByText('Show the code.')).toBeTruthy();expect(screen.getByText(/Rules for Coding/)).toBeTruthy()
   })
   it('drops a preview when the rules changed in another window, also one on its way',async()=>{
     const {rerender}=await open();fireEvent.click(screen.getByRole('radio',{name:/^Claude/}));write('Use lists.')

@@ -29,13 +29,13 @@ describe("Conversations", () => {
   it("keeps turns, the last choice of model, and a title", () => {
     const first = chats.add(undefined, turn("Plan the launch\nwith details", { modelId: "claude", context: ["note"], routing: { task: "chat", reason: "First", skipped: [] } }))!;
     expect(first).toMatchObject({ title: "Plan the launch", modelId: "claude", onDevice: false, pinned: false });
-    const second = chats.add(first.id, turn("Shorter", { onDevice: true }))!;
+    const second = chats.add(first.id, turn("Shorter", { onDevice: true, rules: [3, 1] }))!;
     expect(second).toMatchObject({ id: first.id, title: "Plan the launch", onDevice: true });
     expect(second.modelId).toBeUndefined();
     // Another process, or the next start.
     expect(new Conversations(db).turns(first.id)).toEqual([
       expect.objectContaining({ message: "Plan the launch\nwith details", context: ["note"], routing: { task: "chat", reason: "First", skipped: [] } }),
-      expect.objectContaining({ message: "Shorter", onDevice: true }),
+      expect.objectContaining({ message: "Shorter", onDevice: true, rules: [3, 1] }),
     ]);
     expect([...chats.add(undefined, turn("😀".repeat(100)))!.title]).toHaveLength(80);
     expect(chats.add("gone", turn("x"))).toBeNull();

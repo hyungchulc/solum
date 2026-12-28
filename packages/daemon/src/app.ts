@@ -7,8 +7,9 @@ import {
   answerChat, answerFromRecords, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   checkSignIn, Conversations,
   detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
-  getDefaultChannelAdapters, getSettings, Harness, isDashboardRequest, isPluginKind, MemoryHub, migrateRepriseExport, ModelError,
-  moveOldSettings, Notices, OneDb, readManifest, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings, resolveModels,
+  getDefaultChannelAdapters, getSettings, Harness, isDashboardRequest, isPluginKind, MemoryHub, migrateRepriseExport, MODEL_TASKS,
+  ModelError, moveOldSettings, Notices, OneDb, readManifest, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
+  resolveModels,
   SchedulerEngine, SETTINGS_SECTIONS, settingsToExclusionRules, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS,
   updateSettings, UsageLog, validateSettingsPatch, VectorIndex, type AnswerMessage, type AttachmentMeta, type EarlierMessage, type ExclusionRules,
   type ExecutionGateRequest,
@@ -278,7 +279,10 @@ function harnessState({ ctx }: RouteCall) {
   return { rules: new Harness(ctx.db).current() };
 }
 
+/** Of one scope, or the ones that an answer names. */
 function harnessVersions({ ctx, query }: RouteCall) {
+  const ids = optString(query, "ids");
+  if (ids !== undefined) return { versions: new Harness(ctx.db).used(ids.split(",").map(Number).filter(Number.isSafeInteger)) };
   return { versions: new Harness(ctx.db).versions(reqString(query, "scope"), optCount(query, "limit")) };
 }
 
@@ -292,7 +296,9 @@ function restoreHarness({ ctx, params }: RouteCall) {
 
 /** `draft` holds text that is being edited, by scope. */
 function previewHarness({ ctx, body }: RouteCall) {
-  return { prompt: new Harness(ctx.db).prompt(reqString(body, "model"), asObject(body.draft ?? {}, "draft")) };
+  return { prompt: new Harness(ctx.db).compose(reqString(body, "model"), {
+    task: optEnum(body, "task", MODEL_TASKS), onDevice: optBoolean(body, "onDevice"), draft: asObject(body.draft ?? {}, "draft"),
+  }).prompt };
 }
 
 async function bootstrap({ ctx }: RouteCall) {
@@ -500,16 +506,16 @@ async function chat({ ctx, body, signal }: RouteCall) {
   const conversations = new Conversations(ctx.db);
   if (conversationId !== undefined) found(conversations.get(conversationId), "Chat");
   const files = attachmentsOf(ctx, optStrings(body, "attachmentIds") ?? []);
-  const { reply, modelUsed, usage, routing, generatedDashboard, contextSnippets } = await answerQuestion(ctx, {
+  const { reply, modelUsed, usage, routing, rules, generatedDashboard, contextSnippets } = await answerQuestion(ctx, {
     message, modelId, onDevice,
     history: conversationId === undefined ? [] : conversations.history(conversationId, onDevice),
     attached: await attachmentSnippets(ctx, files),
   }, signal);
   const conversation = conversations.add(conversationId, {
-    message, reply, modelId, modelUsed, routing, onDevice, context: contextSnippets, files: files.map(({ id, name }) => ({ id, name })),
+    message, reply, modelId, modelUsed, routing, rules, onDevice, context: contextSnippets, files: files.map(({ id, name }) => ({ id, name })),
   });
   if (!conversation) throw new HttpError(409, "This chat was deleted while Solum was answering.");
-  if (!generatedDashboard) return { reply, modelUsed, usage, routing, contextSnippets, conversation };
+  if (!generatedDashboard) return { reply, modelUsed, usage, routing, rules, contextSnippets, conversation };
   const saved = ctx.db.createDashboard(generatedDashboard);
   return {
     reply, modelUsed, contextSnippets, conversation,

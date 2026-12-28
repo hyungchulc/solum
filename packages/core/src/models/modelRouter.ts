@@ -47,6 +47,8 @@ export interface AssistantReply {
   reply: string;
   modelUsed: string;
   usage?: ModelAnswer["usage"];
+  /** The versions of the user's rules that the model got. Missing for a model that takes none. */
+  rules?: number[];
   generatedDashboard?: LiveDashboardSpec;
 }
 

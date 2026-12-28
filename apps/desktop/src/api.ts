@@ -69,6 +69,7 @@ interface Reply {
   reply:string
   modelUsed:string
   contextSnippets:string[]
+  rules?:number[]
   conversation:Conversation
   generatedDashboard?:LiveDashboardSpec
   evaluatedDashboard?:EvaluatedDashboard | null
@@ -141,7 +142,10 @@ export const api = {
   ruleVersions: (scope:string) => request<{versions:HarnessVersion[]}>('harness/versions?scope='+id(scope)),
   restoreRules: (version:number) => post<{version:HarnessVersion}>('harness/versions/'+version+'/restore'),
   /** The exact instructions of a model. `draft` holds text that is not saved yet, by scope. */
-  previewRules: (model:string,draft:Record<string,string>) => post<{prompt:string}>('harness/preview',{model,draft}),
+  /** Those that an answer was written with. */
+  usedRules: (ids:number[]) => request<{versions:HarnessVersion[]}>('harness/versions?ids='+ids.join()),
+  previewRules: (model:string,draft:Record<string,string>,task?:string) =>
+    post<{prompt:string}>('harness/preview',{model,draft,...(task==='local_private'?{onDevice:true}:{task})}),
   storage: () => request<StorageAudit>('storage'),
   planCleanup: (olderThanDays:number) => post<CleanupPlan>('storage/clean',{olderThanDays}),
   /** Removes what the plan showed. solumd removes nothing when that has changed. */

@@ -15,9 +15,7 @@ beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), "solum-notices-"));
   db = new OneDb({ workspaceDir: dir });
   hub = new MemoryHub(dir);
-  await hub.initialize();
-  new SchedulerEngine(db);
-  db.sqlite.exec("UPDATE scheduler_jobs SET enabled = 1");
+  await Promise.all([hub.init(), new SchedulerEngine(db).init()]);
   notices = new Notices(db, hub);
 });
 afterEach(() => {
