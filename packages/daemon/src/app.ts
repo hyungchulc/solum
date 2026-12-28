@@ -11,7 +11,7 @@ import {
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, isDay, isPluginKind, LOCAL_MODEL, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, moveOldSettings, Notices, OneDb, readManifest, reasonOf, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
-  SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, pageHash, StaleBackupError, StalePageError, StaleRecordError, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS,
+  SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, pageHash, StaleBackupError, StalePageError, StaleRecordError, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type ChatRequest, type EarlierMessage, type ExclusionRules,
   type ExecutionGateRequest,
   type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type SettingsPatch, type SolumSettings, type SolumText,
@@ -28,6 +28,8 @@ import {
 
 export interface SolumContext {
   workspaceDir: string;
+  /** The app sends it with every request. See `workspaceKey`. */
+  workspaceKey: string;
   db: OneDb;
   memoryHub: MemoryHub;
   vectors: VectorIndex;
@@ -118,7 +120,7 @@ export async function createSolumContext(
     await followSettings();
     const channels = new ChannelRuntime(db, (message, signal) => answerMessage(ctx, message, signal));
     const ctx: SolumContext = {
-      workspaceDir, db, memoryHub, vectors, scheduler, repriseCapture, channels, port, mcpEndpointUrl: endpointUrl(port), followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, channels, port, mcpEndpointUrl: endpointUrl(port), followSettings,
     };
     return ctx;
   } catch (error) {
@@ -361,6 +363,7 @@ async function bootstrap({ ctx }: RouteCall) {
   ]);
   return {
     workspaceDir: ctx.workspaceDir,
+    workspaceKey: ctx.workspaceKey,
     models,
     records: ctx.db.listRecords(),
     savedViews: new SavedViews(ctx.db).list(),
@@ -1196,7 +1199,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   if (origin !== undefined) {
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, DELETE, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Accept, X-Solum-Request, Mcp-Protocol-Version, Mcp-Session-Id");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Accept, X-Solum-Request, X-Solum-Workspace, Mcp-Protocol-Version, Mcp-Session-Id");
   }
   if (req.method === "OPTIONS") {
     send(res, 204);
@@ -1217,6 +1220,12 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   if (!match) {
     res.setHeader("Allow", matches.map(({ method }) => method).join(", "));
     throw new HttpError(405, "Method not allowed.");
+  }
+
+  // The app shows one workspace. What it asks or changes is never about another one, or about what was there before a restore.
+  const seen = req.headers["x-solum-workspace"];
+  if (seen !== undefined && seen !== ctx.workspaceKey) {
+    throw refuse(409, "Solum has another workspace open now, or a backup was restored in this one. Nothing was done. Refresh to see it.");
   }
 
   let params: string[];

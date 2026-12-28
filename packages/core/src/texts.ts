@@ -231,6 +231,7 @@ export const ERROR_TEXTS = [
   "Solum cannot use this messenger yet.",
   "Request body is too large.",
   "Solum has another workspace open now, so nothing was saved there.",
+  "Solum has another workspace open now, or a backup was restored in this one. Nothing was done. Refresh to see it.",
 ] as const;
 
 export const SOLUM_TEXTS = [...PICK_TEXTS, ...RUN_TEXTS, ...GATE_TEXTS, ...LOCAL_TEXTS, ...DASHBOARD_TEXTS, ...NOTE_TEXTS, ...ERROR_TEXTS] as const;

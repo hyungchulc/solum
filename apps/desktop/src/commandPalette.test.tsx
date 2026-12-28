@@ -87,7 +87,7 @@ const record = (id: string, title: string, body = ''): OneDbRecord => ({
 
 function fixture(): Bootstrap {
   return {
-    settings: structuredClone(DEFAULT_SOLUM_SETTINGS), workspaceDir: '/workspace/solum', databaseRights: 'private', nextRuns: {}, schedulerTimeZone: 'UTC',
+    settings: structuredClone(DEFAULT_SOLUM_SETTINGS), workspaceDir: '/workspace/solum', workspaceKey: 'key', databaseRights: 'private', nextRuns: {}, schedulerTimeZone: 'UTC',
     budget: { limitUsd: 0, spentUsd: 0, callsWithoutCost: 0, since: '2026-12-01T00:00:00Z', resetsAt: '2027-01-01T00:00:00Z', warning: false, usedUp: false },
     models: [{ id: 'auto', name: 'Auto', kind: 'builtin', available: true, note: '' }],
     records: [record('r1', 'Weekly planning', 'Plan the week'), record('r2', '회의 준비', '회의 안건')],
@@ -447,7 +447,7 @@ describe('command palette in the app', () => {
     expect(seen()).toBeTruthy()
     expect(vi.mocked(api.search).mock.calls.map(call => call[2])).toEqual(['one', 'two', 'three'])
 
-    await become({ ...memory('memory-forest', 'three'), workspaceDir: '/another' })
+    await become({ ...memory('memory-forest', 'three'), workspaceDir: '/another', workspaceKey: 'another' })
     expect(seen()).toBeNull()
   })
 

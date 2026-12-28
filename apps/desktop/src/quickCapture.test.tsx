@@ -12,7 +12,7 @@ import { initializeI18n } from './i18n'
 
 let stored: SolumSettings
 const fixture = () => ({
-  settings: structuredClone(stored), workspaceDir: '/workspace/solum', databaseRights: 'private', nextRuns: {}, schedulerTimeZone: 'UTC',
+  settings: structuredClone(stored), workspaceDir: '/workspace/solum', workspaceKey: 'key', databaseRights: 'private', nextRuns: {}, schedulerTimeZone: 'UTC',
   budget: { limitUsd: 0, spentUsd: 0, callsWithoutCost: 0, since: '2026-12-01T00:00:00Z', resetsAt: '2027-01-01T00:00:00Z', warning: false, usedUp: false },
   models: [], savedViews: [], records: [], dashboards: [], evaluatedDashboards: [], activeMemorySystem: 'memory-forest', memoryStatuses: [], memoryProposals: [],
   jobs: [], runs: [], overlaps: [], channels: [], agentServices: [], grokBotMcpConfig: { mcpServers: {} },
@@ -105,7 +105,7 @@ describe('quick capture', () => {
     await openCapture()
     write('Only for A')
     const change = async (dir: string) => {
-      vi.mocked(api.bootstrap).mockImplementation(async () => ({ ...fixture(), workspaceDir: dir }))
+      vi.mocked(api.bootstrap).mockImplementation(async () => ({ ...fixture(), workspaceDir: dir, workspaceKey: dir }))
       await act(async () => { window.dispatchEvent(new Event('focus')) })
     }
     await change('/workspace/b')

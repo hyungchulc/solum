@@ -12,7 +12,7 @@ import { initializeI18n } from './i18n'
 let stored: SolumSettings
 function fixture(): Bootstrap {
   return {
-    settings: structuredClone(stored), workspaceDir: '/workspace/solum', databaseRights: 'private', nextRuns: {}, schedulerTimeZone: 'UTC',
+    settings: structuredClone(stored), workspaceDir: '/workspace/solum', workspaceKey: 'key', databaseRights: 'private', nextRuns: {}, schedulerTimeZone: 'UTC',
     budget: {limitUsd:0,spentUsd:0,callsWithoutCost:0,since:'2026-12-01T00:00:00Z',resetsAt:'2027-01-01T00:00:00Z',warning:false,usedUp:false,models:[]},
     models: [
       {id:'codex',name:'Codex',kind:'cli',command:'codex',available:true,note:'Detected'},
@@ -138,7 +138,7 @@ describe('Settings window integration',()=>{
     signIn.mockRestore()
     const send=vi.fn(async()=>new Response('{"signedIn":true}')); vi.stubGlobal('fetch',send)
     try {await api.signIn('codex')} finally {vi.unstubAllGlobals()}
-    expect(send).toHaveBeenCalledExactlyOnceWith('/api/models/codex/sign-in',expect.objectContaining({method:'GET',headers:{'X-Solum-Request':'1'}}))
+    expect(send).toHaveBeenCalledExactlyOnceWith('/api/models/codex/sign-in',expect.objectContaining({method:'GET',headers:{'X-Solum-Workspace':'key','X-Solum-Request':'1'}}))
   })
   it('disables exactly the settings that solumd refuses',()=>{
     modal()
@@ -186,7 +186,7 @@ describe('Settings window integration',()=>{
     })
     it('drops the choice and the chat when solumd serves another workspace',async()=>{
       await open();select('Chat model','codex');await send()
-      vi.mocked(api.bootstrap).mockImplementation(async()=>({...fixture(),workspaceDir:'/workspace/other'}))
+      vi.mocked(api.bootstrap).mockImplementation(async()=>({...fixture(),workspaceKey:'after a restore'}))
       await act(async()=>{window.dispatchEvent(new Event('focus'))})
       expect(picker().value).toBe('');expect(screen.queryByText('Answer')).toBeNull();expect(await send()).toBeUndefined()
     })

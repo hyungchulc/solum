@@ -1,3 +1,4 @@
+import { initializeI18n, translate } from './i18n'
 import type {
   AgentServiceInfo, AttachmentMeta, ChannelAdapterInfo, ExclusionRules, ExecutionGateDecision,
   LiveDashboardSpec, MemoryAdapterStatus, MemoryProposal, MemorySearchHit, MemorySystemKind, MemoryTimelineEntry,
@@ -58,6 +59,8 @@ export interface Bootstrap {
   budget: BudgetStatus
   databaseRights: DatabaseRights
   workspaceDir: string
+  /** Goes back with every request. Another one after a restore, too. */
+  workspaceKey: string
   models: ModelProviderInfo[]
   records: OneDbRecord[]
   savedViews: SavedView[]
@@ -103,16 +106,24 @@ const base = '__TAURI_INTERNALS__' in window && location.port !== '1420' ? endpo
 /** solumd wants it for a GET that starts programs, because another website cannot send it. */
 const ASKED = {'X-Solum-Request':'1'}
 
+/** The workspace that the app shows. solumd refuses (409) what is sent for one that it does not have open any more. */
+let shown: string|undefined
+export const showWorkspace = (key?:string) => { shown = key }
+
 async function request<T>(path:string, method='GET', body?:unknown, signal?:AbortSignal, headers?:Record<string,string>):Promise<T> {
+  // Only this one asks which workspace is open.
+  const workspace = path === 'bootstrap' ? undefined : shown
+  const all = {...(body !== undefined && {'Content-Type':'application/json'}),...(workspace !== undefined && {'X-Solum-Workspace':workspace}),...headers}
   const response = await fetch(base+'/api/'+path, {
-    method, signal, cache:'no-store',
-    ...(body === undefined ? headers && {headers} : {headers:{'Content-Type':'application/json',...headers}, body:JSON.stringify(body)})
+    method, signal, cache:'no-store', ...(Object.keys(all).length>0 && {headers:all}), ...(body !== undefined && {body:JSON.stringify(body)})
   })
   const text = await response.text()
   let result
   try { result = text ? JSON.parse(text) : null }
   catch { throw new Error('Unexpected response from solumd ('+response.status+').') }
   if (!response.ok) throw Object.assign(new Error(result?.error?.message || result?.error || result?.message || 'Request failed ('+response.status+').'),{status:response.status,text:result?.text as SolumText|undefined,record:result?.record as OneDbRecord|undefined,page:result?.page as {content:string|null;seen:string|null}|undefined})
+  // Settings or records of the one before must not get into what is shown now.
+  if (workspace !== undefined && workspace !== shown) throw new Error(translate(initializeI18n().getSnapshot().locale,'Solum has opened another workspace meanwhile. This answer was for the one before.'))
   return result
 }
 const post = <T = unknown>(path:string, body:unknown={}) => request<T>(path,'POST',body)
