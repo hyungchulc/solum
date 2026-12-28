@@ -1,5 +1,5 @@
 import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { BarChart3, CalendarClock, Database, History, House, LoaderCircle, PanelLeft, PanelRight, Pin, Plug, RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, Trees, Users } from 'lucide-react'
+import { Captions as CaptionsIcon, BarChart3, CalendarClock, Database, History, House, LoaderCircle, PanelLeft, PanelRight, Pin, Plug, RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, Trees, Users } from 'lucide-react'
 import { api, apiOf, endpoint, showWorkspace, WorkspaceGone, type Bootstrap, type SolumSettings, type SettingsSection } from './api'
 import { WorkspaceApi } from './workspace'
 import { accentColors, useTheme } from './theme'
@@ -20,6 +20,7 @@ import { isApplePlatform, isImeEvent, paletteShortcut } from './commandPalette'
 import { QuickCapture } from './components/QuickCapture'
 import { Timeline } from './components/Timeline'
 import { MeetingsView } from './components/MeetingsView'
+import { Captions } from './components/Captions'
 import { RecordingBar, RecordingProblem } from './components/RecordingBar'
 import { recorder } from './recorder'
 import { formatShortcut, matchesShortcut } from '../../../packages/core/src/shortcuts/shortcuts'
@@ -77,6 +78,7 @@ export default function App() {
   const [capture,setCapture] = useState(0)
   const captureNow = useRef(0)
   const [timeline,setTimeline] = useState(false)
+  const [captions,setCaptions] = useState(false)
   const [meeting,setMeeting] = useState<string>()
   /** The name of the meeting that was just recorded. It is only offered, because the user may be writing something by now. */
   const [kept,setKept] = useState('')
@@ -155,6 +157,12 @@ export default function App() {
       if (meetingKeys && !isImeEvent(event) && matchesShortcut(event,meetingKeys,isApplePlatform())) {
         event.preventDefault()
         if (!event.repeat) toggleMeeting.current()
+        return
+      }
+      const captionKeys = settingsRef.current?.general.captionsShortcut
+      if (captionKeys && !isImeEvent(event) && matchesShortcut(event,captionKeys,isApplePlatform())) {
+        event.preventDefault()
+        if (!event.repeat) setCaptions(open=>!open)
         return
       }
       const paletteMode = paletteShortcut(event)
@@ -293,6 +301,7 @@ export default function App() {
     quickCapture: openCapture,
     timeline: () => showTimeline(true),
     meeting: () => toggleMeeting.current(),
+    captions: () => setCaptions(open=>!open),
     openMemoryPage: hit => { showView('Memory'); setMemoryPage({path:hit.path}) },
     newChat: () => { setChatIntent({}); showView('Home') },
     openChat: id => { setChatIntent({id}); showView('Home') },
@@ -356,6 +365,7 @@ export default function App() {
           <RecordingBar/>
           <button className="icon" aria-label={t('Quick capture')} aria-haspopup="dialog" title={t('Quick capture')+' ('+formatShortcut(data.settings.general.quickCaptureShortcut,isApplePlatform())+')'} onClick={openCapture}><SquarePen/></button>
           <button className="icon" aria-label={t('Timeline')} aria-haspopup="dialog" title={t('Timeline')+' ('+formatShortcut(data.settings.general.globalShortcut,isApplePlatform())+')'} onClick={()=>showTimeline(true)}><History/></button>
+          <button className="icon" aria-label={t('Live captions')} aria-pressed={captions} title={t('Live captions')+' ('+formatShortcut(data.settings.general.captionsShortcut,isApplePlatform())+')'} onClick={()=>setCaptions(open=>!open)}><CaptionsIcon/></button>
           <NoticeCenter key={data.workspaceKey} fresh={data} popups={data.settings.general.noticePopups} memory={data.activeMemorySystem} go={next=>{setPage(next);void refresh()}}/>
           <button className="icon" aria-label={t('Settings')} title={t('Settings')+' (⌘,)'} onClick={()=>setSettingsTab('general')}><Settings2/></button>
           <button className="icon" aria-label={t('Refresh workspace')} title={t('Refresh workspace')} disabled={refreshing} onClick={refresh}><RefreshCw className={refreshing?'animate-spin':''}/></button>
@@ -404,6 +414,7 @@ export default function App() {
         if ((problem as {status?:number}).status===409) void refresh()
         if (!captureNow.current) setCommandError(t('What you wrote in quick capture is not saved. It is still there. {reason}',{reason:errorMessage(problem)}))
       }}/>}
+    {captions && <Captions key={'captions '+data.workspaceKey} data={data} defaultModel={defaultModel} save={saveAppearance} close={()=>setCaptions(false)}/>}
     {timeline && <Timeline key={'timeline '+data.workspaceKey} shortcut={data.settings.general.globalShortcut} close={()=>showTimeline(false)} openRecord={id=>{
       showTimeline(false);setCommandError('')
       void paletteActions.openRecord(id).catch(failure=>setCommandError(errorMessage(failure)))

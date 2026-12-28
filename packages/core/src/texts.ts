@@ -130,6 +130,8 @@ export const ERROR_TEXTS = [
   "This is the shortcut of the timeline. Choose another one.",
   "This is the shortcut of quick capture. Choose another one.",
   "This is the shortcut of recording a meeting. Choose another one.",
+  "This is the shortcut of the captions. Choose another one.",
+  "Solum Local cannot translate. Choose another model.",
   // capture
   "The due date must be a day, such as 2026-12-31.",
   // meetings

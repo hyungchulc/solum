@@ -1,3 +1,4 @@
+import type { CaptionLanguage } from "./captions/captions.js";
 import type { RetrievalOptions } from "./memory/retrieval.js";
 import type { Language } from "./languages.js";
 import type { SolumText } from "./texts.js";
@@ -376,6 +377,7 @@ export interface SolumSettings {
     globalShortcut: string;
     quickCaptureShortcut: string;
     meetingShortcut: string;
+    captionsShortcut: string;
     language: LanguagePreference;
     /** A small message in the app when something new needs the user. The bell counts them either way. */
     noticePopups: boolean;
@@ -383,6 +385,12 @@ export interface SolumSettings {
   appearance: {
     theme: ThemePreference; accent: AccentPreference; density: DensityMode;
     sidebarDefaultOpen: boolean; inspectorDefaultOpen: boolean; reducedMotion: boolean;
+    /** Live captions. The size is in pixels, the backdrop in percent, and the place in percent of the room that is left around them. */
+    captionSize: number; captionColor: "white" | "yellow" | "black"; captionBackdrop: number; captionLines: number; captionX: number; captionY: number;
+    /** What is spoken. Empty for the language of the app. */
+    captionSpoken: "" | CaptionLanguage;
+    /** What captions are translated to when the user asks for it. */
+    captionTarget: "" | CaptionLanguage;
   };
   models: {
     routingMode: ModelRoutingMode; defaultProvider: string; openaiAuthMode: OpenAiAuthMode;

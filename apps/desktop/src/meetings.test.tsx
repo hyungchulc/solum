@@ -5,6 +5,7 @@ import { summaryOf, transcriptOf } from '../../../packages/core/src/meetings/tra
 import type { RecordingState } from '../../../packages/core/src/meetings/recordings'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
 import type { Api, Bootstrap, OneDbRecord } from './api'
+import { nowPlaying } from './captions'
 import { MeetingsView } from './components/MeetingsView'
 import { RecordingBar, RecordingProblem } from './components/RecordingBar'
 import { initializeI18n } from './i18n'
@@ -55,7 +56,10 @@ it('loads the recording only to play it, from where one wants, and follows it in
   fireEvent.click(button('Play from 00:10'))
   const player = await screen.findByLabelText('Recording of Meeting 1') as HTMLAudioElement
   fireEvent.loadedMetadata(player); expect([player.currentTime, play.mock.calls.length]).toEqual([10, 1])
-  fireEvent.timeUpdate(player)
+  fireEvent.play(player); fireEvent.timeUpdate(player)
+  // The captions can follow it, for as long as it plays.
+  expect(nowPlaying.get()).toEqual({ title: 'Meeting 1', lines: ['A: Hello', 'B: Hi', 'And more'], index: 1 })
+  fireEvent.pause(player); expect(nowPlaying.get()).toBeUndefined()
   expect(screen.getByText('Hi').closest('li')!.getAttribute('aria-current')).toBe('true')
   fireEvent.click(button('Play from 00:01')); expect([player.currentTime, api.audio.mock.calls.length]).toEqual([1, 1])
   expect([player.getAttribute('src'), player.preload, player.crossOrigin]).toEqual(['/api/attachments/wav/audio?workspace=key', 'metadata', 'anonymous'])

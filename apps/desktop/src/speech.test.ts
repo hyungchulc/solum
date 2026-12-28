@@ -1,0 +1,131 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { showWorkspace } from './api'
+import { createTranslator } from './captions'
+import { createSpeech, type RecognitionEngine } from './speech'
+
+/** A browser engine that hears only what a test says. */
+class Engine {
+  static made: Engine[] = []
+  static available = vi.fn(async (_: { langs: string[]; processLocally: boolean }) => 'available')
+  lang = ''; processLocally?: boolean
+  onstart: (() => void) | null = null; onend: (() => void) | null = null
+  onresult: ((event: unknown) => void) | null = null; onerror: ((event: { error: string }) => void) | null = null
+  start = vi.fn(); abort = vi.fn()
+  constructor() { Engine.made.push(this) }
+  say(...said: [text: string, final: boolean][]) { this.onresult?.({ resultIndex: 0, results: said.map(([transcript, isFinal]) => Object.assign([{ transcript }], { isFinal })) }) }
+}
+const engine = () => Engine as unknown as RecognitionEngine
+const newest = () => Engine.made.at(-1)!
+const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+
+beforeEach(() => { vi.useFakeTimers(); Engine.made = []; showWorkspace('key') })
+afterEach(() => { showWorkspace(undefined); vi.clearAllMocks(); vi.useRealTimers() })
+
+describe('the one that listens', () => {
+  it('keeps what was said, and goes on when the engine ends after a silence', async () => {
+    const speech = createSpeech(engine)
+    speech.start('key', 'ko-KR', true)
+    expect([speech.get().step, newest().lang, newest().processLocally]).toEqual(['starting', 'ko-KR', true])
+    newest().onstart!(); newest().say([' Hello  there ', true], ['and', false])
+    expect(speech.get()).toMatchObject({ step: 'listening', lines: [{ text: 'Hello there' }], interim: 'and' })
+    await pass(5000); newest().onend!(); await pass(250)
+    expect(Engine.made).toHaveLength(2)
+    newest().say(['x'.repeat(2500), true])
+    expect(speech.get().lines.map(({ text }) => text.length)).toEqual([11, 1000, 1000, 500])
+    for (let i = 0; i < 300; i++) newest().say(['line ' + i, true])
+    expect([speech.get().lines.length, new Set(speech.get().lines.map(({ id }) => id)).size, speech.get().lines.at(-1)!.text]).toEqual([200, 200, 'line 299'])
+  })
+
+  it('hears nothing any more once it was stopped, and starts nothing by itself', async () => {
+    const speech = createSpeech(engine)
+    speech.start('key', 'en-US', false)
+    const first = newest(), late = first.onresult!, ended = first.onend!
+    expect(first.processLocally).toBeUndefined()
+    speech.stop()
+    expect([speech.get().step, first.abort.mock.calls.length, first.onresult, first.onend]).toEqual(['off', 1, null, null])
+    void late; void ended; await pass(60_000)
+    expect([Engine.made.length, speech.get().lines]).toEqual([1, []])
+    // Also between two rounds.
+    speech.start('key', 'en-US', false); newest().onend!(); speech.stop(); await pass(60_000)
+    expect(Engine.made).toHaveLength(2)
+  })
+
+  it('stops and forgets when another workspace is shown', () => {
+    const speech = createSpeech(engine)
+    speech.start('key', 'en-US', false); newest().say(['Secret', true])
+    showWorkspace('other')
+    expect(speech.get()).toMatchObject({ step: 'off', lines: [], problem: 'Another workspace was opened, so nobody listens any more.' })
+    expect(newest().abort).toHaveBeenCalledTimes(1)
+  })
+
+  it('gives up when the engine cannot, and says why', async () => {
+    const speech = createSpeech(engine)
+    for (const [error, text] of [['not-allowed', /may not use the microphone/], ['audio-capture', /No microphone/], ['language-not-supported', /This language/]] as const) {
+      speech.start('key', 'en-US', false); newest().onerror!({ error })
+      expect([speech.get().step, speech.get().problem]).toEqual(['off', expect.stringMatching(text)])
+    }
+    Engine.made = []
+    speech.start('key', 'en-US', false)
+    for (let i = 0; i < 6; i++) { newest().onerror!({ error: 'network' }); newest().onend!(); await pass(250 * 2 ** (i + 1)) }
+    expect([Engine.made.length, speech.get().problem]).toEqual([6, 'The speech recognition stopped working. Try again later.'])
+    const none = createSpeech(() => undefined)
+    none.start('key', 'en-US', false)
+    expect([none.supported(), none.get().step, none.get().problem, await none.staysHere('en-US')]).toEqual([false, 'off', 'This app cannot recognize speech here.', false])
+  })
+
+  it('knows whether the sound stays here only from an engine that says so', async () => {
+    const speech = createSpeech(engine)
+    expect(await speech.staysHere('ko-KR')).toBe(true)
+    expect(Engine.available).toHaveBeenCalledWith({ langs: ['ko-KR'], processLocally: true })
+    Engine.available.mockResolvedValueOnce('downloadable'); expect(await speech.staysHere('ko-KR')).toBe(false)
+    Engine.available.mockRejectedValueOnce(new Error('?')); expect(await speech.staysHere('ko-KR')).toBe(false)
+  })
+})
+
+describe('the translator', () => {
+  const settled = () => pass(0)
+
+  it('asks for each line once, together with what was said meanwhile', async () => {
+    let answer = () => {}
+    const ask = vi.fn((lines: string[], _signal: AbortSignal) => new Promise<{ translations: string[] }>(resolve => { answer = () => resolve({ translations: lines.map(line => line + '!') }) }))
+    const translator = createTranslator(ask, vi.fn())
+    translator.want(['a', 'a', ' ']); translator.want(['a', 'b']); translator.want(['b', 'c'])
+    expect([ask.mock.calls.map(([lines]) => lines), translator.busy()]).toEqual([[['a']], true])
+    answer(); await settled(); expect(ask.mock.calls.at(-1)![0]).toEqual(['b', 'c'])
+    answer(); await settled(); translator.want(['a', 'b', 'c'])
+    expect([ask.mock.calls.length, translator.of('a'), translator.of('c'), translator.busy()]).toEqual([2, 'a!', 'c!', false])
+  })
+
+  it('sends as much at once as solumd takes, and lets the oldest go when it is too slow', async () => {
+    const ask = vi.fn(async (lines: string[]) => ({ translations: lines }))
+    const translator = createTranslator(ask, vi.fn())
+    translator.want(['x'.repeat(3000), 'y'.repeat(3000), 'z'.repeat(4001), ...Array.from({ length: 30 }, (_, i) => 'n' + i)])
+    await settled()
+    expect(ask.mock.calls.map(([lines]) => lines.length)).toEqual([1, 20, 11])
+    ask.mockClear()
+    translator.want(Array.from({ length: 100 }, (_, i) => 'm' + i)); await settled()
+    expect(ask.mock.calls.flatMap(([lines]) => lines)).toEqual(Array.from({ length: 60 }, (_, i) => 'm' + (i + 40)))
+  })
+
+  it('tries once more after a failure and then waits for the user', async () => {
+    const ask = vi.fn(async (lines: string[]) => { if (ask.mock.calls.length < 4) throw new Error('Limit reached'); return { translations: lines } })
+    const translator = createTranslator(ask, vi.fn())
+    translator.want(['a']); await settled(); translator.want(['b']); await settled()
+    expect([ask.mock.calls.length, translator.problem()]).toEqual([1, undefined])
+    await pass(2000); expect([ask.mock.calls.length, (translator.problem() as Error).message]).toEqual([2, 'Limit reached'])
+    translator.want(['c']); await pass(60_000); expect(ask).toHaveBeenCalledTimes(2)
+    translator.again(); await pass(2000)
+    expect([translator.problem(), translator.of('a'), translator.of('c')]).toEqual([undefined, 'a', 'c'])
+  })
+
+  it('takes no late answer after it was closed, and asks for nothing', async () => {
+    let answer = (_: { translations: string[] }) => {}
+    const changed = vi.fn(), ask = vi.fn((_lines: string[], _signal: AbortSignal) => new Promise<{ translations: string[] }>(resolve => { answer = resolve }))
+    const translator = createTranslator(ask, changed)
+    translator.want(['a']); translator.want(['b']); translator.close()
+    expect(ask.mock.calls[0]![1].aborted).toBe(true)
+    changed.mockClear(); answer({ translations: ['A'] }); translator.want(['c']); await pass(60_000)
+    expect([ask.mock.calls.length, translator.of('a'), changed.mock.calls.length]).toEqual([1, undefined, 0])
+  })
+})

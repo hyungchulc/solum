@@ -1,3 +1,4 @@
+import { CAPTION_LANGUAGES } from "../captions/captions.js";
 import type { OneDb } from "../db/oneDb.js";
 import { LANGUAGES } from "../languages.js";
 import { zoneOffset } from "../scheduler/cron.js";
@@ -11,10 +12,11 @@ import { told } from "../texts.js";
 export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
   general: {
     launchAtLogin: false, defaultLandingView: "Home", globalShortcut: "CommandOrControl+Shift+Space",
-    quickCaptureShortcut: "CommandOrControl+Shift+C", meetingShortcut: "CommandOrControl+Shift+M", language: "system", noticePopups: true,
+    quickCaptureShortcut: "CommandOrControl+Shift+C", meetingShortcut: "CommandOrControl+Shift+M", captionsShortcut: "CommandOrControl+Shift+L", language: "system", noticePopups: true,
   },
   appearance: {
     theme: "system", accent: "blue", density: "comfortable", sidebarDefaultOpen: true, inspectorDefaultOpen: true, reducedMotion: false,
+    captionSize: 28, captionColor: "white", captionBackdrop: 75, captionLines: 2, captionX: 50, captionY: 90, captionSpoken: "", captionTarget: "",
   },
   models: {
     // Messages and notes leave this computer only once the user picks a model or turns Auto on.
@@ -63,6 +65,9 @@ const CHOICES: Record<string, readonly string[]> = {
   "appearance.theme": ["light", "dark", "system"],
   "appearance.accent": ["blue", "purple", "pink", "orange", "green", "graphite"],
   "appearance.density": ["compact", "comfortable", "spacious"],
+  "appearance.captionColor": ["white", "yellow", "black"],
+  "appearance.captionSpoken": ["", ...CAPTION_LANGUAGES],
+  "appearance.captionTarget": ["", ...CAPTION_LANGUAGES],
   "models.routingMode": ["auto", "manual"],
   "memory.retrievalMode": ["hybrid", "keyword", "vector", "hierarchy"],
   "models.openaiAuthMode": ["codex-cli", "chatgpt-oauth"],
@@ -75,11 +80,17 @@ const SHORTCUTS = {
   "general.globalShortcut": { name: "globalShortcut", taken: "This is the shortcut of the timeline. Choose another one." },
   "general.quickCaptureShortcut": { name: "quickCaptureShortcut", taken: "This is the shortcut of quick capture. Choose another one." },
   "general.meetingShortcut": { name: "meetingShortcut", taken: "This is the shortcut of recording a meeting. Choose another one." },
+  "general.captionsShortcut": { name: "captionsShortcut", taken: "This is the shortcut of the captions. Choose another one." },
 } as const;
 
 /** Inclusive. All are whole numbers except the budget. */
 export const SETTING_RANGES: Record<string, readonly [min: number, max: number]> = {
   "models.monthlyBudgetUsd": [0, 1_000_000],
+  "appearance.captionSize": [12, 96],
+  "appearance.captionBackdrop": [0, 100],
+  "appearance.captionLines": [1, 6],
+  "appearance.captionX": [0, 100],
+  "appearance.captionY": [0, 100],
   /** Of each model. 0 takes the limit away. */
   "models.tokenLimits": [0, 1_000_000_000_000],
   "memory.defaultSearchLimit": [1, 1000],

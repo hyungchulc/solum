@@ -1,0 +1,121 @@
+import { watchWorkspace } from './api'
+
+/** The speech recognition of the browser engine. TypeScript knows only its events, and not in every version. */
+interface Recognition {
+  lang: string; continuous: boolean; interimResults: boolean; processLocally?: boolean
+  onstart: (() => void) | null; onend: (() => void) | null
+  onresult: ((event: { resultIndex: number; results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal: boolean }> }) => void) | null
+  onerror: ((event: { error: string }) => void) | null
+  start: () => void; abort: () => void
+}
+export interface RecognitionEngine {
+  new(): Recognition
+  /** Only newer engines have it, and only they can be told to keep the sound here. */
+  available?: (options: { langs: string[]; processLocally: boolean }) => Promise<string>
+}
+const engineOf = (): RecognitionEngine | undefined => {
+  const { SpeechRecognition, webkitSpeechRecognition } = window as unknown as Record<string, RecognitionEngine | undefined>
+  return SpeechRecognition ?? webkitSpeechRecognition
+}
+
+const PROBLEMS = [
+  'This app cannot recognize speech here.', 'Solum may not use the microphone or the speech recognition. Allow it in the settings of your computer, and try again.', 'No microphone was found.',
+  'This language cannot be recognized here.', 'The speech recognition stopped working. Try again later.', 'Another workspace was opened, so nobody listens any more.',
+] as const
+/** One of the texts above, for the user to read in their language. */
+export type SpeechProblem = typeof PROBLEMS[number]
+
+export interface HeardLine { id: number; text: string; at: number }
+export interface SpeechState {
+  step: 'off' | 'starting' | 'listening'
+  /** The newest ones, and only in the memory of this window. */
+  lines: HeardLine[]
+  /** What is being said right now, which can still change. */
+  interim: string
+  /** False when the engine may send the sound to its maker. */
+  local: boolean
+  problem?: SpeechProblem
+}
+const OFF: SpeechState = { step: 'off', lines: [], interim: '', local: true }
+const MOST_LINES = 200, MOST_CHARACTERS = 1000
+/** An engine ends by itself after a silence. When it ends sooner than this without having heard anything, that counts as a failure. */
+const WORKED_MS = 3000, FAILURES = 6
+
+/** The one that listens in this window. It is bound to the workspace in which it began, and what was heard goes away with that. */
+export function createSpeech(engine: () => RecognitionEngine | undefined = engineOf) {
+  let state = OFF, run: { stop: () => void } | undefined, last = 0
+  const listeners = new Set<() => void>()
+  const set = (next: Partial<SpeechState>) => { state = { ...state, ...next }; listeners.forEach(listener => listener()) }
+
+  /** Whatever comes from the engine after this is dropped. */
+  const stop = (problem?: SpeechProblem) => {
+    run?.stop()
+    run = undefined
+    if (state.step !== 'off' || problem) set({ step: 'off', interim: '', problem })
+  }
+
+  return {
+    get: () => state,
+    watch: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
+    supported: () => engine() !== undefined,
+    /** Whether the engine can do this language without sending the sound anywhere. */
+    async staysHere(language: string): Promise<boolean> {
+      try { return await engine()?.available?.({ langs: [language], processLocally: true }) === 'available' } catch { return false }
+    },
+    /** With `local`, the engine is told to keep the sound on this computer, and refuses when it cannot. */
+    start(workspace: string, language: string, local: boolean) {
+      if (run) return
+      const Engine = engine()
+      if (!Engine) { set({ problem: 'This app cannot recognize speech here.' }); return }
+      let current: Recognition | undefined, timer: ReturnType<typeof setTimeout> | undefined, failures = 0
+      const unwatch = watchWorkspace(key => { if (run === mine && key !== workspace) { stop('Another workspace was opened, so nobody listens any more.'); set({ lines: [] }) } })
+      const letGo = () => {
+        if (!current) return
+        current.onstart = current.onend = current.onresult = current.onerror = null
+        try { current.abort() } catch { /* It had ended by itself. */ }
+        current = undefined
+      }
+      const mine = run = { stop: () => { clearTimeout(timer); unwatch(); letGo() } }
+
+      const listen = () => {
+        const recognition = current = new Engine()
+        const began = Date.now()
+        let heard = false
+        Object.assign(recognition, { lang: language, continuous: true, interimResults: true, ...(local && { processLocally: true }) })
+        recognition.onstart = () => set({ step: 'listening' })
+        recognition.onresult = ({ resultIndex, results }) => {
+          heard = true; failures = 0
+          const done: HeardLine[] = []
+          let interim = ''
+          for (let i = resultIndex; i < results.length; i++) {
+            const text = results[i]![0]!.transcript.replace(/\s+/g, ' ').trim()
+            if (!results[i]!.isFinal) interim += (interim && ' ') + text
+            // A long one becomes several lines, so that none is too long to show or to translate.
+            else for (let from = 0; from < text.length; from += MOST_CHARACTERS) done.push({ id: ++last, text: text.slice(from, from + MOST_CHARACTERS), at: Date.now() })
+          }
+          set({ step: 'listening', interim: interim.slice(-MOST_CHARACTERS), ...(done.length && { lines: [...state.lines, ...done].slice(-MOST_LINES) }) })
+        }
+        recognition.onerror = ({ error }) => {
+          if (error === 'not-allowed' || error === 'service-not-allowed') stop('Solum may not use the microphone or the speech recognition. Allow it in the settings of your computer, and try again.')
+          else if (error === 'audio-capture') stop('No microphone was found.')
+          else if (error === 'language-not-supported') stop('This language cannot be recognized here.')
+        }
+        recognition.onend = () => {
+          letGo()
+          if (heard || Date.now() - began >= WORKED_MS) failures = 0
+          else if (++failures === FAILURES) { stop('The speech recognition stopped working. Try again later.'); return }
+          set({ interim: '' })
+          timer = setTimeout(listen, 250 * 2 ** failures)
+        }
+        try { recognition.start() } catch { stop('The speech recognition stopped working. Try again later.') }
+      }
+      set({ step: 'starting', interim: '', problem: undefined, local })
+      listen()
+    },
+    stop: () => stop(),
+    /** Also forgets what was heard. */
+    clear() { stop(); state = OFF; set({}) },
+  }
+}
+
+export const speech = createSpeech()
