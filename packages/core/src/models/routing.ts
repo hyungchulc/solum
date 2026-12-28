@@ -4,7 +4,7 @@ import type { ModelProviderInfo, TaskCategory } from "../types.js";
 import { Harness } from "./harness.js";
 import { AUTO_MODEL, generateAssistantReply, isDashboardRequest, LOCAL_MODEL, type AssistantReply, type AssistantRequest } from "./modelRouter.js";
 import { canAsk, detectAvailableModels, ModelError, type CallOptions } from "./providers.js";
-import { UsageLog, type ModelCall } from "./usage.js";
+import { budgetStatus, UsageLog, type ModelCall } from "./usage.js";
 
 /** How long Auto leaves a model alone after it said that its limit is used up. */
 const LIMIT_PAUSE_MS = 15 * 60_000;
@@ -49,8 +49,7 @@ function candidates(db: OneDb, task: ModelTask, onDevice: boolean, models: Model
   const settings = getSettings(db).models;
   const order = resolveModels(settings.providerPriority, models);
   const chosen = resolveModels([settings.taskOverrides[onDevice ? "local_private" : task]].filter(Boolean), models);
-  const budget = settings.monthlyBudgetUsd;
-  const spent = usage.totals(new Date(now.getFullYear(), now.getMonth(), 1)).reduce((sum, total) => sum + (total.costUsd ?? 0), 0);
+  const budget = budgetStatus(db, now);
 
   // Models on this computer are usually small, so harder work goes to the others first.
   const later = task === "coding" || task === "analysis" ? order.filter((id) => isOnDevice(id, models)) : [];
@@ -61,7 +60,7 @@ function candidates(db: OneDb, task: ModelTask, onDevice: boolean, models: Model
     const last = usage.lastOutcome(id);
     const reason = onDevice && !isOnDevice(id, models) ? "It does not run on this computer."
       : !models.some((model) => model.id === id && model.available) ? "It is not available."
-      : budget > 0 && spent >= budget && !isOnDevice(id, models) ? `This month's budget of $${budget} is used up.`
+      : budget.usedUp && !isOnDevice(id, models) ? `This month's budget of $${budget.limitUsd} is used up.`
       : settings.autoFallbackOnRateLimit && last?.status === "limit" && now.getTime() - Date.parse(last.at) < LIMIT_PAUSE_MS ? "Its limit was used up a moment ago."
       : undefined;
     if (reason) skipped.push({ model: id, reason });

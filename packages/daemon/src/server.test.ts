@@ -52,7 +52,7 @@ describe("server basics", () => {
     expect(Object.keys(data).sort()).toEqual([
       "activeMemorySystem", "agentServices", "audit", "channels", "dashboards", "evaluatedDashboards",
       "exclusionRules", "grokBotMcpConfig", "jobs", "memoryProposals", "memoryStatuses", "models", "nextRuns",
-      "overlaps", "records", "repriseStatus", "runs", "settings", "workspaceDir",
+      "overlaps", "records", "repriseStatus", "runs", "schedulerTimeZone", "settings", "workspaceDir",
     ]);
     expect(data.records.length).toBeGreaterThan(0);
     expect(data.evaluatedDashboards).toHaveLength(data.dashboards.length);
@@ -269,6 +269,8 @@ describe("scheduler", () => {
     const evaluation = await ok("POST", "/api/scheduler/retrieval_eval/run");
     expect(evaluation.run).toMatchObject({ status: "ok", metrics: { hit5Pct: 100 } });
 
+    expect((await ok("GET", "/api/scheduler/retrieval_eval/runs")).runs).toMatchObject([{ jobId: "retrieval_eval", metrics: { top1Pct: expect.any(Number) } }]);
+    expect((await call("GET", "/api/scheduler/missing/runs")).status).toBe(404);
     expect((await ok("POST", "/api/scheduler/brief/toggle", { enabled: false })).job.enabled).toBe(false);
     expect((await call("POST", "/api/scheduler/brief/run")).status).toBe(409);
     expect((await call("POST", "/api/scheduler/missing/run")).status).toBe(404);
@@ -620,7 +622,9 @@ describe("models", () => {
       routing: { task: "quick_lookup", skipped: [{ model: "not-installed", reason: "It is not available." }] },
     });
     expect((await call("POST", "/api/chat", { message: "Hi", modelId: "not-installed" })).status).toBe(502);
-    const { totals, calls } = await ok("GET", "/api/usage?days=7");
+    const { totals, calls, daily, budget } = await ok("GET", "/api/usage?days=7");
+    expect(daily).toEqual([{ date: expect.stringMatching(/^\d{4}-\d\d-\d\d$/), ...totals[0] }]);
+    expect(budget).toMatchObject({ limitUsd: 0, spentUsd: 0, warning: false, usedUp: false });
     expect(totals).toMatchObject([{ model: "not-installed", calls: 1, failures: 1 }]);
     expect(calls).toMatchObject([{ status: "error", reason: "Chosen by you." }]);
   });

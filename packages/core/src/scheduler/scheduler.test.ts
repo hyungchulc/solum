@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { MemoryHub } from "../memory/memoryHub.js";
+import { resetSettings, updateSettings } from "../settings/settings.js";
 import type { MemoryLayer, SchedulerJob } from "../types.js";
 import { SchedulerEngine, startScheduler } from "./scheduler.js";
 
@@ -310,6 +311,76 @@ describe("runDue", () => {
     }
     expect(await ran(at(12, 9))).not.toContain("brief");
     expect(await ran(at(13, 8))).toContain("brief");
+  });
+
+  describe("when the user changes the scheduler's settings", () => {
+    const minutes = (count: number) => new Date(Date.now() + count * 60_000);
+    let other: OneDb;
+
+    // One job for every minute, which is an hour behind. The settings are changed by another process.
+    beforeEach(async () => {
+      other = new OneDb({ workspaceDir: dir });
+      for (const id of ["nightly_maintenance", "retrieval_eval", "answer_eval"]) await engine.toggleJob(id, false);
+      await engine.upsertJob({ ...(await engine.getJob("brief"))!, schedule: "* * * * *" });
+      db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ?").run(minutes(-60).toISOString());
+    });
+
+    afterEach(() => other.close());
+
+    it("runs nothing by itself during a pause, and catches nothing up when nobody checked meanwhile", async () => {
+      updateSettings(other, { scheduler: { enabled: false } });
+      expect(await engine.nextRuns()).toEqual({});
+      expect(await ran(minutes(5))).toEqual([]);
+      expect((await engine.runJobNow("brief", hub)).status).toBe("ok");
+      db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ?").run(minutes(-60).toISOString());
+      updateSettings(other, { scheduler: { enabled: true } });
+      expect(await ran(new Date())).toEqual([]);
+      expect(await ran(minutes(2))).toEqual(["brief"]);
+    });
+
+    it.each([
+      ["another zone", () => updateSettings(other, { scheduler: { timeZone: "Asia/Kathmandu" } })],
+      ["a reset", () => {
+        updateSettings(other, { scheduler: { timeZone: "Asia/Kathmandu" } });
+        db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ?").run(minutes(-60).toISOString());
+        resetSettings(other, "scheduler");
+      }],
+    ])("catches nothing up after %s, and keeps the first time that comes after it", async (_, change) => {
+      change();
+      expect(await ran(new Date())).toEqual([]);
+      // The first check since the change, after the next time has passed.
+      expect(await ran(minutes(2))).toEqual(["brief"]);
+    });
+
+    it("leaves the cursors alone when other settings change, or nothing does", async () => {
+      updateSettings(other, { scheduler: { timeZone: "Asia/Seoul" } });
+      db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ?").run(minutes(-60).toISOString());
+      // Also the first time that a value is stored which was the default all along.
+      updateSettings(other, { scheduler: { enabled: true, timeZone: "Asia/Seoul" }, appearance: { theme: "dark" } });
+      expect(await ran(new Date())).toEqual(["brief"]);
+    });
+
+    it("starts no further job when it is paused while one runs", async () => {
+      await engine.registerJob(job({ type: "brief", schedule: "* * * * *" }));
+      db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ?").run(minutes(-60).toISOString());
+      const status = hub.status.bind(hub);
+      vi.spyOn(hub, "status").mockImplementation(() => {
+        updateSettings(other, { scheduler: { enabled: false } });
+        return status();
+      });
+      expect(await ran(minutes(1))).toEqual(["brief"]);
+    });
+  });
+
+  it("runs by the user's time zone", async () => {
+    updateSettings(db, { scheduler: { timeZone: "Asia/Seoul" } });
+    const utc = (day: number, hour: number) => new Date(Date.UTC(2030, 0, day, hour));
+    db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ?").run(utc(10, 12).toISOString());
+    expect((await engine.nextRuns(utc(10, 12))).nightly_maintenance).toBe(utc(10, 17).toISOString());
+    expect(await ran(utc(10, 16))).toEqual([]);
+    expect(await ran(utc(10, 17))).toEqual(["nightly_maintenance"]);
+    expect(await ran(utc(10, 17))).toEqual([]);
+    for (const timeZone of ["Mars/Base", "Seoul?"]) expect(() => updateSettings(db, { scheduler: { timeZone } })).toThrow("time zone");
   });
 
   it("goes on with the next job after one fails", async () => {

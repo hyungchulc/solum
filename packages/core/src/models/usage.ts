@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { OneDb } from "../db/oneDb.js";
+import { getSettings } from "../settings/settings.js";
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS model_usage (
@@ -51,8 +52,10 @@ export interface ModelUsageTotal {
   /** How many of the calls are estimates, and how many are missing from the tokens and the cost. */
   estimatedCalls: number;
   unknownCalls: number;
-  /** The sum of reported costs. Missing when no call reported one. */
+  /** The sum of reported costs, which can be 0. Missing when no call reported one. */
   costUsd?: number;
+  /** Calls whose cost nobody reported, so the sum is not complete. Calls to a model on this computer are among them. */
+  callsWithoutCost: number;
 }
 
 type Row = Record<string, unknown>;
@@ -98,16 +101,27 @@ export class UsageLog {
     }));
   }
 
-  totals(since: Date): ModelUsageTotal[] {
+  /** From `since` up to and including `until`. */
+  totals(since: Date, until = new Date()): ModelUsageTotal[] {
+    return this.sum("model", "calls DESC, model", since, until).map(({ day: _, ...total }) => total);
+  }
+
+  /** The same for each local day, oldest first. Days without a call are left out. */
+  daily(since: Date, until = new Date()): (ModelUsageTotal & { date: string })[] {
+    return this.sum("day, model", "day, calls DESC, model", since, until).map(({ day, ...total }) => ({ date: day, ...total }));
+  }
+
+  private sum(group: string, order: string, since: Date, until: Date) {
     return this.db.sqlite
       .prepare(
-        `SELECT model, COUNT(*) calls, SUM(status IN ('error', 'limit')) failures, SUM(input_tokens) input, SUM(cached_input_tokens) cached,
+        `SELECT model, date(at, 'localtime') day, COUNT(*) calls, SUM(status IN ('error', 'limit')) failures, SUM(input_tokens) input, SUM(cached_input_tokens) cached,
            SUM(output_tokens) output, SUM(usage_source = 'estimated') estimated, SUM(usage_source = 'unknown') unknown,
-           SUM(cost_usd) cost
-         FROM model_usage WHERE at >= ? GROUP BY model ORDER BY calls DESC, model`,
+           SUM(cost_usd) cost, SUM(cost_usd IS NULL) without_cost
+         FROM model_usage WHERE at >= ? AND at <= ? GROUP BY ${group} ORDER BY ${order}`,
       )
-      .all(since.toISOString())
+      .all(since.toISOString(), until.toISOString())
       .map((row: Row) => ({
+        day: row.day as string,
         model: row.model as string,
         calls: row.calls as number,
         failures: row.failures as number,
@@ -117,6 +131,7 @@ export class UsageLog {
         estimatedCalls: row.estimated as number,
         unknownCalls: row.unknown as number,
         ...cost(row.cost),
+        callsWithoutCost: row.without_cost as number,
       }));
   }
 
@@ -126,4 +141,39 @@ export class UsageLog {
       .prepare("SELECT at, status FROM model_usage WHERE model = ? AND status IN ('ok', 'limit') ORDER BY rowid DESC LIMIT 1").get(model);
     return row && { at: row.at as string, status: row.status as ModelCall["status"] };
   }
+}
+
+export interface BudgetStatus {
+  /** 0 means that there is no limit. */
+  limitUsd: number;
+  /** What providers reported since `since`. */
+  spentUsd: number;
+  /** Calls since then whose cost nobody reported, so `spentUsd` is not complete. */
+  callsWithoutCost: number;
+  since: string;
+  resetsAt: string;
+  /** The user's warning mark is reached. */
+  warning: boolean;
+  usedUp: boolean;
+}
+
+/** The budget runs from the user's reset day to the next one. A month that is too short resets on its last day. */
+export function budgetStatus(db: OneDb, now = new Date()): BudgetStatus {
+  const { models, usage } = getSettings(db);
+  const reset = (month: number) => {
+    const lastDay = new Date(now.getFullYear(), month + 1, 0).getDate();
+    return new Date(now.getFullYear(), month, Math.min(usage.resetDayOfMonth, lastDay));
+  };
+  const month = now.getMonth() - (now < reset(now.getMonth()) ? 1 : 0);
+  const since = reset(month);
+  // Calls after `now`, such as from before the clock was set back, belong to no budget yet.
+  const totals = new UsageLog(db).totals(since, now);
+  const spentUsd = totals.reduce((sum, { costUsd = 0 }) => sum + costUsd, 0);
+  const limitUsd = models.monthlyBudgetUsd;
+  return {
+    limitUsd, spentUsd, callsWithoutCost: totals.reduce((sum, total) => sum + total.callsWithoutCost, 0),
+    since: since.toISOString(), resetsAt: reset(month + 1).toISOString(),
+    warning: limitUsd > 0 && spentUsd >= (limitUsd * usage.quotaWarningThresholdPct) / 100,
+    usedUp: limitUsd > 0 && spentUsd >= limitUsd,
+  };
 }

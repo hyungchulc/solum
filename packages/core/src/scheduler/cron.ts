@@ -1,7 +1,8 @@
-/** A five-field cron schedule: minute, hour, day of month, month, day of week. Times are in the machine's zone. */
+/** A five-field cron schedule: minute, hour, day of month, month, day of week. */
 interface Cron {
   minutes: number[];
   hours: number[];
+  /** Takes the day as midnight in UTC. */
   matchesDay(date: Date): boolean;
 }
 
@@ -14,6 +15,7 @@ const FIELDS = [
 ];
 // Covers "0 0 29 2 *", including the eight years without a leap day around a year such as 2100.
 const SEARCH_DAYS = 366 * 9;
+const DAY = 86_400_000;
 
 function parseField(text: string, { name, min, max }: (typeof FIELDS)[number]): Set<number> {
   const values = new Set<number>();
@@ -45,35 +47,55 @@ export function parseCron(schedule: string): Cron {
     minutes: [...minutes],
     hours: [...hours],
     matchesDay(date) {
-      const day = days.has(date.getDate());
-      const weekday = weekdays.has(date.getDay());
-      return months.has(date.getMonth() + 1) && (either ? day || weekday : day && weekday);
+      const day = days.has(date.getUTCDate());
+      const weekday = weekdays.has(date.getUTCDay());
+      return months.has(date.getUTCMonth() + 1) && (either ? day || weekday : day && weekday);
     },
   };
 }
 
-/**
- * Times on the day `offset` days from `now`. A time skipped by a clock change moves past the gap, so a 2:30 job still
- * runs that night. A time that occurs twice counts once.
- */
-function slotsOn({ minutes, hours, matchesDay }: Cron, now: Date, offset: number): number[] {
-  const at = (hour: number, minute: number) =>
-    new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset, hour, minute);
-  return matchesDay(at(12, 0)) ? hours.flatMap((hour) => minutes.map((minute) => at(hour, minute).getTime())) : [];
+/** How far a zone is ahead of UTC at a moment, in milliseconds. */
+type Offset = (time: number) => number;
+
+const machineOffset: Offset = (time) => -new Date(time).getTimezoneOffset() * 60_000;
+
+/** Throws for a zone that this computer does not know. */
+export function zoneOffset(timeZone: string): Offset {
+  const format = new Intl.DateTimeFormat("en-US", {
+    timeZone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric",
+  });
+  return (time) => {
+    const part = Object.fromEntries(format.formatToParts(time).map(({ type, value }) => [type, Number(value)]));
+    const there = Date.UTC(part.year!, part.month! - 1, part.day!, part.hour!, part.minute!, part.second!);
+    return there - Math.floor(time / 1000) * 1000;
+  };
 }
 
-function search(schedule: string, now: Date, step: 1 | -1): Date | null {
-  const cron = parseCron(schedule);
+/** `local` is a date and time in the zone, written as if it were UTC. */
+function toMoment(local: number, offset: Offset): number {
+  const before = offset(local - DAY);
+  const possible = [before, offset(local + DAY)].filter((ahead) => offset(local - ahead) === ahead).map((ahead) => local - ahead);
+  // A time that occurs twice counts once. One skipped by a clock change moves past the gap, so a 2:30 job still runs that night.
+  return possible.length ? Math.min(...possible) : local - before;
+}
+
+function search(schedule: string, now: Date, step: 1 | -1, timeZone: string): Date | null {
+  const { hours, minutes, matchesDay } = parseCron(schedule);
+  const offset = timeZone ? zoneOffset(timeZone) : machineOffset;
   const time = now.getTime();
+  const today = Math.floor((time + offset(time)) / DAY) * DAY;
   for (let days = 0; days <= SEARCH_DAYS; days++) {
-    const slots = slotsOn(cron, now, days * step).filter((slot) => (step === 1 ? slot > time : slot <= time));
+    const day = today + days * step * DAY;
+    if (!matchesDay(new Date(day))) continue;
+    const slots = hours.flatMap((hour) => minutes.map((minute) => toMoment(day + hour * 3_600_000 + minute * 60_000, offset)))
+      .filter((slot) => (step === 1 ? slot > time : slot <= time));
     if (slots.length) return new Date(step === 1 ? Math.min(...slots) : Math.max(...slots));
   }
   return null;
 }
 
-/** The latest scheduled time at or before `now`, or null for a date that never comes, such as February 30. */
-export const previousSlot = (schedule: string, now: Date) => search(schedule, now, -1);
+/** The latest scheduled time at or before `now`, or null for a date that never comes, such as February 30. No zone means the machine's. */
+export const previousSlot = (schedule: string, now: Date, timeZone = "") => search(schedule, now, -1, timeZone);
 
 /** The first scheduled time after `now`. */
-export const nextSlot = (schedule: string, now: Date) => search(schedule, now, 1);
+export const nextSlot = (schedule: string, now: Date, timeZone = "") => search(schedule, now, 1, timeZone);

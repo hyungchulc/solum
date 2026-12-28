@@ -4,10 +4,10 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import {
-  answerChat, assertExecutionAllowed, AUTO_MODEL, detectAvailableModels, embedOnDevice, evaluateExecutionGate,
-  generateGrokBotMcpConfig, getDefaultAgentServices, getDefaultChannelAdapters, getSettings, Harness, isPluginKind,
-  MemoryHub, migrateRepriseExport, ModelError, moveOldSettings, OneDb, readManifest, RecordSearch,
-  RepriseCaptureController, resetSettings, resolveModels, SchedulerEngine, SETTINGS_SECTIONS,
+  answerChat, assertExecutionAllowed, AUTO_MODEL, budgetStatus, detectAvailableModels, embedOnDevice,
+  evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices, getDefaultChannelAdapters, getSettings,
+  Harness, isPluginKind, MemoryHub, migrateRepriseExport, ModelError, moveOldSettings, OneDb, readManifest,
+  RecordSearch, RepriseCaptureController, resetSettings, resolveModels, SchedulerEngine, SETTINGS_SECTIONS,
   settingsToExclusionRules, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, updateSettings, UsageLog,
   validateSettingsPatch, VectorIndex, type ExclusionRules, type ExecutionGateRequest, type MemorySystemKind,
   type ModelProviderInfo, type ProtectedActionType, type SettingsPatch, type SolumSettings, type UpdateRecordInput,
@@ -207,7 +207,8 @@ const memoryStatus = async ({ memoryHub, vectors }: SolumContext) => ({
   }),
 });
 
-const schedulerStatus = async ({ scheduler }: SolumContext) => ({
+const schedulerStatus = async ({ db, scheduler }: SolumContext) => ({
+  schedulerTimeZone: getSettings(db).scheduler.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone,
   jobs: await scheduler.listJobs(),
   nextRuns: await scheduler.nextRuns(),
   runs: await scheduler.listRuns(50),
@@ -234,7 +235,13 @@ const USAGE_DAYS = 30;
 function usage({ ctx, query }: RouteCall) {
   const log = new UsageLog(ctx.db);
   const days = optCount(query, "days") || USAGE_DAYS;
-  return { days, totals: log.totals(new Date(Date.now() - days * 86_400_000)), calls: log.list(optCount(query, "limit") ?? 50) };
+  const today = new Date();
+  // Today and the days before it, from midnight, so that totals and days add up.
+  const since = new Date(today.getFullYear(), today.getMonth(), today.getDate() - days + 1);
+  return {
+    days, totals: log.totals(since, today), daily: log.daily(since, today), budget: budgetStatus(ctx.db, today),
+    calls: log.list(optCount(query, "limit") ?? 50),
+  };
 }
 
 function harnessState({ ctx }: RouteCall) {
@@ -650,6 +657,10 @@ const ROUTES: Route[] = [
   route("POST", "/api/memory/commit", commitMemory),
   route("POST", "/api/memory/reject", rejectMemory),
   route("GET", "/api/scheduler", ({ ctx }) => schedulerStatus(ctx)),
+  route("GET", "/api/scheduler/:id/runs", async ({ ctx, params, query }) => {
+    found(await ctx.scheduler.getJob(params[0]!), "Job");
+    return { runs: await ctx.scheduler.listRuns(optCount(query, "limit") ?? 100, params[0]!) };
+  }),
   route("POST", "/api/scheduler/:id/toggle", toggleJob),
   route("POST", "/api/scheduler/:id/run", runJob),
   route("GET", "/api/usage", usage),

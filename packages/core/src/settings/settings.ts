@@ -1,4 +1,5 @@
 import type { OneDb } from "../db/oneDb.js";
+import { zoneOffset } from "../scheduler/cron.js";
 import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
 import type { ExclusionRules, SettingsPatch, SettingsSection, SolumSettings } from "../types.js";
 
@@ -27,7 +28,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     mcpServerEnabled: true, mcpHttpEnabled: true, repriseCaptureEnabled: false, captureIntervalSec: 10,
     tailscaleBridgeEnabled: false, enabledChannels: [],
   },
-  scheduler: { enabled: true, singleOwnerEnforcement: true, nightlyMaintenanceHour: 3, runRetrievalEval: true, runAnswerEval: true },
+  scheduler: { enabled: true, timeZone: "", singleOwnerEnforcement: true, nightlyMaintenanceHour: 3, runRetrievalEval: true, runAnswerEval: true },
   privacy: {
     gateStrictness: "strict", flagSuspiciousDirectives: true, auditAllDecisions: true,
     excludeApps: DEFAULT_EXCLUSION_RULES.excludeApps,
@@ -49,10 +50,10 @@ export const STAGED_SETTINGS: ReadonlySet<string> = new Set([
   "models.openaiAuthMode", "models.reasoningEffort",
   "memory.autoIndexCaptures", "memory.requireApprovalForUpperLayers", "memory.timelineWindowDays",
   "connections.mcpServerEnabled", "connections.mcpHttpEnabled", "connections.tailscaleBridgeEnabled", "connections.enabledChannels",
-  "scheduler.enabled", "scheduler.singleOwnerEnforcement", "scheduler.nightlyMaintenanceHour", "scheduler.runRetrievalEval",
+  "scheduler.singleOwnerEnforcement", "scheduler.nightlyMaintenanceHour", "scheduler.runRetrievalEval",
   "scheduler.runAnswerEval",
   "privacy.gateStrictness", "privacy.flagSuspiciousDirectives", "privacy.auditAllDecisions",
-  "usage.trackUsage", "usage.showCompactIndicator", "usage.showEstimatedBadges", "usage.quotaWarningThresholdPct", "usage.resetDayOfMonth",
+  "usage.trackUsage", "usage.showCompactIndicator", "usage.showEstimatedBadges",
   "advanced.daemonPort", "advanced.logLevel", "advanced.dataRetentionDays", "advanced.developerMode",
 ]);
 
@@ -112,6 +113,13 @@ function parse(path: string, value: unknown, fallback: unknown): unknown {
     if (allowed && !allowed.includes(value)) throw new TypeError(`${path} must be one of: ${allowed.join(", ")}.`);
     if (path === "memory.activeSystem" && !/^(memory-forest|llm-wiki|custom:[a-z0-9-]+)$/.test(value)) {
       throw new TypeError(`${path} must be memory-forest, llm-wiki or custom: and the id of a memory plugin.`);
+    }
+    if (path === "scheduler.timeZone" && value.trim()) {
+      try {
+        zoneOffset(value.trim());
+      } catch {
+        throw new TypeError(`${path} must be a time zone such as Asia/Seoul, or empty for this computer's.`);
+      }
     }
     // An empty text is only an answer where the default is empty too.
     if (fallback && !value.trim()) throw new TypeError(`${path} must not be empty.`);
