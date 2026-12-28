@@ -7,6 +7,7 @@ export * from "./db/storage.js";
 export * from "./settings/settings.js";
 export * from "./reprise/repriseMigration.js";
 export * from "./reprise/repriseCapture.js";
+export * from "./reprise/nativeCaptureWriter.js";
 export * from "./memory/memoryForest.js";
 export * from "./memory/plugin.js";
 export * from "./memory/retrieval.js";

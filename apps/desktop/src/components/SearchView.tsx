@@ -34,6 +34,10 @@ export function SearchView({data,refresh,visible,defaultModel}:ViewProps & {visi
   useEffect(()=>{ if (visible) void loadSearches() },[visible,loadSearches])
   useEffect(()=>()=>request.current?.abort(),[])
 
+  const model = data.models.find(item=>item.id===(picked||defaultModel))
+  // Whatever is said to stay here is also asked for that way, so solumd refuses if the model has moved elsewhere since.
+  const staysHere = onDevice || model?.id==='solum-local' || model?.kind==='local'
+
   async function find(kind:'search'|'ask') {
     const text = query.trim()
     if (!text) return
@@ -41,14 +45,18 @@ export function SearchView({data,refresh,visible,defaultModel}:ViewProps & {visi
     const controller = request.current = new AbortController()
     setBusy(kind); setFailure('')
     try {
-      const answer = kind==='ask' ? await api.ask(text,{modelId:picked||undefined,onDevice,filters:chosen(filters)},controller.signal) : undefined
+      const answer = kind==='ask' ? await api.ask(text,{...(picked?{modelId:picked}:{announcedDefault:defaultModel}),onDevice:staysHere,filters:chosen(filters)},controller.signal) : undefined
       const hits = answer?.sources ?? (await api.searchRecords(text,chosen(filters),controller.signal)).hits
       if (request.current===controller) setResult({query:text,hits,answer})
       await loadSearches()
       // Asking is counted as usage.
       if (answer) await refresh()
     } catch (e) {
-      if (request.current===controller && !controller.signal.aborted) setFailure(errorMessage(e))
+      if (request.current===controller && !controller.signal.aborted) {
+        setFailure(errorMessage(e))
+        // It can be about the models or the default, which this screen then shows wrongly.
+        if (kind==='ask') void refresh()
+      }
     } finally {
       if (request.current===controller) setBusy('')
     }
@@ -65,9 +73,8 @@ export function SearchView({data,refresh,visible,defaultModel}:ViewProps & {visi
   }
   const forget = (key?:string) => run('forget',async()=>{ await api.forgetSearches(key); await loadSearches() })
 
-  const model = data.models.find(item=>item.id===(picked||defaultModel))
   const destination = model?.id==='solum-local' ? t('Solum Local only finds records. Choose another model for a written answer.')
-    : onDevice || model?.kind==='local' ? t('Your question and the text that is found stay on this computer.')
+    : staysHere ? t('Your question and the text that is found stay on this computer.')
     : t('To answer, {model} gets your question and the text of the records that are found.',{model:model?.id==='auto'?t('the model that Auto picks'):model?.name??(picked||defaultModel)})
   const list = (hits:RecordSearchHit[],answer?:RecordAnswer) => <ol className="search-hits">{hits.map((hit,i)=>{
     const record = data.records.find(item=>item.id===hit.recordId)

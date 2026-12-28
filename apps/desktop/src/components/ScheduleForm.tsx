@@ -24,8 +24,7 @@ export function ScheduleForm({job,timeZone,busy,error,save,close}:{
         {['1','2','3','4','5','6','0'].map(value=><option key={value} value={value}>{weekdayName(locale,value)}</option>)}
       </select></label>}
       {timed && <label>{t('Time')}<input className="field" type="time" required value={choice.time} onChange={e=>setChoice({...choice,time:e.target.value})}/></label>}
-      {every==='hour' && <label>{t('Minute')}<input className="field" type="number" required min={0} max={59} value={Number(choice.time.slice(3))}
-        onChange={e=>setChoice({...choice,time:'09:'+e.target.value.padStart(2,'0').slice(-2)})}/></label>}
+      {every==='hour' && <label>{t('Minute')}<input className="field" type="number" required min={0} max={59} step={1} value={choice.minute} onChange={e=>setChoice({...choice,minute:e.target.value})}/></label>}
       {every==='custom' && <label>{t('Cron schedule')}<input className="field font-mono" required value={choice.cron} onChange={e=>setChoice({...choice,cron:e.target.value})}/></label>}
       <p className="muted">{every==='change' ? t('Runs after the memory in use has changed, at most once every 15 minutes.')
         : every==='custom' ? t('Minute, hour, day of month, month and day of week, in {zone}.',{zone:timeZone}) : t('In the time zone {zone}.',{zone:timeZone})}</p>
