@@ -166,6 +166,17 @@ describe("Telegram", () => {
     expect(asked).toEqual(["A question"]);
   });
 
+  it("answers what is written in the second in which the chat was connected", async () => {
+    for (const ms of [0, 500, 999]) {
+      now = Math.floor(now / 1000) * 1000 + 5000 + ms;
+      await connect();
+      telegram.write(`At ${ms}`);
+      await check();
+      channels.disconnect("telegram");
+    }
+    expect(asked).toEqual(["At 0", "At 500", "At 999"]);
+  });
+
   it("does not ask from an old place after a long time, when Solum stopped right after an answer", async () => {
     await connect();
     telegram.write("Before");

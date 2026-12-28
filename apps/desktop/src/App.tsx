@@ -79,6 +79,7 @@ export default function App() {
   const captureNow = useRef(0)
   const [timeline,setTimeline] = useState(false)
   const [captions,setCaptions] = useState(false)
+  const [answer,setAnswer] = useState(0)
   const [meeting,setMeeting] = useState<string>()
   /** The name of the meeting that was just recorded. It is only offered, because the user may be writing something by now. */
   const [kept,setKept] = useState('')
@@ -163,6 +164,13 @@ export default function App() {
       if (captionKeys && !isImeEvent(event) && matchesShortcut(event,captionKeys,isApplePlatform())) {
         event.preventDefault()
         if (!event.repeat) setCaptions(open=>!open)
+        return
+      }
+      const answerKeys = settingsRef.current?.general.answerShortcut
+      if (answerKeys && !isImeEvent(event) && matchesShortcut(event,answerKeys,isApplePlatform())) {
+        event.preventDefault()
+        // It opens the captions first, because there one chooses who hears what.
+        if (!event.repeat) { setCaptions(true);setAnswer(count=>count+1) }
         return
       }
       const paletteMode = paletteShortcut(event)
@@ -414,7 +422,8 @@ export default function App() {
         if ((problem as {status?:number}).status===409) void refresh()
         if (!captureNow.current) setCommandError(t('What you wrote in quick capture is not saved. It is still there. {reason}',{reason:errorMessage(problem)}))
       }}/>}
-    {captions && <Captions key={'captions '+data.workspaceKey} data={data} defaultModel={defaultModel} save={saveAppearance} close={()=>setCaptions(false)}/>}
+    {captions && <Captions key={'captions '+data.workspaceKey} data={data} defaultModel={defaultModel} asked={answer} save={saveAppearance}
+      savePause={ms=>void here.updateSettings({general:{answerPauseMs:ms}}).then(({settings})=>applySettings(settings)).catch(failure=>setCommandError(errorMessage(failure)))} close={()=>setCaptions(false)}/>}
     {timeline && <Timeline key={'timeline '+data.workspaceKey} shortcut={data.settings.general.globalShortcut} close={()=>showTimeline(false)} openRecord={id=>{
       showTimeline(false);setCommandError('')
       void paletteActions.openRecord(id).catch(failure=>setCommandError(errorMessage(failure)))

@@ -6,13 +6,13 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import {
   applyRestore, assertNoExchange, cancelRestore, CONNECTED_DIRS_KEY, createBackup, listBackups, PLUGIN_DIRS_KEY, prepareRestore, restoreStatus, verifyBackup,
-  answerChat, answerFromRecords, captureWindow, linesAround, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
+  answerChat, answerFromRecords, CAPTION_LIMITS, captureWindow, CONTEXT_LINES, linesAround, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   checkSignIn, Conversations,
   detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, isDay, isPluginKind, LOCAL_MODEL, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, moveOldSettings, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
-  summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
+  summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type ChatRequest, type EarlierMessage, type ExclusionRules,
   type ExecutionGateRequest,
   type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type SettingsPatch, type SolumSettings, type SolumText,
@@ -1032,8 +1032,15 @@ function askRecords({ ctx, body, signal }: RouteCall) {
 }
 
 /** With the model that the app named, so there is no default that could be another one by now. */
+/** Refused when it is too much instead of being cut, because a part of it can miss the word that the user has excluded. */
+function captionLines(body: Input) {
+  const before = optStrings(body, "before") ?? [], after = optString(body, "after");
+  if (before.length > CONTEXT_LINES || [...before, after ?? ""].join("").length > CAPTION_LIMITS.characters) throw new InputError("before and after are too long.");
+  return { lines: optStrings(body, "lines") ?? [], before, after };
+}
+
 function translateLines({ ctx, body, signal }: RouteCall) {
-  return translateCaptions(ctx.db, { lines: optStrings(body, "lines") ?? [], to: reqString(body, "to"), modelId: reqString(body, "modelId"), onDevice: optBoolean(body, "onDevice") }, { signal });
+  return translateCaptions(ctx.db, { ...captionLines(body), to: reqString(body, "to"), modelId: reqString(body, "modelId"), onDevice: optBoolean(body, "onDevice") }, { signal });
 }
 
 /** Of exactly the name and the text that the user sees, by the model that the app named. */
@@ -1072,6 +1079,9 @@ const ROUTES: Route[] = [
   route("DELETE", "/api/records/:id", deleteRecord),
   route("POST", "/api/records/:id/summary", summarize),
   route("POST", "/api/captions/translate", translateLines),
+  route("POST", "/api/captions/answer", async ({ ctx, body, signal }) => ({
+    help: await answerTurn(ctx.db, { ...captionLines(body), modelId: reqString(body, "modelId"), onDevice: optBoolean(body, "onDevice") }, { signal }),
+  })),
   route("GET", "/api/records/:id/history", recordHistory),
   route("POST", "/api/records/:id/revert", revertRecord),
   route("GET", "/api/trash", ({ ctx, query }) => new RecordTrash(ctx.db).list({

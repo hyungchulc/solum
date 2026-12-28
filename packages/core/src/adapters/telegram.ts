@@ -134,7 +134,7 @@ export class Telegram implements ChannelConnector {
         // Telegram counts messages in each chat of each bot.
         id: `${bot}:${chatId}:${message.message_id}`, sender: chatId, text: message.text.trim(),
         // It cuts the time to seconds. The end of the second keeps what was sent right after the chat was connected.
-        sentAt: message.date * 1000 + 999,
+        sentAt: (message.date + 1) * 1000,
       })),
     };
   }

@@ -2,11 +2,12 @@ import { useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore,
 import { CircleStop, GripVertical, Languages, LoaderCircle, Mic, SlidersHorizontal, X } from 'lucide-react'
 import { CAPTION_LANGUAGES } from '../../../../packages/core/src/captions/captions'
 import type { Bootstrap, SolumSettings } from '../api'
-import { createTranslator, nowPlaying, type Translator } from '../captions'
-import { useI18n, type MessageKey } from '../i18n'
+import { createTranslator, nowPlaying, type SaidLine, type Translator } from '../captions'
+import { formatNumber, useI18n, type MessageKey } from '../i18n'
 import { speech } from '../speech'
 import { useApi } from '../workspace'
 import { ModelPicker, OnDeviceSwitch } from './ModelPicker'
+import { AnswerButton, TurnAnswers, useTurnHelp } from './TurnHelp'
 import { errorMessage } from './ui'
 
 type Look = SolumSettings['appearance']
@@ -20,14 +21,17 @@ const clamp = (value: number) => Math.round(Math.max(0, Math.min(100, value)))
  * What is said, over the page. It listens and translates only after a press here, and only for as long as it is open: neither is
  * saved, so opening it again starts nothing. Only how it looks and the languages are settings.
  */
-export function Captions({ data, defaultModel, save, close }: {
-  data: Bootstrap; defaultModel: string; save: (patch: Partial<Look>) => Promise<void>; close: () => void
+export function Captions({ data, defaultModel, asked, save, savePause, close }: {
+  data: Bootstrap; defaultModel: string
+  /** Goes up when the user asks for an answer with the shortcut. */
+  asked: number
+  save: (patch: Partial<Look>) => Promise<void>; savePause: (ms: number) => void; close: () => void
 }) {
   const { t, locale } = useI18n()
   const api = useApi()
   const heard = useSyncExternalStore(speech.watch, speech.get), playing = useSyncExternalStore(nowPlaying.watch, nowPlaying.get)
   const [look, setLook] = useState(data.settings.appearance), saving = useRef(0)
-  const [options, setOptions] = useState(false)
+  const [options, setOptions] = useState(true)
   const [able, setAble] = useState<{ language: string; local: boolean }>(), [elsewhere, setElsewhere] = useState(false)
   const [picked, setPicked] = useState(''), [onDevice, setOnDevice] = useState(true)
   const [session, setSession] = useState<{ translator: Translator; source: string; terms: string }>()
@@ -41,11 +45,14 @@ export function Captions({ data, defaultModel, save, close }: {
   const model = data.models.find(({ id }) => id === modelId), stays = onDevice || model?.kind === 'local'
   /** What the page says about a translation. When any of it changes, also from another window, it is not what the user allowed. */
   const terms = JSON.stringify([to, modelId, stays])
-  // What the user allowed is over with the end of what it was for. A recording can pause.
-  const source = playing ? 'recording ' + playing.key : heard.step !== 'off' ? 'microphone ' + heard.session : ''
+  const text = useMemo(() => JSON.stringify(playing?.lines), [playing?.lines])
+  // What the user allowed is over with the end of what it was for, and when somebody edits it. A recording can pause.
+  const source = playing ? 'recording ' + playing.key + ' ' + text : heard.step !== 'off' ? 'microphone ' + heard.session : ''
   const translator = session && session.terms === terms && (session.source === source || !source && session.source.startsWith('recording ')) ? session.translator : undefined
   useEffect(() => { if (!translator) setSession(undefined) }, [translator])
   useEffect(() => () => translator?.close(), [translator])
+  // It can be edited during the pause, so nothing of it that waits is sent before it is played again.
+  useEffect(() => { if (!playing && session?.source.startsWith('recording ')) translator?.rest() }, [playing, session, translator])
   // It would go on in the language from before.
   useEffect(() => { if (heard.step !== 'off' && heard.language !== spoken) speech.stop() }, [heard.step, heard.language, spoken])
   // The next time is another question, also after a failure or in another language.
@@ -64,17 +71,19 @@ export function Captions({ data, defaultModel, save, close }: {
   }
 
   // What is played goes first, because the user has just started it.
-  const lines = playing ? playing.lines.slice(Math.max(0, playing.index + 1 - look.captionLines), playing.index + 1)
-    : heard.lines.slice(-look.captionLines).map(({ text }) => text)
-  const next = playing?.lines.slice(playing.index + 1, playing.index + 1 + AHEAD)
-  const wanted = JSON.stringify([...lines, ...next ?? []])
-  useEffect(() => { translator?.want(JSON.parse(wanted) as string[]) }, [translator, wanted])
+  const said = useMemo((): readonly SaidLine[] => playing ? playing.lines.map((text, id) => ({ id, text })) : heard.lines, [playing?.lines, heard.lines])
+  const end = playing ? playing.index + 1 : said.length, start = Math.max(0, end - look.captionLines), lines = said.slice(start, end)
+  const ahead = playing ? end + AHEAD : end
+  useEffect(() => { translator?.want(said.slice(start, ahead), said) }, [translator, said, start, ahead])
   // Of this language and no other.
   const local = able?.language === spoken ? able.local : undefined
   const interim = playing ? '' : heard.interim, listening = heard.step !== 'off'
 
   const stopTranslating = () => setSession(undefined)
-  const translate = () => setSession({ source, terms, translator: createTranslator((texts, signal) => api.translateCaptions({ lines: texts, to, modelId, onDevice: stays }, signal), redraw) })
+  const help = useTurnHelp({ heard, modelId, onDevice: stays, pauseMs: data.settings.general.answerPauseMs })
+  const answered = useRef(asked)
+  useEffect(() => { if (answered.current !== asked) { answered.current = asked; help.ask() } })
+  const translate = () => setSession({ source, terms, translator: createTranslator((ask, signal) => api.translateCaptions({ ...ask, to, modelId, onDevice: stays }, signal), redraw) })
   const problem = translator?.problem()
 
   /** The box is always inside of the window, because its place is a part of the room that is left around it. */
@@ -106,17 +115,19 @@ export function Captions({ data, defaultModel, save, close }: {
         {translator && <> · {t('Translated to {language}', { language: names(to) })}{translator.busy() && <LoaderCircle className="animate-spin inline-block" size={12}/>}</>}</span>
       {listening && <button className="btn" onClick={speech.stop}><CircleStop/>{t('Stop listening')}</button>}
       {translator && <button className="btn" onClick={stopTranslating}><CircleStop/>{t('Stop translating')}</button>}
+      <AnswerButton help={help}/>
       <button className="icon" aria-label={t('Options')} title={t('Options')} aria-expanded={options} onClick={() => setOptions(value => !value)}><SlidersHorizontal/></button>
       <button className="icon" aria-label={t('Close')} title={t('Close')} onClick={close}><X/></button>
     </div>
     <div className="captions-lines" data-color={look.captionColor} style={{ fontSize: look.captionSize, ['--captions-backdrop' as string]: `${look.captionBackdrop}%` }}>
       {!lines.length && !interim && <p>{t(listening ? 'Say something.' : 'What is said appears here.')}</p>}
-      {lines.map((line, index) => { const other = translator?.of(line); return <p key={index}>{other ?? line}{other !== undefined && other !== line && <small>{line}</small>}</p> })}
+      {lines.map(line => { const other = translator?.of(line); return <p key={line.id}>{other ?? line.text}{other ? other !== line.text && <small>{line.text}</small> : other === null && <small>{t('Not sent, because of your excluded words')}</small>}</p> })}
       {interim && <p className="captions-interim">{interim}</p>}
     </div>
+    <TurnAnswers help={help} models={data.models}/>
     {heard.problem && <p role="alert">{t(heard.problem)}</p>}
     {problem !== undefined && <p role="alert">{errorMessage(problem)} <button className="btn" onClick={() => translator!.again()}>{t('Try again')}</button></p>}
-    {(!listening || !translator || options) && <div className="captions-options">
+    {options && <div className="captions-options">
       {!listening && !playing && (speech.supported() ? <fieldset><legend>{t('Microphone')}</legend>
           {choice('captionSpoken', 'Spoken language', [['', t('Same as the app')], ...languages])}
           {local ? <p className="muted">{t('The speech is recognized on this computer.')}</p>
@@ -124,24 +135,32 @@ export function Captions({ data, defaultModel, save, close }: {
               {t('Send the sound away for this. The speech recognition of this app may send it to its maker, such as Apple or Google.')}</label>}
           <button className="btn primary" disabled={local === undefined || !local && !elsewhere} onClick={() => { setElsewhere(false); speech.start(data.workspaceKey, spoken, local === true) }}><Mic/>{t('Listen')}</button>
         </fieldset> : <p className="muted">{t('This app cannot recognize speech here.')} {t('Captions also follow the recording of a meeting that has a transcript.')}</p>)}
-      {!translator && <fieldset><legend>{t('Translation')}</legend>
+      <fieldset><legend>{t('Model')}</legend>
+        <ModelPicker models={data.models} label={t('Model for translations and answers')} picked={picked} defaultModel={defaultModel} disabled={false} onChange={setPicked}/>
+        <OnDeviceSwitch checked={onDevice} disabled={false} onChange={setOnDevice}/>
+        <p className="muted">{stays ? t('Only a model on this computer gets what is said.')
+          : modelId === 'auto' ? t('Auto gives every caption while it translates, and what was said last for every answer, to the models that it picks. That can be many requests, and more than one model can get them.')
+          : t('{model} gets every caption while it translates, and what was said last for every answer. That can be many requests.', { model: model?.name ?? modelId })}</p>
+        {!stays && <p className="muted">{t('Lines with words that you have excluded in the privacy settings are not sent, and neither is the line after them. A word that was misheard is not found.')}</p>}
+      </fieldset>
+      <fieldset><legend>{t('Translation')}</legend>
         {choice('captionTarget', 'Translate to', [['', t('Off')], ...languages])}
-        {to && <>
-          <ModelPicker models={data.models} label={t('Model for translations')} picked={picked} defaultModel={defaultModel} disabled={false} onChange={setPicked}/>
-          <OnDeviceSwitch checked={onDevice} disabled={false} onChange={setOnDevice}/>
-          <p className="muted">{stays ? t('Only a model on this computer gets the captions.')
-            : modelId === 'auto' ? t('Auto gives every caption to the models that it picks while this is on. That can be many requests, and more than one model can get them.')
-            : t('{model} gets every caption while this is on. That can be many requests.', { model: model?.name ?? modelId })}</p>
-          {!source && <p className="muted">{t('Listen, or play the recording of a meeting. Then it can be translated.')}</p>}
-          <button className="btn" disabled={!source} onClick={translate}><Languages/>{t('Translate')}</button>
-        </>}
-      </fieldset>}
-      {options && <fieldset><legend>{t('Look')}</legend>
+        {to && !source && <p className="muted">{t('Listen, or play the recording of a meeting. Then it can be translated.')}</p>}
+        {to && !translator && <button className="btn" disabled={!source} onClick={translate}><Languages/>{t('Translate')}</button>}
+      </fieldset>
+      <fieldset><legend>{t('Answers')}</legend>
+        <label className="flex items-start gap-2"><input type="checkbox" checked={help.byItself} disabled={!listening} onChange={event => help.setByItself(event.target.checked)}/>{t('Look for an answer after every pause')}</label>
+        <label className="captions-choice">{t('Length of a pause')}
+          <select className="field" value={data.settings.general.answerPauseMs} onChange={event => savePause(Number(event.target.value))}>
+            {[...new Set([1000, 2500, 4000, 6000, 10_000, data.settings.general.answerPauseMs])].sort((a, b) => a - b).map(ms => <option key={ms} value={ms}>{t('{count} seconds', { count: formatNumber(locale, ms / 1000) })}</option>)}</select></label>
+        <p className="muted">{t('It gets only what was said since the last answer. Answers go away when nobody listens any more.')}</p>
+      </fieldset>
+      <fieldset><legend>{t('Look')}</legend>
         {choice('captionSize', 'Text size', SIZES.map(size => [size, String(size)] as const))}
         {choice('captionColor', 'Text color', COLORS.map(([value, text]) => [value, t(text)] as const))}
         {choice('captionBackdrop', 'Background', BACKDROPS.map(part => [part, part + '%'] as const))}
         {choice('captionLines', 'Lines', [1, 2, 3, 4, 5, 6].map(count => [count, String(count)] as const))}
-      </fieldset>}
+      </fieldset>
     </div>}
   </section>
 }

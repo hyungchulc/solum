@@ -268,10 +268,16 @@ describe("records, uploads and dashboards", () => {
   });
 
   it("translates captions only with a model that was named", async () => {
-    const ask = async (body: object) => { const { status, data } = await call("POST", "/api/captions/translate", { lines: ["Hello"], to: "ko-KR", ...body }); return [status, data.error]; };
-    expect((await ask({}))[0]).toBe(400);
-    expect(await ask({ modelId: "solum-local" })).toEqual([502, "Solum Local cannot translate. Choose another model."]);
-    expect((await ask({ modelId: "claude", lines: [] }))[0]).toBe(400);
+    const translate = async (body: object) => { const { status, data } = await call("POST", "/api/captions/translate", { lines: ["Hello"], to: "ko-KR", ...body }); return [status, data.error]; };
+    expect((await translate({}))[0]).toBe(400);
+    expect(await translate({ modelId: "solum-local" })).toEqual([502, "Solum Local cannot translate. Choose another model."]);
+    expect((await translate({ modelId: "claude", lines: [] }))[0]).toBe(400);
+    const help = async (more: object) => { const { status, data } = await call("POST", "/api/captions/answer", { lines: ["Hello?"], ...more }); return [status, data.error]; };
+    expect((await help({}))[0]).toBe(400);
+    expect(await help({ modelId: "solum-local" })).toEqual([502, "Solum Local cannot answer this. Choose another model."]);
+    expect(await help({ modelId: "claude", lines: ["482913"], before: ["Your verification", "code is"] })).toEqual([400, "What was said has words that you have excluded, so nothing was sent."]);
+    // Never cut, because the excluded word can be in the part that would be left out.
+    for (const ask of [help, translate]) for (const before of ["one", ["a", "b", "c"], ["x".repeat(4001)]]) expect((await ask({ modelId: "claude", before }))[0]).toBe(400);
   });
 
   it("keeps a recording as it is made, and plays it", async () => {

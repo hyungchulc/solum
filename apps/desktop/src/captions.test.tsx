@@ -10,25 +10,29 @@ import { speech, type SpeechState } from './speech'
 import { WorkspaceApi } from './workspace'
 
 const models = [{ id: 'auto', name: 'Auto', kind: 'builtin', available: true }, { id: 'claude', name: 'Claude', kind: 'cli', available: true }]
-const api = { translateCaptions: vi.fn(async ({ lines }: { lines: string[] }, _signal: AbortSignal) => ({ translations: lines.map(line => line.toUpperCase()), modelUsed: 'claude' })) }
-const save = vi.fn(async (_: Partial<SolumSettings['appearance']>) => {}), close = vi.fn()
+const api = { translateCaptions: vi.fn(async ({ lines }: { lines: string[]; before?: string[] }, _signal: AbortSignal) => ({ translations: lines.map((line): string | null => line.toUpperCase()), modelUsed: 'claude' })),
+  answerTurn: vi.fn(async ({ lines }: { lines: string[]; before?: string[] }, _signal: AbortSignal) => ({ help: { answer: 'About ' + lines.at(-1), modelUsed: 'claude', withheld: [] as number[], rules: [] as number[] } })) }
+const savePause = vi.fn(), save = vi.fn(async (_: Partial<SolumSettings['appearance']>) => {}), close = vi.fn()
 const start = vi.spyOn(speech, 'start'), clear = vi.spyOn(speech, 'clear'), here = vi.spyOn(speech, 'staysHere')
 let state: SpeechState, tell: () => void
 const hear = (next: Partial<SpeechState>) => act(() => { state = { ...state, ...next }; tell() })
 const show = async (look: Partial<SolumSettings['appearance']> = {}) => {
-  const view = (look: Partial<SolumSettings['appearance']>, defaultModel = 'claude') => {
+  const view = (look: Partial<SolumSettings['appearance']>, defaultModel = 'claude', asked = 0) => {
     const data = { workspaceKey: 'key', models, settings: { ...DEFAULT_SOLUM_SETTINGS, appearance: { ...DEFAULT_SOLUM_SETTINGS.appearance, ...look } } } as unknown as Bootstrap
-    return <WorkspaceApi value={api as unknown as Api}><Captions data={data} defaultModel={defaultModel} save={save} close={close}/></WorkspaceApi>
+    return <WorkspaceApi value={api as unknown as Api}><Captions data={data} defaultModel={defaultModel} asked={asked} save={save} savePause={savePause} close={close}/></WorkspaceApi>
   }
   const page = render(view(look))
   await act(async () => {})
   /** As after a refresh, when another window has changed the settings. */
-  return { ...page, settings: async (look: Partial<SolumSettings['appearance']>, defaultModel?: string) => { page.rerender(view(look, defaultModel)); await act(async () => {}) } }
+  return { ...page, settings: async (look: Partial<SolumSettings['appearance']>, defaultModel?: string) => { page.rerender(view(look, defaultModel)); await act(async () => {}) },
+    shortcut: (count: number) => page.rerender(view(look, undefined, count)) }
 }
 const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement
 const box = () => screen.getByRole('region', { name: 'Live captions' })
 const shown = () => [...box().querySelectorAll('.captions-lines p')].map(line => line.textContent)
 const said = (...texts: string[]) => texts.map((text, id) => ({ id, text, at: 0 }))
+/** What is left of it when the oldest lines are forgotten. */
+const later = (from: number, ...texts: string[]) => texts.map((text, index) => ({ id: from + index, text, at: 0 }))
 
 beforeEach(() => {
   act(() => initializeI18n().setPreference('en'))
@@ -55,15 +59,19 @@ it('translates only after a press, on this computer unless one chooses otherwise
   const page = await show({ captionTarget: 'ko-KR' })
   hear({ step: 'listening', lines: said('one', 'two', 'three'), interim: 'fo' })
   expect([shown(), api.translateCaptions.mock.calls.length]).toEqual([['two', 'three', 'fo'], 0])
-  screen.getByText('Only a model on this computer gets the captions.')
+  screen.getByText('Only a model on this computer gets what is said.')
   fireEvent.click(screen.getByRole('checkbox', { name: 'Only on this computer' }))
-  screen.getByText('Claude gets every caption while this is on. That can be many requests.')
+  screen.getByText(/^Claude gets every caption while it translates, and what was said last for every answer/)
   fireEvent.click(button('Translate'))
   await waitFor(() => expect(shown()).toEqual(['TWOtwo', 'THREEthree', 'fo']))
-  expect(api.translateCaptions.mock.calls[0]![0]).toEqual({ lines: ['two', 'three'], to: 'ko-KR', modelId: 'claude', onDevice: false })
-  hear({ lines: said('two', 'three', 'four'), interim: '' })
+  expect(api.translateCaptions.mock.calls[0]![0]).toEqual({ lines: ['two', 'three'], before: ['one'], to: 'ko-KR', modelId: 'claude', onDevice: false })
+  hear({ lines: later(1, 'two', 'three', 'four'), interim: '' })
   await waitFor(() => expect(shown()).toEqual(['THREEthree', 'FOURfour']))
   expect(api.translateCaptions.mock.calls.map(([{ lines }]) => lines)).toEqual([['two', 'three'], ['four']])
+  expect(api.translateCaptions.mock.calls[1]![0].before).toEqual(['two', 'three'])
+  api.translateCaptions.mockResolvedValueOnce({ translations: [null], modelUsed: 'claude' }); hear({ lines: later(2, 'three', 'four', 'the code') })
+  await waitFor(() => expect(shown()).toEqual(['FOURfour', 'the codeNot sent, because of your excluded words']))
+  hear({ lines: later(1, 'two', 'three', 'four') })
   // What was translated is not shown once that was stopped.
   fireEvent.click(button('Stop translating')); expect(shown()).toEqual(['three', 'four'])
   api.translateCaptions.mockImplementationOnce(() => new Promise(() => {}))
@@ -107,13 +115,94 @@ it('can be moved with the keys and the mouse, but never out of the window', asyn
 })
 
 it('changes its look', async () => {
-  await show(); fireEvent.click(button('Options'))
+  await show()
   fireEvent.change(screen.getByRole('combobox', { name: 'Text size' }), { target: { value: '42' } })
   fireEvent.change(screen.getByRole('combobox', { name: 'Text color' }), { target: { value: 'black' } })
   expect(save.mock.calls).toEqual([[{ captionSize: 42 }], [{ captionColor: 'black' }]])
   const lines = box().querySelector<HTMLElement>('.captions-lines')!
   expect([lines.style.fontSize, lines.dataset.color]).toEqual(['42px', 'black'])
   fireEvent.click(button('Close')); expect(close).toHaveBeenCalled()
+})
+
+it('answers what was said last when it is asked to, and does not send that again', async () => {
+  const page = await show()
+  expect(button('Answer').disabled).toBe(true)
+  hear({ step: 'listening', lines: said('Hello', 'When do we ship?') })
+  expect(api.answerTurn).not.toHaveBeenCalled()
+  fireEvent.click(button('Answer'))
+  const answers = within(await screen.findByRole('region', { name: 'Answers' }))
+  await answers.findByText('About When do we ship?')
+  expect(api.answerTurn.mock.calls[0]![0]).toEqual({ lines: ['Hello', 'When do we ship?'], before: [], modelId: 'claude', onDevice: true })
+  expect(button('Answer').disabled).toBe(true)
+  hear({ lines: said('Hello', 'When do we ship?', 'And who tests?') })
+  api.answerTurn.mockResolvedValueOnce({ help: { answer: 'Bob', modelUsed: 'claude', withheld: [0], rules: [] } })
+  // The shortcut asks once each time.
+  page.shortcut(1); page.shortcut(1)
+  await answers.findByText('Bob')
+  expect(api.answerTurn.mock.calls.slice(1).map(([ask]) => ask)).toEqual([{ lines: ['And who tests?'], before: ['Hello', 'When do we ship?'], modelId: 'claude', onDevice: true }])
+  answers.getByText('Lines that were not sent because of your excluded words: 1.'); answers.getByText('Earlier answers')
+})
+
+it('looks for answers by itself only while that is on, once for each pause', async () => {
+  await show(); vi.useFakeTimers()
+  try {
+    const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+    hear({ step: 'listening', lines: said('One?') }); await pass(60_000); expect(api.answerTurn).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Look for an answer after every pause' }))
+    await pass(2000); hear({ interim: 'and' }); await pass(60_000); expect(api.answerTurn).not.toHaveBeenCalled()
+    hear({ interim: '', lines: said('One?', 'and two?') }); await pass(2499); expect(api.answerTurn).not.toHaveBeenCalled()
+    await pass(1); expect(api.answerTurn.mock.calls.map(([{ lines }]) => lines)).toEqual([['One?', 'and two?']])
+    await pass(60_000); expect(api.answerTurn).toHaveBeenCalledTimes(1)
+    // A failure turns it off, because every try can cost something.
+    api.answerTurn.mockRejectedValueOnce(new Error('Limit'))
+    hear({ lines: said('One?', 'and two?', 'three?') }); await pass(2500)
+    expect([screen.getByRole('alert').textContent, (screen.getByRole('checkbox', { name: 'Look for an answer after every pause' }) as HTMLInputElement).checked]).toEqual(['Limit', false])
+    hear({ lines: said('One?', 'and two?', 'three?', 'four?') }); await pass(60_000); expect(api.answerTurn).toHaveBeenCalledTimes(2)
+  } finally { vi.useRealTimers() }
+})
+
+it('lets an answer go when somebody else would get it, when it is stopped and when it is closed', async () => {
+  const never = () => new Promise<never>(() => {}), signal = () => api.answerTurn.mock.calls.at(-1)![1]
+  const page = await show(); hear({ step: 'listening', lines: said('One?') })
+  api.answerTurn.mockImplementationOnce(never); fireEvent.click(button('Answer')); screen.getByText('Looking for an answer…')
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Only on this computer' }))
+  expect([signal().aborted, screen.queryByText('Looking for an answer…')]).toEqual([true, null])
+  api.answerTurn.mockImplementationOnce(never); fireEvent.click(button('Answer')); expect(signal().aborted).toBe(false)
+  fireEvent.click(button('Stop')); expect([signal().aborted, button('Answer').disabled]).toEqual([true, false])
+  // Stop also ends the answers that come by themselves.
+  const byItself = () => screen.getByRole('checkbox', { name: 'Look for an answer after every pause' }) as HTMLInputElement
+  fireEvent.click(byItself()); api.answerTurn.mockImplementationOnce(never); fireEvent.click(button('Answer')); fireEvent.click(button('Stop'))
+  expect([signal().aborted, byItself().checked]).toEqual([true, false])
+  api.answerTurn.mockImplementationOnce(never); fireEvent.click(button('Answer')); page.unmount(); expect(signal().aborted).toBe(true)
+})
+
+it('ends the answers with the session of the microphone', async () => {
+  await show(); const byItself = () => screen.getByRole('checkbox', { name: 'Look for an answer after every pause' }) as HTMLInputElement
+  expect(byItself().disabled).toBe(true)
+  hear({ step: 'listening', session: 1, lines: said('One?') }); fireEvent.click(byItself()); expect(byItself().checked).toBe(true)
+  let answer = (_: unknown) => {}
+  fireEvent.click(button('Answer')); await screen.findByText('About One?'); api.answerTurn.mockClear()
+  fireEvent.click(byItself()); fireEvent.click(byItself()); hear({ lines: said('One?', 'Two?') })
+  api.answerTurn.mockImplementationOnce(() => new Promise(resolve => { answer = resolve as typeof answer })); fireEvent.click(button('Answer'))
+  hear({ step: 'off', lines: [] }); await act(async () => answer({ help: { answer: 'LATE', modelUsed: 'claude', withheld: [], rules: [] } }))
+  expect([screen.queryByText('LATE'), screen.queryByRole('region', { name: 'Answers' })]).toEqual([null, null])
+  expect([api.answerTurn.mock.calls[0]![1].aborted, byItself().checked, button('Answer').disabled]).toEqual([true, false, true])
+  hear({ step: 'listening', session: 2, lines: said('One?') }); expect([byItself().checked, button('Answer').disabled]).toEqual([false, false])
+})
+
+it('asks for no answer by itself with a model that is another one by now', async () => {
+  const page = await show(); vi.useFakeTimers()
+  try {
+    hear({ step: 'listening', session: 1, lines: said('One?') })
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Look for an answer after every pause' }))
+    await page.settings({}, 'auto'); await act(() => vi.advanceTimersByTimeAsync(60_000))
+    expect(api.answerTurn).not.toHaveBeenCalled()
+  } finally { vi.useRealTimers() }
+})
+
+it('saves how long a pause is', async () => {
+  await show(); fireEvent.change(screen.getByRole('combobox', { name: 'Length of a pause' }), { target: { value: '4000' } })
+  expect(savePause).toHaveBeenCalledWith(4000)
 })
 
 it('needs another yes after every end, and in another language', async () => {
@@ -182,6 +271,43 @@ it('stops listening when another language is spoken now', async () => {
 it('says that Auto can give the captions to several models', async () => {
   await show({ captionTarget: 'ko-KR' }); hear({ step: 'listening', lines: said('one') })
   fireEvent.click(screen.getByRole('checkbox', { name: 'Only on this computer' }))
-  fireEvent.change(screen.getByRole('combobox', { name: 'Model for translations' }), { target: { value: 'auto' } })
+  fireEvent.change(screen.getByRole('combobox', { name: 'Model for translations and answers' }), { target: { value: 'auto' } })
   screen.getByText(/more than one model can get them/)
+})
+
+it('has the words before the first line on the screen looked at, also after a jump in a recording', async () => {
+  const lines = ['The verification', 'code is', '482913', 'ok', 'fine', 'bye', 'a', 'b', 'c', 'd', 'e']
+  await show({ captionTarget: 'ko-KR', captionLines: 1 })
+  hear({ step: 'listening', session: 1, lines: said(...lines.slice(0, 3)) })
+  fireEvent.click(button('Translate')); await act(async () => {})
+  expect(api.translateCaptions.mock.calls.map(([ask]) => ask)).toMatchObject([{ lines: ['482913'], before: ['The verification', 'code is'] }])
+  fireEvent.click(button('Stop translating')); api.translateCaptions.mockClear()
+  act(() => nowPlaying.set({ key: 'm', title: 'Weekly', lines, index: 9 }))
+  fireEvent.click(button('Translate')); await act(async () => {})
+  act(() => nowPlaying.set({ key: 'm', title: 'Weekly', lines, index: 2 })); await act(async () => {})
+  expect(api.translateCaptions.mock.calls.map(([ask]) => ask)).toMatchObject([
+    { lines: ['d', 'e'], before: ['b', 'c'] }, { lines: ['482913', 'ok', 'fine', 'bye', 'a', 'b', 'c'], before: ['The verification', 'code is'], after: 'd' }])
+})
+
+it('asks again before it translates a recording that was edited, and sends nothing that waited', async () => {
+  const release: (() => void)[] = []
+  const hold = () => api.translateCaptions.mockImplementationOnce(({ lines }) => new Promise(resolve => { release.push(() => resolve({ translations: lines, modelUsed: 'claude' })) }))
+  const play = async (lines: string[] | undefined, index: number) => { act(() => nowPlaying.set(lines && { key: 'm', title: 'Weekly', lines, index })); await act(async () => {}) }
+  const sent = () => api.translateCaptions.mock.calls.flatMap(([{ lines }]) => lines)
+  const first = ['one', 'two', ...Array.from({ length: 8 }, (_, i) => 'n' + i), 'the token', 'end'], edited = first.with(9, 'verification code')
+  await show({ captionTarget: 'ko-KR', captionLines: 1 })
+  await play(first, 0); hold(); fireEvent.click(button('Translate')); await act(async () => {})
+  // It waits behind the first request, with what was before it then.
+  await play(first, 10); await play(edited, 10)
+  await act(async () => release[0]!())
+  expect([sent().includes('the token'), button('Translate').disabled]).toEqual([false, false])
+  // The same when it is edited during a pause.
+  api.translateCaptions.mockClear(); hold(); await play(first, 0); fireEvent.click(button('Translate')); await act(async () => {})
+  await play(first, 10); await play(undefined, 0)
+  await act(async () => release[1]!())
+  expect(sent()).not.toContain('the token')
+  // Nothing was edited, so it goes on.
+  await play(first, 10)
+  expect([sent().includes('the token'), screen.queryByRole('button', { name: 'Translate' })]).toEqual([true, null])
+  await play(undefined, 0); await play(edited, 10); button('Translate')
 })
