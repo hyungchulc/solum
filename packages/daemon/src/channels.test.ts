@@ -169,6 +169,28 @@ describe("iMessage", () => {
     expect(mac.sent).toHaveLength(3);
   });
 
+  it("does not answer its own answers in a chat of the user with themselves", async () => {
+    await connect();
+    // As Messages does it there: each one is there twice, as sent and as received.
+    const both = (text: string) => { mac.write(text, { isFromMe: true }); mac.write(`${text} `); };
+    const push = mac.sent.push.bind(mac.sent);
+    mac.sent.push = (...items) => { for (const { message } of items) both(message); return push(...items); };
+    both("What is in my workspace?");
+    for (let i = 0; i < 4; i++) await check();
+    expect(mac.sent).toHaveLength(1);
+    // The same words written by the user are a message again, also after a restart. Only one copy comes back.
+    const restarted = await createSolumContext({ workspaceDir, port: 0 });
+    mac.write(mac.sent[0]!.message);
+    await restarted.channels.run(new AbortController().signal);
+    restarted.db.close();
+    expect(mac.sent).toHaveLength(2);
+    await check();
+    expect(mac.sent).toHaveLength(2);
+    // Nothing of an answer is kept but a digest.
+    expect(JSON.stringify(ctx.db.sqlite.prepare("SELECT * FROM channel_sent").all())).not.toContain(mac.sent[0]!.message.slice(0, 20));
+    expect((await channel()).problem).toBeUndefined();
+  });
+
   it("reads more than one page and goes on after a restart", async () => {
     await connect();
     for (let i = 0; i < 101; i++) mac.write("tapback", { associatedMessageGuid: "x" });

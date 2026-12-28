@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { OneDb } from "../db/oneDb.js";
 import { lockJob } from "../scheduler/jobLock.js";
 import { assertExecutionAllowed } from "../security/provenanceGate.js";
@@ -48,6 +48,8 @@ export type AnswerMessage = (message: { text: string; provenance: "message" }, s
 
 const TOO_OLD_MS = 24 * 60 * 60 * 1000;
 const KEPT_DAYS = 30;
+/** How much later than its sending an answer can come back in a chat of the user with themselves. */
+const ECHO_MS = 60_000;
 /** What is left for Solum of a message, without its name. Undefined when the message is for someone else. */
 export function calledText(text: string, names: string[]): string | undefined {
   if (!names.length) return text;
@@ -59,6 +61,7 @@ export function calledText(text: string, names: string[]): string | undefined {
   return ending === undefined ? undefined : rest.slice(ending.length).replace(/^[\s,.:;!?~-]+/, "");
 }
 
+const digest = ({ id }: Connection, text: string) => createHash("sha256").update(`${id}\n${text.normalize("NFC").replace(/\s+/g, " ").trim()}`).digest("hex");
 const normal = (address: string) => address.trim().toLowerCase();
 const sameChat = (a: string[], b: string[]) => a.length === b.length && a.every((address) => b.some((other) => normal(other) === normal(address)));
 
@@ -243,7 +246,7 @@ export class ChannelRuntime {
     for (const message of messages) {
       if (!this.isCurrent(id, connection)) return;
       const text = calledText(message.text, connection.names);
-      if (!text || message.sentAt <= since) continue;
+      if (!text || message.sentAt <= since || this.isOwn(id, connection, message)) continue;
       if (!connection.chat.people.some((address) => normal(address) === normal(message.sender))) continue;
       try {
         await this.reply(id, connection, connector, { ...message, text }, signal);
@@ -255,9 +258,20 @@ export class ChannelRuntime {
     }
     this.db.sqlite.prepare("UPDATE channel_connections SET cursor = ? WHERE channel = ? AND consent = ?").run(cursor, id, connection.consent);
     this.db.sqlite.prepare("DELETE FROM channel_messages WHERE received_at < ?").run(new Date(this.now() - KEPT_DAYS * 86_400_000).toISOString());
+    this.db.sqlite.prepare("DELETE FROM channel_sent WHERE began_at < ?").run(this.now() - TOO_OLD_MS);
     if (failed) throw failed;
     // A reply that failed stays on show until the next one works.
     if (messages.length || !this.lastReplyFailed(id)) this.problems.delete(id);
+  }
+
+  /** Solum's own answers, which would go on for ever: in a chat with oneself, everything that is sent comes back as received, once. */
+  private isOwn(id: ChannelId, connection: Connection, { id: messageId, text, sentAt }: ChannelMessage) {
+    if (this.db.sqlite.prepare("SELECT 1 FROM channel_messages WHERE channel = ? AND message_id = ?").get(id, messageId)) return false;
+    const sent = this.db.sqlite.prepare("SELECT id FROM channel_sent WHERE channel = ? AND digest = ? AND began_at - 1000 <= ? AND coalesce(ended_at, ?) + ? >= ? ORDER BY id LIMIT 1")
+      .get(id, digest(connection, text), sentAt, this.now(), ECHO_MS, sentAt);
+    if (!sent) return false;
+    this.db.sqlite.prepare("DELETE FROM channel_sent WHERE id = ?").run(sent.id!);
+    return true;
   }
 
   private state(id: ChannelId, message: ChannelMessage) {
@@ -326,8 +340,9 @@ export class ChannelRuntime {
           return;
         }
       }
+      const sent = this.db.sqlite.prepare("INSERT INTO channel_sent (channel, digest, began_at) VALUES (?, ?, ?)").run(id, digest(connection, part), this.now()).lastInsertRowid;
       try {
-        await connector.send(chat.id, part, signal);
+        await connector.send(chat.id, part, signal).finally(() => this.db.sqlite.prepare("UPDATE channel_sent SET ended_at = ? WHERE id = ?").run(this.now(), sent));
       } catch (error) {
         const refused = error instanceof ChannelError && error.refused;
         mark(refused && !index ? "failed" : "unsure");
