@@ -185,6 +185,8 @@ export interface MemoryAdapterStatus {
   currentRevision: string;
   /** Set when Solum only reads this memory, and something else maintains it. */
   readOnly?: boolean;
+  /** The folder the user connected, while it cannot be reached. `rootDir` is the built-in one until it is back. */
+  unavailableDir?: string;
 }
 
 export interface MemoryAdapter {

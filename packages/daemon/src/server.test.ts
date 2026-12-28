@@ -1,10 +1,10 @@
 import { DatabaseSync } from "node:sqlite";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { updateSettings } from "@solum/core";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { handleMcpRequest } from "./mcp.js";
 
@@ -416,6 +416,43 @@ describe("settings", () => {
     } finally {
       other.db.close();
       await rm(dirPath, { recursive: true, force: true });
+    }
+  });
+
+  it("writes nothing while the connected folder is away, and uses it again once it is back", async () => {
+    const parent = await mkdtemp(path.join(os.tmpdir(), "solum-drive-"));
+    const dirPath = path.join(parent, "wiki");
+    await mkdir(dirPath);
+    await ok("POST", "/api/memory/connect", { kind: "llm-wiki", dirPath });
+    await rename(dirPath, `${dirPath}-away`);
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const started = await createSolumContext({ workspaceDir, port: 0 });
+    try {
+      const page = { path: "topics/a.md", layer: "wiki", content: "# A" };
+      const propose = async () => (await handleMcpRequest(
+        { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "memory_propose_write", arguments: page } }, started, "stdio",
+      )) as { result: { isError: boolean; content: { text: string }[] } };
+      expect((await propose()).result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("cannot be reached") }] });
+      expect(started.unavailableDirs).toEqual({ "llm-wiki": dirPath });
+      expect(log).toHaveBeenCalledTimes(1);
+
+      await rename(`${dirPath}-away`, dirPath);
+      expect((await propose()).result.isError).toBe(false);
+      expect(started.memoryHub.rootDir).toBe(dirPath);
+      expect(started.unavailableDirs).toEqual({});
+      expect((await ok("GET", "/api/memory/status")).proposals).toHaveLength(1);
+
+      // The same while Solum is running.
+      await rename(dirPath, `${dirPath}-away`);
+      expect((await ok("GET", "/api/memory/status")).statuses[1]).toMatchObject({ kind: "llm-wiki", unavailableDir: dirPath });
+      expect((await call("POST", "/api/memory/propose", { ...page, path: "topics/b.md" })).status).toBe(409);
+      expect((await call("POST", "/api/scheduler/nightly_maintenance/run")).status).toBe(409);
+      await rename(`${dirPath}-away`, dirPath);
+      expect((await ok("GET", "/api/memory/status")).statuses[1]).toMatchObject({ rootDir: dirPath, pendingProposals: 1 });
+    } finally {
+      log.mockRestore();
+      started.db.close();
+      await rm(parent, { recursive: true, force: true });
     }
   });
 
