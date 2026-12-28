@@ -95,7 +95,7 @@ describe.each(systems)("$kind proposals", ({ kind, prefix }) => {
 
   it("queues a nightly proposal once across unrelated writes, and again when it went stale", async () => {
     await propose("05-daily/2030-01-02.md", "daily", { provenance: "user_direct", content: "# Day\n\n- Shipped docs\n" });
-    const scheduler = new SchedulerEngine(dir);
+    const scheduler = new SchedulerEngine(db);
     await scheduler.init();
     const nightly = async () => (await scheduler.runJobNow("nightly_maintenance", hub)).metrics;
     const pending = async () => (await hub.listProposals()).filter((p) => p.status === "pending");
