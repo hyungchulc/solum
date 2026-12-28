@@ -2,11 +2,12 @@ import type { OneDb } from "./db/oneDb.js";
 import type { MemoryHub } from "./memory/memoryHub.js";
 import { budgetStatus } from "./models/usage.js";
 import { getSettings } from "./settings/settings.js";
-import type { SchedulerJob, SchedulerRunRecord } from "./types.js";
+import type { MemorySystemKind, SchedulerJob, SchedulerRunRecord } from "./types.js";
 
-const SCHEMA = "CREATE TABLE IF NOT EXISTS notices_seen (id TEXT PRIMARY KEY, seen_at TEXT NOT NULL) WITHOUT ROWID;";
-/** A seen notice that is over is forgotten after this. Until then it cannot come back as new, such as while a memory folder is away. */
-const FORGET_AFTER_MS = 90 * 86_400_000;
+const SCHEMA = "CREATE TABLE IF NOT EXISTS notices_seen (id TEXT PRIMARY KEY, seen_at TEXT NOT NULL, last_there TEXT NOT NULL) WITHOUT ROWID;";
+const DAY_MS = 86_400_000;
+/** A seen notice is forgotten when it was not there for this long. Until then it cannot come back as new, such as while a memory folder is away. */
+const FORGET_AFTER_MS = 90 * DAY_MS;
 
 export type Notice = {
   /** The same for as long as it is about the same run, proposal or budget. */
@@ -16,9 +17,15 @@ export type Notice = {
 } & (
   | { kind: "job_failed"; job: Pick<SchedulerJob, "id" | "type" | "name">; summary: string }
   | { kind: "eval_low"; job: Pick<SchedulerJob, "id" | "type" | "name">; score: number; mark: number }
-  | { kind: "proposal"; title: string; author: string }
+  | { kind: "proposal"; system: MemorySystemKind; title: string; author: string }
   | { kind: "budget"; usedUp: boolean; spentUsd: number; limitUsd: number }
 );
+export interface NoticeList {
+  /** Newest first. */
+  notices: Notice[];
+  /** Memories that did not answer. Whether something waits in them is not known. */
+  unchecked: MemorySystemKind[];
+}
 type Fresh<T = Notice> = T extends unknown ? Omit<T, "seen"> : never;
 
 const SCORES: Partial<Record<SchedulerJob["type"], string>> = { retrieval_eval: "top1Pct", answer_eval: "groundedPct" };
@@ -33,21 +40,30 @@ export class Notices {
     db.sqlite.exec(SCHEMA);
   }
 
-  /** Newest first. */
-  async list(now = new Date()): Promise<Notice[]> {
-    const seen = new Set(this.db.sqlite.prepare("SELECT id FROM notices_seen").all().map((row) => row.id));
-    const all: Fresh[] = [...this.jobs(), ...await this.proposals(), ...this.budget(now)];
-    return all.map((notice) => ({ ...notice, seen: seen.has(notice.id) }) as Notice).sort((a, b) => b.at.localeCompare(a.at));
+  async list(now = new Date()): Promise<NoticeList> {
+    const { found, unchecked } = await this.proposals();
+    const all: Fresh[] = [...this.jobs(), ...found, ...this.budget(now)];
+    const seen = this.keepSeen(all.map(({ id }) => id), now);
+    return { notices: all.map((notice) => ({ ...notice, seen: seen.has(notice.id) }) as Notice).sort((a, b) => b.at.localeCompare(a.at)), unchecked };
+  }
+
+  /** The seen ones among these. Notes once a day that they are still there, and forgets those that have not been for long. */
+  private keepSeen(ids: string[], now: Date): Set<string> {
+    const { sqlite } = this.db;
+    const before = (ms: number) => new Date(now.getTime() - ms).toISOString();
+    sqlite.prepare("UPDATE notices_seen SET last_there = ? WHERE last_there < ? AND id IN (SELECT value FROM json_each(?))")
+      .run(now.toISOString(), before(DAY_MS), JSON.stringify(ids));
+    sqlite.prepare("DELETE FROM notices_seen WHERE last_there < ?").run(before(FORGET_AFTER_MS));
+    return new Set(sqlite.prepare("SELECT id FROM notices_seen").all().map((row) => row.id as string));
   }
 
   /** Ids that stand for nothing now are left out. */
   async markSeen(ids: readonly string[], now = new Date()): Promise<void> {
-    const current = (await this.list(now)).map(({ id }) => id);
+    const current = (await this.list(now)).notices.map(({ id }) => id);
+    const at = now.toISOString();
     this.db.transaction(() => {
-      const mark = this.db.sqlite.prepare("INSERT OR IGNORE INTO notices_seen (id, seen_at) VALUES (?, ?)");
-      for (const id of current) if (ids.includes(id)) mark.run(id, now.toISOString());
-      this.db.sqlite.prepare("DELETE FROM notices_seen WHERE seen_at < ? AND id NOT IN (SELECT value FROM json_each(?))")
-        .run(new Date(now.getTime() - FORGET_AFTER_MS).toISOString(), JSON.stringify(current));
+      const mark = this.db.sqlite.prepare("INSERT OR IGNORE INTO notices_seen (id, seen_at, last_there) VALUES (?, ?, ?)");
+      for (const id of current) if (ids.includes(id)) mark.run(id, at, at);
     });
   }
 
@@ -71,13 +87,21 @@ export class Notices {
     });
   }
 
-  private async proposals(): Promise<Fresh[]> {
-    // The hub would answer with its built-in folder, which is another memory. A plugin that fails says so in its own status.
-    if (this.hub.unavailableDir()) return [];
-    const proposals = await this.hub.listProposals().catch(() => []);
-    // The user knows of the ones that they wrote themselves.
-    return proposals.filter(({ status, provenance }) => status === "pending" && provenance !== "user_direct")
-      .map(({ id, system, path, authorModel, createdAt }) => ({ id: `proposal:${system}:${id}`, kind: "proposal", at: createdAt, title: path, author: authorModel }));
+  /** Of every memory, because one that the user has switched away from can still have pages that wait. */
+  private async proposals(): Promise<{ found: Fresh[]; unchecked: MemorySystemKind[] }> {
+    const found: Fresh[] = [], unchecked: MemorySystemKind[] = [];
+    for (const kind of this.hub.kinds) {
+      // While a connected folder is away, the hub answers with its built-in one, which is another memory.
+      const proposals = this.hub.unavailableDir(kind) ? null : await this.hub.getAdapter(kind).listProposals().catch(() => null);
+      if (!proposals) { unchecked.push(kind); continue; }
+      for (const { id, path, authorModel, createdAt, status, provenance } of proposals) {
+        // The user knows of the ones that they wrote themselves.
+        if (status === "pending" && provenance !== "user_direct") {
+          found.push({ id: `proposal:${kind}:${id}`, kind: "proposal", system: kind, at: createdAt, title: path, author: authorModel });
+        }
+      }
+    }
+    return { found, unchecked };
   }
 
   /** Once at the user's warning mark and once at the limit, in each budget period. Another limit is another budget. */

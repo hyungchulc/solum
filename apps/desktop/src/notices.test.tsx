@@ -7,7 +7,7 @@ import { initializeI18n } from './i18n'
 
 const at='2026-12-28T10:00:00Z', job={id:'nightly',type:'nightly_maintenance' as const,name:'Nightly'}
 const failed=(id:string,seen=false):Notice=>({id,at,seen,kind:'job_failed',job,summary:'Out of reach'})
-const proposal:Notice={id:'p',at,seen:false,kind:'proposal',title:'02-ltm/a.md',author:'claude'}
+const proposal:Notice={id:'p',at,seen:false,kind:'proposal',system:'llm-wiki',title:'02-ltm/a.md',author:'claude'}
 const go=vi.fn()
 const button=(name:string|RegExp)=>screen.getByRole('button',{name})
 const settle=()=>act(async()=>{ await Promise.resolve() })
@@ -16,14 +16,14 @@ afterEach(()=>{cleanup();vi.useRealTimers();vi.restoreAllMocks()})
 
 it('counts what is new behind the bell, and opens the view that it is about',async()=>{
   vi.spyOn(api,'notices').mockResolvedValue({notices:[
-    failed('a'),proposal,{id:'e',at,seen:true,kind:'eval_low',job:{...job,name:'Search'},score:41.5,mark:60},{id:'b',at,seen:false,kind:'budget',usedUp:true,spentUsd:10,limitUsd:10}]})
-  const see=vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[failed('a',true)]})
+    failed('a'),proposal,{id:'e',at,seen:true,kind:'eval_low',job:{...job,name:'Search'},score:41.5,mark:60},{id:'b',at,seen:false,kind:'budget',usedUp:true,spentUsd:10,limitUsd:10}],unchecked:[]})
+  const see=vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[failed('a',true)],unchecked:[]})
   render(<NoticeCenter fresh={1} popups go={go}/>); await settle()
   // What was there before the app opened does not pop up.
   expect(screen.getByRole('status').textContent).toBe('')
   fireEvent.click(button('Notices, 3 new'))
   const items=within(screen.getByRole('region',{name:'Notices'})).getAllByRole('listitem').map(item=>item.textContent)
-  expect(items).toEqual([expect.stringMatching(/^Nightly failedOut of reach/),expect.stringMatching(/^A memory page waits.*02-ltm\/a\.md, proposed by claude/),
+  expect(items).toEqual([expect.stringMatching(/^Nightly failedOut of reach/),expect.stringMatching(/^A memory page waits.*02-ltm\/a\.md in LLM Wiki, proposed by claude/),
     expect.stringMatching(/^Search scored 41\.5%That is below your mark of 60%/),expect.stringMatching(/budget is used up\$10\.00 of \$10\.00/)])
   fireEvent.click(button('Open Memory')); await settle()
   expect(go).toHaveBeenCalledExactlyOnceWith('Memory'); expect(see).toHaveBeenCalledExactlyOnceWith(['p'])
@@ -32,30 +32,41 @@ it('counts what is new behind the bell, and opens the view that it is about',asy
 })
 
 it('announces only what comes up while the app is open, once',async()=>{
-  const get=vi.spyOn(api,'notices').mockResolvedValue({notices:[failed('a')]})
-  const see=vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[failed('a',true),{...proposal,seen:true}]})
+  const get=vi.spyOn(api,'notices').mockResolvedValue({notices:[failed('a')],unchecked:[]})
+  const see=vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[failed('a',true),{...proposal,seen:true}],unchecked:[]})
   const {rerender}=render(<NoticeCenter fresh={1} popups go={go}/>); await settle()
-  get.mockResolvedValue({notices:[proposal,failed('b'),failed('a')]})
+  get.mockResolvedValue({notices:[proposal,failed('b'),failed('a')],unchecked:[]})
   await act(async()=>{ await vi.advanceTimersByTimeAsync(60_000) })
   const popup=()=>screen.getByRole('status').textContent
   expect(popup()).toMatch(/^A memory page waits.*And 1 more/)
   fireEvent.click(button('Close')); rerender(<NoticeCenter fresh={2} popups go={go}/>); await settle()
   expect(popup()).toBe('')
-  get.mockResolvedValue({notices:[failed('c'),proposal,failed('b'),failed('a')]})
+  get.mockResolvedValue({notices:[failed('c'),proposal,failed('b'),failed('a')],unchecked:[]})
   rerender(<NoticeCenter fresh={3} popups={false} go={go}/>); await settle()
   expect(popup()).toBe('')
+  // Nothing is saved up for when they are on again.
   rerender(<NoticeCenter fresh={3} popups go={go}/>)
-  expect(popup()).toMatch(/^Nightly failed/)
+  expect([popup(),button('Notices, 4 new')]).toEqual(['',expect.anything()])
+  get.mockResolvedValue({notices:[failed('d'),failed('c'),proposal],unchecked:[]}); rerender(<NoticeCenter fresh={3.5} popups go={go}/>); await settle()
+  expect(popup()).toMatch(/^Nightly failed(?!.*more)/)
   // It goes away by itself when the job works again.
-  get.mockResolvedValue({notices:[proposal]}); rerender(<NoticeCenter fresh={4} popups go={go}/>); await settle()
+  get.mockResolvedValue({notices:[proposal],unchecked:[]}); rerender(<NoticeCenter fresh={4} popups go={go}/>); await settle()
   expect(popup()).toBe('')
   fireEvent.click(button('Notices, 1 new')); fireEvent.click(button('Mark all as seen')); await settle()
   expect(see).toHaveBeenCalledExactlyOnceWith(['p'])
   expect(button('Notices')).toBeTruthy()
 })
 
+it('does not say that all is well about a memory that did not answer',async()=>{
+  vi.spyOn(api,'notices').mockResolvedValue({notices:[],unchecked:['llm-wiki','custom:notes']})
+  render(<NoticeCenter fresh={1} popups go={go}/>); await settle()
+  fireEvent.click(button('Notices'))
+  expect(screen.getByText('Not looked at, because it is out of reach: LLM Wiki, notes.')).toBeTruthy()
+  expect(screen.queryByText('Nothing needs you.')).toBeNull()
+})
+
 it('keeps the last list while solumd is out of reach, and says when marking fails',async()=>{
-  const get=vi.spyOn(api,'notices').mockResolvedValueOnce({notices:[failed('a')]}).mockRejectedValue(new Error('Away'))
+  const get=vi.spyOn(api,'notices').mockResolvedValueOnce({notices:[failed('a')],unchecked:[]}).mockRejectedValue(new Error('Away'))
   vi.spyOn(api,'seeNotices').mockRejectedValue(new Error('Could not save'))
   const {rerender}=render(<NoticeCenter fresh={1} popups go={go}/>); await settle()
   rerender(<NoticeCenter fresh={2} popups go={go}/>); await settle()

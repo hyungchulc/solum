@@ -272,7 +272,7 @@ async function seeNotices({ ctx, body }: RouteCall) {
   if (!ids) throw new InputError("ids must be a list.");
   const notices = new Notices(ctx.db, ctx.memoryHub);
   await notices.markSeen(ids);
-  return { notices: await notices.list() };
+  return notices.list();
 }
 
 function harnessState({ ctx }: RouteCall) {
@@ -923,7 +923,7 @@ const ROUTES: Route[] = [
   route("POST", "/api/scheduler/:id/schedule", scheduleJob),
   route("POST", "/api/scheduler/:id/run", runJob),
   route("GET", "/api/usage", usage),
-  route("GET", "/api/notices", async ({ ctx }) => ({ notices: await new Notices(ctx.db, ctx.memoryHub).list() })),
+  route("GET", "/api/notices", ({ ctx }) => new Notices(ctx.db, ctx.memoryHub).list()),
   route("POST", "/api/notices/seen", seeNotices),
   route("GET", "/api/harness", harnessState),
   route("PUT", "/api/harness", saveHarness),
