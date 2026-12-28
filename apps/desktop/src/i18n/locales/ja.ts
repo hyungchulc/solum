@@ -1482,4 +1482,6 @@ export const ja = {
   "Captions shortcut": "ライブ字幕のショートカット",
   "Shows and hides the live captions, while Solum is in front.": "Solumが前面にあるときに、ライブ字幕を表示または非表示にします。",
   "Try again": "再試行",
+  "Stale recording: a part of what was kept is missing on the disk. Nothing was added to it.": "保存された録音の一部がディスクにありません。何も追加していません。",
+  "The disk took nothing more of the backup.": "ディスクにバックアップをこれ以上書き込めません。",
 } satisfies Record<MessageKey, string>

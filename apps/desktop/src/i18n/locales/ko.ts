@@ -1482,4 +1482,6 @@ export const ko = {
   "Captions shortcut": "실시간 자막 단축키",
   "Shows and hides the live captions, while Solum is in front.": "Solum이 앞에 있을 때 실시간 자막을 보이거나 숨깁니다.",
   "Try again": "다시 시도",
+  "Stale recording: a part of what was kept is missing on the disk. Nothing was added to it.": "저장된 녹음의 일부가 디스크에 없습니다. 더 추가하지 않았습니다.",
+  "The disk took nothing more of the backup.": "디스크에 백업을 더 쓸 수 없습니다.",
 } satisfies Record<MessageKey, string>

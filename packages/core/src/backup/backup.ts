@@ -110,14 +110,23 @@ async function copyRecording(sqlite: DatabaseSync, workspaceDir: string, target:
       await mkdir(join(target, RECORDINGS_FOLDER), { recursive: true, mode: 0o700 });
       const to = await open(join(target, live), "w", 0o600);
       try {
-        await to.write(wavHeader(bytes));
+        // A write can take less than it was given, and then the rest is still to do.
+        const write = async (piece: Uint8Array) => {
+          for (let done = 0; done < piece.byteLength;) {
+            const { bytesWritten } = await to.write(piece, done, piece.byteLength - done);
+            if (!bytesWritten) throw told(BackupError, "The disk took nothing more of the backup.");
+            done += bytesWritten;
+          }
+        };
+        await write(wavHeader(bytes));
         const piece = Buffer.alloc(1024 * 1024);
         for (let done = 0; done < bytes;) {
           const { bytesRead } = await from.read(piece, 0, Math.min(piece.length, bytes - done), empty + done);
           if (!bytesRead) return live;
-          await to.write(piece, 0, bytesRead);
+          await write(piece.subarray(0, bytesRead));
           done += bytesRead;
         }
+        if ((await to.stat()).size !== empty + bytes) throw told(BackupError, "The disk took nothing more of the backup.");
         await to.sync();
       } finally {
         await to.close();

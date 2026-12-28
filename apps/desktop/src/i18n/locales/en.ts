@@ -1480,5 +1480,7 @@ export const en = {
   "Captions shortcut": "Captions shortcut",
   "Shows and hides the live captions, while Solum is in front.": "Shows and hides the live captions, while Solum is in front.",
   "Try again": "Try again",
+  "Stale recording: a part of what was kept is missing on the disk. Nothing was added to it.": "Stale recording: a part of what was kept is missing on the disk. Nothing was added to it.",
+  "The disk took nothing more of the backup.": "The disk took nothing more of the backup.",
 } as const
 export type MessageKey = keyof typeof en
