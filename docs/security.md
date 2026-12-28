@@ -7,11 +7,13 @@ What Solum protects, how, and what it does not protect against. Checked against 
 | Caller | How Solum knows | What it may do |
 | --- | --- | --- |
 | The user, in the app | REST calls under `/api` | Everything. Deleting, approving memory and adding a plugin are written to the audit log. |
-| An agent | `/mcp` over HTTP, or the stdio program | Read memory and records, add records, propose memory, run a Solum job now, change appearance. Everything else is denied and written to the audit log. |
+| An agent | `/mcp` over HTTP, or the stdio program | Read memory and records, add records, propose memory, run a Solum job now, change appearance. Everything else is denied and written to the audit log. With the strict setting of the execution gate, only reading and proposing memory are left. |
 | A website | The browser sends its `Origin`, or `Sec-Fetch-Site` where it knows it | Nothing, with the limit for old browsers below. |
 | Text in mail, pages, captures and files | Its provenance tag | Nothing. It is data, and the execution gate refuses it whatever it says. |
 
 The user can switch off MCP over HTTP, or all of MCP. It counts from the next request, also for an agent that is connected.
+
+Text from elsewhere that reads like orders to an AI, in English or Korean, gets a mark on memory proposals and in the record form. That is a hint for the user. What is allowed never depends on it, and text without a mark can hold orders too.
 
 An agent cannot claim more: what it says about its own provenance is ignored, and its calls always count as `agent_service`.
 

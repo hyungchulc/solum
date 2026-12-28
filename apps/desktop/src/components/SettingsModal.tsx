@@ -215,7 +215,7 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings,
       case 'memory': return <>
         <Group title={t('Memory')}>
           {field('memory','activeSystem','Active memory system',[...new Set([...data.memoryStatuses.map(status=>status.kind),settings.memory.activeSystem])].map(kind=>({value:kind,label:memoryNames[kind]})))}
-          {field('memory','autoIndexCaptures','Auto-index captures',undefined,'Off keeps imported captures as records only.')}{field('memory','requireApprovalForUpperLayers','Require approval for upper layers')}
+          {field('memory','autoIndexCaptures','Auto-index captures',undefined,'Off keeps imported captures as records only.')}
           {field('memory','timelineWindowDays','Timeline window (days)')}
         </Group>
         <Group title={t('Search')} hint={t('A weight of 0 leaves that signal out.')}>
@@ -239,22 +239,21 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings,
       </Group>
       case 'privacy': return <>
         <Group title={t('Execution policy')} hint={t('Structural provenance always controls execution. External content and agents cannot gain execution authority by changing these preferences.')}>
-          {field('privacy','gateStrictness','Execution Gate strictness',options([['strict','Strict'],['standard','Standard']]))}
-          {field('privacy','flagSuspiciousDirectives','Flag suspicious directives')}{field('privacy','auditAllDecisions','Audit all decisions')}
+          {field('privacy','gateStrictness','Execution Gate strictness',options([['standard','Standard'],['strict','Strict']]),'For agents that are connected through MCP. Standard is how it has worked so far. Strict lets them read, and propose changes to memory. They cannot add records, run jobs or change how Solum looks. It does not hold back other programs on this computer.')}
+          {field('privacy','flagSuspiciousDirectives','Flag suspicious directives',undefined,'Marks text from elsewhere that reads like orders to an AI. It is never followed either way.')}
         </Group>
         <Group title={t('Capture exclusions')} hint={t('Exclusions apply before ingestion and take effect immediately.')}>
           {([['excludeApps','Excluded Apps'],['excludeNotificationApps','Excluded Notification Apps'],['excludeNotificationKeywords','Excluded Notification Keywords']] as const).map(([key,label]) => <PillList key={key} label={t(label)} items={settings.privacy[key]} onChange={value => change('privacy',key,value)}/>)}
         </Group>
       </>
       case 'usage': return <Group title={t('Usage preferences')} hint={t('Every request to a model is counted. Its text is not stored there.')}>
-        {field('usage','trackUsage','Track usage')}{field('usage','showCompactIndicator','Show compact usage indicator')}{field('usage','showEstimatedBadges','Show Measured vs Estimated badges')}
+        {field('usage','showCompactIndicator','Show compact usage indicator')}{field('usage','showEstimatedBadges','Show Measured vs Estimated badges')}
         {field('usage','quotaWarningThresholdPct','Budget warning at (%)')}{field('usage','resetDayOfMonth','Reset day of month')}
       </Group>
       case 'advanced': return <>
         <Group title={t('Local daemon')}>
-          {field('advanced','daemonPort','Daemon port')}{field('advanced','logLevel','Log level',options([['error','Error'],['warn','Warning'],['info','Info'],['debug','Debug']]))}
           {field('advanced','dataRetentionDays','Keep captures for (days)',undefined,'Older ones are deleted every night, except bookmarked ones and those in use. 0 keeps them all.')}
-          {field('advanced','trashRetentionDays','Keep the trash for (days)',undefined,'Records that have been in the trash for longer are removed for good every night. 0 keeps them all. Captures in the trash also go when they are older than captures are kept.')}{field('advanced','developerMode','Developer mode')}
+          {field('advanced','trashRetentionDays','Keep the trash for (days)',undefined,'Records that have been in the trash for longer are removed for good every night. 0 keeps them all. Captures in the trash also go when they are older than captures are kept.')}
         </Group>
         <Group title={t('Setup health')}><DoctorPanel/></Group>
         <Group title={t('Storage of captures')}><StoragePanel removed={onData}/></Group>

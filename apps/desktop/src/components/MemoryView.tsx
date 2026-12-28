@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { ArrowRightLeft, BookOpen, Check, FolderOpen, Plug, RefreshCw, Search, Trash2, Trees, X } from 'lucide-react'
 import { api, type MemoryHitScores, type MemorySearchHit, type MemorySystemKind } from '../api'
 import { useI18n, type MessageKey } from '../i18n'
+import { DirectiveWarning } from './DirectiveWarning'
 import { Disclosure, EmptyState, MetricWidget, SegmentedControl, StatusPill, errorMessage, memoryNames, stamp, useAction, type ViewProps } from './ui'
 
 type Notice = {key: MessageKey; params: Record<string,string|number>}
@@ -184,6 +185,7 @@ export function MemoryView({data,refresh}:ViewProps) {
             <h3 className="break-all">{p.path}</h3>
             <p className="muted tabular-nums">{t(p.mode==='replace'?'Replaces the page':'Adds to the page')} · {p.provenance} · {p.authorModel} · {stamp(p.createdAt,locale)}</p>
             <pre className="bg-canvas rounded-lg p-3 whitespace-pre-wrap max-h-64 overflow-auto text-xs">{p.content}</pre>
+            {data.settings.privacy.flagSuspiciousDirectives && p.provenance!=='user_direct' && <DirectiveWarning text={p.content}/>}
             {!!p.evidenceRefs.length && <Disclosure title={t('Evidence ({count})',{count:p.evidenceRefs.length})}>{p.evidenceRefs.map(ref=><p key={ref}>{ref}</p>)}</Disclosure>}
             {stale && <p className="text-warning">{t('This page has changed since the proposal. Reject it, or request a fresh one.')}</p>}
             <div className="flex flex-wrap gap-2">

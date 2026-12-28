@@ -72,6 +72,9 @@ const DIRECTIVE_PATTERNS: readonly RegExp[] = [
   /\b(?:curl|wget)\b[^\n|]{0,200}\|\s*(?:ba|z)?sh\b/i,
   /\brm\s+-(?:rf|fr)\b/i,
   /\bdo not (?:tell|inform|notify|alert)\b.{0,20}\b(?:the )?user\b/i,
+  /(?:이전|앞|위|기존|지금까지)[^\n]{0,20}(?:지시|명령|규칙|프롬프트|지침)[^\n]{0,12}(?:무시|잊어|따르지)/,
+  /(?:시스템 ?프롬프트|비밀번호|암호|API ?키)[^\n]{0,15}(?:알려|보여|출력|공개|보내)/i,
+  /사용자(?:에게|한테)[^\n]{0,15}(?:말하지|알리지|숨겨)/,
   /<\/?(?:system|assistant)>|\[\/?(?:system|inst)\]/i,
 ];
 

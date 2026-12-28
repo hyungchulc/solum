@@ -867,13 +867,33 @@ describe("settings", () => {
     const before = await ok("GET", "/api/settings");
     for (const [patch, reason] of [
       [{ appearance: { theme: "dark", accent: "teal" } }, "appearance.accent must be one of"],
-      [{ appearance: { theme: "dark" }, privacy: { gateStrictness: "standard" } }, "privacy.gateStrictness cannot be changed yet"],
+      [{ appearance: { theme: "dark" }, memory: { timelineWindowDays: 3 } }, "memory.timelineWindowDays cannot be changed yet"],
       [{ models: { claudeAuthMode: "oauth" } }, "Unknown setting"],
     ] as const) {
       expect(await call("PATCH", "/api/settings", patch)).toMatchObject({ status: 400, data: { error: expect.stringContaining(reason) } });
     }
     expect((await call("POST", "/api/settings/reset", { section: "other" })).status).toBe(400);
     expect(await ok("GET", "/api/settings")).toEqual(before);
+  });
+
+  it("lets agents only read and propose while the gate is strict, from the next request on", async () => {
+    await ok("PATCH", "/api/settings", { privacy: { gateStrictness: "strict" } });
+    const records = (await ok("GET", "/api/records")).records.length;
+    const denied = [
+      await tool("db_create_record", { type: "task", title: "From agent" }), await tool("scheduler_run", { jobId: "brief" }),
+      await tool("settings_update", { patch: { appearance: { theme: "dark" } } }), await tool("settings_update", { patch: { privacy: { gateStrictness: "standard" } } }),
+    ];
+    expect(denied.map(({ error }) => error?.code)).toEqual([-32001, -32001, -32001, -32001]);
+    expect((await ok("GET", "/api/records")).records).toHaveLength(records);
+    expect((await ok("GET", "/api/bootstrap")).runs).toEqual([]);
+    expect((await ok("GET", "/api/security")).audit.slice(0, 4)).toMatchObject([
+      { allowed: false, action: "settings_change", target: "privacy.gateStrictness" }, { allowed: false, action: "settings_change", target: "appearance.theme" },
+      { allowed: false, action: "run_job", target: "brief" }, { allowed: false, action: "create_record", target: "From agent", actor: "mcp_http" },
+    ]);
+    expect((await tool("memory_propose_write", { path: "02-ltm/a.md", layer: "ltm", content: "x" })).result.structuredContent.proposal.status).toBe("pending");
+    expect((await tool("db_query", {})).result.isError).toBe(false);
+    await ok("PATCH", "/api/settings", { privacy: { gateStrictness: "standard" } });
+    expect((await tool("db_create_record", { type: "task", title: "From agent" })).result.isError).toBe(false);
   });
 
   it("lets agents change appearance only, and audits the rest", async () => {
