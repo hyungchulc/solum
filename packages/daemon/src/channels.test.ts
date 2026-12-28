@@ -182,6 +182,20 @@ describe("iMessage", () => {
     }
   });
 
+  it("answers in the language of the message, and leaves the user's notes as they are", async () => {
+    await connect();
+    const search = vi.spyOn(ctx.memoryHub, "search").mockResolvedValue([]);
+    mac.write("왜가리 어디 있어?");
+    await check();
+    expect(mac.sent.at(-1)!.message).toBe("이 질문에 맞는 노트를 찾지 못했어요. 프로젝트 이름이나 태그로 물어보세요.");
+    search.mockResolvedValue([{ path: "01-xltm/heron.md", title: "Heron", layer: "xltm", excerpt: "From your workspace", score: 1 } as never]);
+    mac.write("サギはどこ?");
+    mac.write("Where is the heron?");
+    await check();
+    expect(mac.sent.slice(-2).map(({ message }) => message.split("\n")[0])).toEqual(["ワークスペースで見つかった内容です。", "From your workspace"]);
+    for (const { message } of mac.sent.slice(-2)) expect(message.split("\n").at(-1)).toContain("From your workspace");
+  });
+
   it("changes nothing in the workspace, whatever a message asks", async () => {
     await connect();
     const before = (await call("GET", "/api/dashboards")).data.dashboards.length;

@@ -4,6 +4,8 @@ import { api, type Bootstrap, type SettingsPatch, type SettingsSection, type Sig
 import { SETTING_RANGES, SETTINGS_SECTIONS, STAGED_SETTINGS, mergeSettings } from '../../../../packages/core/src/settings/settings'
 import { accentColors, initializeTheme } from '../theme'
 import { initializeI18n, LOCALES, SUPPORTED_LOCALES, useI18n, type MessageKey } from '../i18n'
+import { said } from '../i18n/said'
+import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
 import { StoragePanel } from './StoragePanel'
 import { DoctorPanel } from './DoctorPanel'
 import { isNativeNoticeAvailable, nativeNotices } from '../nativeNotices'
@@ -60,13 +62,13 @@ function PillList({ label, items, onChange }: { label: string; items: string[]; 
 
 /** Asks the command itself, and only when the user wants to know. */
 function SignIn({ model }: { model: string }) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<SignInCheck>()
   const [error, setError] = useState('')
   return <>
     {result && <StatusPill tone={result.signedIn ? 'success' : 'warning'}>{t(result.signedIn ? 'Signed in' : result.signedIn === false ? 'Not signed in' : 'Unknown')}</StatusPill>}
-    {(error || (result && !result.signedIn)) && <span className="muted">{error || result?.note}</span>}
+    {(error || (result && !result.signedIn)) && <span className="muted">{error || (result && said(result.note, NOTE_TEXTS, locale))}</span>}
     <button type="button" className="btn" disabled={busy} onClick={async () => {
       setBusy(true); setError('')
       try { setResult(await api.signIn(model)) } catch (failure) { setError(errorMessage(failure)) } finally { setBusy(false) }
@@ -99,7 +101,7 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings,
   /** Records were removed. */
   onData?: () => Promise<void>
 }) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const [tab, setTab] = useState<SettingsSection>(initialTab)
   const [settings, setSettings] = useState(data.settings)
   const [busy, setBusy] = useState(false)
@@ -199,7 +201,7 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings,
           {field('models','openaiAuthMode','OpenAI / GPT auth mode',options([['codex-cli','Codex CLI (Default)'],['chatgpt-oauth','ChatGPT Login']]))}
         </Group>
         <Group title={t('Detected CLI providers')} hint={t('Installed does not mean signed in. Each CLI manages its own authentication.')}>
-          {data.models.filter(model => model.kind === 'cli').map(model => <Row key={model.id} label={model.name} hint={model.available ? undefined : model.note}>{model.available ? <SignIn model={model.id}/> : <StatusPill>{t('Unavailable')}</StatusPill>}</Row>)}
+          {data.models.filter(model => model.kind === 'cli').map(model => <Row key={model.id} label={model.name} hint={model.available ? undefined : said(model.note, NOTE_TEXTS, locale)}>{model.available ? <SignIn model={model.id}/> : <StatusPill>{t('Unavailable')}</StatusPill>}</Row>)}
         </Group>
         <Group title={t('Models and budget')}>
           {field('models','defaultProvider','Default provider',providerOptions)}

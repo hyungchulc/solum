@@ -58,6 +58,32 @@ export const DASHBOARD_TEXTS = [
   "Events",
 ] as const;
 
+/** About a model (`note`), a sign-in, an agent service (`description` and `configHint`) and the capture. */
+export const NOTE_TEXTS = [
+  "Offline workspace search and live dashboards.",
+  "Command unavailable on PATH.",
+  "Runs through the {command} command, with the account signed in there. It receives your message and matching notes.",
+  "Installed, but Solum cannot use it yet.",
+  "Installed but not running. Open Ollama to use its models.",
+  "Running, but no model is downloaded yet.",
+  "Runs on this computer.",
+  "Runs on Ollama's servers, not on this computer.",
+  "Runs on {host}, not on this computer.",
+  "The {command} command was not found on PATH.",
+  "{name} is signed in.",
+  "{name} is not signed in. Run \"{command}\" in a terminal and sign in there.",
+  "{name} did not say whether an account is signed in. An older version may not be able to.",
+  "Connect to Solum over MCP. An optional Tailscale SSH bridge supports a remote VM.",
+  "Relay approved requests to a Muse agent.",
+  "Provide the agent bridge webhook URL and authentication settings.",
+  "Delegate phone calls and errands with direct user authorization.",
+  "Connect the phone agent and require user_direct provenance for each request.",
+  "Connect an external agent through MCP or an HTTP webhook.",
+  "Provide the endpoint URL and authentication settings.",
+  "Native capture is not available in this build. Preferences are kept, but nothing is recorded.",
+  "Capture is not planned for platform \"{platform}\".",
+] as const;
+
 /** Errors. The code makes them with `told`, so each one carries its key and never has to be recognized by its words. */
 export const ERROR_TEXTS = [
   // models/routing.ts
@@ -169,7 +195,7 @@ export const ERROR_TEXTS = [
   "Request body is too large.",
 ] as const;
 
-export const SOLUM_TEXTS = [...PICK_TEXTS, ...RUN_TEXTS, ...GATE_TEXTS, ...LOCAL_TEXTS, ...DASHBOARD_TEXTS, ...ERROR_TEXTS] as const;
+export const SOLUM_TEXTS = [...PICK_TEXTS, ...RUN_TEXTS, ...GATE_TEXTS, ...LOCAL_TEXTS, ...DASHBOARD_TEXTS, ...NOTE_TEXTS, ...ERROR_TEXTS] as const;
 
 /** One of the errors, before it is put into words. What is put in is shown as it is, unless it is such a text itself. */
 export interface SolumText {

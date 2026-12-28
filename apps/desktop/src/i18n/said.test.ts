@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DASHBOARD_TEXTS, ERROR_TEXTS, GATE_TEXTS, LOCAL_TEXTS, PICK_TEXTS, RUN_TEXTS, type SolumText } from '../../../../packages/core/src/texts'
+import { DASHBOARD_TEXTS, ERROR_TEXTS, GATE_TEXTS, LOCAL_TEXTS, NOTE_TEXTS, PICK_TEXTS, RUN_TEXTS, type SolumText } from '../../../../packages/core/src/texts'
 import { errorText, inLocale, said, saidFirst, saidLines } from './said'
 
 describe('an error of Solum', () => {
@@ -31,7 +31,7 @@ describe('an error of Solum', () => {
 
 describe('a field that only Solum writes', () => {
   it('is found in the list for it', () => {
-    for (const list of [PICK_TEXTS, RUN_TEXTS, GATE_TEXTS, LOCAL_TEXTS, DASHBOARD_TEXTS]) for (const key of list) {
+    for (const list of [PICK_TEXTS, RUN_TEXTS, GATE_TEXTS, LOCAL_TEXTS, DASHBOARD_TEXTS, NOTE_TEXTS]) for (const key of list) {
       const text = key.replace(/\{(\w+)\}/g, (_, name: string) => `<${name} 1.5>`), korean = said(text, list, 'ko')
       expect(korean, key).not.toBe(text)
       for (const [, name] of key.matchAll(/\{(\w+)\}/g)) expect(korean, key).toContain(`<${name} 1.5>`)
