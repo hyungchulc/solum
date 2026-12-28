@@ -108,6 +108,7 @@ pnpm test
 
 - [Product Design](docs/design.md)
 - [Design System](docs/design-system.md)
+- [Internationalization and translation](docs/i18n.md)
 - [Engineering Blueprint](docs/blueprint.md)
 - [Architecture & Owner Decisions](docs/decisions.md)
 - [Memory Plugins](docs/memory-plugins.md)
