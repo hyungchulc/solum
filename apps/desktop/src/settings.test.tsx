@@ -124,6 +124,11 @@ describe('Settings window integration',()=>{
     expect(await screen.findByText('Not signed in')).toBeTruthy()
     expect(screen.getByText(/in a terminal/)).toBeTruthy()
     expect(signIn).toHaveBeenCalledExactlyOnceWith('codex')
+    // solumd starts a program only for a request with this header, which another website cannot send.
+    signIn.mockRestore()
+    const send=vi.fn(async()=>new Response('{"signedIn":true}')); vi.stubGlobal('fetch',send)
+    try {await api.signIn('codex')} finally {vi.unstubAllGlobals()}
+    expect(send).toHaveBeenCalledExactlyOnceWith('/api/models/codex/sign-in',expect.objectContaining({method:'GET',headers:{'X-Solum-Request':'1'}}))
   })
   it('disables exactly the settings that solumd refuses',()=>{
     modal()

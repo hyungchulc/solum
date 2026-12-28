@@ -185,9 +185,20 @@ interface RouteCall {
   body: Input;
   /** Aborts when the client goes away. */
   signal: AbortSignal;
+  /** The request has the header of `startsPrograms`. */
+  asked: boolean;
 }
 
 type Handler = (call: RouteCall) => unknown;
+
+/**
+ * For a GET that starts programs of the user. A browser of any age asks solumd before it sends this header for another
+ * website, and is refused. A plain GET would get here without a question from a browser that names neither `Origin` nor site.
+ */
+const startsPrograms = (handler: Handler): Handler => (call) => {
+  if (!call.asked) throw new HttpError(403, "This starts programs on this computer, so the request needs the header X-Solum-Request: 1.");
+  return handler(call);
+};
 type Route = { method: string; pattern: RegExp; handler: Handler };
 
 function route(method: string, template: string, handler: Handler): Route {
@@ -929,7 +940,7 @@ const ROUTES: Route[] = [
     conversation: found(new Conversations(ctx.db).update(params[0]!, { title: optString(body, "title"), pinned: optBoolean(body, "pinned") }), "Chat"),
   })),
   route("DELETE", "/api/conversations/:id", ({ ctx, params }) => ({ deleted: found(new Conversations(ctx.db).delete(params[0]!) || null, "Chat") })),
-  route("GET", "/api/models/:id/sign-in", modelSignIn),
+  route("GET", "/api/models/:id/sign-in", startsPrograms(modelSignIn)),
   route("POST", "/api/agents/check", checkAgent),
   route("GET", "/api/memory/status", ({ ctx }) => memoryStatus(ctx)),
   route("GET", "/api/memory/search", async ({ ctx, query }) => ({
@@ -991,6 +1002,11 @@ const ROUTES: Route[] = [
  * The app itself, or a page that came from the same address as the request, such as the development server that passes requests
  * on. A page from another port of this computer is another website, and must not act as the user.
  */
+/**
+ * An `<img>`, a link or a `no-cors` request of another website carries no `Origin`. Its browser says in
+ * `Sec-Fetch-Site` where it comes from. A page cannot set that header, and other programs do not send it.
+ */
+const fromOtherSite = (site: string | string[] | undefined) => site === "cross-site" || site === "same-site";
 const isOwnOrigin = (origin: string, host: string) => APP_ORIGINS.has(origin) || origin === `http://${host}`;
 
 function isLocalHost(host: string | undefined): boolean {
@@ -1054,14 +1070,15 @@ async function handleMcp(req: http.IncomingMessage, res: http.ServerResponse, ct
 async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: SolumContext) {
   // REST calls carry the user's authority, so other websites and rebound DNS names must not reach them.
   const { origin } = req.headers;
-  if (!isLocalHost(req.headers.host) || (origin !== undefined && !isOwnOrigin(origin, req.headers.host!))) {
+  const foreign = origin === undefined ? fromOtherSite(req.headers["sec-fetch-site"]) : !isOwnOrigin(origin, req.headers.host!);
+  if (!isLocalHost(req.headers.host) || foreign) {
     throw new HttpError(403, "Only Solum and local programs may use this server.");
   }
   res.setHeader("Vary", "Origin");
   if (origin !== undefined) {
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, DELETE, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Accept, Mcp-Protocol-Version, Mcp-Session-Id");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Accept, X-Solum-Request, Mcp-Protocol-Version, Mcp-Session-Id");
   }
   if (req.method === "OPTIONS") {
     send(res, 204);
@@ -1106,7 +1123,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   const gone = new AbortController();
   res.on("close", () => gone.abort());
   await ctx.followSettings();
-  send(res, 200, await match.handler({ ctx, params, query, body, signal: gone.signal }));
+  send(res, 200, await match.handler({ ctx, params, query, body, signal: gone.signal, asked: req.headers["x-solum-request"] === "1" }));
 }
 
 export function createSolumServer(ctx: SolumContext): http.Server {
