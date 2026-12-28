@@ -1,6 +1,7 @@
 import { createDecipheriv, createHash, createHmac, hkdfSync, pbkdf2Sync, timingSafeEqual } from "node:crypto";
 import { mkdir, mkdtemp, open, readdir, rm, stat, statfs } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import type { RepriseFiles } from "./repriseFiles.js";
 import { told } from "../texts.js";
 
 /**
@@ -48,7 +49,8 @@ export function readRecoveryKey(text: string): Buffer {
   return key;
 }
 
-const databaseKey = (master: Buffer) => Buffer.from(hkdfSync("sha256", master, "Reprise vault", "database", 32));
+/** Reprise has another key for each use, all from the one of the library. */
+const keyFor = (master: Buffer, use: "database" | "media") => Buffer.from(hkdfSync("sha256", master, "Reprise vault", use, 32));
 
 /** The state of the files, to see whether Reprise wrote to them meanwhile. */
 async function stateOf(source: string) {
@@ -132,18 +134,19 @@ async function isPlain(library: string): Promise<boolean> {
  */
 export async function withRepriseLibrary<T>(
   { source, recoveryKey, workspaceDir, signal }: { source: string; recoveryKey: string; workspaceDir: string; signal?: AbortSignal },
-  use: (path: string) => Promise<T>,
+  use: (path: string, files: RepriseFiles) => Promise<T>,
 ): Promise<T> {
-  const key = databaseKey(readRecoveryKey(recoveryKey));
+  const master = readRecoveryKey(recoveryKey);
   const library = await repriseLibraryAt(source);
   if (!(await stat(library).then((found) => found.isFile(), () => false))) throw told(TypeError, "No library of Reprise was found there.");
-  if (await isPlain(library)) return use(library);
+  const files = { root: dirname(library), key: keyFor(master, "media") };
+  if (await isPlain(library)) return use(library, files);
   await mkdir(workspaceDir, { recursive: true });
   const dir = await mkdtemp(join(workspaceDir, COPIES));
   try {
     const copy = join(dir, LIBRARY);
-    await decrypt(library, copy, key, signal);
-    return await use(copy);
+    await decrypt(library, copy, keyFor(master, "database"), signal);
+    return await use(copy, files);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

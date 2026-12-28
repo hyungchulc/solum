@@ -1,12 +1,15 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { open } from "node:fs/promises";
-import { extname } from "node:path";
+import { mkdir, open, rm } from "node:fs/promises";
+import { basename, dirname, extname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import type { OneDb } from "../db/oneDb.js";
 import { evaluateIngestFilter } from "../security/ingestFilter.js";
+import { copyRepriseFile, NoRoomError, type RepriseFiles } from "./repriseFiles.js";
+import { meetingText } from "./repriseMeeting.js";
 import { repriseLibraryAt } from "./repriseVault.js";
+import type { Language } from "../languages.js";
 import type { ExclusionRules, RepriseMigrationReport } from "../types.js";
 
 export interface RepriseMigrationOptions {
@@ -18,6 +21,13 @@ export interface RepriseMigrationOptions {
   notBefore?: Date;
   /** Identifies the destination memory, so switching adapters does not suppress native refreshes. */
   memoryIndexKey?: string;
+  /** Where the pictures and recordings are, to bring them too. Without it, only what is in the library itself comes over. */
+  files?: RepriseFiles;
+  /** Of the headings in the text of a meeting. */
+  language?: Language;
+  signal?: AbortSignal;
+  /** Called with the same report while it grows. */
+  onProgress?: (report: RepriseMigrationReport) => void;
   /** Resolves to false when it wrote no page, so that a later import can still do it. */
   onMemoryIndex?: (entry: {
     title: string;
@@ -38,6 +48,11 @@ interface CaptureItem {
   ocrText?: string;
   transcript?: string;
   capturedAt?: string;
+  /** Only Reprise itself has the rest. */
+  meeting?: { segments?: string; summary?: string; seconds?: number; sound?: string };
+  picture?: string;
+  bookmarked?: boolean;
+  url?: string;
 }
 
 type Row = Record<string, unknown>;
@@ -191,6 +206,8 @@ function* readSqlite(path: string, report: RepriseMigrationReport): Generator<Ca
       return { chain, linked };
     };
 
+    const summaries = present.has("meeting_summaries") ? source.prepare("SELECT summary FROM meeting_summaries WHERE moment_id = ?") : undefined;
+    report.total = tables.reduce((sum, table) => sum + (source.prepare(`SELECT count(*) AS n FROM "${table}"`).get()!.n as number), 0);
     for (const table of tables) {
       const columns = columnsOf(table);
       const has = (names: readonly string[]) => names.some((name) => columns.has(name));
@@ -226,8 +243,16 @@ function* readSqlite(path: string, report: RepriseMigrationReport): Generator<Ca
         const text = pick(row, COLUMNS.genericText);
         const isTranscript = table === "transcripts" ||
           (table === "moments" && pick(row, ["kind"]) === "meeting");
+        const native = table === "moments" && pick(row, COLUMNS.id) !== undefined, id = pick(row, COLUMNS.id);
         yield {
           source: label,
+          ...(native && isTranscript && { meeting: {
+            segments: pick(row, ["transcript_segments"]), summary: summaries && pick(summaries.get(id!) ?? {}, ["summary"]),
+            seconds: Number(pick(row, ["audio_duration"])) || undefined, sound: pick(row, ["video_path"]),
+          } }),
+          ...(native && !isTranscript && pick(row, ["image_path"]) && { picture: pick(row, ["image_path"]) }),
+          ...(native && Number(row.bookmarked) === 1 && { bookmarked: true }),
+          ...(native && pick(row, ["url"]) && { url: pick(row, ["url"]) }),
           sourceId: `${table}:${pick(row, COLUMNS.id) ?? index}`,
           ...(table === "moments" && { nativeMomentId: pick(row, COLUMNS.id) }),
           appName,
@@ -270,21 +295,24 @@ async function importItem(
   report: RepriseMigrationReport,
 ): Promise<void> {
   const { db, rules, onMemoryIndex } = options;
-  const body = [item.ocrText, item.transcript].filter(Boolean).join("\n\n");
+  const { meeting } = item;
+  const body = meeting ? meetingText({ ...meeting, text: item.transcript ?? "" }, options.language ?? "en")
+    : [item.ocrText, item.transcript].filter(Boolean).join("\n\n");
 
   const verdict = evaluateIngestFilter(
-    { kind: "capture", appName: item.appName, bundleId: item.bundleId, title: item.windowTitle, body },
+    { kind: "capture", appName: item.appName, bundleId: item.bundleId, title: [item.windowTitle, item.url].filter(Boolean).join(" "), body },
     rules,
   );
   if (!verdict.allowed) {
     report.filteredByExcludeApps += 1;
     return;
   }
-  if (options.notBefore && item.capturedAt && Date.parse(item.capturedAt) < options.notBefore.getTime()) {
+  // Captures get old. A meeting is a record like those that Solum makes, and stays.
+  if (!meeting && options.notBefore && item.capturedAt && Date.parse(item.capturedAt) < options.notBefore.getTime()) {
     report.tooOld = (report.tooOld ?? 0) + 1;
     return;
   }
-  if (!body && !item.windowTitle) {
+  if (!body && !item.windowTitle && !item.picture && !meeting?.sound) {
     report.errors.push(`${item.source}: skipped because it has no text.`);
     return;
   }
@@ -300,20 +328,27 @@ async function importItem(
     ...(item.bundleId && { bundleId: item.bundleId }),
     ...(item.capturedAt && { capturedAt: item.capturedAt }),
     // Something that was said, with no screen to it.
-    ...(item.transcript && !item.ocrText && { kind: "transcript" }),
+    ...(meeting ? { kind: "meeting" } : item.transcript && !item.ocrText && { kind: "transcript" }),
+    ...(item.url && { url: item.url }),
     ...(native && { repriseSourceHash: incomingHash }),
   };
+  const type = meeting ? "event" : "capture";
+  const endAt = meeting?.seconds && item.capturedAt ? new Date(Date.parse(item.capturedAt) + meeting.seconds * 1000).toISOString() : undefined;
   let record = db.getRecord(id);
   if (!record) {
-    record = db.createRecord({
-      id, type: "capture", title, body, provenance: "ocr", startAt: item.capturedAt,
-      tags: ["reprise"], properties: sourceProps,
+    record = db.transaction(() => {
+      db.createRecord({
+        id, type, title, body, provenance: "ocr", startAt: item.capturedAt, endAt,
+        tags: ["reprise"], properties: sourceProps,
+      });
+      return (item.bookmarked ? db.setBookmark(id, true) : db.getRecord(id))!;
     });
     report.imported += 1;
-  } else if (native && (record.type !== "capture" || record.properties.sourceId !== item.sourceId)) {
+    // An earlier version brought meetings as captures.
+  } else if (native && (record.type !== type && record.type !== "capture" || record.properties.sourceId !== item.sourceId)) {
     report.errors.push(`${item.source}: existing record does not match this Reprise capture; not overwritten.`);
     return;
-  } else if (native && record.properties.repriseSourceHash !== incomingHash) {
+  } else if (native && (record.type !== type || record.properties.repriseSourceHash !== incomingHash)) {
     const previous = sourceHash(record.title, record.body, record.startAt,
       record.properties.appName, record.properties.bundleId);
     if (previous !== record.properties.repriseSourceHash) {
@@ -321,14 +356,15 @@ async function importItem(
       return;
     }
     const properties = { ...record.properties };
-    for (const key of ["appName", "bundleId", "capturedAt"]) delete properties[key];
+    for (const key of ["appName", "bundleId", "capturedAt", "url"]) delete properties[key];
     record = db.updateRecord(id, {
-      title, body, startAt: item.capturedAt ?? null,
+      type, title, body, startAt: item.capturedAt ?? null, ...(endAt && { endAt }),
       properties: { ...properties, ...sourceProps, memoryIndexed: false },
     })!;
     report.updated = (report.updated ?? 0) + 1;
   }
 
+  await bringFile(record.id, item, options, report);
   if (!onMemoryIndex) return;
   const indexKey = options.memoryIndexKey ?? "default";
   const priorIndexes = (record.properties.nativeMemoryIndexes ?? {}) as NativeIndexState;
@@ -363,6 +399,42 @@ async function importItem(
   report.indexedInMemory += 1;
 }
 
+/**
+ * The picture or the recording of a record, once. A file that the user has removed since does not come back, and a record that got
+ * only its text in an earlier import gets it now.
+ */
+async function bringFile(recordId: string, item: CaptureItem, { db, files, signal }: RepriseMigrationOptions, report: RepriseMigrationReport): Promise<void> {
+  const from = item.meeting ? item.meeting.sound : item.picture;
+  if (!files || !from || db.getRecord(recordId)?.properties.repriseFile === from) return;
+  const id = randomUUID(), extension = extname(from).toLowerCase();
+  const mimeType = ({ ".heic": "image/heic", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".m4a": "audio/mp4", ".wav": "audio/wav" } as Record<string, string>)[extension];
+  if (!mimeType) {
+    report.errors.push(`${item.source}: its file has a type that Solum does not know.`);
+    return;
+  }
+  const relativePath = `uploads/${id}${extension}`, target = join(db.workspaceDir, relativePath);
+  await mkdir(dirname(target), { recursive: true });
+  try {
+    const sizeBytes = await copyRepriseFile(files, from, target, signal);
+    if (sizeBytes === null) {
+      report.errors.push(`${item.source}: its file is missing in the folder of Reprise.`);
+      return;
+    }
+    db.transaction(() => {
+      // It can have been deleted, or changed, during the copy.
+      const record = db.getRecord(recordId);
+      if (!record) throw new Error("the record was deleted meanwhile.");
+      db.listFile({ id, name: basename(from), mimeType, sizeBytes, relativePath, kind: item.meeting ? "file" : "image", uploadedAt: new Date().toISOString() }, recordId);
+      db.updateRecord(recordId, { properties: { ...record.properties, repriseFile: from } });
+    });
+    report[item.meeting ? "recordings" : "pictures"] = (report[item.meeting ? "recordings" : "pictures"] ?? 0) + 1;
+    report.bytes = (report.bytes ?? 0) + sizeBytes;
+  } catch (error) {
+    await rm(target, { force: true });
+    throw error;
+  }
+}
+
 /** Problems are collected in `report.errors`; one bad item does not stop the import. */
 export async function migrateRepriseExport(options: RepriseMigrationOptions): Promise<RepriseMigrationReport> {
   const report: RepriseMigrationReport = {
@@ -386,12 +458,18 @@ export async function migrateRepriseExport(options: RepriseMigrationOptions): Pr
     const items =
       format === "sqlite" ? readSqlite(sourcePath, report) : readJsonl(sourcePath, report);
     for await (const item of items) {
+      if (options.signal?.aborted) break;
       try {
         await importItem(item, options, report);
       } catch (error) {
+        if (options.signal?.aborted) break;
         report.errors.push(`${item.source}: ${message(error)}`);
+        // Every other file would fail in the same way. What is there stays, and another import goes on from it.
+        if (error instanceof NoRoomError) break;
       }
+      options.onProgress?.(report);
     }
+    if (options.signal?.aborted) report.stopped = true;
   } catch (error) {
     report.errors.push(`Could not read the export: ${message(error)}`);
   }

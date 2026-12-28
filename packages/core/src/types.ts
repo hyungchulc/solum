@@ -354,6 +354,14 @@ export interface RepriseMigrationReport {
   /** Older than the user keeps captures. */
   tooOld?: number;
   indexedInMemory: number;
+  /** How many there are to look at, when the file says so. */
+  total?: number;
+  pictures?: number;
+  recordings?: number;
+  /** Of the pictures and recordings. */
+  bytes?: number;
+  /** The user stopped it. Another import goes on from there. */
+  stopped?: true;
   errors: string[];
 }
 
