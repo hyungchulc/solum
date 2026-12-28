@@ -62,6 +62,26 @@ describe("server basics", () => {
     expect(data.grokBotMcpConfig.mcpServers.solum.url).toBe(`http://127.0.0.1:${ctx.port}/mcp`);
   });
 
+  it("returns a redacted manual doctor report about the running daemon, without creating records or exposing paths", async () => {
+    const bin = path.join(workspaceDir, "fixture-bin"); await mkdir(bin);
+    vi.stubEnv("PATH", bin); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
+    try {
+      const before = ctx.db.listRecords().length;
+      const report = (await ok("GET", "/api/doctor?full=true")).report;
+      expect(report.version).toBe(1);
+      expect(report.checks.find((check: {id:string})=>check.id==="port")).toMatchObject({status:"pass",message:"This Solum daemon is responding on the loopback port."});
+      expect(report.checks.find((check: {id:string})=>check.id==="memory.runtime")).toMatchObject({status:"pass"});
+      expect(JSON.stringify(report)).not.toContain(workspaceDir);
+      expect(report).not.toHaveProperty("workspace");
+      expect(ctx.db.listRecords()).toHaveLength(before);
+      expect((await call("GET","/api/doctor",undefined,{Origin:"https://untrusted.example"})).status).toBe(403);
+      await ctx.memoryHub.markUnavailable("memory-forest", "/synthetic-gone");
+      const blocked=(await ok("GET","/api/doctor")).report;
+      expect(blocked.checks.find((check: {id:string})=>check.id==="memory.runtime")).toMatchObject({status:"fail"});
+      expect(JSON.stringify(blocked)).not.toContain("synthetic-gone");
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it("allows the app and its own page, and rejects other websites and hosts", async () => {
     const app = await call("GET", "/health", undefined, { Origin: "tauri://localhost" });
     expect(app.headers.get("access-control-allow-origin")).toBe("tauri://localhost");

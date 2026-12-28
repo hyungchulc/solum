@@ -3,12 +3,17 @@ import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { checkSignIn, checkLocalEmbeddingInventory, DEFAULT_SOLUM_SETTINGS, detectAvailableModels, mergeSettings, readManifest, type SolumSettings } from "@solum/core";
+import { checkSignIn, checkLocalEmbeddingInventory, DEFAULT_SOLUM_SETTINGS, detectAvailableModels, mergeSettings, readManifest, type SolumSettings, type MemorySystemKind } from "@solum/core";
 
-export interface DoctorCheck { id: string; status: "pass" | "warn" | "fail"; message: string }
-export interface DoctorReport { version: 1; checks: DoctorCheck[]; workspace?: string }
-export interface DoctorOptions { workspaceDir?: string; port?: number; full?: boolean }
-const row = (id: string, status: DoctorCheck["status"], message: string): DoctorCheck => ({ id, status, message });
+import type { DoctorCheck, DoctorMessage, DoctorReport } from "@solum/core";
+export type { DoctorCheck, DoctorReport } from "@solum/core";
+export interface DoctorOptions {
+  workspaceDir?: string; port?: number; full?: boolean;
+  /** Supplied only by the daemon route, never by an HTTP body or CLI flag. */
+  running?: { backendReady(kind: MemorySystemKind): boolean; activeKind(): MemorySystemKind };
+  signal?: AbortSignal;
+}
+const row = (id: string, status: DoctorCheck["status"], message: DoctorMessage): DoctorCheck => ({ id, status, message });
 const missing = (error: unknown) => (error as NodeJS.ErrnoException)?.code === "ENOENT";
 
 async function directory(dir: string, writable: boolean): Promise<boolean> {
@@ -90,14 +95,14 @@ async function portCheck(port: number): Promise<DoctorCheck> {
   });
 }
 
-async function modelChecks(config: Config | null): Promise<DoctorCheck[]> {
+async function modelChecks(config: Config | null, signal?: AbortSignal): Promise<DoctorCheck[]> {
   const models = await detectAvailableModels({ includeOllama: false });
   const required = new Set([config?.settings.models.defaultProvider, ...Object.values(config?.settings.models.taskOverrides ?? {})]);
   return Promise.all(models.filter((model) => model.kind === "cli").map(async (model) => {
     const id = `cli.${model.id}`;
     const severity = required.has(model.id) ? "fail" : "warn";
     if (!model.available) return row(id, severity, "CLI is unavailable or not supported. Install a supported CLI if you intend to use it.");
-    const auth = await checkSignIn(model.id, { timeoutMs: 5000 }).catch(() => null);
+    const auth = await checkSignIn(model.id, { timeoutMs: 5000, signal }).catch(() => null);
     return auth?.signedIn === true ? row(id, "pass", "CLI reported a signed-in account.")
       : row(id, auth?.signedIn === false ? severity : "warn", auth?.signedIn === false
         ? "CLI is not signed in. Sign in through its own terminal command."
@@ -105,7 +110,7 @@ async function modelChecks(config: Config | null): Promise<DoctorCheck[]> {
   }));
 }
 
-async function memoryChecks(config: Config): Promise<DoctorCheck[]> {
+async function memoryChecks(config: Config, running?: DoctorOptions["running"]): Promise<DoctorCheck[]> {
   const checks: DoctorCheck[] = [];
   for (const kind of ["memory-forest", "llm-wiki"]) {
     const dir = config.connected[kind];
@@ -122,7 +127,11 @@ async function memoryChecks(config: Config): Promise<DoctorCheck[]> {
       if (!manifestInfo.isFile() || manifestInfo.size > 65536) throw new Error("Invalid manifest");
       const manifest = await readManifest(dir);
       if (manifest.id !== id || !(await stat(manifest.mainPath)).isFile()) throw new Error("Invalid plugin");
-      checks.push(row(key, "warn", "Plugin manifest and entry file are reachable. Runtime health is unchecked; open Memory to check the adapter."));
+      const kind: MemorySystemKind = `custom:${id}`;
+      checks.push(running ? running.backendReady(kind)
+        ? row(key, "pass", "Plugin manifest is reachable and the daemon has loaded the adapter. Its operations were not exercised.")
+        : row(key, config.settings.memory.activeSystem===kind ? "fail" : "warn", "Plugin manifest is reachable but the daemon has not loaded this adapter. Check Memory settings.")
+        : row(key, "warn", "Plugin manifest and entry file are reachable. Runtime health is unchecked; open Memory to check the adapter."));
     } catch { checks.push(row(key, "fail", "Registered plugin folder, manifest or entry file is unavailable or invalid. Check it in Memory settings.")); }
   }
   const active = config.settings.memory.activeSystem;
@@ -164,13 +173,19 @@ export async function diagnose(options: DoctorOptions = {}): Promise<DoctorRepor
     } catch { checks.push(row("workspace.permissions", "fail", "Workspace permissions could not be verified.")); }
   }
   const config = workspaceOk ? await database(workspace, checks) : workspaceMissing ? freshConfig() : null;
-  checks.push(await portCheck(port));
-  checks.push(...await modelChecks(config));
+  checks.push(options.running ? row("port", "pass", "This Solum daemon is responding on the loopback port.") : await portCheck(port));
+  checks.push(...await modelChecks(config, options.signal));
   if (config) {
     if (checks.some(({id,status}) => status === "fail" && (id === "config.memory.connectedDirs" || id === "config.memory.plugins"))) {
       checks.push(row("memory", "warn", "Memory registry is incomplete; only known configured folders can be checked."));
     }
-    checks.push(...(await memoryChecks(config)).filter(check => check.id !== "memory" || !checks.some(({id}) => id === "memory")));
+    checks.push(...(await memoryChecks(config, options.running)).filter(check => check.id !== "memory" || !checks.some(({id}) => id === "memory")));
+    if (options.running) {
+      const kind = config.settings.memory.activeSystem;
+      checks.push(options.running.activeKind()!==kind ? row("memory.runtime", "warn", "The selected memory changed during the check. Check again.")
+        : options.running.backendReady(kind) ? row("memory.runtime", "pass", "The selected memory adapter is registered and reachable according to the running daemon. Its operations were not exercised.")
+        : row("memory.runtime", "fail", "The selected memory is unavailable to the running daemon. Reconnect it or choose another backend."));
+    }
     const scheduler = config.settings.scheduler;
     checks.push(row("scheduler", scheduler.enabled ? "pass" : "warn", scheduler.enabled
       ? (scheduler.timeZone ? "Scheduler enabled with a valid configured time zone." : "Scheduler enabled using the computer's time zone.")
