@@ -32,13 +32,14 @@ function ran(job: string, status: "ok" | "error", metrics: SchedulerRunRecord["m
   ).run(id, job, job, job, status, JSON.stringify(metrics));
   return id;
 }
-const kinds = async () => (await notices.list()).map(({ id, seen }) => [id, seen]);
+const list = async (now?: Date) => (await notices.list(now)).notices;
+const kinds = async () => (await list()).map(({ id, seen }) => [id, seen]);
 
 describe("jobs", () => {
   it("are a notice once for each failed run, until they work again", async () => {
-    expect(await notices.list()).toEqual([]);
+    expect(await list()).toEqual([]);
     const first = ran("nightly_maintenance", "error");
-    expect(await notices.list()).toMatchObject([{ kind: "job_failed", seen: false, job: { id: "nightly_maintenance", type: "nightly_maintenance" }, summary: "Why" }]);
+    expect(await list()).toMatchObject([{ kind: "job_failed", seen: false, job: { id: "nightly_maintenance", type: "nightly_maintenance" }, summary: "Why" }]);
     await notices.markSeen([`run:${first}`, "run:none"]);
     expect(await kinds()).toEqual([[`run:${first}`, true]]);
     expect(db.sqlite.prepare("SELECT COUNT(*) AS n FROM notices_seen").get()!.n).toBe(1);
@@ -66,7 +67,7 @@ describe("jobs", () => {
     updateSettings(db, { scheduler: { evalAlertPct: 40 } });
     expect(await kinds()).toEqual([]);
     updateSettings(db, { scheduler: { evalAlertPct: 41 } });
-    expect(await notices.list()).toMatchObject([{ kind: "eval_low", score: 40, mark: 41, job: { type: "retrieval_eval" } }]);
+    expect(await list()).toMatchObject([{ kind: "eval_low", score: 40, mark: 41, job: { type: "retrieval_eval" } }]);
   });
 });
 
@@ -78,16 +79,28 @@ describe("memory proposals", () => {
   it("are a notice until they are decided, except the user's own", async () => {
     const { id } = await propose("02-ltm/a.md", "agent_service");
     await propose("02-ltm/b.md", "user_direct");
-    expect(await notices.list()).toMatchObject([{ kind: "proposal", title: "02-ltm/a.md", author: "claude", seen: false }]);
-    await notices.markSeen((await notices.list()).map((notice) => notice.id));
+    expect(await list()).toMatchObject([{ kind: "proposal", title: "02-ltm/a.md", author: "claude", seen: false }]);
+    await notices.markSeen((await list()).map((notice) => notice.id));
     // While the folder is away, nothing is known about it. What was seen stays seen.
     await hub.markUnavailable("memory-forest", "/gone");
-    expect(await kinds()).toEqual([]);
-    await notices.markSeen([]);
+    expect(await notices.list()).toEqual({ notices: [], unchecked: ["memory-forest"] });
     await hub.useFolder("memory-forest", join(dir, "memory-forest"));
-    expect((await notices.list()).map(({ seen }) => seen)).toEqual([true]);
+    expect((await list()).map(({ seen }) => seen)).toEqual([true]);
     await hub.rejectWrite(id, "user_direct");
-    expect(await notices.list()).toEqual([]);
+    expect(await list()).toEqual([]);
+  });
+});
+
+describe("another memory", () => {
+  it("is looked at too, and named when it does not answer", async () => {
+    await hub.getAdapter("llm-wiki").proposeWrite({
+      path: "entities/a.md", layer: "wiki", mode: "replace", content: "x", baseRevision: (await hub.getAdapter("llm-wiki").status()).currentRevision,
+      authorModel: "claude", provenance: "agent_service", evidenceRefs: [],
+    });
+    expect(hub.activeKind).toBe("memory-forest");
+    expect(await notices.list()).toMatchObject({ notices: [{ kind: "proposal", system: "llm-wiki", title: "entities/a.md" }], unchecked: [] });
+    await hub.markUnavailable("llm-wiki", "/gone");
+    expect(await notices.list()).toEqual({ notices: [], unchecked: ["llm-wiki"] });
   });
 });
 
@@ -99,26 +112,38 @@ describe("the budget", () => {
 
   it("is a notice once at the warning mark and once at the limit, and again in the next period", async () => {
     spend(8);
-    expect(await notices.list(now)).toEqual([]);
+    expect(await list(now)).toEqual([]);
     updateSettings(db, { models: { monthlyBudgetUsd: 10 } });
-    const [warning] = await notices.list(now);
+    const [warning] = await list(now);
     expect(warning).toMatchObject({ kind: "budget", usedUp: false, spentUsd: 8, limitUsd: 10, at: now.toISOString() });
     await notices.markSeen([warning!.id], now);
     spend(1);
-    expect(await notices.list(now)).toMatchObject([{ id: warning!.id, seen: true, spentUsd: 9 }]);
+    expect(await list(now)).toMatchObject([{ id: warning!.id, seen: true, spentUsd: 9 }]);
     spend(1);
-    expect(await notices.list(now)).toMatchObject([{ usedUp: true, seen: false }]);
-    expect(await notices.list(new Date(2030, 1, 10))).toEqual([]);
+    expect(await list(now)).toMatchObject([{ usedUp: true, seen: false }]);
+    expect(await list(new Date(2030, 1, 10))).toEqual([]);
   });
 
   it("forgets what was seen only when it is long over", async () => {
     spend(10);
     updateSettings(db, { models: { monthlyBudgetUsd: 10 } });
-    await notices.markSeen((await notices.list(now)).map(({ id }) => id), now);
+    await notices.markSeen((await list(now)).map(({ id }) => id), now);
     const left = () => db.sqlite.prepare("SELECT COUNT(*) AS n FROM notices_seen").get()!.n;
-    await notices.markSeen([], new Date(2030, 1, 10));
+    await list(new Date(2030, 1, 10));
     expect(left()).toBe(1);
-    await notices.markSeen([], new Date(2030, 5, 10));
+    await list(new Date(2030, 5, 10));
     expect(left()).toBe(0);
+  });
+
+  it("counts from when a notice was last there, not from when it was seen", async () => {
+    const id = `run:${ran("brief", "error")}`;
+    const day = (n: number) => new Date(2030, 0, 1 + n);
+    await notices.markSeen([id], day(0));
+    // It stays open for half a year, and then the job is switched off for a week.
+    for (let n = 0; n <= 180; n += 30) expect(await list(day(n))).toMatchObject([{ id, seen: true }]);
+    db.sqlite.exec("UPDATE scheduler_jobs SET enabled = 0 WHERE id = 'brief'");
+    expect(await list(day(187))).toEqual([]);
+    db.sqlite.exec("UPDATE scheduler_jobs SET enabled = 1 WHERE id = 'brief'");
+    expect(await list(day(188))).toMatchObject([{ id, seen: true }]);
   });
 });

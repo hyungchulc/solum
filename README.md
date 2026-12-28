@@ -112,6 +112,7 @@ pnpm test
 - [Engineering Blueprint](docs/blueprint.md)
 - [Architecture & Owner Decisions](docs/decisions.md)
 - [Memory Plugins](docs/memory-plugins.md)
+- [Backup and Restore](docs/backups.md)
 - [Security Boundaries](docs/security.md)
 
 ## License

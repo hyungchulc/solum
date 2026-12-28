@@ -154,12 +154,12 @@ A connected Agent Memory Forest and a plugin with its own `search` keep their ow
 - Built-in job handlers:
   - `nightly_maintenance`: Summarizes recent daily notes into MTM/LTM proposals, deduplicates stale records, records maintenance metrics.
   - `retrieval_eval`: Runs structured retrieval test cases against the active `MemoryHub` and computes Top-1, Top-3, and Hit@5 accuracy.
-  - `answer_eval`: Checks groundedness and provenance-gate compliance on benchmark prompts.
+  - `answer_eval`: Checks whether an answer cites stored evidence, and that untrusted sources cannot write. Solum Local puts these answers together, so no model and none of the user's rules are tested.
   - `brief`: Generates daily status digest from One DB + Memory.
 
 ### 3.5.1 Notices (`packages/core/src/notices.ts`)
 - A failed job, an eval below the user's mark, a memory page that waits for approval, and the budget at its warning mark or limit. They are worked out from the last runs, the proposals and the budget each time, so nothing has to be written when something happens, one thing is one notice, and it goes away when it is over.
-- `notices_seen` holds only the ids that the user has seen. While the scheduler is paused, jobs are no notice. The user's own proposals never are.
+- `notices_seen` holds only the ids that the user has seen. While the scheduler is paused, jobs are no notice. The user's own proposals never are. Every memory is asked, also those that are not in use, and one that does not answer is named as not looked at.
 - The app asks once a minute and shows a bell with a count, and a small message for what came up while it is open. Notices of the operating system are not there yet.
 
 ### 3.6 Reprise Absorption (`packages/core/src/reprise/`)

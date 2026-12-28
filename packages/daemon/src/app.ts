@@ -293,7 +293,7 @@ async function seeNotices({ ctx, body }: RouteCall) {
   if (!ids) throw new InputError("ids must be a list.");
   const notices = new Notices(ctx.db, ctx.memoryHub);
   await notices.markSeen(ids);
-  return { notices: await notices.list() };
+  return notices.list();
 }
 
 function harnessState({ ctx }: RouteCall) {
@@ -949,7 +949,7 @@ const ROUTES: Route[] = [
   route("POST", "/api/backups/verify", async ({ ctx, body }) => ({ backup: await verifyBackup(ctx.db, backupDir(ctx), reqString(body, "name")) })),
   route("POST", "/api/backups/restore", restoreBackup),
   route("DELETE", "/api/backups/restore", async ({ ctx }) => { await cancelRestore(ctx.workspaceDir); return { restore: null }; }),
-  route("GET", "/api/notices", async ({ ctx }) => ({ notices: await new Notices(ctx.db, ctx.memoryHub).list() })),
+  route("GET", "/api/notices", ({ ctx }) => new Notices(ctx.db, ctx.memoryHub).list()),
   route("POST", "/api/notices/seen", seeNotices),
   route("GET", "/api/harness", harnessState),
   route("PUT", "/api/harness", saveHarness),

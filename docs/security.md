@@ -38,6 +38,12 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 - The history of a record keeps what each field was before a change, so text that the user has removed from a record is still in the database. It goes when the record is deleted for good.
 - Deleting for good removes the rows and the files. It is not a secure erase: SQLite can keep old pages in the database and its `-wal` file until it reuses them, and backups and disk snapshots keep what they had.
 
+## Backups
+
+- A backup has the text of the whole workspace and is not encrypted. It gets the modes 700 and 600, where the drive has them. Passwords of messengers are not in it.
+- A restore takes only files that its manifest lists, inside the folders of a workspace. Their checksums find damage. They do not prove who made a backup, so restore only your own.
+- A restored backup cannot send a message or start a plugin by itself. See [backups](backups.md).
+
 ## Models
 
 - Claude and Codex run as commands in an empty folder, with the account that is signed in there. Claude runs without tools. Codex has no single switch for that, so every tool that Solum knows of is switched off, and a new one still meets its read-only sandbox. Solum never reads their credentials.
