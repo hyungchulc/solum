@@ -1104,7 +1104,6 @@ export const ko = {
   "Recent": "최근 항목",
   "Views": "화면",
   "One DB records": "One DB 기록",
-  "Memory pages": "메모리 페이지",
   "Commands": "명령",
   "Settings: {tab}": "설정: {tab}",
   "New record": "새 기록",
@@ -1120,4 +1119,7 @@ export const ko = {
   "Move": "이동",
   "Open": "열기",
   "Confirm": "확인",
+  "This memory was connected again meanwhile. Look at it once more, then switch.": "그사이 이 메모리가 다시 연결되었습니다. 다시 확인한 뒤 전환하세요.",
+  "This is still running.": "아직 실행 중입니다.",
+  "Search in Memory": "메모리에서 검색",
 } satisfies Record<MessageKey, string>

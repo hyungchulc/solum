@@ -56,6 +56,9 @@ export default function App() {
   const [sidebarOpen,setSidebarOpen] = useState(true)
   const [inspectorOpen,setInspectorOpen] = useState(()=>window.innerWidth>=1200)
   const [inspector,setInspector] = useState<HTMLElement|null>(null)
+  /** The commands that solumd has not answered yet. They go on when the palette is closed, and none starts twice. */
+  const inFlight = useRef<ReadonlySet<string>>(new Set())
+  const [running,setRunning] = useState(inFlight.current)
   const [palette,setPalette] = useState<PaletteMode>()
   const [chatIntent,setChatIntent] = useState<ChatIntent>()
   const [oneDbIntent,setOneDbIntent] = useState<OneDbIntent>()
@@ -153,6 +156,12 @@ export default function App() {
     // What a command has opened keeps the focus.
     requestAnimationFrame(()=>{ if (target?.isConnected && !document.querySelector('dialog[open]')) target.focus() })
   }
+  async function once(key: string, work: () => Promise<unknown>) {
+    if (inFlight.current.has(key)) throw new Error(t('This is still running.'))
+    setRunning(inFlight.current = new Set([...inFlight.current,key]))
+    try { await work() }
+    finally { setRunning(inFlight.current = new Set([...inFlight.current].filter(other=>other!==key))) }
+  }
   const showView = (view: Page) => { setPage(view); setMemoryQuery(undefined); if (over('sidebar')) setSidebarOpen(false) }
 
   function applySettings(settings: SolumSettings) {
@@ -172,7 +181,7 @@ export default function App() {
     } : previous)
   }
   function saveAppearance(patch: Partial<SolumSettings['appearance']>) {
-    if (!data) return
+    if (!data) return Promise.resolve()
     const version=++appearanceVersion.current
     const previous=settingsRef.current ?? data.settings
     const optimistic={...previous,appearance:{...previous.appearance,theme:theme.mode,accent:theme.accent,density:theme.density,reducedMotion:theme.reducedMotion,...patch}}
@@ -187,6 +196,7 @@ export default function App() {
         setError(errorMessage(failure))
       }
     })
+    return appearanceSave.current
   }
 
   if (!data) return <main className="loading-screen">
@@ -220,15 +230,15 @@ export default function App() {
       showView('Search')
       requestAnimationFrame(()=>document.querySelector<HTMLInputElement>('[data-record-search]')?.focus())
     },
-    toggleTheme: () => saveAppearance({theme: theme.resolved==='dark' ? 'light' : 'dark'}),
-    switchLanguage: language => {
-      void api.updateSettings({general:{language}}).then(result=>applySettings(result.settings)).catch(failure=>setCommandError(errorMessage(failure)))
-    },
-    refresh: () => { void refresh() },
+    toggleTheme: () => once('theme',()=>saveAppearance({theme: theme.resolved==='dark' ? 'light' : 'dark'})),
+    switchLanguage: language => once('language',async()=>applySettings((await api.updateSettings({general:{language}})).settings)),
+    refresh: () => once('refresh',refresh),
     toggleSidebar: () => setSidebarOpen(value=>!value),
     toggleInspector: () => setInspectorOpen(value=>!value),
-    runJob: async id => { await api.run(id); await refresh() },
-    switchMemory: async kind => { await api.switchMemory(kind); setMemoryQuery(undefined); await refresh() },
+    runJob: id => once('job:'+id,async()=>{ await api.run(id); await refresh() }),
+    // After a refusal too: what the palette shows is old then.
+    switchMemory: (kind,instance) => once('memory',async()=>{ try { await api.switchMemory(kind,instance); setMemoryQuery(undefined) } finally { await refresh() } }),
+    stale: refresh,
     failed: setCommandError,
   }
   const props = {data,refresh,inspector,openInspector}
@@ -307,7 +317,7 @@ export default function App() {
       </div>
     </div>
     {settingsTab && <SettingsModal data={data} initialTab={settingsTab} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh}/>}
-    {palette && <CommandPalette data={data} mode={palette} dark={theme.resolved==='dark'} actions={paletteActions} close={closePalette}/>}
+    {palette && <CommandPalette data={data} running={running} mode={palette} dark={theme.resolved==='dark'} actions={paletteActions} close={closePalette}/>}
     {setup && <OnboardingModal {...props} defaultModel={defaultModel} close={()=>setSetup(false)}/>}
   </div>
 }

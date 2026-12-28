@@ -1104,7 +1104,6 @@ export const ja = {
   "Recent": "最近使った項目",
   "Views": "画面",
   "One DB records": "One DB のレコード",
-  "Memory pages": "メモリのページ",
   "Commands": "コマンド",
   "Settings: {tab}": "設定:{tab}",
   "New record": "新規レコード",
@@ -1120,4 +1119,7 @@ export const ja = {
   "Move": "移動",
   "Open": "開く",
   "Confirm": "確認",
+  "This memory was connected again meanwhile. Look at it once more, then switch.": "その間にこのメモリが接続し直されました。もう一度確認してから切り替えてください。",
+  "This is still running.": "まだ実行中です。",
+  "Search in Memory": "メモリで検索",
 } satisfies Record<MessageKey, string>

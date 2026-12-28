@@ -1102,7 +1102,6 @@ export const en = {
   "Recent": "Recent",
   "Views": "Views",
   "One DB records": "One DB records",
-  "Memory pages": "Memory pages",
   "Commands": "Commands",
   "Settings: {tab}": "Settings: {tab}",
   "New record": "New record",
@@ -1118,5 +1117,8 @@ export const en = {
   "Move": "Move",
   "Open": "Open",
   "Confirm": "Confirm",
+  "This memory was connected again meanwhile. Look at it once more, then switch.": "This memory was connected again meanwhile. Look at it once more, then switch.",
+  "This is still running.": "This is still running.",
+  "Search in Memory": "Search in Memory",
 } as const
 export type MessageKey = keyof typeof en

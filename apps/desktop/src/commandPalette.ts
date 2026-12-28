@@ -107,12 +107,11 @@ export function paletteShortcut(event: ShortcutLike, apple = isApplePlatform()):
 const oldRecentKey = 'solum.commandPalette.recent'
 export const recentStorageKey = 'solum.commandPalette.recentIds'
 const recentLimit = 6
-const recentId = /^(view|settings|action|record):[\w -]{1,80}$/
+const recentId = /^(view|settings|action):[\w -]{1,80}$/
 
 /**
- * What was chosen last, by id only. This storage of the browser outlives a workspace and a deleted record, so no title or
- * text goes in, and nothing about memory pages, whose id is their path. The palette shows an id only while it stands for
- * something that is there.
+ * The views, settings and commands that were chosen last, by id. This storage of the browser outlives a workspace, so nothing
+ * from one goes in: no record, no chat and no memory page. The palette shows an id only while it stands for something.
  */
 export function readRecent(storage: Pick<Storage, 'getItem' | 'removeItem'> | undefined = safeStorage()): string[] {
   try {

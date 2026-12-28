@@ -68,14 +68,14 @@ describe('recent palette items', () => {
     localStorage.clear()
     rememberRecent('view:Home'); rememberRecent('view:One DB')
     expect(rememberRecent('view:Home')).toEqual(['view:Home', 'view:One DB'])
-    for (let i = 0; i < 10; i++) rememberRecent('record:' + i)
+    for (let i = 0; i < 10; i++) rememberRecent('action:' + i)
     expect(readRecent()).toHaveLength(6)
     for (const bad of ['{broken', '{}', '[1,null,{"id":"view:Home"}]']) { localStorage.setItem(recentStorageKey, bad); expect(readRecent()).toEqual([]) }
   })
-  it('keeps no path of a memory page, and drops what an earlier draft stored', () => {
+  it('keeps no record, chat or memory page, and drops what an earlier draft stored', () => {
     localStorage.clear()
     localStorage.setItem('solum.commandPalette.recent', '[{"id":"memory:x","title":"Secret"}]')
-    expect(rememberRecent('memory:02-ltm/secret.md')).toEqual([])
+    for (const id of ['memory:02-ltm/secret.md', 'record:r1', 'chat:c1']) expect(rememberRecent(id)).toEqual([])
     expect(localStorage.length).toBe(0)
   })
 })
@@ -226,7 +226,7 @@ describe('command palette in the app', () => {
     await openApp()
     await openPalette()
     fireEvent.change(input(), { target: { value: 'memo' } })
-    const hit = await within(await screen.findByRole('group', { name: 'Memory pages' })).findByRole('option', { name: /Memory notes/ })
+    const hit = await within(await screen.findByRole('group', { name: 'Search in Memory' })).findByRole('option', { name: /Memory notes/ })
     fireEvent.click(hit)
     expect(await screen.findByRole('heading', { name: 'Memory', level: 1 })).toBeTruthy()
     await waitFor(() => expect((screen.getByRole('searchbox', { name: 'Search memory' }) as HTMLInputElement).value).toBe('Memory notes'))
@@ -300,12 +300,10 @@ describe('command palette in the app', () => {
     expect(swap).not.toHaveBeenCalled()
     const confirm = await screen.findByRole('alertdialog')
     fireEvent.click(within(confirm).getByRole('button', { name: 'Switch' }))
-    await waitFor(() => expect(swap).toHaveBeenCalledWith('llm-wiki'))
+    await waitFor(() => expect(swap).toHaveBeenCalledWith('llm-wiki', undefined))
   })
 
-  it('stores ids only, and shows a record again by its present title while it is there', async () => {
-    let records = fixture().records
-    vi.mocked(api.bootstrap).mockImplementation(async () => ({ ...fixture(), records }))
+  it('stores nothing of a workspace', async () => {
     await openApp()
     for (const [query, name] of [['plan', /Weekly planning/], ['memo', /Memory notes/]] as const) {
       await openPalette()
@@ -315,17 +313,8 @@ describe('command palette in the app', () => {
       const form = screen.queryByRole('dialog')
       if (form) fireEvent.click(within(form).getByRole('button', { name: 'Close' }))
     }
-    expect(JSON.parse(localStorage.getItem(recentStorageKey)!)).toEqual(['record:r1'])
-    expect(JSON.stringify({ ...localStorage })).not.toMatch(/planning|Plan the week|memory\.md|About memory/)
-    const reload = async (next: OneDbRecord[]) => { records = next; await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Refresh workspace' })) }) }
-    await reload([record('r1', 'New name')])
-    await openPalette()
-    expect(within(screen.getByRole('group', { name: 'Recent' })).getAllByRole('option').map(option => option.textContent)).toEqual([expect.stringContaining('New name')])
-    fireEvent.keyDown(input(), { key: 'Escape' })
-    // Deleted, or another workspace.
-    await reload([])
-    await openPalette()
-    expect(screen.queryByRole('group', { name: 'Recent' })).toBeNull()
+    expect(localStorage.getItem(recentStorageKey)).toBeNull()
+    expect(JSON.stringify({ ...localStorage })).not.toMatch(/r1|planning|Plan the week|memory\.md|About memory/)
   })
 
   it('offers no command in go-to mode, also not one that was used last', async () => {
@@ -380,6 +369,110 @@ describe('command palette in the app', () => {
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
     fireEvent.keyDown(input(), { key: 'Enter' })
     expect(swap).not.toHaveBeenCalled()
+  })
+
+  it('starts a job once, also when the palette is closed and opened again meanwhile', async () => {
+    let done!: () => void
+    const run = vi.spyOn(api, 'run').mockImplementation(() => new Promise(resolve => { done = () => resolve({} as never) }))
+    await openApp()
+    const again = async () => {
+      await openPalette()
+      fireEvent.change(input(), { target: { value: 'run now' } })
+      fireEvent.keyDown(input(), { key: 'Enter' })
+    }
+    await again()
+    fireEvent.keyDown(input(), { key: 'Escape' })
+    await waitFor(() => expect(palette()).toBeNull())
+    await again()
+    expect(run).toHaveBeenCalledTimes(1)
+    // The job goes on in solumd, and the palette says so.
+    expect(selected().textContent).toContain('Running…')
+    expect((await screen.findByRole('alert')).textContent).toBe('This is still running.')
+    // Going somewhere is not held up.
+    fireEvent.change(input(), { target: { value: 'security' } })
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    expect(await screen.findByRole('heading', { name: 'Security', level: 1 })).toBeTruthy()
+    await act(async () => done())
+    await again()
+    await waitFor(() => expect(run).toHaveBeenCalledTimes(2))
+  })
+
+  it.each(['theme', 'korean'])('waits for solumd before it saves the %s again', async query => {
+    let done!: () => void
+    const update = vi.spyOn(api, 'updateSettings').mockImplementation(() => new Promise(resolve => { done = () => resolve({ settings: DEFAULT_SOLUM_SETTINGS } as never) }))
+    await openApp()
+    for (let i = 0; i < 2; i++) {
+      await openPalette()
+      fireEvent.change(input(), { target: { value: query } })
+      fireEvent.keyDown(input(), { key: 'Enter' })
+      await waitFor(() => expect(update).toHaveBeenCalled())
+      fireEvent.keyDown(input(), { key: 'Escape' })
+      await waitFor(() => expect(palette()).toBeNull())
+    }
+    expect(update).toHaveBeenCalledTimes(1)
+    await act(async () => done())
+  })
+
+  it('shows nothing of another memory or workspace, also from an answer that comes late', async () => {
+    let state = fixture()
+    const seen = () => screen.queryByRole('option', { name: /Memory notes|Weekly planning/ })
+    const become = async (next: Bootstrap) => { state = next; await act(async () => { window.dispatchEvent(new Event('focus')) }) }
+    const memory = (kind: 'memory-forest' | 'llm-wiki', instance: string): Bootstrap =>
+      ({ ...fixture(), records: [], activeMemorySystem: kind, memoryStatuses: fixture().memoryStatuses.map(status => status.kind === kind ? { ...status, instance } : status) })
+    vi.mocked(api.bootstrap).mockImplementation(async () => state)
+    state = memory('memory-forest', 'one')
+    await openApp()
+    await openPalette()
+    const answers: (() => void)[] = []
+    const hit = await api.search('memo', new AbortController().signal)
+    vi.mocked(api.search).mockClear().mockImplementation(() => new Promise(resolve => { answers.push(() => resolve(hit)) }))
+    fireEvent.change(input(), { target: { value: 'memo' } })
+    await waitFor(() => expect(answers).toHaveLength(1))
+    await act(async () => answers[0]!())
+    expect(seen()).toBeTruthy()
+
+    await become(memory('llm-wiki', 'two'))
+    expect(seen()).toBeNull()
+    await waitFor(() => expect(answers).toHaveLength(2))
+    // Back again before it answers, and connected anew.
+    await become(memory('memory-forest', 'three'))
+    await act(async () => answers[1]!())
+    expect(seen()).toBeNull()
+    await waitFor(() => expect(answers).toHaveLength(3))
+    await act(async () => answers[2]!())
+    expect(seen()).toBeTruthy()
+    expect(vi.mocked(api.search).mock.calls.map(call => call[2])).toEqual(['one', 'two', 'three'])
+
+    await become({ ...memory('memory-forest', 'three'), workspaceDir: '/another' })
+    expect(seen()).toBeNull()
+  })
+
+  it('reads the workspace again when solumd uses another memory by now', async () => {
+    await openApp()
+    await openPalette()
+    vi.mocked(api.bootstrap).mockClear()
+    vi.mocked(api.search).mockRejectedValue(Object.assign(new Error('Another memory is in use now.'), { status: 409 }))
+    fireEvent.change(input(), { target: { value: 'memo' } })
+    expect((await screen.findByRole('alert')).textContent).toBe('Another memory is in use now.')
+    expect(api.bootstrap).toHaveBeenCalledOnce()
+  })
+
+  it('asks again when the memory to confirm was connected anew', async () => {
+    let instance = 'one'
+    vi.mocked(api.bootstrap).mockImplementation(async () => ({ ...fixture(), memoryStatuses: fixture().memoryStatuses.map(status => ({ ...status, instance })) }))
+    const swap = vi.spyOn(api, 'switchMemory').mockResolvedValue({} as never)
+    await openApp()
+    await openPalette()
+    fireEvent.change(input(), { target: { value: 'switch memory' } })
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    expect(screen.getByRole('alertdialog')).toBeTruthy()
+    instance = 'two'
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    expect(swap).not.toHaveBeenCalled()
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    await waitFor(() => expect(swap).toHaveBeenCalledWith('llm-wiki', 'two'))
   })
 
   it('stays closed over another dialog, whose text would be lost', async () => {
