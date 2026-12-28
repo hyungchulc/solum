@@ -113,6 +113,11 @@ describe("with sources", () => {
     install("Hello.", { answer: "Herons fly far.", pages: [page] });
     const question = { lines: ["How far does it fly?"], modelId: "claude", web: true };
     expect(await answerTurn(db, question)).toMatchObject({ answer: "Herons fly far.", sources: [{ number: 1, cited: true, kind: "page" }] });
+    // Nobody has numbered the pages for it, so a number in it stands for nothing, whether it names a page or not.
+    for (const pages of [[], [page]]) {
+      install("Hello.", { answer: "Herons fly far [99], or not [1].", pages });
+      expect(await answerTurn(db, question)).toMatchObject({ answer: "Herons fly far [?], or not [?].", sources: pages.map(({ url }) => ({ kind: "page", url })) });
+    }
     expect(asked()).toBeUndefined();
     install("Hello.", { answer: "", pages: [] });
     expect(await answerTurn(db, question)).toMatchObject({ answer: "Hello.", sources: [] });
