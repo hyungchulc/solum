@@ -101,8 +101,9 @@ export const api = {
   /** Runs on this computer only. Both keep the search in the history. */
   searchRecords: (query:string,filters:RecordSearchFilters,signal?:AbortSignal) =>
     request<{hits:RecordSearchHit[]}>('search','POST',{...filters,query,save:true},signal),
-  ask: (question:string,{modelId,onDevice,filters}:{modelId?:string;onDevice:boolean;filters:RecordSearchFilters},signal?:AbortSignal) =>
-    request<RecordAnswer>('search/ask','POST',{...filters,question,modelId,onDevice,save:true},signal),
+  /** `announcedDefault` is the default that the user was told about. solumd sends nothing when it has changed since. */
+  ask: (question:string,{filters,...to}:{modelId?:string;announcedDefault?:string;onDevice:boolean;filters:RecordSearchFilters},signal?:AbortSignal) =>
+    request<RecordAnswer>('search/ask','POST',{...filters,...to,question,save:true},signal),
   searches: () => request<{searches:SavedSearch[]}>('searches'),
   reopenSearch: (key:string) => request<{search:SavedSearch;hits:RecordSearchHit[]}>('searches/'+id(key)),
   forgetSearches: (key?:string) => request<{forgotten:number|boolean}>('searches'+(key?'/'+id(key):''),'DELETE'),

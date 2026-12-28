@@ -638,9 +638,16 @@ async function searchRecords({ ctx, body }: RouteCall) {
 /** The records that are found go to the chosen model, so it is always the user's own request, never an agent's. */
 function askRecords({ ctx, body, signal }: RouteCall) {
   const { routingMode, defaultProvider } = getSettings(ctx.db).models;
+  const defaultModel = routingMode === "auto" ? AUTO_MODEL : defaultProvider;
+  const picked = optString(body, "modelId");
+  // The app says before a question which model gets the records. The default can change after it has said so.
+  const announced = optString(body, "announcedDefault");
+  if (!picked && announced && announced !== defaultModel) {
+    throw new HttpError(409, `Nothing was sent. The default model of this workspace is now "${defaultModel}". Check where your records would go and ask again.`);
+  }
   return answerFromRecords(ctx.db, {
     question: reqString(body, "question"),
-    modelId: optString(body, "modelId") || (routingMode === "auto" ? AUTO_MODEL : defaultProvider),
+    modelId: picked || defaultModel,
     onDevice: optBoolean(body, "onDevice"),
     filters: searchFilters(body),
     save: optBoolean(body, "save"),

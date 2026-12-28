@@ -72,11 +72,25 @@ describe('Search',()=>{
     pick('ollama/small');expect(screen.getByText(/stay on this computer/)).toBeTruthy()
     pick('auto');fireEvent.click(screen.getByRole('checkbox',{name:'Only on this computer'}));expect(screen.getByText(/stay on this computer/)).toBeTruthy()
   })
+  it('asks solumd to keep what it says stays here, and to stop when the default it named has changed',async()=>{
+    const ask=vi.spyOn(api,'ask').mockRejectedValue(new Error('Nothing was sent. The default model of this workspace is now "claude".'))
+    const {rerender}=await open();type('How much?')
+    await act(async()=>{fireEvent.click(button('Ask'))})
+    expect(ask).toHaveBeenLastCalledWith('How much?',{announcedDefault:'solum-local',onDevice:true,filters:{}},expect.any(AbortSignal))
+    expect(screen.getByRole('alert').textContent).toContain('Nothing was sent');expect(refresh).toHaveBeenCalled()
+    rerender(<SearchView data={fixture()} refresh={refresh} visible defaultModel="claude"/>)
+    expect(screen.getByText(/Claude gets your question and the text/)).toBeTruthy()
+    const pick=(value:string)=>fireEvent.change(screen.getByRole('combobox',{name:'Model for answers'}),{target:{value}})
+    pick('ollama/small');await act(async()=>{fireEvent.click(button('Ask'))})
+    expect(ask.mock.lastCall![1]).toEqual({modelId:'ollama/small',onDevice:true,filters:{}})
+    pick('claude');await act(async()=>{fireEvent.click(button('Ask'))})
+    expect(ask.mock.lastCall![1]).toEqual({modelId:'claude',onDevice:false,filters:{}})
+  })
   it('shows an answer with its sources, what was searched for and what to doubt',async()=>{
     const ask=vi.spyOn(api,'ask').mockResolvedValue(answer({suggestions:[hit('b','Trip')]}))
     await open({defaultModel:'claude'});type('How much?');fireEvent.click(screen.getByRole('checkbox',{name:'Only on this computer'}));fireEvent.click(button('Ask'))
     expect(await screen.findByText(/It is 40/)).toBeTruthy()
-    expect(ask).toHaveBeenCalledWith('How much?',{modelId:undefined,onDevice:true,filters:{}},expect.any(AbortSignal))
+    expect(ask).toHaveBeenCalledWith('How much?',{announcedDefault:'claude',onDevice:true,filters:{}},expect.any(AbortSignal))
     fireEvent.click(button('Go to source 1'));expect(document.activeElement?.textContent).toContain('about Budget')
     expect(screen.getByText(/marks a source that does not exist/)).toBeTruthy()
     expect(screen.getByText(/“budget” · from Dec 1, 2026/)).toBeTruthy()
@@ -128,6 +142,19 @@ describe('schedules',()=>{
     expect(words('5 * * * *')).toBe('Every hour at :05');expect(words('@memory-change')).toBe('When memory changes')
     expect(words('*/10 1-5 * * 1')).toBe('*/10 1-5 * * 1');expect(words('61 3 * * *')).toBe('61 3 * * *')
     expect(words('30 9 * * 1','ko')).toBe('매주 월요일 오전 9:30')
+  })
+  it('never turns a wrong minute into another one',async()=>{
+    const schedule=vi.spyOn(api,'schedule').mockResolvedValue({job:fixture().jobs[0]})
+    render(<SchedulerView data={fixture()} refresh={refresh}/>);fireEvent.click(button('Change the schedule of Nightly'))
+    fireEvent.change(screen.getByLabelText('Runs'),{target:{value:'hour'}})
+    const minute=screen.getByLabelText('Minute') as HTMLInputElement
+    for(const wrong of ['100','60','-1','1.5','']){
+      fireEvent.change(minute,{target:{value:wrong}});expect(minute.value).toBe(wrong)
+      fireEvent.click(button('Save schedule'));expect(minute.checkValidity()).toBe(false)
+    }
+    expect(schedule).not.toHaveBeenCalled()
+    fireEvent.change(minute,{target:{value:'59'}});await act(async()=>{fireEvent.click(button('Save schedule'))})
+    expect(schedule).toHaveBeenCalledExactlyOnceWith('nightly','59 * * * *')
   })
   it('changes when a job runs, and keeps the form open when that is refused',async()=>{
     const schedule=vi.spyOn(api,'schedule').mockRejectedValueOnce(new Error('Invalid schedule')).mockResolvedValue({job:fixture().jobs[0]})
