@@ -3,7 +3,7 @@ import { networkInterfaces } from "node:os";
 import { hasExcludedWords } from "../captions/withheld.js";
 import { Conversations, type Conversation, type ConversationTurn } from "../db/conversations.js";
 import type { OneDb } from "../db/oneDb.js";
-import { GENERATION_KEY, workspaceKey } from "../db/workspaceKey.js";
+import { GENERATION_KEY, keyOf, workspaceKey } from "../db/workspaceKey.js";
 import { lockJob } from "../scheduler/jobLock.js";
 import { getSettings } from "../settings/settings.js";
 import { reasonOf, textOf, told, type SolumText } from "../texts.js";
@@ -101,7 +101,7 @@ export class ChatQueue {
     // One statement, so that all three are of the same moment. Another Solum can take the yes back and give a new one between two.
     const of = (key: string) => `(SELECT value FROM settings WHERE key = '${key}')`;
     const { choice, changes, generation } = this.db.sqlite.prepare(`SELECT ${of(CHOICE)} AS choice, ${of(CHOICES)} AS changes, ${of(GENERATION_KEY)} AS generation`).get()!;
-    return choice === JSON.stringify("wait") ? `${changes ?? 0} ${generation}` : "";
+    return choice === JSON.stringify("wait") ? `${changes ?? 0} ${keyOf(this.db, JSON.parse(generation as string) as string)}` : "";
   }
 
   /** In the order in which they were written. */

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { cpSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -95,6 +95,20 @@ it("sends nothing after the setting was changed, also when it is back, and nothi
   resetSettings(db);
   await queue.run(go);
   expect([sent, reasons(queue, third)]).toEqual([[], [["Third", "held", CHANGED]]]);
+});
+
+it("sends nothing from a copy of the workspace in another folder", async () => {
+  const consent = open().consent(), { conversation: { id } } = put(open(), "Mine"), folder = mkdtempSync(join(tmpdir(), "solum-queue-copy-"));
+  db.close(); cpSync(workspaceDir, folder, { recursive: true });
+  const first = workspaceDir;
+  workspaceDir = folder; db = new OneDb({ workspaceDir });
+  try {
+    const queue = open();
+    expect([queue.consent() !== "", queue.consent() === consent]).toEqual([true, false]);
+    await queue.run(go);
+    expect([sent, reasons(queue, id)]).toEqual([[], [["Mine", "held", CHANGED]]]);
+    expect(queue.add({ message: "Late", chosen: "claude", modelId: "claude", web: false, files: [], consent, reach: reach() })).toBeNull();
+  } finally { rmSync(first, { recursive: true, force: true }); }
 });
 
 it("tells a yes from the one before it, however fast it was taken back and given again", () => {
