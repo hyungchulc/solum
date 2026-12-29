@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { LoaderCircle, MessageCircleQuestion, Square } from 'lucide-react'
-import { CAPTION_LIMITS } from '../../../../packages/core/src/captions/captions'
+import { CAPTION_LIMITS, WEB_MODELS, type TurnSource } from '../../../../packages/core/src/captions/captions'
 import type { Bootstrap } from '../api'
 import { linesBefore } from '../captions'
 import { formatNumber, useI18n } from '../i18n'
@@ -10,7 +10,7 @@ import { Markdown } from './Markdown'
 import { RulesUsed } from './RulesUsed'
 import { errorMessage } from './ui'
 
-interface Given { id: number; about: string; answer: string; modelUsed: string; withheld: number; rules: number[] }
+interface Given { id: number; about: string; answer: string; modelUsed: string; withheld: number; rules: number[]; sources: TurnSource[]; searched?: string[]; leftOut: number }
 const KEPT = 20
 
 /**
@@ -26,6 +26,10 @@ export function useTurnHelp({ heard, modelId, onDevice, pauseMs }: { heard: Spee
   /** Who gets it, and for which session of the microphone. The switch holds for exactly this. */
   const terms = JSON.stringify([modelId, onDevice, heard.session]), byItself = heard.step !== 'off' && allowed === terms
   const setByItself = (on: boolean) => setAllowed(on ? terms : undefined)
+  // The same for what the model may get besides, or do. Another model or another session begins without it, and so does coming back.
+  const [recordsFor, setRecordsFor] = useState<string>(), [webFor, setWebFor] = useState<string>()
+  const canSearch = !onDevice && WEB_MODELS.includes(modelId)
+  const records = heard.step !== 'off' && recordsFor === terms, web = heard.step !== 'off' && canSearch && webFor === terms
   const fresh = heard.lines.filter(({ id }) => id > done), last = fresh.at(-1)
   // The newest ones without a gap, as many as solumd takes.
   let room = CAPTION_LIMITS.characters
@@ -34,6 +38,7 @@ export function useTurnHelp({ heard, modelId, onDevice, pauseMs }: { heard: Spee
 
   /** Taken away first, so that whatever comes late belongs to nobody. */
   const letGo = () => { const mine = running.current; running.current = undefined; mine?.abort() }
+  const forbid = () => { setRecordsFor(undefined); setWebFor(undefined) }
   const stop = () => { letGo(); setAsking(false); setAllowed(undefined) }
   const ask = async () => {
     if (!turn.length || running.current) return
@@ -41,10 +46,11 @@ export function useTurnHelp({ heard, modelId, onDevice, pauseMs }: { heard: Spee
     tried.current = upTo.id
     setAsking(true); setProblem(undefined)
     try {
-      const { help } = await api.answerTurn({ lines: turn.map(({ text }) => text), before, modelId, onDevice }, mine.signal)
+      const { help } = await api.answerTurn({ lines: turn.map(({ text }) => text), before, modelId, onDevice, ...(records && { records }), ...(web && { web }) }, mine.signal)
       if (running.current !== mine) return
       setDone(upTo.id)
-      setGiven(all => [{ id: upTo.id, about: upTo.text, answer: help.answer, modelUsed: help.modelUsed, withheld: help.withheld.length, rules: help.rules }, ...all].slice(0, KEPT))
+      setGiven(all => [{ id: upTo.id, about: upTo.text, answer: help.answer, modelUsed: help.modelUsed, withheld: help.withheld.length, rules: help.rules,
+        sources: help.sources ?? [], searched: help.searched, leftOut: help.leftOut ?? 0 }, ...all].slice(0, KEPT))
     } catch (failure) {
       if (running.current !== mine) return
       setProblem(failure); setAllowed(undefined)
@@ -58,24 +64,42 @@ export function useTurnHelp({ heard, modelId, onDevice, pauseMs }: { heard: Spee
 
   useEffect(() => letGo, [])
   // Who gets it is something else now, so what is on its way is let go.
-  useEffect(() => { stop(); setProblem(undefined) }, [api, modelId, onDevice])
+  useEffect(() => { stop(); forbid(); setProblem(undefined) }, [api, modelId, onDevice])
+  // What it may use has changed while it was asked.
+  useEffect(() => { letGo(); setAsking(false) }, [records, web])
   // The answers say what was heard, so they go away with it.
   const listening = heard.step !== 'off'
-  useEffect(() => { stop(); setProblem(undefined); setGiven([]); setDone(-1); tried.current = -1 }, [listening, heard.session])
+  useEffect(() => { stop(); forbid(); setProblem(undefined); setGiven([]); setDone(-1); tried.current = -1 }, [listening, heard.session])
   useEffect(() => {
     if (!byItself || heard.step !== 'listening' || heard.interim || asking || !last || tried.current === last.id) return
     const timer = setTimeout(() => { if (allowedNow.current === terms) void asked.current() }, pauseMs)
     return () => clearTimeout(timer)
   }, [byItself, heard.step, heard.interim, asking, last?.id, pauseMs, terms])
 
-  return { byItself, setByItself, asking, given, problem, ready: turn.length > 0 && !asking, ask: () => void asked.current(), stop }
+  return {
+    records, setRecords: (on: boolean) => setRecordsFor(on ? terms : undefined), web, setWeb: (on: boolean) => setWebFor(on ? terms : undefined), canSearch,
+    byItself, setByItself, asking, given, problem, ready: turn.length > 0 && !asking, ask: () => void asked.current(), stop,
+  }
 }
 
-export function TurnAnswers({ help, models }: { help: ReturnType<typeof useTurnHelp>; models: Bootstrap['models'] }) {
+function Sources({ sources, openRecord }: { sources: TurnSource[]; openRecord: (id: string) => void }) {
+  return <ul className="captions-sources">{sources.map(source => <li key={source.number}>[{source.number}] {source.kind === 'page'
+    ? <a href={source.url} target="_blank" rel="noreferrer">{source.title}</a>
+    : source.kind === 'record' ? <button type="button" className="underline text-left" onClick={() => openRecord(source.id)}>{source.title}</button>
+      : <span title={source.path}>{source.title}</span>}{source.kind === 'page' && <small> {new URL(source.url).host}</small>}</li>)}</ul>
+}
+
+export function TurnAnswers({ help, models, openRecord }: { help: ReturnType<typeof useTurnHelp>; models: Bootstrap['models']; openRecord: (id: string) => void }) {
   const { t, locale } = useI18n()
   const show = (item: Given) => <>
     <p className="muted">{t('About “{text}”', { text: item.about.length > 80 ? item.about.slice(0, 80) + '…' : item.about })} · {models.find(({ id }) => id === item.modelUsed)?.name ?? item.modelUsed}</p>
     <Markdown text={item.answer}/>
+    <Sources sources={item.sources.filter(({ cited }) => cited)} openRecord={openRecord}/>
+    {item.sources.some(({ cited }) => !cited) && <details><summary>{t('Also given, but not named in the answer: {count}', { count: formatNumber(locale, item.sources.filter(({ cited }) => !cited).length) })}</summary>
+      <Sources sources={item.sources.filter(({ cited }) => !cited)} openRecord={openRecord}/></details>}
+    {item.searched && <p className="muted">{item.searched.length ? t('Searched the web for: {words}', { words: item.searched.join(' · ') }) : t('Nothing was searched for on the web.')}</p>}
+    {!!item.searched?.length && !item.sources.some(({ kind }) => kind === 'page') && <p className="muted">{t('The search named no page, so check this answer yourself.')}</p>}
+    {item.leftOut > 0 && <p className="muted">{t('Records and memories that were not sent because of your excluded words: {count}.', { count: formatNumber(locale, item.leftOut) })}</p>}
     {item.withheld > 0 && <p className="muted">{t('Lines that were not sent because of your excluded words: {count}.', { count: formatNumber(locale, item.withheld) })}</p>}
     {!!item.rules.length && <RulesUsed ids={item.rules} models={models}/>}
   </>
