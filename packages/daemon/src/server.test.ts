@@ -1680,7 +1680,9 @@ describe("MCP", () => {
     const { prompts } = (await rpc("prompts/list")).result;
     expect(prompts.map(({ name }: { name: string }) => name)).toEqual(["summarize_day", "find_in_memory", "meeting_follow_up"]);
     expect(prompts.find(({ name }: { name: string }) => name === "summarize_day").arguments).toEqual([{ name: "date", description: "Day to summarize as YYYY-MM-DD; today when omitted." }]);
-    expect((await rpc("prompts/get", { name: "summarize_day" })).result.messages[0]).toEqual({ role: "user", content: { type: "text", text: expect.stringContaining("today") } });
+    const summary = (await rpc("prompts/get", { name: "summarize_day" })).result.messages[0];
+    expect(summary).toEqual({ role: "user", content: { type: "text", text: expect.stringContaining("today") } });
+    expect(summary.content.text).toContain("keep timeline_window, timeline_lines and memory_search to that day");
     expect((await rpc("prompts/get", { name: "summarize_day", arguments: { date: "2026-12-29" } })).result.messages[0].content.text).toContain('on "2026-12-29"');
     expect((await rpc("prompts/get", { name: "find_in_memory", arguments: { question: "synthetic bluebird?" } })).result.messages[0].content.text).toContain('"synthetic bluebird?"');
     expect((await rpc("prompts/get", { name: "meeting_follow_up", arguments: { meetingId: "talk" } })).result.messages[0].content.text).toContain('"talk"');
