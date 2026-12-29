@@ -34,7 +34,7 @@ Groups are left out, because a bot cannot see who reads them. Telegram keeps new
 1. Open **Connections** in Solum and press **Copy manifest**. On [your apps in Slack](https://api.slack.com/apps), choose **Create New App**, **From a manifest**, and paste it. Some workspaces let only admins do this. Use this app for Solum alone: Slack gives each message to one program only.
 2. Under **Basic Information**, **App-Level Tokens**, generate a token with the scope `connections:write`. It starts with `xapp-`.
 3. Under **Install App**, install the app in your workspace and copy the **Bot User OAuth Token**. It starts with `xoxb-`.
-4. Paste both into Solum. Take them from the same app: Solum cannot see at once when they are from two.
+4. Paste both into Solum. Take them from the same app. Solum checks the bot workspace and the app and authorization information Slack supplies with Socket Mode events, but does not always have proof that both tokens belong to the same app.
 5. Send the code that Solum shows to the app, as a direct message, and press **Find my chat**. Anyone in the workspace can write to the app, so Solum offers only the chat that sent this code.
 6. Compare the member ID with the one in your Slack profile, and connect.
 
@@ -43,7 +43,7 @@ The app asks for three permissions and cannot read channels, files or names: `im
 Slack can read what you write and what Solum answers, and that can come from your notes. Depending on the plan, the admins of the workspace can export it too.
 
 - **Socket Mode.** Solum opens a connection to Slack, so nothing on your computer can be reached from outside. It goes only to addresses of `slack.com`. Slack ends it every few hours, and Solum opens the next one. After failures it waits longer each time, up to five minutes.
-- **Nothing is lost with the connection.** Solum acknowledges each message at once and reads the chat itself after each new connection and once a minute. So it finds what was written while it was closed, for up to a day, and also what a dead connection did not bring. In threads it finds that only under the 100 newest messages of the chat.
+- **Bounded catch-up.** Solum acknowledges messages at once and checks the chat after reconnecting and once a minute for messages written in the last day. It follows Slack’s pagination and hands over batches, without advancing past unhandled fetched messages. Offline thread discovery covers the recent parent messages examined during that scan, not every older thread. Very large backlogs, too many active threads, or an incomplete response can exceed the safety bounds. Connections then shows `history_incomplete` and Solum keeps its previous read position rather than silently treating the scan as complete. Slack retention, rate limits, or older threads may prevent recovery; delivery is not guaranteed.
 - **Threads.** What you write in a thread is answered there.
 - **As plain text.** `&`, `<` and `>` are escaped, addresses are not made into links and get no preview, and nobody can be mentioned. A long answer comes in parts of up to 4000 characters.
 - **When Slack wants a pause** of up to 30 seconds, Solum waits, looks again whether the chat is still yours and switched on, and then sends. After a longer one it says that the answer was not sent.
@@ -52,13 +52,13 @@ Slack can read what you write and what Solum answers, and that can come from you
 
 ## What Solum does with a message
 
-- It reads new messages of that chat every five seconds, and less often, up to a minute apart, while the service cannot be reached. No webhook is needed, and messages from while Solum was closed are answered when it is back, for up to a day.
+- It reads new messages of that chat every five seconds, and less often, up to a minute apart, while the service cannot be reached. No webhook is needed, and it attempts to find recent messages from while Solum was closed, for up to a day, subject to messenger retention and the limits described above.
 - The default model answers. It gets the message and the pages of your memory that fit it, as in the app. Earlier messages of the chat are not sent along.
 - A message is untrusted content. It can be answered, and it can start nothing else: no records, no dashboards, no settings, no other chat.
 - The answer goes to the one chat that you confirmed. Solum checks right before sending that the same people are in it, and stops when they are not. SMS is not answered, because anyone can fake its sender. Newer versions of macOS can keep iMessage and SMS of one person in one chat, so each message is checked.
 - Each answer stands in “What leaves your computer” under Usage, for all messengers. The text is kept there only if you have switched that on.
 - If Solum cannot tell whether an answer arrived, it says so under Connections and does not send it again.
-- Switch it off, and what is written until you switch it on again is not answered. An answer that a model was still writing is dropped. Switching on asks the messenger for its newest message, so it works only while the server can be reached, and everything up to that message is left out. For a message that was sent before that and arrives later, Solum compares the time that the messenger shows with the clock of this computer. If BlueBubbles runs on another computer, keep both clocks right.
+- Switch it off, and what is written until you switch it on again is not answered. An answer that a model was still writing is dropped. A request already sent to Slack may have arrived even when the connection is closed; when the reply is not confirmed Solum records it as uncertain and does not send it again. Switching on asks the messenger for its newest message, so it works only while the server can be reached, and everything up to that message is left out. For a message that was sent before that and arrives later, Solum compares the time that the messenger shows with the clock of this computer. If BlueBubbles runs on another computer, keep both clocks right.
 - Attachments, reactions and edits are left out.
 
 Solum stores which messages it answered, for 30 days, and none of their text. The password or token is kept in the user's default keychain by the app on macOS (usually the login keychain; see [security](security.md)), in the desktop's Secret Service keyring on Linux when it is available, or in a file of its own under `credentials` in your workspace readable by your account alone in tests, on headless Linux (for a workspace that never used the keyring) and on other systems (`SOLUM_CREDENTIALS=file` keeps the file on macOS and Linux too). No request and no agent can read it back. **Disconnect** removes both.
