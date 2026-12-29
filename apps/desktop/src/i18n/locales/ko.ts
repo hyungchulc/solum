@@ -695,7 +695,7 @@ export const ko = {
   "Nothing needs you.": "확인할 일이 없습니다.",
   "Memory shows {current} now. Choose {other} there to decide.": "지금 메모리 화면은 {current}을(를) 보여줍니다. 결정하려면 거기서 {other}을(를) 고르세요.",
   "Solum could not look again just now, so this can be out of date.": "방금 다시 확인하지 못해서 최신이 아닐 수 있습니다.",
-  "Solum could not look for notices. It tries again in a minute.": "알림을 확인하지 못했습니다. 1분 뒤에 다시 시도합니다.",
+  "Solum could not look for notices. It tries again in {minutes} min.": "알림을 확인하지 못했습니다. {minutes}분 뒤에 다시 시도합니다.",
   "And {count} more": "그 밖에 {count}개",
   "Open Scheduler": "스케줄러 열기",
   "Open Memory": "메모리 열기",

@@ -661,7 +661,7 @@ export const ja = {
   "Nothing needs you.": "対応が必要なものはありません。",
   "Memory shows {current} now. Choose {other} there to decide.": "「メモリ」画面は {current} を表示しています。判断するには {other} を選んでください。",
   "Solum could not look again just now, so this can be out of date.": "今は確認し直せなかったため、情報が古い可能性があります。",
-  "Solum could not look for notices. It tries again in a minute.": "お知らせを確認できませんでした。1 分後にもう一度試します。",
+  "Solum could not look for notices. It tries again in {minutes} min.": "お知らせを確認できませんでした。{minutes} 分後にもう一度試します。",
   "And {count} more": "ほか {count} 件",
   "Open Scheduler": "スケジューラを開く",
   "Open Memory": "メモリを開く",
