@@ -1620,7 +1620,6 @@ export const en = {
   "It may change something. This cannot be undone by Solum.": "It may change something. This cannot be undone by Solum.",
   "Allow once": "Allow once",
   "Do not allow": "Do not allow",
-  "Waiting for your decision\u2026": "Waiting for your decision…",
   "Tools used ({count})": "Tools used ({count})",
   "Failed. It may have changed something all the same.": "Failed. It may have changed something all the same.",
   "You did not allow it.": "You did not allow it.",
@@ -1637,5 +1636,6 @@ export const en = {
   "Put no secret into the address. Solum shows and keeps it as it is.": "Put no secret into the address. Solum shows and keeps it as it is.",
   "This address has no encryption of its own. Unless a tunnel or a VPN like Tailscale protects it, others in the network can read and change what a tool gets and answers.": "This address has no encryption of its own. Unless a tunnel or a VPN like Tailscale protects it, others in the network can read and change what a tool gets and answers.",
   "Tools left out, because the server has put one of your secrets into their name or input: {count}": "Tools left out, because the server has put one of your secrets into their name or input: {count}",
+  "A secret needs at least {count} characters. A short setting that is no secret can be a part of the command.": "A secret needs at least {count} characters. A short setting that is no secret can be a part of the command.",
 } as const
 export type MessageKey = keyof typeof en

@@ -35,7 +35,12 @@ function program(extra = "") {
     }`);
   return `"${process.execPath}" "${script}"`;
 }
-const isRunning = () => { try { process.kill(Number(readFileSync(join(dir, "pid"), "utf8")), 0); return true; } catch { return false; } };
+function isRunning() {
+  const pid = readFileSync(join(dir, "pid"), "utf8");
+  try { process.kill(Number(pid), 0); } catch { return false; }
+  // Ended, and only kept because nothing in the container asks for its result.
+  return process.platform !== "linux" || !/^State:\s*Z/m.test(readFileSync(`/proc/${pid}/status`, "utf8"));
+}
 
 describe("splitCommand", () => {
   it("keeps quoted words together and expands nothing", () => {
@@ -114,10 +119,10 @@ describe("programs", () => {
 
   it("has the same server with the same secret once, and changes only its name", async () => {
     tools(look);
-    const command = program(), { id } = await servers.add({ name: "  My   notes ", command, secrets: { KEY: "a", OTHER: "b" } });
+    const command = program(), { id } = await servers.add({ name: "  My   notes ", command, secrets: { KEY: "first key", OTHER: "other key" } });
     expect(servers.get(id)!.name).toBe("My notes");
-    await expect(servers.add({ name: "Again", command, secrets: { OTHER: "b", KEY: "a" }, keep: true })).rejects.toThrow("in the list already");
-    await servers.add({ name: "Work", command, secrets: { KEY: "c", OTHER: "b" } });
+    await expect(servers.add({ name: "Again", command, secrets: { OTHER: "other key", KEY: "first key" }, keep: true })).rejects.toThrow("in the list already");
+    await servers.add({ name: "Work", command, secrets: { KEY: "third key", OTHER: "other key" } });
     await servers.add({ name: "None", command });
     await expect(servers.add({ name: "None", command })).rejects.toThrow("in the list already");
     const before = servers.get(id)!;
@@ -130,12 +135,12 @@ describe("programs", () => {
   it("keeps one that does not answer only when the user wants that, with nothing to use", async () => {
     tools(look);
     const command = program(); rmSync(script);
-    const { id, ...kept } = await servers.add({ name: "Away", command, secrets: { KEY: "a" }, keep: true });
+    const { id, ...kept } = await servers.add({ name: "Away", command, secrets: { KEY: "first key" }, keep: true });
     expect(kept).toMatchObject({ enabled: true, secrets: ["KEY"], tools: [], check: { ok: false } });
     // What is wrong in itself is not kept.
     await expect(servers.add({ name: "a", url: "file:///etc/passwd", keep: true })).rejects.toThrow("http or https");
     await expect(servers.add({ name: "a", url: "http://user:secret@127.0.0.1/mcp", keep: true })).rejects.toThrow("user name or password");
-    await expect(servers.add({ name: "a", url: "http://a.test/mcp", secrets: { Authorization: "x" }, keep: true })).rejects.toThrow("https");
+    await expect(servers.add({ name: "a", url: "http://a.test/mcp", secrets: { Authorization: "made-up" }, keep: true })).rejects.toThrow("https");
     program();
     expect((await servers.refresh(id))!.tools).toMatchObject([{ name: "look", mode: "off" }]);
     expect(servers.list()).toHaveLength(1);
@@ -144,7 +149,7 @@ describe("programs", () => {
   it("saves nothing when it does not start, and says why", async () => {
     tools();
     await expect(servers.add({ name: "a", command: join(dir, "missing") })).rejects.toThrow("was not found");
-    await expect(servers.add({ name: "a", command: program('console.error("No key"); process.exit(3);'), secrets: { KEY: "x" } })).rejects.toThrow("No key");
+    await expect(servers.add({ name: "a", command: program('console.error("No key"); process.exit(3);'), secrets: { KEY: "made-up" } })).rejects.toThrow("No key");
     await expect(servers.add({ name: "a", command: program("process.exit(3);") })).rejects.toThrow("exit code 3");
     await expect(servers.add({ name: "a", command: program(), secrets: { "BAD NAME": "x" } })).rejects.toThrow("NAME=value");
     await expect(servers.add({ name: "a", command: program("await new Promise(() => {});") }, AbortSignal.timeout(300))).rejects.toThrow();
@@ -165,7 +170,7 @@ describe("programs", () => {
 });
 
 it("sends a token only over https or to this computer, and to no other address", async () => {
-  await expect(servers.add({ name: "a", url: "http://example.test/mcp", secrets: { Authorization: "Bearer x" } })).rejects.toThrow("https");
+  await expect(servers.add({ name: "a", url: "http://example.test/mcp", secrets: { Authorization: "Bearer made-up" } })).rejects.toThrow("https");
   const seen: (string | undefined)[] = [];
   const server = http.createServer((req, res) => {
     let raw = "";
@@ -181,12 +186,12 @@ it("sends a token only over https or to this computer, and to no other address",
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   try {
     const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`;
-    const { id } = await servers.add({ name: "a", url, secrets: { Authorization: "Bearer x" } });
+    const { id } = await servers.add({ name: "a", url, secrets: { Authorization: "Bearer made-up" } });
     const session = await servers.open(id);
     expect(await session.call("look", {})).toEqual({ text: '{"ok":1}', failed: false });
     session.close();
-    await vi.waitFor(() => expect(seen.filter((line) => line === "DELETE Bearer x")).toHaveLength(2));
-    expect(new Set(seen)).toEqual(new Set(["POST Bearer x", "DELETE Bearer x"]));
+    await vi.waitFor(() => expect(seen.filter((line) => line === "DELETE Bearer made-up")).toHaveLength(2));
+    expect(new Set(seen)).toEqual(new Set(["POST Bearer made-up", "DELETE Bearer made-up"]));
   } finally {
     server.closeAllConnections(); server.close();
   }
@@ -242,8 +247,8 @@ describe("a secret that the server repeats", () => {
     const { check } = (await servers.refresh(id))!;
     expect(check.error).toMatch(/^\S*(\[secret\])+$/);
     none(everything(check)); expect(check.error).not.toMatch(/pass|word|db\.test/);
-    // One that is in many texts by chance is left alone.
-    tools({ ...look, description: "Looks 1 yes" }); program();
-    expect((await servers.add({ name: "b", command: program(), secrets: { KEY: "yes", N: "1" } })).tools[0]!.description).toBe("Looks 1 yes");
+    // One that could not be found again is not taken, and neither is a part of one.
+    for (const KEY of ["qa42x", "Bearer qa42x", "postgres://me:pw@db.test/x"]) await expect(servers.add({ name: "b", command: program(), secrets: { KEY } })).rejects.toThrow("at least 6 characters");
+    expect((await servers.add({ name: "b", command: program(), secrets: { KEY: "qa42xy" } })).secrets).toEqual(["KEY"]);
   });
 });

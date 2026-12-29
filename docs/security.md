@@ -59,11 +59,11 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 
 ## Tools of MCP servers
 
-- A server that is a program runs with all the rights of the user, so only the user can add one, in the app. It starts without a shell, and gets the usual variables and its own secrets, not the others that solumd was started with.
+- A server that is a program runs with all the rights of the user, so only the user can add one, in the app. On Windows, what the program itself has started can go on after it is stopped. It starts without a shell, and gets the usual variables and its own secrets, not the others that solumd was started with.
 - What the user allowed is bound to what the server said about the tool. When it says something else, the tool is off. How a look at the server went is kept apart from that: a look allows nothing, and one that fails takes nothing back.
 - What the user allows at the moment when a call is sent decides about it, not what was allowed when the message was. When a tool or its server was switched off after a yes, that yes does not count any more, also when it is on again.
 - Secrets have a file of their own with mode 600. They are not in the database or in a backup, and go only over https or to this computer.
-- A server can repeat its secret, so Solum takes it out of everything that the server says before it is saved, shown, logged or given to a model. A tool that has it in its name or input is left out. This does not find a secret with fewer than 6 characters, or one that the server writes in another way.
+- A server can repeat its secret, so Solum takes it out of everything that the server says before it is saved, shown, logged or given to a model. A tool that has it in its name or input is left out. A secret needs at least 6 characters, because a shorter one could not be found. One that the server writes in another way is not found either.
 - What a tool gets can also go over plain http to another computer, because a tunnel or a VPN may protect that. The app warns about it.
 
 ## Known limits

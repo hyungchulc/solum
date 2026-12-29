@@ -55,7 +55,7 @@ it("adds a server only for the app, never shows its secret, and keeps an account
   expect(kept).toMatchObject({ tools: [], check: { ok: false, errorText: missing.data.text } });
   expect((await call("POST", `/api/mcp/servers/${kept.id}/refresh`, {}))).toMatchObject({ status: 200, data: { server: { check: { ok: false } } } });
   expect((await call("DELETE", `/api/mcp/servers/${kept.id}`)).status).toBe(200);
-  expect((await call("POST", "/api/mcp/servers", { name: "x", url: "http://a.test/mcp", secrets: { Authorization: "x" } })).status).toBe(400);
+  expect((await call("POST", "/api/mcp/servers", { name: "x", url: "http://a.test/mcp", secrets: { Authorization: "made-up" } })).status).toBe(400);
   const { id, tools: [send] } = await add();
   expect(send).toMatchObject({ name: "send", mode: "off" });
   const change = (body: object) => call("PATCH", `/api/mcp/servers/${id}`, body);

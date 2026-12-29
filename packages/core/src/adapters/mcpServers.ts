@@ -3,7 +3,7 @@ import type { OneDb } from "../db/oneDb.js";
 import { Credentials } from "../security/credentials.js";
 import { textOf, told, withText } from "../texts.js";
 import { parseMcpEndpoint, type McpServerCheck } from "./mcpClient.js";
-import { openMcp, type McpPlace, type McpSession, type McpTool } from "./mcpSession.js";
+import { openMcp, secretParts, SHORTEST_SECRET, type McpPlace, type McpSession, type McpTool } from "./mcpSession.js";
 
 const TABLE = `
 CREATE TABLE IF NOT EXISTS mcp_servers (
@@ -120,6 +120,8 @@ export class McpServers {
     if (command && !command[0]) throw told(TypeError, "Write the program that starts the server.");
     for (const [key, value] of Object.entries(secrets)) {
       if (!/^[A-Za-z_][\w-]*$/.test(key) || !value || /[\r\n\0]/.test(value)) throw told(TypeError, "Write each secret as NAME=value on a line of its own.");
+      // Solum could not find it again in what the server says.
+      if (secretParts(value).some((part) => part.length < SHORTEST_SECRET)) throw told(TypeError, "A secret needs at least {count} characters. A short setting that is no secret can be a part of the command.", { count: SHORTEST_SECRET });
     }
     const names = Object.keys(secrets);
     if (url && names.length && url.protocol !== "https:" && !isHere(url)) throw told(TypeError, "A secret goes only to an address with https, or to this computer.");

@@ -1622,7 +1622,6 @@ export const ja = {
   "It may change something. This cannot be undone by Solum.": "何かを変更する可能性があり、Solum では元に戻せません。",
   "Allow once": "今回だけ許可",
   "Do not allow": "許可しない",
-  "Waiting for your decision\u2026": "決定を待っています…",
   "Tools used ({count})": "使ったツール（{count}）",
   "Failed. It may have changed something all the same.": "失敗しました。それでも何かが変更された可能性があります。",
   "You did not allow it.": "許可しませんでした。",
@@ -1639,4 +1638,5 @@ export const ja = {
   "Put no secret into the address. Solum shows and keeps it as it is.": "アドレスには秘密の値を入れないでください。Solum はアドレスをそのまま表示し、保存します。",
   "This address has no encryption of its own. Unless a tunnel or a VPN like Tailscale protects it, others in the network can read and change what a tool gets and answers.": "このアドレス自体は暗号化されません。トンネルや Tailscale などの VPN で保護されていない場合、ネットワーク上のほかの人が、ツールとやり取りする内容を読んだり変えたりできます。",
   "Tools left out, because the server has put one of your secrets into their name or input: {count}": "サーバーが名前や入力に秘密の値を入れたため除外したツール: {count}",
+  "A secret needs at least {count} characters. A short setting that is no secret can be a part of the command.": "秘密の値は {count} 文字以上にしてください。秘密ではない短い設定は、コマンドに含めることができます。",
 } satisfies Record<MessageKey, string>

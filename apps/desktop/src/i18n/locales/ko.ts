@@ -1622,7 +1622,6 @@ export const ko = {
   "It may change something. This cannot be undone by Solum.": "무언가를 바꿀 수 있으며, Solum에서 되돌릴 수 없습니다.",
   "Allow once": "이번만 허락",
   "Do not allow": "허락하지 않기",
-  "Waiting for your decision\u2026": "결정을 기다리는 중…",
   "Tools used ({count})": "사용한 도구({count})",
   "Failed. It may have changed something all the same.": "실패했습니다. 그래도 무언가 바뀌었을 수 있습니다.",
   "You did not allow it.": "허락하지 않았습니다.",
@@ -1639,4 +1638,5 @@ export const ko = {
   "Put no secret into the address. Solum shows and keeps it as it is.": "주소에는 비밀 값을 넣지 마세요. Solum은 주소를 그대로 보여주고 저장합니다.",
   "This address has no encryption of its own. Unless a tunnel or a VPN like Tailscale protects it, others in the network can read and change what a tool gets and answers.": "이 주소는 자체 암호화가 없습니다. 터널이나 Tailscale 같은 VPN으로 보호되지 않으면, 네트워크의 다른 사람이 도구가 주고받는 내용을 읽고 바꿀 수 있습니다.",
   "Tools left out, because the server has put one of your secrets into their name or input: {count}": "서버가 이름이나 입력에 비밀 값을 넣어서 제외한 도구: {count}",
+  "A secret needs at least {count} characters. A short setting that is no secret can be a part of the command.": "비밀 값은 {count}자 이상이어야 합니다. 비밀이 아닌 짧은 설정은 명령어에 넣을 수 있습니다.",
 } satisfies Record<MessageKey, string>

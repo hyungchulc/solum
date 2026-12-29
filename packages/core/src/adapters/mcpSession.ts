@@ -54,26 +54,26 @@ export interface McpSession {
   close(): void;
 }
 
-/** Shorter ones, like a yes or a number, are in many texts by chance. */
-const SHORTEST_SECRET = 6;
+/** A shorter one is in many texts by chance, so it could not be taken out of what a server says. */
+export const SHORTEST_SECRET = 6;
+
+/** What a server must not repeat: the whole value, the token after a word like Bearer, and the password in an address. */
+export function secretParts(secret: string): string[] {
+  const parts = [secret], token = /^(?:bearer|basic|token|key|api-?key)\s+(\S+)$/i.exec(secret.trim())?.[1];
+  if (token) parts.push(token);
+  const password = URL.canParse(secret) ? new URL(secret).password : "";
+  if (password) parts.push(password);
+  try { if (password) parts.push(decodeURIComponent(password)); } catch { /* It is not encoded. */ }
+  return parts;
+}
 
 /**
  * Takes the secrets of the user out of what a server says, before anything else sees it: the database, the app, a log or a model.
  * The server may have them, but it can repeat them, by accident too. Not found is a secret that it writes in another way.
  */
 function hiding(place: McpPlace): <T>(value: T) => T {
-  const words = new Set<string>();
-  const add = (word = "") => { if (word.length >= SHORTEST_SECRET) words.add(word).add(encodeURIComponent(word)); };
-  for (const secret of Object.values(("url" in place ? place.headers : place.env) ?? {})) {
-    add(secret);
-    // The token after "Bearer", and the password in an address.
-    secret.split(/\s+/).slice(1).forEach(add);
-    if (URL.canParse(secret)) {
-      const { password } = new URL(secret);
-      add(password);
-      try { add(decodeURIComponent(password)); } catch { /* It is not encoded. */ }
-    }
-  }
+  const words = new Set(Object.values(("url" in place ? place.headers : place.env) ?? {}).flatMap(secretParts)
+    .filter((part) => part.length >= SHORTEST_SECRET).flatMap((part) => [part, encodeURIComponent(part)]));
   const longestFirst = [...words].sort((a, b) => b.length - a.length);
   const inText = (text: string) => longestFirst.reduce((left, word) => left.replaceAll(word, "[secret]"), text);
   const hide = (value: unknown): unknown => {
