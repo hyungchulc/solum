@@ -141,6 +141,7 @@ export const ko = {
   "Open sidebar by default": "사이드바 기본 표시",
   "Open inspector by default": "인스펙터 기본 표시",
   "Reduce motion": "동작 줄이기",
+  "Increase contrast": "대비 높이기",
   "Routing mode": "라우팅 모드",
   "Manual": "수동",
   "CLI-First Execution Policy": "CLI 우선 실행 정책",

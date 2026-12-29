@@ -266,7 +266,7 @@ export default function App() {
     const version=++appearanceVersion.current
     const previous=settingsRef.current ?? data.settings
     const here=apiOf(data.workspaceKey)
-    const optimistic={...previous,appearance:{...previous.appearance,theme:theme.mode,accent:theme.accent,density:theme.density,reducedMotion:theme.reducedMotion,textSize:theme.textSize,...patch}}
+    const optimistic={...previous,appearance:{...previous.appearance,theme:theme.mode,accent:theme.accent,density:theme.density,reducedMotion:theme.reducedMotion,highContrast:theme.highContrast,textSize:theme.textSize,...patch}}
     syncSettingsPresentation(optimistic)
     appearanceSave.current=appearanceSave.current.then(async()=>{
       try {
