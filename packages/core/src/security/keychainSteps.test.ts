@@ -281,6 +281,17 @@ describe("the folder with the list", () => {
     }
   });
 
+  it("does not say that something is saved or removed when it was moved away during the last answer of the keychain", () => {
+    for (const [command, had, change] of [["find", "old", () => other().set("token", "mine")], ["delete", undefined, () => other().delete("token")]] as const) {
+      rmSync(workspace, { recursive: true, force: true }); rmSync(workspace + "-before", { recursive: true, force: true }); items.clear();
+      vault().set("another", "x");
+      if (had) vault().set("token", had);
+      once(command, true, replace(workspace, "theirs"));
+      expect(change).toThrow(moved);
+      expect([vault().get("token"), files(".json")]).toEqual(["theirs", [account("token") + ".json"]]);
+    }
+  });
+
   it("is not used when it was replaced while a change waited for it", async () => {
     vault().set("token", "old");
     const holder = spawn(process.execPath, ["--no-warnings", "-e", `
