@@ -391,6 +391,8 @@ export type AccentPreference = "blue" | "purple" | "pink" | "orange" | "green" |
 export type DensityMode = "compact" | "comfortable" | "spacious";
 /** How large text is drawn in the app. */
 export type TextSize = "default" | "large" | "larger";
+/** "system" follows the computer's Reduce Motion setting, "on" always leaves animations out, "off" keeps them. */
+export type ReducedMotionPreference = "system" | "on" | "off";
 export type LanguagePreference = "system" | Language;
 export type ModelRoutingMode = "auto" | "manual";
 export type OpenAiAuthMode = "codex-cli" | "chatgpt-oauth";
@@ -420,7 +422,9 @@ export interface SolumSettings {
   };
   appearance: {
     theme: ThemePreference; accent: AccentPreference; density: DensityMode;
-    sidebarDefaultOpen: boolean; inspectorDefaultOpen: boolean; reducedMotion: boolean;
+    sidebarDefaultOpen: boolean; inspectorDefaultOpen: boolean;
+    /** Follow the system Reduce Motion setting, always reduce motion, or keep animations. */
+    reducedMotion: ReducedMotionPreference;
     /** Stronger secondary and tertiary text, separators and focus ring. */
     highContrast: boolean;
     /** Scales all text of the app: Default, Large (115%) or Larger (130%). */
