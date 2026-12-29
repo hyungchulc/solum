@@ -1,11 +1,12 @@
 import {
   buildAnnotationContext, computeAnnotationCropRect, decideAnnotationImageSend, fitCropWithinMaxEdge, getSettings,
-  readAnnotation, taskRoutingEnvironmentOf,
+  readAnnotation, readAnnotationSent, recordAnnotationSent, taskRoutingEnvironmentOf,
   type AnnotationCropRect, type AnnotationCropSize, type AnnotationImageDestination, type AnnotationImageSendDecision,
   type AnnotationImageSendReason, type AnnotationImageSendSummary, type AnnotationImageSize, type AnnotationRect,
-  type ProvenanceTag,
+  type AnnotationSentResult, type ProvenanceTag,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
+import { HttpError } from "./refuse.js";
 import { InputError, type Input } from "./validate.js";
 
 /**
@@ -39,6 +40,14 @@ import { InputError, type Input } from "./validate.js";
  * provenance gate's untrusted tag for text read on the device from the screen (`UNTRUSTED_PROVENANCE_TAGS`), so
  * nothing in it can authorize an action. Whether a vision model may also get the cropped picture of the region
  * (`needsImage`) is decided by `image-policy`; no picture is read, cut or sent here.
+ *
+ * `POST /api/annotations/sent` (Slice 4c) is the one route here that writes: it records in "What leaves your
+ * computer" (the sent log) that the cropped picture of an annotated region was handed to a model, with the
+ * numbers-only summary only — `textLength`, `includesImage`, `regionAreaRatio`, `destination` and an optional
+ * `modelId` / `providerId` (`recordAnnotationSent`). It needs the header `X-Solum-Request: 1` (403 without it).
+ * Every other field in the body (OCR text, question, title, coordinates, image bytes) is ignored and never stored;
+ * a bad known field is a 400 that names only the field and its bound and never echoes the value. The route answers
+ * `{ ok: true, id }`, logs nothing and keeps no text at all.
  */
 
 /** Screen text is untrusted screen data: the provenance gate's tag for text read on the device is `"ocr"`. */
@@ -238,4 +247,34 @@ export function annotationImagePolicy({ ctx, body }: PolicyCall): AnnotationImag
     offline,
   });
   return { ...decision, ...cropOf(built.region, inputs) };
+}
+
+interface SentCall {
+  ctx: SolumContext;
+  body: Input;
+  asked: boolean;
+}
+
+/**
+ * Records a sent crop of an annotated region in the sent log ("What leaves your computer") — `POST /api/annotations/sent`.
+ *
+ * Needs the header `X-Solum-Request: 1` (`asked`): a page that a browser sends this header for another website is
+ * refused with 403 before anything is read, and nothing is written when it is missing. The body is read strictly by
+ * `readAnnotationSent`: `textLength` (non-negative whole number), `includesImage` (boolean), `regionAreaRatio` (a
+ * finite number from 0 to 1), `destination` (`"local"` or `"cloud"`) and the optional `modelId` / `providerId`. A bad
+ * value is a 400 that names only the field and its bound, never the value or the rest of the body. Any other field
+ * (OCR text, question, title, coordinates, image bytes) is ignored and never stored or returned.
+ *
+ * `recordAnnotationSent` writes one `usedFor: "annotation"` entry with the numbers-only summary (`characters:
+ * textLength` and one `"crop"` part) and answers `{ ok: true, id }`. No text is kept even when `keepSentText` is on,
+ * nothing is logged, and a refused request writes no entry.
+ */
+export function annotationSent({ ctx, body, asked }: SentCall): AnnotationSentResult {
+  if (!asked) throw new HttpError(403, "This records what leaves this computer, so the request needs the header X-Solum-Request: 1.");
+  try {
+    return recordAnnotationSent(ctx.db, readAnnotationSent(body));
+  } catch (error) {
+    if (error instanceof TypeError) throw new InputError(error.message);
+    throw error;
+  }
 }

@@ -707,3 +707,168 @@ describe("POST /api/annotations/image-policy (#520, Slice 4b)", () => {
     }
   });
 });
+
+describe("POST /api/annotations/sent (#520, Slice 4c)", () => {
+  /** Sends a body as it is, with or without the header that a crossing-site page cannot add. */
+  const postSent = async (body: unknown, { asked = true }: { asked?: boolean } = {}): Promise<Http> => {
+    const response = await fetch(`http://127.0.0.1:${ctx.port}/api/annotations/sent`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Solum-Workspace": ctx.workspaceKey, ...(asked && { "X-Solum-Request": "1" }) },
+      body: typeof body === "string" ? body : JSON.stringify(body),
+    });
+    const text = await response.text();
+    return { status: response.status, data: text ? JSON.parse(text) : undefined, allow: response.headers.get("allow") };
+  };
+  const good = { textLength: 321, includesImage: true, regionAreaRatio: 0.0156, destination: "cloud", modelId: "claude-sonnet-4.5", providerId: "Anthropic" };
+  const sentEntries = async (query = ""): Promise<any[]> => {
+    const { status, data } = await sendTo(`/api/sent?usedFor=annotation${query}`, "GET");
+    expect(status, JSON.stringify(data)).toBe(200);
+    return data.entries;
+  };
+  const rawRows = () => ctx.db.sqlite.prepare("SELECT * FROM sent_requests").all() as Record<string, unknown>[];
+
+  it("records a cloud crop as numbers only and answers { ok: true, id }", async () => {
+    const { status, data } = await postSent(good);
+    expect(status, JSON.stringify(data)).toBe(200);
+    expect(Object.keys(data).sort()).toEqual(["id", "ok"]);
+    expect(data).toEqual({ ok: true, id: expect.any(String) });
+    const [entry, ...rest] = await sentEntries();
+    expect(rest).toEqual([]);
+    expect(entry).toMatchObject({
+      id: data.id, usedFor: "annotation", name: "claude-sonnet-4.5", place: { at: "provider", name: "Anthropic" }, characters: 321,
+      web: false, status: "ok", hasText: false,
+      parts: [{ kind: "crop", includesImage: true, regionAreaRatio: 0.0156, destination: "cloud" }],
+    });
+    expect(entry.task).toBeUndefined(); expect(entry.reason).toBeUndefined(); expect(entry.searched).toBeUndefined(); expect(entry.tokens).toBeUndefined();
+    expect(Date.parse(entry.at)).not.toBeNaN();
+  });
+
+  it("records a local crop as stayed on this computer, and a cloud one as left", async () => {
+    const local = await postSent({ textLength: 12, includesImage: true, regionAreaRatio: 0.25, destination: "local", modelId: "ollama/llava" });
+    const cloud = await postSent({ textLength: 0, includesImage: false, regionAreaRatio: 0, destination: "cloud" });
+    expect(local.status).toBe(200); expect(cloud.status).toBe(200);
+    expect(await sentEntries()).toMatchObject([
+      { id: cloud.data.id, name: "unknown", place: { at: "unknown" }, characters: 0, parts: [{ kind: "crop", includesImage: false, regionAreaRatio: 0, destination: "cloud" }] },
+      { id: local.data.id, name: "ollama/llava", place: { at: "here" }, characters: 12, parts: [{ kind: "crop", includesImage: true, regionAreaRatio: 0.25, destination: "local" }] },
+    ]);
+    expect((await sentEntries("&left=true")).map(({ id }) => id)).toEqual([cloud.data.id]);
+  });
+
+  it("trims a model or provider ID and names the provider by the model ID when only that is given", async () => {
+    await postSent({ ...good, modelId: "  claude-opus-4.5  ", providerId: "  Anthropic  " });
+    await postSent({ textLength: 5, includesImage: true, regionAreaRatio: 1, destination: "cloud", modelId: "gpt-5" });
+    expect(await sentEntries()).toMatchObject([
+      { name: "gpt-5", place: { at: "provider", name: "gpt-5" } },
+      { name: "claude-opus-4.5", place: { at: "provider", name: "Anthropic" } },
+    ]);
+  });
+
+  it("needs the header X-Solum-Request: 1 and writes nothing without it", async () => {
+    const { status, data } = await postSent(good, { asked: false });
+    expect(status).toBe(403);
+    expect(data.error).toMatch(/X-Solum-Request: 1/);
+    expect(JSON.stringify(data)).not.toContain("SECRET");
+    for (const header of ["0", "true", "yes", ""]) {
+      const response = await fetch(`http://127.0.0.1:${ctx.port}/api/annotations/sent`, {
+        method: "POST", headers: { "Content-Type": "application/json", "X-Solum-Workspace": ctx.workspaceKey, "X-Solum-Request": header }, body: JSON.stringify(good),
+      });
+      expect(response.status, `header ${JSON.stringify(header)}`).toBe(403);
+    }
+    expect(rawRows()).toEqual([]);
+    expect(await sentEntries()).toEqual([]);
+  });
+
+  it("refuses a bad value with 400, names only the field and its bound, echoes no value, and writes nothing", async () => {
+    const cases: [string, Record<string, unknown>, RegExp][] = [
+      ["missing textLength", { ...good, textLength: undefined }, /textLength is required/],
+      ["negative textLength", { ...good, textLength: -1 }, /textLength must be a non-negative whole number/],
+      ["fractional textLength", { ...good, textLength: 1.5 }, /textLength must be a non-negative whole number/],
+      ["text textLength", { ...good, textLength: "SECRET-LENGTH" }, /textLength must be a non-negative whole number/],
+      ["unsafe textLength", { ...good, textLength: 9007199254740992 }, /textLength must be a non-negative whole number/],
+      ["null textLength", { ...good, textLength: null }, /textLength must be a non-negative whole number/],
+      ["missing includesImage", { ...good, includesImage: undefined }, /includesImage is required/],
+      ["text includesImage", { ...good, includesImage: "SECRET-IMAGE" }, /includesImage must be a boolean/],
+      ["number includesImage", { ...good, includesImage: 1 }, /includesImage must be a boolean/],
+      ["null includesImage", { ...good, includesImage: null }, /includesImage must be a boolean/],
+      ["missing regionAreaRatio", { ...good, regionAreaRatio: undefined }, /regionAreaRatio is required/],
+      ["negative regionAreaRatio", { ...good, regionAreaRatio: -0.01 }, /regionAreaRatio must be a number from 0 to 1/],
+      ["regionAreaRatio over 1", { ...good, regionAreaRatio: 1.01 }, /regionAreaRatio must be a number from 0 to 1/],
+      ["text regionAreaRatio", { ...good, regionAreaRatio: "SECRET-RATIO" }, /regionAreaRatio must be a number from 0 to 1/],
+      ["null regionAreaRatio", { ...good, regionAreaRatio: null }, /regionAreaRatio must be a number from 0 to 1/],
+      ["missing destination", { ...good, destination: undefined }, /destination is required/],
+      ["unknown destination", { ...good, destination: "SECRET-DEST" }, /destination must be one of: local, cloud/],
+      ["destination in capitals", { ...good, destination: "CLOUD" }, /destination must be one of: local, cloud/],
+      ["number destination", { ...good, destination: 1 }, /destination must be one of: local, cloud/],
+      ["null destination", { ...good, destination: null }, /destination must be one of: local, cloud/],
+      ["empty modelId", { ...good, modelId: "  " }, /modelId must be a non-empty text/],
+      ["text providerId", { ...good, providerId: 7 }, /providerId must be a non-empty text/],
+      ["long modelId", { ...good, modelId: "SECRET" + "m".repeat(200) }, /modelId must be at most 200 characters/],
+      ["modelId with a newline", { ...good, modelId: "SECRET\nID" }, /modelId must not have control characters/],
+    ];
+    for (const [name, body, expected] of cases) {
+      const { status, data } = await postSent(body);
+      expect(status, name).toBe(400);
+      expect(data.error, name).toMatch(expected);
+      expect(data.error, name).not.toContain("SECRET");
+      expect(JSON.stringify(data), name).not.toContain("SECRET");
+    }
+    expect(await postSent("{")).toMatchObject({ status: 400, data: { error: "Request body is not valid JSON." } });
+    expect(await postSent("[]")).toMatchObject({ status: 400, data: { error: "Request body must be a JSON object." } });
+    expect(await postSent("")).toMatchObject({ status: 400, data: { error: "textLength is required." } });
+    expect(await sendTo("/api/annotations/sent", "GET")).toMatchObject({ status: 405, allow: "POST" });
+    expect(rawRows()).toEqual([]);
+  });
+
+  it("ignores extra fields like OCR text, the question, a title, coordinates and image bytes, and stores and returns none of them", async () => {
+    const body = {
+      ...good, question: "SECRET-QUESTION", text: "SECRET-OCR", ocrText: "SECRET-OCR-2", title: "SECRET-TITLE", app: "SECRET-APP",
+      region: { x: 0.125, y: 0.25, width: 0.125, height: 0.125 }, coordinates: [12, 34], image: "SECRET-IMAGE", imageBase64: "SECRET-IMAGE-BYTES", bytes: [137, 80, 78, 71], recordId: "SECRET-RECORD",
+    };
+    const { status, data } = await postSent(body);
+    expect(status, JSON.stringify(data)).toBe(200);
+    expect(Object.keys(data).sort()).toEqual(["id", "ok"]);
+    expect(JSON.stringify(data)).not.toContain("SECRET");
+    const [entry] = await sentEntries();
+    expect(entry.parts).toEqual([{ kind: "crop", includesImage: true, regionAreaRatio: 0.0156, destination: "cloud" }]);
+    expect(JSON.stringify(rawRows())).not.toContain("SECRET");
+    expect(JSON.stringify(await sendTo("/api/sent", "GET"))).not.toContain("SECRET");
+    expect(JSON.stringify(await sendTo("/api/sent/export?format=json", "GET"))).not.toContain("SECRET");
+    expect(JSON.stringify(await sendTo("/api/sent/export?format=csv", "GET"))).not.toContain("SECRET");
+    expect(await sendTo(`/api/sent/${data.id}/text`, "GET")).toMatchObject({ status: 200, data: { text: null } });
+    expect(rawRows()[0]!.text).toBeNull();
+  });
+
+  it("keeps no exact text even when the user keeps the exact words of requests", async () => {
+    updateSettings(ctx.db, { privacy: { keepSentText: true } });
+    const { status, data } = await postSent({ ...good, question: "SECRET-QUESTION", text: "SECRET-OCR" });
+    expect(status).toBe(200);
+    expect(rawRows()).toMatchObject([{ id: data.id, used_for: "annotation", text: null, characters: 321, status: "ok" }]);
+    expect((await sentEntries())[0]).toMatchObject({ hasText: false });
+    expect(await sendTo(`/api/sent/${data.id}/text`, "GET")).toMatchObject({ data: { text: null } });
+  });
+
+  it("records the summary that the image-policy route allowed, unchanged", async () => {
+    const annotation = textless({ question: "SECRET-QUESTION", text: "" });
+    const policy = await sendPolicy({ annotation, destination: "cloud", modelSupportsVision: true, userConfirmedCrop: true });
+    expect(policy.status).toBe(200);
+    expect(policy.data).toMatchObject({ allowed: true, reason: "send_crop" });
+    const { textLength, includesImage, regionAreaRatio } = policy.data.summary;
+    const answer = await postSent({ textLength, includesImage, regionAreaRatio, destination: "cloud", modelId: "claude", providerId: "Anthropic" });
+    expect(answer.status).toBe(200);
+    expect(await sentEntries()).toMatchObject([{ id: answer.data.id, characters: textLength, parts: [{ kind: "crop", includesImage, regionAreaRatio, destination: "cloud" }] }]);
+    expect(JSON.stringify(await sendTo("/api/sent", "GET"))).not.toContain("SECRET");
+  });
+
+  it("logs nothing while recording", async () => {
+    const said: string[] = [];
+    const spies = (["log", "error", "warn", "info", "debug"] as const).map((name) => vi.spyOn(console, name).mockImplementation((...all: unknown[]) => { said.push(all.join(" ")); }));
+    try {
+      expect((await postSent(good)).status).toBe(200);
+      expect((await postSent({ ...good, textLength: -1 })).status).toBe(400);
+      expect(said).toEqual([]);
+      for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  });
+});
