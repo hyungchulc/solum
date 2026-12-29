@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { startChannels, startChatQueue, startScheduler } from "@solum/core";
 import { createSolumContext, createSolumServer, isTrustedLocalHttpRequest, type SolumContext } from "./app.js";
+import { afterManagedSetup,managedSetupReady } from "./managedSetup.js";
 import { acquireDaemonWorkspace } from "./daemonOwnership.js";
 import { allowManagedHttp, announceManagedReady, readManagedLaunch, type ManagedLaunch } from "./managedLaunch.js";
 
@@ -27,6 +28,7 @@ let release: (() => void) | undefined;
 let stopScheduler = async () => {};
 let stopChannels = async () => {};
 let stopChatQueue = async () => {};
+let stopSetupWatch = async () => {};
 let stopping = false;
 let ready = false;
 let shuttingDown = false;
@@ -87,7 +89,7 @@ try {
   });
   const workspace = path.resolve(process.env.SOLUM_WORKSPACE_DIR || path.join(os.homedir(), ".solum"));
   if (!stopping) release = await acquireDaemonWorkspace(workspace);
-  if (!stopping) ctx = await createSolumContext({ port, finishRestore: true });
+  if (!stopping) ctx = await createSolumContext({ port, finishRestore: true, deferUntilOnboarding: !!managed });
   if (!stopping && ctx) {
     server.off("request", starting);
     createSolumServer(ctx, server, managed?.verifyHttpToken);
@@ -95,15 +97,25 @@ try {
     // do not announce readiness until the actual context and handler exist.
     // A workspace that waits for the owner's recovery choice has no scheduler, channel, chat queue or inbox server to start.
     if (!ctx.recoveryOnly) {
-      stopScheduler = startScheduler(ctx.scheduler, async () => {
-        await ctx!.followSettings();
-        return ctx!.memoryHub.unavailableDir() ? null : ctx!.memoryHub;
-      });
-      stopChannels = startChannels(ctx.channels);
-      if (managed) ctx.chatQueue.holdLegacyForCanonicalHome();
-      else stopChatQueue = startChatQueue(ctx.chatQueue);
-      // Only when the user has opened it.
-      void ctx.inboxServer.start();
+      const live=ctx;
+      if(managed)live.chatQueue.holdLegacyForCanonicalHome();
+      const start=async(signal?:AbortSignal)=>{
+        if(managed){
+          if(signal?.aborted||!managedSetupReady(live.db))return;
+          await live.activateStartupForest?.();
+          if(signal?.aborted||!managedSetupReady(live.db))return;
+        }
+        stopScheduler=startScheduler(live.scheduler,async()=>{
+          if(managed&&!managedSetupReady(live.db))return null;
+          await live.followSettings();
+          return live.memoryHub.unavailableDir()?null:live.memoryHub;
+        });
+        stopChannels=startChannels(live.channels,{mayRun:()=>!managed||managedSetupReady(live.db)});
+        if(!managed)stopChatQueue=startChatQueue(live.chatQueue);
+        void live.inboxServer.start();
+      };
+      if(managed)stopSetupWatch=afterManagedSetup(()=>managedSetupReady(live.db),start);
+      else await start();
     }
     server.on("error", (error) => {
       console.error(`Solum daemon error: ${error.message}`);

@@ -21,6 +21,7 @@ import {
   type McpGrants, type MemorySystemKind, type PlaceList, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
   type UpdateRecordInput,
 } from "@solum/core";
+import { managedSetupReady } from "./managedSetup.js";
 import { runHomeReadTools } from "./homeReadTools.js";
 import { homeTaskOffer,type HomeTaskProposal } from "./homeTaskPlanner.js";
 import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
@@ -109,6 +110,8 @@ export interface SolumContext {
    * have changed them, so every request and scheduled check does this first. Everything else reads settings when it needs them.
    */
   followSettings(): Promise<void>;
+  /** Runs deferred startup-only Forest maintenance once, after managed Setup. */
+  activateStartupForest?(): Promise<void>;
 }
 
 const VERSION = "0.1.0";
@@ -144,6 +147,7 @@ export async function createSolumContext(
     /** Puts a restore in place that waits for a start. Only for solumd. */ finishRestore?: boolean;
     /** Test seam: classifies the workspace folder instead of probing the real one. */ filesystem?: (path: string) => WorkspaceFilesystem;
     /** Whose CLIs these are. */ cliPlace?: CliPlace;
+    /** Managed packaged startup must not run previously enabled integrations before Setup. */ deferUntilOnboarding?: boolean;
   } = {},
 ): Promise<SolumContext> {
   const chosen = options.workspaceDir || process.env.SOLUM_WORKSPACE_DIR;
@@ -239,7 +243,9 @@ export async function createSolumContext(
     await memoryHub.init();
     const scheduler = new SchedulerEngine(db);
     // Before anybody reads how far the last run came. What cannot go back now is tried again before the next pass, and the page says so.
-    if (options.finishRestore) await new ForestPasses(db, undefined, { lockSeconds: 2 }).recover().catch((error: Error) => console.error(error.message));
+    const setupReady=()=>!options.deferUntilOnboarding||managedSetupReady(db);
+    const deferredForestRecovery=!!options.finishRestore&&!setupReady();
+    if (options.finishRestore&&!deferredForestRecovery) await new ForestPasses(db, undefined, { lockSeconds: 2 }).recover().catch((error: Error) => console.error(error.message));
     await scheduler.init();
     const repriseCapture = new RepriseCaptureController({ getRules: () => exclusionRules(db), skipSecureFields: () => getSettings(db).privacy.skipSecureFields });
     const vectors = new VectorIndex(db, embedOnDevice, (model) => getSettings(db).memory.embeddingModel === model);
@@ -255,7 +261,7 @@ export async function createSolumContext(
     };
     // Deliberately no capture authority/factory in unverified packaged or CLI contexts.
     const nativeCaptureRuntime=new NativeCaptureRuntime(db);
-    const forest = new ForestAgent(db), followSettings = settingsFollower(db, memoryHub, repriseCapture, forest, nativeCaptureRuntime);
+    const forest = new ForestAgent(db), followSettings = settingsFollower(db, memoryHub, repriseCapture, forest, nativeCaptureRuntime, setupReady);
     await followSettings();
     const channels = new ChannelRuntime(db, (message, signal) => answerMessage(ctx, message, signal));
     // A test that forgets to give a home must not meet the one of a person.
@@ -266,11 +272,21 @@ export async function createSolumContext(
     const ctx: SolumContext = {
       extensions, skills: new Skills(db, cliPlace, skillSources, () => extensions.choices()),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), channels, mcpServers: new McpServers(db), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), channels, mcpServers: new McpServers(db), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => setupReady()&&getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     // What came in last may have been left when solumd stopped.
-    if (options.finishRestore) { forest.start(); notePermissions(ctx, "solum"); bringToForest(ctx); }
+    if(options.finishRestore){
+      let activated=false;
+      ctx.activateStartupForest=async()=>{
+        if(activated||!setupReady())return;
+        activated=true;
+        if(deferredForestRecovery)await new ForestPasses(db,undefined,{lockSeconds:2}).recover().catch((error:Error)=>console.error(error.message));
+        if(!setupReady())return;
+        forest.start();notePermissions(ctx,"solum");bringToForest(ctx);
+      };
+      if(!options.deferUntilOnboarding)await ctx.activateStartupForest();
+    }
     return ctx;
   } catch (error) {
     db.close();
@@ -350,9 +366,10 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
   };
 }
 
-function settingsFollower(db: OneDb, hub: MemoryHub, capture: RepriseCaptureController, forest: ForestAgent, nativeCapture:NativeCaptureRuntime): () => Promise<void> {
+function settingsFollower(db: OneDb, hub: MemoryHub, capture: RepriseCaptureController, forest: ForestAgent, nativeCapture:NativeCaptureRuntime, setupReady:()=>boolean=()=>true): () => Promise<void> {
   const failedPlugins = new Map<MemorySystemKind, number>(), connected = new Set<MemorySystemKind>();
   const follow = async () => {
+    if(!setupReady())return;
     nativeCapture.reconcile();
     const stored = db.getSetting<Partial<Record<MemorySystemKind, string>>>(MEMORY_DIRS_KEY) ?? {};
     for (const kind of FOLDER_KINDS) {
