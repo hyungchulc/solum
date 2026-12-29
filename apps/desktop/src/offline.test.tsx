@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, render, screen } from '@testing-library/react'
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { api } from './api'
 import { OfflineNotice } from './components/OfflineNotice'
 import { initializeI18n } from './i18n'
 
@@ -15,9 +16,10 @@ beforeEach(() => {
   Object.defineProperty(window.navigator, 'onLine', { configurable: true, get: () => online })
   act(() => initializeI18n().setPreference('en'))
 })
-afterEach(() => { cleanup() })
+afterEach(() => { cleanup(); vi.restoreAllMocks() })
 
 it('shows an offline notice while disconnected and hides it when the network comes back', () => {
+  const told = vi.spyOn(api, 'cameOnline').mockRejectedValue(new Error('gone'))
   render(<OfflineNotice/>)
   expect(screen.queryByRole('status')).toBeNull()
   setOnline(false)
@@ -26,8 +28,11 @@ it('shows an offline notice while disconnected and hides it when the network com
   expect(notice.textContent).toContain('Offline')
   expect(notice.textContent).toContain('Local models, memory, records and notes keep working')
   expect(notice.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true')
+  expect(told).not.toHaveBeenCalled()
   setOnline(true)
   expect(screen.queryByRole('status')).toBeNull()
+  // solumd gets a hint, once.
+  expect(told).toHaveBeenCalledTimes(1)
   setOnline(false)
   expect(screen.getByRole('status').textContent).toContain('Offline')
 })
