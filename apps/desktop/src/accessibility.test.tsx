@@ -74,6 +74,10 @@ async function expectNoViolations(where: string, context: Element = document.bod
 
 const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
 
+// Each aggregate test runs ten sequential axe scans; allow loaded CI runners
+// time for all scans without weakening assertions or the default test timeout.
+const AGGREGATE_AXE_TIMEOUT_MS = 15_000
+
 describe('automated accessibility check', () => {
   it('finds no violations in the main views', async () => {
     render(<App />)
@@ -86,7 +90,7 @@ describe('automated accessibility check', () => {
       await settle()
       await expectNoViolations(page)
     }
-  })
+  }, AGGREGATE_AXE_TIMEOUT_MS)
 
   it('finds no violations in the Settings tabs and the Help window', async () => {
     render(<App />)
@@ -102,7 +106,7 @@ describe('automated accessibility check', () => {
     const help = await screen.findByRole('dialog', { name: 'Solum Help' })
     await settle()
     await expectNoViolations('Help', help)
-  })
+  }, AGGREGATE_AXE_TIMEOUT_MS)
 
   it('finds no violations in the quick capture and timeline dialogs', async () => {
     render(<App />)
