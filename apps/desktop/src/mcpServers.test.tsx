@@ -169,6 +169,18 @@ it('ends the yes to tools when they are other ones by now',async()=>{
   api.chat.mockRejectedValueOnce(new Error('No')); await click('Send message'); expect(api.chat).toHaveBeenLastCalledWith('Tell Kim',undefined,[],false,undefined,undefined,'claude','g2')
 })
 
+it('allows an exact call for good from the question and refreshes the current grant for automatic tools',async()=>{
+  const now = (chat:string,mode:string) => api.mcpServers.mockResolvedValue({servers:[{...mail,tools:[tool('send',{mode:mode as never})]}],grants:{...grants,chat}})
+  now('g1','ask'); render(home()); await screen.findByText(/^Claude chooses tools from what you write/)
+  api.chat.mockResolvedValueOnce({waiting:call('1'),tools:[]}); api.decideCall.mockResolvedValueOnce({reply:'Sent',modelUsed:'claude',contextSnippets:[],conversation,tools:[]})
+  await write('Tell Kim'); now('g2','free')
+  await click('Always allow this tool…'); await click('Allow it always')
+  expect(api.decideCall).toHaveBeenCalledExactlyOnceWith('1',true,{warned:true})
+  await screen.findByText('Sent'); await waitFor(()=>expect(api.mcpServers).toHaveBeenCalledTimes(2))
+  expect(screen.queryByRole('checkbox',{name:'Use my tools'})).toBeNull()
+  api.chat.mockRejectedValueOnce(new Error('No')); await write('Another message'); expect(api.chat).toHaveBeenLastCalledWith('Another message',undefined,[],false,'c',undefined,'claude','g2')
+})
+
 it('says which answer of a tool was kept from the models',()=>{
   const step={server:'Mail',tool:'find',input:{},outcome:'answered' as const,text:'a bluebird'}
   render(<ToolsUsed steps={[step,{...step,withheld:true}]}/>)
