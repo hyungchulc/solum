@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   TaskAdmissions, TaskDispatch, installTaskLifecycleSchema, taskAdmissionProposal, taskModelAdapter, taskModelPayload, taskWorkerProvider,workspaceKey,
-  budgetStatus, getSettings, isSafeMode, taskPlannerProposal,
+  budgetStatus, getSettings, settingsIn, isSafeMode, taskPlannerProposal,
   type OneDb,type TaskAdmission, type TaskAdmissionAuthority, type TaskPlan, type TaskRecipientGrant, type TaskPayloadIdentity,
   type TaskModelApproval, type TaskPlannerScope, type CurrentPlannerScope,clipTask,projectOf,type LiveWork,type LiveProject,
 } from "@solum/core";
@@ -16,7 +16,7 @@ const BLOCKS_START="(state='running' OR (state='uncertain' AND (reconciled_at IS
 const digestValid=(value:unknown):value is string=>typeof value==="string"&&/^[a-f0-9]{64}$/.test(value);
 const whenValid=(value:unknown):value is string=>typeof value==="string"&&Number.isFinite(Date.parse(value));
 const nonnegative=(value:unknown):value is number=>typeof value==="number"&&Number.isSafeInteger(value)&&value>=0;
-export type TaskStartBlocker="monthly_budget_required"|"monthly_budget_insufficient"|"token_budget_insufficient"|"other_running_or_uncertain"|"policy_changed";
+export type TaskStartBlocker="budget_configuration_invalid"|"monthly_budget_insufficient"|"token_budget_insufficient"|"other_running_or_uncertain"|"policy_changed";
 export type TaskReconciliationReason="ready"|"acknowledged"|"running"|"owner_unverified"|"worker_still_claimed"|"evidence_unavailable";
 export interface TaskReconciliationPreview {
   runId:string; recordId?:string; admissionState?:string; startedAt?:string;finishedAt?:string;
@@ -220,9 +220,17 @@ export class TaskLifecycle {
   private budgetBlocker(plan:TaskPlan,tokens:Map<string,number>,now=new Date(),budget=budgetStatus(this.db,now)):TaskStartBlocker|undefined {
     const reserved=plan.budget.maxCostMicros;
     const previous=Number(this.db.sqlite.prepare("SELECT COALESCE(SUM(reserved_cost),0) AS total FROM task_api_starts WHERE started_at>=?").get(budget.since)!.total);
-    const max=Math.floor(getSettings(this.db).models.monthlyBudgetUsd*1_000_000), measured=Math.ceil(budget.spentUsd*1_000_000);
-    if(!Number.isSafeInteger(max)||max<=0)return "monthly_budget_required";
-    if(!Number.isSafeInteger(previous)||!Number.isSafeInteger(measured)||previous+measured+reserved>max)return "monthly_budget_insufficient";
+    // A missing row uses the product default (0 = no aggregate monthly cost cap).
+    // An unreadable stored value is not the user's choice to remove their cap.
+    const {settings,unread}=settingsIn(this.db.sqlite);
+    const budgetFields=new Set(["models.monthlyBudgetUsd","models.tokenLimits","models.dailyTokenLimits","models.tokenCapDay","models.tokenCapMonth","usage.resetDayOfMonth"]);
+    const limit=settings.models.monthlyBudgetUsd,max=Math.floor(limit*1_000_000),measured=Math.ceil(budget.spentUsd*1_000_000);
+    if(unread.some(key=>budgetFields.has(key))||!Number.isFinite(limit)||limit<0||!Number.isSafeInteger(max)||
+      !Number.isSafeInteger(previous)||previous<0||!Number.isSafeInteger(measured)||measured<0||!Number.isSafeInteger(reserved)||reserved<=0||
+      !Number.isSafeInteger(previous+measured+reserved)||!Number.isSafeInteger(plan.budget.maxTokens)||plan.budget.maxTokens<=0||!tokens.size||
+      [...tokens.values()].some(amount=>!Number.isSafeInteger(amount)||amount<=0))return "budget_configuration_invalid";
+    // A positive sub-micro-dollar setting is still a cap, even if it floors to zero micros.
+    if(limit>0&&previous+measured+reserved>max)return "monthly_budget_insufficient";
     for(const [model,amount] of tokens){
       const limit=budget.models.find(item=>item.model===model);
       const old=Number(this.db.sqlite.prepare("SELECT COALESCE(SUM(t.reserved_tokens),0) AS total FROM task_api_tokens t JOIN task_api_starts s ON s.run_id=t.run_id WHERE t.model=? AND s.started_at>=?").get(model,budget.since)!.total);
@@ -279,7 +287,7 @@ export class TaskLifecycle {
         current.policyRevision!==before.policyRevision||this.db.sqlite.prepare(`SELECT 1 FROM task_api_starts WHERE ${BLOCKS_START}`).get())
         throw new HttpError(409,"A Task is running, uncertain, or the policy changed.");
       const tokens=this.workerTokens(plan),blocker=this.budgetBlocker(plan,tokens,now,budget);
-      if(blocker==="monthly_budget_required")throw new HttpError(409,"Task requires a positive monthly budget in Settings → Models. Set it, then ask for a new Task proposal.");
+      if(blocker==="budget_configuration_invalid")throw new HttpError(409,"Task budget settings or reservation cannot be verified. Check Settings and ask for a new Task proposal.");
       if(blocker==="monthly_budget_insufficient")throw new HttpError(409,"Task requires sufficient configured monthly budget.");
       if(blocker==="token_budget_insufficient")throw new HttpError(409,"Task requires sufficient configured provider token budget or aggregate token budget.");
       const row=this.db.sqlite.prepare("SELECT state,request_digest FROM task_admissions WHERE id=?").get(runId);

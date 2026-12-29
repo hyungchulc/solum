@@ -198,15 +198,43 @@ it("runs exact named Claude and Codex workers concurrently through Home's durabl
   expect(home.data.turns).toHaveLength(1);expect(home.data.turns[0].tools[0].taskProposal.runId).toBe(id);
   expect((await call("POST","/api/task-runs/"+id+"/start",body)).status).toBe(409);
 },15000);
-it("surfaces a default missing budget before start and holds old approval after Settings changes",async()=>{
-  updateSettings(ctx.db,{models:{monthlyBudgetUsd:0}});
+it("default zero monthly cap permits only exact approved finite named worker plans, while later settings changes still invalidate old approval",async()=>{
+  // Missing stored row is the normal product default, not unknown account authority.
+  ctx.db.sqlite.prepare("DELETE FROM settings WHERE key='models.monthlyBudgetUsd'").run();
   const {id,inspect,body}=await makeNamedTask();
-  expect(inspect.startBlocker).toBe("monthly_budget_required");
-  expect((await call("POST","/api/task-runs/"+id+"/start",body))).toMatchObject({status:409,data:{error:expect.stringContaining("positive monthly budget")}});
-  expect(existsSync(join(dir,"codex-called"))).toBe(false);
+  expect(inspect.startBlocker).toBeUndefined();
+  installNamedWorkers("success");
+  expect((await call("POST","/api/task-runs/"+id+"/start",{...body,acceptsSoftBudget:false})).status).toBe(400);
+  expect((await call("POST","/api/task-runs/"+id+"/start",{...body,payloadDigests:[]})).status).toBe(409);
+  expect(existsSync(join(dir,"claude-worker"))).toBe(false);
+  const pending=call("POST","/api/task-runs/"+id+"/start",body);
+  await vi.waitFor(()=>expect(existsSync(join(dir,"claude-worker"))&&existsSync(join(dir,"codex-worker"))).toBe(true),{timeout:5000});
+  writeFileSync(join(dir,"workers-release"),"go");
+  const done=await pending;expect(done.status).toBe(200);expect(done.data.workerSummary).toMatchObject({succeeded:2,uncertain:0});
+  expect(ctx.db.sqlite.prepare("SELECT reserved_cost FROM task_api_starts WHERE run_id=?").get(id)?.reserved_cost).toBe(inspect.run.plan.budget.maxCostMicros);
+  expect(ctx.db.sqlite.prepare("SELECT model,reserved_tokens FROM task_api_tokens WHERE run_id=? ORDER BY model").all(id)).toEqual([{model:"claude",reserved_tokens:100},{model:"codex",reserved_tokens:100}]);
+  install();
+  const next=await makeNamedTask();
   updateSettings(ctx.db,{models:{monthlyBudgetUsd:1}});
-  expect((await call("GET","/api/task-runs/"+id)).data).toMatchObject({startBlocker:"policy_changed",payloads:[]});
+  expect((await call("GET","/api/task-runs/"+next.id)).data).toMatchObject({startBlocker:"policy_changed",payloads:[]});
+  expect((await call("POST","/api/task-runs/"+next.id+"/start",next.body)).status).toBe(409);
+},15000);
+it("a corrupt stored cap is not silently treated as the uncapped default",async()=>{
+  for(const [key,value] of [["models.monthlyBudgetUsd","not-json"],["models.monthlyBudgetUsd","-1"],["models.tokenLimits",JSON.stringify({codex:-1})],["usage.resetDayOfMonth","null"]]){
+    ctx.db.sqlite.prepare("INSERT INTO settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at").run(key,value,new Date().toISOString());
+    const {id,inspect,body}=await makeNamedTask();
+    expect(inspect.startBlocker,key).toBe("budget_configuration_invalid");
+    expect((await call("POST","/api/task-runs/"+id+"/start",body)).status).toBe(409);
+    expect(existsSync(join(dir,"codex-called"))).toBe(false);
+    ctx.db.sqlite.prepare("DELETE FROM settings WHERE key=?").run(key);
+  }
+});
+it("a positive monthly cost cap smaller than a micro-dollar remains a cap",async()=>{
+  updateSettings(ctx.db,{models:{monthlyBudgetUsd:0.0000001}});
+  const {id,inspect,body}=await makeNamedTask();
+  expect(inspect.startBlocker).toBe("monthly_budget_insufficient");
   expect((await call("POST","/api/task-runs/"+id+"/start",body)).status).toBe(409);
+  expect(existsSync(join(dir,"codex-called"))).toBe(false);
 });
 it("named worker failure remains held with durable uncertainty and another exact worker result, never replayed",async()=>{
   const {id,body}=await makeNamedTask();installNamedWorkers("uncertain");
@@ -249,7 +277,7 @@ it("accepted Task outlives the requesting view and completes through a fresh aut
 },15000);
 
 it("named worker reservation cannot bypass the base provider token cap",async()=>{
-  updateSettings(ctx.db,{models:{tokenLimits:{codex:99}}});
+  updateSettings(ctx.db,{models:{monthlyBudgetUsd:0,tokenLimits:{codex:99}}});
   const {id,inspect,body}=await makeNamedTask();
   expect(inspect.startBlocker).toBe("token_budget_insufficient");
   expect((await call("POST","/api/task-runs/"+id+"/start",body)).status).toBe(409);
