@@ -2,14 +2,16 @@ import { useEffect, useRef, useState } from 'react'
 import { Bell, X } from 'lucide-react'
 import { type MemorySystemKind, type Notice, type NoticeList } from '../api'
 import { useApi } from '../workspace'
-import { formatCurrency, formatNumber, useI18n, type MessageKey } from '../i18n'
+import { formatCurrency, formatMoment, formatNumber, useI18n, type MessageKey } from '../i18n'
 import { errorMessage, memoryNames, stamp } from './ui'
 import { nativeNotices } from '../nativeNotices'
 import { jobName } from '../i18n/jobLabels'
+import { windowName } from '../limits'
+import { cliNames } from './DoctorPanel'
 
 const EVERY = 60_000
 export type NoticePage = 'Scheduler'|'Memory'|'Usage'
-const pages = {job_failed:'Scheduler',eval_low:'Scheduler',proposal:'Memory',budget:'Usage'} as const satisfies Record<Notice['kind'],NoticePage>
+const pages = {job_failed:'Scheduler',eval_low:'Scheduler',proposal:'Memory',budget:'Usage',limit:'Usage'} as const satisfies Record<Notice['kind'],NoticePage>
 const actions = {Scheduler:'Open Scheduler',Memory:'Open Memory',Usage:'Open Usage'} as const satisfies Record<NoticePage,MessageKey>
 
 function useWords(memory:MemorySystemKind) {
@@ -22,6 +24,11 @@ function useWords(memory:MemorySystemKind) {
         +(notice.system===memory?'':' '+t('Memory shows {current} now. Choose {other} there to decide.',{current:memoryNames[memory],other:memoryNames[notice.system]}))}
       case 'budget': return {title:t(notice.usedUp?'This month’s budget is used up':'This month’s budget is running low'),
         detail:t('{spent} of {limit} reported so far.',{spent:formatCurrency(locale,notice.spentUsd),limit:formatCurrency(locale,notice.limitUsd)})}
+      case 'limit': {
+        const limit=notice.window?windowName(locale,notice.window):t('limit')
+        return {title:t(notice.reached?'{model}: {limit} reached':'{model}: {limit} almost used up',{model:cliNames[notice.model]??notice.model,limit}),
+          detail:[notice.usedPct===undefined?'':t('{percent}% used',{percent:formatNumber(locale,notice.usedPct)}),notice.resetsAt?t('resets {time}',{time:formatMoment(locale,notice.resetsAt)}):''].filter(Boolean).join(' · ')}
+      }
     }
   }
 }

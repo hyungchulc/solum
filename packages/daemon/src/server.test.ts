@@ -1263,6 +1263,49 @@ describe("models", () => {
   });
 });
 
+describe("limits", () => {
+  it("keeps with the answer which limit was hit and who answered, shows and warns of it once, also after a restart", async () => {
+    const bin = await mkdtemp(path.join(os.tmpdir(), "solum-bin-"));
+    const install = (command: string, lines: object[], exit = 0) => writeFile(path.join(bin, command),
+      `#!${process.execPath}\nrequire("node:fs").readFileSync(0); console.log(${JSON.stringify(lines.map((line) => JSON.stringify(line)).join("\n"))}); process.exitCode = ${exit};`, { mode: 0o755 });
+    const reset = Math.floor(Date.now() / 1000) + 7200, resetsAt = new Date(reset * 1000).toISOString(), limit = { window: "five_hour", resetsAt };
+    const rejected = { type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: reset, rateLimitType: "five_hour", overageStatus: "rejected", account: "john@example.com" } };
+    await install("claude", [rejected, { type: "result", is_error: true, result: "You've hit your session limit · resets 3pm (UTC)" }], 1);
+    await install("codex", [{ type: "item.completed", item: { type: "agent_message", text: "From Codex" } }, { type: "turn.completed" }]);
+    vi.stubEnv("PATH", bin); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
+    try {
+      const manual = await call("POST", "/api/chat", { message: "Hi", modelId: "claude" });
+      expect([manual.status, manual.data.text]).toEqual([502, { key: "{name}: {reason}", params: { name: "Claude",
+        reason: { key: "Its {window} limit is used up. It resets on {resetsAt}.", params: { window: { key: "5-hour" }, resetsAt } } } }]);
+      await ok("PATCH", "/api/settings", { models: { routingMode: "auto", providerPriority: ["claude", "codex"] } });
+      const answer = await ok("POST", "/api/chat", { message: "Hi" });
+      expect(answer).toMatchObject({ modelUsed: "codex", routing: { skipped: [{ model: "claude", limit }] } });
+      const warnings = async () => (await ok("GET", "/api/notices")).notices.filter(({ kind }: { kind: string }) => kind === "limit");
+      const [notice, ...others] = await warnings();
+      expect([notice, others]).toEqual([expect.objectContaining({ model: "claude", reached: true, seen: false, ...limit }), []]);
+      await ok("POST", "/api/notices/seen", { ids: [notice.id] });
+
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+      ctx.db.close();
+      ctx = await createSolumContext({ workspaceDir, port: 0 });
+      server = createSolumServer(ctx);
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+
+      expect((await ok("GET", `/api/conversations/${answer.conversation.id}`)).turns).toMatchObject([{ modelUsed: "codex", routing: { skipped: [{ model: "claude", limit }] } }]);
+      expect(await warnings()).toMatchObject([{ id: notice.id, seen: true }]);
+      const usage = await ok("GET", "/api/usage");
+      expect(usage.limits).toEqual([{ model: "claude", at: expect.any(String), over: false, room: false, reached: true, ...limit }]);
+      expect(usage.calls.map(({ model, status, limit }: Record<string, unknown>) => [model, status, limit])).toEqual([["codex", "ok", undefined], ["claude", "limit", limit]]);
+      // Only the fields that Solum knows are kept.
+      expect(JSON.stringify(usage) + JSON.stringify(ctx.db.sqlite.prepare("SELECT * FROM model_limits").all())).not.toMatch(/john@|overage|hit your/);
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(bin, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("chats", () => {
   it("keeps a chat, sends its earlier turns along, and keeps those of this computer here", async () => {
     // Both give back everything that they were asked.

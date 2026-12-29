@@ -46,6 +46,8 @@ export function translate(locale: SupportedLocale, key: MessageKey, params: Reco
 /** For everything of `Intl`, so that dates and numbers follow the language of the app. */
 export const intlLocale = (locale: SupportedLocale) => LOCALES[locale].intl
 export const formatDate = (locale: SupportedLocale, value: string | number | Date) => new Intl.DateTimeFormat(intlLocale(locale), { year: 'numeric', month: 'short', day: 'numeric' }).format(new Date(value))
+/** Without the year, for something near. */
+export const formatMoment = (locale: SupportedLocale, value: string) => new Date(value).toLocaleString(intlLocale(locale), { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 export const formatNumber = (locale: SupportedLocale, value: number) => new Intl.NumberFormat(intlLocale(locale)).format(value)
 export const formatCurrency = (locale: SupportedLocale, value: number, currency = 'USD') => new Intl.NumberFormat(intlLocale(locale), { style: 'currency', currency }).format(value)
 

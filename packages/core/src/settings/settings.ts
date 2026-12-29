@@ -24,7 +24,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     routingMode: "manual", defaultProvider: "solum-local", openaiAuthMode: "codex-cli", reasoningEffort: "auto",
     providerPriority: ["codex", "claude", "grok", "agy", "cursor-agent", "ollama"],
     taskOverrides: { chat: "", coding: "", analysis: "", quick_lookup: "", local_private: "" },
-    monthlyBudgetUsd: 0, autoFallbackOnRateLimit: true, tokenLimits: {},
+    monthlyBudgetUsd: 0, autoFallbackOnRateLimit: true, tokenLimits: {}, limitWarnings: true, limitWarningPct: 80,
   },
   memory: {
     activeSystem: "memory-forest", autoIndexCaptures: true, defaultSearchLimit: 20, timelineWindowDays: 30,
@@ -96,6 +96,7 @@ export const SETTING_RANGES: Record<string, readonly [min: number, max: number]>
   "appearance.captionY": [0, 100],
   /** Of each model. 0 takes the limit away. */
   "models.tokenLimits": [0, 1_000_000_000_000],
+  "models.limitWarningPct": [1, 100],
   "memory.defaultSearchLimit": [1, 1000],
   "memory.keywordWeight": [0, 100],
   "memory.vectorWeight": [0, 100],
