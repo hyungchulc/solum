@@ -1556,5 +1556,12 @@ export const en = {
   "{count} older pictures are in movies that Reprise has made to save room. Solum cannot bring them yet, so only their text came. Keep Reprise’s folder until it can.": "{count} older pictures are in movies that Reprise has made to save room. Solum cannot bring them yet, so only their text came. Keep Reprise’s folder until it can.",
   "This is not a picture or a recording that Solum knows.": "This is not a picture or a recording that Solum knows.",
   "Stale request: this import has ended, and another one may be running.": "Stale request: this import has ended, and another one may be running.",
+  "Removed the sound of {count} meetings older than {days} days.": "Removed the sound of {count} meetings older than {days} days.",
+  "Kept the sound of {count} that are bookmarked or have no transcript.": "Kept the sound of {count} that are bookmarked or have no transcript.",
+  "Keep the sound of meetings for (days)": "Keep the sound of meetings for (days)",
+  "Older sound is deleted every night, for good. The meeting, its transcript and its summary stay. Bookmarked meetings and those without a transcript keep their sound. 0 keeps it all.": "Older sound is deleted every night, for good. The meeting, its transcript and its summary stay. Bookmarked meetings and those without a transcript keep their sound. 0 keeps it all.",
+  "Meetings with sound: {count}, {size}.": "Meetings with sound: {count}, {size}.",
+  "Settings, Advanced says how long it is kept.": "Settings, Advanced says how long it is kept.",
+  "The recording was deleted on {date}, because your settings keep sound only for a time.": "The recording was deleted on {date}, because your settings keep sound only for a time.",
 } as const
 export type MessageKey = keyof typeof en

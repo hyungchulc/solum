@@ -66,7 +66,7 @@ function Meeting({ meeting, visible, data, defaultModel, summaries, busy, run, e
   const lines = useMemo(() => transcriptOf(meeting.body), [meeting.body])
   const speakers = useMemo(() => [...new Set(lines.map(({ speaker }) => speaker).filter(Boolean))], [lines])
   const sound = meeting.attachments.find(({ mimeType }) => mimeType.startsWith('audio/'))
-  const missingMs = meeting.properties.missingRecordingMs
+  const missingMs = meeting.properties.missingRecordingMs, removedAt = meeting.properties.soundRemovedAt
   const [url, setUrl] = useState('')
   const [loading, setLoading] = useState(false)
   const [problem, setProblem] = useState('')
@@ -114,7 +114,7 @@ function Meeting({ meeting, visible, data, defaultModel, summaries, busy, run, e
         onPlay={() => setPlays(true)} onPause={() => setPlays(false)}
         onError={() => { setPlays(false); setUrl(''); setNow(-1); setProblem(t('The recording could not be played.')) }}/>
       : <button className="btn" disabled={loading} onClick={() => void play(0)}><Play/>{t(loading ? 'Loading the recording…' : 'Play the recording ({size} MB)', { size: formatNumber(locale, megabytes(sound.sizeBytes)) })}</button>
-      : <p className="muted">{t('This meeting has no recording.')}</p>}
+      : <p className="muted">{typeof removedAt === 'string' && removedAt ? t('The recording was deleted on {date}, because your settings keep sound only for a time.', { date: formatDate(locale, dateOf(removedAt)) }) : t('This meeting has no recording.')}</p>}
     {typeof missingMs === 'number' && <p role="note">{t('{time} of this recording is missing.', { time: clockOf(missingMs) })}</p>}
     {problem && <p role="alert">{problem}</p>}
     {!!speakers.length && <div className="flex flex-wrap items-center gap-2" role="group" aria-label={t('Speakers')}>{speakers.map(name => renaming?.from === name

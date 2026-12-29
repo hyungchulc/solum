@@ -1558,4 +1558,11 @@ export const ko = {
   "{count} older pictures are in movies that Reprise has made to save room. Solum cannot bring them yet, so only their text came. Keep Reprise’s folder until it can.": "오래된 화면 사진 {count}장은 Reprise가 용량을 줄이려고 만든 동영상에 들어 있습니다. Solum은 아직 이 사진을 가져오지 못해 글자만 가져왔습니다. 가져올 수 있게 될 때까지 Reprise 폴더를 지우지 마세요.",
   "This is not a picture or a recording that Solum knows.": "Solum이 아는 사진이나 녹음이 아닙니다.",
   "Stale request: this import has ended, and another one may be running.": "이 가져오기는 이미 끝났습니다. 다른 가져오기가 진행 중일 수 있습니다.",
+  "Removed the sound of {count} meetings older than {days} days.": "{days}일보다 오래된 회의 {count}개의 소리를 삭제했습니다.",
+  "Kept the sound of {count} that are bookmarked or have no transcript.": "북마크했거나 대화 내용이 없는 회의 {count}개의 소리는 남겼습니다.",
+  "Keep the sound of meetings for (days)": "회의 소리 보관 기간(일)",
+  "Older sound is deleted every night, for good. The meeting, its transcript and its summary stay. Bookmarked meetings and those without a transcript keep their sound. 0 keeps it all.": "더 오래된 소리는 매일 밤 완전히 삭제합니다. 회의와 대화 내용, 요약은 남습니다. 북마크한 회의와 대화 내용이 없는 회의의 소리는 남깁니다. 0이면 모두 보관합니다.",
+  "Meetings with sound: {count}, {size}.": "소리가 있는 회의: {count}개, {size}.",
+  "Settings, Advanced says how long it is kept.": "보관 기간은 설정의 고급에서 정합니다.",
+  "The recording was deleted on {date}, because your settings keep sound only for a time.": "설정한 보관 기간이 지나서 {date}에 녹음을 삭제했습니다.",
 } satisfies Record<MessageKey, string>

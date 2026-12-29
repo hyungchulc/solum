@@ -1558,4 +1558,11 @@ export const ja = {
   "{count} older pictures are in movies that Reprise has made to save room. Solum cannot bring them yet, so only their text came. Keep Reprise’s folder until it can.": "古い画像 {count} 枚は、Reprise が容量を減らすために作った動画に入っています。Solum はまだ取り込めないため、文字だけを取り込みました。取り込めるようになるまで、Reprise のフォルダを残しておいてください。",
   "This is not a picture or a recording that Solum knows.": "Solum が扱える画像や録音ではありません。",
   "Stale request: this import has ended, and another one may be running.": "この取り込みはすでに終わっています。別の取り込みが実行中の可能性があります。",
+  "Removed the sound of {count} meetings older than {days} days.": "{days} 日より古い会議 {count} 件の音声を削除しました。",
+  "Kept the sound of {count} that are bookmarked or have no transcript.": "ブックマーク済みか文字起こしのない会議 {count} 件の音声は残しました。",
+  "Keep the sound of meetings for (days)": "会議の音声の保存期間（日）",
+  "Older sound is deleted every night, for good. The meeting, its transcript and its summary stay. Bookmarked meetings and those without a transcript keep their sound. 0 keeps it all.": "それより古い音声は毎晩、完全に削除されます。会議と文字起こし、要約は残ります。ブックマークした会議と文字起こしのない会議の音声は残ります。0 ならすべて保存します。",
+  "Meetings with sound: {count}, {size}.": "音声のある会議: {count} 件、{size}。",
+  "Settings, Advanced says how long it is kept.": "保存期間は設定の「詳細」で決めます。",
+  "The recording was deleted on {date}, because your settings keep sound only for a time.": "設定した保存期間が過ぎたため、{date} に録音を削除しました。",
 } satisfies Record<MessageKey, string>

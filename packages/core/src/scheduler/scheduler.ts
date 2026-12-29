@@ -5,6 +5,7 @@ import type { OneDb } from "../db/oneDb.js";
 import { createBackup, removeOldBackups } from "../backup/backup.js";
 import { RecordTrash } from "../db/recordTrash.js";
 import { CaptureStorage } from "../db/storage.js";
+import { removeOldSound } from "../meetings/soundStorage.js";
 import type { MemoryHub } from "../memory/memoryHub.js";
 import { trustedWrite } from "../memory/memoryForest.js";
 import { generateAssistantReply } from "../models/modelRouter.js";
@@ -362,6 +363,21 @@ export class SchedulerEngine {
     };
   }
 
+  /** Only when the user has set how long the sound of meetings is kept. */
+  private removeOldSound(): Result | null {
+    const keepDays = () => getSettings(this.db).advanced.soundRetentionDays;
+    const days = keepDays();
+    if (!days) return null;
+    const { removed, bytes, kept, filesLeft, stopped } = removeOldSound(this.db, days, new Date(), keepDays);
+    return {
+      summary: [
+        `Removed the sound of ${removed} meetings older than ${days} days.`, kept && `Kept the sound of ${kept} that are bookmarked or have no transcript.`,
+        stopped && "Stopped, because you chose to keep them all.", filesLeft && `${filesLeft} of their files could not be removed yet.`,
+      ].filter(Boolean).join("\n"),
+      metrics: { soundRemoved: removed, soundBytes: bytes, soundKept: kept },
+    };
+  }
+
   /** Only when the user has set how long the trash is kept, or captures. Being in the trash does not keep a capture for longer. */
   private emptyOldTrash(): Result | null {
     const { dataRetentionDays, trashRetentionDays: days } = getSettings(this.db).advanced;
@@ -393,7 +409,7 @@ export class SchedulerEngine {
     let status: SchedulerRunRecord["status"] = "ok";
     try {
       // First, because it does not depend on the memory being within reach.
-      const cleanups = job.type === "nightly_maintenance" ? [await this.removeOldCaptures(), this.emptyOldTrash()].filter((done) => done !== null) : [];
+      const cleanups = job.type === "nightly_maintenance" ? [await this.removeOldCaptures(), this.removeOldSound(), this.emptyOldTrash()].filter((done) => done !== null) : [];
       const removed = cleanups.length
         ? { summary: cleanups.map(({ summary }) => summary).join("\n"), metrics: Object.assign({}, ...cleanups.map(({ metrics }) => metrics)) as Result["metrics"] }
         : null;
