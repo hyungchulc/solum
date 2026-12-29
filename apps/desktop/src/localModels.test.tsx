@@ -12,10 +12,10 @@ const model = (name: string, more: Partial<LocalModel> = {}): LocalModel => ({
   contextLength: 8192, capabilities: ['completion'], loaded: null, ...more,
 })
 const inventory = (more: Partial<Inventory> = {}): Inventory => ({
-  state: 'ready', address: '127.0.0.1:11434', elsewhere: false, commandFound: true, version: '0.13.5', models: [], loadedKnown: true, listedBytes: 0, freeBytes: 50 * GB, ...more,
+  state: 'ready', address: '127.0.0.1:11434', endpoint:'http://127.0.0.1:11434',generation:'preview',deletionAvailable:true, elsewhere: false, commandFound: true, version: '0.13.5', models: [], loadedKnown: true, listedBytes: 0, freeBytes: 50 * GB, ...more,
 })
 const job = (more: Partial<ModelDownload> = {}): ModelDownload => ({
-  id: 'j', model: 'chat:4b', host: 'registry.ollama.ai', address: 'http://127.0.0.1:11434', firstPart: null, state: 'running', step: 'downloading', totalBytes: 4 * GB, doneBytes: GB, agreed: 4 * GB, freeBytes: 50 * GB, startedAt: '2026-12-29T00:00:00Z', ...more,
+  id: 'j', model: 'chat:4b', host: 'registry.ollama.ai', address: 'http://127.0.0.1:11434', firstPart: null, revision:'job-revision', state: 'running', step: 'downloading', totalBytes: 4 * GB, doneBytes: GB, agreed: 4 * GB, freeBytes: 50 * GB, startedAt: '2026-12-29T00:00:00Z', ...more,
 })
 const save = vi.fn(async () => true), changed = vi.fn(async () => undefined)
 let local: Inventory, downloads: ModelDownload[]
@@ -74,9 +74,30 @@ describe('local models', () => {
     expect(remove).not.toHaveBeenCalled()
     await press('Delete chat:4b')
     await press('Remove for good')
-    expect(remove).toHaveBeenCalledWith(chat, '127.0.0.1:11434')
+    expect(remove).toHaveBeenCalledWith(chat,{endpoint:'http://127.0.0.1:11434',generation:'preview'})
     expect(screen.getByText('“chat:4b” was deleted.')).toBeTruthy()
     expect([document.activeElement?.textContent, changed.mock.calls.length]).toEqual(['Local models in Ollama', 1])
+  })
+
+  it('does not expose deletion or initial pull without a verified current inventory',async()=>{
+    local=inventory({models:[model('chat:4b')],generation:undefined,deletionAvailable:false})
+    await show();const get=vi.spyOn(api,'getModel')
+    expect(button('Delete chat:4b').disabled).toBe(true)
+    type('chat:4b');fireEvent.click(screen.getByLabelText(/Allow this initial pull first/))
+    expect(button('Look for it').disabled).toBe(true);expect(get).not.toHaveBeenCalled()
+  })
+
+  it('looks again before a download, because what was shown counts for two minutes, and goes no further at another Ollama', async () => {
+    await show()
+    const get = vi.spyOn(api, 'getModel').mockResolvedValue(job({ step: 'looking' }))
+    type('chat:4b'); fireEvent.click(screen.getByLabelText(/Allow this initial pull first/))
+    local = inventory({ endpoint: 'http://127.0.0.1:1', generation: 'other' })
+    await press('Look for it')
+    expect([get.mock.calls.length, (screen.getByLabelText(/Allow this initial pull first/) as HTMLInputElement).checked]).toEqual([0, false])
+    fireEvent.click(screen.getByLabelText(/Allow this initial pull first/))
+    local = inventory({ endpoint: 'http://127.0.0.1:1', generation: 'later' })
+    await press('Look for it')
+    expect(get).toHaveBeenCalledExactlyOnceWith('chat:4b', undefined, { endpoint: 'http://127.0.0.1:1', generation: 'later', allowInitialPull: true })
   })
 
   it('does not promise space for a second name, and does not remove what the settings use', async () => {
@@ -104,7 +125,8 @@ describe('local models', () => {
     expect(save.mock.calls).toEqual([[{ models: { taskOverrides: { ...settings.models.taskOverrides, local_private: 'ollama/chat:4b' } } }], [{ memory: { embeddingModel: 'embed:latest' } }]])
     const get = vi.spyOn(api, 'getModel').mockResolvedValue(job({ model: 'gone:latest', state: 'running', step: 'looking' }))
     await press('Look for gone')
-    expect(get).toHaveBeenCalledWith('gone:latest', undefined)
+    expect(get).not.toHaveBeenCalled();fireEvent.click(screen.getByLabelText(/Allow this initial pull first/));await press('Look for it')
+    expect(get).toHaveBeenCalledWith('gone:latest',undefined,{endpoint:'http://127.0.0.1:11434',generation:'preview',allowInitialPull:true})
   })
 
   it('names another server and gets nothing from it before it is allowed, also not after the name has changed', async () => {
@@ -121,8 +143,9 @@ describe('local models', () => {
     expect(get).not.toHaveBeenCalled()
     type('hf.co/a/b')
     fireEvent.click(screen.getByLabelText('Allow hf.co for this model'))
-    await act(async () => { submit() })
-    expect(get).toHaveBeenCalledWith('hf.co/a/b:latest', 'hf.co')
+    await act(async () => { submit() });expect(get).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByLabelText(/Allow this initial pull first/));await act(async () => { submit() })
+    expect(get).toHaveBeenCalledWith('hf.co/a/b:latest','hf.co',{endpoint:'http://127.0.0.1:11434',generation:'preview',allowInitialPull:true})
     type('big:120b-cloud')
     expect(screen.getByText(/runs on Ollama’s servers/)).toBeTruthy()
   })
@@ -140,7 +163,7 @@ describe('the download of a model', () => {
     expect(screen.getByText(/How much space is free there is not known/)).toBeTruthy()
     const go = vi.spyOn(api, 'goOnWithModel').mockResolvedValue(job())
     await press('Download 4 GB')
-    expect(go).toHaveBeenCalledWith('j', 4 * GB)
+    expect(go).toHaveBeenCalledWith('j',4*GB,'job-revision')
     expect(document.activeElement?.getAttribute('aria-label')).toBe('chat:4b')
   })
 
@@ -164,15 +187,15 @@ describe('the download of a model', () => {
   it('goes on after a stop, a failure and an end of solumd, and says what is there', async () => {
     downloads = [job({ state: 'interrupted' }), job({ id: 'f', model: 'b:latest', state: 'failed', totalBytes: null, doneBytes: null, error: 'x', errorText: { key: 'Ollama could not reach {host}. Check the internet connection, then go on.', params: { host: 'registry.ollama.ai' } } })]
     await show()
-    expect(screen.getByText(/Solum was ended during this download/)).toBeTruthy()
+    expect(screen.getByText(/Solum stopped tracking this download/)).toBeTruthy()
     expect(screen.getByText('1 GB of 4 GB')).toBeTruthy()
     expect(screen.getByRole('alert').textContent).toContain('could not reach registry.ollama.ai')
     const go = vi.spyOn(api, 'goOnWithModel').mockResolvedValue(job())
     await press('Go on with chat:4b')
-    expect(go).toHaveBeenCalledWith('j', undefined)
+    expect(go).toHaveBeenCalledWith('j',undefined,'job-revision')
     vi.spyOn(api, 'forgetModel').mockResolvedValue([])
     await press('Take b:latest off this list')
-    expect(api.forgetModel).toHaveBeenCalledWith('f')
+    expect(api.forgetModel).toHaveBeenCalledWith('f','job-revision')
     expect(screen.queryByText('b:latest')).toBeNull()
   })
 

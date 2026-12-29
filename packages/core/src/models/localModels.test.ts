@@ -180,7 +180,7 @@ describe("removing a model", () => {
     let models: unknown[] = [chat, far];
     Object.assign(answers, { "/api/tags": () => ({ models }), "/api/ps": () => ({ models: [{ name: "other:latest", digest: "cc" }] }), "/api/delete": (_req, res) => { models = [far]; res.end(); } } satisfies Record<string, Answer>);
     await remove();
-    expect(seen).toEqual(["GET /api/ps", "GET /api/tags", "DELETE /api/delete chat:4b", "GET /api/tags"]);
+    expect(seen).toEqual(["GET /api/tags", "GET /api/ps", "DELETE /api/delete chat:4b", "GET /api/tags"]);
   });
 
   it("asks for nothing when it is another one by now, runs elsewhere, or may not go", async () => {
@@ -197,11 +197,11 @@ describe("removing a model", () => {
 
   it("removes none that is loaded, under this name or another, and none when Ollama does not say so clearly", async () => {
     answers["/api/tags"] = () => ({ models: [chat, far] });
-    for (const row of [{ name: "chat:4b" }, { model: "chat:4b" }, { name: "twin:latest", digest: "aa" }]) {
+    for (const row of [{ name: "chat:4b" }, { model: "chat:4b" }, { name: "library/chat:4b" }, { name: "twin:latest", digest: "aa" }]) {
       answers["/api/ps"] = () => ({ models: [row] });
       await expect(remove(), JSON.stringify(row)).rejects.toThrow("is loaded now");
     }
-    for (const said of [{}, { models: null }, { models: [null] }, { models: [{ size: 1 }] }]) {
+    for (const said of [{}, { models: null }, { models: [null] }, { models: [{ size: 1 }] }, {models:[{name:""}]}]) {
       answers["/api/ps"] = () => said;
       await expect(remove(), JSON.stringify(said)).rejects.toThrow("does not say which models are loaded");
     }
@@ -209,7 +209,9 @@ describe("removing a model", () => {
     await expect(remove()).rejects.toThrow("does not say which models are loaded");
     answers["/api/ps"] = () => ({ models: [] });
     answers["/api/tags"] = () => ({ models: [{ name: "chat:4b" }] });
-    await expect(remove({ digest: null, sizeBytes: null })).rejects.toThrow("which version of this model");
+    await expect(remove({ digest: null, sizeBytes: null })).rejects.toThrow("Stale list");
+    answers["/api/tags"]=()=>({models:[{name:"chat:4b",digest:"aa"}]});
+    await expect(remove({digest:"aa",sizeBytes:null})).rejects.toThrow("Stale list");
     vi.stubEnv("OLLAMA_HOST", "192.0.2.4");
     await expect(removeOllamaModel({ ...yes, address: "192.0.2.4:11434" }, () => {}, new AbortController().signal)).rejects.toThrow("another computer");
     expect(seen.some((line) => line.startsWith("DELETE"))).toBe(false);
