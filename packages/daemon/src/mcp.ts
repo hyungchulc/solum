@@ -10,6 +10,7 @@ import {
 } from "./validate.js";
 
 export type McpTransport = "http" | "stdio";
+export type McpHeaders = Record<string, string | string[] | undefined>;
 
 // Callers on either transport are external agents. Any provenance they claim in arguments is ignored.
 const MCP_PROVENANCE = "agent_service";
@@ -33,6 +34,7 @@ const INVALID_PARAMS = -32602;
 const INTERNAL_ERROR = -32603;
 const EXECUTION_DENIED = -32001;
 const RESOURCE_NOT_FOUND = -32002;
+const HEADER_MISMATCH = -32020;
 const UNSUPPORTED_PROTOCOL_VERSION = -32022;
 
 class RpcError extends Error {
@@ -538,6 +540,43 @@ export function mcpParseError() {
   return failure(null, PARSE_ERROR, "Parse error");
 }
 
+function headerOf(headers: McpHeaders, name: string): string | undefined {
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() !== name) continue;
+    const one = Array.isArray(value) ? value[0] : value;
+    return typeof one === "string" ? one : undefined;
+  }
+  return undefined;
+}
+
+/** Decodes the Base64 sentinel of an Mcp-Name value, or returns undefined when it is malformed. */
+function decodeHeaderName(value: string): string | undefined {
+  const sentinel = /^=\?base64\?(.*)\?=$/s.exec(value);
+  if (!sentinel) return value;
+  try {
+    const text = Buffer.from(sentinel[1]!, "base64");
+    if (text.toString("base64") !== sentinel[1]) return undefined;
+    return new TextDecoder("utf-8", { fatal: true }).decode(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/** 2026-07-28 Streamable HTTP: MCP-Protocol-Version, Mcp-Method and Mcp-Name must match the request body. */
+function validateModernHeaders(method: string, params: Input, declared: string, headers: McpHeaders): void {
+  const mismatch = (message: string) => new RpcError(HEADER_MISMATCH, "Header mismatch: " + message);
+  const version = headerOf(headers, "mcp-protocol-version");
+  if (version !== declared) throw mismatch(version === undefined ? "MCP-Protocol-Version is required." : "MCP-Protocol-Version does not match the request body.");
+  const methodHeader = headerOf(headers, "mcp-method");
+  if (methodHeader !== method) throw mismatch(methodHeader === undefined ? "Mcp-Method is required." : "Mcp-Method does not match the request body.");
+  const source = method === "tools/call" || method === "prompts/get" ? params.name : method === "resources/read" ? params.uri : undefined;
+  if (typeof source !== "string") return;
+  const raw = headerOf(headers, "mcp-name");
+  if (raw === undefined) throw mismatch("Mcp-Name is required.");
+  if (/[^\x09\x20-\x7e]/.test(raw)) throw mismatch("Mcp-Name has invalid characters.");
+  if (decodeHeaderName(raw) !== source) throw mismatch("Mcp-Name does not match the request body.");
+}
+
 /**
  * HTTP status of a JSON-RPC response. 2026-07-28 uses 400 for metadata/header/version errors and 404 for an unknown
  * method; legacy requests keep 200 with the error in the body. Batches stay 200 unless a protocol error applies.
@@ -549,7 +588,7 @@ export function mcpHttpStatus(rpcBody: unknown, response: unknown): number {
   }
   const code = (response as { error?: { code?: unknown } }).error?.code;
   if (typeof code !== "number") return 200;
-  if (code === UNSUPPORTED_PROTOCOL_VERSION) return 400;
+  if (code === UNSUPPORTED_PROTOCOL_VERSION || code === HEADER_MISMATCH) return 400;
   const request = (typeof rpcBody === "object" && rpcBody !== null ? rpcBody : {}) as Input;
   const params = request.params, meta = typeof params === "object" && params !== null && !Array.isArray(params) ? (params as Input)._meta : undefined;
   const fields = typeof meta === "object" && meta !== null && !Array.isArray(meta) ? meta as Input : undefined;
@@ -566,13 +605,14 @@ export async function handleMcpRequest(
   rpcBody: unknown,
   ctx: SolumContext,
   transport: McpTransport,
+  headers?: McpHeaders,
 ): Promise<unknown> {
   if (Array.isArray(rpcBody) && rpcBody.length > 0) {
     const responses: unknown[] = [];
     for (const item of rpcBody) {
       const response = Array.isArray(item)
         ? failure(null, INVALID_REQUEST, "Invalid request")
-        : await handleMcpRequest(item, ctx, transport);
+        : await handleMcpRequest(item, ctx, transport, headers);
       if (response !== undefined) responses.push(response);
     }
     return responses.length ? responses : undefined;
@@ -615,6 +655,15 @@ export async function handleMcpRequest(
     }
     if (declared === undefined && capabilities !== undefined) throw new RpcError(INVALID_PARAMS, `${VERSION_KEY} is required when ${CAPABILITIES_KEY} is sent.`);
     if (method === "server/discover" && declared === undefined) throw new RpcError(INVALID_PARAMS, `${VERSION_KEY} is required for server/discover.`);
+    // A modern revision named by the HTTP header puts the request in the modern era too: the body must declare the same one.
+    if (transport === "http" && headers !== undefined) {
+      const headerVersion = headerOf(headers, "mcp-protocol-version");
+      if (typeof headerVersion === "string" && MODERN_VERSIONS.includes(headerVersion) && declared !== headerVersion) {
+        throw new RpcError(HEADER_MISMATCH, "Header mismatch: MCP-Protocol-Version does not match the request body.");
+      }
+    }
+    // 2026-07-28 Streamable HTTP carries the same values in headers; a request whose headers disagree is refused.
+    if (modern && transport === "http" && headers !== undefined) validateModernHeaders(method, params as Input, declared as string, headers);
     // Removed in 2026-07-28: the handshake and ping. A modern request is handled without either.
     if (modern && (method === "initialize" || method === "ping")) {
       throw new RpcError(METHOD_NOT_FOUND, method === "initialize"
