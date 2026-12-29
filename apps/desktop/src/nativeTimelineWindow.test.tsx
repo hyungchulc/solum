@@ -14,6 +14,7 @@ beforeEach(()=>{
   vi.spyOn(api,'timelineContext').mockResolvedValue(context('fixture'))
   vi.spyOn(api,'timeline').mockResolvedValue({frames:[],older:false,newer:false})
   vi.spyOn(nativeTimelineWindow,'close').mockResolvedValue()
+  vi.spyOn(nativeTimelineWindow,'takeSearch').mockResolvedValue(null)
   vi.spyOn(nativeTimelineWindow,'ready').mockResolvedValue()
 })
 afterEach(()=>{cleanup();vi.restoreAllMocks();vi.useRealTimers()})

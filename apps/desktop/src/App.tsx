@@ -27,7 +27,7 @@ import { QuickCapture, quickCaptures } from './components/QuickCapture'
 import { isNativeQuickCapture, nativeCapturePreference, nativeQuickCapture, nativeTimelinePreference, nativeTimeline, type NativeCaptureStatus } from './nativeQuickCapture'
 import { publishTrayLabels, trayLabels } from './nativeTray'
 import { Timeline } from './components/Timeline'
-import { nativeTimelineWindow } from './nativeTimelineWindow'
+import { nativeTimelineWindow,timelineTransfer } from './nativeTimelineWindow'
 import { MeetingsView } from './components/MeetingsView'
 import { Captions } from './components/Captions'
 import { HelpWindow } from './components/HelpWindow'
@@ -305,9 +305,9 @@ export default function App() {
     nativeOpening.current=true
     void nativeQuickCapture.open().catch(()=>setCapture(++captureNow.current)).finally(()=>{nativeOpening.current=false})
   }
-  const showTimeline = (open: boolean) => {
+  const showTimeline = (open: boolean,initial?:HomeSearchInput) => {
     if(open && usesManagedDaemon() && isApplePlatform()){
-      void nativeTimelineWindow.open().catch(failure=>setCommandError(errorMessage(failure)));return
+      void nativeTimelineWindow.open(timelineTransfer(workspace.current??'',initial)).catch(failure=>setCommandError(errorMessage(failure)));return
     }
     timelineNow.current = open;setTimeline(open)
   }
@@ -399,6 +399,13 @@ export default function App() {
     return appearanceSave.current
   }
 
+  useEffect(()=>{
+    if(!usesManagedDaemon()||!isApplePlatform()||!data)return
+    let live=true,unlisten:(()=>void)|undefined
+    const receive=async()=>{try{const transfer=await nativeTimelineWindow.takeSearch();if(live&&transfer&&transfer.workspaceKey===workspace.current&&transfer.workspaceKey===data.workspaceKey){showView('Home');setLookupOpen(true);setSearchIntent({...transfer,query:'',draftQuery:transfer.query,workspaceKey:transfer.workspaceKey,requestId:++searchRequest.current})}}catch(failure){if(live)setCommandError(errorMessage(failure))}}
+    void import('@tauri-apps/api/event').then(({listen})=>listen('solum:timeline-search-handoff',()=>void receive())).then(stop=>{if(live){unlisten=stop;void receive()}else stop()}).catch(()=>{})
+    return()=>{live=false;unlisten?.()}
+  },[data?.workspaceKey])
   if (!data) return <main className="loading-screen">
     <Mark width={40}/>
     {error ? <>
@@ -445,7 +452,7 @@ export default function App() {
     if (query||input.sessionId) setSearchIntent({...input,query,workspaceKey:data.workspaceKey,requestId:++searchRequest.current})
     requestAnimationFrame(()=>document.querySelector<HTMLInputElement>('[data-record-search]')?.focus())
   }
-  const openTimelineFromHome=(input:HomeSearchInput)=>{setTimelineSearch(input);setLookupOpen(false);showTimeline(true)}
+  const openTimelineFromHome=(input:HomeSearchInput)=>{setTimelineSearch(input);setLookupOpen(false);showTimeline(true,input)}
   const paletteActions: PaletteActions = {
     goToView: view => { openView(); if (view==='Search') { showView('Home',true);setLookupOpen(true) } else showView(view as Page,true) },
     openSettings: tab => setSettingsTab(tab),
@@ -588,7 +595,7 @@ export default function App() {
     {captions && <Captions key={'captions '+data.workspaceKey} data={data} defaultModel={defaultModel} asked={answer} save={saveAppearance}
       savePause={ms=>void here.updateSettings({general:{answerPauseMs:ms}}).then(({settings})=>applySettings(settings)).catch(failure=>setCommandError(errorMessage(failure)))} close={()=>setCaptions(false)}
       openRecord={id=>{ setCommandError(''); void paletteActions.openRecord(id).catch(failure=>setCommandError(errorMessage(failure))) }}/>}
-    {timeline && <Timeline key={'timeline '+data.workspaceKey} shortcut={data.settings.general.globalShortcut} close={()=>showTimeline(false)} openRecord={id=>{
+    {timeline && <Timeline key={'timeline '+data.workspaceKey} shortcut={data.settings.general.globalShortcut} workspaceKey={data.workspaceKey} initialSearch={timelineSearch} onSearchHandoff={input=>{setTimelineSearch(input);showTimeline(false);handoffSearch({...input,query:'',draftQuery:input.query})}} close={()=>showTimeline(false)} openRecord={id=>{
       showTimeline(false);setCommandError('')
       void paletteActions.openRecord(id).catch(failure=>setCommandError(errorMessage(failure)))
     }}/>}

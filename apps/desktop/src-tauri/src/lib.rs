@@ -153,6 +153,10 @@ pub fn run() {
             native_timeline::close_timeline_overlay,
             #[cfg(target_os = "macos")]
             native_timeline::ready_timeline_overlay,
+            #[cfg(target_os = "macos")]
+            native_timeline::take_timeline_search,
+            #[cfg(target_os = "macos")]
+            native_timeline::handoff_timeline_search,
             #[cfg(desktop)]
             tray::set_tray_labels
         ])

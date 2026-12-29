@@ -5,6 +5,8 @@ export type HomeSearchSelection = {kind:'record';id:string}|{kind:'memory';insta
 /** Local lookup handoff. Source identifiers are references, never excerpt text or a model payload. */
 export interface HomeSearchInput {
   query:string
+  /** Draft text preserved independently from the verified result query. */
+  draftQuery?:string
   /** Opaque daemon-owned exact snapshot, never excerpts over native IPC. */
   sessionId?:string
   selected?:HomeSearchSelection

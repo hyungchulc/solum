@@ -137,7 +137,7 @@ export function SearchView({data,refresh,visible,openMemory,intent,onHandoff,onO
     if (!visible || !intent || intent.workspaceKey!==data.workspaceKey || handled.current===intent.requestId) return
     handled.current=intent.requestId
     const next={...none,...intent.filters}
-    setQuery(intent.query);setFilters(next);setSelected(intent.selected)
+    setQuery(intent.draftQuery??intent.query);setFilters(next);setSelected(intent.selected)
     if(intent.sessionId) {
       // Opening another surface must revalidate the shared exact result, not create another query.
       request.current?.abort()
@@ -146,7 +146,7 @@ export function SearchView({data,refresh,visible,openMemory,intent,onHandoff,onO
       pendingMemoryScope.current=scope;setBusy('search');setFailure('')
       api.localSearchSession(data.workspaceKey,intent.sessionId,controller.signal).then(snapshot=>{
         if(request.current!==controller||controller.signal.aborted||liveScope.current!==scope)return
-        useSnapshot(snapshot,scope);if(!intent.query.trim()){setQuery(snapshot.query);setFilters({...none,...snapshot.filters});onResolvedQuery?.(snapshot.query,intent.requestId)}restoreScroll(intent.scrollTop)
+        useSnapshot(snapshot,scope);if(!intent.query.trim()){setQuery(intent.draftQuery??snapshot.query);setFilters({...none,...(intent.filters??snapshot.filters)});onResolvedQuery?.(snapshot.query,intent.requestId)}restoreScroll(intent.scrollTop)
       }).catch(failure=>{
         if(request.current!==controller||controller.signal.aborted)return
         setResult(undefined);setFailure(errorMessage(failure))

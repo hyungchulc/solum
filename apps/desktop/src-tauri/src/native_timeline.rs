@@ -3,11 +3,15 @@
 use std::{
     cell::Cell,
     ffi::{c_char, c_void},
-    sync::atomic::{AtomicU64, Ordering},
-    time::Duration,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Mutex,
+    },
+    time::{Duration, Instant},
 };
 use tauri::{
-    Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
 };
 
 pub const LABEL: &str = "native-timeline";
@@ -186,6 +190,149 @@ fn safe_insets(
         px(wx - x),
     ]
 }
+// One short-lived handoff per target. Native IPC carries references and the
+// person's search text only, never excerpts; the authenticated recipient GETs
+// the same daemon snapshot and refuses expired or changed sources.
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SearchTransfer {
+    workspace_key: String,
+    session_id: String,
+    query: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    filters: Option<SearchFilters>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    selected: Option<SearchSelection>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scroll_top: Option<f64>,
+}
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct SearchFilters {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    r#type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    app: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    since: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    until: Option<String>,
+}
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+enum SearchSelection {
+    Record {
+        id: String,
+    },
+    Memory {
+        instance: String,
+        path: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        line: Option<u32>,
+    },
+}
+impl SearchTransfer {
+    fn valid(&self) -> bool {
+        crate::managed_transport::valid_request_id(&self.session_id)
+            && crate::managed_transport::valid_workspace(&self.workspace_key)
+            && self.query.len() <= 4096
+            && self.filters.as_ref().is_none_or(|f| {
+                [&f.r#type, &f.app, &f.since, &f.until]
+                    .into_iter()
+                    .all(|v| v.as_ref().is_none_or(|s| s.len() <= 1024))
+            })
+            && self
+                .scroll_top
+                .is_none_or(|n| n.is_finite() && (0.0..=1_000_000.0).contains(&n))
+            && self.selected.as_ref().is_none_or(|s| match s {
+                SearchSelection::Record { id } => crate::managed_transport::valid_request_id(id),
+                SearchSelection::Memory { instance, path, .. } => {
+                    !instance.is_empty()
+                        && instance.len() <= 1024
+                        && !path.is_empty()
+                        && path.len() <= 4096
+                }
+            })
+    }
+}
+type Mail = Option<(Instant, SearchTransfer)>;
+static TO_HOME: Mutex<Mail> = Mutex::new(None);
+static TO_TIMELINE: Mutex<Mail> = Mutex::new(None);
+fn store(mail: &Mutex<Mail>, value: Option<SearchTransfer>) {
+    *mail.lock().unwrap_or_else(|e| e.into_inner()) = value.map(|v| (Instant::now(), v));
+}
+fn take(mail: &Mutex<Mail>) -> Option<SearchTransfer> {
+    mail.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
+        .filter(|(at, _)| at.elapsed() < Duration::from_secs(30))
+        .map(|(_, v)| v)
+}
+#[tauri::command]
+pub async fn take_timeline_search(
+    app: tauri::AppHandle,
+    window: WebviewWindow,
+) -> Result<Option<SearchTransfer>, String> {
+    if !crate::managed_daemon::trusted_window(&window) {
+        return Err("Timeline unavailable".into());
+    }
+    let mail = match window.label() {
+        "main" => &TO_HOME,
+        LABEL => &TO_TIMELINE,
+        _ => return Err("Timeline unavailable".into()),
+    };
+    let Some(value) = take(mail) else {
+        return Ok(None);
+    };
+    if !crate::managed_daemon::verify_timeline_workspace(&app, &value.workspace_key).await
+        || !crate::managed_daemon::trusted_window(&window)
+    {
+        return Err("Timeline unavailable".into());
+    }
+    Ok(Some(value))
+}
+#[tauri::command]
+pub async fn handoff_timeline_search(
+    app: tauri::AppHandle,
+    window: WebviewWindow,
+    transfer: SearchTransfer,
+) -> Result<(), String> {
+    if !owns(&window)
+        || !window.is_visible().unwrap_or(false)
+        || !crate::managed_daemon::trusted_window(&window)
+        || !transfer.valid()
+        || !crate::managed_daemon::verify_timeline_workspace(&app, &transfer.workspace_key).await
+    {
+        return Err("Timeline unavailable".into());
+    }
+    let opening = generation(&window).ok_or("Timeline unavailable")?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        let result = (|| {
+            if !PRESENTATION.owns(opening) {
+                return Err("Timeline unavailable".into());
+            }
+            let main = handle
+                .get_webview_window("main")
+                .ok_or("Timeline unavailable")?;
+            if !crate::managed_daemon::trusted_window(&main) {
+                return Err("Timeline unavailable".into());
+            }
+            store(&TO_HOME, Some(transfer));
+            hide(&handle, false)?;
+            crate::tray::show_main(&handle);
+            main.emit("solum:timeline-search-handoff", ())
+                .map_err(|_| "Timeline unavailable".into())
+        })();
+        if result.is_err() {
+            store(&TO_HOME, None)
+        }
+        let _ = tx.send(result);
+    })
+    .map_err(|_| "Timeline unavailable")?;
+    rx.recv().map_err(|_| "Timeline unavailable")?
+}
 pub fn show(app: &tauri::AppHandle) -> Result<(), String> {
     if !crate::managed_daemon::timeline_ready(app) {
         return Err("Timeline unavailable".into());
@@ -279,6 +426,7 @@ pub fn show(app: &tauri::AppHandle) -> Result<(), String> {
 }
 pub fn hide(app: &tauri::AppHandle, restore: bool) -> Result<(), String> {
     PRESENTATION.invalidate();
+    store(&TO_TIMELINE, None);
     FOCUSED.with(|v| v.set(false));
     crate::managed_daemon::cancel_timeline(app);
     if let Some(window) = app.get_webview_window(LABEL) {
@@ -303,14 +451,30 @@ pub fn toggle(app: &tauri::AppHandle) -> Result<(), String> {
 pub async fn open_timeline_overlay(
     app: tauri::AppHandle,
     window: WebviewWindow,
+    initial_search: Option<SearchTransfer>,
 ) -> Result<(), String> {
     if window.label() != "main" || !crate::managed_daemon::trusted_window(&window) {
         return Err("Timeline unavailable".into());
     }
+    if let Some(value) = initial_search.as_ref() {
+        if !value.valid()
+            || !crate::managed_daemon::verify_timeline_workspace(&app, &value.workspace_key).await
+        {
+            return Err("Timeline unavailable".into());
+        }
+    }
     let (tx, rx) = std::sync::mpsc::channel();
     let handle = app.clone();
     app.run_on_main_thread(move || {
-        let _ = tx.send(show(&handle));
+        if initial_search.is_some() && handle.get_webview_window(LABEL).is_some() {
+            let _ = hide(&handle, false);
+        }
+        store(&TO_TIMELINE, initial_search);
+        let result = show(&handle);
+        if result.is_err() {
+            store(&TO_TIMELINE, None);
+        }
+        let _ = tx.send(result);
     })
     .map_err(|_| "Timeline unavailable")?;
     rx.recv().map_err(|_| "Timeline unavailable")?

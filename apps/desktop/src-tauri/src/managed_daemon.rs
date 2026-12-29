@@ -489,6 +489,52 @@ pub struct NativeRequest {
 }
 // A distinct timeline webview receives only minimal context and capture history.
 fn timeline_request(request: &NativeRequest) -> bool {
+    if request.path == "/api/search/session" && request.method == "POST" {
+        let Some(workspace) = request
+            .workspace
+            .as_deref()
+            .filter(|w| transport::valid_workspace(w))
+        else {
+            return false;
+        };
+        let Some(body) = request.body.as_deref().filter(|b| b.len() <= 8192) else {
+            return false;
+        };
+        let Ok(serde_json::Value::Object(fields)) = serde_json::from_str(body) else {
+            return false;
+        };
+        return request.confirmed == Some(true)
+            && fields.get("workspaceKey").and_then(|v| v.as_str()) == Some(workspace)
+            && fields
+                .get("query")
+                .and_then(|v| v.as_str())
+                .is_some_and(|v| !v.trim().is_empty() && v.len() <= 4096)
+            && fields.iter().all(|(k, v)| match k.as_str() {
+                "workspaceKey" | "query" => v.is_string(),
+                "type" | "app" | "since" | "until" | "memoryInstance" => {
+                    v.as_str().is_some_and(|s| s.len() <= 1024)
+                }
+                "includeMemory" => v.is_boolean(),
+                _ => false,
+            });
+    }
+    if let Some(path) = request.path.strip_prefix("/api/search/session/") {
+        let Some(workspace) = request
+            .workspace
+            .as_deref()
+            .filter(|w| transport::valid_workspace(w))
+        else {
+            return false;
+        };
+        let Some((id, query)) = path.split_once('?') else {
+            return false;
+        };
+        return request.method == "GET"
+            && request.body.is_none()
+            && request.confirmed == Some(true)
+            && transport::valid_request_id(id)
+            && query == format!("workspace={workspace}");
+    }
     if request.method != "GET"
         || request.body.is_some()
         || request.confirmed.unwrap_or(false)
@@ -514,6 +560,41 @@ fn timeline_request(request: &NativeRequest) -> bool {
 pub fn timeline_ready(app: &tauri::AppHandle) -> bool {
     app.try_state::<ManagedDaemonHost>()
         .is_some_and(|host| host.connection().is_ok())
+}
+pub async fn verify_timeline_workspace(app: &tauri::AppHandle, expected: &str) -> bool {
+    if !transport::valid_workspace(expected) {
+        return false;
+    }
+    let Some(host) = app.try_state::<ManagedDaemonHost>() else {
+        return false;
+    };
+    let Ok(connection) = host.connection() else {
+        return false;
+    };
+    let Ok(reply) = transport::request(
+        connection,
+        ApiRequest {
+            method: "GET".into(),
+            path: "/api/timeline/context".into(),
+            body: None,
+            workspace: None,
+            confirmed: false,
+        },
+    )
+    .await
+    else {
+        return false;
+    };
+    reply.status == 200
+        && serde_json::from_slice::<serde_json::Value>(&reply.body)
+            .ok()
+            .and_then(|v| {
+                v.get("workspaceKey")
+                    .and_then(|w| w.as_str())
+                    .map(str::to_owned)
+            })
+            .as_deref()
+            == Some(expected)
 }
 pub fn cancel_timeline(app: &tauri::AppHandle) {
     if let Some(host) = app.try_state::<ManagedDaemonHost>() {
@@ -1000,6 +1081,34 @@ mod tests {
 #[cfg(test)]
 mod timeline_scope_tests {
     use super::*;
+    #[test]
+    fn timeline_search_is_exact_workspace_bound_and_ephemeral() {
+        let mut request = NativeRequest {
+            request_id: "fixture".into(),
+            method: "POST".into(),
+            path: "/api/search/session".into(),
+            body: Some(r#"{"workspaceKey":"fixture","query":"invented"}"#.into()),
+            workspace: Some("fixture".into()),
+            confirmed: Some(true),
+        };
+        assert!(timeline_request(&request));
+        request.body = Some(r#"{"workspaceKey":"other","query":"invented"}"#.into());
+        assert!(!timeline_request(&request));
+        request.body =
+            Some(r#"{"workspaceKey":"fixture","query":"invented","modelId":"dummy"}"#.into());
+        assert!(!timeline_request(&request));
+        request.method = "GET".into();
+        request.body = None;
+        request.path =
+            "/api/search/session/12345678-1234-4234-8234-123456789abc?workspace=fixture".into();
+        assert!(timeline_request(&request));
+        request.path.push_str("&other=ignored");
+        assert!(!timeline_request(&request));
+        request.path =
+            "/api/search/session/12345678-1234-4234-8234-123456789abc/remember?workspace=fixture"
+                .into();
+        assert!(!timeline_request(&request));
+    }
     #[test]
     fn timeline_has_only_history_reads() {
         let read = |path: &str, workspace: bool| NativeRequest {
