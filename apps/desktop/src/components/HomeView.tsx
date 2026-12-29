@@ -55,6 +55,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   useEffect(()=>{
     if (!searchIntent || searchIntent.workspaceKey!==draftKey || searchIntent.requestId===handledLookup.current) return
     handledLookup.current=searchIntent.requestId
+    setPendingLookup(undefined)
     if (!draft.trim()) setDraft(searchIntent.query)
     else if (draft!==searchIntent.query) setPendingLookup(searchIntent)
   },[searchIntent,draftKey,draft])

@@ -98,6 +98,8 @@ export function SearchView({data,refresh,visible,openMemory,intent,onHandoff}:Vi
     handled.current=intent.requestId
     const next={...none,...intent.filters}
     setQuery(intent.query);setFilters(next)
+    // A local result already shown can continue without writing duplicate search history.
+    if (result?.query===intent.query && JSON.stringify(result.filters??{})===JSON.stringify(chosen(next)) && (!result.memory || result.memory.scope===memoryScope)) return
     // Query again locally against the current workspace instead of trusting stale handoff IDs.
     void find(intent.query,next,false)
   },[intent,visible,data.workspaceKey])
