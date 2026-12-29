@@ -237,17 +237,7 @@ export class RecordTrash {
   }
 
   private remove(where: string, value: SQLInputValue, scrub = true): PurgeResult {
-    const { sqlite } = this.db;
-    const removed = this.db.transaction(() => {
-      sqlite.prepare(
-        `INSERT OR IGNORE INTO deleted_files SELECT json_extract(a.value, '$.relative_path')
-         FROM (SELECT attachments FROM trash WHERE ${where}) t, json_each(t.attachments) a`,
-      ).run(value);
-      const count = Number(sqlite.prepare(`DELETE FROM trash WHERE ${where}`).run(value).changes);
-      // The mark commits with the delete: a crash after this point still finds it and scrubs at the next start.
-      if (count > 0) this.db.markScrubNeeded();
-      return count;
-    });
+    const removed = this.db.transaction(() => this.drop(where, value));
     // The text of a purged record was in the trash row and its history. secure_delete overwrites the changed pages; the scrub
     // also clears the old WAL frames, rebuilds the search index and compacts the file. If the database is busy it stays
     // marked and is tried again later.
@@ -255,6 +245,23 @@ export class RecordTrash {
     // A busy database or a scrub mark left pending earlier is tried again here, also when this call removed nothing.
     if (scrub) this.db.flushScrub();
     return { removed, filesLeft };
+  }
+
+  private drop(where: string, value: SQLInputValue): number {
+    const { sqlite } = this.db;
+    sqlite.prepare(
+      `INSERT OR IGNORE INTO deleted_files SELECT json_extract(a.value, '$.relative_path')
+       FROM (SELECT attachments FROM trash WHERE ${where}) t, json_each(t.attachments) a`,
+    ).run(value);
+    const count = Number(sqlite.prepare(`DELETE FROM trash WHERE ${where}`).run(value).changes);
+    // The mark commits with the delete: a crash after this point still finds it and scrubs at the next start.
+    if (count > 0) this.db.markScrubNeeded();
+    return count;
+  }
+
+  /** A record that is gone for good on another device. The caller holds the transaction, and removes the files and scrubs after it. */
+  forget(recordId: string): void {
+    this.drop("json_extract(record, '$.id') = ?", recordId);
   }
 
   /** Newest first. */

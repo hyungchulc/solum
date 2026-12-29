@@ -14,7 +14,7 @@ import {
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
-  summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
+  FolderSync, summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type QueueCheck, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
   type ExecutionGateRequest,
   type McpGrants, type MemorySystemKind, type PlaceList, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
@@ -23,6 +23,7 @@ import {
 import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
 import type { WorkspaceFilesystem } from "@solum/core";
 import { diagnose } from "./doctor.js";
+import { forgetSyncDevice, lookAtSync, settleSyncConflict, startSyncing, stopSyncing, syncNow, syncStatus } from "./sync.js";
 import { checkWorkspaceFilesystem, type WorkspaceFilesystemState } from "./workspaceFilesystemStatus.js";
 import { applyExtension, chooseClis, requestOf, resolveServer, searchServers, takeServer, wordsFor } from "./extensions.js";
 import { applySkill, lookAtSkill, skillRequestOf, takeSkill, wordsForSkill } from "./skills.js";
@@ -78,6 +79,8 @@ export interface SolumContext {
   /** Tasks for agents in the cloud, and the port on which those can ask for them. */
   inbox: AgentInbox;
   inboxServer: InboxServer;
+  /** The user's own devices, over a folder. Off until they turn it on. */
+  sync: FolderSync;
   port: number;
   mcpEndpointUrl: string;
   /** Whether the workspace is on a local, synced or network filesystem, and any warning about it (#242). */
@@ -254,7 +257,7 @@ export async function createSolumContext(
     const ctx: SolumContext = {
       extensions, skills: new Skills(db, cliPlace, skillSources, () => extensions.choices()),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), channels, mcpServers: new McpServers(db), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), channels, mcpServers: new McpServers(db), sync: new FolderSync(db, { rules: () => exclusionRules(db) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     // What came in last may have been left when solumd stopped.
@@ -322,7 +325,7 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
   const workspaceKey = createHash("sha256").update(JSON.stringify([workspaceDir, "recovery-only"])).digest("hex").slice(0, 32);
   return {
     workspaceDir, workspaceKey, db,
-    memoryHub: unavailable("memoryHub") as MemoryHub, vectors: unavailable("vectors") as VectorIndex,
+    memoryHub: unavailable("memoryHub") as MemoryHub, vectors: unavailable("vectors") as VectorIndex, sync: unavailable("sync") as FolderSync,
     scheduler: unavailable("scheduler") as SchedulerEngine, repriseCapture: unavailable("repriseCapture") as RepriseCaptureController,
     repriseImport, channels: unavailable("channels") as ChannelRuntime, toolRuns: new Map(), forest: unavailable("forest") as ForestAgent,
     inbox: unavailable("inbox") as AgentInbox, inboxServer,
@@ -2034,6 +2037,13 @@ const ROUTES: Route[] = [
   route("POST", "/api/backups/restore", restoreBackup),
   route("DELETE", "/api/backups/restore/:id", async ({ ctx, params }) => { await cancelRestore(ctx.workspaceDir, params[0]!); return { restore: null }; }),
   route("POST", "/api/recovery/continue-empty", continueEmpty),
+  route("GET", "/api/sync", syncStatus),
+  route("POST", "/api/sync/look", startsPrograms(lookAtSync)),
+  route("POST", "/api/sync", startsPrograms(startSyncing)),
+  route("DELETE", "/api/sync", startsPrograms(stopSyncing)),
+  route("POST", "/api/sync/now", startsPrograms(syncNow)),
+  route("DELETE", "/api/sync/devices/:id", startsPrograms(forgetSyncDevice)),
+  route("POST", "/api/sync/conflicts/:id", settleSyncConflict),
   route("GET", "/api/notices", ({ ctx }) => new Notices(ctx.db, ctx.memoryHub).list()),
   route("POST", "/api/notices/seen", seeNotices),
   route("GET", "/api/harness", harnessState),
@@ -2080,7 +2090,7 @@ function isLocalHost(host: string | undefined): boolean {
 }
 
 /** Where the user allows something or takes it back. */
-const ALLOWS = /^\/api\/(settings|mcp|inbox|channels|memory|forest|scheduler|reprise)(\/|$)/;
+const ALLOWS = /^\/api\/(settings|mcp|inbox|sync|channels|memory|forest|scheduler|reprise)(\/|$)/;
 
 /** The same local request boundary applies to managed startup and ordinary ready routes. */
 export function isTrustedLocalHttpRequest(req: http.IncomingMessage): boolean {

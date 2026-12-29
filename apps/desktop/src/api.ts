@@ -55,6 +55,8 @@ import type { ImportSource } from '../../../packages/core/src/transfer/notes'
 import type { ExportedNotes } from '../../../packages/core/src/transfer/exportNotes'
 import type { ElsewhereMemory, ExportPlan, ExportState, LeftOut } from '../../../packages/core/src/transfer/exportAll'
 import type { Place, PlaceKind, PlaceList, RemovalStep } from '../../../packages/core/src/removal/places'
+import type { SyncChoice, SyncConflict, SyncStart, SyncStatus } from '../../../packages/core/src/sync/folderSync'
+export type { SyncChoice, SyncConflict, SyncStatus }
 import type { ChatPreview, PlannedChat } from '../../../packages/core/src/transfer/chats'
 export type { Place, PlaceKind, RemovalStep }
 /** `mcp` is the address that the user may have given to other programs. */
@@ -315,6 +317,14 @@ export const api = {
   backups: () => request<Backups>('backups'),
   /** Only as the user saw it: encrypted with the passphrase that was set then, or without encryption. */
   createBackup: (encryption?:string) => post<{backup:NewBackup}>('backups',{encryption:encryption??''}),
+  sync: () => request<{sync:SyncStatus}>('sync'),
+  lookAtSync: (dir:string) => request<{there:'new'|'join'|'wait'}>('sync/look','POST',{dir},undefined,ASKED),
+  startSync: (wanted:SyncStart) => request<{sync:SyncStatus}>('sync','POST',wanted,undefined,ASKED),
+  syncNow: () => request<{sync:SyncStatus}>('sync/now','POST',{},undefined,ASKED),
+  stopSync: (remove:boolean) => request<{sync:SyncStatus}>('sync','DELETE',{remove},undefined,ASKED),
+  forgetSyncDevice: (device:string) => request<{sync:SyncStatus}>('sync/devices/'+id(device),'DELETE',undefined,undefined,ASKED),
+  /** Only for the two versions that were shown. */
+  settleSync: (conflict:number,keep:SyncChoice,seen:string) => post<{sync:SyncStatus}>('sync/conflicts/'+conflict,{keep,seen}),
   /** From now on, for new backups. `seen` is what `Backups` said before. */
   encryptBackups: (passphrase:string,seen?:string) => request<{encryption:string}>('backups/encryption','PUT',{passphrase,seen}),
   stopEncryptingBackups: (seen:string) => request<{encryption:null}>('backups/encryption/'+id(seen),'DELETE'),

@@ -61,6 +61,7 @@ What is not in it:
 
 - Passwords, tokens and keys of messengers and tool servers. Of a tool server there is the name, the start of its address or its program, and its tools, but not the rest of the address or command, because those can hold a key. What you wrote yourself is not searched for secrets.
 - How new backups are encrypted, and the locked key for it. Each encrypted backup has its own.
+- Where the sync folder is, and which versions sync knows. Conflicts that wait for you are in the export.
 - What you have allowed tools, skills, connectors and agents, and the log of that ([permissions](permissions.md)). A yes counts only in the workspace where you gave it, and a command that was allowed can hold a key.
 - Memory folders elsewhere, unless you tick them. They are named. One that you ticked and that is not there, is empty or cannot be read is named as not copied. Hidden files and links in a memory are left out and named.
 - Files that are missing, cannot be read or are only partly there. They are named, in the app too.
