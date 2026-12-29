@@ -125,7 +125,7 @@ export const RESTORED: {
     // Off, all of them. The sign-in at an MCP server is the one of now, because the tokens are in no backup.
     channel_connections: "narrower", mcp_servers: "narrower",
     // The files of the CLIs stay as they are, so what Solum has written there stays as it is known now. An extension that only the backup has comes back into the list.
-    extensions: "narrower", extension_places: "narrower",
+    extensions: "narrower", extension_places: "narrower", skill_files: "narrower",
     // A step is on only if it was on here, and only if it can do no more, see `restoredPipelines`. A run in the middle of the backup is over. What each step did comes back.
     scheduler_jobs: "narrower", scheduler_pipelines: "narrower", scheduler_open_runs: "narrower", scheduler_run_steps: "back",
     // The model of a chat, and whether it stays on this computer.
@@ -346,12 +346,13 @@ function narrowerProfiles(sqlite: DatabaseSync, old: DatabaseSync, writes: (() =
  * come back with the backup, and so does which one of them an extension has made.
  */
 function extensionsOfBoth(sqlite: DatabaseSync, old: DatabaseSync, writes: (() => void)[]): void {
-  const now = rowsOf(old, "extensions"), ids = new Set(now.map(({ id }) => id)), nameOf = ({ name }: Row) => String(name).toLowerCase(), names = new Set(now.map(nameOf));
+  const now = rowsOf(old, "extensions"), ids = new Set(now.map(({ id }) => id)), nameOf = ({ kind, name }: Row) => `${kind} ${name}`.toLowerCase(), names = new Set(now.map(nameOf));
   // One with the name of another one of now was removed here and added anew.
   const more = rowsOf(sqlite, "extensions").filter((row) => !ids.has(row.id!) && !names.has(nameOf(row))), back = new Set(more.map(({ id }) => id));
   const inChat = ({ target }: Row) => target === "solum";
-  // The places after the extensions, because they go with them.
+  // The other two after the extensions, because they go with them.
   replaceRows(sqlite, old, "extensions", [...now, ...more], writes);
+  replaceRows(sqlite, old, "skill_files", [...rowsOf(old, "skill_files"), ...rowsOf(sqlite, "skill_files").filter((row) => back.has(row.extension_id!))], writes);
   replaceRows(sqlite, old, "extension_places", [...rowsOf(old, "extension_places").filter((row) => !inChat(row)), ...rowsOf(sqlite, "extension_places").filter((row) => back.has(row.extension_id!) || inChat(row) && ids.has(row.extension_id!))], writes);
 
   const chosen = (from: DatabaseSync) => {

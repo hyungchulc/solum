@@ -2,6 +2,8 @@
 
 Settings, Advanced, Backups. Solum does not send a backup anywhere. Unless you [encrypt your backups](#encrypted-backups), treat them like the workspace itself: anyone who can open the folder can read them.
 
+Keep the workspace (`solum.db` and its `-wal`/`-shm` files) on a local disk. Sync folders such as iCloud Drive, Dropbox, OneDrive and Google Drive, and network filesystems such as SMB/NFS/FUSE, can copy or lock the database and its sidecar files out of step and corrupt SQLite; Solum warns for sync folders and refuses a network filesystem unless `SOLUM_ALLOW_NETWORK_WORKSPACE=1` is set (see [security](security.md)). Backups are the supported way to keep a copy somewhere else: choose a folder outside the workspace, including on another disk or cloud backup service, in Advanced, Backups.
+
 ## What is in a backup
 
 A backup is a folder named `solum-backup-` and its date, in the folder that you chose.
@@ -11,7 +13,7 @@ A backup is a folder named `solum-backup-` and its date, in the folder that you 
 | `solum.db`: records, trash, history, chats, rules, settings, job runs, usage, audit log | Passwords of connected messengers and secrets of MCP servers (`credentials*` files and the OS keychain / Secret Service items), secrets and sign-ins of MCP servers (`credentials-mcp/`) |
 | `uploads/`: the files that the database lists | Files in `uploads/` that nothing lists |
 | `memory-forest/`, `llm-wiki/`, `memory-plugins/`: memory in the workspace | Memory folders elsewhere and the code of plugins. `manifest.json` says where they are. Back them up on their own |
-| The list of extensions, in `solum.db` | Copies of the settings files of CLIs (`config-copies/`) |
+| The list of extensions with the files of the skills, in `solum.db` | Copies of the settings files of CLIs (`config-copies/`) and of skills that others had made (`skill-copies/`) |
 | `manifest.json`: format, date, counts, and the size and SHA-256 of every file | What Claude, Codex or Ollama keep. Solum never reads it |
 
 The database is copied with `VACUUM INTO`, so it is right even while Solum writes. The files are the ones that this copy lists. Memory folders are copied again when something changes in them meanwhile. A backup gets its name only when everything is in it. Solum asks the system to write it to the disk before that. Some network and removable drives do not support this or answer too early, so check a backup there before you rely on it.
@@ -86,7 +88,7 @@ Some things are changed on purpose:
 - **Memory plugins** start only when this workspace already had the same plugin from the same folder. A plugin is a program, and a backup from someone else must not start one.
 - **Memory folders elsewhere** are connected only when this workspace already had the same folder connected.
 - **Chats go to no Memory Forest** until you set that up again under Memory.
-- **Extensions** of both are in the list. A restore touches no settings file of a CLI, so for those that this workspace has, Solum keeps what it knows it has written there. One that only the backup has is in the list again, and Solum shows which CLIs do not have it or have it in another way. It writes nothing into a CLI until you ask for it. New servers are meant for a CLI only when they were here and in the backup.
+- **Extensions** of both are in the list. A restore touches no settings file and no skill folder of a CLI, so for those that this workspace has, Solum keeps what it knows it has written there, and a skill has the content of now. One that only the backup has is in the list again, and Solum shows which CLIs do not have it or have it in another way. It writes nothing into a CLI until you ask for it. New servers are meant for a CLI only when they were here and in the backup.
 - **Jobs** are on only when they were on in this workspace too.
 - **MCP servers** are off. When you turn one on, its tools allow no more than they did in this workspace: a tool that was off here stays off, and one that asked first asks. The tools of a server that this workspace did not have are all off. A sign-in stays as it is here: signed in, or signed out. For a server that only the backup has, sign in again.
 - **Settings** never allow more than they did here, see [below](#settings-after-a-restore).
