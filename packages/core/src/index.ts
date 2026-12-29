@@ -70,5 +70,6 @@ export * from "./transfer/exportNotes.js";
 
 export * from "./doctorReport.js";
 export * from "./problemReport.js";
+export * from "./privacy/privacySummary.js";
 export * from "./memory/links.js";
 export * from "./memory/pages.js";
