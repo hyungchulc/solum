@@ -44,7 +44,7 @@ ${elsewhere.join("\n")}` : ""}
 
 Solum 없이도 읽을 수 있습니다. 글은 Markdown, 나머지는 JSON이고, 파일은 원본 그대로입니다.
 
-- \`notes/records\`: 모든 노트, 작업, 일정, 프로젝트, 회의입니다. 각 파일의 맨 위에 항목이 있습니다. 회의의 요약과 대화 내용은 본문에 있습니다. 파일과 녹음은 \`notes/attachments\`에 있습니다.
+- \`notes/records\`: 모든 메모, 작업, 일정, 프로젝트, 회의입니다. 각 파일의 맨 위에 항목이 있습니다. 회의의 요약과 대화 내용은 본문에 있습니다. 파일과 녹음은 \`notes/attachments\`에 있습니다.
 - \`chats\`: 모든 채팅입니다.
 - \`memory\`: 메모리의 페이지입니다.
 - \`files\`: 캡처, 채팅, 휴지통에 있는 항목의 파일입니다.
@@ -53,7 +53,7 @@ Solum 없이도 읽을 수 있습니다. 글은 Markdown, 나머지는 JSON이�
 
 \`data\`에는 \`records\`(캡처 포함), \`record-links\`, \`record-history\`, \`trash\`, \`attachments\`(어느 파일이 어디에 속하는지), \`chats\`, \`chat-messages\`, \`meetings\`, \`settings\`, \`rules\`, \`saved-views\`, \`jobs\`, \`job-runs\`, \`usage\`, \`audit-log\`, \`what-left-this-computer\` 등이 있습니다.
 
-노트를 Solum으로 다시 가져오려면 One DB에서 \`notes\` 폴더를 가져오십시오. 작업 공간 전체를 옮기려면 백업을 사용하십시오.
+메모를 Solum으로 다시 가져오려면 One DB에서 \`notes\` 폴더를 가져오십시오. 작업 공간 전체를 옮기려면 백업을 사용하십시오.
 
 여기에 없는 것: 메신저와 도구 서버의 비밀번호, 토큰, 키, 그리고 그런 값이 들어 있을 수 있는 도구 서버의 주소와 명령입니다. 다시 연결하십시오. 암호화된 백업의 잠긴 키도 여기에 없습니다. 백업마다 자체 키가 들어 있습니다.${elsewhere.length ? `
 
