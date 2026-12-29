@@ -26,16 +26,6 @@ export function getDefaultAgentServices(mcpEndpointUrl: string): AgentServiceInf
       configHint: JSON.stringify(generateGrokBotMcpConfig(mcpEndpointUrl), null, 2),
     },
     {
-      ...defaults, id: "meta-muse", name: "Meta Muse", kind: "webhook",
-      description: "Relay approved requests to a Muse agent.",
-      configHint: "Provide the agent bridge webhook URL and authentication settings.",
-    },
-    {
-      ...defaults, id: "pickle", name: "Pickle", kind: "phone-agent",
-      description: "Delegate phone calls and errands with direct user authorization.",
-      configHint: "Connect the phone agent and require user_direct provenance for each request.",
-    },
-    {
       ...defaults, id: "generic-mcp", name: "Generic MCP / Webhook", kind: "generic",
       description: "Connect an external agent through MCP or an HTTP webhook.",
       configHint: "Provide the endpoint URL and authentication settings.",

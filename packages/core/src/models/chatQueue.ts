@@ -40,6 +40,8 @@ export type QueueCheck = (texts: readonly string[], to: Destination) => void;
 export type AnswerQueued = (queued: QueuedMessage & { conversationId: string }, options: Pick<CallOptions, "signal"> & { check: QueueCheck; take: () => boolean }) => Promise<unknown>;
 
 type Row = Record<string, unknown>;
+/** The choice, and how often it has changed. The second is no setting, so nothing puts it back. */
+const CHOICE = "models.whenOffline", CHOICES = "chat.offlineChoices";
 const FIRST_WAIT_MS = 15_000, LONGEST_WAIT_MS = 15 * 60_000;
 const stopped = (key: SolumText["key"], params?: SolumText["params"]) => told(ModelError, key, params, "stopped");
 const OTHERS = "Your models or their limits have changed since you wrote this, and it could go to others or cost more now. Solum does not send it by itself.";
@@ -82,12 +84,19 @@ export class ChatQueue {
   ) {
     // It makes the table.
     void new Conversations(db);
+    // Counts every change of the choice, also one of another Solum and one that puts it back to the default. The time of a change
+    // cannot tell two in the same millisecond apart, or two around a new time of the clock.
+    db.sqlite.exec(Object.entries({ insert: "NEW.key", delete: "OLD.key", update: "OLD.value <> NEW.value AND NEW.key" }).map(([write, key]) => `
+      CREATE TRIGGER IF NOT EXISTS offline_choice_${write} AFTER ${write} ON settings WHEN ${key} = '${CHOICE}'
+      BEGIN
+        INSERT INTO settings (key, value, updated_at) VALUES ('${CHOICES}', '1', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+          ON CONFLICT (key) DO UPDATE SET value = CAST(value AS INTEGER) + 1, updated_at = excluded.updated_at;
+      END;`).join(""));
   }
 
   /** What the user has said about waiting, as it is now. Empty when messages are not to wait. */
   consent(): string {
-    const row = this.db.sqlite.prepare("SELECT updated_at FROM settings WHERE key = 'models.whenOffline'").get();
-    return getSettings(this.db).models.whenOffline === "wait" && row ? `${row.updated_at} ${workspaceKey(this.db)}` : "";
+    return getSettings(this.db).models.whenOffline === "wait" ? `${this.db.getSetting<number>(CHOICES) ?? 0} ${workspaceKey(this.db)}` : "";
   }
 
   /** In the order in which they were written. */

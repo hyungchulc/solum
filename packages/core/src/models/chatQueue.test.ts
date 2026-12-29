@@ -97,6 +97,28 @@ it("sends nothing after the setting was changed, also when it is back, and nothi
   expect([sent, reasons(queue, third)]).toEqual([[], [["Third", "held", CHANGED]]]);
 });
 
+it("tells a yes from the one before it, however fast it was taken back and given again", () => {
+  const queue = open(), seen = new Set<string>(), set = (whenOffline: "wait" | "tell") => updateSettings(db, { models: { whenOffline } });
+  for (const back of [() => set("tell"), () => resetSettings(db, "models"), () => resetSettings(db)]) for (let n = 0; n < 50; n++) {
+    const consent = queue.consent();
+    expect([consent !== "", seen.has(consent)]).toEqual([true, false]);
+    seen.add(consent);
+    back();
+    expect(queue.consent()).toBe("");
+    set("wait");
+    expect(queue.add({ message: "Mine", chosen: "claude", modelId: "claude", web: false, files: [], consent, reach: reach() })).toBeNull();
+  }
+  // The same choice saved once more changes nothing.
+  const consent = queue.consent();
+  set("wait"); updateSettings(db, { appearance: { theme: "dark" } });
+  expect(queue.consent()).toBe(consent);
+  // Another Solum on this workspace counts, too.
+  const other = new OneDb({ workspaceDir: db.workspaceDir });
+  updateSettings(other, { models: { whenOffline: "tell" } }); updateSettings(other, { models: { whenOffline: "wait" } });
+  other.close();
+  expect(queue.consent()).not.toBe(consent);
+});
+
 it("does not send again what was on its way when Solum stopped, and goes on with what was not", async () => {
   const queue = open(), { conversation: { id } } = put(queue, "Crash");
   db.sqlite.exec("UPDATE chat_queue SET state = 'sending', claim = 'gone'");
