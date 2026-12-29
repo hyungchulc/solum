@@ -233,6 +233,13 @@ The Memory view shows an author for each entry, and can show one author alone. T
 - `POST /api/problem-report` needs the header `X-Solum-Request: 1`, because the setup check asks installed commands whether they are signed in. Agents cannot ask for a report over MCP.
 - What the user writes is not looked through. The app says so beside the field.
 
+## Privacy at a glance
+
+- The summary in **Settings → Privacy & Security** is made by solumd from how things are at that moment (`packages/daemon/src/privacyOverview.ts`), and again after each change of a setting. Its sentences are fixed (`packages/core/src/privacy/privacySummary.ts`), and only whole numbers go into them. No title, message, path, address or name of a server is read for it, so none can get into a copy or a file. Solum sends it nowhere.
+- What is not known counts as something that can leave. A backup folder is called local only when it is on the same disk as the workspace and that disk is one of this computer: another disk can be unplugged, and a network or synced folder is somewhere else. When one model in Ollama runs on the servers of Ollama, the line says so for Ollama as a whole.
+- `GET /api/privacy-overview` needs the header `X-Solum-Request: 1`, because it looks for the commands of models and asks Ollama which models it has. It calls no model. Agents cannot ask for it over MCP.
+- It describes what Solum does. What a provider, a tool or a messenger does with what it got is up to them.
+
 ## Known limits
 
 1. **Programs of the same user are trusted.** The REST API has no password. A program that runs under the user's account can call it, and so can an agent with a shell, including to approve its own memory proposal. MCP refuses that, but it cannot stop an agent from going around MCP. To close this, the app has to start the daemon itself and hand it a secret that no file or process list shows. That belongs with the packaged app (#20). Until then, connect only agents that you would trust with your files.
