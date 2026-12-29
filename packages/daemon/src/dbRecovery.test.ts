@@ -443,6 +443,8 @@ describe("startup database integrity and recovery (#240)", () => {
         ["GET", "/api/records", undefined],
         ["POST", "/api/backups", {}],
         ["POST", "/api/chat", { message: "hello" }],
+        ["POST", "/api/task-runs", {}],
+        ["GET", "/api/task-runs/fixture", undefined],
         ["POST", "/api/settings/reset", {}],
         ["POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "initialize", params: {} }],
       ] as const) {
