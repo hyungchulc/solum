@@ -13,7 +13,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
   general: {
     launchAtLogin: false, defaultLandingView: "Home", globalShortcut: "CommandOrControl+Shift+Space",
     quickCaptureShortcut: "CommandOrControl+Shift+C", meetingShortcut: "CommandOrControl+Shift+M", captionsShortcut: "CommandOrControl+Shift+L",
-    answerShortcut: "CommandOrControl+Shift+A", answerPauseMs: 2500, language: "system", noticePopups: true,
+    answerShortcut: "CommandOrControl+Shift+A", answerPauseMs: 2500, language: "system", noticePopups: true, showTips: true,
   },
   appearance: {
     theme: "system", accent: "blue", density: "comfortable", sidebarDefaultOpen: true, inspectorDefaultOpen: true, reducedMotion: false,
@@ -75,6 +75,9 @@ const CHOICES: Record<string, readonly string[]> = {
   "models.reasoningEffort": ["auto", "low", "medium", "high"],
   "privacy.gateStrictness": ["strict", "standard"],
 };
+
+/** Whether the value is one from a fixed list, so that it says nothing but which one the user picked. */
+export const isChoice = (path: string, value: unknown) => typeof value === "string" && !!CHOICES[path]?.includes(value);
 
 /** What each shortcut of the app is for. No two of them can be the same keys. */
 const SHORTCUTS = {

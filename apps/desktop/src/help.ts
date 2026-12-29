@@ -1,0 +1,58 @@
+import type { SettingsSection } from './api'
+import type { Page } from './App'
+import type { MessageKey } from './i18n'
+
+// What Help says, and nothing else says it: one topic for each view and each tab of Settings, which the type checker asks for.
+// It has to be true of the app as it is. So a change of a view or a setting changes its topic here, in all three languages.
+
+const basics = {
+  models: { title: 'Connect a model', text: [
+    'Solum Local answers without any setup. It quotes your notes, and nothing leaves this computer.',
+    'For Claude or Codex, install its command and sign in to it in a terminal. Then open Settings, Models, and press “Check sign-in”. Solum uses that sign-in and never reads its password or key. Models in Ollama show up by themselves while Ollama runs.',
+    'Pick a model below the message for one chat, or a default provider in Settings, Models.',
+  ] },
+  data: { title: 'What leaves this computer', text: [
+    'Solum keeps your records, chats, memory and recordings on this computer. It has no server of its own.',
+    'When you ask Claude or Codex, it gets your message, your rules, and the notes and records that fit. With “Only on this computer”, no model elsewhere is asked.',
+    'These send something too, once you use or connect them: looking it up on the web, tools of MCP servers, iMessage and Telegram, other agents that read Solum over MCP, and speech recognition that this computer cannot do itself.',
+    '“What leaves your computer” in Usage lists each request that went to a model or a tool, and what was in it.',
+    'Solum sends no reports about problems. You make one yourself, read it, and save or copy it.',
+  ] },
+} as const satisfies Record<string, { title: MessageKey; text: readonly MessageKey[] }>
+
+const views = {
+  Home: 'Write a message and press Enter. The model that is picked below it answers, with the notes and records that fit. Chats are saved, and you can rename, pin and search them. Ask for a dashboard, and it appears in the inspector.',
+  Search: 'Search finds records by their words, on this computer. “Ask” lets a model write an answer from the records that are found, and names them as its sources. Mark a record with the star to find it under Bookmarks.',
+  'One DB': 'Tasks, events, notes, projects and captures are records in one place. Look at them as a table, a board, a gallery, a calendar or a dashboard, and save a view with its filters. Deleted records go to the trash, and a record can go back to an earlier version.',
+  Memory: 'Memory is a set of Markdown pages that models get when they fit a question. Read and edit the pages here, follow their links, and approve or reject the pages that are proposed. Further down, you can connect another folder, add a plugin or change the memory in use.',
+  Meetings: 'Record a meeting from the microphone. The sound stays on this computer. Solum does not write the transcript itself yet, so paste one or choose a file. Then you can rename speakers, play the sound from a line and ask for a summary.',
+  Scheduler: 'Jobs run by themselves at their time, while the background program of Solum runs. Switch a job off, change its schedule or run it now, and see how the last runs went. When a job fails, the bell at the top says so.',
+  Rules: 'Rules are standing instructions that a model gets with every message. Write them for every model, for one model or for a kind of message. Every save is kept, so you can go back. “What a model gets” shows the exact text.',
+  Connections: 'See which models are installed. Let Solum answer in one chat of iMessage or Telegram. Add MCP servers, and switch on the tools that a model may use in the chat. Other agents reach Solum at the MCP address that is shown here. A Reprise library is imported here too.',
+  Usage: 'The requests, the tokens and the cost that providers report, by model and day. Some models report no numbers, so the real spend can be higher. The budget and the limits are in Settings, Models. Claude also reports how much of each limit of your subscription is used, and when it resets. “What leaves your computer” lists each request that went to a model or a tool, and what was in it.',
+  Security: 'Choose apps and notifications that Solum never stores. The audit log shows what the execution gate has allowed and blocked, and why. “Test Gate” checks a request without carrying it out.',
+} as const satisfies Record<Page, MessageKey>
+
+const settings = {
+  general: { title: 'General', text: 'Choose the language, the view that opens first and how notices show up. To change a shortcut, click it and press the new keys. Shortcuts work while Solum is in front.' },
+  appearance: { title: 'Appearance', text: 'Theme, accent color and density change at once. Whether the sidebar and the inspector are open counts from the next start of Solum. “Reduce motion” leaves animations out.' },
+  models: { title: 'Models', text: '“Manual” always asks the default provider. “Auto” picks a model from your list for each message and says why. “Check sign-in” asks an installed command whether it is signed in. When the monthly budget is used up, Auto asks only models on this computer.' },
+  memory: { title: 'Memory', text: 'Choose the memory in use and how its pages are found: by words, by meaning, by layer, or all combined. Finding by meaning needs an embedding model in Ollama on this computer.' },
+  connections: { title: 'Connections', text: 'When the MCP server is off, no agent gets anything from Solum from its next request on. When only HTTP is off, agents that start the MCP program of Solum themselves still can. The capture switches record nothing in this version.' },
+  scheduler: { title: 'Scheduler', text: 'Off pauses every job, and you can still run one yourself. The time zone decides when jobs run. With a score mark, the bell tells you when an evaluation ends below it.' },
+  privacy: { title: 'Privacy & Security', text: 'With the strict gate, agents over MCP can only read and propose memory. What comes from an excluded app is not stored from then on, and what is stored already stays. Solum sends no diagnostics.' },
+  usage: { title: 'Usage', text: 'Choose whether the sidebar shows the small indicator, when the budget warns you and on which day of the month it starts over. The budget itself is in Models.' },
+  advanced: { title: 'Advanced', text: 'Choose how long captures, the sound of meetings and the trash are kept. Make, check and restore backups, and remove old captures. “Check setup” looks for problems and changes nothing.' },
+} as const satisfies Record<SettingsSection, { title: MessageKey; text: MessageKey }>
+
+export type HelpTopicId = `basics:${keyof typeof basics}` | `view:${Page}` | `settings:${SettingsSection}`
+/** What the Help window can show. */
+export type HelpPlace = HelpTopicId | 'shortcuts' | 'report'
+
+export interface HelpTopic { id: HelpTopicId; group: MessageKey; title: MessageKey; text: readonly MessageKey[] }
+const topic = (id: string, group: MessageKey, title: MessageKey, text: readonly MessageKey[]) => ({ id: id as HelpTopicId, group, title, text })
+export const helpTopics: readonly HelpTopic[] = [
+  ...Object.entries(basics).map(([id, { title, text }]) => topic('basics:' + id, 'First steps', title, text)),
+  ...Object.entries(views).map(([view, text]) => topic('view:' + view, 'Views', view as Page, [text])),
+  ...Object.entries(settings).map(([id, { title, text }]) => topic('settings:' + id, 'Settings', title, [text])),
+]

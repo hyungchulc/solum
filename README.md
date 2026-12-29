@@ -101,6 +101,8 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 - **Command palette** (`Cmd/Ctrl+K`) to go to any view, record or memory page and run commands.
 - **Backups.** Make, check, schedule and restore workspace backups. See [docs/backups.md](docs/backups.md).
 - **Storage.** Storage overview and cleanup of old captures.
+- **Help.** A help button in every view and every Settings tab explains it in a few sentences, in the language of the app. `?` opens the list of all keyboard shortcuts, with those that you changed. A few tips on Home can be skipped and shown again.
+- **Report a problem.** Write what happened, choose what goes along, read the whole report, and save or copy it. Solum never sends it. See [Reporting a problem](#reporting-a-problem).
 - **Setup health.** `solum doctor` and Settings → Advanced → Setup health check the setup without changing anything.
 
 ### Security
@@ -259,6 +261,10 @@ After building, run `node packages/daemon/dist/solum.js doctor` (or `solum docto
 When the daemon is running, open Settings → Advanced → **Setup health** and choose **Check setup**. The same redacted diagnostics are returned by `GET /api/doctor` (requires `X-Solum-Request: 1`), with daemon reachability and the current memory adapter registration checked instead of probing a port that is already in use. The panel does not run checks automatically; warnings are not failures. An unreachable daemon can be diagnosed with the offline CLI above.
 
 The report omits paths and user/provider output; `--full` adds the workspace path, so review before sharing. It does not initialize or repair the workspace, change settings, open memory pages, load plugin code, call a model or sign in. It asks installed supported CLIs only for their existing sign-in status (output discarded), and only probes local Ollama model inventory when embeddings are configured. SQLite may maintain its normal temporary sidecars for a read-only connection. A manifest check does not verify plugin runtime health; use Memory settings for that. An occupied port may simply mean Solum is already running.
+
+### Reporting a problem
+
+**Help → Report a problem** (also in the command palette and in Settings → Privacy & Security) makes a text for whoever helps you. It can hold the versions of Solum, Node.js and SQLite, the kind of system, the result of `solum doctor`, how many records and chats there are, the switches and choices in Settings, and which kinds of jobs failed. It holds no names, titles, paths, addresses, model output or error messages; of settings that you typed it says only whether they are changed. What you write yourself goes in unchanged. Solum shows the exact text first and then saves or copies the same text. It cannot send it. The report needs a running daemon; without one, use `solum doctor`.
 
 ## Testing & Verification
 

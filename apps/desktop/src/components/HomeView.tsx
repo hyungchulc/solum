@@ -17,6 +17,7 @@ import { CopyButton, Markdown } from './Markdown'
 import { RulesUsed } from './RulesUsed'
 import { AnswerSources } from './TurnHelp'
 import { AllowCall, ToolsUsed, useMyTools } from './ChatTools'
+import { pressed } from '../shortcuts'
 import { WEB_MODELS } from '../../../../packages/core/src/captions/captions'
 import { readChatDraft, writeChatDraft } from '../chatDraft'
 
@@ -214,7 +215,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
           </div>}
           <textarea ref={composer} rows={3} disabled={busy} placeholder={t('Ask Solum anything…')} aria-label={t('Message Solum')} value={draft}
             onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{
-              if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing) {e.preventDefault();void send(draft)}
+              if(pressed(e,'send')&&!e.nativeEvent.isComposing) {e.preventDefault();void send(draft)}
             }}/>
           <div className="flex gap-2 items-center">
             <input hidden multiple type="file" ref={fileInput} onChange={e=>{
