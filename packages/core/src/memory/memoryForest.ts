@@ -276,10 +276,8 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     // Asked before reading, because a memory can be large.
     if (!limit || !queryTerms(query).length) return [];
     const wanted = (path: string) => !options.layer || this.checkPage(path) === options.layer;
-    // Before anything is read, so that no other page counts for the order of these.
-    const all = options.only ? (await this.pages()).filter(options.only) : await this.pages();
-    // Links lead across layers, and vectors are kept for all pages, so then the layer is applied at the end.
-    // Before anything is read, so that no other page counts for the order of these.
+    // Links lead across layers, and vectors are kept for all pages, so then the layer is applied at the end. Before anything is
+    // read, so that no other page counts for the order of these.
     const allowed = (path: string) => !options.only || options.only(path);
     const pages = await this.texts(retrieval ? allowed : (path) => allowed(path) && wanted(path));
     await countPages(pages);
