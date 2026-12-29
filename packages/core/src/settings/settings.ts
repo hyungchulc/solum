@@ -31,7 +31,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     assistantName: "", assistantIcon: "solum",
     launchAtLogin: false, defaultLandingView: "Home", globalShortcut: "CommandOrControl+Shift+Space",
     quickCaptureShortcut: "CommandOrControl+Shift+C", meetingShortcut: "CommandOrControl+Shift+M", captionsShortcut: "CommandOrControl+Shift+L",
-    answerShortcut: "CommandOrControl+Shift+A", answerPauseMs: 2500, language: "system", noticePopups: true, showTips: true,
+    answerShortcut: "CommandOrControl+Shift+A", answerPauseMs: 2500, language: "system", noticePopups: true,
     onboardingCompleted: false,
   },
   appearance: {

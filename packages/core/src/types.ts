@@ -475,8 +475,6 @@ export interface SolumSettings {
     language: LanguagePreference;
     /** A small message in the app when something new needs the user. The bell counts them either way. */
     noticePopups: boolean;
-    /** A few tips for the start, at the top of Home. Off once the user is done with them. */
-    showTips: boolean;
     /** False until the user finishes the first-run Setup. A new workspace opens Setup by itself until then. */
     onboardingCompleted: boolean;
   };

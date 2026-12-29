@@ -34,7 +34,6 @@ import { nativeTimelineWindow } from './nativeTimelineWindow'
 import { MeetingsView } from './components/MeetingsView'
 import { Captions } from './components/Captions'
 import { HelpWindow } from './components/HelpWindow'
-import { Tips } from './components/Tips'
 import { RecordingBar, RecordingProblem } from './components/RecordingBar'
 import { emptyLiveActivity, RunningIndicator } from './components/LiveActivity'
 import { recorder } from './recorder'
@@ -96,7 +95,6 @@ export default function App() {
   const [help,setHelp] = useState<HelpPlace>()
   const helpNow = useRef(false)
   const helpReturn = useRef<HTMLElement|null>(null)
-  const helpButton = useRef<HTMLButtonElement>(null)
   /** The heading of the view on the screen. Choosing a view moves focus here, so the next Tab starts in the new view. */
   const heading = useRef<HTMLHeadingElement>(null)
   const [oneDbIntent,setOneDbIntent] = useState<OneDbIntent>()
@@ -481,7 +479,6 @@ export default function App() {
   }
   const {general} = data.settings
   const shown = (id: ShortcutId) => ' ('+shownKeys(id,general)[0]+')'
-  const showTips = (on: boolean) => here.updateSettings({general:{showTips:on}}).then(({settings})=>applySettings(settings)).catch(failure=>setCommandError(errorMessage(failure)))
   const focusComposer = () => {
     showView('Home')
     requestAnimationFrame(()=>document.querySelector<HTMLTextAreaElement>('[data-home-composer]')?.focus())
@@ -556,7 +553,7 @@ export default function App() {
           <button className="icon" aria-label={t('Timeline')} aria-haspopup="dialog" title={t('Timeline')+shown('timeline')} onClick={()=>showTimeline(true)}><History/></button>
           <button className="icon" aria-label={t('Live captions')} aria-pressed={captions} title={t('Live captions')+shown('captions')} onClick={()=>setCaptions(open=>!open)}><CaptionsIcon/></button>
           <NoticeCenter key={data.workspaceKey} fresh={data} popups={data.settings.general.noticePopups} memory={data.activeMemorySystem} go={(next,recordId)=>{if(next==='Meetings'&&recordId)setMeeting(recordId);showView(next,true);void refresh()}}/>
-          <button ref={helpButton} className="icon" aria-label={t('Help: {topic}',{topic:t(page)})} aria-haspopup="dialog" title={t('Help: {topic}',{topic:t(page)})} onClick={()=>openHelp(`view:${page}`)}><CircleHelp/></button>
+          <button className="icon" aria-label={t('Help: {topic}',{topic:t(page)})} aria-haspopup="dialog" title={t('Help: {topic}',{topic:t(page)})} onClick={()=>openHelp(`view:${page}`)}><CircleHelp/></button>
           <button className="icon" aria-label={t('Refresh workspace')} title={t('Refresh workspace')} disabled={refreshing} onClick={refresh}><RefreshCw className={refreshing?'animate-spin':''}/></button>
           <span className="toolbar-divider"/>
           <button className="icon" title={t('Toggle inspector')+shown('inspector')} aria-label={t('Toggle inspector')} aria-keyshortcuts="Meta+Alt+I" aria-controls="workspace-inspector" aria-expanded={inspectorOpen} onClick={()=>setInspectorOpen(value=>!value)}><PanelRight/></button>
@@ -568,7 +565,6 @@ export default function App() {
           {timelineDraftNotice&&<div className="refresh-notice" role="alert"><span>{t(timelineDraftNotice==='unsynced'?'Timeline draft is not synced. Reopen Timeline within 30 seconds to recover it.':'Timeline draft could not be synced before the window expired. Check the shared draft.')}</span>{timelineDraftNotice==='unsynced'&&<button className="btn" onClick={()=>showTimeline(true)}>{t('Reopen Timeline')}</button>}<button className="btn" onClick={()=>setTimelineDraftNotice(undefined)}>{t('Close')}</button></div>}
           {data.workspaceFilesystem?.warning && <div className="refresh-notice workspace-filesystem-warning" role="alert" data-workspace-filesystem={data.workspaceFilesystem.kind}><span>{data.workspaceFilesystem.warning}</span></div>}
           <RecordingProblem/>
-          {page==='Home' && general.showTips && <Tips general={general} done={()=>{ void showTips(false);helpButton.current?.focus() }}/>}
           {kept && <div className="refresh-notice" role="status"><span>{t('The recording of “{title}” is kept.',{title:kept})}</span>
             <button className="btn" onClick={()=>{ setKept('');showView('Meetings',true) }}>{t('Open')}</button><button className="btn" onClick={()=>setKept('')}>{t('Close')}</button></div>}
           {commandError && <div className="refresh-error" role="alert"><span>{commandError}</span><button className="btn" onClick={()=>setCommandError('')}>{t('Close')}</button></div>}
@@ -604,7 +600,7 @@ export default function App() {
     </div>
     {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} nativeTimelineStatus={nativeTimelineStatus} nativeTimelineEnabled={nativeTimelineEnabled} nativeTimelinePreferenceFailed={nativeTimelinePreferenceFailed} onNativeTimelineEnabled={toggleNativeTimeline} nativeCaptureStatus={nativeCaptureStatus} nativeCaptureEnabled={nativeCaptureEnabled} nativeCapturePreferenceFailed={nativeCapturePreferenceFailed} onNativeCaptureEnabled={toggleNativeCapture} initialTab={settingsTab} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh} openSent={()=>{ setSettingsTab(undefined);setUsageTab('sent');showView('Usage') }} openPermissions={()=>{ setSettingsTab(undefined);showView('Security') }} openSetup={()=>{ setSettingsTab(undefined); setSetup(true) }} help={openHelp}/>}
     {palette && <CommandPalette key={'palette '+data.workspaceKey} data={data} running={running} mode={palette} dark={theme.resolved==='dark'} actions={paletteActions} close={closePalette}/>}
-    {help && <HelpWindow general={general} workspace={data.workspaceKey} place={help} go={setHelp} close={closeHelp} showTips={general.showTips ? undefined : ()=>void showTips(true)}/>}
+    {help && <HelpWindow general={general} workspace={data.workspaceKey} place={help} go={setHelp} close={closeHelp}/>}
     {capture>0 && <QuickCapture key={data.workspaceKey} workspace={data.workspaceKey} folder={data.workspaceDir} shortcut={data.settings.general.quickCaptureShortcut} asked={capture} close={closeCapture} onSaved={()=>void refresh()}
       onFailed={problem=>{
         // Another workspace is open by now. The panel goes there too, and what was written waits in its own.

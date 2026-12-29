@@ -21,6 +21,7 @@ import { MemoryManagement } from './MemoryManagement'
 import { DoctorPanel } from './DoctorPanel'
 import { isNativeNoticeAvailable, nativeNotices } from '../nativeNotices'
 import { AutoAndQuota, OrderList, Presets, Roles, RoutingMode } from './ModelChoice'
+import { DevicePermissions } from './DevicePermissions'
 import { Group, Row, ValueInput } from './settingsParts'
 import { EFFORT_NAMES, effortsToSet } from '../modelChoice'
 import { SegmentedControl, StatusPill, errorMessage, memoryNames } from './ui'
@@ -225,7 +226,6 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('general', 'defaultLandingView', 'Default landing view', options(['Home', 'One DB', 'Memory', 'Scheduler', 'Connections', 'Security'].map(value => [value, value as MessageKey])), 'Saved for the next workspace launch.')}
           {field('general', 'noticePopups', 'Show new notices as they come', undefined, 'The bell at the top counts them either way.')}
           <NativeNoticeSetting/>
-          {field('general', 'showTips', 'Show tips on Home')}
         </Group>
         <Group title={t('Startup')} >
           {field('general', 'launchAtLogin', 'Launch at login')}
@@ -372,6 +372,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('privacy','scrubCaptures','Remove keys and passwords from captured text',undefined,'Before it is stored. Known kinds of keys, and what stands behind a label such as “password:”, become [redacted]. Not everything can be recognized: a password without a label stays, and so does one in a picture. A change here counts for new captures, and for those that another import of the same Reprise library finds again.')}
           {field('privacy','skipSecureFields','Skip capture while a password field is active',undefined,'The whole capture is left out, and only how often that happened is counted. It only works where an app tells the system that it is a password field. Solum does not record the screen in this build, so this counts from when it does.')}
         </Group>
+        <Group title={t('Permissions of this computer')} hint={t('The computer asks for each one when you first use what needs it, such as the microphone when you record. Solum shows what this window can tell.')}><DevicePermissions/></Group>
         <Group title={t('Capture exclusions')} hint={t('Exclusions apply before ingestion and take effect immediately.')}>
           {([['excludeApps','Excluded Apps'],['excludeNotificationApps','Excluded Notification Apps'],['excludeNotificationKeywords','Excluded Notification Keywords']] as const).map(([key,label]) => <PillList key={key} label={t(label)} items={settings.privacy[key]} onChange={value => change('privacy',key,value)}/>)}
         </Group>

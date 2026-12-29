@@ -101,7 +101,7 @@ describe("the report about a problem", () => {
     const lines = (await report()).split("\n");
     expect(lines).toEqual(expect.arrayContaining([
       "Solum: 0.1.0", `Node.js: ${process.versions.node}`, "Records in the trash: 1", "Chats: 1", "Messages in chats: 1", "MCP servers: 1", "Connected messengers: 1", "Attached files: 1", "Saved versions of rules: 1",
-      "general.language: ko", "general.showTips: true", "general.quickCaptureShortcut: (changed)", "general.globalShortcut: (default)", "models.routingMode: manual",
+      "general.language: ko", "general.quickCaptureShortcut: (changed)", "general.globalShortcut: (default)", "models.routingMode: manual",
       "models.defaultProvider: (changed)", "models.tokenLimits: (changed)", "memory.activeSystem: (changed)", "scheduler.timeZone: (changed)", "advanced.dataRetentionDays: (default)", "appearance.captionSpoken: (not set)",
       "backup: 1 of the last 2 runs failed, and the last one worked", "custom: 1 of the last 1 runs failed, and the last one failed too",
       "FAIL memory.plugin.1: Registered plugin folder, manifest or entry file is unavailable or invalid. Check it in Memory settings.",
