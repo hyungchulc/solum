@@ -17,54 +17,37 @@ fn hex32(bytes: &[u8; 32]) -> [u8; 64] {
     out
 }
 
-const HTTP_DOMAIN: &[u8] = b"solum-managed-http-v1\0";
-const PROOF_DOMAIN: &[u8] = b"solum-managed-proof-v1\0";
-
-/// Derived HTTP capability for one managed launch. The receipt digest is not this value.
-pub fn http_token(challenge_hex: &[u8]) -> [u8; 64] {
-    let mut hasher = Sha256::new();
-    hasher.update(HTTP_DOMAIN);
-    hasher.update(challenge_hex);
-    hex32(&hasher.finalize().into())
-}
-
-/// Proof the daemon returns for one nonce, keyed by the derived HTTP token.
-pub fn http_proof(token: &[u8; 64], nonce_hex: &[u8]) -> [u8; 64] {
-    hex32(&hmac_sha256(token, &[PROOF_DOMAIN, nonce_hex].concat()).into())
-}
-
-pub fn fresh_nonce() -> Result<[u8; 64], getrandom::Error> {
-    let mut random = [0; 32];
-    getrandom::fill(&mut random)?;
-    Ok(hex32(&random))
-}
-
-fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
-    let mut block = [0u8; 64];
-    if key.len() > block.len() {
-        block[..32].copy_from_slice(&Sha256::digest(key));
-    } else {
-        block[..key.len()].copy_from_slice(key);
+/// A domain-separated per-launch HTTP credential (not the readiness digest).
+/// Keep it inside the owning native process. Intentionally neither Debug nor Clone.
+pub struct ManagedHttpToken([u8; 64]);
+impl ManagedHttpToken {
+    pub fn as_str(&self) -> &str {
+        // All bytes are created by hex32.
+        std::str::from_utf8(&self.0).expect("ASCII hex")
     }
-    let mut inner_key = [0x36u8; 64];
-    let mut outer_key = [0x5cu8; 64];
-    for i in 0..64 {
-        inner_key[i] ^= block[i];
-        outer_key[i] ^= block[i];
+}
+impl Drop for ManagedHttpToken {
+    fn drop(&mut self) {
+        for byte in &mut self.0 {
+            // SAFETY: each byte is uniquely borrowed; volatile writes prevent eliding the wipe.
+            unsafe { std::ptr::write_volatile(byte, 0) }
+        }
     }
-    let mut inner = Sha256::new();
-    inner.update(inner_key);
-    inner.update(message);
-    let mut outer = Sha256::new();
-    outer.update(outer_key);
-    outer.update(inner.finalize());
-    outer.finalize().into()
 }
 
 /// A fresh challenge for one owned child; do not log or reuse it.
 /// Intentionally neither Clone nor Debug.
 pub struct LaunchChallenge {
     frame: [u8; 65],
+}
+
+impl Drop for LaunchChallenge {
+    fn drop(&mut self) {
+        for byte in &mut self.frame {
+            // SAFETY: unique borrow.
+            unsafe { std::ptr::write_volatile(byte, 0) }
+        }
+    }
 }
 
 impl LaunchChallenge {
@@ -84,6 +67,15 @@ impl LaunchChallenge {
     /// Write these exact bytes to the child's piped stdin, then close it.
     pub fn frame(&self) -> &[u8; 65] {
         &self.frame
+    }
+
+    /// Derive the HTTP credential before consuming the launch challenge. The
+    /// daemon derives the same value from the pipe frame, never a public receipt.
+    pub fn http_token(&self) -> ManagedHttpToken {
+        let mut hash = Sha256::new();
+        hash.update(b"solum-managed-http-v1\0");
+        hash.update(&self.frame[..64]);
+        ManagedHttpToken(hex32(&hash.finalize().into()))
     }
 
     /// Consume the challenge and bind the expected receipt to the PID of the
@@ -216,18 +208,15 @@ mod tests {
     }
 
     #[test]
-    fn http_token_and_proof_match_the_daemon() {
-        let challenge = b"abababababababababababababababababababababababababababababababab";
-        let token = http_token(challenge);
+    fn http_token_is_domain_separated_and_matches_contract() {
+        let challenge = LaunchChallenge::from_bytes([0; 32]);
+        let token = challenge.http_token();
         assert_eq!(
-            &token,
-            b"f58ea77495cd0ef61d9bda5752f8943433d4eeeb0ea06192acc389b5d920312e"
+            token.as_str(),
+            "611ef42c25ae22ea850afc4b85f07fee94fea1448c5192adf2f1c4b47fd0ef32"
         );
-        let nonce = b"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd";
-        assert_eq!(
-            &http_proof(&token, nonce),
-            b"c3ebd81cee203973d9e427de8625d0e6b330acc8907d8079084e9f7bb31fb7d2"
-        );
+        let digest = hex32(&Sha256::digest(&challenge.frame()[..64]).into());
+        assert_ne!(token.as_str().as_bytes(), digest);
     }
 
     #[test]
@@ -362,4 +351,7 @@ mod tests {
 #[cfg(unix)]
 mod owned;
 #[cfg(unix)]
-pub use owned::{start_owned, OwnedChild, ShutdownError, ShutdownOutcome, StartupError};
+pub use owned::{
+    start_owned, start_owned_authenticated, start_owned_authenticated_cancellable, OwnedChild,
+    ShutdownError, ShutdownOutcome, StartupError,
+};

@@ -14,7 +14,7 @@ It stays on until you leave it, also after a crash, a restart, a restore of a ba
 | Text in the message field | Not put away in the app either. A draft from before leaves the storage of the app when the session begins, and stays in the field. |
 | Capture and OCR | Refused where a capture gets its permission, in `NativeCaptureWriter` and `RepriseCaptureController`. Captions can be shown and translated, and nothing of them is stored. |
 | Recording a meeting | Refused. One that is running is ended, and what came until then is kept. |
-| Scheduled jobs | None starts, also not by hand. One with steps ends early. Any other one ends its present work, and that run is noted. What was missed is caught up once afterwards. |
+| Scheduled jobs | None starts, also not by hand. One with steps ends early, also a pass in a Memory Forest, of which nothing gets there then. Any other one ends its present work, and that run is noted. What was missed is caught up once afterwards. |
 | Messengers | Solum does not look for messages. They wait at their service, and are answered afterwards, unless they are older than a day by then. |
 | Messages that wait for a connection | They wait on, and Solum sends them afterwards. One that was already on its way when the session began may have arrived, so it is held for you. A message of an incognito chat never waits: when its model cannot be reached, a model on this computer answers if you have chosen that, and else Solum says so. |
 | Feedback on answers | Not taken. |

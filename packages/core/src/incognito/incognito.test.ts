@@ -154,7 +154,8 @@ it("notes only the minimum of a request that began incognito, also when the sess
   updateSettings(db, { privacy: { keepSentText: true } });
   const log = new SentLog(db), usage = new UsageLog(db);
   const entry = log.begin({ usedFor: "chat", name: "claude", place: { at: "provider", name: "Claude" }, task: "coding", reason: "secret", parts: [{ kind: "files", names: ["secret.txt"] }], web: true, text: { prompt: "secret" }, incognito: true });
-  const { id } = usage.record({ at: new Date().toISOString(), model: "claude", task: "coding", reason: "secret", status: "error", error: "secret", rules: [1], inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, usageSource: "measured", durationMs: 1 }, true);
+  const { id } = usage.record({ at: new Date().toISOString(), model: "claude", task: "coding", reason: "secret", why: [{ key: "secret" as never }], mode: "auto", status: "error", error: "secret", rules: [1], inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, usageSource: "measured", durationMs: 1 }, true);
+  log.more(entry, "secret.md", "secret words");
   log.end(entry, "ok", { usageId: id, searched: ["secret"] });
   expect(JSON.stringify([log.list().entries, log.export("csv"), usage.list()])).not.toMatch(/secret|coding/);
   expect(log.list({ usedFor: "incognito" }).entries).toMatchObject([{ name: "claude", parts: [], characters: 0, web: false, status: "ok", hasText: false, tokens: { input: 1, output: 1 } }]);

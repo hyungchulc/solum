@@ -60,7 +60,9 @@ These screenshots are from the current build on `main` (7e4890d, 2026-12-29), ta
   - **LLM Wiki**: an interlinked Markdown wiki (`index.md`, `entities/`, `topics/`, `log.md`).
   - **A folder of Markdown notes**, or **your own memory** as a [plugin](docs/memory-plugins.md).
 - Connect an existing folder, start fresh, or migrate between Memory Forest and LLM Wiki.
-- **Set Solum up in an Agent Memory Forest.** Solum asks the questions of `forest setup` in the app and shows what would be written before it writes anything. It then brings your chats there as you answered, and shows what `forest doctor` finds. Needs [Agent Memory Forest](https://github.com/hyungchulc/agent-memory-forest) on this computer. Filing chats and daily upkeep are not run by Solum yet ([#136](https://github.com/hyungchulc/solum/issues/136)).
+- **Set Solum up in an Agent Memory Forest.** Solum asks the questions of `forest setup` in the app and shows what would be written before it writes anything. It then brings your chats there as you answered, and shows what `forest doctor` finds. Needs [Agent Memory Forest](https://github.com/hyungchulc/agent-memory-forest) on this computer.
+- **Let Solum keep that forest.** After a yes of its own, and a second one when another agent keeps it, you can add its three passes to the steps of the nightly run: the daily record, filing it, and upkeep. Each has the model that you choose, Claude or Codex, and is off until you have said yes to exactly this forest, agent, model and pass. The model works on a copy, with a few tools of Solum and nothing else. The pages go into the forest only when `forest check` and `forest lint` find nothing worse than before and nobody has changed it meanwhile, all of them or none. The run shows every page with what has changed in it. See [security](docs/security.md#the-passes-that-keep-a-forest) for what Solum enforces and what is up to the program of the model.
+- **One memory for all agents, and who wrote what.** Every agent writes into the same pages. An entry shows who wrote it, and the timeline of the memory can show one author alone. Agents give their name, model and session with each proposal.
 - **Page reader and editor** with backlinks, links between pages and daily notes. Memory also shows what its pages date over time.
 - **Retrieval** by words, meaning, structure, or a hybrid of them, with adjustable weights.
 
@@ -80,7 +82,7 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 
 - Scheduled jobs with time zones, a single owner per job, overlap detection, pause and resume, time until the next run, and run history. Jobs can also start when memory changes.
 - Built-in **Nightly Maintenance**, **Retrieval Eval** (Top-1, Top-3, Hit@5) and **Answer Eval** jobs, with a score history.
-- **Steps of the nightly run.** Nightly Maintenance is a list of steps that you put in order by drag and drop, with the arrow keys or with buttons. Switch a step on or off, remove it, or add one: cleanups by your retention settings, highlights from daily notes, the two evals, a backup, a check of your Memory Forest, or a prompt of your own for a model that you pick. Each step shows what it does, what goes in and comes out, its model, its last run with what it counted, and its log, and whether a failure ends the run. An order that cannot work is refused with the reason. A run can be watched and stopped, and *Back to the default* brings back the steps from the start.
+- **Steps of the nightly run.** Nightly Maintenance is a list of steps that you put in order by drag and drop, with the arrow keys or with buttons. Switch a step on or off, remove it, or add one: cleanups by your retention settings, highlights from daily notes, the two evals, a backup, a check of your Memory Forest, a pass that keeps it, or a prompt of your own for a model that you pick. Each step shows what it does, what goes in and comes out, its model, its last run with what it counted, and its log, and whether a failure ends the run. An order that cannot work is refused with the reason. A run can be watched and stopped, and *Back to the default* brings back the steps from the start.
 - Developer [offline retrieval benchmark](docs/retrieval-benchmark.md) for local LongMemEval/LoCoMo-format JSON, in disposable workspaces. Scheduler and answer-scoring integration are still separate work.
 - **Notices** in the bell for failed jobs, low eval scores, memory changes waiting for approval, and the budget. The installed desktop app can also show a generic operating-system notification, off by default.
 
@@ -242,7 +244,7 @@ Run `pnpm build` before `pnpm typecheck`: the daemon's type check reads the buil
 
 ### Run as a native desktop app (Tauri v2)
 
-**Packaged desktop workspace access is temporarily disabled until an authenticated native daemon connection is available (#20).** The app does not auto-start or adopt an unverified service, and it does not open a workspace in packaged mode. The explicit development workflow above remains available.
+**Packaged desktop workspace access uses the bundled, authenticated native daemon (#20).** The app starts only its own verified bundled runtime, requires authenticated health before opening the workspace, and fails closed rather than adopting an unrelated listener. The explicit development workflow above remains available. Installed-app validation is tracked in the release checklist.
 
 The Tauri CLI is not one of the packages that `pnpm install` brings ([#20](https://github.com/hyungchulc/solum/issues/20)), so `pnpm tauri:dev` and `pnpm tauri:build` need a `tauri` command on your PATH. Without one, run a pinned version once from the folder of the app. On a Mac this has built a debug app:
 
