@@ -10,6 +10,7 @@ import { describeSchedule, timeLeft } from '../schedule'
 import { useClock } from '../dueRuns'
 import { EvalHistory } from './EvalHistory'
 import { BenchmarkHistory } from './BenchmarkHistory'
+import { PipelineEditor, RunView } from './PipelineEditor'
 import { ScheduleForm } from './ScheduleForm'
 import { Disclosure, EmptyState, MetricWidget, StatusDot, StatusPill, stamp, Toggle, useAction, type ViewProps } from './ui'
 
@@ -37,6 +38,7 @@ export function SchedulerView({data,refresh}:ViewProps) {
   const {t,locale} = useI18n()
   const {busy,error,run,clear} = useAction(refresh)
   const [editing,setEditing] = useState<SchedulerJob>()
+  const [shownRun,setShownRun] = useState<SchedulerRunRecord>()
   const paused = !data.settings.scheduler.enabled
   const now = useClock(nextRuns,jobs,runs,refresh)
   const switchAll = (enabled:boolean) => run('scheduler',()=>api.updateSettings({scheduler:{enabled}}))
@@ -63,6 +65,7 @@ export function SchedulerView({data,refresh}:ViewProps) {
         <MetricWidget label={t('Last eval score')} value={metric(latestEval,evalKey)} hint={latestEval ? runName(latestEval) : t('No evaluations yet')}/>
         <MetricWidget label={t('Recent runs')} value={runs.length} hint={t('The latest runs, up to 50')}/>
       </div>
+      {jobs.filter(job=>job.type==='nightly_maintenance').map(job=><PipelineEditor key={job.id} job={job} jobs={jobs} models={data.models} latest={runs.find(item=>item.jobId===job.id)?.id} starting={busy==='run/'+job.id} actions={runButton(job)}/>)}
       <EvalHistory jobs={jobs} latest={latestEval?.id}/>
       <BenchmarkHistory runs={runs}/>
       <Disclosure title={t('Evaluation & maintenance details')}>
@@ -118,12 +121,14 @@ export function SchedulerView({data,refresh}:ViewProps) {
           <thead><tr><th>{t('Finished')}</th><th>{t('Job')}</th><th>{t('Status')}</th><th>{t('Summary')}</th></tr></thead>
           <tbody>{runs.map(r=><tr key={r.id}>
             <td className="whitespace-nowrap">{stamp(r.finishedAt,locale)}</td><td>{runName(r)}</td>
-            <td><StatusPill tone={r.status==='ok'?'success':'destructive'}>{t(r.status==='ok'?'Succeeded':'Failed')}</StatusPill></td>
-            <td className="whitespace-pre-line">{r.status!=='ok'?r.summary:r.jobType==='brief'?saidFirst(r.summary,RUN_TEXTS,locale):saidLines(r.summary,RUN_TEXTS,locale)}</td>
+            <td><StatusPill tone={r.status==='ok'?'success':r.status==='stopped'?'neutral':'destructive'}>{t(r.status==='ok'?'Succeeded':r.status==='stopped'?'Stopped':'Failed')}</StatusPill></td>
+            <td className="whitespace-pre-line">{r.status==='error'?r.summary:r.jobType==='brief'?saidFirst(r.summary,RUN_TEXTS,locale):saidLines(r.summary,RUN_TEXTS,locale)}
+              {!!r.steps && <p><button className="btn" aria-label={t('Steps of the run from {date}',{date:stamp(r.finishedAt,locale)})} onClick={()=>setShownRun(r)}>{t('Steps')}</button></p>}</td>
           </tr>)}</tbody>
         </table> : <p className="empty">{t('Run a job to see its results here.')}</p>}</div>
       </Disclosure>
     </div>
+    {shownRun && <RunView jobId={shownRun.jobId} runId={shownRun.id} models={data.models} close={()=>setShownRun(undefined)}/>}
     {editing && <ScheduleForm job={editing} timeZone={data.schedulerTimeZone} busy={!!busy} error={error} close={()=>{clear();setEditing(undefined)}}
       save={async schedule=>{if (await run('schedule/'+editing.id,()=>api.schedule(editing.id,schedule))) setEditing(undefined)}}/>}
   </>

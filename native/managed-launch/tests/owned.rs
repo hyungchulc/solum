@@ -1,18 +1,43 @@
 #![cfg(unix)]
 use sha2::{Digest, Sha256};
-use solum_managed_launch::{start_owned, ReceiptError, StartupError};
+use solum_managed_launch::{
+    start_owned, ReceiptError, ShutdownError, ShutdownOutcome, StartupError,
+};
 use std::{
     io::{Read, Write},
+    os::unix::process::ExitStatusExt,
     process::Command,
+    sync::atomic::{AtomicBool, Ordering},
     thread,
     time::{Duration, Instant},
 };
 
 const PORT: u16 = 47821;
 const WAIT: Duration = Duration::from_secs(3);
+static TERM_RECEIVED: AtomicBool = AtomicBool::new(false);
+
+extern "C" fn note_term(_: libc::c_int) {
+    TERM_RECEIVED.store(true, Ordering::Relaxed);
+}
+
+fn wait_for_term_and_exit() -> ! {
+    while !TERM_RECEIVED.load(Ordering::Relaxed) {
+        thread::sleep(Duration::from_millis(5));
+    }
+    // Prove the owner keeps draining during the graceful shutdown, not only
+    // startup: both writes are larger than a pipe's capacity.
+    std::io::stdout()
+        .write_all(&vec![b'x'; 128 * 1024])
+        .unwrap();
+    std::io::stderr()
+        .write_all(&vec![b'y'; 128 * 1024])
+        .unwrap();
+    std::process::exit(41);
+}
 
 // Run this ignored fixture in its own test binary, never a real daemon. It has
-// no network, workspace, filesystem side effects or persistent subprocesses.
+// no network, workspace, or persistent subprocesses. Optional markers and
+// the short-lived descendant are isolated test fixtures.
 #[test]
 #[ignore]
 fn synthetic_child() {
@@ -69,6 +94,59 @@ fn synthetic_child() {
                 .write_all(&vec![b'y'; 512 * 1024])
                 .unwrap();
             std::process::exit(23);
+        }
+        "term-exit" | "term-with-descendant" => {
+            // SAFETY: test-child-local disposition; handler only sets a
+            // lock-free atomic bool. Install before claiming readiness.
+            assert_ne!(
+                unsafe {
+                    libc::signal(libc::SIGTERM, note_term as *const () as libc::sighandler_t)
+                },
+                libc::SIG_ERR
+            );
+            if mode == "term-with-descendant" {
+                // Self-terminating fixture with inherited pipes. It can prove
+                // the direct-child shutdown did not signal its process group.
+                Command::new(std::env::current_exe().unwrap())
+                    .args([
+                        "--ignored",
+                        "--exact",
+                        "synthetic_descendant",
+                        "--nocapture",
+                        "--test-threads=1",
+                    ])
+                    .spawn()
+                    .unwrap();
+                // Wait until the descendant reached its fixture body before
+                // publishing readiness, so the test is not scheduling-based.
+                let dir =
+                    std::path::PathBuf::from(std::env::var("SOLUM_TEST_DESCENDANT_DIR").unwrap());
+                let deadline = Instant::now() + WAIT;
+                while !dir.join("ready").exists() {
+                    assert!(Instant::now() < deadline, "descendant was not ready");
+                    thread::sleep(Duration::from_millis(5));
+                }
+            }
+            emit(std::process::id());
+            wait_for_term_and_exit();
+        }
+        "term-default" => {
+            // SAFETY: test-child-local disposition, no process signalling.
+            assert_ne!(
+                unsafe { libc::signal(libc::SIGTERM, libc::SIG_DFL) },
+                libc::SIG_ERR
+            );
+            emit(std::process::id());
+            thread::sleep(Duration::from_secs(30));
+        }
+        "term-ignore" => {
+            // SAFETY: test-child-local disposition, no process signalling.
+            assert_ne!(
+                unsafe { libc::signal(libc::SIGTERM, libc::SIG_IGN) },
+                libc::SIG_ERR
+            );
+            emit(std::process::id());
+            thread::sleep(Duration::from_secs(30));
         }
         "ready" => {
             emit(std::process::id());
@@ -190,4 +268,137 @@ fn invalid_expectation_is_refused_before_spawn() {
         start_owned(&mut fake("ready"), PORT, Duration::ZERO),
         Err(StartupError::InvalidExpectation)
     ));
+}
+
+#[test]
+#[ignore]
+fn synthetic_descendant() {
+    let Ok(path) = std::env::var("SOLUM_TEST_DESCENDANT_DIR") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(path);
+    std::fs::write(dir.join("ready"), b"fixture").unwrap();
+    let deadline = Instant::now() + WAIT;
+    while Instant::now() < deadline {
+        if dir.join("release").exists() {
+            std::fs::write(dir.join("done"), b"fixture").unwrap();
+            return;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    // Self-terminates even if the parent test is interrupted.
+}
+
+#[test]
+fn graceful_term_drains_and_preserves_exit_status() {
+    let mut owned = start_owned(&mut fake("term-exit"), PORT, WAIT).unwrap();
+    let pid = owned.id();
+    let ShutdownOutcome::AfterTerm(status) = owned.shutdown_gracefully(WAIT).unwrap() else {
+        panic!("expected direct child to exit on SIGTERM");
+    };
+    assert_eq!(status.code(), Some(41));
+    assert_eq!(owned.try_wait().unwrap(), Some(status));
+    assert_reaped(pid);
+    assert_eq!(
+        owned.shutdown_gracefully(WAIT).unwrap(),
+        ShutdownOutcome::AlreadyExited(status)
+    );
+}
+
+#[test]
+fn ignored_term_uses_bounded_force_fallback() {
+    let mut owned = start_owned(&mut fake("term-ignore"), PORT, WAIT).unwrap();
+    let pid = owned.id();
+    let grace = Duration::from_millis(150);
+    let began = Instant::now();
+    let ShutdownOutcome::ForceFallback(status) = owned.shutdown_gracefully(grace).unwrap() else {
+        panic!("expected force fallback");
+    };
+    assert!(began.elapsed() >= grace);
+    assert!(began.elapsed() < WAIT);
+    assert_eq!(status.signal(), Some(libc::SIGKILL));
+    assert_reaped(pid);
+}
+
+#[test]
+fn invalid_grace_does_not_signal_child() {
+    let mut owned = start_owned(&mut fake("term-exit"), PORT, WAIT).unwrap();
+    for grace in [Duration::ZERO, Duration::from_secs(31), Duration::MAX] {
+        assert_eq!(
+            owned.shutdown_gracefully(grace),
+            Err(ShutdownError::InvalidGrace)
+        );
+        assert!(owned.try_wait().unwrap().is_none());
+    }
+    assert!(
+        matches!(owned.shutdown_gracefully(WAIT).unwrap(), ShutdownOutcome::AfterTerm(s) if s.code() == Some(41))
+    );
+}
+
+#[test]
+fn already_exited_child_needs_no_signal() {
+    let mut owned = start_owned(&mut fake("drain"), PORT, WAIT).unwrap();
+    let deadline = Instant::now() + WAIT;
+    let status = loop {
+        if let Some(status) = owned.try_wait().unwrap() {
+            break status;
+        }
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(5));
+    };
+    assert_eq!(status.code(), Some(23));
+    assert_eq!(
+        owned.shutdown_gracefully(WAIT).unwrap(),
+        ShutdownOutcome::AlreadyExited(status)
+    );
+    assert_reaped(owned.id());
+}
+
+#[test]
+fn graceful_shutdown_does_not_signal_descendant_or_wait_for_pipe_eof() {
+    let mut random = [0; 16];
+    getrandom::fill(&mut random).unwrap();
+    let dir = std::env::temp_dir().join(format!(
+        "solum-fake-descendant-{:032x}",
+        u128::from_ne_bytes(random)
+    ));
+    std::fs::create_dir(&dir).unwrap();
+    struct Cleanup(std::path::PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let _cleanup = Cleanup(dir.clone());
+    let mut command = fake("term-with-descendant");
+    command.env("SOLUM_TEST_DESCENDANT_DIR", &dir);
+    let mut owned = start_owned(&mut command, PORT, WAIT).unwrap();
+    let began = Instant::now();
+    assert!(
+        matches!(owned.shutdown_gracefully(WAIT).unwrap(), ShutdownOutcome::AfterTerm(s) if s.code() == Some(41))
+    );
+    assert!(began.elapsed() < WAIT);
+    assert_reaped(owned.id());
+    // The descendant cannot finish until now. It retains the stdout/stderr
+    // pipe handles until it exits, but owner cleanup must already have returned.
+    assert!(!dir.join("done").exists());
+    std::fs::write(dir.join("release"), b"go").unwrap();
+    let deadline = Instant::now() + WAIT;
+    while !dir.join("done").exists() {
+        assert!(
+            Instant::now() < deadline,
+            "descendant did not survive direct-child shutdown"
+        );
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn default_term_signal_exits_without_force() {
+    let mut owned = start_owned(&mut fake("term-default"), PORT, WAIT).unwrap();
+    let pid = owned.id();
+    assert!(
+        matches!(owned.shutdown_gracefully(WAIT).unwrap(), ShutdownOutcome::AfterTerm(s) if s.signal() == Some(libc::SIGTERM))
+    );
+    assert_reaped(pid);
 }

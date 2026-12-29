@@ -5,7 +5,9 @@ import { useApi } from '../workspace'
 import { useI18n } from '../i18n'
 import { errorText, said } from '../i18n/said'
 import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
+import { AgentInbox } from './AgentInbox'
 import { ChannelCard } from './ChannelCard'
+import { ExtensionsSection } from './Extensions'
 import { McpAnswer, McpServersSection } from './McpServers'
 import { RepriseImport } from './RepriseImport'
 import { CopyText, Disclosure, EmptyState, StatusPill, Toggle, errorMessage, stamp, useAction, type ViewProps } from './ui'
@@ -77,6 +79,8 @@ function McpServerCheckCard({defaultUrl}:{defaultUrl:string}) {
 export function ConnectionsView({data,refresh}:ViewProps) {
   const {repriseStatus,agentServices,channels} = data
   const {t,locale} = useI18n()
+  // Extensions can add a server to the chat or take one out, and then that list is read again.
+  const [chat,setChat] = useState(0)
   return <>
     <div className="page">
       <section className="space-y-3">
@@ -96,7 +100,8 @@ export function ConnectionsView({data,refresh}:ViewProps) {
           {channels.map(channel=><ChannelCard key={channel.id} channel={channel} data={data} refresh={refresh}/>)}
         </div>
       </section>
-      <McpServersSection/>
+      <ExtensionsSection chatChanged={()=>setChat(now=>now+1)}/>
+      <McpServersSection key={chat}/>
       <section className="space-y-3">
         <h2>{t('External Agents')}</h2>
         <div className="grid md:grid-cols-2 gap-4 items-start">
@@ -104,13 +109,13 @@ export function ConnectionsView({data,refresh}:ViewProps) {
           {agentServices.map(service=><article className="card space-y-3" key={service.id}>
             <div className="flex items-center gap-2 flex-wrap">
               <Plug className="text-accent"/><h3>{service.name}</h3>
-              {service.id==='pickle' && service.provenanceRequired && <span className="chip good">{t('Provenance-Gated')}</span>}
               <span className="ml-auto"><StatusPill tone={service.connected?'success':'neutral'}>{t(service.connected?'Connected':'Disconnected')}</StatusPill></span>
             </div>
             <p>{said(service.description,NOTE_TEXTS,locale)}</p>
             {service.id==='grok-bot' ? <GrokConfig data={data} refresh={refresh}/> : <p className="muted">{said(service.configHint,NOTE_TEXTS,locale)}</p>}
           </article>)}
         </div>
+        <AgentInbox flag={data.settings.privacy.flagSuspiciousDirectives}/>
       </section>
       <RepriseImport status={repriseStatus} refresh={refresh}/>
     </div>
