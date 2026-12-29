@@ -52,6 +52,10 @@
 :root:lang(es), :root:lang(fr), :root:lang(de), :root:lang(sv) {
   --font-sans: "Inter Variable", "SF Pro Text", "Segoe UI", "Noto Sans", -apple-system, system-ui, sans-serif;
 }
+/* Korean UI copy wraps between words; an overlong token still has an emergency break.
+   Japanese keeps CJK wrapping and the strict line-start prohibitions. Other locales keep their defaults. */
+:root:lang(ko) { word-break: keep-all; overflow-wrap: anywhere; }
+:root:lang(ja) { line-break: strict; }
 :root[dir="rtl"] { --panel-shadow-direction: -1; }
 
 :root, [data-theme="light"] {
