@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { excerptAround, queryTerms, rankPages, type SearchablePage } from "./ranking.js";
 import { retrieve } from "./retrieval.js";
 import { assertExecutionAllowed } from "../security/provenanceGate.js";
@@ -11,9 +12,12 @@ import type {
 import { outlinedLinks, type MemoryPageOutline } from "./links.js";
 import { authorOf, isBy, linesIn, NOBODY } from "./authors.js";
 import { isDay, Newest } from "./newest.js";
+import { lockJob } from "../scheduler/jobLock.js";
 import { told } from "../texts.js";
 
 const READ_AT_ONCE = 32;
+/** How long a change waits for another program that changes the same memory. That takes some milliseconds. */
+const LOCK_WAIT_MS = 10_000;
 
 export const folders = {
   xltm: "01-xltm", ltm: "02-ltm", mtm: "03-mtm", stm: "04-stm", daily: "05-daily",
@@ -84,7 +88,8 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   protected abstract importPath(entry: MemoryExportEntry): string;
   protected async onChange(_paths: string[], _action: string) {}
 
-  constructor(rootDir: string, private readonly onAudit?: MemoryAudit) {
+  /** With a workspace, changes also wait for the other programs on it, such as the solum-mcp of each agent. */
+  constructor(rootDir: string, private readonly onAudit?: MemoryAudit, private readonly workspaceDir?: string) {
     this.rootDir = resolve(rootDir);
   }
 
@@ -97,6 +102,32 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
       return await next;
     } finally {
       if (queues.get(this.rootDir) === next) queues.delete(this.rootDir);
+    }
+  }
+
+  /**
+   * For everything that reads the state and writes it back. Without the lock, the later of two programs would undo what the
+   * other had just kept.
+   */
+  private async changing<T>(work: () => Promise<T>): Promise<T> {
+    return this.exclusive(async () => {
+      const unlock = await this.lock();
+      try {
+        return await work();
+      } finally {
+        unlock();
+      }
+    });
+  }
+
+  private async lock(): Promise<() => void> {
+    const { workspaceDir } = this;
+    if (!workspaceDir) return () => {};
+    for (const until = performance.now() + LOCK_WAIT_MS; ;) {
+      const unlock = lockJob({ workspaceDir, dbPath: join(workspaceDir, "solum.db") }, `memory ${this.rootDir}`);
+      if (unlock) return unlock;
+      if (performance.now() > until) throw told(Error, "Another program is changing this memory right now. Nothing was changed here. Try again in a moment.");
+      await sleep(2 + Math.random() * 10);
     }
   }
 
@@ -180,7 +211,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   }
 
   async init(): Promise<void> {
-    await this.exclusive(async () => {
+    await this.changing(async () => {
       for (const folder of [...this.directories, meta + "/revisions"]) {
         await mkdir(await this.local(folder), { recursive: true });
       }
@@ -304,7 +335,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   }
 
   async proposeWrite(input: WriteInput): Promise<MemoryProposal> {
-    return this.exclusive(async () => {
+    return this.changing(async () => {
       if (this.checkPage(input.path) !== input.layer) throw new Error("Path and memory layer do not match");
       const state = await this.state();
       const { seen, ...rest } = input;
@@ -330,7 +361,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   }
 
   async commitWrite(proposalId: string, actor: string, provenance: ProvenanceTag, approval: MemoryApproval = {}) {
-    return this.exclusive(async () => {
+    return this.changing(async () => {
       const state = await this.state();
       const proposal = this.pending(state, proposalId);
       const summary = `Commit ${proposal.path} (${proposal.layer})`;
@@ -344,7 +375,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   }
 
   async rejectWrite(proposalId: string, provenance: ProvenanceTag) {
-    return this.exclusive(async () => {
+    return this.changing(async () => {
       if (provenance !== "user_direct") throw new Error("Rejecting a proposal requires user_direct provenance");
       const state = await this.state();
       const proposal = this.pending(state, proposalId);
@@ -405,7 +436,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   }
 
   async rollback(revisionId: string, actor: string, provenance: ProvenanceTag) {
-    return this.exclusive(async () => {
+    return this.changing(async () => {
       if (provenance !== "user_direct") throw new Error("Rollback requires user_direct provenance");
       if (!/^[\da-f-]{36}$/.test(revisionId)) throw new Error("Invalid revision id");
       const data = await this.load(meta + "/revisions/" + revisionId + ".json");
@@ -473,7 +504,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
 
   /** Only the dedicated Reprise importer pages are eligible for guarded replacement. */
   async upsertImportedCapture(entry: MemoryExportEntry, previousPageHash?: string, copiedPageHashes: string[] = []): Promise<string> {
-    return this.exclusive(async () => {
+    return this.changing(async () => {
       if (entry.layer !== "daily" || !/^05-daily\/reprise\/reprise-[0-9a-f]{32}\.md$/.test(entry.path)) {
         throw new Error("Invalid imported capture path");
       }
@@ -501,7 +532,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   }
 
   async importEntries(entries: MemoryExportEntry[], actor: string) {
-    return this.exclusive(async () => {
+    return this.changing(async () => {
       const state = await this.state();
       const pages = entries.map(entry => {
         validatePath(entry.path);

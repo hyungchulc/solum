@@ -496,6 +496,7 @@ export const ERROR_TEXTS = [
   "This backup, its folder or the workspace has changed since you looked at it. Nothing was prepared. Look at it again.",
   "Another restore waits by now, or none. Nothing was cancelled. Look at it again.",
   "Another program is using this workspace, such as an agent that is connected through solum-mcp. Close it and restart Solum.",
+  "Another program is changing this memory right now. Nothing was changed here. Try again in a moment.",
   "Solum cannot read how backups are encrypted, so it makes none. Set the passphrase again.",
   "The encryption of backups has changed since you looked at it. Nothing was done. Look at it again.",
   "The encryption of backups was changed while this one was made, so it was thrown away. Try again.",
