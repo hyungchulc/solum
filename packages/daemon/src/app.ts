@@ -2355,7 +2355,10 @@ async function handleMcp(req: http.IncomingMessage, res: http.ServerResponse, ct
   }
   // Only a tunnel to here has this port, so this shows that it works, also when agents are switched off.
   if (new URL(`http://${req.headers.host}`).port === String(BRIDGE_PORT) && BRIDGE_PORT !== ctx.port) ctx.bridgeSeenAt = new Date().toISOString();
-  const out = httpOut(res), response = await handleMcpRequest(rpcBody, ctx, "http", req.headers, out);
+  const out = httpOut(res), ask = () => handleMcpRequest(rpcBody, ctx, "http", req.headers, out);
+  // A subscription stays open until the client leaves, so it must not keep a scrub waiting meanwhile as `writing` does for a request.
+  const listening = (Array.isArray(rpcBody) ? rpcBody : [rpcBody]).some((message) => typeof message === "object" && message !== null && (message as { method?: unknown }).method === "subscriptions/listen");
+  const response = await (listening ? ask() : ctx.db.writing(ask));
   if (res.headersSent) out.finish(response);
   else if (!out.signal.aborted) send(res, response === undefined ? 202 : mcpHttpStatus(rpcBody, response, req.headers), response);
 }
