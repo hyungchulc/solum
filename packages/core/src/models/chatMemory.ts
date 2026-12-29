@@ -1,7 +1,7 @@
 import type { MemoryHub } from "../memory/memoryHub.js";
 import { isPluginKind } from "../memory/memoryHub.js";
 import { validatePath } from "../memory/memoryForest.js";
-import type { MemorySearchHit, MemorySystemKind } from "../types.js";
+import type { MemorySearchHit, MemorySystemKind, MemoryLayer } from "../types.js";
 
 /** Logical in-memory source, never an OS file/URL. */
 export interface MemoryCitation {
@@ -58,12 +58,14 @@ export interface ChatMemorySnapshot {
   citations:MemoryCitation[];
   /** Cheap registration guard for final dispatch (incl switch away/back). */
   current:()=>boolean;
+  /** Bounded local context around one exact source already returned by this snapshot. */
+  readSource:(source:MemoryCitation)=>Promise<{startLine:number;endLine:number;text:string}|undefined>;
 }
 
 /** Only one registered adapter, no discovery/fan-out. Automatic Home retrieval
  * uses lexical search, not a new model or embedding service. Custom code is
  * called only when the caller has established active plugin trust. */
-export async function snapshotChatMemory(hub:MemoryHub,message:string,allowPlugin:()=>boolean):Promise<ChatMemorySnapshot|undefined> {
+export async function snapshotChatMemory(hub:MemoryHub,message:string,allowPlugin:()=>boolean,layer?:MemoryLayer):Promise<ChatMemorySnapshot|undefined> {
   const system=hub.activeKind,instance=hub.instance(system),changes=hub.changes;
   if(!validSystem(system)||!validInstance(instance)||hub.unavailableDir(system)||isPluginKind(system)&&!allowPlugin())return;
   const adapter=hub.active;
@@ -72,7 +74,7 @@ export async function snapshotChatMemory(hub:MemoryHub,message:string,allowPlugi
   const before=await adapter.status();
   ensure();
   if(before.unavailableDir||before.problem||before.kind!==system||!clean(before.currentRevision,256))return;
-  const found=await adapter.search(message,{limit:MAX_HITS});
+  const found=await adapter.search(message,{limit:MAX_HITS,...(layer&&{layer})});
   ensure();
   const after=await adapter.status();
   ensure();
@@ -80,10 +82,25 @@ export async function snapshotChatMemory(hub:MemoryHub,message:string,allowPlugi
   const hits:MemorySearchHit[]=[],citations:MemoryCitation[]=[];
   for(const hit of found.slice(0,MAX_HITS)){
     // Do not silently relabel a hit from an unexpected system.
-    if(hit.system!==system||typeof hit.excerpt!=="string"||!hit.excerpt.trim())continue;
+    if(hit.system!==system||layer&&hit.layer!==layer||typeof hit.excerpt!=="string"||!hit.excerpt.trim())continue;
     const source=validCitation({system,instance,path:hit.path,line:hit.line,title:hit.title});
     if(!source)continue;
     hits.push(hit);citations.push(source);
   }
-  return {hits,revision:before.currentRevision,citations,current};
+  const readSource:ChatMemorySnapshot["readSource"]=async source=>{
+    // The model may refer only to a returned citation, never choose a path.
+    if(!citations.some(c=>c.path===source.path&&c.line===source.line&&c.instance===source.instance&&c.system===source.system&&c.title===source.title))return;
+    const check=async()=>{ensure();const status=await adapter.status();ensure();if(status.kind!==system||status.problem||status.unavailableDir||status.currentRevision!==before.currentRevision)throw new ChatMemoryChanged();};
+    await check();
+    const startLine=Math.max(1,source.line-3),requestedEnd=Math.min(Number.MAX_SAFE_INTEGER,source.line+9);
+    const page=await adapter.read(source.path,startLine,requestedEnd).catch(error=>{
+      if((error as NodeJS.ErrnoException).code==="ENOENT")throw new ChatMemoryChanged();
+      throw error;
+    });
+    await check();
+    if(page.path!==source.path||page.revision!==before.currentRevision||!Number.isSafeInteger(page.totalLines)||page.totalLines<source.line||typeof page.content!=="string")throw new ChatMemoryChanged();
+    const text=page.content.split(/\r?\n/).slice(0,requestedEnd-startLine+1).join("\n").slice(0,2400).replace(/[\uD800-\uDBFF]$/g,"");
+    return {startLine,endLine:Math.min(requestedEnd,page.totalLines),text};
+  };
+  return {hits,revision:before.currentRevision,citations,current,readSource};
 }

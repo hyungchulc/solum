@@ -9,8 +9,9 @@ const hit=(path:string,overrides:Partial<MemorySearchHit>={}):MemorySearchHit=>(
 function fixture(found:MemorySearchHit[],kind:MemorySystemKind="memory-forest"){
  const status=vi.fn(async()=>({kind,currentRevision:"1"}));
  const search=vi.fn(async()=>found);
- const hub={activeKind:kind,instance:()=>instance,changes:0,unavailableDir:()=>undefined,active:{status,search}};
- return {hub,typed:hub as unknown as MemoryHub,status,search};
+ const read=vi.fn(async(path:string,_start?:number,_end?:number)=>({path,content:"# Fixture\n\nActual local memory sentence.",totalLines:3,revision:"1"}));
+ const hub={activeKind:kind,instance:()=>instance,changes:0,unavailableDir:()=>undefined,active:{status,search,read}};
+ return {hub,typed:hub as unknown as MemoryHub,status,search,read};
 }
 describe("Home memory source snapshot",()=>{
  it("keeps validated logical sources from the same adapter; no embedding/model call",async()=>{
@@ -23,6 +24,21 @@ describe("Home memory source snapshot",()=>{
   expect(got?.current()).toBe(true);
   f.hub.changes++;
   expect(got?.current()).toBe(false);
+ });
+ it("reads only bounded neighboring lines of a returned source and rejects stale or foreign pages",async()=>{
+  const f=fixture([hit("05-daily/2031-04-15.md",{layer:"daily",line:1}),hit("04-stm/decoy.md")]);
+  const snapshot=await snapshotChatMemory(f.typed,"Fixture",()=>false,"daily");
+  expect(f.search).toHaveBeenCalledExactlyOnceWith("Fixture",{limit:5,layer:"daily"});
+  expect(snapshot?.citations).toHaveLength(1);
+  const source=snapshot!.citations[0]!;
+  expect(await snapshot!.readSource({...source,path:"04-stm/decoy.md"})).toBeUndefined();
+  expect(f.read).not.toHaveBeenCalled();
+  expect(await snapshot!.readSource(source)).toEqual({startLine:1,endLine:3,text:"# Fixture\n\nActual local memory sentence."});
+  expect(f.read).toHaveBeenCalledExactlyOnceWith("05-daily/2031-04-15.md",1,10);
+  f.read.mockResolvedValueOnce({path:source.path,content:"new",revision:"2",totalLines:1});
+  await expect(snapshot!.readSource(source)).rejects.toBeInstanceOf(ChatMemoryChanged);
+  f.hub.changes++;
+  await expect(snapshot!.readSource(source)).rejects.toBeInstanceOf(ChatMemoryChanged);
  });
  it("never runs unapproved custom adapter; detects registration or revision replacement",async()=>{
   const custom=fixture([], "custom:dummy");

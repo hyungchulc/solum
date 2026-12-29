@@ -14,6 +14,11 @@ describe("bounded LLM Home commands",()=>{
     expect(parseHomeReadCall('{"tool":"search_records","query":"","type":"meeting","since":"2031-04-01"}')).toMatchObject({tool:"search_records",query:"",filters:{type:"event",meeting:true,since:"2031-04-01"}});
     expect(parseHomeReadCall('{"tool":"search_records","query":""}')).toBeNull();
     expect(parseHomeReadCall('{"tool":"search_memory","query":"  " }')).toBeNull();
+    expect(parseHomeReadCall('{"tool":"search_memory","query":"Welcome","layer":"daily"}')).toEqual({tool:"search_memory",query:"Welcome",layer:"daily"});
+    expect(parseHomeReadCall('{"tool":"search_memory","query":"Welcome","layer":"private"}')).toBeNull();
+    expect(parseHomeReadCall('{"tool":"read_memory","source":"M1"}')).toEqual({tool:"read_memory",source:"M1"});
+    for(const source of ["R1","M0","M6","../secret.md","/etc/passwd"])expect(parseHomeReadCall(JSON.stringify({tool:"read_memory",source}))).toBeNull();
+    expect(parseHomeReadCall('{"tool":"read_memory","source":"M1","path":"../secret.md"}')).toBeNull();
     expect(parseHomeReadCall('{"tool":"search_records","query":"x","since":"2031-02-30"}')).toBeNull();
     expect(parseHomeReadCall('{"tool":"search_records","query":"x","type":"unknown"}')).toBeNull();
     expect(parseHomeReadCall('{"tool":"search_records","query":"x","path":"/tmp"}')).toBeNull();
