@@ -3,3 +3,7 @@ export * from "./registry.js";
 export * from "./connectorStore.js";
 export * from "./google.js";
 export * from "./gmail.js";
+export * from "./brokerAudit.js";
+export * from "./connectionGrants.js";
+export * from "./broker.js";
+export * from "./gmailAdapter.js";

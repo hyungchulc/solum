@@ -8,6 +8,7 @@ import type { OneDb } from "../db/oneDb.js";
 import { clearRestoredAsks } from "../security/agentAsks.js";
 import { clearRestoredForestGrants } from "../memory/forestGrants.js";
 import { clearRestoredConnectors } from "../connectors/connectorStore.js";
+import { clearRestoredConnectionGrants } from "../connectors/connectionGrants.js";
 import { refusalsIn, restorePermissions, type PermissionGrant } from "../security/permissions.js";
 import { textOf, told, type SolumText } from "../texts.js";
 import type { McpToolChoice } from "../adapters/mcpServers.js";
@@ -407,6 +408,7 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     clearRestoredAsks(sqlite);
     clearRestoredForestGrants(sqlite);
     clearRestoredConnectors(sqlite);
+    clearRestoredConnectionGrants(sqlite);
     endRestoredDevices(sqlite);
     switchOffRestoredPlugins(sqlite);
     restoreRights(sqlite, now.rights);

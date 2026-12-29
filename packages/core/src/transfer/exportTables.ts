@@ -220,6 +220,8 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "forest_read_grants", "forest_read_prompts",
   // Connector states and granted scopes. Tokens are not in a backup either, and a restore starts the connector over (#521).
   "connector_accounts", "connector_services",
+  // Brokered connection grants. A yes to an agent counts only on the device where it was given (#521).
+  "connection_grants",
 ]);
 
 /** FTS5 and AUTOINCREMENT have tables of their own. */

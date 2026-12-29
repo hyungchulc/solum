@@ -58,6 +58,8 @@ export const NOT_SYNCED: ReadonlySet<string> = new Set([
   "forest_read_grants", "forest_read_prompts",
   // Connector states: a sign-in and a granted scope count only on the device where the user gave them (#521).
   "connector_accounts", "connector_services",
+  // Connection broker grants: a yes to an agent counts only where and while it was given (#521).
+  "connection_grants",
   // App plugins run from a folder on this computer, and their yes counts only on this device. What each has kept for itself stays here too.
   "app_plugins", "app_plugin_storage",
   // The phones and other devices paired with this computer: the yes to each one counts only here, and its token never leaves this computer.
