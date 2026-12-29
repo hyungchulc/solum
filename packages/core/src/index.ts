@@ -65,6 +65,7 @@ export * from "./models/harness.js";
 export * from "./models/chatSources.js";
 export * from "./models/chatTools.js";
 export * from "./models/chatQueue.js";
+export * from "./models/homePolicy.js";
 export * from "./models/modelRouter.js";
 export * from "./models/usage.js";
 export * from "./models/answerFeedback.js";
@@ -106,3 +107,5 @@ export * from "./extensions/skills.js";
 export { SKILL_FOLDERS, type SkillFolderId } from "./extensions/skillFolders.js";
 export { checkedSource, GITHUB, SkillSources, type SkillFinds, type SkillPlaces, type SkillSource } from "./extensions/skillSources.js";
 export * from "./recovery/recovery.js";
+
+export * from "./models/chatMemory.js";

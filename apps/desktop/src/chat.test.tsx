@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api, type AttachmentMeta, type Bootstrap, type Conversation, type ConversationTurn, type QueuedMessage } from './api'
+import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
 import { HomeView } from './components/HomeView'
 import { Markdown, parseMarkdown } from './components/Markdown'
 import { changeProse } from '../../../packages/core/src/markdown'
@@ -69,11 +70,30 @@ describe('Markdown',()=>{
 
 const chat = (id:string,extra:Partial<Conversation>={}):Conversation => ({id,title:'Chat '+id,pinned:false,onDevice:false,createdAt:'2026-12-01T00:00:00Z',updatedAt:'2026-12-01T00:00:00Z',...extra})
 const turn = (message:string,extra:Partial<ConversationTurn>={}):ConversationTurn => ({message,reply:'**Re** '+message,modelUsed:'claude',onDevice:false,context:[],files:[],createdAt:'',...extra})
-const data = {workspaceDir:'/w',models:[{id:'claude',name:'Claude',kind:'cli',available:true,note:''}],evaluatedDashboards:[],savedViews: [], records:[]} as unknown as Bootstrap
+const data = {settings:{...DEFAULT_SOLUM_SETTINGS,privacy:{...DEFAULT_SOLUM_SETTINGS.privacy,homeWebSearch:false}},workspaceDir:'/w',models:[{id:'claude',name:'Claude',kind:'cli',available:true,note:''}],evaluatedDashboards:[],savedViews: [], records:[]} as unknown as Bootstrap
+const policy=(local=false,web=false)=>({...data,settings:{...data.settings,privacy:{...data.settings.privacy,homeLocalOnly:local,homeWebSearch:web}}})
+const privateNote=()=>screen.getByText(/^This Home chat stays on this computer/ )
 const props = {data,refresh:vi.fn(async()=>{}),visible:true,picked:'',defaultModel:'claude'}
 const click = (name:string) => act(async()=>{ fireEvent.click(screen.getByRole('button',{name})) })
 
 describe('Chats',()=>{
+  it('renders logical Home memory sources directly, with historical status and no file links',async()=>{
+    const source={system:'memory-forest' as const,instance:'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',path:'04-stm/fixture.md',title:'<Fixture source>',line:7}
+    const memoryContext={revision:'1',sources:[source]}
+    vi.spyOn(api,'conversations').mockResolvedValue({conversations:[chat('a')]})
+    vi.spyOn(api,'conversation').mockResolvedValue({conversation:chat('a'),turns:[turn('Question',{memoryContext})]})
+    const current={...data,memoryStatuses:[{kind:'memory-forest' as const,rootDir:'/synthetic',fileCount:1,pendingProposals:0,currentRevision:'1',instance:source.instance}]}
+    const page=render(<HomeView {...props} data={current} selectModel={vi.fn()}/>)
+    await click('Chats');fireEvent.click(await screen.findByRole('button',{name:/^Chat a/}))
+    expect(await screen.findByText('<Fixture source>')).toBeTruthy()
+    expect(screen.getByText(/04-stm\/fixture.md · Line 7/)).toBeTruthy()
+    expect(screen.getByText(/Memory sources supplied/)).toBeTruthy()
+    expect(screen.queryByText('Historical source (live revision not confirmed)')).toBeNull()
+    expect(page.container.querySelector('a[href*="fixture.md"]')).toBeNull()
+    page.rerender(<HomeView {...props} data={{...current,memoryStatuses:[{...current.memoryStatuses[0]!,currentRevision:'2'}]}} selectModel={vi.fn()}/>)
+    expect(screen.getByText('Historical source (live revision not confirmed)')).toBeTruthy()
+  })
+
   it('shows an imported chat as it was, without empty messages, and says what goes along',async()=>{
     vi.spyOn(api,'conversations').mockResolvedValue({conversations:[chat('a',{importedFrom:'chatgpt'})]})
     vi.spyOn(api,'conversation').mockResolvedValue({conversation:chat('a',{importedFrom:'chatgpt'}),turns:[
@@ -95,14 +115,11 @@ describe('Chats',()=>{
     expect(await screen.findByText('Re')).toBeTruthy()
     expect(screen.getByText('a.txt')).toBeTruthy()
     expect(selectModel).toHaveBeenLastCalledWith('claude')
-    const onDevice = screen.getByRole('checkbox',{name:'Only on this computer'}) as HTMLInputElement
-    expect(onDevice.checked).toBe(true)
+    privateNote()
     expect(screen.getByText('Earlier messages of this chat go along with yours.')).toBeTruthy()
-    fireEvent.click(onDevice)
-    expect(screen.getByText(/except the ones that you kept on this computer/)).toBeTruthy()
     fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:'More'}})
     await click('Send message')
-    expect(send).toHaveBeenCalledExactlyOnceWith('More',undefined,[],false,'a')
+    expect(send).toHaveBeenCalledExactlyOnceWith('More','auto',[],true,'a')
     await click('New chat')
     expect(screen.queryByText('Again')).toBeNull()
     fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:'Fresh'}})
@@ -111,33 +128,23 @@ describe('Chats',()=>{
     expect(list).toHaveBeenCalled()
   })
 
-  it('searches the web only in this chat, with this model, and shows what it found',async()=>{
-    vi.spyOn(api,'conversations').mockResolvedValue({conversations:[chat('a')]})
+  it('automatically searches with supported models by default, disabled by settings or local-only',async()=>{
     const web = {searched:['heron flight'],pages:[{number:1,cited:true,title:'Birds',url:'https://birds.example/heron'}]}
-    vi.spyOn(api,'conversation').mockResolvedValue({conversation:chat('a'),turns:[turn('Earlier',{web})]})
-    const send = vi.spyOn(api,'chat').mockResolvedValue({reply:'Far [1]',modelUsed:'claude',contextSnippets:[],conversation:chat('new'),web:{...web,searched:['heron speed']}})
-    const page = render(<HomeView {...props} selectModel={vi.fn()}/>)
-    const box = () => screen.getByRole('checkbox',{name:'Look it up on the web'}) as HTMLInputElement
+    const send = vi.spyOn(api,'chat').mockResolvedValue({reply:'Far [1]',modelUsed:'claude',contextSnippets:[],conversation:chat('new'),web})
+    const page = render(<HomeView {...props} data={policy(false,true)} selectModel={vi.fn()}/>)
     const write = async(text:string) => { fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:text}}); await click('Send message') }
-    expect(box().checked).toBe(false)
-    fireEvent.click(box()); screen.getByText(/^Claude searches the web with what you write in this chat/)
+    for(const name of ['Only on this computer','Look it up on the web','Use my tools']) expect(screen.queryByRole('checkbox',{name})).toBeNull()
+    screen.getByText(/^Claude searches the web with what you write in this chat/)
     await write('How far?')
     expect(send).toHaveBeenLastCalledWith('How far?',undefined,[],false,undefined,'claude')
-    screen.getByText('Searched the web for: heron speed')
     expect(screen.getByRole('link',{name:'Birds'}).getAttribute('href')).toBe('https://birds.example/heron')
-    await write('And now?'); expect(send).toHaveBeenLastCalledWith('And now?',undefined,[],false,'new','claude')
-    // Gone and back is no new yes: the switch, the model, a new chat and another chat.
-    const onDevice = () => fireEvent.click(screen.getByRole('checkbox',{name:'Only on this computer'}))
-    onDevice(); expect([box().checked,box().disabled]).toEqual([false,true]); onDevice(); expect([box().checked,box().disabled]).toEqual([false,false])
-    fireEvent.click(box())
-    page.rerender(<HomeView {...props} picked="auto" selectModel={vi.fn()}/>); expect([box().checked,box().disabled]).toEqual([false,true])
-    page.rerender(<HomeView {...props} selectModel={vi.fn()}/>); expect(box().checked).toBe(false)
-    fireEvent.click(box()); await click('New chat'); expect(box().checked).toBe(false)
-    fireEvent.click(box()); await click('Chats'); fireEvent.click(await screen.findByRole('button',{name:/^Chat a/}))
-    await screen.findByText('Searched the web for: heron flight'); expect(box().checked).toBe(false)
-    await write('More'); expect(send).toHaveBeenLastCalledWith('More',undefined,[],false,'a')
+    page.rerender(<HomeView {...props} data={policy(false,false)} selectModel={vi.fn()}/>)
+    await write('No web');expect(send).toHaveBeenLastCalledWith('No web',undefined,[],false,'new')
+    page.rerender(<HomeView {...props} data={policy(false,true)} picked="auto" selectModel={vi.fn()}/>)
+    await write('Auto');expect(send).toHaveBeenLastCalledWith('Auto','auto',[],false,'new')
+    page.rerender(<HomeView {...props} data={policy(true,true)} selectModel={vi.fn()}/>)
+    privateNote();await write('Private');expect(send).toHaveBeenLastCalledWith('Private','auto',[],true,'new')
   })
-
   it('goes by the newest wish when a chat opens slowly',async()=>{
     vi.spyOn(api,'conversations').mockResolvedValue({conversations:[chat('a'),chat('b')]})
     const waiting:Record<string,()=>void> = {}
@@ -146,11 +153,11 @@ describe('Chats',()=>{
     }))
     const send = vi.spyOn(api,'chat').mockResolvedValue({reply:'Answer',modelUsed:'claude',contextSnippets:[],conversation:chat('new')})
     const selectModel = vi.fn()
-    render(<HomeView {...props} selectModel={selectModel}/>)
+    const view=render(<HomeView {...props} data={policy(true)} selectModel={selectModel}/>)
     const box = () => screen.getByRole('textbox',{name:'Message Solum'}) as HTMLTextAreaElement
-    const onDevice = () => screen.getByRole('checkbox',{name:'Only on this computer'}) as HTMLInputElement
     const pick = async(id:string) => { const row = await screen.findByRole('button',{name:new RegExp('^Chat '+id)}); await act(async()=>{ fireEvent.click(row) }) }
-    fireEvent.click(onDevice()); fireEvent.change(box(),{target:{value:'My draft'}})
+    fireEvent.change(box(),{target:{value:'My draft'}})
+    view.rerender(<HomeView {...props} data={policy(false)} selectModel={selectModel}/>)
     await click('Chats'); await pick('a')
     // Nothing goes out while it is not clear which chat it belongs to.
     expect((screen.getByRole('button',{name:'Send message'}) as HTMLButtonElement).disabled).toBe(true)
@@ -159,16 +166,16 @@ describe('Chats',()=>{
     await act(async()=>waiting.a!())
     expect(screen.queryByText('From a')).toBeNull()
     expect(selectModel).not.toHaveBeenCalled()
-    expect([box().value,onDevice().checked]).toEqual(['My draft',true])
+    expect(box().value).toBe('My draft');privateNote()
     // The first of two arrives last, with the list closed and opened in between.
     await pick('a'); await pick('b'); await click('Close'); await click('Chats')
     await act(async()=>waiting.b!()); await act(async()=>waiting.a!())
     expect(screen.getByText('From b')).toBeTruthy()
     expect(screen.queryByText('From a')).toBeNull()
     // The draft was meant for this computer, so it stays that way in a chat that was not.
-    expect([box().value,onDevice().checked]).toEqual(['My draft',true])
+    expect(box().value).toBe('My draft');privateNote()
     await click('Send message')
-    expect(send).toHaveBeenCalledExactlyOnceWith('My draft',undefined,[],true,'b')
+    expect(send).toHaveBeenCalledExactlyOnceWith('My draft','auto',[],true,'b')
   })
 
   it('keeps a file that was attached for this computer only while a chat opened',async()=>{
@@ -177,22 +184,21 @@ describe('Chats',()=>{
     vi.spyOn(api,'conversation').mockImplementation(()=>new Promise(resolve=>{ opened = ()=>resolve({conversation:chat('a'),turns:[turn('Hello',{reply:'ok'})]}) }))
     vi.spyOn(api,'upload').mockImplementation(()=>new Promise(resolve=>{ stored = ()=>resolve({attachment:{id:'f',name:'private.txt',mimeType:'text/plain',sizeBytes:1,relativePath:'x',kind:'file',uploadedAt:''}}) }))
     const send = vi.spyOn(api,'chat').mockResolvedValue({reply:'Answer',modelUsed:'claude',contextSnippets:[],conversation:chat('a')})
-    const {container} = render(<HomeView {...props} selectModel={vi.fn()}/>)
-    const onDevice = () => screen.getByRole('checkbox',{name:'Only on this computer'}) as HTMLInputElement
+    const {container} = render(<HomeView {...props} data={policy(true)} selectModel={vi.fn()}/>)
     const attach = () => fireEvent.change(container.querySelector('input[type=file]')!,{target:{files:[new File(['x'],'private.txt')]}})
     const pick = async() => { const row = await screen.findByRole('button',{name:/^Chat a/}); await act(async()=>{ fireEvent.click(row) }) }
-    fireEvent.click(onDevice()); await click('Chats')
+    await click('Chats')
     // Once the file is there before the chat, once it is still on its way.
-    await pick(); expect(onDevice().disabled).toBe(true)
+    await pick(); expect((screen.getByRole('button',{name:'Send message'}) as HTMLButtonElement).disabled).toBe(true)
     attach(); await vi.waitFor(()=>expect(api.upload).toHaveBeenCalledTimes(1)); await act(async()=>stored()); await screen.findByText('private.txt')
     await act(async()=>opened())
-    expect([onDevice().checked,onDevice().disabled]).toEqual([true,false])
+    privateNote()
     await click('Remove private.txt'); await pick(); attach(); await vi.waitFor(()=>expect(api.upload).toHaveBeenCalledTimes(2))
     await act(async()=>opened())
-    expect(onDevice().checked).toBe(true)
+    privateNote()
     await act(async()=>stored()); await screen.findByText('private.txt')
     fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:'Read it'}}); await click('Send message')
-    expect(send).toHaveBeenCalledExactlyOnceWith('Read it',undefined,['f'],true,'a')
+    expect(send).toHaveBeenCalledExactlyOnceWith('Read it','auto',['f'],true,'a')
   })
 
   it('says so when a chat cannot be opened, and that Solum Local sees one message only',async()=>{
@@ -265,6 +271,18 @@ describe('Chats',()=>{
     expect(box().value).toBe('')
   })
 
+  it('persists local-only draft intent even when Settings is off at the next launch',async()=>{
+    const privateData={...policy(true),workspaceKey:'private-fixture'}
+    const publicData={...policy(false,true),workspaceKey:'private-fixture'}
+    const view=render(<HomeView {...props} data={privateData} selectModel={vi.fn()}/>)
+    fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:'Private draft fixture'}})
+    view.unmount()
+    const send=vi.spyOn(api,'chat').mockResolvedValue({reply:'Only here',modelUsed:'solum-local',contextSnippets:[],conversation:chat('new',{onDevice:true})})
+    render(<HomeView {...props} data={publicData} selectModel={vi.fn()}/>)
+    privateNote();await click('Send message')
+    expect(send).toHaveBeenCalledExactlyOnceWith('Private draft fixture','auto',[],true,undefined)
+  })
+
   it('keeps the draft saved while a message is on its way, so a stop before delivery does not lose it',async()=>{
     window.history.replaceState({},'','/')
     const withKey=(workspaceKey:string)=>({...data,workspaceKey} as unknown as Bootstrap)
@@ -301,7 +319,7 @@ describe('Chats',()=>{
       expect(screen.getAllByText('Hello 1')).toHaveLength(1)
       screen.getByText('Waits until Claude can be reached. Solum sends it then.')
       const wait = () => act(async()=>{ await vi.advanceTimersByTimeAsync(3000) })
-      await wait(); screen.getByText(/^On its way to Claude…/); expect(screen.getAllByText(/Look it up on the web/)).toHaveLength(2)
+      await wait(); screen.getByText(/^On its way to Claude…/); expect(screen.getAllByText(/Look it up on the web/)).toHaveLength(1)
       look.mockResolvedValue({conversation:chat('a',{updatedAt:'2026-12-02T00:00:00Z'}),turns:[turn('Hello 1',{reply:'There you are',routing:{task:'chat',reason:'Chosen by you. It waited until the service could be reached, as you chose in Settings.',skipped:[]}})],queue:[]})
       await wait(); screen.getByText('There you are'); screen.getByText(/It waited until the service could be reached/)
       expect(screen.queryByRole('button',{name:'Cancel'})).toBeNull()
@@ -335,11 +353,11 @@ describe('Chats',()=>{
     it('are kept back when the chat is switched to this computer',async()=>{
       vi.spyOn(api,'chat').mockResolvedValue({queued:waits(1),conversation:chat('a')})
       const hold = vi.spyOn(api,'holdChat').mockResolvedValue({queue:[waits(1,{state:'held',reason:'Kept here'})]})
-      render(<HomeView {...props} selectModel={vi.fn()}/>)
-      const here = () => act(async()=>{ fireEvent.click(screen.getByRole('checkbox',{name:'Only on this computer'})) })
-      await write('Hello 1'); await here()
+      const view=render(<HomeView {...props} selectModel={vi.fn()}/>)
+      await write('Hello 1'); view.rerender(<HomeView {...props} data={policy(true)} selectModel={vi.fn()}/>)
+      await screen.findByText('Not sent: Kept here')
       expect(hold.mock.calls).toEqual([['a']]); screen.getByText('Not sent: Kept here')
-      await here(); await here(); expect(hold).toHaveBeenCalledTimes(1)
+      view.rerender(<HomeView {...props} data={policy(false)} selectModel={vi.fn()}/>); view.rerender(<HomeView {...props} data={policy(true)} selectModel={vi.fn()}/>); expect(hold).toHaveBeenCalledTimes(1)
       await click('New chat'); expect(screen.queryByText('Hello 1')).toBeNull()
     })
   })

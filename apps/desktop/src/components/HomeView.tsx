@@ -9,7 +9,7 @@ import { useApi } from '../workspace'
 import { insteadText } from '../limits'
 import { Disclosure, Mark, errorMessage, type ViewProps } from './ui'
 import { useUploads } from './uploads'
-import { ModelPicker, OnDeviceSwitch } from './ModelPicker'
+import { ModelPicker } from './ModelPicker'
 import { DashboardPicker } from './Dashboard'
 import { emptyLiveActivity, LiveActivity } from './LiveActivity'
 import { chatOrigins } from './ChatImport'
@@ -20,7 +20,7 @@ import { AnswerSources } from './TurnHelp'
 import { AllowCall, alwaysOf, ToolsUsed, useMyTools, type Decision } from './ChatTools'
 import { pressed } from '../shortcuts'
 import { WEB_MODELS } from '../../../../packages/core/src/captions/captions'
-import { readChatDraft, writeChatDraft } from '../chatDraft'
+import { readChatDraft, writeChatDraft, readChatDraftPrivate } from '../chatDraft'
 
 const prompts = [
   {icon:Monitor,label:'Build a live dashboard',message:'Build a live dashboard for active projects'},
@@ -29,7 +29,7 @@ const prompts = [
 ] as const satisfies readonly {icon:unknown;label:MessageKey;message:MessageKey}[]
 /** How often a chat with messages that wait is read again. */
 const LOOK_MS = 3000
-type Message = {text:string; model?:string; files?:string[]; context?:string[]; routing?:ConversationTurn['routing']; rules?:number[]; web?:ConversationTurn['web']; tools?:ConversationTurn['tools']; onDevice?:boolean}
+type Message = {text:string; model?:string; files?:string[]; context?:string[]; memoryContext?:ConversationTurn['memoryContext']; routing?:ConversationTurn['routing']; rules?:number[]; web?:ConversationTurn['web']; tools?:ConversationTurn['tools']; onDevice?:boolean}
 
 /** What the command palette asked for: the chat with this id, or a new one. */
 export type ChatIntent = {id?:string}
@@ -50,25 +50,22 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   const [busy,setBusy]=useState(false)
   const draftKey=data.workspaceKey??''
   const [draft,setDraft]=useState(()=>readChatDraft(draftKey))
+  const [privateDraft,setPrivateDraft]=useState(()=>readChatDraftPrivate(draftKey))
   const draftKeySeen=useRef(draftKey)
+  const switchingDraft=draftKeySeen.current!==draftKey
   useEffect(()=>{
     // A workspace is another place, even when the view stays open: never carry one's draft into another.
-    if(draftKeySeen.current!==draftKey){ draftKeySeen.current=draftKey;setDraft(readChatDraft(draftKey));return }
-    // While a message is on its way, the saved draft stays: a stop before it reached Solum leaves it to come back.
-    if(busy) return
-    writeChatDraft(draftKey,draft)
-  },[draftKey,draft,busy])
-  const [onDevice,setOnDevice]=useState(false)
-  // The model that may search the web in this chat. It ends with the chat, the model and the switch, and coming back is no new yes.
-  const [webFor,setWebFor]=useState<string>()
-  const model=picked||defaultModel, canSearch=!onDevice&&WEB_MODELS.includes(model), web=canSearch&&webFor===model
-  // The same for the tools of the user, which only exist when some are switched on.
-  const mine=useMyTools('chat',visible), hasTools=!!mine.names.length, toolTerms=JSON.stringify([model,mine.grant]), [toolsFor,setToolsFor]=useState<string>()
-  const canUseTools=!onDevice&&hasTools&&model!=='solum-local', tools=canUseTools&&toolsFor===toolTerms
-  // Other tools need another yes, also when these come back.
-  useEffect(()=>setToolsFor(undefined),[mine.grant])
-  const forbid=()=>{ setWebFor(undefined);setToolsFor(undefined) }
-  useEffect(forbid,[api,model,onDevice])
+    if(draftKeySeen.current!==draftKey){ draftKeySeen.current=draftKey;setDraft(readChatDraft(draftKey));setPrivateDraft(readChatDraftPrivate(draftKey));return }
+  },[draftKey])
+  const onDevice=!!data.settings?.privacy?.homeLocalOnly || !!conversation?.onDevice || privateDraft
+  const requestedModel=picked||defaultModel
+  const isLocal=(id:string)=>id==='auto'||id==='solum-local'||data.models.some(item=>item.id===id&&item.kind==='local')
+  const model=onDevice&&!isLocal(requestedModel)?'auto':requestedModel
+  const modelForSend=model!==requestedModel?'auto':picked||undefined
+  const web=!onDevice&&data.settings?.privacy?.homeWebSearch!==false&&WEB_MODELS.includes(model)
+  // Only already enabled tools and their exact current grant are offered. No new grants or Auto provider switching.
+  const mine=useMyTools('chat',visible,true)
+  const tools=!onDevice&&model!=='solum-local'&&model!=='auto'&&!!mine.names.length&&!!mine.grant
   /** The call that waits, and what ends the waiting. */
   const [asking,setAsking]=useState<{call:ToolCall; decide:(decision?:Decision)=>void}>()
   const waitingCall=useRef(asking);waitingCall.current=asking
@@ -88,6 +85,13 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   /** Whether something is written, attached or still uploading, as of the last render. `open` waits, so its own values are old by then. */
   const waiting=useRef(false)
   waiting.current=!!(draft.trim()||files.length||uploads.pending)
+  useEffect(()=>{
+    if(busy||switchingDraft) return
+    const keep=waiting.current && onDevice
+    setPrivateDraft(keep)
+    // Text and its privacy marker are saved together. While sending, keep the old draft.
+    writeChatDraft(draftKey,draft,undefined,keep)
+  },[draftKey,draft,files.length,uploads.pending,onDevice,busy,switchingDraft])
   const boards=data.evaluatedDashboards
   const allBoards=generated&&!boards.some(b=>b.dashboard.id===generated.dashboard.id)?[generated,...boards]:boards
 
@@ -105,7 +109,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
     setDraft('')
     setFiles([])
     try {
-      let result=await api.chat(message,picked||undefined,files.map(f=>f.id),onDevice,conversation?.id,...(web||tools?[web?model:undefined,...(tools?[model,mine.grant]:[])]:[]))
+      let result=await api.chat(message,modelForSend,files.map(f=>f.id),onDevice,conversation?.id,...(web||tools?[web?model:undefined,...(tools?[model,mine.grant]:[])]:[]))
       while(result.waiting) {
         const call=result.waiting
         const decision=await new Promise<Decision|undefined>(decide=>setAsking({call,decide}))
@@ -124,7 +128,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
       }
       // An answer on this computer can keep back what still waits here.
       if(queue.length) void look(result.conversation.id)
-      setMessages(list=>[...list,{text:result.reply,model:result.modelUsed,context:result.contextSnippets,routing:result.routing,rules:result.rules,web:result.web,tools:result.tools}])
+      setMessages(list=>[...list,{text:result.reply,model:result.modelUsed,context:result.contextSnippets,memoryContext:result.memoryContext,routing:result.routing,rules:result.rules,web:result.web,tools:result.tools}])
       if(result.evaluatedDashboard||result.generatedDashboard){
         setGenerated(result.evaluatedDashboard??undefined)
         setDashboardId(result.evaluatedDashboard?.dashboard.id??result.generatedDashboard?.id)
@@ -142,7 +146,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   /** What the user has typed or attached stays, here and in open. */
   function startNew() {
     wish.current++;setOpening(undefined)
-    setMessages([]);setQueue([]);setConversation(undefined);forbid();setError('');selectModel('');composer.current?.focus()
+    setMessages([]);setQueue([]);setConversation(undefined);setError('');selectModel('');composer.current?.focus()
   }
   /** With the model and the switch that were used in it last. */
   async function open(id:string) {
@@ -157,18 +161,18 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
     }
     if(wish.current!==mine) return
     setOpening(undefined)
-    setConversation(result.conversation);forbid()
+    setConversation(result.conversation)
     show(result)
     // What waits in the field was written for this computer only, so opening a chat never loosens that.
-    const keep=waiting.current
-    setOnDevice(on=>result.conversation.onDevice||(on&&keep));selectModel(result.conversation.modelId??'')
+    if(waiting.current&&onDevice) setPrivateDraft(true)
+    selectModel(result.conversation.modelId??'')
   }
   function show(result:Awaited<ReturnType<typeof api.conversation>>) {
     setQueue(result.queue??[])
     // One that was imported can lack the question or the answer.
     setMessages(result.turns.flatMap(turn=>[
       ...(turn.imported&&!turn.message&&!turn.files.length?[]:[{text:turn.message,files:turn.files.map(f=>f.name),onDevice:turn.onDevice}]),
-      ...(turn.imported&&!turn.reply&&!turn.context.length?[]:[{text:turn.reply,model:turn.modelUsed,context:turn.context,routing:turn.routing,rules:turn.rules,web:turn.web,tools:turn.tools}])]))
+      ...(turn.imported&&!turn.reply&&!turn.context.length?[]:[{text:turn.reply,model:turn.modelUsed,context:turn.context,memoryContext:turn.memoryContext,routing:turn.routing,rules:turn.rules,web:turn.web,tools:turn.tools}])]))
   }
   /** Reads the open chat again. Nothing comes of it when the user has gone on meanwhile. */
   async function look(id:string,still=()=>true) {
@@ -204,13 +208,12 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
       if(conversation) void look(conversation.id)
     }
   }
-  /** Off wins: what waits in this chat does not leave this computer after that. */
-  function stayHere(on:boolean) {
-    setOnDevice(on)
-    if(!on||!queued) return
+  // The daemon also holds all queued Home messages on privacy changes. Reflect that in this open chat.
+  useEffect(()=>{
+    if(!onDevice||!queued) return
     const mine=wish.current
     void api.holdChat(queued).then(result=>{ if(wish.current===mine) setQueue(result.queue) },e=>setError(errorMessage(e)))
-  }
+  },[api,onDevice,queued])
   useEffect(()=>{
     if(!intent) return
     // The same as for the buttons: not while an answer or a file is on its way.
@@ -253,6 +256,17 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
             {m.routing && <p className="routing-rationale"><span>{t('Routing rationale')}</span> {said(m.routing.reason,PICK_TEXTS,locale)}</p>}
             {instead && <p className="routing-rationale">{instead}</p>}
             {!!m.rules?.length&&<RulesUsed ids={m.rules} models={data.models}/>}
+            {m.memoryContext&&<section className="mt-3 border-t pt-2 space-y-1"><h4>{t('Memory sources supplied ({count})',{count:m.memoryContext.sources.length})}</h4>
+              <p className="muted">{t(m.model==='solum-local'?'These are the memory passages quoted in this answer.':'These memory passages were supplied with the request. They do not prove which claims the model used.')}</p>
+              <ul className="divide-y">{m.memoryContext.sources.map((source,index)=>{
+                const current=data.memoryStatuses.find(item=>item.kind===source.system)
+                const stale=!current||current.instance!==source.instance||current.currentRevision!==m.memoryContext!.revision||!!current.unavailableDir||!!current.readOnly
+                return <li key={index} className="py-2 break-words"><strong>{source.title}</strong>
+                  <p className="muted">{source.system} · {source.path} · {t('Line {line}',{line:source.line})}</p>
+                  {stale&&<p role="status" className="muted">{t('Historical source (live revision not confirmed)')}</p>}
+                </li>
+              })}</ul>
+            </section>}
             {!!m.context?.length&&<Disclosure title={t('Context ({count})',{count:m.context.length})}>
               {m.context.map((c,j)=><p key={j} className="mt-2 break-words">{c}</p>)}</Disclosure>}
           </article>:<div key={i} className="message-user">
@@ -294,14 +308,12 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
               void uploads.add(Array.from(e.target.files??[]));e.target.value=''
             }}/>
             <button type="button" className="btn !px-2" disabled={busy||!!uploads.pending} title={t('Attach files or drop a folder')} aria-label={t('Attach files')} onClick={()=>fileInput.current?.click()}><Paperclip/></button>
-            <ModelPicker models={data.models} label={t('Chat model')} picked={picked} defaultModel={defaultModel} disabled={busy||!!opening} onChange={selectModel}/>
-            <OnDeviceSwitch checked={onDevice} disabled={busy||!!opening} onChange={stayHere}/>
-            <label className="flex items-center gap-2 text-xs" title={canSearch?undefined:t('Only Claude and Codex can search the web here.')}><input type="checkbox" checked={web} disabled={busy||!!opening||!canSearch} onChange={e=>setWebFor(e.target.checked?model:undefined)}/>{t('Look it up on the web')}</label>
-            <label className="flex items-center gap-2 text-xs" title={hasTools?undefined:t('Add an MCP server under Connections and switch a tool on first.')}><input type="checkbox" checked={tools} disabled={busy||!!opening||!canUseTools} onChange={e=>setToolsFor(e.target.checked?toolTerms:undefined)}/>{t('Use my tools')}</label>
+            <ModelPicker models={onDevice?data.models.filter(item=>isLocal(item.id)):data.models} label={t('Chat model')} picked={model!==requestedModel?model:picked} defaultModel={onDevice&&!isLocal(defaultModel)?'auto':defaultModel} disabled={busy||!!opening} onChange={selectModel}/>
             <button className="send" disabled={locked||!draft.trim()} aria-label={t('Send message')}><ArrowUp/></button>
           </div>
         </form>
         {!empty&&<p className="muted text-xs mt-2">{t(alone?'Solum Local looks only at your message, not at the chat before it.':withheld?'Earlier messages of this chat go along with yours, except the ones that you kept on this computer.':'Earlier messages of this chat go along with yours.')}</p>}
+        {onDevice&&<p className="muted text-xs mt-2">{t('This Home chat stays on this computer. Manage new chats in Settings, Privacy & Security.')}</p>}
         {web&&<p className="muted text-xs mt-2">{t('{model} searches the web with what you write in this chat. Your notes, files and earlier answers are not part of the search.',{model:modelName(model)})}</p>}
         {tools&&<p className="muted text-xs mt-2">{t('{model} chooses tools from what you write in this chat. Your notes, files and earlier answers are not part of it, but what a tool answers is.',{model:modelName(model)})} <span className="break-words">{mine.names.join(' · ')}</span></p>}
         {(error||uploads.error)&&<p role="alert">{error||uploads.error}</p>}

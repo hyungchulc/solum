@@ -40,6 +40,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
   },
   scheduler: { enabled: true, timeZone: "", evalAlertPct: 0 },
   privacy: {
+    homeLocalOnly: false, homeWebSearch: true,
     gateStrictness: "standard", flagSuspiciousDirectives: true,
     excludeApps: DEFAULT_EXCLUSION_RULES.excludeApps,
     excludeNotificationApps: DEFAULT_EXCLUSION_RULES.excludeNotifications.apps,
