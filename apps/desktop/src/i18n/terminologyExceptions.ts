@@ -25,6 +25,5 @@ export const termContext: Record<string, readonly MessageKey[]> = {
     "File the daily record of the forest",
     "{name} keeps this forest: it writes the daily record and files it.",
     "Nobody keeps this forest: no daily record is written, and nothing is filed.",
-    "When the MCP server is off, no agent gets anything from Solum from its next request on. When only HTTP is off, agents that start the MCP program of Solum themselves still can. The capture switches record nothing in this version."
   ]
 }
