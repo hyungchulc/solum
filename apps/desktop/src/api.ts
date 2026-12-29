@@ -5,7 +5,7 @@ import { packagedDaemonUnavailable } from './daemonConnection'
 import type {
   AgentServiceInfo, AttachmentMeta, ChannelAdapterInfo, ExclusionRules, ExecutionGateDecision,
   LiveDashboardSpec, MemoryAdapterStatus, MemoryProposal, MemorySearchHit, MemorySystemKind, MemoryTimelineEntry,
-  ModelProviderInfo, OneDbRecord, ExecutionGateRequest, RepriseImportState, RepriseMigrationReport,
+  Effort, ModelProviderInfo, OneDbRecord, ExecutionGateRequest, RepriseImportState, RepriseMigrationReport,
   SolumSettings, SettingsPatch, SettingsSection, SchedulerJob, SchedulerRunRecord
 } from '../../../packages/core/src/types'
 import type { CreateRecordInput, UpdateRecordInput, EvaluatedDashboard, SecurityAuditEntry } from '../../../packages/core/src/db/oneDb'
@@ -122,6 +122,8 @@ export interface UsageReport {
   calls: ModelCall[]
   /** What the program of each model last reported about its limits. */
   limits: ModelLimit[]
+  /** How Quota would go through the programs now. */
+  quota?: {model:string; reserve:number; why:SolumText}[]
 }
 
 export interface Bootstrap {
@@ -333,8 +335,8 @@ export const api = {
   security: (signal:AbortSignal) => request<Pick<Bootstrap,'audit'|'exclusionRules'>>('security','GET',undefined,signal),
   /** Without a model, solumd uses the default of the workspace as it is at that moment. */
   /** Without a conversation, solumd starts one. Otherwise its earlier messages go along. */
-  chat: (message:string,modelId:string|undefined,attachmentIds:string[],onDevice=false,conversationId?:string,/** The models that may search the web for it, and use the tools of the user. */ web?:string,tools?:string,/** The tools that were on when the user said so. */ toolsGrant?:string) =>
-    post<Reply|Waiting|Queued>('chat',{message,modelId,attachmentIds,onDevice,conversationId,web,tools,toolsGrant}),
+  chat: (message:string,modelId:string|undefined,attachmentIds:string[],onDevice=false,conversationId?:string,/** The models that may search the web for it, and use the tools of the user. */ web?:string,tools?:string,/** The tools that were on when the user said so. */ toolsGrant?:string,effort?:Effort) =>
+    post<Reply|Waiting|Queued>('chat',{message,modelId,attachmentIds,onDevice,conversationId,web,tools,toolsGrant,effort}),
   /** With `always`, the tool of this call needs no question from now on. `warned` says that the user has read what that means for one that acts. */
   decideCall: (call:string,approved:boolean,always?:{warned:boolean}) => post<Reply|Waiting>('chat/calls/'+id(call),{approved,...(always&&{always:true,...always})}),
   decideTurnCall: (call:string,approved:boolean,signal?:AbortSignal,always?:{warned:boolean}) => request<TurnReply|Waiting>('chat/calls/'+id(call),'POST',{approved,...(always&&{always:true,...always})},signal),

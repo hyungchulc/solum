@@ -87,7 +87,7 @@ export function MemoryView({data,refresh,page,openSearch}:ViewProps & {page?:{pa
           {memoryStatuses.map(({kind,rootDir,fileCount,pendingProposals,readOnly,unavailableDir,pluginDir})=>{
             const selected = kind===active, name = nameOf(kind)
             const Icon = kind==='memory-forest' ? Trees : isPlugin(kind) ? Plug : BookOpen
-            return <article key={kind} className={'card space-y-4 '+(selected?'border-accent/60':'')}>
+            return <article key={kind} className="card space-y-4 memory-system-card" data-active-memory={selected||undefined}>
               <div className="flex items-center gap-2 flex-wrap">
                 <Icon className="text-accent"/><h2>{name}</h2>{readOnly && <span className="chip">{t('Read only')}</span>}
                 {selected ? <span className="ml-auto"><StatusPill tone="success">{t('Active')}</StatusPill></span> :
