@@ -40,6 +40,7 @@ Command palette, in Korean and English:
 - **Live dashboards.** Ask in chat for a dashboard, and Solum builds widgets from live One DB queries.
 - **Rules.** Standing instructions for every model, for one model, or for a kind of message, with version history and a preview of what a model gets. Each answer can show which rules it used.
 - **Usage.** Tokens, reported cost and daily totals per model, budget and monthly per-model limits, and the log of routing decisions.
+- **What leaves your computer.** A list, under Usage, of every request to a model and every call of your tools: when, where to, what was in it by name, and how much. It can be filtered, exported and deleted. The exact words are kept only if you switch that on.
 
 ### One DB
 

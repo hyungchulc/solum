@@ -27,7 +27,7 @@ Home → Chats → Import chats. Choose the zip file that you got from the app, 
 
 - **What comes along:** titles, dates, and what you and the assistant wrote, in order. From a chat with branches, the one that the app showed last. From Claude also the text of attached files, where the export has it.
 - **What does not:** pictures, sounds and files (only their names), what tools did, what the model thought, and hidden messages. The preview says how many. Solum keeps no copy of the export, so keep the file if you want these later.
-- **Nothing twice.** A chat is known by its ID in the other app. When it has grown there, only the new messages are added. When it was changed there, or you went on with it here, it stays as it is here. All that the preview showed is written, or nothing.
+- **Nothing twice.** A chat is known by its ID in the other app. When it has grown there, only the new messages are added, and what is here already stays as it is. When something in it was changed there, also in the text of an attached file, or you went on with it here, the preview says so and the whole chat stays as it is here. All that the preview showed is written, or nothing.
 - **Old words are no wishes.** The messages are marked as imported. When you go on with such a chat, its end goes along to the model that you choose, marked as data. The requests that choose tools or search the web never get it, and a Memory Forest does not get it as something said to Solum.
 
 ## Export

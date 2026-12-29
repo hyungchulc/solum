@@ -6,6 +6,7 @@ import { accentColors, useTheme } from './theme'
 import { Disclosure, Mark, MetricWidget, SegmentedControl, StatusDot, errorMessage, memoryNames } from './components/ui'
 import { HomeView, type ChatIntent } from './components/HomeView'
 import { SearchView } from './components/SearchView'
+import { SentView } from './components/SentView'
 import { OneDbView } from './components/OneDbView'
 import { MemoryView } from './components/MemoryView'
 import { RulesView } from './components/RulesView'
@@ -49,6 +50,7 @@ const over = (panel: keyof typeof overlays) => window.matchMedia(overlays[panel]
 
 export default function App() {
   const {t,locale} = useI18n()
+  const [usageTab,setUsageTab] = useState<'usage'|'sent'>('usage')
   const [settingsTab,setSettingsTab] = useState<SettingsSection | undefined>(()=>settingsTabFromUrl())
   const loaded = useRef(false)
   const [page,setPage] = useState<Page>('Home')
@@ -397,7 +399,9 @@ export default function App() {
           {page==='Memory' && <MemoryView {...props} page={memoryPage}/>}
           <MeetingsView {...props} visible={page==='Meetings'} defaultModel={defaultModel} opened={meeting} open={setMeeting} start={recordMeeting}/>
           {View && <View {...props}/>}
-          {page==='Usage' && <Suspense fallback={<p role="status">{t('Loading usage…')}</p>}><UsageView {...props} openModelSettings={()=>setSettingsTab('models')}/></Suspense>}
+          {page==='Usage' && <><SegmentedControl label={t('Usage')} value={usageTab} onChange={setUsageTab} options={[{value:'usage',label:t('Usage')},{value:'sent',label:t('What leaves your computer')}]}/>
+            {usageTab==='sent' ? <SentView models={data.models} privacy={data.settings.privacy} openSettings={()=>setSettingsTab('privacy')}/>
+              : <Suspense fallback={<p role="status">{t('Loading usage…')}</p>}><UsageView {...props} openModelSettings={()=>setSettingsTab('models')}/></Suspense>}</>}
           </Fragment>
         </main>
         <aside id="workspace-inspector" className="inspector" hidden={!inspectorOpen} aria-label={t('Inspector')}>
@@ -414,7 +418,7 @@ export default function App() {
         </aside>
       </div>
     </div>
-    {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} initialTab={settingsTab} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh}/>}
+    {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} initialTab={settingsTab} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh} openSent={()=>{ setSettingsTab(undefined);setUsageTab('sent');showView('Usage') }}/>}
     {palette && <CommandPalette key={'palette '+data.workspaceKey} data={data} running={running} mode={palette} dark={theme.resolved==='dark'} actions={paletteActions} close={closePalette}/>}
     {capture>0 && <QuickCapture key={data.workspaceKey} workspace={data.workspaceKey} folder={data.workspaceDir} shortcut={data.settings.general.quickCaptureShortcut} asked={capture} close={closeCapture} onSaved={()=>void refresh()}
       onFailed={problem=>{

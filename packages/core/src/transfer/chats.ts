@@ -33,7 +33,7 @@ interface ReadChat {
   steps: number;
 }
 
-/** `add` has only grown since. `changed` was changed there or gone on with here, so it is left alone. */
+/** `add` has only grown since. `changed` has something else there now, also in what was attached, or was gone on with here, so it is left alone. */
 export type ChatAction = "create" | "add" | "same" | "changed";
 
 export interface PlannedChat {
@@ -254,10 +254,12 @@ function planChats(conversations: Conversations, chats: ReadChat[]): Plan[] {
     const known = conversations.imported(chat.from, chat.id);
     if (!known) return { chat, action: "create", here: 0 };
     const turns = conversations.turns(known.id), here = turns.filter(({ imported }) => imported), base = { chat, existing: known.id, here: here.length };
+    const begins = (now: string[], one: string[], whole: boolean) => (whole ? now.length === one.length : now.length >= one.length) && one.every((each, i) => each === now[i]);
     const isSame = (index: number, whole: boolean) => {
       const one = here[index]!, now = chat.turns[index];
-      // The last answer can have been missing or cut off when it was exported.
-      return !!now && one.message === now.message && (one.reply === now.reply || (!whole && now.reply.startsWith(one.reply)));
+      // The last answer can have been missing or cut off when it was exported. Then more can only have come behind what is here.
+      return !!now && one.message === now.message && (one.reply === now.reply || (!whole && now.reply.startsWith(one.reply)))
+        && begins(now.files, one.files.map(({ name }) => name), whole) && begins(now.context, one.context, whole);
     };
     const all = here.every((_, index) => isSame(index, true));
     if (all && here.length === chat.turns.length) return { ...base, action: "same" };
@@ -288,7 +290,7 @@ export async function importChats(db: OneDb, source: ImportSource, receipt: stri
   return db.transaction(() => {
     const plans = planChats(conversations, chats);
     if (receiptOf(db, plans) !== receipt) throw told(StaleImportError, "These chats, or what is here already, have changed since the preview. Nothing was imported. Look at the new preview first.");
-    for (const { chat, existing } of plans.filter(isWritten)) conversations.bring(existing ?? randomUUID(), { ...chat, isNew: existing === undefined });
+    for (const { chat, existing, here } of plans.filter(isWritten)) conversations.bring(existing ?? randomUUID(), { ...chat, here: existing === undefined ? undefined : here });
     return { created: plans.filter(({ action }) => action === "create").length, grown: plans.filter(({ action }) => action === "add").length };
   });
 }

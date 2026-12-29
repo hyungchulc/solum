@@ -85,6 +85,32 @@ it("brings nothing twice, adds what is new, and leaves a chat alone that went on
   expect((await previewChats(db, zipped({ "conversations-0.json": [gpt("z", whole, { update_time: 1_700_000_900 })], "conversations-1.json": [gpt("z", first)] }))).chats).toMatchObject([{ turns: 2 }]);
 });
 
+it("never writes over an attached text, and tells when it has changed there", async () => {
+  const file = (extracted_content: string, name = "notes.txt") => ({ attachments: [{ file_name: name, extracted_content }] });
+  const source = (...messages: object[]) => zipped({ "conversations.json": [claude("a", messages)] });
+  const more = [human("More"), answers("Sure")], whole = () => chats.turns(chats.list()[0]!.id);
+  await bring(source(human("Read", file("ORIGINAL")), answers("Done")));
+  const [before] = whole();
+  for (const changed of [file("REPLACED"), file("ORIGINAL", "other.txt"), {}]) {
+    const other = source(human("Read", changed), answers("Done"), ...more), preview = await previewChats(db, other);
+    expect(preview).toMatchObject({ counts: { create: 0, add: 0, same: 0, changed: 1 }, chats: [{ action: "changed", added: 0 }] });
+    expect(await importChats(db, other, preview.receipt)).toEqual({ created: 0, grown: 0 });
+    expect(whole()).toEqual([before]);
+  }
+  // It has only grown: what is here is not touched, whatever else the export says about it now.
+  expect(await bring(source(human("Read", { ...file("ORIGINAL"), created_at: "2020-01-01T00:00:00Z" }), answers("Done"), ...more))).toEqual({ created: 0, grown: 1 });
+  expect(whole()).toEqual([before, expect.objectContaining({ message: "More", reply: "Sure" })]);
+});
+
+it("takes what came behind the last answer, also a file", async () => {
+  await bring(zipped({ "conversations.json": [gpt("a", [said("user", ["Hi"], { metadata: {} })])] }));
+  const id = chats.list()[0]!.id, { createdAt } = chats.turns(id)[0]!;
+  const answered = [said("user", ["Hi"], { metadata: {} }), said("assistant", ["Look"], { metadata: { model_slug: "gpt-5", attachments: [{ name: "plan.pdf" }] } })];
+  expect(await bring(zipped({ "conversations.json": [gpt("a", answered)] }))).toEqual({ created: 0, grown: 1 });
+  expect(chats.turns(id)).toEqual([expect.objectContaining({ message: "Hi", reply: "Look", modelUsed: "ChatGPT (gpt-5)", files: [{ id: "", name: "plan.pdf" }], createdAt })]);
+  expect(await bring(zipped({ "conversations.json": [gpt("a", answered)] }))).toEqual({ created: 0, grown: 0 });
+});
+
 it("writes all that was shown or nothing", async () => {
   const source = zipped({ "conversations.json": [gpt("a", [said("user", ["Hi"])]), gpt("b", [said("user", ["Ho"])])] }), { receipt } = await previewChats(db, source);
   await expect(importChats(db, zipped({ "conversations.json": [gpt("a", [said("user", ["Hi"])])] }), receipt)).rejects.toThrow("have changed since the preview");

@@ -25,6 +25,7 @@ import type { HarnessVersion } from '../../../packages/core/src/models/harness'
 import type { MemoryPageOutline } from '../../../packages/core/src/memory/links'
 import type { MemoryBacklink, ResolvedMemoryLink } from '../../../packages/core/src/memory/pages'
 import type { McpGrants, McpServerInfo, McpToolMode, NewMcpServer } from '../../../packages/core/src/adapters/mcpServers'
+import type { SentEntry, SentFilter } from '../../../packages/core/src/models/sentLog'
 import type { ForestAgent, ForestAgentInfo, ForestAnswers, ForestPreview } from '../../../packages/core/src/memory/forestAgent'
 import type { ToolCall, ToolStep } from '../../../packages/core/src/models/chatTools'
 import type { Conversation, ConversationTurn } from '../../../packages/core/src/db/conversations'
@@ -45,11 +46,11 @@ import type { McpServerCheck } from '../../../packages/core/src/adapters/mcpClie
 import type { SolumText } from '../../../packages/core/src/texts'
 
 export type * from '../../../packages/core/src/types'
+export type { Conversation, ConversationTurn, McpServerInfo, NewMcpServer, SentEntry, SentFilter, ToolCall, ToolStep }
 export type { ForestAnswers, ForestPreview }
 export type ForestReport = Awaited<ReturnType<ForestAgent['doctor']>>
 /** `version` is null while the forest program is not installed. */
 export interface ForestStatus {version:string|null; agent?:ForestAgentInfo; waiting?:number; problem?:{error:string; text?:SolumText}}
-export type { Conversation, ConversationTurn, McpServerInfo, NewMcpServer, ToolCall, ToolStep }
 export type { ChannelChat, ChannelLogin, CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
 export type { BackupSummary, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus }
 export type { RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
@@ -135,6 +136,8 @@ export interface RecentMemory {
 /** What is imported, exactly as the preview was made for it. */
 export interface ChatsToImport { workspace:string; source:ImportSource }
 export interface NotesToImport { workspace:string; source:ImportSource; options:ImportOptions }
+
+const sentQuery = ({left,...filter}:SentFilter,more:Record<string,string>|false) => new URLSearchParams({...filter,...(left&&{left:'true'}),...more})
 
 export const endpoint = 'http://127.0.0.1:47821'
 const base = '__TAURI_INTERNALS__' in window && location.port !== '1420' ? endpoint : ''
@@ -235,6 +238,10 @@ export const api = {
   notices: () => request<NoticeList>('notices'),
   seeNotices: (ids:string[]) => post<NoticeList>('notices/seen',{ids}),
   usage: (signal?: AbortSignal) => request<UsageReport>('usage', 'GET', undefined, signal),
+  sent: (filter:SentFilter,before?:number) => request<{entries:SentEntry[];next?:number;names:string[]}>('sent?'+sentQuery(filter,before!==undefined&&{before:String(before)})),
+  sentText: (entry:string) => request<{text:Record<string,unknown>|null}>('sent/'+id(entry)+'/text'),
+  exportSent: (format:'json'|'csv',filter:SentFilter) => request<{content:string}>('sent/export?'+sentQuery(filter,{format})),
+  deleteSent: () => request<{removed:number}>('sent','DELETE'),
   signIn: (model: string) => request<SignInCheck>('models/'+id(model)+'/sign-in','GET',undefined,undefined,ASKED),
   checkMcp: (endpoint: string) => post<{check: McpServerCheck}>('agents/check', {endpoint}),
   updateSettings: (patch: SettingsPatch) => request<{settings: SolumSettings}>('settings', 'PATCH', patch),

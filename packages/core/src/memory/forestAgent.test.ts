@@ -137,7 +137,7 @@ describe("chats", () => {
   });
 
   it("never takes what was said in another app as said to Solum, also not when the chat is marked or goes on here", async () => {
-    chats.bring("old", { from: "chatgpt", id: "x", title: "Old", createdAt: "2024-01-01T00:00:00.000Z", updatedAt: "2024-01-01T00:00:00.000Z", isNew: true, turns: [{ message: "OLD", reply: "OLD", modelUsed: "ChatGPT", context: [], files: [], createdAt: "2024-01-01T00:00:00.000Z" }] });
+    chats.bring("old", { from: "chatgpt", id: "x", title: "Old", createdAt: "2024-01-01T00:00:00.000Z", updatedAt: "2024-01-01T00:00:00.000Z", turns: [{ message: "OLD", reply: "OLD", modelUsed: "ChatGPT", context: [], files: [], createdAt: "2024-01-01T00:00:00.000Z" }] });
     await setUp({ conversations: "asked", earlier: true }); chats.update("old", { forest: true });
     expect(agent.waiting()).toBe(0);
     say("here", { chat: "old" }); await agent.bring();

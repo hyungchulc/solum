@@ -121,22 +121,30 @@ export class Conversations {
     return row ? toConversation(row) : null;
   }
 
-  /** Writes an imported chat as it is there, with its own times. What was imported of it before is replaced. */
-  bring(id: string, { from, id: theirs, title, createdAt, updatedAt, turns, isNew }: {
-    from: ChatOrigin; id: string; title: string; createdAt: string; updatedAt: string; isNew: boolean;
+  /**
+   * Writes an imported chat as it is there, with its own times. `here` is how many turns of it came before. They stay as they are,
+   * apart from the last one, which takes what came behind it since.
+   */
+  bring(id: string, { from, id: theirs, title, createdAt, updatedAt, turns, here }: {
+    from: ChatOrigin; id: string; title: string; createdAt: string; updatedAt: string; here?: number;
     turns: (Pick<ConversationTurn, "message" | "reply" | "modelUsed" | "context" | "createdAt"> & { files: string[] })[];
   }): void {
-    if (isNew) {
+    if (here === undefined) {
       this.db.sqlite.prepare("INSERT INTO conversations (id, title, on_device, created_at, updated_at, imported_from, imported_id) VALUES (?, ?, 0, ?, ?, ?, ?)")
         .run(id, cut(title, TITLE_LENGTH), createdAt, updatedAt, from, theirs);
     } else {
       this.db.sqlite.prepare("UPDATE conversations SET updated_at = ? WHERE id = ?").run(updatedAt, id);
-      this.db.sqlite.prepare("DELETE FROM conversation_turns WHERE conversation_id = ? AND imported = 1").run(id);
+    }
+    const names = (files: string[]) => JSON.stringify(files.map((name) => ({ id: "", name })));
+    if (here) {
+      const { reply, modelUsed, context, files } = turns[here - 1]!;
+      this.db.sqlite.prepare(`UPDATE conversation_turns SET model_used = CASE WHEN reply = ?1 THEN model_used ELSE ?2 END, reply = ?1, context = ?3, files = ?4
+        WHERE id = (SELECT max(id) FROM conversation_turns WHERE conversation_id = ?5 AND imported = 1)`).run(reply, modelUsed, JSON.stringify(context), names(files), id);
     }
     const add = this.db.sqlite.prepare(`INSERT INTO conversation_turns (conversation_id, message, reply, model_used, on_device, context, files, created_at, imported)
       VALUES (?, ?, ?, ?, 0, ?, ?, ?, 1)`);
-    for (const { message, reply, modelUsed, context, files, createdAt: at } of turns) {
-      add.run(id, message, reply, modelUsed, JSON.stringify(context), JSON.stringify(files.map((name) => ({ id: "", name }))), at);
+    for (const { message, reply, modelUsed, context, files, createdAt: at } of turns.slice(here ?? 0)) {
+      add.run(id, message, reply, modelUsed, JSON.stringify(context), names(files), at);
     }
   }
 
