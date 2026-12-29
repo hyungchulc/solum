@@ -9,7 +9,7 @@
 // get the control copy. See functions/_lib/ab.config.ts.
 
 import { AB_COOKIE, AB_COOKIE_MAX_AGE, HERO_EXPERIMENT, type AbLocale } from "./_lib/ab.config";
-import { assign, cookieValue, slotHtml, variantCopy, EXPOSURE_UPSERT } from "./_lib/ab";
+import { assign, cookieValue, pageAttributes, slotHtml, variantCopy, EXPOSURE_UPSERT } from "./_lib/ab";
 
 const COOKIE = "solum_lang";
 
@@ -55,9 +55,9 @@ class SlotSwap {
 }
 
 class AttrSet {
-  constructor(private name: string, private value: string) {}
+  constructor(private attrs: Record<string, string>) {}
   element(el: Element) {
-    el.setAttribute(this.name, this.value);
+    for (const [name, value] of Object.entries(this.attrs)) el.setAttribute(name, value);
   }
 }
 
@@ -74,7 +74,9 @@ async function withExperiment(context: EventContext<MwEnv, string, Record<string
   if (!type.includes("text/html")) return response;
 
   const copy = variantCopy(exp, a.variant, locale);
-  let rewriter = new HTMLRewriter().on("html", new AttrSet("data-ab", `${exp.id}.${a.variant}`));
+  // data-ab says which variant was shown; data-ab-preview marks a ?v= preview,
+  // which the waitlist form reports back so a preview sign-up is not attributed.
+  let rewriter = new HTMLRewriter().on("html", new AttrSet(pageAttributes(exp, a)));
   for (const [slot, value] of Object.entries(copy)) {
     rewriter = rewriter.on(`[data-ab="${slot.replace(/"/g, "")}"]`, new SlotSwap(slotHtml(value)));
   }

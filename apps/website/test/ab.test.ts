@@ -2,7 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { HERO_EXPERIMENT } from "../functions/_lib/ab.config";
-import { assign, drawVariant, isCrawler, overrideVariant, slotHtml, statsSql, storedVariant } from "../functions/_lib/ab";
+import { assign, drawVariant, isCrawler, overrideVariant, pageAttributes, slotHtml, statsSql, storedVariant } from "../functions/_lib/ab";
 
 const url = (q = "") => new URL("https://solum.sh/ko/" + q);
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 Safari/605.1.15";
@@ -50,6 +50,13 @@ describe("query override", () => {
     const a = assign(HERO_EXPERIMENT, { url: url("?v=b"), cookie: "solum_ab=hero.a", userAgent: UA });
     expect(a).toEqual({ variant: "b", fresh: false, preview: true, setCookie: false });
     expect(overrideVariant(url("?v=A"), HERO_EXPERIMENT)).toBe("a");
+  });
+
+  it("marks preview visits in the page attributes, including a same-variant preview", () => {
+    const same = assign(HERO_EXPERIMENT, { url: url("?v=a"), cookie: "solum_ab=hero.a", userAgent: UA });
+    expect(pageAttributes(HERO_EXPERIMENT, same)).toEqual({ "data-ab": "hero.a", "data-ab-preview": "1" });
+    const organic = assign(HERO_EXPERIMENT, { url: url(), cookie: "solum_ab=hero.a", userAgent: UA });
+    expect(pageAttributes(HERO_EXPERIMENT, organic)).toEqual({ "data-ab": "hero.a", "data-ab-preview": "0" });
   });
 
   it("ignores unknown override values", () => {

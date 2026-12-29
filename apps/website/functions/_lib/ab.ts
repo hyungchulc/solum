@@ -91,6 +91,14 @@ export function assign(
   return { variant: drawVariant(exp, random), fresh: true, preview: false, setCookie: true };
 }
 
+/** Attributes the middleware puts on <html> so the page and forms know what was shown. */
+export function pageAttributes(exp: AbExperiment, assignment: Assignment): Record<string, string> {
+  return {
+    "data-ab": `${exp.id}.${assignment.variant}`,
+    "data-ab-preview": assignment.preview ? "1" : "0",
+  };
+}
+
 export function variantCopy(exp: AbExperiment, variant: string, locale: AbLocale): Record<string, SlotValue> {
   return exp.variants.find((v) => v.id === variant)?.copy[locale] ?? {};
 }

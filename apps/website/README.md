@@ -103,7 +103,7 @@ These steps create accounts and buy a domain, so they are yours to do or approve
      pnpm exec wrangler pages secret put RATE_LIMIT_SALT --project-name solum-website   # any long random string
      ```
 
-     Optionally set the plain variable `TURNSTILE_HOSTNAMES` to the domain, for example `example.com,www.example.com`, so tokens made for another hostname are refused.
+     Optionally set the plain variable `TURNSTILE_HOSTNAMES` to the domain, for example `example.com,www.example.com`, so tokens made for another hostname are refused. When it is not set, the hostname in Cloudflare's reply must match the host of the request; a reply without a matching hostname is refused.
 
    Deploy once more after setting secrets, so the functions pick them up.
 
@@ -162,7 +162,7 @@ How it works:
 - On `/` and `/ko/`, `functions/_middleware.ts` assigns a variant by weight on the first visit and stores only `hero.<variant>` in the first-party `solum_ab` cookie (HttpOnly, SameSite=Lax, 180 days). Later visits read it back, so a visitor keeps the same variant. No visitor id, IP or third-party script is used.
 - The variant copy is swapped into the HTML on the server, so there is no flicker. Home pages are sent with `Cache-Control: private, no-cache` so one visitor's variant is not reused for another.
 - Crawlers and link-preview bots always get the control copy. Title, description, Open Graph tags and the canonical URL are never changed.
-- `?v=b` (or `?v=a`) previews a variant. A preview is not stored and not counted.
+- `?v=b` (or `?v=a`) previews a variant. A preview is not stored, not counted as an exposure, and a sign-up made from a preview page is not attributed to any variant (the page marks the preview and the form reports it).
 - One exposure is counted per new assignment, aggregated per experiment, variant, locale and day in `ab_exposures`. A waitlist sign-up stores the variant from the visitor's cookie in `waitlist.ab_variant`.
 - Apply `migrations/0003_ab_tests.sql` before deploying (`pnpm db:migrate:remote`).
 

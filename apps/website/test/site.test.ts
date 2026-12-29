@@ -32,8 +32,13 @@ function flush() {
   return new Promise((resolve) => setTimeout(resolve, 10));
 }
 
-function boot(onAppend: (script: Record<string, unknown>) => void, fetchMock: ReturnType<typeof vi.fn>) {
-  const root = makeElement({ lang: "en", "data-ab": "hero.b" });
+function boot(
+  onAppend: (script: Record<string, unknown>) => void,
+  fetchMock: ReturnType<typeof vi.fn>,
+  setup?: (sandbox: Record<string, unknown>) => void,
+  rootAttrs: Record<string, string> = {},
+) {
+  const root = makeElement({ lang: "en", "data-ab": "hero.b", "data-ab-preview": "0", ...rootAttrs });
   const status = makeElement();
   const holder = makeElement();
   const button = { disabled: false, textContent: "Save my spot" };
@@ -115,6 +120,7 @@ function boot(onAppend: (script: Record<string, unknown>) => void, fetchMock: Re
   };
   sandbox.window = sandbox;
   vm.createContext(sandbox);
+  if (setup) setup(sandbox);
   vm.runInContext(source, sandbox);
   return { sandbox, status, button, form, listeners, holder };
 }
@@ -186,5 +192,102 @@ describe("site.js Turnstile load failure", () => {
     expect(status.textContent).toBe("Joined");
     expect(button.disabled).toBe(false);
     expect(button.textContent).toBe("Save my spot");
+  });
+
+  it("does not hang on Sending when render returns undefined: resets the button and shows the retry state", async () => {
+    const fetchMock = vi.fn();
+    const render = vi.fn(() => undefined as unknown as string);
+    const reset = vi.fn();
+    const { status, button, listeners, sandbox } = boot(
+      () => {},
+      fetchMock,
+      (sb) => {
+        sb.turnstile = { render, reset };
+      },
+    );
+    await flush(); // pre-render settles without a token
+
+    listeners.submit({ preventDefault() {} });
+    await flush();
+
+    expect(fetchMock).not.toHaveBeenCalled(); // no request with an empty token
+    expect(status.textContent).toBe("Verify failed");
+    expect(status.getAttribute("data-kind")).toBe("error");
+    expect(button.disabled).toBe(false);
+    expect(button.textContent).toBe("Save my spot");
+
+    // Turnstile works again on the next try: the form recovers and submits.
+    (sandbox.turnstile as { render: unknown }).render = vi.fn((_holder: unknown, options: { callback: (token: string) => void }) => {
+      options.callback("token-after-retry");
+      return "widget-2";
+    });
+    fetchMock.mockImplementation(
+      async () => new Response(JSON.stringify({ ok: true, status: "joined" }), { status: 200, headers: { "content-type": "application/json" } }),
+    );
+    listeners.submit({ preventDefault() {} });
+    await flush();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const call = fetchMock.mock.calls[0] as unknown[];
+    const payload = JSON.parse((call[1] as { body: string }).body) as Record<string, unknown>;
+    expect(payload.turnstileToken).toBe("token-after-retry");
+    expect(payload.abPreview).toBe(false);
+    expect(status.textContent).toBe("Joined");
+    expect(button.disabled).toBe(false);
+  });
+
+  it("sends abPreview true when the page was a ?v= preview", async () => {
+    const fetchMock = vi.fn(
+      async () => new Response(JSON.stringify({ ok: true, status: "joined" }), { status: 200, headers: { "content-type": "application/json" } }),
+    );
+    let ref: Record<string, unknown> | null = null;
+    const { listeners } = boot(
+      (script) => {
+        if (!ref) return;
+        ref.turnstile = {
+          render: (_h: unknown, options: { callback: (t: string) => void }) => {
+            options.callback("token-preview");
+            return "widget-p";
+          },
+          reset: vi.fn(),
+        };
+        (ref.__solumTurnstileReady as () => void)();
+      },
+      fetchMock,
+      (sb) => {
+        ref = sb;
+      },
+      { "data-ab-preview": "1" },
+    );
+    await flush();
+    listeners.submit({ preventDefault() {} });
+    await flush();
+    const payload = JSON.parse((fetchMock.mock.calls[0][1] as { body: string }).body) as Record<string, unknown>;
+    expect(payload.abPreview).toBe(true);
+    expect(payload.abShown).toBe("hero.b");
+  });
+
+  it("settles with the verify error when the widget never calls back", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchMock = vi.fn();
+      const render = vi.fn(() => "widget-silent");
+      const { status, button, listeners } = boot(
+        () => {},
+        fetchMock,
+        (sb) => {
+          sb.turnstile = { render, reset: vi.fn() };
+        },
+      );
+      await vi.advanceTimersByTimeAsync(1);
+      listeners.submit({ preventDefault() {} });
+      await vi.advanceTimersByTimeAsync(31000); // pre-render bound
+      await vi.advanceTimersByTimeAsync(31000); // token retry bound
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(status.textContent).toBe("Verify failed");
+      expect(button.disabled).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

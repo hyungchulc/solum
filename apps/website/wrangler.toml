@@ -19,5 +19,6 @@ migrations_dir = "migrations"
 #   TURNSTILE_SECRET      secret   Turnstile widget secret key (required)
 #   RATE_LIMIT_SALT       secret   random string used to hash visitor IPs for rate limiting (recommended)
 #   TURNSTILE_HOSTNAMES   plain    optional, comma-separated hostnames allowed in Turnstile responses,
-#                                  e.g. "example.com,www.example.com"
+#                                  e.g. "example.com,www.example.com". When unset, the reply
+#                                  hostname must match the host of the request.
 # For local development put them in .dev.vars (git-ignored). See .dev.vars.example.

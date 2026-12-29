@@ -95,41 +95,61 @@
       status.setAttribute("data-kind", kindOf || "");
     }
 
-    function token() {
-      if (!siteKey) return Promise.resolve("");
-      return loadTurnstile().then(function () {
-        return new Promise(function (resolve) {
-          if (widgetId !== null) { try { window.turnstile.reset(widgetId); } catch (e) {} }
-          var dark = root.getAttribute("data-theme") === "dark" || (!root.getAttribute("data-theme") && matchMedia("(prefers-color-scheme: dark)").matches);
-          widgetId = window.turnstile.render(holder, {
+    // Draws the widget and settles with a token or "". It always settles: an
+    // undefined widget id, a missing render(), a callback error, Turnstile's
+    // timeout, or our own bound all resolve "" instead of waiting forever.
+    function renderWidget() {
+      return new Promise(function (resolve) {
+        var settled = false;
+        var timer = setTimeout(function () { finish(""); }, 30000);
+        function finish(t) {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(t || "");
+        }
+        if (!window.turnstile || typeof window.turnstile.render !== "function") {
+          widgetId = null;
+          finish("");
+          return;
+        }
+        var dark = root.getAttribute("data-theme") === "dark" || (!root.getAttribute("data-theme") && matchMedia("(prefers-color-scheme: dark)").matches);
+        var id;
+        try {
+          id = window.turnstile.render(holder, {
             sitekey: siteKey,
             action: kind,
             theme: dark ? "dark" : "light",
             appearance: "interaction-only",
-            callback: function (t) { resolve(t); },
-            "error-callback": function () { resolve(""); },
-            "timeout-callback": function () { resolve(""); }
+            callback: function (t) { finish(t); },
+            "error-callback": function () { finish(""); },
+            "timeout-callback": function () { finish(""); }
           });
-          if (widgetId === undefined) resolve("");
-        });
+        } catch (e) {
+          widgetId = null;
+          finish("");
+          return;
+        }
+        if (id === undefined || id === null) {
+          widgetId = null;
+          finish("");
+          return;
+        }
+        widgetId = id;
+      });
+    }
+
+    function token() {
+      if (!siteKey) return Promise.resolve("");
+      return loadTurnstile().then(function () {
+        if (widgetId !== null) { try { window.turnstile.reset(widgetId); } catch (e) {} }
+        return renderWidget();
       });
     }
 
     var early = null;
     if (siteKey && holder) {
-      early = loadTurnstile().then(function () {
-        return new Promise(function (resolve) {
-          var dark = root.getAttribute("data-theme") === "dark" || (!root.getAttribute("data-theme") && matchMedia("(prefers-color-scheme: dark)").matches);
-          widgetId = window.turnstile.render(holder, {
-            sitekey: siteKey,
-            action: kind,
-            theme: dark ? "dark" : "light",
-            appearance: "interaction-only",
-            callback: function (t) { resolve(t); },
-            "error-callback": function () { resolve(""); }
-          });
-        });
-      }).catch(function () { early = null; return ""; });
+      early = loadTurnstile().then(function () { return renderWidget(); }).catch(function () { early = null; return ""; });
     }
 
     form.addEventListener("submit", function (ev) {
@@ -143,6 +163,7 @@
       if (kind === "waitlist") {
         payload.platforms = data.getAll("platforms").filter(function (v) { return typeof v === "string"; });
         payload.abShown = root.getAttribute("data-ab") || "";
+        payload.abPreview = root.getAttribute("data-ab-preview") === "1";
       }
       payload.locale = document.documentElement.lang === "ko" ? "ko" : "en";
       payload.referrer = document.referrer || "";
@@ -163,6 +184,11 @@
       var getToken = early ? early.then(function (t) { if (t) { early = null; return t; } return token(); }) : token();
       getToken
         .then(function (t) {
+          if (siteKey && !t) {
+            var err = new Error("turnstile did not return a token");
+            err.solumTurnstile = true;
+            throw err;
+          }
           payload.turnstileToken = t;
           return fetch(form.action, {
             method: "POST",

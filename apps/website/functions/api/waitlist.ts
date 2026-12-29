@@ -42,10 +42,14 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
   // The variant comes from the visitor's own assignment cookie, never from the form body.
   const stored = storedVariant(request.headers.get("cookie"), HERO_EXPERIMENT);
-  // A ?v= preview can show a variant other than the stored one. The page reports
-  // what it displayed; attribute only when it matches the stored assignment.
+  // A ?v= preview is not an organic conversion, even when it shows the same
+  // variant as the stored cookie; the page marks it and we store no variant.
+  const preview = body.abPreview === true || body.abPreview === "1" || body.abPreview === "true";
+  // Otherwise the page reports what it displayed; attribute only when it matches
+  // the stored assignment.
   const shown = str(body.abShown, 80);
-  const abVariant = stored !== null && (shown === "" || shown === `${HERO_EXPERIMENT.id}.${stored}`) ? stored : null;
+  const abVariant =
+    !preview && stored !== null && (shown === "" || shown === `${HERO_EXPERIMENT.id}.${stored}`) ? stored : null;
 
   const result = await env.DB.prepare(
     `INSERT INTO waitlist (email, locale, referrer, source, country, platforms, ab_experiment, ab_variant) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)

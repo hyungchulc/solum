@@ -184,9 +184,29 @@ describe("Turnstile siteverify claims", () => {
     expect(await verifyTurnstile({ ...ENV_BASE } as never, request(), "token", "contact")).toBe("failed");
   });
 
-  it("checks the action but not hostname when no hostnames are configured", async () => {
+  it("accepts only the JSON boolean true for success, not a truthy string or number", async () => {
+    for (const success of ["false", "true", 1, "1", {}, null]) {
+      stubSiteverify({ success, action: "contact", hostname: "solum.sh" });
+      expect(await verifyTurnstile({ ...ENV_BASE } as never, request(), "token", "contact")).toBe("failed");
+    }
+  });
+
+  it("matches hostname against the request host when TURNSTILE_HOSTNAMES is unset", async () => {
+    const env = { TURNSTILE_SECRET: "secret" } as never;
+    stubSiteverify({ success: true, action: "contact", hostname: "solum.sh" });
+    expect(await verifyTurnstile(env, request(), "token", "contact")).toBe("ok");
+
+    stubSiteverify({ success: true, action: "contact", hostname: "evil.example" });
+    expect(await verifyTurnstile(env, request(), "token", "contact")).toBe("failed");
+
     stubSiteverify({ success: true, action: "contact" });
-    expect(await verifyTurnstile({ TURNSTILE_SECRET: "secret" } as never, request(), "token", "contact")).toBe("ok");
+    expect(await verifyTurnstile(env, request(), "token", "contact")).toBe("failed");
+  });
+
+  it("fails closed when the hostname is unset and the request host cannot be derived", async () => {
+    stubSiteverify({ success: true, action: "contact", hostname: "solum.sh" });
+    const noHost = { url: "not a url", headers: new Headers() } as unknown as Request;
+    expect(await verifyTurnstile({ TURNSTILE_SECRET: "secret" } as never, noHost, "token", "contact")).toBe("failed");
   });
 });
 
@@ -238,13 +258,14 @@ describe("company form team size", () => {
 });
 
 describe("waitlist variant attribution", () => {
-  const post = async (cookie: string | null, abShown: string | undefined) => {
+  const post = async (cookie: string | null, abShown: string | undefined, abPreview?: boolean) => {
     const { db, inserts } = mockDb();
     stubSiteverify({ success: true, action: "waitlist", hostname: "solum.sh" });
     const headers: Record<string, string> = { "content-type": "application/json", origin: "https://solum.sh" };
     if (cookie) headers.cookie = cookie;
     const payload: Record<string, unknown> = { email: "new@example.com", platforms: ["macos"], turnstileToken: "token" };
     if (abShown !== undefined) payload.abShown = abShown;
+    if (abPreview !== undefined) payload.abPreview = abPreview;
     const request = new Request("https://solum.sh/api/waitlist", { method: "POST", headers, body: JSON.stringify(payload) });
     const response = await waitlistPost({ request, env: { DB: db, ...ENV_BASE } } as never);
     expect(response.status).toBe(200);
@@ -268,9 +289,73 @@ describe("waitlist variant attribution", () => {
   it("falls back to the stored assignment when the client sends no shown variant", async () => {
     expect(await post("solum_ab=hero.b", undefined)).toEqual({ experiment: "hero", variant: "b" });
   });
+
+  it("does not attribute a preview even when it shows the same variant as the cookie", async () => {
+    expect(await post("solum_ab=hero.a", "hero.a", true)).toEqual({ experiment: null, variant: null });
+  });
+
+  it("still attributes an organic sign-up that reports preview false", async () => {
+    expect(await post("solum_ab=hero.a", "hero.a", false)).toEqual({ experiment: "hero", variant: "a" });
+  });
 });
 
+class FakeHTMLRewriter {
+  static last: FakeHTMLRewriter | null = null;
+  handlers: { selector: string; handler: { element(el: Record<string, unknown>): void } }[] = [];
+  htmlAttrs: Record<string, string> = {};
+  constructor() {
+    FakeHTMLRewriter.last = this;
+  }
+  on(selector: string, handler: { element(el: Record<string, unknown>): void }) {
+    this.handlers.push({ selector, handler });
+    return this;
+  }
+  transform(response: Response) {
+    const el = {
+      setAttribute: (name: string, value: string) => {
+        this.htmlAttrs[name] = value;
+      },
+      setInnerContent: () => {},
+    };
+    for (const h of this.handlers) if (h.selector === "html") h.handler.element(el);
+    return response;
+  }
+}
+
 describe("A/B middleware", () => {
+  const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/605.1.15 Safari/605.1.15";
+  const page = async (url: string, cookie?: string) => {
+    const { db, statements } = mockDb();
+    const next = vi.fn(async () => new Response("<html></html>", { status: 200, headers: { "content-type": "text/html" } }));
+    const headers: Record<string, string> = { "accept-language": "en", "user-agent": UA };
+    if (cookie) headers.cookie = cookie;
+    const request = new Request(url, { method: "GET", headers });
+    const context = { request, env: { DB: db }, next, waitUntil: vi.fn() } as never;
+    vi.stubGlobal("HTMLRewriter", FakeHTMLRewriter);
+    const response = await middleware(context);
+    return { response, statements, attrs: FakeHTMLRewriter.last?.htmlAttrs ?? {} };
+  };
+
+  it("marks a same-variant ?v= preview in the page attributes without counting or storing it", async () => {
+    const { response, statements, attrs } = await page("https://solum.sh/?v=a", "solum_ab=hero.a");
+    expect(attrs).toEqual({ "data-ab": "hero.a", "data-ab-preview": "1" });
+    expect(response.headers.get("set-cookie")).toBeNull();
+    expect(statements).toHaveLength(0);
+  });
+
+  it("marks an organic visit with preview 0 and counts a new assignment", async () => {
+    const { response, statements, attrs } = await page("https://solum.sh/", "solum_ab=hero.b");
+    expect(attrs).toEqual({ "data-ab": "hero.b", "data-ab-preview": "0" });
+    expect(response.headers.get("set-cookie")).toBeNull();
+    expect(statements).toHaveLength(0);
+
+    const fresh = await page("https://solum.sh/");
+    expect(fresh.attrs["data-ab-preview"]).toBe("0");
+    expect(fresh.attrs["data-ab"]).toMatch(/^hero\.[ab]$/);
+    expect(fresh.response.headers.get("set-cookie")).toContain("solum_ab=hero.");
+    expect(fresh.statements.some((s) => s.sql.includes("INSERT INTO ab_exposures"))).toBe(true);
+  });
+
   it("does not assign a variant, set the cookie, or count an exposure on HEAD", async () => {
     const { db, statements } = mockDb();
     const next = vi.fn(async () => new Response("<html></html>", { status: 200, headers: { "content-type": "text/html" } }));

@@ -260,16 +260,28 @@ export async function verifyTurnstile(
   } catch {
     return "failed";
   }
-  if (!result || typeof result !== "object" || !result.success) return "failed";
+  // siteverify sends a JSON boolean. A string such as "false" is truthy in
+  // JavaScript, so only the literal true is accepted.
+  if (!result || typeof result !== "object" || result.success !== true) return "failed";
   // A real widget echoes the action we set; a reply without it proves nothing.
   if (typeof result.action !== "string" || result.action !== expectedAction) return "failed";
-  const allowed = (env.TURNSTILE_HOSTNAMES || "")
+  // The hostname is always checked: the configured allowlist when set, and
+  // otherwise the host this request was served on. No usable host means fail.
+  let allowed = (env.TURNSTILE_HOSTNAMES || "")
     .split(",")
     .map((h) => h.trim().toLowerCase())
     .filter(Boolean);
-  if (allowed.length) {
-    if (typeof result.hostname !== "string" || !allowed.includes(result.hostname.toLowerCase())) return "failed";
+  if (allowed.length === 0) {
+    let host = "";
+    try {
+      host = new URL(request.url).hostname.toLowerCase();
+    } catch {
+      host = "";
+    }
+    if (!host) return "failed";
+    allowed = [host];
   }
+  if (typeof result.hostname !== "string" || !allowed.includes(result.hostname.trim().toLowerCase())) return "failed";
   return "ok";
 }
 
