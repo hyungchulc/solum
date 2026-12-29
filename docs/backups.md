@@ -95,7 +95,7 @@ Some things are changed on purpose:
 
 - **Messengers are off.** The backup would otherwise answer everything that arrived since it was made. Turning one on starts at the newest message. On another computer, connect it again, because its password is not in the backup.
 - **MCP servers are off.** A tool that you had allowed to go without a question asks again once its server is on.
-- **Rules about what may be done** that allow something are gone, and Solum asks again. Refusals stay, those of the backup and those of now. See [permissions](permissions.md).
+- **Rules about what may be done** that allow something are gone, and Solum asks again. Refusals stay, those of the backup and those of now. What an agent over MCP wanted to change then is gone. See [permissions](permissions.md).
 - **What you have switched off here stays off**, also when the backup has it on: access for agents, HTTP for them, capture, the strict gate, and a default model or Auto.
 - **When the earlier database is missing or too damaged to read, an old backup is not current consent.** Records and history are restored, but access for agents, capture, scheduled and automatic work, external model routing, Home web access and automatic Task proposals, telemetry and automatic deletion remain off or local-only until the owner chooses again. The restore receipt records `consentReset: true`; no unknown prior exclusion list or revocation is claimed recovered.
 - **Chat messages that wait for a connection** are not sent. They stay in their chats, and you can take them back and send them again.

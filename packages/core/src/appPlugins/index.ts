@@ -1,0 +1,5 @@
+// What appPlugins of @solum/core offers, one folder to one file so two domains do not touch the same export list.
+export { appPluginPermission, AppPlugins, StaleAppPluginError, type AppPluginInfo, type AppPluginNote, type AppPluginPreview } from "./appPlugins.js";
+export { AppPluginError } from "./process.js";
+export * from "./sdk.js";
+

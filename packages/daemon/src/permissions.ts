@@ -49,7 +49,7 @@ function agents({ db, mcpEndpointUrl }: SolumContext): Found[] {
   if (!connections.mcpServerEnabled) return [];
   return [
     { id: "agents", kind: "agents", name: "", level: "on", tracked: true },
-    ...(privacy.gateStrictness === "strict" ? [] : [{ id: "agents-write", kind: "agents-write", name: "", level: "on", tracked: true } as const]),
+    ...(privacy.gateStrictness === "strict" ? [] : [{ id: "agents-write", kind: "agents-write", name: "", level: "ask", tracked: true } as const]),
     ...(connections.mcpHttpEnabled ? [{ id: "agents-http", kind: "agents-http", name: "", level: "on", place: mcpEndpointUrl, tracked: true } as const] : []),
   ];
 }
@@ -164,7 +164,7 @@ export function listPermissions(ctx: SolumContext): PermissionList {
 /** With the name of a server that is still there, because its id says nothing to anybody. */
 export function permissionLog({ db }: SolumContext, page: { before?: number; limit?: number }): { entries: PermissionLogEntry[]; next?: number } {
   const { entries, ...rest } = new PermissionStore(db).history(page), servers = new Map(new McpServers(db).list().map(({ id, name }) => [`mcp_server:${id}`, name]));
-  return { entries: entries.map((entry) => ({ ...entry, name: servers.get(entry.subject) ?? entry.name })), ...rest };
+  return { entries: entries.map((entry) => ({ ...entry, name: servers.get(entry.subject) ?? (entry.capability === "change_solum" ? entry.name.replace(/^mcp_\w+:/, "") : entry.name) })), ...rest };
 }
 
 async function leaveMemory(ctx: SolumContext, item: Found): Promise<void> {

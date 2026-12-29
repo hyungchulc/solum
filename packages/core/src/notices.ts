@@ -3,6 +3,7 @@ import type { OneDb } from "./db/oneDb.js";
 import type { MemoryHub } from "./memory/memoryHub.js";
 import { LimitLog, type LimitReading } from "./models/limits.js";
 import { budgetStatus } from "./models/usage.js";
+import { AgentAsks } from "./security/agentAsks.js";
 import { getSettings } from "./settings/settings.js";
 import type { MemorySystemKind, SchedulerJob, SchedulerRunRecord } from "./types.js";
 
@@ -21,6 +22,7 @@ export type Notice = {
   | {kind:"meeting_summary"; recordId:string; title:string}
   | { kind: "job_failed"; job: Pick<SchedulerJob, "id" | "type" | "name">; summary: string }
   | { kind: "eval_low"; job: Pick<SchedulerJob, "id" | "type" | "name">; score: number; mark: number }
+  | { kind: "agent_change"; /** What the agent calls itself. */ agent?: string; tool: string; /** It was allowed and cut off, so nobody knows whether it was done. */ unclear?: true }
   | { kind: "proposal"; system: MemorySystemKind; title: string; author: string }
   | { kind: "memory_list"; system: MemorySystemKind; file: string }
   | { kind: "budget"; usedUp: boolean; spentUsd: number; limitUsd: number }
@@ -50,7 +52,7 @@ export class Notices {
     const { found, unchecked } = await this.proposals();
     const { notices: jobs, held } = this.jobs();
     const meetings=new MeetingCompletion(this.db).notices().map(item=>({...item,kind:"meeting_summary" as const}));
-    const all: Fresh[] = [...jobs, ...found, ...await this.damagedLists(now), ...this.budget(now), ...this.limits(now), ...meetings];
+    const all: Fresh[] = [...jobs, ...found, ...await this.damagedLists(now), ...this.agentChanges(now), ...this.budget(now), ...this.limits(now), ...meetings];
     const unknown = (id: string) => held.has(id) || unchecked.some((kind) => id.startsWith(`proposal:${kind}:`));
     const seen = this.keepSeen(new Set(all.map(({ id }) => id)), unknown, now);
     return { notices: all.map((notice) => ({ ...notice, seen: seen.has(notice.id) }) as Notice).sort((a, b) => b.at.localeCompare(a.at)), unchecked };
@@ -115,6 +117,13 @@ export class Notices {
         ? [{ id: `run:${row.run}`, kind: "eval_low", at, job, score, mark: scheduler.evalAlertPct }] : [];
     });
     return { notices, held };
+  }
+
+  /** What an agent over MCP wants to change, which ends by itself after an hour, and what a stop has left unclear. That is news also to who has seen the question. */
+  private agentChanges(now: Date): Fresh[] {
+    const asks = new AgentAsks(this.db, () => now.getTime());
+    return [...asks.waiting(), ...asks.unclear()].map(({ id, at, agent, tool, state }) =>
+      ({ id: `agent-ask:${id}${state === "unclear" ? ":unclear" : ""}`, kind: "agent_change", at: new Date(at).toISOString(), ...(agent && { agent }), tool, ...(state === "unclear" && { unclear: true }) }));
   }
 
   /** Of every memory, because one that the user has switched away from can still have pages that wait. */

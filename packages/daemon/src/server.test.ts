@@ -79,6 +79,13 @@ async function canonicalAsk(message:string,modelId:string,extra:{onDevice?:boole
 
 const rpc = (method: string, params?: unknown) => ok("POST", "/mcp", { jsonrpc: "2.0", id: 1, method, params });
 const tool = (name: string, args: unknown = {}) => rpc("tools/call", { name, arguments: args });
+/** An agent asks for a change, the user says yes, and the agent asks what became of it. */
+async function allowed(name: string, args: object) {
+  expect((await tool(name, args)).result.structuredContent.status).toBe("waiting");
+  const [{ id, digest }] = (await ok("GET", "/api/agent-asks")).asks;
+  await ok("POST", `/api/agent-asks/${id}`, { answer: "once", digest }, { "X-Solum-Request": "1" });
+  return tool(name, args);
+}
 
 describe("deleting for good", () => {
   it("answers at once, and goes on answering while the database is compacted. What writes waits for it", async () => {
@@ -1882,11 +1889,11 @@ describe("settings", () => {
     expect((await tool("memory_propose_write", { path: "02-ltm/a.md", layer: "ltm", content: "x" })).result.structuredContent.proposal.status).toBe("pending");
     expect((await tool("db_query", {})).result.isError).toBe(false);
     await ok("PATCH", "/api/settings", { privacy: { gateStrictness: "standard" } });
-    expect((await tool("db_create_record", { type: "task", title: "From agent" })).result.isError).toBe(false);
+    expect((await tool("db_create_record", { type: "task", title: "From agent" })).result.structuredContent.status).toBe("waiting");
   });
 
   it("lets agents change appearance only, and audits the rest", async () => {
-    const dark = await tool("settings_update", { patch: { appearance: { theme: "dark" } } });
+    const dark = await allowed("settings_update", { patch: { appearance: { theme: "dark" } } });
     expect(dark.result.structuredContent.settings.appearance.theme).toBe("dark");
     expect((await tool("settings_get", { section: "appearance" })).result.structuredContent.settings)
       .toEqual({ appearance: dark.result.structuredContent.settings.appearance });
@@ -2348,7 +2355,7 @@ describe("MCP", () => {
     expect((await tool("memory_timeline")).result.isError).toBe(false);
     expect((await tool("db_query", { type: "task" })).result.structuredContent.records.length).toBeGreaterThan(0);
     expect((await tool("scheduler_list")).result.structuredContent.jobs).toHaveLength(5);
-    expect((await tool("scheduler_run", { jobId: "brief" })).result.structuredContent.run.status).toBe("ok");
+    expect((await allowed("scheduler_run", { jobId: "brief" })).result.structuredContent.run.status).toBe("ok");
   });
 
   it("serves 2026-07-28 requests with server/discover and per-request _meta, and keeps the initialize handshake for older revisions", async () => {
@@ -2839,7 +2846,7 @@ describe("MCP", () => {
   });
 
   it("tags created records and stdio callers as agent_service", async () => {
-    const created = await tool("db_create_record", { type: "task", title: "From agent", provenance: "user_direct" });
+    const created = await allowed("db_create_record", { type: "task", title: "From agent", provenance: "user_direct" });
     expect(created.result.structuredContent.record.provenance).toBe("agent_service");
     const denied = await handleMcpRequest(
       { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "memory_commit_write", arguments: { proposalId: "none" } } },

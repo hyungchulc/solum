@@ -4,7 +4,7 @@ import { createSolumContext } from "./app.js";
 import { handleMcpRequest, mcpParseError } from "./mcp.js";
 
 // stdout carries protocol messages only; diagnostics go to stderr.
-const ctx = await createSolumContext();
+const ctx = await createSolumContext(), caller = {};
 process.stdout.on("error", () => process.exit(0));
 
 const write = (message: unknown) => { process.stdout.write(JSON.stringify(message) + "\n"); };
@@ -17,7 +17,7 @@ let turn = Promise.resolve(), waiting = 0;
 
 async function answer(body: unknown, id: unknown, stop: AbortController) {
   if (!stop.signal.aborted) {
-    const response = await handleMcpRequest(body, ctx, "stdio", undefined, { signal: stop.signal, send: write, full: () => process.stdout.writableNeedDrain });
+    const response = await handleMcpRequest(body, ctx, "stdio", undefined, { signal: stop.signal, send: write, full: () => process.stdout.writableNeedDrain }, caller);
     // Nothing more is said about a request that was cancelled.
     if (response !== undefined && !stop.signal.aborted) write(response);
   }
