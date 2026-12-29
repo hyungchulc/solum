@@ -97,15 +97,22 @@ interface PendingInput {
   fileDev?: string | null;
   fileIno?: string | null;
   fileSize?: number | null;
+  sourcePath?: string | null;
+  sourceDev?: string | null;
+  sourceIno?: string | null;
+  sourceSize?: number | null;
 }
 
 /** Writes the note an interrupted run leaves in `picture_compaction_pending`. */
 function insertPending(input: PendingInput): void {
   db.sqlite.prepare(`
-    INSERT INTO picture_compaction_pending (output_path, temp_dir, run_id, created_at, phase, temp_dev, temp_ino, file_dev, file_ino, file_size)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO picture_compaction_pending
+      (output_path, temp_dir, run_id, created_at, phase, temp_dev, temp_ino, file_dev, file_ino, file_size,
+       source_path, source_dev, source_ino, source_size)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(input.outputPath, input.tempDir, input.runId ?? "interrupted-run", NOW.toISOString(), input.phase ?? "encoding",
-    input.tempDev ?? null, input.tempIno ?? null, input.fileDev ?? null, input.fileIno ?? null, input.fileSize ?? null);
+    input.tempDev ?? null, input.tempIno ?? null, input.fileDev ?? null, input.fileIno ?? null, input.fileSize ?? null,
+    input.sourcePath ?? null, input.sourceDev ?? null, input.sourceIno ?? null, input.sourceSize ?? null);
 }
 
 beforeEach(() => {
@@ -493,17 +500,20 @@ describe("old capture pictures", () => {
     const oldPath = join(dir, before.relativePath);
     expect(await shrink()).toEqual({ compressed: 1, bytesSaved: 500, kept: 0, unchanged: 0, failed: 0 });
     const after = db.getRecord("old")!.attachments[0]!;
-    // Put back what a stop right after the commit and before the clean-up would have left: the old file and its note,
-    // and the temporary folder with the new file's other link.
+    // Put back what a stop right after the commit and before the clean-up would have left: the old file and its note
+    // (with the identity the old file had), and the temporary folder with the new file's other link.
     writeFileSync(oldPath, Buffer.alloc(1000, 1));
-    db.sqlite.prepare("INSERT OR IGNORE INTO deleted_files VALUES (?)").run(before.relativePath);
+    const oldId = identity(oldPath);
     const tempName = `.shrink-${randomUUID()}`;
     const tempDir = join(dir, "uploads", tempName);
     mkdirSync(tempDir, { mode: 0o700 });
     const tempId = identity(tempDir);
     linkSync(join(dir, after.relativePath), join(tempDir, basename(after.relativePath)));
     insertPending({ outputPath: after.relativePath, tempDir: `uploads/${tempName}`, phase: "committed",
-      tempDev: tempId.dev, tempIno: tempId.ino, fileDev: "0", fileIno: "0", fileSize: 0 });
+      tempDev: tempId.dev, tempIno: tempId.ino, fileDev: "0", fileIno: "0", fileSize: 0,
+      sourcePath: before.relativePath, sourceDev: oldId.dev, sourceIno: oldId.ino, sourceSize: oldId.size });
+    // Nothing of it goes through the generic, path-only list of deleted files.
+    expect(db.sqlite.prepare("SELECT COUNT(*) AS n FROM deleted_files").get()).toEqual({ n: 0 });
 
     expect(await shrink()).toEqual({ compressed: 0, bytesSaved: 0, kept: 0, unchanged: 0, failed: 0 });
     expect(existsSync(oldPath)).toBe(false);
@@ -511,6 +521,91 @@ describe("old capture pictures", () => {
     expect(existsSync(tempDir)).toBe(false);
     expect(pendingCount()).toBe(0);
     expect(readdirSync(join(dir, "uploads"))).toEqual([basename(after.relativePath)]);
+  });
+
+  it("leaves an unrelated file at the old pathname of a taken-over picture alone, even during the yield after the commit", async () => {
+    db.createRecord({ id: "first", ...OLD, title: "First" });
+    db.createRecord({ id: "second", ...OLD, title: "Second" });
+    const first = attach("first");
+    attach("second");
+    const oldPath = join(dir, first.relativePath);
+    const saved = join(dir, "kept-original.png");
+    let pmset = 0;
+    const result = await shrink(7, {
+      onCall: (program) => {
+        // The run yields right after taking the first picture over. In that yield the original is moved away and an
+        // unrelated file is put at its old pathname.
+        if (program === "/usr/bin/pmset" && ++pmset === 2) queueMicrotask(() => {
+          renameSync(oldPath, saved);
+          writeFileSync(oldPath, "unrelated replacement");
+        });
+      },
+    });
+    expect(result).toEqual({ compressed: 2, bytesSaved: 1000, kept: 0, unchanged: 0, failed: 0 });
+    // The unrelated file at the old pathname and the moved original are both untouched, and nothing was put on the
+    // generic path-only list of deleted files.
+    expect(readFileSync(oldPath, "utf8")).toBe("unrelated replacement");
+    expect(existsSync(saved)).toBe(true);
+    expect(db.sqlite.prepare("SELECT COUNT(*) AS n FROM deleted_files").get()).toEqual({ n: 0 });
+    // The note for the first picture stays unresolved because its recorded original is no longer at that pathname.
+    expect(pendingCount()).toBe(1);
+    expect(readdirSync(join(dir, "uploads"))).toContain(basename(oldPath));
+  });
+
+  it("leaves an unrelated file at the recorded old pathname of an interrupted committed note alone, and keeps the note", async () => {
+    new CapturePictures(db);
+    db.createRecord({ id: "old", ...OLD, title: "Old" });
+    const before = attach("old");
+    const oldPath = join(dir, before.relativePath);
+    const oldId = identity(oldPath);
+    // What an interrupted run left: the attachment already points at the new file, the original moved away and
+    // something else put at its pathname, with the previous original's identity in the note.
+    const saved = join(dir, "kept-original.png");
+    renameSync(oldPath, saved);
+    writeFileSync(oldPath, "unrelated replacement");
+    const afterName = `${randomUUID()}-shot.png`;
+    writeFileSync(join(dir, "uploads", afterName), Buffer.alloc(500, 2));
+    db.sqlite.prepare("UPDATE attachments SET relative_path = ?, size_bytes = 500 WHERE id = ?").run(`uploads/${afterName}`, before.id);
+    db.sqlite.prepare(
+      "INSERT INTO picture_compaction (attachment_id, compacted_at, original_bytes, new_bytes, original_width, original_height, width, height) VALUES (?, ?, 1000, 500, 100, 80, 50, 40)",
+    ).run(before.id, NOW.toISOString());
+    insertPending({ outputPath: `uploads/${afterName}`, tempDir: `uploads/.shrink-${randomUUID()}`, phase: "committed",
+      sourcePath: before.relativePath, sourceDev: oldId.dev, sourceIno: oldId.ino, sourceSize: oldId.size });
+
+    expect(await shrink()).toEqual({ compressed: 0, bytesSaved: 0, kept: 0, unchanged: 0, failed: 0 });
+    expect(readFileSync(oldPath, "utf8")).toBe("unrelated replacement");
+    expect(existsSync(saved)).toBe(true);
+    expect(pendingCount()).toBe(1);
+  });
+
+  it("keeps the pending journal when an unowned file already holds the final name before the link", async () => {
+    db.createRecord({ id: "old", ...OLD, title: "Old" });
+    const meta = attach("old");
+    const oldPath = join(dir, meta.relativePath);
+    let dummyPath = "";
+    const result = await shrink(7, {
+      onCall: (program, args) => {
+        // During the read-back of the encoded file, before the exclusive link, an unowned file appears at its final name.
+        const out = program === "/usr/bin/sips" && args.includes("-g") ? args[args.length - 1]! : "";
+        if (!dummyPath && basename(dirname(out)).startsWith(".shrink-")) {
+          dummyPath = join(dir, "uploads", basename(out));
+          writeFileSync(dummyPath, "someone else's file");
+        }
+      },
+    });
+    expect(dummyPath).not.toBe("");
+    expect(result).toEqual({ compressed: 0, bytesSaved: 0, kept: 0, unchanged: 0, failed: 1 });
+    // The exclusive link refused, so the original and the unowned file survive, and the unresolved note stays.
+    expect(existsSync(oldPath)).toBe(true);
+    expect(readFileSync(dummyPath, "utf8")).toBe("someone else's file");
+    expect(db.getRecord("old")!.attachments[0]).toEqual(meta);
+    expect(pendingCount()).toBe(1);
+    // The temporary folder of the failed run was cleaned up when it was still this run's own.
+    expect(readdirSync(join(dir, "uploads")).filter((name) => name.startsWith(".shrink-"))).toEqual([]);
+    // A later run's recovery does not remove the unowned file either, and the note remains for it.
+    expect(await shrink(0)).toEqual({ compressed: 0, bytesSaved: 0, kept: 0, unchanged: 0, failed: 0 });
+    expect(readFileSync(dummyPath, "utf8")).toBe("someone else's file");
+    expect(pendingCount()).toBe(1);
   });
 
   it("never removes a folder or file that a note without a recorded identity happens to name", async () => {

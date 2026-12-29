@@ -96,6 +96,7 @@ it("does not use a tool that was switched off, removed or changed meanwhile, and
   }
 });
 
+// It starts a program for each way in which something can change.
 it("goes by what the user allows when a call is sent, not when the message was", async () => {
   const find = (mode: McpToolMode) => { list[0] = { ...list[0]!, tools: [tool("find", mode)] }; };
   // Free at first, and to be asked about before the model has chosen it.
@@ -131,13 +132,34 @@ it("goes by what the user allows when a call is sent, not when the message was",
     }
   }
 
+  // The same once more, while the call waits for a new token of a sign-in.
+  opening = () => {};
+  const plain = servers.open, waits = (change: () => void) => vi.spyOn(servers, "open").mockImplementation(async (id) => {
+    const session = await plain(id);
+    return { ...session, call: async (name, input, signal, check) => { await Promise.resolve(); change(); check!(); return session.call(name, input, signal); } };
+  });
+  for (const change of [...off, back]) {
+    const before = structuredClone(list[0]!);
+    find("free"); live = () => [tool("find", "free")]; waits(change); plans(use("s1.find"), done);
+    const chat = run();
+    await chat.next();
+    expect([calls, chat.steps.map(({ outcome }) => outcome)]).toEqual([[], ["unused"]]);
+    list = [before, ...list.filter(({ id }) => id !== "mail")];
+  }
+  find("free"); waits(() => find("ask")); plans(use("s1.find"), done);
+  chat = run(); call = await chat.next();
+  expect([call?.tool, calls, chat.steps]).toEqual(["find", [], []]);
+  await chat.next({ id: call!.id, approved: true });
+  expect(calls).toEqual(["mail.find {}"]);
+  calls.length = 0; vi.restoreAllMocks();
+
   // Called off while the server starts.
   find("free"); live = (id) => servers.get(id)!.tools;
   const gone = new AbortController(); opening = () => gone.abort(new Error("Enough"));
   plans(use("s1.find"), done);
   await expect(run().next(undefined, { signal: gone.signal })).rejects.toThrow("Enough");
   expect(calls).toEqual([]);
-});
+}, 30_000);
 
 it("does not offer what was switched off meanwhile", async () => {
   plans(use("s2.route"), done);

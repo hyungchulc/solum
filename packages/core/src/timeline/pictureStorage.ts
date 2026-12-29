@@ -67,7 +67,11 @@ CREATE TABLE IF NOT EXISTS picture_compaction_pending (
   temp_ino TEXT,
   file_dev TEXT,
   file_ino TEXT,
-  file_size INTEGER
+  file_size INTEGER,
+  source_path TEXT,
+  source_dev TEXT,
+  source_ino TEXT,
+  source_size INTEGER
 ) WITHOUT ROWID;`;
 
 /** Columns added to a note written by an earlier version of this feature; they stay nullable, and a note without an identity never authorises removing anything. */
@@ -78,6 +82,10 @@ const PENDING_COLUMNS: readonly [name: string, definition: string][] = [
   ["file_dev", "TEXT"],
   ["file_ino", "TEXT"],
   ["file_size", "INTEGER"],
+  ["source_path", "TEXT"],
+  ["source_dev", "TEXT"],
+  ["source_ino", "TEXT"],
+  ["source_size", "INTEGER"],
 ];
 
 interface PendingRow {
@@ -91,6 +99,10 @@ interface PendingRow {
   fileDev: string | null;
   fileIno: string | null;
   fileSize: number | null;
+  sourcePath: string | null;
+  sourceDev: string | null;
+  sourceIno: string | null;
+  sourceSize: number | null;
 }
 
 function runProgram(program: string, args: string[]): { status: number; stdout: string; stderr: string } {
@@ -279,6 +291,7 @@ export class CapturePictures {
         await setImmediate();
       }
       this.db.removeDeletedFiles();
+      this.clearInterrupted();
       return result;
     } finally {
       release();
@@ -369,7 +382,8 @@ export class CapturePictures {
   private clearInterrupted(): void {
     const rows = this.db.sqlite.prepare(`
       SELECT output_path AS outputPath, temp_dir AS tempDir, run_id AS runId, created_at AS createdAt, phase,
-             temp_dev AS tempDev, temp_ino AS tempIno, file_dev AS fileDev, file_ino AS fileIno, file_size AS fileSize
+             temp_dev AS tempDev, temp_ino AS tempIno, file_dev AS fileDev, file_ino AS fileIno, file_size AS fileSize,
+             source_path AS sourcePath, source_dev AS sourceDev, source_ino AS sourceIno, source_size AS sourceSize
       FROM picture_compaction_pending ORDER BY created_at, output_path
     `).all() as unknown as PendingRow[];
     if (!rows.length) return;
@@ -411,7 +425,7 @@ export class CapturePictures {
     if (!fileName) return false;
     const outputPath = join(uploads.dir, fileName);
     if (dirname(outputPath) !== uploads.dir) return false;
-    if (row.phase === "committed") return true;
+    if (row.phase === "committed") return this.recoverSource(row, uploads);
     const outInfo = lstatSync(outputPath, { bigint: true, throwIfNoEntry: false });
     if (!outInfo) return true;
     // Before the database took it over, a file at the final name is this run's own only when it is the recorded inode.
@@ -423,6 +437,30 @@ export class CapturePictures {
     if (this.pathInUse(row.outputPath)) return false;
     rmSync(outputPath, { force: true });
     return !lstatSync(outputPath, { bigint: true, throwIfNoEntry: false });
+  }
+
+  /**
+   * Removes the old picture of a note that the database has already taken over, and only while the file at the recorded
+   * path is still the very file whose identity the note recorded. A path that was moved away, replaced by an unrelated
+   * file, used by someone else or cannot be inspected is left untouched, and its note stays.
+   */
+  private recoverSource(row: PendingRow, uploads: Uploads): boolean {
+    // Written before the original was removed (or nothing was to be removed, as when the encoder made no smaller file).
+    if (row.sourcePath === null) return true;
+    const fileName = uploadFileName(row.sourcePath);
+    if (!fileName) return false;
+    const sourcePath = join(uploads.dir, fileName);
+    if (dirname(sourcePath) !== uploads.dir) return false;
+    const info = lstatSync(sourcePath, { bigint: true, throwIfNoEntry: false });
+    if (!info) return true;
+    if (row.sourceDev === null || row.sourceIno === null || row.sourceSize === null) return false;
+    const mine = !info.isSymbolicLink() && info.isFile()
+      && info.dev.toString() === row.sourceDev && info.ino.toString() === row.sourceIno
+      && Number(info.size) === row.sourceSize && realpathSync(sourcePath) === sourcePath;
+    if (!mine) return false;
+    if (this.pathInUse(row.sourcePath)) return false;
+    rmSync(sourcePath, { force: true });
+    return !lstatSync(sourcePath, { bigint: true, throwIfNoEntry: false });
   }
 
   private remember(attachmentId: string, now: Date, originalBytes: number, newBytes: number, before: Dimensions, after: Dimensions): void {
@@ -459,6 +497,7 @@ export class CapturePictures {
     let fileIdentity: { dev: string; ino: string; size: number } | undefined;
     let linked: BigIntStats | undefined;
     let done = false;
+    let pendingSource = false;
     try {
       // The folder of this run alone comes first: `mkdir` without `recursive` fails when anything is already there,
       // so a folder that was already at this name is never recorded as this run's own.
@@ -546,19 +585,18 @@ export class CapturePictures {
           "UPDATE attachments SET relative_path = ?, size_bytes = ? WHERE id = ? AND relative_path = ? AND size_bytes = ?",
         ).run(newRelative, Number(made.size), candidate.id, candidate.relativePath, candidate.sizeBytes);
         if (changes !== 1) return { outcome: "kept" };
-        // The old file goes only after the database knows the new one. Noted in the same step, so a stop now
-        // still removes it later and never loses the picture.
-        this.db.sqlite.prepare("INSERT OR IGNORE INTO deleted_files VALUES (?)").run(candidate.relativePath);
         this.remember(candidate.id, new Date(now), Number(source.info.size), Number(made.size), before, size);
-        // The note settles in the very same transaction that takes the picture over: from here on the attachment owns
-        // the final file, and a later run only cleans the temporary folder.
+        // The old file's identity is recorded in the same transaction as the database taking the new picture over.
+        // The old file is removed later only while the file at its path is still that recorded inode: a file that was
+        // moved away and something else put in its place is never removed by its pathname alone.
         const settled = this.db.sqlite.prepare(
-          "UPDATE picture_compaction_pending SET phase = 'committed' WHERE output_path = ? AND run_id = ? AND phase = 'linked'",
-        ).run(newRelative, runId);
+          "UPDATE picture_compaction_pending SET phase = 'committed', source_path = ?, source_dev = ?, source_ino = ?, source_size = ? WHERE output_path = ? AND run_id = ? AND phase = 'linked'",
+        ).run(candidate.relativePath, source.info.dev.toString(), source.info.ino.toString(), Number(source.info.size), newRelative, runId);
         if (settled.changes !== 1) throw new Error("The picture compaction note is no longer there.");
         return { outcome: "compressed", saved: Number(source.info.size - made.size) };
       });
       if (decision.outcome === "compressed" || decision.outcome === "unchanged") done = true;
+      if (decision.outcome === "compressed") pendingSource = true;
       return decision;
     } catch {
       return { outcome: "failed" };
@@ -597,10 +635,18 @@ export class CapturePictures {
         } catch {
           clean = false;
         }
+      } else if (!linked && !done) {
+        // An unowned file that took the final name before the link (an exclusive link refuses to replace it): the
+        // collision is unresolved, so the note stays instead of being dropped as if nothing were left behind.
+        try {
+          if (lstatSync(target, { bigint: true, throwIfNoEntry: false })) clean = false;
+        } catch {
+          clean = false;
+        }
       }
-      // The note goes only once this run's leftovers are gone. After a commit the attachment points at the new file,
-      // so a later run keeps that and removes only what this run could not clean up.
-      if (journaled && clean) {
+      // The note goes only once this run's leftovers are gone. After a picture was taken over it stays until the
+      // recorded original has also been removed, which the checked cleanup does with the identities in this note.
+      if (journaled && clean && !pendingSource) {
         try {
           this.db.sqlite.prepare("DELETE FROM picture_compaction_pending WHERE output_path = ? AND run_id = ?").run(newRelative, runId);
         } catch {
