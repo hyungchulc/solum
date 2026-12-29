@@ -180,14 +180,17 @@ async function findExecutable(command: string): Promise<string | undefined> {
 export interface CallOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
+  /** Throws when the request may not go out any more. Asked right before that, after everything that takes time. */
+  check?: () => void;
 }
 
-async function runCli(id: string, provider: CliProvider, request: ModelRequest, signal: AbortSignal): Promise<ModelAnswer> {
+async function runCli(id: string, provider: CliProvider, request: ModelRequest, signal: AbortSignal, check: () => void): Promise<ModelAnswer> {
   const path = await findExecutable(id);
   if (!path) throw told(ModelError, "The {command} command was not found on PATH.", { command: id });
   const cwd = await mkdtemp(join(tmpdir(), "solum-model-"));
   try {
     if (provider.systemFile) await writeFile(join(cwd, SYSTEM_FILE), request.system);
+    check();
     const { code, stdout, stderr } = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
       // After "exec" or "-p", because the last argument of Codex stands for its input.
       const base = request.web ? provider.web.args(provider.args) : provider.args;
@@ -228,7 +231,8 @@ function ollamaUrl(path: string) {
   return new URL(path, url);
 }
 
-async function runOllama(model: string, { system, prompt }: ModelRequest, signal: AbortSignal): Promise<ModelAnswer> {
+async function runOllama(model: string, { system, prompt }: ModelRequest, signal: AbortSignal, check: () => void): Promise<ModelAnswer> {
+  check();
   const response = await fetch(ollamaUrl("/api/chat"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -264,7 +268,7 @@ export const canSearchWeb = (modelId: string) => Object.hasOwn(CLI_PROVIDERS, mo
 export async function askModel(
   modelId: string,
   request: ModelRequest,
-  { signal, timeoutMs = 300_000 }: CallOptions = {},
+  { signal, timeoutMs = 300_000, check: mayGo }: CallOptions = {},
 ): Promise<ModelAnswer> {
   const cli = Object.hasOwn(CLI_PROVIDERS, modelId) ? CLI_PROVIDERS[modelId]! : undefined;
   if (!cli && !modelId.startsWith(OLLAMA_PREFIX)) throw told(ModelError, "Solum cannot run the model \"{model}\".", { model: modelId });
@@ -272,11 +276,17 @@ export async function askModel(
   const name = cli?.name ?? "Ollama";
   const timeout = AbortSignal.timeout(timeoutMs);
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  let refused: { error: unknown } | undefined;
+  const check = () => {
+    try { mayGo?.(); } catch (error) { refused = { error }; throw error; }
+  };
   try {
     return cli
-      ? await runCli(modelId, cli, request, combined)
-      : await runOllama(modelId.slice(OLLAMA_PREFIX.length), request, combined);
+      ? await runCli(modelId, cli, request, combined, check)
+      : await runOllama(modelId.slice(OLLAMA_PREFIX.length), request, combined, check);
   } catch (error) {
+    // Not the fault of the model.
+    if (refused) throw refused.error;
     if (timeout.aborted) throw told(ModelError, "{name} did not answer within {seconds} seconds.", { name, seconds: Math.round(timeoutMs / 1000) }, "timeout");
     if (signal?.aborted) throw told(ModelError, "{name} was stopped.", { name }, "stopped");
     if (error instanceof ModelError) {

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { OneDb } from "../db/oneDb.js";
 import { Credentials } from "../security/credentials.js";
 import { textOf, told, withText } from "../texts.js";
@@ -57,6 +57,8 @@ export interface McpServerInfo {
   offs: number;
 }
 
+export interface McpGrants { chat: string; meeting: string }
+
 export interface NewMcpServer {
   name: string;
   url?: string;
@@ -105,6 +107,17 @@ export class McpServers {
 
   list(): McpServerInfo[] {
     return this.db.sqlite.prepare("SELECT * FROM mcp_servers ORDER BY name COLLATE NOCASE, id").all().map(toInfo);
+  }
+
+  /**
+   * Stand for the tools that are on now. The user lets a model use exactly these: after one was switched on or off, or says something
+   * else, it is another grant, also when everything looks the same again. In a meeting only the ones count that change nothing.
+   */
+  grants(): McpGrants {
+    const of = (meeting: boolean) => createHash("sha256").update(JSON.stringify(this.list().filter(({ enabled }) => enabled)
+      .map(({ id, offs, tools }) => [id, offs, tools.filter(({ mode, readOnly }) => mode !== "off" && (readOnly || !meeting)).map(({ name, digest, mode }) => [name, digest, mode])] as const)
+      .filter(([, , tools]) => tools.length))).digest("hex");
+    return { chat: of(false), meeting: of(true) };
   }
 
   get(id: string): McpServerInfo | null {

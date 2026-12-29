@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { UsageLog } from "../models/usage.js";
 import { updateSettings } from "../settings/settings.js";
-import { answerTurn } from "./answer.js";
+import { answerTurn, saidForTools } from "./answer.js";
 import { withheldLines } from "./withheld.js";
 
 let dir: string, db: OneDb;
@@ -52,6 +52,53 @@ it("keeps lines with excluded words here, and the code that comes after them", a
   updateSettings(db, { privacy: { excludeNotificationKeywords: ["Bluebird"] } });
   await expect(answerTurn(db, { lines: ["About project bluebird"], modelId: "claude" })).rejects.toThrow("nothing was sent");
   expect(asked()).toBeUndefined();
+});
+
+it("answers with what tools of the user found, and says what they did", async () => {
+  const steps = [{ server: "Mail", tool: "find", input: { q: "ship" }, outcome: "answered" as const, text: "On Friday" }];
+  const answer = await answerTurn(db, { lines: ["When do we ship?"], modelId: "claude" }, { tools: { steps, findings: () => "WHAT TOOLS SAID" } });
+  expect(answer).toEqual({ answer: "On Friday.", modelUsed: "claude", withheld: [], rules: [], tools: steps });
+  expect(asked()).toMatch(/WHAT TOOLS SAID\s+What was said:\s+\["When do we ship\?"\]/);
+});
+
+it("gives tools only the lines that may go out, and nothing after other words are excluded", () => {
+  updateSettings(db, { privacy: { excludeNotificationKeywords: ["verification code"] } });
+  const turn = { lines: ["When does the heron fly?", "The verification code is", "482913"] }, said = saidForTools(db, turn);
+  expect(said.lines).toBe('["When does the heron fly?"]');
+  // Words that change nothing about these lines stop nothing.
+  updateSettings(db, { privacy: { excludeNotificationKeywords: ["verification code", "bluebird"] } });
+  expect(() => said.check()).not.toThrow();
+  // What goes along may not have them either, also when nothing has changed since. The names around it are no words of anybody.
+  const now = saidForTools(db, turn);
+  expect(() => now.check([[{ q: "a bluebird" }, "x"]])).toThrow("nothing was sent"); expect(() => now.check(["Bluebird"])).toThrow("nothing was sent");
+  expect([now.excluded({ to: ["the Bluebird"] }), now.excluded({ to: ["the heron"] })]).toEqual([true, false]);
+  for (const words of [["verification code", "heron"], []]) {
+    updateSettings(db, { privacy: { excludeNotificationKeywords: words } });
+    expect(() => said.check()).toThrow("have changed meanwhile");
+  }
+  expect(() => saidForTools(db, { lines: ["482913"], before: ["The verification", "code is"] })).not.toThrow();
+  updateSettings(db, { privacy: { excludeNotificationKeywords: ["heron"] } });
+  expect(() => saidForTools(db, { lines: ["The heron"] })).toThrow("nothing was sent");
+});
+
+it("sends nothing when other words are excluded while it looks for sources", async () => {
+  const exclude = (...words: string[]) => updateSettings(db, { privacy: { excludeNotificationKeywords: words } });
+  const steps = [{ server: "Mail", tool: "find", input: {}, outcome: "answered" as const, text: "The kiln" }], tools = { steps, findings: () => "The kiln is hot" };
+  const page = { path: "a.md", layer: "ltm" as const, title: "Glaze", line: 1, excerpt: "Blue glaze", score: 1, system: "memory-forest" as const };
+  // Of what was said, and of what a tool has answered.
+  for (const word of ["bluebird", "kiln"]) {
+    exclude("verification code");
+    const memory = async () => { exclude("verification code", word); return [page]; };
+    await expect(answerTurn(db, { lines: ["About the bluebird"], modelId: "claude", records: true }, { memory, tools })).rejects.toThrow("have changed meanwhile");
+    expect(asked()).toBeUndefined();
+  }
+  // It was no failure of the model.
+  expect(new UsageLog(db).list().map(({ status }) => status)).toEqual(["stopped", "stopped"]);
+  // What was found here is looked at after that, so it only stays out.
+  exclude("verification code");
+  const memory = async () => { exclude("verification code", "glaze"); return [page]; };
+  expect(await answerTurn(db, { lines: ["About the bluebird"], modelId: "claude", records: true }, { memory, tools })).toMatchObject({ answer: "On Friday.", leftOut: 1 });
+  expect([asked()!.includes("bluebird"), /glaze/i.test(asked()!)]).toEqual([true, false]);
 });
 
 it("asks nobody for what it cannot or may not do", async () => {
@@ -107,6 +154,22 @@ describe("with sources", () => {
     expect(answer).toMatchObject({ answer: "Friday [1], far [3].", searched: ["heron flight"] });
     expect(answer.sources!.map(({ number, kind, cited }) => [number, kind, cited])).toEqual([[1, "record", true], [2, "memory", false], [3, "page", true]]);
     expect(answer.sources![2]).toMatchObject(page);
+  });
+
+  it("keeps back what the web and tools have answered when it has excluded words, and answers with the rest", async () => {
+    updateSettings(db, { privacy: { excludeNotificationKeywords: ["Bluebird", "text", "verification code"] } });
+    const steps = [
+      { server: "Mail", tool: "find", input: {}, outcome: "answered" as const, text: "a bluebird", withheld: true as const }, { server: "Mail", tool: "list", input: {}, outcome: "answered" as const, text: "a wren" },
+    ];
+    for (const web of [{ answer: "A bluebird flies far.", pages: [page] }, { answer: "It flies far.", pages: [{ ...page, title: "The Bluebird" }] }]) {
+      install("Friday [1], far [3].", web);
+      const answer = await answerTurn(db, { lines: ["How far does the heron fly?"], modelId: "claude", records: true, web: true }, { memory, tools: { steps, findings: () => "TOOLS" } });
+      expect(asked()).not.toMatch(/bluebird|flies far/i); expect(asked()).toContain("flies on Friday");
+      // The web and the note with the code. A number for what was kept back stands for nothing.
+      expect(answer).toMatchObject({ answer: "Friday [1], far [?].", leftOut: 2, sources: [{ kind: "record" }, { kind: "memory" }] });
+      // With nothing else there is no second request, so it goes nowhere and the user simply gets it.
+      rmSync(join(dir, "asked")); expect(await answerTurn(db, { lines: ["How far?"], modelId: "claude", web: true })).toMatchObject({ answer: web.answer }); expect(asked()).toBeUndefined();
+    }
   });
 
   it("takes the answer of the web as it is when there is nothing else, and goes on when there was nothing to look up", async () => {

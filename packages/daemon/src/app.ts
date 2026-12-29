@@ -12,10 +12,10 @@ import {
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, moveOldSettings, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
-  summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
+  summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language,
   type ExecutionGateRequest,
-  type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type SettingsPatch, type SolumSettings, type SolumText,
+  type McpGrants, type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type SettingsPatch, type SolumSettings, type SolumText,
   type UpdateRecordInput,
 } from "@solum/core";
 import { handleMcpRequest, mcpParseError } from "./mcp.js";
@@ -671,7 +671,19 @@ interface ChatQuestion extends Question {
 }
 /** The programs of the tools go on while the user decides, so not for ever. */
 const DECIDE_MS = 15 * 60_000;
-interface WaitingChat { run: ToolRun; question: ChatQuestion; timer: NodeJS.Timeout }
+interface WaitingChat {
+  run: ToolRun;
+  /** Writes the answer when nothing is left to call. */
+  finish: (run: ToolRun, signal: AbortSignal) => Promise<object>;
+  timer: NodeJS.Timeout;
+}
+
+/** The user has let the model use the tools that were on then, in the window where they said so. */
+function allowedTools({ db }: SolumContext, body: Input, use: keyof McpGrants): McpServers {
+  const servers = new McpServers(db);
+  if (reqString(body, "toolsGrant") !== servers.grants()[use]) throw refuse(409, "Your tools have changed since you let a model use them here, so nothing was sent. Look at them and allow it again.");
+  return servers;
+}
 
 async function chat({ ctx, body, signal }: RouteCall) {
   const conversationId = optString(body, "conversationId"), onDevice = optBoolean(body, "onDevice") ?? false, tools = optString(body, "tools");
@@ -685,12 +697,28 @@ async function chat({ ctx, body, signal }: RouteCall) {
   };
   if (!tools || isDashboardRequest(question.message)) return finishChat(ctx, question, await answerQuestion(ctx, question, signal));
   const { message, history } = question, modelId = chosenModel(ctx, question.modelId, tools, question.web);
-  const run = new ToolRun(ctx.db, new McpServers(ctx.db), { message, history, modelId, onDevice }, (target) => authorizeUserAction(ctx, "agent_service_call", target));
-  return goOn(ctx, { run, question }, undefined, signal);
+  const run = new ToolRun(ctx.db, allowedTools(ctx, body, "chat"), { message, history, modelId, onDevice }, (target) => authorizeUserAction(ctx, "agent_service_call", target));
+  const finish: WaitingChat["finish"] = async (run, signal) => {
+    const reply = await run.answer((findings) => answerQuestion(ctx, { ...question, findings }, signal), signal);
+    return finishChat(ctx, question, { contextSnippets: [], ...reply }, run.steps);
+  };
+  return goOn(ctx, { run, finish }, undefined, signal);
+}
+
+/** About what was said last in a meeting. Nothing of it is stored. */
+async function answerCaptions({ ctx, body, signal }: RouteCall) {
+  const turn = captionLines(body), modelId = reqString(body, "modelId"), onDevice = optBoolean(body, "onDevice");
+  const question = { ...turn, modelId, onDevice, records: optBoolean(body, "records"), web: optBoolean(body, "web") };
+  const finish = async (tools: ToolRun | undefined, signal: AbortSignal) => ({
+    help: await answerTurn(ctx.db, question, { signal, tools, memory: (words, limit) => ctx.memoryHub.search(words, { limit }) }),
+  });
+  if (!optBoolean(body, "tools")) return finish(undefined, signal);
+  const run = new ToolRun(ctx.db, allowedTools(ctx, body, "meeting"), { said: saidForTools(ctx.db, turn), modelId, onDevice }, (target) => authorizeUserAction(ctx, "agent_service_call", target));
+  return goOn(ctx, { run, finish }, undefined, signal);
 }
 
 /** Until the answer is there, or until the user has to decide about a call. */
-async function goOn(ctx: SolumContext, { run, question }: Pick<WaitingChat, "run" | "question">, answer: { id: string; approved: boolean } | undefined, signal: AbortSignal) {
+async function goOn(ctx: SolumContext, { run, finish }: Pick<WaitingChat, "run" | "finish">, answer: { id: string; approved: boolean } | undefined, signal: AbortSignal) {
   let waiting = false;
   try {
     const call = await run.next(answer, { signal });
@@ -699,11 +727,10 @@ async function goOn(ctx: SolumContext, { run, question }: Pick<WaitingChat, "run
       waiting = true;
       const timer = setTimeout(() => letGo(ctx, call.id)?.run.close(), DECIDE_MS);
       timer.unref();
-      ctx.toolRuns.set(call.id, { run, question, timer });
+      ctx.toolRuns.set(call.id, { run, finish, timer });
       return { waiting: call, tools: run.steps };
     }
-    const reply = await run.answer((findings) => answerQuestion(ctx, { ...question, findings }, signal), signal);
-    return finishChat(ctx, question, { contextSnippets: [], ...reply }, run.steps);
+    return await finish(run, signal);
   } finally {
     if (!waiting) run.close();
   }
@@ -1220,7 +1247,7 @@ function removeMcpServer({ ctx, params }: RouteCall) {
 }
 
 const ROUTES: Route[] = [
-  route("GET", "/api/mcp/servers", ({ ctx }) => ({ servers: new McpServers(ctx.db).list() })),
+  route("GET", "/api/mcp/servers", ({ ctx }) => { const servers = new McpServers(ctx.db); return { servers: servers.list(), grants: servers.grants() }; }),
   route("POST", "/api/mcp/servers", startsPrograms(addMcpServer)),
   route("POST", "/api/mcp/servers/:id/refresh", startsPrograms(async ({ ctx, params, signal }) => ({ server: found(await new McpServers(ctx.db).refresh(params[0]!, signal), "MCP server") }))),
   route("PATCH", "/api/mcp/servers/:id", changeMcpServer),
@@ -1242,11 +1269,7 @@ const ROUTES: Route[] = [
   route("DELETE", "/api/records/:id", deleteRecord),
   route("POST", "/api/records/:id/summary", summarize),
   route("POST", "/api/captions/translate", translateLines),
-  route("POST", "/api/captions/answer", async ({ ctx, body, signal }) => ({
-    help: await answerTurn(ctx.db, {
-      ...captionLines(body), modelId: reqString(body, "modelId"), onDevice: optBoolean(body, "onDevice"), records: optBoolean(body, "records"), web: optBoolean(body, "web"),
-    }, { signal, memory: (words, limit) => ctx.memoryHub.search(words, { limit }) }),
-  })),
+  route("POST", "/api/captions/answer", answerCaptions),
   route("GET", "/api/records/:id/history", recordHistory),
   route("POST", "/api/records/:id/revert", revertRecord),
   route("GET", "/api/trash", ({ ctx, query }) => new RecordTrash(ctx.db).list({
