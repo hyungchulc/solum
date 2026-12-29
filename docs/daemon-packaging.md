@@ -11,7 +11,7 @@ From a clean checkout, after installing the locked dependencies:
 ```sh
 pnpm --filter @solum/daemon... build
 node scripts/stage-daemon.mjs /absolute/path/to/new-daemon-resource
-node --test scripts/stage-daemon.test.mjs scripts/daemon-ownership.test.mjs
+node --test scripts/stage-daemon.test.mjs scripts/daemon-ownership.test.mjs scripts/managed-daemon-ready.test.mjs
 ```
 
 The output directory's parent must already exist. The output itself must not
@@ -53,6 +53,34 @@ shutdown drains work and closes the database, then explicitly terminates the
 process so a plugin timer or watcher cannot outlive the OS-released lock. The process tests use only
 disposable workspaces and verify port refusal, concurrent starts, aliases,
 crash recovery, pending restore preservation, and shutdown with a live plugin timer.
+
+A native launcher can opt into an attributed startup receipt by setting
+`SOLUM_MANAGED_LAUNCH=1` on its own child process with stdin and stdout both
+redirected to pipes. Generate 32 fresh random bytes for each launch, send their
+64-character lowercase hex representation plus LF through stdin, then close
+the pipe's write end. The daemon requires this exact frame and EOF within
+five seconds before binding a listener or opening a workspace. It never
+echoes the raw challenge. Ordinary CLI launches (without this variable) do
+not read stdin.
+
+After the listener, exclusive workspace lease, context, HTTP routes,
+scheduler and channel runtime are ready, the daemon writes one line to
+stdout beginning with `SOLUM_MANAGED_READY `, followed by a JSON object:
+
+```json
+{"version":1,"digest":"<SHA-256 of the 64 ASCII hex characters, not LF>","pid":123,"port":47821}
+```
+
+The launcher must drain stdout, match the exact version/digest/PID/port
+against its own fresh challenge and process handle, and enforce a bounded
+startup wait. It must not claim a daemon based on a log message or a
+successful `/health` response alone. Failed launch, missing receipt, exited
+child or inconsistent metadata is not readiness; terminate only the child
+the launcher owns. This receipt attributes startup to that process, not
+to another listener. It is not a credential for HTTP/MCP requests, does
+not authenticate those requests, and does not supervise the child if the
+launcher later exits. The native lifecycle and authentication decisions
+remain separate work.
 
 This is **not** a self-contained macOS app or distribution build. It does not
 bundle Node itself, add a Tauri resource mapping, start/stop a sidecar in the
