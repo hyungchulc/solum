@@ -1,4 +1,4 @@
-//! Bounded startup on Unix (macOS/Linux); no app or daemon command selection.
+//! Bounded startup and direct-child shutdown on Unix (macOS/Linux); no app or daemon command selection.
 use crate::{LaunchChallenge, ReceiptError, ReceiptState};
 use std::{
     io::{self, Read, Write},
@@ -15,6 +15,7 @@ use std::{
 const CHUNK: usize = 8192;
 const STDERR_LIMIT: usize = 64 * 1024;
 const TICK: Duration = Duration::from_millis(5);
+const MAX_GRACE: Duration = Duration::from_secs(30);
 
 /// Errors contain no child output, command arguments, paths or launch challenge.
 #[derive(Debug, PartialEq, Eq)]
@@ -30,9 +31,29 @@ pub enum StartupError {
     Drain,
 }
 
+/// Sanitized outcome of an explicit direct-child shutdown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShutdownOutcome {
+    AlreadyExited(ExitStatus),
+    /// The child exited after SIGTERM was sent, before force fallback.
+    AfterTerm(ExitStatus),
+    /// The grace period expired and the force/reap fallback completed. The
+    /// child may have exited on its own just as that fallback began.
+    ForceFallback(ExitStatus),
+}
+
+/// No child output, paths, command arguments or launch challenge in errors.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShutdownError {
+    InvalidGrace,
+    Wait,
+    Signal,
+    Force,
+}
+
 /// Owns exactly the child spawned for this attempt. Dropping it directly
-/// terminates/reaps that child and stops its pipe readers. It does not kill
-/// process groups or any unrelated process, nor implement graceful shutdown.
+/// force-terminates/reaps that child and stops its pipe readers. It does not
+/// signal process groups or unrelated processes.
 pub struct OwnedChild {
     child: Child,
     stop: Arc<AtomicBool>,
@@ -49,7 +70,7 @@ impl OwnedChild {
         self.child.try_wait()
     }
 
-    /// Force-stop and reap only this child. Graceful shutdown is future app work.
+    /// Force-stop and reap only this child.
     pub fn terminate(&mut self) -> io::Result<ExitStatus> {
         let result = (|| {
             if let Some(status) = self.child.try_wait()? {
@@ -64,6 +85,67 @@ impl OwnedChild {
             self.stop_drain();
         }
         result
+    }
+
+    /// Ask the owned direct child to stop using SIGTERM, allow a bounded
+    /// grace period (greater than zero, at most 30 seconds), then fall back
+    /// to force-stop/reap. Reader threads keep draining until the child exits.
+    ///
+    /// Requires exclusive reaping ownership of the child; callers must not
+    /// use an independent waitpid/SIGCHLD reaper or auto-reap children. A
+    /// live or exited-but-unreaped child reserves its PID until this owner
+    /// waits, so a positive direct-child PID cannot be reused in the gap
+    /// between try_wait and kill. No process group is signalled.
+    ///
+    /// Invalid bounds cause no signal or wait. A signal/wait/force error
+    /// leaves the owner available for explicit force cleanup or Drop. OS
+    /// signal/kill/wait calls are not hard real-time guarantees.
+    pub fn shutdown_gracefully(
+        &mut self,
+        grace: Duration,
+    ) -> Result<ShutdownOutcome, ShutdownError> {
+        if grace.is_zero() || grace > MAX_GRACE {
+            return Err(ShutdownError::InvalidGrace);
+        }
+        let deadline = Instant::now()
+            .checked_add(grace)
+            .ok_or(ShutdownError::InvalidGrace)?;
+        if let Some(status) = self.child.try_wait().map_err(|_| ShutdownError::Wait)? {
+            self.stop_drain();
+            return Ok(ShutdownOutcome::AlreadyExited(status));
+        }
+        let pid: libc::pid_t = self
+            .child
+            .id()
+            .try_into()
+            .map_err(|_| ShutdownError::Signal)?;
+        if pid <= 0 {
+            return Err(ShutdownError::Signal);
+        }
+        // SAFETY: this is a positive PID of the still-unreaped direct child
+        // exclusively owned by self.child. No other code here can reap it
+        // between try_wait above and this signal. Never use zero/-PID.
+        if unsafe { libc::kill(pid, libc::SIGTERM) } != 0 {
+            if let Some(status) = self.child.try_wait().map_err(|_| ShutdownError::Wait)? {
+                self.stop_drain();
+                return Ok(ShutdownOutcome::AlreadyExited(status));
+            }
+            return Err(ShutdownError::Signal);
+        }
+        loop {
+            if let Some(status) = self.child.try_wait().map_err(|_| ShutdownError::Wait)? {
+                self.stop_drain();
+                return Ok(ShutdownOutcome::AfterTerm(status));
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return self
+                    .terminate()
+                    .map(ShutdownOutcome::ForceFallback)
+                    .map_err(|_| ShutdownError::Force);
+            }
+            thread::sleep(TICK.min(remaining));
+        }
     }
 
     fn stop_drain(&mut self) {

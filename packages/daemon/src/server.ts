@@ -46,7 +46,7 @@ function shutdown() {
   shuttingDown = true;
   // Stop accepting/writing new work. Keep the lease until existing work is
   // drained and the database is closed; a crash releases it automatically.
-  const stopped = Promise.all([stopScheduler(), stopChannels(), ctx?.repriseImport.close()]);
+  const stopped = Promise.all([stopScheduler(), stopChannels(), ctx?.repriseImport.close(), ctx?.inboxServer.close()]);
   const deadline = setTimeout(() => exitDaemon(1), 3000);
   deadline.unref();
   server.close(async () => {
@@ -83,13 +83,15 @@ try {
     createSolumServer(ctx, server);
     // The listener was bound before the context. A production port is fixed;
     // do not announce readiness until the actual context and handler exist.
-    // A workspace that waits for the owner's recovery choice has no scheduler or channel runtime to start.
+    // A workspace that waits for the owner's recovery choice has no scheduler, channel or inbox server to start.
     if (!ctx.recoveryOnly) {
       stopScheduler = startScheduler(ctx.scheduler, async () => {
         await ctx!.followSettings();
         return ctx!.memoryHub.unavailableDir() ? null : ctx!.memoryHub;
       });
       stopChannels = startChannels(ctx.channels);
+      // Only when the user has opened it.
+      void ctx.inboxServer.start();
     }
     server.on("error", (error) => {
       console.error(`Solum daemon error: ${error.message}`);
