@@ -162,6 +162,9 @@ describe("privacy at a glance", () => {
     expect(a["kept.trash"]).toMatchObject({ id: "kept.trash", group: "kept-for", tag: "local", key: "kept.trash.forever-captures", params: { days: 14 }, setting: "advanced.trashRetentionDays" });
     expect(privacySummaryLine(a["kept.trash"]!, "en")).toContain("kept in the trash until you delete them for good, except captures older than 14 days");
     expect(privacySummaryLine(a["kept.trash"]!, "en")).toContain("Nightly Memory Maintenance job removes from the trash when it runs and succeeds");
+    expect(privacySummaryLine(a["kept.trash"]!, "en")).toContain("bookmarked captures stay");
+    expect(privacySummaryLine(a["kept.trash"]!, "ko")).toContain("북마크된 캡처는 남습니다");
+    expect(privacySummaryLine(a["kept.trash"]!, "ja")).toContain("ブックマーク済みのキャプチャは残ります");
     expect(privacySummaryLine(a["kept.trash"]!, "ko")).toContain("14일이 지난 캡처");
     expect(privacySummaryLine(a["kept.trash"]!, "ja")).toContain("14 日を過ぎたキャプチャ");
 
@@ -183,8 +186,8 @@ describe("privacy at a glance", () => {
     const here = keyed(buildPrivacySummary(input({ settings, backups: { encrypted: false, folder: "this-computer" } })));
     expect(here["backups"]).toMatchObject({ group: "on-this-computer", tag: "local", key: "backups.this-computer.not-encrypted", params: { kept: 4 } });
     expect(privacySummaryLine(here["backups"]!, "en")).toContain("which is on this computer");
-    expect(privacySummaryLine(here["backups"]!, "en")).toContain("full copy of the database (including the list of what was sent and any exact request words kept then)");
-    expect(privacySummaryLine(here["backups"]!, "en")).toContain("what you delete later stays in older backups, and retention does not delete them");
+    expect(privacySummaryLine(here["backups"]!, "en")).toContain("is a copy of the database (including the list of what was sent and any exact request words kept then), the files in uploads it lists and the memory folders in the workspace");
+    expect(privacySummaryLine(here["backups"]!, "en")).toContain("What you delete later stays in older backups, and retention does not delete them");
 
     const folders: (PrivacySummaryInput["backups"]["folder"])[] = ["elsewhere", "unknown", undefined, "/Users/Alice/Backups" as PrivacySummaryInput["backups"]["folder"]];
     for (const folder of folders) {
@@ -228,11 +231,21 @@ describe("privacy at a glance", () => {
         expect(line, `${item.key} ${locale}`).toContain("5");
       }
     }
-    // Configured target, not a guaranteed count: "up to 5", and backups the user makes stay.
-    expect(plainText).toContain("Up to 5 scheduled backups of this workspace are kept; ones you make yourself stay");
-    expect(onText).not.toContain("5 scheduled backups are kept)");
-    expect(privacySummaryLine(plain["backups"]!, "ko")).toContain("최대 5개까지 보관하며, 직접 만든 백업은 남습니다");
-    expect(privacySummaryLine(on["backups"]!, "ja")).toContain("最大 5 件まで保持され、自分で作ったバックアップは残ります");
+    // Configured target, not a verified ceiling: removal only after the scheduled backup job succeeds, and
+    // damaged, the newest complete and the user's own backups stay, so there can be fewer than the number set.
+    expect(plainText).toContain("The setting asks for 5 scheduled backups of this workspace to keep");
+    expect(plainText).toContain("older scheduled ones beyond that number are removed only when the scheduled backup job runs and succeeds");
+    expect(plainText).toContain("damaged backups, the newest complete one and ones you make yourself stay, so there may be fewer than 5");
+    expect(plainText).not.toContain("Up to 5 scheduled backups");
+    expect(privacySummaryLine(plain["backups"]!, "ko")).toContain("설정은 이 작업 공간의 예약 백업을 5개 보관하도록 정한 것입니다");
+    expect(privacySummaryLine(plain["backups"]!, "ko")).toContain("실제로는 5개보다 적을 수 있습니다");
+    expect(privacySummaryLine(on["backups"]!, "ja")).toContain("予約バックアップを 5 件保持するための指定です");
+    expect(privacySummaryLine(on["backups"]!, "ja")).toContain("実際には 5 件より少ないことがあります");
+    // What a backup copies, and what it can leave out: missing files, links, memory folders outside the workspace.
+    expect(plainText).toContain("files missing on disk or that are links, and memory folders outside the workspace, are left out, and a backup says when it is not complete");
+    expect(onText).toContain("files missing on disk or that are links, and memory folders outside the workspace, are left out");
+    expect(privacySummaryLine(plain["backups"]!, "ko")).toContain("디스크에 없거나 링크인 파일과 작업 공간 밖의 메모리 폴더는 빠지며");
+    expect(privacySummaryLine(on["backups"]!, "ja")).toContain("ディスクにないファイルやリンク、ワークスペース外のメモリフォルダーは含まれず");
     // Encryption wording is about new backups in every language too.
     expect(privacySummaryLine(plain["backups"]!, "ko")).toContain("새 백업은 암호화되지 않고");
     expect(privacySummaryLine(on["backups"]!, "ja")).toContain("新しいバックアップは設定したパスフレーズで暗号化されます");
@@ -244,13 +257,16 @@ describe("privacy at a glance", () => {
     const local = keyed(buildPrivacySummary(input()));
     expect(local["never.request-list"]).toMatchObject({ group: "never-sent", tag: "local", key: "never.request-list" });
     expect(privacySummaryLine(local["never.request-list"]!, "en")).toContain("copied into every backup");
+    // Even now that the folder is local or gone, copies made earlier can still sit at a previous or synced place.
+    expect(privacySummaryLine(local["never.request-list"]!, "en")).toContain("Copies made earlier can still be at a backup folder you used before or in a synced copy");
+    expect(privacySummaryLine(local["never.request-list"]!, "ko")).toContain("이전에 복사된 것은 예전에 고른 백업 폴더나 동기화된 사본에 남아 있을 수 있습니다");
     const here = keyed(buildPrivacySummary(input({ settings, backups: { encrypted: false, folder: "this-computer" } })));
     expect(here["never.request-list"]).toMatchObject({ group: "never-sent", tag: "local" });
     // Folder elsewhere or not known: backups copy the database there, so the list can leave this computer.
     for (const folder of ["elsewhere", "unknown", undefined] as const) {
       const away = keyed(buildPrivacySummary(input({ settings, backups: { encrypted: false, folder } })));
       expect(away["never.request-list"], String(folder)).toMatchObject({ group: "can-leave", tag: "leaves", key: "leaves.request-list" });
-      expect(privacySummaryLine(away["never.request-list"]!, "en")).toContain("every backup copies it into the folder you chose, which can be outside this computer");
+      expect(privacySummaryLine(away["never.request-list"]!, "en")).toContain("every backup copies it into the folder you chose, which can be outside this computer, and copies made earlier can still be at a folder you used before");
       expect(privacySummaryLine(away["never.request-list"]!, "en")).not.toContain("stays in One DB and is sent nowhere");
       expect(privacySummaryLine(away["never.request-list"]!, "ko")).toContain("모든 백업에 복사되어");
       expect(privacySummaryLine(away["never.request-list"]!, "ja")).toContain("すべてのバックアップにコピーされて");
@@ -261,6 +277,31 @@ describe("privacy at a glance", () => {
     expect(privacySummaryLine(local["kept.exact-words"]!, "en")).toContain("not kept in One DB");
     expect(privacySummaryLine(local["kept.exact-words"]!, "en")).toContain("older backups can still hold them");
     expect(privacySummaryLine(local["kept.exact-words"]!, "en")).not.toBe("Exact words of requests: not kept.");
+  });
+
+  it("names the optional inbox for cloud agents as a destination only while it is open", () => {
+    // Not reported (or closed): nothing goes out through the inbox.
+    const closed = keyed(buildPrivacySummary(input()));
+    expect(closed["can-leave.inbox"]).toMatchObject({ group: "can-leave", tag: "local", key: "leaves.inbox.closed", screen: "connections" });
+    expect(closed["can-leave.inbox"]!.setting).toBeUndefined();
+    expect(privacySummaryLine(closed["can-leave.inbox"]!, "en")).toBe("The inbox for cloud agents is closed: no task goes out through it.");
+    const closedExplicit = keyed(buildPrivacySummary(input({ inbox: { open: false } })));
+    expect(closedExplicit["can-leave.inbox"]!.key).toBe("leaves.inbox.closed");
+
+    // Open: a task left for Pickle or Muse leaves through the tunnel and is recorded in the sent list.
+    const open = keyed(buildPrivacySummary(input({ inbox: { open: true } })));
+    expect(open["can-leave.inbox"]).toMatchObject({ group: "can-leave", tag: "leaves", key: "leaves.inbox.open", screen: "connections" });
+    expect(open["can-leave.inbox"]!.setting).toBeUndefined();
+    const line = privacySummaryLine(open["can-leave.inbox"]!, "en");
+    expect(line).toContain("The inbox for cloud agents is open");
+    expect(line).toContain("goes through your tunnel to that agent");
+    expect(line).toContain("what you write in a task leaves this computer");
+    expect(line).toContain("recorded in the list of what was sent");
+    expect(privacySummaryLine(open["can-leave.inbox"]!, "ko")).toContain("클라우드 에이전트 작업함이 열려 있습니다");
+    expect(privacySummaryLine(open["can-leave.inbox"]!, "ja")).toContain("クラウドエージェント用の受信箱が開いています");
+    expect(privacySummaryMarkdown(buildPrivacySummary(input({ inbox: { open: true } })), "en")).toContain("- **Leaves** — The inbox for cloud agents is open");
+    // A stray value does not open it.
+    expect(keyed(buildPrivacySummary(input({ inbox: { open: "yes" as unknown as boolean } })))["can-leave.inbox"]!.key).toBe("leaves.inbox.closed");
   });
 
   it("keeps the inbound MCP server and the outgoing MCP tool servers apart", () => {
