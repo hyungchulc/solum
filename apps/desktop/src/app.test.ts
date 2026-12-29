@@ -908,6 +908,35 @@ describe('desktop workflow preservation', () => {
     expect(settings.mock.calls[0][0]).toMatchObject({models:{routingMode:'manual',defaultProvider:'claude'}})
   })
 
+  it('starts with the model on this computer when no other AI is signed in', async () => {
+    const local=(...names:string[])=>{const data=unset('auto','claude');data.models.push(...names.map(name=>({...data.models[0],id:'ollama/'+name,name:'Ollama · '+name,kind:'local' as const,available:true,note:'',command:'ollama'})));return data}
+    const {settings,complete}=first(local('nomic-embed-text','qwen4'),[{id:'claude',name:'Claude',signedIn:false}])
+    await waitFor(()=>expect(tile(/qwen4/).checked).toBe(true))
+    next();done()
+    await waitFor(()=>expect(complete).toHaveBeenCalledOnce())
+    expect(settings.mock.calls[0][0]).toMatchObject({models:{routingMode:'manual',defaultProvider:'ollama/qwen4'}})
+    cleanup()
+    first(local('qwen4','gemma5'),[{id:'claude',name:'Claude',signedIn:false}])
+    await waitFor(()=>expect(tile(/^Auto/).checked).toBe(true))
+    cleanup()
+    // Somebody who is signed in comes first.
+    first(local('qwen4'),[{id:'claude',name:'Claude',signedIn:true}])
+    await waitFor(()=>expect(tile(/^Claude/).checked).toBe(true))
+  })
+
+  it('does not save an AI that was picked during the check when nobody is signed in to it', async () => {
+    const clis=[{id:'claude',name:'Claude',signedIn:false}],{settings,signIn,complete}=first(unset('claude'),clis)
+    let answer:(value:ReturnType<typeof detected>)=>void=()=>{}
+    signIn.mockImplementation(()=>new Promise(resolve=>{answer=resolve}))
+    await waitFor(()=>expect(signIn).toHaveBeenCalledOnce())
+    fireEvent.click(tile(/^Claude/));next();done()
+    await act(async()=>{await Promise.resolve()})
+    expect(settings).not.toHaveBeenCalled()
+    await act(async()=>{answer(detected(clis,true))})
+    expect((await screen.findByRole('alert')).textContent).toBe('The selected model is no longer available. Choose another.')
+    expect(settings).not.toHaveBeenCalled();expect(complete).not.toHaveBeenCalled()
+  })
+
   it('never replaces what the person has picked, or has chosen before', async () => {
     const clis=[{id:'claude',name:'Claude',signedIn:true}]
     const one=first(unset('claude'),clis)

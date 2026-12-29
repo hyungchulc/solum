@@ -26,10 +26,13 @@ const memoryIdentity = (data: ViewProps['data'], kind: ViewProps['data']['active
 const chosenModel = (settings: ViewProps['data']['settings']) =>
   isChoosing(settings.models.routingMode) ? settings.models.routingMode : settings.models.defaultProvider
 
-/** The one AI that is signed in, or Auto when there are more. Undefined when there is none. */
+/** A model in Ollama that only compares texts cannot answer. */
+const answers=(id:string)=>id.startsWith('ollama/')&&!/embed|bge-|minilm/i.test(id)
+/** The one AI that is signed in, or Auto when there are more. Without one, a model that runs on this computer. Undefined when there is none at all. */
 function startsWith(found:OnboardingConnections,models:ViewProps['data']['models']):string|undefined{
   const ready=found.clis.filter(cli=>cli.installed&&cli.runnable&&cli.signedIn===true)
-  return ready.length>1&&models.some(model=>model.id==='auto'&&model.available)?'auto':ready[0]?.id
+  const ids=ready.length?ready.map(({id})=>id):models.filter(model=>model.available&&answers(model.id)).map(({id})=>id)
+  return ids.length>1&&models.some(model=>model.id==='auto'&&model.available)?'auto':ids[0]
 }
 
 type ModelCard={id:string;name:string;available:boolean;note:string;accountNote?:string;status:MessageKey;tone:'success'|'warning'|'neutral'}
@@ -94,8 +97,11 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
   /** The person has picked one. Whatever the check finds after that changes nothing. */
   const picked = useRef(false)
   const [installing,setInstalling] = useState(false)
-  /** The AI to start with, once it is known who is signed in. Undefined when nobody is, or when the person has picked. */
+  /** The check that goes on or was the last, with the AI to start with. Undefined when there is none, or when a saved choice stays. */
   const suggested = useRef<Promise<string | undefined>>(Promise.resolve(undefined))
+  /** What is known now, also for a step that began before it was. */
+  const known = useRef<{found?:OnboardingConnections;models:ViewProps['data']['models']}>({models:data.models})
+  known.current.models=data.models
 
   const look = async (signIn: boolean): Promise<string | undefined> => {
     pending.current?.abort()
@@ -105,11 +111,12 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
     try {
       const next = (signIn ? await api.onboardingSignIn(abort.signal) : await api.onboarding(abort.signal)).connections
       if (!alive.current || abort.signal.aborted || data.workspaceKey !== opened.current.workspace) return
-      setFound(next)
+      known.current.found=next;setFound(next)
       if (!signIn) return
-      const start = startsWith(next,data.models)
-      if (start && suggest && !picked.current) setModel(start)
       await refresh()
+      if (!alive.current || abort.signal.aborted) return
+      const start = startsWith(next,known.current.models)
+      if (start && suggest && !picked.current) setModel(start)
       return suggest ? start : undefined
     } catch (failure) {
       if (alive.current && !abort.signal.aborted) setDetectError(errorMessage(failure))
@@ -118,9 +125,10 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
 
   useEffect(() => {
     alive.current = true
+    let gone = false
     // What is installed shows at once. Whether somebody is signed in takes each command a moment.
-    suggested.current = look(false).then(() => alive.current ? look(true) : undefined)
-    return () => { alive.current = false; pending.current?.abort() }
+    suggested.current = look(false).then(() => gone ? undefined : look(true))
+    return () => { gone = true; alive.current = false; pending.current?.abort() }
   }, [])
 
   const finish = async (rules: ExclusionRules) => {
@@ -133,7 +141,9 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
     const ok = await run('finish', async () => {
       if(firstRun&&completionSaved.current){await verify();return}
       // Finished before the check was: the AI that is signed in still gets chosen, as it would have been on the first step.
-      const chosen = picked.current ? model : await suggested.current ?? model
+      // One that was picked meanwhile waits for it too, because nobody may be signed in to it.
+      const start = await suggested.current
+      const chosen = picked.current ? model : start ?? model
       const fresh = await api.bootstrap()
       if (!alive.current || fresh.workspaceKey !== opened.current.workspace) throw new Error('This workspace changed. Setup was not saved.')
       const identityEdited = identityName!==initialIdentity.assistantName || identity.assistantIcon!==initialIdentity.assistantIcon
@@ -144,7 +154,7 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
       const folderEdited = folder.trim() !== ''
       if (rulesEdited && !sameRules(fresh.exclusionRules, opened.current.rules)) throw new Error('Exclusions changed while Setup was open. Setup was not saved.')
       if (modelEdited && chosenModel(fresh.settings) !== opened.current.savedModel) throw new Error('The default model changed while Setup was open. Setup was not saved.')
-      if (modelEdited && !modelCards(fresh.models,found).some(item=>item.id===chosen&&item.available)) throw new Error(t('The selected model is no longer available. Choose another.'))
+      if (modelEdited && !modelCards(fresh.models,known.current.found).some(item=>item.id===chosen&&item.available)) throw new Error(t('The selected model is no longer available. Choose another.'))
       if ((memoryEdited || folderEdited) && (fresh.activeMemorySystem !== opened.current.memory
         || JSON.stringify(memoryIdentity(fresh,opened.current.memory)) !== JSON.stringify(opened.current.memoryIdentities.get(opened.current.memory))
         || JSON.stringify(memoryIdentity(fresh,kind)) !== JSON.stringify(opened.current.memoryIdentities.get(kind))))
@@ -187,8 +197,8 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
     {/* Beside the steps, so that an installation goes on while another one is looked at. */}
     {found&&<ConnectAi clis={found.clis} checked={found.signInChecked&&!detecting} shown={step===0} onBusy={setInstalling} ready={id=>{
       // Whoever has just installed one wants that one.
-      picked.current=true
-      void look(true).then(()=>{if(alive.current)setModel(id)})
+      picked.current=true;setModel(id)
+      suggested.current=look(true)
     }}/>}
     {step===0 && <div className="space-y-4">
       <p className="muted">{t('Solum looks for official command-line tools on this computer. It asks each one whether it is signed in, and chooses that one for you. You can change it. It never reads a CLI token or signs in for you. A sign-in check does not prove that a model will answer.')}</p>
