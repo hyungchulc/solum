@@ -141,6 +141,20 @@ describe("the inbox for agents outside", () => {
     await new Promise((resolve) => taken.close(resolve));
   });
 
+  it("takes changes one after the other, so that one of the port never opens what was closed before it", async () => {
+    await open();
+    const [first, last] = [await freePort(), await freePort()];
+    // Opening a port takes a moment, and the others come in meanwhile.
+    const { change } = ctx.inboxServer;
+    let free = () => {}, asked = 0;
+    const gate = new Promise<void>((resolve) => { free = resolve; });
+    void (ctx.inboxServer as unknown as { oneByOne(work: () => Promise<void>): Promise<void> }).oneByOne(() => gate);
+    ctx.inboxServer.change = (...given) => { if (++asked === 3) free(); return change.apply(ctx.inboxServer, given); };
+    await Promise.all([ok("PATCH", "", { port: first }), ok("PATCH", "", { enabled: false }), ok("PATCH", "", { port: last })]);
+    expect((await ok("GET", "")).door).toMatchObject({ enabled: false, open: false });
+    expect([first, last]).toContain(ctx.inbox.door().port);
+  });
+
   it("gives nothing else of Solum away, with or without a token", async () => {
     await open();
     const { id, token } = await connect(), wrong = token.slice(0, -4) + "AAAA";

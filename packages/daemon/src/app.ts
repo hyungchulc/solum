@@ -1381,14 +1381,14 @@ function cancelInboxTask({ ctx, params }: RouteCall) {
 }
 
 async function changeInboxDoor({ ctx, body }: RouteCall) {
-  const enabled = optBoolean(body, "enabled"), port = optCount(body, "port"), given = optString(body, "url"), door = ctx.inbox.door();
+  const enabled = optBoolean(body, "enabled"), port = optCount(body, "port"), given = optString(body, "url");
   const url = given === undefined ? undefined : publicAddress(given);
   if (url !== undefined) authorizeUserAction(ctx, "settings_change", `use ${url || "no address"} for the inbox for agents`);
-  if (enabled !== undefined || port !== undefined) {
-    const next = { enabled: enabled ?? door.enabled, port: port ?? door.port, url };
-    authorizeUserAction(ctx, "settings_change", `${next.enabled ? "open" : "close"} the inbox for agents on port ${next.port}`);
-    await ctx.inboxServer.change(next);
-  } else if (url !== undefined) ctx.inbox.setDoor({ url });
+  if (enabled !== undefined) authorizeUserAction(ctx, "settings_change", `${enabled ? "open" : "close"} the inbox for agents`);
+  if (port !== undefined) authorizeUserAction(ctx, "settings_change", `use port ${port} for the inbox for agents`);
+  const change = { ...(enabled !== undefined && { enabled }), ...(port !== undefined && { port }) };
+  if (Object.keys(change).length) await ctx.inboxServer.change({ ...change, ...(url !== undefined && { url }) });
+  else if (url !== undefined) ctx.inbox.setDoor({ url });
   return inboxStatus(ctx);
 }
 

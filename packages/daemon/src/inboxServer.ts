@@ -117,13 +117,18 @@ export class InboxServer {
     });
   }
 
-  /** What the user wants from now on, all of it or nothing: when the port cannot be used, the address stays as it was too. */
-  change({ enabled, port, url }: Pick<InboxDoor, "enabled" | "port"> & Partial<InboxDoor>): Promise<void> {
-    if (!Number.isInteger(port) || port < 1024 || port > 65_535 || port === this.taken() || port === BRIDGE_PORT) throw told(TypeError, "Choose a port from 1024 to 65535 that Solum does not use for something else.");
+  /**
+   * What the user wants from now on, all of it or nothing: when the port cannot be used, the address stays as it was too. What is not
+   * given stays as it is when its turn comes, so a change of the port never opens what another window has closed meanwhile.
+   */
+  change(change: Partial<InboxDoor>): Promise<void> {
+    const { port: wanted } = change;
+    if (wanted !== undefined && (!Number.isInteger(wanted) || wanted < 1024 || wanted > 65_535 || wanted === this.taken() || wanted === BRIDGE_PORT)) throw told(TypeError, "Choose a port from 1024 to 65535 that Solum does not use for something else.");
     return this.oneByOne(async () => {
+      const { enabled, port } = { ...this.inbox.door(), ...change };
       if (enabled) await this.open(port);
       else this.shut();
-      this.inbox.setDoor({ enabled, port, ...(url !== undefined && { url }) });
+      this.inbox.setDoor(change);
       this.problem = undefined;
     });
   }
