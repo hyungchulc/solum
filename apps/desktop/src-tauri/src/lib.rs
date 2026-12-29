@@ -2,6 +2,8 @@
 mod managed_daemon;
 #[cfg(desktop)]
 mod native_shortcuts;
+#[cfg(target_os = "macos")]
+mod onboarding_window;
 use serde::Serialize;
 #[cfg(target_os = "macos")]
 use tauri::Manager;
@@ -111,7 +113,9 @@ pub fn run() {
             #[cfg(desktop)]
             native_shortcuts::open_quick_capture,
             #[cfg(desktop)]
-            native_shortcuts::hide_quick_capture
+            native_shortcuts::hide_quick_capture,
+            #[cfg(target_os = "macos")]
+            onboarding_window::setup_window_mode
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")

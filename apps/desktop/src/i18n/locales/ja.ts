@@ -1,6 +1,11 @@
 import type { MessageKey } from './en'
 
 export const ja = {
+  "You can add supported or custom connections after setup.": "セットアップ後、対応する接続やカスタム接続を追加できます。",
+  "Registered memory systems appear here. You can add another system in Settings after setup.": "登録済みのメモリシステムが表示されます。セットアップ後、設定で別のシステムを追加できます。",
+  "Ollama models ({count})": "Ollama モデル（{count}件）",
+  "Setup completion could not be verified. Try again.": "設定の完了を確認できませんでした。もう一度お試しください。",
+  "The selected model is no longer available. Choose another.": "選択したモデルは利用できなくなりました。別のモデルを選んでください。",
   "Offline retrieval benchmark": "オフライン検索ベンチマーク",
   "Manual public-dataset retrieval runs. They do not test your memory, use embeddings, or score answers. Run the offline benchmark command to add a report here.": "公開データセットの手動検索評価です。個人のメモリ、埋め込み、回答の採点は対象外です。オフラインベンチマークコマンドでレポートを追加できます。",
   "No benchmark reports yet.": "ベンチマークレポートはまだありません。",
