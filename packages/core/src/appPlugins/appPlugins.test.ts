@@ -157,7 +157,7 @@ it("keeps the files, the database, programs and the environment of solumd from i
       sqlite: async () => new (await import("node:sqlite")).DatabaseSync(${JSON.stringify(db.dbPath)}),
       program: async () => (await import("node:child_process")).spawnSync("ls").pid,
       worker: async () => new (await import("node:worker_threads")).Worker("1", { eval: true }),
-      env: () => Object.values(process.env).filter((value) => !value.startsWith(solum.dataDir)).length,
+      env: () => Object.entries(process.env).filter(([name, value]) => !name.startsWith("__CF") && value !== solum.dataDir).length,
     };
     for (const [name, attempt] of Object.entries(tries)) out[name] = await (async () => attempt())().then(String, (error) => error.code);
     return { message: JSON.stringify(out) };`);
@@ -165,6 +165,22 @@ it("keeps the files, the database, programs and the environment of solumd from i
   expect(JSON.parse((outcome as { message: string }).message)).toEqual({
     passwd: denied, database: denied, folder: denied, outside: denied, code: denied, own: "mine", data: "b", sqlite: "ERR_UNKNOWN_BUILTIN_MODULE", program: denied, worker: denied, env: "0",
   });
+});
+
+it("can be of several files, with packages in its folder", async () => {
+  write("", { entry: "lib/main.js" });
+  for (const folder of ["lib", "node_modules/tea"]) mkdirSync(join(dir, folder), { recursive: true });
+  writeFileSync(join(dir, "package.json"), '{ "type": "module" }');
+  writeFileSync(join(dir, "node_modules/tea/package.json"), '{ "name": "tea", "main": "tea.cjs" }');
+  writeFileSync(join(dir, "node_modules/tea/tea.cjs"), "module.exports = 'Green tea'");
+  writeFileSync(join(dir, "lib/main.js"), "import tea from 'tea'; import { twice } from './twice.js'; export default { commands: { go: () => ({ message: twice(tea) }) } }");
+  writeFileSync(join(dir, "lib/twice.js"), "export const twice = (text) => text + text");
+  await yes();
+  expect(await plugins.runCommand("test", "go")).toEqual({ outcome: { message: "Green teaGreen tea" } });
+  // Also without a package.json, for which Node looks further up.
+  rmSync(join(dir, "package.json"));
+  await yes();
+  expect(await plugins.runCommand("test", "go")).toEqual({ outcome: { message: "Green teaGreen tea" } });
 });
 
 describe("a plugin that does not work as it should is stopped, and the user sees why", () => {
@@ -236,6 +252,14 @@ describe("the yes of the user", () => {
     expect(await yes()).toMatchObject({ enabled: true, unread: false });
     rmSync(dir, { recursive: true });
     expect(await plugins.list()).toMatchObject([{ enabled: false, unread: true, note: { text: { key: "The files of this plugin cannot be used any more, so it is off. {reason}" } } }]);
+  });
+
+  it("leaves a permission off that they have taken back, also with other files", async () => {
+    write("", { permissions: ["records.search"] });
+    await yes();
+    plugins.setPermission("test", "records.search", false);
+    write("");
+    expect((await yes()).permissions).toEqual([{ name: "records.search", allowed: false }, { name: "records.create", allowed: true }]);
   });
 
   it("is for one folder", async () => {

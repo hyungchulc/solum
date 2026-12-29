@@ -8,6 +8,7 @@ import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
 import { AgentInbox } from './AgentInbox'
 import { AppPluginsSection } from './AppPlugins'
 import { ChannelCard } from './ChannelCard'
+import { ExtensionsSection } from './Extensions'
 import { McpAnswer, McpServersSection } from './McpServers'
 import { RepriseImport } from './RepriseImport'
 import { CopyText, Disclosure, EmptyState, StatusPill, Toggle, errorMessage, stamp, useAction, type ViewProps } from './ui'
@@ -79,6 +80,8 @@ function McpServerCheckCard({defaultUrl}:{defaultUrl:string}) {
 export function ConnectionsView({data,refresh}:ViewProps) {
   const {repriseStatus,agentServices,channels} = data
   const {t,locale} = useI18n()
+  // Extensions can add a server to the chat or take one out, and then that list is read again.
+  const [chat,setChat] = useState(0)
   return <>
     <div className="page">
       <section className="space-y-3">
@@ -98,7 +101,8 @@ export function ConnectionsView({data,refresh}:ViewProps) {
           {channels.map(channel=><ChannelCard key={channel.id} channel={channel} data={data} refresh={refresh}/>)}
         </div>
       </section>
-      <McpServersSection/>
+      <ExtensionsSection chatChanged={()=>setChat(now=>now+1)}/>
+      <McpServersSection key={chat}/>
       <section className="space-y-3">
         <h2>{t('External Agents')}</h2>
         <div className="grid md:grid-cols-2 gap-4 items-start">

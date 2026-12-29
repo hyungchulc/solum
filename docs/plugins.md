@@ -81,7 +81,7 @@ When a plugin goes over the time, the messages or the memory, says something tha
 
 - Before anything runs, the app shows the name, the folder, the commands and panels, the permissions and every file with the SHA-256 of all of them. The yes is for exactly these files.
 - Solum reads the folder again each time before it asks the plugin for something. When a file is another one, is new or is gone, the plugin is off until the next yes, also when everything is changed back. What runs is a copy of just the files that were checked, in a temporary folder.
-- To work on a plugin, change it and press **Look at it again**.
+- To work on a plugin, change it and press **Look at it again**. A permission that was taken back stays so until the user switches it on.
 - Switching it off, removing it and [safe mode](recovery.md) kill it at once. A plugin that is off adds nothing to the app.
 - After a backup was restored, all plugins are off and need another look. Removing a plugin removes its storage. Its records and its folder stay.
 
@@ -97,6 +97,8 @@ The process runs under the [permission model of Node.js](https://nodejs.org/api/
 | Writing outside its temporary folder | The local address of Solum. solumd trusts [programs of the user](security.md#known-limits), so a plugin that calls its REST API can read and change everything, whatever the permissions say |
 | Starting programs, workers and native add-ons | Sending signals to other processes of the user, such as ending them |
 | `node:sqlite`, which is switched off because it would open files without asking the permission model | Filling its temporary folder, or taking memory outside of its JavaScript objects until it is stopped |
+
+The process ends with solumd. When solumd itself is killed by force, a plugin that keeps the processor busy at that moment goes on until you end it, and its temporary folder stays.
 
 Node.js itself says that this model is for code that you trust, and no protection from code that is made to get out. So the permissions of Solum show what a plugin means to do, and stop one with mistakes. They are no reason to add one that you do not trust. A process that the system itself keeps from the network is the next step in [#194](https://github.com/hyungchulc/solum/issues/194).
 

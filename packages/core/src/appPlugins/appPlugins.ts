@@ -89,17 +89,18 @@ export class AppPlugins {
     return { ...copy.manifest, dir: copy.dir, digest: copy.digest, files: [...copy.files].map(([path, { length }]) => ({ path, size: length })).sort((a, b) => (a.path < b.path ? -1 : 1)) };
   }
 
-  /** The yes of the user to what `preview` has shown. It is on from then on, with the permissions that it asks for. */
+  /** The yes of the user to what `preview` has shown. It is on from then on, with the permissions that it asks for, but none that the user has taken back before. */
   async add({ dir, digest }: { dir: string; digest: string }): Promise<AppPluginInfo> {
     const copy = await read(dir), { id, permissions } = copy.manifest;
     if (copy.dir !== dir || copy.digest !== digest) throw told(StaleAppPluginError, "The plugin has changed since you looked at it, so nothing was switched on. Look at it again.");
     this.db.transaction(() => {
       const known = this.row(id);
       if (known && known.dir !== dir) throw told(TypeError, "There is a plugin with the id {id} from another folder already. Remove that one first.", { id });
+      const granted = permissions.filter((name) => !known?.manifest.permissions.includes(name) || known.granted.includes(name));
       this.db.sqlite.prepare(
         `INSERT INTO app_plugins (id, dir, digest, manifest, granted, enabled) VALUES (?, ?, ?, ?, ?, 1)
          ON CONFLICT (id) DO UPDATE SET digest = excluded.digest, manifest = excluded.manifest, granted = excluded.granted, enabled = 1, note = NULL`,
-      ).run(id, dir, digest, JSON.stringify(copy.manifest), JSON.stringify(permissions));
+      ).run(id, dir, digest, JSON.stringify(copy.manifest), JSON.stringify(granted));
     });
     this.word(id);
     this.stop(id);

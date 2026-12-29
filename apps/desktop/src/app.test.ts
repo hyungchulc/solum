@@ -348,6 +348,7 @@ beforeEach(() => {
   vi.spyOn(api, 'repriseImport').mockResolvedValue(null)
   vi.spyOn(api, 'appPlugins').mockResolvedValue({ plugins: [], safeMode: false })
   vi.spyOn(api, 'mcpServers').mockResolvedValue({servers:[],grants:{chat:'c',meeting:'m'}})
+  vi.spyOn(api, 'extensions').mockResolvedValue({ state: { clis: [], items: [], found: [], choices: { sync: true, out: [] } } })
   vi.spyOn(api, 'inbox').mockResolvedValue({door:{enabled:false,open:false,agentsOff:false,port:47823,url:'',refused:0},agents:[]})
   vi.spyOn(api, 'memoryPages').mockImplementation(async (instance) => ({ instance, readOnly: false, listed: true, pages: [], dailyNotes: [], dailyFolder: '05-daily' }))
   window.matchMedia = vi.fn(() => Object.assign(new EventTarget(), { matches: false, media: colorSchemeQuery })) as unknown as typeof window.matchMedia
@@ -558,7 +559,7 @@ describe('desktop workflow preservation', () => {
     for (const address of chat.people) expect(within(group).getByText(address)).toBeTruthy()
     // Another server has other chats.
     fireEvent.change(screen.getByLabelText('Address of BlueBubbles Server'), { target: { value: 'http://127.0.0.1:1234 ' } })
-    expect(screen.queryByRole('radio')).toBeNull()
+    expect(screen.queryByRole('radio', { name: /^(Me|Family)/ })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Yes, connect' })).toBeNull()
     await fill()
     fireEvent.change(screen.getByLabelText('Answer only messages that start with (optional)'), { target: { value: 'Solum, 솔룸,' } })
