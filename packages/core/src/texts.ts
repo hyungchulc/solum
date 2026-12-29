@@ -243,6 +243,7 @@ export const ERROR_TEXTS = [
   "This backup is damaged: its manifest does not make sense.",
   "There is no such backup.",
   "This backup is damaged: its database is not sound.",
+  "This backup cannot be opened: {path} is not a file that Solum has encrypted.",
   "The folder for backups cannot be used: {reason}",
   "This backup is damaged: {path} is missing.",
   "This backup is damaged: {path} is not what it was.",

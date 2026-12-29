@@ -1,4 +1,5 @@
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -9,8 +10,8 @@ import { MemoryHub } from "../memory/memoryHub.js";
 import { SchedulerEngine } from "../scheduler/scheduler.js";
 import { updateSettings } from "../settings/settings.js";
 import { textOf } from "../texts.js";
-import { collect, decrypt, newIdentity, recipientOf, unlockWithIdentity } from "./age.js";
-import { createBackup, hashFile, listBackups, removeOldBackups, verifyBackup, type BackupManifest } from "./backup.js";
+import { collect, decrypt, encrypt, lockTo, newIdentity, recipientOf, unlockWithIdentity } from "./age.js";
+import { BackupError, createBackup, hashFile, listBackups, removeOldBackups, verifyBackup, type BackupManifest } from "./backup.js";
 import { encryptBackups, ENCRYPTION_KEY, encryptionId, openKey, stopEncryptingBackups } from "./encryption.js";
 import { applyRestore, cancelRestore, clearBackupLeftovers, prepareRestore, restoreStatus } from "./restore.js";
 
@@ -37,6 +38,8 @@ const note = (id: string) => db.createRecord({ id, type: "note", title: `${id} $
 const attach = (recordId: string, text: string) => db.addAttachment({ name: `${SECRET}.txt`, bytes: Buffer.from(text), recordId }).relativePath;
 const restart = async () => { db.close(); const result = await applyRestore(workspace); db = new OneDb({ workspaceDir: workspace }); return result; };
 const failure = (work: Promise<unknown>) => work.then(() => { throw new Error("It went well."); }, (error: Error) => error);
+/** The sum as somebody would make it who does not look at the key. */
+const summed = (value: Record<string, unknown>) => ({ ...value, sum: createHash("sha256").update(JSON.stringify([value.recipient, value.locked])).digest("hex") });
 const on = () => db.setSetting(ENCRYPTION_KEY, stored);
 
 beforeAll(async () => {
@@ -206,6 +209,20 @@ describe("an encrypted backup", () => {
     expect(db.getSetting(ENCRYPTION_KEY)).toBeNull();
   });
 
+  it("is not made when what locks it is not what the passphrase had opened", async () => {
+    fill(); on();
+    const good = db.getSetting<Record<string, string>>(ENCRYPTION_KEY)!;
+    const other = await collect(encrypt([Buffer.from("x")], lockTo(good.recipient!))), { sum: _, ...unsummed } = good;
+    for (const bad of [
+      { ...good, locked: "" }, { ...good, locked: good.locked!.slice(0, -8) }, { ...good, recipient: recipientOf(newIdentity()) }, unsummed,
+      summed({ ...good, locked: "" }), summed({ ...good, locked: "no key" }), summed({ ...good, locked: other.toString("base64") }), summed({ ...good, locked: Buffer.from(good.locked!, "base64").subarray(0, 180).toString("base64") }),
+    ]) {
+      db.setSetting(ENCRYPTION_KEY, bad);
+      for (const scheduled of [false, true]) await expect(createBackup(db, folder, { scheduled })).rejects.toThrow("Solum cannot read how backups are encrypted");
+      expect(readdirSync(folder)).toEqual([]);
+    }
+  });
+
   describe("that is damaged", () => {
     const damage: [string, (dir: string) => void, RegExp][] = [
       ["a changed file", (dir) => flip(join(dir, "files/1.age")), /files\/1\.age is not what it was/],
@@ -235,6 +252,31 @@ describe("an encrypted backup", () => {
       await expect(verifyBackup(db, folder, name)).rejects.toThrow(why);
       await expect(prepareRestore(db, folder, name, undefined, WORDS)).rejects.toThrow(why);
       expect([restoreStatus(workspace), files(join(workspace, "restore"))]).toEqual([null, []]);
+    });
+
+    it("is no good one when nothing could open it, although every file is as it was made", async () => {
+      on();
+      const at = (day: number) => createBackup(db, folder, { scheduled: true, now: new Date(2030, 0, day) }), good = await at(1);
+      /** With a manifest that fits. */
+      const replace = (dir: string, path: string, bytes: Buffer) => {
+        writeFileSync(join(dir, path), bytes);
+        edit(dir, ({ files }) => { Object.assign(files.find((file) => file.path === path)!, { bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") }); });
+      };
+      const changes: [string, (dir: string) => Buffer][] = [
+        ["key.age", () => Buffer.alloc(0)], ["key.age", (dir) => readFileSync(join(dir, "contents.age"))], ["contents.age", (dir) => readFileSync(join(dir, "key.age"))],
+        ["contents.age", () => Buffer.from("x")], ["key.age", (dir) => Buffer.concat([Buffer.alloc(20_000, "a"), readFileSync(join(dir, "key.age"))])],
+      ];
+      for (const [i, [path, bytes]] of changes.entries()) {
+        const { name } = await at(i + 2), dir = join(folder, name);
+        replace(dir, path, bytes(dir));
+        await expect(verifyBackup(db, folder, name)).rejects.toThrow(`${path} is not a file that Solum has encrypted`);
+        await expect(prepareRestore(db, folder, name, undefined, WORDS)).rejects.toThrow(BackupError);
+      }
+      expect(await removeOldBackups(db, folder, 1)).toEqual({ removed: 0, damaged: changes.length });
+      expect((await verifyBackup(db, folder, good.name)).name).toBe(good.name);
+      // Not read into memory, however large the disk says that it is.
+      truncateSync(join(folder, good.name, "manifest.json"), 300 * 1024 * 1024);
+      await expect(verifyBackup(db, folder, good.name)).rejects.toThrow(/manifest cannot be read/);
     });
 
     it("is refused when its open part does not fit what only the key can tell", async () => {
@@ -325,7 +367,7 @@ describe("an encrypted backup", () => {
 
   it("is never made in another way than the user saw, whenever the setting changes", async () => {
     fill(); on();
-    const one = db.getSetting<object>(ENCRYPTION_KEY)!, ways: Record<string, object> = { off: { on: false }, one, other: { ...one, recipient: recipientOf(newIdentity()) } };
+    const one = db.getSetting<object>(ENCRYPTION_KEY)!, ways: Record<string, object> = { off: { on: false }, one, other: summed({ ...one, recipient: recipientOf(newIdentity()) }) };
     let made = 0;
     for (const [from, to] of [["one", "off"], ["off", "one"], ["one", "other"]] as const) {
       // At once, while the folder is looked at, while files are copied, and in the end after it was made.

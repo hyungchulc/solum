@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { OneDb } from "../db/oneDb.js";
 import { told } from "../texts.js";
-import { AgeError, collect, decrypt, encrypt, lockWithPassphrase, newIdentity, recipientOf, unlockWithPassphrase, WrongKeyError } from "./age.js";
+import { AgeError, collect, decrypt, encrypt, locksOf, lockWithPassphrase, newIdentity, recipientOf, unlockWithPassphrase, WrongKeyError } from "./age.js";
 import { BackupError, StaleBackupError } from "./errors.js";
 import { isLongEnough, normalPassphrase, PASSPHRASE_LEAST } from "./passphrase.js";
 
@@ -14,15 +14,28 @@ export interface BackupKey {
   recipient: string;
   /** `key.age` in base64. `age -d` makes an identity file of it. */
   locked: string;
+  /** Of the two, from when the passphrase had just opened the one and it fitted the other. Without the passphrase, only this tells that they still do. */
+  sum: string;
 }
 /** Off after it was on is kept apart from never on: only a workspace without an answer takes over the one of a backup. */
 export type BackupEncryption = ({ on: true } & BackupKey) | { on: false };
 
 export const ENCRYPTION_KEY = "backup.encryption";
 
+const sumOf = (recipient: string, locked: string) => createHash("sha256").update(JSON.stringify([recipient, locked])).digest("hex");
+
+/** Whether it is an age file that only a passphrase opens. */
+export function isLockedKey(file: Buffer): boolean {
+  try {
+    return locksOf(file).join() === "scrypt";
+  } catch {
+    return false;
+  }
+}
+
 export const isKey = (value: unknown): value is { on: true } & BackupKey => {
-  const { on, recipient, locked } = (value ?? {}) as Partial<{ on: unknown } & BackupKey>;
-  return on === true && typeof recipient === "string" && typeof locked === "string";
+  const { on, recipient, locked, sum } = (value ?? {}) as Partial<{ on: unknown } & BackupKey>;
+  return on === true && typeof recipient === "string" && typeof locked === "string" && sum === sumOf(recipient, locked) && isLockedKey(Buffer.from(locked, "base64"));
 };
 
 /** What new backups are locked with, if they are. A setting that cannot be read stops them, instead of making plain ones. */
@@ -30,7 +43,7 @@ export function backupKey(db: OneDb): BackupKey | undefined {
   const stored = db.getSetting<BackupEncryption>(ENCRYPTION_KEY);
   if (stored === null || stored.on === false) return undefined;
   if (!isKey(stored)) throw told(BackupError, "Solum cannot read how backups are encrypted, so it makes none. Set the passphrase again.");
-  return { recipient: stored.recipient, locked: stored.locked };
+  return { recipient: stored.recipient, locked: stored.locked, sum: stored.sum };
 }
 
 const idOf = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 32);
@@ -56,7 +69,8 @@ export async function encryptBackups(db: OneDb, passphrase: string, seen: string
   // Before anything depends on it.
   if (await openKey(file, words) !== identity) throw new Error("The new key does not open.");
   requireSeen(db, seen);
-  db.setSetting(ENCRYPTION_KEY, { on: true, recipient, locked: file.toString("base64") } satisfies BackupEncryption);
+  const locked = file.toString("base64");
+  db.setSetting(ENCRYPTION_KEY, { on: true, recipient, locked, sum: sumOf(recipient, locked) } satisfies BackupEncryption);
   return encryptionId(db)!;
 }
 

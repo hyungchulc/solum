@@ -1860,4 +1860,5 @@ export const ja = {
   "Exactly what was handed over": "実際に渡した内容",
   "An export has all that these filters find, also what is not shown yet.": "書き出しには、このフィルターに合うすべての記録が入ります。まだ表示していないものも含みます。",
   "An export has all that these filters find, also what is not shown yet, with the exact words where they are kept.": "書き出しには、このフィルターに合うすべての記録が入ります。まだ表示していないものと、保存している実際の内容も含みます。",
+  "This backup cannot be opened: {path} is not a file that Solum has encrypted.": "このバックアップは開けません。{path} は Solum が暗号化したファイルではありません。",
 } satisfies Record<MessageKey, string>

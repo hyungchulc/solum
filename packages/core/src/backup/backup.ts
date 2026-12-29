@@ -7,8 +7,8 @@ import type { OneDb } from "../db/oneDb.js";
 import { recordingPaths, RECORDINGS_FOLDER, wavHeader } from "../meetings/recordings.js";
 import { textOf, told, type SolumText } from "../texts.js";
 import type { MemorySystemKind } from "../types.js";
-import { AgeError, collect, decrypt, encrypt, lockTo, recipientOf, unlockWithIdentity } from "./age.js";
-import { backupKey, encryptionId, openKey, type BackupKey } from "./encryption.js";
+import { AgeError, collect, decrypt, encrypt, locksOf, lockTo, recipientOf, unlockWithIdentity } from "./age.js";
+import { backupKey, encryptionId, isLockedKey, openKey, type BackupKey } from "./encryption.js";
 import { BackupError, StaleBackupError } from "./errors.js";
 
 export { BackupError, StaleBackupError };
@@ -27,6 +27,12 @@ const LOCKED_KEY = "key.age", CONTENTS = "contents.age", SEALED_FILE = /^files\/
 const DATABASE_COPY = ".backup-copy-";
 const NAME = /^solum-backup-\d{8}-\d{6}(-\d{1,3})?$/;
 const TRIES = 3;
+/** What is read whole. A key takes some hundred bytes, and a manifest about 200 for each file. More is damage, and would only fill the memory. */
+const KEY_LIMIT = 16 * 1024, MANIFEST_LIMIT = 256 * 1024 * 1024;
+async function readSmall(path: string, limit: number): Promise<Buffer> {
+  if ((await stat(path)).size > limit) throw new Error("Too large.");
+  return readFile(path);
+}
 
 export interface BackupManifest {
   format: number;
@@ -468,7 +474,7 @@ function requireContents(manifest: BackupManifest): void {
 export async function readManifest(dir: string): Promise<StoredManifest> {
   let manifest: StoredManifest, digest: string;
   try {
-    const text = await readFile(join(dir, MANIFEST), "utf8");
+    const text = (await readSmall(join(dir, MANIFEST), MANIFEST_LIMIT)).toString("utf8");
     digest = digestOf(text);
     manifest = JSON.parse(text) as StoredManifest;
   } catch {
@@ -500,9 +506,9 @@ export async function openBackup(dir: string, digest: string, passphrase: string
   if (!manifest.encrypted || manifest.digest !== digest) throw badManifest();
   const load = async (path: string) => {
     const file = manifest.files.find((item) => item.path === path)!;
-    const bytes = await readFile(join(dir, path)).catch((error: NodeJS.ErrnoException) => {
+    const bytes = await readSmall(join(dir, path), path === LOCKED_KEY ? KEY_LIMIT : MANIFEST_LIMIT).catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") throw told(BackupError, "This backup is damaged: {path} is missing.", { path });
-      throw error;
+      throw error.code ? error : notAsItWas(path);
     });
     if (digestOf(bytes) !== file.sha256) throw notAsItWas(path);
     return bytes;
@@ -551,6 +557,18 @@ export function backupPath(root: string, name: string): string {
 
 const notAsItWas = (path: string) => told(BackupError, "This backup is damaged: {path} is not what it was.", { path });
 
+/** The two that everything else needs have the form that a passphrase and a key can open. Whether they do shows only with them. */
+async function requireLocks(dir: string): Promise<void> {
+  const start = (path: string) => collect(createReadStream(join(dir, path), { end: 2 * KEY_LIMIT }) as AsyncIterable<Buffer>);
+  if (!isLockedKey(await start(LOCKED_KEY))) throw told(BackupError, "This backup cannot be opened: {path} is not a file that Solum has encrypted.", { path: LOCKED_KEY });
+  try {
+    if (locksOf(await start(CONTENTS)).join() === "X25519") return;
+  } catch (error) {
+    if (!(error instanceof AgeError)) throw error;
+  }
+  throw told(BackupError, "This backup cannot be opened: {path} is not a file that Solum has encrypted.", { path: CONTENTS });
+}
+
 function requireSound(database: string, key: SolumText["key"]): void {
   const copy = new DatabaseSync(database, { readOnly: true });
   try {
@@ -578,7 +596,8 @@ export async function verifyFolder(dir: string): Promise<StoredManifest> {
   // Finder and Explorer leave files of their own in any folder that is opened.
   const extra = [...found, ...links.map((path) => posix(relative(dir, path)))].filter((path) => !/(^|\/)(\.DS_Store|desktop\.ini|Thumbs\.db)$/i.test(path));
   if (extra.length) throw told(BackupError, "This backup was changed: {path} does not belong to it.", { path: extra[0]! });
-  if (!manifest.encrypted) requireSound(join(dir, DATABASE), "This backup is damaged: its database is not sound.");
+  if (manifest.encrypted) await requireLocks(dir);
+  else requireSound(join(dir, DATABASE), "This backup is damaged: its database is not sound.");
   return manifest;
 }
 

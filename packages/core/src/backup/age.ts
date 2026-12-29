@@ -137,10 +137,16 @@ export function unlockWithIdentity(identity: string): Unlock {
   };
 }
 
-const stretch = (passphrase: string, salt: Buffer, work: number) => new Promise<Buffer>((resolve, reject) => {
+let stretching: Promise<unknown> = Promise.resolve();
+/** One after the other, because each takes 256 MB while it runs. */
+function stretch(passphrase: string, salt: Buffer, work: number): Promise<Buffer> {
   const N = 2 ** work, r = 8;
-  scrypt(passphrase, Buffer.concat([Buffer.from(`${VERSION}/scrypt`), salt]), 32, { N, r, p: 1, maxmem: 256 * N * r }, (error, key) => (error ? reject(error) : resolve(key)));
-});
+  const mine = stretching.then(() => new Promise<Buffer>((resolve, reject) => {
+    scrypt(passphrase, Buffer.concat([Buffer.from(`${VERSION}/scrypt`), salt]), 32, { N, r, p: 1, maxmem: 256 * N * r }, (error, key) => (error ? reject(error) : resolve(key)));
+  }));
+  stretching = mine.catch(() => undefined);
+  return mine;
+}
 
 export async function lockWithPassphrase(passphrase: string): Promise<Lock> {
   const salt = randomBytes(16), fileKey = randomBytes(FILE_KEY);
@@ -219,6 +225,13 @@ function parseHeader(header: Buffer): { stanzas: Stanza[]; signed: Buffer; mac: 
   }
   if (!stanzas.length) throw bad();
   return { stanzas, signed: header.subarray(0, header.length - 45), mac: fromBase64(end[1]!, 32) };
+}
+
+/** What opens a file, by its header: "scrypt" or "X25519". Needs only its start, and proves nothing about the rest or about who has the key. */
+export function locksOf(start: Buffer): string[] {
+  const mark = start.indexOf("\n--- "), end = mark < 0 ? -1 : start.indexOf("\n", mark + 1);
+  if (end < 0 || end > HEADER_LIMIT || start.length < end + 1 + NONCE + TAG) throw new AgeError("This is not an age file.");
+  return parseHeader(start.subarray(0, end + 1)).stanzas.map(({ args }) => args[0]!);
 }
 
 /** Takes the header off a stream. What follows it stays in `payload`. */

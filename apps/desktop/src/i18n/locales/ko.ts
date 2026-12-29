@@ -1860,4 +1860,5 @@ export const ko = {
   "Exactly what was handed over": "실제로 전달한 내용",
   "An export has all that these filters find, also what is not shown yet.": "내보내기에는 이 필터에 맞는 모든 기록이 들어갑니다. 아직 화면에 안 보이는 것도 포함됩니다.",
   "An export has all that these filters find, also what is not shown yet, with the exact words where they are kept.": "내보내기에는 이 필터에 맞는 모든 기록이 들어갑니다. 아직 화면에 안 보이는 것과, 보관 중인 실제 내용도 포함됩니다.",
+  "This backup cannot be opened: {path} is not a file that Solum has encrypted.": "이 백업은 열 수 없습니다. {path}은(는) Solum이 암호화한 파일이 아닙니다.",
 } satisfies Record<MessageKey, string>

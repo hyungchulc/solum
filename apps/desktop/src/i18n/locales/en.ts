@@ -1858,5 +1858,6 @@ export const en = {
   "Exactly what was handed over": "Exactly what was handed over",
   "An export has all that these filters find, also what is not shown yet.": "An export has all that these filters find, also what is not shown yet.",
   "An export has all that these filters find, also what is not shown yet, with the exact words where they are kept.": "An export has all that these filters find, also what is not shown yet, with the exact words where they are kept.",
+  "This backup cannot be opened: {path} is not a file that Solum has encrypted.": "This backup cannot be opened: {path} is not a file that Solum has encrypted.",
 } as const
 export type MessageKey = keyof typeof en
