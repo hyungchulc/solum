@@ -200,6 +200,8 @@ describe('the record form',()=>{
     fireEvent.change(box.getByLabelText('cost'),{target:{value:''}}); fireEvent.change(box.getByLabelText('cost'),{target:{value:'-2.5'}})
     fireEvent.click(box.getByLabelText('done')); fireEvent.click(box.getByRole('button',{name:'Remove area'}))
     fireEvent.change(box.getByLabelText('Name of a new property'),{target:{value:' when '}}); fireEvent.change(box.getByLabelText('Kind of the new property'),{target:{value:'date'}})
+    // Safari gives the Enter that ends a Korean or Japanese word only this code.
+    fireEvent.keyDown(box.getByLabelText('Name of a new property'),{key:'Enter',keyCode:229}); expect(box.queryByLabelText('when')).toBeNull()
     fireEvent.keyDown(box.getByLabelText('Name of a new property'),{key:'Enter'}); fireEvent.change(box.getByLabelText('when'),{target:{value:'2026-05-06'}})
     save(); await waitFor(()=>expect(update).toHaveBeenCalledWith('b',{properties:{cost:-2.5,by:'2026-01-02',done:false,deep:{a:1},when:'2026-05-06'}},{properties:other.properties}))
   })

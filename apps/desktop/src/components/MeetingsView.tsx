@@ -5,6 +5,7 @@ import { clockOf, readTranscript, renameSpeaker, TRANSCRIPT_HEADINGS, TRANSCRIPT
 import type { OneDbRecord } from '../api'
 import { formatDate, formatNumber, useI18n } from '../i18n'
 import { nowPlaying } from '../captions'
+import { isImeEvent } from '../commandPalette'
 import { recorder } from '../recorder'
 import { useApi } from '../workspace'
 import { MeetingSummary, useSummaries } from './MeetingSummary'
@@ -120,7 +121,7 @@ function Meeting({ meeting, visible, data, defaultModel, summaries, busy, run, e
     {!!speakers.length && <div className="flex flex-wrap items-center gap-2" role="group" aria-label={t('Speakers')}>{speakers.map(name => renaming?.from === name
       ? <form key={name} className="flex gap-1" onSubmit={event => { event.preventDefault(); rename() }}>
           <input className="field !w-40" autoFocus aria-label={t('New name for {name}', { name })} maxLength={40} value={renaming.to} onChange={event => setRenaming({ from: name, to: event.target.value })}
-            onKeyDown={event => { if (event.key === 'Escape' && !event.nativeEvent.isComposing) setRenaming(undefined) }}/>
+            onKeyDown={event => { if (event.key === 'Escape' && !isImeEvent(event)) setRenaming(undefined) }}/>
           <button className="btn" disabled={busy || !renaming.to.trim()}>{t('Save')}</button></form>
       : <button key={name} className="chip" aria-label={t('Rename {name}', { name })} onClick={() => setRenaming({ from: name, to: name })}>{name}<Pencil/></button>)}</div>}
     <MeetingSummary meeting={meeting} lines={lines} data={data} defaultModel={defaultModel} summaries={summaries} busy={busy} run={run}/>

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { isImeEvent } from '../commandPalette'
 
 /** Puts the focus on something as soon as it can have it. While a change is saved, all of the settings are switched off. */
 export function useFocusOn() {
@@ -32,5 +33,5 @@ export function ValueInput({ value, label, id, onChange, min, max, disabled, pla
   useLayoutEffect(() => { leave.current = commit })
   useLayoutEffect(() => () => leave.current(), [])
   return <input ref={input} id={id} aria-label={label} type={typeof value === 'number' ? 'number' : 'text'} value={draft} placeholder={placeholder} disabled={disabled} min={min} max={max} step={id.endsWith('monthlyBudgetUsd') ? '0.01' : 1}
-    onChange={event => setDraft(event.target.value)} onBlur={commit} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }}/>
+    onChange={event => setDraft(event.target.value)} onBlur={commit} onKeyDown={event => { if (event.key === 'Enter' && !isImeEvent(event)) event.currentTarget.blur() }}/>
 }

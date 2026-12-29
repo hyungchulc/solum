@@ -710,6 +710,9 @@ describe('desktop workflow preservation', () => {
     await screen.findByText('Blocked')
     expect(testGate).toHaveBeenCalledWith({ action: 'send_message', target: 'team-chat', provenance: 'web' })
     fireEvent.change(screen.getByLabelText('App name or bundle ID'), { target: { value: 'Journal' } })
+    // Safari gives the Enter that ends a Korean or Japanese word only this code.
+    fireEvent.keyDown(screen.getByLabelText('App name or bundle ID'), { key: 'Enter', keyCode: 229 })
+    expect(screen.queryByRole('button', { name: 'Remove Journal from App name or bundle ID' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Save exclusions' }))
     await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ excludeApps: ['Diary', 'Journal'] })))
   })

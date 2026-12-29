@@ -336,6 +336,12 @@ describe('Settings window integration',()=>{
     for(const value of ['32','15']) {type(value);fireEvent.click(screen.getByRole('button',{name:'Close'}));expect(screen.queryByRole('dialog')).toBeNull()}
     expect(api.updateSettings).toHaveBeenCalledOnce()
   })
+  it('keeps the field while Enter ends a Korean or Japanese word',async()=>{
+    modal('advanced');const folder=screen.getByRole('textbox',{name:'Folder for backups'})
+    folder.focus();fireEvent.change(folder,{target:{value:'/Users/me/백업'}})
+    fireEvent.keyDown(folder,{key:'Enter',keyCode:229});expect(document.activeElement).toBe(folder);expect(api.updateSettings).not.toHaveBeenCalled()
+    fireEvent.keyDown(folder,{key:'Enter',keyCode:13});await saved();expect(stored.advanced.backupDir).toBe('/Users/me/백업')
+  })
   it('rejects invalid numeric input locally',()=>{
     modal('usage');const day=screen.getByRole('spinbutton',{name:'Reset day of month'})
     fireEvent.change(day,{target:{value:'32'}});fireEvent.blur(day)
