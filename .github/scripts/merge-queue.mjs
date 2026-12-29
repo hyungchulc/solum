@@ -1,15 +1,12 @@
 #!/usr/bin/env node
-// Merge queue for hyungchulc/solum (#218). The queue is the only writer to main.
-// Dry run by default: prints decisions and changes nothing. Pass --apply to act.
+// Read-only merge queue observer for hyungchulc/solum. No automated write path.
+// Review comments and branch/check snapshots are hints, never merge authorization.
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 
 const REPO = process.env.GITHUB_REPOSITORY || "hyungchulc/solum";
 const BASE = "main";
-const MAX_MERGES = 3;
 const REQUIRED_CHECK = "CI required";
-const APPLY = process.argv.includes("--apply");
-const MARKER = "<!-- solum-merge-queue -->";
 
 // Risky areas from #218: vault, crypto, auth/oauth, permissions/RLS, telemetry,
 // signing/notarization, update feed. Matched on changed paths.
@@ -44,9 +41,8 @@ export function riskyPaths(files) {
 // Review verdicts are PR comments (every agent posts as the owner account).
 // A HOLD verdict is a comment whose opening states HOLD ("... HOLD exact", "HOLD on",
 // ": HOLD", "safety HOLD remains"). Mentions like "Fixed the X HOLD" are not verdicts.
-// A verdict blocks until a later comment says that HOLD is resolved, withdrawn,
-// lifted or cleared. An author's own FINAL does not clear it. The `hold` label is
-// the reliable switch; this only covers HOLDs written before labels existed.
+// This heuristic is only an observation hint. It cannot establish a reviewer's
+// identity, reliably clear a HOLD, or grant merge approval.
 export function isHoldVerdict(body) {
   const head = (body || "").replace(/[*_]/g, "").slice(0, 220);
   if (/^\s*(fixed|author|addressed|resolved)/i.test(head)) return false;
@@ -75,29 +71,23 @@ export function standingHold(comments) {
   return open > 0 ? last : null;
 }
 
-export function independentFinalOnHead(comments, headSha) {
-  return comments.some((c) => {
-    const body = c.body || "";
-    if (!/independent/i.test(body)) return false;
-    if (!/\bFINAL\b/.test(body)) return false;
-    if (/\b(not|no|never)\b[^.\n]{0,30}\bFINAL\b/i.test(body)) return false;
-    if (/\bHOLD\b/.test(body.slice(0, 300))) return false;
-    return body.includes(headSha);
-  });
+// Restrict the only subprocess entry point to the read operations used here.
+function gh(args) {
+  const command = args.slice(0, 2).join(" ");
+  if (args[0] === "api") {
+    // One path, no mutation flags, no request body.
+    if (args.length !== 2 || !args[1].startsWith(`repos/${REPO}/`)) throw new Error("Unknown API read");
+  } else if (command !== "pr list" && command !== "pr view") {
+    throw new Error("Unknown PR read");
+  }
+  return execFileSync("gh", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 }
-
-function gh(args, input) {
-  return execFileSync("gh", args, { encoding: "utf8", input, maxBuffer: 64 * 1024 * 1024 });
+function api(path) {
+  return JSON.parse(gh(["api", path]) || "null");
 }
-function api(path, opts = {}) {
-  const args = ["api", path];
-  if (opts.method) args.push("-X", opts.method);
-  for (const [k, v] of Object.entries(opts.fields || {})) args.push("-f", `${k}=${v}`);
-  return JSON.parse(gh(args) || "null");
-}
-function tryApi(path, opts) {
+function tryApi(path) {
   try {
-    return { ok: true, data: api(path, opts) };
+    return { ok: true, data: api(path) };
   } catch (e) {
     return { ok: false, error: String(e.stderr || e.message) };
   }
@@ -142,26 +132,6 @@ function approvedReview(number) {
   return states.includes("APPROVED") && !states.includes("CHANGES_REQUESTED");
 }
 
-function ensureLabels() {
-  const want = [
-    ["hold", "b60205", "Blocks the merge queue"],
-    ["needs-review", "fbca04", "Risky paths: waits for an approving review"],
-    ["queue-conflict", "d93f0b", "Merge queue hit a real conflict; author must resolve"],
-  ];
-  for (const [name, color, description] of want) {
-    const exists = tryApi(`repos/${REPO}/labels/${encodeURIComponent(name)}`);
-    if (!exists.ok) tryApi(`repos/${REPO}/labels`, { method: "POST", fields: { name, color, description } });
-  }
-}
-
-function comment(number, text) {
-  gh(["pr", "comment", String(number), "-R", REPO, "--body", `${MARKER}\n${text}`]);
-}
-
-function alreadyCommented(pr, needle) {
-  return pr.comments.some((c) => (c.body || "").includes(MARKER) && (c.body || "").includes(needle));
-}
-
 function loadPRs() {
   const list = JSON.parse(gh(["pr", "list", "-R", REPO, "--state", "open", "--limit", "100", "--json",
     "number,title,isDraft,labels,baseRefName,headRefOid,createdAt,mergeable,mergeStateStatus"]));
@@ -180,86 +150,47 @@ function behindBy(headSha) {
 }
 
 function main() {
-  const mode = APPLY ? "APPLY" : "DRY RUN";
+  // Legacy calls (including manual dispatch) must fail before invoking gh.
+  if (process.argv.length > 2) {
+    console.error("Merge queue is observe-only; arguments, including --apply, are not accepted.");
+    process.exitCode = 2;
+    return;
+  }
   const mainSha = api(`repos/${REPO}/commits/${BASE}`).sha;
-  console.log(`Merge queue (${mode}) for ${REPO}, ${BASE} at ${mainSha.slice(0, 7)}`);
-  if (APPLY) ensureLabels();
-
+  console.log(`Merge queue (OBSERVE ONLY) for ${REPO}, ${BASE} at ${mainSha.slice(0, 7)}`);
+  console.log("No merge authorization is inferred; manual exact-head review is required.");
   const prs = loadPRs();
-  let merged = 0;
-  const wouldMerge = [];
 
   for (const pr of prs) {
     const tag = `#${pr.number}`;
     const labels = labelsOf(pr);
     const risky = riskyPaths(pr.files);
     const say = (decision, why) => console.log(`${tag} \t${decision}\t${why}\t${pr.title}`);
+    if (risky.length) say("risk", risky.slice(0, 4).join(", "));
 
-    if (risky.length && !labels.includes("needs-review")) {
-      if (APPLY) gh(["pr", "edit", String(pr.number), "-R", REPO, "--add-label", "needs-review"]);
-      labels.push("needs-review");
-      console.log(`${tag} \tlabel\twould add needs-review (risky: ${risky.slice(0, 4).join(", ")})`);
-    }
-
-    if (pr.isDraft) { say("skip", "draft"); continue; }
-    if (labels.includes("hold")) { say("skip", "hold label"); continue; }
+    if (pr.isDraft) { say("blocked", "draft"); continue; }
+    if (labels.includes("hold")) { say("blocked", "hold label"); continue; }
     const hold = standingHold(pr.comments);
-    if (hold) { say("skip", `standing HOLD in comments: ${hold}`); continue; }
+    if (hold) { say("blocked", `possible standing HOLD in comments: ${hold}`); continue; }
 
-    if (labels.includes("needs-review")) {
-      const ok = approvedReview(pr.number);
-      if (!ok) { say("skip", "needs-review and no approving review on this head"); continue; }
+    if ((risky.length || labels.includes("needs-review")) && !approvedReview(pr.number)) {
+      say("attention", "risky or needs-review; no approving GitHub review detected");
     }
-
     const check = requiredCheckState(pr.headRefOid);
-    if (check !== "success") { say("skip", `required check "${REQUIRED_CHECK}" is ${check}`); continue; }
+    if (check !== "success") { say("blocked", `required check "${REQUIRED_CHECK}" is ${check}`); continue; }
 
     if (pr.mergeable === "CONFLICTING" || pr.mergeStateStatus === "DIRTY") {
-      say("conflict", "conflicts with main; author must resolve");
-      if (APPLY) {
-        gh(["pr", "edit", String(pr.number), "-R", REPO, "--add-label", "queue-conflict"]);
-        if (!alreadyCommented(pr, `conflict at ${mainSha.slice(0, 7)}`)) {
-          comment(pr.number, `Merge queue: this PR conflicts with \`${BASE}\` (conflict at ${mainSha.slice(0, 7)}). Please resolve the conflict and push; the queue picks it up again after CI passes. Label \`queue-conflict\` added.`);
-        }
-      }
+      say("blocked", "conflicts with main; author must resolve");
       continue;
     }
-
     const behind = behindBy(pr.headRefOid);
     if (behind > 0) {
-      say("update", `behind ${BASE} by ${behind}; would update branch and wait for CI`);
-      if (APPLY) {
-        let res = tryApi(`repos/${REPO}/pulls/${pr.number}/update-branch`, { method: "PUT", fields: { expected_head_sha: pr.headRefOid, update_method: "rebase" } });
-        if (!res.ok) res = tryApi(`repos/${REPO}/pulls/${pr.number}/update-branch`, { method: "PUT", fields: { expected_head_sha: pr.headRefOid } });
-        if (!res.ok) {
-          gh(["pr", "edit", String(pr.number), "-R", REPO, "--add-label", "queue-conflict"]);
-          if (!alreadyCommented(pr, "could not update")) {
-            comment(pr.number, `Merge queue: could not update this branch onto \`${BASE}\`. Please resolve and push.\n\n\`\`\`\n${res.error.slice(0, 500)}\n\`\`\``);
-          }
-        }
-      }
+      say("blocked", `behind ${BASE} by ${behind}; manual branch update and fresh review needed`);
       continue;
     }
-
-    if (merged >= MAX_MERGES) { say("wait", `batch limit of ${MAX_MERGES} reached`); continue; }
-
-    if (APPLY) {
-      try {
-        gh(["pr", "merge", String(pr.number), "-R", REPO, "--squash", "--match-head-commit", pr.headRefOid]);
-        merged++;
-        say("merged", "squash");
-        if (labels.includes("queue-conflict")) gh(["pr", "edit", String(pr.number), "-R", REPO, "--remove-label", "queue-conflict"]);
-      } catch (e) {
-        say("error", `merge failed: ${String(e.stderr || e.message).slice(0, 200)}`);
-      }
-    } else {
-      merged++;
-      wouldMerge.push(pr.number);
-      say("would merge", "squash");
-    }
+    say("manual review required", `CI green on ${pr.headRefOid}; verify current main, every reviewer's FINAL and all HOLDs manually`);
   }
-
-  console.log(APPLY ? `Merged ${merged} PR(s).` : `Would merge: ${wouldMerge.length ? wouldMerge.map((n) => "#" + n).join(", ") : "none"}`);
+  console.log("Observation complete. No repository changes made.");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();

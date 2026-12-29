@@ -79,4 +79,4 @@ Before the repository becomes public, the checklist in [`docs/release-checklist.
 
 ## Review flow (#218)
 
-The merge queue is the only writer to `main`. See [`docs/review-flow.md`](docs/review-flow.md). Open a PR, let CI run, and the queue squash-merges it when **CI required** is green, it is not a draft, and it has no `hold`. Risky paths get `needs-review` and wait for review. The older rule that every reviewer must give FINAL on the same head still applies only to pull requests labeled `needs-review` or `hold`.
+The merge queue is observe-only. See [`docs/review-flow.md`](docs/review-flow.md). It cannot change branches, labels or comments, or merge. All PRs require green **CI required**, exact-current-head FINAL from every participating reviewer including independent review, no unresolved HOLD, and current-main integration verification before an authorized manual merge. Neither green CI nor observer output grants merge approval.
