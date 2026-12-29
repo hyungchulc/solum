@@ -52,7 +52,7 @@ export const NOT_SYNCED: ReadonlySet<string> = new Set([
   "scheduler_jobs", "scheduler_runs", "scheduler_pipelines", "scheduler_run_steps", "scheduler_open_runs", "scheduler_cursors", "scheduler_seen_memory",
   "model_usage", "model_limits", "sent_requests", "security_audit",
   // What is allowed or connected here. A yes counts only on the device where it was given.
-  "permission_grants", "permission_audit", "native_capture_policy", "channel_connections", "channel_messages", "channel_sent", "mcp_servers",
+  "permission_grants", "permission_audit", "agent_asks", "native_capture_policy", "channel_connections", "channel_messages", "channel_sent", "mcp_servers",
   "extensions", "extension_places", "skill_files", "inbox_agents", "inbox_tasks", "inbox_claims", "inbox_notes", "task_admissions",
   // App plugins run from a folder on this computer, and their yes counts only on this device. What each has kept for itself stays here too.
   "app_plugins", "app_plugin_storage",

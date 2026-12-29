@@ -271,7 +271,9 @@ it("needs nothing of a client, so it never says that a capability is missing", a
 });
 
 it("does not begin a request whose client has gone, unless it is an older one", async () => {
-  const follow = ctx.followSettings, made = () => ctx.db.listRecords({ search: "Left behind", limit: 10 }).length;
+  // The record waits for the user's yes (#188), so what shows that the call began is the question that waits.
+  const follow = ctx.followSettings, asking = () => (ctx.db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'agent_asks'").get()
+    ? (ctx.db.sqlite.prepare("SELECT COUNT(*) AS n FROM agent_asks WHERE state = 'waiting'").get() as { n: number }).n : 0);
   for (const [modern, count] of [[true, 0], [false, 1]] as const) {
     let go!: () => void;
     const held = new Promise<void>((resolve) => { go = resolve; });
@@ -285,7 +287,7 @@ it("does not begin a request whose client has gone, unless it is an older one", 
     await later(100);
     go();
     await later(100);
-    expect(made(), String(modern)).toBe(count);
+    expect(asking(), String(modern)).toBe(count);
   }
 });
 

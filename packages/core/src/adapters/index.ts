@@ -1,0 +1,14 @@
+// What adapters of @solum/core offers, one folder to one file so two domains do not touch the same export list.
+export * from "./channels.js";
+export * from "./channelRuntime.js";
+export * from "./agentServices.js";
+export * from "./agentInbox.js";
+export * from "./devices.js";
+export * from "./agentInboxSetup.js";
+export * from "./tunnels.js";
+export * from "./mcpClient.js";
+export * from "./mcpAccounts.js";
+export * from "./mcpReach.js";
+export * from "./mcpServers.js";
+export * from "./mcpSession.js";
+

@@ -10,7 +10,7 @@ There are two kinds of permission, one list and one log:
   [The screen](#the-screen).
 - **Rules** in the store of this page (`packages/core/src/security/permissions.ts`), for whoever has no switch of its
   own. Nothing in the app asks this store yet, so nothing makes a rule either. The screen, the log, taking back and
-  a restore cover rules already.
+  a restore cover rules already. Changes of agents over MCP are asked about one by one, see [below](#changes-of-agents-over-mcp).
 
 ## The screen
 
@@ -119,6 +119,45 @@ What looks like a key in a command is not written into the log. The rule itself 
 match exactly. `granted`, `revoked`, `began` and `found` stay for good, because they say since when something is as it is. Of `used`
 and `denied`, the last 1,000 of each subject kind stay, and beyond that the last one of each subject and actor.
 
+## Changes of agents over MCP
+
+`db_create_record`, `scheduler_run` and `settings_update` (only how Solum looks) wait for a yes of the user
+(`packages/daemon/src/agentChanges.ts`, `packages/core/src/security/agentAsks.ts`). Until now they went through without a
+question in the standard setting, so an agent that writes today waits too. Connections says so. A memory proposal has its own
+approval and is not asked about here. What was refused before, such as any other setting, or everything with the strict gate, is
+refused as before, and nobody is asked.
+
+- **The agent** gets `isError: true` with `status: "waiting"`: nothing was changed, the user has been asked, and until when it
+  waits. The same call again asks nothing new and hears what became of it: `waiting`, `doing`, `refused`, `unclear` or `done`.
+- **The user** sees it in Connections, in Security and as a notice: the way that the agent came, what it calls itself, and the
+  whole record, the job with its name and description, or each setting with its old and new value. The answers are Allow once and Do
+  not allow. The steps of a job are not listed there.
+- **There is no yes for good.** Solum cannot tell one agent from another. A name is only what the agent calls itself: `clientInfo.name`
+  of its connection (over HTTP, of the request, which only 2026-07-28 has), or else the argument `agent`. Any program can say any
+  name, so it is shown and written down, and allows nothing. No rule can have the capability `change_solum`, and one that a
+  database has from a test is neither asked nor listed.
+- **Solum makes the change itself at the yes**, instead of letting the agent try again. So there is no yes that lies around and
+  could be used for something else, or twice, and it also works when the agent has gone. For a day (a job: an hour), the same call
+  gets the result of then and makes nothing. After that it asks again. Another content is another question at any time.
+- **A yes is bound to what was shown.** It carries a digest of the question with its content and what that is about at that
+  moment, such as the description and the version of the steps of the job, or the setting as it is. The digest and the switches are
+  checked in the transaction that makes the record, changes the setting or begins the run of the job (`runJobNow` with `check`), also
+  against other programs on the workspace. The run then has exactly those steps, whatever is saved meanwhile. When something is
+  another by then, nothing is done, the yes is not used up, and the user looks again. The same holds when the job runs already, when
+  something cannot be written, and when Solum is closing.
+- **After a stop in the middle**, a record or a setting is there with the word that it is done, or neither is, and then the question is
+  gone. A job is different: it can have done a part or all of it. So the same call hears `unclear` for a day and starts nothing.
+  The user sees it in the same places, with "I have looked". After that, or after the day, the same call is a new question.
+- **Limits:** a question runs out after an hour. 5 can wait for one name and 20 in all, 30 can come in an hour, and one has at most
+  20,000 characters. An agent over the limit hears that nothing waits.
+- **What ends all that waits:** moving one of the switches for agents (off, HTTP off, strict gate) in either direction, a start of
+  solumd, which another workspace needs too, and a restore, which also ends what is unclear. Without a running solumd, `solum-mcp`
+  says that nobody can be asked, and keeps nothing.
+- **What is kept:** the content only until it is made or refused. After that the id of what was made, and of an unclear job its id. The
+  table `agent_asks` is in no export, and a restore empties it. A backup that is made while something waits has it.
+- **In the log:** the yes or no of the user with the way in, the name and the kind of change, and each use. Never the content. A
+  question that waits or runs out is not in it.
+
 ## After a restore
 
 A yes counts only where it was given. `restorePermissions` removes every `once` and `always` rule of the backup and writes that
@@ -137,6 +176,6 @@ down. Refusals of the backup stay, and those of this workspace are added. The lo
   tool's digest — under the same user message.** Another input, another recipient, or any other user message (also one that
   says not to send) asks again. The number of exact calls a tool may run is shown as `exact`. The call then goes through
   the execution gate as `approved_plan` bound to that call, never as `user_direct`.
-- Agents that connect to Solum over MCP get no question on first use. They have the three switches on the screen.
+- Reading asks nothing. An agent over MCP reads as long as the switch for agents is on.
 - It does not show the permissions a skill or marketplace item asks for before install; that comes with the
   marketplace work.

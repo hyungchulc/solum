@@ -1,0 +1,170 @@
+import { createHash } from "node:crypto";
+import {
+  AGENT_ASK_LIMITS, AgentAsks, assertExecutionAllowed, getSettings, PermissionStore, putSettings, recoveryStatus, settingPaths, told,
+  type AgentAsk, type AgentAskRow, type AgentChange, type AgentWay, type CreateRecordInput, type OneDbRecord, type ProtectedActionType, type SchedulerRunRecord, type SettingsPatch, type UnclearAsk,
+} from "@solum/core";
+import type { SolumContext } from "./app.js";
+import { refuse } from "./refuse.js";
+import { reqEnum, reqString, type Input } from "./validate.js";
+
+/** Who speaks over MCP, as far as it says so itself. */
+export interface AgentCaller { name?: string }
+
+/** One line without characters that nobody sees, because the user decides by it. */
+export function callerName(info: unknown): string | undefined {
+  const name = (info as { name?: unknown } | null | undefined)?.name;
+  return typeof name === "string" ? name.replace(/\p{C}/gu, "").replace(/\s+/g, " ").trim().slice(0, 100) || undefined : undefined;
+}
+
+/** What an agent hears when its call was not simply carried out. With `output`, it was, by an earlier call. */
+export class AgentAnswer extends Error {
+  constructor(readonly status: "waiting" | "doing" | "done" | "refused" | "unclear" | "not_asked", message: string, readonly output?: object) { super(message); }
+}
+
+const HOUR = 3_600_000, DAY = 24 * HOUR;
+interface Change {
+  action: ProtectedActionType;
+  /** For the logs. */
+  target(input: never): string;
+  /** With what it is about as that is now. Nothing when it is so already. Throws when it cannot be done at all. It waits for nothing, so that it can be read in the transaction that makes the change. */
+  shown(ctx: SolumContext, input: never): AgentChange | undefined;
+  /** In the transaction of the yes. */
+  make?(ctx: SolumContext, input: never): object;
+  /** What takes longer than a transaction can. It has to call `take` in the one in which it begins. */
+  start?(ctx: SolumContext, input: never, take: () => void): Promise<object>;
+  /** How long the same call hears that it is done, and does nothing again. */
+  keepMs: number;
+  /** What stands for the output meanwhile, and the output again from that, as it is then. */
+  idOf?(output: never): string;
+  again(ctx: SolumContext, id: string | undefined, input: never): object;
+}
+const settingAt = (settings: object, path: string) => path.split(".").reduce<unknown>((value, key) => (value as Record<string, unknown>)[key], settings);
+
+const CHANGES: Record<string, Change> = {
+  db_create_record: {
+    action: "create_record", keepMs: DAY, target: () => "create_record",
+    shown: (_ctx, record: Omit<CreateRecordInput, "provenance">) => ({ kind: "record", record }),
+    make: ({ db }, record: Omit<CreateRecordInput, "provenance">) => ({ record: db.createRecord({ ...record, provenance: "agent_service" }) }),
+    idOf: ({ record }: { record: OneDbRecord }) => record.id,
+    again: ({ db }, id) => ({ record: db.getRecord(id!) }),
+  },
+  scheduler_run: {
+    action: "run_job", keepMs: HOUR, target: ({ jobId }: { jobId: string }) => `run_job:${jobId}`,
+    shown: ({ scheduler }, { jobId }: { jobId: string }) => {
+      const now = scheduler.jobNow(jobId);
+      if (!now) throw new Error("Unknown scheduler job: " + jobId);
+      const { job: { id, type, name, description, enabled, owner }, version } = now;
+      if (!enabled || owner !== "solum_daemon") throw told(Error, "Job is disabled or has an external owner");
+      return { kind: "job", job: { id, type, name, description }, ...(version !== undefined && { version }) };
+    },
+    start: async ({ scheduler, memoryHub }, { jobId }: { jobId: string }, take) => ({ run: await scheduler.runJobNow(jobId, memoryHub, take) }),
+    idOf: ({ run }: { run: SchedulerRunRecord }) => run.id,
+    again: ({ scheduler }, id, { jobId }: { jobId: string }) => ({ run: scheduler.runDetail(jobId, id!)?.run ?? null }),
+  },
+  settings_update: {
+    // Doing it twice is the same as once, and the same call says that it is so already.
+    action: "settings_change", keepMs: 0, target: () => "settings_change",
+    shown: ({ db }, patch: SettingsPatch) => {
+      const now = getSettings(db), changes = settingPaths(patch).map((path) => ({ path, from: settingAt(now, path), to: settingAt(patch, path) })).filter(({ from, to }) => from !== to);
+      return changes.length ? { kind: "settings", changes } : undefined;
+    },
+    make: ({ db }, patch: SettingsPatch) => ({ settings: putSettings(db, patch) }),
+    again: ({ db }) => ({ settings: getSettings(db) }),
+  },
+};
+
+const digestOf = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+
+/** Read at the moment of the change, because the user can switch agents off while something waits. */
+function mayAsk({ db }: SolumContext, way: AgentWay): boolean {
+  const { connections, privacy } = getSettings(db);
+  return connections.mcpServerEnabled && (way === "mcp_stdio" || connections.mcpHttpEnabled) && privacy.gateStrictness !== "strict";
+}
+
+/**
+ * A change that an agent asks for. Nothing is changed here: it waits, and Solum makes it at the yes of the user, so the agent cannot
+ * do it again or do something else with that yes. The same call again asks nothing new and hears what became of it.
+ */
+export function changeFor(ctx: SolumContext, tool: string, input: object, way: AgentWay, agent: string | undefined): object {
+  const change = CHANGES[tool]!, asks = new AgentAsks(ctx.db), key = digestOf([way, agent ?? null, tool, input]);
+  let row = asks.find(key);
+  if (row?.state === "refused") throw new AgentAnswer("refused", "The user has refused exactly this in Solum. Nothing was changed.");
+  if (row?.state === "doing") throw new AgentAnswer("doing", "The user has allowed this, and Solum is doing it now. Call again with the same arguments later to get the result.");
+  if (row?.state === "unclear") throw new AgentAnswer("unclear", `The user has allowed this, but Solum was stopped or could not go on while it did this, so it may have been done. Look before you ask for it again in another way. This call has done nothing again, and says the same until ${new Date(row.until).toISOString()} or until the user has looked.`);
+  if (row?.state === "done") throw new AgentAnswer("done", `Solum did exactly this at ${new Date(row.until - change.keepMs).toISOString()}. This call has done nothing again.`, change.again(ctx, row.result, input as never));
+  // Nothing is asked that could not be done, or that is so already.
+  if (!change.shown(ctx, input as never)) return change.again(ctx, undefined, input as never);
+  if (!mayAsk(ctx, way)) throw new AgentAnswer("refused", "The user has switched this off in Solum. Nothing was changed.");
+  if (!row) {
+    if (JSON.stringify(input).length > AGENT_ASK_LIMITS.content) throw new AgentAnswer("not_asked", `The user would have to read this before allowing it, and it is longer than ${AGENT_ASK_LIMITS.content} characters. Nothing was changed, and nothing waits.`);
+    if (way === "mcp_stdio" && !recoveryStatus(ctx.workspaceDir).running) throw new AgentAnswer("not_asked", "The user has to allow this in Solum first, and Solum is not open. Nothing was changed, and nothing waits. Call again when Solum is open.");
+    row = asks.add({ way, agent, tool, key, input }) ?? undefined;
+    if (!row) throw new AgentAnswer("not_asked", "The user has to allow this in Solum first, but too many changes wait or came in the last hour. Nothing was changed, and this one does not wait. Call again later.");
+  }
+  throw new AgentAnswer("waiting", `Nothing was changed yet. The user has to allow this in Solum first and has been asked. After a yes, Solum does exactly this by itself. It waits until ${new Date(row.until).toISOString()} at most. Call again with the same arguments to hear what became of it.`);
+}
+
+/** As it is now. Undefined when it can no longer be done, or is so already. */
+function look(ctx: SolumContext, { id, at, until, way, agent, tool, input }: AgentAskRow): AgentAsk | undefined {
+  let change: AgentChange | undefined;
+  try { change = CHANGES[tool]?.shown(ctx, input as never); } catch { /* It cannot be done any more. */ }
+  if (!change) return undefined;
+  const ask = { id, at: new Date(at).toISOString(), until: new Date(until).toISOString(), way, ...(agent && { agent }), change };
+  return { ...ask, digest: digestOf([ask, tool]) };
+}
+
+/** Only a job can be unclear, because anything else is made in one transaction. It can be gone by now. */
+function unclearAsk({ scheduler }: SolumContext, { id, at, way, agent, input }: AgentAskRow): UnclearAsk {
+  const { jobId } = input as { jobId: string }, { type, name } = scheduler.jobNow(jobId)?.job ?? { type: "custom" as const, name: jobId };
+  return { id, at: new Date(at).toISOString(), way, ...(agent && { agent }), job: { id: jobId, type, name } };
+}
+
+export function listAsks(ctx: SolumContext): { asks: AgentAsk[]; unclear: UnclearAsk[] } {
+  const store = new AgentAsks(ctx.db), asks: AgentAsk[] = [];
+  for (const row of store.waiting()) {
+    const ask = look(ctx, row);
+    if (ask) asks.push(ask); else store.forget(row.id, "waiting");
+  }
+  return { asks, unclear: store.unclear().map((row) => unclearAsk(ctx, row)) };
+}
+
+/** The user has looked at what a stop left unclear. The same call is a new question from then on. */
+export function clearAsk(ctx: SolumContext, id: string) {
+  new AgentAsks(ctx.db).forget(id, "unclear");
+  return listAsks(ctx);
+}
+
+/** The answer of the user, to exactly what was shown, for this one time. */
+export async function answerAsk(ctx: SolumContext, id: string, body: Input): Promise<{ done: boolean } & ReturnType<typeof listAsks>> {
+  const { db } = ctx, answer = reqEnum(body, "answer", ["once", "refuse"] as const), digest = reqString(body, "digest");
+  const asks = new AgentAsks(db), store = new PermissionStore(db), find = () => asks.waiting().find((item) => item.id === id), over = () => refuse(409, "This does not wait any more, so nothing was done.");
+  const row = find();
+  if (!row) throw over();
+  const change = CHANGES[row.tool]!, input = row.input as never, target = change.target(input);
+  let taken = false;
+  /** Runs in the transaction of what it decides about. So what counts is how things are then, and when it throws, nothing was done and nothing is used up. */
+  const take = () => {
+    const now = find();
+    if (!now || !mayAsk(ctx, now.way)) throw over();
+    if (look(ctx, now)?.digest !== digest) throw refuse(409, "It has changed since you saw it, so nothing was done. Look at it again.");
+    if (!asks.take(id)) throw over();
+    store.noteAnswer(answer === "once", `${row.way}:${row.agent ?? ""}`, target);
+    if (answer === "once") assertExecutionAllowed(
+      { action: change.action, target, provenance: "approved_plan", actor: row.way, approvalId: id, approvedAction: change.action, approvedTarget: target },
+      (decision) => db.recordAudit({ ...decision, actor: row.way, summary: `${row.tool}, allowed by the user` }),
+    );
+    taken = true;
+  };
+  const done = (output: object) => asks.end(id, "done", change.keepMs, change.idOf?.(output as never));
+  if (answer === "refuse") db.transaction(() => { take(); asks.end(id, "refused", DAY); });
+  else if (change.make) db.transaction(() => { take(); done(change.make!(ctx, input)); });
+  else try {
+    done(await change.start!(ctx, input, take));
+  } catch (error) {
+    // It had begun, and what it did by then is not known. Another window's yes is not touched by this one.
+    if (taken) asks.lose(id);
+    throw error;
+  }
+  if (answer === "once") try { store.noteFeature("used", { id: "agents-write", name: row.tool }, row.way); } catch (error) { console.error(`The log of permissions could not be written: ${(error as Error).message}`); }
+  return { done: answer === "once", ...listAsks(ctx) };
+}
