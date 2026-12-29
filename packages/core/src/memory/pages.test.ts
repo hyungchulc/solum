@@ -31,6 +31,13 @@ describe("memory page links", () => {
     expect(resolved[4]!.suggestedPath).toBe("03-mtm/sub/없는 페이지.md");
   });
 
+  it("reads a link in a table, where the | before its alias is escaped", () => {
+    const content = "| Who | What |\n| --- | --- |\n| [[김 팀장\\|김]] | [[Plan#Goals\\|goals]] and [[Plan]] |\n";
+    expect(linksIn(content).map(({ target, label }) => [target, label])).toEqual([["김 팀장", "김"], ["Plan", "goals"], ["Plan", "Plan"]]);
+    const pages = [page("03-mtm/김 팀장.md", "# 김 팀장\n"), page("03-mtm/week.md", content, "Week")];
+    expect(backlinksOf("03-mtm/김 팀장.md", pages).map(({ path, line }) => [path, line])).toEqual([["03-mtm/week.md", 3]]);
+  });
+
   it("resolves a decomposed Korean name to the composed title", () => {
     const pages = [page("03-mtm/한글.md", "# 한글\n", "한글")];
     expect(pageIndex(pages).wiki("한글".normalize("NFD"))).toBe("03-mtm/한글.md");

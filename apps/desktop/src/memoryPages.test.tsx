@@ -84,6 +84,13 @@ describe('memory pages', () => {
     expect(vi.mocked(api.memoryPage).mock.calls.every(([instance]) => instance === 'one')).toBe(true)
   })
 
+  it('follows a link in a table, where the | before its alias is escaped', async () => {
+    stored[trip] = { ...stored[trip]!, content: '# 여행 계획\n\n| What |\n| --- |\n| [[Today notes\\|today]] |\n', links: [link('[[Today notes\\|today]]', 'today', notes)] }
+    await openTrip()
+    fireEvent.click(within(screen.getByRole('table')).getByRole('button', { name: 'today' }))
+    await screen.findByRole('heading', { name: 'Today notes', level: 3 })
+  })
+
   it('creates the page of a missing link only when asked to', async () => {
     const save = saves()
     await openTrip()
