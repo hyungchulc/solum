@@ -2,20 +2,23 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowUp, CalendarDays, File, Folder, History, Image, LoaderCircle, MessageSquarePlus, Monitor, Paperclip, Search, X } from 'lucide-react'
 import { useI18n, type MessageKey } from '../i18n'
-import { said, saidFirst } from '../i18n/said'
-import { LOCAL_TEXTS, PICK_TEXTS } from '../../../../packages/core/src/texts'
-import { type AttachmentMeta, type Conversation, type ConversationTurn, type EvaluatedDashboard, type ToolCall } from '../api'
+import { errorText, said, saidFirst, whyText } from '../i18n/said'
+import { inEnglish, LOCAL_TEXTS, PICK_TEXTS } from '../../../../packages/core/src/texts'
+import { type AttachmentMeta, type Conversation, type ConversationTurn, type Effort, type EvaluatedDashboard, type LiveActivity as LiveActivityData, type QueuedMessage, type ToolCall } from '../api'
 import { useApi } from '../workspace'
+import { insteadText } from '../limits'
 import { Disclosure, Mark, errorMessage, type ViewProps } from './ui'
 import { useUploads } from './uploads'
-import { ModelPicker, OnDeviceSwitch } from './ModelPicker'
+import { EffortPicker, ModelPicker, OnDeviceSwitch } from './ModelPicker'
+import { effortsFor, MODE_NAMES } from '../modelChoice'
 import { DashboardPicker } from './Dashboard'
+import { emptyLiveActivity, LiveActivity } from './LiveActivity'
 import { chatOrigins } from './ChatImport'
 import { ConversationList } from './ConversationList'
 import { CopyButton, Markdown } from './Markdown'
 import { RulesUsed } from './RulesUsed'
 import { AnswerSources } from './TurnHelp'
-import { AllowCall, ToolsUsed, useMyTools } from './ChatTools'
+import { AllowCall, alwaysOf, ToolsUsed, useMyTools, type Decision } from './ChatTools'
 import { pressed } from '../shortcuts'
 import { WEB_MODELS } from '../../../../packages/core/src/captions/captions'
 import { readChatDraft, writeChatDraft } from '../chatDraft'
@@ -25,20 +28,25 @@ const prompts = [
   {icon:CalendarDays,label:'Plan my week',message:'Plan my week around upcoming tasks and events'},
   {icon:Search,label:'Search memory',message:'Search memory for recent project notes'}
 ] as const satisfies readonly {icon:unknown;label:MessageKey;message:MessageKey}[]
-type Message = {text:string; model?:string; files?:string[]; context?:string[]; rationale?:string; rules?:number[]; web?:ConversationTurn['web']; tools?:ConversationTurn['tools']; onDevice?:boolean}
+/** How often a chat with messages that wait is read again. */
+const LOOK_MS = 3000
+type Message = {text:string; model?:string; files?:string[]; context?:string[]; routing?:ConversationTurn['routing']; rules?:number[]; web?:ConversationTurn['web']; tools?:ConversationTurn['tools']; onDevice?:boolean}
 
 /** What the command palette asked for: the chat with this id, or a new one. */
 export type ChatIntent = {id?:string}
 
-export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,intent,onIntentDone,inspector,openInspector}:ViewProps & {
+export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,intent,onIntentDone,inspector,openInspector,activity}:ViewProps & {
   intent?:ChatIntent; onIntentDone?:()=>void
   /** The model for this chat only. Empty follows the default of the workspace. */
   picked:string; defaultModel:string; selectModel:(id:string)=>void; visible:boolean
+  activity?:LiveActivityData
 }) {
   const api = useApi()
   const { t, locale } = useI18n()
   const [messages,setMessages]=useState<Message[]>([])
   const [conversation,setConversation]=useState<Conversation>()
+  /** What was written in this chat and is not sent yet. */
+  const [queue,setQueue]=useState<QueuedMessage[]>([])
   const [listOpen,setListOpen]=useState(false)
   const [busy,setBusy]=useState(false)
   const draftKey=data.workspaceKey??''
@@ -54,7 +62,9 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   const [onDevice,setOnDevice]=useState(false)
   // The model that may search the web in this chat. It ends with the chat, the model and the switch, and coming back is no new yes.
   const [webFor,setWebFor]=useState<string>()
-  const model=picked||defaultModel, canSearch=!onDevice&&WEB_MODELS.includes(model), web=canSearch&&webFor===model
+  // Apart from the model, and like it only for this chat.
+  const [effort,setEffort]=useState<Effort|''>('')
+  const model=picked||defaultModel, level=effort&&effortsFor(data.models,model).includes(effort)?effort:undefined, canSearch=!onDevice&&WEB_MODELS.includes(model), web=canSearch&&webFor===model
   // The same for the tools of the user, which only exist when some are switched on.
   const mine=useMyTools('chat',visible), hasTools=!!mine.names.length, toolTerms=JSON.stringify([model,mine.grant]), [toolsFor,setToolsFor]=useState<string>()
   const canUseTools=!onDevice&&hasTools&&model!=='solum-local', tools=canUseTools&&toolsFor===toolTerms
@@ -63,7 +73,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   const forbid=()=>{ setWebFor(undefined);setToolsFor(undefined) }
   useEffect(forbid,[api,model,onDevice])
   /** The call that waits, and what ends the waiting. */
-  const [asking,setAsking]=useState<{call:ToolCall; decide:(approved?:boolean)=>void}>()
+  const [asking,setAsking]=useState<{call:ToolCall; decide:(decision?:Decision)=>void}>()
   const waitingCall=useRef(asking);waitingCall.current=asking
   useEffect(()=>()=>waitingCall.current?.decide(),[api])
   const [error,setError]=useState('')
@@ -86,7 +96,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
 
   useEffect(()=>{
     if(visible&&chat.current) chat.current.scrollTop=chat.current.scrollHeight
-  },[messages,asking,visible])
+  },[messages,queue,asking,visible])
 
   async function send(text:string) {
     const message=text.trim()
@@ -98,16 +108,26 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
     setDraft('')
     setFiles([])
     try {
-      let result=await api.chat(message,picked||undefined,files.map(f=>f.id),onDevice,conversation?.id,...(web||tools?[web?model:undefined,...(tools?[model,mine.grant]:[])]:[]))
+      let result=await api.chat(message,picked||undefined,files.map(f=>f.id),onDevice,conversation?.id,...(web||tools||level?[web?model:undefined,...(tools?[model,mine.grant]:level?[undefined,undefined]:[]),...(level?[level]:[])]as const:[]))
       while(result.waiting) {
         const call=result.waiting
-        const approved=await new Promise<boolean|undefined>(decide=>setAsking({call,decide}))
+        const decision=await new Promise<Decision|undefined>(decide=>setAsking({call,decide}))
         setAsking(undefined)
-        if(approved===undefined) { void api.dropCall(call.id).catch(()=>{}); return }
-        result=await api.decideCall(call.id,approved)
+        if(decision===undefined) { void api.dropCall(call.id).catch(()=>{}); return }
+        result=await api.decideCall(call.id,decision!==false,...alwaysOf(call,decision))
+        // The tools are other ones by this.
+        if(decision==='always') mine.look()
       }
       setConversation(result.conversation)
-      setMessages(list=>[...list,{text:result.reply,model:result.modelUsed,context:result.contextSnippets,rationale:result.routing?.reason,rules:result.rules,web:result.web,tools:result.tools}])
+      if(result.queued) {
+        const {queued}=result
+        setMessages(previous);setQueue(list=>[...list,queued])
+        await refresh()
+        return
+      }
+      // An answer on this computer can keep back what still waits here.
+      if(queue.length) void look(result.conversation.id)
+      setMessages(list=>[...list,{text:result.reply,model:result.modelUsed,context:result.contextSnippets,routing:result.routing,rules:result.rules,web:result.web,tools:result.tools}])
       if(result.evaluatedDashboard||result.generatedDashboard){
         setGenerated(result.evaluatedDashboard??undefined)
         setDashboardId(result.evaluatedDashboard?.dashboard.id??result.generatedDashboard?.id)
@@ -125,7 +145,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   /** What the user has typed or attached stays, here and in open. */
   function startNew() {
     wish.current++;setOpening(undefined)
-    setMessages([]);setConversation(undefined);forbid();setError('');selectModel('');composer.current?.focus()
+    setMessages([]);setQueue([]);setConversation(undefined);forbid();setError('');selectModel('');setEffort('');composer.current?.focus()
   }
   /** With the model and the switch that were used in it last. */
   async function open(id:string) {
@@ -141,13 +161,58 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
     if(wish.current!==mine) return
     setOpening(undefined)
     setConversation(result.conversation);forbid()
+    show(result)
+    // What waits in the field was written for this computer only, so opening a chat never loosens that.
+    const keep=waiting.current
+    setOnDevice(on=>result.conversation.onDevice||(on&&keep));selectModel(result.conversation.modelId??'');setEffort('')
+  }
+  function show(result:Awaited<ReturnType<typeof api.conversation>>) {
+    setQueue(result.queue??[])
     // One that was imported can lack the question or the answer.
     setMessages(result.turns.flatMap(turn=>[
       ...(turn.imported&&!turn.message&&!turn.files.length?[]:[{text:turn.message,files:turn.files.map(f=>f.name),onDevice:turn.onDevice}]),
-      ...(turn.imported&&!turn.reply&&!turn.context.length?[]:[{text:turn.reply,model:turn.modelUsed,context:turn.context,rationale:turn.routing?.reason,rules:turn.rules,web:turn.web,tools:turn.tools}])]))
-    // What waits in the field was written for this computer only, so opening a chat never loosens that.
-    const keep=waiting.current
-    setOnDevice(on=>result.conversation.onDevice||(on&&keep));selectModel(result.conversation.modelId??'')
+      ...(turn.imported&&!turn.reply&&!turn.context.length?[]:[{text:turn.reply,model:turn.modelUsed,context:turn.context,routing:turn.routing,rules:turn.rules,web:turn.web,tools:turn.tools}])]))
+  }
+  /** Reads the open chat again. Nothing comes of it when the user has gone on meanwhile. */
+  async function look(id:string,still=()=>true) {
+    const mine=wish.current
+    const result=await api.conversation(id).catch(()=>undefined)
+    if(!result||wish.current!==mine||!still()) return
+    setConversation(result.conversation);show(result)
+    if(result.conversation.updatedAt!==conversation?.updatedAt) void refresh()
+  }
+  const lookNow=useRef(look);lookNow.current=look
+  const queued=conversation&&queue.some(({state})=>state!=='held')?conversation.id:undefined
+  useEffect(()=>{
+    if(!queued||!visible||busy||opening) return
+    let live=true
+    const timer=setInterval(()=>void lookNow.current(queued,()=>live),LOOK_MS)
+    return ()=>{live=false;clearInterval(timer)}
+  },[api,queued,visible,busy,opening])
+  /** Its words go back into the field, in front of what is there, so that nothing is lost. */
+  async function takeBack(item:QueuedMessage) {
+    setError('')
+    const mine=wish.current
+    try {
+      const taken=await api.takeBack(item.id)
+      setDraft(now=>[taken.message,now].filter(text=>text.trim()).join('\n\n'))
+      setFiles(list=>[...taken.files,...list])
+      if(wish.current!==mine) return
+      setQueue(list=>list.filter(({id})=>id!==item.id))
+      if(!taken.conversation) setConversation(undefined)
+      if(taken.late) setError(t('This message may have arrived already. If you send it again, it can get there twice.'))
+    } catch(e) {
+      if(wish.current!==mine) return
+      setError(errorMessage(e))
+      if(conversation) void look(conversation.id)
+    }
+  }
+  /** Off wins: what waits in this chat does not leave this computer after that. */
+  function stayHere(on:boolean) {
+    setOnDevice(on)
+    if(!on||!queued) return
+    const mine=wish.current
+    void api.holdChat(queued).then(result=>{ if(wish.current===mine) setQueue(result.queue) },e=>setError(errorMessage(e)))
   }
   useEffect(()=>{
     if(!intent) return
@@ -160,7 +225,9 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
     // It is done once, when it arrives.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[intent])
-  const empty=!messages.length
+  const empty=!messages.length&&!queue.length
+  const modelName=(id:string)=>data.models.find(o=>o.id===id)?.name??id
+  const nameOf=(id:string)=>id==='auto'?t('Auto'):modelName(id)
   const alone=model==='solum-local'
   const withheld=!onDevice&&messages.some(m=>m.onDevice)
   return <div className="home-view" hidden={!visible}>
@@ -179,20 +246,32 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
           {messages.map((m,i)=>{
             // Solum Local quotes the user's notes under its first line.
             const text=m.model==='solum-local'?saidFirst(m.text,LOCAL_TEXTS,locale):m.text
+            const instead=m.model&&insteadText(locale,m.routing,m.model,modelName)
             return m.model?<article key={i} className="message-assistant">
-            <div className="flex items-center gap-2 font-medium mb-2"><Mark width={12}/>{data.models.find(o=>o.id===m.model)?.name??m.model}
+            <div className="flex items-center gap-2 font-medium mb-2"><Mark width={12}/>{modelName(m.model)}
               <span className="ms-auto"><CopyButton text={text} label={t('Copy answer')}/></span></div>
             <Markdown text={text}/>
             {m.web && <AnswerSources sources={m.web.pages.map(page=>({...page,kind:'page'}))} searched={m.web.searched}/>}
             {!!m.tools?.length && <ToolsUsed steps={m.tools}/>}
-            {m.rationale && <p className="routing-rationale"><span>{t('Routing rationale')}</span> {said(m.rationale,PICK_TEXTS,locale)}</p>}
+            {m.routing && <p className="routing-rationale"><span>{t(m.routing.mode?MODE_NAMES[m.routing.mode]:'Routing rationale')}</span> {whyText(m.routing,locale)}</p>}
+            {instead && <p className="routing-rationale">{instead}</p>}
             {!!m.rules?.length&&<RulesUsed ids={m.rules} models={data.models}/>}
             {!!m.context?.length&&<Disclosure title={t('Context ({count})',{count:m.context.length})}>
               {m.context.map((c,j)=><p key={j} className="mt-2 break-words">{c}</p>)}</Disclosure>}
           </article>:<div key={i} className="message-user">
             {m.text}{m.files?.map((f,j)=><div key={j} className="muted mt-1">{f}</div>)}
           </div>})}
-          {asking&&<AllowCall call={asking.call} model={data.models.find(o=>o.id===model)?.name??model} busy={false} decide={asking.decide}/>}
+          {queue.map(item=><div key={'queued-'+item.id} className="message-queued">
+            <div className="message-user">{item.message}{item.files.map(file=><div key={file.id} className="muted mt-1">{file.name}</div>)}</div>
+            <div className="queued-line">
+              <span>{item.state==='waiting'?t('Waits until {model} can be reached. Solum sends it then.',{model:nameOf(item.chosen)})
+                :item.state==='sending'?t('On its way to {model}…',{model:nameOf(item.chosen)})
+                :t('Not sent: {reason}',{reason:typeof item.reason==='object'?errorText(inEnglish(item.reason),item.reason,locale):item.reason??''})}
+                {item.web&&<> · {t('Look it up on the web')}</>}</span>
+              <button type="button" className="btn" disabled={busy||!!opening} title={t('Puts it back into the message field.')} onClick={()=>void takeBack(item)}>{t(item.state==='held'?'Take back':'Cancel')}</button>
+            </div>
+          </div>)}
+          {asking&&<AllowCall call={asking.call} model={modelName(model)} busy={false} decide={asking.decide}/>}
           {(busy||opening)&&!asking&&<div className="muted flex gap-2 items-center"><LoaderCircle className="animate-spin"/>{t(opening?'Opening chat…':'Thinking…')}</div>}
         </div>
       </div>}
@@ -213,28 +292,30 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
             onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{
               if(pressed(e,'send')&&!e.nativeEvent.isComposing) {e.preventDefault();void send(draft)}
             }}/>
-          <div className="flex gap-2 items-center">
+          <div className="flex flex-wrap gap-2 items-center">
             <input hidden multiple type="file" ref={fileInput} onChange={e=>{
               void uploads.add(Array.from(e.target.files??[]));e.target.value=''
             }}/>
             <button type="button" className="btn !px-2" disabled={busy||!!uploads.pending} title={t('Attach files or drop a folder')} aria-label={t('Attach files')} onClick={()=>fileInput.current?.click()}><Paperclip/></button>
             <ModelPicker models={data.models} label={t('Chat model')} picked={picked} defaultModel={defaultModel} disabled={busy||!!opening} onChange={selectModel}/>
-            <OnDeviceSwitch checked={onDevice} disabled={busy||!!opening} onChange={setOnDevice}/>
+            <EffortPicker models={data.models} modelId={model} picked={effort} disabled={busy||!!opening} onChange={setEffort}/>
+            <OnDeviceSwitch checked={onDevice} disabled={busy||!!opening} onChange={stayHere}/>
             <label className="flex items-center gap-2 text-xs" title={canSearch?undefined:t('Only Claude and Codex can search the web here.')}><input type="checkbox" checked={web} disabled={busy||!!opening||!canSearch} onChange={e=>setWebFor(e.target.checked?model:undefined)}/>{t('Look it up on the web')}</label>
             <label className="flex items-center gap-2 text-xs" title={hasTools?undefined:t('Add an MCP server under Connections and switch a tool on first.')}><input type="checkbox" checked={tools} disabled={busy||!!opening||!canUseTools} onChange={e=>setToolsFor(e.target.checked?toolTerms:undefined)}/>{t('Use my tools')}</label>
             <button className="send" disabled={locked||!draft.trim()} aria-label={t('Send message')}><ArrowUp/></button>
           </div>
         </form>
         {!empty&&<p className="muted text-xs mt-2">{t(alone?'Solum Local looks only at your message, not at the chat before it.':withheld?'Earlier messages of this chat go along with yours, except the ones that you kept on this computer.':'Earlier messages of this chat go along with yours.')}</p>}
-        {web&&<p className="muted text-xs mt-2">{t('{model} searches the web with what you write in this chat. Your notes, files and earlier answers are not part of the search.',{model:data.models.find(o=>o.id===model)?.name??model})}</p>}
-        {tools&&<p className="muted text-xs mt-2">{t('{model} chooses tools from what you write in this chat. Your notes, files and earlier answers are not part of it, but what a tool answers is.',{model:data.models.find(o=>o.id===model)?.name??model})} <span className="break-words">{mine.names.join(' · ')}</span></p>}
+        {web&&<p className="muted text-xs mt-2">{t('{model} searches the web with what you write in this chat. Your notes, files and earlier answers are not part of the search.',{model:modelName(model)})}</p>}
+        {tools&&<p className="muted text-xs mt-2">{t('{model} chooses tools from what you write in this chat. Your notes, files and earlier answers are not part of it, but what a tool answers is.',{model:modelName(model)})} <span className="break-words">{mine.names.join(' · ')}</span></p>}
         {(error||uploads.error)&&<p role="alert">{error||uploads.error}</p>}
         {empty&&<div className="prompts">
           {prompts.map(({icon:Icon,label,message})=><button key={label} disabled={locked} title={t(message)} onClick={()=>send(t(message))}><Icon/>{t(label)}</button>)}
         </div>}
       </div>
-    {inspector&&createPortal(<DashboardPicker key={dashboardId} boards={allBoards} records={data.records} initialId={dashboardId}/>,inspector)}
+    {inspector&&createPortal(<><LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.models}/><DashboardPicker key={dashboardId} boards={allBoards} records={data.records} initialId={dashboardId}/></>,inspector)}
     {visible&&!inspector&&<div className="px-6 pb-4"><Disclosure title={t('Live Dashboard')}>
+      <LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.models}/>
       <DashboardPicker key={dashboardId} boards={allBoards} records={data.records} initialId={dashboardId}/>
     </Disclosure></div>}
   </div>

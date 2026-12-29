@@ -1,4 +1,4 @@
-//! Managed daemon launch receipt framing and attribution, not a process launcher.
+//! Managed daemon receipt framing and Unix owned-child lifecycle primitives; no app integration.
 
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -17,10 +17,37 @@ fn hex32(bytes: &[u8; 32]) -> [u8; 64] {
     out
 }
 
+/// A domain-separated per-launch HTTP credential (not the readiness digest).
+/// Keep it inside the owning native process. Intentionally neither Debug nor Clone.
+pub struct ManagedHttpToken([u8; 64]);
+impl ManagedHttpToken {
+    pub fn as_str(&self) -> &str {
+        // All bytes are created by hex32.
+        std::str::from_utf8(&self.0).expect("ASCII hex")
+    }
+}
+impl Drop for ManagedHttpToken {
+    fn drop(&mut self) {
+        for byte in &mut self.0 {
+            // SAFETY: each byte is uniquely borrowed; volatile writes prevent eliding the wipe.
+            unsafe { std::ptr::write_volatile(byte, 0) }
+        }
+    }
+}
+
 /// A fresh challenge for one owned child; do not log or reuse it.
 /// Intentionally neither Clone nor Debug.
 pub struct LaunchChallenge {
     frame: [u8; 65],
+}
+
+impl Drop for LaunchChallenge {
+    fn drop(&mut self) {
+        for byte in &mut self.frame {
+            // SAFETY: unique borrow.
+            unsafe { std::ptr::write_volatile(byte, 0) }
+        }
+    }
 }
 
 impl LaunchChallenge {
@@ -40,6 +67,15 @@ impl LaunchChallenge {
     /// Write these exact bytes to the child's piped stdin, then close it.
     pub fn frame(&self) -> &[u8; 65] {
         &self.frame
+    }
+
+    /// Derive the HTTP credential before consuming the launch challenge. The
+    /// daemon derives the same value from the pipe frame, never a public receipt.
+    pub fn http_token(&self) -> ManagedHttpToken {
+        let mut hash = Sha256::new();
+        hash.update(b"solum-managed-http-v1\0");
+        hash.update(&self.frame[..64]);
+        ManagedHttpToken(hex32(&hash.finalize().into()))
     }
 
     /// Consume the challenge and bind the expected receipt to the PID of the
@@ -169,6 +205,18 @@ mod tests {
         format!(
             "SOLUM_MANAGED_READY {{\"version\":{version},\"digest\":\"{digest}\",\"pid\":{pid},\"port\":{port}}}\n"
         )
+    }
+
+    #[test]
+    fn http_token_is_domain_separated_and_matches_contract() {
+        let challenge = LaunchChallenge::from_bytes([0; 32]);
+        let token = challenge.http_token();
+        assert_eq!(
+            token.as_str(),
+            "611ef42c25ae22ea850afc4b85f07fee94fea1448c5192adf2f1c4b47fd0ef32"
+        );
+        let digest = hex32(&Sha256::digest(&challenge.frame()[..64]).into());
+        assert_ne!(token.as_str().as_bytes(), digest);
     }
 
     #[test]
@@ -303,4 +351,7 @@ mod tests {
 #[cfg(unix)]
 mod owned;
 #[cfg(unix)]
-pub use owned::{start_owned, OwnedChild, StartupError};
+pub use owned::{
+    start_owned, start_owned_authenticated, start_owned_authenticated_cancellable, OwnedChild,
+    ShutdownError, ShutdownOutcome, StartupError,
+};

@@ -1,18 +1,21 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Bell, X } from 'lucide-react'
 import { type MemorySystemKind, type Notice, type NoticeList } from '../api'
 import { useApi } from '../workspace'
-import { formatCurrency, formatNumber, useI18n, type MessageKey } from '../i18n'
+import { formatCurrency, formatMoment, formatNumber, useI18n, type MessageKey } from '../i18n'
 import { errorMessage, memoryNames, stamp } from './ui'
 import { nativeNotices } from '../nativeNotices'
 import { jobName } from '../i18n/jobLabels'
+import { windowName } from '../limits'
+import { cliNames } from './DoctorPanel'
 import { useOnline } from './OfflineNotice'
 
 const EVERY = 60_000
 /** The longest wait between tries while solumd does not answer. */
 const MOST = 5 * 60_000
 export type NoticePage = 'Scheduler'|'Memory'|'Usage'
-const pages = {job_failed:'Scheduler',eval_low:'Scheduler',proposal:'Memory',budget:'Usage'} as const satisfies Record<Notice['kind'],NoticePage>
+const pages = {job_failed:'Scheduler',eval_low:'Scheduler',proposal:'Memory',budget:'Usage',limit:'Usage'} as const satisfies Record<Notice['kind'],NoticePage>
 const actions = {Scheduler:'Open Scheduler',Memory:'Open Memory',Usage:'Open Usage'} as const satisfies Record<NoticePage,MessageKey>
 
 function useWords(memory:MemorySystemKind) {
@@ -25,6 +28,11 @@ function useWords(memory:MemorySystemKind) {
         +(notice.system===memory?'':' '+t('Memory shows {current} now. Choose {other} there to decide.',{current:memoryNames[memory],other:memoryNames[notice.system]}))}
       case 'budget': return {title:t(notice.usedUp?'This month’s budget is used up':'This month’s budget is running low'),
         detail:t('{spent} of {limit} reported so far.',{spent:formatCurrency(locale,notice.spentUsd),limit:formatCurrency(locale,notice.limitUsd)})}
+      case 'limit': {
+        const limit=notice.window?windowName(locale,notice.window):t('limit')
+        return {title:t(notice.reached?'{model}: {limit} reached':'{model}: {limit} almost used up',{model:cliNames[notice.model]??notice.model,limit}),
+          detail:[notice.usedPct===undefined?'':t('{percent}% used',{percent:formatNumber(locale,notice.usedPct)}),notice.resetsAt?t('resets {time}',{time:formatMoment(locale,notice.resetsAt)}):''].filter(Boolean).join(' · ')}
+      }
     }
   }
 }
@@ -46,6 +54,9 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
   const mounted = useRef(true)
   const unread = useRef(new Set<string>())
   const root = useRef<HTMLDivElement>(null)
+  const panel = useRef<HTMLElement>(null)
+  /** Viewport place of the open panel. The toolbar traps stacking, so the panel is portaled to the document. */
+  const [anchor,setAnchor] = useState<{top:number;end:number}>()
   const announce = useRef(popups)
   announce.current = popups
   const online = useOnline()
@@ -115,10 +126,31 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
   },[online])
   useEffect(()=>{
     if (!open) return
-    const outside = (event:PointerEvent) => { if (!root.current?.contains(event.target as Node)) setOpen(false) }
+    const outside = (event:PointerEvent) => {
+      const target = event.target as Node
+      if (!root.current?.contains(target) && !panel.current?.contains(target)) setOpen(false)
+    }
     const escape = (event:KeyboardEvent) => { if (event.key==='Escape') setOpen(false) }
     document.addEventListener('pointerdown',outside); document.addEventListener('keydown',escape)
     return ()=>{ document.removeEventListener('pointerdown',outside); document.removeEventListener('keydown',escape) }
+  },[open])
+  useLayoutEffect(()=>{
+    if (!open) { setAnchor(undefined); return }
+    const place = () => {
+      const rect = root.current?.getBoundingClientRect()
+      if (!rect) return
+      const rtl = getComputedStyle(document.documentElement).direction==='rtl'
+      const width = Math.min(380, window.innerWidth-24)
+      const end = rtl ? rect.left : window.innerWidth-rect.right
+      setAnchor({ top: rect.bottom+8, end: Math.max(12, Math.min(end, window.innerWidth-width-12)) })
+    }
+    place()
+    const watch = typeof ResizeObserver==='undefined' ? undefined : new ResizeObserver(place)
+    if (root.current) watch?.observe(root.current)
+    const toolbar = root.current?.closest('.unified-toolbar')
+    if (toolbar) watch?.observe(toolbar)
+    window.addEventListener('resize',place)
+    return ()=>{ watch?.disconnect(); window.removeEventListener('resize',place) }
   },[open])
   function follow(notice:Notice) {
     setOpen(false); setPopup([]); go(pages[notice.kind])
@@ -131,7 +163,7 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
   return <div className="notices" ref={root}>
     <button className="icon" aria-expanded={open} title={t('Notices')} aria-label={unseen.length?t('Notices, {count} new',{count:unseen.length}):t('Notices')} onClick={()=>{setOpen(!open);setPopup([])}}>
       <Bell/>{!!unseen.length && <span className="notice-count" aria-hidden="true">{unseen.length>99?'99+':unseen.length}</span>}</button>
-    {open && <section className="notice-panel" aria-label={t('Notices')}>
+    {open && createPortal(<section ref={panel} className="notice-panel" aria-label={t('Notices')} style={anchor?{top:anchor.top,insetInlineEnd:anchor.end}:undefined}>
       <header className="flex items-center gap-2"><h2 className="me-auto">{t('Notices')}</h2>
         {!!unseen.length && <button className="btn" onClick={()=>void see(unseen.map(notice=>notice.id))}>{t('Mark all as seen')}</button>}</header>
       {error && <p role="alert">{error}</p>}
@@ -147,12 +179,12 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
             <button className="btn" onClick={()=>follow(notice)}>{t(actions[pages[notice.kind]])}</button></div>
         </li>
       })}</ul> : read && !unchecked.length && <p className="muted">{t('Nothing needs you.')}</p>}
-    </section>}
-    <div role="status">{first && <div className="notice-popup">
+    </section>, document.body)}
+    {createPortal(<div role="status">{first && <div className="notice-popup">
       <div className="min-w-0 flex-1"><strong>{words(first).title}</strong><p className="break-words line-clamp-3">{words(first).detail}</p>
         {popup.length>1 && <p className="muted">{t('And {count} more',{count:popup.length-1})}</p>}</div>
       <button className="btn" onClick={()=>follow(first)}>{t(actions[pages[first.kind]])}</button>
       <button className="icon" aria-label={t('Close')} onClick={()=>setPopup([])}><X/></button>
-    </div>}</div>
+    </div>}</div>, document.body)}
   </div>
 }

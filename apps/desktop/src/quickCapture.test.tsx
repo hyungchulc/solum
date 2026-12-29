@@ -11,6 +11,7 @@ import { recorder } from './recorder'
 import { SettingsModal } from './components/SettingsModal'
 import { initializeTheme } from './theme'
 import { initializeI18n } from './i18n'
+import { nativeTimeline, nativeQuickCapture } from './nativeQuickCapture'
 
 let stored: SolumSettings
 const fixture = () => ({
@@ -23,7 +24,7 @@ const fixture = () => ({
 }) as unknown as Awaited<ReturnType<typeof api.bootstrap>>
 
 beforeEach(() => {
-  stored = structuredClone(DEFAULT_SOLUM_SETTINGS)
+  stored = structuredClone(DEFAULT_SOLUM_SETTINGS); stored.general.onboardingCompleted = true
   window.matchMedia = vi.fn(() => Object.assign(new EventTarget(), { matches: false })) as unknown as typeof window.matchMedia
   HTMLDialogElement.prototype.showModal = function () { this.open = true }
   HTMLDialogElement.prototype.close = function () { this.open = false }
@@ -225,7 +226,7 @@ describe('quick capture', () => {
 
   it('is over Settings, and Escape closes only it', async () => {
     await openApp()
-    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Settings/ }))
     pressCapture()
     fireEvent.keyDown(text(), { key: 'Escape' })
     expect(panel()).toBeNull()
@@ -292,7 +293,7 @@ describe('the shortcut of the timeline', () => {
 
   it('is not the one of quick capture', async () => {
     await openApp()
-    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Settings/ }))
     const recorder = screen.getByRole('button', { name: /^Timeline shortcut/ })
     fireEvent.click(recorder); fireEvent.keyDown(recorder, { key: 'C', code: 'KeyC', ctrlKey: true, shiftKey: true })
     expect((await screen.findByRole('alert')).textContent).toContain('This is the shortcut of quick capture.')
@@ -333,7 +334,7 @@ describe('the shortcut in Settings', () => {
 
   it('is the next keys that are pressed, and works at once', async () => {
     await openApp()
-    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Settings/ }))
     expect(recorder().textContent).toBe('Ctrl+Shift+C')
     // The shortcut of now does not open anything while a new one is asked for.
     record({ key: 'C', code: 'KeyC', ctrlKey: true, shiftKey: true })
@@ -390,4 +391,82 @@ describe('native capture webview workspace binding', () => {
     expect(request).toHaveBeenCalledTimes(1)
     expect(request.mock.calls[0]![1].headers).toMatchObject({ 'X-Solum-Workspace': 'native-after' })
   })
+})
+
+describe('device-local native timeline', () => {
+  const press = () => fireEvent.keyDown(window, { key: ' ', code: 'Space', ctrlKey: true, shiftKey: true })
+  const nativeEvent = () => act(() => { window.dispatchEvent(new Event('solum:native-timeline-toggle')) })
+  const timeline = () => screen.queryByRole('dialog', { name: 'Timeline' })
+  const settings = () => fireEvent.click(screen.getByRole('button', { name: /^Settings/ }))
+  const setupTimeline = () => {
+    vi.spyOn(api, 'timeline').mockResolvedValue({ frames: [], older: false, newer: false })
+    vi.spyOn(api, 'timelineLines').mockResolvedValue({ lines: [] })
+  }
+
+  it('keeps browser behavior without any native registration or response to native events', async () => {
+    setupTimeline()
+    const register=vi.spyOn(nativeTimeline,'register')
+    await openApp()
+    expect(register).not.toHaveBeenCalled()
+    nativeEvent(); expect(timeline()).toBeNull()
+    press(); expect(timeline()).toBeTruthy()
+    press(); expect(timeline()).toBeNull()
+    settings(); expect(screen.queryByRole('switch',{name:'Global timeline on this device'})).toBeNull()
+  })
+
+  it('opts in on this device only, avoids two toggles and keeps unrelated bindings untouched', async () => {
+    vi.stubGlobal('__TAURI_INTERNALS__',{})
+    setupTimeline()
+    const register=vi.spyOn(nativeTimeline,'register').mockImplementation(async (key,report)=>{report(key?'active':'inactive')})
+    const quick=vi.spyOn(nativeQuickCapture,'register').mockImplementation(async (key,report)=>{report(key?'active':'inactive')})
+    await openApp()
+    expect(register.mock.calls[0]?.[0]).toBeNull()
+    expect(quick.mock.calls[0]?.[0]).toBeNull()
+    nativeEvent(); expect(timeline()).toBeNull()
+    settings()
+    const toggle=()=>screen.getByRole('switch',{name:'Global timeline on this device'})
+    expect(toggle().getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(toggle())
+    await waitFor(()=>expect(register.mock.calls.at(-1)?.[0]).toBe(stored.general.globalShortcut))
+    expect(toggle().getAttribute('aria-checked')).toBe('true')
+    expect(api.updateSettings).not.toHaveBeenCalled()
+    expect(localStorage.getItem('solum.native-quick-capture.enabled')).toBeNull()
+    // Do not interrupt Settings, even from an active global event.
+    nativeEvent(); expect(timeline()).toBeNull()
+    fireEvent.keyDown(window,{key:'Escape'})
+    nativeEvent(); expect(timeline()).toBeTruthy()
+    press(); expect(timeline()).toBeTruthy()
+    nativeEvent(); expect(timeline()).toBeNull()
+    settings(); fireEvent.click(toggle())
+    await waitFor(()=>expect(register.mock.calls.at(-1)?.[0]).toBeNull())
+    expect(quick).toHaveBeenCalledTimes(1)
+    fireEvent.keyDown(window,{key:'Escape'})
+    nativeEvent(); expect(timeline()).toBeNull()
+    press(); expect(timeline()).toBeTruthy()
+  })
+  it('reports failed rebind and keeps the new local chord without touching active quick capture', async () => {
+    vi.stubGlobal('__TAURI_INTERNALS__',{})
+    setupTimeline()
+    localStorage.setItem('solum.native-timeline.enabled','true')
+    localStorage.setItem('solum.native-quick-capture.enabled','true')
+    const register=vi.spyOn(nativeTimeline,'register').mockImplementation(async (key,report)=>{
+      report(key===DEFAULT_SOLUM_SETTINGS.general.globalShortcut?'active':'fallback')
+    })
+    const quick=vi.spyOn(nativeQuickCapture,'register').mockImplementation(async (key,report)=>{report(key?'active':'inactive')})
+    await openApp()
+    expect(quick.mock.calls[0]?.[0]).toBe(stored.general.quickCaptureShortcut)
+    settings()
+    const recorder=screen.getByRole('button',{name:/^Timeline shortcut/})
+    fireEvent.click(recorder)
+    fireEvent.keyDown(recorder,{key:'y',code:'KeyY',ctrlKey:true,altKey:true})
+    await waitFor(()=>expect(register.mock.calls.at(-1)?.[0]).toBe('CommandOrControl+Alt+Y'))
+    expect(screen.getByText('The global shortcut is unavailable. The shortcut still works in Solum.')).toBeTruthy()
+    expect(quick).toHaveBeenCalledTimes(1)
+    fireEvent.keyDown(window,{key:'Escape'})
+    nativeEvent(); expect(timeline()).toBeNull()
+    press(); expect(timeline()).toBeNull()
+    fireEvent.keyDown(window,{key:'y',code:'KeyY',ctrlKey:true,altKey:true})
+    expect(timeline()).toBeTruthy()
+  })
+
 })

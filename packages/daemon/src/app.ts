@@ -5,31 +5,45 @@ import os from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import {
+  Extensions, EXTENSION_TARGETS, OFFICIAL_PLACES, ServerSources, SourceError, type CliPlace,
+  GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup,
-  FOREST_CHOICES, superseded, ForestAgent, ForestError, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
-  checkSignIn, Conversations,
+  FOREST_CHOICES, superseded, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
+  ChatQueue, checkSignIn, chosenNow, Conversations, detectOnboardingConnections, LiveBoard,
   agentEndpoint, BRIDGE_PORT, bridgeCommand, detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
-  getDefaultChannelAdapters, getSettings, grantPrivateWindowsAcl, Harness, inEnglish, isDashboardRequest, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
-  ModelError, REPORT_PARTS, moveOldSettings, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
+  getDefaultChannelAdapters, getSettings, grantPrivateWindowsAcl, Harness, inEnglish, isDashboardRequest, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
+  ModelError, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
-  summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
-  textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
+  summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
+  textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type QueueCheck, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
   type ExecutionGateRequest,
-  type McpGrants, type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
+  type McpGrants, type MemorySystemKind, type PlaceList, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
   type UpdateRecordInput, type WindowsAclOptions,
 } from "@solum/core";
 import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
+import type { WorkspaceFilesystem } from "@solum/core";
 import { diagnose } from "./doctor.js";
+import { checkWorkspaceFilesystem, type WorkspaceFilesystemState } from "./workspaceFilesystemStatus.js";
+import { applyExtension, chooseClis, requestOf, resolveServer, searchServers, takeServer, wordsFor } from "./extensions.js";
+import { applySkill, lookAtSkill, skillRequestOf, takeSkill, wordsForSkill } from "./skills.js";
 import { problemReport } from "./problemReport.js";
+import { checkAndRecoverDatabase, readBackupFolder, recoveryJournalFingerprint, resolveRecoveryAfterRestore, resolveRecoveryAsEmpty, waitingRecoveryChoice, type DatabaseIntegrityReport, type DatabaseRecovery } from "@solum/core";
 import { HttpError, refuse } from "./refuse.js";
+import { allowManagedHttp, type ManagedHttpVerifier } from "./managedLaunch.js";
+import { answerHere, queueBehind, sendQueued, unreachedChat, writtenFor } from "./offline.js";
+import { InboxServer } from "./inboxServer.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
-import { bringChats, bringNotes, previewChatImport, previewNotes, takeNotes } from "./noteTransfer.js";
+import { DataExport, exportPlan, startExport } from "./dataExport.js";
+import { bringChats, bringNotes, previewChatImport, previewNotes, requireWorkspace, takeNotes } from "./noteTransfer.js";
+import { listPermissions, notePermissions, permissionLog, takeBack } from "./permissions.js";
 import { listPages, readPage, requireInstance, savePage } from "./memoryPages.js";
 import { timelineLines, timelineWindow } from "./timeline.js";
 import {
   asObject, InputError, MEMORY_LAYERS, optBoolean, optCount, optDate, optEnum, optString, optStrings,
   parseWidgets, PRIORITIES, RECORD_STATUSES, RECORD_TYPES, reqEnum, reqString, searchFilters, WRITE_MODES, type Input,
 } from "./validate.js";
+import { changeSafeMode, clearRecoveryLog, readRecovery } from "./recoveryRoutes.js";
+import { liveActivity } from "./activity.js";
 
 export interface SolumContext {
   workspaceDir: string;
@@ -41,15 +55,45 @@ export interface SolumContext {
   scheduler: SchedulerEngine;
   repriseCapture: RepriseCaptureController;
   repriseImport: RepriseImport;
+  dataExport: DataExport;
+  /** Where this Solum has something, on this computer. */
+  places(): Promise<PlaceList>;
   channels: ChannelRuntime;
+  /** One for all requests, because it knows which sign-in waits. Close it before the database. */
+  mcpServers: McpServers;
   /** Questions that wait until the user has decided about a call of a tool, by the id of the call. */
   toolRuns: Map<string, WaitingChat>;
+  /** Chat messages that wait until the service of their model can be reached. */
+  chatQueue: ChatQueue;
+  /** Chat and channel answers that this process is still writing. */
+  live: LiveBoard;
+  /** The live-board id of a chat that waits for a tool decision. */
+  liveCalls: Map<string, string>;
   /** Solum as an agent of a Memory Forest, if the user has set that up. */
   forest: ForestAgent;
+  /** What the user has installed for all CLIs at once. */
+  extensions: Extensions;
+  serverSources: ServerSources;
+  skills: Skills;
+  /** Tasks for agents in the cloud, and the port on which those can ask for them. */
+  inbox: AgentInbox;
+  inboxServer: InboxServer;
   port: number;
   mcpEndpointUrl: string;
+  /** Whether the workspace is on a local, synced or network filesystem, and any warning about it (#242). */
+  workspaceFilesystem: WorkspaceFilesystemState;
   /** When an agent last asked through the bridge, since solumd started. */
   bridgeSeenAt?: string;
+  /** Result of the startup database quick_check(1) (#240). */
+  databaseIntegrity: DatabaseIntegrityReport;
+  /** A damaged database found at start, what was done, and where the damaged copy is kept. */
+  databaseRecovery?: DatabaseRecovery;
+  /**
+   * True while the workspace waits for the owner's recovery choice: no workspace database is open and only the status,
+   * backup list and recovery routes answer; everything else is refused until a backup is restored or the owner chooses
+   * to continue with an empty workspace.
+   */
+  recoveryOnly?: boolean;
   /**
    * Makes the memory in use and the capture preference follow the stored settings. Another process on the workspace may
    * have changed them, so every request and scheduled check does this first. Everything else reads settings when it needs them.
@@ -81,8 +125,17 @@ const APP_ORIGINS = new Set(["tauri://localhost", "http://tauri.localhost", "htt
 
 const endpointUrl = (port: number) => `http://127.0.0.1:${port}/mcp`;
 
+/** What the server answers for anything but status, backups and recovery while the owner has not chosen. */
+const RECOVERY_ONLY_MESSAGE = "Solum found a damaged database and is waiting for your recovery choice. Nothing can be changed until a backup is restored or you choose to continue with an empty workspace.";
+
 export async function createSolumContext(
-  options: { workspaceDir?: string; port?: number; /** Puts a restore in place that waits for a start. Only for solumd. */ finishRestore?: boolean; /** Windows access-list runner and platform. Tests inject a fake one; system programs are the default. */ acl?: WindowsAclOptions } = {},
+  options: {
+    workspaceDir?: string; port?: number;
+    /** Puts a restore in place that waits for a start. Only for solumd. */ finishRestore?: boolean;
+    /** Test seam: classifies the workspace folder instead of probing the real one. */ filesystem?: (path: string) => WorkspaceFilesystem;
+    /** Whose CLIs these are. */ cliPlace?: CliPlace;
+    /** Windows access-list runner and platform. Tests inject a fake one; system programs are the default. */ acl?: WindowsAclOptions;
+  } = {},
 ): Promise<SolumContext> {
   const chosen = options.workspaceDir || process.env.SOLUM_WORKSPACE_DIR;
   const workspaceDir = path.resolve(chosen || path.join(os.homedir(), ".solum"));
@@ -95,13 +148,55 @@ export async function createSolumContext(
       if (!grantPrivateWindowsAcl(workspaceDir, options.acl)) throw new Error("Solum could not limit access to its workspace to this account.");
     } else await chmod(workspaceDir, 0o700);
   }
+  // Refuse a network workspace before anything opens the database in WAL mode on it.
+  const workspaceFilesystem = checkWorkspaceFilesystem(workspaceDir, { classify: options.filesystem });
   const port = options.port ?? (Number(process.env.SOLUM_PORT) || DEFAULT_PORT);
   if (options.finishRestore) {
     const restored = await applyRestore(workspaceDir);
     if (restored?.problem) console.error(`The backup was not restored: ${restored.problem}`);
     else if (restored) console.log(`Restored ${restored.backup.name}. The workspace from before is in ${path.join(workspaceDir, restored.aside)}.`);
+    // The owner's confirmed restore resolves a waiting recovery through its durable receipt, also when the exchange had
+    // already finished before a stop (applyRestore returns null then) or the journal was untrusted.
+    resolveRecoveryAfterRestore(workspaceDir);
   }
   assertNoExchange(workspaceDir);
+  if (!options.finishRestore) {
+    // solum-mcp and other one-shot opens do not run the integrity check, but they must never open or create a workspace
+    // database while an earlier start is still waiting for the owner's recovery choice.
+    const waiting = waitingRecoveryChoice(workspaceDir);
+    if (waiting) {
+      throw new Error(`Solum is waiting for a recovery choice for this workspace (${waiting.reason ?? "needs your choice"}). No workspace database is opened until a backup is restored or the owner chooses to continue with an empty workspace.`);
+    }
+  }
+  // The live database is checked only by the daemon (finishRestore) at start. solum-mcp and CLI one-shot opens do not pay for it.
+  let integrity: DatabaseIntegrityReport = {
+    id: "database.integrity", status: "skipped", message: "SQLite quick check could not complete. Check access, locks and compatibility before retrying.",
+    durationMs: 0, reason: options.finishRestore ? "disabled" : "not-daemon",
+  };
+  let recovery: DatabaseRecovery | undefined;
+  if (options.finishRestore && process.env.SOLUM_SKIP_DB_CHECK !== "1") {
+    const checked = await checkAndRecoverDatabase(workspaceDir);
+    if (checked.deferred === "lease-busy") {
+      // Another program is preparing or cancelling a restore. Nothing was moved, and starting empty would hide the damage.
+      throw new Error("Solum found a damaged database, but another program is preparing or cancelling a restore of this workspace (restore.lock is held). Nothing was changed. Close other Solum processes and start again.");
+    }
+    integrity = checked.integrity;
+    recovery = checked.recovery;
+    if (recovery?.outcome === "awaiting-choice") {
+      const kept = recovery.damagedDir ? ` The damaged copy is kept in ${path.join(workspaceDir, recovery.damagedDir)}.` : "";
+      console.warn(`Solum found a damaged database and did not restore a backup by itself (${recovery.reason ?? "needs your choice"}${recovery.candidate ? `: ${recovery.candidate}` : ""}). Waiting for your choice: the workspace database is not open and nothing can be changed until a backup is restored or you choose to continue with an empty workspace.${kept}`);
+      // No workspace database is opened while the owner has not chosen: no new identity, no plain backup, no MCP/scheduler.
+      return recoveryOnlyContext(workspaceDir, port, integrity, recovery);
+    }
+    if (recovery) {
+      const kept = recovery.damagedDir ? ` The damaged copy is kept in ${path.join(workspaceDir, recovery.damagedDir)}.` : "";
+      if (recovery.outcome === "restored" && recovery.backup) {
+        console.warn(`Solum found a damaged database and restored the backup "${recovery.backup.name}" from ${recovery.backup.folder}.${kept}`);
+      } else if (recovery.outcome === "empty") {
+        console.warn(`Solum found a damaged database and there is no backup to restore, so Solum started with an empty workspace.${kept}`);
+      }
+    }
+  }
   const db = new OneDb({ workspaceDir, acl: options.acl });
   try {
     // One that started just now.
@@ -115,9 +210,21 @@ export async function createSolumContext(
       ? `Other accounts on this computer may be able to read ${db.dbPath}, because its folder lets them read it.`
       : `Other accounts on this computer may be able to read ${db.dbPath}, because its drive does not take file modes.`);
   }
+  let storedRecovery: DatabaseRecovery | undefined;
   try {
+    // A restore from a damaged workspace could not read its old settings; the remembered backup folder still applies.
+    if (options.finishRestore && !getSettings(db).advanced.backupDir) {
+      const remembered = readBackupFolder(workspaceDir);
+      if (remembered) db.setSetting("advanced.backupDir", remembered);
+    }
+    if (recovery) {
+      db.setSetting("database.recovery", recovery);
+      if (recovery.outcome === "restored" && recovery.backup) db.setSetting("advanced.backupDir", recovery.backup.folder);
+    }
+    storedRecovery = recovery ?? db.getSetting<DatabaseRecovery>("database.recovery") ?? undefined;
     moveOldSettings(db);
-    db.seedDemoDataIfEmpty();
+    // An empty workspace after a damaged database stays empty: the notice tells the user why there is no data.
+    if (!storedRecovery) db.seedDemoDataIfEmpty();
     // Solum may have stopped after deleting a record and before removing its files.
     db.removeDeletedFiles();
     // The same in the middle of an import. Only solumd knows that nobody is importing.
@@ -130,6 +237,8 @@ export async function createSolumContext(
     const memoryHub = new MemoryHub(workspaceDir);
     await memoryHub.init();
     const scheduler = new SchedulerEngine(db);
+    // Before anybody reads how far the last run came. What cannot go back now is tried again before the next pass, and the page says so.
+    if (options.finishRestore) await new ForestPasses(db, undefined, { lockSeconds: 2 }).recover().catch((error: Error) => console.error(error.message));
     await scheduler.init();
     const repriseCapture = new RepriseCaptureController({ getRules: () => exclusionRules(db), skipSecureFields: () => getSettings(db).privacy.skipSecureFields });
     const vectors = new VectorIndex(db, embedOnDevice, (model) => getSettings(db).memory.embeddingModel === model);
@@ -146,11 +255,19 @@ export async function createSolumContext(
     const forest = new ForestAgent(db), followSettings = settingsFollower(db, memoryHub, repriseCapture, forest);
     await followSettings();
     const channels = new ChannelRuntime(db, (message, signal) => answerMessage(ctx, message, signal));
+    // A test that forgets to give a home must not meet the one of a person.
+    const cliPlace = options.cliPlace ?? (process.env.VITEST ? { home: workspaceDir, env: {} } : { home: os.homedir(), env: process.env });
+    const extensions = new Extensions(db, cliPlace, () => ctx.mcpServers);
+    const skillSources = new SkillSources(cliPlace.home, { api: process.env.SOLUM_GITHUB_API || GITHUB.api, raw: process.env.SOLUM_GITHUB_RAW || GITHUB.raw });
+    const inbox = new AgentInbox(db);
     const ctx: SolumContext = {
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), channels, toolRuns: new Map(), forest, port, mcpEndpointUrl: endpointUrl(port), followSettings,
+      extensions, skills: new Skills(db, cliPlace, skillSources, () => extensions.choices()),
+      serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), channels, mcpServers: new McpServers(db), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
+      places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     // What came in last may have been left when solumd stopped.
-    if (options.finishRestore) { forest.start(); bringToForest(ctx); }
+    if (options.finishRestore) { forest.start(); notePermissions(ctx, "solum"); bringToForest(ctx); }
     return ctx;
   } catch (error) {
     db.close();
@@ -160,13 +277,88 @@ export async function createSolumContext(
 
 const exclusionRules = (db: OneDb) => settingsToExclusionRules(getSettings(db));
 
+/**
+ * A context for a workspace that waits for the owner's recovery choice: there is no workspace database, memory system,
+ * scheduler, capture or MCP behind it. The server only reports the recovery state and accepts the owner's explicit
+ * restore or empty-workspace choice; every other route and MCP are refused. Nothing is written to the workspace.
+ */
+function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegrity: DatabaseIntegrityReport, databaseRecovery: DatabaseRecovery): SolumContext {
+  const unavailable = (name: string) => new Proxy({}, {
+    get(_target, property) {
+      throw new Error(`Solum is waiting for your recovery choice; ${name}.${String(property)} is not available.`);
+    },
+  });
+  const db = new Proxy({}, {
+    get(_target, property) {
+      if (property === "close") return () => {};
+      if (property === "workspaceDir") return workspaceDir;
+      if (property === "dbPath") return path.join(workspaceDir, "solum.db");
+      throw new Error("The workspace database is not open while Solum waits for your recovery choice.");
+    },
+  }) as unknown as OneDb;
+  const repriseImport = new Proxy({}, {
+    get(_target, property) {
+      if (property === "close") return () => Promise.resolve();
+      throw new Error("Solum is waiting for your recovery choice; repriseImport is not available.");
+    },
+  }) as unknown as RepriseImport;
+  const inboxServer = new Proxy({}, {
+    get(_target, property) {
+      if (property === "close") return () => Promise.resolve();
+      throw new Error("Solum is waiting for your recovery choice; inboxServer is not available.");
+    },
+  }) as unknown as InboxServer;
+  const mcpServers = new Proxy({}, {
+    get(_target, property) {
+      if (property === "close") return () => Promise.resolve();
+      throw new Error("Solum is waiting for your recovery choice; mcpServers is not available.");
+    },
+  }) as unknown as McpServers;
+  const dataExport = new Proxy({}, {
+    get(_target, property) {
+      if (property === "close") return () => Promise.resolve();
+      throw new Error("Solum is waiting for your recovery choice; dataExport is not available.");
+    },
+  }) as unknown as DataExport;
+  // The request pipeline reads the pending consent question for every request: no question is waiting here.
+  const chatQueue = new Proxy({}, {
+    get(_target, property) {
+      if (property === "consent") return () => "";
+      if (property === "close") return () => Promise.resolve();
+      throw new Error("Solum is waiting for your recovery choice; chatQueue is not available.");
+    },
+  }) as unknown as ChatQueue;
+  const workspaceKey = createHash("sha256").update(JSON.stringify([workspaceDir, "recovery-only"])).digest("hex").slice(0, 32);
+  return {
+    workspaceDir, workspaceKey, db,
+    memoryHub: unavailable("memoryHub") as MemoryHub, vectors: unavailable("vectors") as VectorIndex,
+    scheduler: unavailable("scheduler") as SchedulerEngine, repriseCapture: unavailable("repriseCapture") as RepriseCaptureController,
+    repriseImport, channels: unavailable("channels") as ChannelRuntime, toolRuns: new Map(), forest: unavailable("forest") as ForestAgent,
+    inbox: unavailable("inbox") as AgentInbox, inboxServer,
+    extensions: unavailable("extensions") as Extensions, serverSources: unavailable("serverSources") as ServerSources,
+    mcpServers,
+    dataExport,
+    places: async () => { throw new Error("Solum is waiting for your recovery choice; places is not available."); },
+    live: new LiveBoard(), liveCalls: new Map(),
+    chatQueue,
+    skills: unavailable("skills") as Skills,
+    workspaceFilesystem: checkWorkspaceFilesystem(workspaceDir),
+    port, mcpEndpointUrl: endpointUrl(port), databaseIntegrity, databaseRecovery, followSettings: async () => {}, recoveryOnly: true,
+  };
+}
+
 function settingsFollower(db: OneDb, hub: MemoryHub, capture: RepriseCaptureController, forest: ForestAgent): () => Promise<void> {
-  const failedPlugins = new Map<MemorySystemKind, number>();
+  const failedPlugins = new Map<MemorySystemKind, number>(), connected = new Set<MemorySystemKind>();
   const follow = async () => {
     const stored = db.getSetting<Partial<Record<MemorySystemKind, string>>>(MEMORY_DIRS_KEY) ?? {};
     for (const kind of FOLDER_KINDS) {
       const dir = stored[kind];
-      if (!dir) continue;
+      if (!dir) {
+        // Taken back, perhaps by another process on the workspace.
+        if (connected.delete(kind) && (hub.unavailableDir(kind) ?? hub.getAdapter(kind).rootDir) !== path.join(db.workspaceDir, kind)) await hub.leaveFolder(kind);
+        continue;
+      }
+      connected.add(kind);
       const away = hub.unavailableDir(kind);
       // Checked on every call, because a drive can go away and come back at any time.
       try {
@@ -229,6 +421,8 @@ interface RouteCall {
   signal: AbortSignal;
   /** The request has the header of `startsPrograms`. */
   asked: boolean;
+  /** What the user had said about waiting when the request came in, before anything was waited for. */
+  waiting: string;
 }
 
 type Handler = (call: RouteCall) => unknown;
@@ -243,6 +437,17 @@ const startsPrograms = (handler: Handler): Handler => (call) => {
 };
 type Route = { method: string; pattern: RegExp; handler: Handler };
 
+/** The only routes that answer while the workspace waits for the owner's recovery choice. */
+const RECOVERY_ONLY_ROUTES: readonly [string, RegExp][] = [
+  ["GET", /^\/health$/],
+  ["GET", /^\/api\/bootstrap$/],
+  ["GET", /^\/api\/backups$/],
+  ["POST", /^\/api\/backups\/restore$/],
+  ["DELETE", /^\/api\/backups\/restore\/[^/]+$/],
+  ["POST", /^\/api\/recovery\/continue-empty$/],
+];
+const recoveryRouteAllowed = (method: string, pathname: string) => RECOVERY_ONLY_ROUTES.some(([m, pattern]) => m === method && pattern.test(pathname));
+
 function route(method: string, template: string, handler: Handler): Route {
   return { method, pattern: new RegExp(`^${template.replace(/:\w+/g, "([^/]+)")}$`), handler };
 }
@@ -252,11 +457,13 @@ function found<T>(value: T | null | undefined, label: string): T {
   return value;
 }
 
-function authorizeUserAction(ctx: SolumContext, action: ProtectedActionType, target: string) {
-  assertExecutionAllowed(
-    { action, target, provenance: "user_direct", actor: UI_ACTOR },
-    (d) => ctx.db.recordAudit({ ...d, actor: UI_ACTOR }),
-  );
+function authorizeUserAction(ctx: SolumContext, action: ProtectedActionType, target: string, approvalId?: string) {
+  // A model's tool call is never a direct request of the user: the user allowed that exact call by a yes to its question, or by
+  // a standing yes bound to the same call and the same message.
+  const request: ExecutionGateRequest = approvalId === undefined
+    ? { action, target, provenance: "user_direct", actor: UI_ACTOR }
+    : { action, target, provenance: "approved_plan", approvalId, approvedAction: action, approvedTarget: target, actor: UI_ACTOR };
+  assertExecutionAllowed(request, (d) => ctx.db.recordAudit({ ...d, actor: UI_ACTOR }));
 }
 
 const listDashboards = ({ db }: SolumContext) => {
@@ -312,12 +519,16 @@ const securityStatus = ({ db }: SolumContext) => ({
 
 async function listModels({ db }: SolumContext): Promise<ModelProviderInfo[]> {
   const models = await detectAvailableModels();
-  const { providerPriority } = getSettings(db).models;
-  const names = models.filter((model) => model.available && resolveModels(providerPriority, models).includes(model.id)).map((model) => model.name);
-  return [...models, {
-    id: AUTO_MODEL, name: "Auto", kind: "builtin", available: names.length > 0,
-    note: names.length ? `Picks for each message and says why. It may ask ${names.join(", ")}.` : "None of the models Auto may ask is available.",
-  }];
+  const { providerPriority, taskOverrides, roles } = getSettings(db).models;
+  const listed = resolveModels([...providerPriority, ...Object.values(taskOverrides).filter(Boolean), ...Object.values(roles).flatMap(({ order }) => order)], models);
+  const names = models.filter((model) => model.available && listed.includes(model.id)).map((model) => model.name).join(", ");
+  const choosing = (id: string, name: string, note: string): ModelProviderInfo =>
+    ({ id, name, kind: "builtin", available: names !== "", note: names ? note : "None of the models Auto may ask is available." });
+  return [...models,
+    choosing(AUTO_MODEL, "Auto", `Picks for each message and says why. It may ask ${names}.`),
+    choosing("quota", "Quota", `Picks by what is left of your subscriptions and when that expires, and says why. It may ask ${names}.`),
+    choosing("auto_quota", "Auto + Quota", `Auto picks how strong a model answers, and Quota picks whose. It may ask ${names}.`),
+  ];
 }
 
 const USAGE_DAYS = 30;
@@ -334,13 +545,21 @@ function usage({ ctx, query }: RouteCall) {
   const since = new Date(today.getFullYear(), today.getMonth(), today.getDate() - days + 1);
   return {
     days, totals: log.totals(since, today), daily: log.daily(since, today), budget: budgetStatus(ctx.db, today),
-    calls: log.list(Math.min(optCount(query, "limit") ?? 50, MAX_USAGE_CALLS)),
+    calls: log.list(Math.min(optCount(query, "limit") ?? 50, MAX_USAGE_CALLS)), quota: quotaOrder(ctx.db, today), limits: new LimitLog(ctx.db).list().map(({ knownAs: _, ...limit }) => limit),
   };
 }
 
 const backupDir = (ctx: SolumContext) => getSettings(ctx.db).advanced.backupDir;
 
+/** The backup folder in a recovery-only context comes from the recovery state or the pointer beside the workspace, never a database. */
+const recoveryBackupFolder = (ctx: SolumContext) => ctx.databaseRecovery?.folder ?? readBackupFolder(ctx.workspaceDir) ?? undefined;
+
 async function backups({ ctx }: RouteCall) {
+  if (ctx.recoveryOnly) {
+    const folder = recoveryBackupFolder(ctx);
+    const list = folder ? await listBackups({ workspaceDir: ctx.workspaceDir }, folder) : [];
+    return { workspace: ctx.workspaceDir, folder: folder ?? null, restore: restoreStatus(ctx.workspaceDir), backups: list, recoveryOnly: true };
+  }
   const folder = backupDir(ctx);
   const backups = folder ? await listBackups(ctx.db, folder) : [], encryption = encryptionId(ctx.db);
   return { workspace: ctx.workspaceDir, folder, restore: restoreStatus(ctx.workspaceDir), backups, ...(encryption && { encryption }) };
@@ -367,8 +586,28 @@ async function restoreBackup({ ctx, body }: RouteCall) {
   const name = reqString(body, "name");
   if (optBoolean(body, "confirm") !== true) throw new InputError("confirm must be true to replace the workspace with a backup.");
   const seen = { workspace: reqString(body, "workspace"), folder: reqString(body, "folder"), digest: reqString(body, "digest") };
-  authorizeUserAction(ctx, "delete_record", `the workspace, to be replaced by ${name}`);
-  return { restore: await prepareRestore(ctx.db, backupDir(ctx), name, seen, optString(body, "passphrase")) };
+  // In a recovery-only workspace there is no database to audit into; the owner's confirm is the choice itself.
+  if (!ctx.recoveryOnly) authorizeUserAction(ctx, "delete_record", `the workspace, to be replaced by ${name}`);
+  const folder = ctx.recoveryOnly ? recoveryBackupFolder(ctx) : backupDir(ctx);
+  if (!folder) throw new InputError("Choose a folder for backups first.");
+  // A confirmation from the waiting state is the owner's recovery choice. It goes into the same atomic restore-state
+  // publication as the ready restore (its id, backup, digest and the waiting journal's fingerprint), so a stop between
+  // preparing and resolving still ends the waiting recovery on the next start.
+  const confirmRecovery = ctx.recoveryOnly ? { journal: recoveryJournalFingerprint(ctx.workspaceDir) } : undefined;
+  return {
+    restore: await prepareRestore(ctx.recoveryOnly ? { workspaceDir: ctx.workspaceDir } : ctx.db, folder, name, seen, optString(body, "passphrase"), confirmRecovery ? { confirmRecovery } : undefined),
+  };
+}
+
+/** The owner's explicit choice to leave an awaiting-choice recovery: keep the damaged copy and start with an empty workspace on the next start. */
+async function continueEmpty({ ctx, body }: RouteCall) {
+  if (!ctx.recoveryOnly) throw new InputError("Solum is not waiting for a recovery choice.");
+  if (optBoolean(body, "confirm") !== true) throw new InputError("confirm must be true to continue with an empty workspace.");
+  try {
+    return { recovery: await resolveRecoveryAsEmpty(ctx.workspaceDir) };
+  } catch (error) {
+    throw new HttpError(409, (error as Error).message);
+  }
 }
 
 /** Marks the ones that the user has seen, and answers with how things are then. */
@@ -415,6 +654,19 @@ function idList(query: Input) {
 }
 
 async function bootstrap({ ctx }: RouteCall) {
+  if (ctx.recoveryOnly) {
+    // Read-only recovery status: no database is open, so nothing else is read or changed.
+    const folder = recoveryBackupFolder(ctx);
+    return {
+      workspaceDir: ctx.workspaceDir,
+      workspaceKey: ctx.workspaceKey,
+      recoveryOnly: true,
+      readOnly: true,
+      databaseIntegrity: ctx.databaseIntegrity,
+      databaseRecovery: ctx.databaseRecovery,
+      ...(folder && { backupFolder: folder }),
+    };
+  }
   const { dashboards, evaluated } = listDashboards(ctx);
   const [models, memory, schedule] = await Promise.all([
     listModels(ctx), memoryStatus(ctx), schedulerStatus(ctx),
@@ -423,6 +675,7 @@ async function bootstrap({ ctx }: RouteCall) {
   return {
     workspaceDir: ctx.workspaceDir,
     workspaceKey: ctx.workspaceKey,
+    workspaceFilesystem: ctx.workspaceFilesystem,
     models,
     ...ctx.db.recordsAtHand(),
     savedViews: new SavedViews(ctx.db).list(),
@@ -440,6 +693,9 @@ async function bootstrap({ ctx }: RouteCall) {
     repriseStatus: ctx.repriseCapture.status(),
     settings: getSettings(ctx.db),
     budget: budgetStatus(ctx.db),
+    databaseIntegrity: ctx.databaseIntegrity,
+    ...(ctx.databaseRecovery && { databaseRecovery: ctx.databaseRecovery }),
+    activity: liveActivity(ctx),
     ...securityStatus(ctx),
   };
 }
@@ -670,12 +926,14 @@ async function attachmentSnippets(ctx: SolumContext, items: AttachmentMeta[]): P
   }));
 }
 
-interface Question {
+export interface Question {
   message: string;
   /** What was said in the same chat before. */
   history?: EarlierMessage[];
   attached?: string[];
   modelId?: string;
+  /** How long to think, for this message alone. */
+  effort?: Effort;
   onDevice?: boolean;
   /** The model that may look up on the web what the user wrote. */
   web?: string;
@@ -684,18 +942,19 @@ interface Question {
   answered?: string[];
   usedFor?: "chat" | "channel";
   files?: Pick<AttachmentMeta, "name">[];
+  /** Why this model is asked, when the user did not pick it for this moment. */
+  because?: string;
 }
 
 /** The default can have changed since the user allowed a model to search or to use tools. */
 function chosenModel(ctx: SolumContext, modelId: string | undefined, ...allowed: (string | undefined)[]): string {
-  const { routingMode, defaultProvider } = getSettings(ctx.db).models;
-  const chosen = modelId || (routingMode === "auto" ? AUTO_MODEL : defaultProvider);
+  const chosen = chosenNow(ctx.db, modelId);
   if (allowed.some((id) => id && id !== chosen)) throw refuse(409, "Another model would do this now than the one you allowed it for, so nothing was sent. Check the model and try again.");
   return chosen;
 }
 
-/** Answers with what the workspace knows. Changes nothing in it. */
-async function answerQuestion(ctx: SolumContext, { message, history, attached = [], files = [], modelId, onDevice, web, findings, answered = [], usedFor }: Question, signal: AbortSignal) {
+/** Answers with what the workspace knows. Changes nothing in it. `check` gets every text of the user that goes along, right before that. */
+async function answerQuestion(ctx: SolumContext, { message, history, attached = [], files = [], modelId, effort, onDevice, web, findings, answered = [], usedFor, because }: Question, signal: AbortSignal, check?: QueueCheck) {
   const chosen = chosenModel(ctx, modelId, web);
   const hits = await ctx.memoryHub.search(message, { limit: 5 });
   const contextSnippets = [...attached, ...hits.map((hit) => hit.excerpt).filter(Boolean)];
@@ -703,17 +962,19 @@ async function answerQuestion(ctx: SolumContext, { message, history, attached = 
     total: ctx.db.countRecords(), tasks: ctx.db.countRecords({ type: "task" }), projects: ctx.db.countRecords({ type: "project" }), events: ctx.db.countRecords({ type: "event" }),
   };
   const answer: Awaited<ReturnType<typeof answerChatFromWeb>> = await (web ? answerChatFromWeb : answerChat)(ctx.db, {
-    onDevice, message, history, contextSnippets, recordStats, findings, usedFor,
+    onDevice, message, history, contextSnippets, recordStats, findings, usedFor, because, effort,
     about: [
       { kind: "files", names: files.map(({ name }) => name) }, { kind: "memory", names: hits.filter(({ excerpt }) => excerpt).map(({ title }) => title) },
       ...(findings ? [{ kind: "tool_answers" as const, names: answered }] : []),
     ],
     modelId: chosen,
-  }, { signal });
+  }, { signal, ...(check && { check: (to) => check([message, ...(history ?? []).map(({ text }) => text), ...contextSnippets], to) }) });
   return { ...answer, contextSnippets, recordStats };
 }
 
-interface ChatQuestion extends Question {
+export interface ChatQuestion extends Question {
+  /** Who that is when the question comes in, also when the user picked nobody. */
+  chosen: string;
   conversationId?: string;
   files: AttachmentMeta[];
   onDevice: boolean;
@@ -728,27 +989,74 @@ interface WaitingChat {
 }
 
 /** The user has let the model use the tools that were on then, in the window where they said so. */
-function allowedTools({ db }: SolumContext, body: Input, use: keyof McpGrants): McpServers {
-  const servers = new McpServers(db);
+function allowedTools({ mcpServers: servers }: SolumContext, body: Input, use: keyof McpGrants): McpServers {
   if (reqString(body, "toolsGrant") !== servers.grants()[use]) throw refuse(409, "Your tools have changed since you let a model use them here, so nothing was sent. Look at them and allow it again.");
   return servers;
 }
 
-async function chat({ ctx, body, signal }: RouteCall) {
+function chatReplyKind(result: unknown): "waiting" | "queued" | "done" {
+  if (result && typeof result === "object" && "waiting" in result && (result as { waiting?: unknown }).waiting) return "waiting";
+  if (result && typeof result === "object" && "queued" in result && (result as { queued?: unknown }).queued) return "queued";
+  return "done";
+}
+
+async function chat(call: RouteCall) {
+  const { ctx, body } = call;
+  const model = (typeof body.modelId === "string" && body.modelId) || chosenNow(ctx.db, undefined);
+  const id = ctx.live.begin({ kind: "chat", agent: model, model, task: typeof body.message === "string" ? body.message : "Chat", status: "running" });
+  try {
+    const result = await answerChatRequest(call);
+    const kind = chatReplyKind(result);
+    if (kind === "waiting") {
+      const waiting = (result as { waiting: { id: string; tool: string } }).waiting;
+      ctx.live.update(id, { status: "waiting", task: waiting.tool });
+      ctx.liveCalls.set(waiting.id, id);
+    } else if (kind === "queued") ctx.live.end(id, "waiting");
+    else ctx.live.end(id, "done");
+    return result;
+  } catch (error) {
+    ctx.live.end(id, "failed");
+    throw error;
+  }
+}
+
+async function answerChatRequest({ ctx, body, signal, waiting }: RouteCall) {
   const conversationId = optString(body, "conversationId"), onDevice = optBoolean(body, "onDevice") ?? false, tools = optString(body, "tools");
   const conversations = new Conversations(ctx.db);
   if (conversationId !== undefined) found(conversations.get(conversationId), "Chat");
   const files = attachmentsOf(ctx, optStrings(body, "attachmentIds") ?? []);
+  const modelId = optString(body, "modelId") || undefined;
   const question: ChatQuestion = {
-    message: reqString(body, "message"), modelId: optString(body, "modelId") || undefined, onDevice, web: optString(body, "web"), conversationId, files,
+    message: reqString(body, "message"), modelId, chosen: chosenNow(ctx.db, modelId), effort: optEnum(body, "effort", EFFORTS), onDevice, web: optString(body, "web"), conversationId, files,
     history: conversationId === undefined ? [] : conversations.history(conversationId, onDevice),
     attached: await attachmentSnippets(ctx, files),
   };
+  const written = await writtenFor(ctx, question, waiting), behind = await queueBehind(ctx, question, written, tools);
+  if (behind) return behind;
+  try {
+    return await answerNow(ctx, question, tools, body, signal);
+  } catch (error) {
+    return await unreachedChat(chatPartsOf(ctx), question, written, tools, error, signal);
+  }
+}
+
+/** What sending later and asking another model need of this file. */
+const chatPartsOf = (ctx: SolumContext) => ({
+  ctx, answer: (question: Question, signal: AbortSignal, check?: QueueCheck) => answerQuestion(ctx, question, signal, check),
+  finish: (question: ChatQuestion, answer: Parameters<typeof finishChat>[2], take?: () => boolean) => finishChat(ctx, question, answer, [], take),
+  files: async (ids: string[]) => { const files = attachmentsOf(ctx, ids); return { files, attached: await attachmentSnippets(ctx, files) }; },
+});
+export type ChatParts = ReturnType<typeof chatPartsOf>;
+
+async function answerNow(ctx: SolumContext, question: ChatQuestion, tools: string | undefined, body: Input, signal: AbortSignal) {
   if (!tools || isDashboardRequest(question.message)) return finishChat(ctx, question, await answerQuestion(ctx, question, signal));
-  const { message, history } = question, modelId = chosenModel(ctx, question.modelId, tools, question.web);
-  const run = new ToolRun(ctx.db, allowedTools(ctx, body, "chat"), { message, history, modelId, onDevice }, (target) => authorizeUserAction(ctx, "agent_service_call", target));
+  const { message, history, onDevice } = question, modelId = chosenModel(ctx, question.modelId, tools, question.web);
+  const run = new ToolRun(ctx.db, allowedTools(ctx, body, "chat"), { message, history, modelId, onDevice }, (target, approvalId) => authorizeUserAction(ctx, "agent_service_call", target, approvalId));
   const finish: WaitingChat["finish"] = async (run, signal) => {
-    const reply = await run.answer((findings) => answerQuestion(ctx, { ...question, findings, answered: run.answered() }, signal), signal);
+    const reply = await run.answer((findings) => {
+      const told = { ...question, findings, answered: run.answered() };
+      return answerQuestion(ctx, told, signal).catch((error: unknown) => answerHere(chatPartsOf(ctx), told, false, error, signal));
+    }, signal);
     return finishChat(ctx, question, { contextSnippets: [], ...reply }, run.steps);
   };
   return goOn(ctx, { run, finish }, undefined, signal);
@@ -762,7 +1070,7 @@ async function answerCaptions({ ctx, body, signal }: RouteCall) {
     help: await answerTurn(ctx.db, question, { signal, tools, memory: (words, limit) => ctx.memoryHub.search(words, { limit }) }),
   });
   if (!optBoolean(body, "tools")) return finish(undefined, signal);
-  const run = new ToolRun(ctx.db, allowedTools(ctx, body, "meeting"), { said: saidForTools(ctx.db, turn), modelId, onDevice }, (target) => authorizeUserAction(ctx, "agent_service_call", target));
+  const run = new ToolRun(ctx.db, allowedTools(ctx, body, "meeting"), { said: saidForTools(ctx.db, turn), modelId, onDevice }, (target, approvalId) => authorizeUserAction(ctx, "agent_service_call", target, approvalId));
   return goOn(ctx, { run, finish }, undefined, signal);
 }
 
@@ -774,7 +1082,7 @@ async function goOn(ctx: SolumContext, { run, finish }: Pick<WaitingChat, "run" 
     if (call) {
       signal.throwIfAborted();
       waiting = true;
-      const timer = setTimeout(() => letGo(ctx, call.id)?.run.close(), DECIDE_MS);
+      const timer = setTimeout(() => expireCall(ctx, call.id), DECIDE_MS);
       timer.unref();
       ctx.toolRuns.set(call.id, { run, finish, timer });
       return { waiting: call, tools: run.steps };
@@ -792,26 +1100,64 @@ function letGo({ toolRuns }: SolumContext, id: string): WaitingChat | undefined 
   return chat;
 }
 
+/** The question is no longer open, so the chat must not stay waiting on the Dashboard. */
+function expireCall(ctx: SolumContext, id: string): void {
+  letGo(ctx, id)?.run.close();
+  const live = ctx.liveCalls.get(id);
+  ctx.liveCalls.delete(id);
+  if (live) ctx.live.end(live, "failed");
+}
+
 /** Taken away first, so that no call is made twice. */
-async function decideCall({ ctx, params, body, signal }: RouteCall) {
+async function decideCall(call: RouteCall) {
+  const { ctx, params, body, signal } = call;
   const approved = optBoolean(body, "approved");
   if (approved === undefined) throw new InputError("approved must be true or false.");
-  const id = params[0]!, chat = letGo(ctx, id);
+  const id = params[0]!;
+  // First, so that a refused one leaves the question open. It is bound to the tool as it was shown.
+  if (approved && optBoolean(body, "always")) {
+    ctx.toolRuns.get(id)?.run.allowAlways(id, optBoolean(body, "warned") ?? false);
+    notePermissions(ctx, "user");
+  }
+  const chat = letGo(ctx, id);
   if (!chat) throw refuse(409, "This question is no longer open, so nothing was done. Ask again.");
-  return goOn(ctx, chat, { id, approved }, signal);
+  const live = ctx.liveCalls.get(id);
+  ctx.liveCalls.delete(id);
+  if (live) ctx.live.update(live, { status: "running" });
+  try {
+    const result = await goOn(ctx, chat, { id, approved }, signal);
+    const kind = chatReplyKind(result);
+    if (kind === "waiting") {
+      const waiting = (result as { waiting: { id: string; tool: string } }).waiting;
+      if (live) {
+        ctx.live.update(live, { status: "waiting", task: waiting.tool });
+        ctx.liveCalls.set(waiting.id, live);
+      }
+    } else if (live) ctx.live.end(live, "done");
+    return result;
+  } catch (error) {
+    if (live) ctx.live.end(live, "failed");
+    throw error;
+  }
 }
 
 function dropCall({ ctx, params }: RouteCall) {
   const chat = letGo(ctx, params[0]!);
+  const live = ctx.liveCalls.get(params[0]!);
+  ctx.liveCalls.delete(params[0]!);
+  if (live) ctx.live.end(live, "failed");
   chat?.run.close();
   return { dropped: !!chat };
 }
 
-function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversationId, files }: ChatQuestion, answer: Partial<Awaited<ReturnType<typeof answerQuestion>>> & AssistantReply & { contextSnippets: string[] }, steps: ToolStep[] = []) {
+function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversationId, files }: ChatQuestion, answer: Partial<Awaited<ReturnType<typeof answerQuestion>>> & AssistantReply & { contextSnippets: string[] }, steps: ToolStep[] = [], take?: () => boolean) {
   const { reply, modelUsed, usage, routing, rules, web, generatedDashboard, contextSnippets } = answer, tools = steps.length ? steps : undefined;
   const conversation = new Conversations(ctx.db).add(conversationId, {
     message, reply, modelId, modelUsed, routing, rules, web, tools, onDevice, context: contextSnippets, files: files.map(({ id, name }) => ({ id, name })),
-  });
+  }, take);
+  if (conversation && !take) ctx.chatQueue.chatChanged(conversation.id, onDevice ? undefined : { modelId });
+  // An answer from a service is the best sign of a connection.
+  if (!onDevice && modelUsed !== LOCAL_MODEL && !modelUsed.startsWith("ollama/")) ctx.chatQueue.hint();
   if (!conversation) throw refuse(409, "This chat was deleted while Solum was answering.");
   bringToForest(ctx);
   if (!generatedDashboard) return { reply, modelUsed, usage, routing, rules, web, tools, contextSnippets, conversation };
@@ -832,6 +1178,18 @@ const CHAT_NOTICES = {
 
 /** For a message from a connected chat. It is only ever text for a model that has no tools. */
 async function answerMessage(ctx: SolumContext, { text }: Parameters<AnswerMessage>[0], signal: AbortSignal): ReturnType<AnswerMessage> {
+  const id = ctx.live.begin({ kind: "channel", agent: "Solum", task: text, status: "running" });
+  try {
+    const result = await answerChannel(ctx, text, signal);
+    ctx.live.end(id, "done");
+    return result;
+  } catch (error) {
+    ctx.live.end(id, "failed");
+    throw error;
+  }
+}
+
+async function answerChannel(ctx: SolumContext, text: string, signal: AbortSignal): ReturnType<AnswerMessage> {
   await ctx.followSettings();
   const notices = CHAT_NOTICES[/\p{Script=Hangul}/u.test(text) ? "ko" : /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text) ? "ja" : "en"];
   if (isDashboardRequest(text)) return { reply: notices.dashboard };
@@ -859,6 +1217,7 @@ async function changeSettings({ ctx, body }: RouteCall) {
   forgetVectors(ctx, settings);
   // What it holds and how long is the user's to say, and that counts at once.
   new SentLog(ctx.db).tidy();
+  ctx.chatQueue.settle();
   await ctx.followSettings();
   return { settings };
 }
@@ -872,6 +1231,7 @@ async function restoreSettings({ ctx, body }: RouteCall) {
   const settings = resetSettings(ctx.db, optEnum(body, "section", SETTINGS_SECTIONS));
   forgetVectors(ctx, settings);
   new SentLog(ctx.db).tidy();
+  ctx.chatQueue.settle();
   await ctx.followSettings();
   return { settings };
 }
@@ -1006,9 +1366,9 @@ function bringToForest({ forest }: SolumContext) {
   if (forest.info()) void forest.bring().catch(() => {});
 }
 
-async function forestStatus({ forest }: SolumContext) {
-  const agent = forest.info(), { problem } = forest, text = textOf(problem);
-  return { version: await forest.version(), ...(agent && { agent, waiting: forest.waiting() }), ...(problem && { problem: { error: problem.message, ...(text && { text }) } }) };
+async function forestStatus({ db, forest }: SolumContext) {
+  const agent = forest.info(), { problem } = forest, text = textOf(problem), passes = new ForestPasses(db), keeper = passes.keeper(), { unfinished, kept } = passes;
+  return { version: await forest.version(), ...(agent && { agent, waiting: forest.waiting() }), ...(keeper && { keeper }), ...(unfinished && { unfinished }), ...(kept && { kept }), ...(problem && { problem: { error: problem.message, ...(text && { text }) } }) };
 }
 
 function forestAnswers(body: Input) {
@@ -1027,11 +1387,22 @@ async function setUpForest({ ctx, body }: RouteCall) {
   return forestStatus(ctx);
 }
 
+/** `takeOver` is the yes to taking it over from the agent that keeps it now, by its ID. */
+async function keepForest({ ctx, body }: RouteCall) {
+  const { dir } = found(ctx.forest.info() ?? null, "Forest"), takeOver = optString(body, "takeOver");
+  authorizeUserAction(ctx, "settings_change", `let Solum keep the Memory Forest in ${dir}${takeOver ? `, in place of ${takeOver}` : ""}`);
+  await ctx.forest.keep(reqString(body, "digest"), takeOver);
+  return forestStatus(ctx);
+}
+
 /** Solum reads the forest from then on as one that it does not know, so only what everybody may see. */
-function leaveForest({ ctx }: RouteCall) {
+async function leaveForest({ ctx }: RouteCall) {
   const { dir } = found(ctx.forest.info() ?? null, "Forest");
   authorizeUserAction(ctx, "settings_change", `bring no more chats to the Memory Forest in ${dir}`);
   ctx.forest.leave();
+  // A pass that was cut off in it goes back now. When the forest is gone, what would have gone back stays in the workspace.
+  const passes = new ForestPasses(ctx.db);
+  if (passes.unfinished) await passes.recover().catch(() => passes.giveUp());
   // What the app shows was read as its agent.
   if (!ctx.memoryHub.unavailableDir("memory-forest")) ctx.memoryHub.registerAdapter(ctx.memoryHub.getAdapter("memory-forest"));
   return forestStatus(ctx);
@@ -1061,7 +1432,7 @@ const RECENT = { usual: 200, most: 500, days: 3650 };
 /**
  * What the memory in use dates between two days, newest first. `instance` stands for the connection that the user looks at. The
  * answer is from that one only: not from another one after a switch, and not from the folder that stands in for one that is away.
- * It is no snapshot. `changed` says that Solum wrote to the memory meanwhile, `incomplete` that some of these days can be missing.
+ * `author` leaves out what others wrote, and is empty for what nobody is known to have written. It is no snapshot. `changed` says that Solum wrote to the memory meanwhile, `incomplete` that some of these days can be missing.
  */
 async function recentMemory({ ctx, query, signal }: RouteCall) {
   const { memoryHub } = ctx;
@@ -1079,12 +1450,13 @@ async function recentMemory({ ctx, query, signal }: RouteCall) {
   const limit = Math.min(optCount(query, "limit") || RECENT.usual, RECENT.most);
   let incomplete = false;
   const before = (await memory.status()).currentRevision;
-  const entries = await memory.timeline({ since, until, newest: true, limit: limit + 1, signal, onIncomplete: () => { incomplete = true; } });
+  const author = optString(query, "author"), authors = new Set<string>();
+  const entries = await memory.timeline({ since, until, author, onAuthors: (found) => { for (const name of found) authors.add(name); }, newest: true, limit: limit + 1, signal, onIncomplete: () => { incomplete = true; } });
   const { currentRevision: revision } = await memory.status();
   check();
   return {
     system: memory.kind, instance, revision, readAt: new Date().toISOString(), changed: revision !== before, incomplete,
-    truncated: entries.length > limit, entries: entries.slice(0, limit),
+    truncated: entries.length > limit, entries: entries.slice(0, limit), authors: [...authors].sort(),
   };
 }
 
@@ -1129,6 +1501,20 @@ async function scheduleJob({ ctx, params, body }: RouteCall) {
 async function toggleJob({ ctx, params, body }: RouteCall) {
   found(await ctx.scheduler.getJob(params[0]!), "Job");
   return { job: await ctx.scheduler.toggleJob(params[0]!, optBoolean(body, "enabled")) };
+}
+
+/** The steps of a job, with what the app needs to describe each kind. */
+const pipelineOf = (ctx: SolumContext, id: string) => ({ pipeline: found(ctx.scheduler.pipeline(id), "Job with steps"), catalog: stepCatalog() });
+
+/** `version` is of the steps that the user has seen. Another window can have changed them since. */
+function changePipeline(change: (call: RouteCall, id: string, version: number) => void): Handler {
+  return (call) => {
+    const id = call.params[0]!, version = optCount(call.body, "version");
+    pipelineOf(call.ctx, id);
+    if (version === undefined) throw new InputError("version is required.");
+    change(call, id, version);
+    return pipelineOf(call.ctx, id);
+  };
 }
 
 function testGate({ ctx, body }: RouteCall) {
@@ -1231,8 +1617,7 @@ async function searchRecords({ ctx, body }: RouteCall) {
 
 /** The records that are found go to the chosen model, so it is always the user's own request, never an agent's. */
 function askRecords({ ctx, body, signal }: RouteCall) {
-  const { routingMode, defaultProvider } = getSettings(ctx.db).models;
-  const defaultModel = routingMode === "auto" ? AUTO_MODEL : defaultProvider;
+  const defaultModel = defaultModelOf(getSettings(ctx.db).models);
   const picked = optString(body, "modelId");
   // The app says before a question which model gets the records. The default can change after it has said so.
   const announced = optString(body, "announcedDefault");
@@ -1273,6 +1658,27 @@ async function modelSignIn({ params, signal }: RouteCall) {
   return found(await checkSignIn(params[0]!, { signal }), "Model with a sign-in");
 }
 
+/** Looks for CLIs and agents. This does not start a sign-in command. */
+async function onboardingConnections({ ctx, signal }: RouteCall) {
+  return onboardingLook(ctx, signal, false);
+}
+
+/** Asks each installed runnable CLI whether it is signed in. Only an explicit request may do this. */
+async function onboardingSignIn({ ctx, signal }: RouteCall) {
+  return onboardingLook(ctx, signal, true);
+}
+
+async function onboardingLook(ctx: SolumContext, signal: AbortSignal, checkSignIn: boolean) {
+  return {
+    connections: await detectOnboardingConnections({
+      inboxOpen: ctx.inboxServer.status().open,
+      inboxAgents: ctx.inbox.agents().map(({ kind, token, lastSeenAt }) => ({ kind, token, lastSeenAt })),
+      checkSignIn,
+      signal,
+    }),
+  };
+}
+
 /** Checks an external MCP server with the read-only handshake of `initialize` and `tools/list`. No tool is called. */
 async function checkAgent({ body, signal }: RouteCall) {
   return { check: await checkMcpServer(reqString(body, "endpoint"), { signal }) };
@@ -1287,11 +1693,11 @@ async function addMcpServer({ ctx, body, signal }: RouteCall) {
     secrets[key] = value;
   }
   authorizeUserAction(ctx, "settings_change", `add the MCP server ${name}: ${url ?? command}`);
-  return { server: await new McpServers(ctx.db).add({ name, url, command, secrets, keep: optBoolean(body, "keep") }, signal) };
+  return { server: await ctx.mcpServers.add({ name, url, command, secrets, keep: optBoolean(body, "keep") }, signal) };
 }
 
 function changeMcpServer({ ctx, params, body }: RouteCall) {
-  const servers = new McpServers(ctx.db), id = params[0]!, enabled = optBoolean(body, "enabled"), title = optString(body, "name"), mode = optEnum(body, "mode", MCP_TOOL_MODES);
+  const servers = ctx.mcpServers, id = params[0]!, enabled = optBoolean(body, "enabled"), title = optString(body, "name"), mode = optEnum(body, "mode", MCP_TOOL_MODES);
   const { name } = found(servers.get(id), "MCP server");
   if (enabled !== undefined) {
     authorizeUserAction(ctx, "settings_change", `switch the MCP server ${name} ${enabled ? "on" : "off"}`);
@@ -1307,14 +1713,95 @@ function changeMcpServer({ ctx, params, body }: RouteCall) {
   return { server: found(servers.allow(id, tool, mode), "MCP server") };
 }
 
+/** Asks the server and the service that it names, and answers with an address for the browser. The app shows where that leads and opens it. */
+async function signInMcpServer({ ctx, params, body, signal }: RouteCall) {
+  const id = params[0]!, { name } = found(ctx.mcpServers.get(id), "MCP server"), clientId = optString(body, "clientId"), clientSecret = optString(body, "clientSecret");
+  authorizeUserAction(ctx, "settings_change", `sign in at the MCP server ${name}`);
+  const signIn = found(await ctx.mcpServers.signIn(id, { clientId, clientSecret }, signal), "MCP server");
+  return { signIn, server: found(ctx.mcpServers.get(id), "MCP server") };
+}
+
+async function signOutMcpServer({ ctx, params }: RouteCall) {
+  const { name } = found(ctx.mcpServers.get(params[0]!), "MCP server");
+  authorizeUserAction(ctx, "settings_change", `sign out of the MCP server ${name}`);
+  return found(await ctx.mcpServers.signOut(params[0]!), "MCP server");
+}
+
 function removeMcpServer({ ctx, params }: RouteCall) {
-  const servers = new McpServers(ctx.db), { name } = found(servers.get(params[0]!), "MCP server");
+  const servers = ctx.mcpServers, { name } = found(servers.get(params[0]!), "MCP server");
   authorizeUserAction(ctx, "settings_change", `remove the MCP server ${name}`);
   return { removed: servers.remove(params[0]!) };
 }
 
+/** Writes into the settings of other programs, so only the user can do it and it is audited. */
+async function carryOutExtension({ ctx, body }: RouteCall) {
+  authorizeUserAction(ctx, "settings_change", await wordsFor(ctx, requestOf(body)));
+  return applyExtension(ctx, body);
+}
+
+async function releaseExtension({ ctx, params }: RouteCall) {
+  const target = EXTENSION_TARGETS.find((id) => id === params[1]);
+  if (!target || !(await ctx.extensions.release(params[0]!, target))) throw new HttpError(404, "Place not found.");
+  return { state: await ctx.extensions.state() };
+}
+
+/** Writes into folders of other programs, so only the user can do it and it is audited. */
+async function carryOutSkill({ ctx, body }: RouteCall) {
+  authorizeUserAction(ctx, "settings_change", await wordsForSkill(ctx, skillRequestOf(body)));
+  return applySkill(ctx, body);
+}
+
+async function releaseSkill({ ctx, params }: RouteCall) {
+  const folder = SKILL_FOLDERS.find((id) => id === params[1]);
+  if (!folder || !ctx.skills.release(params[0]!, folder)) throw new HttpError(404, "Place not found.");
+  return { state: await ctx.skills.state() };
+}
+
+function inboxStatus({ inbox, inboxServer }: SolumContext) {
+  return { door: inboxServer.status(), agents: inbox.agents().map((agent) => ({ ...agent, ...inbox.tasks(agent.id) })) };
+}
+
+/** Only the user can let an agent in, give it a task or open the inbox. Agents have no tool for any of it. The token is in no log. */
+function addInboxAgent({ ctx, body }: RouteCall) {
+  const kind = reqEnum(body, "kind", INBOX_KINDS), name = reqString(body, "name");
+  authorizeUserAction(ctx, "settings_change", `let the agent ${name} (${kind}) take tasks from the inbox`);
+  const { agent, token } = ctx.inbox.add(kind, name);
+  return { id: agent.id, token, ...inboxStatus(ctx) };
+}
+
+/** `what` says for the log what happens to the agent. */
+const withInboxAgent = (what: string, change: (inbox: AgentInbox, id: string) => object | void): Handler => ({ ctx, params }) => {
+  const { id, name } = found(ctx.inbox.agent(params[0]!), "Agent");
+  authorizeUserAction(ctx, "settings_change", `${what} ${name}`);
+  return { ...change(ctx.inbox, id), ...inboxStatus(ctx) };
+};
+
+function postInboxTask({ ctx, params, body }: RouteCall) {
+  const { id, name } = found(ctx.inbox.agent(params[0]!), "Agent"), text = reqString(body, "text"), key = reqString(body, "key");
+  authorizeUserAction(ctx, "agent_service_call", `a task for ${name}`);
+  found(ctx.inbox.post(id, { text, key }), "Agent");
+  return inboxStatus(ctx);
+}
+
+function cancelInboxTask({ ctx, params }: RouteCall) {
+  found(ctx.inbox.task(params[0]!), "Task");
+  return { cancelled: !!ctx.inbox.cancel(params[0]!), ...inboxStatus(ctx) };
+}
+
+async function changeInboxDoor({ ctx, body }: RouteCall) {
+  const enabled = optBoolean(body, "enabled"), port = optCount(body, "port"), given = optString(body, "url"), door = ctx.inbox.door();
+  const url = given === undefined ? undefined : publicAddress(given);
+  if (url !== undefined) authorizeUserAction(ctx, "settings_change", `use ${url || "no address"} for the inbox for agents`);
+  if (enabled !== undefined || port !== undefined) {
+    const next = { enabled: enabled ?? door.enabled, port: port ?? door.port, url };
+    authorizeUserAction(ctx, "settings_change", `${next.enabled ? "open" : "close"} the inbox for agents on port ${next.port}`);
+    await ctx.inboxServer.change(next);
+  } else if (url !== undefined) ctx.inbox.setDoor({ url });
+  return inboxStatus(ctx);
+}
+
 const checkSetup = (ctx: SolumContext, signal: AbortSignal) => diagnose({
-  workspaceDir: ctx.workspaceDir, port: ctx.port, signal,
+  workspaceDir: ctx.workspaceDir, port: ctx.port, signal, filesystem: () => ctx.workspaceFilesystem,
   running: { activeKind: () => ctx.memoryHub.activeKind, backendReady: (kind) => ctx.memoryHub.kinds.includes(kind) && !ctx.memoryHub.unavailableDir(kind) },
 });
 
@@ -1325,13 +1812,52 @@ function reportParts(body: Input): ReportPart[] {
 }
 
 const ROUTES: Route[] = [
-  route("GET", "/api/mcp/servers", ({ ctx }) => { const servers = new McpServers(ctx.db); return { servers: servers.list(), grants: servers.grants() }; }),
+  route("GET", "/api/mcp/servers", ({ ctx }) => { const servers = ctx.mcpServers; return { servers: servers.list(), grants: servers.grants() }; }),
   route("POST", "/api/mcp/servers", startsPrograms(addMcpServer)),
-  route("POST", "/api/mcp/servers/:id/refresh", startsPrograms(async ({ ctx, params, signal }) => ({ server: found(await new McpServers(ctx.db).refresh(params[0]!, signal), "MCP server") }))),
+  route("POST", "/api/mcp/servers/:id/refresh", startsPrograms(async ({ ctx, params, signal }) => ({ server: found(await ctx.mcpServers.refresh(params[0]!, signal), "MCP server") }))),
   route("PATCH", "/api/mcp/servers/:id", changeMcpServer),
-  route("DELETE", "/api/mcp/servers/:id", removeMcpServer),
+  route("DELETE", "/api/mcp/servers/:id", startsPrograms(removeMcpServer)),
+  route("POST", "/api/mcp/servers/:id/sign-in", startsPrograms(signInMcpServer)),
+  route("DELETE", "/api/mcp/servers/:id/sign-in", ({ ctx, params }) => ({ server: found(ctx.mcpServers.cancelSignIn(params[0]!), "MCP server") })),
+  route("DELETE", "/api/mcp/servers/:id/account", startsPrograms(signOutMcpServer)),
+  route("GET", "/api/extensions", async ({ ctx }) => ({ state: await ctx.extensions.state() })),
+  route("PATCH", "/api/extensions", ({ ctx, body }) => chooseClis(ctx, body)),
+  // These ask servers on the internet, so another website must not start them either.
+  route("GET", "/api/extensions/search", startsPrograms(({ ctx, query, signal }) => searchServers(ctx, query, signal))),
+  route("POST", "/api/extensions/resolve", startsPrograms(({ ctx, body, signal }) => resolveServer(ctx, body, signal))),
+  route("POST", "/api/extensions/preview", startsPrograms(async ({ ctx, body }) => ({ preview: await ctx.extensions.preview(requestOf(body)) }))),
+  route("POST", "/api/extensions/apply", startsPrograms(carryOutExtension)),
+  route("POST", "/api/extensions/take", startsPrograms(({ ctx, body }) => takeServer(ctx, body))),
+  route("DELETE", "/api/extensions/:id/places/:target", releaseExtension),
+  route("GET", "/api/skills", async ({ ctx }) => ({ state: await ctx.skills.state() })),
+  route("POST", "/api/skills/find", startsPrograms(async ({ ctx, body, signal }) => ({ found: await ctx.skills.find(reqString(body, "text"), signal) }))),
+  route("POST", "/api/skills/look", startsPrograms(({ ctx, body, signal }) => lookAtSkill(ctx, body, signal))),
+  route("POST", "/api/skills/preview", startsPrograms(async ({ ctx, body }) => ({ preview: await ctx.skills.preview(skillRequestOf(body)) }))),
+  route("POST", "/api/skills/apply", startsPrograms(carryOutSkill)),
+  route("POST", "/api/skills/take", startsPrograms(({ ctx, body }) => takeSkill(ctx, body))),
+  route("POST", "/api/skills/:id/check", startsPrograms(async ({ ctx, params, signal }) => ({ skill: await ctx.skills.check(params[0]!, signal) ?? null }))),
+  route("DELETE", "/api/skills/:id/places/:folder", releaseSkill),
+  // A native tray poll receives only state indicators, not recordings, tasks or settings.
+  route("GET", "/api/tray-status", ({ ctx }) => ({
+    workspace: ctx.workspaceKey,
+    recording: new Recordings(ctx.db).state()?.alive === true,
+    agents: ctx.inbox.agents().some(agent => ctx.inbox.tasks(agent.id).tasks.some(task => task.state === "claimed")),
+    captureEnabled: getSettings(ctx.db).connections.repriseCaptureEnabled,
+  })),
+  route("GET", "/api/inbox", ({ ctx }) => inboxStatus(ctx)),
+  route("PATCH", "/api/inbox", changeInboxDoor),
+  route("GET", "/api/inbox/tunnels", startsPrograms(async ({ signal }) => ({ tunnels: await checkTunnels({ signal }) }))),
+  route("POST", "/api/inbox/agents", addInboxAgent),
+  route("POST", "/api/inbox/agents/:id/token", withInboxAgent("make a new inbox token for", (inbox, id) => ({ id, token: found(inbox.renew(id), "Agent").token }))),
+  route("POST", "/api/inbox/agents/:id/revoke", withInboxAgent("revoke the inbox token of", (inbox, id) => { inbox.revoke(id); })),
+  route("DELETE", "/api/inbox/agents/:id", withInboxAgent("remove from the inbox the agent", (inbox, id) => { inbox.remove(id); })),
+  route("GET", "/api/inbox/agents/:id/tasks", ({ ctx, params, query }) => ctx.inbox.tasks(found(ctx.inbox.agent(params[0]!), "Agent").id, { before: query.before === undefined ? undefined : rowId(optString(query, "before"), "before") })),
+  route("POST", "/api/inbox/agents/:id/tasks", postInboxTask),
+  route("POST", "/api/inbox/tasks/:id/cancel", cancelInboxTask),
+  route("DELETE", "/api/inbox/tasks/:id", ({ ctx, params }) => ({ removed: ctx.inbox.forget(params[0]!), ...inboxStatus(ctx) })),
   route("GET", "/health", ({ ctx }) => ({ ok: true, workspaceDir: ctx.workspaceDir, version: VERSION })),
   route("GET", "/api/bootstrap", bootstrap),
+  route("GET", "/api/activity", ({ ctx }) => liveActivity(ctx)),
   route("GET", "/api/records", ({ ctx, query }) => ({
     records: ctx.db.listRecords({
       ...(query.ids !== undefined && { ids: idList(query) }),
@@ -1399,10 +1925,20 @@ const ROUTES: Route[] = [
   route("POST", "/api/chat", chat),
   route("POST", "/api/chat/calls/:id", decideCall),
   route("DELETE", "/api/chat/calls/:id", dropCall),
+  route("DELETE", "/api/chat/queue/:id", ({ ctx, params }) => {
+    const taken = ctx.chatQueue.take(rowId(params[0], "The id"));
+    if (!taken) throw refuse(404, "This message does not wait any more.");
+    const files = taken.files.map(({ id }) => id);
+    return { ...taken, files: ctx.db.listAttachments().filter(({ id }) => files.includes(id)) };
+  }),
+  // The user has switched the chat to this computer.
+  route("POST", "/api/conversations/:id/hold", ({ ctx, params }) => { ctx.chatQueue.chatChanged(params[0]!); return { queue: ctx.chatQueue.of(params[0]!) }; }),
+  // The window sees a connection again. That is a hint and no proof.
+  route("POST", "/api/online", ({ ctx }) => { ctx.chatQueue.hint(); ctx.channels.hint(); return {}; }),
   route("GET", "/api/conversations", ({ ctx, query }) => ({ conversations: new Conversations(ctx.db).list(optString(query, "q")) })),
   route("GET", "/api/conversations/:id", ({ ctx, params }) => {
     const conversations = new Conversations(ctx.db);
-    return { conversation: found(conversations.get(params[0]!), "Chat"), turns: conversations.turns(params[0]!) };
+    return { conversation: found(conversations.get(params[0]!), "Chat"), turns: conversations.turns(params[0]!), queue: ctx.chatQueue.of(params[0]!) };
   }),
   route("PATCH", "/api/conversations/:id", ({ ctx, params, body }) => {
     const forest = optBoolean(body, "forest");
@@ -1413,6 +1949,8 @@ const ROUTES: Route[] = [
   }),
   route("DELETE", "/api/conversations/:id", ({ ctx, params }) => ({ deleted: found(new Conversations(ctx.db).delete(params[0]!) || null, "Chat") })),
   route("GET", "/api/models/:id/sign-in", startsPrograms(modelSignIn)),
+  route("GET", "/api/onboarding", onboardingConnections),
+  route("GET", "/api/onboarding/sign-in", startsPrograms(onboardingSignIn)),
   route("POST", "/api/agents/check", checkAgent),
   route("GET", "/api/memory/status", ({ ctx }) => memoryStatus(ctx)),
   // A connected Agent Memory Forest answers these through its own command.
@@ -1437,6 +1975,10 @@ const ROUTES: Route[] = [
   route("GET", "/api/forest", startsPrograms(({ ctx }) => forestStatus(ctx))),
   route("POST", "/api/forest/preview", startsPrograms(async ({ ctx, body }) => ({ preview: await ctx.forest.preview(forestAnswers(body)) }))),
   route("POST", "/api/forest/setup", startsPrograms(setUpForest)),
+  // It looks which programs are there, and starts none.
+  route("GET", "/api/forest/passes", async ({ ctx }) => ({ offer: await new ForestPasses(ctx.db).offer() })),
+  route("POST", "/api/forest/keeper/preview", startsPrograms(async ({ ctx }) => ({ preview: await ctx.forest.previewKeeper() }))),
+  route("POST", "/api/forest/keeper", startsPrograms(keepForest)),
   route("POST", "/api/forest/doctor", startsPrograms(async ({ ctx, body }) => ({ report: await ctx.forest.doctor(optBoolean(body, "phrase")) }))),
   route("POST", "/api/forest/bring", startsPrograms(async ({ ctx }) => ({ brought: await ctx.forest.bring() }))),
   route("DELETE", "/api/forest", startsPrograms(leaveForest)),
@@ -1455,12 +1997,25 @@ const ROUTES: Route[] = [
     found(await ctx.scheduler.getJob(params[0]!), "Job");
     return { runs: await ctx.scheduler.listRuns(optCount(query, "limit") ?? 100, params[0]!) };
   }),
+  route("GET", "/api/scheduler/:id/runs/:run", ({ ctx, params }) => ({ detail: found(ctx.scheduler.runDetail(params[0]!, params[1]!), "Run") })),
+  route("GET", "/api/scheduler/:id/pipeline", ({ ctx, params }) => pipelineOf(ctx, params[0]!)),
+  route("PUT", "/api/scheduler/:id/pipeline", changePipeline(({ ctx, body }, id, version) => ctx.scheduler.savePipeline(id, version, body.steps))),
+  route("POST", "/api/scheduler/:id/pipeline/reset", changePipeline(({ ctx }, id, version) => ctx.scheduler.resetPipeline(id, version))),
+  route("POST", "/api/scheduler/:id/stop", ({ ctx, params }) => {
+    pipelineOf(ctx, params[0]!);
+    ctx.scheduler.stopRun(params[0]!);
+    return { stopping: true };
+  }),
   route("POST", "/api/scheduler/:id/toggle", toggleJob),
   route("POST", "/api/scheduler/:id/schedule", scheduleJob),
   route("POST", "/api/scheduler/:id/run", runJob),
   route("GET", "/api/usage", usage),
   route("POST", "/api/chats/preview", ({ ctx, body }) => previewChatImport(ctx, body)),
   route("POST", "/api/chats/import", ({ ctx, body }) => bringChats(ctx, body)),
+  route("GET", "/api/permissions", ({ ctx }) => listPermissions(ctx)),
+  route("GET", "/api/permissions/log", ({ ctx, query }) => permissionLog(ctx, { before: query.before === undefined ? undefined : rowId(optString(query, "before"), "before"), limit: Math.min(optCount(query, "limit") || 50, 200) })),
+  // It can go back to a memory that is read with a program.
+  route("POST", "/api/permissions/revoke", startsPrograms(({ ctx, body }) => takeBack(ctx, body))),
   route("GET", "/api/sent", ({ ctx, query }) => new SentLog(ctx.db).list(sentFilter(query), { before: query.before === undefined ? undefined : rowId(optString(query, "before"), "before"), limit: Math.min(optCount(query, "limit") || 50, 200) })),
   route("GET", "/api/sent/export", ({ ctx, query }) => ({ content: new SentLog(ctx.db).export(optEnum(query, "format", ["json", "csv"]) ?? "json", sentFilter(query)) })),
   route("GET", "/api/sent/:id/text", ({ ctx, params }) => ({ text: new SentLog(ctx.db).text(params[0]!) })),
@@ -1468,6 +2023,18 @@ const ROUTES: Route[] = [
   route("POST", "/api/notes/preview", ({ ctx, body }) => previewNotes(ctx, body)),
   route("POST", "/api/notes/import", ({ ctx, body }) => bringNotes(ctx, body)),
   route("POST", "/api/notes/export", ({ ctx, body }) => takeNotes(ctx, body)),
+  route("GET", "/api/export/plan", ({ ctx }) => exportPlan(ctx)),
+  route("GET", "/api/export", ({ ctx }) => ({ export: ctx.dataExport.current() })),
+  route("POST", "/api/export", ({ ctx, body }) => startExport(ctx, body)),
+  route("DELETE", "/api/export/:id", async ({ ctx, params }) => ({ export: await ctx.dataExport.stop(params[0]!) })),
+  // Only looks, and says what the user can do. Nothing here removes anything.
+  route("GET", "/api/removal", async ({ ctx }) => ({ ...await ctx.places(), mcp: ctx.mcpEndpointUrl })),
+  route("POST", "/api/removal/plan", async ({ ctx, body }) => {
+    requireWorkspace(ctx, body);
+    const ids = optStrings(body, "ids");
+    if (!ids) throw new InputError("ids must be a list.");
+    return { steps: planRemoval(await ctx.places(), reqString(body, "digest"), ids) };
+  }),
   route("GET", "/api/backups", backups),
   route("POST", "/api/backups", makeBackup),
   route("PUT", "/api/backups/encryption", lockBackups),
@@ -1475,6 +2042,7 @@ const ROUTES: Route[] = [
   route("POST", "/api/backups/verify", async ({ ctx, body }) => ({ backup: await verifyBackup(ctx.db, backupDir(ctx), reqString(body, "name")) })),
   route("POST", "/api/backups/restore", restoreBackup),
   route("DELETE", "/api/backups/restore/:id", async ({ ctx, params }) => { await cancelRestore(ctx.workspaceDir, params[0]!); return { restore: null }; }),
+  route("POST", "/api/recovery/continue-empty", continueEmpty),
   route("GET", "/api/notices", ({ ctx }) => new Notices(ctx.db, ctx.memoryHub).list()),
   route("POST", "/api/notices/seen", seeNotices),
   route("GET", "/api/harness", harnessState),
@@ -1499,6 +2067,9 @@ const ROUTES: Route[] = [
   route("GET", "/api/reprise/import", ({ ctx }) => ({ import: ctx.repriseImport.current() })),
   route("POST", "/api/reprise/import", startRepriseImport),
   route("DELETE", "/api/reprise/import/:id", async ({ ctx, params }) => ({ import: await ctx.repriseImport.stop(params[0]!) })),
+  route("GET", "/api/recovery", readRecovery),
+  route("PUT", "/api/recovery/safe-mode", changeSafeMode),
+  route("DELETE", "/api/recovery/crashes", clearRecoveryLog),
 ];
 
 /**
@@ -1515,6 +2086,16 @@ const isOwnOrigin = (origin: string, host: string) => APP_ORIGINS.has(origin) ||
 function isLocalHost(host: string | undefined): boolean {
   const url = `http://${host}`;
   return host !== undefined && URL.canParse(url) && LOCAL_HOSTS.has(new URL(url).hostname);
+}
+
+/** Where the user allows something or takes it back. */
+const ALLOWS = /^\/api\/(settings|mcp|inbox|channels|memory|forest|scheduler|reprise)(\/|$)/;
+
+/** The same local request boundary applies to managed startup and ordinary ready routes. */
+export function isTrustedLocalHttpRequest(req: http.IncomingMessage): boolean {
+  const { origin } = req.headers;
+  const foreign = origin === undefined ? fromOtherSite(req.headers["sec-fetch-site"]) : !isOwnOrigin(origin, req.headers.host!);
+  return isLocalHost(req.headers.host) && !foreign;
 }
 
 async function readBody(req: http.IncomingMessage): Promise<string> {
@@ -1536,7 +2117,7 @@ function errorStatus(error: unknown): number {
   if (error instanceof ModelError) return 502;
   if (error instanceof ChannelError) return error.refused ? 400 : 502;
   if (error instanceof InputError || error instanceof TypeError || error instanceof RangeError) return 400;
-  if (error instanceof McpError || error instanceof ForestError) return 502;
+  if (error instanceof McpError || error instanceof ForestError || error instanceof SourceError) return 502;
   if (!(error instanceof Error)) return 500;
   if ((error as NodeJS.ErrnoException).code === "ENOENT") return 404;
   if ("code" in error || error instanceof SyntaxError) return 500;
@@ -1599,8 +2180,7 @@ async function handleMcp(req: http.IncomingMessage, res: http.ServerResponse, ct
 async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: SolumContext) {
   // REST calls carry the user's authority, so other websites and rebound DNS names must not reach them.
   const { origin } = req.headers;
-  const foreign = origin === undefined ? fromOtherSite(req.headers["sec-fetch-site"]) : !isOwnOrigin(origin, req.headers.host!);
-  if (!isLocalHost(req.headers.host) || foreign) {
+  if (!isTrustedLocalHttpRequest(req)) {
     throw new HttpError(403, "Only Solum and local programs may use this server.");
   }
   res.setHeader("Vary", "Origin");
@@ -1618,6 +2198,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   if (!URL.canParse(target)) throw new HttpError(400, "Invalid request URL.");
   const url = new URL(target);
   if (url.pathname === "/mcp") {
+    if (ctx.recoveryOnly) throw new HttpError(503, RECOVERY_ONLY_MESSAGE);
     await handleMcp(req, res, ctx);
     return;
   }
@@ -1629,6 +2210,9 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
     res.setHeader("Allow", matches.map(({ method }) => method).join(", "));
     throw new HttpError(405, "Method not allowed.");
   }
+  // While the owner has not chosen how to recover the workspace database, nothing but the status, backup list and the
+  // explicit restore or empty-workspace choice may run — no records, chats, settings, backup creation, scheduler or MCP.
+  if (ctx.recoveryOnly && !recoveryRouteAllowed(match.method, url.pathname)) throw new HttpError(503, RECOVERY_ONLY_MESSAGE);
 
   // The app shows one workspace. What it asks or changes is never about another one, or about what was there before a restore.
   // An `<audio>` cannot send a header, so its address says it.
@@ -1637,6 +2221,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
     throw refuse(409, "Solum has another workspace open now, or a backup was restored in this one. Nothing was done. Refresh to see it.");
   }
 
+  const waiting = ctx.chatQueue.consent();
   let params: string[];
   try {
     params = match.pattern.exec(url.pathname)!.slice(1).map(decodeURIComponent);
@@ -1658,12 +2243,21 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   const query = Object.fromEntries([...url.searchParams].filter(([, value]) => value !== ""));
   const gone = new AbortController();
   res.on("close", () => gone.abort());
-  await ctx.followSettings();
-  await send(res, 200, await match.handler({ ctx, params, query, body, signal: gone.signal, asked: req.headers["x-solum-request"] === "1" }));
+  if (!ctx.recoveryOnly) await ctx.followSettings();
+  let answer: unknown;
+  try {
+    answer = await match.handler({ ctx, params, query, body, signal: gone.signal, asked: req.headers["x-solum-request"] === "1", waiting });
+  } finally {
+    // A look at a server can end what was allowed before, and that is not the user's doing.
+    if (req.method !== "GET" && ALLOWS.test(url.pathname)) notePermissions(ctx, url.pathname.endsWith("/refresh") ? "solum" : "user");
+  }
+  await send(res, 200, answer);
 }
 
-export function createSolumServer(ctx: SolumContext, server = http.createServer()): http.Server {
+export function createSolumServer(ctx: SolumContext, server = http.createServer(), managed?: ManagedHttpVerifier): http.Server {
+  if (process.env.SOLUM_MANAGED_LAUNCH !== undefined && !managed) throw new Error("Managed daemon HTTP authentication is not initialized.");
   server.on("request", (req, res) => {
+    if (!allowManagedHttp(req, res, managed)) return;
     handle(req, res, ctx).catch((error: unknown) => {
       if (res.headersSent || req.destroyed && !req.complete) {
         res.destroy();

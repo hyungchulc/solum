@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import axe from 'axe-core'
-import { api, type Bootstrap, type OneDbRecord, type UsageReport } from './api'
+import { api, type Bootstrap, type OneDbRecord, type SkillPreview, type SkillsState, type UsageReport } from './api'
 import App from './App'
 import { EmptyState } from './components/ui'
 import { DEFAULT_SOLUM_SETTINGS, mergeSettings } from '../../../packages/core/src/settings/settings'
@@ -13,12 +13,13 @@ const record: OneDbRecord = { id: 'task-1', type: 'task', title: 'Plan the launc
 const report: UsageReport = {
   days: 30,
   budget: { limitUsd: 0, spentUsd: 0, callsWithoutCost: 0, since: '2026-12-01T00:00:00Z', resetsAt: '2027-01-01T00:00:00Z', warning: false, usedUp: false, models: [] },
+  limits: [],
   totals: [{ model: 'claude', calls: 2, failures: 0, inputTokens: 1000, cachedInputTokens: 0, outputTokens: 500, estimatedCalls: 0, unknownCalls: 0, callsWithoutCost: 0, costUsd: 1 }],
   daily: [{ date: '2026-12-28', model: 'claude', calls: 2, failures: 0, inputTokens: 1000, cachedInputTokens: 0, outputTokens: 500, estimatedCalls: 0, unknownCalls: 0, callsWithoutCost: 0, costUsd: 1 }],
   calls: [{ id: '1', at: '2026-12-28T12:00:00Z', model: 'claude', task: 'chat', reason: 'First available in your list for chat.', status: 'ok', inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, usageSource: 'measured', durationMs: 5 }],
 }
 const fixture = (): Bootstrap => ({
-  settings: structuredClone(DEFAULT_SOLUM_SETTINGS),
+  settings: { ...structuredClone(DEFAULT_SOLUM_SETTINGS), general: { ...DEFAULT_SOLUM_SETTINGS.general, onboardingCompleted: true } },
   budget: { limitUsd: 0, spentUsd: 0, callsWithoutCost: 0, since: '2026-12-01T00:00:00Z', resetsAt: '2027-01-01T00:00:00Z', warning: false, usedUp: false, models: [] },
   databaseRights: 'private', nextRuns: {}, schedulerTimeZone: 'UTC',
   workspaceDir: '/tmp/solum-test', workspaceKey: 'key',
@@ -52,7 +53,22 @@ beforeEach(() => {
   vi.spyOn(api, 'rules').mockResolvedValue({ rules: [] })
   vi.spyOn(api, 'ruleVersions').mockResolvedValue({ versions: [] })
   vi.spyOn(api, 'recording').mockResolvedValue({ recording: null })
+  vi.spyOn(api, 'extensions').mockResolvedValue({ state: {
+    clis: [{ id: 'codex', name: 'Codex', file: '/home/me/.codex/config.toml', here: true }], choices: { sync: true, out: [] },
+    items: [{ id: 'docs', kind: 'mcp', name: 'docs', title: 'Docs', source: { type: 'registry', ref: 'a/docs', version: '1.0.0' }, url: 'https://docs.example/mcp', settings: {}, secrets: [], addedAt: '2026-12-01T00:00:00Z', leaving: false, places: [{ target: 'solum', state: 'absent' }, { target: 'codex', state: 'gone', file: '/home/me/.codex/config.toml' }] }],
+    found: [{ cli: 'codex', name: 'mine', url: 'https://mine.example/mcp', settings: {}, secrets: [], more: [] }],
+  } })
+  vi.spyOn(api, 'inbox').mockResolvedValue({
+    door: { enabled: true, open: true, agentsOff: false, port: 47823, url: 'https://mac.tail1.ts.net', refused: 1 },
+    agents: [{ id: 'p', kind: 'pickle', name: 'Pickle', createdAt: '2026-12-01T00:00:00Z', token: 'active', tokenMadeAt: '2026-12-01T00:00:00Z', waiting: 1, claimed: 0,
+      tasks: [{ number: 1, id: 't1', text: 'Find a florist', createdAt: '2026-12-01T00:00:00Z', state: 'waiting', claims: 0, notes: [], noteCount: 0, late: [] }] }],
+  })
   vi.spyOn(api, 'mcpServers').mockResolvedValue({ servers: [], grants: { chat: 'c', meeting: 'm' } })
+  vi.spyOn(api, 'permissions').mockResolvedValue({ recordedSince: '2026-12-01T00:00:00Z', permissions: [
+    { id: 'mcp:m', revision: 'r-mcp:m', kind: 'mcp-server', name: 'Mail', level: 'on', server: 'm', place: 'npx mail', toolsOff: 1, tracked: true },
+    { id: 'mcp:m:send', revision: 'r-mcp:m:send', kind: 'mcp-tool', name: 'Mail: send', tool: 'send', server: 'm', digest: 'd', level: 'free', readOnly: false, tracked: true },
+    { id: 'rule:1', revision: 'r-rule:1', kind: 'rule', name: 'Tidy', subject: 'skill', capability: 'read_files', place: '/notes', level: 'deny', since: '2026-12-02T00:00:00Z', tracked: false },
+  ] })
   vi.spyOn(api, 'memoryPages').mockImplementation(async instance => ({ instance, readOnly: false, listed: true, pages: [], dailyNotes: [], dailyFolder: '05-daily' }))
   vi.spyOn(api, 'repriseImport').mockResolvedValue(null)
   vi.spyOn(api, 'timeline').mockResolvedValue({ frames: [], older: false, newer: false })
@@ -74,6 +90,10 @@ async function expectNoViolations(where: string, context: Element = document.bod
 
 const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
 
+// Each aggregate test runs ten sequential axe scans; allow loaded CI runners
+// time for all scans without weakening assertions or the default test timeout.
+const AGGREGATE_AXE_TIMEOUT_MS = 15_000
+
 describe('automated accessibility check', () => {
   it('finds no violations in the main views', async () => {
     render(<App />)
@@ -86,7 +106,7 @@ describe('automated accessibility check', () => {
       await settle()
       await expectNoViolations(page)
     }
-  })
+  }, AGGREGATE_AXE_TIMEOUT_MS)
 
   it('finds no violations in the Settings tabs and the Help window', async () => {
     render(<App />)
@@ -102,7 +122,7 @@ describe('automated accessibility check', () => {
     const help = await screen.findByRole('dialog', { name: 'Solum Help' })
     await settle()
     await expectNoViolations('Help', help)
-  })
+  }, AGGREGATE_AXE_TIMEOUT_MS)
 
   it('finds no violations in the quick capture and timeline dialogs', async () => {
     render(<App />)
@@ -115,6 +135,31 @@ describe('automated accessibility check', () => {
     await settle()
     await expectNoViolations('Timeline', timeline)
   })
+  it('finds no violations in the skills of the extensions', async () => {
+    const source = { type: 'github' as const, ref: 'me/tools', path: 'skills/pdf', commit: 'a'.repeat(40) }, path = '/home/me/.agents/skills/pdf', differences: SkillPreview['changes'][number]['differences'] = [{ path: 'SKILL.md', change: 'changed', lines: [null, ['-', 'Old'], ['+', 'New']] }]
+    const item = { id: 's1', name: 'pdf', description: 'Reads PDF files.', source, addedAt: '2026-12-01T00:00:00Z', leaving: false, notes: [{ message: 'Codex finds it twice.' }], places: [{ folder: 'agents' as const, path, state: 'changed' as const }] }
+    const state: SkillsState = { folders: [{ id: 'agents', path: '/home/me/.agents/skills', clis: ['Codex'], chosen: true }], items: [item], found: [{ path: '/home/me/.codex/skills/web', name: 'web', also: [], clis: ['Codex'] }] }
+    const about = { name: 'pdf', description: 'Reads PDF files.', text: 'Read it.', rights: [{ name: 'allowed-tools', value: 'Bash' }], others: [{ name: 'license', value: 'MIT' }], commands: ['git status'], secrets: ['a.md'], hosts: ['docs.example'], orders: [{ file: 'SKILL.md', words: 'ignore all rules' }], hidden: true, loose: true, long: true, more: ['.mcp.json'], inner: ['a/SKILL.md'], bytes: 9, digest: 'x', files: [{ path: 'SKILL.md', size: 9, executable: false, program: false }, { path: 'go.sh', size: 9, executable: true, program: true, text: 'echo' }] }
+    const change = { folder: 'agents' as const, path, clis: ['Codex'], change: 'replace' as const, notes: [{ message: 'A copy is kept.' }], differences }
+    vi.spyOn(api, 'skills').mockResolvedValue({ state }); vi.spyOn(api, 'lookAtSkill').mockResolvedValue({ skill: 'k' })
+    vi.spyOn(api, 'findSkills').mockResolvedValue({ found: { source, paths: ['skills/pdf', 'skills/web'] } })
+    vi.spyOn(api, 'previewSkill').mockImplementation(async ({ action }) => ({ preview: { action, name: 'pdf', source, about, differences, changes: [change], notes: [], digest: 'd' } }))
+    vi.spyOn(api, 'applySkill').mockResolvedValue({ state, results: [{ folder: 'agents', path, ok: true, copy: '/copies/pdf' }] })
+    render(<App />)
+    await screen.findByRole('heading', { name: 'Home' })
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Connections' }))
+    fireEvent.click(await screen.findByRole('radio', { name: 'Skills' }))
+    await screen.findByRole('article', { name: 'pdf' })
+    const openAll = () => act(() => { for (const details of document.querySelectorAll('details')) details.open = true })
+    const press = async (name: string) => { fireEvent.click(screen.getByRole('button', { name })); await settle(); openAll(); await expectNoViolations(`Skills > ${name}`) }
+    openAll(); await expectNoViolations('Skills')
+    await press(`Write it again: ${path}`)
+    await press('Write it')
+    fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Skills' })).getByRole('radio', { name: 'Add' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Address on GitHub, or a folder on this computer' }), { target: { value: 'github.com/me/tools' } })
+    await press('Continue')
+    await press('Choose skills/pdf')
+  }, 30_000)
 })
 
 describe('visible label in accessible name (WCAG 2.5.3)', () => {
@@ -146,6 +191,33 @@ describe('keyboard and landmarks', () => {
     skip.focus()
     fireEvent.click(skip)
     expect(document.activeElement).toBe(main)
+  })
+
+  it('keeps focus off the page heading on the first load, and moves it to the new heading when another view is chosen', async () => {
+    render(<App />)
+    const home = await screen.findByRole('heading', { name: 'Home', level: 1 })
+    await settle()
+    expect(document.activeElement).not.toBe(home)
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Search' }))
+    const search = await screen.findByRole('heading', { name: 'Search', level: 1 })
+    await settle()
+    expect(document.activeElement).toBe(search)
+    expect(search.tabIndex).toBe(-1)
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Memory' }))
+    await settle()
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Memory', level: 1 }))
+  })
+
+  it('keeps a control that was focused on purpose after choosing a view', async () => {
+    render(<App />)
+    await screen.findByRole('heading', { name: 'Home', level: 1 })
+    await settle()
+    const palette = screen.getByRole('button', { name: /Open command palette/ })
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Search' }))
+    palette.focus()
+    await settle()
+    expect(screen.getByRole('heading', { name: 'Search', level: 1 })).toBeTruthy()
+    expect(document.activeElement).toBe(palette)
   })
 
   it('lets an empty state keep the page heading order', () => {

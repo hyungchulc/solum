@@ -4,6 +4,7 @@ import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSyn
 import { isAbsolute, join, resolve } from "node:path";
 import type { OneDb } from "../db/oneDb.js";
 import { Conversations } from "../db/conversations.js";
+import { PermissionStore } from "../security/permissions.js";
 import { told } from "../texts.js";
 import { ForestError, runForest, superseded, type ForestRunner } from "./agentForest.js";
 
@@ -21,7 +22,7 @@ export interface ForestAnswers {
   conversations: (typeof FOREST_CHOICES.conversations)[number];
   /** Whether chats from before today come in. Not asked with `none`. */
   earlier?: boolean;
-  /** Who writes the daily record and files it. Solum cannot do that yet. */
+  /** Who writes the daily record and files it. Solum itself becomes that by a yes of its own, see `keep`. */
   keeper: (typeof FOREST_CHOICES.keeper)[number];
   /** For a new forest. Without one it takes that of this computer. */
   timezone?: string;
@@ -48,11 +49,25 @@ export interface ForestAgentInfo {
   name: string;
   main: boolean;
   conversations: ForestAnswers["conversations"];
-  keeper: ForestAnswers["keeper"];
+  keeper: ForestAnswers["keeper"] | "this";
+  /** While Solum keeps the forest: from which yes on. After a time in which it did not, it is another one. */
+  kept?: string;
   /** The number of the last message before `key` began. */
   began: number;
   /** Messages up to this one stay out, but for the ones that were allowed to come in before and still wait. The clock of a computer can go back, a number does not. */
   after: number;
+}
+
+/** An agent whose answers in the forest say that it is the one who keeps it. `seen` stands for exactly these answers. */
+export interface ForestKeeper { id: string; name: string; seen: string }
+
+/** What would be written so that Solum keeps the forest. `digest` stands for exactly this. */
+export interface KeeperPreview {
+  /** The one that keeps it now, when that is somebody else. Taking over needs a yes of its own. */
+  from?: { id: string; name: string; when?: string };
+  /** In the words of the forest. */
+  changes: string[];
+  digest: string;
 }
 
 export interface ForestCheck {
@@ -63,6 +78,8 @@ export interface ForestCheck {
 }
 
 type SetupAnswer = { next: "ask_owner"; questions: { key: string; question: string }[] } | { next: "done"; agent: ForestPreview["agent"]; new: boolean; changed: string[] };
+/** What `forest setup` keeps in the forest about one agent. */
+interface SetupRecord { agent: string; name: string; answers: Record<string, string | null> }
 type IntakeAnswer = { files: { read_to_end: boolean }[] };
 
 /** Turns in one file for the forest. */
@@ -202,6 +219,61 @@ export class ForestAgent {
     return left;
   }
 
+  /** Who keeps the forest, by the answers that are written there now. The forest wants only one, but files can say anything. */
+  keepers(info = this.need()): ForestKeeper[] {
+    return recordsOf(info.real).filter(({ record }) => record.answers.keeper === "this").map(({ record: { agent, name }, seen }) => ({ id: agent, name, seen }));
+  }
+
+  /** What the answers of the user so far are, and those that go with keeping it. The models are chosen in Solum, for each pass, and can change there. */
+  private keeping(info: ForestAgentInfo): string[] {
+    const own = recordsOf(info.real).find(({ record }) => record.agent === info.id);
+    if (!own) throw told(ForestError, "The forest does not have your answers about Solum any more. Set Solum up there again.");
+    if (own.record.answers.main !== "yes") throw told(TypeError, "Only your main agent can keep the forest, because it reads what every agent has said. Change your answers first, so that Solum is the main agent there.");
+    return setupArgs(info.real, { ...own.record, answers: { ...own.record.answers, keeper: "this" } }, ["--when=by the nightly run of Solum", "--daily-model=as chosen in Solum", "--filing-model=as chosen in Solum"]);
+  }
+
+  /** What would be written so that Solum keeps the forest. Writes nothing. */
+  async previewKeeper(): Promise<KeeperPreview> {
+    const info = this.need(), others = recordsOf(info.real).filter(({ record }) => record.answers.keeper === "this" && record.agent !== info.id);
+    if (others.length > 1) throw told(ForestError, "More than one agent says that it keeps this forest: {names}. Settle that there first.", { names: others.map(({ record }) => record.name).join(", ") });
+    const [other] = others, changes: string[] = [];
+    const own = this.keeping(info);
+    if (other) changes.push(...await this.would(handingOver(info.real, other.record)));
+    // As long as the other one keeps it, the forest does not say what it would write for Solum.
+    changes.push(...(other ? [`.forest/setup/${info.id}.json: keeper this`] : await this.would(own)));
+    const from = other && { id: other.record.agent, name: other.record.name, ...(other.record.answers.when && { when: other.record.answers.when }) };
+    return { ...(from && { from }), changes, digest: sha256(JSON.stringify([info.key, info.real, info.id, info.record, from, other?.seen, changes])) };
+  }
+
+  private async would(args: string[]): Promise<string[]> {
+    const answer = (await this.run([...args, "--dry-run"])) as SetupAnswer;
+    if (answer.next !== "done") throw told(TypeError, "The forest asks something else first: {question}", { question: answer.questions.map(({ question }) => question).join(" ") });
+    return answer.changed;
+  }
+
+  /** Makes Solum the one who keeps the forest. `takeOver` is the ID of the one that kept it until now, as the user has seen it. */
+  async keep(digest: string, takeOver?: string, newest = this.begin()): Promise<ForestAgentInfo> {
+    const preview = await this.previewKeeper(), info = this.need();
+    if (!newest()) throw superseded();
+    if (preview.digest !== digest) throw told(Error, "Stale preview: the forest would write something else now. Look at it again.");
+    if (preview.from && preview.from.id !== takeOver) throw told(TypeError, "{name} keeps this forest. Taking that over needs a yes of its own.", { name: preview.from.name });
+    const other = preview.from && recordsOf(info.real).find(({ record }) => record.agent === preview.from!.id);
+    const own = this.keeping(info);
+    for (const args of [...(other ? [handingOver(info.real, other.record)] : []), own]) {
+      const answer = (await this.run(args)) as SetupAnswer;
+      if (answer.next !== "done") throw told(TypeError, "The forest asks something else first: {question}", { question: answer.questions.map(({ question }) => question).join(" ") });
+    }
+    const record = recordOf(info.real, info.id);
+    return this.db.transaction(() => {
+      // The answers were written anew. That was the user's wish, so Solum is still the same agent there, unless they have left it meanwhile.
+      const now = this.info();
+      if (!newest() || now?.key !== info.key) throw superseded();
+      const next: ForestAgentInfo = { ...now, record, keeper: "this", kept: randomUUID() };
+      this.db.setSetting(FOREST_AGENT_KEY, next);
+      return next;
+    });
+  }
+
   /** Whether everything works, in the words of the forest. With `phrase`, it makes one that the user writes in a chat as the proof. */
   async doctor(phrase = false): Promise<{ result: string; checks: ForestCheck[]; phrase?: string }> {
     const { real, name } = this.need();
@@ -210,7 +282,7 @@ export class ForestAgent {
     return { result, checks: checks.map(({ name: check, state, evidence }) => ({ name: check, state, evidence })), ...(words && { phrase: words }) };
   }
 
-  private need(): ForestAgentInfo {
+  need(): ForestAgentInfo {
     const info = this.info();
     if (!info) throw told(TypeError, "Solum is not an agent of a forest yet.");
     return this.sure(info);
@@ -272,6 +344,7 @@ export class ForestAgent {
         if (files.length !== 1 || !files[0]!.read_to_end) throw told(ForestError, "The forest has not taken every message yet. Solum tries it again with the next one.");
         const mark = this.db.sqlite.prepare("UPDATE conversation_turns SET forest = ? WHERE id = ?");
         this.db.transaction(() => { for (const { id } of turns) mark.run(info.key, id); });
+        new PermissionStore(this.db).noteFeature("used", { id: "forest", name: "Memory Forest" }, "solum");
         brought += turns.length;
       } finally {
         rmSync(file, { force: true });
@@ -284,6 +357,23 @@ const sha256 = (value: string | Buffer) => createHash("sha256").update(value).di
 const isFolder = (path: string) => !!lstatSync(path, { throwIfNoEntry: false })?.isDirectory();
 /** `forest setup` keeps the answers there and when they were given. */
 const recordOf = (root: string, id: string) => sha256(readFileSync(join(root, ".forest", "setup", `${id}.json`)));
+
+/** Files that cannot be read as answers are none, as for the forest itself. `seen` is of the bytes. */
+function recordsOf(root: string): { record: SetupRecord; seen: string }[] {
+  const folder = join(root, ".forest", "setup");
+  if (!isFolder(folder)) return [];
+  return readdirSync(folder, { withFileTypes: true }).filter((entry) => entry.isFile() && entry.name.endsWith(".json")).flatMap(({ name: file }) => {
+    try {
+      const bytes = readFileSync(join(folder, file)), { name, answers } = JSON.parse(bytes.toString("utf8")) as SetupRecord, agent = file.slice(0, -".json".length);
+      return answers && typeof answers === "object" ? [{ record: { agent, name: typeof name === "string" ? name : agent, answers }, seen: sha256(bytes) }] : [];
+    } catch { return []; }
+  });
+}
+
+/** The same answers as before, but for who keeps it. The ID names the agent also when two have the same name. */
+const setupArgs = (root: string, { agent, answers: { main, conversations, earlier, keeper } }: SetupRecord, more: string[] = []) =>
+  ["setup", "--json", `--root=${root}`, `--as=${agent}`, `--main=${main}`, `--conversations=${conversations}`, ...(earlier ? [`--earlier=${earlier}`] : []), `--keeper=${keeper}`, ...more];
+const handingOver = (root: string, record: SetupRecord) => setupArgs(root, { ...record, answers: { ...record.answers, keeper: "other" } });
 
 function checked({ root, name, ...rest }: ForestAnswers): ForestAnswers {
   if (!isAbsolute(root.trim())) throw told(TypeError, "Give the whole path of the folder.");

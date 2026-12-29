@@ -87,7 +87,7 @@ const record = (id: string, title: string, body = ''): OneDbRecord => ({
 
 function fixture(): Bootstrap {
   return {
-    settings: structuredClone(DEFAULT_SOLUM_SETTINGS), workspaceDir: '/workspace/solum', workspaceKey: 'key', databaseRights: 'private', nextRuns: {}, schedulerTimeZone: 'UTC',
+    settings: { ...structuredClone(DEFAULT_SOLUM_SETTINGS), general: { ...DEFAULT_SOLUM_SETTINGS.general, onboardingCompleted: true } }, workspaceDir: '/workspace/solum', workspaceKey: 'key', databaseRights: 'private', nextRuns: {}, schedulerTimeZone: 'UTC',
     budget: { limitUsd: 0, spentUsd: 0, callsWithoutCost: 0, since: '2026-12-01T00:00:00Z', resetsAt: '2027-01-01T00:00:00Z', warning: false, usedUp: false },
     models: [{ id: 'auto', name: 'Auto', kind: 'builtin', available: true, note: '' }],
     records: [record('r1', 'Weekly planning', 'Plan the week'), record('r2', '회의 준비', '회의 안건')],
@@ -155,6 +155,20 @@ describe('command palette in the app', () => {
     press({ key: 'k' })
     await waitFor(() => expect(palette()).toBeNull())
     await waitFor(() => expect(document.activeElement).toBe(composer))
+  })
+
+  it('moves focus to the heading of a view chosen in the palette, and keeps the search field focused for the search command', async () => {
+    await openApp()
+    await openPalette()
+    fireEvent.click(await within(await screen.findByRole('group', { name: 'Views' })).findByRole('option', { name: /^Security/ }))
+    await waitFor(() => expect(palette()).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Security', level: 1 })))
+    await openPalette()
+    fireEvent.change(input(), { target: { value: 'Search records' } })
+    fireEvent.click(await within(await screen.findByRole('group', { name: 'Commands' })).findByRole('option', { name: /^Search records/ }))
+    await waitFor(() => expect(palette()).toBeNull())
+    expect(await screen.findByRole('heading', { name: 'Search', level: 1 })).toBeTruthy()
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: 'Search or ask' })))
   })
 
   it('opens from the toolbar button and closes with Escape', async () => {

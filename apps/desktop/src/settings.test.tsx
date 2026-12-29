@@ -27,7 +27,7 @@ function fixture(): Bootstrap {
   }
 }
 beforeEach(() => {
-  stored=structuredClone(DEFAULT_SOLUM_SETTINGS)
+  stored=structuredClone(DEFAULT_SOLUM_SETTINGS); stored.general.onboardingCompleted = true
   window.matchMedia=vi.fn(()=>Object.assign(new EventTarget(),{matches:false})) as unknown as typeof window.matchMedia
   HTMLDialogElement.prototype.showModal=function(){this.open=true}
   HTMLDialogElement.prototype.close=function(){this.open=false}
@@ -47,16 +47,41 @@ const select=(name:string,value:string)=>fireEvent.change(screen.getByRole('comb
 const tab=(name:string)=>fireEvent.click(screen.getByRole('tab',{name}))
 
 describe('Settings window integration',()=>{
-  it('opens and toggles with Cmd+, closes with Escape and exposes both launch buttons',async()=>{
+  it('opens and toggles with Cmd+, closes with Escape and exposes one Settings button',async()=>{
     render(<App/>);await screen.findByRole('heading',{name:'Home'})
-    expect(screen.getAllByRole('button',{name:/^Settings/})).toHaveLength(2)
+    expect(screen.getAllByRole('button',{name:/^Settings/})).toHaveLength(1)
     fireEvent.keyDown(window,{key:',',code:'Comma',metaKey:true})
     expect(screen.getByRole('dialog',{name:'Settings'})).toBeTruthy()
     fireEvent.keyDown(window,{key:',',metaKey:true})
     expect(screen.queryByRole('dialog')).toBeNull()
-    fireEvent.click(screen.getAllByRole('button',{name:/^Settings/})[0])
+    fireEvent.click(screen.getByRole('button',{name:/^Settings/}))
     fireEvent.keyDown(window,{key:'Escape'})
     expect(screen.queryByRole('dialog')).toBeNull()
+  })
+  it('keeps one Settings button in the window chrome and reopens the Setup Wizard from Settings',async()=>{
+    render(<App/>);await screen.findByRole('heading',{name:'Home'})
+    const chrome=()=>{
+      const sidebar=document.getElementById('workspace-sidebar')!
+      const toolbar=document.querySelector('.unified-toolbar')!
+      return {
+        settings:[...sidebar.querySelectorAll('button'),...toolbar.querySelectorAll('button')].filter(button=>/^Settings/.test(button.getAttribute('aria-label')||button.textContent||'')),
+        setup:screen.queryByRole('button',{name:'Setup'}),
+        toolbarSettings:toolbar.querySelector('button[aria-label="Settings"]'),
+      }
+    }
+    for (const theme of ['light','dark'] as const) {
+      document.documentElement.dataset.theme=theme
+      const found=chrome()
+      expect(found.settings).toHaveLength(1)
+      expect(found.settings[0].classList.contains('settings-entry')).toBe(true)
+      expect(found.setup).toBeNull()
+      expect(found.toolbarSettings).toBeNull()
+    }
+    fireEvent.click(screen.getByRole('button',{name:/^Settings/}))
+    fireEvent.click(screen.getByRole('tab',{name:'Advanced'}))
+    fireEvent.click(screen.getByRole('button',{name:'Run setup again'}))
+    expect(screen.queryByRole('dialog',{name:'Settings'})).toBeNull()
+    expect(screen.getByRole('dialog',{name:'Setup Wizard'})).toBeTruthy()
   })
   it('keeps the panels off the content of a narrow window, until they are asked for',async()=>{
     const queries=new Map<string,EventTarget & {matches:boolean}>()
@@ -91,12 +116,36 @@ describe('Settings window integration',()=>{
     fireEvent.click(screen.getByRole('button',{name:'Purple'}));await saved()
     select('Interface density','compact');expect(document.documentElement.dataset.density).toBe('compact');await saved()
     select('Text size','large');expect(document.documentElement.dataset.textSize).toBe('large');await saved()
-    fireEvent.click(screen.getByRole('switch',{name:'Reduce motion'}));expect(document.documentElement.dataset.reducedMotion).toBe('true');await saved()
+    fireEvent.click(screen.getByRole('radio',{name:'On'}));expect(document.documentElement.dataset.reducedMotion).toBe('on');await saved()
     fireEvent.click(screen.getByRole('switch',{name:'Increase contrast'}));expect(document.documentElement.dataset.contrast).toBe('more');await saved()
-    expect(stored.appearance).toMatchObject({theme:'dark',accent:'purple',density:'compact',reducedMotion:true,highContrast:true,textSize:'large'})
+    expect(stored.appearance).toMatchObject({theme:'dark',accent:'purple',density:'compact',reducedMotion:'on',highContrast:true,textSize:'large'})
     expect(localStorage.getItem('solum.density')).toBe('compact')
     expect(localStorage.getItem('solum.highContrast')).toBe('true')
     expect(localStorage.getItem('solum.textSize')).toBe('large')
+  })
+  it('keeps every appearance choice keyboard reachable and persists selections from the Appearance panel', async () => {
+    modal('appearance')
+    const themes = within(screen.getByRole('radiogroup', {name:'Theme'}))
+    const system = themes.getByRole('radio', {name:'System'})
+    system.focus(); expect(document.activeElement).toBe(system)
+    fireEvent.keyDown(system, {key:'ArrowRight'}); await saved()
+    expect(stored.appearance.theme).toBe('light')
+    expect(document.activeElement).toBe(themes.getByRole('radio', {name:'Light'}))
+    fireEvent.keyDown(document.activeElement!, {key:'ArrowRight'}); await saved()
+    expect(stored.appearance.theme).toBe('dark')
+    fireEvent.keyDown(document.activeElement!, {key:'Home'}); await saved()
+    expect(stored.appearance.theme).toBe('system')
+    const accents = within(screen.getByRole('group',{name:'Accent color'}))
+    for (const name of ['Blue','Purple','Pink','Orange','Green','Graphite']) {
+      const choice = accents.getByRole('button',{name})
+      expect(choice.tabIndex).toBe(0)
+      choice.focus(); expect(document.activeElement).toBe(choice)
+      fireEvent.click(choice); await saved()
+      expect(stored.appearance.accent).toBe(name.toLowerCase())
+      expect(choice.getAttribute('aria-pressed')).toBe('true')
+    }
+    expect(localStorage.getItem('solum.theme')).toBe('system')
+    expect(localStorage.getItem('solum.accent')).toBe('graphite')
   })
   it('switches English, Korean and Japanese live across settings and navigation',async()=>{
     render(<App/>);await screen.findByRole('heading',{name:'Home'})
@@ -116,7 +165,7 @@ describe('Settings window integration',()=>{
     const choices=[...(screen.getByRole('combobox',{name:'Default provider'}) as HTMLSelectElement).options].map(option=>option.value)
     expect(choices.sort()).toEqual(['codex','ollama/small','solum-local'])
     select('Default provider','codex');await saved();select('Coding','ollama/small');await saved()
-    fireEvent.click(screen.getByRole('button',{name:'Move claude up'}));await saved()
+    fireEvent.click(screen.getByRole('button',{name:'Move Claude up'}));await saved()
     expect(stored.models).toMatchObject({routingMode:'auto',defaultProvider:'codex',taskOverrides:{coding:'ollama/small'}})
     expect(stored.models.providerPriority[0]).toBe('claude')
   })
@@ -128,6 +177,14 @@ describe('Settings window integration',()=>{
     set('Soft limit for Codex, in tokens a month','200000');await saved();expect(stored.models.tokenLimits).toEqual({codex:200000,grok:500})
     set('Soft limit for grok, in tokens a month','0');await saved();expect(stored.models.tokenLimits).toEqual({codex:200000})
     expect(limits()).toEqual([['Soft limit for Codex, in tokens a month','200000']])
+  })
+  it('warns before a limit from 80% on, at another mark, or not at all',async()=>{
+    modal('models')
+    const mark=screen.getByRole('spinbutton',{name:'Warn at (%)'}) as HTMLInputElement, on=screen.getByRole('switch',{name:'Warn me before a limit'})
+    expect([mark.value,on.getAttribute('aria-checked')]).toEqual(['80','true'])
+    fireEvent.change(mark,{target:{value:'101'}});fireEvent.blur(mark);expect(api.updateSettings).not.toHaveBeenCalled()
+    fireEvent.change(mark,{target:{value:'60'}});fireEvent.blur(mark);await saved()
+    fireEvent.click(on);await saved();expect(stored.models).toMatchObject({limitWarnings:false,limitWarningPct:60})
   })
   it('asks a command about its sign-in only when told to',async()=>{
     const signIn=vi.spyOn(api,'signIn').mockResolvedValue({signedIn:false,note:'Run "codex" in a terminal and sign in there.'})
@@ -152,7 +209,8 @@ describe('Settings window integration',()=>{
       for(const control of screen.getByRole('tabpanel').querySelectorAll<HTMLButtonElement>('[id^="settings-"]:disabled')) disabled.push(control.id.replace('settings-','').replace('-','.'))
     }
     expect((screen.getAllByRole('tab')).length).toBe(9)
-    expect(disabled.sort()).toEqual([...STAGED_SETTINGS].sort())
+    // Collection stays unauthorized and has no switch, so Settings shows no control for it.
+    expect(disabled.sort()).toEqual([...STAGED_SETTINGS].filter(path => path !== 'privacy.telemetryCollectionAuthorized').sort())
   })
   it('puts back a value that is refused and stays usable',async()=>{
     modal('scheduler');const zone=screen.getByRole('textbox',{name:'Time zone'}) as HTMLInputElement
@@ -243,6 +301,11 @@ describe('Settings window integration',()=>{
     tab('Advanced');const days=screen.getByRole('spinbutton',{name:'Keep captures for (days)'});fireEvent.change(days,{target:{value:'90'}});fireEvent.blur(days);await saved()
     expect(stored).toMatchObject({memory:{activeSystem:'custom:notes',retrievalMode:'keyword'},connections:{repriseCaptureEnabled:true,mcpServerEnabled:false},scheduler:{enabled:false},usage:{quotaWarningThresholdPct:90},advanced:{dataRetentionDays:90}})
   })
+  it('only tells about a missing connection until the user chooses otherwise',async()=>{
+    modal('models');const choice=screen.getByRole('combobox',{name:'When there is no connection'}) as HTMLSelectElement
+    expect([choice.value,[...choice.options].map(option=>option.text)]).toEqual(['tell',['Use a model on this computer','Wait until there is a connection','Only tell me']])
+    fireEvent.change(choice,{target:{value:'wait'}});await saved();expect(stored.models.whenOffline).toBe('wait')
+  })
   it('confirms section and full resets, and cancels without mutating settings',async()=>{
     stored.appearance.theme='dark';stored.general.language='en';modal('appearance')
     fireEvent.click(screen.getByRole('button',{name:'Reset current tab'}));expect(screen.getByRole('alertdialog')).toBeTruthy()
@@ -256,7 +319,7 @@ describe('Settings window integration',()=>{
     vi.mocked(api.updateSettings).mockRejectedValueOnce(Error('Offline'));modal('appearance')
     fireEvent.click(screen.getByRole('radio',{name:'Dark'}));await screen.findByRole('alert')
     expect(document.documentElement.dataset.theme).toBe('light')
-    expect(screen.getByRole('radio',{name:'System'}).getAttribute('aria-checked')).toBe('true')
+    expect(within(screen.getByRole('radiogroup',{name:'Theme'})).getByRole('radio',{name:'System'}).getAttribute('aria-checked')).toBe('true')
     fireEvent.click(screen.getByRole('radio',{name:'Dark'}));await saved();expect(document.documentElement.dataset.theme).toBe('dark')
   })
   it('rejects invalid numeric input locally',()=>{
@@ -270,9 +333,9 @@ describe('extended appearance controller',()=>{
   it('restores density/motion and syncs settings and storage across windows',()=>{
     const values=new Map([['solum.density','compact'],['solum.reducedMotion','true']]),root=document.createElement('html'),events=new EventTarget()
     const controller=createThemeController({root,storage:{getItem:key=>values.get(key)??null,setItem:(key,value)=>{values.set(key,value)}},media:Object.assign(new EventTarget(),{matches:false}) as MediaQueryList,events:events as Window})
-    expect(controller.getSnapshot()).toMatchObject({density:'compact',reducedMotion:true})
-    controller.syncFromSettings({...DEFAULT_SOLUM_SETTINGS.appearance,density:'spacious',reducedMotion:false,theme:'dark'})
-    expect(root.dataset).toMatchObject({density:'spacious',reducedMotion:'false',theme:'dark'})
+    expect(controller.getSnapshot()).toMatchObject({density:'compact',reducedMotion:'on'})
+    controller.syncFromSettings({...DEFAULT_SOLUM_SETTINGS.appearance,density:'spacious',reducedMotion:'off',theme:'dark'})
+    expect(root.dataset).toMatchObject({density:'spacious',reducedMotion:'off',theme:'dark'})
     values.set('solum.density','compact');events.dispatchEvent(new StorageEvent('storage',{key:'solum.density'}));expect(root.dataset.density).toBe('compact')
     controller.dispose()
   })

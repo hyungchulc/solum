@@ -2,12 +2,14 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SOLUM_SETTINGS } from '../../../packages/core/src/settings/settings'
-import { api, type Bootstrap, type BudgetStatus, type ModelCall, type ModelUsageTotal, type UsageReport } from './api'
+import { limitText } from '../../../packages/core/src/models/limits'
+import { api, type Bootstrap, type BudgetStatus, type ModelCall, type ModelLimit, type ModelUsageTotal, type UsageReport } from './api'
 import App from './App'
 import { dailyPoints, UsageView } from './components/UsageView'
 import { HomeView } from './components/HomeView'
 import { BudgetGauge, ModelBreakdownBarChart, UsageTrendAreaChart } from './components/charts/EvilCharts'
-import { initializeI18n } from './i18n'
+import { formatMoment, initializeI18n } from './i18n'
+import { errorText } from './i18n/said'
 import { initializeTheme } from './theme'
 
 const total = (model: string, values: Partial<ModelUsageTotal> = {}): ModelUsageTotal =>
@@ -26,10 +28,11 @@ const report = (): UsageReport => ({
   ],
   daily: [{ date: '2026-12-28', ...total('claude') }],
   calls: [call('1'), call('2', { model: 'codex', task: 'chat', reason: 'First available in your list for chat.', status: 'limit', error: 'Codex says that its limit is used up.', usageSource: 'unknown' })],
+  limits: [],
 })
 function fixture(): Bootstrap {
   return {
-    settings: structuredClone(DEFAULT_SOLUM_SETTINGS), workspaceDir:'/workspace/solum',workspaceKey:'key', budget:{...budget}, databaseRights:'private', nextRuns:{}, schedulerTimeZone:'UTC',
+    settings: { ...structuredClone(DEFAULT_SOLUM_SETTINGS), general: { ...DEFAULT_SOLUM_SETTINGS.general, onboardingCompleted: true } }, workspaceDir:'/workspace/solum',workspaceKey:'key', budget:{...budget}, databaseRights:'private', nextRuns:{}, schedulerTimeZone:'UTC',
     models:[{id:'solum-local',name:'Solum Local',kind:'builtin',available:true,note:'Offline'},{id:'claude',name:'Claude',kind:'cli',command:'claude',available:true,note:''},{id:'codex',name:'Codex',kind:'cli',command:'codex',available:true,note:''},{id:'auto',name:'Auto',kind:'builtin',available:true,note:''}],
     savedViews: [], captures: {total:0,listed:0}, records:[],dashboards:[],evaluatedDashboards:[],activeMemorySystem:'memory-forest',memoryStatuses:[],memoryProposals:[],
     jobs:[],runs:[],overlaps:[],channels:[],agentServices:[],
@@ -64,7 +67,7 @@ describe('Usage dashboard',()=>{
     expect(spend.textContent).toContain('$8.00');expect(within(spend).getByText('Incomplete')).toBeTruthy()
     expect(screen.getByRole('img',{name:'Budget used: 80%'})).toBeTruthy()
     expect(screen.getByRole('img',{name:'Limit of Claude used: 25%'})).toBeTruthy()
-    expect(screen.getByRole('list',{name:'Soft limits for Auto'}).textContent).toMatch(/^Codex120%1,200 of 1,000 tokens\. Starts over on Jan 1, 2027\.Incomplete: .*Auto passes over it\.ClaudeMeasured/)
+    expect(screen.getByRole('list',{name:'Soft limits for Auto'}).textContent).toMatch(/^CodexEstimated120%1,200 of 1,000 tokens\. Starts over on Jan 1, 2027\.Counted by Solum from its own requests\. Use outside Solum is not in it\.Incomplete: .*Auto passes over it\.ClaudeEstimated/)
     expect(screen.getByText(/^3 requests reported no cost/)).toBeTruthy()
     expect(screen.getByText(/^1 requests reported no usage/)).toBeTruthy()
     expect(screen.getByText('You reached your warning mark for this budget.')).toBeTruthy()
@@ -154,13 +157,83 @@ describe('Usage dashboard',()=>{
   })
 })
 
+describe('limits that programs report',()=>{
+  const MINUTE=60_000, HOUR=60*MINUTE
+  const at=(ms:number)=>new Date(Date.now()+ms).toISOString()
+  const limit=(values:Partial<ModelLimit>):ModelLimit=>({model:'claude',window:'five_hour',reached:false,over:false,room:false,at:at(-5*MINUTE-1000),...values})
+  const show=async(limits:ModelLimit[],data=fixture())=>{
+    vi.mocked(api.usage).mockResolvedValue({...report(),limits})
+    render(<UsageView data={data} refresh={vi.fn(async()=>{})} openModelSettings={vi.fn()}/>)
+    return within(await screen.findByRole('list',{name:'Limits of your subscriptions'}))
+  }
+
+  it('says in words and to a screen reader how much is used, when it resets and how old that is',async()=>{
+    const resetsAt=at(40*MINUTE), time=formatMoment('en',resetsAt)
+    const list=await show([limit({usedPct:29,resetsAt,room:true}),limit({window:'seven_day',usedPct:94,resetsAt:at(50*HOUR),at:at(-26*HOUR)})])
+    const [five,week]=list.getAllByRole('progressbar') as HTMLProgressElement[]
+    expect([five!.getAttribute('aria-label'),five!.getAttribute('aria-valuetext'),five!.value]).toEqual(['Claude, 5-hour limit','29% used',29])
+    expect([week!.getAttribute('aria-label'),week!.getAttribute('aria-valuetext')]).toEqual(['Claude, weekly limit','94% used'])
+    expect(five!.closest('.limit-window')!.textContent).toBe(`5-hour limit29% usedResets ${time}. Reported 5 minutes ago.Resets soon with 71% left.`)
+    expect(week!.closest('.limit-window')!.textContent).toContain('Reported 1 day ago.')
+    expect(list.getAllByText('Measured')).toHaveLength(1);expect(list.getAllByText(/^Resets soon/)).toHaveLength(1)
+    expect(list.getByText(/^Codex does not report how much is used/)).toBeTruthy()
+  })
+
+  it('shows no bar for what nobody reported or what has started over since',async()=>{
+    const list=await show([limit({over:true,resetsAt:at(-HOUR)}),limit({window:'seven_day',resetsAt:at(HOUR)}),limit({model:'codex',window:undefined,reached:true,resetsAt:at(HOUR)})])
+    expect(list.getByText('Started over since').closest('.limit-window')!.textContent).toMatch(/How much is used now comes with the next answer\./)
+    expect(list.getByText('Not reported')).toBeTruthy()
+    const bars=list.getAllByRole('progressbar');expect(bars).toHaveLength(1);expect(bars[0]!.getAttribute('aria-valuetext')).toBe('Limit reached')
+  })
+
+  it('shows none without a program, and says so when nothing has come yet',async()=>{
+    expect((await show([])).getByText('Not reported yet. It comes with an answer.')).toBeTruthy()
+    cleanup()
+    const data=fixture();data.models=data.models.filter(({kind})=>kind!=='cli')
+    vi.mocked(api.usage).mockResolvedValue(report())
+    render(<UsageView data={data} refresh={vi.fn(async()=>{})} openModelSettings={vi.fn()}/>);await screen.findByText('Reported spend')
+    expect(screen.queryByText('Limits of your subscriptions')).toBeNull()
+  })
+
+  it('names the limit and the reset in the list of requests, in the language of the app',async()=>{
+    const resetsAt=at(HOUR), limited={...report(),calls:[call('1',{status:'limit',error:'Claude: Its weekly limit is used up. It resets on Dec 1, 1:00 PM.',limit:{window:'seven_day',resetsAt}})]}
+    vi.mocked(api.usage).mockResolvedValue(limited)
+    act(()=>initializeI18n().setPreference('ko'))
+    render(<UsageView data={fixture()} refresh={vi.fn(async()=>{})} openModelSettings={vi.fn()}/>)
+    expect(await screen.findByText(`주간 한도 도달 · ${formatMoment('ko',resetsAt)} 초기화`)).toBeTruthy()
+    expect(errorText('Claude: Its weekly limit is used up.',{key:'{name}: {reason}',params:{name:'Claude',reason:limitText({window:'seven_day',resetsAt})}},'ja')).toBe(`Claude:週間の上限に達しました。${formatMoment('ja',resetsAt)}にリセットされます。`)
+  })
+
+  it('has one line under an answer that came from another model, now and when the chat is opened again',async()=>{
+    const resetsAt=at(3*HOUR), line=`Claude: 5-hour limit reached · resets ${formatMoment('en',resetsAt)} · Codex answered instead`
+    const routing={task:'chat' as const,reason:'First available in your list for chat.',skipped:[{model:'claude',reason:'…',limit:{window:'five_hour' as const,resetsAt}},{model:'grok',reason:'It is not available.'}]}
+    const conversation={id:'c',title:'T',pinned:false,onDevice:false,createdAt:'',updatedAt:''}
+    vi.spyOn(api,'chat').mockResolvedValue({conversation,reply:'Answer',modelUsed:'codex',contextSnippets:[],routing})
+    vi.spyOn(api,'conversation').mockResolvedValue({conversation,turns:[{id:1,message:'Hello',reply:'Answer',modelUsed:'codex',onDevice:false,context:[],files:[],createdAt:'',routing:{...routing,skipped:[{model:'claude',reason:'…',limit:{}}]}}]} as unknown as Awaited<ReturnType<typeof api.conversation>>)
+    const home=(intent?:{id:string})=><HomeView data={fixture()} refresh={vi.fn(async()=>{})} visible picked="" defaultModel="auto" selectModel={vi.fn()} intent={intent}/>
+    const {rerender}=render(home())
+    fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:'Hello'}});fireEvent.click(screen.getByRole('button',{name:'Send message'}))
+    expect(await screen.findByText(line)).toBeTruthy()
+    rerender(home({id:'c'}))
+    expect(await screen.findByText('Claude: Limit reached · reset time not known · Codex answered instead')).toBeTruthy()
+    expect(screen.queryByText(line)).toBeNull()
+  })
+})
+
 describe('compact usage and chat routing',()=>{
   it('shows the budget, opens Usage, and from there the model settings',async()=>{
     render(<App/>);await screen.findByRole('heading',{name:'Home'})
     const indicator=screen.getByRole('button',{name:/Open usage dashboard/})
     expect(indicator.className).toContain('status-warning');expect(indicator.textContent).toContain('80%');expect(indicator.textContent).toContain('Incomplete')
     fireEvent.click(indicator);await screen.findByText('Reported spend')
-    expect(screen.getByRole('main',{name:'Usage'})).toBeTruthy()
+    const main=screen.getByRole('main',{name:'Usage'})
+    const pane=within(main).getByRole('region',{name:'Usage overview'})
+    expect(pane.classList.contains('usage-page')).toBe(true)
+    expect(pane.tabIndex).toBe(0)
+    expect(pane.contains(screen.getByRole('radio',{name:'Usage'}))).toBe(false)
+    expect(pane.contains(screen.getByRole('region',{name:'Recent requests'}))).toBe(true)
+    const summary=within(pane).getAllByText('View as table')[0]
+    expect(summary.closest('details')?.querySelector('.table-wrap')?.getAttribute('tabindex')).toBe('0')
     fireEvent.click(screen.getByRole('button',{name:/Open model routing settings/}))
     expect(screen.getByRole('tab',{name:'Models'}).getAttribute('aria-selected')).toBe('true')
   })
@@ -214,7 +287,7 @@ it('opens the list of what was sent from Usage and from Settings', async () => {
   const sent = vi.spyOn(api, 'sent').mockResolvedValue({ entries: [], names: [] })
   render(<App/>); await screen.findByRole('heading', { name: 'Home' })
   fireEvent.click(screen.getAllByRole('button', { name: /^Settings/ })[0]!); fireEvent.click(screen.getByRole('tab', { name: 'Privacy & Security' })); fireEvent.click(screen.getByRole('button', { name: 'Open the list' }))
-  expect(await screen.findByRole('heading', { name: 'What leaves your computer' })).toBeTruthy(); expect(screen.queryByRole('dialog')).toBeNull(); expect(sent).toHaveBeenCalled()
+  expect(await screen.findByRole('heading', { name: 'What leaves your computer' })).toBeTruthy(); expect(screen.getByRole('region',{name:'What leaves your computer'}).classList.contains('usage-page')).toBe(true); expect(screen.queryByRole('dialog')).toBeNull(); expect(sent).toHaveBeenCalled()
   fireEvent.click(screen.getByRole('radio', { name: 'Usage' })); expect(await screen.findByRole('heading', { name: 'Usage overview' })).toBeTruthy()
   fireEvent.click(screen.getByRole('radio', { name: 'What leaves your computer' })); expect(await screen.findByText('Nothing here.')).toBeTruthy()
 })

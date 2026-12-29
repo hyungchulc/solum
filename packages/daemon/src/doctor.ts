@@ -4,7 +4,7 @@ import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { checkSignIn, checkLocalEmbeddingInventory, DEFAULT_SOLUM_SETTINGS, detectAvailableModels, inspectWindowsAcl, mergeSettings, readManifest, type SolumSettings, type MemorySystemKind, type WindowsAclOptions } from "@solum/core";
+import { probeDatabase, checkSignIn, checkLocalEmbeddingInventory, DEFAULT_SOLUM_SETTINGS, detectAvailableModels, inspectWindowsAcl, mergeSettings, readManifest, workspaceFilesystem, type DatabaseIntegrityResult, type SolumSettings, type MemorySystemKind, type WindowsAclOptions, type WorkspaceFilesystem } from "@solum/core";
 
 import type { DoctorCheck, DoctorMessage, DoctorReport } from "@solum/core";
 export type { DoctorCheck, DoctorReport } from "@solum/core";
@@ -12,6 +12,8 @@ export interface DoctorOptions {
   workspaceDir?: string; port?: number; full?: boolean;
   /** Supplied only by the daemon route, never by an HTTP body or CLI flag. */
   running?: { backendReady(kind: MemorySystemKind): boolean; activeKind(): MemorySystemKind };
+  /** Injected by tests and by the running daemon, whose workspace was already classified at start. */
+  filesystem?: (path: string) => WorkspaceFilesystem;
   signal?: AbortSignal;
   /** Windows access-list runner and platform. Tests inject a fake one; system programs are the default. */
   acl?: WindowsAclOptions;
@@ -42,8 +44,14 @@ async function database(workspace: string, checks: DoctorCheck[], acl?: WindowsA
   try {
     if (!(await stat(dbPath)).isFile()) throw new Error("Not a file");
   } catch (error) {
-    if (missing(error)) { checks.push(row("database", "warn", "Database not initialized. Start Solum once to create it.")); return freshConfig(); }
-    checks.push(row("database", "fail", "Cannot access the database file. Check the workspace location and permissions.")); return null;
+    if (missing(error)) {
+      checks.push(row("database", "warn", "Database not initialized. Start Solum once to create it."));
+      checks.push(integrityCheck(probeDatabase(dbPath)));
+      return freshConfig();
+    }
+    checks.push(row("database", "fail", "Cannot access the database file. Check the workspace location and permissions."));
+    checks.push(integrityCheck(probeDatabase(dbPath)));
+    return null;
   }
   // OneDb's constructor repairs modes and initializes tables. A diagnostic must observe, not repair, those conditions.
   if ((acl?.platform ?? process.platform) === "win32") {
@@ -64,6 +72,7 @@ async function database(workspace: string, checks: DoctorCheck[], acl?: WindowsA
         : row("database.permissions", "pass", "Database and existing SQLite sidecars have private file modes."));
     } catch { checks.push(row("database.permissions", "fail", "Could not verify database file modes. Check file permissions.")); }
   }
+  checks.push(integrityCheck(probeDatabase(dbPath, { busyTimeoutMs: 1500 })));
   let db: DatabaseSync | undefined;
   try {
     await access(dbPath, constants.R_OK | constants.W_OK);
@@ -92,6 +101,25 @@ async function database(workspace: string, checks: DoctorCheck[], acl?: WindowsA
     return config;
   } catch { checks.push(row("database", "fail", "Database or diagnostic settings could not be read. Check permissions, locks and compatibility.")); return null; }
   finally { db?.close(); }
+}
+
+function integrityCheck(result: DatabaseIntegrityResult): DoctorCheck {
+  if (result.status === "pass") return row("database.integrity", "pass", "Database passed a quick integrity check.");
+  if (result.status === "fail") return row("database.integrity", "fail", "Database integrity check failed. Restore a verified backup or check the disk; the damaged file is kept.");
+  return row("database.integrity", "warn", "Database integrity check was skipped because the database is busy, read-only or unavailable.");
+}
+
+function filesystemCheck(filesystem: WorkspaceFilesystem): DoctorCheck {
+  switch (filesystem.kind) {
+    case "local":
+      return row("database.filesystem", "pass", "Workspace is on a local filesystem.");
+    case "synced":
+      return row("database.filesystem", "warn", "Workspace is in a folder that a sync service keeps in sync; the service can copy the database and its WAL separately. Move the workspace to a local folder; Solum backups already work with an external folder.");
+    case "network":
+      return row("database.filesystem", "fail", "Workspace is on a network filesystem. SQLite's WAL mode can be corrupted there; move the workspace to a local disk, or set SOLUM_ALLOW_NETWORK_WORKSPACE=1 to accept the risk.");
+    case "unknown":
+      return row("database.filesystem", "warn", "Workspace filesystem type could not be determined. If it is on a network or synced drive, move the workspace to a local disk.");
+  }
 }
 
 async function portCheck(port: number): Promise<DoctorCheck> {
@@ -191,6 +219,15 @@ export async function diagnose(options: DoctorOptions = {}): Promise<DoctorRepor
           : row("workspace.permissions", "pass", "Workspace directory has private file modes."));
       } catch { checks.push(row("workspace.permissions", "fail", "Workspace permissions could not be verified.")); }
     }
+  }
+  if (workspaceOk) {
+    let filesystem: WorkspaceFilesystem;
+    try {
+      filesystem = (options.filesystem ?? workspaceFilesystem)(workspace);
+    } catch {
+      filesystem = { kind: "unknown", reason: "filesystem type could not be read" };
+    }
+    checks.push(filesystemCheck(filesystem));
   }
   const config = workspaceOk ? await database(workspace, checks, options.acl) : workspaceMissing ? freshConfig() : null;
   checks.push(options.running ? row("port", "pass", "This Solum daemon is responding on the loopback port.") : await portCheck(port));

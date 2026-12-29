@@ -2,15 +2,22 @@
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { startChannels, startScheduler } from "@solum/core";
-import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { startChannels, startChatQueue, startScheduler } from "@solum/core";
+import { createSolumContext, createSolumServer, isTrustedLocalHttpRequest, type SolumContext } from "./app.js";
 import { acquireDaemonWorkspace } from "./daemonOwnership.js";
-import { announceManagedReady, readManagedLaunch } from "./managedLaunch.js";
+import { allowManagedHttp, announceManagedReady, readManagedLaunch, type ManagedLaunch } from "./managedLaunch.js";
 
 const port = Number(process.env.SOLUM_PORT) || 47821;
 // Own the port before constructing a database, applying a restore, loading
 // plugins, creating directories or otherwise touching a workspace.
-const starting: http.RequestListener = (_req, res) => {
+let managed: ManagedLaunch | undefined;
+const starting: http.RequestListener = (req, res) => {
+  if (!allowManagedHttp(req, res, managed?.verifyHttpToken)) return;
+  if (managed && !isTrustedLocalHttpRequest(req)) {
+    res.writeHead(403, { "Content-Type": "application/json", "Connection": "close" });
+    res.end('{"error":"Only Solum and local programs may use this server."}');
+    return;
+  }
   res.writeHead(503, { "Content-Type": "application/json", "Connection": "close" });
   res.end('{"error":"Solum is starting."}');
 };
@@ -19,6 +26,7 @@ let ctx: SolumContext | undefined;
 let release: (() => void) | undefined;
 let stopScheduler = async () => {};
 let stopChannels = async () => {};
+let stopChatQueue = async () => {};
 let stopping = false;
 let ready = false;
 let shuttingDown = false;
@@ -46,12 +54,14 @@ function shutdown() {
   shuttingDown = true;
   // Stop accepting/writing new work. Keep the lease until existing work is
   // drained and the database is closed; a crash releases it automatically.
-  const stopped = Promise.all([stopScheduler(), stopChannels(), ctx?.repriseImport.close()]);
+  const stopped = Promise.all([stopScheduler(), stopChannels(), stopChatQueue(), ctx?.repriseImport.close(), ctx?.dataExport.close(), ctx?.mcpServers.close(), ctx?.inboxServer.close()]);
   const deadline = setTimeout(() => exitDaemon(1), 3000);
   deadline.unref();
   server.close(async () => {
     try {
       await stopped;
+      // A request that has ended since then can have asked for a new token, and the old one is used up.
+      await ctx?.mcpServers.close();
       ctx?.db.close();
       clearTimeout(deadline);
       exitDaemon(0);
@@ -66,7 +76,7 @@ process.once("SIGINT", shutdown);
 process.once("SIGTERM", shutdown);
 
 try {
-  const managedDigest = await readManagedLaunch();
+  managed = await readManagedLaunch();
   if (stopping) exitDaemon(1);
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
@@ -80,20 +90,26 @@ try {
   if (!stopping) ctx = await createSolumContext({ port, finishRestore: true });
   if (!stopping && ctx) {
     server.off("request", starting);
-    createSolumServer(ctx, server);
+    createSolumServer(ctx, server, managed?.verifyHttpToken);
     // The listener was bound before the context. A production port is fixed;
     // do not announce readiness until the actual context and handler exist.
-    stopScheduler = startScheduler(ctx.scheduler, async () => {
-      await ctx!.followSettings();
-      return ctx!.memoryHub.unavailableDir() ? null : ctx!.memoryHub;
-    });
-    stopChannels = startChannels(ctx.channels);
+    // A workspace that waits for the owner's recovery choice has no scheduler, channel, chat queue or inbox server to start.
+    if (!ctx.recoveryOnly) {
+      stopScheduler = startScheduler(ctx.scheduler, async () => {
+        await ctx!.followSettings();
+        return ctx!.memoryHub.unavailableDir() ? null : ctx!.memoryHub;
+      });
+      stopChannels = startChannels(ctx.channels);
+      stopChatQueue = startChatQueue(ctx.chatQueue);
+      // Only when the user has opened it.
+      void ctx.inboxServer.start();
+    }
     server.on("error", (error) => {
       console.error(`Solum daemon error: ${error.message}`);
       shutdown();
     });
     ready = true;
-    if (managedDigest !== undefined) announceManagedReady(managedDigest, ctx.port);
+    if (managed) announceManagedReady(managed.digest, ctx.port);
     console.log(`Solum daemon listening on http://127.0.0.1:${ctx.port}`);
   } else {
     ready = true;

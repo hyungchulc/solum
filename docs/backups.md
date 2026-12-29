@@ -2,15 +2,18 @@
 
 Settings, Advanced, Backups. Solum does not send a backup anywhere. Unless you [encrypt your backups](#encrypted-backups), treat them like the workspace itself: anyone who can open the folder can read them.
 
+Keep the workspace (`solum.db` and its `-wal`/`-shm` files) on a local disk. Sync folders such as iCloud Drive, Dropbox, OneDrive and Google Drive, and network filesystems such as SMB/NFS/FUSE, can copy or lock the database and its sidecar files out of step and corrupt SQLite; Solum warns for sync folders and refuses a network filesystem unless `SOLUM_ALLOW_NETWORK_WORKSPACE=1` is set (see [security](security.md)). Backups are the supported way to keep a copy somewhere else: choose a folder outside the workspace, including on another disk or cloud backup service, in Advanced, Backups.
+
 ## What is in a backup
 
 A backup is a folder named `solum-backup-` and its date, in the folder that you chose.
 
 | In it | Not in it |
 | --- | --- |
-| `solum.db`: records, trash, history, chats, rules, settings, job runs, usage, audit log | Passwords of connected messengers (`credentials/`) |
+| `solum.db`: records, trash, history, chats, rules, settings, job runs, usage, audit log | Passwords of connected messengers and secrets of MCP servers (`credentials*` files and the OS keychain / Secret Service items), secrets and sign-ins of MCP servers (`credentials-mcp/`) |
 | `uploads/`: the files that the database lists | Files in `uploads/` that nothing lists |
 | `memory-forest/`, `llm-wiki/`, `memory-plugins/`: memory in the workspace | Memory folders elsewhere and the code of plugins. `manifest.json` says where they are. Back them up on their own |
+| The list of extensions with the files of the skills, in `solum.db` | Copies of the settings files of CLIs (`config-copies/`) and of skills that others had made (`skill-copies/`) |
 | `manifest.json`: format, date, counts, and the size and SHA-256 of every file | What Claude, Codex or Ollama keep. Solum never reads it |
 
 The database is copied with `VACUUM INTO`, so it is right even while Solum writes. The files are the ones that this copy lists. Memory folders are copied again when something changes in them meanwhile. A backup gets its name only when everything is in it. Solum asks the system to write it to the disk before that. Some network and removable drives do not support this or answer too early, so check a backup there before you rely on it.
@@ -79,14 +82,37 @@ After a crash in the middle, the next start goes on where it stopped. Until then
 Some things are changed on purpose:
 
 - **Messengers are off.** The backup would otherwise answer everything that arrived since it was made. Turning one on starts at the newest message. On another computer, connect it again, because its password is not in the backup.
+- **MCP servers are off.** A tool that you had allowed to go without a question asks again once its server is on.
+- **Rules about what may be done** that allow something are gone, and Solum asks again. Refusals stay, those of the backup and those of now. See [permissions](permissions.md).
+- **What you have switched off here stays off**, also when the backup has it on: access for agents, HTTP for them, capture, the strict gate, and a default model or Auto.
+- **Chat messages that wait for a connection** are not sent. They stay in their chats, and you can take them back and send them again.
+- **Steps of the nightly run are on only if this workspace had the same step on**, a prompt with the same words for the same model. The settings come back with the backup, so a step is also off when they let it do more than this workspace allowed just before: a prompt for Auto when its list or the choice for that kind of message names another model, or a limit of tokens is higher or gone, any prompt that may leave this computer when the budget is higher or gone, and a step that removes things when it would remove newer ones. Another order of the list is no reason. A setting that cannot be read is one. A pass that keeps a Memory Forest is always off, because Solum is an agent there only after a new yes. The Backups panel names the steps that are off.
+- **The inbox for agents is closed**, no agent has a good token, and tasks that were open in the backup are cancelled, because they can have been done since. Open the inbox again and make new tokens.
 - **Memory plugins** start only when this workspace already had the same plugin from the same folder. A plugin is a program, and a backup from someone else must not start one.
 - **Memory folders elsewhere** are connected only when this workspace already had the same folder connected.
 - **Chats go to no Memory Forest** until you set that up again under Memory.
+- **Extensions** are in the list again, and Solum shows which ones the CLIs do not have or have in another way. It writes nothing into a CLI until you ask for it.
 - **Jobs** are on only when they were on in this workspace too.
-- **The folder for backups** stays the one that is set now. So does their [encryption](#encrypted-backups).
+- **The folder for backups**, how many scheduled ones stay in it, and their [encryption](#encrypted-backups) are what is set now.
 
 An app window that was open before the restore gets no answer for what it still shows (409) until it is refreshed.
 
 Settings, Advanced, Backups says which of these were left out, so you can turn them on again.
+
+## If the database is damaged at start
+
+solumd runs `PRAGMA main.quick_check(1)` on `solum.db` (through the read-only helper of #264, `db/integrity.ts`) on a read-only connection before opening it. If SQLite reports damage, or a recovery was left unfinished by a stop, Solum takes the workspace's restore lease (`restore.lock`, the same exclusive lock that a restore takes) before touching any file. If another program holds that lease, nothing is moved and the start stops with a message. If the damaged live database is still in place after a lease conflict it is never replaced by an empty one.
+
+Under the lease, Solum writes a durable journal (`.recovery-journal.json` beside the database: random temporary file created exclusively, flushed, renamed, folder flushed) before the first rename, then moves `solum.db` together with its `-wal`, `-shm` and `-journal` sidecars into a new `damaged-<timestamp>/` folder inside the workspace. Nothing is deleted and the bytes are untouched. The moves are resumed from the journal after a stop in the middle, so a database that is half moved is never mistaken for a missing one. The journal is validated before anything is moved: only `damaged-<timestamp>` folder names and the database/sidecar file names are accepted, and a link, a broken or unknown marker, or a file that is not a regular owned file stops recovery fail-closed (`journal-invalid`) instead of moving anything.
+
+Solum then looks in the configured backup folder (remembered in `.backup-folder` beside the workspace, so a damaged settings table cannot hide it) for the newest backup that is proven to belong to this workspace: the workspace id is pinned beside the database in `.workspace-identity` together with the canonical workspace folder, a backup is considered only when its manifest's workspace id matches that pin, the pinned folder is still this workspace's real path, and the verified backup database itself carries the pinned workspace id in its settings table — a manifest claiming the id is not enough. Backups of other workspaces in the same folder are skipped. A backup that fails the manifest and SHA-256 checks is skipped for the next older verified one. The chosen backup is restored with the normal restore steps above, bound to the exact manifest digest that was verified (so a backup changed between the check and the copy is refused as stale), and `/api/bootstrap` (`databaseRecovery`, outcome `restored`) and the start log say which backup was used and where the damaged copy is kept.
+
+Three outcomes are reported as `databaseRecovery`:
+
+- `restored`: a verified backup of this workspace was put in place.
+- `empty`: no backup folder is configured, or the folder has no backups at all. Solum starts with a new, empty database and says so; the damaged files stay in `damaged-…/`.
+- `awaiting-choice`: there is something to choose and Solum does not choose by itself — the workspace identity is not pinned or the pin is for another folder (`identity-unverified`), the manifest claims this workspace but the verified database belongs to another one (`backup-identity-mismatch`), the newest verified backup of this workspace is encrypted and needs its passphrase (`encrypted`, with the backup named in `candidate`), every backup of this workspace is damaged (`backup-damaged`), the backup folder is not there (`folder-unavailable`), the restore itself failed (`restore-failed`), or the recovery journal cannot be trusted (`journal-invalid`). **No workspace database is opened while awaiting choice**: nothing is written to the workspace (the pinned identity and encryption settings stay as they are, no new workspace id, no new backup), MCP and the scheduler do not start, and every route is refused with 503 except the read-only recovery status (`GET /api/bootstrap`, `GET /api/health`), the backup list (`GET /api/backups`) and the owner's explicit choice: `POST /api/backups/restore` (with `confirm`, the shown `workspace`/`folder`/`digest` and the passphrase for an encrypted backup — the next start applies it and resolves the waiting state) or `POST /api/recovery/continue-empty` (`confirm: true` — keeps the damaged copy in `damaged-…/` and the next start opens a new empty workspace with the notice). The waiting state persists across restarts until one of those choices is made. With no backup folder configured or no backups at all, the `empty` outcome still starts an empty workspace directly.
+
+`solum doctor` reports the state as `database.integrity` without writing to the file. `SOLUM_SKIP_DB_CHECK=1` skips the startup check for development; solum-mcp and one-shot opens do not run it.
 
 To move to another computer, copy the backup folder there, choose the folder that it is in, and restore.

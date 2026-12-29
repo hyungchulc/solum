@@ -3,7 +3,7 @@ import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, truncat
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { checkMcpServer, createBackup, getSettings, prepareRestore, updateSettings, PLUGIN_DIRS_KEY } from "@solum/core";
+import { checkMcpServer, createBackup, getSettings, prepareRestore, Recordings, updateSettings, PLUGIN_DIRS_KEY } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { handleMcpRequest } from "./mcp.js";
@@ -54,9 +54,9 @@ describe("server basics", () => {
     expect(await ok("GET", "/health")).toEqual({ ok: true, workspaceDir, version: "0.1.0" });
     const data = await ok("GET", "/api/bootstrap");
     expect(Object.keys(data).sort()).toEqual([
-      "activeMemorySystem", "agentServices", "audit", "budget", "captures", "channels", "dashboards", "databaseRights", "evaluatedDashboards",
+      "activeMemorySystem", "activity", "agentServices", "audit", "budget", "captures", "channels", "dashboards", "databaseIntegrity", "databaseRights", "evaluatedDashboards",
       "exclusionRules", "grokBotBridge", "grokBotMcpConfig", "jobs", "memoryProposals", "memoryStatuses", "models", "nextRuns",
-      "overlaps", "records", "repriseStatus", "runs", "savedViews", "schedulerTimeZone", "settings", "workspaceDir", "workspaceKey",
+      "overlaps", "records", "repriseStatus", "runs", "savedViews", "schedulerTimeZone", "settings", "workspaceDir", "workspaceFilesystem", "workspaceKey",
     ]);
     expect(data.records.length).toBeGreaterThan(0);
     expect(data.evaluatedDashboards).toHaveLength(data.dashboards.length);
@@ -64,6 +64,95 @@ describe("server basics", () => {
     expect(data.memoryStatuses).toHaveLength(2);
     expect(ctx.port).toBeGreaterThan(0);
     expect(data.grokBotMcpConfig.mcpServers.solum.url).toBe(`http://127.0.0.1:${ctx.port}/mcp`);
+    expect(data.activity).toMatchObject({ running: 0, waiting: 0, items: [] });
+    expect(data.activity.projects.map((project: { title: string }) => project.title)).toContain("Website refresh");
+  });
+
+  it("shows live activity for waiting agent tasks, grouped with projects in progress", async () => {
+    const empty = await ok("GET", "/api/activity");
+    expect(empty).toMatchObject({ running: 0, waiting: 0, items: [] });
+    expect(empty.projects.map((project: { title: string }) => project.title)).toContain("Website refresh");
+    const { agent } = ctx.inbox.add("pickle", "Pickle");
+    ctx.inbox.post(agent.id, { text: "Find a florist for Website refresh", key: "live-1" });
+    const waiting = await ok("GET", "/api/activity");
+    expect(waiting.waiting).toBe(1);
+    expect(waiting.items).toMatchObject([{ kind: "inbox", agent: "Pickle", status: "waiting", projectTitle: "Website refresh" }]);
+    expect(waiting.groups[0]).toMatchObject({ title: "Website refresh" });
+    await ok("POST", "/api/chat", { message: "Say hello", modelId: "solum-local" });
+    const after = await ok("GET", "/api/activity");
+    expect(after.recent.some((item: { kind: string; status: string }) => item.kind === "chat" && item.status === "done")).toBe(true);
+  });
+
+  it("keeps waiting and claimed inbox tasks when newer finished tasks fill the newest page", async () => {
+    const { agent } = ctx.inbox.add("pickle", "Pickle");
+    const waiting = ctx.inbox.post(agent.id, { text: "Find a florist for Website refresh", key: "keep-waiting" })!;
+    const claimed = ctx.inbox.post(agent.id, { text: "Hold the booking", key: "keep-claimed" })!;
+    expect(ctx.inbox.claim(agent.id, { key: "claim-1" })?.id).toBe(waiting.id);
+    for (let n = 0; n < 20; n++) {
+      const task = ctx.inbox.post(agent.id, { text: `Finished ${n}`, key: `done-${n}` })!;
+      ctx.inbox.cancel(task.id);
+    }
+    expect(ctx.inbox.tasks(agent.id, { limit: 20 }).tasks.some((task) => task.id === waiting.id || task.id === claimed.id)).toBe(false);
+    const activity = await ok("GET", "/api/activity");
+    expect(activity.items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: "inbox", agent: "Pickle", task: "Find a florist for Website refresh", status: "running" }),
+      expect.objectContaining({ kind: "inbox", agent: "Pickle", task: "Hold the booking", status: "waiting" }),
+    ]));
+    expect(activity).toMatchObject({ running: 1, waiting: 1 });
+  });
+
+  it("keeps held messages, an abandoned recording and long-finished work out of live activity", async () => {
+    const chat = await ok("POST", "/api/chat", { message: "Say hello", modelId: "solum-local" });
+    const queued = (message: string, state: string) => ctx.db.sqlite.prepare("INSERT INTO chat_queue (conversation_id, message, chosen, web, files, consent, reach, state, reason, created_at) VALUES (?, ?, 'solum-local', 0, '[]', '', '{}', ?, ?, ?)")
+      .run(chat.conversation.id, message, state, state === "held" ? JSON.stringify({ key: "held" }) : null, new Date().toISOString());
+    queued("Held message", "held");
+    queued("Waiting message", "waiting");
+    const recordings = new Recordings(ctx.db);
+    const { record } = recordings.start("Client call");
+    ctx.db.sqlite.prepare("UPDATE recordings SET heard_at = ?").run(new Date(Date.now() - 5 * 60_000).toISOString());
+    const old = ctx.live.begin({ kind: "chat", agent: "solum-local", task: "Finished long ago", status: "running" });
+    ctx.live.end(old, "done", new Date(Date.now() - 11 * 60_000));
+    try {
+      const live = await ok("GET", "/api/activity");
+      expect(live.items).toEqual([expect.objectContaining({ kind: "queue", task: "Waiting message", status: "waiting" })]);
+      expect(live).toMatchObject({ running: 0, waiting: 1 });
+      expect(live.recent.some((item: { task: string }) => item.task === "Finished long ago")).toBe(false);
+      // A recording that still delivers is live work.
+      ctx.db.sqlite.prepare("UPDATE recordings SET heard_at = ?").run(new Date().toISOString());
+      const withRecording = await ok("GET", "/api/activity");
+      expect(withRecording).toMatchObject({ running: 1, waiting: 1 });
+      expect(withRecording.items).toEqual(expect.arrayContaining([
+        expect.objectContaining({ kind: "recording", task: "Client call", status: "running" }),
+        expect.objectContaining({ kind: "queue", task: "Waiting message", status: "waiting" }),
+      ]));
+      expect(withRecording.items.some((item: { task: string }) => item.task === "Held message")).toBe(false);
+    } finally { recordings.end(record.id); }
+  });
+
+  it("limits tray status to booleans and rejects a stale workspace capture toggle", async () => {
+    const before = getSettings(ctx.db).connections.repriseCaptureEnabled;
+    const snapshot = await ok("GET", "/api/tray-status");
+    expect(snapshot).toEqual({workspace: ctx.workspaceKey, recording: false, agents: false, captureEnabled: before});
+    expect((await call("GET", "/api/tray-status", undefined, {Origin:"https://untrusted.example"})).status).toBe(403);
+    expect((await call("POST", "/api/reprise/toggle", {enabled: !before},
+      {...ASKED, "X-Solum-Workspace":"stale-fixture"})).status).toBe(409);
+    expect(getSettings(ctx.db).connections.repriseCaptureEnabled).toBe(before);
+  });
+
+  it("detects CLIs for onboarding without a sign-in check, and asks only when the user asks", async () => {
+    const { connections } = await ok("GET", "/api/onboarding");
+    expect(connections.signInChecked).toBe(false);
+    expect(connections.clis.every((cli: { signedIn: boolean | null }) => cli.signedIn === null)).toBe(true);
+    expect(connections.clis.map((cli: { id: string }) => cli.id)).toEqual(expect.arrayContaining(["claude", "codex", "grok", "agy", "opencode"]));
+    expect(connections.agents.map((agent: { id: string }) => agent.id)).toEqual(["grok-bot", "pickle", "muse", "dots"]);
+    expect(connections.agents.find((agent: { id: string }) => agent.id === "grok-bot")).toMatchObject({ connected: false });
+    expect(connections).not.toHaveProperty("mcpUrl");
+    expect(JSON.stringify(connections)).not.toMatch(/token|password|@/i);
+    expect((await call("GET", "/api/onboarding/sign-in")).status).toBe(403);
+    const signed = await ask("/api/onboarding/sign-in");
+    expect(signed.connections.signInChecked).toBe(true);
+    expect(getSettings(ctx.db).general.onboardingCompleted).toBe(false);
+    expect(getSettings(ctx.db).privacy).toMatchObject({ telemetryAsked: false, telemetryShare: false, telemetryCollectionAuthorized: false });
   });
 
   it("returns a redacted manual doctor report about the running daemon, without creating records or exposing paths", async () => {
@@ -666,6 +755,23 @@ async function importLibrary(request: object) {
 }
 
 describe("memory", () => {
+  it("keeps which agent wrote what in a shared page, and shows one of them alone", async () => {
+    const propose = (more: object) => tool("memory_propose_write", { path: "04-stm/kiln.md", layer: "stm", ...more });
+    for (const [agent, content] of [["codex", "- 2098-03-01 The kiln is blue"], ["claude-code", "- 2098-03-02 The kiln is red"]]) {
+      const { proposal } = (await propose({ agent, content, authorModel: "a model", session: "s-" + agent })).result.structuredContent;
+      expect(proposal).toMatchObject({ agent, session: "s-" + agent, authorModel: "a model", status: "pending" });
+      await ok("POST", "/api/memory/commit", { proposalId: proposal.id });
+    }
+    for (const agent of ["a\nb", "x".repeat(101), 5]) expect((await propose({ agent, content: "x" })).error.message, String(agent)).toMatch(/^agent must be/);
+    const { instance } = (await ok("GET", "/api/bootstrap")).memoryStatuses.find(({ kind }: { kind: string }) => kind === ctx.memoryHub.active.kind);
+    const recent = async (more = {}) => { const { entries, authors } = await ask("/api/memory/recent?" + new URLSearchParams({ since: "2098-01-01", until: "2098-12-31", instance, ...more })); return [entries.map((entry: { authors: string[] }) => entry.authors.join()), authors]; };
+    expect(await recent()).toEqual([["claude-code", "codex"], ["claude-code", "codex"]]);
+    // By agent and by day together. The others stay to choose from.
+    expect(await recent({ author: "codex" })).toEqual([["codex"], ["claude-code", "codex"]]);
+    expect(await recent({ author: "codex", since: "2098-03-02" })).toEqual([[], ["claude-code"]]);
+    expect((await ask("/api/memory/search?q=blue")).hits[0].authors).toEqual(["codex"]);
+  });
+
   it("searches, reads, proposes and commits", async () => {
     const { proposal } = await ok("POST", "/api/memory/propose", {
       path: "02-ltm/heron.md", layer: "ltm", content: "# Heron\n\nHeron ships in spring.",
@@ -1415,6 +1521,86 @@ describe("models", () => {
   });
 });
 
+describe("Quota", () => {
+  it("chooses by what was reported, says so with the answer and in the usage, and takes a level for one message", async () => {
+    const bin = await mkdtemp(path.join(os.tmpdir(), "solum-bin-"));
+    const install = (command: string, line: string) => writeFile(path.join(bin, command), `#!${process.execPath}\nrequire("node:fs").readFileSync(0); const args = process.argv.slice(2).join(" ");\n${line}`, { mode: 0o755 });
+    const resetsAt = Math.floor(Date.now() / 1000) + 9 * 3600;
+    await install("claude", `for (const line of [{ type: "rate_limit_event", rate_limit_info: { status: "allowed", rateLimitType: "seven_day", utilization: 0.38, resetsAt: ${resetsAt} } }, { type: "result", is_error: false, result: args }]) console.log(JSON.stringify(line));`);
+    await install("codex", 'for (const line of [{ type: "item.completed", item: { type: "agent_message", text: args } }, { type: "turn.completed" }]) console.log(JSON.stringify(line));');
+    vi.stubEnv("PATH", bin); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
+    try {
+      await ok("PATCH", "/api/settings", { models: { routingMode: "quota", providerPriority: ["codex", "claude"], taskOverrides: { coding: "claude" } } });
+      const { models } = await ok("GET", "/api/bootstrap");
+      expect(models.filter(({ kind }: { kind: string }) => kind === "builtin").map(({ id, available }: Record<string, unknown>) => [id, available])).toEqual([["solum-local", true], ["auto", true], ["quota", true], ["auto_quota", true]]);
+      expect(models.find(({ id }: { id: string }) => id === "quota").note).toBe("Picks by what is left of your subscriptions and when that expires, and says why. It may ask Claude, Codex.");
+      expect(models.find(({ id }: { id: string }) => id === "claude")).toMatchObject({ takesModel: true, efforts: ["low", "medium", "high", "xhigh", "max"] });
+
+      // Nothing is known at first, so the list decides, and then it is the turn of the other one.
+      expect((await ok("POST", "/api/chat", { message: "Hi" })).modelUsed).toBe("codex");
+      expect((await ok("POST", "/api/chat", { message: "Hi" })).modelUsed).toBe("claude");
+      const answer = await ok("POST", "/api/chat", { message: "Hi", effort: "max" });
+      expect(answer).toMatchObject({ modelUsed: "claude", reply: expect.stringContaining("--effort max"), routing: { mode: "quota", reason: expect.stringMatching(/^62% of its weekly limit is left .* Thinking: Maximum\.$/) } });
+      expect((await ok("GET", `/api/conversations/${answer.conversation.id}`)).turns[0].routing).toEqual(answer.routing);
+      const usage = await ok("GET", "/api/usage");
+      expect(usage.quota).toEqual([{ model: "claude", reserve: 10, why: answer.routing.why[0] }, { model: "codex", reserve: 10, why: { key: expect.stringContaining("has not reported lately") } }]);
+      expect(usage.calls[0]).toMatchObject({ mode: "quota", why: answer.routing.why });
+
+      expect((await call("POST", "/api/chat", { message: "Hi", effort: "most" })).status).toBe(400);
+      for (const wrong of [{ tierModels: { claude: { top: "--mcp-config x" } } }, { reserves: { claude: 91 } }, { roles: { chat: { min: "top", max: "light" } } }]) expect((await call("PATCH", "/api/settings", { models: wrong })).status).toBe(400);
+      // What the app has announced must be what holds: a change of the mode is a change of who gets the records.
+      const asked = await call("POST", "/api/search/ask", { question: "Launch?", announcedDefault: "codex" });
+      expect([asked.status, asked.data.error]).toEqual([409, expect.stringContaining("is now \"quota\"")]);
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(bin, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("limits", () => {
+  it("keeps with the answer which limit was hit and who answered, shows and warns of it once, also after a restart", async () => {
+    const bin = await mkdtemp(path.join(os.tmpdir(), "solum-bin-"));
+    const install = (command: string, lines: object[], exit = 0) => writeFile(path.join(bin, command),
+      `#!${process.execPath}\nrequire("node:fs").readFileSync(0); console.log(${JSON.stringify(lines.map((line) => JSON.stringify(line)).join("\n"))}); process.exitCode = ${exit};`, { mode: 0o755 });
+    const reset = Math.floor(Date.now() / 1000) + 7200, resetsAt = new Date(reset * 1000).toISOString(), limit = { window: "five_hour", resetsAt };
+    const rejected = { type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: reset, rateLimitType: "five_hour", overageStatus: "rejected", account: "john@example.com" } };
+    await install("claude", [rejected, { type: "result", is_error: true, result: "You've hit your session limit · resets 3pm (UTC)" }], 1);
+    await install("codex", [{ type: "item.completed", item: { type: "agent_message", text: "From Codex" } }, { type: "turn.completed" }]);
+    vi.stubEnv("PATH", bin); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
+    try {
+      const manual = await call("POST", "/api/chat", { message: "Hi", modelId: "claude" });
+      expect([manual.status, manual.data.text]).toEqual([502, { key: "{name}: {reason}", params: { name: "Claude",
+        reason: { key: "Its {window} limit is used up. It resets on {resetsAt}.", params: { window: { key: "5-hour" }, resetsAt } } } }]);
+      await ok("PATCH", "/api/settings", { models: { routingMode: "auto", providerPriority: ["claude", "codex"] } });
+      const answer = await ok("POST", "/api/chat", { message: "Hi" });
+      expect(answer).toMatchObject({ modelUsed: "codex", routing: { skipped: [{ model: "claude", limit }] } });
+      const warnings = async () => (await ok("GET", "/api/notices")).notices.filter(({ kind }: { kind: string }) => kind === "limit");
+      const [notice, ...others] = await warnings();
+      expect([notice, others]).toEqual([expect.objectContaining({ model: "claude", reached: true, seen: false, ...limit }), []]);
+      await ok("POST", "/api/notices/seen", { ids: [notice.id] });
+
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+      ctx.db.close();
+      ctx = await createSolumContext({ workspaceDir, port: 0 });
+      server = createSolumServer(ctx);
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+
+      expect((await ok("GET", `/api/conversations/${answer.conversation.id}`)).turns).toMatchObject([{ modelUsed: "codex", routing: { skipped: [{ model: "claude", limit }] } }]);
+      expect(await warnings()).toMatchObject([{ id: notice.id, seen: true }]);
+      const usage = await ok("GET", "/api/usage");
+      expect(usage.limits).toEqual([{ model: "claude", at: expect.any(String), over: false, room: false, reached: true, ...limit }]);
+      expect(usage.calls.map(({ model, status, limit }: Record<string, unknown>) => [model, status, limit])).toEqual([["codex", "ok", undefined], ["claude", "limit", limit]]);
+      // Only the fields that Solum knows are kept.
+      expect(JSON.stringify(usage) + JSON.stringify(ctx.db.sqlite.prepare("SELECT * FROM model_limits").all())).not.toMatch(/john@|overage|hit your/);
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(bin, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("chats", () => {
   it("keeps a chat, sends its earlier turns along, and keeps those of this computer here", async () => {
     // Both give back everything that they were asked.
@@ -1646,7 +1832,8 @@ describe("harness", () => {
       .toEqual(["Call me John.", "Call me J.", "Call me John."]);
 
     expect((await call("PUT", "/api/harness", { scope: "global" })).status).toBe(400);
-    for (const scope of ["grok", "ollama/"]) expect((await call("PUT", "/api/harness", { scope, text: "Hi" })).status).toBe(400);
+    for (const scope of ["cursor-agent", "ollama/"]) expect((await call("PUT", "/api/harness", { scope, text: "Hi" })).status).toBe(400);
+    expect((await call("PUT", "/api/harness", { scope: "grok", text: "Hi" })).status).toBe(200);
     expect((await call("POST", "/api/harness/preview", { model: "claude", draft: { cluade: "Typo" } })).status).toBe(400);
     expect((await call("POST", "/api/harness/versions/999/restore")).status).toBe(404);
   });
