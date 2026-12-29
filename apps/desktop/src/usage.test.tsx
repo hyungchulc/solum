@@ -74,7 +74,7 @@ describe('Usage dashboard',()=>{
     for(const name of ['Daily usage over time','Usage by model']) expect(screen.getByRole('group',{name}).querySelector('svg')).toBeTruthy()
     const feed=screen.getByRole('region',{name:'Recent requests'})
     for(const text of ['Coding','Your choice for coding.','Answered','Limit reached','Codex says that its limit is used up.']) expect(within(feed).getByText(text)).toBeTruthy()
-    fireEvent.click(screen.getByRole('button',{name:'Open model routing settings'}));expect(openModelSettings).toHaveBeenCalledOnce()
+    fireEvent.click(screen.getByRole('button',{name:/Open model routing settings/}));expect(openModelSettings).toHaveBeenCalledOnce()
     fireEvent.click(screen.getByRole('radio',{name:'Requests'}));expect(screen.getByRole('radio',{name:'Requests'}).getAttribute('aria-checked')).toBe('true')
     expect(warn).not.toHaveBeenCalled();expect(error).not.toHaveBeenCalled()
   })
@@ -157,11 +157,11 @@ describe('Usage dashboard',()=>{
 describe('compact usage and chat routing',()=>{
   it('shows the budget, opens Usage, and from there the model settings',async()=>{
     render(<App/>);await screen.findByRole('heading',{name:'Home'})
-    const indicator=screen.getByRole('button',{name:'Open usage dashboard'})
+    const indicator=screen.getByRole('button',{name:/Open usage dashboard/})
     expect(indicator.className).toContain('status-warning');expect(indicator.textContent).toContain('80%');expect(indicator.textContent).toContain('Incomplete')
     fireEvent.click(indicator);await screen.findByText('Reported spend')
     expect(screen.getByRole('main',{name:'Usage'})).toBeTruthy()
-    fireEvent.click(screen.getByRole('button',{name:'Open model routing settings'}))
+    fireEvent.click(screen.getByRole('button',{name:/Open model routing settings/}))
     expect(screen.getByRole('tab',{name:'Models'}).getAttribute('aria-selected')).toBe('true')
   })
 
@@ -169,11 +169,11 @@ describe('compact usage and chat routing',()=>{
     const data=fixture();data.budget={...budget,limitUsd:0,spentUsd:1.5,warning:false}
     vi.mocked(api.bootstrap).mockResolvedValue(data)
     const {unmount}=render(<App/>);await screen.findByRole('heading',{name:'Home'})
-    const indicator=screen.getByRole('button',{name:'Open usage dashboard'})
+    const indicator=screen.getByRole('button',{name:/Open usage dashboard/})
     expect(indicator.textContent).toContain('$1.50');expect(within(indicator).queryByRole('progressbar')).toBeNull()
     unmount();data.settings.usage.showCompactIndicator=false
     render(<App/>);await screen.findByRole('heading',{name:'Home'})
-    expect(screen.queryByRole('button',{name:'Open usage dashboard'})).toBeNull()
+    expect(screen.queryByRole('button',{name:/Open usage dashboard/})).toBeNull()
     expect(within(screen.getByRole('navigation')).getByRole('button',{name:'Usage'})).toBeTruthy()
   })
 

@@ -327,9 +327,9 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings,
         document.getElementById(`settings-tab-${settingsTabs[next].id}`)?.focus()
       }}><Icon/><span>{t(title)}</span></button>)}
     </div><p>{t('Changes save automatically.')}</p></aside>
-    <div className="settings-content"><header className="settings-header"><div><h2>{t(current.title)}</h2><p>{t(current.description)}</p></div><div className="flex gap-2">
+    <div className="settings-content"><div className="settings-header"><div><h2>{t(current.title)}</h2><p>{t(current.description)}</p></div><div className="flex gap-2">
       <button type="button" className="icon" aria-label={t('Help: {topic}', { topic: t(current.title) })} title={t('Help: {topic}', { topic: t(current.title) })} aria-haspopup="dialog" onClick={() => help(`settings:${tab}`)}><CircleHelp/></button>
-      <button type="button" className="icon" aria-label={t('Close')} disabled={busy} onClick={close}><X/></button></div></header>
+      <button type="button" className="icon" aria-label={t('Close')} disabled={busy} onClick={close}><X/></button></div></div>
       <div className="settings-pane" role="tabpanel" id={`settings-pane-${tab}`} aria-labelledby={`settings-tab-${tab}`} tabIndex={0} key={tab}>
         <fieldset disabled={busy} className="settings-fields">{pane()}</fieldset>
         {reset && <section className="settings-confirm" role="alertdialog" aria-label={reset==='all' ? t('Reset all settings to defaults?') : t('Reset {section}?',{section:t(settingsTabs.find(item=>item.id===reset)!.title)})}>

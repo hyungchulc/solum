@@ -1279,6 +1279,7 @@ export const ko = {
   "Records in One DB": "One DB의 기록",
   "Pages in the memory in use": "사용 중인 메모리의 페이지",
   "When something of the same name is here": "같은 이름이 이미 있을 때",
+  "Skip to main content": "본문으로 건너뛰기",
   "Skip the note": "그 노트는 건너뛰기",
   "Import it under another name": "다른 이름으로 가져오기",
   "What would happen": "어떻게 되는지",

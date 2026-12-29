@@ -1279,6 +1279,7 @@ export const ja = {
   "Records in One DB": "One DB のレコード",
   "Pages in the memory in use": "使用中のメモリのページ",
   "When something of the same name is here": "同じ名前のものがあるとき",
+  "Skip to main content": "メインコンテンツへスキップ",
   "Skip the note": "そのノートをスキップ",
   "Import it under another name": "別の名前で取り込む",
   "What would happen": "起きること",

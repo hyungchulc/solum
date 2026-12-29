@@ -62,8 +62,9 @@ export function Disclosure({title,children,defaultOpen=false,onOpen}:{title:stri
     <summary><ChevronRight/>{title}</summary><div className="disclosure-content">{children}</div>
   </details>
 }
-export function EmptyState({icon=<Inbox/>,title,description,action}:{icon?:ReactNode;title:string;description:string;action?:ReactNode}) {
-  return <div className="empty-state"><div className="icon-well">{icon}</div><h3>{title}</h3><p>{description}</p>{action}</div>
+export function EmptyState({icon=<Inbox/>,title,description,action,level=3}:{icon?:ReactNode;title:string;description:string;action?:ReactNode;level?:2|3}) {
+  const Heading = level === 2 ? 'h2' : 'h3'
+  return <div className="empty-state"><div className="icon-well">{icon}</div><Heading>{title}</Heading><p>{description}</p>{action}</div>
 }
 export function MetricWidget({label,value,hint,tone}:{label:string;value:ReactNode;hint?:string;tone?:StatusTone}) {
   return <section className="metric-widget"><div className="metric-label">{label}{tone&&<StatusDot tone={tone}/>}</div>
