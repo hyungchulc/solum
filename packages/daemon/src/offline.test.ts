@@ -530,3 +530,77 @@ it("explicitly cancels the canonical running turn without storing a reply or dis
   expect(end.turns).toEqual([]);
   expect(end.draft.value).toBe("Cancel fixture");
 });
+
+it("canonical Home never queues or replays even a provably unsent turn; only an explicit current-revision retry sends once",async()=>{
+  await choose("wait");
+  const headers=()=>({"X-Solum-Request":"1","X-Solum-Workspace":ctx.workspaceKey});
+  const get=async()=>(await call("GET","/api/home/conversation",undefined,headers())).data;
+  const first=await call("PATCH","/api/home/draft",{value:"Canonical offline fixture",onDevice:false,modelId:"claude",attachmentIds:[],expectedRevision:0},headers());
+  expect(first.status).toBe(200);
+  const sent={message:"Canonical offline fixture",modelId:"claude",onDevice:false,attachmentIds:[],expectedRevision:first.data.draft.revision};
+  expect(await call("POST","/api/home/ask",sent,headers())).toMatchObject({status:409,data:{error:expect.stringContaining("cannot wait")}});
+  const interrupted=await get();
+  expect(interrupted).toMatchObject({draft:{value:sent.message,modelId:"claude",onDevice:false},active:{phase:"interrupted"},turns:[],queue:[]});
+  expect(tried()).toBe(1);expect(ctx.db.sqlite.prepare("SELECT count(*) AS n FROM chat_queue").get()!.n).toBe(0);
+  const id=interrupted.conversation.id;
+  await stop();await start();connection("on");
+  // A real planner-shaped test answer. No second provider dispatch is needed.
+  program("claude",`const fs=require("node:fs");const raw=fs.readFileSync(0,"utf8"), prompt=JSON.parse(raw);if(prompt.question!==${JSON.stringify(sent.message)}||!prompt.capabilities)throw Error("Expected canonical direct tool protocol");fs.appendFileSync(${JSON.stringify(join(dir,"tried"))},"x");console.log(JSON.stringify({type:"result",is_error:false,result:JSON.stringify({answer:"Fixture recovered once"})}));`);
+  await run();await run();
+  expect(tried()).toBe(1);
+  const restored=await get();expect(restored.conversation.id).toBe(id);expect(restored.draft.value).toBe(sent.message);expect(restored.turns).toEqual([]);
+  expect(await call("POST","/api/home/ask",sent,headers())).toMatchObject({status:409});expect(tried()).toBe(1);
+  expect(await call("POST","/api/home/ask",{...sent,expectedRevision:restored.draft.revision},headers())).toMatchObject({status:200,data:{reply:"Fixture recovered once"}});
+  await run();expect(tried()).toBe(2);
+  const finished=await get();expect(finished.conversation.id).toBe(id);expect(finished.turns).toHaveLength(1);expect(finished.turns[0]).toMatchObject({message:sent.message,reply:"Fixture recovered once"});expect(finished.queue).toEqual([]);expect(finished.active).toBeUndefined();expect(finished.draft.value).toBe("");
+});
+
+it("an inherited legacy queue is held for managed Home and canonical admission cannot revive it",async()=>{
+  await choose("wait");const {data:{conversation:{id},queued}}=await say("Legacy pending fixture");
+  expect(queued.state).toBe("waiting");expect(tried()).toBe(1);
+  // This is the exact durable transition used by the managed daemon on startup.
+  // No real managed app, secret, or provider is run by this fixture.
+  ctx.chatQueue.holdLegacyForCanonicalHome();
+  expect((await queueOf(id))[0]!.slice(0,2)).toEqual(["Legacy pending fixture","held"]);
+  await stop();await start();connection("on");await run();await run();
+  expect(tried()).toBe(1);expect(got()).toEqual([]);
+  const headers={"X-Solum-Request":"1","X-Solum-Workspace":ctx.workspaceKey};
+  const home=(await call("GET","/api/home/conversation",undefined,headers)).data;
+  expect(home).toMatchObject({legacyHistory:true,conversation:{id},queue:[{message:"Legacy pending fixture",state:"held"}]});
+  const saved=await call("PATCH","/api/home/draft",{value:"Next canonical fixture",onDevice:false,modelId:"claude",attachmentIds:[],expectedRevision:home.draft.revision},headers);
+  expect(saved.status).toBe(200);
+  expect((await call("POST","/api/home/ask",{message:"Next canonical fixture",onDevice:false,modelId:"claude",attachmentIds:[],expectedRevision:saved.data.draft.revision},headers)).status).toBe(409);
+  expect(tried()).toBe(1);expect((await queueOf(id))[0]!.slice(0,2)).toEqual(["Legacy pending fixture","held"]);
+  expect((await call("GET","/api/home/conversation",undefined,headers)).data.draft.value).toBe("Next canonical fixture");
+});
+
+it("canonical rejects even a verified legacy lookup session without sending or consuming its draft",async()=>{
+  connection("on");
+  const headers={"X-Solum-Request":"1","X-Solum-Workspace":ctx.workspaceKey},message="Canonical lookup fixture";
+  const session=await call("POST","/api/search/session",{workspaceKey:ctx.workspaceKey,query:message,includeMemory:false},headers);
+  expect(session.status).toBe(200);expect(session.data.sessionId).toBeTruthy();
+  const saved=await call("PATCH","/api/home/draft",{value:message,onDevice:false,modelId:"claude",attachmentIds:[],expectedRevision:0},headers);
+  expect(saved.status).toBe(200);
+  expect(await call("POST","/api/home/ask",{message,modelId:"claude",onDevice:false,attachmentIds:[],expectedRevision:saved.data.draft.revision,localSearchSessionId:session.data.sessionId},headers)).toMatchObject({status:409,data:{error:expect.stringContaining("old lookup attachment")}});
+  const home=(await call("GET","/api/home/conversation",undefined,headers)).data;
+  expect(home.conversation).toBeNull();expect(home.draft).toEqual(saved.data.draft);expect(home.queue).toEqual([]);expect(home.turns).toEqual([]);expect(tried()).toBe(0);
+});
+
+it("canonical privacy revocation during an accepted planner attempt prevents every later dispatch and replay",async()=>{
+  await choose("wait");connection("on");
+  const marker=join(dir,"canonical-policy-active"),release=join(dir,"canonical-policy-release");
+  program("claude",`const fs=require("node:fs");fs.readFileSync(0);fs.appendFileSync(${JSON.stringify(join(dir,"tried"))},"x");fs.writeFileSync(${JSON.stringify(marker)},"");const timer=setInterval(()=>{if(!fs.existsSync(${JSON.stringify(release)}))return;clearInterval(timer);console.log(JSON.stringify({type:"result",is_error:false,result:JSON.stringify({tool:"search_records",query:"synthetic fixture"})}));},10);`);
+  const headers={"X-Solum-Request":"1","X-Solum-Workspace":ctx.workspaceKey},message="Accepted synthetic fixture";
+  const saved=await call("PATCH","/api/home/draft",{value:message,onDevice:false,modelId:"claude",attachmentIds:[],expectedRevision:0},headers);
+  expect(saved.status).toBe(200);
+  const pending=call("POST","/api/home/ask",{message,modelId:"claude",onDevice:false,attachmentIds:[],expectedRevision:saved.data.draft.revision},headers);
+  await vi.waitFor(()=>expect(existsSync(marker)).toBe(true),5000);
+  expect((await call("PATCH","/api/settings",{privacy:{homeLocalOnly:true}})).status).toBe(200);
+  expect((await call("PATCH","/api/settings",{privacy:{homeLocalOnly:false}})).status).toBe(200);
+  writeFileSync(release,"");
+  expect(await pending).toMatchObject({status:502,data:{error:expect.stringContaining("privacy settings changed")}});
+  await run();await run();
+  expect(tried()).toBe(1);expect(ctx.db.sqlite.prepare("SELECT count(*) AS n FROM chat_queue").get()!.n).toBe(0);
+  const home=(await call("GET","/api/home/conversation",undefined,headers)).data;
+  expect(home).toMatchObject({active:{phase:"interrupted"},draft:{value:message},turns:[],queue:[]});
+});
