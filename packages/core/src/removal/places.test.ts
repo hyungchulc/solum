@@ -391,7 +391,9 @@ describe("what this list goes by", () => {
       // Writes the copies in the workspace, and a CLI's own settings file, only after a preview the user saw.
       "packages/core/src/extensions/configFile.ts",
       // Writes the skill files into the skill folders of the CLIs, only after a preview the user saw.
-      "packages/core/src/extensions/skillFolders.ts", "packages/core/src/meetings/recordings.ts",
+      "packages/core/src/extensions/skillFolders.ts",
+      // Opens the sealed recording in the workspace read-only to hash it; writes nothing (#13).
+      "packages/core/src/meetings/meetingCompletion.ts", "packages/core/src/meetings/recordings.ts",
       "packages/core/src/memory/checkPlugin.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/memory/memoryForest.ts", "packages/core/src/memory/memoryHub.ts", "packages/core/src/models/providers.ts",
       // Writes the recovery log and safe mode file in the workspace.
       "packages/core/src/recovery/recovery.ts",
