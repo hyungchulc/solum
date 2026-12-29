@@ -98,11 +98,14 @@ async function portCheck(port: number): Promise<DoctorCheck> {
 async function modelChecks(config: Config | null, signal?: AbortSignal): Promise<DoctorCheck[]> {
   const models = await detectAvailableModels({ includeOllama: false });
   const required = new Set([config?.settings.models.defaultProvider, ...Object.values(config?.settings.models.taskOverrides ?? {})]);
-  return Promise.all(models.filter((model) => model.kind === "cli").map(async (model) => {
-    const id = `cli.${model.id}`;
-    const severity = required.has(model.id) ? "fail" : "warn";
+  // A program with several models is one program.
+  const programs = new Map(models.filter((model) => model.kind === "cli").map((model) => [model.command!, model]));
+  return Promise.all([...programs].map(async ([command, model]) => {
+    const id = `cli.${command}`;
+    const severity = [...required].some((one) => one?.split("/")[0] === command) ? "fail" : "warn";
     if (!model.available) return row(id, severity, "CLI is unavailable or not supported. Install a supported CLI if you intend to use it.");
-    const auth = await checkSignIn(model.id, { timeoutMs: 5000, signal }).catch(() => null);
+    const auth = await checkSignIn(model.id, { timeoutMs: 5000, signal }).catch(() => undefined);
+    if (auth === null) return row(id, "pass", "CLI needs no account for the models that Solum asks. No model was asked.");
     return auth?.signedIn === true ? row(id, "pass", "CLI reported a signed-in account.")
       : row(id, auth?.signedIn === false ? severity : "warn", auth?.signedIn === false
         ? "CLI is not signed in. Sign in through its own terminal command."

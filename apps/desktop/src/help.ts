@@ -9,11 +9,12 @@ const basics = {
   models: { title: 'Connect a model', text: [
     'Solum Local answers without any setup. It quotes your notes, and nothing leaves this computer.',
     'For Claude or Codex, install its command and sign in to it in a terminal. Then open Settings, Models, and press “Check sign-in”. Solum uses that sign-in and never reads its password or key. Models in Ollama show up by themselves while Ollama runs.',
+    'OpenCode has free models that need no account. For each one, Settings says whether what you send may be used to improve it, and Auto asks it only after you press “Let Auto ask it”. Do not send anything private to a model that may learn from it.',
     'Pick a model below the message for one chat, or a default provider in Settings, Models.',
   ] },
   data: { title: 'What leaves this computer', text: [
     'Solum keeps your records, chats, memory and recordings on this computer. It has no server of its own.',
-    'When you ask Claude or Codex, it gets your message, your rules, and the notes and records that fit. With “Only on this computer”, no model elsewhere is asked.',
+    'When you ask Claude, Codex or OpenCode, it gets your message, your rules, and the notes and records that fit. With “Only on this computer”, no model elsewhere is asked.',
     'These send something too, once you use or connect them: looking it up on the web, tools of MCP servers, iMessage and Telegram, other agents that read Solum over MCP, and speech recognition that this computer cannot do itself.',
     '“What leaves your computer” in Usage lists each request that went to a model or a tool, and what was in it.',
     'Solum sends no reports about problems. You make one yourself, read it, and save or copy it.',

@@ -36,7 +36,7 @@ Command palette, in Korean and English:
 - **Chat on Home.** Saved chats you can rename, pin, search and continue. Answers are shown as Markdown. Attach files or drop folders into a chat.
 - **Bring your chats along.** Import chats from the data export of ChatGPT or Claude, with a preview first. They are marked as imported, and nothing comes in twice. See [docs/notes-import-export.md](docs/notes-import-export.md#chats-from-chatgpt-and-claude).
 - **Web lookup.** The chat option **Look it up on the web** lets Claude or Codex search for an answer. The answer cites its sources, and the links stay with the chat.
-- **Models through their CLIs.** Claude (`claude`), Codex (`codex`) and local Ollama models answer chat. **Auto** picks a model per task and records why. Reasoning effort is a setting, and Solum checks a CLI's sign-in before the first message. Grok, Gemini (`agy`) and Cursor CLIs are detected but not run yet.
+- **Models through their CLIs.** Claude (`claude`), Codex (`codex`), the free models of OpenCode 2 (`opencode`, no account needed) and local Ollama models answer chat. **Auto** picks a model per task and records why. It asks a new program only after you press **Let Auto ask it** in Settings. For each free model, the app says whether OpenCode may use what you send to improve it. Reasoning effort is a setting, and Solum checks a CLI's sign-in before the first message. Grok, Antigravity (`agy`) and Cursor CLIs are found but not asked yet, and Connections says why. See [docs/research/cli-programs.md](docs/research/cli-programs.md).
 - **Live dashboards.** Ask in chat for a dashboard, and Solum builds widgets from live One DB queries.
 - **Rules.** Standing instructions for every model, for one model, or for a kind of message, with version history and a preview of what a model gets. Each answer can show which rules it used.
 - **Usage.** Tokens, reported cost and daily totals per model, budget and monthly per-model limits, and the log of routing decisions. Claude's 5-hour and weekly limits show how much is used, when they reset and how old the value is, with a hint when one resets soon with room left. Codex reports only when a limit that was hit resets. A notice warns once for each window (80% unless you change it, or off), and an answer that came from another model because of a limit says which limit, when it resets and who answered. Solum never buys or turns on paid extra use.
@@ -200,7 +200,7 @@ flowchart LR
 
 - **Node.js >= 22.13** (tested on Node 24)
 - **pnpm >= 10**
-- For models: the Claude Code or Codex CLI, signed in, or Ollama. Without them, chat still works with **Solum Local**, the built-in offline search that quotes your notes and builds live dashboards.
+- For models: the Claude Code or Codex CLI, signed in, OpenCode 2, or Ollama. Without them, chat still works with **Solum Local**, the built-in offline search that quotes your notes and builds live dashboards.
 - *(Optional, for native desktop builds)* **Rust + Tauri v2** system prerequisites
 
 ### Install and run in a browser

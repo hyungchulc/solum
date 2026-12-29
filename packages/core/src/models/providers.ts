@@ -1,10 +1,11 @@
 import { spawn } from "node:child_process";
-import { access, constants, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { access, constants, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import type { ModelProviderInfo } from "../types.js";
 import { inEnglish, reasonOf, told, withText } from "../texts.js";
 import { claudeLimits, codexLimits, hitLimit, limitText, type LimitReading } from "./limits.js";
+import { OPENCODE_CONFIG, OPENCODE_MODELS, OPENCODE_NOTES, openCodeEnv } from "./openCode.js";
 import type { SentPlace } from "./sentLog.js";
 
 export interface ModelRequest {
@@ -47,17 +48,25 @@ interface CliProvider {
   args: string[];
   /** Whether the instructions go in SYSTEM_FILE. Arguments are limited in length and visible to other programs. */
   systemFile?: boolean;
+  /** Other files that it needs in its folder. Nothing of a request goes in them. */
+  files?: Record<string, string>;
+  /** Empty when the level depends on the model in a way that Solum cannot know. */
   effort(level: string): string[];
-  /** Asks the command itself whether an account is signed in. It exits with 0 when one is. */
-  signInStatus: string[];
+  /** For a program that serves several models. Without it, the program answers with the one that is set there. */
+  model?(model: string): string[];
+  /** Asks the command itself whether an account is signed in. It exits with 0 when one is. Missing when it needs none. */
+  signInStatus?: string[];
   input(request: ModelRequest): string;
   /** Used where the user has not set the variable. */
   env?: Record<string, string>;
+  /** Variables of the user that the program must not see, and what it gets instead, whatever the user has set. */
+  sealed?: { drop: RegExp; env(cwd: string): Record<string, string> };
   /**
    * What is different for a search of the web. `words` tells what an event of the output searched for, or that
    * it did something that is not known to be harmless. That comes too late to prevent it, which is up to `args`.
+   * Missing when it cannot search.
    */
-  web: { args(args: string[]): string[]; words(event: Json): (string | typeof OTHER_TOOL)[] };
+  web?: { args(args: string[]): string[]; words(event: Json): (string | typeof OTHER_TOOL)[] };
   /** Throws a ModelError when the output reports a failure. Returns null when it holds no answer. */
   parse(stdout: string): ModelAnswer | null;
   /** What the output says about limits. A form that is not known gives nothing. `began` is when the command was started. */
@@ -168,10 +177,70 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
     },
     limits: codexLimits,
   },
+  // Version 2. Version 1 knows no --standalone and stops there, before it reads the message.
+  opencode: {
+    name: "OpenCode",
+    // A private server, and not the one in the background with the user's own setup. A title that is given is not asked from a model.
+    args: ["run", "--standalone", "--format", "json", "--title", "Solum", "--agent", "solum"],
+    files: { "config/opencode.json": OPENCODE_CONFIG },
+    effort: () => [],
+    model: (model) => ["--model", `opencode/${model}`],
+    input: ({ system, prompt }) => `${system}\n\n${prompt}`,
+    sealed: { drop: /^OPENCODE_/i, env: openCodeEnv },
+    parse(stdout) {
+      const events = eventsOf(stdout), parts = (type: string) => events.flatMap((event) => (event.type === type && event.part ? [event.part as Json] : []));
+      // A tool that the model made up is reported as an error and did nothing.
+      if (parts("tool_use").some(({ state }) => state?.status !== "error")) throw told(ModelError, "It used a tool although it has none here, so its answer was thrown away.");
+      const failed = events.findLast(({ type }) => type === "error")?.error;
+      if (failed) {
+        // Its words for a limit offer paid plans. What `limits` reads says it without them.
+        if (OPENCODE_LIMITS.has(failed.type) || typeof failed.message !== "string") return null;
+        throw new ModelError(failed.message);
+      }
+      const steps = parts("step_finish").flatMap(({ tokens, cost }) => (tokens && typeof tokens === "object" ? [{ tokens: tokens as Json, cost }] : []));
+      const sum = (of: (tokens: Json) => number) => steps.reduce((all, { tokens }) => all + of(tokens), 0);
+      const cached = sum(({ cache }) => count(cache?.read));
+      return {
+        // A later event of the same part holds only what the one before it did not.
+        text: parts("text").map(({ text }) => (typeof text === "string" ? text : "")).join(""),
+        ...(steps.length && {
+          usage: {
+            inputTokens: sum(({ input, cache }) => count(input) + count(cache?.write)) + cached,
+            cachedInputTokens: cached,
+            outputTokens: sum(({ output, reasoning }) => count(output) + count(reasoning)),
+            ...(steps.every(({ cost }) => typeof cost === "number") && { costUsd: steps.reduce((all, { cost }) => all + count(cost), 0) }),
+          },
+        }),
+      };
+    },
+    // It says that a limit was reached, and neither how much is used nor when it resets.
+    limits: (events) => (events.some(({ type, error }) => type === "error" && OPENCODE_LIMITS.has(error?.type)) ? [{ reached: true }] : []),
+  },
 };
 
-/** Commands Solum can find but not run yet. */
-const UNSUPPORTED = { grok: "Grok", agy: "Gemini", "cursor-agent": "Cursor" };
+const OPENCODE = "opencode";
+const OPENCODE_LIMITS = new Set(["provider.free-limit", "provider.go-active", "provider.quota", "provider.rate-limit"]);
+
+/** Commands Solum can find but does not ask, and why. What was read about them is in docs/research/cli-programs.md. */
+const UNSUPPORTED = {
+  grok: { name: "Grok", why: "Installed, but Solum does not ask it yet: a message that names a file with @ makes it read that file, and no documented switch prevents that." },
+  agy: { name: "Antigravity", why: "Installed, but Solum does not ask it yet: it has no documented switch that turns off all of its tools, your rules and your hooks." },
+  "cursor-agent": { name: "Cursor", why: "Installed, but Solum does not ask it yet: its makers say that it has no documented way to run locked down, without your plugins and hooks." },
+} as const;
+
+interface Runner {
+  command: string;
+  cli: CliProvider;
+  /** Which of its models. */
+  model?: string;
+}
+
+/** The program that answers for a model id. Of OpenCode only the models whose terms are known. */
+function runnerOf(modelId: string): Runner | undefined {
+  const [command, model] = modelId.startsWith(`${OPENCODE}/`) ? [OPENCODE, modelId.slice(OPENCODE.length + 1)] : [modelId, undefined];
+  if (model !== undefined ? !Object.hasOwn(OPENCODE_MODELS, model) : command === OPENCODE || !Object.hasOwn(CLI_PROVIDERS, command)) return undefined;
+  return { command, cli: CLI_PROVIDERS[command]!, ...(model !== undefined && { model }) };
+}
 
 async function findExecutable(command: string): Promise<string | undefined> {
   const extensions = process.platform === "win32"
@@ -197,24 +266,41 @@ export interface CallOptions {
   check?: () => void;
 }
 
-async function runCli(id: string, provider: CliProvider, request: ModelRequest, signal: AbortSignal, check: () => void): Promise<ModelAnswer> {
-  const path = await findExecutable(id);
-  if (!path) throw told(ModelError, "The {command} command was not found on PATH.", { command: id });
+/** Far more than an answer with all its events. A program that never stops writing would otherwise fill the memory. */
+const MAX_OUTPUT = 20_000_000;
+
+function environment({ env, sealed }: CliProvider, cwd: string): NodeJS.ProcessEnv {
+  const all = { ...env, ...process.env };
+  if (!sealed) return all;
+  return { ...Object.fromEntries(Object.entries(all).filter(([name]) => !sealed.drop.test(name))), ...sealed.env(cwd) };
+}
+
+async function runCli({ command, cli: provider, model }: Runner, request: ModelRequest, signal: AbortSignal, check: () => void): Promise<ModelAnswer> {
+  const path = await findExecutable(command);
+  if (!path) throw told(ModelError, "The {command} command was not found on PATH.", { command });
   const cwd = await mkdtemp(join(tmpdir(), "solum-model-"));
   let limits: LimitReading[] | undefined, began = new Date(), stdout = "";
   try {
     if (provider.systemFile) await writeFile(join(cwd, SYSTEM_FILE), request.system);
+    for (const [file, text] of Object.entries(provider.files ?? {})) {
+      await mkdir(dirname(join(cwd, file)), { recursive: true });
+      await writeFile(join(cwd, file), text);
+    }
     check();
     began = new Date();
     const { code, stderr } = await new Promise<{ code: number | null; stderr: string }>((resolve, reject) => {
       // After "exec" or "-p", because the last argument of Codex stands for its input.
-      const base = request.web ? provider.web.args(provider.args) : provider.args;
-      const args = request.effort ? base.toSpliced(1, 0, ...provider.effort(request.effort)) : base;
+      const base = request.web ? provider.web!.args(provider.args) : provider.args;
+      const args = base.toSpliced(1, 0, ...(model === undefined ? [] : provider.model!(model)), ...(request.effort ? provider.effort(request.effort) : []));
       const child = spawn(path, args, {
-        cwd, signal, stdio: "pipe", windowsHide: true, env: { ...provider.env, ...process.env },
+        cwd, signal, stdio: "pipe", windowsHide: true, env: environment(provider, cwd),
       });
       let stderr = "";
-      child.stdout.setEncoding("utf8").on("data", (chunk: string) => { stdout += chunk; });
+      child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+        if (stdout.length <= MAX_OUTPUT && (stdout += chunk).length <= MAX_OUTPUT) return;
+        child.kill();
+        reject(told(ModelError, "It wrote more than Solum can take in, so it was stopped."));
+      });
       child.stderr.setEncoding("utf8").on("data", (chunk: string) => { stderr = (stderr + chunk).slice(-2000); });
       child.on("error", (error) => reject(child.pid === undefined ? Object.assign(error, { unsent: true }) : error));
       child.on("close", (code) => resolve({ code, stderr }));
@@ -235,7 +321,7 @@ async function runCli(id: string, provider: CliProvider, request: ModelRequest, 
     }
     if (code === 0 && answer?.text.trim()) {
       if (!request.web) return { ...answer, ...said };
-      const used = events.flatMap(provider.web.words);
+      const used = events.flatMap(provider.web!.words);
       if (used.includes(OTHER_TOOL)) throw told(ModelError, "It used something else than a search of the web, so its answer was thrown away.");
       return { ...answer, ...said, searched: [...new Set(used.filter((words) => typeof words === "string" && words.trim() !== "") as string[])] };
     }
@@ -292,12 +378,12 @@ export const cannotSearch = () => told(ModelError, "This model cannot search the
 
 const OLLAMA_PREFIX = "ollama/";
 
-/** Whether askModel knows how to run this model. It may still not be installed. "ollama" stands for all of its models. */
+/** Whether askModel knows how to run this model. It may still not be installed. "ollama" and "opencode" stand for all of their models. */
 export const canAsk = (modelId: string) =>
-  Object.hasOwn(CLI_PROVIDERS, modelId) || modelId === "ollama" || (modelId.startsWith(OLLAMA_PREFIX) && modelId.slice(OLLAMA_PREFIX.length).trim() !== "");
+  runnerOf(modelId) !== undefined || modelId === OPENCODE || modelId === "ollama" || (modelId.startsWith(OLLAMA_PREFIX) && modelId.slice(OLLAMA_PREFIX.length).trim() !== "");
 
 /** Whether a model can search the web here. The same list is in the app, where it says who can be chosen. */
-export const canSearchWeb = (modelId: string) => Object.hasOwn(CLI_PROVIDERS, modelId);
+export const canSearchWeb = (modelId: string) => runnerOf(modelId)?.cli.web !== undefined;
 
 /** Asks one model once. It never falls back to another, because each one sends the user's text somewhere else. */
 export async function askModel(
@@ -305,9 +391,9 @@ export async function askModel(
   request: ModelRequest,
   { signal, timeoutMs = 300_000, check: mayGo }: CallOptions = {},
 ): Promise<ModelAnswer> {
-  const cli = Object.hasOwn(CLI_PROVIDERS, modelId) ? CLI_PROVIDERS[modelId]! : undefined;
+  const runner = runnerOf(modelId), cli = runner?.cli;
   if (!cli && !modelId.startsWith(OLLAMA_PREFIX)) throw told(ModelError, "Solum cannot run the model \"{model}\".", { model: modelId });
-  if (request.web && !cli) throw cannotSearch();
+  if (request.web && !cli?.web) throw cannotSearch();
   const name = cli?.name ?? "Ollama";
   const timeout = AbortSignal.timeout(timeoutMs);
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
@@ -316,8 +402,8 @@ export async function askModel(
     try { mayGo?.(); } catch (error) { refused = { error }; throw error; }
   };
   try {
-    return cli
-      ? await runCli(modelId, cli, request, combined, check)
+    return runner
+      ? await runCli(runner, request, combined, check)
       : await runOllama(modelId.slice(OLLAMA_PREFIX.length), request, combined, check);
   } catch (error) {
     // Not the fault of the model.
@@ -340,7 +426,8 @@ export async function askModel(
 
 /** Where a request to this model goes, as far as can be known from here. */
 export async function placeOf(modelId: string): Promise<SentPlace> {
-  if (Object.hasOwn(CLI_PROVIDERS, modelId)) return { at: "provider", name: CLI_PROVIDERS[modelId]!.name };
+  const cli = runnerOf(modelId)?.cli;
+  if (cli) return { at: "provider", name: cli.name };
   if (ollamaElsewhere()) return { at: "host", name: ollamaUrl("/").hostname };
   try {
     const { models } = await (await fetch(ollamaUrl("/api/tags"), { signal: AbortSignal.timeout(1500) })).json() as { models?: Json[] };
@@ -413,8 +500,9 @@ export interface SignInCheck {
  * Only the exit code is used: the output can name the account, which Solum has no reason to read.
  */
 export async function checkSignIn(modelId: string, { signal, timeoutMs = 15_000 }: CallOptions = {}): Promise<SignInCheck | null> {
-  if (!Object.hasOwn(CLI_PROVIDERS, modelId)) return null;
-  const { name, signInStatus, env } = CLI_PROVIDERS[modelId]!;
+  const { cli } = runnerOf(modelId) ?? {};
+  if (!cli?.signInStatus) return null;
+  const { name, signInStatus, env } = cli;
   const path = await findExecutable(modelId);
   if (!path) return { signedIn: null, note: `The ${modelId} command was not found on PATH.` };
   const timeout = AbortSignal.timeout(timeoutMs);
@@ -451,24 +539,33 @@ async function ollamaModels(): Promise<ModelProviderInfo[]> {
   });
 }
 
+/** Its models by name when it is installed. Which of them are free changes there, and one that is gone says so when it is asked. */
+async function openCodeModels(): Promise<ModelProviderInfo[]> {
+  const entry = { kind: "cli", command: OPENCODE } as const;
+  if (!(await findExecutable(OPENCODE))) return [{ ...entry, id: OPENCODE, name: "OpenCode", available: false, note: "Command unavailable on PATH." }];
+  return Object.entries(OPENCODE_MODELS).map(([model, { name, terms }]) => ({
+    ...entry, id: `${OPENCODE}/${model}`, name: `${name} (OpenCode)`, model, available: true, note: OPENCODE_NOTES[terms], ...(terms === "learns" && { learns: true }),
+  }));
+}
+
 export async function detectAvailableModels({ includeOllama = true }: { includeOllama?: boolean } = {}): Promise<ModelProviderInfo[]> {
   const commands = [
-    ...Object.entries(CLI_PROVIDERS).map(([id, { name }]) => ({ id, name, supported: true })),
-    ...Object.entries(UNSUPPORTED).map(([id, name]) => ({ id, name, supported: false })),
+    ...Object.entries(CLI_PROVIDERS).filter(([id]) => id !== OPENCODE).map(([id, { name }]) => ({ id, name, why: undefined })),
+    ...Object.entries(UNSUPPORTED).map(([id, { name, why }]) => ({ id, name, why })),
   ];
-  const clis = commands.map(async ({ id, name, supported }): Promise<ModelProviderInfo> => {
+  const clis = commands.map(async ({ id, name, why }): Promise<ModelProviderInfo> => {
     const found = (await findExecutable(id)) !== undefined;
     return {
-      id, name, kind: "cli", command: id, available: found && supported,
+      id, name, kind: "cli", command: id, available: found && !why,
       note: !found ? "Command unavailable on PATH."
-        : supported ? `Runs through the ${id} command, with the account signed in there. It receives your message and matching notes.`
-        : "Installed, but Solum cannot use it yet.",
+        : why ?? `Runs through the ${id} command, with the account signed in there. It receives your message and matching notes.`,
     };
   });
   return [
     { id: "solum-local", name: "Solum Local", kind: "builtin", available: true,
       note: "Offline workspace search and live dashboards." },
     ...(await Promise.all(clis)),
+    ...(await openCodeModels()),
     ...(includeOllama ? await ollamaModels() : []),
   ];
 }

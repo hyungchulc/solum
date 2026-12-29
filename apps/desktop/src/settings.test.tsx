@@ -116,6 +116,20 @@ describe('Settings window integration',()=>{
     expect(stored.models).toMatchObject({routingMode:'auto',defaultProvider:'codex',taskOverrides:{coding:'ollama/small'}})
     expect(stored.models.providerPriority[0]).toBe('claude')
   })
+  it('lets Auto ask a new program only after a press, says what it does with a message, and takes it off again',async()=>{
+    const learns='Free through OpenCode 2, without an account. It receives your message and matching notes. OpenCode says that they may be used to improve the model.'
+    const pickle={id:'opencode/big-pickle',name:'Big Pickle (OpenCode)',kind:'cli' as const,command:'opencode',model:'big-pickle',available:true,learns:true,note:learns}
+    const data=fixture();render(<SettingsModal data={{...data,models:[...data.models,pickle]}} initialTab="models" close={vi.fn()} onSettings={vi.fn()}/>)
+    expect(stored.models.providerPriority).toEqual(['codex','claude','ollama'])
+    // With the program, and at the button.
+    expect(screen.getAllByText(learns)).toHaveLength(2)
+    expect(screen.getAllByRole('button',{name:'Check sign-in'})).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button',{name:'Let Auto ask Big Pickle (OpenCode)'}));await saved()
+    expect(stored.models.providerPriority).toEqual(['codex','claude','ollama','opencode/big-pickle'])
+    expect(screen.queryByRole('button',{name:/^Let Auto ask/})).toBeNull()
+    fireEvent.click(screen.getByRole('button',{name:'Remove opencode/big-pickle'}));await saved()
+    expect(stored.models.providerPriority).toEqual(['codex','claude','ollama'])
+  })
   it('sets a monthly limit of tokens for one model, and shows one of a model that is gone until it is taken away',async()=>{
     stored.models.tokenLimits={grok:500};modal('models')
     const limits=()=>screen.getAllByRole('spinbutton',{name:/^Soft limit for/}).map(input=>[input.getAttribute('aria-label'),(input as HTMLInputElement).value])

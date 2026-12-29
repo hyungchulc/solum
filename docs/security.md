@@ -57,6 +57,8 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 ## Models
 
 - Claude and Codex run as commands in an empty folder, with the account that is signed in there. Claude runs without tools. Codex has no single switch for that, so every tool that Solum knows of is switched off, and a new one still meets its read-only sandbox. Solum never reads their credentials.
+- OpenCode runs without an account, with a configuration of Solum's own that denies every tool, server, skill and plugin, a private server and its sessions in memory. None of the user's OpenCode settings, keys or sessions is used. Only free models whose terms are known are offered, and the app names those that may learn from what they get. An answer is thrown away when a tool ran all the same.
+- Grok, Antigravity and Cursor are found but never started, because nothing documented keeps text in a note from making them read files, or keeps the user's own hooks and plugins out. See [what was read about each](research/cli-programs.md).
 - What they receive is the message, the user's rules, and the notes and records that match. "On this device" keeps all of it on the computer.
 - Notes are marked as data in every call. A model can still be misled by them, so nothing that it answers is carried out, except as the next two lines say.
 - A search of the web is a request of its own, which has only what the user wrote or what was just said in a meeting. What it finds goes as data into a request that has the notes and no tools.
@@ -70,7 +72,7 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 - Only an answer shows that a request got there. After a failure or a stop, the list says that this is not known. When it is certain that nobody got it, because the program did not start or nobody took the connection, the entry stays as "Not sent".
 - An entry has the time, the purpose, the model or tool and why that model was asked, where it went, the kinds of content with counts and names (titles of pages and records, names of files, addresses of web pages), the size, the tokens, the words of web searches where the model reports them, and the versions of the rules.
 - The text itself is kept only while `privacy.keepSentText` is on, for the requests from then on. It is then a second copy, which stays when the original is deleted. Switching it off removes the texts, and changing `privacy.sentRetentionDays` (30, 0 for no limit) removes older entries at once. Backups keep what they had.
-- "Left this computer" is what Solum can know: Claude and Codex send to their providers, an Ollama model can be local, on another computer or on Ollama's servers, and a program on this computer that offers tools can send on what it gets. Solum does not see what such a program adds or does.
+- "Left this computer" is what Solum can know: Claude and Codex send to their providers, OpenCode to its servers and from there to the provider of the model, an Ollama model can be local, on another computer or on Ollama's servers, and a program on this computer that offers tools can send on what it gets. Solum does not see what such a program adds or does.
 - Not in it: answers that go back through a connected messenger, the texts for the search by meaning, which only go to an Ollama model on this computer, and requests without content of the user, such as asking a server for its tools.
 - Solum sends the list nowhere. Agents that are connected through MCP have no tool for it, but a program that can read the user's files can read it.
 

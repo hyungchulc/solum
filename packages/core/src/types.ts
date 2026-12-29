@@ -316,6 +316,8 @@ export interface ModelProviderInfo {
   command?: string;
   model?: string;
   note: string;
+  /** By the words of its provider, what is sent to it may be used to improve it. */
+  learns?: boolean;
 }
 
 export interface ChannelAdapterInfo {

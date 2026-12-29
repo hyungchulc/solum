@@ -10,7 +10,7 @@ export function ModelPicker({models,label,picked,defaultModel,disabled,onChange}
   return <select className="field model-picker" aria-label={label} value={picked} disabled={disabled} onChange={e=>onChange(e.target.value)}>
     <option value="">{t('Workspace default: {model}',{model:name(defaultModel)})}</option>
     {picked&&!models.some(m=>m.id===picked)&&<option value={picked}>{picked+' · '+t('Unavailable')}</option>}
-    {models.map(m=><option value={m.id} key={m.id} disabled={!m.available}>{name(m.id)}{m.available?'':' · '+t('Unavailable')}</option>)}
+    {models.map(m=><option value={m.id} key={m.id} disabled={!m.available}>{name(m.id)}{m.available?m.learns?' · '+t('May learn from what you send'):'':' · '+t('Unavailable')}</option>)}
   </select>
 }
 

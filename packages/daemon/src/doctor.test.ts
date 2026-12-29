@@ -105,6 +105,19 @@ describe("doctor (offline workspace)", () => {
     expect(check(result, "cli.claude")?.status).toBe("fail");
     expect(JSON.stringify(result)).not.toContain("SUPER_SECRET");
   });
+  it("has one line for a program with several models, and says that OpenCode needs no account", async () => {
+    if (process.platform === "win32") return;
+    const about = (result: Awaited<ReturnType<typeof run>>) => result.checks.filter(({ id }) => id.startsWith("cli.opencode"));
+    expect(about(await run())).toMatchObject([{ id: "cli.opencode", status: "warn" }]);
+    const db = new OneDb({ workspaceDir: workspace });
+    db.setSetting("models.defaultProvider", "opencode/big-pickle");
+    db.close();
+    expect(about(await run())).toMatchObject([{ id: "cli.opencode", status: "fail" }]);
+    const marker = join(root, "started");
+    await writeFile(join(bin, "opencode"), `#!/bin/sh\ntouch ${marker}\n`, { mode: 0o700 });
+    expect(about(await run())).toEqual([{ id: "cli.opencode", status: "pass", message: "CLI needs no account for the models that Solum asks. No model was asked." }]);
+    await expect(stat(marker)).rejects.toMatchObject({ code: "ENOENT" });
+  });
   it("checks only local inventory and rejects redirects and remote models", async () => {
     const db = new OneDb({ workspaceDir: workspace });
     db.setSetting("memory.embeddingModel", "synthetic-model");

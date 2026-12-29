@@ -1,0 +1,86 @@
+# Programs that answer for a model
+
+Which of Grok, Antigravity, Cursor and OpenCode can Solum ask, and how? A request can hold text that somebody else wrote: a note, a page, a caption. So Solum asks a program only when its documentation or source shows that this text cannot make it read a file, run something or reach a server. "Probably" is not enough, because the program runs with all rights of the user.
+
+Read on 2026-12-29. None of these programs was installed or run for it, and no account was used. "Source" is the public repository at the named commit.
+
+| | OpenCode 2 (`opencode`) | Grok Build (`grok`) | Antigravity CLI (`agy`) | Cursor CLI (`cursor-agent`) |
+| --- | --- | --- | --- | --- |
+| **Offered** | **Yes, its free models** | No | No | No |
+| **One question without a terminal** | `opencode run --standalone --format json --model …` [1] | `grok -p` or `--prompt-file` [7] | `agy -p`, or `--input-format stream-json` [11] | `cursor-agent -p` [16] |
+| **The message goes in by** | stdin, read in full when there is no message argument [2] | A file. "Headless mode does not read piped stdin into the prompt" [7] | stdin with `stream-json` [11] | Not found in what could be read |
+| **Switching tools off** | A `permissions` rule that denies `*` for every action takes every tool out of the request [3]. `policies` deny it again and "hard-deny" servers, skills and plugins [4] | `--tools`, `--disallowed-tools` and `--deny` [7]. They do not cover files that a message names with `@` [8] | No switch for all. Deny rules per action [12]. Leaving tools out of an agent did not remove them in 1.5.10 [13] | Deny rules for shell, writing and MCP. "A documented locked-down headless mode is not available in the CLI today", in the summary of an answer in the forum [16] |
+| **Leaving the user's setup out** | `OPENCODE_CONFIG_DIR`, `OPENCODE_DISABLE_PROJECT_CONFIG`, `OPENCODE_DISABLE_CLAUDE_CODE` [5] | `GROK_HOME`, but the sign-in lies in it [9] | No documented switch for rules, hooks and skills, and no other place for the settings [14] | "No documented per-run flags" for plugins, skills and hooks [16] |
+| **Sign-in** | None for the free models: "the signed-out free tier is `opencode`" [4] | Account at grok.com, or `XAI_API_KEY` [9] | Google account, or `GEMINI_API_KEY` [11] [14] | Account, or `CURSOR_API_KEY` [17] |
+| **Status command** | Not needed | `grok models` says it in words and ends with 0 also without an account [8] | None documented. `agy usage` shows the quota | `cursor-agent status` (help of the program, issue 6) |
+| **Output** | One JSON event per line: `text`, `tool_use`, `step_finish` with tokens and cost, `error` with a type [2] | JSON, with tokens and sometimes cost [7] | JSON, with tokens [11] | JSON |
+| **Limits** | An error of type `provider.free-limit` and similar, without a time [2] | `grok usage` | `agy usage` | Not found |
+| **Sessions** | A database. `OPENCODE_DB=:memory:` keeps it off the disk [5] | On disk "automatically", under `~/.grok/sessions` [10] | Saved. No documented way to prevent that [14] | Not found |
+| **Thinking level** | `#variant` at the model, different for each. Solum sets none | `--reasoning-effort` | `--effort` | Part of the model's name |
+| **Training and retention** | See below | Zero retention for teams that have it. For a person's own account nothing was found that says so [18] | "We use Interactions to evaluate, develop, and improve", unless switched off in its settings [15] | Not found for this program |
+| **Terms on use through another program** | Free models "require OpenCode", which is what runs here [6]. The terms forbid what "automatically or programmatically extracts data or Output" [19] | Not found | "Running the unmodified Antigravity harness through its supported interfaces" is allowed. Using it "as a raw model proxy for an external agent loop" is not [15] | Not found |
+
+## OpenCode: how Solum runs it
+
+```
+opencode run --model opencode/<model> --standalone --format json --title Solum --agent solum   < instructions and message
+```
+
+- `--standalone` starts a private server for this one run. Without it the run would use the server in the background, which has the user's setup. Version 1 does not know this flag and is strict about unknown ones, so it stops before it reads anything (source of 1.19.6, the last one).
+- The configuration is a file in the folder of the run, which only the user can open and which is removed afterwards. It denies every action for the only agent that is used, and allows only the provider `opencode`. In the source, a tool whose action is denied for everything is not given to the model at all.
+- Nothing of a request is in that file, because OpenCode fills in `{file:…}` and `{env:…}` there. In the message these are only text, and so is `@path`: `run` attaches files only for `--file`.
+- `--title` matters. Without a title, OpenCode asks a second, small model of the same provider for one and sends it the message. That model can have other terms. The agent for titles is switched off as well.
+- Every `OPENCODE_` variable of the user is taken away, so an API key, an address of a server or an own configuration there does nothing. `XDG_DATA_HOME` and `XDG_STATE_HOME` point into the folder of the run, so logs go with it. The cache stays where it is. It holds the list of models and helper programs.
+- When the output shows that a tool ran in spite of all this, Solum throws the answer away and says so.
+
+What cannot be switched off: configuration of an administrator (`/etc/opencode`, managed preferences) ranks above every other. It could start an MCP server there, whose tools the model still would not get. OpenCode also loads its list of models from its own servers.
+
+## The free models of OpenCode
+
+In OpenCode's own words [6]: "All our models are hosted in the US and EU. Our providers follow a zero-retention policy and do not use your data for model training, with the following exceptions".
+
+| Model | What OpenCode says | In Solum |
+| --- | --- | --- |
+| DeepSeek V4.1 Flash, Hy4.1 Flash | "Its provider follows a zero-retention policy and does not use your data for model training" | Offered |
+| MiMo V2.6 Flash | Not among the exceptions. "The team is using this time to collect feedback" | Offered |
+| Muse Ember 1.1 | "Not used for model training. Data is retained for 30 days." Only in certain regions | Offered, says 30 days |
+| Big Pickle | "During its free period, collected data may be used to improve the model" | Offered, **may learn** |
+| Tidepool Alpha, Iceman | "During its free period, collected data is retained and used to improve the model" | Offered, **may learn** |
+| Flint 1.1 | "Collected data may be used to improve the model. Data is retained for 30 days" | Offered, **may learn** |
+| Nemotron 3.5 Lightning and Super VL | "Trial use only — do not submit personal or confidential data" | Not offered: Solum sends notes |
+| Jev 1.13 | Answers with decisions, not with text | Not offered |
+
+All of them are free "for a limited time". The list is fixed in `packages/core/src/models/openCode.ts`, so a new model is not offered before somebody has read its terms, and one that is gone says "Model unavailable" when it is asked. The terms of a model on the list can change too. Read the page again before each release.
+
+## Why the others are not asked yet
+
+**Grok.** The guide says to "use `@` in your prompt to attach files" [8]. In the public source, that is done with the text of every message of a user, also in headless mode, before any tool is looked at and whatever `--tools`, `--deny` or `--verbatim` say. A note with `@/home/me/.ssh/id_ed25519` in it would send that file to the provider. The sandbox could stop it, but a built-in profile "logs a warning and continues without enforcement" when it cannot be applied, and the `strict` one lets the program write only its sessions, so it probably could not renew its sign-in [9]. The public source is of 2026-09-29. Version 2.0 came on 2026-11-30, and its changelog names no switch for this [20]. What would change the answer: a documented switch for `@`, or a check by the owner with a harmless file and the version that is installed.
+
+**Antigravity.** Its reference has no switch for all tools, no other folder for the settings, and none that leaves out rules, hooks and skills [14]. Deny rules exist for each action, but the user's own settings file is the only place for them, and Solum must not change that. Reports that are still open say that an agent's list of forbidden tools is ignored [13].
+
+**Cursor.** Asked for a locked-down headless mode, people who seem to be on its staff answered in October 2026 that there is none, and that plugins, skills and hooks cannot be switched off for one run [16]. Its pages now lead to those of Grok Build, and the installer of Grok Build 2 can create a `cursor-agent` command of its own [20], so the name alone no longer says which program it is.
+
+## Sources
+
+All read on 2026-12-29. Pages marked with * were read through a tool that gives a summary and quotes, not the page itself. OpenCode is commit [`7496c04`](https://github.com/anomalyco/opencode/tree/7496c04bae0d8e149d79a039e303d25e59eda54a) (2026-12-28, version 2.6.7, MIT licence). Grok Build is commit [`2bdd1d6`](https://github.com/xai-org/grok-build/tree/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8) (2026-09-29, Apache 2.0).
+
+1. OpenCode, CLI commands: [`cli/commands.mdx`](https://github.com/anomalyco/opencode/blob/7496c04bae0d8e149d79a039e303d25e59eda54a/services/site/src/docs/content/cli/commands.mdx)
+2. OpenCode, source of `run`: [`run.ts`](https://github.com/anomalyco/opencode/blob/7496c04bae0d8e149d79a039e303d25e59eda54a/packages/cli/src/run/run.ts), [`noninteractive.ts`](https://github.com/anomalyco/opencode/blob/7496c04bae0d8e149d79a039e303d25e59eda54a/packages/cli/src/run/noninteractive.ts), and the types of errors in [`to-session-error.ts`](https://github.com/anomalyco/opencode/blob/7496c04bae0d8e149d79a039e303d25e59eda54a/packages/core/src/session/to-session-error.ts)
+3. OpenCode, [permissions](https://github.com/anomalyco/opencode/blob/7496c04bae0d8e149d79a039e303d25e59eda54a/services/site/src/docs/content/permissions.mdx), and where denied tools are left out: [`tool.ts`, line 639](https://github.com/anomalyco/opencode/blob/7496c04bae0d8e149d79a039e303d25e59eda54a/packages/core/src/tool.ts#L639)
+4. OpenCode, [policies](https://github.com/anomalyco/opencode/blob/7496c04bae0d8e149d79a039e303d25e59eda54a/services/site/src/docs/content/policies.mdx). Those for servers, skills and plugins need 2.2.3, and the one for web search 2.2.6. Before that, the empty configuration and the rule in [3] do the work.
+5. OpenCode, [instructions](https://github.com/anomalyco/opencode/blob/7496c04bae0d8e149d79a039e303d25e59eda54a/services/site/src/docs/content/instructions.mdx), [paths](https://github.com/anomalyco/opencode/blob/7496c04bae0d8e149d79a039e303d25e59eda54a/services/site/src/docs/content/cli/index.mdx), and `OPENCODE_CONFIG_DIR` in [`server-process.ts`](https://github.com/anomalyco/opencode/blob/7496c04bae0d8e149d79a039e303d25e59eda54a/packages/cli/src/server-process.ts)
+6. OpenCode, [Console models](https://github.com/anomalyco/opencode/blob/7496c04bae0d8e149d79a039e303d25e59eda54a/services/site/src/docs/content/console/models.mdx), "Free models" and "Privacy"
+7. Grok Build, [headless mode](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/docs/user-guide/14-headless-mode.md)
+8. Grok Build, [getting started](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/docs/user-guide/01-getting-started.md), and in the source [`prompt_parser.rs`](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-shell/src/session/prompt_parser.rs) and [`models.rs`](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/src/models.rs)
+9. Grok Build, [authentication](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/docs/user-guide/02-authentication.md) and [sandbox](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/docs/user-guide/18-sandbox.md)
+10. Grok Build, [sessions](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/docs/user-guide/17-sessions.md)
+11. Antigravity, [headless mode](https://antigravity.google/docs/cli/headless.md)*
+12. Antigravity, [permissions](https://antigravity.google/docs/permissions.md)*
+13. Antigravity, [issue 1615](https://github.com/google-antigravity/antigravity-cli/issues/1615)* (2026-11-17) and [issue 2550](https://github.com/google-antigravity/antigravity-cli/issues/2550)* (2026-12-14, hooks and rules), by users and without an answer of the makers
+14. Antigravity, [CLI reference](https://antigravity.google/docs/cli/reference)*
+15. Antigravity, [terms](https://antigravity.google/terms/)*, sections 5 and 6, no date on the page
+16. Cursor, [forum: a locked-down headless mode](https://forum.cursor.com/t/cursor-cli-a-locked-down-headless-mode-file-tools-only-no-hooks-mcp-plugins-enforced-tool-allowlist/173496)* (2026-10-01 to 2026-10-15). The page does not mark who is staff.
+17. Cursor, [forum: secure integration](https://forum.cursor.com/t/technical-support-secure-cursor-agent-cli-integration-api-limits-authentication/177579)* (2026-11-07 to 2026-11-10), answers by users
+18. Grok Build, [privacy and data governance](https://docs.grok.com/build/agents-window/enterprise/privacy-and-data-governance)*
+19. OpenCode, [terms of service](https://github.com/anomalyco/opencode/blob/7496c04bae0d8e149d79a039e303d25e59eda54a/services/site/src/lib/legal/terms-of-service.ts), effective 2026-11-25
+20. Grok Build, [changelog](https://grok.com/product/build/changelog)* (2.0.5 of 2026-11-30, 2.0.9 of 2026-12-03)

@@ -172,7 +172,8 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings,
   const providerOptions = [...new Set([...data.models.filter(model => model.available && model.id !== 'auto').map(model => model.id), settings.models.defaultProvider, ...Object.values(settings.models.taskOverrides).filter(Boolean)])]
     .map(id => ({ value: id, label: data.models.find(model => model.id === id)?.name ?? id }))
   // Models on this computer cost nothing. One that has a limit is shown wherever it is, so that it can be taken away.
-  const limited = [...new Set([...data.models.filter(model => model.available && model.kind === 'cli').map(model => model.id), ...Object.keys(settings.models.tokenLimits)])]
+  const forAuto = [...settings.models.providerPriority, ...Object.values(settings.models.taskOverrides)]
+  const limited = [...new Set([...data.models.filter(model => model.available && model.kind === 'cli' && (!model.id.includes('/') || forAuto.includes(model.id))).map(model => model.id), ...Object.keys(settings.models.tokenLimits)])]
     .map(id => ({ value: id, label: data.models.find(model => model.id === id)?.name ?? id }))
   const overrides: [TaskCategory, MessageKey][] = [['chat', 'Chat'], ['coding', 'Coding'], ['analysis', 'Analysis'], ['quick_lookup', 'Quick Lookup'], ['local_private', 'Local & Private']]
   const pane = () => {
@@ -230,18 +231,19 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings,
           {field('models','openaiAuthMode','OpenAI / GPT auth mode',options([['codex-cli','Codex CLI (Default)'],['chatgpt-oauth','ChatGPT Login']]))}
         </Group>
         <Group title={t('Detected CLI providers')} hint={t('Installed does not mean signed in. Each CLI manages its own authentication.')}>
-          {data.models.filter(model => model.kind === 'cli').map(model => <Row key={model.id} label={model.name} hint={model.available ? undefined : said(model.note, NOTE_TEXTS, locale)}>{model.available ? <SignIn model={model.id}/> : <StatusPill>{t('Unavailable')}</StatusPill>}</Row>)}
+          {data.models.filter(model => model.kind === 'cli').map(model => <Row key={model.id} label={model.name} hint={model.available && !model.id.includes('/') ? undefined : said(model.note, NOTE_TEXTS, locale)}>{model.available ? !model.id.includes('/') && <SignIn model={model.id}/> : <StatusPill>{t('Unavailable')}</StatusPill>}</Row>)}
         </Group>
         <Group title={t('Models and budget')}>
           {field('models','defaultProvider','Default provider',providerOptions)}
           {field('models','reasoningEffort','Reasoning effort',options([['auto','Set by the provider'],['low','Low'],['medium','Medium'],['high','High']]))}
           {field('models','monthlyBudgetUsd','Monthly budget (USD)',undefined,'0 means no budget cap. Only the cost that a provider reports counts.')}
           {field('models','autoFallbackOnRateLimit','Auto-fallback on rate limit')}
-          <div className="settings-list"><h4>{t('Provider priority')}</h4><p className="muted">{t('Highest priority first.')}</p><ol className="provider-priority">
+          <div className="settings-list"><h4>{t('Provider priority')}</h4><p className="muted">{t('Highest priority first.')} {t('Auto asks only what is on this list or chosen for a task below.')}</p><ol className="provider-priority">
             {settings.models.providerPriority.map((provider, index, order) => <li key={provider}><span>{index+1}. {providerOptions.find(option=>option.value===provider)?.label ?? data.models.find(model=>model.id===provider)?.name ?? provider}</span>{([-1, 1] as const).map(direction => <button key={direction} type="button" className="icon" disabled={index+direction < 0 || index+direction >= order.length} aria-label={t(direction === -1 ? 'Move {item} up' : 'Move {item} down', {item:provider})} onClick={() => {
               const next = [...order]; [next[index], next[index+direction]] = [next[index+direction], next[index]]; change('models','providerPriority',next)
-            }}>{direction === -1 ? <ArrowUp/> : <ArrowDown/>}</button>)}</li>)}
-          </ol></div>
+            }}>{direction === -1 ? <ArrowUp/> : <ArrowDown/>}</button>)}<button type="button" className="icon" aria-label={t('Remove {item}', {item:provider})} onClick={() => change('models','providerPriority',order.filter(id => id !== provider))}><X/></button></li>)}
+          </ol>{data.models.filter(model => model.kind === 'cli' && model.available && !settings.models.providerPriority.includes(model.id)).map(model => <Row key={model.id} label={model.name} hint={said(model.note, NOTE_TEXTS, locale)}>
+            <button type="button" className="btn" aria-label={t('Let Auto ask {model}',{model:model.name})} onClick={() => change('models','providerPriority',[...settings.models.providerPriority, model.id])}>{t('Let Auto ask it')}</button></Row>)}</div>
         </Group>
         <Group title={t('Warnings before a limit')} hint={t('Once for each window, when a program reports with an answer that this much of its limit is used. Codex does not report that.')}>
           {field('models','limitWarnings','Warn me before a limit')}{field('models','limitWarningPct','Warn at (%)')}

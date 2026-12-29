@@ -190,7 +190,7 @@ describe("detectAvailableModels", () => {
     for (const command of ["claude", "codex", "grok", "ollama"]) install(command);
     expect(await available()).toEqual(["solum-local", "claude", "codex"]);
     const notes = Object.fromEntries((await detectAvailableModels()).map((model) => [model.id, model.note]));
-    expect(notes).toMatchObject({ grok: expect.stringContaining("cannot use it yet"), ollama: expect.stringContaining("not running") });
+    expect(notes).toMatchObject({ grok: expect.stringContaining("names a file with @"), ollama: expect.stringContaining("not running") });
     expect(existsSync(join(dir, "call.json"))).toBe(false);
   });
 

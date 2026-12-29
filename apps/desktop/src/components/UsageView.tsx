@@ -54,7 +54,8 @@ function LimitWindow({ limit, name }: { limit: ModelLimit; name: string }) {
 
 function ProviderLimits({ limits, models, showBadges }: { limits: ModelLimit[]; models: Bootstrap['models']; showBadges: boolean }) {
   const { t } = useI18n()
-  const ids = [...new Set([...models.filter(model => model.kind === 'cli' && model.available).map(model => model.id), ...limits.map(limit => limit.model)])]
+  // The free models of a program report a limit only once it is reached.
+  const ids = [...new Set([...models.filter(model => model.id === model.command && model.kind === 'cli' && model.available).map(model => model.id), ...limits.map(limit => limit.model)])]
   if (!ids.length) return null
   return <section aria-labelledby="provider-limits"><h3 className="usage-section-title" id="provider-limits">{t('Limits of your subscriptions')}</h3>
     <ul className="provider-quota-grid" aria-labelledby="provider-limits">{ids.map(id => {
