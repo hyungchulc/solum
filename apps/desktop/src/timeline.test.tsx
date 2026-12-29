@@ -180,6 +180,16 @@ describe('Timeline', () => {
     await waitFor(() => expect(strip().getAttribute('aria-valuemax')).toBe('399'))
   })
 
+  it('scrubs the native explorer surface but leaves its transcript, controls and zoom alone', async () => {
+    render(<WorkspaceApi value={{timeline,timelineLines,picture} as unknown as Api}><Timeline shortcut="CommandOrControl+Shift+Space" close={close} nativeOverlay/></WorkspaceApi>)
+    await waitFor(()=>expect(title()).toBe('Window 499'))
+    const stage=document.querySelector('.timeline-stage')!
+    fireEvent.wheel(stage,{deltaY:-136});expect(title()).toBe('Window 498')
+    fireEvent.wheel(screen.getByRole('region',{name:'What was said'}),{deltaY:-136});expect(title()).toBe('Window 498')
+    fireEvent.wheel(screen.getByRole('button',{name:'Newest'}),{deltaY:-136});expect(title()).toBe('Window 498')
+    fireEvent.wheel(stage,{deltaY:-136,ctrlKey:true});expect(title()).toBe('Window 498')
+  })
+
   it('is empty without captures', async () => {
     all = []; await show()
     expect(screen.getByRole('heading', { name: 'Nothing is captured yet' })).toBeTruthy()

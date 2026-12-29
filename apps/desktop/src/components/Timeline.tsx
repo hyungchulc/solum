@@ -95,7 +95,7 @@ function Said({ frame }: { frame: TimelineFrame }) {
 }
 
 /** Everything that was captured, over the whole window. It is loaded in parts, and only while this is open. */
-export function Timeline({ shortcut, close, openRecord, localShortcut=false }: { shortcut: string; close: () => void; openRecord?: (id: string) => void; localShortcut?: boolean }) {
+export function Timeline({ shortcut, close, openRecord, localShortcut=false, nativeOverlay=false }: { shortcut: string; close: () => void; openRecord?: (id: string) => void; localShortcut?: boolean; nativeOverlay?:boolean }) {
   const { t, locale } = useI18n()
   const api = useApi()
   const [thumbnail] = useState(() => createThumbnails(api))
@@ -192,8 +192,15 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false }: {
 
   useEffect(() => {
     const element = strip.current!
+    const surface=nativeOverlay?dialog.current!:element
     let wait: ReturnType<typeof setTimeout>
     const wheel = (event: WheelEvent) => {
+      // Reprise's local MemoryTimelineScrollInput covers the explorer except
+      // independently scrollable/interactive regions. Never intercept zoom.
+      const target=event.target
+      if(event.ctrlKey||event.metaKey)return
+      if(nativeOverlay && target instanceof Element && !element.contains(target)
+        && target.closest('.timeline-tools,.timeline-said,.timeline-screen .timeline-text,[role="alert"],button,input,textarea,select,[contenteditable]'))return
       event.preventDefault()
       const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY
       setMoving(true)
@@ -202,9 +209,9 @@ export function Timeline({ shortcut, close, openRecord, localShortcut=false }: {
       wait = setTimeout(settle, 160)
     }
     // React would add one that cannot keep the page from scrolling.
-    element.addEventListener('wheel', wheel, { passive: false })
-    return () => { clearTimeout(wait); element.removeEventListener('wheel', wheel) }
-  }, [])
+    surface.addEventListener('wheel', wheel, { passive: false })
+    return () => { clearTimeout(wait); surface.removeEventListener('wheel', wheel) }
+  }, [nativeOverlay])
 
   const items = useMemo(() => place ? stripAround(place.history.frames, place.index, place.shift, width / 2, SIZES) : [], [place, width])
   const onPointerDown = (event: PointerEvent) => {

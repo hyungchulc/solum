@@ -45,7 +45,7 @@ export function NativeTimelineWindow(){
   const inset=timelineInsets()
   const style={'--timeline-top':inset.top+'px','--timeline-right':inset.right+'px','--timeline-bottom':inset.bottom+'px','--timeline-left':inset.left+'px'} as CSSProperties
   return <main className="native-timeline-window" style={style}>
-    {!closing&&context?<WorkspaceApi value={apiOf(context.workspaceKey)}><Timeline key={context.workspaceKey} shortcut={context.shortcut} close={close} localShortcut={new URLSearchParams(location.search).get('global')!=='1'}/></WorkspaceApi>:
+    {!closing&&context?<WorkspaceApi value={apiOf(context.workspaceKey)}><Timeline key={context.workspaceKey} shortcut={context.shortcut} close={close} nativeOverlay localShortcut={new URLSearchParams(location.search).get('global')!=='1'}/></WorkspaceApi>:
       <div className="card space-y-3"><p role={error?'alert':'status'}>{error||t('Loading the timeline…')}</p>{!closing&&<button className="btn" onClick={()=>retry(n=>n+1)}>{t('Retry')}</button>}<button className="btn" onClick={close}>{t('Close')}</button></div>}
   </main>
 }
