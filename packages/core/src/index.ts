@@ -63,6 +63,8 @@ export * from "./memory/forestAgent.js";
 export { ForestPasses, type PageChange, type PassOffer, type PassSettings } from "./memory/forestPasses.js";
 export type { ForestPass } from "./memory/forestTools.js";
 export * from "./memory/memoryHub.js";
+export { Team, type Access, type Caller, type CheckSource, type EntryId, type EntryKind, type SourceSystem, type TeamLogEntry, type TeamOptions, type Who } from "./team/team.js";
+export type { Asking, TeamAnswer, TeamHit, TeamPrompt, TeamSource, TeamText } from "./team/asking.js";
 export { isDay } from "./memory/newest.js";
 export * from "./activity/liveActivity.js";
 export * from "./scheduler/scheduler.js";
