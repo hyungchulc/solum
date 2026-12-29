@@ -4,6 +4,7 @@ import { basename, isAbsolute, join, posix } from "node:path";
 import { decoded, mapLinks, withoutCode, type WrittenLink } from "../memory/links.js";
 import { told } from "../texts.js";
 import type { OneDbRecord, RecordStatus, RecordType } from "../types.js";
+import { decodeBundleBase64 } from "./base64.js";
 import { finder, leadsOut } from "./names.js";
 import { splitFront, type Front } from "./yaml.js";
 import { leadsAway, readZip, safeRelativePath, tooMuch, TRANSFER_LIMITS, TransferError, UnsafePathError, type BundleFile } from "./zip.js";
@@ -160,7 +161,8 @@ async function filesOf(source: ImportSource): Promise<{ files: FoundFile[]; left
   for (const { path, contentBase64 } of source.files ?? []) {
     room(Math.floor(contentBase64.length * 3 / 4));
     try {
-      chosen.push({ path: safeRelativePath(path), bytes: Buffer.from(contentBase64, "base64") });
+      const safe = safeRelativePath(path);
+      chosen.push({ path: safe, bytes: decodeBundleBase64(contentBase64, path) });
     } catch (error) {
       if (!(error instanceof UnsafePathError)) throw error;
       leftOut.push({ path, reason: leadsAway(path) ? "outside" : "name" });

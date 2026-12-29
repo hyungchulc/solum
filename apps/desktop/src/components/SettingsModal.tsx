@@ -220,7 +220,12 @@ export function SettingsModal({ data, nativeCaptureStatus='inactive', nativeCapt
         <Group title={t('Layout')} hint={t('Saved for the next workspace launch.')}>
           {field('appearance','sidebarDefaultOpen','Open sidebar by default')}{field('appearance','inspectorDefaultOpen','Open inspector by default')}
         </Group>
-        <Group title={t('Preferences')}>{field('appearance','reducedMotion','Reduce motion')}{field('appearance','highContrast','Increase contrast')}</Group>
+        <Group title={t('Preferences')}>
+          <Row label={t('Reduce motion')} hint={t('System follows the Reduce Motion setting of this computer. On always leaves animations out, and Off keeps them.')}>
+            <SegmentedControl label={t('Reduce motion')} value={settings.appearance.reducedMotion} options={options([['system','System'],['on','On'],['off','Off']])} onChange={value => change('appearance','reducedMotion', value as SolumSettings['appearance']['reducedMotion'])}/>
+          </Row>
+          {field('appearance','highContrast','Increase contrast')}
+        </Group>
       </>
       case 'models': return <>
         <div className="settings-notice"><Cpu/><div><h3>{t('CLI-First Execution Policy')}</h3><p>{t('Models use their official installed CLI and its existing login. Solum never reads CLI tokens or uses them to call provider APIs. Only OpenAI / GPT offers the ChatGPT login preference.')}</p></div></div>
