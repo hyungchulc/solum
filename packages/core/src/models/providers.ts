@@ -3,7 +3,7 @@ import { access, constants, mkdtemp, rm, stat, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import type { ModelProviderInfo } from "../types.js";
-import { reasonOf, told } from "../texts.js";
+import { reasonOf, told, type SolumText } from "../texts.js";
 import type { SentPlace } from "./sentLog.js";
 
 export interface ModelRequest {
@@ -28,14 +28,39 @@ export interface ModelAnswer {
 export class ModelError extends Error {
   /** It is certain that nobody got the request: the program never started, or nobody took the connection. */
   unsent?: true;
+  /** The service itself said this, so it was reached. */
+  answered?: true;
 
-  constructor(message: string, readonly kind: "failed" | "limit" | "timeout" | "stopped" = "failed") {
+  /** "offline" means that the service was not reached. Why, such as whether this computer has a connection at all, is not known. */
+  constructor(message: string, readonly kind: "failed" | "limit" | "timeout" | "stopped" | "offline" = "failed") {
     super(message);
   }
 }
 
 /** Commands report a used-up limit only in words. */
 const LIMIT_REPORT = /\b(rate|usage|session|weekly|daily|monthly|5-hour|spend(ing)?) limit|limit reached|hit your [\w -]*limit|quota|too many requests|\b429\b/i;
+
+/**
+ * What commands write when nobody took their connection. One that broke off later is not among it, because the service may have the
+ * request by then, and neither is a vague "network error".
+ */
+const NOT_REACHED = new RegExp([
+  "\\b(ENOTFOUND|EAI_AGAIN|EAI_NONAME|ECONNREFUSED|ENETUNREACH|ENETDOWN|EHOSTUNREACH|EHOSTDOWN|UND_ERR_CONNECT_TIMEOUT|connect ETIMEDOUT)\\b", "getaddrinfo",
+  "could(n['’]t| not) resolve host", "failed to lookup address", "no such host", "nodename nor servname", "failure in name resolution",
+  "(network is|network) (unreachable|down|unavailable)", "no route to host", "connection refused", "error sending request for url", "unable to connect to API",
+  "(^|API Error:? \\(?)connection error\\b", "\\bno (internet|network) connection\\b", "\\bcheck your (internet|network)\\b", "\\b(you are|you['’]re|you (appear|seem) to be|(computer|device) is) offline\\b",
+].join("|"), "i");
+/** What only the service can have said, what is wrong with the sign-in, or a connection that was there. That is the reason then, whatever stands next to it. */
+const REACHED = /\b(ECONNRESET|EPIPE)\b|socket hang up|\b(status|error|code|HTTP(\/[\d.]+)?)[\s:(]*[45]\d\d\b|\b(log|sign|signed|logged)[ -]?in\b|unauthori[sz]ed|forbidden|authenticat|credential|api key|expired|certificate/i;
+/** Something that should run on this computer does not, such as a proxy. A connection to the world would not help. */
+const HERE_REFUSED = /(127(\.\d+){3}|localhost|\[?::1\]?)[^\n]{0,80}refused|ECONNREFUSED[^\n]{0,20}(127(\.\d+){3}|localhost|::1)/i;
+
+/** By the words of a command, because it gives no other sign. In doubt, it is an ordinary failure. */
+export function saysNotReached(words: string): boolean {
+  // An address can have any word in it.
+  const said = words.replace(/https?:\/\/(?!127\.|localhost|\[::1\])[^\s"')]+/g, "");
+  return NOT_REACHED.test(said) && !REACHED.test(said) && !LIMIT_REPORT.test(said) && !HERE_REFUSED.test(said);
+}
 
 interface CliProvider {
   name: string;
@@ -104,7 +129,7 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
       const result = parseJson(stdout) ?? eventsOf(stdout).findLast(({ type }) => type === "result");
       if (typeof result?.result !== "string") return null;
       // Failures such as a missing sign-in or a rate limit arrive as the result text.
-      if (result.is_error) throw new ModelError(result.result);
+      if (result.is_error) throw Object.assign(new ModelError(result.result), typeof result.api_error_status === "number" && { answered: true });
       const usage = result.usage;
       return {
         text: result.result,
@@ -262,6 +287,8 @@ const NO_CONNECTION = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTU
 
 const wasUnsent = (error: unknown) => (error as { unsent?: true }).unsent === true || NO_CONNECTION.has((error as { cause?: { code?: string } }).cause?.code ?? "");
 
+const notReached = (name: string, reason: string | SolumText) => told(ModelError, "Solum could not reach the service of {name}. {reason}", { name, reason }, "offline");
+
 export const cannotSearch = () => told(ModelError, "This model cannot search the web here. Choose Claude or Codex, or switch the search off.");
 
 const OLLAMA_PREFIX = "ollama/";
@@ -299,8 +326,11 @@ export async function askModel(
     if (timeout.aborted) throw told(ModelError, "{name} did not answer within {seconds} seconds.", { name, seconds: Math.round(timeoutMs / 1000) }, "timeout");
     if (signal?.aborted) throw told(ModelError, "{name} was stopped.", { name }, "stopped");
     if (error instanceof ModelError) {
+      if (!error.answered && saysNotReached(error.message)) throw notReached(name, reasonOf(error));
       throw told(ModelError, "{name}: {reason}", { name, reason: reasonOf(error) }, LIMIT_REPORT.test(error.message) ? "limit" : "failed");
     }
+    const code = (error as { cause?: { code?: string } }).cause?.code ?? "";
+    if (!cli && NO_CONNECTION.has(code) && ollamaElsewhere()) throw Object.assign(notReached(name, `${ollamaUrl("/").hostname}: ${code}`), { unsent: true });
     const failure = cli ? told(ModelError, "{name} could not start: {reason}", { name, reason: (error as Error).message }) : told(ModelError, "Ollama is not running. Open it and try again.");
     if (wasUnsent(error)) failure.unsent = true;
     throw failure;

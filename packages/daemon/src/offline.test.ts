@@ -1,0 +1,244 @@
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import http from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createBackup, prepareRestore, startChatQueue } from "@solum/core";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+
+let dir: string, ctx: SolumContext, server: http.Server, ollama: http.Server, local: { name: string; remote_host?: string; says?: string }[], asked: string[];
+
+async function start() {
+  ctx = await createSolumContext({ workspaceDir: join(dir, "workspace"), port: 0, finishRestore: true });
+  // This computer may have no network where the tests run.
+  Object.assign(ctx.chatQueue, { network: () => "10.0.0.2" });
+  server = createSolumServer(ctx);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+}
+async function stop() {
+  server.closeAllConnections();
+  await new Promise((resolve) => server.close(resolve));
+  ctx.db.close();
+}
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), "solum-offline-"));
+  local = []; asked = [];
+  ollama = http.createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    if (req.url === "/api/tags") { res.end(JSON.stringify({ models: local })); return; }
+    const { model } = JSON.parse(body), { says } = local.find(({ name }) => name === model)!;
+    asked.push(model);
+    if (says) res.end(JSON.stringify({ message: { content: says } })); else res.writeHead(400).end(JSON.stringify({ error: "does not support chat" }));
+  });
+  await new Promise<void>((resolve) => ollama.listen(0, "127.0.0.1", resolve));
+  vi.stubEnv("PATH", dir);
+  vi.stubEnv("OLLAMA_HOST", `127.0.0.1:${(ollama.address() as { port: number }).port}`);
+  // Each says what stands in "connection", or answers, and writes down what it was asked.
+  for (const command of ["claude", "codex"]) program(command, `
+    const fs = require("node:fs"), input = fs.readFileSync(0, "utf8"), problem = fs.readFileSync(${JSON.stringify(join(dir, "connection"))}, "utf8");
+    fs.appendFileSync(${JSON.stringify(join(dir, "tried"))}, "x");
+    if (!problem) fs.appendFileSync(${JSON.stringify(join(dir, "got"))}, JSON.stringify(input.split("\\n").findLast((line) => line && !line.startsWith("["))) + "\\n");
+    console.log(${command === "claude" ? "JSON.stringify({ type: 'result', is_error: !!problem, result: problem || 'Answer' })"
+      : "problem ? JSON.stringify({ type: 'turn.failed', error: { message: problem } }) : [{ type: 'item.completed', item: { type: 'agent_message', text: 'Answer' } }, { type: 'turn.completed' }].map((e) => JSON.stringify(e)).join('\\n')"});`);
+  program("ollama", "");
+  connection("off");
+  await start();
+});
+afterEach(async () => {
+  await stop();
+  ollama.closeAllConnections(); ollama.close();
+  vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true });
+});
+
+function program(name: string, script: string) {
+  writeFileSync(join(dir, name), `#!${process.execPath}\n${script}`);
+  chmodSync(join(dir, name), 0o755);
+}
+const connection = (now: "on" | "off" | string) => writeFileSync(join(dir, "connection"), now === "on" ? "" : now === "off" ? "API Error: Unable to connect to API (ENOTFOUND)" : now);
+const got = () => (existsSync(join(dir, "got")) ? readFileSync(join(dir, "got"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as string) : []);
+const tried = () => (existsSync(join(dir, "tried")) ? readFileSync(join(dir, "tried"), "utf8").length : 0);
+
+async function call(method: string, route: string, body?: unknown, headers: Record<string, string> = {}) {
+  const response = await fetch(`http://127.0.0.1:${ctx.port}${route}`, { method, headers: { "Content-Type": "application/json", ...headers }, body: body === undefined ? undefined : JSON.stringify(body) });
+  return { status: response.status, data: await response.json() };
+}
+const say = (message: string, extra: object = {}) => call("POST", "/api/chat", { message, modelId: "claude", ...extra });
+const choose = (whenOffline: string, more: object = {}) => call("PATCH", "/api/settings", { models: { whenOffline, ...more } });
+const read = async (id: string) => (await call("GET", `/api/conversations/${id}`)).data;
+const queueOf = async (id: string) => (await read(id)).queue.map(({ message, state, reason }: Record<string, any>) => [message, state, ...(reason ? [reason.key ?? reason] : [])]);
+const run = () => { ctx.chatQueue.hint(); return ctx.chatQueue.run(new AbortController().signal); };
+const REACH = "Solum could not reach the service of Claude. API Error: Unable to connect to API (ENOTFOUND)";
+
+it("only says so at first, and never takes another failure for a missing connection", async () => {
+  local = [{ name: "small", says: "Here" }];
+  const { status, data } = await say("Hi");
+  expect([status, data.error, data.text.key]).toEqual([502, REACH, "Solum could not reach the service of {name}. {reason}"]);
+  for (const choice of ["wait", "local"]) {
+    await choose(choice);
+    for (const problem of ["Invalid API key · Please run /login", "You've hit your usage limit", "API Error: 400 too long", "API Error: 529 overloaded"]) {
+      connection(problem);
+      expect(await say("Hi")).toMatchObject({ status: 502, data: { error: "Claude: " + problem } });
+    }
+  }
+  expect([asked, (await call("GET", "/api/conversations")).data.conversations]).toEqual([[], []]);
+  expect((await choose("maybe")).status).toBe(400);
+});
+
+it("lets messages wait in their order, also over a restart, and sends each once when the service answers", async () => {
+  await choose("wait");
+  const { data: { queued, conversation: { id }, reply } } = await say("One");
+  expect([queued, reply]).toEqual([{ id: expect.any(Number), message: "One", chosen: "claude", modelId: "claude", web: false, files: [], state: "waiting", createdAt: expect.any(String) }, undefined]);
+  // It goes behind the first without a try of its own.
+  expect([(await say("Two", { conversationId: id })).data.queued.message, tried()]).toEqual(["Two", 1]);
+  expect((await call("GET", "/api/conversations")).data.conversations).toMatchObject([{ id, title: "One", unsent: true }]);
+  await run();
+  expect([await queueOf(id), tried()]).toEqual([[["One", "waiting"], ["Two", "waiting"]], 2]);
+
+  await stop(); await start();
+  await run();
+  expect([await queueOf(id), got()]).toEqual([[["One", "waiting"], ["Two", "waiting"]], []]);
+  connection("on");
+  // The third comes when the connection is back already. The timer of solumd sends all of them.
+  await say("Three", { conversationId: id });
+  await call("POST", "/api/online");
+  const end = startChatQueue(ctx.chatQueue, { intervalMs: 20 });
+  await vi.waitFor(async () => expect(await queueOf(id)).toEqual([]), 10_000);
+  await end();
+  expect(got()).toEqual(["One", "Two", "Three"]);
+  const { turns, conversation } = await read(id);
+  expect(turns.map(({ message, reply: said, routing }: Record<string, any>) => [message, said, routing.reason])).toEqual(["One", "Two", "Three"].map((message) =>
+    [message, "Answer", "Chosen by you. It waited until the service could be reached, as you chose in Settings."]));
+  expect(conversation).toMatchObject({ modelId: "claude", onDevice: false });
+  await run();
+  expect(got()).toHaveLength(3);
+});
+
+it("sends nothing that the user took back, kept here or switched off, and gives back what was written", async () => {
+  await choose("wait");
+  const { data: { attachment } } = await call("POST", "/api/upload", { name: "a.txt", mimeType: "text/plain", contentBase64: Buffer.from("notes").toString("base64") });
+  const first = (await say("Mine", { attachmentIds: [attachment.id] })).data;
+  expect((await call("DELETE", `/api/chat/queue/${first.queued.id}`)).data).toMatchObject({ message: "Mine", files: [{ id: attachment.id, kind: "file" }], late: false, conversation: null });
+  expect([(await call("DELETE", `/api/chat/queue/${first.queued.id}`)).status, (await call("GET", `/api/conversations/${first.conversation.id}`)).status]).toEqual([404, 404]);
+
+  const kept = (await say("Kept")).data.conversation.id;
+  expect((await call("POST", `/api/conversations/${kept}/hold`)).data.queue).toMatchObject([{ message: "Kept", state: "held" }]);
+  // An answer from here in the same chat does the same.
+  local = [{ name: "small", says: "Here" }];
+  const here = (await say("Out")).data.conversation.id;
+  expect((await say("In", { conversationId: here, modelId: "ollama/small", onDevice: true })).data.reply).toBe("Here");
+  expect(await queueOf(here)).toEqual([["Out", "held", "This chat went on with another model or only on this computer, so Solum does not send this by itself."]]);
+  // What is written after a held one goes its own way.
+  connection("on"); expect((await say("On", { conversationId: here })).data.reply).toBe("Answer"); connection("off");
+
+  const off = (await say("Off")).data.conversation.id;
+  await choose("tell");
+  expect((await queueOf(off))[0].slice(0, 2)).toEqual(["Off", "held"]);
+  await choose("wait");
+  const deleted = (await say("Deleted", { attachmentIds: [attachment.id] })).data.conversation.id;
+  await call("DELETE", `/api/conversations/${deleted}`);
+  expect(ctx.db.listAttachments()).toEqual([]);
+  connection("on");
+  await run();
+  expect(got()).toEqual(["On"]);
+});
+
+it("looks at everything again when it goes out, and at the default model first", async () => {
+  await choose("wait", { defaultProvider: "claude" });
+  const id = (await say("Default", { modelId: undefined })).data.conversation.id;
+  // Solum Local would answer this without a word to anybody.
+  await choose("wait", { defaultProvider: "solum-local" });
+  const { data: { attachment } } = await call("POST", "/api/upload", { name: "a.txt", mimeType: "text/plain", contentBase64: Buffer.from("notes").toString("base64") });
+  const file = (await say("File", { attachmentIds: [attachment.id] })).data.conversation.id;
+  rmSync(join(dir, "workspace", attachment.relativePath));
+  connection("on");
+  await run();
+  // The choice was made anew with the default, so that is the reason here.
+  expect((await queueOf(id))[0].slice(0, 2)).toEqual(["Default", "held"]);
+  expect(await queueOf(file)).toEqual([["File", "held", "A file of this message cannot be read any more, so Solum did not send it."]]);
+  connection("off");
+  const later = (await say("Default", { modelId: undefined, conversationId: id })).data;
+  expect(later.modelUsed).toBe("solum-local");
+  await choose("wait", { defaultProvider: "claude" });
+  const again = (await say("Next", { modelId: undefined })).data.conversation.id;
+  await call("PATCH", "/api/settings", { models: { defaultProvider: "solum-local" } });
+  // A service that says something else than before.
+  const words = (await say("Words")).data.conversation.id;
+  connection("API Error: 401 Unauthorized");
+  await run();
+  expect(await queueOf(again)).toEqual([["Next", "held", "Another model would get this now than the one that you wrote it for, so Solum does not send it by itself."]]);
+  expect(await queueOf(words)).toEqual([["Words", "held", "{name}: {reason}"]]);
+  expect((await say("My OTP", {})).data.error).toBe("Claude: API Error: 401 Unauthorized");
+  connection("off");
+  expect((await say("My OTP", {})).data.error).toBe(REACH + " It does not wait for a connection, because it has words that you exclude.");
+  expect(got()).toEqual([]);
+});
+
+it("sends nothing by itself after a backup was restored", async () => {
+  await choose("wait");
+  const id = (await say("Before")).data.conversation.id;
+  const { name } = await createBackup(ctx.db, join(dir, "backups"));
+  await prepareRestore(ctx.db, join(dir, "backups"), name);
+  await stop(); await start();
+  connection("on");
+  await run();
+  expect([await queueOf(id), got()]).toEqual([[["Before", "held", "The setting for messages without a connection has changed since, or a backup was restored. Solum does not send this by itself."]], []]);
+});
+
+it("lets a model on this computer answer when the user wants that, and says which one and why", async () => {
+  await choose("local", { providerPriority: ["codex", "claude", "ollama"] });
+  local = [{ name: "far", remote_host: "https://ollama.com", says: "Elsewhere" }];
+  expect((await say("Hi")).data.error).toBe(REACH + " There is no model on this computer that could answer instead.");
+  local.unshift({ name: "embed" });
+  expect((await say("Hi")).data.error).toBe(REACH + " No model on this computer could answer instead. ollama/embed: Ollama: does not support chat");
+  local.push({ name: "small", says: "Here" });
+  const { data } = await say("Hi");
+  expect(data).toMatchObject({ reply: "Here", modelUsed: "ollama/small", routing: { reason: "Solum could not reach the service, so a model on this computer answered, as you chose in Settings.", skipped: [{ model: "claude", reason: REACH }] } });
+  // The chat goes on with the model that the user picked.
+  expect(await read(data.conversation.id)).toMatchObject({ conversation: { modelId: "claude", onDevice: false }, turns: [{ modelUsed: "ollama/small", onDevice: false }], queue: [] });
+  expect((await say("Look", { web: "claude" })).data.routing.reason).toContain("without the web and without your tools");
+  await choose("local", { taskOverrides: { local_private: "ollama/small" } });
+  asked = [];
+  await say("Hi");
+  expect(asked).toEqual(["small"]);
+  // Auto has its own list. All that it may ask is out of reach.
+  await choose("local", { providerPriority: ["codex", "claude"] });
+  expect((await say("Hi", { modelId: "auto" })).data).toMatchObject({ modelUsed: "ollama/small", routing: { skipped: [{ model: "auto" }] } });
+  await choose("wait");
+  expect((await say("Hi", { modelId: "auto" })).data.queued).toMatchObject({ chosen: "auto", state: "waiting" });
+  expect(asked).not.toContain("far");
+});
+
+it("does not let a message with tools wait, because the user has to be there", async () => {
+  await choose("wait");
+  writeFileSync(join(dir, "server.mjs"), `
+    import readline from "node:readline";
+    for await (const line of readline.createInterface({ input: process.stdin })) {
+      const { id, method } = JSON.parse(line), say = (result) => console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
+      if (method === "initialize") say({ protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "t", version: "1" } });
+      if (method === "tools/list") say({ tools: [{ name: "find", inputSchema: { type: "object" }, annotations: { readOnlyHint: true } }] });
+    }`);
+  const asks = { "X-Solum-Request": "1" };
+  const { data: { server: { id, tools: [find] } } } = await call("POST", "/api/mcp/servers", { name: "Files", command: `"${process.execPath}" "${join(dir, "server.mjs")}"` }, asks);
+  await call("PATCH", `/api/mcp/servers/${id}`, { tool: "find", digest: find.digest, mode: "ask" });
+  const extra = async () => ({ tools: "claude", toolsGrant: (await call("GET", "/api/mcp/servers")).data.grants.chat });
+  expect((await say("Find it", await extra())).data.error).toBe(REACH + " It does not wait for a connection, because you decide about the calls of your tools while they are made.");
+  const waits = (await say("First")).data.conversation.id;
+  expect((await say("Find it", { ...await extra(), conversationId: waits })).status).toBe(409);
+  await choose("local");
+  local = [{ name: "small", says: "Here" }];
+  expect((await say("Find it", await extra())).data).toMatchObject({ reply: "Here", routing: { reason: expect.stringContaining("without your tools") } });
+});
+
+it("searches the web once at most for a message that waited", async () => {
+  await choose("wait");
+  const id = (await say("Look it up", { web: "claude" })).data.conversation.id;
+  // The search works, and then the connection is gone.
+  program("claude", `
+    const fs = require("node:fs"), input = fs.readFileSync(0, "utf8"), search = input.startsWith("Look up"), log = ${JSON.stringify(join(dir, "got"))};
+    fs.appendFileSync(log, JSON.stringify(search ? "search" : "answer") + "\\n");
+    console.log(JSON.stringify({ type: "result", is_error: !search, result: search ? '{"answer":"","pages":[]}' : "Unable to connect to API (ENOTFOUND)" }));`);
+  await run(); await run();
+  expect(got()).toEqual(["search", "answer"]);
+  expect((await queueOf(id))[0].slice(0, 2)).toEqual(["Look it up", "held"]);
+});

@@ -7,6 +7,9 @@
 /** Why a model was asked: `routing.reason`, and `reason` in the usage log. */
 export const PICK_TEXTS = [
   "Chosen by you.",
+  "Chosen by you. It waited until the service could be reached, as you chose in Settings.",
+  "Solum could not reach the service, so a model on this computer answered, as you chose in Settings.",
+  "Solum could not reach the service, so a model on this computer answered without the web and without your tools, as you chose in Settings.",
   "Your choice for messages that stay on this computer.",
   "Your choice for {task}.",
   "First available in your list for {task}.",
@@ -105,7 +108,22 @@ export const ERROR_TEXTS = [
   "This message may only go to a model on this computer. Choose one of those.",
   "No model in your Auto list could answer. {reasons}",
   "Auto has no models to ask. Add some in Settings.",
+  // models/chatQueue.ts, and offline.ts of solumd
+  "The setting for messages without a connection has changed since, or a backup was restored. Solum does not send this by itself.",
+  "This chat went on with another model or only on this computer, so Solum does not send this by itself.",
+  "Another model would get this now than the one that you wrote it for, so Solum does not send it by itself.",
+  "This goes out with words that you exclude, so Solum does not send it by itself.",
+  "An earlier message of this chat was not sent, so Solum did not send this one either.",
+  "This was stopped while it was on its way, so it may have arrived. Solum does not send it again by itself.",
+  "A file of this message cannot be read any more, so Solum did not send it.",
+  "This message does not wait any more.",
+  "{reason} It does not wait for a connection, because it has words that you exclude.",
+  "{reason} It does not wait for a connection, because you decide about the calls of your tools while they are made.",
+  "{reason} There is no model on this computer that could answer instead.",
+  "{reason} No model on this computer could answer instead. {reasons}",
+  "An earlier message of this chat still waits for a connection. This one cannot wait behind it, because it may use your tools or has words that you exclude. Take the earlier one back first.",
   // models/providers.ts
+  "Solum could not reach the service of {name}. {reason}",
   "The {command} command was not found on PATH.",
   "It returned no answer.",
   "It stopped with exit code {code}.",

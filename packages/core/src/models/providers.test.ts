@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { generateAssistantReply } from "./modelRouter.js";
-import { askModel, checkSignIn, embedOnDevice, detectAvailableModels } from "./providers.js";
+import { askModel, checkSignIn, embedOnDevice, detectAvailableModels, saysNotReached } from "./providers.js";
 
 let dir: string;
 
@@ -239,5 +239,39 @@ describe("generateAssistantReply", () => {
     expect(await generateAssistantReply({ ...input, message: "Build a dashboard", modelId: "claude" }))
       .toMatchObject({ modelUsed: "solum-local", generatedDashboard: { title: "Workspace overview" } });
     await expect(generateAssistantReply({ ...input, message: "Hi", modelId: "claude" }, (request) => askModel("claude", request))).rejects.toThrow("Claude:");
+  });
+});
+
+describe("a service that is not reached", () => {
+  it("is told from what else can go wrong, by the words of the command", () => {
+    for (const words of [
+      "API Error: Unable to connect to API (ENOTFOUND)", "API Error: Connection error.", "Connection error.", "request to https://api.anthropic.com/v1/login failed, reason: getaddrinfo EAI_AGAIN api.anthropic.com",
+      "stream disconnected before completion: error sending request for url (https://auth.openai.com/oauth/token)", "connect ECONNREFUSED 160.79.104.10:443", "curl: (6) Could not resolve host: api.openai.com",
+      "Post \"https://ollama.com/api/chat\": dial tcp: lookup ollama.com: no such host", "Network is unreachable (os error 51)", "You appear to be offline.", "No internet connection",
+    ]) expect(saysNotReached(words), words).toBe(true);
+    for (const words of [
+      "Invalid API key · Please run /login", "Not logged in. getaddrinfo ENOTFOUND api.anthropic.com", "API Error: 401 Unauthorized, ENOTFOUND", "unexpected status 503 Service Unavailable: connection refused by upstream",
+      "You've hit your usage limit. Network is unreachable", "API Error: 400 {\"message\":\"prompt is too long\"}", "stream disconnected before completion: stream closed before response.completed",
+      "Unable to connect to API (ECONNRESET)", "socket hang up", "network error", "The model gpt-9 is offline for maintenance", "connect ECONNREFUSED 127.0.0.1:8080", "proxyconnect tcp: dial tcp [::1]:3128: connect: connection refused",
+      "unable to connect to API: certificate has expired", "It returned no answer.", "",
+    ]) expect(saysNotReached(words), words).toBe(false);
+  });
+
+  it("is an error of its own, unless the service gave a status", async () => {
+    const failed = (extra: object) => print({ type: "result", is_error: true, result: "API Error: Unable to connect to API (ENOTFOUND)", ...extra });
+    install("claude", failed({}));
+    await expect(askModel("claude", request)).rejects.toMatchObject({ kind: "offline", message: "Solum could not reach the service of Claude. API Error: Unable to connect to API (ENOTFOUND)" });
+    install("claude", failed({ api_error_status: 400 }));
+    await expect(askModel("claude", request)).rejects.toMatchObject({ kind: "failed" });
+    install("codex", print({ type: "error", message: "Reconnecting... 5/5" }, { type: "turn.failed", error: { message: "stream disconnected before completion: error sending request for url (https://chatgpt.com/backend-api/codex/responses)" } }) + "process.exitCode = 1;");
+    await expect(askModel("codex", request)).rejects.toMatchObject({ kind: "offline" });
+    install("codex", 'console.error("Not logged in"); process.exitCode = 1;');
+    await expect(askModel("codex", request)).rejects.toMatchObject({ kind: "failed" });
+    // Ollama on this computer is no service, and on another one it is.
+    await expect(askModel("ollama/small", request)).rejects.toMatchObject({ kind: "failed" });
+    vi.stubGlobal("fetch", async () => { throw Object.assign(new TypeError("fetch failed"), { cause: { code: "ENOTFOUND" } }); });
+    vi.stubEnv("OLLAMA_HOST", "gpu.lan");
+    await expect(askModel("ollama/small", request)).rejects.toMatchObject({ kind: "offline", unsent: true, message: "Solum could not reach the service of Ollama. gpu.lan: ENOTFOUND" });
+    vi.unstubAllGlobals();
   });
 });

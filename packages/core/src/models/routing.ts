@@ -16,6 +16,8 @@ export interface ChatRequest extends Omit<AssistantRequest, "system" | "effort">
   onDevice?: boolean;
   /** For the log of what was sent. A message from a connected chat is one of a channel. */
   usedFor?: "chat" | "channel";
+  /** See RoutedCall. */
+  because?: string;
   /** What stands behind `contextSnippets` and `findings`, by name. */
   about?: SentPart[];
 }
@@ -50,6 +52,19 @@ export const resolveModels = (names: string[], models: ModelProviderInfo[]) => [
   const local = models.filter((model) => model.kind === "local" && model.command === name).map((model) => model.id);
   return local.length ? local : [name];
 }))];
+
+/** Of the models in Ollama that run on this computer, the ones that the user has named first. Not Solum Local, which only quotes notes. */
+export async function modelsHere(db: OneDb): Promise<string[]> {
+  const models = await detectAvailableModels(), { models: { taskOverrides, providerPriority }, memory: { embeddingModel } } = getSettings(db);
+  const here = models.filter(({ kind, available, model }) => kind === "local" && available && ![embeddingModel, `${embeddingModel}:latest`].includes(model ?? "")).map(({ id }) => id);
+  return [...new Set([...resolveModels([taskOverrides.local_private, ...providerPriority], models).filter((id) => here.includes(id)), ...here])];
+}
+
+/** Who gets a message for which the user picked this model, or none. */
+export function chosenNow(db: OneDb, picked?: string): string {
+  const { routingMode, defaultProvider } = getSettings(db).models;
+  return picked || (routingMode === "auto" ? AUTO_MODEL : defaultProvider);
+}
 
 /** The user's choice for the task and the user's list, as they are now. */
 function listed(db: OneDb, task: ModelTask, onDevice: boolean, models: ModelProviderInfo[]) {
@@ -106,6 +121,8 @@ export interface RoutedCall {
   task: ModelTask;
   /** How much text goes in, to estimate the usage of a model that reports none. */
   textLength: number;
+  /** Why this model is asked, when the user did not pick it for this moment. Auto has reasons of its own. */
+  because?: string;
   /** Without the rules of the user, because the request can search the web and its words may leave this computer. */
   bare?: boolean;
   /** With the standing rules and the user's settings for that model. Nothing for a model that takes none. */
@@ -115,7 +132,7 @@ export interface RoutedCall {
 /** Makes one call with the chosen model, or with Auto's pick, and records it. With Auto, a model that cannot answer is followed by the next. */
 export async function runRouted(
   db: OneDb,
-  { usedFor, about, modelId: wanted, onDevice, task, textLength, bare, run }: RoutedCall,
+  { usedFor, about, modelId: wanted, onDevice, task, textLength, because, bare, run }: RoutedCall,
   { now = () => new Date() }: { now?: () => Date } = {},
 ): Promise<AssistantReply & { routing?: Routing }> {
   const usage = new UsageLog(db), log = new SentLog(db, now);
@@ -172,12 +189,14 @@ export async function runRouted(
     if (onDevice && !isOnDevice(wanted, await detectAvailableModels())) {
       throw told(ModelError, "This message may only go to a model on this computer. Choose one of those.");
     }
-    return ask(wanted, "Chosen by you.");
+    const reply = await ask(wanted, because ?? "Chosen by you.");
+    return because ? { ...reply, routing: { task, reason: because, skipped: [] } } : reply;
   }
 
   const models = await detectAvailableModels();
   const skipped: Routing["skipped"] = [];
   const reasons: SolumText[] = [];
+  let offline = false;
   const skip = (model: string, reason: string | SolumText) => {
     skipped.push({ model, reason: typeof reason === "string" ? reason : inEnglish(reason) });
     reasons.push({ key: "{name}: {reason}", params: { name: model, reason } });
@@ -194,10 +213,11 @@ export async function runRouted(
     } catch (error) {
       if (!(error instanceof ModelError) || error.kind === "stopped" || error.kind === "timeout") throw error;
       if (error.kind === "limit" && !getSettings(db).models.autoFallbackOnRateLimit) throw error;
+      offline ||= error.kind === "offline";
       skip(id, reasonOf(error));
     }
   }
-  throw reasons.length ? told(ModelError, "No model in your Auto list could answer. {reasons}", { reasons })
+  throw reasons.length ? told(ModelError, "No model in your Auto list could answer. {reasons}", { reasons }, offline ? "offline" : "failed")
     : told(ModelError, "Auto has no models to ask. Add some in Settings.");
 }
 
@@ -214,7 +234,7 @@ export async function answerChat(
   return runRouted(db, {
     usedFor, about: [{ kind: "message" }, { kind: "earlier", count: history.length }, ...about],
     modelId: request.modelId,
-    onDevice: request.onDevice,
+    onDevice: request.onDevice, because: request.because,
     task: classifyTask(request.message),
     textLength: request.message.length + request.contextSnippets.join("").length + (request.findings?.length ?? 0) + (request.history ?? []).reduce((sum, { text }) => sum + text.length, 0),
     run: (modelId, standing, send) => generateAssistantReply({ ...request, ...standing, modelId }, (asked) => send(asked, options)),

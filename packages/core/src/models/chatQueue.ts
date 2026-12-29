@@ -1,0 +1,249 @@
+import { randomUUID } from "node:crypto";
+import { networkInterfaces } from "node:os";
+import { hasExcludedWords } from "../captions/withheld.js";
+import { Conversations, type Conversation, type ConversationTurn } from "../db/conversations.js";
+import type { OneDb } from "../db/oneDb.js";
+import { workspaceKey } from "../db/workspaceKey.js";
+import { lockJob } from "../scheduler/jobLock.js";
+import { getSettings } from "../settings/settings.js";
+import { reasonOf, textOf, told, type SolumText } from "../texts.js";
+import { AUTO_MODEL } from "./modelRouter.js";
+import { ModelError, type CallOptions } from "./providers.js";
+import { chosenNow } from "./routing.js";
+import { budgetStatus } from "./usage.js";
+
+/** A chat message that nobody has got yet. */
+export interface QueuedMessage {
+  id: number;
+  message: string;
+  /** Who it is for. `modelId` is there when the user picked the model for the message. */
+  chosen: string;
+  modelId?: string;
+  web: boolean;
+  files: ConversationTurn["files"];
+  /** Only one that waits is sent by Solum. */
+  state: "waiting" | "sending" | "held";
+  /** Why it is held. A text of Solum has a key. */
+  reason?: string | SolumText;
+  createdAt: string;
+}
+export type NewQueued = Pick<QueuedMessage, "message" | "chosen" | "modelId" | "web" | "files"> & { conversationId?: string };
+
+/** Right before a request goes out, with every text that is in it. Throws when it may not go out any more. */
+export type QueueCheck = (texts: readonly string[]) => void;
+/** Answers one and keeps the answer. `take` goes to `Conversations.add`. */
+export type AnswerQueued = (queued: QueuedMessage & { conversationId: string }, options: Pick<CallOptions, "signal"> & { check: QueueCheck; take: () => boolean }) => Promise<unknown>;
+
+type Row = Record<string, unknown>;
+const FIRST_WAIT_MS = 15_000, LONGEST_WAIT_MS = 15 * 60_000;
+const stopped = (key: SolumText["key"], params?: SolumText["params"]) => told(ModelError, key, params, "stopped");
+const HELD = {
+  consent: "The setting for messages without a connection has changed since, or a backup was restored. Solum does not send this by itself.",
+  chat: "This chat went on with another model or only on this computer, so Solum does not send this by itself.",
+  earlier: "An earlier message of this chat was not sent, so Solum did not send this one either.",
+  midway: "This was stopped while it was on its way, so it may have arrived. Solum does not send it again by itself.",
+} as const satisfies Record<string, SolumText["key"]>;
+
+/**
+ * The addresses of this computer in a network. None means that nothing can be reached, and other ones that it is worth a try. Those
+ * that a computer gives itself are left out: a Mac has some without any network, and they change.
+ */
+const addresses = () => Object.values(networkInterfaces()).flatMap((all) => all ?? []).filter(({ internal, address }) => !internal && !/^(fe[89ab]|169\.254\.)/i.test(address)).map(({ address }) => address).sort().join();
+
+/**
+ * Chat messages that wait until the service of their model can be reached, when the user wants that. Nobody can tell from here
+ * whether it can be, and Solum asks no other host to find out. So the message itself is the try, less and less often, and sooner
+ * when something says that the connection may be back.
+ *
+ * Each is sent on what holds at that moment, and else it is held with the reason, for the user to take back. Switching the setting
+ * off and on again is no new yes, and neither is a restore: `consent` stands for the one that was given. A claim in the database
+ * makes sure that it goes out once. One that was under way when Solum stopped may have arrived, so it is held too.
+ */
+export class ChatQueue {
+  private current: { id: number; conversationId: string; stop: AbortController; out: boolean } | undefined;
+  private tries = 0;
+  private notBefore = 0;
+  private seen: string | undefined;
+
+  constructor(
+    private readonly db: OneDb,
+    private readonly answer: AnswerQueued,
+    private readonly now: () => number = Date.now,
+    private readonly network: () => string = addresses,
+  ) {
+    // It makes the table.
+    void new Conversations(db);
+  }
+
+  /** Empty when messages are not to wait. */
+  private consent(): string {
+    const row = this.db.sqlite.prepare("SELECT updated_at FROM settings WHERE key = 'models.whenOffline'").get();
+    return getSettings(this.db).models.whenOffline === "wait" && row ? `${row.updated_at} ${workspaceKey(this.db)}` : "";
+  }
+
+  /** In the order in which they were written. */
+  of(conversationId: string): QueuedMessage[] {
+    this.settle();
+    return this.db.sqlite.prepare("SELECT * FROM chat_queue WHERE conversation_id = ? ORDER BY id").all(conversationId).map(toQueued);
+  }
+
+  /** Whether another message for a service has to go behind one of this chat. */
+  waitsIn(conversationId: string): boolean {
+    return this.of(conversationId).some(({ state }) => state !== "held");
+  }
+
+  /** `tried` says that the service was just out of reach. Null when the user does not want messages to wait now, or when the chat is gone. */
+  add({ conversationId, message, chosen, modelId, web, files }: NewQueued, { tried = false } = {}): { queued: QueuedMessage; conversation: Conversation } | null {
+    const conversations = new Conversations(this.db), consent = this.consent();
+    if (tried) this.notBefore = Math.max(this.notBefore, this.now() + FIRST_WAIT_MS);
+    return this.db.transaction(() => {
+      if (!consent || consent !== this.consent()) return null;
+      const chat = conversations.touch(conversationId, message, modelId, false);
+      if (chat === null) return null;
+      const { lastInsertRowid } = this.db.sqlite.prepare(`INSERT INTO chat_queue (conversation_id, message, model, chosen, web, files, consent, state, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'waiting', ?)`).run(chat, message, modelId ?? null, chosen, Number(web), JSON.stringify(files), consent, new Date(this.now()).toISOString());
+      return { queued: toQueued(this.db.sqlite.prepare("SELECT * FROM chat_queue WHERE id = ?").get(lastInsertRowid)!), conversation: conversations.get(chat)! };
+    });
+  }
+
+  /** The user takes it back. Solum does not send it from then on. `late` means that it may have arrived already. Null when it is not there. */
+  take(id: number): { message: string; files: QueuedMessage["files"]; late: boolean; conversation: Conversation | null } | null {
+    const taken = this.db.transaction(() => {
+      const row = this.db.sqlite.prepare("DELETE FROM chat_queue WHERE id = ? RETURNING *").get(id);
+      if (!row) return null;
+      // A chat that was only this message.
+      this.db.sqlite.prepare(`DELETE FROM conversations WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM conversation_turns WHERE conversation_id = ?1)
+        AND NOT EXISTS (SELECT 1 FROM chat_queue WHERE conversation_id = ?1)`).run(row.conversation_id!);
+      const { message, files, state, reason } = toQueued(row);
+      return { message, files, late: state === "sending" || (typeof reason === "object" && reason.key === HELD.midway), conversation: new Conversations(this.db).get(row.conversation_id as string) };
+    });
+    if (taken && this.current?.id === id) this.current.stop.abort();
+    return taken;
+  }
+
+  /** The chat stays on this computer from now on, or went on with this other model. */
+  chatChanged(conversationId: string, to?: { modelId?: string }): void {
+    const other = "conversation_id = ? AND (? OR model IS NOT ?)", which = [conversationId, Number(!to), to?.modelId ?? null];
+    this.db.sqlite.prepare(`UPDATE chat_queue SET state = 'held', reason = ? WHERE state = 'waiting' AND ${other}`).run(JSON.stringify({ key: HELD.chat }), ...which);
+    // Another model for what comes next takes nothing back that is out already. Staying here does.
+    const { current } = this;
+    if (current && (!to || !current.out) && this.db.sqlite.prepare(`SELECT 1 FROM chat_queue WHERE id = ? AND ${other}`).get(current.id, ...which)) current.stop.abort(HELD.chat);
+  }
+
+  /** Whatever waits on a choice that is not the user's any more is held. Asked again before each one is sent, so this is for the eye. */
+  settle(): void {
+    const consent = this.consent();
+    this.db.sqlite.prepare("UPDATE chat_queue SET state = 'held', reason = ? WHERE state = 'waiting' AND consent <> ?").run(JSON.stringify({ key: HELD.consent }), consent);
+    if (this.current && !this.db.sqlite.prepare("SELECT 1 FROM chat_queue WHERE id = ? AND consent = ?").get(this.current.id, consent)) this.current.stop.abort(HELD.consent);
+  }
+
+  /** Something says that the connection may be back, such as the window of the app. It is no more than a hint. */
+  hint(): void {
+    this.tries = this.notBefore = 0;
+  }
+
+  /** Sends what waits, in its order, when it is time for another try. */
+  async run(signal: AbortSignal): Promise<void> {
+    if (!this.db.sqlite.prepare("SELECT 1 FROM chat_queue WHERE state <> 'held' LIMIT 1").get()) return;
+    // Another Solum on this workspace may be at it.
+    const release = lockJob(this.db, "chat queue");
+    if (!release) return;
+    try {
+      // Whoever had claimed one is gone, because the lock goes with it.
+      this.db.sqlite.prepare("UPDATE chat_queue SET state = 'held', claim = NULL, reason = ? WHERE state = 'sending'").run(JSON.stringify({ key: HELD.midway }));
+      const network = this.network();
+      if (this.seen !== undefined && network !== this.seen) this.hint();
+      this.seen = network;
+      // Without a network it would only fail. A clock that was set back does not make the wait longer.
+      if (!network || (this.now() < this.notBefore && this.notBefore - this.now() <= LONGEST_WAIT_MS)) return;
+      const missed = new Set<string>();
+      while (!signal.aborted) {
+        this.settle();
+        const next = this.next(missed);
+        if (!next) break;
+        if (!await this.send(next, signal)) missed.add(next.chosen);
+      }
+      if (missed.size) this.notBefore = this.now() + Math.min(FIRST_WAIT_MS * 2 ** this.tries++, LONGEST_WAIT_MS);
+      else this.tries = 0;
+    } finally {
+      release();
+    }
+  }
+
+  /** The oldest one that is the first of its chat, and whose model was not just out of reach. */
+  private next(missed: Set<string>) {
+    const row = this.db.sqlite.prepare(`SELECT * FROM chat_queue q WHERE state = 'waiting' AND chosen NOT IN (SELECT value FROM json_each(?))
+      AND NOT EXISTS (SELECT 1 FROM chat_queue WHERE conversation_id = q.conversation_id AND state <> 'held' AND id < q.id) ORDER BY id LIMIT 1`).get(JSON.stringify([...missed]));
+    return row && { ...toQueued(row), conversationId: row.conversation_id as string, consent: row.consent as string };
+  }
+
+  /** False when the service was not reached. Then it waits on. */
+  private async send({ consent, ...queued }: QueuedMessage & { conversationId: string; consent: string }, signal: AbortSignal): Promise<boolean> {
+    const { id, conversationId } = queued, { sqlite } = this.db, claim = randomUUID(), stop = new AbortController();
+    if (!sqlite.prepare("UPDATE chat_queue SET state = 'sending', claim = ? WHERE id = ? AND state = 'waiting' AND consent = ?").run(claim, id, consent).changes) return true;
+    const current: NonNullable<ChatQueue["current"]> = this.current = { id, conversationId, stop, out: false };
+    const mine = "id = ? AND state = 'sending' AND claim = ?";
+    const allowed: QueueCheck = (texts) => {
+      if (consent !== this.consent()) throw stopped(HELD.consent);
+      // No row means that the user took it back, or deleted the chat.
+      if (sqlite.prepare(`SELECT c.on_device FROM chat_queue JOIN conversations c ON c.id = conversation_id WHERE chat_queue.id = ? AND state = 'sending' AND claim = ?`).get(id, claim)?.on_device !== 0) throw stopped(HELD.chat);
+      if (chosenNow(this.db, queued.modelId) !== queued.chosen) throw stopped("Another model would get this now than the one that you wrote it for, so Solum does not send it by itself.");
+      this.checkBudget(queued.chosen);
+      if (hasExcludedWords(this.db, texts)) throw stopped("This goes out with words that you exclude, so Solum does not send it by itself.");
+    };
+    const check: QueueCheck = (texts) => { allowed(texts); current.out = true; };
+    const hold = (reason: string | SolumText) => this.db.transaction(() => {
+      if (!sqlite.prepare(`UPDATE chat_queue SET state = 'held', claim = NULL, reason = ? WHERE ${mine}`).run(JSON.stringify(reason), id, claim).changes) return;
+      // What comes after it was most likely written with its answer in mind.
+      sqlite.prepare("UPDATE chat_queue SET state = 'held', reason = ? WHERE conversation_id = ? AND state = 'waiting' AND id > ?").run(JSON.stringify({ key: HELD.earlier }), conversationId, id);
+    });
+    const wait = () => sqlite.prepare(`UPDATE chat_queue SET state = 'waiting', claim = NULL WHERE ${mine}`).run(id, claim);
+    try {
+      allowed([queued.message]);
+      await this.answer(queued, { signal: AbortSignal.any([signal, stop.signal]), check, take: () => sqlite.prepare(`DELETE FROM chat_queue WHERE ${mine}`).run(id, claim).changes === 1 });
+      return true;
+    } catch (error) {
+      if (stop.signal.aborted) hold({ key: current.out ? HELD.midway : stop.signal.reason as typeof HELD.chat });
+      else if (signal.aborted) current.out ? hold({ key: HELD.midway }) : wait();
+      else if (error instanceof ModelError && error.kind === "offline") { wait(); return false; }
+      else {
+        const known = error instanceof ModelError || textOf(error);
+        if (!known) console.error("A message that waited could not be sent:", error);
+        hold(known ? reasonOf(error as Error) : { key: "Something went wrong in Solum. Its log says more." });
+      }
+      return true;
+    } finally {
+      this.current = undefined;
+    }
+  }
+
+  /** The user is not there to see what it costs. Auto looks at this itself, and may ask a model on this computer then. */
+  private checkBudget(chosen: string) {
+    if (chosen === AUTO_MODEL) return;
+    const { limitUsd, usedUp, models } = budgetStatus(this.db, new Date(this.now())), limit = models.find(({ model }) => model === chosen);
+    if (usedUp) throw stopped("This month's budget of ${limit} is used up.", { limit: limitUsd });
+    if (limit?.usedUp) throw stopped("Your limit for Auto of {limit} tokens a month for it is reached.", { limit: limit.limitTokens.toLocaleString("en-US") });
+  }
+}
+
+const toQueued = (row: Row): QueuedMessage => ({
+  id: row.id as number, message: row.message as string, chosen: row.chosen as string, ...(row.model !== null && { modelId: row.model as string }), web: row.web === 1,
+  files: JSON.parse(row.files as string) as QueuedMessage["files"], state: row.state as QueuedMessage["state"],
+  ...(row.reason !== null && { reason: JSON.parse(row.reason as string) as string | SolumText }), createdAt: row.created_at as string,
+});
+
+export function startChatQueue(queue: ChatQueue, { intervalMs = 5_000 }: { intervalMs?: number } = {}): () => Promise<void> {
+  const stop = new AbortController();
+  let current: Promise<unknown> | undefined;
+  const check = () => {
+    current ??= queue.run(stop.signal).catch(console.error).finally(() => { current = undefined; });
+  };
+  const timer = setInterval(check, intervalMs);
+  timer.unref();
+  check();
+  return async () => {
+    clearInterval(timer);
+    stop.abort();
+    await current;
+  };
+}
