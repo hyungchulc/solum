@@ -3417,5 +3417,6 @@ export const en = {
   "This device is not in the sync folder.": "This device is not in the sync folder.",
   "Not everything of this device was read yet, so its files stay.": "Not everything of this device was read yet, so its files stay.",
   "What you changed here is not saved.": "What you changed here is not saved.",
+  "Another program is changing this memory right now. Nothing was changed here. Try again in a moment.": "Another program is changing this memory right now. Nothing was changed here. Try again in a moment.",
 } as const
 export type MessageKey = keyof typeof en

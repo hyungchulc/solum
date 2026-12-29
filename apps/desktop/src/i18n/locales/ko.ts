@@ -3419,4 +3419,5 @@ export const ko = {
   "This device is not in the sync folder.": "이 기기는 동기화 폴더에 없습니다.",
   "Not everything of this device was read yet, so its files stay.": "이 기기의 내용을 아직 다 읽지 않아서 파일을 남겨 둡니다.",
   "What you changed here is not saved.": "여기서 변경한 내용이 저장되지 않았습니다.",
+  "Another program is changing this memory right now. Nothing was changed here. Try again in a moment.": "지금 다른 프로그램이 이 메모리를 변경하고 있습니다. 여기서는 아무것도 변경하지 않았습니다. 잠시 후 다시 시도하십시오.",
 } satisfies Record<MessageKey, string>

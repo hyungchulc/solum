@@ -139,8 +139,9 @@ export class PluginAdapter extends MarkdownAdapter {
     stateDir: string,
     private readonly store: MemoryStore,
     onAudit?: MemoryAudit,
+    workspaceDir?: string,
   ) {
-    super(stateDir, onAudit);
+    super(stateDir, onAudit, workspaceDir);
   }
 
   protected layerOf(path: string): MemoryLayer | undefined {

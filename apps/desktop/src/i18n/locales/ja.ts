@@ -3419,4 +3419,5 @@ export const ja = {
   "This device is not in the sync folder.": "このデバイスは同期フォルダにありません。",
   "Not everything of this device was read yet, so its files stay.": "このデバイスの内容をまだすべて読み取っていないため、ファイルは残します。",
   "What you changed here is not saved.": "ここで変更した内容は保存されていません。",
+  "Another program is changing this memory right now. Nothing was changed here. Try again in a moment.": "別のプログラムがこのメモリを変更しています。ここでは何も変更していません。しばらくしてからもう一度お試しください。",
 } satisfies Record<MessageKey, string>
