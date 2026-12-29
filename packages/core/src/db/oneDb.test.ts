@@ -371,3 +371,93 @@ describe("legacy settings migration", () => {
     }
   });
 });
+
+describe("independent disposable legacy settings migration",()=>{
+  it("keeps explicit section capture-off rather than reviving conflicting obsolete internal capture preference",async()=>{
+    const {DatabaseSync}=await import("node:sqlite");const {getSettings,moveOldSettings}=await import("../settings/settings.js");
+    const root=mkdtempSync(join(tmpdir(),"solum-legacy-privacy-"));
+    try {
+      const raw=new DatabaseSync(join(root,"solum.db"));raw.exec("CREATE TABLE settings(section TEXT PRIMARY KEY,value_json TEXT NOT NULL,updated_at TEXT NOT NULL);CREATE TABLE internal_preferences(key TEXT PRIMARY KEY,value TEXT NOT NULL,updated_at TEXT NOT NULL)");
+      raw.prepare("INSERT INTO settings VALUES (?,?,?)").run("connections",JSON.stringify({repriseCaptureEnabled:false}),"2026-12-29T00:00:00Z");
+      raw.prepare("INSERT INTO internal_preferences VALUES (?,?,?)").run("reprise.enabled",JSON.stringify(true),"2026-12-28T00:00:00Z");raw.close();
+      const migrated=new OneDb({workspaceDir:root});try{
+        expect(getSettings(migrated).connections.repriseCaptureEnabled).toBe(false);
+        moveOldSettings(migrated);
+        console.log("synthetic legacy capture flag",{captureEnabled:getSettings(migrated).connections.repriseCaptureEnabled});
+        expect(getSettings(migrated).connections.repriseCaptureEnabled).toBe(false);
+      }finally{migrated.close();}
+    }finally{rmSync(root,{recursive:true,force:true});}
+  });
+  it("handles a key/value schema missing updated_at and permits later settings writes",async()=>{
+    const {DatabaseSync}=await import("node:sqlite");const root=mkdtempSync(join(tmpdir(),"solum-legacy-kv-"));
+    try{
+      const raw=new DatabaseSync(join(root,"solum.db"));raw.exec("CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL)");raw.prepare("INSERT INTO settings VALUES (?,?)").run("appearance.theme",JSON.stringify("dark"));raw.close();
+      const migrated=new OneDb({workspaceDir:root});try{
+        expect(migrated.getSetting("appearance.theme")).toBe("dark");
+        migrated.setSetting("appearance.theme","light");expect(migrated.getSetting("appearance.theme")).toBe("light");
+      }finally{migrated.close();}
+    }finally{rmSync(root,{recursive:true,force:true});}
+  });
+  it("uses newest duplicate section instead of arbitrary insertion order when privacy choice differs",async()=>{
+    const {DatabaseSync}=await import("node:sqlite");const {getSettings}=await import("../settings/settings.js");const root=mkdtempSync(join(tmpdir(),"solum-legacy-duplicates-"));
+    try{
+      const raw=new DatabaseSync(join(root,"solum.db"));raw.exec("CREATE TABLE settings(section TEXT,value_json TEXT,updated_at TEXT)");const insert=raw.prepare("INSERT INTO settings VALUES (?,?,?)");
+      insert.run("privacy",JSON.stringify({keepSentText:true}),"2026-12-27T00:00:00Z");insert.run("privacy",JSON.stringify({keepSentText:false}),"2026-12-29T00:00:00Z");raw.close();
+      const migrated=new OneDb({workspaceDir:root});try{
+        expect(migrated.sqlite.prepare("SELECT count(*) AS n FROM settings_legacy_backup").get()?.n).toBe(2);
+        console.log("synthetic duplicate legacy privacy flag",{keepSentText:getSettings(migrated).privacy.keepSentText});
+        expect(getSettings(migrated).privacy.keepSentText).toBe(false);
+      }finally{migrated.close();}
+    }finally{rmSync(root,{recursive:true,force:true});}
+  });
+});
+
+it("independent: migration transaction rolls back after rename on a synthetic injected failure",async()=>{
+  const {DatabaseSync}=await import("node:sqlite"),{migrateLegacySettingsTable}=await import("./oneDb.js"),{vi}=await import("vitest");
+  const root=mkdtempSync(join(tmpdir(),"solum-legacy-rollback-"));
+  const raw=new DatabaseSync(join(root,"solum.db"));
+  try {
+    raw.exec("CREATE TABLE settings(section TEXT PRIMARY KEY,value_json TEXT,updated_at TEXT)");raw.prepare("INSERT INTO settings VALUES (?,?,?)").run("appearance",JSON.stringify({theme:"dark"}),"2026-12-29T00:00:00Z");
+    const exec=raw.exec.bind(raw);const spy=vi.spyOn(raw,"exec").mockImplementation(sql=>{if(sql.startsWith("CREATE TABLE settings ("))throw Error("synthetic interruption after rename");return exec(sql);});
+    expect(()=>migrateLegacySettingsTable(raw)).toThrow("synthetic interruption after rename");spy.mockRestore();
+    expect(raw.prepare("SELECT section,value_json FROM settings").all()).toEqual([{section:"appearance",value_json:JSON.stringify({theme:"dark"})}]);
+    expect(raw.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'settings_legacy_backup%'").all()).toEqual([]);
+    migrateLegacySettingsTable(raw);migrateLegacySettingsTable(raw);
+    expect(raw.prepare("SELECT value FROM settings WHERE key='appearance.theme'").get()?.value).toBe(JSON.stringify("dark"));
+    expect(raw.prepare("SELECT name FROM sqlite_master WHERE name LIKE 'settings_legacy_backup%'").all()).toHaveLength(1);
+  }finally{raw.close();rmSync(root,{recursive:true,force:true});}
+});
+
+it("keeps restrictive choices when duplicate timestamp ties are ambiguous and preserves both originals",async()=>{
+  const {DatabaseSync}=await import("node:sqlite"),{getSettings}=await import("../settings/settings.js");const root=mkdtempSync(join(tmpdir(),"solum-legacy-tie-"));
+  try {
+    const raw=new DatabaseSync(join(root,"solum.db"));raw.exec("CREATE TABLE settings(section TEXT,value_json TEXT,updated_at TEXT)");const insert=raw.prepare("INSERT INTO settings VALUES (?,?,?)");
+    const at="2026-12-29T00:00:00Z";insert.run("privacy",JSON.stringify({keepSentText:true,skipSecureFields:false}),at);insert.run("privacy",JSON.stringify({keepSentText:false,skipSecureFields:true}),at);
+    insert.run("connections",JSON.stringify({mcpServerEnabled:true,repriseCaptureEnabled:true}),at);insert.run("connections",JSON.stringify({mcpServerEnabled:false,repriseCaptureEnabled:false}),at);raw.close();
+    const migrated=new OneDb({workspaceDir:root});try{
+      const settings=getSettings(migrated);expect(settings.privacy).toMatchObject({keepSentText:false,skipSecureFields:true});expect(settings.connections).toMatchObject({mcpServerEnabled:false,repriseCaptureEnabled:false});
+      expect(migrated.sqlite.prepare("SELECT count(*) AS n FROM settings_legacy_backup").get()?.n).toBe(4);
+    }finally{migrated.close();}
+  }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+it("migrates key/value duplicates with no unique constraint, avoids a backup-name view collision, and keeps original rows",async()=>{
+  const {DatabaseSync}=await import("node:sqlite");const root=mkdtempSync(join(tmpdir(),"solum-legacy-kv-dupes-"));
+  try {
+    const raw=new DatabaseSync(join(root,"solum.db"));raw.exec("CREATE TABLE settings(key TEXT,value TEXT,updated_at TEXT); CREATE VIEW settings_legacy_backup AS SELECT 1 AS marker");const insert=raw.prepare("INSERT INTO settings VALUES (?,?,?)");
+    insert.run("appearance.theme",JSON.stringify("dark"),"2026-12-27T00:00:00Z");insert.run("appearance.theme",JSON.stringify("light"),"2026-12-29T00:00:00Z");raw.close();
+    const migrated=new OneDb({workspaceDir:root});try{
+      expect(migrated.getSetting("appearance.theme")).toBe("light");migrated.setSetting("appearance.theme","dark");expect(migrated.getSetting("appearance.theme")).toBe("dark");
+      expect(migrated.sqlite.prepare("SELECT count(*) AS n FROM settings_legacy_backup_1").get()?.n).toBe(2);
+      expect(migrated.sqlite.prepare("SELECT marker FROM settings_legacy_backup").get()?.marker).toBe(1);
+    }finally{migrated.close();}
+  }finally{rmSync(root,{recursive:true,force:true});}
+});
+
+it("does not activate malformed JSON inside an internal preference and preserves original data",async()=>{
+  const {DatabaseSync}=await import("node:sqlite"),{moveOldSettings,getSettings}=await import("../settings/settings.js");const root=mkdtempSync(join(tmpdir(),"solum-legacy-invalid-pref-"));
+  try{
+    const raw=new DatabaseSync(join(root,"solum.db"));raw.exec("CREATE TABLE settings(section TEXT,value_json TEXT);CREATE TABLE internal_preferences(key TEXT,value TEXT)");raw.prepare("INSERT INTO internal_preferences VALUES (?,?)").run("reprise.enabled","not-json");raw.close();
+    const migrated=new OneDb({workspaceDir:root});try{expect(migrated.getSetting("reprise.enabled")).toBeNull();moveOldSettings(migrated);expect(getSettings(migrated).connections.repriseCaptureEnabled).toBe(false);expect(migrated.sqlite.prepare("SELECT value FROM internal_preferences WHERE key='reprise.enabled'").get()?.value).toBe("not-json");}finally{migrated.close();}
+  }finally{rmSync(root,{recursive:true,force:true});}
+});
