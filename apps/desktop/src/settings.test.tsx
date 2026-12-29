@@ -298,19 +298,20 @@ describe('Settings window integration',()=>{
       await waitFor(()=>expect(vi.mocked(api.askHome).mock.calls.length).toBe(calls+1))
       return vi.mocked(api.askHome).mock.lastCall![0].modelId
     }
+    const blocked=()=>{fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:'Hello'}});expect((screen.getByRole('button',{name:'Send message'}) as HTMLButtonElement).disabled).toBe(true)}
     const open=async()=>{render(<App/>);await screen.findByRole('heading',{name:'Home'});await waitFor(()=>expect((screen.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement).disabled).toBe(false))}
 
 
     it('ignores stale model storage and lets Settings choose the default when no explicit shared model was selected',async()=>{
       localStorage.setItem('solum.model','codex');await open()
-      expect(shown()).toBe('Solum Local');expect(await send()).toBeUndefined()
+      expect(shown()).toBe('No model');blocked()
     })
     it('shares the explicit next model in the canonical draft, not local storage or a new chat',async()=>{
       await open();select('Chat model','codex')
       expect(await send()).toBe('codex');expect(await send()).toBe('codex')
       expect(Object.values({...localStorage})).not.toContain('codex')
       expect(screen.queryByRole('button',{name:'New chat'})).toBeNull();expect(picker().value).toBe('codex')
-      select('Chat model','codex');select('Chat model','');expect(await send()).toBeUndefined()
+      expect([...picker().options].map(item=>item.value)).not.toContain('')
       select('Chat model','codex');await waitFor(()=>expect(home.read().draft.modelId).toBe('codex'));cleanup();await open();expect(await send()).toBe('codex')
     })
     it('drops the choice and the chat when solumd serves another workspace',async()=>{
@@ -318,11 +319,11 @@ describe('Settings window integration',()=>{
       home.replace(homeSnapshot('after a restore'))
       vi.mocked(api.bootstrap).mockImplementation(async()=>({...fixture(),workspaceKey:'after a restore'}))
       await act(async()=>{window.dispatchEvent(new Event('focus'))})
-      expect(picker().value).toBe('solum-local');expect(screen.queryByText('Answer')).toBeNull();expect(await send()).toBeUndefined()
+      expect(picker().value).toBe('__no_ai__');expect(screen.queryByText('Answer')).toBeNull();blocked()
     })
     it('shows a default that another window changed, and keeps an explicit choice',async()=>{
       await open();stored.models.defaultProvider='codex'
-      expect(await send()).toBeUndefined()
+      blocked()
       await act(async()=>{window.dispatchEvent(new Event('focus'))})
       expect(shown()).toBe('Codex')
       select('Chat model','ollama/small');stored.models.routingMode='auto'

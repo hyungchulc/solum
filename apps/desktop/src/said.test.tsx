@@ -33,7 +33,7 @@ it('translates what Solum Local says, but neither the notes it quotes nor anothe
     fireEvent.change(screen.getByRole('textbox',{name:'Solum에게 메시지 보내기'}),{target:{value:'?'}})
     await act(async()=>{ fireEvent.click(screen.getByRole('button',{name:'메시지 보내기'})) })
   }
-  render(<HomeView data={{settings:DEFAULT_SOLUM_SETTINGS,workspaceKey:'key',models:[{id:'solum-local',name:'Solum Local',kind:'builtin',available:true,note:''}],conversations:[],evaluatedDashboards:[],records:[]} as unknown as Bootstrap} refresh={async()=>{}} visible picked="" defaultModel="solum-local" selectModel={()=>{}}/>)
+  render(<HomeView data={{settings:DEFAULT_SOLUM_SETTINGS,workspaceKey:'key',models:[{id:'claude',name:'Claude',kind:'cli',available:true,note:''}],conversations:[],evaluatedDashboards:[],records:[]} as unknown as Bootstrap} refresh={async()=>{}} visible picked="" defaultModel="claude" selectModel={()=>{}}/>)
   await waitFor(()=>expect((screen.getByRole('combobox') as HTMLSelectElement).disabled).toBe(false))
   await answer('solum-local')
   expect(screen.getByText('작업 공간에서 찾은 내용')).toBeTruthy(); expect(screen.getByText('It is not available.')).toBeTruthy()

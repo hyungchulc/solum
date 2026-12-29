@@ -220,7 +220,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
         </form>
         <div className="home-composer-notices">
           {onDevice&&<span className="home-privacy-note">{t('This Home chat stays on this computer.')}</span>}
-          {alone&&<span role="status">{t('Solum Local is not a language model. Connect an available model for continuous conversation.')}</span>}
+          {alone&&<span role="status">{t('Connect a language model to ask your assistant. See Help under “Connect a model”.')}</span>}
           {!modelAvailable&&<span role="status">{t('Selected model is unavailable.')}</span>}
           {(!empty||web||tools||onDevice)&&<details className="home-context-details"><summary>{t('Context & privacy')}{web&&<span> · {t('Web allowed')}</span>}{tools&&<span> · {t('Tools allowed')}</span>}</summary>
             {!empty&&!alone&&<p>{t(withheld?'Earlier messages of this chat go along with yours, except the ones that you kept on this computer.':'Earlier messages of this chat go along with yours.')}</p>}
