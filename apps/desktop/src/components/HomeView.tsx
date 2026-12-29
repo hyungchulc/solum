@@ -2,14 +2,15 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowUp, CalendarDays, File, Folder, History, Image, LoaderCircle, MessageSquarePlus, Monitor, Paperclip, Search, X } from 'lucide-react'
 import { useI18n, type MessageKey } from '../i18n'
-import { errorText, said, saidFirst } from '../i18n/said'
+import { errorText, said, saidFirst, whyText } from '../i18n/said'
 import { inEnglish, LOCAL_TEXTS, PICK_TEXTS } from '../../../../packages/core/src/texts'
-import { type AttachmentMeta, type Conversation, type ConversationTurn, type EvaluatedDashboard, type LiveActivity as LiveActivityData, type QueuedMessage, type ToolCall } from '../api'
+import { type AttachmentMeta, type Conversation, type ConversationTurn, type Effort, type EvaluatedDashboard, type LiveActivity as LiveActivityData, type QueuedMessage, type ToolCall } from '../api'
 import { useApi } from '../workspace'
 import { insteadText } from '../limits'
 import { Disclosure, Mark, errorMessage, type ViewProps } from './ui'
 import { useUploads } from './uploads'
-import { ModelPicker, OnDeviceSwitch, ProfilePicker } from './ModelPicker'
+import { EffortPicker, ModelPicker, OnDeviceSwitch, ProfilePicker } from './ModelPicker'
+import { effortsFor, MODE_NAMES } from '../modelChoice'
 import { DEFAULT_PROFILE, lastProfile, profileEffects, profileName } from '../profiles'
 import { DashboardPicker } from './Dashboard'
 import { emptyLiveActivity, LiveActivity } from './LiveActivity'
@@ -66,7 +67,9 @@ export function HomeView({data,refresh,picked,defaultModel:workspaceModel,select
   const [wantsHere,setOnDevice]=useState(false), onDevice=wantsHere||!!profile?.onDeviceOnly
   // The model that may search the web in this chat. It ends with the chat, the profile, the model and the switch, and coming back is no new yes.
   const [webFor,setWebFor]=useState<string>()
-  const model=picked||defaultModel, canSearch=!onDevice&&profile?.webSearch!==false&&WEB_MODELS.includes(model), webTerms=model+terms, web=canSearch&&webFor===webTerms
+  // Apart from the model, and like it only for this chat.
+  const [effort,setEffort]=useState<Effort|''>('')
+  const model=picked||defaultModel, level=effort&&effortsFor(data.models,model).includes(effort)?effort:undefined, canSearch=!onDevice&&profile?.webSearch!==false&&WEB_MODELS.includes(model), webTerms=model+terms, web=canSearch&&webFor===webTerms
   // The same for the tools of the user, which only exist when some are switched on.
   const mine=useMyTools('chat',visible&&!noProfile,profile), hasTools=!!mine.names.length, toolTerms=JSON.stringify([model,mine.grant,terms]), [toolsFor,setToolsFor]=useState<string>()
   const canUseTools=!onDevice&&hasTools&&model!=='solum-local', tools=canUseTools&&toolsFor===toolTerms
@@ -111,7 +114,8 @@ export function HomeView({data,refresh,picked,defaultModel:workspaceModel,select
     setDraft('')
     setFiles([])
     try {
-      const more:[web?:string,tools?:string,grant?:string,profile?:typeof profile]=profile?[web?model:undefined,tools?model:undefined,tools?mine.grant:undefined,profile]:tools?[web?model:undefined,model,mine.grant]:web?[model]:[]
+      const more:[web?:string,tools?:string,grant?:string,effort?:Effort,profile?:typeof profile]
+        =profile?[web?model:undefined,tools?model:undefined,tools?mine.grant:undefined,level,profile]:level?[web?model:undefined,tools?model:undefined,tools?mine.grant:undefined,level]:tools?[web?model:undefined,model,mine.grant]:web?[model]:[]
       let result=await api.chat(message,picked||undefined,files.map(f=>f.id),onDevice,conversation?.id,...more)
       while(result.waiting) {
         const call=result.waiting
@@ -150,13 +154,13 @@ export function HomeView({data,refresh,picked,defaultModel:workspaceModel,select
   }
   /** For this chat and the new ones after it. A model that was picked under another profile is no choice for this one. */
   function selectProfile(id:string) {
-    setProfileId(id);lastProfile.set(draftKey,id);selectModel('');forbid();setError('')
+    setProfileId(id);lastProfile.set(draftKey,id);selectModel('');setEffort('');forbid();setError('')
     if(data.profiles.find(one=>one.id===id)?.onDeviceOnly) keepHere()
   }
   /** What the user has typed or attached stays, here and in open. */
   function startNew() {
     wish.current++;setOpening(undefined)
-    setMessages([]);setQueue([]);setConversation(undefined);forbid();setError('');selectModel('');composer.current?.focus()
+    setMessages([]);setQueue([]);setConversation(undefined);forbid();setError('');selectModel('');setEffort('');composer.current?.focus()
   }
   /** With the model and the switch that were used in it last. */
   async function open(id:string) {
@@ -175,7 +179,7 @@ export function HomeView({data,refresh,picked,defaultModel:workspaceModel,select
     show(result)
     // What waits in the field was written for this computer only, so opening a chat never loosens that.
     const keep=waiting.current
-    setOnDevice(on=>result.conversation.onDevice||(on&&keep));selectModel(result.conversation.modelId??'')
+    setOnDevice(on=>result.conversation.onDevice||(on&&keep));selectModel(result.conversation.modelId??'');setEffort('')
   }
   function show(result:Awaited<ReturnType<typeof api.conversation>>) {
     setQueue(result.queue??[])
@@ -270,7 +274,7 @@ export function HomeView({data,refresh,picked,defaultModel:workspaceModel,select
             {m.web && <AnswerSources sources={m.web.pages.map(page=>({...page,kind:'page'}))} searched={m.web.searched}/>}
             {!!m.tools?.length && <ToolsUsed steps={m.tools}/>}
             {m.profile && <p className="routing-rationale"><span>{t('Project profile')}</span> {nameNow(m.profile)}{!data.profiles.some(({id,digest})=>id===m.profile?.id&&digest===m.profile.digest)&&' · '+t('changed or deleted since')}</p>}
-            {m.routing && <p className="routing-rationale"><span>{t('Routing rationale')}</span> {said(m.routing.reason,PICK_TEXTS,locale)}</p>}
+            {m.routing && <p className="routing-rationale"><span>{t(m.routing.mode?MODE_NAMES[m.routing.mode]:'Routing rationale')}</span> {whyText(m.routing,locale)}</p>}
             {instead && <p className="routing-rationale">{instead}</p>}
             {!!m.rules?.length&&<RulesUsed ids={m.rules} models={data.models}/>}
             {!!m.context?.length&&<Disclosure title={t('Context ({count})',{count:m.context.length})}>
@@ -316,6 +320,7 @@ export function HomeView({data,refresh,picked,defaultModel:workspaceModel,select
             <button type="button" className="btn !px-2" disabled={busy||!!uploads.pending} title={t('Attach files or drop a folder')} aria-label={t('Attach files')} onClick={()=>fileInput.current?.click()}><Paperclip/></button>
             <ProfilePicker profiles={data.profiles} picked={profileId} goneName={conversation?.profile?.id===profileId?conversation.profile.name:undefined} disabled={busy||!!opening} onChange={selectProfile}/>
             <ModelPicker only={profile?.models} ofProfile={!!profile} models={data.models} label={t('Chat model')} picked={picked} defaultModel={defaultModel} disabled={busy||!!opening} onChange={selectModel}/>
+            <EffortPicker models={data.models} modelId={model} picked={effort} disabled={busy||!!opening} onChange={setEffort}/>
             <OnDeviceSwitch checked={onDevice} disabled={busy||!!opening||!!profile?.onDeviceOnly} onChange={stayHere}/>
             <label className="flex items-center gap-2 text-xs" title={canSearch?undefined:t(profile?.webSearch===false?'No search of the web.':'Only Claude and Codex can search the web here.')}><input type="checkbox" checked={web} disabled={busy||!!opening||!canSearch} onChange={e=>setWebFor(e.target.checked?webTerms:undefined)}/>{t('Look it up on the web')}</label>
             <label className="flex items-center gap-2 text-xs" title={hasTools?undefined:t(profile?'This profile uses none of the tools that are switched on.':'Add an MCP server under Connections and switch a tool on first.')}><input type="checkbox" checked={tools} disabled={busy||!!opening||!canUseTools} onChange={e=>setToolsFor(e.target.checked?toolTerms:undefined)}/>{t('Use my tools')}</label>

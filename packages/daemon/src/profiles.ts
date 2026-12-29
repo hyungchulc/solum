@@ -1,7 +1,7 @@
 import { realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import {
-  asksOnlyHere, assertUsed, AUTO_MODEL, chosenNow, detectAvailableModels, isDefaultProfile, isOpen, memoryUnder, normalizeProfileFolder, profileInUse, profileToFile, profileVersion, profileViews, ProjectProfileStore,
+  asksOnlyHere, assertUsed, chosenNow, detectAvailableModels, isChoosing, isDefaultProfile, isOpen, memoryUnder, normalizeProfileFolder, profileInUse, profileToFile, profileVersion, profileViews, ProjectProfileStore,
   readProfileFile, staysHere, validateProfileOverrides, type Conversation, type ProfileImport, type ProfileInUse, type ProfileOverrides, type ProfilePlace, type ProjectProfile,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
@@ -139,7 +139,7 @@ export async function profileOfChat(ctx: SolumContext, body: Input, chat: Conver
 /** What a profile asks by itself counts only as long as the settings let Solum ask that by itself at all. */
 export async function requireOpen({ db }: SolumContext, profile: ProfileInUse | undefined, modelId: string | undefined) {
   const id = chosenNow(db, undefined, profile);
-  if (modelId || !profile || (id === AUTO_MODEL && staysHere(profile))) return;
+  if (modelId || !profile || (isChoosing(id) && staysHere(profile))) return;
   const models = await detectAvailableModels();
   if (!isOpen(db, id, models) && asksOnlyHere(db, models)) throw refuse(409, "Settings, Models asks no service by itself now, so this profile does not either. Choose Auto or a service as the default there, pick a model for each message, or keep the profile on this computer.");
   if (!isOpen(db, id, models)) throw refuse(409, "{model} is not among your models in Settings, Models, so a chat that goes by the default of this profile is not sent.", { model: models.find((model) => model.id === id)?.name ?? id });

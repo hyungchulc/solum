@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { OneDb } from "../db/oneDb.js";
-import type { GateStrictness, MemorySystemKind, ModelRoutingMode, ReasoningEffort, SettingsPatch, TaskCategory } from "../types.js";
+import type { GateStrictness, MemorySystemKind, ModelRoutingMode, ReasoningEffort, SettingsPatch, ModelRole } from "../types.js";
+import { CHOOSING_MODELS, EFFORTS, MODEL_ROLES } from "../settings/settings.js";
 import { MAX_RULES_LENGTH, EVERY_MODEL, TASK_SCOPES } from "../models/harness.js";
 import { canAsk } from "../models/providers.js";
 import { told } from "../texts.js";
@@ -20,9 +21,8 @@ const MAX_NAME = 100;
 const MAX_TEXT = 200;
 const MAX_LIST = 500;
 const MAX_HARNESS_SCOPES = 100;
-const MAX_TASKS: readonly TaskCategory[] = ["chat", "coding", "analysis", "quick_lookup", "local_private"];
-const ROUTING_MODES: readonly ModelRoutingMode[] = ["auto", "manual"];
-const EFFORTS: readonly ReasoningEffort[] = ["auto", "low", "medium", "high"];
+const ROUTING_MODES: readonly ModelRoutingMode[] = ["manual", ...CHOOSING_MODELS];
+const LEVELS: readonly ReasoningEffort[] = ["auto", ...EFFORTS];
 const RETRIEVAL_MODES = ["hybrid", "keyword", "vector", "hierarchy"] as const;
 const GATE_STRICTNESS: readonly GateStrictness[] = ["strict", "standard"];
 /** A harness scope is one safe word-like key: no leading punctuation, no whitespace, no prototype names. */
@@ -45,7 +45,7 @@ export interface ProfileModels {
   routingMode?: ModelRoutingMode;
   defaultProvider?: string;
   reasoningEffort?: ReasoningEffort;
-  taskOverrides?: Partial<Record<TaskCategory, string>>;
+  taskOverrides?: Partial<Record<ModelRole, string>>;
   monthlyBudgetUsd?: number;
 }
 
@@ -243,7 +243,7 @@ export function validateProfileOverrides(input: unknown): ProfileOverrides {
     const cleaned: ProfileModels = {};
     if (models.routingMode !== undefined) cleaned.routingMode = cleanEnum(models.routingMode, ROUTING_MODES, "models.routingMode");
     if (models.defaultProvider !== undefined) cleaned.defaultProvider = cleanText(models.defaultProvider, "models.defaultProvider");
-    if (models.reasoningEffort !== undefined) cleaned.reasoningEffort = cleanEnum(models.reasoningEffort, EFFORTS, "models.reasoningEffort");
+    if (models.reasoningEffort !== undefined) cleaned.reasoningEffort = cleanEnum(models.reasoningEffort, LEVELS, "models.reasoningEffort");
     if (models.monthlyBudgetUsd !== undefined) {
       const budget = models.monthlyBudgetUsd;
       if (typeof budget !== "number" || !Number.isFinite(budget) || budget < 0 || budget > 1_000_000) {
@@ -253,11 +253,11 @@ export function validateProfileOverrides(input: unknown): ProfileOverrides {
     }
     if (models.taskOverrides !== undefined) {
       if (!models.taskOverrides || typeof models.taskOverrides !== "object" || Array.isArray(models.taskOverrides)) throw new TypeError("models.taskOverrides must be an object.");
-      const tasks: Partial<Record<TaskCategory, string>> = {};
+      const tasks: Partial<Record<ModelRole, string>> = {};
       for (const [task, model] of Object.entries(models.taskOverrides as Record<string, unknown>)) {
-        if (!MAX_TASKS.includes(task as TaskCategory)) throw new TypeError(`Unknown task in models.taskOverrides: ${task}.`);
-        if (model === "") { tasks[task as TaskCategory] = ""; continue; }
-        tasks[task as TaskCategory] = cleanText(model, `models.taskOverrides.${task}`);
+        if (!MODEL_ROLES.includes(task as ModelRole)) throw new TypeError(`Unknown task in models.taskOverrides: ${task}.`);
+        if (model === "") { tasks[task as ModelRole] = ""; continue; }
+        tasks[task as ModelRole] = cleanText(model, `models.taskOverrides.${task}`);
       }
       cleaned.taskOverrides = tasks;
     }
@@ -350,7 +350,7 @@ function mergeInto(values: ProfileOverrides, sources: Record<string, string>, ne
     if (incoming.taskOverrides) {
       models.taskOverrides = { ...(models.taskOverrides ?? {}) };
       for (const [task, model] of Object.entries(incoming.taskOverrides)) {
-        models.taskOverrides[task as TaskCategory] = model;
+        models.taskOverrides[task as ModelRole] = model;
         sources[`models.taskOverrides.${task}`] = from;
       }
     }

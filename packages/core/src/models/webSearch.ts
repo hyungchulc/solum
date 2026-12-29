@@ -1,6 +1,7 @@
 import type { OneDb } from "../db/oneDb.js";
 import { told } from "../texts.js";
-import { AUTO_MODEL, LOCAL_MODEL } from "./modelRouter.js";
+import { isChoosing } from "../settings/settings.js";
+import { LOCAL_MODEL } from "./modelRouter.js";
 import { cannotSearch, canSearchWeb, ModelError, type CallOptions } from "./providers.js";
 import { mayBrowse, type ProfileInUse } from "../profiles/profileInUse.js";
 import { cite } from "./recordAnswers.js";
@@ -36,7 +37,7 @@ export async function searchWeb(
   options: CallOptions = {},
 ): Promise<WebFindings> {
   if (onDevice) throw told(ModelError, "A search of the web leaves this computer. Switch it off, or allow other models.");
-  if (modelId === AUTO_MODEL || modelId === LOCAL_MODEL || !canSearchWeb(modelId)) throw cannotSearch();
+  if (isChoosing(modelId) || modelId === LOCAL_MODEL || !canSearchWeb(modelId)) throw cannotSearch();
   if (!mayBrowse(profile)) throw told(ModelError, "The profile \"{name}\" does not search the web.", { name: profile!.name });
   let searched: string[] = [];
   const { reply } = await runRouted(db, {

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { McpServers } from "../adapters/mcpServers.js";
 import { Conversations } from "../db/conversations.js";
 import type { OneDb } from "../db/oneDb.js";
-import { AUTO_MODEL } from "../models/modelRouter.js";
+import { defaultModelOf } from "../settings/settings.js";
 import { asksOnlyHere, isOpen, resolveModels } from "../models/routing.js";
 import { reasonOf, told, type SolumText } from "../texts.js";
 import type { MemorySystemKind, ModelProviderInfo } from "../types.js";
@@ -46,7 +46,7 @@ export function shortProfiles(db: OneDb, models: ModelProviderInfo[]): ProfileSh
   return store.list().map(({ id, name }) => {
     const inUse = profileInUse(db, id), { routingMode, defaultProvider } = settingsUnder(db, inUse).models, { allowedProviders, privacy, harness = {} } = inUse?.values ?? {};
     return {
-      id, name, digest: inUse?.digest ?? "", defaultModel: routingMode === "auto" ? AUTO_MODEL : defaultProvider,
+      id, name, digest: inUse?.digest ?? "", defaultModel: defaultModelOf({ routingMode, defaultProvider }),
       ...(allowedProviders && { models: resolveModels(allowedProviders, models) }),
       onDeviceOnly: privacy?.onDeviceOnly === true, webSearch: privacy?.webSearch !== false, memory: memoryUnder(inUse?.values ?? {}),
       hasRules: Object.values(harness).some((text) => text.trim()), folders: bindings.filter(({ profileId }) => profileId === id).map(({ folder }) => folder),
@@ -70,10 +70,10 @@ export function problemsOf(db: OneDb, values: ProfileOverrides, { models, memori
   const { models: { routingMode, defaultProvider, taskOverrides = {} } = {}, allowedProviders = [], enabledMcpServers = [] } = values, found: SolumText[] = [];
   const name = (id: string) => models.find((model) => model.id === id)?.name ?? id;
   if (asksOnlyHere(db, models)) {
-    const asks = routingMode === "auto" ? !values.privacy?.onDeviceOnly && AUTO_MODEL : defaultProvider;
+    const asks = routingMode && routingMode !== "manual" ? !values.privacy?.onDeviceOnly && routingMode : defaultProvider;
     if (asks && !isOpen(db, asks, models)) found.push({ key: "Settings, Models asks no service by itself now, so this profile does not either. Choose Auto or a service as the default there, pick a model for each message, or keep the profile on this computer." });
   } else if (defaultProvider && !isOpen(db, defaultProvider, models)) found.push({ key: "{model} is not among your models in Settings, Models, so a chat that goes by the default of this profile is not sent.", params: { model: name(defaultProvider) } });
-  for (const id of new Set(resolveModels([...allowedProviders, ...Object.values(taskOverrides).filter(Boolean)], models))) {
+  for (const id of new Set(resolveModels([...allowedProviders, ...Object.values(taskOverrides).filter((id) => !!id)], models))) {
     if (!asksOnlyHere(db, models) && !isOpen(db, id, models)) found.push({ key: "Auto does not ask {model} for this profile, because it is not among your models in Settings, Models.", params: { model: name(id) } });
   }
   const kind = memoryUnder(values)?.kind;

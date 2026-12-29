@@ -47,6 +47,29 @@ describe.each(systems)("$kind proposals", ({ kind, prefix }) => {
   const approve = (id: string) => hub.commitWrite(id, "owner", "user_direct");
   const read = async (path: string) => (await hub.read(prefix + path)).content;
 
+  it("knows who wrote each line of a page that several agents share", async () => {
+    const path = prefix + "05-daily/2098-05-14.md", layer = "daily";
+    const write = async (content: string, author: { agent?: string; session?: string; authorModel?: string; provenance?: ProvenanceTag }, mode: "append" | "replace" = "append") => {
+      const proposal = await hub.proposeWrite({ path, layer, content, mode, baseRevision: (await hub.status()).currentRevision, authorModel: "unknown", provenance: "tool_output", evidenceRefs: [], ...author });
+      return proposal.status === "committed" ? proposal : (await approve(proposal.id), (await hub.listProposals()).find(({ id }) => id === proposal.id)!);
+    };
+    writeFileSync((mkdirSync(join(hub.rootDir, dirname(path)), { recursive: true }), join(hub.rootDir, path)), "- 2098-05-14 written with an editor\n");
+    expect(await write("- 2098-05-14 the kiln is blue\n", { agent: "codex", session: "s1", authorModel: "gpt" })).toMatchObject({ agent: "codex", session: "s1", authorModel: "gpt", createdAt: expect.any(String) });
+    await write("- 2098-05-14 the bowl is red\n", { authorModel: "claude" });
+    // Whoever writes the whole page anew is the author of what is new in it, and of nothing else.
+    await write("- 2098-05-14 written with an editor\n- 2098-05-14 the kiln is blue\n- 2098-05-14 the bowl is green\n- 2098-05-14 I looked\n", { agent: "fern" }, "replace");
+    await write("- 2098-05-14 my own words\n", { authorModel: "user", provenance: "user_direct" });
+    for (const forged of [{ agent: "@user" }, { agent: "user" }, { authorModel: "desktop_ui" }]) await write(`- 2098-05-14 forged ${JSON.stringify(forged)}\n`, forged);
+    const seen = new Set<string>(), lines = async (author?: string) => (await hub.timeline({ since: "2098-05-14", newest: true, author, onAuthors: (names) => { for (const name of names) seen.add(name); } }))
+      .filter((entry) => entry.path === path).filter(({ excerpt }) => excerpt.startsWith("- ") && !excerpt.includes("\n")).map(({ excerpt, authors }) => [excerpt.slice(13), authors!.join()]);
+    expect(await lines()).toEqual([["written with an editor", ""], ["the kiln is blue", "codex"], ["the bowl is green", "fern"], ["I looked", "fern"], ["my own words", "@user"], ...['{"agent":"@user"}', '{"agent":"user"}', '{"authorModel":"desktop_ui"}'].map((name) => [`forged ${name}`, ""])]);
+    expect([...seen].sort()).toEqual(["", "@user", "codex", "fern"]);
+    expect(await lines("fern")).toEqual([["the bowl is green", "fern"], ["I looked", "fern"]]);
+    expect((await lines("")).map(([line]) => line)).toContain("written with an editor");
+    expect(await lines("nobody-like-that")).toEqual([]);
+    expect((await hub.search("kiln blue"))[0]).toMatchObject({ path, authors: ["codex"] });
+  });
+
   it("commits every proposal in the queue, in any order", async () => {
     const first = await propose("02-ltm/a.md", "ltm", { content: "# A\n" });
     const second = await propose("02-ltm/b.md", "ltm", { content: "# B\n" });

@@ -129,6 +129,16 @@ describe("server basics", () => {
     } finally { recordings.end(record.id); }
   });
 
+  it("limits tray status to booleans and rejects a stale workspace capture toggle", async () => {
+    const before = getSettings(ctx.db).connections.repriseCaptureEnabled;
+    const snapshot = await ok("GET", "/api/tray-status");
+    expect(snapshot).toEqual({workspace: ctx.workspaceKey, recording: false, agents: false, captureEnabled: before});
+    expect((await call("GET", "/api/tray-status", undefined, {Origin:"https://untrusted.example"})).status).toBe(403);
+    expect((await call("POST", "/api/reprise/toggle", {enabled: !before},
+      {...ASKED, "X-Solum-Workspace":"stale-fixture"})).status).toBe(409);
+    expect(getSettings(ctx.db).connections.repriseCaptureEnabled).toBe(before);
+  });
+
   it("detects CLIs for onboarding without a sign-in check, and asks only when the user asks", async () => {
     const { connections } = await ok("GET", "/api/onboarding");
     expect(connections.signInChecked).toBe(false);
@@ -700,6 +710,23 @@ async function importLibrary(request: object) {
 }
 
 describe("memory", () => {
+  it("keeps which agent wrote what in a shared page, and shows one of them alone", async () => {
+    const propose = (more: object) => tool("memory_propose_write", { path: "04-stm/kiln.md", layer: "stm", ...more });
+    for (const [agent, content] of [["codex", "- 2098-03-01 The kiln is blue"], ["claude-code", "- 2098-03-02 The kiln is red"]]) {
+      const { proposal } = (await propose({ agent, content, authorModel: "a model", session: "s-" + agent })).result.structuredContent;
+      expect(proposal).toMatchObject({ agent, session: "s-" + agent, authorModel: "a model", status: "pending" });
+      await ok("POST", "/api/memory/commit", { proposalId: proposal.id });
+    }
+    for (const agent of ["a\nb", "x".repeat(101), 5]) expect((await propose({ agent, content: "x" })).error.message, String(agent)).toMatch(/^agent must be/);
+    const { instance } = (await ok("GET", "/api/bootstrap")).memoryStatuses.find(({ kind }: { kind: string }) => kind === ctx.memoryHub.active.kind);
+    const recent = async (more = {}) => { const { entries, authors } = await ask("/api/memory/recent?" + new URLSearchParams({ since: "2098-01-01", until: "2098-12-31", instance, ...more })); return [entries.map((entry: { authors: string[] }) => entry.authors.join()), authors]; };
+    expect(await recent()).toEqual([["claude-code", "codex"], ["claude-code", "codex"]]);
+    // By agent and by day together. The others stay to choose from.
+    expect(await recent({ author: "codex" })).toEqual([["codex"], ["claude-code", "codex"]]);
+    expect(await recent({ author: "codex", since: "2098-03-02" })).toEqual([[], ["claude-code"]]);
+    expect((await ask("/api/memory/search?q=blue")).hits[0].authors).toEqual(["codex"]);
+  });
+
   it("searches, reads, proposes and commits", async () => {
     const { proposal } = await ok("POST", "/api/memory/propose", {
       path: "02-ltm/heron.md", layer: "ltm", content: "# Heron\n\nHeron ships in spring.",
@@ -1446,6 +1473,43 @@ describe("models", () => {
     expect(budget).toMatchObject({ limitUsd: 0, spentUsd: 0, warning: false, usedUp: false });
     expect(totals).toMatchObject([{ model: "not-installed", calls: 1, failures: 1 }]);
     expect(calls).toMatchObject([{ status: "error", reason: "Chosen by you." }]);
+  });
+});
+
+describe("Quota", () => {
+  it("chooses by what was reported, says so with the answer and in the usage, and takes a level for one message", async () => {
+    const bin = await mkdtemp(path.join(os.tmpdir(), "solum-bin-"));
+    const install = (command: string, line: string) => writeFile(path.join(bin, command), `#!${process.execPath}\nrequire("node:fs").readFileSync(0); const args = process.argv.slice(2).join(" ");\n${line}`, { mode: 0o755 });
+    const resetsAt = Math.floor(Date.now() / 1000) + 9 * 3600;
+    await install("claude", `for (const line of [{ type: "rate_limit_event", rate_limit_info: { status: "allowed", rateLimitType: "seven_day", utilization: 0.38, resetsAt: ${resetsAt} } }, { type: "result", is_error: false, result: args }]) console.log(JSON.stringify(line));`);
+    await install("codex", 'for (const line of [{ type: "item.completed", item: { type: "agent_message", text: args } }, { type: "turn.completed" }]) console.log(JSON.stringify(line));');
+    vi.stubEnv("PATH", bin); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
+    try {
+      await ok("PATCH", "/api/settings", { models: { routingMode: "quota", providerPriority: ["codex", "claude"], taskOverrides: { coding: "claude" } } });
+      const { models } = await ok("GET", "/api/bootstrap");
+      expect(models.filter(({ kind }: { kind: string }) => kind === "builtin").map(({ id, available }: Record<string, unknown>) => [id, available])).toEqual([["solum-local", true], ["auto", true], ["quota", true], ["auto_quota", true]]);
+      expect(models.find(({ id }: { id: string }) => id === "quota").note).toBe("Picks by what is left of your subscriptions and when that expires, and says why. It may ask Claude, Codex.");
+      expect(models.find(({ id }: { id: string }) => id === "claude")).toMatchObject({ takesModel: true, efforts: ["low", "medium", "high", "xhigh", "max"] });
+
+      // Nothing is known at first, so the list decides, and then it is the turn of the other one.
+      expect((await ok("POST", "/api/chat", { message: "Hi" })).modelUsed).toBe("codex");
+      expect((await ok("POST", "/api/chat", { message: "Hi" })).modelUsed).toBe("claude");
+      const answer = await ok("POST", "/api/chat", { message: "Hi", effort: "max" });
+      expect(answer).toMatchObject({ modelUsed: "claude", reply: expect.stringContaining("--effort max"), routing: { mode: "quota", reason: expect.stringMatching(/^62% of its weekly limit is left .* Thinking: Maximum\.$/) } });
+      expect((await ok("GET", `/api/conversations/${answer.conversation.id}`)).turns[0].routing).toEqual(answer.routing);
+      const usage = await ok("GET", "/api/usage");
+      expect(usage.quota).toEqual([{ model: "claude", reserve: 10, why: answer.routing.why[0] }, { model: "codex", reserve: 10, why: { key: expect.stringContaining("has not reported lately") } }]);
+      expect(usage.calls[0]).toMatchObject({ mode: "quota", why: answer.routing.why });
+
+      expect((await call("POST", "/api/chat", { message: "Hi", effort: "most" })).status).toBe(400);
+      for (const wrong of [{ tierModels: { claude: { top: "--mcp-config x" } } }, { reserves: { claude: 91 } }, { roles: { chat: { min: "top", max: "light" } } }]) expect((await call("PATCH", "/api/settings", { models: wrong })).status).toBe(400);
+      // What the app has announced must be what holds: a change of the mode is a change of who gets the records.
+      const asked = await call("POST", "/api/search/ask", { question: "Launch?", announcedDefault: "codex" });
+      expect([asked.status, asked.data.error]).toEqual([409, expect.stringContaining("is now \"quota\"")]);
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(bin, { recursive: true, force: true });
+    }
   });
 });
 

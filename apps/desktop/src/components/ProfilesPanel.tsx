@@ -1,21 +1,23 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, X } from 'lucide-react'
-import type { Bootstrap, McpServerInfo, ProfileImport, ProfileOverrides, ProfileView, SolumSettings, TaskCategory } from '../api'
+import type { Bootstrap, McpServerInfo, ProfileImport, ProfileOverrides, ProfileView, SolumSettings } from '../api'
 import { useApi } from '../workspace'
 import { useI18n, type MessageKey } from '../i18n'
 import { inLocale } from '../i18n/said'
+import { isChoosing } from '../../../../packages/core/src/settings/settings'
 import { inEnglish, type SolumText } from '../../../../packages/core/src/texts'
 import { DEFAULT_PROFILE, profileName } from '../profiles'
+import { EFFORT_NAMES, MODE_NAMES, ROLES } from '../modelChoice'
 import { MAX_RULES_LENGTH, RULE_TASKS, ruleScopes, scopeName } from '../rules'
 import { Group, Row, ValueInput } from './settingsParts'
 import { errorMessage, memoryNames, useAction } from './ui'
 
 type Path = readonly string[]
 type Option = { value: string; label: string }
-const TASKS: [TaskCategory, MessageKey][] = [['chat', 'Chat'], ['coding', 'Coding'], ['analysis', 'Analysis'], ['quick_lookup', 'Quick Lookup'], ['local_private', 'Local & Private']]
-const EFFORTS: [string, MessageKey][] = [['auto', 'Set by the provider'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High']]
+const TASKS = ROLES
+const EFFORTS: [string, MessageKey][] = [['auto', 'Automatic'], ...Object.entries(EFFORT_NAMES)]
 const SEARCHES: [string, MessageKey][] = [['hybrid', 'Combined'], ['keyword', 'Words'], ['vector', 'Meaning'], ['hierarchy', 'Memory layers']]
-const MODES: [string, MessageKey][] = [['auto', 'Auto'], ['manual', 'Manual']]
+const MODES: [string, MessageKey][] = Object.entries(MODE_NAMES)
 /** No value of a setting. */
 const INHERIT = 'inherit'
 const LARGEST_FILE = 5_000_000
@@ -127,7 +129,7 @@ function Editor({ view, profiles, data, settings, servers, words, change, folder
 }) {
   const { t } = useI18n(), { overrides, values, sources } = view
   const [scope, setScope] = useState('global'), [drafts, setDrafts] = useState<Record<string, string>>({})
-  const modelName = (id: string) => id === 'auto' ? t('Auto') : id === 'ollama' ? t('Every Ollama model') : data.models.find(model => model.id === id)?.name ?? id
+  const modelName = (id: string) => id === 'ollama' ? t('Every Ollama model') : data.models.find(model => model.id === id)?.name ?? id
   const set = (path: Path, value: unknown) => change({ overrides: put(overrides, path, value) as ProfileOverrides })
   const options = (list: [string, MessageKey][]): Option[] => list.map(([value, label]) => ({ value, label: t(label) }))
 
@@ -148,7 +150,7 @@ function Editor({ view, profiles, data, settings, servers, words, change, folder
       <option value={INHERIT}>{named ? t('Inherited: {value}', { value: named }) : t('Inherited')}</option>{all.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}</select>, { hint: hint && t(hint), id })
   }
 
-  const askable = [...new Set([...data.models.filter(model => model.available && model.id !== 'auto').map(({ id }) => id)])], modelOptions = askable.map(id => ({ value: id, label: modelName(id) }))
+  const askable = data.models.filter(({ id, available }) => available && !isChoosing(id)).map(({ id }) => id), modelOptions = askable.map(id => ({ value: id, label: modelName(id) }))
   const only = overrides.allowedProviders, shown = values.allowedProviders
   const more = [...askable.filter(id => id !== 'solum-local'), ...(askable.some(id => id.startsWith('ollama/')) ? ['ollama'] : [])].filter(id => !only?.includes(id))
   const yes = (value: string) => value === 'true'

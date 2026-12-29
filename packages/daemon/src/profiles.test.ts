@@ -122,11 +122,26 @@ describe("the models of a profile", () => {
     expect(asked().filter(({ name }) => name === "claude")).toHaveLength(2);
   });
 
+  it("go by the roles of the settings too, and only narrow them", async () => {
+    const write = async (profile?: string) => (await chat(profile, { message: "Write a draft to Kim" })).data as { modelUsed?: string; error?: string; routing?: { reason: string } };
+    const roles = (writing: object) => settings({ models: { roles: { writing } } });
+    await settings({ models: { routingMode: "auto", providerPriority: ["codex", "claude"], taskOverrides: { writing: "codex" } } }); await roles({ effort: "high" });
+    const own = await make("Own", { models: { taskOverrides: { quick_lookup: "claude" }, reasoningEffort: "low" } }), only = await make("Only", { allowedProviders: ["claude"] });
+    expect(await write()).toMatchObject({ modelUsed: "codex", routing: { reason: expect.stringContaining("Thinking: High") } });
+    // What the profile says about short messages comes before what the settings say about writing, and so does how long to think.
+    expect(await write(own)).toMatchObject({ modelUsed: "claude", routing: { reason: expect.stringContaining("Thinking: Low") } });
+    const role = await make("Role", { models: { taskOverrides: { writing: "claude" } } });
+    expect([(await write(role)).modelUsed, (await write(only)).modelUsed]).toEqual(["claude", "claude"]);
+    // Only Codex may write now, so no profile gives that to Claude.
+    await roles({ order: ["codex"] });
+    expect([(await write(own)).modelUsed, (await write(role)).modelUsed, (await write(only)).error]).toEqual(["codex", "codex", expect.stringContaining("Auto has no models to ask")]);
+  });
+
   it("are none of a service as long as the settings ask none by themselves, also when a list for Auto is there", async () => {
     const refused = "Settings, Models asks no service by itself now, so this profile does not either. Choose Auto or a service as the default there, pick a model for each message, or keep the profile on this computer.";
-    const auto = await make("Auto", { models: { routingMode: "auto" } }), claude = await make("Claude", { models: { defaultProvider: "claude" } });
+    const auto = await make("Auto", { models: { routingMode: "auto" } }), quota = await make("Quota", { models: { routingMode: "quota" } }), claude = await make("Claude", { models: { defaultProvider: "claude" } });
     const here = await make("Here", { models: { routingMode: "auto" }, privacy: { onDeviceOnly: true } }), plain = await make("Plain", { allowedProviders: ["claude"] });
-    for (const id of [auto, claude]) {
+    for (const id of [auto, quota, claude]) {
       expect(await chat(id)).toMatchObject({ status: 409, data: { text: { key: refused } } });
       expect((await view(id)).problems).toEqual([{ key: refused }]);
     }

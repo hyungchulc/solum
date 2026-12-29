@@ -23,7 +23,7 @@ A profile only narrows what the user has allowed for the workspace. Whatever is 
 
 | Setting | In a chat with the profile |
 |---|---|
-| Routing mode, default provider, reasoning effort, choices for kinds of message | Take the place of those in Settings. Solum asks without being told only models that Settings has as default, on the list of Auto or for a kind of message, or that run here. A default that is none of these sends nothing. While Settings asks no service by itself (Manual, with a default on this computer: so it is at first, and after the user takes the models back under Security), a profile asks none by itself either, whatever is on the list of Auto. |
+| Routing mode, default provider, reasoning effort, choices for roles (such as coding or writing) | Take the place of those in Settings. Solum asks without being told only models that Settings has as default, on the list of Auto, for a role or in the order of a role, or that run here. A choice of the profile for the task comes before that of Settings for a finer role, and nobody is asked for a role whom Settings does not let answer it. A default that is none of these sends nothing. While Settings asks no service by itself (Manual, with a default on this computer: so it is at first, and after the user takes the models back under Security), a profile asks none by itself either, whatever is on the list of Auto. |
 | Models it may use | Auto asks these in this order, as far as they are on the user's own list. A model that is picked by hand and is not here is refused. Solum Local always may answer. |
 | Monthly budget | The lower one of this and the budget in Settings. Both count what the whole workspace has spent. |
 | MCP servers and tools | Only these are offered, and only while they are on under Connections. Whether a tool asks first stays as it is there. **Always allow this tool…** in a chat with a profile covers only the exact call that was shown, under this message and this profile, also for a tool that changes nothing. |
@@ -64,8 +64,8 @@ so there the user chooses the folder in the list.
 
 ## Not yet
 
-Skills, a policy of a company (#159) and roles of models (#6). `settingsUnder` in `profileInUse.ts` is the one place where the
-choice of a model reads the settings of a chat, so roles and presets need their field in the profile and nothing else there.
+Skills, a policy of a company (#159) and what else Settings has about roles (#6): presets, the order, the strength and the thinking for each role, the names of models, and what Quota keeps. These go by Settings. `settingsUnder` in `profileInUse.ts` is the one place where the
+choice of a model reads the settings of a chat, so another one of these needs its field in the profile and the same narrowing in `listed`.
 
 ## What a profile holds
 

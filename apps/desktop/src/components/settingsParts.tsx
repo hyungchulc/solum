@@ -1,4 +1,16 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+
+/** Puts the focus on something as soon as it can have it. While a change is saved, all of the settings are switched off. */
+export function useFocusOn() {
+  const wanted = useRef<() => HTMLElement | null | undefined>(undefined)
+  useEffect(() => {
+    const element = wanted.current?.()
+    if (!element || element.closest('fieldset:disabled')) return
+    wanted.current = undefined
+    element.focus()
+  })
+  return (find: () => HTMLElement | null | undefined) => { wanted.current = find }
+}
 
 export function Group({ title, children, hint }: { title: string; children: ReactNode; hint?: string }) {
   return <section className="settings-group"><h3>{title}</h3><div className="settings-group-body">{children}</div>{hint && <p className="settings-hint">{hint}</p>}</section>
