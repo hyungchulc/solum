@@ -8,6 +8,7 @@ export * from "./security/scrubSecrets.js";
 export * from "./privacy/outboundRedaction.js";
 export * from "./db/oneDb.js";
 export * from "./db/recordSearch.js";
+export type { LocalSearchSnapshot } from "./db/localSearchSnapshot.js";
 export * from "./db/recordTrash.js";
 export * from "./db/storage.js";
 export * from "./db/workspaceFilesystem.js";
