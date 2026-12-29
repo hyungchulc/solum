@@ -1,4 +1,6 @@
 export const en = {
+  "Unfinished backups that Solum does not know are hidden in this folder: {names}. One without encryption holds everything readable. Delete them yourself when no other computer is making a backup here.": "Unfinished backups that Solum does not know are hidden in this folder: {names}. One without encryption holds everything readable. Delete them yourself when no other computer is making a backup here.",
+  "Solum was stopped while this backup was made, so it was thrown away.": "Solum was stopped while this backup was made, so it was thrown away.",
   "You can add supported or custom connections after setup.": "You can add supported or custom connections after setup.",
   "Registered memory systems appear here. You can add another system in Settings after setup.": "Registered memory systems appear here. You can add another system in Settings after setup.",
   "Ollama models ({count})": "Ollama models ({count})",
@@ -3604,7 +3606,11 @@ export const en = {
   "The old one was damaged, such as by a power cut. Your pages are as they were. What waited for your approval there is not in the new list. The damaged file is still here: {file}": "The old one was damaged, such as by a power cut. Your pages are as they were. What waited for your approval there is not in the new list. The damaged file is still here: {file}",
   "This page or folder of the memory cannot be read: {path}": "This page or folder of the memory cannot be read: {path}",
   "These cannot be read at the moment, so they are missing here and in the search: {paths}": "These cannot be read at the moment, so they are missing here and in the search: {paths}",
-  "Unfinished backups that Solum does not know are hidden in this folder: {names}. One without encryption holds everything readable. Delete them yourself when no other computer is making a backup here.": "Unfinished backups that Solum does not know are hidden in this folder: {names}. One without encryption holds everything readable. Delete them yourself when no other computer is making a backup here.",
-  "Solum was stopped while this backup was made, so it was thrown away.": "Solum was stopped while this backup was made, so it was thrown away.",
+  "The server spoke MCP {version} before and does not any more. Look at it again under Connections.": "The server spoke MCP {version} before and does not any more. Look at it again under Connections.",
+  "The server did not take the call, because it wants something else for this tool by now. Look at it again under Connections.": "The server did not take the call, because it wants something else for this tool by now. Look at it again under Connections.",
+  "The server knows neither way to begin that Solum speaks: MCP {version} or the older handshake.": "The server knows neither way to begin that Solum speaks: MCP {version} or the older handshake.",
+  "Resources: {count}": "Resources: {count}",
+  "Prompts: {count}": "Prompts: {count}",
+  "Tools left out, because what they want in a header breaks the rules of MCP: {count}": "Tools left out, because what they want in a header breaks the rules of MCP: {count}",
 } as const
 export type MessageKey = keyof typeof en

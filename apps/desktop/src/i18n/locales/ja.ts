@@ -1,6 +1,8 @@
 import type { MessageKey } from './en'
 
 export const ja = {
+  "Unfinished backups that Solum does not know are hidden in this folder: {names}. One without encryption holds everything readable. Delete them yourself when no other computer is making a backup here.": "このフォルダに、Solum が把握していない未完成のバックアップが隠れています: {names}。暗号化されていないものは、すべての内容がそのまま読めます。別のコンピュータがここにバックアップしていないときに、ご自身で削除してください。",
+  "Solum was stopped while this backup was made, so it was thrown away.": "このバックアップの作成中に Solum が終了したため、破棄しました。",
   "You can add supported or custom connections after setup.": "セットアップ後、対応する接続やカスタム接続を追加できます。",
   "Registered memory systems appear here. You can add another system in Settings after setup.": "登録済みのメモリシステムが表示されます。セットアップ後、設定で別のシステムを追加できます。",
   "Ollama models ({count})": "Ollama モデル（{count}件）",
@@ -3606,6 +3608,10 @@ export const ja = {
   "The old one was damaged, such as by a power cut. Your pages are as they were. What waited for your approval there is not in the new list. The damaged file is still here: {file}": "前の一覧は、停電などで壊れていました。ページはそのままです。承認を待っていた提案は、新しい一覧にはありません。壊れたファイルはここに残っています: {file}",
   "This page or folder of the memory cannot be read: {path}": "メモリのこのページまたはフォルダーを読み込めません: {path}",
   "These cannot be read at the moment, so they are missing here and in the search: {paths}": "次の項目は現在読み込めないため、ここにも検索にも表示されません: {paths}",
-  "Unfinished backups that Solum does not know are hidden in this folder: {names}. One without encryption holds everything readable. Delete them yourself when no other computer is making a backup here.": "このフォルダに、Solum が把握していない未完成のバックアップが隠れています: {names}。暗号化されていないものは、すべての内容がそのまま読めます。別のコンピュータがここにバックアップしていないときに、ご自身で削除してください。",
-  "Solum was stopped while this backup was made, so it was thrown away.": "このバックアップの作成中に Solum が終了したため、破棄しました。",
+  "The server spoke MCP {version} before and does not any more. Look at it again under Connections.": "このサーバは以前 MCP {version} を使っていましたが、今は使っていません。「接続」でもう一度確認してください。",
+  "The server did not take the call, because it wants something else for this tool by now. Look at it again under Connections.": "サーバがこのツールに今は別のものを求めているため、呼び出しを受け付けませんでした。「接続」でもう一度確認してください。",
+  "The server knows neither way to begin that Solum speaks: MCP {version} or the older handshake.": "サーバは、Solum が使う 2 つの開始方法、MCP {version} と以前のハンドシェイクのどちらにも対応していません。",
+  "Resources: {count}": "リソース: {count}",
+  "Prompts: {count}": "プロンプト: {count}",
+  "Tools left out, because what they want in a header breaks the rules of MCP: {count}": "ヘッダーに求める内容が MCP の規則に合わないため除外されたツール: {count}",
 } satisfies Record<MessageKey, string>

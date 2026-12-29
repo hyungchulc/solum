@@ -1,0 +1,88 @@
+# Who may read what on a shared server
+
+A first part of [#159](https://github.com/hyungchulc/solum/issues/159): the access control for a company that runs one central
+Solum, as [decided on 2026-12-29](https://github.com/hyungchulc/solum/issues/159#issuecomment-8171899142). It is code in
+`packages/core/src/team/` with tests. **Nothing in the app or in solumd uses it yet**, so there is no server for a team to use, and
+today's routes still let any local caller read everything.
+
+A personal workspace has none of this. The tables are made by `Team.setUp` and by nothing else, `Team.of` answers null without them,
+and no other code asks for them, except for a restore and an export, which look whether they are there.
+
+## The rules
+
+| | |
+| --- | --- |
+| **Who** | A person, by the channel and the id there, which a front end has verified (`link`). A name in a message is never looked at. One id belongs to one person. Unknown, unlinked or switched off: nothing |
+| **List** | On a source and on an entry: persons, groups or everyone in the company, to read or also to write. Not listed means nobody |
+| **Entry** | A One DB record (`record:id`), a memory page (`page:memory:path`) or a tool (`tool:name`) |
+| **Narrowest wins** | Somebody has to pass the list of the source **and** the list of the entry's own when it has one, **and** everything that it was made from |
+| **Source system** | With a `system` on the source, that system is asked too (`check`), at the start of each question and again before a request or an answer goes out |
+
+A deleted record keeps its list, so it does not come back with other rights. The same path in another memory folder is another page.
+`index.md` and `log.md` of the wiki cannot be listed, because Solum writes the titles and paths of all pages into them.
+
+## The one entrance
+
+`team.ask({ channel, id, agent })` opens a question. Everything for the asker goes through what it returns:
+
+- `prompt(question)` searches, asks the source systems behind the hits again, reads the texts under the rights of that moment and builds
+  the request. Null when there is nothing, also for somebody who is not known: then no model is asked.
+- `search`, `read`, `count`, `tools` and `mayUse` are what a model may call meanwhile. `mayWrite` says whether somebody may change an entry.
+- `stillAllowed()` is for the moment before a request is sent. It does not wait for anything.
+- `answer(reply, prompt, model)` marks the citations. It gives null when a right to anything that was given out is gone by then.
+- `remember` proposes a memory page, `team.log` is the log.
+
+**Before ranking, counting and cutting.** The rights are a condition in the SQL of each query (`readable` in `team.ts`), so they are
+those of that moment, and nothing keeps a copy. Beyond that:
+
+- The scores of the search index weigh a word by all records in it, so they would tell of hidden ones. `RecordSearch.searchAmong`
+  takes only the matches from the index and ranks them by the texts that this person may read. The normal search is as before.
+- Memory pages are left out by path before a page is read (`only` in `MemoryAdapter.search`). Links lead only to pages that are left.
+- After every wait the rights are looked at again, before anything is given out.
+
+A test compares each answer with that of a second server that never had the hidden entries. They are the same, byte for byte, in every
+search mode. A refused id and a missing one both give null.
+
+**A source system.** Each answer is stored with the time of the question, and the later question wins, whichever is answered first. A
+failure, no answer within 5 seconds for all sources together, or anything but `true` is stored as a no. Inside a question a yes counts
+for 60 seconds.
+
+## Memory from an answer
+
+The page is for whoever may read **everything that was given out** for the question, since nobody can tell what of it a model has used.
+That is a reference and not a copy of the lists: when somebody loses one of the sources, they lose the memory with it. When nobody may
+read all of it, it is for nobody. With no source, it is for the asker alone. A list on the page itself can only narrow it. The asker and the agent are noted.
+
+It is a proposal, with the yes that every page of an agent needs. Its list is there before the page is. Solum picks the path, because
+"this path is taken" would tell of a hidden page.
+
+## The log
+
+One row for each question: time, person, channel, agent, model, the tools that were used, the ids of what was given out and **how many**
+were held back. No question, answer, title or text. Held back are records that match the words, memory pages that were left out unread
+(all of them, matching or not), tools that were not offered, and refused ids of entries that exist. The number is only in the log, never in what the asker or a model gets.
+An unknown caller has a row without a person. A page id has its path, which can say something, so the log is for administrators.
+
+## Export, removal and restore
+
+- **Export of everything:** people, identities, groups, sources, lists and the log go out as they are. What a source system last said stays behind.
+- **Removal:** everything is in `solum.db`, so it goes with the workspace. There is no new place on the disk.
+- **Restore:** somebody reads only what **both** the backup and the workspace of before let them read. The backup alone would give back
+  what was taken away since. The workspace of before alone could open an older text to people for whom it was not meant. An entry
+  whose source changed in between, or that got or lost a list of its own, is for nobody until somebody lists it again. If there was no team
+  before, or its database is damaged, nothing says what was taken away, so every person is switched off. Look at the lists before you switch them on.
+
+## What it does not do yet
+
+- No sign-in, Slack, Teams, company directory, admin screen, roles or quotas. `Team` itself trusts its caller: who may change lists is not checked, and such changes are not in a log.
+- **Only this entrance filters.** Chat, the MCP server, jobs, exports and all routes of solumd still read everything. A server for a team must not offer them.
+- The front end has to verify who writes, and must show an answer only to the asker. Everybody in a shared channel would read it, and that is not checked here.
+- No earlier messages of a chat go into a request, and nothing keeps answers. Whoever adds that has to check their sources again.
+- `answer` and `stillAllowed` can only keep back what has not left yet. What a model or a person has read stays read.
+- A list has no deny, no roles or projects, and a source has no source above it. An entry has one source.
+- Attachments, links between records and bookmarks are not given out at all. Tools: whether one may be used, not what it answers. That needs the rights of the asker at the tool.
+- Search by meaning (embeddings) is off here, because its vectors are kept for all pages together. An Agent Memory Forest finds nothing here, because its own program ranks over all pages. The search of a plugin is not used either; its pages are read one by one.
+- Of more than 1,000 readable matches, only the newest 1,000 are ranked.
+- The time that an answer takes is not hidden, and it depends a little on how much there is.
+- Whoever runs the server can read the database. The log is an ordinary table: nothing stops an administrator from changing it, and nothing removes old rows. Think of employees' rights before you keep it.
+- With 50,000 records, 100 sources and 50 people on the development computer, a search took about 0.3 seconds and a request 0.6. Nothing larger was measured, and no memory with many pages.

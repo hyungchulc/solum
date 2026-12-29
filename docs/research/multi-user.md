@@ -25,6 +25,8 @@ Build **one central server for each company, with an access list on every entry,
 
 **The hard part.** Nearly every query today reads the whole workspace. Each has to learn who asks, see [Lists on entries](#lists-on-entries-where-the-code-has-to-change).
 
+The access control itself (lists, reading for an asker, memory from answers, the log) is in the core since then, and nothing uses it yet: [team access](../team-access.md). The tables below describe the code before it.
+
 ## What the code is today
 
 | Area | Today | Where (code under `packages/`) |

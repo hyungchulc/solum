@@ -1,6 +1,8 @@
 import type { MessageKey } from './en'
 
 export const ko = {
+  "Unfinished backups that Solum does not know are hidden in this folder: {names}. One without encryption holds everything readable. Delete them yourself when no other computer is making a backup here.": "이 폴더에 Solum이 모르는 미완성 백업이 숨어 있습니다: {names}. 암호화하지 않은 것은 누구나 모든 내용을 읽을 수 있습니다. 다른 컴퓨터가 여기에 백업하는 중이 아닐 때 직접 삭제하십시오.",
+  "Solum was stopped while this backup was made, so it was thrown away.": "이 백업을 만드는 동안 Solum이 종료되어 백업을 버렸습니다.",
   "You can add supported or custom connections after setup.": "설정을 마친 뒤 지원되는 연결 또는 사용자 지정 연결을 추가할 수 있습니다.",
   "Registered memory systems appear here. You can add another system in Settings after setup.": "등록된 메모리 시스템이 여기에 표시됩니다. 설정을 마친 뒤 설정 화면에서 다른 시스템을 추가할 수 있습니다.",
   "Ollama models ({count})": "Ollama 모델 ({count}개)",
@@ -3606,6 +3608,10 @@ export const ko = {
   "The old one was damaged, such as by a power cut. Your pages are as they were. What waited for your approval there is not in the new list. The damaged file is still here: {file}": "이전 목록은 정전 등으로 손상되었습니다. 페이지는 그대로입니다. 승인을 기다리던 제안은 새 목록에 없습니다. 손상된 파일은 그대로 남아 있습니다: {file}",
   "This page or folder of the memory cannot be read: {path}": "메모리의 이 페이지나 폴더를 읽을 수 없습니다: {path}",
   "These cannot be read at the moment, so they are missing here and in the search: {paths}": "지금은 다음 항목을 읽을 수 없어서 여기와 검색에 나오지 않습니다: {paths}",
-  "Unfinished backups that Solum does not know are hidden in this folder: {names}. One without encryption holds everything readable. Delete them yourself when no other computer is making a backup here.": "이 폴더에 Solum이 모르는 미완성 백업이 숨어 있습니다: {names}. 암호화하지 않은 것은 누구나 모든 내용을 읽을 수 있습니다. 다른 컴퓨터가 여기에 백업하는 중이 아닐 때 직접 삭제하십시오.",
-  "Solum was stopped while this backup was made, so it was thrown away.": "이 백업을 만드는 동안 Solum이 종료되어 백업을 버렸습니다.",
+  "The server spoke MCP {version} before and does not any more. Look at it again under Connections.": "이 서버는 전에 MCP {version}을(를) 사용했지만 이제는 사용하지 않습니다. 연결에서 다시 확인하십시오.",
+  "The server did not take the call, because it wants something else for this tool by now. Look at it again under Connections.": "서버가 이 도구에 이제 다른 것을 요구하여 호출을 받지 않았습니다. 연결에서 다시 확인하십시오.",
+  "The server knows neither way to begin that Solum speaks: MCP {version} or the older handshake.": "서버가 Solum이 사용하는 두 가지 시작 방식인 MCP {version}과(와) 이전 핸드셰이크를 모두 알지 못합니다.",
+  "Resources: {count}": "리소스: {count}",
+  "Prompts: {count}": "프롬프트: {count}",
+  "Tools left out, because what they want in a header breaks the rules of MCP: {count}": "헤더에 요구하는 내용이 MCP 규칙에 맞지 않아 제외된 도구: {count}",
 } satisfies Record<MessageKey, string>
