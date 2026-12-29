@@ -56,6 +56,11 @@ describe("Conversations", () => {
     }
   });
 
+  it("finds Korean that came from the Finder in parts, and Korean that was typed, by either way of writing it", () => {
+    const pasted = chats.add(undefined, turn(`${"회의록 초안.pdf".normalize("NFD")} 요약해 줘`))!, typed = chats.add(undefined, turn("회의록 초안 써 줘"))!;
+    for (const form of ["NFC", "NFD"]) expect(chats.list("초안 회의록".normalize(form)).map(({ id }) => id), form).toEqual([typed.id, pasted.id]);
+  });
+
   it("sends earlier turns along, but never the ones that were kept on this computer to another one", () => {
     const { id } = chats.add(undefined, turn("Open"))!;
     chats.add(id, turn("Private", { onDevice: true }));

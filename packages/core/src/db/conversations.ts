@@ -3,6 +3,7 @@ import type { ChatWeb } from "../models/chatSources.js";
 import type { ToolStep } from "../models/chatTools.js";
 import type { Routing } from "../models/routing.js";
 import { addColumn, type OneDb } from "./oneDb.js";
+import { holds } from "./searchIndex.js";
 import { told } from "../texts.js";
 
 const TABLES = `
@@ -126,13 +127,13 @@ export class Conversations {
 
   /** Pinned ones first, then the newest. With words, only those that hold all of them in the title or a message. */
   list(query = ""): Conversation[] {
-    const words = query.trim().split(/\s+/).filter(Boolean).map((word) => `%${word.replace(/[\\%_]/g, "\\$&")}%`);
-    const holds = words.map(() => `(title LIKE ? ESCAPE '\\' OR EXISTS (
-      SELECT 1 FROM conversation_turns WHERE conversation_id = conversations.id AND (message LIKE ? ESCAPE '\\' OR reply LIKE ? ESCAPE '\\'))
-      OR EXISTS (SELECT 1 FROM chat_queue WHERE conversation_id = conversations.id AND message LIKE ? ESCAPE '\\'))`);
-    return this.db.sqlite.prepare(`SELECT *, EXISTS (SELECT 1 FROM chat_queue WHERE conversation_id = conversations.id) AS unsent FROM conversations ${holds.length ? "WHERE " + holds.join(" AND ") : ""}
+    const words = query.trim().split(/\s+/).filter(Boolean).map(holds);
+    const all = words.map(({ where }) => `(${where("title")} OR EXISTS (
+      SELECT 1 FROM conversation_turns WHERE conversation_id = conversations.id AND (${where("message")} OR ${where("reply")}))
+      OR EXISTS (SELECT 1 FROM chat_queue WHERE conversation_id = conversations.id AND ${where("message")}))`);
+    return this.db.sqlite.prepare(`SELECT *, EXISTS (SELECT 1 FROM chat_queue WHERE conversation_id = conversations.id) AS unsent FROM conversations ${all.length ? "WHERE " + all.join(" AND ") : ""}
       ORDER BY pinned DESC, updated_at DESC, rowid DESC LIMIT ${LIST_LIMIT}`)
-      .all(...words.flatMap((word) => [word, word, word, word])).map(toConversation);
+      .all(...words.flatMap(({ pattern }) => [pattern, pattern, pattern, pattern])).map(toConversation);
   }
 
   get(id: string): Conversation | null {
