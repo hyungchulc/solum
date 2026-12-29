@@ -44,17 +44,35 @@ const LACKING = new Set(["missing_scope", "no_permission"]);
 const UNSURE = new Set(["internal_error", "fatal_error", "service_unavailable"]);
 
 interface Message { type?: string; subtype?: string; user?: string; text?: string; ts?: string; thread_ts?: string; latest_reply?: string; bot_id?: string; hidden?: boolean }
-interface Payload { team_id?: string; api_app_id?: string; is_ext_shared_channel?: boolean; event?: Message & { channel?: string; channel_type?: string } }
+interface Payload { team_id?: string; api_app_id?: string; authorizations?: unknown; is_ext_shared_channel?: boolean; event?: Message & { channel?: string; channel_type?: string } }
 interface Conversation { id?: string; user?: string; is_im?: boolean; is_user_deleted?: boolean; is_ext_shared?: boolean }
 
 /** The time of a message, which is also its ID in its chat. As text, a later one is greater. */
 const isTime = (ts: unknown): ts is string => typeof ts === "string" && /^\d{10}\.\d{6}$/.test(ts);
 const later = (a: string, b: string) => a > b ? a : b;
+const unclear = () => told(ChannelError, "Slack answered in a way that Solum does not understand.", undefined, true);
+/** Every row of a page, oldest first. One without a time could be anywhere, so the page cannot be told to be whole. */
+const pageOf = ({ messages }: Record<string, unknown>) => {
+  const rows = list<Message>(messages).filter(({ ts }) => isTime(ts)) as (Message & { ts: string })[];
+  if (!Array.isArray(messages) || rows.length !== messages.length) throw unclear();
+  return rows.sort((a, b) => a.ts < b.ts ? -1 : 1);
+};
 const cursorOf = (answer: Record<string, unknown>) => {
   const { next_cursor: next } = (answer.response_metadata ?? {}) as { next_cursor?: unknown };
   return typeof next === "string" && next ? next : undefined;
 };
 const list = <T>(value: unknown): T[] => Array.isArray(value) ? value.filter((item) => item && typeof item === "object") as T[] : [];
+
+/** Where the next page begins. Undefined when Slack says that there is none, and an error when it says there is one and not a new place. */
+function onward<T extends object>(answer: Record<string, unknown>, seen: Set<string>, of: string, byTime: T | "" | false | undefined): { cursor: string } | T | undefined {
+  const cursor = cursorOf(answer), next = cursor ? { cursor } : answer.has_more === true ? byTime : undefined;
+  if (!cursor && answer.has_more !== true) return undefined;
+  const place = `${of} ${JSON.stringify(next)}`;
+  // The same place twice would go round for ever.
+  if (!next || seen.has(place)) throw unclear();
+  seen.add(place);
+  return next;
+}
 
 /** `&`, `<` and `>` are what Slack makes mentions and links of. */
 export const slackText = (text: string) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
@@ -111,8 +129,8 @@ export class Slack implements ChannelConnector {
   private unread = true;
   private readAt = 0;
   private missed?: Missed;
-  /** The workspace of the bot token. */
-  private team?: string;
+  /** The workspace of the bot token, and its user there. Slack does not say here which app it is of. */
+  private bearer?: { team: string; user?: string };
 
   /** `password` has both tokens with a space between them, so that they are saved and removed together. */
   constructor({ password, code }: { password: string; code?: string }, private readonly place: SlackPlace = SLACK, private readonly now: () => number = Date.now) {
@@ -128,12 +146,14 @@ export class Slack implements ChannelConnector {
 
   private stop(key: SolumText["key"]) {
     this.stopped ??= told(ChannelError, key, undefined, true);
+    this.closed.abort();
     this.hangUp();
     return this.stopped;
   }
 
   private async call(method: string, params: Record<string, string>, { app = false, timeoutMs = READ_TIMEOUT_MS, signal }: { app?: boolean; timeoutMs?: number; signal?: AbortSignal } = {}): Promise<Record<string, unknown>> {
     if (this.stopped) throw this.stopped;
+    if (this.closed.signal.aborted || signal?.aborted) throw told(ChannelError, "Slack cannot be reached.", undefined, true);
     const askedToWait = (ms: number) => told(ChannelError, "Slack asks Solum to wait for {seconds} seconds.", { seconds: Math.ceil(ms / 1000) }, true, ms);
     const wait = (this.waits.get(method) ?? 0) - this.now();
     if (wait > 0) throw askedToWait(wait);
@@ -144,9 +164,12 @@ export class Slack implements ChannelConnector {
       response = await fetch(`${this.place.api}/${method}`, {
         method: "POST", headers: { Authorization: `Bearer ${app ? this.app : this.bot}` }, body: new URLSearchParams(params),
         // Following it would hand the token to another address.
-        redirect: "error", signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
+        redirect: "error", signal: AbortSignal.any([timeout, this.closed.signal, ...(signal ? [signal] : [])]),
       });
       const text = await readLimited(response, MAX_ANSWER_BYTES);
+      // Slack may have done it by now, so it does not count as refused.
+      this.closed.signal.throwIfAborted();
+      signal?.throwIfAborted();
       // With an error status, the body can be a page of whatever stands before Slack.
       try { data = JSON.parse(text) as Record<string, unknown>; } catch (error) { if (response.ok) throw error; }
     } catch {
@@ -167,17 +190,15 @@ export class Slack implements ChannelConnector {
     }
     if (LACKING.has(error)) throw this.stop("The Slack app lacks a permission that Solum needs. Make the app from the manifest that Solum shows.");
     if (response.ok && error) throw told(ChannelError, "Slack answered with the error {error}.", { error }, !UNSURE.has(error));
-    throw told(ChannelError, "Slack answered with error {status}.", { status }, status >= 400 && status < 500);
+    throw told(ChannelError, "Slack answered with error {status}.", { status }, status >= 400 && status < 500 && status !== 408);
   }
 
   async chats(): Promise<ChannelChat[]> {
-    const { team_id: team, team: name, user } = await this.call("auth.test", {});
+    const { name, user } = await this.identify();
     // This opens nothing yet. It shows that the token is right and that Socket Mode is on.
     await this.address();
     // Without a code, anyone who wrote to the app could pass for the user.
     if (!this.code || !/^[\w-]{12,}$/.test(this.code)) throw told(ChannelError, "Send the code that Solum shows to your Slack app first.", undefined, true);
-    if (typeof team !== "string" || !/^\w+$/.test(team)) throw told(ChannelError, "Slack answered in a way that Solum does not understand.");
-    this.team = team;
     const channels: Conversation[] = [];
     let next: string | undefined;
     for (let page = 0; page < MAX_LISTS; page++) {
@@ -186,33 +207,38 @@ export class Slack implements ChannelConnector {
       next = cursorOf(answer);
       if (!next) break;
     }
-    const open = channels.filter((item) => this.person(item) && !item.is_user_deleted && item.user !== "USLACKBOT");
+    const open = channels.filter((item) => this.person(item) && item.user !== "USLACKBOT");
     if (next || open.length > MAX_CHATS) throw told(ChannelError, "Too many people write to this Slack app. Make a new one for Solum alone.", undefined, true);
     const chats: ChannelChat[] = [];
     for (const { id, user: owner } of open) {
       if (!/^\w+$/.test(id!)) continue;
       const { messages } = await this.call("conversations.history", { channel: id!, limit: "20" });
-      if (!list<Message>(messages).some((message) => message.user === owner && this.written(message)?.text === this.code)) continue;
+      if (!list<Message>(messages).some((message) => message.user === owner && (!message.thread_ts || message.thread_ts === message.ts) && this.written(message)?.text === this.code)) continue;
       const label = [name, user && `@${user}`].filter((part) => typeof part === "string" && part).join(" ").slice(0, 200);
-      chats.push({ id: `${team}/${id}`, name: label || id!, people: [owner!] });
+      chats.push({ id: `${this.bearer!.team}/${id}`, name: label || id!, people: [owner!] });
     }
     return chats;
   }
 
+  private async identify(signal?: AbortSignal) {
+    const { team_id: team, user_id: user, team: name, user: called } = await this.call("auth.test", {}, { signal });
+    if (typeof team !== "string" || !/^\w+$/.test(team)) throw unclear();
+    this.bearer = { team, ...(typeof user === "string" && { user }) };
+    return { name, user: called };
+  }
+
   /** Both tokens could be replaced by ones of another workspace, where the same ID would be another chat. Asked once, before anything else. */
   private async inTeam(chatId: string, signal?: AbortSignal): Promise<string> {
-    if (!this.team) {
-      const { team_id: team } = await this.call("auth.test", {}, { signal });
-      if (typeof team !== "string" || !/^\w+$/.test(team)) throw told(ChannelError, "Slack answered in a way that Solum does not understand.", undefined, true);
-      this.team = team;
-    }
-    if (chatId.split("/")[0] !== this.team) throw this.stop("This Slack app is in another workspace than the chat, so Solum has stopped here. Connect the chat again.");
-    return channelOf(chatId);
+    if (!this.bearer) await this.identify(signal);
+    const [team, channel, more] = chatId.split("/");
+    if (!channel || more !== undefined) throw unclear();
+    if (team !== this.bearer!.team) throw this.stop("This Slack app is in another workspace than the chat, so Solum has stopped here. Connect the chat again.");
+    return channel;
   }
 
   /** The one person who writes to the app there. Nobody can be added to such a chat, but it can be shared with another company. */
-  private person({ id, is_im, is_ext_shared, user }: Conversation) {
-    return id && is_im === true && !is_ext_shared && typeof user === "string" ? user : undefined;
+  private person({ id, is_im, is_ext_shared, is_user_deleted, user }: Conversation) {
+    return id && is_im === true && !is_ext_shared && !is_user_deleted && typeof user === "string" ? user : undefined;
   }
 
   async people(chatId: string, signal?: AbortSignal): Promise<string[]> {
@@ -240,7 +266,7 @@ export class Slack implements ChannelConnector {
     if (this.closed.signal.aborted) return { messages: [], cursor };
     if (this.missed || this.unread || this.now() - this.readAt >= READ_EVERY_MS) {
       if (!this.missed) {
-        this.missed = { expected: this.unread, after: later(read, timeOf(since)), whole: false, threads: [], found: new Map() };
+        this.missed = { expected: this.unread, after: later(read, timeOf(since)), whole: false, threads: [], found: new Map(), seen: new Set() };
         // First, because a new connection can say it again meanwhile.
         this.unread = false;
       }
@@ -263,7 +289,13 @@ export class Slack implements ChannelConnector {
           if (news && !expected) await this.listen(true).catch(() => undefined);
         }
       } catch (error) {
-        // What was read so far stays, and the next check goes on. While Slack wants a pause, what is here already can still be answered.
+        // What was read so far stays, and the next check goes on. Not after an answer that is no use, such as when a place of Slack's has
+        // run out: then it begins again from the saved one.
+        if (error instanceof ChannelError && error.refused && !error.waitMs) {
+          this.missed = undefined;
+          this.unread = true;
+        }
+        // While Slack wants a pause, what is here already can still be answered.
         if (!this.held.size || !(error instanceof ChannelError && error.waitMs)) throw error;
       }
     }
@@ -283,7 +315,6 @@ export class Slack implements ChannelConnector {
    * itself. True once all of it was read. An answer that says there is more, and not where, ends with an error and never counts as all.
    */
   private async read(channel: string, missed: Missed, signal?: AbortSignal): Promise<boolean> {
-    const unclear = () => told(ChannelError, "Slack answered in a way that Solum does not understand.");
     const keep = (rows: Message[]) => {
       for (const row of rows) {
         const message = row.ts! > missed.after && this.written(row);
@@ -293,25 +324,24 @@ export class Slack implements ChannelConnector {
     for (let reads = 0; reads < MAX_READS; reads++) {
       const [thread] = missed.threads;
       if (!missed.whole) {
-        const { messages, has_more } = await this.call("conversations.history", { channel, limit: String(PAGE), ...(missed.latest && { latest: missed.latest }) }, { signal });
-        const rows = list<Message>(messages).filter(({ ts }) => isTime(ts));
-        const oldest = rows.map(({ ts }) => ts!).sort()[0];
-        if (has_more && (!oldest || (missed.latest && oldest >= missed.latest))) throw unclear();
+        const answer = await this.call("conversations.history", { channel, limit: String(PAGE), ...missed.next }, { signal });
+        const rows = pageOf(answer), oldest = rows[0]?.ts, next = onward(answer, missed.seen, "chat", oldest && { latest: oldest });
         missed.newest ??= rows.flatMap(({ ts, latest_reply }) => [ts, latest_reply]).filter(isTime).reduce(later, missed.after);
         keep(rows);
-        for (const { ts, latest_reply } of rows) if (isTime(latest_reply) && latest_reply > missed.after) missed.threads.push({ ts: ts! });
-        if (has_more && oldest! > missed.after) missed.latest = oldest;
+        for (const { ts, latest_reply } of rows) if (isTime(latest_reply) && latest_reply > missed.after) missed.threads.push({ ts });
+        if (next && !(oldest && oldest <= missed.after)) missed.next = next;
         else missed.whole = true;
       } else if (thread) {
-        const answer = await this.call("conversations.replies", { channel, ts: thread.ts, oldest: missed.after, limit: "200", ...(thread.next && { cursor: thread.next }) }, { signal })
+        const answer = await this.call("conversations.replies", { channel, ts: thread.ts, oldest: missed.after, limit: "200", ...thread.next }, { signal })
           .catch((error: unknown) => {
             // Deleted since the chat was read.
-            if (textOf(error)?.params?.error === "thread_not_found") return {};
+            if (textOf(error)?.params?.error === "thread_not_found") return { messages: [] };
             throw error;
           }) as Record<string, unknown>;
-        const next = cursorOf(answer);
-        if (next ? next === thread.next : answer.has_more) throw unclear();
-        keep(list<Message>(answer.messages).filter(({ ts }) => isTime(ts)));
+        const rows = pageOf(answer), newest = rows.at(-1)?.ts;
+        // Slack gives replies from the oldest on, and the first message of the thread with each page.
+        const next = onward(answer, missed.seen, thread.ts, newest && newest > missed.after && { oldest: newest });
+        keep(rows);
         if (next) thread.next = next;
         else missed.threads.shift();
       } else {
@@ -346,8 +376,11 @@ export class Slack implements ChannelConnector {
   }
 
   /** `app` is the one that the connection is for. Without it, or for another one, the chat itself says later what was written. */
-  private take({ team_id, api_app_id, is_ext_shared_channel, event }: Payload, app: string | undefined) {
+  private take({ team_id, api_app_id, authorizations, is_ext_shared_channel, event }: Payload, app: string | undefined) {
     if (!app || api_app_id !== app) return;
+    // For whom Slack hands it over. Not every event says it.
+    if (authorizations !== undefined && !list<{ team_id?: unknown; user_id?: unknown; is_bot?: unknown }>(authorizations)
+      .some((one) => one.is_bot === true && one.team_id === this.bearer?.team && one.user_id === this.bearer?.user)) return;
     if (!this.chat || !event || typeof event !== "object" || is_ext_shared_channel) return;
     if (`${team_id}/${event.channel}` !== this.chat || event.channel_type !== "im") return;
     const message = this.written(event);
@@ -413,6 +446,7 @@ export class Slack implements ChannelConnector {
   }
 
   private hear(socket: WebSocket, data: unknown, hello: () => void) {
+    if (!this.sockets.has(socket)) return;
     if (typeof data !== "string" || data.length > MAX_FRAME) return;
     let message: { type?: string; reason?: string; envelope_id?: string; payload?: Payload; connection_info?: { app_id?: unknown } } | null;
     try { message = JSON.parse(data) as typeof message; } catch { return; }
@@ -441,6 +475,7 @@ export class Slack implements ChannelConnector {
 
   private hangUp() {
     for (const socket of this.sockets.keys()) socket.close();
+    this.sockets.clear();
     this.socket = undefined;
   }
 
@@ -468,13 +503,13 @@ interface Missed {
   after: string;
   /** The newest that Slack had when this began. Whatever is later is for the next time, also when it shows in a thread already. */
   newest?: string;
-  /** Where the chat goes on, towards older messages. */
-  latest?: string;
+  /** Where the chat goes on, towards older messages: Slack's own cursor, or the time of the oldest one so far. */
+  next?: { cursor: string } | { latest: string };
   whole: boolean;
-  threads: { ts: string; next?: string }[];
+  threads: { ts: string; next?: { cursor: string } | { oldest: string } }[];
   found: Map<string, ChannelMessage>;
+  /** Every place in the chat and its threads where a page has begun. */
+  seen: Set<string>;
 }
 
-/** The ID of a chat names its workspace too. */
-const channelOf = (chatId: string) => chatId.split("/")[1] ?? "";
 const timeOf = (ms: number) => `${String(Math.max(0, Math.floor(ms / 1000))).padStart(10, "0")}.000000`;

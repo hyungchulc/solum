@@ -246,6 +246,22 @@ describe("Slack", () => {
     expect(problem()).toBeUndefined();
   });
 
+  it("begins again when the place where it was has run out", async () => {
+    await connect();
+    await whileClosed(() => {
+      const parent = slack.write("On top");
+      for (let i = 0; i < 5; i++) slack.write(`Reply ${i}`, { thread_ts: parent.ts });
+    });
+    slack.page = 4;
+    slack.answers["conversations.replies"] = ({ cursor: at }) => at ? { body: { ok: false, error: "invalid_cursor" } } : undefined;
+    await check();
+    expect(problem()).toContain("invalid_cursor");
+    slack.answers = {};
+    await check();
+    expect(asked).toHaveLength(6);
+    expect(problem()).toBeUndefined();
+  });
+
   it("keeps what was written between two pages for the next time, and goes past a thread that was deleted", async () => {
     await connect();
     let late: string | undefined;
@@ -433,9 +449,11 @@ describe("Slack", () => {
     await arrived();
     await check();
     expect(slack.sent).toHaveLength(1);
-    expect(state()).toEqual(["failed"]);
+    // Off aborts the pending HTTP response before the 429 is observable; we cannot
+    // claim a definite refusal even though this synthetic server eventually refuses it.
+    expect(state()).toEqual([text ? "failed" : "unsure"]);
     if (text) expect(problem()).toContain(text);
-    expect(new SentLog(db).list().entries.map(({ status }) => status)).toEqual(["unsent"]);
+    expect(new SentLog(db).list().entries.map(({ status }) => status)).toEqual([text ? "unsent" : "error"]);
   });
 
   it("does not send again after a long pause, and calls the method no more before its end", async () => {
@@ -548,4 +566,149 @@ it("cuts messages so that they still fit once they are escaped", () => {
   const text = `${"<&>".repeat(3000)} ${"😀".repeat(3000)}`, parts = slackParts(text);
   for (const part of parts) { expect(slackText(part).length).toBeLessThanOrEqual(4000); expect(Buffer.from(part).toString()).toBe(part); }
   expect(parts.join("")).toBe(text.replace(" ", ""));
+});
+
+describe("independent bounded catch-up", () => {
+  it("drains 501 missed rows oldest first without advancing the watermark past overflow", async () => {
+    slack.write(CODE);
+    const adapter = new Slack(login, slack.place, () => Date.now() + ahead);
+    try {
+      const start = await adapter.start(CHAT);
+      slack.delivers = false;
+      const oldest = slack.write("oldest legitimate request");
+      for(let i=0;i<500;i++) slack.write("newer noise", {user:"U0OTHER"});
+      const first = await adapter.receive(CHAT,start,0);
+      expect(first.messages).toHaveLength(500);
+      expect(first.messages[0]!.id.endsWith(oldest.ts)).toBe(true);
+      expect(first.cursor.split("/")[1]).toBe(start.split("/")[1]);
+      const second = await adapter.receive(CHAT,first.cursor,0);
+      expect(second.messages).toHaveLength(1);
+      expect(second.cursor.split("/")[1]).toBe(slack.rows.at(-1)!.ts);
+      expect(new Set([...first.messages,...second.messages].map(x=>x.id)).size).toBe(501);
+    } finally { adapter.close(); }
+  });
+
+  it("preserves the old watermark across crash before draining the next batch", async () => {
+    slack.write(CODE);
+    const adapter = new Slack(login, slack.place);
+    let restart: Slack | undefined;
+    try {
+      const start=await adapter.start(CHAT);
+      slack.delivers=false;
+      for(let i=0;i<501;i++) slack.write(String(i));
+      const first=await adapter.receive(CHAT,start,0);
+      expect(first.messages).toHaveLength(500);
+      adapter.close();
+      restart = new Slack(login, slack.place);
+      const replay=await restart.receive(CHAT,first.cursor,0);
+      expect(replay.messages.map(x=>x.id)).toEqual(first.messages.map(x=>x.id));
+      const last=await restart.receive(CHAT,replay.cursor,0);
+      expect(last.messages.map(x=>x.text)).toEqual(["500"]);
+    } finally { adapter.close(); restart?.close(); }
+  });
+
+  it("follows a nonempty history cursor even if Slack returns a short page and omits has_more", async () => {
+    slack.write(CODE);
+    const adapter=new Slack(login,slack.place);
+    try {
+      const start=await adapter.start(CHAT);
+      slack.delivers=false;
+      const older=slack.write("older page");
+      const newer=slack.write("newer page");
+      slack.answers["conversations.history"]=({cursor})=>({body:cursor==="older"
+        ? {ok:true,messages:[older],response_metadata:{next_cursor:""}}
+        : {ok:true,messages:[newer],response_metadata:{next_cursor:"older"}}});
+      const rows=await adapter.receive(CHAT,start,0);
+      expect(rows.messages.map(x=>x.text)).toEqual(["older page","newer page"]);
+    } finally {adapter.close();}
+  });
+
+  it("reads more threads than fit in one check, and moves on only after the last one", async () => {
+    slack.write(CODE);
+    const adapter=new Slack(login,slack.place);
+    try {
+      const parents=Array.from({length:21},(_,i)=>slack.write(String(i)));
+      const start=await adapter.start(CHAT);
+      slack.delivers=false;
+      for(const parent of parents) slack.write("reply",{thread_ts:parent.ts});
+      const first=await adapter.receive(CHAT,start,0);
+      expect([first.messages,first.cursor.split("/")[1]]).toEqual([[],start.split("/")[1]]);
+      const second=await adapter.receive(CHAT,first.cursor,0);
+      expect(second.messages).toHaveLength(21);
+      expect(second.cursor.split("/")[1]).toBe(slack.rows.at(-1)!.ts);
+    } finally {adapter.close();}
+  });
+
+  it("follows replies cursor even when the first page is short and incomplete", async () => {
+    slack.write(CODE);
+    const adapter = new Slack(login, slack.place);
+    try {
+      const parent=slack.write("parent");
+      const start = await adapter.start(CHAT);
+      slack.delivers=false;
+      const omitted=slack.write("older reply",{thread_ts:parent.ts});
+      const returned=slack.write("newer reply",{thread_ts:parent.ts});
+      slack.answers["conversations.replies"]=({cursor})=>({body:cursor === "page2"
+        ? {ok:true,messages:[omitted],has_more:false,response_metadata:{next_cursor:""}}
+        : {ok:true,messages:[returned],has_more:true,response_metadata:{next_cursor:"page2"}}});
+      const first=await adapter.receive(CHAT,start,0);
+      expect(first.messages.map(x=>x.text)).toEqual(["older reply","newer reply"]);
+      expect(first.cursor.split("/")[1]).toBe(returned.ts);
+      expect(slack.calls.filter(x=>x.method==="conversations.replies").map(x=>x.params.cursor)).toEqual([undefined,"page2"]);
+    } finally { adapter.close(); }
+  });
+
+  it("refuses incomplete repeat-cursor scans without advancing the persisted cursor", async () => {
+    await connect();
+    const parent=slack.write("parent");
+    await arrived(); await check();
+    channels.close();
+    const prior=db.sqlite.prepare("SELECT cursor FROM channel_connections").get()!.cursor;
+    slack.delivers=false;
+    const returned=slack.write("reply",{thread_ts:parent.ts});
+    slack.answers["conversations.replies"]=()=>({body:{ok:true,messages:[returned],has_more:true,response_metadata:{next_cursor:"repeat"}}});
+    channels=runtime(); await check();
+    expect(problem()).toContain("does not understand");
+    expect(db.sqlite.prepare("SELECT cursor FROM channel_connections").get()!.cursor).toBe(prior);
+    expect(asked).toEqual(["parent"]);
+    slack.answers={}; await check();
+    expect(asked).toEqual(["parent","reply"]);
+  });
+
+  it("acknowledges an app-mismatched envelope without admitting its message, and checks bot authorization", async () => {
+    slack.write(CODE);
+    const adapter=new Slack(login,slack.place);
+    try {
+      const start=await adapter.start(CHAT);
+      const first=await adapter.receive(CHAT,start,0);
+      slack.line.send(slack.envelope(slack.row("wrong app identity"),{api_app_id:"A0OTHER",id:"foreign-app"}));
+      slack.line.send(slack.envelope(slack.row("wrong installed bot"),{id:"foreign-bot",authorizations:[{team_id:TEAM,user_id:"U0OTHER",is_bot:true}]}));
+      slack.line.send(slack.envelope(slack.row("correct installed bot"),{id:"correct-bot",authorizations:[{team_id:TEAM,user_id:"U0BOT",is_bot:true}]}));
+      await vi.waitFor(()=>expect(slack.line.acks).toEqual(expect.arrayContaining(["foreign-app","foreign-bot","correct-bot"])));
+      const second=await adapter.receive(CHAT,first.cursor,0);
+      expect(second.messages.map(x=>x.text)).toEqual(["correct installed bot"]);
+    } finally { adapter.close(); }
+  });
+
+  it("does not send to a chat naming a different bot workspace", async () => {
+    const adapter=new Slack(login,slack.place);
+    try {
+      await expect(adapter.send("T0OTHER/"+DM,"private answer")).rejects.toThrow("in another workspace");
+      expect(slack.sent).toEqual([]);
+    } finally { adapter.close(); }
+  });
+
+  it("aborts an in-flight local HTTP send as uncertain after closing, not a definite refusal", async () => {
+    const adapter=new Slack(login,slack.place);
+    let release=()=>{};
+    slack.answers["chat.postMessage"]=()=>new Promise(resolve=>{release=()=>resolve({body:{ok:true,ts:"1234567890.000001",channel:DM}})});
+    try {
+      const pending=adapter.send(CHAT,"synthetic answer").catch(error=>error);
+      await vi.waitFor(()=>expect(slack.sent).toHaveLength(1));
+      adapter.close();
+      expect(await pending).toMatchObject({refused:false});
+      await expect(adapter.send(CHAT,"another")).rejects.toMatchObject({refused:true});
+      expect(slack.sent).toHaveLength(1);
+    } finally { release(); adapter.close(); }
+  });
 });
