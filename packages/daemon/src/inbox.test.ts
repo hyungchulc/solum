@@ -1,0 +1,334 @@
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import http from "node:http";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { INBOX_LIMITS, updateSettings, type PermissionList, type PermissionLogEntry, type TakenBack } from "@solum/core";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { INBOX_SERVER_LIMITS } from "./inboxServer.js";
+
+let workspaceDir: string, ctx: SolumContext, server: http.Server, port: number;
+const freePort = () => new Promise<number>((resolve) => { const probe = net.createServer().listen(0, "127.0.0.1", () => { const { port } = probe.address() as net.AddressInfo; probe.close(() => resolve(port)); }); });
+
+beforeEach(async () => {
+  workspaceDir = await mkdtemp(path.join(os.tmpdir(), "solum-inbox-"));
+  ctx = await createSolumContext({ workspaceDir, port: 0 });
+  server = createSolumServer(ctx);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  port = await freePort();
+});
+afterEach(async () => {
+  vi.unstubAllEnvs(); vi.restoreAllMocks();
+  await ctx.inboxServer.close();
+  server.closeAllConnections();
+  await new Promise((resolve) => server.close(resolve));
+  ctx.db.close();
+  await rm(workspaceDir, { recursive: true, force: true });
+});
+
+/** The app. */
+async function app(method: string, route: string, body?: unknown, headers: Record<string, string> = {}) {
+  const response = await fetch(`http://127.0.0.1:${ctx.port}/api/inbox${route}`, { method, headers: { "Content-Type": "application/json", ...headers }, ...(body !== undefined && { body: JSON.stringify(body) }) });
+  return { status: response.status, data: await response.json() as any };
+}
+const ok = async (...args: Parameters<typeof app>) => { const { status, data } = await app(...args); expect(status, JSON.stringify(data)).toBe(200); return data; };
+/** Anybody outside. `fetch` would not let a test choose every header. */
+function outside(method: string, route: string, { token, body, headers = {} }: { token?: string; body?: unknown; headers?: http.OutgoingHttpHeaders } = {}) {
+  return new Promise<{ status: number; headers: http.IncomingHttpHeaders; data: any }>((resolve, reject) => {
+    const req = http.request({ host: "127.0.0.1", port, method, path: route, agent: false, headers: { Host: "my-mac.tail1234.ts.net", ...(token && { Authorization: `Bearer ${token}` }), ...headers } }, (res) => {
+      let raw = ""; res.setEncoding("utf8").on("data", (chunk) => { raw += chunk; }).on("end", () => resolve({ status: res.statusCode!, headers: res.headers, data: raw ? JSON.parse(raw) : undefined }));
+    });
+    req.on("error", reject);
+    req.end(body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body));
+  });
+}
+/** Exactly these bytes, and all that comes back until the connection ends. */
+const bytes = (...parts: (string | Buffer)[]) => new Promise<string>((resolve) => {
+  let heard = ""; const socket = net.connect(port, "127.0.0.1").on("data", (chunk) => { heard += chunk; }).on("error", () => {}).on("close", () => resolve(heard));
+  socket.write(Buffer.concat(parts.map((part) => Buffer.from(part as string))));
+});
+const open = () => ok("PATCH", "", { enabled: true, port });
+const connect = async (kind = "pickle", name = "Pickle") => await ok("POST", "/agents", { kind, name }) as { id: string; token: string };
+const give = async (id: string, text: string, key: string = crypto.randomUUID()) => (await ok("POST", `/agents/${id}/tasks`, { text, key })).agents.find((agent: any) => agent.id === id).tasks[0];
+
+/** Does what the text for Pickle says: looks how many tasks wait, and only then does the work. */
+async function poll(token: string, work: (task: any, say: (text: string) => Promise<number>) => Promise<string>) {
+  if (!(await outside("GET", "/v1/inbox/count", { token })).data.count) return 0;
+  const { data: { task } } = await outside("POST", "/v1/inbox/claim", { token, body: { key: crypto.randomUUID() } });
+  const text = await work(task, async (text) => (await outside("POST", "/v1/inbox/progress", { token, body: { claim: task.claim, text, key: crypto.randomUUID() } })).status);
+  return (await outside("POST", "/v1/inbox/reply", { token, body: { claim: task.claim, text, status: "done", key: crypto.randomUUID() } })).status;
+}
+
+describe("the inbox for agents outside", () => {
+  it("brings a task to an agent that asks for it, and its answer back", async () => {
+    await open();
+    const { id, token } = await connect();
+    expect(await poll(token, async () => "never")).toBe(0);
+    await give(id, "냉면집 예약해 줘\n금요일 7시");
+    const status = await poll(token, async (task, say) => {
+      expect(task).toMatchObject({ text: "냉면집 예약해 줘\n금요일 7시", attempt: 1, notice: expect.stringContaining("wait for a yes") });
+      expect(await say("전화하는 중")).toBe(200);
+      expect((await ok("GET", "")).agents[0].tasks[0]).toMatchObject({ state: "claimed", notes: [{ text: "전화하는 중" }] });
+      return "예약했어요";
+    });
+    expect(status).toBe(200);
+    const { agents: [agent] } = await ok("GET", "");
+    expect(agent).toMatchObject({ lastRoute: "http", waiting: 0, claimed: 0, tasks: [{ state: "done", answer: { text: "예약했어요", status: "done" } }] });
+    expect(Date.now() - Date.parse(agent.lastSeenAt)).toBeLessThan(10_000);
+    expect((await outside("GET", `/v1/inbox/result?task=${agent.tasks[0].id}`, { token })).data).toMatchObject({ state: "done", answer: { text: "예약했어요" } });
+    const { entries } = await (await fetch(`http://127.0.0.1:${ctx.port}/api/sent?usedFor=agent_task`)).json() as any;
+    expect(entries).toMatchObject([{ name: "Pickle", status: "ok", place: { at: "host" } }]);
+  });
+
+  it("is closed until the user opens it, and closes at once", async () => {
+    const { token } = await connect();
+    expect((await ok("GET", "")).door).toEqual({ enabled: false, open: false, agentsOff: false, port: 47823, url: "", refused: 0 });
+    await expect(outside("GET", "/v1/inbox/count", { token })).rejects.toThrow(/ECONNREFUSED/);
+    expect((await open()).door).toMatchObject({ enabled: true, open: true, port });
+    expect((await outside("GET", "/v1/inbox/count", { token })).status).toBe(200);
+    // The switch for every agent counts here too.
+    updateSettings(ctx.db, { connections: { mcpServerEnabled: false } });
+    expect([(await outside("GET", "/v1/inbox/count", { token })).status, (await outside("POST", "/mcp", { token, body: {} })).status, (await outside("GET", "/v1/inbox/count")).status]).toEqual([403, 403, 401]);
+    expect((await ok("GET", "")).door).toMatchObject({ open: true, agentsOff: true });
+    updateSettings(ctx.db, { connections: { mcpServerEnabled: true } });
+    // A request whose body is still on its way when the user closes it.
+    const task = await give((await ok("GET", "")).agents[0].id, "Later");
+    const slow = net.connect(port, "127.0.0.1"), gone = new Promise((resolve) => slow.on("close", resolve).on("error", () => {}));
+    slow.write(`POST /v1/inbox/claim HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer ${token}\r\nContent-Length: 2\r\n\r\n{`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await ok("PATCH", "", { enabled: false });
+    await gone;
+    await expect(outside("GET", "/v1/inbox/count", { token })).rejects.toThrow(/ECONNREFUSED/);
+    expect(ctx.inbox.task(task.id)).toMatchObject({ state: "waiting", claims: 0 });
+  });
+
+  it("opens again when solumd starts, but never in the program for MCP over stdio", async () => {
+    await open();
+    await ctx.inboxServer.close();
+    const other = await createSolumContext({ workspaceDir, port: 0 });
+    try {
+      expect(other.inboxServer.status()).toMatchObject({ enabled: true, open: false });
+      await other.inboxServer.start();
+      expect((await outside("GET", "/v1/inbox/count")).status).toBe(401);
+    } finally { await other.inboxServer.close(); other.db.close(); }
+    // The port is taken when it starts: the user sees why, and solumd goes on.
+    const taken = net.createServer().listen(port, "127.0.0.1"); await new Promise((resolve) => taken.on("listening", resolve));
+    const third = await createSolumContext({ workspaceDir, port: 0 });
+    await third.inboxServer.start();
+    expect(third.inboxServer.status()).toMatchObject({ enabled: true, open: false, problem: { text: { key: "Another program uses port {port}. Choose another one.", params: { port } } } });
+    await third.inboxServer.close(); third.db.close(); await new Promise((resolve) => taken.close(resolve));
+  });
+
+  it("keeps the open port when another one cannot be used, and refuses the one of the app", async () => {
+    await open();
+    const { token } = await connect(), taken = net.createServer().listen(0, "127.0.0.1"); await new Promise((resolve) => taken.on("listening", resolve));
+    expect((await app("PATCH", "", { port: (taken.address() as net.AddressInfo).port })).data.text.key).toBe("Another program uses port {port}. Choose another one.");
+    // All of a change or nothing of it, also when only one part is bad.
+    await ok("PATCH", "", { url: "https://mac.tail1.ts.net" });
+    for (const change of [{ port: (taken.address() as net.AddressInfo).port, url: "https://other.tail1.ts.net" }, { port: 80, url: "https://other.tail1.ts.net" }, { enabled: false, url: "http://no" }]) {
+      expect((await app("PATCH", "", change)).status, JSON.stringify(change)).toBeGreaterThanOrEqual(400);
+      expect((await ok("GET", "")).door).toMatchObject({ open: true, enabled: true, port, url: "https://mac.tail1.ts.net" });
+    }
+    for (const bad of [ctx.port, 80, 47822, 70_000]) expect((await app("PATCH", "", { port: bad })).status, String(bad)).toBe(400);
+    expect((await ok("GET", "")).door).toMatchObject({ open: true, port });
+    expect((await outside("GET", "/v1/inbox/count", { token })).status).toBe(200);
+    const old = port; port = await freePort();
+    expect((await ok("PATCH", "", { port, url: "https://other.tail1.ts.net" })).door).toMatchObject({ open: true, port, url: "https://other.tail1.ts.net" });
+    expect((await outside("GET", "/v1/inbox/count", { token })).status).toBe(200);
+    port = old;
+    await expect(outside("GET", "/v1/inbox/count", { token })).rejects.toThrow(/ECONNREFUSED/);
+    await new Promise((resolve) => taken.close(resolve));
+  });
+
+  it("gives nothing else of Solum away, with or without a token", async () => {
+    await open();
+    const { id, token } = await connect(), wrong = token.slice(0, -4) + "AAAA";
+    const paths = ["/", "/api/bootstrap", "/api/inbox", "/api/records", "/health", "/v1/inbox/count", "/v1/inbox/nothing", "/mcp", "/index.html", "/v1/inbox/count/../../../api/records", "//x/v1/inbox/count", "/%2e%2e/api/records"];
+    const answers = await Promise.all(paths.flatMap((route) => [undefined, wrong].map((token) => outside("GET", route, { token }))));
+    // The same for everything, so that it says nothing about what is there.
+    expect(new Set(answers.map(({ status, data, headers: { date: _, ...headers } }) => JSON.stringify([status, data, headers]))).size).toBe(1);
+    expect(answers[0]).toMatchObject({ status: 401, headers: { "www-authenticate": "Bearer", connection: "close" } });
+    for (const route of paths.filter((route) => !["/v1/inbox/count", "/mcp"].includes(route))) expect((await outside("GET", route, { token })).status, route).toBe(404);
+    for (const method of ["POST", "PUT", "DELETE", "OPTIONS"]) expect((await outside(method, "/v1/inbox/count", { token })).status, method).toBe(405);
+    expect((await outside("GET", "/mcp", { token })).status).toBe(405);
+    // Nor through the address, a cookie or another scheme.
+    for (const headers of [{ Cookie: `token=${token}` }, { Authorization: `Basic ${token}` }, { Authorization: token }]) expect((await outside("GET", `/v1/inbox/count?token=${token}`, { headers })).status).toBe(401);
+    // A browser gets nothing, also with the token.
+    for (const headers of [{ Origin: "https://evil.example" }, { Origin: "null" }, { Origin: "tauri://localhost" }, { "Sec-Fetch-Site": "none" }]) {
+      const answer = await outside("GET", "/v1/inbox/count", { token, headers });
+      expect([answer.status, Object.keys(answer.headers).filter((name) => /access-control|cookie/.test(name))]).toEqual([403, []]);
+    }
+    await ok("POST", `/agents/${id}/revoke`);
+    expect((await outside("GET", "/v1/inbox/count", { token })).data).toEqual(answers[0]!.data);
+    expect((await ok("GET", "")).door.refused).toBeGreaterThan(20);
+    // And the app has none of the paths of the inbox.
+    expect((await fetch(`http://127.0.0.1:${ctx.port}/v1/inbox/count`, { headers: { Authorization: `Bearer ${token}` } })).status).toBe(404);
+  });
+
+  it("refuses from the next request on after a revoke, also for a claim that is open or a request that is on its way", async () => {
+    await open();
+    const { id, token } = await connect();
+    await give(id, "Pay the rent");
+    const { data: { task } } = await outside("POST", "/v1/inbox/claim", { token });
+    const body = JSON.stringify({ claim: task.claim, text: "Paid", status: "done" }), slow = net.connect(port, "127.0.0.1"); let heard = "";
+    const gone = new Promise((resolve) => slow.on("data", (chunk) => { heard += chunk; }).on("close", resolve));
+    slow.write(`POST /v1/inbox/reply HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer ${token}\r\nContent-Length: ${body.length}\r\n\r\n${body.slice(0, 5)}`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const { agents: [agent] } = await ok("POST", `/agents/${id}/revoke`);
+    slow.write(body.slice(5)); await gone;
+    expect(heard).toMatch(/^HTTP\/1\.1 401 /);
+    expect(agent).toMatchObject({ token: "revoked", tasks: [{ state: "cancelled", reason: "revoked", late: [] }] });
+    expect((await outside("POST", "/v1/inbox/progress", { token, body: { claim: task.claim, text: "x" } })).status).toBe(401);
+    // A new token lets the agent in again, and the task stays cancelled.
+    const next = await ok("POST", `/agents/${id}/token`);
+    expect((await outside("GET", "/v1/inbox/count", { token: next.token })).data).toEqual({ count: 0 });
+    expect((await outside("POST", "/v1/inbox/reply", { token: next.token, body })).status).toBe(409);
+    expect((await ok("GET", "")).agents[0].tasks[0]).toMatchObject({ state: "cancelled", late: [{ text: "Paid" }] });
+  });
+
+  it("carries out one request of a connection, so that no claim is lost behind the first", async () => {
+    await open();
+    const { id, token } = await connect(); for (const text of ["One", "Two", "Three"]) await give(id, text);
+    const claim = `POST /v1/inbox/claim HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer ${token}\r\nContent-Length: 2\r\n\r\n{}`;
+    expect((await bytes(claim.repeat(3))).match(/"claim"/g)).toHaveLength(1);
+    expect((await ok("GET", "")).agents[0]).toMatchObject({ waiting: 2, claimed: 1 });
+    const { entries } = await (await fetch(`http://127.0.0.1:${ctx.port}/api/sent?usedFor=agent_task`)).json() as any;
+    expect(entries).toHaveLength(1);
+  });
+
+  it("does not take an answer whose text is broken, because there is only one", async () => {
+    await open();
+    const { id, token } = await connect(), task = await give(id, "Write to me");
+    const { data: { task: { claim } } } = await outside("POST", "/v1/inbox/claim", { token });
+    const reply = (text: Buffer) => { const body = Buffer.concat([Buffer.from(`{"claim":"${claim}","status":"done","text":"`), text, Buffer.from('"}')]); return bytes(`POST /v1/inbox/reply HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer ${token}\r\nContent-Length: ${body.length}\r\n\r\n`, body); };
+    // "가" in EUC-KR.
+    expect(await reply(Buffer.from([0xb0, 0xa1]))).toMatch(/^HTTP\/1\.1 400 [^]*not valid UTF-8/);
+    expect(await reply(Buffer.from("가"))).toMatch(/^HTTP\/1\.1 200 /);
+    expect(ctx.inbox.task(task.id)).toMatchObject({ state: "done", answer: { text: "가" } });
+  });
+
+  it("refuses bodies that are too long, no JSON or of the wrong kind", async () => {
+    await open();
+    const { id, token } = await connect(); await give(id, "Long");
+    const { data: { task: { claim } } } = await outside("POST", "/v1/inbox/claim", { token });
+    const reply = (body: unknown) => outside("POST", "/v1/inbox/reply", { token, body });
+    expect((await reply("x".repeat(INBOX_SERVER_LIMITS.body + 1))).status).toBe(413);
+    expect((await outside("POST", "/v1/inbox/reply", { token, headers: { "Transfer-Encoding": "chunked" }, body: "x".repeat(INBOX_SERVER_LIMITS.body + 1) })).status).toBe(413);
+    for (const bad of ["{", "[]", "3", { claim }, { claim, text: 5, status: "done" }, { claim, text: "x", status: "paid" }, { claim, text: "x" }]) expect((await reply(bad)).status, JSON.stringify(bad)).toBe(400);
+    expect((await reply({ claim: "other", text: "x", status: "done" })).data).toEqual({ error: "There is no such claim for you.", code: "not_found" });
+    expect((await reply({ claim, text: "é".repeat(INBOX_LIMITS.answer + 1), status: "done" })).data.code).toBe("too_long");
+    // The longest one goes through also when every character is written as an escape.
+    const longest = `{"claim":"${claim}","status":"done","text":"${"\\u00e9".repeat(INBOX_LIMITS.answer)}"}`;
+    expect((await reply(longest)).data).toMatchObject({ state: "done" });
+    expect((await outside("GET", "/v1/inbox/count", { token, headers: { "X-Long": "x".repeat(20_000) } })).status).toBe(431);
+  });
+
+  it("slows strangers down without shutting the agent out", async () => {
+    await open();
+    const { token } = await connect();
+    const statuses: number[] = [];
+    for (let n = 0; n < INBOX_SERVER_LIMITS.wrong + 5; n++) statuses.push((await outside("GET", "/v1/inbox/count", { token: "wrong".repeat(10) })).status);
+    expect([statuses.filter((status) => status === 401).length, statuses.at(-1)]).toEqual([INBOX_SERVER_LIMITS.wrong, 429]);
+    expect((await outside("GET", "/v1/inbox/count", { token })).status).toBe(200);
+    // Connections that say nothing take all places, and one of them has to go.
+    const idle = Array.from({ length: INBOX_SERVER_LIMITS.connections + 10 }, () => net.connect(port, "127.0.0.1").on("error", () => {}));
+    await Promise.all(idle.map((socket) => new Promise((resolve) => socket.on("connect", resolve))));
+    expect((await outside("GET", "/v1/inbox/count", { token })).status).toBe(200);
+    for (const socket of idle) socket.destroy();
+    // The agent has a limit of its own.
+    const mine: number[] = [];
+    for (let n = 0; n < INBOX_SERVER_LIMITS.requests; n++) mine.push((await outside("GET", "/v1/inbox/count", { token })).status);
+    expect([mine[0], mine.at(-1)]).toEqual([200, 429]);
+    const second = await connect("muse", "Muse");
+    expect((await outside("GET", "/v1/inbox/count", { token: second.token })).status).toBe(200);
+    // Nor can one agent keep all places with requests that never end.
+    const third = await connect("other", "Third"), held = Array.from({ length: INBOX_SERVER_LIMITS.connections }, () => net.connect(port, "127.0.0.1").on("error", () => {}));
+    for (const socket of held) socket.write(`POST /v1/inbox/claim HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer ${third.token}\r\nContent-Length: 2\r\n\r\n{`);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect((await outside("GET", "/v1/inbox/count", { token: second.token })).status).toBe(200);
+    for (const socket of held) socket.destroy();
+  });
+
+  it("offers the same over MCP and nothing more", async () => {
+    await open();
+    const { id, token } = await connect("muse", "Muse"), task = await give(id, "Find a florist");
+    const rpc = (method: string, params?: object, headers?: http.OutgoingHttpHeaders) => outside("POST", "/mcp", { token, headers, body: { jsonrpc: "2.0", id: 1, method, params } });
+    const tool = async (name: string, args: object = {}) => (await rpc("tools/call", { name, arguments: args })).data;
+    const { data: { result: hello } } = await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "x", version: "1" } });
+    expect(hello).toMatchObject({ protocolVersion: "2025-06-18", capabilities: { tools: {} }, instructions: expect.stringContaining("inbox_claim") });
+    expect(Object.keys(hello.capabilities)).toEqual(["tools"]);
+    expect((await outside("POST", "/mcp", { token, body: { jsonrpc: "2.0", method: "notifications/initialized" } })).status).toBe(202);
+    const names = (await rpc("tools/list")).data.result.tools.map(({ name }: { name: string }) => name);
+    expect(names).toEqual(["inbox_count", "inbox_claim", "inbox_progress", "inbox_reply", "inbox_result"]);
+    for (const name of ["memory_search", "db_query", "settings_get", "constructor"]) expect((await tool(name)).error.message, name).toBe("Unknown tool.");
+    for (const method of ["resources/list", "resources/read", "prompts/list"]) expect((await rpc(method)).data.error.code, method).toBe(-32601);
+    expect((await tool("inbox_count")).result.structuredContent).toEqual({ count: 1 });
+    const { claim } = (await tool("inbox_claim", { key: "a" })).result.structuredContent.task;
+    expect((await tool("inbox_progress", { claim, text: "Looking" })).result).toMatchObject({ isError: false, structuredContent: { replayed: false } });
+    expect((await tool("inbox_reply", { claim, status: "done" })).error.code).toBe(-32602);
+    expect((await tool("inbox_reply", { claim, text: "Found one", status: "done" })).result.structuredContent).toEqual({ task: task.id, state: "done", replayed: false });
+    expect((await tool("inbox_reply", { claim, text: "Another", status: "done" })).result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining("conflict") }] });
+    expect((await tool("inbox_result", { task: task.id })).result.structuredContent).toMatchObject({ state: "done", answer: { text: "Found one" } });
+    // The newest revision, and a list of requests.
+    const _meta = { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {} };
+    expect((await rpc("server/discover", { _meta }, { "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "server/discover" })).data.result).toMatchObject({ capabilities: { tools: {} }, resultType: "complete" });
+    expect((await outside("POST", "/mcp", { token, body: [{ jsonrpc: "2.0", id: 1, method: "ping" }] })).status).toBe(400);
+    expect((await ok("GET", "")).agents[0]).toMatchObject({ lastRoute: "mcp", tasks: [{ state: "done" }] });
+  });
+
+  it("is the user's alone to manage: no tool of the MCP server of the app has anything to do with it", async () => {
+    const response = await fetch(`http://127.0.0.1:${ctx.port}/mcp`, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }) });
+    expect(JSON.stringify(await response.json())).not.toMatch(/inbox_|agentInbox/);
+    for (const headers of [{ Origin: "https://evil.example" }, { "X-Solum-Workspace": "another" }] as Record<string, string>[]) expect([403, 409]).toContain((await app("POST", "/agents", { kind: "pickle", name: "X" }, headers)).status);
+    expect(ctx.inbox.agents()).toEqual([]);
+    const { id, token } = await connect(), task = await give(id, "Secret plan", "k");
+    expect((await give(id, "Secret plan", "k")).id).toBe(task.id);
+    for (const [method, route, body] of [["POST", "/agents", { kind: "robot", name: "X" }], ["POST", "/agents", { kind: "muse", name: "pickle" }], ["POST", `/agents/${id}/tasks`, { text: "x" }], ["PATCH", "", { url: "http://x" }]] as const) expect((await app(method, route, body)).status).toBe(400);
+    expect((await app("POST", "/agents/none/token")).status).toBe(404);
+    expect((await ok("PATCH", "", { url: "https://my-mac.tail1234.ts.net/" })).door).toMatchObject({ url: "https://my-mac.tail1234.ts.net", enabled: false });
+    expect((await ok("POST", `/tasks/${task.id}/cancel`)).cancelled).toBe(true);
+    expect((await ok("DELETE", `/tasks/${task.id}`)).agents[0].tasks).toEqual([]);
+    const { audit } = await (await fetch(`http://127.0.0.1:${ctx.port}/api/security`)).json() as any;
+    expect(audit.map(({ target }: { target: string }) => target)).toEqual(expect.arrayContaining(["let the agent Pickle (pickle) take tasks from the inbox", "a task for Pickle"]));
+    expect(JSON.stringify([audit, await ok("GET", "")])).not.toContain(token);
+    expect((await ok("DELETE", `/agents/${id}`)).agents).toEqual([]);
+  });
+
+  it("looks for the tunnel programs only when the user asks", async () => {
+    const bin = path.join(workspaceDir, "bin"), ran = path.join(workspaceDir, "ran");
+    await mkdir(bin);
+    await writeFile(path.join(bin, "tailscale"), `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(ran)}, process.argv.slice(2).join(" "));console.log('{"BackendState":"NeedsLogin"}')`);
+    await chmod(path.join(bin, "tailscale"), 0o755);
+    vi.stubEnv("PATH", bin);
+    await ok("GET", "");
+    expect((await app("GET", "/tunnels")).status).toBe(403);
+    await expect(readFile(ran)).rejects.toThrow();
+    expect((await ok("GET", "/tunnels", undefined, { "X-Solum-Request": "1" })).tunnels).toEqual([{ program: "tailscale", state: "signed_out" }, { program: "cloudflared", state: "missing" }]);
+    expect(await readFile(ran, "utf8")).toBe("status --json");
+  });
+
+  it("is on the list of what is allowed, writes down each task that an agent takes, and is taken back at once", async () => {
+    const list = async () => { const response = await fetch(`http://127.0.0.1:${ctx.port}/api/permissions`); return ((await response.json()) as PermissionList).permissions.filter(({ kind }) => kind.startsWith("inbox")); };
+    const log = async () => { const response = await fetch(`http://127.0.0.1:${ctx.port}/api/permissions/log`); return ((await response.json()) as { entries: PermissionLogEntry[] }).entries.reverse().map(({ event, name, level, by }) => [event, name, level, by].filter(Boolean).join(" ")); };
+    const revoke = async (...ids: string[]) => { const response = await fetch(`http://127.0.0.1:${ctx.port}/api/permissions/revoke`, { method: "POST", headers: { "Content-Type": "application/json", "X-Solum-Request": "1" }, body: JSON.stringify({ ids }) }); return await response.json() as TakenBack; };
+    expect(await list()).toEqual([]);
+    await open(); const { id, token } = await connect(), task = await give(id, "a private task");
+    expect((await list()).map(({ kind, name, level, lastUsed }) => [kind, name, level, !!lastUsed])).toEqual([["inbox", "", "on", false], ["inbox-agent", "Pickle", "on", false]]);
+    expect((await outside("POST", "/v1/inbox/claim", { token, body: {} })).data.task.id).toBe(task.id);
+    expect((await list()).map(({ lastUsed }) => !!lastUsed)).toEqual([true, true]);
+    // Without the inbox the token waits for it, and is still something to take back.
+    expect(await revoke("inbox")).toMatchObject({ failed: [] }); expect((await list()).map(({ kind, level }) => [kind, level])).toEqual([["inbox-agent", "off"]]);
+    await expect(outside("GET", "/v1/inbox/count", { token })).rejects.toThrow();
+    await open(); expect(await revoke(`inbox-agent:${id}`)).toMatchObject({ failed: [] });
+    expect([(await list()).map(({ kind }) => kind), (await outside("GET", "/v1/inbox/count", { token })).status, ctx.inbox.task(task.id)!.state]).toEqual([["inbox"], 401, "cancelled"]);
+    const written = await log(); expect(written).toEqual(["granted on user", "granted Pickle on user", "used Pickle inbox", "revoked Pickle off user", "revoked off user", "granted on user", "granted Pickle on user", "revoked Pickle off user"]);
+    expect(JSON.stringify([written, await list()])).not.toMatch(new RegExp(`private|${token}`));
+  });
+
+  it("can be closed also when solumd has its port by now", async () => {
+    ctx.inbox.setDoor({ enabled: true, port: ctx.port });
+    await ok("PATCH", "", { enabled: false }); expect(ctx.inbox.door().enabled).toBe(false);
+    expect((await app("PATCH", "", { enabled: false, port: 80 })).status).toBe(400);
+  });
+});

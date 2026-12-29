@@ -14,11 +14,11 @@ type Item = Omit<Permission, 'level' | 'tracked'> & Pick<Permission, 'level' | '
 type Kind = Item['kind']
 
 const TITLES: Partial<Record<Kind, MessageKey>> = {
-  agents: 'Read the workspace and propose', 'agents-write': 'Add records and start jobs', 'agents-http': 'Connect at the MCP address', models: 'Models that get your messages by default',
+  agents: 'Read the workspace and propose', 'agents-write': 'Add records and start jobs', 'agents-http': 'Connect at the MCP address', inbox: 'Take the tasks of the inbox', models: 'Models that get your messages by default',
   capture: 'Capture of the screen', backup: 'Scheduled backups', notices: 'System notifications', speech: 'Speech recognition',
 }
 const AREAS: readonly (readonly [MessageKey, readonly Kind[]])[] = [
-  ['Tools of MCP servers', ['mcp-server']], ['Other agents over MCP', ['agents', 'agents-write', 'agents-http']], ['Messengers', ['channel']], ['Memory outside the workspace', ['folder', 'plugin', 'forest']],
+  ['Tools of MCP servers', ['mcp-server']], ['Other agents over MCP', ['agents', 'agents-write', 'agents-http']], ['Agents in the cloud', ['inbox', 'inbox-agent']], ['Messengers', ['channel']], ['Memory outside the workspace', ['folder', 'plugin', 'forest']],
   ['Models', ['models']], ['This computer', ['capture', 'speech', 'notices', 'backup']], ['Rules that you have set', ['rule']],
 ]
 const CHATS = {
@@ -35,11 +35,11 @@ const AFTER: Partial<Record<Kind, MessageKey>> = {
   folder: 'Solum uses its own folder in the workspace again. Nothing in this folder is changed.', plugin: 'If it is the memory in use, Memory Forest takes its place. Its pages stay. What its code has started itself ends when Solum starts again.',
   forest: 'It gets no more chats. What it has stays there.', models: 'Solum Local answers unless you choose another model. It sends nothing.', channel: 'Solum reads and answers nothing there until you switch it on again.',
   'agents-write': 'The execution gate is strict from then on.', backup: 'One that is being made is thrown away.', speech: 'It stops listening now.',
-  rule: 'Solum asks again the next time.',
+  rule: 'Solum asks again the next time.', inbox: 'The inbox is closed at once. A task that an agent has already got stays with it.', 'inbox-agent': 'Its token is worth nothing from then on, and its open tasks are cancelled.',
 }
 
 /** Where one would not expect what follows from a single press. */
-const TOLD: readonly Kind[] = ['folder', 'plugin', 'forest', 'models', 'agents-write', 'rule']
+const TOLD: readonly Kind[] = ['folder', 'plugin', 'forest', 'models', 'agents-write', 'rule', 'inbox-agent']
 /** A refusal allows nothing, so it is not in what is taken back at once. */
 const isRefusal = (item: Item) => 'level' in item && item.level === 'deny'
 
@@ -54,6 +54,8 @@ function useTexts(data: ViewProps['data']) {
       case 'agents': return [t('An agent that is connected over MCP can read memory, records, the timeline, meetings, usage and settings, and propose changes to memory. Those wait for your yes.')]
       case 'agents-write': return [t('Such an agent can also add records, start a job of Solum and change how Solum looks.')]
       case 'agents-http': return [t('Every program on this computer can connect there, and another computer through a tunnel. Without it, only agents that start solum-mcp themselves can.')]
+      case 'inbox': return [t('Agents in the cloud can come in through a tunnel of yours, with a token. On this port there is only the inbox.')]
+      case 'inbox-agent': return [t(item.level === 'off' ? 'The inbox is closed, or access for agents is off. The token counts again when that is on.' : 'It takes the tasks that you leave for it, and answers. It gets nothing else of Solum.')]
       case 'channel': return [t('Solum reads the chat “{chat}” and answers there. An answer can hold your notes.', { chat: item.place ?? '' }), ...(item.people?.length ? [t('In it: {people}', { people: item.people.join(', ') })] : [])]
       case 'folder': return [t('Solum reads the pages in this folder, and writes there what you approve.')]
       case 'plugin': return [t('This code runs in Solum with all your rights, and has the pages of its memory.')]
@@ -102,7 +104,7 @@ function Row({ item, recordedSince, texts, busy, takeBack, askAgain }: RowProps)
   </div>
 }
 
-const BY: Record<string, MessageKey> = { user: 'You', model: 'A model that uses your tools', mcp_http: 'An agent at the MCP address', mcp_stdio: 'An agent through solum-mcp', solum: 'Solum itself' }
+const BY: Record<string, MessageKey> = { user: 'You', model: 'A model that uses your tools', mcp_http: 'An agent at the MCP address', mcp_stdio: 'An agent through solum-mcp', inbox: 'An agent through the inbox', solum: 'Solum itself' }
 function eventOf({ event, level }: PermissionLogEntry): MessageKey {
   if (event === 'used') return 'Used'
   if (event === 'denied') return 'Refused'

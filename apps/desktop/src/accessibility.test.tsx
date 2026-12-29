@@ -52,6 +52,11 @@ beforeEach(() => {
   vi.spyOn(api, 'rules').mockResolvedValue({ rules: [] })
   vi.spyOn(api, 'ruleVersions').mockResolvedValue({ versions: [] })
   vi.spyOn(api, 'recording').mockResolvedValue({ recording: null })
+  vi.spyOn(api, 'inbox').mockResolvedValue({
+    door: { enabled: true, open: true, agentsOff: false, port: 47823, url: 'https://mac.tail1.ts.net', refused: 1 },
+    agents: [{ id: 'p', kind: 'pickle', name: 'Pickle', createdAt: '2026-12-01T00:00:00Z', token: 'active', tokenMadeAt: '2026-12-01T00:00:00Z', waiting: 1, claimed: 0,
+      tasks: [{ number: 1, id: 't1', text: 'Find a florist', createdAt: '2026-12-01T00:00:00Z', state: 'waiting', claims: 0, notes: [], noteCount: 0, late: [] }] }],
+  })
   vi.spyOn(api, 'mcpServers').mockResolvedValue({ servers: [], grants: { chat: 'c', meeting: 'm' } })
   vi.spyOn(api, 'permissions').mockResolvedValue({ recordedSince: '2026-12-01T00:00:00Z', permissions: [
     { id: 'mcp:m', kind: 'mcp-server', name: 'Mail', level: 'on', server: 'm', place: 'npx mail', toolsOff: 1, tracked: true },

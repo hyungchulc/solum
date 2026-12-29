@@ -136,3 +136,18 @@ it("marks what goes along when the chat goes on, and leaves out what is empty", 
   chats.add(id, { message: "Here", reply: "Yes", modelUsed: "claude", onDevice: false, context: [], files: [] });
   expect(chats.history(id, false)).toEqual([{ from: "assistant", text: "Welcome", imported: true }, { from: "user", text: "Send it to Kim", imported: true }, { from: "user", text: "Here" }, { from: "assistant", text: "Yes" }]);
 });
+
+it("refuses chosen chats whose Base64 is malformed, instead of importing what Buffer.from makes of it", async () => {
+  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  // JSON allows a space at the end; with it the last Base64 character carries unused bits.
+  const json = JSON.stringify([gpt("a", [said("user", ["Hi"]), said("assistant", ["Hello"])])]), text = json.length % 3 === 2 ? json : json + " ";
+  const canonical = Buffer.from(text).toString("base64"), bare = canonical.replace(/=+$/, ""), last = alphabet.indexOf(bare.at(-1)!);
+  const wrongBits = bare.slice(0, -1) + alphabet[last | 1] + canonical.slice(bare.length);
+  expect(Buffer.from(wrongBits, "base64").toString()).toBe(text);
+  const source = (contentBase64: string, path = "conversations.json") => ({ files: [{ path, contentBase64 }] });
+  for (const contentBase64 of [canonical, bare, `data:application/json;base64,${canonical}`]) expect((await previewChats(db, source(contentBase64))).counts.create, contentBase64).toBe(1);
+  for (const [contentBase64, path] of [[wrongBits, "conversations.json"], [canonical.slice(0, 4) + "%" + canonical.slice(4), "conversations.json"], [canonical + "=", "conversations.json"], ["A", "conversations.json"], ["not base64!", "export.zip"]] as const) {
+    await expect(previewChats(db, source(contentBase64, path)), contentBase64).rejects.toThrow(`This file is not valid base64: ${path}`);
+  }
+  expect(chats.list()).toEqual([]);
+});

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 import {
-  assertExecutionAllowed, channelPermission, CONNECTED_DIRS_KEY, encryptionId, getDefaultChannelAdapters, getSettings, LOCAL_MODEL, McpServers, PermissionStore, PLUGIN_DIRS_KEY, SentLog, textOf, told, toolPermission, updateSettings, withoutSecrets,
+  assertExecutionAllowed, channelPermission, CONNECTED_DIRS_KEY, encryptionId, getDefaultChannelAdapters, getSettings, inboxPermission, LOCAL_MODEL, McpServers, PermissionStore, PLUGIN_DIRS_KEY, SentLog, textOf, told, toolPermission, updateSettings, withoutSecrets,
   type ChannelId, type FeaturePermission, type McpServerInfo, type MemorySystemKind, type Permission, type PermissionActor, type PermissionList, type PermissionLogEntry, type TakenBack,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
@@ -39,6 +39,16 @@ function agents({ db, mcpEndpointUrl }: SolumContext): Found[] {
     { id: "agents", kind: "agents", name: "", level: "on", tracked: true },
     ...(privacy.gateStrictness === "strict" ? [] : [{ id: "agents-write", kind: "agents-write", name: "", level: "on", tracked: true } as const]),
     ...(connections.mcpHttpEnabled ? [{ id: "agents-http", kind: "agents-http", name: "", level: "on", place: mcpEndpointUrl, tracked: true } as const] : []),
+  ];
+}
+
+/** The token of an agent stays good while the inbox is closed, so it is still on the list then. */
+function inbox({ db, inbox, inboxServer }: SolumContext): Found[] {
+  const { enabled, port, url, problem, agentsOff } = inboxServer.status(), agents = inbox.agents(), level = enabled && !agentsOff ? "on" : "off";
+  const lastUsed = agents.map(({ lastSeenAt }) => lastSeenAt ?? "").sort().at(-1);
+  return [
+    ...(enabled ? [{ id: "inbox", kind: "inbox", name: "", level, place: url || `http://127.0.0.1:${port}`, ...(problem && { away: true as const }), tracked: true, ...(lastUsed && { lastUsed }) } as const] : []),
+    ...agents.filter(({ token }) => token === "active").map(({ id, name, tokenMadeAt, lastSeenAt }): Found => ({ id: inboxPermission(id), kind: "inbox-agent", name, level, since: tokenMadeAt, ...(lastSeenAt && { lastUsed: lastSeenAt }), tracked: true })),
   ];
 }
 
@@ -90,7 +100,7 @@ const isFeature = (item: Found): item is Found & FeaturePermission => item.kind 
 
 /** Read from each feature at this moment. Starts nothing and asks nobody else. */
 function current(ctx: SolumContext): Found[] {
-  const all = [...tools(ctx), ...agents(ctx), ...channels(ctx), ...memory(ctx), ...rest(ctx), ...rules(ctx)];
+  const all = [...tools(ctx), ...agents(ctx), ...inbox(ctx), ...channels(ctx), ...memory(ctx), ...rest(ctx), ...rules(ctx)];
   // A server can list two tools with one name. They are allowed and taken back together.
   return [...new Map(all.map((item) => [item.id, item])).values()];
 }
@@ -159,6 +169,8 @@ const OFF: Record<Permission["kind"], (ctx: SolumContext, item: Found) => unknow
   agents: ({ db }) => updateSettings(db, { connections: { mcpServerEnabled: false } }),
   "agents-http": ({ db }) => updateSettings(db, { connections: { mcpHttpEnabled: false } }),
   "agents-write": ({ db }) => updateSettings(db, { privacy: { gateStrictness: "strict" } }),
+  inbox: ({ inbox, inboxServer }) => inboxServer.change({ enabled: false, port: inbox.door().port }),
+  "inbox-agent": ({ inbox }, { id }) => inbox.revoke(id.slice("inbox-agent:".length)),
   channel: ({ channels }, { id }) => channels.setEnabled(id.split(":")[1] as ChannelId, false),
   folder: leaveMemory,
   plugin: leaveMemory,
