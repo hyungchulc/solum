@@ -1,9 +1,9 @@
-// Read-only ICS calendar feeds — RFC 5545 parsing (#143, first slice).
+// Read-only ICS calendar feeds — RFC 5545 parsing (#143, first slice; VTODO from #144).
 //
-// This file only turns an ICS subscription text into events. It does not fetch anything, write records, expand
+// This file only turns an ICS subscription text into events and tasks (VTODO). It does not fetch anything, write records, expand
 // recurring events or turn a TZID into an UTC offset (no VTIMEZONE arithmetic); the date-time of an event with a
 // TZID is kept as the local wall time it was written with, together with the zone id. Syncing, the conflict rule and
-// the Settings screen come in later slices of #143.
+// the Settings screen come in later slices of #143; a provider adapter, sync and a task store for VTODO come in later slices of #144.
 
 export interface IcsDateTime {
   /** `YYYY-MM-DD` for a date, `YYYY-MM-DDTHH:MM:SS` for a date-time, as written (without `Z`). */
@@ -41,12 +41,41 @@ export interface IcsEvent {
   transparency?: string;
 }
 
+export interface IcsTodo {
+  /** UID as written (never shortened). Some feeds leave it out; the task is kept then. */
+  uid?: string;
+  summary: string;
+  description?: string;
+  url?: string;
+  /** DTSTART: when the work starts. A VTODO does not need one. */
+  start?: IcsDateTime;
+  /** DUE: the deadline. Never together with DURATION. */
+  due?: IcsDateTime;
+  /** DURATION as written when the task has one instead of DUE; it is measured from DTSTART, so it requires one. */
+  duration?: string;
+  /** COMPLETED: when the task was finished. */
+  completed?: IcsDateTime;
+  /** STATUS as written (NEEDS-ACTION, IN-PROCESS, COMPLETED, CANCELLED). */
+  status?: string;
+  /** PRIORITY as written: 0 (undefined) to 9 (lowest). */
+  priority?: number;
+  /** PERCENT-COMPLETE as written, 0 to 100. */
+  percentComplete?: number;
+  /** RRULE as written. Occurrences are not expanded here. */
+  recurrence?: string;
+  sequence?: number;
+}
+
 export interface IcsCalendar {
   /** X-WR-CALNAME when the feed names itself. */
   name?: string;
   events: IcsEvent[];
   /** VEVENT blocks that could not be used (malformed event fields), counted rather than failing the whole feed. */
   skippedEvents: number;
+  /** VTODO blocks (#144 first slice), in feed order. */
+  todos: IcsTodo[];
+  /** VTODO blocks that could not be used (malformed task fields), counted rather than failing the whole feed. */
+  skippedTodos: number;
 }
 
 export class IcsParseError extends Error {
@@ -58,6 +87,7 @@ export class IcsParseError extends Error {
 
 const MAX_INPUT_BYTES = 5 * 1024 * 1024;
 const MAX_EVENTS = 5000;
+const MAX_TODOS = 5000;
 const MAX_UID = 1000;
 const MAX_TZID = 200;
 const MAX_RRULE = 4096;
@@ -65,6 +95,8 @@ const LIMITS = { summary: 2000, description: 20_000, location: 1000, url: 2000, 
 
 /** Event properties that may appear at most once in a VEVENT. */
 const SINGLETONS = ["UID", "SUMMARY", "DESCRIPTION", "LOCATION", "URL", "DTSTART", "DTEND", "DURATION", "RRULE", "RECURRENCE-ID", "SEQUENCE", "STATUS", "ORGANIZER", "TRANSP"] as const;
+/** Task properties that may appear at most once in a VTODO. */
+const TODO_SINGLETONS = ["UID", "SUMMARY", "DESCRIPTION", "URL", "DTSTART", "DUE", "DURATION", "COMPLETED", "STATUS", "PRIORITY", "PERCENT-COMPLETE", "RRULE", "SEQUENCE"] as const;
 
 interface Prop {
   name: string;
@@ -322,13 +354,108 @@ function buildEvent(props: Record<string, Prop[]>): IcsEvent | undefined {
 }
 
 /**
- * Parses an ICS calendar text (`BEGIN:VCALENDAR` … `END:VCALENDAR`) into its VEVENTs.
+ * Parses one VTODO's properties into a task, or returns `undefined` when the task is malformed. Like a VEVENT, a
+ * malformed VTODO is skipped and counted; it never becomes a half-filled task. A task needs no DTSTART, only fields
+ * that are present are checked strictly.
+ */
+function buildTodo(props: Record<string, Prop[]>): IcsTodo | undefined {
+  for (const name of TODO_SINGLETONS) {
+    if ((props[name]?.length ?? 0) > 1) return undefined;
+  }
+  // A property with a bare, empty or duplicated parameter makes the task malformed; it is never silently dropped.
+  if (Object.values(props).some((list) => list.some((prop) => prop.invalid))) return undefined;
+  const first = (name: string) => props[name]?.[0];
+  const textOf = (name: string, max: number) => {
+    const prop = first(name);
+    return prop ? limitText(unescapeText(prop.value.trim()), max) : undefined;
+  };
+
+  let uid: string | undefined;
+  if (first("UID")) {
+    // UID is kept exactly as written (no trim, no shortening): leading or trailing spaces are part of the identity.
+    const rawUid = unescapeText(first("UID")!.value);
+    if (!rawUid.trim() || rawUid.length > MAX_UID || /[\x00-\x1f\x7f]/.test(rawUid)) return undefined;
+    uid = rawUid;
+  }
+
+  const startProp = first("DTSTART"), dueProp = first("DUE"), completedProp = first("COMPLETED");
+  const start = startProp ? parseDateTime(startProp) : undefined;
+  if (startProp && !start) return undefined;
+  const due = dueProp ? parseDateTime(dueProp) : undefined;
+  if (dueProp && !due) return undefined;
+  const completed = completedProp ? parseDateTime(completedProp) : undefined;
+  if (completedProp && !completed) return undefined;
+
+  // DUE and DURATION must not both be present (RFC 5545 §3.6.2).
+  const durationProp = first("DURATION");
+  if (dueProp && durationProp) return undefined;
+  let duration: string | undefined;
+  if (durationProp) {
+    // A DURATION is measured from DTSTART, so it needs one.
+    if (!start) return undefined;
+    const value = durationProp.value.trim();
+    if (!isPositiveDuration(value)) return undefined;
+    // A DATE start (all-day) takes a day or week duration only, never hours or minutes.
+    if (start.kind === "date" && hasTimePart(value)) return undefined;
+    duration = value;
+  }
+  // A deadline before the start in the same kind of time is contradictory; equal is allowed for a task.
+  if (start && due && sameComparableZone(start, due) && due.value < start.value) return undefined;
+
+  const integerOf = (name: string, max: number, digits: RegExp) => {
+    const prop = first(name);
+    if (!prop) return { present: false as const };
+    const text = prop.value.trim();
+    if (!digits.test(text) || Number(text) > max) return { present: true as const, valid: false as const };
+    return { present: true as const, valid: true as const, value: Number(text) };
+  };
+  const sequenceValue = integerOf("SEQUENCE", 2_147_483_647, /^\d{1,10}$/);
+  if (sequenceValue.present && !sequenceValue.valid) return undefined;
+  const priorityValue = integerOf("PRIORITY", 9, /^\d{1,2}$/);
+  if (priorityValue.present && !priorityValue.valid) return undefined;
+  const percentValue = integerOf("PERCENT-COMPLETE", 100, /^\d{1,3}$/);
+  if (percentValue.present && !percentValue.valid) return undefined;
+
+  const summary = textOf("SUMMARY", LIMITS.summary) ?? "";
+  const description = textOf("DESCRIPTION", LIMITS.description);
+  const url = first("URL") ? limitText(first("URL")!.value.trim(), LIMITS.url) : undefined;
+  // RRULE is a semantic recurrence rule, not display text: it is kept whole (up to 4096 characters) or the task is
+  // refused — never shortened into a different rule.
+  let recurrence: string | undefined;
+  if (first("RRULE")) {
+    const raw = unescapeText(first("RRULE")!.value.trim());
+    if (!raw || raw.length > MAX_RRULE || /[\r\n]/.test(raw) || !/^FREQ=[A-Z]+(?:;|$)/.test(raw)) return undefined;
+    recurrence = raw;
+  }
+  const status = textOf("STATUS", LIMITS.text);
+
+  return {
+    ...(uid !== undefined && { uid }),
+    summary,
+    ...(description && { description }),
+    ...(url && { url }),
+    ...(start && { start }),
+    ...(due && { due }),
+    ...(duration !== undefined && { duration }),
+    ...(completed && { completed }),
+    ...(status && { status }),
+    ...(priorityValue.present && priorityValue.valid && { priority: priorityValue.value }),
+    ...(percentValue.present && percentValue.valid && { percentComplete: percentValue.value }),
+    ...(recurrence && { recurrence }),
+    ...(sequenceValue.present && sequenceValue.valid && { sequence: sequenceValue.value }),
+  };
+}
+
+/**
+ * Parses an ICS calendar text (`BEGIN:VCALENDAR` … `END:VCALENDAR`) into its VEVENTs and VTODOs.
  *
  * Throws `IcsParseError` when the text is not a single well-formed calendar (missing or mismatched BEGIN/END, a VEVENT
  * outside VCALENDAR, a component inside VEVENT other than VALARM, a property outside a component, a second calendar),
- * is larger than 5 MB, or has more than 5000 VEVENT starts. A VEVENT with malformed fields (bad or missing DTSTART,
+ * is larger than 5 MB, or has more than 5000 VEVENT or 5000 VTODO starts. A VEVENT with malformed fields (bad or missing DTSTART,
  * impossible date, inconsistent VALUE/TZID, duplicate single property, DTEND with DURATION, DTEND before DTSTART,
- * unreadable RECURRENCE-ID, negative SEQUENCE, overlong UID, …) is skipped and counted in `skippedEvents`.
+ * unreadable RECURRENCE-ID, negative SEQUENCE, overlong UID, …) is skipped and counted in `skippedEvents`. A VTODO with
+ * malformed fields (bad date, DUE with DURATION, DURATION without DTSTART, DUE before DTSTART, PRIORITY over 9,
+ * PERCENT-COMPLETE over 100, duplicate single property, overlong UID, …) is skipped and counted in `skippedTodos`.
  */
 export function parseIcs(text: string): IcsCalendar {
   if (typeof text !== "string") throw new IcsParseError("The calendar must be text.");
@@ -341,8 +468,11 @@ export function parseIcs(text: string): IcsCalendar {
   let closedCalendar = false;
   const events: IcsEvent[] = [];
   let skippedEvents = 0;
+  const todos: IcsTodo[] = [];
+  let skippedTodos = 0;
   const stack: string[] = [];
   let current: Record<string, Prop[]> | undefined;
+  let currentTodo: Record<string, Prop[]> | undefined;
 
   for (const line of lines) {
     if (!line.trim()) continue;
@@ -362,10 +492,16 @@ export function parseIcs(text: string): IcsCalendar {
         if (top !== "VCALENDAR") throw new IcsParseError("A VEVENT must be directly inside VCALENDAR.");
         if (current) throw new IcsParseError("A VEVENT cannot be nested in another VEVENT.");
         current = {};
+      } else if (component === "VTODO") {
+        // Count every VTODO start (even an invalidly nested one) against the cap.
+        if (todos.length + skippedTodos >= MAX_TODOS) throw new IcsParseError(`The calendar has more than ${MAX_TODOS} tasks.`);
+        if (top !== "VCALENDAR") throw new IcsParseError("A VTODO must be directly inside VCALENDAR.");
+        if (current || currentTodo) throw new IcsParseError("A VTODO cannot be nested in another component.");
+        currentTodo = {};
       } else if (component === "VALARM") {
-        if (top !== "VEVENT") throw new IcsParseError("A VALARM must be inside a VEVENT.");
-      } else if (top === "VEVENT") {
-        throw new IcsParseError(`${component} is not allowed inside a VEVENT.`);
+        if (top !== "VEVENT" && top !== "VTODO") throw new IcsParseError("A VALARM must be inside a VEVENT or VTODO.");
+      } else if (top === "VEVENT" || top === "VTODO") {
+        throw new IcsParseError(`${component} is not allowed inside a ${top}.`);
       } else if (top === undefined) {
         throw new IcsParseError(`${component} appears outside VCALENDAR.`);
       }
@@ -384,6 +520,12 @@ export function parseIcs(text: string): IcsCalendar {
         if (event) events.push(event);
         else skippedEvents += 1;
       }
+      if (component === "VTODO" && currentTodo) {
+        const todo = buildTodo(currentTodo);
+        currentTodo = undefined;
+        if (todo) todos.push(todo);
+        else skippedTodos += 1;
+      }
       if (component === "VCALENDAR") closedCalendar = true;
       continue;
     }
@@ -400,11 +542,16 @@ export function parseIcs(text: string): IcsCalendar {
       (current[prop.name] ??= []).push(prop);
       continue;
     }
-    // Properties of VALARM, VTIMEZONE, VTODO and other components are ignored.
+    if (top === "VTODO" && currentTodo) {
+      // Only the VTODO's own properties; a nested VALARM's DESCRIPTION or SUMMARY is not the task's.
+      (currentTodo[prop.name] ??= []).push(prop);
+      continue;
+    }
+    // Properties of VALARM, VTIMEZONE and other components are ignored.
   }
 
   if (stack.length > 0) throw new IcsParseError(`Missing END:${stack[stack.length - 1]}.`);
   if (!sawCalendar) throw new IcsParseError("The text is not an ICS calendar (no BEGIN:VCALENDAR).");
   if (!closedCalendar) throw new IcsParseError("Missing END:VCALENDAR.");
-  return { ...(calendarName !== undefined && { name: calendarName }), events, skippedEvents };
+  return { ...(calendarName !== undefined && { name: calendarName }), events, skippedEvents, todos, skippedTodos };
 }

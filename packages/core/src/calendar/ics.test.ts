@@ -316,10 +316,13 @@ describe("ICS calendar feed parser", () => {
       .toThrow(/not allowed inside a VEVENT/);
     expect(() => parseIcs("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART:20261229T090000Z\r\nno colon line\r\nEND:VEVENT\r\nEND:VCALENDAR"))
       .toThrow(/name:value/);
-    // Other calendar components (VTODO, VTIMEZONE) are ignored without error.
+    // Other calendar components (VTIMEZONE) are ignored without error; a VTODO is parsed as a task (#144).
     const parsed = parseIcs(wrap("BEGIN:VTIMEZONE\r\nTZID:Europe/Stockholm\r\nBEGIN:STANDARD\r\nDTSTART:19701025T030000\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\nBEGIN:VTODO\r\nSUMMARY:Task\r\nEND:VTODO"));
     expect(parsed.events).toEqual([]);
     expect(parsed.skippedEvents).toBe(0);
+    expect(parsed.todos).toHaveLength(1);
+    expect(parsed.todos[0]).toMatchObject({ summary: "Task" });
+    expect(parsed.skippedTodos).toBe(0);
   });
 
   it("bounds very long text fields", () => {
@@ -334,5 +337,172 @@ describe("ICS calendar feed parser", () => {
     const [event] = parseIcs(ics).events;
     expect(event!.summary).toHaveLength(2000);
     expect(event!.description).toHaveLength(20_000);
+  });
+});
+
+describe("ICS VTODO task parsing (#144)", () => {
+  it("parses a task with dates, completion, status, priority, recurrence and a nested alarm", () => {
+    const ics = calendar([
+      "BEGIN:VTODO",
+      "UID:task-1@example.com",
+      "DTSTAMP:20261228T120000Z",
+      "DTSTART:20261229T090000Z",
+      "DUE:20261230T170000Z",
+      "SUMMARY:Send the invoice",
+      "DESCRIPTION:Line one\\nLine two\\, with comma",
+      "URL:https://tasks.example.com/1",
+      "STATUS:IN-PROCESS",
+      "PRIORITY:1",
+      "PERCENT-COMPLETE:40",
+      "SEQUENCE:3",
+      "RRULE:FREQ=WEEKLY;INTERVAL=2",
+      "BEGIN:VALARM",
+      "ACTION:DISPLAY",
+      "DESCRIPTION:Alarm text must not replace the task description",
+      "TRIGGER:-PT15M",
+      "END:VALARM",
+      "END:VTODO",
+    ]);
+    const parsed = parseIcs(ics);
+    expect(parsed.skippedTodos).toBe(0);
+    expect(parsed.todos).toHaveLength(1);
+    expect(parsed.todos[0]).toEqual({
+      uid: "task-1@example.com",
+      summary: "Send the invoice",
+      description: "Line one\nLine two, with comma",
+      url: "https://tasks.example.com/1",
+      start: { value: "2026-12-29T09:00:00", kind: "date-time", utc: true },
+      due: { value: "2026-12-30T17:00:00", kind: "date-time", utc: true },
+      status: "IN-PROCESS",
+      priority: 1,
+      percentComplete: 40,
+      recurrence: "FREQ=WEEKLY;INTERVAL=2",
+      sequence: 3,
+    });
+  });
+
+  it("keeps tasks without dates, date-only deadlines, COMPLETED and DURATION with a zone", () => {
+    const ics = calendar([
+      "BEGIN:VTODO",
+      "UID:inbox-1",
+      "SUMMARY:No dates",
+      "END:VTODO",
+      "BEGIN:VTODO",
+      "UID:all-day",
+      "DUE;VALUE=DATE:20270101",
+      "SUMMARY:New Year cleanup",
+      "STATUS:NEEDS-ACTION",
+      "PRIORITY:9",
+      "PERCENT-COMPLETE:100",
+      "COMPLETED:20261229T090000Z",
+      "END:VTODO",
+      "BEGIN:VTODO",
+      "UID:duration",
+      "DTSTART;TZID=Europe/Stockholm:20261229T120000",
+      "DURATION:PT1H",
+      "SUMMARY:Timed task",
+      "END:VTODO",
+    ]);
+    const parsed = parseIcs(ics);
+    expect(parsed.skippedTodos).toBe(0);
+    expect(parsed.todos).toHaveLength(3);
+    const [inbox, allDay, timed] = parsed.todos;
+    expect(inbox).toEqual({ uid: "inbox-1", summary: "No dates" });
+    expect(allDay).toMatchObject({
+      uid: "all-day",
+      summary: "New Year cleanup",
+      due: { value: "2027-01-01", kind: "date", utc: false },
+      completed: { value: "2026-12-29T09:00:00", kind: "date-time", utc: true },
+      status: "NEEDS-ACTION",
+      priority: 9,
+      percentComplete: 100,
+    });
+    expect(timed).toMatchObject({
+      uid: "duration",
+      summary: "Timed task",
+      start: { value: "2026-12-29T12:00:00", kind: "date-time", utc: false, timeZone: "Europe/Stockholm" },
+      duration: "PT1H",
+    });
+  });
+
+  it("skips malformed tasks and counts them while keeping valid events and tasks", () => {
+    const ics = calendar([
+      "BEGIN:VEVENT",
+      "UID:ok-event",
+      "DTSTART:20261229T090000Z",
+      "SUMMARY:Standup",
+      "END:VEVENT",
+      "BEGIN:VTODO",
+      "UID:ok-task",
+      "SUMMARY:Valid task",
+      "END:VTODO",
+      "BEGIN:VTODO",
+      "UID:bad-date",
+      "DUE:20260231T120000Z",
+      "SUMMARY:Impossible date",
+      "END:VTODO",
+      "BEGIN:VTODO",
+      "UID:due-and-duration",
+      "DTSTART:20261229T090000Z",
+      "DUE:20261230T090000Z",
+      "DURATION:PT1H",
+      "END:VTODO",
+      "BEGIN:VTODO",
+      "UID:duration-no-start",
+      "DURATION:PT1H",
+      "END:VTODO",
+      "BEGIN:VTODO",
+      "UID:due-before-start",
+      "DTSTART:20261229T090000Z",
+      "DUE:20261228T090000Z",
+      "END:VTODO",
+      "BEGIN:VTODO",
+      "UID:bad-priority",
+      "PRIORITY:10",
+      "SUMMARY:High",
+      "END:VTODO",
+      "BEGIN:VTODO",
+      "UID:bad-percent",
+      "PERCENT-COMPLETE:101",
+      "END:VTODO",
+      "BEGIN:VTODO",
+      "UID:dup-summary",
+      "SUMMARY:A",
+      "SUMMARY:B",
+      "END:VTODO",
+      "BEGIN:VTODO",
+      "UID:bad-rrule",
+      "RRULE:COUNT=3",
+      "END:VTODO",
+      "BEGIN:VTODO",
+      "UID:bad-sequence",
+      "SEQUENCE:99999999999",
+      "END:VTODO",
+    ]);
+    const parsed = parseIcs(ics);
+    expect(parsed.events.map((event) => event.uid)).toEqual(["ok-event"]);
+    expect(parsed.todos.map((todo) => todo.uid)).toEqual(["ok-task"]);
+    expect(parsed.skippedEvents).toBe(0);
+    expect(parsed.skippedTodos).toBe(9);
+  });
+
+  it("rejects structural mistakes around VTODO", () => {
+    const wrap = (body: string) => `BEGIN:VCALENDAR\r\n${body}\r\nEND:VCALENDAR`;
+    expect(() => parseIcs("BEGIN:VTODO\r\nSUMMARY:Outside\r\nEND:VTODO")).toThrow(/directly inside VCALENDAR/);
+    expect(() => parseIcs(wrap("BEGIN:VEVENT\r\nDTSTART:20261229T090000Z\r\nBEGIN:VTODO\r\nSUMMARY:Nested\r\nEND:VTODO\r\nEND:VEVENT")))
+      .toThrow(/VTODO must be directly inside VCALENDAR/);
+    expect(() => parseIcs(wrap("BEGIN:VTODO\r\nSUMMARY:Outer\r\nBEGIN:VEVENT\r\nDTSTART:20261229T090000Z\r\nEND:VEVENT\r\nEND:VTODO")))
+      .toThrow(/VEVENT must be directly inside VCALENDAR/);
+    expect(() => parseIcs(wrap("BEGIN:VTODO\r\nSUMMARY:Outer\r\nBEGIN:VTODO\r\nSUMMARY:Inner\r\nEND:VTODO\r\nEND:VTODO")))
+      .toThrow(/directly inside VCALENDAR|nested/);
+    expect(() => parseIcs(wrap("BEGIN:VTODO\r\nBEGIN:VTIMEZONE\r\nTZID:Europe/Stockholm\r\nEND:VTIMEZONE\r\nEND:VTODO")))
+      .toThrow(/not allowed inside a VTODO/);
+    expect(() => parseIcs("BEGIN:VCALENDAR\r\nBEGIN:VTODO\r\nSUMMARY:No end")).toThrow(/Missing END:VTODO/);
+    expect(() => parseIcs(wrap("BEGIN:VTODO\r\nSUMMARY:No end"))).toThrow(/does not match/);
+  });
+
+  it("counts task starts against the 5000 task cap", () => {
+    const many = ["BEGIN:VCALENDAR", ...Array.from({ length: 5001 }, (_, i) => `BEGIN:VTODO\r\nUID:t${i}\r\nEND:VTODO`), "END:VCALENDAR"].join("\r\n");
+    expect(() => parseIcs(many)).toThrow(/more than 5000 tasks/);
   });
 });
