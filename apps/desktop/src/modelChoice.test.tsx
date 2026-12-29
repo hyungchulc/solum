@@ -147,10 +147,10 @@ describe('the level of thinking in the chat',()=>{
     expect(screen.queryByRole('combobox',{name:'Thinking'})).toBeNull()
     fireEvent.change(box('Chat model'),{target:{value:'claude'}})
     expect([...box('Thinking').options].map(option=>option.value)).toEqual(['','low','medium','high','max'])
-    fireEvent.change(box('Thinking'),{target:{value:'max'}});expect((await send()).slice(1)).toEqual(['claude',[],false,undefined,undefined,undefined,undefined,'max'])
+    fireEvent.change(box('Thinking'),{target:{value:'max'}});expect((await send()).slice(1)).toEqual(['claude',[],false,undefined,'claude',undefined,undefined,'max'])
     expect(document.querySelector('.routing-rationale')!.textContent).toBe('Manual Chosen by you. Thinking: High.')
-    // Codex has no such level, so nothing is sent that it would refuse.
-    fireEvent.change(box('Chat model'),{target:{value:'codex'}});expect(box('Thinking').value).toBe('');expect(await send()).toHaveLength(5)
+    // Home searches the web with a supported model by default; Codex has no such level, so nothing is sent that it would refuse.
+    fireEvent.change(box('Chat model'),{target:{value:'codex'}});expect(box('Thinking').value).toBe('');expect(await send()).toHaveLength(6)
     fireEvent.change(box('Chat model'),{target:{value:'quota'}});expect(box('Thinking').options).toHaveLength(5)
     fireEvent.change(box('Thinking'),{target:{value:'low'}});press('New chat');fireEvent.change(box('Chat model'),{target:{value:'claude'}});expect(box('Thinking').value).toBe('')
   })
