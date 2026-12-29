@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -110,6 +110,21 @@ describe("crash recovery endpoints", () => {
     expect(off.data.recovery.restartRequired).toBe(false);
     expect(ctx.memoryHub.kinds).toContain(kind);
     expect((await ctx.memoryHub.status()).unavailableDir).toBeUndefined();
+  });
+
+  it("asks for a restart even when a plugin's code began running and loading it then failed", async () => {
+    const folder = path.join(workspaceDir, "half-loaded-plugin");
+    await mkdir(folder, { recursive: true });
+    await writeFile(path.join(folder, "solum-memory.json"), JSON.stringify({ id: "half", name: "Half", main: "index.mjs" }));
+    await writeFile(path.join(folder, "index.mjs"), "export default () => { throw new Error('load failed after the code began'); };\n");
+    const added = await call("POST", "/api/memory/plugins", { dirPath: folder });
+    expect(added).toMatchObject({ status: 400, data: { error: expect.stringContaining("load failed after the code began") } });
+    expect(ctx.memoryHub.kinds).not.toContain("custom:half");
+    // Its code already ran in this process: while safe mode is on, a restart is still what stops it for good.
+    const on = await call("PUT", "/api/recovery/safe-mode", { on: true });
+    expect(on.status).toBe(200);
+    expect(on.data.recovery.restartRequired).toBe(true);
+    await call("PUT", "/api/recovery/safe-mode", { on: false });
   });
 
   it("keeps saying a restart is required after the plugin that ran in this process was removed", async () => {

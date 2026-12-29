@@ -99,11 +99,19 @@ export class MemoryHub {
 
   /** A plugin's adapter whose every call goes to the stand-in while safe mode is on, and to the plugin otherwise. */
   private gatedPlugin(kind: MemorySystemKind, adapter: MemoryAdapter): MemoryAdapter {
+    const live = () => (isSafeMode(this.workspaceDir) ? this.safeModeAdapter(kind) : adapter);
     return new Proxy(adapter, {
       get: (target, key) => {
-        const live = isSafeMode(this.workspaceDir) ? this.safeModeAdapter(kind) : target;
-        const value: unknown = Reflect.get(live, key);
-        return typeof value === "function" ? value.bind(live) : value;
+        const current: unknown = Reflect.get(live(), key);
+        if (typeof current !== "function") return current;
+        // A method taken before safe mode was turned on (`const read = held.read`) gets this wrapper, not a method
+        // already bound to the plugin: the target (plugin or stand-in) is chosen when it is called.
+        return (...args: unknown[]) => {
+          const chosen = live();
+          const value: unknown = Reflect.get(chosen, key);
+          if (typeof value !== "function") throw new TypeError(`${String(key)} is not a function`);
+          return value.apply(chosen, args);
+        };
       },
     });
   }
@@ -180,9 +188,10 @@ export class MemoryHub {
     const dataDir = join(this.pluginState(kind), "data");
     await mkdir(dataDir, { recursive: true });
     if (isSafeMode(this.workspaceDir)) throw new Error("Safe mode is on, so memory plugins do not start.");
-    const store = await openStore(mainPath, dataDir);
-    // From here the plugin's code has run in this process; its own timers stay until a restart, whatever follows.
+    // Recorded before the loader runs: importing and calling the plugin's main file can run its code (and start its
+    // own timers) even when the load then fails, and those timers stay until a restart.
     this.loaded.add(kind);
+    const store = await openStore(mainPath, dataDir);
     if (isSafeMode(this.workspaceDir)) throw new Error("Safe mode is on, so memory plugins do not start.");
     const adapter = this.pluginAdapter(kind, name, store);
     await adapter.init();
