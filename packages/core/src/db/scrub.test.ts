@@ -36,7 +36,7 @@ const damageSearchIndex = () => {
   const sqlite = db.sqlite as unknown as { enableDefensive?: (on: boolean) => void };
   sqlite.enableDefensive?.(false);
   try {
-    damageSearchIndex();
+    db.sqlite.exec("UPDATE search_index_data SET block = x'0000' WHERE id > 10");
   } finally {
     sqlite.enableDefensive?.(true);
   }
@@ -210,7 +210,7 @@ describe("secure delete and scrub", () => {
     const search = new RecordSearch(db);
     await search.search("note");
     trash.put("gone", "me");
-    db.sqlite.exec("UPDATE search_index_data SET block = x'0000' WHERE id > 10");
+    damageSearchIndex();
     trash.empty(trash.list().through);
     expect(db.hasPendingScrub).toBe(false);
     expect((await search.search("stays")).map(({ recordId }) => recordId)).toEqual(["stays"]);
