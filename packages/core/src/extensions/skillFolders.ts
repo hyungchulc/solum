@@ -44,7 +44,6 @@ const READS: Record<CliId, {
 };
 
 export const folderPath = (id: SkillFolderId, place: CliPlace) => (id === "agents" ? agents(place) : READS.claude.folders(place)[0]!);
-export const readsFolder = (cli: CliId, path: string, place: CliPlace) => READS[cli].folders(place).includes(path);
 /** Every folder in which one of these looks. */
 export const foldersOf = (clis: readonly CliId[], place: CliPlace) => [...new Set(clis.flatMap((cli) => READS[cli].folders(place)))];
 export const takesOne = (cli: CliId) => !!READS[cli].takesOne;
@@ -61,7 +60,7 @@ export const isSameFolder = (one: string, other: string) => realOf(one) === real
 
 /** The fewest folders that reach all of these CLIs. */
 export function foldersFor(clis: readonly CliId[], place: CliPlace): SkillFolderId[] {
-  const claude = folderPath("claude", place), needs = clis.includes("claude") ? clis.filter((cli) => !readsFolder(cli, claude, place)) : clis;
+  const claude = folderPath("claude", place), needs = clis.includes("claude") ? clis.filter((cli) => !foldersOf([cli], place).includes(claude)) : clis;
   if (clis.includes("claude") && isSameFolder(claude, agents(place))) return ["agents"];
   return SKILL_FOLDERS.filter((id) => (id === "claude" ? clis.includes("claude") : needs.length));
 }

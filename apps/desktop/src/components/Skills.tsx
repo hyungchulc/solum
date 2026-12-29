@@ -17,6 +17,8 @@ type Changed = {results:SkillResult[]; state:SkillsState}
 /** What the user has asked for. `again` fetches it once more, when Solum does not have it any more. */
 type Wanted = {request:SkillRequest; again?:()=>Promise<string|null>}
 
+/** For an answer to a button that could not be pressed meanwhile, and has lost the focus by that. */
+const focusOnce = (element:HTMLElement|null) => element?.focus()
 const useSaid = () => { const {locale} = useI18n(); return ({message,text}:NonNullable<Place['problem']>) => errorText(message,text,locale) }
 
 function Source({source}:{source:SkillSource}) {
@@ -171,7 +173,7 @@ function Installed({item,state,ask,changed}:{item:Item; state:SkillsState; ask:(
         {clis(folder) && <p className="muted">{t('Read by {names}',{names:clis(folder)!})}</p>}</li>)}</ul>
       {item.notes.map(note=><p key={note.message} className="muted">{said(note)}</p>)}
     </Disclosure>
-    {newest && <p role="status">{t('There is nothing newer.')}</p>}
+    {newest && <p ref={focusOnce} tabIndex={-1} role="status" className="outline-none">{t('There is nothing newer.')}</p>}
     {error && <p role="alert">{error}</p>}
     <div className="actions">
       <button className="btn" disabled={!!busy} aria-label={t('Remove')+': '+name} onClick={()=>ask({request:{action:'remove',id}})}>{t('Remove')}</button>
@@ -205,11 +207,11 @@ function Add({state,done}:{state:SkillsState; done:(changed:Changed)=>void}) {
   if (wanted) return <div className="card"><Preview wanted={wanted} folders={state.folders} cancel={()=>{ setBack(true);setWanted(undefined) }} done={done}/></div>
   return <div className="space-y-3">
     <form className="flex gap-2 flex-wrap" onSubmit={event=>{ event.preventDefault(); void find() }}>
-      <input className="field flex-1 min-w-52" autoFocus={back} aria-label={t('Address on GitHub, or a folder on this computer')} placeholder={'https://github.com/owner/skills'} spellCheck={false} value={text} disabled={!!busy} onChange={event=>setText(event.target.value)}/>
+      <input className="field flex-1 min-w-52" autoFocus={back} aria-label={t('Address on GitHub, or a folder on this computer')} placeholder={'https://github.com/owner/skills'} spellCheck={false} value={text} readOnly={!!busy} onChange={event=>setText(event.target.value)}/>
       <button className="btn" disabled={!!busy||!text.trim()}><Search/>{t(busy?'Looking…':'Continue')}</button></form>
     <p className="muted">{t('The address of a repository, of a folder in it or of a SKILL.md, or the whole path of a folder on this computer. Solum asks GitHub without a sign-in, so only for what is public. Nobody has checked what others publish there.')}</p>
     {error && <p role="alert">{error}</p>}
-    {found && <div className="space-y-2"><p role="status">{t('There are several skills. Choose one.')} {found.more && t('Only the first {count} are listed.',{count:found.paths.length})}</p>
+    {found && <div className="space-y-2"><p ref={focusOnce} tabIndex={-1} role="status" className="outline-none">{t('There are several skills. Choose one.')} {found.more && t('Only the first {count} are listed.',{count:found.paths.length})}</p>
       <ul className="card divide-y">{found.paths.map(path=>{ const name = path||found.source.ref; return <li key={path} className="py-2 flex items-center gap-3"><code className="min-w-0 flex-1 break-all">{name}</code>
         <button type="button" className="btn" disabled={!!busy} aria-label={t('Choose {item}',{item:name})} onClick={()=>void run('look',()=>look({...found.source,path}))}>{t('Choose')}</button></li> })}</ul></div>}
   </div>

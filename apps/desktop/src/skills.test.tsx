@@ -32,6 +32,7 @@ it('lets the user choose a skill, read all of it, and writes it only after a yes
   api.findSkills.mockResolvedValue({found:{source:{...source,path:''},paths:['skills/pdf','skills/web']}}); api.lookAtSkill.mockResolvedValue({skill:'k1'}); api.previewSkill.mockResolvedValue({preview:preview()})
   await look(' https://github.com/me/tools ')
   expect(api.findSkills).toHaveBeenCalledWith('https://github.com/me/tools'); expect(api.lookAtSkill).not.toHaveBeenCalled()
+  expect(document.activeElement!.textContent).toContain('There are several skills.')
   await click('Choose skills/pdf')
   expect(api.lookAtSkill).toHaveBeenCalledWith(source); expect(api.previewSkill).toHaveBeenLastCalledWith({action:'install',skill:'k1',folders:['agents','claude']})
   const heading = await screen.findByRole('heading',{name:'Install the skill pdf?'}); await waitFor(()=>expect(document.activeElement).toBe(heading))
@@ -83,7 +84,7 @@ it('asks before it replaces or removes what somebody else has made',async()=>{
 it('looks for an update only when asked, shows what is new, and offers what the CLIs have',async()=>{
   await show({...empty,items:[item],found:[{path:'/x/web',name:'web',description:'Webs.',also:['/y/web'],clis:['Codex']},{path:'/x/odd',name:'odd',also:[],clis:[],problem:{message:'No top.'}}]})
   expect(api.checkSkill).not.toHaveBeenCalled()
-  api.checkSkill.mockResolvedValueOnce({skill:null}); await click('Look for an update: pdf'); screen.getByText('There is nothing newer.')
+  api.checkSkill.mockResolvedValueOnce({skill:null}); await click('Look for an update: pdf'); expect(document.activeElement).toBe(screen.getByText('There is nothing newer.'))
   api.checkSkill.mockResolvedValue({skill:'k5'}); api.previewSkill.mockResolvedValue({preview:preview({action:'update',differences:[{path:'SKILL.md',change:'changed',lines:[['+','More']]}],changes:[add('agents',{change:'replace'})]})}); await click('Look for an update: pdf')
   // What is special about it stands in front, and only its files are folded.
   expect(screen.getByText('git status').closest('details')).toBeNull(); expect(screen.getByLabelText('SKILL.md').closest('details')!.open).toBe(false)

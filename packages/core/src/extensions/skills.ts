@@ -6,7 +6,7 @@ import { told } from "../texts.js";
 import { CLI_IDS, CLIS, commandOf, type CliId, type CliPlace } from "./clis.js";
 import { EXTENSION_TABLES, note, saidOf, type ExtensionChoices, type Said } from "./extensions.js";
 import { aboutSkill, checkedPaths, differences, digestOf, isSkillName, readFront, SKILL_FILE, SKILL_LIMITS, textOfFile, visible, type FileDifference, type SkillAbout, type SkillFile } from "./skill.js";
-import { failed, folderPath, foldersFor, foldersOf, isSameFolder, keepSkill, lookAt, putSkill, readsFolder, readSkill, realOf, recoverSkill, SKILL_FOLDERS, skillsIn, standingKey, takesOne, type Owner, type SkillFolderId, type Standing } from "./skillFolders.js";
+import { failed, folderPath, foldersFor, foldersOf, isSameFolder, keepSkill, lookAt, putSkill, readSkill, realOf, recoverSkill, SKILL_FOLDERS, skillsIn, standingKey, takesOne, type Owner, type SkillFolderId, type Standing } from "./skillFolders.js";
 import { checkedSource, type SkillFinds, type SkillSource, type SkillSources } from "./skillSources.js";
 
 // The skill itself is one of the extensions, and its folders are their places. This has its files, so that Solum can write them again.
