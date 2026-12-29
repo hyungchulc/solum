@@ -75,7 +75,7 @@ CREATE TABLE IF NOT EXISTS inbox_notes (
 CREATE INDEX IF NOT EXISTS idx_inbox_notes_task ON inbox_notes(task_id);`;
 
 /** Whether agents can come in from outside. It is no setting, so that nothing that changes settings can switch it. */
-const DOOR_KEY = "agentInbox.door";
+const DOOR_KEY = "agentInbox.door", KEPT_KEY = "agentInbox.keptPorts";
 export const INBOX_PORT = 47823;
 
 const MINUTE = 60_000, DAY = 86_400_000;
@@ -177,6 +177,11 @@ export class AgentInbox {
     this.db.setSetting(DOOR_KEY, door);
     return door;
   }
+
+  /** The ports that a program of Solum keeps when solumd ends, and what the next solumd says to get them back. It is good for nothing else. */
+  keptPorts(): { port: number; secret: string }[] { return this.db.getSetting<{ port: number; secret: string }[]>(KEPT_KEY) ?? []; }
+
+  setKeptPorts(ports: { port: number; secret: string }[]) { if (ports.length || this.keptPorts().length) this.db.setSetting(KEPT_KEY, ports); }
 
   agents(): InboxAgent[] {
     this.settleNow();

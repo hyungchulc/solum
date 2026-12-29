@@ -11,7 +11,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 
 // Each look starts a program, and a busy computer needs its time for that.
-vi.setConfig({ testTimeout: 60_000 });
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 30_000 });
 
 let dir: string, bin: string, ctx: SolumContext, server: http.Server, port: number;
 const HOST = "my-mac.tail1234.ts.net", FIRST = `https://${HOST}`;
@@ -64,6 +64,9 @@ const acts = () => calls().filter((call) => !call.includes("status"));
 const entry = (https: number, proxy: string, { funnel = true, more = {} } = {}): Config => ({ TCP: { [https]: { HTTPS: true } }, Web: { [`${HOST}:${https}`]: { Handlers: { "/": { Proxy: proxy }, ...more } } }, ...(funnel && { AllowFunnel: { [`${HOST}:${https}`]: true } }) });
 const both = (...all: Config[]): Config => ({ TCP: Object.assign({}, ...all.map((one) => one.TCP)), Web: Object.assign({}, ...all.map((one) => one.Web)), AllowFunnel: Object.assign({}, ...all.map((one) => one.AllowFunnel)) });
 
+/** The small programs of this test that still hold a port. */
+const holders = () => process.platform === "win32" ? [] : execFileSync("/bin/ps", ["-A", "-o", "pid=,args="], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).split("\n").filter((line) => line.includes(" -e ") && (line.includes(dir) || line.endsWith(` ${port}`))).map((line) => line.trim().split(" ")[0]);
+
 beforeEach(async () => {
   dir = await mkdtemp(path.join(os.tmpdir(), "solum-public-")); bin = path.join(dir, "bin");
   await mkdir(bin);
@@ -78,9 +81,12 @@ beforeEach(async () => {
   port = await freePort();
 });
 afterEach(async () => {
-  vi.unstubAllEnvs(); vi.restoreAllMocks();
-  set({ mode: "ok", config: null }); await Promise.all([ctx.inboxServer.close(), ctx.funnel.stop()]);
+  vi.restoreAllMocks(); vi.stubEnv("PATH", bin);
+  ctx.inbox.setDoor({ url: "", funnel: undefined }); set({ mode: "ok", config: null }); await Promise.all([ctx.inboxServer.close(), ctx.funnel.stop()]);
   server.closeAllConnections(); await new Promise((resolve) => server.close(resolve));
+  // What holds a port asks the made-up program until the address is gone, so that has to stay until then.
+  await vi.waitFor(() => expect(holders()).toEqual([]), { timeout: 20_000, interval: 200 });
+  vi.unstubAllEnvs();
   ctx.db.close(); await rm(dir, { recursive: true, force: true });
 });
 
@@ -336,6 +342,67 @@ describe("a public address with Tailscale Funnel", () => {
     // Removing the address lets the port go.
     await ok("PATCH", "", { url: "" });
     expect((await ok("GET", "/funnel")).door.held).toBeUndefined(); expect(await knock(port)).toBeUndefined();
+  });
+
+  /** Tries without a pause to take a port, as another program could, until `done`. Says what came of it. */
+  async function grab(done: () => boolean, at = port) {
+    const seen = new Set<string>();
+    // Everything else gets its turn in between.
+    for (; !done(); await new Promise((resolve) => setImmediate(resolve))) seen.add(await new Promise<string>((resolve) => { const other = net.createServer().on("error", (error: NodeJS.ErrnoException) => resolve(error.code!)).listen(at, "127.0.0.1", () => other.close(() => resolve("taken"))); }));
+    return [...seen];
+  }
+  const soon = (ms = 1_500) => { const end = Date.now() + ms; return () => Date.now() > end; };
+
+  it.skipIf(process.platform === "win32")("refuses everybody at the public target when only `tailscale` ends and the route stays", async () => {
+    ctx.funnel.limits.againMs = 60_000;
+    await open(); await publish(); const guarded = target()!, [program] = Object.keys(config().Foreground!); set({ mode: "stuck" });
+    process.kill(Number(program), "SIGKILL");
+    expect(await grab(soon(3_000), guarded)).toEqual(["EADDRINUSE"]); expect(await knock(guarded)).toBe(401); expect(ctx.funnel.status()!.state).toBe("failed");
+    // No clear answer is none.
+    set({ mode: "mute" }); await new Promise((resolve) => setTimeout(resolve, 1_500)); expect(await knock(guarded)).toBe(401);
+    set({ mode: "ok" }); await vi.waitFor(async () => expect(await knock(guarded)).toBeUndefined(), 20_000);
+  });
+
+  it("leaves the port to nobody when solumd stops, `tailscale` is not found and an address of the user's own is set", async () => {
+    await open(); const token = (await ok("POST", "/agents", { kind: "other", name: "Mine" })).token as string;
+    set({ config: entry(443, `http://127.0.0.1:${port}`) }); await ok("PATCH", "", { url: FIRST });
+    vi.stubEnv("PATH", path.join(dir, "empty")); await ok("PATCH", "", { enabled: false });
+    expect(await knock(port, token)).toBe(401);
+    const watched = grab(soon()); await ctx.inboxServer.close(); expect(await watched).toEqual(["EADDRINUSE"]);
+    expect([await knock(port), await knock(port, token)]).toEqual([401, 401]);
+    expect(config()).toEqual(entry(443, `http://127.0.0.1:${port}`));
+    // The next solumd has it back at once, and still keeps it.
+    const next = await createSolumContext({ workspaceDir: path.join(dir, "next"), port: 0 });
+    try {
+      next.inbox.setDoor(ctx.inbox.door()); next.inbox.setKeptPorts(ctx.inbox.keptPorts()); await next.inboxServer.start();
+      expect(next.inboxServer.status()).toMatchObject({ open: false, held: port }); expect(await knock(port, token)).toBe(401);
+      vi.stubEnv("PATH", bin); set({ config: null }); next.inbox.setDoor({ url: "" });
+      expect(await next.inboxServer.free()).toBe(true); expect(await knock(port)).toBeUndefined(); expect(next.inbox.keptPorts()).toEqual([]);
+    } finally { next.inbox.setDoor({ url: "" }); await next.inboxServer.close(); await next.funnel.stop(); next.db.close(); }
+  });
+
+  it.skipIf(process.platform === "win32").each(["https://inbox.example.com", FIRST])("leaves the port behind %s to nobody when solumd is killed, and the next solumd opens the inbox there again", async (url) => {
+    const script = path.join(dir, "daemon.mjs");
+    writeFileSync(script, `import { createSolumContext } from ${JSON.stringify(path.join(import.meta.dirname, "../dist/app.js"))};
+      const ctx = await createSolumContext({ workspaceDir: ${JSON.stringify(path.join(dir, "other"))}, port: 0 });
+      await ctx.inboxServer.change({ enabled: true, port: ${port}, url: ${JSON.stringify(url)} }); console.log("open"); setInterval(() => {}, 1000);`);
+    set({ config: entry(443, `http://127.0.0.1:${port}`) });
+    const daemon = spawn(process.execPath, [script], { env: { ...process.env, PATH: bin }, stdio: ["ignore", "pipe", "inherit"] });
+    await new Promise((resolve) => daemon.stdout.once("data", resolve)); expect(await knock(port)).toBe(401);
+    const watched = grab(soon(2_500)); daemon.kill("SIGKILL"); expect(await watched).toEqual(["EADDRINUSE"]); expect(await knock(port)).toBe(401);
+    const next = await createSolumContext({ workspaceDir: path.join(dir, "other"), port: 0 });
+    try {
+      const { token } = next.inbox.add("other", "Mine"); expect(await knock(port, token)).toBe(401);
+      await next.inboxServer.start(); expect(next.inboxServer.status()).toMatchObject({ open: true, url }); expect(await knock(port, token)).toBe(200);
+      // Without an address there is nothing to keep it for.
+      set({ config: null }); await next.inboxServer.change({ url: "" }); await next.inboxServer.close(); await vi.waitFor(async () => expect(await knock(port)).toBeUndefined(), 5_000);
+    } finally { next.inbox.setDoor({ url: "" }); await next.inboxServer.close(); await next.funnel.stop(); next.db.close(); }
+  });
+
+  it.skipIf(process.platform === "win32")("lets go of a port by itself when Tailscale says that the address of the user's own is gone", async () => {
+    await open(); set({ config: entry(443, `http://127.0.0.1:${port}`) }); await ok("PATCH", "", { url: FIRST });
+    await ctx.inboxServer.close(); expect(await knock(port)).toBe(401);
+    set({ config: null }); await vi.waitFor(async () => expect(await knock(port)).toBeUndefined(), 20_000);
   });
 });
 

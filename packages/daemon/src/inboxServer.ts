@@ -2,7 +2,7 @@ import { isUtf8 } from "node:buffer";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import http from "node:http";
 import type { Socket } from "node:net";
-import { AgentInbox, BRIDGE_PORT, INBOX_LIMITS, InboxRefusal, reasonOf, textOf, told, type InboxDoor, type InboxRoute, type SolumText } from "@solum/core";
+import { AgentInbox, BRIDGE_PORT, INBOX_LIMITS, InboxRefusal, isTailscaleHost, PortKeeper, reasonOf, textOf, told, type InboxDoor, type InboxRoute, type SolumText } from "@solum/core";
 import { answerRpc, discover, initialize, INVALID_PARAMS, mcpHttpStatus, mcpParseError, METHOD_NOT_FOUND, RpcError, type McpOffer } from "./mcp.js";
 import { askFromOutside, type OutsideNetwork, type OutsideResult } from "./outsideCheck.js";
 import { asObject, InputError, optString, reqEnum, reqString, type Input } from "./validate.js";
@@ -99,6 +99,8 @@ export class InboxServer {
   private server?: http.Server;
   /** They take no agent any more, and keep a port until nothing public leads there. */
   private readonly old: { server: http.Server; port: number; isPublic: boolean }[] = [];
+  /** They hold the ports to which an address of the user's own may lead, also when solumd is gone all at once. */
+  private keepers: PortKeeper[] = [];
   private problem?: Error;
   private closed = false;
   private refused = 0;
@@ -119,7 +121,6 @@ export class InboxServer {
     /** The port of the app. */ private readonly taken: () => number,
     /** Whether the user lets agents in at all. */ private readonly allowed: () => boolean,
     /** Ends what Solum has opened to a port, and says whether nothing public leads there any more. */ private readonly leave: (port: number, isPublic: boolean) => Promise<boolean> = async () => true,
-    /** A small program that keeps a held port refusing everybody after solumd ends, until nothing public leads there. */ private readonly hold: (port: number, isPublic: boolean) => Promise<(() => void) | undefined> = async () => undefined,
   ) {}
 
   status(): InboxDoorStatus {
@@ -153,8 +154,13 @@ export class InboxServer {
   /** Only solumd calls this, when it starts. A problem is shown to the user and stops nothing else. */
   start(): Promise<void> {
     return this.oneByOne(async () => {
-      const { enabled, port } = this.inbox.door();
-      if (enabled) await this.open(port).catch((error: Error) => { this.problem = error; });
+      const { enabled, port } = this.inbox.door(), kept = this.inbox.keptPorts(), back = new Set<number>();
+      for (const one of kept) if (await PortKeeper.takeBack(one.port, one.secret)) back.add(one.port);
+      if (enabled) await this.open(port, false, back.has(port)).catch((error: Error) => { this.problem = error; });
+      // Something public may still lead there, so they stay as they were when solumd ended.
+      for (const one of new Set(kept.map((one) => one.port))) if (one !== this.listening()) await this.listen(one, back.has(one)).then((server) => { this.old.push({ server, port: one, isPublic: true }); }, () => {});
+      await this.giveBack();
+      await this.keep();
     });
   }
 
@@ -176,12 +182,13 @@ export class InboxServer {
       this.inbox.setDoor({ ...change, ...(!enabled && before.funnel && { funnel: undefined, ...(before.url === before.funnel.address && { url: "" }) }) });
       this.problem = undefined;
       await this.giveBack();
+      await this.keep();
     });
   }
 
   /** Tries again to give back what is still kept. True when nothing is. */
   free(): Promise<boolean> {
-    return this.oneByOne(() => this.giveBack());
+    return this.oneByOne(async () => { const all = await this.giveBack(); await this.keep(); return all; });
   }
 
   async close(): Promise<void> {
@@ -191,12 +198,23 @@ export class InboxServer {
     await this.last;
     stop();
     await this.giveBack();
-    // solumd ends now, so a listener of its own cannot be kept. Where a public address may still lead to such a port, a small program
-    // keeps the port refusing everybody until Tailscale no longer says that a public address leads there.
-    const held = this.old.splice(0);
-    const plans = await Promise.all(held.map((one) => this.hold(one.port, one.isPublic).catch(() => undefined)));
-    for (const one of held) this.shut(one.server);
-    for (const plan of plans) plan?.();
+    // solumd ends now. What is still kept is with its keepers from here on, on the same sockets, so nothing is free in between.
+    await this.keep();
+    for (const keeper of this.keepers.splice(0)) keeper.leave();
+    for (const { server } of this.old.splice(0)) this.shut(server);
+  }
+
+  /** Every port to which an address may lead that does not end with solumd has a keeper, and no other one. */
+  private async keep() {
+    const { url, funnel } = this.inbox.door(), here = this.listening(), asks = !url || isTailscaleHost(url);
+    const wanted = [...(this.server && here !== undefined && url && url !== funnel?.address ? [{ server: this.server, port: here }] : []), ...this.old];
+    const [stay, go] = [true, false].map((good) => this.keepers.filter((one) => (one.lives && wanted.some(({ port }) => port === one.port)) === good));
+    this.keepers = [...stay!, ...wanted.filter(({ port }) => !stay!.some((one) => one.port === port)).map(({ port, server }) => new PortKeeper(port, server, asks))];
+    for (const one of this.keepers) one.mind(asks);
+    // Written down before anything depends on it.
+    this.inbox.setKeptPorts(this.keepers.map(({ port, secret }) => ({ port, secret })));
+    for (const one of go!) one.free();
+    await Promise.all(this.keepers.map((one) => Promise.race([one.ready, new Promise((resolve) => setTimeout(resolve, 2_000).unref())])));
   }
 
   private oneByOne<T>(work: () => Promise<T>): Promise<T> {
@@ -234,8 +252,7 @@ export class InboxServer {
     return !this.old.length;
   }
 
-  private async open(port: number, isPublic = false) {
-    const { headersMs, requestMs } = INBOX_SERVER_LIMITS;
+  private async open(port: number, isPublic = false, wait = false) {
     if (this.listening() === port) return;
     const kept = this.old.findIndex((one) => one.port === port);
     if (kept >= 0 && !this.closed) {
@@ -244,21 +261,31 @@ export class InboxServer {
       this.server = one!.server;
       return;
     }
+    const server = await this.listen(port, wait);
+    if (this.closed) { server.close(); return; }
+    this.retire(isPublic);
+    this.server = server;
+  }
+
+  /** With `wait`, the one that had the port is on its way out. */
+  private async listen(port: number, wait = false): Promise<http.Server> {
+    const { headersMs, requestMs } = INBOX_SERVER_LIMITS;
     const server = http.createServer({ headersTimeout: headersMs, requestTimeout: requestMs, connectionsCheckingInterval: 1_000, maxHeaderSize: 16_384 });
     // So that a tunnel that keeps connections cannot mix a stranger with an agent. And what comes right behind the first request is not
     // carried out: its answer would never arrive, and a claim would be lost.
     server.maxRequestsPerSocket = 1;
     server.on("connection", (socket) => this.take(socket, server));
     server.on("request", (req, res) => void this.handle(req, res, server));
-    await new Promise<void>((resolve, reject) => {
-      server.once("error", (error: NodeJS.ErrnoException) => reject(error.code === "EADDRINUSE" ? told(Error, "Another program uses port {port}. Choose another one.", { port })
-        : told(Error, "The inbox could not be opened: {reason}", { reason: reasonOf(error) })));
+    for (let i = 0; ; i++) try { await new Promise<void>((resolve, reject) => {
+      server.removeAllListeners("error").once("error", reject);
       server.listen(port, "127.0.0.1", resolve);
-    });
+    }); break; } catch (error) {
+      const isUsed = (error as NodeJS.ErrnoException).code === "EADDRINUSE";
+      if (isUsed && wait && i < 40) { await new Promise((resolve) => setTimeout(resolve, 50)); continue; }
+      throw isUsed ? told(Error, "Another program uses port {port}. Choose another one.", { port }) : told(Error, "The inbox could not be opened: {reason}", { reason: reasonOf(error as Error) });
+    }
     server.removeAllListeners("error").on("error", (error) => console.error(`The inbox for agents: ${error.message}`));
-    if (this.closed) { server.close(); return; }
-    this.retire(isPublic);
-    this.server = server;
+    return server;
   }
 
   /** Everybody comes through the same tunnel, so nobody may keep all places: the oldest goes when one is needed, strangers first. */

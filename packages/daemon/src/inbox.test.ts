@@ -20,7 +20,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   vi.unstubAllEnvs(); vi.restoreAllMocks();
-  await ctx.inboxServer.close();
+  await (ctx.inbox.setDoor({ url: "", funnel: undefined }), ctx.inboxServer.close());
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
   ctx.db.close();

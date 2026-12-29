@@ -25,6 +25,8 @@ The plan has a command only for what holds no work of yours and is Solum's beyon
 
 Beyond that, Solum adds no login item. It changes the configuration of another program only when the user adds or removes an extension there, and those files are listed as the user's own, with its entries in them, which Connections takes out. The shortcut for [quick capture](native-quick-capture.md) in every app is off until you turn it on, and the system has it only while Solum runs. `packages/core/src/removal/places.test.ts` checks the code for this. Another test lets a real solumd work on a computer of its own and compares every file that it made with the list. A change that writes somewhere else has to add that place.
 
+When the [inbox for agents](integrations/agent-inbox.md) has an address of a tunnel of your own, take the address out and stop the tunnel before you quit Solum. Otherwise a small program goes on keeping the port of the inbox and refusing everybody there, until the computer is switched off.
+
 ## What Solum cannot know
 
 - Exports, notes and copies that you saved elsewhere, and backups in a folder that was set before.

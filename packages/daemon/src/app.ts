@@ -252,7 +252,7 @@ export async function createSolumContext(
     const cliPlace = options.cliPlace ?? (process.env.VITEST ? { home: workspaceDir, env: {} } : { home: os.homedir(), env: process.env });
     const extensions = new Extensions(db, cliPlace, () => ctx.mcpServers);
     const skillSources = new SkillSources(cliPlace.home, { api: process.env.SOLUM_GITHUB_API || GITHUB.api, raw: process.env.SOLUM_GITHUB_RAW || GITHUB.raw });
-    const inbox = new AgentInbox(db), inboxServer = new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled, (port, isPublic) => ctx.funnel.leave(port, isPublic), (port, isPublic) => ctx.funnel.planHold(port, isPublic));
+    const inbox = new AgentInbox(db), inboxServer = new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled, (port, isPublic) => ctx.funnel.leave(port, isPublic));
     const ctx: SolumContext = {
       extensions, skills: new Skills(db, cliPlace, skillSources, () => extensions.choices()),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),

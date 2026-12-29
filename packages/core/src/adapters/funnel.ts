@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { setTimeout as sleep } from "node:timers/promises";
 import { textOf, told, type SolumText } from "../texts.js";
 import type { AgentInbox } from "./agentInbox.js";
+import { DENY, ROUTES } from "./portKeeper.js";
 import { findTailscale, readTailscale, TAILSCALE_APP } from "./tunnels.js";
 
 /** The only ones that Funnel has. The first one needs no number in the address. */
@@ -32,77 +33,44 @@ interface Live { child: ChildProcess; https: number; port: number; guardPort: nu
 
 /**
  * The small program that owns the port Tailscale leads to. While solumd runs it passes requests on to the inbox. When solumd is told to stop,
- * or is gone (the pipe closes, also after a crash), it lets nobody in and answers 401 itself, kills `tailscale` and keeps the port until
- * Tailscale no longer says that anything public leads there. So the address never points to a free port that another program could take.
- * With "hold" it does the same for a port that is not passed on to anything any more.
+ * or is gone (the pipe closes, also after a crash), or `tailscale` ends by itself, it lets nobody in and answers 401 itself. It ends `tailscale`,
+ * waits until that has really ended, so that it cannot open anything any more, and keeps the port until Tailscale no longer says that anything
+ * public leads there. So the address never points to a free port that another program could take.
  */
 const GUARD = `
-const { spawn, execFile } = require("node:child_process");
-const http = require("node:http"), os = require("node:os");
-const [program, mode, first, second] = process.argv.slice(1);
-const env = { ...process.env, TAILSCALE_BE_CLI: "1" };
+const { spawn } = require("node:child_process"), http = require("node:http");
+const [program, httpsArg, inboxPort] = process.argv.slice(1);
+${DENY}${ROUTES}
 process.stdout.on("error", () => {}); process.stderr.on("error", () => {});
-const opened = mode === "open";
-let port = opened ? 0 : Number(first), httpsArg = opened ? first : "", inboxPort = opened ? Number(second) : 0;
-let child, ending = !opened, alive = opened, tick = 0;
+let child, ending = false;
 const sockets = new Set();
-const deny = (res) => { try { if (res.headersSent) { res.destroy(); return; } res.writeHead(401, { "WWW-Authenticate": "Bearer", "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", Connection: "close" }); res.end('{"error":"This needs a good token."}'); } catch {} };
 const server = http.createServer((req, res) => {
-  if (ending || !alive) { deny(res); req.resume(); return; }
-  const up = http.request({ host: "127.0.0.1", port: inboxPort, method: req.method, path: req.url, headers: req.headers, agent: false }, (from) => {
+  if (ending) return deny(req, res);
+  const up = http.request({ host: "127.0.0.1", port: Number(inboxPort), method: req.method, path: req.url, headers: req.headers, agent: false }, (from) => {
     res.writeHead(from.statusCode || 502, from.headers); from.pipe(res);
   });
   up.on("error", () => { try { if (!res.headersSent) { res.writeHead(502, { "Content-Type": "application/json; charset=utf-8", Connection: "close" }); res.end('{"error":"Bad gateway."}'); } else res.destroy(); } catch {} });
   req.on("error", () => up.destroy()); req.pipe(up);
 });
 server.on("connection", (socket) => { sockets.add(socket); socket.on("close", () => sockets.delete(socket)); });
-const HTPORTS = [443, 8443, 10000];
-const onPort = (record, https) => Object.keys(record || {}).filter((key) => key === String(https) || key.endsWith(":" + https));
-const reaches = (config, https) => {
-  const parts = [config, ...Object.values(config.Foreground || {}).map((one) => one || {})];
-  const here = (target) => typeof target === "string" && new RegExp("(?:^|:)" + port + "(?:$|/)").test(target);
-  return parts.some((one) => onPort(one.AllowFunnel, https).some((key) => one.AllowFunnel[key] === true)
-    && (onPort(one.Web, https).some((key) => Object.values((one.Web[key] && one.Web[key].Handlers) || {}).some((handler) => here(handler && handler.Proxy)))
-      || onPort(one.TCP, https).some((key) => here((one.TCP[key] || {}).TCPForward))));
+const end = (why) => {
+  if (ending) return;
+  ending = true; for (const one of sockets) one.destroy();
+  process.stdout.write("SOLUM_GUARD_" + why + "\\n");
+  if (child.exitCode === null && child.signalCode === null) { child.kill("SIGINT"); setTimeout(() => child.kill("SIGKILL"), 700); }
 };
-const gone = () => new Promise((resolve) => {
-  execFile(program, ["funnel", "status", "--json"], { cwd: os.tmpdir(), env, timeout: 5000, killSignal: "SIGKILL", windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (error, stdout) => {
-    if (error) return resolve(false);
-    let config; try { config = JSON.parse(stdout); } catch { return resolve(false); }
-    if (config === null) config = {};
-    if (typeof config !== "object" || Array.isArray(config)) return resolve(false);
-    resolve(!HTPORTS.some((https) => reaches(config, https)));
-  });
-});
-const stopChild = () => { if (!child) return; try { child.kill("SIGINT"); } catch {} setTimeout(() => { try { child.kill("SIGKILL"); } catch {} }, 700).unref(); };
-const watch = () => {
-  const next = async () => {
-    if (await gone()) { try { server.close(); } catch {} for (const one of sockets) one.destroy(); setTimeout(() => process.exit(0), 100).unref(); return; }
-    setTimeout(next, Math.min(2000, 300 + tick++ * 100));
-  };
-  setTimeout(next, opened ? 0 : 100);
-};
-const end = () => {
-  if (ending && !alive) return;
-  ending = true; alive = false; for (const one of sockets) one.destroy();
-  stopChild(); try { process.stdout.write("SOLUM_GUARD_DENYING\\n"); } catch {}
-  watch();
-};
+const asked = () => { if (child) end("DENYING"); else process.exit(0); };
 server.on("error", () => process.exit(1));
-server.listen(port, "127.0.0.1", () => {
-  port = server.address().port;
-  if (opened) {
-    process.stdout.write("SOLUM_GUARD_PORT=" + port + "\\n");
-    child = spawn(program, ["funnel", httpsArg, String(port)], { stdio: ["ignore", "inherit", "inherit"], env, windowsHide: true });
-    child.on("error", (error) => { console.error(error.message); process.exit(127); });
-    child.on("exit", (code) => { if (!ending) process.exit(code === null ? 1 : code); });
-    process.stdin.on("end", end).on("close", end).on("error", end).resume();
-    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, end);
-  } else {
-    process.stdout.write("SOLUM_GUARD_HOLDING=" + port + "\\n");
-    watch();
-  }
+server.listen(0, "127.0.0.1", () => {
+  const { port } = server.address();
+  process.stdout.write("SOLUM_GUARD_PORT=" + port + "\\n");
+  child = spawn(program, ["funnel", httpsArg, String(port)], { stdio: ["ignore", "inherit", "inherit"], env: { ...process.env, TAILSCALE_BE_CLI: "1" }, windowsHide: true });
+  // Without a pid it never ran, and has opened nothing.
+  child.on("error", (error) => { console.error(error.message); if (child.pid === undefined) process.exit(127); });
+  child.on("exit", () => { end("LEFT"); void routeGone(() => program, port).then(() => process.exit(0)); });
 });
+process.stdin.on("end", asked).on("close", asked).on("error", asked).resume();
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, asked);
 `;
 
 /**
@@ -177,24 +145,6 @@ export class InboxFunnel {
     live?.child.stdin?.end();
     await this.last;
     await live?.end;
-  }
-
-  /**
-   * When solumd ends while it still keeps a port that a public address may lead to: a small program keeps that port and refuses everybody
-   * there until Tailscale no longer says that a public address leads to it. Only when there is something to hold.
-   */
-  async planHold(port: number, isPublic: boolean): Promise<(() => void) | undefined> {
-    const path = await findTailscale();
-    if (!path) return undefined;
-    const config = await this.config(path);
-    if (config) {
-      const leads = FUNNEL_PORTS.some((https) => reaches(config, https, [port]));
-      if (!leads) return undefined;
-    } else if (!isPublic) return undefined;
-    return () => {
-      const child = spawn(process.execPath, ["-e", GUARD, path, "hold", String(port)], { cwd: tmpdir(), stdio: ["ignore", "ignore", "ignore"], windowsHide: true, env: { ...process.env, TAILSCALE_BE_CLI: "1" }, detached: true });
-      child.on("error", () => {}); child.unref();
-    };
   }
 
   private isLive(): boolean { return !!this.live && !this.live.ended && this.live.port === this.listening(); }
@@ -281,7 +231,7 @@ export class InboxFunnel {
 
   private start(path: string, where: Pick<Live, "https" | "port" | "address" | "host" | "before">): Live {
     // The one inside the Mac app can take itself for the app when it is not started from a terminal.
-    const child = spawn(process.execPath, ["-e", GUARD, path, "open", `--https=${where.https}`, String(where.port)], { cwd: tmpdir(), stdio: ["pipe", "pipe", "pipe"], windowsHide: true, env: { ...process.env, TAILSCALE_BE_CLI: "1" } });
+    const child = spawn(process.execPath, ["-e", GUARD, path, `--https=${where.https}`, String(where.port)], { cwd: tmpdir(), stdio: ["pipe", "pipe", "pipe"], detached: true, windowsHide: true });
     const live: Live = { ...where, guardPort: 0, child, said: "", ended: false, end: Promise.resolve() };
     let over = () => {};
     live.end = new Promise((resolve) => { over = () => { if (live.ended) return; live.ended = true; resolve(); }; });
@@ -296,6 +246,8 @@ export class InboxFunnel {
         buffer = buffer.slice(at + 1);
         if (line.startsWith("SOLUM_GUARD_PORT=")) live.guardPort = Number(line.slice("SOLUM_GUARD_PORT=".length)) || 0;
         else if (line === "SOLUM_GUARD_DENYING") over();
+        // It ended by itself. What it said about that can still be on its way.
+        else if (line === "SOLUM_GUARD_LEFT") setTimeout(over, 200);
         else heard(line + "\n");
       }
     });
@@ -390,7 +342,8 @@ const failed = (error: Error): Seen => ({ state: "failed", problem: problem(erro
 /** With the whole path where a terminal does not find the program by its name. */
 const offCommand = (path: string, https: number) => `${path === TAILSCALE_APP.path ? path : "tailscale"} funnel --https=${https} off`;
 
-const isTailscaleHost = (url: string): boolean => URL.canParse(url) && new URL(url).hostname.endsWith(".ts.net");
+/** One of Tailscale, whoever has opened it. Only about these can Tailscale say something. */
+export const isTailscaleHost = (url: string): boolean => URL.canParse(url) && new URL(url).hostname.endsWith(".ts.net");
 const onPort = (record: object | undefined, https: number) => Object.keys(record ?? {}).filter((key) => key === String(https) || key.endsWith(`:${https}`));
 /** Also what a terminal serves only for as long as it is open. */
 const isFree = (config: ServeConfig, https: number): boolean => ![config.TCP, config.Web, config.AllowFunnel].some((record) => onPort(record, https).length) && Object.values(config.Foreground ?? {}).every((one) => isFree(one ?? {}, https));
