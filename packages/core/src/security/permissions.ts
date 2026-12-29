@@ -633,6 +633,21 @@ export class PermissionStore {
     return (this.db.sqlite.prepare("SELECT * FROM permission_audit WHERE subject_kind = 'connector' ORDER BY rowid DESC LIMIT ?").all(bounded) as Row[]).map(auditFromRow);
   }
 
+  /**
+   * One Memory Forest read that the per-agent grant of #524 allowed or refused: the agent that asked, the tool, the
+   * grant's scope and the decision. Never the page or what is in it. It is only in the log (capability `read_files`):
+   * no rule is made, and `list()` and `evaluate()` never read it.
+   */
+  noteForestRead(event: "used" | "denied", agent: string, { tool, scope, reason, by }: { tool: string; scope?: string; reason?: string; by: PermissionActor }): void {
+    const id = agent.slice(0, MAX_ID), decision = event === "used" ? "allow" : "deny";
+    this.recordAudit({
+      event, subject: { kind: "agent", id }, capability: "read_files", target: tool.slice(0, MAX_TARGET),
+      ...(scope !== undefined && { scope: scope.slice(0, MAX_TARGET) }), decision,
+      reason: reason?.slice(0, MAX_REASON) ?? `The Memory Forest grant of agent ${id} ${decision === "allow" ? "allowed" : "refused"} the read.`,
+      actor: by,
+    });
+  }
+
   /** What the log has said last about each switch of a feature, and since when. Nobody asks this what is allowed. */
   noted(): Map<string, FeaturePermission & { at: string; before: boolean }> {
     return new Map(this.db.sqlite.prepare(`SELECT * FROM permission_audit WHERE rowid IN

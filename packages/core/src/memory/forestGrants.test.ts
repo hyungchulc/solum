@@ -416,6 +416,37 @@ describe("one-time prompt", () => {
   });
 });
 
+describe("access state before a page is looked at", () => {
+  it("reports missing, active, disabled, revoked and expired from the database as it is now", () => {
+    expect(store.accessState("pickle")).toEqual({ active: false, state: "missing" });
+    expect(store.accessState("")).toEqual({ active: false, state: "missing" });
+    expect(store.accessState("bad\u0000id")).toEqual({ active: false, state: "missing" });
+
+    store.grant("pickle", { scope: folders("02-ltm"), agentName: "Pickle" });
+    expect(store.accessState("pickle")).toMatchObject({ active: true, grant: { agentId: "pickle", enabled: true, scope: { kind: "folders", folders: ["02-ltm"] } } });
+
+    store.disable("pickle");
+    expect(store.accessState("pickle")).toMatchObject({ active: false, state: "disabled", grant: { agentId: "pickle" } });
+    store.enable("pickle");
+    expect(store.accessState("pickle")).toMatchObject({ active: true });
+
+    store.revoke("pickle");
+    expect(store.accessState("pickle")).toMatchObject({ active: false, state: "revoked", grant: { revokedAt: now.at.toISOString() } });
+  });
+
+  it("closes by itself after the expiry, also from another store, and agrees with authorize", () => {
+    store.grant("pickle", { scope: all, expiresAt: "2026-12-30T02:00:00.000Z" });
+    expect(store.accessState("pickle")).toMatchObject({ active: true });
+    now.at = new Date("2026-12-30T02:00:00.000Z");
+    const other = new ForestReadGrants(db, clock);
+    expect(other.accessState("pickle")).toMatchObject({ active: false, state: "expired", grant: { expiresAt: "2026-12-30T02:00:00.000Z" } });
+    expect(other.authorize("pickle", page("02-ltm/a.md"))).toMatchObject({ allowed: false, reason: expect.stringContaining("expired") });
+    // A corrupt expiry closes the grant as well.
+    db.sqlite.prepare("UPDATE forest_read_grants SET expires_at = 'not a date' WHERE agent_id = 'pickle'").run();
+    expect(other.accessState("pickle")).toMatchObject({ active: false, state: "expired" });
+  });
+});
+
 describe("restore, export and sync", () => {
   it("clears every grant and prompt when a backup is restored, so the agent asks again", () => {
     store.grant("pickle", { scope: all });

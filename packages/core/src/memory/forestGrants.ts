@@ -102,6 +102,11 @@ export interface ForestReadDecision {
   grant?: ForestReadGrant;
 }
 
+/** Whether an agent has a grant that opens Memory Forest at all right now, before any page is looked at. */
+export type ForestAccessState =
+  | { active: true; grant: ForestReadGrant }
+  | { active: false; state: "missing" | "revoked" | "disabled" | "expired"; grant?: ForestReadGrant };
+
 /** Thrown by `assertAllowed` and `guardedRead`; carries no page content. */
 export class ForestReadDeniedError extends Error {
   constructor(message: string, readonly agentId?: string, readonly path?: string) {
@@ -421,21 +426,39 @@ export class ForestReadGrants {
   }
 
   /**
+   * Whether the agent has an active grant right now (enabled, not revoked, not expired), read fresh from the database.
+   * Used by callers that decide about a whole request (a list, a search, a subscription) before any page is looked at.
+   */
+  accessState(agentId: string): ForestAccessState {
+    const at = this.now();
+    let id: string;
+    try { id = cleanAgentId(agentId); } catch { return { active: false, state: "missing" }; }
+    const grant = this.find(id);
+    if (!grant) return { active: false, state: "missing" };
+    if (grant.revokedAt) return { active: false, state: "revoked", grant };
+    if (!grant.enabled) return { active: false, state: "disabled", grant };
+    if (this.expired(grant, at)) return { active: false, state: "expired", grant };
+    return { active: true, grant };
+  }
+
+  /**
    * Decides one read or proposal from the database as it is now. Fail-closed: an unknown agent, a switched-off or
    * revoked or expired grant, an invalid path, or a page outside the scope is refused. Never reads a cache.
    */
   authorize(agentId: string, page: ForestPage, action: ForestGrantAction = "read"): ForestReadDecision {
     if (action !== "read" && action !== "propose") throw new TypeError("The action must be read or propose.");
-    const at = this.now();
     let id: string;
     try { id = cleanAgentId(agentId); } catch { return { allowed: false, reason: "Invalid agent id." }; }
     let path: string;
     try { path = cleanForestPagePath(page?.path); } catch (error) { return { allowed: false, reason: `Invalid memory page path: ${(error as Error).message}` }; }
-    const grant = this.find(id);
-    if (!grant) return { allowed: false, reason: `No Memory Forest permission for agent ${id}.` };
-    if (grant.revokedAt) return { allowed: false, reason: `The Memory Forest permission of agent ${id} was revoked.` };
-    if (!grant.enabled) return { allowed: false, reason: `The Memory Forest permission of agent ${id} is switched off.` };
-    if (this.expired(grant, at)) return { allowed: false, reason: `The Memory Forest permission of agent ${id} has expired.` };
+    const found = this.accessState(id);
+    if (!found.active) {
+      if (found.state === "missing") return { allowed: false, reason: `No Memory Forest permission for agent ${id}.` };
+      if (found.state === "revoked") return { allowed: false, reason: `The Memory Forest permission of agent ${id} was revoked.` };
+      if (found.state === "disabled") return { allowed: false, reason: `The Memory Forest permission of agent ${id} is switched off.` };
+      return { allowed: false, reason: `The Memory Forest permission of agent ${id} has expired.` };
+    }
+    const grant = found.grant;
     if (action === "propose" && grant.mode !== "propose") return { allowed: false, reason: `Agent ${id} may only read Memory Forest pages, not propose changes.` };
     const rawTags = page.tags !== undefined ? page.tags : typeof page.content === "string" ? tagsOfPage(page.content) : [];
     const tags = Array.isArray(rawTags) ? rawTags.filter((tag): tag is string => typeof tag === "string") : [];
@@ -495,10 +518,10 @@ export class ForestReadGrants {
    * expired the agent may be asked again.
    */
   promptStatus(agentId: string): ForestPromptDecision {
-    const id = cleanAgentId(agentId), grant = this.find(id);
-    if (grant && !grant.revokedAt && grant.enabled && !this.expired(grant)) return { show: false, blockedBy: "granted" };
-    if (grant?.revokedAt) return { show: false, blockedBy: "revoked" };
-    if (grant && !grant.enabled) return { show: false, blockedBy: "disabled" };
+    const id = cleanAgentId(agentId), found = this.accessState(id);
+    if (found.active) return { show: false, blockedBy: "granted" };
+    if (found.state === "revoked") return { show: false, blockedBy: "revoked" };
+    if (found.state === "disabled") return { show: false, blockedBy: "disabled" };
     const prompt = this.promptOf(id);
     if (prompt?.state === "declined") return { show: false, state: "declined", blockedBy: "declined" };
     if (prompt?.state === "asked") return { show: false, state: "asked", blockedBy: "asked" };
