@@ -242,7 +242,7 @@ Run `pnpm build` before `pnpm typecheck`: the daemon's type check reads the buil
 
 ### Run as a native desktop app (Tauri v2)
 
-**Packaged desktop workspace access is temporarily disabled until an authenticated native daemon connection is available (#20).** The app does not auto-start or adopt an unverified service, and it does not open a workspace in packaged mode. The explicit development workflow above remains available.
+**Packaged desktop workspace access uses the bundled, authenticated native daemon (#20).** The app starts only its own verified bundled runtime, requires authenticated health before opening the workspace, and fails closed rather than adopting an unrelated listener. The explicit development workflow above remains available. Installed-app validation is tracked in the release checklist.
 
 The Tauri CLI is not one of the packages that `pnpm install` brings ([#20](https://github.com/hyungchulc/solum/issues/20)), so `pnpm tauri:dev` and `pnpm tauri:build` need a `tauri` command on your PATH. Without one, run a pinned version once from the folder of the app. On a Mac this has built a debug app:
 

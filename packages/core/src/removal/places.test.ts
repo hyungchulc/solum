@@ -425,12 +425,33 @@ describe("what this list goes by", () => {
 
   it("holds for the shell of the app", () => {
     const cargo = read("apps/desktop/src-tauri/Cargo.toml"), native = files(join(root, "apps/desktop/src-tauri/src")), shell = native.map((path) => readFileSync(path, "utf8")).join("\n");
-    // sha2 hashes the token that authenticates the packaged daemon connection (managed_daemon.rs); it writes and starts nothing.
-    expect([...cargo.slice(cargo.indexOf("[dependencies]")).matchAll(/^([\w-]+) = /gm)].map((found) => found[1])).toEqual(["tauri", "tauri-plugin-notification", "serde", "serde_json", "global-hotkey", "solum-managed-launch", "sha2"]);
+    expect([...cargo.slice(cargo.indexOf("[dependencies]")).matchAll(/^([\w-]+) = /gm)].map((found) => found[1])).toEqual([
+      "tauri", "tauri-plugin-notification", "serde", "serde_json", "global-hotkey", "solum-managed-launch",
+      // libc reads the effective account name only (getpwuid_r/geteuid); sha2/hmac prove a fresh, in-memory launch secret.
+      "libc", "sha2", "hmac",
+      // The remaining crates buffer/parse messages, drive one direct HTTP/1 loopback stream, bound its lifetime, or parse a URL.
+      // No disk cache, credential store, persistent service, external connection or new removal location is used by these calls.
+      "bytes", "http-body-util", "hyper", "hyper-util", "tokio", "futures-util", "url",
+    ]);
+    // Tray icon/image decoding are in-process UI only. The bundled icon bytes are compile-time assets,
+    // not writable removal locations. Keep the exact added Tauri features visible in this audit.
+    expect(cargo.match(/^tauri = \{ version = "2", features = \[(.*?)\] \}$/m)?.[1])
+      .toBe('"tray-icon", "image-png"');
     // A shortcut for the whole system is registered for as long as the app runs, and only this file does it. No system keeps one after that.
     expect(native.filter((path) => /global_hotkey/.test(readFileSync(path, "utf8"))).map((path) => basename(path))).toEqual(["native_shortcuts.rs"]);
-    // The native shell writes no file, and plugs in only notifications. It starts the bundled daemon, and no other program (managed_daemon.rs).
-    expect([/\bfs::|\bfs,|File::create/.exec(shell), [...shell.matchAll(/\.plugin\((\w+)/g)].map((found) => found[1])]).toEqual([null, ["tauri_plugin_notification"]]);
+    // Audit every filesystem reference, not just which source file contains it. Production checks metadata/mode for the
+    // bundled runtime and existing workspace. The only writes below are to the test-owned scratch fixture and its cleanup.
+    const fsReferences = /\bfs::(?:[A-Za-z_]\w*|\{[^}]+\})|\bfs,|File::create/g;
+    expect(native.flatMap((path) => {
+      const references = [...readFileSync(path, "utf8").matchAll(fsReferences)].map(([name]) => name);
+      return references.length ? [[basename(path), references]] : [];
+    })).toEqual([["managed_daemon.rs", [
+      "fs::PermissionsExt", "fs,", "fs::symlink_metadata", "fs::metadata", "fs::symlink_metadata",
+      "fs::{symlink, PermissionsExt}", "fs::create_dir", "fs::remove_dir_all", "fs::create_dir_all", "fs::create_dir_all",
+      "fs::create_dir", "fs::write", "fs::write", "fs::set_permissions", "fs::Permissions", "fs::remove_file",
+    ]]]);
+    // The native shell plugs in only notifications. It starts the bundled daemon, and no other program (managed_daemon.rs).
+    expect([...shell.matchAll(/\.plugin\((\w+)/g)].map((found) => found[1])).toEqual(["tauri_plugin_notification"]);
     expect(native.filter((path) => /\bprocess::|Command::new/.test(readFileSync(path, "utf8"))).map((path) => basename(path))).toEqual(["managed_daemon.rs"]);
   });
 });

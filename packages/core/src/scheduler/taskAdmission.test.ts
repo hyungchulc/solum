@@ -1,0 +1,133 @@
+import { createHash } from "node:crypto";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { OneDb } from "../db/oneDb.js";
+import { Conversations } from "../db/conversations.js";
+import { RecordTrash } from "../db/recordTrash.js";
+import { GENERATION_KEY, workspaceKey } from "../db/workspaceKey.js";
+import { TaskAdmissions, type TaskAdmissionAuthority, type TaskAdmissionRequest, type TaskModelPlan, type TaskInputRef } from "./taskAdmission.js";
+import type { Destination } from "../models/providers.js";
+
+const directive = "Compare two synthetic reports and produce a summary.";
+const budget = { maxTokens: 100, maxCostMicros: 1000 };
+const cap = { maxTokens: 300, maxCostMicros: 3000 };
+const planner: Destination = { model: "fake/planner", place: {at:"provider",name:"Fixture A"} };
+const worker: Destination = { model: "fake/worker", place: {at:"provider",name:"Fixture B"} };
+const other: Destination = { model: "fake/local", place: {at:"here"} };
+const digest = (s: string) => createHash("sha256").update(s).digest("hex");
+const ref = (id="submission-1", text=directive): TaskInputRef => ({kind:"direct_request",id,digest:digest(text)});
+const route = (destination: Destination, input=ref()): TaskModelPlan => ({destination, fallback:[],inputs:[input],budget:{...budget}});
+let root: string, db: OneDb, store: TaskAdmissions;
+beforeEach(()=>{root=mkdtempSync(join(tmpdir(),"solum-admission-"));db=new OneDb({workspaceDir:join(root,"workspace")});store=new TaskAdmissions(db);});
+afterEach(()=>{db.close();rmSync(root,{recursive:true,force:true});});
+const request = (): TaskAdmissionRequest => ({submissionId:"submission-1", title:"Compare reports", request:directive, plan:{main:route(planner),workers:[
+  { ...route(worker),id:"w1",role:"reviewer",instruction:"Review synthetic report A",dependsOn:[],deadlineMs:1000 },
+  { ...route(other),id:"w2",role:"reviewer",instruction:"Review synthetic report B",dependsOn:[],deadlineMs:1000 },
+],maxConcurrent:2,budget:{...cap},localOnly:false}});
+const authority = (): TaskAdmissionAuthority => ({provenance:"user_direct",workspace:workspaceKey(db),policyRevision:"policy-1",localOnly:false,recipients:[planner,worker,other].map(destination=>({destination,inputs:[ref()]})),maxWorkers:2,maxConcurrent:2,budget:{...cap}});
+const count = () => db.countRecords({type:"task"});
+
+describe("durable Task admission (no dispatch)",()=>{
+ it("admits different main/worker providers, retains an immutable plan, and creates exactly one visible Task",()=>{
+  const input=request(), approved=authority(), result=store.admit(input,approved);
+  expect(result.state).toBe("admitted");expect(result.plan).toEqual(input.plan);
+  expect(db.getRecord(result.recordId)).toMatchObject({type:"task",title:input.title,body:directive,status:"todo",provenance:"user_direct",properties:{taskAdmissionId:result.id}});
+  input.plan.workers[0]!.destination=planner;
+  expect(store.read(result.id)?.plan?.workers[0]?.destination).toEqual(worker);
+  expect(()=>store.admit(input,approved)).toThrow("another request");
+  expect(store.admit(request(),approved)).toEqual(result);expect(count()).toBe(1);
+ });
+ it("serializes idempotency across separate SQLite connections and restart",()=>{
+  const approved=authority(), first=store.admit(request(),approved), secondDb=new OneDb({workspaceDir:db.workspaceDir});
+  try {expect(new TaskAdmissions(secondDb).admit(request(),approved)).toEqual(first);}finally{secondDb.close();}
+  db.close();db=new OneDb({workspaceDir:join(root,"workspace")});store=new TaskAdmissions(db);
+  expect(store.admit(request(),approved)).toEqual(first);expect(count()).toBe(1);
+  expect(()=>store.admit({...request(),request:"Changed"},approved)).toThrow();expect(count()).toBe(1);
+ });
+ it("binds a supplied conversation to this workspace and rejects an unrelated ID",()=>{
+  expect(()=>store.admit({...request(),conversationId:"absent"},authority())).toThrow("conversation is not in this workspace");
+  expect(count()).toBe(0);
+  const chats=new Conversations(db), conversationId=db.transaction(()=>chats.touch(undefined,directive,planner.model,false))!;
+  const run=store.admit({...request(),conversationId},authority());expect(run.conversationId).toBe(conversationId);
+  expect(()=>store.admit(request(),authority())).toThrow("another request");expect(count()).toBe(1);
+ });
+ it("rolls back the projection and ledger if record creation fails after its insert",()=>{
+  const create=db.createRecord.bind(db), spy=vi.spyOn(db,"createRecord").mockImplementation(input=>{create(input);throw new Error("Fixture interruption");});
+  try{expect(()=>store.admit(request(),authority())).toThrow("Fixture interruption");}finally{spy.mockRestore();}
+  expect(count()).toBe(0);expect(db.sqlite.prepare("SELECT count(*) AS n FROM task_admissions").get()?.n).toBe(0);
+  expect(store.admit(request(),authority()).state).toBe("admitted");
+ });
+ it("does not permit untrusted provenance, unknown destinations, or recipient and input expansion",()=>{
+  const approved=authority();
+  expect(()=>store.admit(request(),{...approved,provenance:"tool_output"} as never)).toThrow("direct user");
+  const unapproved=request();unapproved.plan.workers[0]!.destination={model:"fake/unlisted",place:{at:"provider",name:"Fixture B"}};
+  expect(()=>store.admit(unapproved,approved)).toThrow("unapproved");
+  const unknown=request();unknown.plan.workers[0]!.destination={model:"fake/worker",place:{at:"unknown"}};
+  expect(()=>store.admit(unknown,approved)).toThrow("known destination");
+  const fallback=request();fallback.plan.workers[0]!.fallback=[{model:"fake/new",place:{at:"provider",name:"Fixture C"}}];
+  expect(()=>store.admit(fallback,approved)).toThrow("unapproved");
+  const input=request();input.plan.workers[0]!.inputs=[{kind:"record",id:"fixture-record",digest:digest("fixture")}];
+  expect(()=>store.admit(input,approved)).toThrow("unapproved");
+  const wrong=request();wrong.plan.workers[0]!.inputs=[ref("submission-1","Other text")];
+  const changed={...approved,recipients:approved.recipients.map(grant=>({...grant,inputs:[ref(),ref("submission-1","Other text")]}))};
+  expect(()=>store.admit(wrong,changed)).toThrow("does not match");
+  expect(count()).toBe(0);
+ });
+ it("enforces local-only, dependency graph, aggregate budget and concurrency bounds",()=>{
+  const approved=authority();
+  expect(()=>store.admit(request(),{...approved,localOnly:true})).toThrow("approved scope");
+  const local=request();local.plan.localOnly=true;
+  expect(()=>store.admit(local,approved)).toThrow("unapproved recipient");
+  const poor=request();poor.plan.budget.maxTokens=299;expect(()=>store.admit(poor,approved)).toThrow("aggregate budget");
+  expect(()=>store.admit(request(),{...approved,maxConcurrent:1})).toThrow("approved scope");
+  const cycle=request();cycle.plan.workers[0]!.dependsOn=["w2"];cycle.plan.workers[1]!.dependsOn=["w1"];
+  expect(()=>store.admit(cycle,approved)).toThrow("dependency graph");
+  const missing=request();missing.plan.workers[0]!.dependsOn=["absent"];expect(()=>store.admit(missing,approved)).toThrow("dependency graph");
+  expect(count()).toBe(0);
+  // A genuinely local plan can be admitted with one shared or different local model, not artificially requiring different providers.
+  for(const route of [local.plan.main,...local.plan.workers])route.destination=other;
+  expect(store.admit(local,{...approved,localOnly:true}).state).toBe("admitted");
+ });
+ it("editable Task metadata cannot become authority; changed body holds permanently",()=>{
+  const approved=authority(), result=store.admit(request(),approved);
+  db.updateRecord(result.recordId,{properties:{taskAdmissionId:"forged",workers:[{model:"fake/unapproved"}]}});
+  expect(store.read(result.id)?.plan).toEqual(request().plan);
+  db.updateRecord(result.recordId,{body:"Other instructions"});
+  expect(store.read(result.id)).toMatchObject({state:"held",reason:"record_changed"});
+  db.updateRecord(result.recordId,{body:directive,status:"todo"});
+  expect(store.admit(request(),approved)).toMatchObject({state:"held",reason:"record_changed"});
+ });
+ it("cancellation and uncertain completion stay terminal for redispatch across restart; later cancel preserves uncertainty",()=>{
+  const approved=authority(), result=store.admit(request(),approved);
+  expect(store.holdUncertain(result.id)).toMatchObject({state:"held",reason:"uncertain",uncertain:true});
+  db.close();db=new OneDb({workspaceDir:join(root,"workspace")});store=new TaskAdmissions(db);
+  expect(store.admit(request(),approved)).toMatchObject({state:"held",reason:"uncertain",uncertain:true});
+  expect(store.cancel(result.id)).toMatchObject({state:"cancelled",reason:"user",uncertain:true});
+  expect(db.getRecord(result.recordId)?.status).toBe("archived");
+  expect(store.admit(request(),approved)).toMatchObject({state:"cancelled",uncertain:true});
+  expect(store.holdUncertain(result.id)).toMatchObject({state:"cancelled",reason:"user",uncertain:true});
+ });
+ it("holds on policy-generation change, and trash/restore never recreates the plan",()=>{
+  const approved=authority(), run=store.admit(request(),approved);
+  expect(store.admit(request(),{...approved,policyRevision:"policy-2",recipients:approved.recipients.filter(grant=>grant.destination.model!==worker.model)})).toMatchObject({state:"held",reason:"policy_changed",policyRevision:"policy-1",plan:request().plan});
+  const trash=new RecordTrash(db);expect(trash.put(run.recordId,"user")).toBe(true);
+  expect(store.read(run.id)).toMatchObject({state:"cancelled",reason:"record_removed",plan:null});
+  const item=trash.list().items[0]!;expect(trash.restore(item.id,"user")?.id).toBe(run.recordId);
+  expect(store.admit(request(),approved)).toMatchObject({state:"cancelled",plan:null});
+ });
+ it("holds old generations and copied workspaces, and refuses stale/reused submission IDs",()=>{
+  const approved=authority(), run=store.admit(request(),approved), path=db.dbPath;
+  db.close();const copied=join(root,"copy");mkdirSync(copied);copyFileSync(path,join(copied,"solum.db"));
+  const copy=new OneDb({workspaceDir:copied});try{
+    const copyStore=new TaskAdmissions(copy);expect(copyStore.read(run.id)).toMatchObject({state:"held",reason:"workspace_changed"});
+    expect(()=>copyStore.admit(request(),approved)).toThrow("workspace changed");
+    expect(()=>copyStore.admit(request(),{...approved,workspace:workspaceKey(copy)})).toThrow("another request or workspace generation");
+  }finally{copy.close();}
+  db=new OneDb({workspaceDir:join(root,"workspace")});store=new TaskAdmissions(db);db.setSetting(GENERATION_KEY,"fixture-restored");
+  expect(store.read(run.id)).toMatchObject({state:"held",reason:"workspace_changed"});
+  expect(()=>store.admit(request(),approved)).toThrow("workspace changed");
+  expect(()=>store.admit(request(),authority())).toThrow("another request or workspace generation");expect(count()).toBe(1);
+ });
+});

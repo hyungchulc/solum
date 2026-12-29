@@ -167,6 +167,9 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "model_limits",
   // Where the overwrite of deleted rows stands, with the generation of the last mark: bookkeeping of the database itself.
   "scrub_state",
+  // What a Task was admitted with and whether that admission still holds in this workspace generation. The exported Task record
+  // carries the user's request; the ledger itself is Solum's own authorization record and is never restored (a restored Task gets no plan back).
+  "task_admissions",
   // Which old capture pictures were already made half the size, and the note of a run that stopped partway: bookkeeping of the files themselves, which stay as they are.
   "picture_compaction", "picture_compaction_pending",
 ]);
