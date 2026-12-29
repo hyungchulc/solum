@@ -12,12 +12,12 @@ import {
   ChatQueue, checkSignIn, chosenNow, Conversations,
   agentEndpoint, BRIDGE_PORT, bridgeCommand, detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
-  ModelError, REPORT_PARTS, moveOldSettings, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
+  ModelError, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
   summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type QueueCheck, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
   type ExecutionGateRequest,
-  type McpGrants, type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
+  type McpGrants, type MemorySystemKind, type PlaceList, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
   type UpdateRecordInput,
 } from "@solum/core";
 import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
@@ -29,10 +29,12 @@ import { applySkill, lookAtSkill, skillRequestOf, takeSkill, wordsForSkill } fro
 import { problemReport } from "./problemReport.js";
 import { checkAndRecoverDatabase, readBackupFolder, recoveryJournalFingerprint, resolveRecoveryAfterRestore, resolveRecoveryAsEmpty, waitingRecoveryChoice, type DatabaseIntegrityReport, type DatabaseRecovery } from "@solum/core";
 import { HttpError, refuse } from "./refuse.js";
+import { allowManagedHttp, type ManagedHttpVerifier } from "./managedLaunch.js";
 import { answerHere, queueBehind, sendQueued, unreachedChat, writtenFor } from "./offline.js";
 import { InboxServer } from "./inboxServer.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
-import { bringChats, bringNotes, previewChatImport, previewNotes, takeNotes } from "./noteTransfer.js";
+import { DataExport, exportPlan, startExport } from "./dataExport.js";
+import { bringChats, bringNotes, previewChatImport, previewNotes, requireWorkspace, takeNotes } from "./noteTransfer.js";
 import { listPages, readPage, requireInstance, savePage } from "./memoryPages.js";
 import { timelineLines, timelineWindow } from "./timeline.js";
 import {
@@ -51,6 +53,9 @@ export interface SolumContext {
   scheduler: SchedulerEngine;
   repriseCapture: RepriseCaptureController;
   repriseImport: RepriseImport;
+  dataExport: DataExport;
+  /** Where this Solum has something, on this computer. */
+  places(): Promise<PlaceList>;
   channels: ChannelRuntime;
   /** One for all requests, because it knows which sign-in waits. Close it before the database. */
   mcpServers: McpServers;
@@ -241,7 +246,8 @@ export async function createSolumContext(
     const ctx: SolumContext = {
       extensions, skills: new Skills(db, cliPlace, skillSources, () => extensions.choices()),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), channels, mcpServers: new McpServers(db), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), channels, mcpServers: new McpServers(db), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
+      places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     // What came in last may have been left when solumd stopped.
     if (options.finishRestore) { forest.start(); bringToForest(ctx); }
@@ -291,6 +297,12 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
       throw new Error("Solum is waiting for your recovery choice; mcpServers is not available.");
     },
   }) as unknown as McpServers;
+  const dataExport = new Proxy({}, {
+    get(_target, property) {
+      if (property === "close") return () => Promise.resolve();
+      throw new Error("Solum is waiting for your recovery choice; dataExport is not available.");
+    },
+  }) as unknown as DataExport;
   // The request pipeline reads the pending consent question for every request: no question is waiting here.
   const chatQueue = new Proxy({}, {
     get(_target, property) {
@@ -308,6 +320,8 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
     inbox: unavailable("inbox") as AgentInbox, inboxServer,
     extensions: unavailable("extensions") as Extensions, serverSources: unavailable("serverSources") as ServerSources,
     mcpServers,
+    dataExport,
+    places: async () => { throw new Error("Solum is waiting for your recovery choice; places is not available."); },
     chatQueue,
     skills: unavailable("skills") as Skills,
     workspaceFilesystem: checkWorkspaceFilesystem(workspaceDir),
@@ -1854,6 +1868,18 @@ const ROUTES: Route[] = [
   route("POST", "/api/notes/preview", ({ ctx, body }) => previewNotes(ctx, body)),
   route("POST", "/api/notes/import", ({ ctx, body }) => bringNotes(ctx, body)),
   route("POST", "/api/notes/export", ({ ctx, body }) => takeNotes(ctx, body)),
+  route("GET", "/api/export/plan", ({ ctx }) => exportPlan(ctx)),
+  route("GET", "/api/export", ({ ctx }) => ({ export: ctx.dataExport.current() })),
+  route("POST", "/api/export", ({ ctx, body }) => startExport(ctx, body)),
+  route("DELETE", "/api/export/:id", async ({ ctx, params }) => ({ export: await ctx.dataExport.stop(params[0]!) })),
+  // Only looks, and says what the user can do. Nothing here removes anything.
+  route("GET", "/api/removal", async ({ ctx }) => ({ ...await ctx.places(), mcp: ctx.mcpEndpointUrl })),
+  route("POST", "/api/removal/plan", async ({ ctx, body }) => {
+    requireWorkspace(ctx, body);
+    const ids = optStrings(body, "ids");
+    if (!ids) throw new InputError("ids must be a list.");
+    return { steps: planRemoval(await ctx.places(), reqString(body, "digest"), ids) };
+  }),
   route("GET", "/api/backups", backups),
   route("POST", "/api/backups", makeBackup),
   route("PUT", "/api/backups/encryption", lockBackups),
@@ -1905,6 +1931,13 @@ const isOwnOrigin = (origin: string, host: string) => APP_ORIGINS.has(origin) ||
 function isLocalHost(host: string | undefined): boolean {
   const url = `http://${host}`;
   return host !== undefined && URL.canParse(url) && LOCAL_HOSTS.has(new URL(url).hostname);
+}
+
+/** The same local request boundary applies to managed startup and ordinary ready routes. */
+export function isTrustedLocalHttpRequest(req: http.IncomingMessage): boolean {
+  const { origin } = req.headers;
+  const foreign = origin === undefined ? fromOtherSite(req.headers["sec-fetch-site"]) : !isOwnOrigin(origin, req.headers.host!);
+  return isLocalHost(req.headers.host) && !foreign;
 }
 
 async function readBody(req: http.IncomingMessage): Promise<string> {
@@ -1989,8 +2022,7 @@ async function handleMcp(req: http.IncomingMessage, res: http.ServerResponse, ct
 async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: SolumContext) {
   // REST calls carry the user's authority, so other websites and rebound DNS names must not reach them.
   const { origin } = req.headers;
-  const foreign = origin === undefined ? fromOtherSite(req.headers["sec-fetch-site"]) : !isOwnOrigin(origin, req.headers.host!);
-  if (!isLocalHost(req.headers.host) || foreign) {
+  if (!isTrustedLocalHttpRequest(req)) {
     throw new HttpError(403, "Only Solum and local programs may use this server.");
   }
   res.setHeader("Vary", "Origin");
@@ -2057,8 +2089,10 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   await send(res, 200, await match.handler({ ctx, params, query, body, signal: gone.signal, asked: req.headers["x-solum-request"] === "1", waiting }));
 }
 
-export function createSolumServer(ctx: SolumContext, server = http.createServer()): http.Server {
+export function createSolumServer(ctx: SolumContext, server = http.createServer(), managed?: ManagedHttpVerifier): http.Server {
+  if (process.env.SOLUM_MANAGED_LAUNCH !== undefined && !managed) throw new Error("Managed daemon HTTP authentication is not initialized.");
   server.on("request", (req, res) => {
+    if (!allowManagedHttp(req, res, managed)) return;
     handle(req, res, ctx).catch((error: unknown) => {
       if (res.headersSent || req.destroyed && !req.complete) {
         res.destroy();
