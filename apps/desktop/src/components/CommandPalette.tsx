@@ -90,9 +90,6 @@ const none: Conversation[] = []
 /** A command together with what it would act on. */
 const targetOf = (item: Item) => item.id + ' ' + (item.target ?? '')
 
-/** The same item can stand in two groups. */
-const keyOf = (item: Item) => item.group + item.id
-
 export function CommandPalette({ data, running, mode, dark, actions, close }: {
   data: Bootstrap; running: ReadonlySet<string>; mode: PaletteMode; dark: boolean; actions: PaletteActions; close: () => void
 }) {
@@ -103,8 +100,7 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
   const list = useRef<HTMLDivElement>(null)
   const composing = useRef(false)
   const [query, setQuery] = useState('')
-  /** The item that was chosen, and where it stood. Nothing is chosen until a key or the mouse does it. */
-  const [active, setActive] = useState<{ at: number; key: string }>()
+  const [active, setActive] = useState(0)
   const [recent] = useState(() => readRecent())
   const [answer, setAnswer] = useState<Answer>()
   const [refusal, setRefusal] = useState('')
@@ -283,14 +279,10 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
   }, [catalog, chats, data.records, mode, pages, recent, records, t, term])
 
   const flat = useMemo(() => sections.flatMap(section => section.items), [sections])
-  // Results come in while the arrow keys are used. The choice stays on its item then, not on its place in the list.
-  const kept = active ? flat.findIndex(item => keyOf(item) === active.key) : 0
-  const index = kept >= 0 ? kept : Math.min(active!.at, Math.max(flat.length - 1, 0))
+  const index = Math.min(active, Math.max(flat.length - 1, 0))
   const current = flat[index]
 
-  const choose = (at: number) => { if (flat[at]) setActive({ at, key: keyOf(flat[at]) }) }
-
-  useEffect(() => { setActive(undefined); setAsked(undefined) }, [term, mode])
+  useEffect(() => { setActive(0); setAsked(undefined) }, [term, mode])
   useEffect(() => {
     list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' })
   }, [index, flat.length])
@@ -298,13 +290,13 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
   const onKeyDown = (event: ReactKeyboardEvent) => {
     if (isImeEvent(event) || composing.current) return
     if (pressed(event, 'next')) {
-      event.preventDefault(); if (flat.length) choose((index + 1) % flat.length)
+      event.preventDefault(); if (flat.length) setActive((index + 1) % flat.length)
     } else if (pressed(event, 'previous')) {
-      event.preventDefault(); if (flat.length) choose((index - 1 + flat.length) % flat.length)
+      event.preventDefault(); if (flat.length) setActive((index - 1 + flat.length) % flat.length)
     } else if (pressed(event, 'first') && !query) {
-      event.preventDefault(); choose(0)
+      event.preventDefault(); setActive(0)
     } else if (pressed(event, 'last') && !query) {
-      event.preventDefault(); choose(flat.length - 1)
+      event.preventDefault(); setActive(Math.max(flat.length - 1, 0))
     } else if (pressed(event, 'run')) {
       event.preventDefault()
       const next = pending ?? current
@@ -339,7 +331,7 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
           {section.items.map(item => {
             const position = flat.indexOf(item)
             return <div role="option" id={optionId(position)} key={section.group + item.id} aria-selected={position === index}
-              className="command-palette-option" onMouseMove={() => { if (position !== index) choose(position) }}
+              className="command-palette-option" onMouseMove={() => { if (position !== index) setActive(position) }}
               onMouseDown={event => event.preventDefault()} onClick={() => void execute(item)}>
               <span className="command-palette-icon" aria-hidden>{item.icon}</span>
               <span className="command-palette-text"><span className="command-palette-title">{item.title}</span>
