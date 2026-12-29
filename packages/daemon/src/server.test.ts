@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, truncate, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, truncate, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { checkMcpServer, createBackup, getSettings, MeetingCompletion, prepareRestore, Recordings, updateSettings, PLUGIN_DIRS_KEY, LimitLog, UsageLog, Conversations } from "@solum/core";
+import { checkMcpServer, createBackup, getSettings, MeetingCompletion, prepareRestore, Recordings, RecordingSpeech, updateSettings, PLUGIN_DIRS_KEY, LimitLog, UsageLog, Conversations } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { handleMcpRequest } from "./mcp.js";
@@ -2053,6 +2053,43 @@ it("owned automatic meeting completion exposes only status and one durable notic
   expect(await ok("POST",endpoint+"/notice",{})).toEqual({claimed:true});
   expect(await ok("POST",endpoint+"/notice",{})).toEqual({claimed:false});
   expect((await ok("POST",endpoint+"/cancel",{})).completion.state).toBe("done");
+});
+
+it("transcribes a recording by itself when it ends, and on request, with the helper of the app",async()=>{
+  const helper=path.join(await realpath(workspaceDir),"speech-helper"), old=ctx.recordingSpeech;
+  const answer=async(value:object)=>writeFile(helper,`#!${process.execPath}\nconst [,,,language]=JSON.parse(require("node:fs").readFileSync(0,"utf8"));console.log(JSON.stringify(${JSON.stringify(value)}).replace("LANGUAGE",language));`,{mode:0o755});
+  const recorded=async(completed:boolean,language?:string)=>{
+    const {record,lease}=await ok("POST","/api/recording",{title:"Synthetic"});
+    const sound=Buffer.alloc(32_000);for(let i=0;i<sound.length;i+=2)sound.writeInt16LE(i%200*40,i);
+    await ok("POST","/api/recording/audio",{lease,offset:0,contentBase64:sound.toString("base64")});
+    await ok("POST","/api/recording/end",{lease,completed,language},ASKED);
+    return record.id as string;
+  };
+  const without=await recorded(true);
+  expect(await ok("GET",`/api/records/${without}/auto-summary`)).toMatchObject({completion:{state:"waiting_transcript"},speech:{here:false,canAsk:true}});
+  expect((await call("POST",`/api/records/${without}/auto-summary/start`,{},ASKED)).status).toBe(409);
+  await answer({version:1,status:"transcribed",text:"We decided in LANGUAGE."});
+  ctx.recordingSpeech=new RecordingSpeech(ctx.db,helper,()=>"en-US");
+  try{
+    const id=await recorded(true,"ko-KR");
+    await ctx.recordingSpeech.idle();
+    expect(await ok("GET",`/api/records/${id}/auto-summary`)).toEqual({completion:expect.objectContaining({state:"done",language:"ko-KR"}),speech:{here:true,canAsk:false}});
+    expect(ctx.db.getRecord(id)!.body).toContain("We decided in ko-KR.");
+    // One that was cut off waits until somebody wants it.
+    const cut=await recorded(false), start=`/api/records/${cut}/auto-summary/start`;
+    await ctx.recordingSpeech.idle();
+    expect(await ok("GET",`/api/records/${cut}/auto-summary`)).toEqual({completion:null,speech:{here:true,canAsk:true}});
+    expect((await call("POST",start,{language:"ja-JP"})).status).toBe(403);
+    expect((await call("POST",start,{language:"../x"},ASKED)).status).toBe(400);
+    expect((await ok("POST",start,{language:"ja-JP"},ASKED)).completion).toMatchObject({language:"ja-JP"});
+    await ctx.recordingSpeech.idle();
+    expect(ctx.db.getRecord(cut)!.body).toContain("We decided in ja-JP.");
+    // Pressed once more, it says that it is done. Without its sound, it says that.
+    expect((await ok("POST",start,{},ASKED)).completion.state).toBe("done");
+    const lost=await recorded(false);await rm(path.join(workspaceDir,ctx.db.getRecord(lost)!.attachments[0]!.relativePath));
+    expect((await call("POST",`/api/records/${lost}/auto-summary/start`,{},ASKED)).status).toBe(409);
+    expect((await call("POST","/api/records/nope/auto-summary/start",{},ASKED)).status).toBe(404);
+  }finally{await ctx.recordingSpeech.close();ctx.recordingSpeech=old;}
 });
 
 it("does not enroll automatic meeting completion for interrupted or legacy manual stop",async()=>{

@@ -296,6 +296,7 @@ async function fileAddress(attachment:string, signal?:AbortSignal):Promise<strin
   if (!response.ok) throw Object.assign(new Error(problem?.error || 'Request failed ('+response.status+').'),{status:response.status,text:problem?.text})
   return '/api/'+path+'?'+new URLSearchParams({workspace})
 }
+export interface MeetingSpeechState { completion: MeetingCompletionStatus|null; speech: { here: boolean; canAsk: boolean; progress?: { doneMs: number; totalMs: number } } }
 const post = <T = unknown>(path:string, body:unknown={}) => request<T>(path,'POST',body)
 const id = encodeURIComponent
 
@@ -470,8 +471,10 @@ export const api = {
   /** Nothing of it is kept. The model has to be named, so nobody else gets it. */
   translateCaptions: (ask:CaptionContext&{lines:string[];to:string;modelId:string;onDevice:boolean},signal?:AbortSignal) => request<TranslatedCaptions>('captions/translate','POST',ask,signal),
   answerTurn: (ask:CaptionContext&{lines:string[];modelId:string;onDevice:boolean;records?:boolean;web?:boolean;tools?:boolean;toolsGrant?:string},signal?:AbortSignal) => request<TurnReply|Waiting>('captions/answer','POST',ask,signal),
-  autoSummary: (record:string,signal?:AbortSignal)=>request<{completion:MeetingCompletionStatus|null}>('records/'+id(record)+'/auto-summary','GET',undefined,signal),
-  cancelAutoSummary: (record:string)=>post<{completion:MeetingCompletionStatus|null}>('records/'+id(record)+'/auto-summary/cancel'),
+  autoSummary: (record:string,signal?:AbortSignal)=>request<MeetingSpeechState>('records/'+id(record)+'/auto-summary','GET',undefined,signal),
+  /** Transcribes the recording of a meeting on this computer, and whatever else waits for the same permission. */
+  transcribe: (record:string,language:string)=>request<MeetingSpeechState>('records/'+id(record)+'/auto-summary/start','POST',{language},undefined,ASKED),
+  cancelAutoSummary: (record:string)=>post<MeetingSpeechState>('records/'+id(record)+'/auto-summary/cancel'),
   claimMeetingNotice: (record:string)=>post<{claimed:boolean}>('records/'+id(record)+'/auto-summary/notice'),
   summarize: (key:string,ask:{seen:{title:string;body:string};modelId:string;onDevice:boolean},signal?:AbortSignal) => request<{summary:MeetingSummary}>('records/'+id(key)+'/summary','POST',ask,signal),
   audio: (attachment:string,signal?:AbortSignal) => fileAddress(attachment,signal),
@@ -481,7 +484,7 @@ export const api = {
   startRecording: (title:string,lease:string,signal?:AbortSignal) => request<{record:OneDbRecord;lease:string}>('recording','POST',{title,lease},signal),
   addRecording: (lease:string,offset:number,contentBase64:string,signal?:AbortSignal) => request<{bytes:number}>('recording/audio','POST',{lease,offset,contentBase64},signal),
   /** Of this window by its lease, or that of another one by its record. */
-  endRecording: (which:{lease:string;completed?:boolean}|{recordId:string},signal?:AbortSignal) => request<{record:OneDbRecord|null}>('recording/end','POST',which,signal,'completed' in which && which.completed===true?ASKED:undefined),
+  endRecording: (which:{lease:string;completed?:boolean;language?:string}|{recordId:string},signal?:AbortSignal) => request<{record:OneDbRecord|null}>('recording/end','POST',which,signal,'completed' in which && which.completed===true?ASKED:undefined),
   /** What was said around a moment, or on one side of a line. */
   timelineLines: (place:{at:number}|{until:LinePlace}|{from:LinePlace}) => {
     const line = 'until' in place ? place.until : 'from' in place ? place.from : undefined

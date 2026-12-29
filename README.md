@@ -68,7 +68,7 @@ These screenshots are from the current build on `main` (7e4890d, 2026-12-29), ta
 
 ### Meetings, captions and timeline
 
-- **Meetings.** Record a meeting from the microphone (the sound stays on this computer). A recording becomes a record in One DB with its sound. Add a transcript by pasting it or choosing a file (plain lines, `[00:12] Ana: Hello`, WebVTT or SRT), and rename speakers.
+- **Meetings.** Record a meeting from the microphone (the sound stays on this computer). A recording becomes a record in One DB with its sound. When it ends, the Mac app writes down what was said on this computer, with times, and picks out decisions, to-dos and main points. macOS asks once whether Solum may recognize speech. **Settings → Privacy & Security** switches this off. You can also add a transcript by pasting it or choosing a file (plain lines, `[00:12] Ana: Hello`, WebVTT or SRT), and rename speakers.
 - **Recording retention.** In **Settings → Advanced**, choose how many days to keep meeting sound. Only the sound is removed; the meeting and its transcript stay. Bookmarked meetings and meetings without a transcript keep their sound.
 - **Summaries.** Summarize a meeting into decisions, to-dos and points, on this computer by default or with a model you pick.
 - **Live captions.** Captions in the app from the microphone, or from a meeting recording that has a transcript, with translation when you ask for it.

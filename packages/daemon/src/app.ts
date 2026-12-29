@@ -9,11 +9,11 @@ import {
   Extensions, EXTENSION_TARGETS, OFFICIAL_PLACES, ServerSources, SourceError, type CliPlace,
   GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup,
-  FOREST_CHOICES, superseded, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
+  CAPTION_LANGUAGES, SPOKEN, FOREST_CHOICES, superseded, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
   agentEndpoint, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
-  ModelError, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
+  ModelError, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, reasonOf, Recordings, RecordingSpeech, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
   summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type QueueCheck, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
@@ -63,6 +63,8 @@ export interface SolumContext {
   repriseCapture: RepriseCaptureController;
   /** Native capture is inert until a privileged, verified host grants this process. */
   nativeCaptureRuntime?: NativeCaptureRuntime;
+  /** Transcribes recordings with the helper that comes with the app. Not there while the workspace waits for a recovery choice. */
+  recordingSpeech?: RecordingSpeech;
   repriseImport: RepriseImport;
   dataExport: DataExport;
   /** Only an authenticated managed desktop server enables explicit Task execution. */
@@ -163,6 +165,7 @@ export async function createSolumContext(
     workspaceDir?: string; port?: number;
     /** Puts a restore in place that waits for a start. Only for solumd. */ finishRestore?: boolean;
     /** Test seam: classifies the workspace folder instead of probing the real one. */ filesystem?: (path: string) => WorkspaceFilesystem;
+    /** The program that transcribes a file on this computer. Otherwise the one that the app names. */ speechHelper?: string;
     /** Whose CLIs these are. */ cliPlace?: CliPlace;
     /** Managed packaged startup must not run previously enabled integrations before Setup. */ deferUntilOnboarding?: boolean;
     /** Explicit fixture opt-in/opt-out; normally only a genuinely new workspace gets samples. */ seedDemo?:boolean;
@@ -295,7 +298,7 @@ export async function createSolumContext(
     const ctx: SolumContext = {
       extensions, skills: new Skills(db, cliPlace, skillSources, () => extensions.choices()),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, nativeCaptureRuntime, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), channels, mcpServers: new McpServers(db), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => setupReady()&&getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, nativeCaptureRuntime, recordingSpeech: new RecordingSpeech(db, options.speechHelper ?? process.env.SOLUM_SPEECH_HELPER, () => spokenLanguage(db)), repriseImport: new RepriseImport(db), dataExport: new DataExport(db), channels, mcpServers: new McpServers(db), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => setupReady()&&getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     // What came in last may have been left when solumd stopped.
@@ -921,6 +924,31 @@ async function attachedSound({ ctx, params }: RouteCall) {
 }
 
 /** With the lease of the window that records, or for a record whose recording a user wants to end from another one. */
+/** What is spoken in meetings, when nobody has said: as for the captions, or else the language of the app. */
+function spokenLanguage(db: OneDb): string {
+  const { appearance: { captionSpoken }, general: { language } } = getSettings(db);
+  const named = language === "system" ? new Intl.DateTimeFormat().resolvedOptions().locale.split("-")[0]! : language;
+  return captionSpoken || (SPOKEN as Record<string, string>)[named] || SPOKEN.en;
+}
+const languageIn = (body: Input) => {
+  const language = optString(body, "language");
+  if (language !== undefined && !(CAPTION_LANGUAGES as readonly string[]).includes(language)) throw new InputError("language must be one that captions have, such as ko-KR.");
+  return language;
+};
+/** What has become of the transcript, and whether Solum can make one here. */
+const speechOf = (ctx: SolumContext, id: string) => {
+  const completion = new MeetingCompletion(ctx.db), progress = ctx.recordingSpeech?.progress(id);
+  return { completion: completion.status(id), speech: { here: !!ctx.recordingSpeech?.available, canAsk: completion.canAsk(id), ...(progress && { progress }) } };
+};
+function transcribeRecording({ ctx, params, body }: RouteCall) {
+  const id = params[0]!;
+  found(ctx.db.getRecord(id), "Record");
+  if (!ctx.recordingSpeech?.available) throw refuse(409, "This Solum cannot transcribe a recording by itself. Add a transcript from elsewhere.");
+  if (!new MeetingCompletion(ctx.db).ask(id, languageIn(body))) throw refuse(409, "This meeting has a transcript or a summary already, or its recording is not there any more.");
+  ctx.recordingSpeech.again(id);
+  return speechOf(ctx, id);
+}
+
 function endRecording({ ctx, body, asked }: RouteCall) {
   const recordings = new Recordings(ctx.db), lease = optString(body, "lease");
   const requestedComplete=optBoolean(body,"completed")===true, complete=requestedComplete&&asked;
@@ -928,7 +956,9 @@ function endRecording({ ctx, body, asked }: RouteCall) {
   // Missing/false (older clients, interrupted or recovered recording) preserves
   // accepted audio without enrolling a post-meeting transcript/summary.
   if(requestedComplete&&lease===undefined)throw new InputError("A completed recording needs its owning lease.");
-  return { record: lease === undefined ? recordings.end(reqString(body, "recordId")) : recordings.stop(lease,undefined,complete) };
+  const record = lease === undefined ? recordings.end(reqString(body, "recordId")) : recordings.stop(lease, undefined, complete, languageIn(body));
+  if (record) ctx.recordingSpeech?.offer(record.id);
+  return { record };
 }
 
 function rowId(value: string | undefined, name: string): number {
@@ -2211,8 +2241,9 @@ const ROUTES: Route[] = [
   route("PATCH", "/api/records/:id", updateRecord),
   route("DELETE", "/api/records/:id", deleteRecord),
   route("POST", "/api/records/:id/summary", summarize),
-  route("GET", "/api/records/:id/auto-summary", ({ctx,params})=>({completion:new MeetingCompletion(ctx.db).status(params[0]!)})),
-  route("POST", "/api/records/:id/auto-summary/cancel", ({ctx,params})=>({completion:new MeetingCompletion(ctx.db).cancel(params[0]!)})),
+  route("GET", "/api/records/:id/auto-summary", ({ctx,params})=>speechOf(ctx,params[0]!)),
+  route("POST", "/api/records/:id/auto-summary/start", startsPrograms(transcribeRecording)),
+  route("POST", "/api/records/:id/auto-summary/cancel", ({ctx,params})=>{(ctx.recordingSpeech??new MeetingCompletion(ctx.db)).cancel(params[0]!);return speechOf(ctx,params[0]!);}),
   route("POST", "/api/records/:id/auto-summary/notice", ({ctx,params})=>({claimed:new MeetingCompletion(ctx.db).claimNotice(params[0]!)})),
   route("POST", "/api/captions/translate", translateLines),
   route("POST", "/api/captions/answer", answerCaptions),

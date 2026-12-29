@@ -432,5 +432,5 @@ it('describes automatic meeting recording as unavailable without offering an ena
   modal('privacy')
   screen.getByText('Automatic meeting recording');screen.getByText('Unavailable in this build')
   expect(screen.queryByRole('switch',{name:'Automatic meeting recording'})).toBeNull()
-  expect(screen.getByRole('combobox',{name:'Automatic summary after recording'})).toBeTruthy()
+  expect(screen.getByRole('combobox',{name:'Transcript and summary after a recording'})).toBeTruthy()
 })

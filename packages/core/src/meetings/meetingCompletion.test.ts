@@ -30,7 +30,9 @@ const claim=async(id:string)=>{
   return (await new MeetingCompletion(db).claim(id,digest(attachment.relativePath),true))!;
 };
 
-it("defaults off, never enrolls arbitrary records or generic edits, and only schedules an owned completed recording",async()=>{
+it("is on from the start and can be switched off, never enrolls arbitrary records or generic edits, and only schedules an owned completed recording",async()=>{
+  const first=stopOwned();expect(new MeetingCompletion(db).status(first.id)?.state).toBe("waiting_transcript");
+  updateSettings(db,{privacy:{meetingAutoSummary:"off"}});expect(new MeetingCompletion(db).status(first.id)?.state).toBe("cancelled");
   const off=stopOwned();expect(new MeetingCompletion(db).status(off.id)).toBeNull();
   enable();
   const other=stopOwned(false);expect(new MeetingCompletion(db).status(other.id)).toBeNull();

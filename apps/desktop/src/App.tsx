@@ -33,6 +33,7 @@ import { Timeline } from './components/Timeline'
 import { nativeTimelineWindow } from './nativeTimelineWindow'
 import {isNativeQuickAsk,nativeQuickAsk,quickAskPreference,quickAskShortcutPreference,validQuickAskShortcut} from './nativeQuickAsk'
 import { MeetingsView } from './components/MeetingsView'
+import { SPOKEN } from '../../../packages/core/src/captions/captions'
 import { Captions } from './components/Captions'
 import { HelpWindow } from './components/HelpWindow'
 import { Tips } from './components/Tips'
@@ -502,7 +503,7 @@ export default function App() {
       setMeeting(record.id)
       await refresh()
       if (workspace.current===workspaceKey) setKept(record.title)
-    })
+    },data.settings.appearance.captionSpoken||SPOKEN[locale])
   }
   toggleMeeting.current = () => {
     const {step} = recorder.get()

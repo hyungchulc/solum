@@ -7,6 +7,8 @@ import { formatDate, formatNumber, useI18n } from '../i18n'
 import { nowPlaying } from '../captions'
 import { recorder } from '../recorder'
 import { useApi } from '../workspace'
+import { SPOKEN } from '../../../../packages/core/src/captions/captions'
+import { MeetingSpeech } from './MeetingSpeech'
 import { MeetingSummary, useSummaries } from './MeetingSummary'
 import { RecordForm } from './RecordForm'
 import { useRecorder } from './RecordingBar'
@@ -124,7 +126,8 @@ function Meeting({ meeting, visible, data, defaultModel, summaries, busy, run, r
             onKeyDown={event => { if (event.key === 'Escape' && !event.nativeEvent.isComposing) setRenaming(undefined) }}/>
           <button className="btn" disabled={busy || !renaming.to.trim()}>{t('Save')}</button></form>
       : <button key={name} className="chip" aria-label={t('Rename {name}', { name })} onClick={() => setRenaming({ from: name, to: name })}>{name}<Pencil/></button>)}</div>}
-    <MeetingSummary meeting={meeting} lines={lines} data={data} defaultModel={defaultModel} summaries={summaries} busy={busy} run={run} visible={visible} refresh={refresh}/>
+    <MeetingSummary meeting={meeting} lines={lines} data={data} defaultModel={defaultModel} summaries={summaries} busy={busy} run={run}/>
+    <MeetingSpeech meeting={meeting} hasTranscript={!!lines.length} spoken={data.settings.appearance.captionSpoken || SPOKEN[locale]} visible={visible} refresh={refresh}/>
     {lines.length ? <ol className="transcript" aria-label={t('Transcript')}>{lines.map((line, index) => <li key={index} aria-current={index === at || undefined}>
         {line.ms === undefined ? <span/> : <button className="transcript-time" disabled={!sound} aria-label={t('Play from {time}', { time: clockOf(line.ms) })} onClick={() => void play(line.ms!)}>{clockOf(line.ms)}</button>}
         <p>{line.speaker && <strong>{line.speaker} </strong>}{line.text}</p></li>)}</ol>

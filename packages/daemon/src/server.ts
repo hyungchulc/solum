@@ -58,7 +58,7 @@ function shutdown() {
   managed?.captureWriter?.close(); // revoke before any database shutdown
   // Stop accepting/writing new work. Keep the lease until existing work is
   // drained and the database is closed; a crash releases it automatically.
-  const stopped = Promise.all([stopScheduler(), stopChannels(), stopChatQueue(), ctx?.repriseImport.close(), ctx?.dataExport.close(), ctx?.mcpServers.close(), ctx?.inboxServer.close(), ctx?.nativeCaptureRuntime?.close(), ctx?.taskLifecycle?.close()]);
+  const stopped = Promise.all([stopScheduler(), stopChannels(), stopChatQueue(), ctx?.repriseImport.close(), ctx?.dataExport.close(), ctx?.mcpServers.close(), ctx?.inboxServer.close(), ctx?.nativeCaptureRuntime?.close(), ctx?.recordingSpeech?.close(), ctx?.taskLifecycle?.close()]);
   const deadline = setTimeout(() => exitDaemon(1), 3000);
   deadline.unref();
   server.close(async () => {
@@ -121,6 +121,7 @@ try {
           await live.followSettings();
           return live.memoryHub.unavailableDir()?null:live.memoryHub;
         });
+        live.recordingSpeech?.resume();
         stopChannels=startChannels(live.channels,{mayRun:()=>!managed||managedSetupReady(live.db)});
         if(!managed)stopChatQueue=startChatQueue(live.chatQueue);
         void live.inboxServer.start();

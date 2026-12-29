@@ -545,6 +545,8 @@ export const ERROR_TEXTS = [
   "This picture is too large to show.",
   "This file is not a picture that Solum can show.",
   "This chat was deleted while Solum was answering.",
+  "This Solum cannot transcribe a recording by itself. Add a transcript from elsewhere.",
+  "This meeting has a transcript or a summary already, or its recording is not there any more.",
   "Another model would do this now than the one you allowed it for, so nothing was sent. Check the model and try again.",
   "A quote in the command is not closed.",
   "Give it a name with 80 characters at most.",
