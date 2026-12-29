@@ -5,6 +5,7 @@ import { dirname, extname, join, posix } from "node:path";
 import { setImmediate } from "node:timers/promises";
 import type { OneDb } from "../db/oneDb.js";
 import { HAPPENED_MS } from "../db/recordSearch.js";
+import { lockJob } from "../scheduler/jobLock.js";
 import { getSettings } from "../settings/settings.js";
 
 const DAY_MS = 86_400_000;
@@ -28,8 +29,8 @@ export interface PictureCompactionOptions {
   currentDays?: () => number;
 }
 
-/** Why a run did nothing or stopped: another system, the setting turned off, a recording, battery power, or power that could not be confirmed. */
-export type PictureSkip = "unsupported" | "off" | "recording" | "battery" | "power-unknown";
+/** Why a run did nothing or stopped: another system, the setting turned off, a recording, battery power, power that could not be confirmed, or another run already going on. */
+export type PictureSkip = "unsupported" | "off" | "recording" | "battery" | "power-unknown" | "busy";
 
 export interface PictureCompactionResult {
   /** Pictures half the size that are now the file of their capture. */
@@ -41,7 +42,7 @@ export interface PictureCompactionResult {
   unchanged: number;
   /** Pictures that could not be changed now. The original stays, and the next night tries again. */
   failed: number;
-  /** Why the run stopped or did nothing, when it did: another system, the setting off, a recording, battery or unconfirmed power. */
+  /** Why the run stopped or did nothing, when it did: another system, the setting off, a recording, battery, unconfirmed power or another run holding the pictures. */
   skipped?: PictureSkip;
 }
 
@@ -60,8 +61,37 @@ CREATE TABLE IF NOT EXISTS picture_compaction_pending (
   output_path TEXT PRIMARY KEY,
   temp_dir TEXT NOT NULL,
   run_id TEXT NOT NULL,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  phase TEXT NOT NULL DEFAULT 'encoding',
+  temp_dev TEXT,
+  temp_ino TEXT,
+  file_dev TEXT,
+  file_ino TEXT,
+  file_size INTEGER
 ) WITHOUT ROWID;`;
+
+/** Columns added to a note written by an earlier version of this feature; they stay nullable, and a note without an identity never authorises removing anything. */
+const PENDING_COLUMNS: readonly [name: string, definition: string][] = [
+  ["phase", "TEXT NOT NULL DEFAULT 'encoding'"],
+  ["temp_dev", "TEXT"],
+  ["temp_ino", "TEXT"],
+  ["file_dev", "TEXT"],
+  ["file_ino", "TEXT"],
+  ["file_size", "INTEGER"],
+];
+
+interface PendingRow {
+  outputPath: string;
+  tempDir: string;
+  runId: string;
+  createdAt: string;
+  phase: string;
+  tempDev: string | null;
+  tempIno: string | null;
+  fileDev: string | null;
+  fileIno: string | null;
+  fileSize: number | null;
+}
 
 function runProgram(program: string, args: string[]): { status: number; stdout: string; stderr: string } {
   try {
@@ -181,54 +211,78 @@ type OneOutcome =
  * battery power (or when the power source cannot be confirmed) or during a recording, or anywhere but macOS. Every
  * picture checks those conditions again, and so does the step that takes the picture over, so a recording or a changed
  * setting stops a run that is already going on.
+ *
+ * Only one run at a time works on a workspace, across processes: it holds an SQLite write transaction on a lock file of
+ * its own, which the operating system drops however the process ends. A second run fails closed with `busy` and touches
+ * nothing. Before anything can be removed, the note a run leaves names the identity (device and inode) of the private
+ * temporary folder it made and of the encoded file it wrote, and the phase the picture has reached; cleanup, here or on
+ * a later run, removes a path only when it is still exactly the recorded one, and leaves the note in place whenever a
+ * path was replaced, collides with something else or cannot be inspected.
  */
 export class CapturePictures {
   constructor(private readonly db: OneDb) {
     db.sqlite.exec(SCHEMA);
+    const columns = new Set((db.sqlite.prepare("PRAGMA table_info(picture_compaction_pending)").all() as { name: string }[]).map((column) => column.name));
+    for (const [name, definition] of PENDING_COLUMNS) {
+      if (!columns.has(name)) db.sqlite.exec(`ALTER TABLE picture_compaction_pending ADD COLUMN ${name} ${definition}`);
+    }
   }
 
   async shrink(days: number, options: PictureCompactionOptions = {}): Promise<PictureCompactionResult> {
     const result: PictureCompactionResult = { compressed: 0, bytesSaved: 0, kept: 0, unchanged: 0, failed: 0 };
     if ((options.platform ?? process.platform) !== "darwin") return { ...result, skipped: "unsupported" };
-    // Whatever an interrupted run left behind before a picture was taken over is removed first.
-    this.clearInterrupted();
-    // A file of a run that stopped right after taking a picture over is removed here, even when nothing is left to shrink.
-    this.db.removeDeletedFiles();
-    if (!Number.isFinite(days) || days <= 0) return result;
-    const now = (options.now ?? new Date()).getTime();
-    const currentDays = options.currentDays ?? (() => getSettings(this.db).advanced.shrinkCapturePicturesDays);
-    const cutoff = now - days * DAY_MS;
-    const candidates = this.db.sqlite.prepare(`
-      SELECT a.id, a.record_id AS recordId, a.name, a.relative_path AS relativePath, a.size_bytes AS sizeBytes, ${HAPPENED_MS} AS happened
-      FROM attachments a JOIN records r ON r.id = a.record_id
-      LEFT JOIN bookmarks b ON b.record_id = r.id
-      LEFT JOIN picture_compaction p ON p.attachment_id = a.id
-      WHERE r.type = 'capture' AND r.status IN ('inbox', 'archived') AND a.kind = 'image' AND b.record_id IS NULL AND p.attachment_id IS NULL
-        AND ${HAPPENED_MS} < ?
-      ORDER BY ${HAPPENED_MS}, a.rowid
-    `).all(cutoff) as unknown as Candidate[];
-    if (!candidates.length) return result;
-    const runId = randomUUID();
-    for (const candidate of candidates) {
-      // A capture that was bookmarked while the pictures before it were being made smaller stays whole.
-      if (this.bookmarked(candidate.recordId)) {
-        result.kept++;
-        await setImmediate();
-        continue;
-      }
-      // Look at the conditions again for every picture: a recording, the battery or a changed setting stops the run here.
-      const gate = this.gate(now, options, currentDays);
-      if ("stopped" in gate) { result.skipped = gate.stopped; break; }
-      if (!(candidate.happened < gate.cutoff)) break;
-      const outcome = this.one(candidate, now, runId, options, currentDays);
-      if (outcome.outcome === "stopped") { result.skipped = outcome.skipped; break; }
-      if (outcome.outcome === "compressed") { result.compressed++; result.bytesSaved += outcome.saved; }
-      else result[outcome.outcome]++;
-      // Let the rest of the daemon work between two pictures.
-      await setImmediate();
+    // One run at a time for this workspace, across processes and connections. While another run holds the lock,
+    // nothing is touched at all: its temporary folder and note belong to it until it finishes or dies.
+    let release: (() => void) | null;
+    try {
+      release = lockJob(this.db, "picture-compaction");
+    } catch {
+      release = null;
     }
-    this.db.removeDeletedFiles();
-    return result;
+    if (!release) return { ...result, skipped: "busy" };
+    try {
+      // Whatever an interrupted run left behind before a picture was taken over is removed first.
+      this.clearInterrupted();
+      // A file of a run that stopped right after taking a picture over is removed here, even when nothing is left to shrink.
+      this.db.removeDeletedFiles();
+      if (!Number.isFinite(days) || days <= 0) return result;
+      const now = (options.now ?? new Date()).getTime();
+      const currentDays = options.currentDays ?? (() => getSettings(this.db).advanced.shrinkCapturePicturesDays);
+      const cutoff = now - days * DAY_MS;
+      const candidates = this.db.sqlite.prepare(`
+        SELECT a.id, a.record_id AS recordId, a.name, a.relative_path AS relativePath, a.size_bytes AS sizeBytes, ${HAPPENED_MS} AS happened
+        FROM attachments a JOIN records r ON r.id = a.record_id
+        LEFT JOIN bookmarks b ON b.record_id = r.id
+        LEFT JOIN picture_compaction p ON p.attachment_id = a.id
+        WHERE r.type = 'capture' AND r.status IN ('inbox', 'archived') AND a.kind = 'image' AND b.record_id IS NULL AND p.attachment_id IS NULL
+          AND ${HAPPENED_MS} < ?
+        ORDER BY ${HAPPENED_MS}, a.rowid
+      `).all(cutoff) as unknown as Candidate[];
+      if (!candidates.length) return result;
+      const runId = randomUUID();
+      for (const candidate of candidates) {
+        // A capture that was bookmarked while the pictures before it were being made smaller stays whole.
+        if (this.bookmarked(candidate.recordId)) {
+          result.kept++;
+          await setImmediate();
+          continue;
+        }
+        // Look at the conditions again for every picture: a recording, the battery or a changed setting stops the run here.
+        const gate = this.gate(now, options, currentDays);
+        if ("stopped" in gate) { result.skipped = gate.stopped; break; }
+        if (!(candidate.happened < gate.cutoff)) break;
+        const outcome = this.one(candidate, now, runId, options, currentDays);
+        if (outcome.outcome === "stopped") { result.skipped = outcome.skipped; break; }
+        if (outcome.outcome === "compressed") { result.compressed++; result.bytesSaved += outcome.saved; }
+        else result[outcome.outcome]++;
+        // Let the rest of the daemon work between two pictures.
+        await setImmediate();
+      }
+      this.db.removeDeletedFiles();
+      return result;
+    } finally {
+      release();
+    }
   }
 
   /** Where the run must stop right now, or the moment under which captures are old enough. */
@@ -307,31 +361,68 @@ export class CapturePictures {
     return this.db.sqlite.prepare("SELECT 1 FROM trash, json_each(trash.attachments) WHERE json_extract(value, '$.relative_path') = ? LIMIT 1").get(relativePath) !== undefined;
   }
 
-  /** Removes the new files and temporary folders that a run stopped before it took a picture over has left. */
+  /**
+   * Removes the new files and temporary folders that a run stopped before it took a picture over has left. A path is
+   * removed only while it is still the exact folder or file whose identity the note recorded; a path that was replaced
+   * (for instance by a symlink), holds something else, or cannot be inspected is left untouched and its note stays.
+   */
   private clearInterrupted(): void {
-    const rows = this.db.sqlite.prepare("SELECT output_path AS outputPath, temp_dir AS tempDir FROM picture_compaction_pending").all() as { outputPath: string; tempDir: string }[];
+    const rows = this.db.sqlite.prepare(`
+      SELECT output_path AS outputPath, temp_dir AS tempDir, run_id AS runId, created_at AS createdAt, phase,
+             temp_dev AS tempDev, temp_ino AS tempIno, file_dev AS fileDev, file_ino AS fileIno, file_size AS fileSize
+      FROM picture_compaction_pending ORDER BY created_at, output_path
+    `).all() as unknown as PendingRow[];
     if (!rows.length) return;
     const uploads = this.uploads();
+    // Without the canonical uploads folder nothing can be identified: every note and every file waits for a later run.
     if (!uploads) return;
+    const remove = this.db.sqlite.prepare("DELETE FROM picture_compaction_pending WHERE output_path = ? AND run_id = ?");
     for (const row of rows) {
       try {
-        const tempName = row.tempDir.startsWith(`${UPLOADS_DIR}/`) ? row.tempDir.slice(UPLOADS_DIR.length + 1) : "";
-        if (TEMP_DIR.test(tempName)) {
-          const tempPath = join(uploads.dir, tempName);
-          const info = lstatSync(tempPath, { bigint: true, throwIfNoEntry: false });
-          if (info && !info.isSymbolicLink() && info.isDirectory() && realpathSync(tempPath) === tempPath) rmSync(tempPath, { recursive: true, force: true });
-        }
-        const fileName = uploadFileName(row.outputPath);
-        if (fileName) {
-          const output = join(uploads.dir, fileName);
-          const info = lstatSync(output, { bigint: true, throwIfNoEntry: false });
-          if (info && !info.isSymbolicLink() && info.isFile() && realpathSync(output) === output && !this.pathInUse(row.outputPath)) rmSync(output, { force: true });
-        }
-        this.db.sqlite.prepare("DELETE FROM picture_compaction_pending WHERE output_path = ?").run(row.outputPath);
+        if (this.recoverRow(row, uploads)) remove.run(row.outputPath, row.runId);
       } catch {
-        // Not removed now: the note stays, and the next run tries again.
+        // Not verifiable now: the note stays, and the next run tries again.
       }
     }
+  }
+
+  /** True only when everything the note owns is gone (or the database has taken the picture over) and nothing is left unresolved. */
+  private recoverRow(row: PendingRow, uploads: Uploads): boolean {
+    // The temporary folder: it is removed only when it is the very folder whose identity was recorded before any file was written into it.
+    const tempName = row.tempDir.startsWith(`${UPLOADS_DIR}/`) ? row.tempDir.slice(UPLOADS_DIR.length + 1) : "";
+    if (!TEMP_DIR.test(tempName)) return false;
+    const tempPath = join(uploads.dir, tempName);
+    if (dirname(tempPath) !== uploads.dir) return false;
+    const tempInfo = lstatSync(tempPath, { bigint: true, throwIfNoEntry: false });
+    if (row.tempDev === null || row.tempIno === null) {
+      // No folder was ever recorded as this run's own: an existing one is not ours to touch.
+      if (tempInfo) return false;
+    } else if (tempInfo) {
+      const mine = !tempInfo.isSymbolicLink() && tempInfo.isDirectory()
+        && tempInfo.dev.toString() === row.tempDev && tempInfo.ino.toString() === row.tempIno
+        && realpathSync(tempPath) === tempPath;
+      if (!mine) return false;
+      rmSync(tempPath, { recursive: true, force: true });
+      if (lstatSync(tempPath, { bigint: true, throwIfNoEntry: false })) return false;
+    }
+
+    // The final file. Once the database took the picture over the attachment owns that path and it is never removed here.
+    const fileName = uploadFileName(row.outputPath);
+    if (!fileName) return false;
+    const outputPath = join(uploads.dir, fileName);
+    if (dirname(outputPath) !== uploads.dir) return false;
+    if (row.phase === "committed") return true;
+    const outInfo = lstatSync(outputPath, { bigint: true, throwIfNoEntry: false });
+    if (!outInfo) return true;
+    // Before the database took it over, a file at the final name is this run's own only when it is the recorded inode.
+    if (row.fileDev === null || row.fileIno === null || row.fileSize === null) return false;
+    const mine = !outInfo.isSymbolicLink() && outInfo.isFile()
+      && outInfo.dev.toString() === row.fileDev && outInfo.ino.toString() === row.fileIno
+      && Number(outInfo.size) === row.fileSize && realpathSync(outputPath) === outputPath;
+    if (!mine) return false;
+    if (this.pathInUse(row.outputPath)) return false;
+    rmSync(outputPath, { force: true });
+    return !lstatSync(outputPath, { bigint: true, throwIfNoEntry: false });
   }
 
   private remember(attachmentId: string, now: Date, originalBytes: number, newBytes: number, before: Dimensions, after: Dimensions): void {
@@ -364,17 +455,29 @@ export class CapturePictures {
 
     let journaled = false;
     let tempMine = false;
+    let tempIdentity: { dev: string; ino: string } | undefined;
+    let fileIdentity: { dev: string; ino: string; size: number } | undefined;
     let linked: BigIntStats | undefined;
     let done = false;
     try {
-      // The note comes first: if Solum stops anywhere from here on, the next run knows what it left behind and removes it.
-      this.db.sqlite.prepare(
-        "INSERT INTO picture_compaction_pending (output_path, temp_dir, run_id, created_at) VALUES (?, ?, ?, ?)",
-      ).run(newRelative, tempDirRelative, runId, new Date(now).toISOString());
-      journaled = true;
-      // A folder of this run alone: `mkdir` without `recursive` fails when anything is already there.
+      // The folder of this run alone comes first: `mkdir` without `recursive` fails when anything is already there,
+      // so a folder that was already at this name is never recorded as this run's own.
       mkdirSync(tempDir, { mode: 0o700 });
       tempMine = true;
+      const tempInfo = lstatSync(tempDir, { bigint: true, throwIfNoEntry: false });
+      if (!tempInfo || tempInfo.isSymbolicLink() || !tempInfo.isDirectory()
+        || dirname(tempDir) !== uploads.dir || realpathSync(tempDir) !== tempDir) {
+        tempMine = false;
+        return { outcome: "failed" };
+      }
+      tempIdentity = { dev: tempInfo.dev.toString(), ino: tempInfo.ino.toString() };
+      // The note records this folder's identity before a single file is written into it: a later run removes this
+      // folder only while its inode is still the recorded one, never a folder that merely has the same name.
+      this.db.sqlite.prepare(
+        `INSERT INTO picture_compaction_pending (output_path, temp_dir, run_id, created_at, phase, temp_dev, temp_ino)
+         VALUES (?, ?, ?, ?, 'encoding', ?, ?)`,
+      ).run(newRelative, tempDirRelative, runId, new Date(now).toISOString(), tempIdentity.dev, tempIdentity.ino);
+      journaled = true;
 
       const encoded = (options.run ?? runProgram)(SIPS, ["-z", String(height), String(width), source.path, "--out", tempOut]);
       if (encoded.status !== 0) return { outcome: "failed" };
@@ -386,6 +489,14 @@ export class CapturePictures {
       if (!size || size.width !== width || size.height !== height) return { outcome: "failed" };
       chmodSync(tempOut, 0o600);
 
+      // Record the encoded file's identity before it can be given its final name; a hard link shares this inode,
+      // so a later run can tell this run's file at the final name from any other file that happens to be there.
+      fileIdentity = { dev: made.dev.toString(), ino: made.ino.toString(), size: Number(made.size) };
+      const encodedNote = this.db.sqlite.prepare(
+        "UPDATE picture_compaction_pending SET file_dev = ?, file_ino = ?, file_size = ?, phase = 'encoded' WHERE output_path = ? AND run_id = ? AND phase = 'encoding'",
+      ).run(fileIdentity.dev, fileIdentity.ino, fileIdentity.size, newRelative, runId);
+      if (encodedNote.changes !== 1) return { outcome: "failed" };
+
       const smaller = made.size < source.info.size;
       if (smaller) {
         // Give it its final name without ever replacing or following something that is already there; the new file
@@ -393,11 +504,16 @@ export class CapturePictures {
         linkSync(tempOut, target);
         const published = lstatSync(target, { bigint: true, throwIfNoEntry: false });
         if (!published || published.isSymbolicLink() || !published.isFile()
-          || published.dev !== made.dev || published.ino !== made.ino || published.size !== made.size) {
+          || published.dev !== made.dev || published.ino !== made.ino || published.size !== made.size
+          || realpathSync(target) !== target) {
           if (published && !published.isSymbolicLink() && published.dev === made.dev && published.ino === made.ino) rmSync(target, { force: true });
           return { outcome: "failed" };
         }
         linked = published;
+        const linkedNote = this.db.sqlite.prepare(
+          "UPDATE picture_compaction_pending SET phase = 'linked' WHERE output_path = ? AND run_id = ? AND phase = 'encoded'",
+        ).run(newRelative, runId);
+        if (linkedNote.changes !== 1) return { outcome: "failed" };
       }
 
       const decision = this.db.transaction((): OneOutcome => {
@@ -420,6 +536,10 @@ export class CapturePictures {
         if (!smaller) {
           // Not smaller: keep the original picture, and remember the picture so the night does not try it again.
           this.remember(candidate.id, new Date(now), Number(source.info.size), Number(source.info.size), before, before);
+          const settled = this.db.sqlite.prepare(
+            "UPDATE picture_compaction_pending SET phase = 'committed' WHERE output_path = ? AND run_id = ? AND phase = 'encoded'",
+          ).run(newRelative, runId);
+          if (settled.changes !== 1) throw new Error("The picture compaction note is no longer there.");
           return { outcome: "unchanged" };
         }
         const { changes } = this.db.sqlite.prepare(
@@ -430,6 +550,12 @@ export class CapturePictures {
         // still removes it later and never loses the picture.
         this.db.sqlite.prepare("INSERT OR IGNORE INTO deleted_files VALUES (?)").run(candidate.relativePath);
         this.remember(candidate.id, new Date(now), Number(source.info.size), Number(made.size), before, size);
+        // The note settles in the very same transaction that takes the picture over: from here on the attachment owns
+        // the final file, and a later run only cleans the temporary folder.
+        const settled = this.db.sqlite.prepare(
+          "UPDATE picture_compaction_pending SET phase = 'committed' WHERE output_path = ? AND run_id = ? AND phase = 'linked'",
+        ).run(newRelative, runId);
+        if (settled.changes !== 1) throw new Error("The picture compaction note is no longer there.");
         return { outcome: "compressed", saved: Number(source.info.size - made.size) };
       });
       if (decision.outcome === "compressed" || decision.outcome === "unchanged") done = true;
@@ -438,10 +564,21 @@ export class CapturePictures {
       return { outcome: "failed" };
     } finally {
       let clean = true;
-      // This run made the temporary folder without `recursive`, so it never was someone else's.
-      if (tempMine) {
+      // The temporary folder goes only while it is still the very folder this run made (same device and inode).
+      if (tempMine && tempIdentity) {
         try {
-          rmSync(tempDir, { recursive: true, force: true });
+          const current = lstatSync(tempDir, { bigint: true, throwIfNoEntry: false });
+          if (current) {
+            const mine = !current.isSymbolicLink() && current.isDirectory()
+              && current.dev.toString() === tempIdentity.dev && current.ino.toString() === tempIdentity.ino
+              && realpathSync(tempDir) === tempDir;
+            if (mine) {
+              rmSync(tempDir, { recursive: true, force: true });
+              if (lstatSync(tempDir, { bigint: true, throwIfNoEntry: false })) clean = false;
+            } else {
+              clean = false;
+            }
+          }
         } catch {
           clean = false;
         }
@@ -451,7 +588,10 @@ export class CapturePictures {
         try {
           const current = lstatSync(target, { bigint: true, throwIfNoEntry: false });
           if (current) {
-            if (!current.isSymbolicLink() && current.isFile() && current.dev === linked.dev && current.ino === linked.ino) rmSync(target, { force: true });
+            const mine = !current.isSymbolicLink() && current.isFile() && fileIdentity !== undefined
+              && current.dev.toString() === fileIdentity.dev && current.ino.toString() === fileIdentity.ino && Number(current.size) === fileIdentity.size
+              && realpathSync(target) === target;
+            if (mine) rmSync(target, { force: true });
             else clean = false;
           }
         } catch {

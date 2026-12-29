@@ -1,10 +1,11 @@
-import { randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { appendFileSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { OneDb } from "../db/oneDb.js";
-import { CapturePictures, type PictureRun } from "./pictureStorage.js";
+import { CapturePictures, type PictureCompactionResult, type PictureRun } from "./pictureStorage.js";
 
 interface Picture { width: number; height: number; bytes: number }
 
@@ -80,8 +81,36 @@ function pendingCount(): number {
   return (db.sqlite.prepare("SELECT COUNT(*) AS n FROM picture_compaction_pending").get() as { n: number }).n;
 }
 
+/** The identity a note records for a path: device and inode as text, and size in bytes. */
+function identity(path: string) {
+  const info = lstatSync(path, { bigint: true });
+  return { dev: info.dev.toString(), ino: info.ino.toString(), size: Number(info.size) };
+}
+
+interface PendingInput {
+  outputPath: string;
+  tempDir: string;
+  runId?: string;
+  phase?: string;
+  tempDev?: string | null;
+  tempIno?: string | null;
+  fileDev?: string | null;
+  fileIno?: string | null;
+  fileSize?: number | null;
+}
+
+/** Writes the note an interrupted run leaves in `picture_compaction_pending`. */
+function insertPending(input: PendingInput): void {
+  db.sqlite.prepare(`
+    INSERT INTO picture_compaction_pending (output_path, temp_dir, run_id, created_at, phase, temp_dev, temp_ino, file_dev, file_ino, file_size)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(input.outputPath, input.tempDir, input.runId ?? "interrupted-run", NOW.toISOString(), input.phase ?? "encoding",
+    input.tempDev ?? null, input.tempIno ?? null, input.fileDev ?? null, input.fileIno ?? null, input.fileSize ?? null);
+}
+
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "solum-pictures-"));
+  // macOS' temporary directory is itself a symlink (/var → /private/var): use the real path so the fixture has one canonical form.
+  dir = realpathSync(mkdtempSync(join(tmpdir(), "solum-pictures-")));
   db = new OneDb({ workspaceDir: dir });
   mac = fakeMac();
 });
@@ -434,18 +463,22 @@ describe("old capture pictures", () => {
     expect(pendingCount()).toBe(0);
   });
 
-  it("removes the new files and temporary folders that an interrupted run left before commit", async () => {
+  it("removes the new files and temporary folders that an interrupted run recorded before commit", async () => {
     new CapturePictures(db);
     mkdirSync(join(dir, "uploads"), { mode: 0o700 });
     const tempName = `.shrink-${randomUUID()}`;
     const tempDir = join(dir, "uploads", tempName);
     mkdirSync(tempDir, { mode: 0o700 });
-    writeFileSync(join(tempDir, "left.png"), "partial");
+    const tempId = identity(tempDir);
+    // The encoded file in the temporary folder, with its final-name link, as a stop after link and before commit leaves them.
     const orphanName = `${randomUUID()}-shot.png`;
+    const left = join(tempDir, orphanName);
     const orphanPath = join(dir, "uploads", orphanName);
-    writeFileSync(orphanPath, "orphan");
-    db.sqlite.prepare("INSERT INTO picture_compaction_pending (output_path, temp_dir, run_id, created_at) VALUES (?, ?, ?, ?)")
-      .run(`uploads/${orphanName}`, `uploads/${tempName}`, "interrupted-run", NOW.toISOString());
+    writeFileSync(left, "orphan");
+    linkSync(left, orphanPath);
+    const fileId = identity(left);
+    insertPending({ outputPath: `uploads/${orphanName}`, tempDir: `uploads/${tempName}`, phase: "linked",
+      tempDev: tempId.dev, tempIno: tempId.ino, fileDev: fileId.dev, fileIno: fileId.ino, fileSize: fileId.size });
 
     expect(await shrink()).toEqual({ compressed: 0, bytesSaved: 0, kept: 0, unchanged: 0, failed: 0 });
     expect(existsSync(tempDir)).toBe(false);
@@ -467,9 +500,10 @@ describe("old capture pictures", () => {
     const tempName = `.shrink-${randomUUID()}`;
     const tempDir = join(dir, "uploads", tempName);
     mkdirSync(tempDir, { mode: 0o700 });
-    writeFileSync(join(tempDir, basename(after.relativePath)), "copy");
-    db.sqlite.prepare("INSERT INTO picture_compaction_pending (output_path, temp_dir, run_id, created_at) VALUES (?, ?, ?, ?)")
-      .run(after.relativePath, `uploads/${tempName}`, "interrupted-run", NOW.toISOString());
+    const tempId = identity(tempDir);
+    linkSync(join(dir, after.relativePath), join(tempDir, basename(after.relativePath)));
+    insertPending({ outputPath: after.relativePath, tempDir: `uploads/${tempName}`, phase: "committed",
+      tempDev: tempId.dev, tempIno: tempId.ino, fileDev: "0", fileIno: "0", fileSize: 0 });
 
     expect(await shrink()).toEqual({ compressed: 0, bytesSaved: 0, kept: 0, unchanged: 0, failed: 0 });
     expect(existsSync(oldPath)).toBe(false);
@@ -479,15 +513,177 @@ describe("old capture pictures", () => {
     expect(readdirSync(join(dir, "uploads"))).toEqual([basename(after.relativePath)]);
   });
 
-  it("keeps a file an interrupted note names when an attachment now uses it", async () => {
+  it("never removes a folder or file that a note without a recorded identity happens to name", async () => {
+    new CapturePictures(db);
+    mkdirSync(join(dir, "uploads"), { mode: 0o700 });
+    const tempName = `.shrink-${randomUUID()}`;
+    const dummyDir = join(dir, "uploads", tempName);
+    mkdirSync(dummyDir, { mode: 0o700 });
+    writeFileSync(join(dummyDir, "keep.txt"), "unrelated");
+    const dummyOutput = join(dir, "uploads", `${randomUUID()}-shot.png`);
+    writeFileSync(dummyOutput, "unrelated too");
+    // A note written before any identity was recorded, as the earlier version of this feature did.
+    db.sqlite.prepare("INSERT INTO picture_compaction_pending (output_path, temp_dir, run_id, created_at) VALUES (?, ?, ?, ?)")
+      .run(`uploads/${basename(dummyOutput)}`, `uploads/${tempName}`, "interrupted-run", NOW.toISOString());
+
+    expect(await shrink()).toEqual({ compressed: 0, bytesSaved: 0, kept: 0, unchanged: 0, failed: 0 });
+    expect(readFileSync(join(dummyDir, "keep.txt"), "utf8")).toBe("unrelated");
+    expect(readFileSync(dummyOutput, "utf8")).toBe("unrelated too");
+    expect(pendingCount()).toBe(1);
+    expect(mac.calls).toEqual([]);
+  });
+
+  it("leaves an unrelated file at the final name when the recorded file was never linked there, and keeps the note", async () => {
+    new CapturePictures(db);
+    mkdirSync(join(dir, "uploads"), { mode: 0o700 });
+    const tempName = `.shrink-${randomUUID()}`;
+    const tempDir = join(dir, "uploads", tempName);
+    mkdirSync(tempDir, { mode: 0o700 });
+    const tempId = identity(tempDir);
+    const encoded = join(tempDir, "encoded.png");
+    writeFileSync(encoded, "ours");
+    const fileId = identity(encoded);
+    const dummyOutput = join(dir, "uploads", `${randomUUID()}-shot.png`);
+    writeFileSync(dummyOutput, "someone else's file");
+    insertPending({ outputPath: `uploads/${basename(dummyOutput)}`, tempDir: `uploads/${tempName}`, phase: "encoded",
+      tempDev: tempId.dev, tempIno: tempId.ino, fileDev: fileId.dev, fileIno: fileId.ino, fileSize: fileId.size });
+
+    expect(await shrink()).toEqual({ compressed: 0, bytesSaved: 0, kept: 0, unchanged: 0, failed: 0 });
+    // Our own temporary folder is gone, but the unrelated file at the final name and the unresolved note stay.
+    expect(existsSync(tempDir)).toBe(false);
+    expect(readFileSync(dummyOutput, "utf8")).toBe("someone else's file");
+    expect(pendingCount()).toBe(1);
+    expect(mac.calls).toEqual([]);
+  });
+
+  it("keeps a symlink that replaced an interrupted run's folder or file, and keeps the note", async () => {
+    new CapturePictures(db);
+    mkdirSync(join(dir, "uploads"), { mode: 0o700 });
+    const elsewhere = join(dir, "elsewhere");
+    mkdirSync(elsewhere, { mode: 0o700 });
+    writeFileSync(join(elsewhere, "keep.txt"), "unrelated");
+
+    // A temporary folder that was replaced by a symlink to an unrelated folder.
+    const tempNameA = `.shrink-${randomUUID()}`;
+    const tempDirA = join(dir, "uploads", tempNameA);
+    mkdirSync(tempDirA, { mode: 0o700 });
+    const tempIdA = identity(tempDirA);
+    rmSync(tempDirA, { recursive: true, force: true });
+    symlinkSync(elsewhere, tempDirA, "dir");
+    insertPending({ outputPath: `uploads/${randomUUID()}-shot.png`, tempDir: `uploads/${tempNameA}`, phase: "encoding",
+      tempDev: tempIdA.dev, tempIno: tempIdA.ino });
+
+    // An output file that was replaced by a symlink while the temporary folder is still ours.
+    const tempNameB = `.shrink-${randomUUID()}`;
+    const tempDirB = join(dir, "uploads", tempNameB);
+    mkdirSync(tempDirB, { mode: 0o700 });
+    const tempIdB = identity(tempDirB);
+    writeFileSync(join(tempDirB, "encoded.png"), "ours");
+    const fileIdB = identity(join(tempDirB, "encoded.png"));
+    const outPathB = join(dir, "uploads", `${randomUUID()}-shot.png`);
+    symlinkSync(join(elsewhere, "keep.txt"), outPathB, "file");
+    insertPending({ outputPath: `uploads/${basename(outPathB)}`, tempDir: `uploads/${tempNameB}`, phase: "linked",
+      tempDev: tempIdB.dev, tempIno: tempIdB.ino, fileDev: fileIdB.dev, fileIno: fileIdB.ino, fileSize: fileIdB.size });
+
+    expect(await shrink()).toEqual({ compressed: 0, bytesSaved: 0, kept: 0, unchanged: 0, failed: 0 });
+    // The unrelated folder behind the first symlink is untouched, and the symlinks themselves are retained.
+    expect(readFileSync(join(elsewhere, "keep.txt"), "utf8")).toBe("unrelated");
+    expect(lstatSync(tempDirA).isSymbolicLink()).toBe(true);
+    expect(lstatSync(outPathB).isSymbolicLink()).toBe(true);
+    // The second run's own temporary folder was removed, but the replaced output left both notes unresolved.
+    expect(existsSync(tempDirB)).toBe(false);
+    expect(pendingCount()).toBe(2);
+  });
+
+  it("keeps the note when the temporary folder is replaced by a symlink while a picture is encoded", async () => {
+    db.createRecord({ id: "old", ...OLD, title: "Old" });
+    const meta = attach("old");
+    const elsewhere = join(dir, "elsewhere");
+    mkdirSync(elsewhere, { mode: 0o700 });
+    writeFileSync(join(elsewhere, "keep.txt"), "unrelated");
+    let swapped = false;
+    const result = await shrink(7, {
+      onCall: (program, args) => {
+        if (swapped || program !== "/usr/bin/sips" || !args.includes("-z")) return;
+        swapped = true;
+        const tempDir = dirname(args[args.indexOf("--out") + 1]!);
+        rmSync(tempDir, { recursive: true, force: true });
+        symlinkSync(elsewhere, tempDir, "dir");
+      },
+    });
+    expect(result).toEqual({ compressed: 0, bytesSaved: 0, kept: 0, unchanged: 0, failed: 1 });
+    expect(readFileSync(join(elsewhere, "keep.txt"), "utf8")).toBe("unrelated");
+    const entries = readdirSync(join(dir, "uploads"));
+    expect(entries).toContain(basename(meta.relativePath));
+    const tempEntry = entries.find((name) => name.startsWith(".shrink-"));
+    expect(tempEntry).toBeDefined();
+    expect(lstatSync(join(dir, "uploads", tempEntry!)).isSymbolicLink()).toBe(true);
+    expect(pendingCount()).toBe(1);
+    expect(db.getRecord("old")!.attachments[0]).toEqual(meta);
+  });
+
+  it("keeps an unrelated file that an interrupted note names and preserves the note", async () => {
     new CapturePictures(db);
     db.createRecord({ id: "note", type: "note", provenance: "user_direct", title: "Note", startAt: "2001-01-01T00:00:00Z" });
     const meta = db.addAttachment({ recordId: "note", name: "keep.png", mimeType: "image/png", bytes: Buffer.alloc(10, 1) });
-    db.sqlite.prepare("INSERT INTO picture_compaction_pending (output_path, temp_dir, run_id, created_at) VALUES (?, ?, ?, ?)")
-      .run(meta.relativePath, `uploads/.shrink-${randomUUID()}`, "interrupted-run", NOW.toISOString());
+    insertPending({ outputPath: meta.relativePath, tempDir: `uploads/.shrink-${randomUUID()}`, phase: "linked",
+      tempDev: "1", tempIno: "2", fileDev: "3", fileIno: "4", fileSize: 10 });
 
     expect(await shrink()).toEqual({ compressed: 0, bytesSaved: 0, kept: 0, unchanged: 0, failed: 0 });
     expect(existsSync(join(dir, meta.relativePath))).toBe(true);
+    expect(pendingCount()).toBe(1);
+  });
+
+  it("does not let a second connection clean up the temporary folder of a live run", async () => {
+    db.createRecord({ id: "old", ...OLD, title: "Old" });
+    const meta = attach("old");
+    const oldPath = join(dir, meta.relativePath);
+    let other: OneDb | undefined;
+    let second: Promise<PictureCompactionResult> | undefined;
+    const result = await shrink(7, {
+      onCall: (program, args) => {
+        if (second || program !== "/usr/bin/sips" || !args.includes("-z")) return;
+        other = new OneDb({ workspaceDir: dir });
+        second = new CapturePictures(other).shrink(0, { platform: "darwin", run: mac.run, now: NOW });
+      },
+    });
+    const secondResult = await second!;
+    other!.close();
+    expect(secondResult).toEqual({ compressed: 0, bytesSaved: 0, kept: 0, unchanged: 0, failed: 0, skipped: "busy" });
+    expect(result).toEqual({ compressed: 1, bytesSaved: 500, kept: 0, unchanged: 0, failed: 0 });
+    expect(existsSync(oldPath)).toBe(false);
+    expect(readdirSync(join(dir, "uploads"))).toEqual([basename(db.getRecord("old")!.attachments[0]!.relativePath)]);
     expect(pendingCount()).toBe(0);
+    // Once the live run has finished the lock is free again.
+    expect(await shrink()).toEqual({ compressed: 0, bytesSaved: 0, kept: 0, unchanged: 0, failed: 0 });
+  });
+
+  it("refuses to run while another process holds the compaction lock, and runs once that process ends", async () => {
+    db.createRecord({ id: "old", ...OLD, title: "Old" });
+    const meta = attach("old");
+    mkdirSync(join(dir, "locks"), { recursive: true });
+    const id = createHash("sha256").update("picture-compaction").digest("hex").slice(0, 16);
+    const lockFile = join(dir, "locks", `solum.db-${id}`);
+    const child = spawn(process.execPath, ["--no-warnings", "--input-type=module", "-e", `
+      import { DatabaseSync } from "node:sqlite";
+      const lock = new DatabaseSync(process.argv[1]);
+      lock.exec("PRAGMA busy_timeout = 0; BEGIN IMMEDIATE");
+      console.log("held");
+      setTimeout(() => {}, 60000);
+    `, lockFile], { stdio: ["ignore", "pipe", "inherit"] });
+    await new Promise<void>((resolve, reject) => {
+      child.stdout.once("data", () => resolve());
+      child.once("error", reject);
+    });
+    try {
+      expect(await shrink()).toEqual({ compressed: 0, bytesSaved: 0, kept: 0, unchanged: 0, failed: 0, skipped: "busy" });
+      expect(mac.calls).toEqual([]);
+      expect(existsSync(join(dir, meta.relativePath))).toBe(true);
+      expect(pendingCount()).toBe(0);
+    } finally {
+      child.kill();
+      await new Promise<void>((resolve) => child.once("exit", () => resolve()));
+    }
+    expect(await shrink()).toEqual({ compressed: 1, bytesSaved: 500, kept: 0, unchanged: 0, failed: 0 });
   });
 });

@@ -382,6 +382,7 @@ export class SchedulerEngine {
         skipped === "battery" && "Stopped, because the Mac is on battery power.",
         skipped === "power-unknown" && "Stopped, because it could not confirm that the Mac is on wall power.",
         skipped === "off" && "Stopped, because old capture pictures are now kept as they are.",
+        skipped === "busy" && "Skipped, because old capture pictures are already being made smaller by another run.",
         skipped === "unsupported" && "Did not make old capture pictures smaller on this computer.",
       ].filter(Boolean).join("\n"),
       metrics: { picturesShrunk: compressed, pictureBytesSaved: bytesSaved, ...(failed && { picturesFailed: failed }) },
