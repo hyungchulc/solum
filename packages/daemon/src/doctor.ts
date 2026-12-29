@@ -3,7 +3,7 @@ import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { checkSignIn, checkLocalEmbeddingInventory, DEFAULT_SOLUM_SETTINGS, detectAvailableModels, mergeSettings, readManifest, workspaceFilesystem, type SolumSettings, type MemorySystemKind, type WorkspaceFilesystem } from "@solum/core";
+import { probeDatabase, checkSignIn, checkLocalEmbeddingInventory, DEFAULT_SOLUM_SETTINGS, detectAvailableModels, mergeSettings, readManifest, workspaceFilesystem, type DatabaseIntegrityResult, type SolumSettings, type MemorySystemKind, type WorkspaceFilesystem } from "@solum/core";
 
 import type { DoctorCheck, DoctorMessage, DoctorReport } from "@solum/core";
 export type { DoctorCheck, DoctorReport } from "@solum/core";
@@ -41,8 +41,14 @@ async function database(workspace: string, checks: DoctorCheck[]): Promise<Confi
   try {
     if (!(await stat(dbPath)).isFile()) throw new Error("Not a file");
   } catch (error) {
-    if (missing(error)) { checks.push(row("database", "warn", "Database not initialized. Start Solum once to create it.")); return freshConfig(); }
-    checks.push(row("database", "fail", "Cannot access the database file. Check the workspace location and permissions.")); return null;
+    if (missing(error)) {
+      checks.push(row("database", "warn", "Database not initialized. Start Solum once to create it."));
+      checks.push(integrityCheck(probeDatabase(dbPath)));
+      return freshConfig();
+    }
+    checks.push(row("database", "fail", "Cannot access the database file. Check the workspace location and permissions."));
+    checks.push(integrityCheck(probeDatabase(dbPath)));
+    return null;
   }
   // OneDb's constructor repairs modes and initializes tables. A diagnostic must observe, not repair, those conditions.
   if (process.platform === "win32") checks.push(row("database.permissions", "warn", "POSIX file modes are unavailable. Check the database access controls manually."));
@@ -56,6 +62,7 @@ async function database(workspace: string, checks: DoctorCheck[]): Promise<Confi
         : row("database.permissions", "pass", "Database and existing SQLite sidecars have private file modes."));
     } catch { checks.push(row("database.permissions", "fail", "Could not verify database file modes. Check file permissions.")); }
   }
+  checks.push(integrityCheck(probeDatabase(dbPath, { busyTimeoutMs: 1500 })));
   let db: DatabaseSync | undefined;
   try {
     await access(dbPath, constants.R_OK | constants.W_OK);
@@ -84,6 +91,12 @@ async function database(workspace: string, checks: DoctorCheck[]): Promise<Confi
     return config;
   } catch { checks.push(row("database", "fail", "Database or diagnostic settings could not be read. Check permissions, locks and compatibility.")); return null; }
   finally { db?.close(); }
+}
+
+function integrityCheck(result: DatabaseIntegrityResult): DoctorCheck {
+  if (result.status === "pass") return row("database.integrity", "pass", "Database passed a quick integrity check.");
+  if (result.status === "fail") return row("database.integrity", "fail", "Database integrity check failed. Restore a verified backup or check the disk; the damaged file is kept.");
+  return row("database.integrity", "warn", "Database integrity check was skipped because the database is busy, read-only or unavailable.");
 }
 
 function filesystemCheck(filesystem: WorkspaceFilesystem): DoctorCheck {

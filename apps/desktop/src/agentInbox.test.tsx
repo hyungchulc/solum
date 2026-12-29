@@ -136,3 +136,21 @@ it('says that nobody comes in while the inbox is closed or every agent is switch
   render(<WorkspaceApi value={api as unknown as Api}><AgentInbox flag/></WorkspaceApi>)
   await screen.findByText('지금은 들어올 수 없음'); screen.getByText(/MCP 서버가 꺼져/); screen.getByText(/작업함이 닫혀 있어서/); screen.getByText(/커스텀 커넥터를 "solum-inbox"/)
 })
+
+it('registers a named custom agent only after explicit token creation and does not imply a check-in',async()=>{
+  const open = {...door,enabled:true,open:true,url:'https://fixture.invalid'}
+  await show({door:open})
+  await click('Connect another agent')
+  const form = within(screen.getByRole('form',{name:'Connect another agent'}))
+  expect((form.getByLabelText('App') as HTMLSelectElement).value).toBe('other')
+  expect(api.addInboxAgent).not.toHaveBeenCalled()
+  expect((form.getByRole('button',{name:'Create agent token'}) as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.change(form.getByLabelText('Name'),{target:{value:'My custom agent'}})
+  expect(api.addInboxAgent).not.toHaveBeenCalled()
+  api.addInboxAgent.mockResolvedValueOnce({door:open,agents:[agent({id:'custom',kind:'other',name:'My custom agent'})],id:'custom',token:TOKEN})
+  await click('Create agent token')
+  expect(api.addInboxAgent).toHaveBeenCalledExactlyOnceWith('other','My custom agent')
+  card('My custom agent').getByText('No check-in yet')
+  expect(api.changeInbox).not.toHaveBeenCalled()
+  expect(api.postInboxTask).not.toHaveBeenCalled()
+})

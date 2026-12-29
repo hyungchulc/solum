@@ -180,3 +180,29 @@ it("shows the app what has left, keeps the words only on demand, and lets nobody
   expect(offered.data.result.tools.length).toBeGreaterThan(5); expect(JSON.stringify(offered.data)).not.toMatch(/sent_requests|keepSentText/);
   expect((await call("DELETE", "/api/sent")).data).toEqual({ removed: 8 }); expect((await sent()).entries).toEqual([]);
 });
+
+it("ends a waiting chat when its tool question expires, without leaving it on the activity list", async () => {
+  installClaude();
+  const { id, tools: [send] } = await add();
+  await call("PATCH", `/api/mcp/servers/${id}`, { tool: "send", digest: send!.digest, mode: "ask" });
+  const expire: (() => void)[] = [];
+  const realTimeout = globalThis.setTimeout;
+  const spy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((handler: TimerHandler, delay?: number, ...args: unknown[]) => {
+    if (delay === 15 * 60_000 && typeof handler === "function") {
+      expire.push(() => handler(...args));
+      return { unref() { return this; } } as unknown as NodeJS.Timeout;
+    }
+    return realTimeout(handler, delay, ...args);
+  }) as typeof setTimeout);
+  try {
+    const { data: { waiting } } = await call("POST", "/api/chat", { message: "Tell Kim", modelId: "claude", tools: "claude", toolsGrant: (await grants()).chat });
+    expect((await call("GET", "/api/activity")).data).toMatchObject({ waiting: 1, items: [{ kind: "chat", status: "waiting" }] });
+    expect(expire).toHaveLength(1);
+    expire[0]!();
+    expect((await call("GET", "/api/activity")).data).toMatchObject({ running: 0, waiting: 0, items: [] });
+    expect((await call("GET", "/api/activity")).data.recent).toEqual(expect.arrayContaining([expect.objectContaining({ kind: "chat", status: "failed" })]));
+    expect((await call("POST", `/api/chat/calls/${waiting.id}`, { approved: true })).status).toBe(409);
+  } finally {
+    spy.mockRestore();
+  }
+});
