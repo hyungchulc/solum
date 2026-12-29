@@ -193,7 +193,8 @@ describe("connector accounts API (#521)", () => {
     const gmail = google.services.find((service: { serviceId: string }) => service.serviceId === "gmail");
     expect(gmail).toMatchObject({ serviceId: "gmail", name: "Gmail", state: "discovered", scopes: [], enabled: { read: false, write: false, send: false }, available: ["read"] });
     expect(gmail.capabilityScopes.read[0]).toMatchObject({ scope: READ_SCOPE, sensitivity: "restricted" });
-    expect(google.services.find((service: { serviceId: string }) => service.serviceId === "calendar")).toMatchObject({ state: "discovered", available: [] });
+    expect(google.services.find((service: { serviceId: string }) => service.serviceId === "calendar")).toMatchObject({ state: "discovered", available: ["read"] });
+    expect(google.services.find((service: { serviceId: string }) => service.serviceId === "drive")).toMatchObject({ state: "discovered", available: [] });
     const slack = connectors.find((connector: { id: string }) => connector.id === "slack");
     expect(slack).toMatchObject({ status: "planned", services: [] });
     expect(slack.client).toBeUndefined();
@@ -318,7 +319,11 @@ describe("connector accounts API (#521)", () => {
     for (const body of [{}, { capability: "delete", enabled: true }, { capability: "read" }, { capability: "read", enabled: "yes" }, { capability: "write", enabled: true }]) {
       expect((await call("POST", "/api/connectors/google/services/gmail/capabilities", body)).status, JSON.stringify(body)).toBe(400);
     }
-    expect((await call("POST", "/api/connectors/google/services/calendar/capabilities", { capability: "read", enabled: true })).status).toBe(400);
+    // Calendar read is built now, so turning it on before it is connected is 409; Drive read is not built and is 400.
+    const calendarNotConnected = await call("POST", "/api/connectors/google/services/calendar/capabilities", { capability: "read", enabled: true });
+    expect(calendarNotConnected.status).toBe(409);
+    expect(calendarNotConnected.data.error).toContain("Connect Google Calendar first");
+    expect((await call("POST", "/api/connectors/google/services/drive/capabilities", { capability: "read", enabled: true })).status).toBe(400);
 
     await ok("PUT", "/api/connectors/google/client", { clientId: CLIENT_ID, clientSecret: CLIENT_SECRET });
     const started = await ok("POST", "/api/connectors/google/connect", { serviceId: "gmail" });

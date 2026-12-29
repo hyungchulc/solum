@@ -3,7 +3,8 @@
 Part of [#521](https://github.com/hyungchulc/solum/issues/521), slice 1 of
 [docs/research/connector-catalog.md](research/connector-catalog.md). This page describes what exists today in
 `packages/core/src/connectors/`: the connector registry, the state machine, the Google account (OAuth 2.0, PKCE,
-loopback redirect, your own OAuth client), **Gmail read-only** and **Google Contacts read-only**. There is no screen
+loopback redirect, your own OAuth client), **Gmail read-only**, **Google Contacts read-only** and **Google Calendar
+read-only**. There is no screen
 yet: the Connections card, the daemon route and EN/KO/JA strings come in a following slice, so nothing user-visible
 has changed.
 
@@ -20,7 +21,8 @@ own scopes with what they allow and whether the provider marks them restricted o
 only when it is also in the service's `available` list — a scope that is listed but not built is refused, never shown
 as connected. A scope marked `advanced` is left out unless the user turns it on (Drive starts with `drive.file`; its
 `drive.readonly` is the advanced choice). Contacts asks only for `contacts.readonly` by default; its other-contacts
-and Workspace directory scopes are the advanced choice.
+and Workspace directory scopes are the advanced choice. Calendar asks only for `calendar.events.readonly` and
+`calendar.calendarlist.readonly`; the write scope `calendar.events` is listed and refused.
 
 ### Google Workspace services and their scopes
 
@@ -30,7 +32,7 @@ own; a new consent asks Google only for the scopes not granted yet (`include_gra
 | Service | Read | Write / send | In this build |
 | --- | --- | --- | --- |
 | Gmail | `gmail.readonly` (restricted) | `gmail.compose` (restricted), `gmail.send` (sensitive) | **read** |
-| Calendar | `calendar.events.readonly`, `calendar.calendarlist.readonly` | `calendar.events` | — (#143) |
+| Calendar | `calendar.events.readonly`, `calendar.calendarlist.readonly` | `calendar.events` | **read** (#143 is two-way sync) |
 | Drive | `drive.file` (non-sensitive); `drive.readonly` and `drive.metadata.readonly` advanced | `drive.file` | — |
 | Docs | `documents.readonly` | `documents` | — |
 | Sheets | `spreadsheets.readonly` | `spreadsheets` | — |
@@ -61,7 +63,8 @@ these tables.
 
 The user brings their own Google OAuth client; Solum ships no client ID and no secret.
 
-1. In Google Cloud, make a project of your own and enable the Gmail API.
+1. In Google Cloud, make a project of your own and enable the API of each service you want: the Gmail API, the
+   People API (Contacts), the Google Calendar API.
 2. On the OAuth consent screen, use Google's **Personal mode** for your own account (Google's docs say it needs no app
    verification for that account), or an External consent screen with your own account as a test user.
 3. Under credentials, create an OAuth client ID of the kind **Desktop app**, and copy the Client ID and Client secret.
@@ -159,6 +162,38 @@ off, and the write scope `contacts` is not asked for and is refused by the regis
   `needs_reauth` (the account stays as it was); a 401 buys one new token and retries once, and a second 401 ends the
   sign-in.
 
+## Google Calendar read-only (slice 3b)
+
+`CalendarReader` (`calendar.ts`) reads only while Calendar is `authenticated`, `connected` or `error` **and** the read
+switch is on; otherwise it refuses with a sign-in error before any call to the Google Calendar API v3
+(`www.googleapis.com/calendar/v3`). It asks for the two least-privilege read scopes `calendar.events.readonly` and
+`calendar.calendarlist.readonly` only; the write scope `calendar.events` is not asked for and is refused by the
+registry and the grant store. This is the connectors layer of #521; two-way calendar sync with One DB records stays
+in #143 (`src/calendar/`, ICS and CalDAV) and is untouched.
+
+- **`listCalendars({ maxResults, pageToken })`** — `calendarList.list` of `users/me`, 1 to 100 calendars per page
+  (default 25); id, title (`summaryOverride` or `summary`), description, time zone, primary flag, access role and
+  hidden flag; the page token is passed on.
+- **`listEvents(calendarId, { timeMin, timeMax, maxResults, pageToken })`** — `events.list` of one calendar, 1 to 100
+  events per page (default 25); `timeMin` and `timeMax` must be RFC 3339 timestamps and `timeMax` later than `timeMin`;
+  repeat rules are expanded (`singleEvents=true`, `orderBy=startTime`) and the page token, the calendar's time zone and
+  `nextPageToken` are passed on. A calendar id is `primary`, an e-mail-like id or a holiday id; it is validated and
+  URL-encoded.
+- **`getEvent(calendarId, eventId, { maxDescriptionChars, maxAttendees })`** — `events.get` of one event, with its
+  description bounded to 500 characters by default (up to 2,000; `descriptionTruncated` / `descriptionLength` say when
+  it was cut) and at most 20 attendees by default (up to 50; `attendeesTotal` / `attendeesTruncated` say when more
+  were listed).
+- **Bounded always.** Event ids and page tokens are validated, text fields are cut to their limits, and one answer is
+  read up to 4 MB. An event is something to tell the user about, never a bulk export to a model.
+- **Everything is data.** Every result carries the provenance `calendar`, which the execution gate treats as
+  untrusted: an event title, description or attendee can never authorize a send or any other action, whatever it says.
+- **Not built:** creating, changing or deleting events, quick-add, free/busy (`calendar.freebusy`), `syncToken`
+  polling, push channels and two-way sync (#143). `calendar.events` (write) is refused in this build.
+- **Errors** follow Gmail's: a 429 (or a rate 403) throws `CalendarError` with `waitMs`; a 5xx or 400 marks Calendar
+  `error` (the next success clears it); a 404 leaves the service alone; a 403 for a missing scope marks only Calendar
+  `needs_reauth` (the account stays as it was); a 401 buys one new token and retries once, and a second 401 ends the
+  sign-in.
+
 ## Shared-connection broker (core, slice 2)
 
 Slice 2 of [docs/research/connector-catalog.md](research/connector-catalog.md), pure core only: provider tokens stay in
@@ -170,7 +205,7 @@ are later.
   `connection_grants` table of One DB: the capabilities, the approved provider scopes, the expiry, whether it is
   switched on, whether it was revoked, and the workspace generation it was given in. A grant never holds a token, a
   provider message or the agent's reason text. `grant` accepts only capabilities this build has (`Gmail read`,
-  `Contacts read`; `gmail.send`, `gmail.compose` and `contacts` write are refused), replaces an earlier grant of the same agent and service, and binds the row to
+  `Contacts read`, `Calendar read`; `gmail.send`, `gmail.compose`, `contacts` write and `calendar.events` write are refused), replaces an earlier grant of the same agent and service, and binds the row to
   `workspaceKey`. `enable` / `disable` / `revoke` / `revokeAgent` / `revokeAll` change one grant or every grant at once;
   a revoked, expired or other-workspace grant cannot be switched back on. `connection_grants` is in `NOT_SYNCED` and
   `LEFT_TABLES` (a yes counts only where it was given), and `clearRestoredConnectionGrants` deletes every row on a
@@ -202,6 +237,10 @@ are later.
   actions (`search`, `list`, `readContact`) and nothing else. Writing is refused here and in the grant store and broker;
   every result keeps provenance `contacts`. Input is validated and unknown fields are refused before Contacts is called.
   The daemon's broker registers it next to the Gmail adapter.
+- **Calendar adapter (`calendarAdapter.ts`)** — `CalendarReadOnlyAdapter` wraps `CalendarReader` with exactly the three read
+  actions (`listCalendars`, `listEvents`, `getEvent`) and nothing else. Writing is refused here and in the grant store and
+  broker; every result keeps provenance `calendar`. Input is validated and unknown fields are refused before Calendar is
+  called. The daemon's broker registers it next to the Gmail and Contacts adapters.
 - **Audit (`brokerAudit.ts`)** — `buildConnectionAuditEntry` builds a closed record of only the agent
   (`actor: agent:<id>`), connector and service (`subject: connector:<connector>/<service>`), action (`target`) and
   verdict (`allow` / `deny` / `ask`). `ConnectionAudit` writes it to the #188 permission audit log
@@ -214,8 +253,8 @@ are later.
 Slice 2b of [docs/research/connector-catalog.md](research/connector-catalog.md), the daemon end of the broker: the
 user's own routes on the app port, and the three tools a cloud agent calls on the agent inbox port. No screen and no
 i18n string yet. The broker is built on first use for each workspace database: `openGoogleConnection(db)` +
-`GmailReadOnlyAdapter` over `GmailReader` and `ContactsReadOnlyAdapter` over `ContactsReader`, with `ConnectionGrants`
-and `ConnectionAudit` on the same One DB.
+`GmailReadOnlyAdapter` over `GmailReader`, `ContactsReadOnlyAdapter` over `ContactsReader` and `CalendarReadOnlyAdapter`
+over `CalendarReader`, with `ConnectionGrants` and `ConnectionAudit` on the same One DB.
 
 - **The user's routes** (`packages/daemon/src/connectionGrants.ts`, the app's own port):
   - `GET /api/connection-grants` — every grant in whatever state it is, newest first: agent, connector and service names,
@@ -245,7 +284,7 @@ and `ConnectionAudit` on the same One DB.
     a refusal carries the broker's denial code. Fields the adapter refuses (an unknown field, `maxResults` out of
     range) are JSON-RPC invalid params (`-32602`); a provider refusal (Gmail 429, outage, sign-in lost) answers
     `{ allowed: false, decision: "error", denial: "provider_error", reason }` — the grant stood, the call did not.
-    Results keep the provenance `mail`.
+    Results keep the adapter's provenance: `mail` for Gmail, `contacts` for Contacts, `calendar` for Calendar.
   - `openGoogleConnection(db, options)` in core (`connectors/google.ts`) builds the workspace's `GoogleConnection`
     with its client and tokens in `Credentials` under `credentials-connectors`.
   - `POST /api/inbox/agents/:id/revoke` and `DELETE /api/inbox/agents/:id` revoke the inbox token (and cancel its open
@@ -296,8 +335,8 @@ sign-in started through the routes is the connection `GmailReader` reads with. N
 
 ## Tests
 
-`packages/core/src/connectors/` has a fake Google server (`google.testServer.ts`: OAuth token, revoke, userinfo and
-Gmail endpoints on `127.0.0.1`) and tests for the catalog, the state machine, the store, the sign-in (PKCE, loopback
+`packages/core/src/connectors/` has a fake Google server (`google.testServer.ts`: OAuth token, revoke, userinfo,
+Gmail, People and Calendar endpoints on `127.0.0.1`) and tests for the catalog, the state machine, the store, the sign-in (PKCE, loopback
 redirect, state check, decline, incremental scopes, already-granted), renewal, disconnect, restore clearing, Gmail
 search and thread reading, bounds and every error path. The broker slice adds `connectionGrants.test.ts` (7 tests:
 grant creation and least-privilege scopes, refusals for unbuilt capabilities and bad input, replacement and agent
@@ -318,7 +357,13 @@ consent, search/list/readContact parsing and bounds, the bounded note, `contacts
 gate, bad inputs refused before any call, and the 429/5xx/404/403/401 paths) and `contactsAdapter.test.ts` (6 tests:
 the adapter's read-only actions and input checks, the broker's fail-closed decisions for Contacts, contacts writes
 refused by the grant store and broker, Contacts reads through the broker with provenance `contacts` and masked
-accounts, and audit rows with no name, address, phone, note or token).
+accounts, and audit rows with no name, address, phone, note or token). Slice 3b adds `calendar.test.ts` (16 tests: the
+least-privilege `calendar.events.readonly` + `calendar.calendarlist.readonly` consent, listCalendars/listEvents/getEvent
+parsing and bounds, the bounded description and attendees, `calendar` provenance refused by the execution gate, bad
+inputs refused before any call, and the 429/5xx/404/403/401 paths) and `calendarAdapter.test.ts` (6 tests: the
+adapter's read-only actions and input checks, the broker's fail-closed decisions for Calendar, calendar writes refused
+by the grant store and broker, Calendar reads through the broker with provenance `calendar` and masked accounts, and
+audit rows with no title, description, attendee, location or token).
 
 **Not verified:** no real Google account, client or Gmail API was used for this slice. Everything was tested against
 the fake server only; the real-account check on the owner's machine is still to be done and recorded.
@@ -334,4 +379,5 @@ the fake server only; the real-account check on the owner's machine is still to 
   outbound receipt of #501. Slice 2b has the daemon routes and the `connections_list` / `connections_request` /
   `connections_call` tools over the agent inbox port (HTTP and MCP).
 - Slice 3, the rest of the Google Workspace read surface (Drive with the picker, Docs, Sheets, Slides) and any write
-  or send. Contacts read is done in slice 3a; Contacts writes, other contacts and the Workspace directory are not.
+  or send. Contacts read is done in slice 3a and Google Calendar read in slice 3b; Contacts writes, other contacts, the
+  Workspace directory, Calendar writes and Calendar two-way sync (#143) are not.
