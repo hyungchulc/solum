@@ -3,21 +3,24 @@ Solum Proprietary License
 Copyright (c) 2026 Hyungchul Choi. All rights reserved.
 
 Solum is proprietary software. It is not open source. This license covers the
-Solum application as distributed by the copyright holder (the "App").
+Solum application as distributed by the copyright holder and its source code
+(together, the "App").
 
 1. Personal use. Individuals may install and use the App free of charge for
-   their own personal, non-commercial purposes.
+   their own personal, non-commercial purposes. Individuals may also view the
+   source code and build it for their own personal, non-commercial use, subject
+   to the restrictions in Section 3.
 
 2. Companies and organizations. Any use by or on behalf of a company or other
    organization, including use by an employee or contractor for work, requires
    a separate written license from the copyright holder. To request one,
    contact the copyright holder on GitHub: @hyungchulc
-   (https://github.com/hyungchulc).
+   (https://github.com/hyungchulc) or by email: hyungchulc@gmail.com.
 
 3. Restrictions. Except with the copyright holder's prior written permission,
    you may not:
-   - copy or redistribute the App, other than installing it for your own
-     permitted use;
+   - copy or redistribute the App, other than cloning and building the source
+     code and installing the App for your own permitted use;
    - modify, adapt, or create derivative works of the App;
    - reverse engineer, decompile, or disassemble the App, except where the law
      does not allow this restriction;
