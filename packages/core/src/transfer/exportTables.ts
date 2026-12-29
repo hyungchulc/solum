@@ -88,6 +88,8 @@ export const EXPORTED: Record<string, Kept> = {
   conversations: { file: "chats", plain: "id title model created_at updated_at imported_from imported_id", flags: "pinned on_device forest" },
   // `forest` only says which forest has a message already, by a number that means nothing outside.
   conversation_turns: { file: "chat-messages", plain: "id conversation_id message reply model_used created_at", json: "routing context files rules web tools", flags: "on_device imported", not: "forest" },
+  // Messages the user sent while the service of a model could not be reached, waiting or held. The consent and the claim stay.
+  chat_queue: { file: "chat-queue", plain: "id conversation_id message model chosen state reason created_at", json: "files reach", flags: "web", not: "consent claim" },
   // The other columns are for the window that records, and one of them lets it go on.
   recordings: { file: "recording-now", plain: "record_id bytes started_at", not: "lane lease attachment_id heard_at" },
   harness_versions: { file: "rules", plain: "id scope text saved_at" },
@@ -122,6 +124,11 @@ export const EXPORTED: Record<string, Kept> = {
   answer_feedback: { file: "answer-feedback", plain: "id conversation_id turn_id rating reason model task created_at updated_at", json: "rules", not: "answer_revision" },
   // Servers that the user installed for every CLI at once. `spec` holds the names of secrets, never a value of one.
   extensions: { file: "extensions", plain: "id kind name title source added_at", json: "spec", flags: "leaving" },
+  // The files of a skill that Solum installed, with their content as Base64.
+  skill_files: {
+    file: "skill-files", plain: "extension_id path", flags: "executable",
+    as: { content: ["contentBase64", (value) => Buffer.from(value as Uint8Array).toString("base64")] },
+  },
   // The inbox for agents in the cloud: the agents (never the hash of a token), the tasks the user left and what came back.
   inbox_agents: { file: "inbox-agents", plain: "id kind name created_at token_made_at token_ended last_seen_at last_route", not: "token_hash" },
   inbox_tasks: { file: "inbox-tasks", plain: "number id agent_id text created_at state reason finished_at claims claim_id lease_until", not: "post_key" },
@@ -152,6 +159,8 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "extension_places",
   // What each program last reported about its limits; it comes again with the next answer.
   "model_limits",
+  // Where the overwrite of deleted rows stands, with the generation of the last mark: bookkeeping of the database itself.
+  "scrub_state",
 ]);
 
 /** FTS5 and AUTOINCREMENT have tables of their own. */

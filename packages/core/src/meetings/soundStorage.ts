@@ -59,6 +59,8 @@ export function removeOldSound(db: OneDb, days: number, now = new Date(), curren
       if (!files.length) return true;
       result.bytes += files.reduce((sum, { size_bytes }) => sum + (size_bytes as number), 0);
       result.removed++;
+      // The sound leaves the database here; the scrub mark goes in with the same transaction.
+      db.markScrubNeeded();
       db.updateRecord(id, { properties: { ...record.properties, soundRemovedAt: now.toISOString() } });
       return true;
     });
@@ -67,5 +69,8 @@ export function removeOldSound(db: OneDb, days: number, now = new Date(), curren
       break;
     }
   }
-  return { ...result, filesLeft: db.removeDeletedFiles() };
+  const filesLeft = db.removeDeletedFiles({ scrub: false });
+  // Also retry a scrub mark that an earlier run left pending when this run removed nothing.
+  db.flushScrub();
+  return { ...result, filesLeft };
 }

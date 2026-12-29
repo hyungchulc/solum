@@ -180,32 +180,25 @@ export class CaptureStorage {
           result.textBytes += row.bytes as number;
           result.memoryPages += row.in_memory as number;
         }
+        // Marked in the same transaction as the deletes, so a crash right after the commit still scrubs.
+        if (batch.rows.length) this.db.markScrubNeeded();
         return batch.more;
       });
       if (!more) break;
       // Everything else goes on between the batches.
       await setImmediate();
     }
-    return { ...result, filesLeft: this.db.removeDeletedFiles(), freedBytes: result.captures ? this.shrink() : 0 };
+    const filesLeft = this.db.removeDeletedFiles({ scrub: false });
+    // One scrub per cleanup: it clears the old WAL frames, rebuilds the search index and compacts the file; when the
+    // database is busy it stays marked for the next time. It also retries a mark that an earlier cleanup left pending,
+    // even when this one found no capture to remove.
+    const scrub = this.db.flushScrub();
+    return { ...result, filesLeft, freedBytes: scrub.freedBytes ?? 0 };
   }
 
   private limit(days: number, now: Date) {
     // Zero would mean everything up to this moment, and stands for "never" in the settings.
     if (!Number.isInteger(days) || days < 1) throw new TypeError("The number of days must be a whole number of at least 1.");
     return now.getTime() - days * DAY_MS;
-  }
-
-  /** Gives the space of removed records back to the disk. SQLite keeps it for later otherwise, with the old text still in it. */
-  private shrink(): number {
-    const { sqlite } = this.db;
-    const pages = (name: string) => Object.values(sqlite.prepare(`PRAGMA ${name}`).get()!)[0] as number;
-    const before = pages("page_count");
-    try {
-      sqlite.exec("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);");
-    } catch (error) {
-      // Another process is using the database. The next cleanup does it then.
-      if (!/locked|busy/i.test((error as Error).message)) throw error;
-    }
-    return Math.max(0, before - pages("page_count")) * pages("page_size");
   }
 }

@@ -314,6 +314,22 @@ export function removeSecrets(text: string): { text: string; removed: number } {
   return { text, removed };
 }
 
+/**
+ * Where `removeSecrets` finds a secret in the text as it came, merged the same way it replaces them: one secret that two
+ * matchers see is one span. Nothing is changed here, so a caller can put another placeholder in its place (#292).
+ */
+export function secretSpans(text: string): { start: number; end: number }[] {
+  const spans = MATCHERS.flatMap((matcher) => matcher(text)).sort((a, b) => a.start - b.start || b.end - a.end);
+  const merged: { start: number; end: number }[] = [];
+  for (let i = 0; i < spans.length;) {
+    const start = spans[i]!.start;
+    let end = spans[i]!.end;
+    for (i++; i < spans.length && spans[i]!.start < end; i++) end = Math.max(end, spans[i]!.end);
+    merged.push({ start, end });
+  }
+  return merged;
+}
+
 export const scrubSecrets = (text: string): string => removeSecrets(text).text;
 
 /** The address of a capture, or nothing when it carries a secret, since a link without it would no longer work. */

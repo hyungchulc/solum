@@ -9,3 +9,7 @@ build/
 apps/desktop/src-tauri/target/
 *.log
 .DS_Store
+apps/desktop/src-tauri/.staged-resources/
+apps/desktop/src-tauri/tauri.local-bundle.generated.json
+apps/desktop/src-tauri/.solum-local-stage-*
+apps/desktop/src-tauri/.solum-local-build.lock/

@@ -31,11 +31,14 @@ import type { McpSignIn } from '../../../packages/core/src/adapters/mcpAccounts'
 import type { McpGrants, McpServerInfo, McpToolMode, NewMcpServer } from '../../../packages/core/src/adapters/mcpServers'
 import type { SentEntry, SentFilter } from '../../../packages/core/src/models/sentLog'
 import type { ExtensionChoices, ExtensionPreview, ExtensionRequest as CoreExtensionRequest, ExtensionResult, ExtensionsState, ExtensionTarget, NewExtension, ShownDraft } from '../../../packages/core/src/extensions/extensions'
+import type { SkillPreview, SkillRequest, SkillResult, SkillsState } from '../../../packages/core/src/extensions/skills'
+import type { SkillFinds, SkillSource } from '../../../packages/core/src/extensions/skillSources'
 import type { InboxAgent, InboxDoor, InboxKind, InboxTask } from '../../../packages/core/src/adapters/agentInbox'
 import type { TunnelCheck } from '../../../packages/core/src/adapters/tunnels'
 import type { ForestAgent, ForestAgentInfo, ForestAnswers, ForestPreview } from '../../../packages/core/src/memory/forestAgent'
 import type { ToolCall, ToolStep } from '../../../packages/core/src/models/chatTools'
 import type { Conversation, ConversationTurn } from '../../../packages/core/src/db/conversations'
+import type { QueuedMessage } from '../../../packages/core/src/models/chatQueue'
 import type { ChannelLogin } from '../../../packages/core/src/adapters/channelRuntime'
 import type { ChannelChat } from '../../../packages/core/src/adapters/channels'
 import type { DatabaseRights } from '../../../packages/core/src/db/oneDb'
@@ -60,7 +63,7 @@ import type { McpServerCheck } from '../../../packages/core/src/adapters/mcpClie
 import type { SolumText } from '../../../packages/core/src/texts'
 
 export type * from '../../../packages/core/src/types'
-export type { Conversation, ConversationTurn, McpServerInfo, NewMcpServer, SentEntry, SentFilter, ToolCall, ToolStep }
+export type { Conversation, ConversationTurn, McpServerInfo, NewMcpServer, QueuedMessage, SentEntry, SentFilter, ToolCall, ToolStep }
 export type { ForestAnswers, ForestPreview }
 export type { PipelineStep, PromptSettings, RunDetail, StepInfo, StepRun, StepState }
 /** The steps of a job, and what there is to know about each kind. */
@@ -77,6 +80,7 @@ export interface InboxState {
 }
 export type ForestReport = Awaited<ReturnType<ForestAgent['doctor']>>
 export type { ExtensionPreview, ExtensionResult, ExtensionsState, ExtensionTarget, ShownDraft }
+export type { SkillFinds, SkillPreview, SkillRequest, SkillResult, SkillSource, SkillsState }
 /** The command goes as one writes it. solumd takes it apart. */
 export type ExtensionRequest = Exclude<CoreExtensionRequest,{action:'install'}> | {action:'install'; server:Omit<NewExtension,'command'>&{command?:string}; targets:ExtensionTarget[]}
 /** `version` is null while the forest program is not installed. */
@@ -114,6 +118,8 @@ export interface Bootstrap {
   settings: SolumSettings
   budget: BudgetStatus
   databaseRights: DatabaseRights
+  /** Whether the workspace folder is on a local, synced or network filesystem (#242). Missing from older daemons. */
+  workspaceFilesystem?: {kind: 'local' | 'network' | 'synced' | 'unknown'; reason: string; warning?: string; override?: boolean}
   workspaceDir: string
   /** Goes back with every request. Another one after a restore, too. */
   workspaceKey: string
@@ -153,13 +159,16 @@ interface Reply {
   web?:ConversationTurn['web']
   tools?:ToolStep[]
   waiting?:undefined
+  queued?:undefined
   conversation:Conversation
   generatedDashboard?:LiveDashboardSpec
   evaluatedDashboard?:EvaluatedDashboard | null
 }
 
 /** Nothing is answered yet, because the user has to decide about a call of a tool. */
-interface Waiting { waiting:ToolCall; tools:ToolStep[] }
+interface Waiting { waiting:ToolCall; tools:ToolStep[]; queued?:undefined }
+/** The service was not reached, and the message waits, as the user has chosen in Settings. */
+interface Queued { queued:QueuedMessage; conversation:Conversation; waiting?:undefined }
 interface TurnReply { help:TurnAnswer; waiting?:undefined }
 
 /** Newest first. `truncated` when there are more than were asked for. */
@@ -302,7 +311,7 @@ export const api = {
   /** Without a model, solumd uses the default of the workspace as it is at that moment. */
   /** Without a conversation, solumd starts one. Otherwise its earlier messages go along. */
   chat: (message:string,modelId:string|undefined,attachmentIds:string[],onDevice=false,conversationId?:string,/** The models that may search the web for it, and use the tools of the user. */ web?:string,tools?:string,/** The tools that were on when the user said so. */ toolsGrant?:string) =>
-    post<Reply|Waiting>('chat',{message,modelId,attachmentIds,onDevice,conversationId,web,tools,toolsGrant}),
+    post<Reply|Waiting|Queued>('chat',{message,modelId,attachmentIds,onDevice,conversationId,web,tools,toolsGrant}),
   decideCall: (call:string,approved:boolean) => post<Reply|Waiting>('chat/calls/'+id(call),{approved}),
   decideTurnCall: (call:string,approved:boolean,signal?:AbortSignal) => request<TurnReply|Waiting>('chat/calls/'+id(call),'POST',{approved},signal),
   dropCall: (call:string) => request<{dropped:boolean}>('chat/calls/'+id(call),'DELETE'),
@@ -315,6 +324,16 @@ export const api = {
   applyExtension: (wanted:ExtensionRequest,digest:string,values:Record<string,string>) => request<{results:ExtensionResult[]; state:ExtensionsState}>('extensions/apply','POST',{request:wanted,digest,values},undefined,ASKED),
   takeServer: (cli:string,name:string,as:string) => request<{id:string; state:ExtensionsState}>('extensions/take','POST',{cli,name,as},undefined,ASKED),
   releaseExtension: (key:string,target:ExtensionTarget) => request<{state:ExtensionsState}>('extensions/'+id(key)+'/places/'+target,'DELETE'),
+  skills: () => request<{state:SkillsState}>('skills'),
+  findSkills: (text:string,signal?:AbortSignal) => request<{found:SkillFinds}>('skills/find','POST',{text},signal,ASKED),
+  /** Fetches one, for a preview. The answer stands for exactly what was fetched. */
+  lookAtSkill: (source:SkillSource) => request<{skill:string}>('skills/look','POST',{source},undefined,ASKED),
+  previewSkill: (wanted:SkillRequest) => request<{preview:SkillPreview}>('skills/preview','POST',{request:wanted},undefined,ASKED),
+  applySkill: (wanted:SkillRequest,digest:string) => request<{results:SkillResult[]; state:SkillsState}>('skills/apply','POST',{request:wanted,digest},undefined,ASKED),
+  /** `null` when there is nothing newer. */
+  checkSkill: (key:string) => request<{skill:string|null}>('skills/'+id(key)+'/check','POST',{},undefined,ASKED),
+  takeSkill: (path:string) => request<{state:SkillsState}>('skills/take','POST',{path},undefined,ASKED),
+  releaseSkill: (key:string,folder:SkillsState['folders'][number]['id']) => request<{state:SkillsState}>('skills/'+id(key)+'/places/'+folder,'DELETE'),
   mcpServers: () => request<{servers:McpServerInfo[]; grants:McpGrants}>('mcp/servers'),
   addMcpServer: (server:NewMcpServer) => request<{server:McpServerInfo}>('mcp/servers','POST',server,undefined,ASKED),
   refreshMcpServer: (key:string) => request<{server:McpServerInfo}>('mcp/servers/'+id(key)+'/refresh','POST',{},undefined,ASKED),
@@ -341,7 +360,13 @@ export const api = {
   cancelInboxTask: (task:string) => post<InboxState&{cancelled:boolean}>('inbox/tasks/'+id(task)+'/cancel'),
   deleteInboxTask: (task:string) => request<InboxState>('inbox/tasks/'+id(task),'DELETE'),
   conversations: (q:string,signal?:AbortSignal) => request<{conversations:Conversation[]}>('conversations?q='+id(q),'GET',undefined,signal),
-  conversation: (key:string) => request<{conversation:Conversation; turns:ConversationTurn[]}>('conversations/'+id(key)),
+  conversation: (key:string) => request<{conversation:Conversation; turns:ConversationTurn[]; /** What was not sent yet. */ queue?:QueuedMessage[]}>('conversations/'+id(key)),
+  /** Takes back a message that waits. `late` means that it may have arrived already. The chat is gone when it was all of it. */
+  takeBack: (queued:number) => request<{message:string; files:AttachmentMeta[]; late:boolean; conversation:Conversation|null}>('chat/queue/'+queued,'DELETE'),
+  /** Nothing of the chat that waits leaves this computer any more. */
+  holdChat: (key:string) => post<{queue:QueuedMessage[]}>('conversations/'+id(key)+'/hold'),
+  /** Tells solumd that this window sees a connection again. */
+  cameOnline: () => post('online'),
   updateConversation: (key:string,patch:{title?:string; pinned?:boolean; forest?:boolean}) => request<{conversation:Conversation}>('conversations/'+id(key),'PATCH',patch),
   deleteConversation: (key:string) => request<{deleted:boolean}>('conversations/'+id(key),'DELETE'),
   upload: (file:Pick<AttachmentMeta,'kind'|'mimeType'|'name'> & {contentBase64:string}, recordId?:string) =>

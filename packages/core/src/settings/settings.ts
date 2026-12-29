@@ -25,6 +25,8 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     providerPriority: ["codex", "claude", "grok", "agy", "cursor-agent", "ollama"],
     taskOverrides: { chat: "", coding: "", analysis: "", quick_lookup: "", local_private: "" },
     monthlyBudgetUsd: 0, autoFallbackOnRateLimit: true, tokenLimits: {}, limitWarnings: true, limitWarningPct: 80,
+    // Nothing goes to another model or out at another time before the user says so.
+    whenOffline: "tell",
   },
   memory: {
     activeSystem: "memory-forest", autoIndexCaptures: true, defaultSearchLimit: 20, timelineWindowDays: 30,
@@ -75,6 +77,7 @@ const CHOICES: Record<string, readonly string[]> = {
   "memory.retrievalMode": ["hybrid", "keyword", "vector", "hierarchy"],
   "models.openaiAuthMode": ["codex-cli", "chatgpt-oauth"],
   "models.reasoningEffort": ["auto", "low", "medium", "high"],
+  "models.whenOffline": ["tell", "wait", "local"],
   "privacy.gateStrictness": ["strict", "standard"],
 };
 
@@ -282,13 +285,26 @@ export function moveOldSettings(db: OneDb): void {
   };
   db.transaction(() => {
     for (const [key, convert] of Object.entries(old)) {
-      const value = db.getSetting(key);
-      if (value === null) continue;
+      // Explicit canonical choices always win, including false and empty arrays. Old aliases fill only absent fields.
+      if (!db.sqlite.prepare("SELECT 1 FROM settings WHERE key = ?").get(key)) continue;
+      let checked: SettingsPatch | undefined;
       try {
-        store(db, convert(value as never));
-      } catch (error) {
-        console.error(`Kept the default, because the old setting ${key} is damaged: ${(error as Error).message}`);
+        const value = db.getSetting(key);
+        if (value !== null) {
+          const patch = convert(value as never);
+          const missing = Object.fromEntries(Object.entries(patch).map(([section, fields]) => [section, Object.fromEntries(
+            Object.entries(fields).filter(([field]) => !db.sqlite.prepare("SELECT 1 FROM settings WHERE key = ?").get(`${section}.${field}`)),
+          )]));
+          // Validate the complete subset before writing any field of one legacy alias.
+          checked = validateSettingsPatch(missing);
+        }
+      } catch {
+        // A malformed alias is not a new choice. Preserve its raw row for diagnosis and leave existing values alone.
+        console.error(`Kept the default or current setting, because the old setting ${key} is damaged.`);
+        continue;
       }
+      // Write outside validation catch: a failed database write rolls back the whole migration transaction.
+      if (checked) store(db, checked);
       db.sqlite.prepare("DELETE FROM settings WHERE key = ?").run(key);
     }
   });

@@ -29,6 +29,28 @@ CREATE TABLE IF NOT EXISTS conversation_turns (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_conversation_turns ON conversation_turns(conversation_id, id);
+-- Messages that wait for a connection. See ChatQueue.
+CREATE TABLE IF NOT EXISTS chat_queue (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+  message TEXT NOT NULL,
+  -- What the user picked, if anything, and who that was then.
+  model TEXT,
+  chosen TEXT NOT NULL,
+  web INTEGER NOT NULL,
+  files TEXT NOT NULL,
+  -- Stands for the user's choice to wait, as it was made for this workspace.
+  consent TEXT NOT NULL,
+  -- Who would have got it when it was written, and within which limits. See Reach.
+  reach TEXT NOT NULL,
+  -- "waiting", "sending" or "held". Nothing takes a held one up again but the user.
+  state TEXT NOT NULL,
+  -- Of the one attempt that is under way.
+  claim TEXT,
+  reason TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_chat_queue ON chat_queue(conversation_id, id);
 `;
 
 const TITLE_LENGTH = 80;
@@ -48,6 +70,8 @@ export interface Conversation {
   onDevice: boolean;
   /** The user wants it in the forest that Solum is an agent of. Only for one that takes the chats that are asked for. */
   forest?: boolean;
+  /** Something in it was not sent yet. */
+  unsent?: true;
   /** It began in another app. */
   importedFrom?: ChatOrigin;
   createdAt: string;
@@ -104,10 +128,11 @@ export class Conversations {
   list(query = ""): Conversation[] {
     const words = query.trim().split(/\s+/).filter(Boolean).map((word) => `%${word.replace(/[\\%_]/g, "\\$&")}%`);
     const holds = words.map(() => `(title LIKE ? ESCAPE '\\' OR EXISTS (
-      SELECT 1 FROM conversation_turns WHERE conversation_id = conversations.id AND (message LIKE ? ESCAPE '\\' OR reply LIKE ? ESCAPE '\\')))`);
-    return this.db.sqlite.prepare(`SELECT * FROM conversations ${holds.length ? "WHERE " + holds.join(" AND ") : ""}
+      SELECT 1 FROM conversation_turns WHERE conversation_id = conversations.id AND (message LIKE ? ESCAPE '\\' OR reply LIKE ? ESCAPE '\\'))
+      OR EXISTS (SELECT 1 FROM chat_queue WHERE conversation_id = conversations.id AND message LIKE ? ESCAPE '\\'))`);
+    return this.db.sqlite.prepare(`SELECT *, EXISTS (SELECT 1 FROM chat_queue WHERE conversation_id = conversations.id) AS unsent FROM conversations ${holds.length ? "WHERE " + holds.join(" AND ") : ""}
       ORDER BY pinned DESC, updated_at DESC, rowid DESC LIMIT ${LIST_LIMIT}`)
-      .all(...words.flatMap((word) => [word, word, word])).map(toConversation);
+      .all(...words.flatMap((word) => [word, word, word, word])).map(toConversation);
   }
 
   get(id: string): Conversation | null {
@@ -177,18 +202,31 @@ export class Conversations {
       .flatMap((said): EarlierMessage[] => (imported ? said.text ? [{ ...said, imported }] : [] : [said])));
   }
 
-  /** Without an id, this starts a conversation. Null when the user deleted it while the model was answering. */
-  add(id: string | undefined, { modelId, ...turn }: NewTurn): Conversation | null {
+  /** Starts a conversation without an id, or notes what the user has chosen in one. The caller holds the transaction. Null when it is gone. */
+  touch(id: string | undefined, message: string, modelId: string | undefined, onDevice: boolean): string | null {
+    const at = this.now().toISOString(), conversation = id ?? randomUUID();
+    if (id === undefined) {
+      const [line = ""] = message.trim().split("\n");
+      this.db.sqlite.prepare("INSERT INTO conversations (id, title, model, on_device, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)")
+        .run(conversation, cut(line, TITLE_LENGTH), modelId ?? null, Number(onDevice), at, at);
+    } else if (!this.db.sqlite.prepare("UPDATE conversations SET model = ?, on_device = ?, updated_at = ? WHERE id = ?")
+      .run(modelId ?? null, Number(onDevice), at, id).changes) return null;
+    return conversation;
+  }
+
+  /**
+   * Without an id, this starts a conversation. Null when the user deleted it while the model was answering. `take` is for a message
+   * that has waited: it takes it out of the queue in the same step, or says that it is not there any more, and then nothing is kept.
+   */
+  add(id: string | undefined, { modelId, ...turn }: NewTurn, take?: () => boolean): Conversation | null {
     const at = this.now().toISOString();
     return this.db.transaction(() => {
+      if (take && !take()) return null;
       const onDevice = turn.onDevice ? 1 : 0;
-      const conversation = id ?? randomUUID();
-      if (id === undefined) {
-        const [line = ""] = turn.message.trim().split("\n");
-        this.db.sqlite.prepare("INSERT INTO conversations (id, title, model, on_device, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)")
-          .run(conversation, cut(line, TITLE_LENGTH), modelId ?? null, onDevice, at, at);
-      } else if (!this.db.sqlite.prepare("UPDATE conversations SET model = ?, on_device = ?, updated_at = ? WHERE id = ?")
-        .run(modelId ?? null, onDevice, at, id).changes) return null;
+      // What the user has chosen in the chat while a message waited stays.
+      const conversation = take ? this.db.sqlite.prepare("UPDATE conversations SET updated_at = ? WHERE id = ?").run(at, id!).changes ? id! : null
+        : this.touch(id, turn.message, modelId, turn.onDevice);
+      if (conversation === null) return null;
       this.db.sqlite.prepare(`INSERT INTO conversation_turns (conversation_id, message, reply, model_used, on_device, routing, context, files, created_at, rules, web, tools)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(conversation, turn.message, turn.reply, turn.modelUsed, onDevice,
         turn.routing ? JSON.stringify(turn.routing) : null, JSON.stringify(turn.context), JSON.stringify(turn.files), at,
@@ -208,14 +246,21 @@ export class Conversations {
   /** With the files that were attached in it, unless a record or another conversation has them too. */
   delete(id: string): boolean {
     const deleted = this.db.transaction(() => {
-      const files = this.turns(id).flatMap((turn) => turn.files.map((file) => file.id));
+      const files = [...this.turns(id), ...this.db.sqlite.prepare("SELECT files FROM chat_queue WHERE conversation_id = ?").all(id).map((row) => ({ files: JSON.parse(row.files as string) as ConversationTurn["files"] }))]
+        .flatMap((said) => said.files.map((file) => file.id));
       if (!this.db.sqlite.prepare("DELETE FROM conversations WHERE id = ?").run(id).changes) return false;
       const remove = this.db.sqlite.prepare(`DELETE FROM attachments WHERE id = ? AND record_id IS NULL AND NOT EXISTS (
-        SELECT 1 FROM conversation_turns, json_each(files) WHERE json_extract(value, '$.id') = attachments.id)`);
+        SELECT 1 FROM conversation_turns, json_each(files) WHERE json_extract(value, '$.id') = attachments.id) AND NOT EXISTS (
+        SELECT 1 FROM chat_queue, json_each(files) WHERE json_extract(value, '$.id') = attachments.id)`);
       for (const file of files) remove.run(file);
+      // The chat's text leaves the database here, so the scrub mark goes in with the same transaction.
+      this.db.markScrubNeeded();
       return true;
     });
-    if (deleted) this.db.removeDeletedFiles();
+    if (deleted) {
+      this.db.removeDeletedFiles({ scrub: false });
+      this.db.flushScrub();
+    }
     return deleted;
   }
 }
@@ -231,7 +276,7 @@ type Row = Record<string, unknown>;
 const toConversation = (row: Row): Conversation => ({
   id: row.id as string, title: row.title as string, pinned: row.pinned === 1,
   ...(row.model !== null && { modelId: row.model as string }),
-  onDevice: row.on_device === 1, ...(row.forest === 1 && { forest: true }), ...(row.imported_from !== null && { importedFrom: row.imported_from as ChatOrigin }), createdAt: row.created_at as string, updatedAt: row.updated_at as string,
+  onDevice: row.on_device === 1, ...(row.forest === 1 && { forest: true }), ...(row.unsent === 1 && { unsent: true }), ...(row.imported_from !== null && { importedFrom: row.imported_from as ChatOrigin }), createdAt: row.created_at as string, updatedAt: row.updated_at as string,
 });
 
 const toTurn = (row: Row): ConversationTurn => ({

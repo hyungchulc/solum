@@ -383,7 +383,9 @@ describe("what this list goes by", () => {
       // In the workspace, in folders that the user names, in connected memories, or in a temporary folder with a name of Solum.
       "packages/core/src/backup/backup.ts", "packages/core/src/backup/restore.ts", "packages/core/src/benchmarks/answerAdapter.ts", "packages/core/src/benchmarks/retrievalBenchmark.ts", "packages/core/src/db/oneDb.ts",
       // Writes the copies in the workspace, and a CLI's own settings file, only after a preview the user saw.
-      "packages/core/src/extensions/configFile.ts", "packages/core/src/meetings/recordings.ts",
+      "packages/core/src/extensions/configFile.ts",
+      // Writes the skill files into the skill folders of the CLIs, only after a preview the user saw.
+      "packages/core/src/extensions/skillFolders.ts", "packages/core/src/meetings/recordings.ts",
       "packages/core/src/memory/checkPlugin.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/memory/memoryForest.ts", "packages/core/src/memory/memoryHub.ts", "packages/core/src/models/providers.ts",
       // Writes the recovery log and safe mode file in the workspace.
       "packages/core/src/recovery/recovery.ts",
@@ -397,22 +399,24 @@ describe("what this list goes by", () => {
     expect(sources.flatMap((path) => [...read(path).matchAll(/\bmkdtemp(?:Sync)?\((.*)\);/g)].map((found) => found[1]))).toEqual(["answer-adapter", "retrieval-eval", "memory-check", "model"].map((name) => `join(tmpdir(), "solum-${name}-")`));
     // Nor in a way that the line above does not see.
     expect(sources.filter((path) => /import (?:\* as )?\w+ from "(?:node:)?fs|import\("(?:node:)?fs/.test(read(path)))).toEqual([]);
-    expect(sources.filter((path) => /homedir\b/.test(read(path)))).toEqual(["packages/core/src/adapters/mcpSession.ts", "packages/core/src/removal/places.ts", "packages/daemon/src/app.ts", "packages/daemon/src/doctor.ts", "packages/daemon/src/server.ts"]);
+    expect(sources.filter((path) => /homedir\b/.test(read(path)))).toEqual(["packages/core/src/adapters/mcpSession.ts", "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/removal/places.ts", "packages/daemon/src/app.ts", "packages/daemon/src/doctor.ts", "packages/daemon/src/server.ts"]);
     expect(sources.filter((path) => /\bspawn\w*\(|\bexec(?:File)?(?:Sync)?\(["'`a-z]/.test(read(path)) && /node:child_process/.test(read(path)))).toEqual([
-      "packages/core/src/adapters/mcpSession.ts", "packages/core/src/adapters/tunnels.ts", "packages/core/src/benchmarks/answerAdapter.ts", "packages/core/src/extensions/clis.ts", "packages/core/src/memory/agentForest.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/models/providers.ts", "packages/core/src/security/keychain.ts", "packages/core/src/security/secretService.ts",
+      "packages/core/src/adapters/mcpSession.ts", "packages/core/src/adapters/tunnels.ts", "packages/core/src/benchmarks/answerAdapter.ts", "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/extensions/clis.ts", "packages/core/src/memory/agentForest.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/models/providers.ts", "packages/core/src/security/keychain.ts", "packages/core/src/security/secretService.ts",
     ]);
     // The keychain has its own line in the list.
     // clis.ts names the CLIs' own settings files for extensions; privacySummary.ts only has a text key called provider.codex.
     expect(sources.filter((path) => /\.claude\.json|claude_desktop_config|\.codex\b|\.mcp\.json|\bmcp add\b|LaunchAgents|crontab|keytar|add-generic-password/.test(read(path)))).toEqual([
-      "packages/core/src/extensions/clis.ts", "packages/core/src/privacy/privacySummary.ts", "packages/core/src/security/keychain.ts",
+      "packages/core/src/extensions/clis.ts", "packages/core/src/extensions/skillFolders.ts", "packages/core/src/privacy/privacySummary.ts", "packages/core/src/security/keychain.ts",
     ]);
   });
 
   it("holds for the shell of the app", () => {
     const cargo = read("apps/desktop/src-tauri/Cargo.toml"), native = files(join(root, "apps/desktop/src-tauri/src")), shell = native.map((path) => readFileSync(path, "utf8")).join("\n");
-    expect([...cargo.slice(cargo.indexOf("[dependencies]")).matchAll(/^([\w-]+) = /gm)].map((found) => found[1])).toEqual(["tauri", "tauri-plugin-notification", "serde", "serde_json", "global-hotkey"]);
+    expect([...cargo.slice(cargo.indexOf("[dependencies]")).matchAll(/^([\w-]+) = /gm)].map((found) => found[1])).toEqual(["tauri", "tauri-plugin-notification", "serde", "serde_json", "global-hotkey", "solum-managed-launch"]);
     // A shortcut for the whole system is registered for as long as the app runs, and only this file does it. No system keeps one after that.
     expect(native.filter((path) => /global_hotkey/.test(readFileSync(path, "utf8"))).map((path) => basename(path))).toEqual(["native_shortcuts.rs"]);
-    expect([/\bfs::|\bprocess::|\bfs,|\bprocess,|File::create/.exec(shell), [...shell.matchAll(/\.plugin\((\w+)/g)].map((found) => found[1])]).toEqual([null, ["tauri_plugin_notification"]]);
+    // The native shell writes no file, and plugs in only notifications. It starts the bundled daemon, and no other program (managed_daemon.rs).
+    expect([/\bfs::|\bfs,|File::create/.exec(shell), [...shell.matchAll(/\.plugin\((\w+)/g)].map((found) => found[1])]).toEqual([null, ["tauri_plugin_notification"]]);
+    expect(native.filter((path) => /\bprocess::|Command::new/.test(readFileSync(path, "utf8"))).map((path) => basename(path))).toEqual(["managed_daemon.rs"]);
   });
 });
