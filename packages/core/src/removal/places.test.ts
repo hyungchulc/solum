@@ -435,6 +435,14 @@ describe("what this list goes by", () => {
     ]]]);
     // The native shell plugs in only notifications. It starts the bundled daemon, and no other program (managed_daemon.rs).
     expect([...shell.matchAll(/\.plugin\((\w+)/g)].map((found) => found[1])).toEqual(["tauri_plugin_notification"]);
-    expect(native.filter((path) => /\bprocess::|Command::new/.test(readFileSync(path, "utf8"))).map((path) => basename(path))).toEqual(["managed_daemon.rs"]);
+    // Timeline compares the current PID to an already-running application's PID only, for safe focus restoration.
+    // Permit exactly both read-only std::process::id() expressions in that file, not any other process API or Command::new.
+    const selfPid = /\bstd::process::id\(\)/g;
+    const timeline = native.find((path) => basename(path) === "native_timeline.rs")!;
+    expect([...readFileSync(timeline, "utf8").matchAll(selfPid)].map(([name]) => name)).toEqual(["std::process::id()", "std::process::id()"]);
+    expect(native.filter((path) => {
+      const source = readFileSync(path, "utf8");
+      return /\bprocess::|Command::new/.test(path === timeline ? source.replace(selfPid, "") : source);
+    }).map((path) => basename(path))).toEqual(["managed_daemon.rs"]);
   });
 });
