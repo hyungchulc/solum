@@ -2,12 +2,11 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowUp, CalendarDays, File, Folder, Image, LoaderCircle, Monitor, Paperclip, X } from 'lucide-react'
 import { useI18n, type MessageKey } from '../i18n'
-import { errorText, said, saidFirst, whyText } from '../i18n/said'
-import { inEnglish, LOCAL_TEXTS, PICK_TEXTS } from '../../../../packages/core/src/texts'
+import { errorText, said } from '../i18n/said'
+import { inEnglish, PICK_TEXTS } from '../../../../packages/core/src/texts'
 import { type AttachmentMeta, type ConversationTurn, type EvaluatedDashboard, type LiveActivity as LiveActivityData } from '../api'
 import { useApi } from '../workspace'
-import { insteadText } from '../limits'
-import { Disclosure, Mark, errorMessage, type ViewProps } from './ui'
+import { Disclosure, errorMessage, type ViewProps } from './ui'
 import { AssistantAvatar } from './AssistantIdentity'
 import { assistantIdentity } from '../../../../packages/core/src/settings/assistantIdentity'
 import { useUploads } from './uploads'
@@ -17,10 +16,7 @@ import { effortsFor, MODE_NAMES } from '../modelChoice'
 import { DashboardPicker } from './Dashboard'
 import { emptyLiveActivity, LiveActivity } from './LiveActivity'
 import { chatOrigins } from './ChatImport'
-import { CopyButton, Markdown } from './Markdown'
-import { RulesUsed } from './RulesUsed'
-import { AnswerSources } from './TurnHelp'
-import { RecordContextSources } from './RecordContextSources'
+import {ChatAnswer} from './ChatAnswer'
 import { TaskReceiptList } from './TaskReceipt'
 import { AllowCall, alwaysOf, ToolsUsed, useMyTools, type Decision } from './ChatTools'
 import { pressed } from '../shortcuts'
@@ -168,33 +164,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
         <div className="chat-thread-inner">
           {conversation?.importedFrom&&<p className="muted">{t('Imported from {app}. When you go on here, the end of this chat goes along to the model that you choose. Tools and searches of the web never get it.',{app:chatOrigins[conversation.importedFrom]})}</p>}
           {messages.map((m,i)=>{
-            // Solum Local quotes the user's notes under its first line.
-            const text=m.model==='solum-local'?saidFirst(m.text,LOCAL_TEXTS,locale):m.text
-            const instead=m.model&&insteadText(locale,m.routing,m.model,modelName)
-            return m.model?<article key={i} className="message-assistant">
-            <div className="flex items-center gap-2 font-medium mb-2"><Mark width={12}/>{modelName(m.model)}
-              <span className="ms-auto"><CopyButton text={text} label={t('Copy answer')}/></span></div>
-            <Markdown text={text}/>
-            {m.web && <AnswerSources sources={m.web.pages.map(page=>({...page,kind:'page'}))} searched={m.web.searched}/>}
-            {!!m.tools?.length && <><TaskReceiptList steps={m.tools} visible={visible} onOpenRecord={openTaskRecord}/><ToolsUsed steps={m.tools}/></>}
-            {m.routing && <p className="routing-rationale"><span>{t(m.routing.mode?MODE_NAMES[m.routing.mode]:'Routing rationale')}</span> {whyText(m.routing,locale)}</p>}
-            {instead && <p className="routing-rationale">{instead}</p>}
-            {!!m.rules?.length&&<RulesUsed ids={m.rules} models={data.models}/>}
-            {m.recordContext&&<RecordContextSources context={m.recordContext} records={data.records}/>}
-            {m.memoryContext&&<section className="mt-3 border-t pt-2 space-y-1"><h4>{t('Memory sources supplied ({count})',{count:m.memoryContext.sources.length})}</h4>
-              <p className="muted">{t(m.model==='solum-local'?'These are the memory passages quoted in this answer.':'These memory passages were supplied with the request. They do not prove which claims the model used.')}</p>
-              <ul className="divide-y">{m.memoryContext.sources.map((source,index)=>{
-                const current=data.memoryStatuses.find(item=>item.kind===source.system)
-                const stale=!current||current.instance!==source.instance||current.currentRevision!==m.memoryContext!.revision||!!current.unavailableDir||!!current.readOnly
-                return <li key={index} className="py-2 break-words"><strong>[M{index+1}] {source.title}</strong>
-                  <p className="muted">{source.system} · {source.path} · {t('Line {line}',{line:source.line})}</p>
-                  {stale&&<p role="status" className="muted">{t('Historical source (live revision not confirmed)')}</p>}
-                </li>
-              })}</ul>
-            </section>}
-            {!!m.context?.length&&<Disclosure title={t('Context ({count})',{count:m.context.length})}>
-              {m.context.map((c,j)=><p key={j} className="mt-2 break-words">{c}</p>)}</Disclosure>}
-          </article>:<div key={i} className="message-user">
+            return m.model?<ChatAnswer key={i} answer={{reply:m.text,modelUsed:m.model,context:m.context??[],memoryContext:m.memoryContext,recordContext:m.recordContext,routing:m.routing,rules:m.rules,web:m.web,tools:m.tools}} modelName={modelName} models={data.models} records={data.records} memoryStatuses={data.memoryStatuses} visible={visible} onOpenRecord={openTaskRecord}/>:<div key={i} className="message-user">
             {m.text}{m.files?.map((f,j)=><div key={j} className="muted mt-1">{f}</div>)}
           </div>})}
           {queue.map(item=><div key={'queued-'+item.id} className="message-queued">

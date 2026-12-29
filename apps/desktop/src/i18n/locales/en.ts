@@ -49,6 +49,8 @@ export const en = {
   "Report is stale": "Report is stale",
   "Last activity {ago}.": "Last activity {ago}.",
   "{count} more services in Usage": "{count} more services in Usage",
+  "Answer details": "Answer details",
+  "Sources ({count})": "Sources ({count})",
   "Routing rationale": "Routing rationale",
   "Assistant identity changed while Setup was open. Setup was not saved.": "Assistant identity changed while Setup was open. Setup was not saved.",
   "Personal assistant": "Personal assistant",

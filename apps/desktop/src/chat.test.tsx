@@ -102,12 +102,14 @@ const write=async(text:string)=>{await ready();fireEvent.change(box(),{target:{v
 const privateNote=()=>screen.getByText(/^This Home chat stays on this computer/)
 
 describe('Canonical Home conversation',()=>{
-  it('renders logical Home memory sources directly, with historical status and no file links',async()=>{
+  it('keeps Home memory sources in compact details, with historical status and no file links',async()=>{
     const source={system:'memory-forest' as const,instance:'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',path:'04-stm/fixture.md',title:'<Fixture source>',line:7}
     mockHome('key',{conversation:chat('a'),turns:[turn('Question',{memoryContext:{revision:'1',sources:[source]}})]})
     const current={...data,memoryStatuses:[{kind:'memory-forest' as const,rootDir:'/synthetic',fileCount:1,pendingProposals:0,currentRevision:'1',instance:source.instance}]}
     const page=render(<HomeView {...props} data={current} selectModel={vi.fn()}/>)
-    expect(await screen.findByText('[M1] <Fixture source>')).toBeTruthy()
+    expect(await screen.findByText(/Answer details · Sources \(1\)/)).toBeTruthy()
+    const details=page.container.querySelector<HTMLDetailsElement>('.chat-answer-details')!;expect(details.open).toBe(false);fireEvent.click(details.querySelector('summary')!)
+    expect(screen.getByText('[M1] <Fixture source>')).toBeTruthy()
     expect(screen.getByText(/04-stm\/fixture.md · Line 7/)).toBeTruthy()
     expect(screen.getByText(/Memory sources supplied/)).toBeTruthy()
     expect(screen.queryByText('Historical source (live revision not confirmed)')).toBeNull()
@@ -121,13 +123,15 @@ describe('Canonical Home conversation',()=>{
     const record:OneDbRecord={id:'fixture-record',type:'note',title:'Fixture ledger',body:'Invented text',status:'inbox',priority:'medium',tags:[],properties:{},attachments:[],provenance:'user_direct',createdAt:at,updatedAt:at}
     mockHome('key',{conversation:chat('a'),turns:[turn('Find the ledger',{reply:'Fixture answer [R1]',recordContext:{sources:[{recordId:record.id,type:record.type,title:record.title,at,updatedAt:at,cited:true}]}})]})
     const base={...data,records:[record]}
-    const page=render(<HomeView {...props} data={base} selectModel={vi.fn()}/>)
-    expect(await screen.findByText('[R1] Fixture ledger')).toBeTruthy()
+    const openRecord=vi.fn(), page=render(<HomeView {...props} data={base} selectModel={vi.fn()} openTaskRecord={openRecord}/>)
+    const citation=await screen.findByRole('button',{name:'[R1]'}),details=page.container.querySelector<HTMLDetailsElement>('.chat-answer-details')!
+    expect(details.open).toBe(false);fireEvent.click(citation);expect(details.open).toBe(true);expect(document.activeElement?.getAttribute('data-chat-citation')).toBe('[R1]')
+    expect(screen.getByText('[R1] Fixture ledger')).toBeTruthy();fireEvent.click(screen.getByRole('button',{name:'Open the record'}));expect(openRecord).toHaveBeenCalledWith(record.id)
     expect(screen.getByText(/Record sources supplied/)).toBeTruthy();expect(screen.getByText(/Cited by the model/)).toBeTruthy()
     expect(screen.queryByText('Historical source (live revision not confirmed)')).toBeNull()
     expect(screen.queryByRole('searchbox',{name:'Search records and memory'})).toBeNull()
-    page.rerender(<HomeView {...props} data={{...base,records:[{...record,updatedAt:'2026-12-02T00:00:00Z'}]}} selectModel={vi.fn()}/>)
-    expect(screen.getByText('Historical source (live revision not confirmed)')).toBeTruthy()
+    page.rerender(<HomeView {...props} data={{...base,records:[{...record,updatedAt:'2026-12-02T00:00:00Z'}]}} selectModel={vi.fn()} openTaskRecord={openRecord}/>)
+    expect(screen.getByText('Historical source (live revision not confirmed)')).toBeTruthy();expect(screen.queryByRole('button',{name:'Open the record'})).toBeNull()
   })
 
   it('opens the one existing history automatically, retains each turn and has no new-chat chooser',async()=>{

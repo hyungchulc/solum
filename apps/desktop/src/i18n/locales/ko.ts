@@ -51,6 +51,8 @@ export const ko = {
   "Report is stale": "오래된 보고",
   "Last activity {ago}.": "마지막 활동: {ago}.",
   "{count} more services in Usage": "사용량에서 서비스 {count}개 더 보기",
+  "Answer details": "답변 세부 정보",
+  "Sources ({count})": "출처 ({count})",
   "Routing rationale": "모델 선택 이유",
   "Assistant identity changed while Setup was open. Setup was not saved.": "설정을 진행하는 동안 비서 이름 또는 아이콘이 변경되었습니다. 설정이 저장되지 않았습니다.",
   "Personal assistant": "개인 비서",

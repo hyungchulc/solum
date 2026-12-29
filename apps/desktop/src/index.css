@@ -1075,3 +1075,23 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 .memory-timeline-page { text-align:start; color:var(--accent); font-weight:600; overflow-wrap:anywhere; }
 @container memory-reader (max-width:620px) { .memory-layer-nodes { grid-template-columns:repeat(2,minmax(0,1fr)); } .memory-layer-nodes li::after { display:none; } }
 @container memory-reader (max-width:300px) { .memory-layer-nodes { grid-template-columns:1fr; } .memory-layer-node { grid-template-columns:1fr auto; align-items:baseline; } }
+
+/* Chat answers: ordinary conversation first, optional provenance below it. */
+.chat-answer { min-width:0; overflow-wrap:anywhere; }
+.chat-answer-header { display:flex; align-items:center; gap:6px; margin-block-end:4px; color:var(--label-secondary); font:var(--type-caption); }
+.chat-answer-header svg { flex:none; }
+.chat-answer-actions { display:grid; grid-template-columns:auto minmax(0,1fr); gap:4px 8px; align-items:start; margin-block-start:5px; }
+.chat-answer-actions > .copy-button { position:static; min-width:28px; min-height:28px; }
+.chat-answer-details { min-width:0; font:var(--type-caption); color:var(--label-secondary); }
+.chat-answer-details > summary { display:flex; min-height:28px; align-items:center; gap:5px; cursor:pointer; list-style:none; width:fit-content; max-width:100%; }
+.chat-answer-details > summary::-webkit-details-marker {display:none}
+.chat-answer-details > summary svg {width:14px;height:14px;flex:none}
+.chat-answer-details[open] > summary svg {transform:rotate(90deg)}
+.chat-answer-detail-body { padding:6px 0 8px; color:var(--label-primary); overflow-wrap:anywhere; }
+.chat-answer-detail-body > * + * {margin-block-start:8px}
+.chat-answer-detail-body .routing-rationale { margin-block-start:0; }
+.chat-answer-warning { margin-block-start:6px; font:var(--type-caption); color:var(--label-primary); border-inline-start:2px solid var(--separator); padding-inline-start:7px; }
+.chat-citation { color:var(--accent); text-decoration:underline; text-underline-offset:2px; font:inherit; }
+.chat-answer-detail-body [data-chat-citation]:focus { outline:var(--focus-width) solid var(--focus-ring); outline-offset:2px; }
+.timeline-conversation-turn {gap:10px}
+.timeline-conversation-log {gap:18px}

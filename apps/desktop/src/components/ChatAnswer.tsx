@@ -1,0 +1,70 @@
+import {useRef} from 'react'
+import {ChevronRight} from 'lucide-react'
+import type {Bootstrap,ConversationTurn} from '../api'
+import {useI18n} from '../i18n'
+import {saidFirst,whyText} from '../i18n/said'
+import {LOCAL_TEXTS} from '../../../../packages/core/src/texts'
+import {MODE_NAMES} from '../modelChoice'
+import {insteadText} from '../limits'
+import {CopyButton,Markdown} from './Markdown'
+import {RecordContextSources} from './RecordContextSources'
+import {AnswerSources} from './TurnHelp'
+import {TaskReceiptList} from './TaskReceipt'
+import {ToolsUsed} from './ChatTools'
+import {RulesUsed} from './RulesUsed'
+import {Disclosure,Mark} from './ui'
+
+type Answer = Pick<ConversationTurn,'reply'|'modelUsed'|'web'|'tools'|'routing'|'rules'|'recordContext'|'memoryContext'|'context'>
+export function ChatAnswer({answer,modelName,models=[],records,memoryStatuses,visible,onOpenRecord,onReviewHome}:{answer:Answer;modelName:(id:string)=>string;models?:Bootstrap['models'];records?:Bootstrap['records'];memoryStatuses?:Bootstrap['memoryStatuses'];visible?:boolean;onOpenRecord?:(id:string)=>void|Promise<unknown>;onReviewHome?:()=>void|Promise<void>}) {
+  const {t,locale}=useI18n(),details=useRef<HTMLDetailsElement>(null)
+  const text=answer.modelUsed==='solum-local'?saidFirst(answer.reply,LOCAL_TEXTS,locale):answer.reply
+  const instead=insteadText(locale,answer.routing,answer.modelUsed,modelName)
+  const count=(answer.recordContext?.sources.length??0)+(answer.memoryContext?.sources.length??0)+(answer.web?.pages.length??0)
+  const citationActions=new Map<string,()=>void>()
+  const add=(label:string)=>citationActions.set(label,()=>{
+    const panel=details.current
+    if(!panel)return
+    panel.open=true
+    const target=[...panel.querySelectorAll<HTMLElement>('[data-chat-citation]')].find(row=>row.dataset.chatCitation===label)
+    if(target){const disclosure=target.closest('details');if(disclosure)disclosure.open=true;target.focus()}
+  })
+  answer.recordContext?.sources.forEach((_,index)=>add('[R'+(index+1)+']'))
+  answer.memoryContext?.sources.forEach((_,index)=>add('[M'+(index+1)+']'))
+  answer.web?.pages.filter(page=>page.cited).forEach(page=>add('['+page.number+']'))
+  const detailsExist=!!(answer.routing||answer.web||answer.tools?.length||answer.rules?.length||count||answer.context.length)
+  const toolWarnings=answer.tools?.filter(step=>step.outcome==='failed'||step.takenBack||step.withheld)??[]
+  return <article className="message-assistant chat-answer">
+    <div className="chat-answer-header"><Mark width={12}/><span dir="auto">{modelName(answer.modelUsed)}</span></div>
+    <Markdown text={text} citations={citationActions}/>
+    {/* Live approval and durable Task controls remain outside the disclosure. */}
+    {!!answer.tools?.length&&<TaskReceiptList steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord} onReviewHome={onReviewHome}/>}
+    {instead&&<p className="chat-answer-warning" role="status">{instead}</p>}
+    {!!answer.web?.searched.length&&!answer.web.pages.length&&<p className="chat-answer-warning">{t('The search named no page, so check this answer yourself.')}</p>}
+    {toolWarnings.map((step,index)=><p key={index} className="chat-answer-warning">{step.server}: {step.tool} · {step.outcome==='failed'&&t('Failed. It may have changed something all the same.')}{step.takenBack&&' '+t('You took the permission back while it ran, so Solum stopped it.')}{step.withheld&&' '+t('This has words that you have excluded, so no model got it.')}</p>)}
+    <div className="chat-answer-actions">
+      <CopyButton text={text} label={t('Copy answer')}/>
+      {detailsExist&&<details ref={details} className="chat-answer-details">
+        <summary><ChevronRight/>{t('Answer details')}{count>0&&<> · {t('Sources ({count})',{count})}</>}</summary>
+        <div className="chat-answer-detail-body">
+          {answer.routing&&<p className="routing-rationale"><span>{t(answer.routing.mode?MODE_NAMES[answer.routing.mode]:'Routing rationale')}</span> {whyText(answer.routing,locale)}</p>}
+          {answer.web&&<AnswerSources sources={answer.web.pages.map(page=>({...page,kind:'page'}))} searched={answer.web.searched}/>}
+          {answer.recordContext&&<RecordContextSources context={answer.recordContext} records={records} onOpenRecord={onOpenRecord}/>}
+          {!!answer.memoryContext?.sources.length&&<section className="mt-3 border-t pt-2 space-y-1"><h4>{t('Memory sources supplied ({count})',{count:answer.memoryContext.sources.length})}</h4>
+            <p className="muted">{t(answer.modelUsed==='solum-local'?'These are the memory passages quoted in this answer.':'These memory passages were supplied with the request. They do not prove which claims the model used.')}</p>
+            <ul className="divide-y">{answer.memoryContext.sources.map((source,index)=>{
+              const current=memoryStatuses?.find(item=>item.kind===source.system)
+              const stale=!current||current.instance!==source.instance||current.currentRevision!==answer.memoryContext!.revision||!!current.unavailableDir||!!current.readOnly
+              return <li key={index} data-chat-citation={'[M'+(index+1)+']'} tabIndex={-1} className="py-2 break-words"><strong>[M{index+1}] {source.title}</strong>
+                <p className="muted">{source.system} · {source.path} · {t('Line {line}',{line:source.line})}</p>
+                {stale&&<p role="status" className="muted">{t('Historical source (live revision not confirmed)')}</p>}
+              </li>
+            })}</ul>
+          </section>}
+          {!!answer.tools?.length&&<ToolsUsed steps={answer.tools}/>}
+          {!!answer.rules?.length&&<RulesUsed ids={answer.rules} models={models}/>}
+          {!!answer.context.length&&<Disclosure title={t('Context ({count})',{count:answer.context.length})}>{answer.context.map((c,index)=><p key={index} className="mt-2 break-words">{c}</p>)}</Disclosure>}
+        </div>
+      </details>}
+    </div>
+  </article>
+}

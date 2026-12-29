@@ -51,6 +51,8 @@ export const ja = {
   "Report is stale": "古い報告",
   "Last activity {ago}.": "最後の利用: {ago}。",
   "{count} more services in Usage": "使用量で他の {count} サービスを表示",
+  "Answer details": "回答の詳細",
+  "Sources ({count})": "出典（{count}）",
   "Routing rationale": "モデルが選ばれた理由",
   "Assistant identity changed while Setup was open. Setup was not saved.": "セットアップ中にアシスタントの名前またはアイコンが変更されました。セットアップは保存されませんでした。",
   "Personal assistant": "パーソナルアシスタント",
