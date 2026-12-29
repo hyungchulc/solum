@@ -32,15 +32,21 @@ A change limited to libraries and logic that the tests exercise directly (core/d
 parsers) does not need the packaged app; say in the PR that it is not user-visible in the packaged app and
 what test covers it. When in doubt, check the view that uses it.
 
+A slice that changes the UI or the native shell is not merged ahead of this evidence. If the packaged check
+cannot be done before merge, the only changes that may go on are genuinely non-UI, non-native logic covered
+directly by tests, or a change the owner explicitly exempts. Green CI, strict types, a jsdom test or a
+sibling PR's verification is not that exemption.
+
 Use a disposable workspace with synthetic data only. Never attach personal screenshots, workspaces, tokens or
 logs.
 
 ## What goes in the PR description
 
 - **Checked in the packaged app:** the build (commit, version, architecture), the steps and what was seen.
-  For UI changes, before/after screenshots from the packaged app with synthetic data — wide and narrow
-  (for example 1360×860 and 980×640), light and dark, and EN and KO when strings changed. A Linux/Chromium
-  screenshot, mocked IPC and a jsdom test are supporting evidence, not the packaged check.
+  Every UI PR carries before/after screenshots from the packaged app with synthetic data — in wide and
+  narrow (for example 1360×860 and 980×640), light and dark, and EN and KO (all three axes are part of
+  the matrix for every UI PR, not only when strings changed). A Linux/Chromium screenshot, mocked IPC and a jsdom test
+  are supporting evidence, not the packaged check.
 - **Not checked:** say exactly what could not be verified (for example on a Linux machine: the menu bar icon,
   OS notification delivery, a native window drag) and state why.
 - **Issue link:** while any acceptance criterion is only met after the packaged check, link the issue as
@@ -52,14 +58,28 @@ dogfood sweep. Do not report a feature as done while its issue is still open for
 
 ## Model providers
 
-- A provider may be listed as supported, or an issue closed as done, only when it has answered through its
-  own installed CLI with the login-shell `PATH` a Finder/Dock-launched app gets (for example
-  `~/.grok/bin`, `~/.local/bin`, Homebrew's `bin`). A mock, a fixture or a unit test is not that proof.
-- A provider that is still in `UNSUPPORTED` in `packages/core/src/models/providers.ts` is not supported, and
-  no Claude/Grok/Codex/Gemini credential is read or login started to make a check pass. The CLI-first rule
-  in [decisions.md](decisions.md) applies to verification too.
-- Record the CLI version and the answer in the PR with a synthetic prompt. Leave out account names and
-  tokens.
+A provider may be listed as supported — and its issue closed as done — only when every step below is shown.
+A successful mock, fixture or unit test is none of them. Record the CLI version, help excerpt and a
+synthetic prompt answer in the PR; leave out account names and tokens.
+
+1. **Unavailable.** When the command is not found on the login-shell `PATH` a Finder/Dock-launched app gets
+   (for example `~/.grok/bin`, `~/.local/bin`, Homebrew's `bin`), the provider says the command is
+   unavailable.
+2. **Compatible help.** The installed CLI's own `--help` (or equivalent) advertises the non-interactive
+   mode, output format, model selection and the isolation controls Solum relies on. A CLI whose help lacks
+   the required controls is not compatible: it stays unsupported and no prompt is sent to it (for example
+   the installed Grok CLI 1.0.52 lacks the no-memory/no-auto-update flags and `whoami` status Solum needs).
+   Do not drop those controls or start a login/relay just to get an answer.
+3. **Signed in.** The CLI's own sign-in check reports a signed-in account, through that CLI's own login
+   only. Solum does not add provider OAuth, read CLI tokens or start a login to make a check pass.
+4. **Actual isolated reply.** One synthetic prompt gets a real answer through the CLI with the documented
+   non-interactive flags and the isolation/consent rules it offers (tools, subagents, memory and web search
+   off; tool classes denied where the CLI documents that). A real reply without verified isolation and
+   consent is not enough to advertise support.
+5. **Quota provenance.** Usage and limits are shown as *reported* only when the CLI itself reported them;
+   otherwise they are labelled estimated or unknown, never presented as reported.
+
+The CLI-first rule in [decisions.md](decisions.md) applies to verification too.
 
 ## One integration owner per milestone
 
@@ -89,6 +109,16 @@ whether it passed and on which build; anything not checked is left unchecked.
 - [ ] Timeline opens (full-screen where implemented); meeting recording, live captions and playback work
   where the platform supports them, and unsupported platforms say so instead of crashing.
 - [ ] A workspace backup is written and restore lists it; the logged-in keychain items work after a restart.
+
+## Required CI stays necessary
+
+This gate is in addition to, not instead of, the required CI checks: **`CI required`** on the public
+GitHub-hosted `ubuntu-latest` / `macos-latest` runners, green on the exact current head. The observe-only
+merge queue cannot update branches, apply, merge or release, and no observer output grants approval.
+
+This page documents the gate. It does not complete #327: #327 closes only when the integrated packaged
+sweep has actually been run on the exact candidate and its results are recorded — a merged document, green
+CI or a list of passing unit tests is not that sweep.
 
 ## Related
 
