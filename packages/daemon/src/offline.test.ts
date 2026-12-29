@@ -116,6 +116,19 @@ it("lets messages wait in their order, also over a restart, and sends each once 
   expect(got()).toHaveLength(3);
 });
 
+it("does not queue or persist an ephemeral composer lookup even after an offline attempt",async()=>{
+  await choose("wait");
+  const create=async(query:string)=>(await call("POST","/api/search/session",{workspaceKey:ctx.workspaceKey,query,includeMemory:false},{"X-Solum-Request":"1"})).data.sessionId;
+  const first=await create("Lookup first")
+  expect(await call("POST","/api/chat",{message:"Lookup first",modelId:"claude",localSearchSessionId:first},{"X-Solum-Request":"1"})).toMatchObject({status:409,data:{error:expect.stringContaining("cannot wait")}})
+  expect(ctx.db.sqlite.prepare("SELECT count(*) AS n FROM chat_queue").get()!.n).toBe(0)
+  const {data:{conversation:{id}}}=await say("Earlier")
+  const before=tried(), second=await create("Lookup behind")
+  expect(await call("POST","/api/chat",{message:"Lookup behind",modelId:"claude",conversationId:id,localSearchSessionId:second},{"X-Solum-Request":"1"})).toMatchObject({status:409,data:{error:expect.stringContaining("cannot wait")}})
+  expect(tried()).toBe(before)
+  expect(await queueOf(id)).toEqual([["Earlier","waiting"]])
+})
+
 it("lets nothing wait for a yes that was taken back while the message was first tried, also when it was given again", async () => {
   const marker = "trying";
   for (const again of [["tell", "wait"], ["local", "wait"], ["tell"]]) {
@@ -447,4 +460,70 @@ it("refuses an HTTP chat whose Home privacy changed while the body was still arr
     }, 50);
   });
   expect(await done).toBe(502); expect(tried()).toBe(0);
+});
+
+it("shares one canonical Home conversation and guards local-only history across model switches",async()=>{
+  connection("on");
+  const headers={"X-Solum-Request":"1","X-Solum-Workspace":ctx.workspaceKey};
+  const get=async()=>(await call("GET","/api/home/conversation",undefined,headers)).data;
+  const send=async(message:string,onDevice:boolean,modelId:string)=>{
+    const {draft}=await get();
+    const saved=await call("PATCH","/api/home/draft",{value:message,onDevice,attachmentIds:[],expectedRevision:draft.revision},headers);
+    expect(saved.status).toBe(200);
+    return call("POST","/api/home/ask",{message,onDevice,modelId,attachmentIds:[],expectedRevision:saved.data.draft.revision},headers);
+  };
+  expect((await get()).conversation).toBeNull();
+  const localOnly=await send("secret private fixture",true,"solum-local");
+  expect(localOnly.status).toBe(200);
+  const first=await get();
+  expect(first.turns).toHaveLength(1);
+  expect(first.turns[0].onDevice).toBe(true);
+  const dumped=join(dir,"canonical-prompt");
+  program("claude",`const fs=require("node:fs");fs.writeFileSync(${JSON.stringify(dumped)},fs.readFileSync(0,"utf8"));console.log(JSON.stringify({type:"result",is_error:false,result:"Fixture external answer"}));`);
+  const external=await send("ordinary next",false,"claude");
+  expect(external.status).toBe(200);
+  const next=await get();
+  expect(next.conversation.id).toBe(first.conversation.id);
+  expect(next.turns).toHaveLength(2);
+  expect(readFileSync(dumped,"utf8")).not.toContain("secret private fixture");
+  expect((await call("GET","/api/home/conversation",undefined,{"X-Solum-Request":"1","X-Solum-Workspace":"other"})).status).toBe(409);
+  expect((await call("GET","/api/home/conversation")).status).toBe(403);
+});
+
+it("canonical send continues after submitting window disconnects, rejects a concurrent send, and preserves a newer draft",async()=>{
+  connection("on");
+  const headers={"X-Solum-Request":"1","X-Solum-Workspace":ctx.workspaceKey};
+  const get=async()=>(await call("GET","/api/home/conversation",undefined,headers)).data;
+  const marker=join(dir,"canonical-active"),release=join(dir,"canonical-release");
+  program("claude",`const fs=require("node:fs");fs.readFileSync(0);fs.writeFileSync(${JSON.stringify(marker)},"");const timer=setInterval(()=>{if(fs.existsSync(${JSON.stringify(release)})){clearInterval(timer);console.log(JSON.stringify({type:"result",is_error:false,result:"Fixture finished"}));}},10);`);
+  const saved=await call("PATCH","/api/home/draft",{value:"First shared turn",onDevice:false,attachmentIds:[],expectedRevision:0},headers);
+  const controller=new AbortController();
+  const first=fetch(`http://127.0.0.1:${ctx.port}/api/home/ask`,{method:"POST",headers:{...headers,"Content-Type":"application/json"},body:JSON.stringify({message:"First shared turn",modelId:"claude",onDevice:false,attachmentIds:[],expectedRevision:saved.data.draft.revision}),signal:controller.signal}).catch(()=>undefined);
+  await vi.waitFor(()=>expect(existsSync(marker)).toBe(true),5000);
+  const active=await get();expect(active.active).toMatchObject({message:"First shared turn",phase:"running",modelId:"claude"});
+  const next=await call("PATCH","/api/home/draft",{value:"Newer window draft",onDevice:false,attachmentIds:[],expectedRevision:active.draft.revision},headers);
+  expect(next.status).toBe(200);
+  expect((await call("POST","/api/home/ask",{message:"Newer window draft",modelId:"claude",attachmentIds:[],expectedRevision:next.data.draft.revision},headers)).status).toBe(409);
+  controller.abort();await first;
+  writeFileSync(release,"");
+  await vi.waitFor(async()=>{const state=await get();expect(state.turns).toHaveLength(1);expect(state.active).toBeUndefined();},5000);
+  expect((await get()).draft.value).toBe("Newer window draft");
+});
+
+it("explicitly cancels the canonical running turn without storing a reply or discarding its draft",async()=>{
+  connection("on");
+  const headers={"X-Solum-Request":"1","X-Solum-Workspace":ctx.workspaceKey};
+  const get=async()=>(await call("GET","/api/home/conversation",undefined,headers)).data;
+  const marker=join(dir,"canonical-cancel-active");
+  program("claude",`const fs=require("node:fs");fs.readFileSync(0);fs.writeFileSync(${JSON.stringify(marker)},"");setInterval(()=>{},100);`);
+  const saved=await call("PATCH","/api/home/draft",{value:"Cancel fixture",onDevice:false,attachmentIds:[],expectedRevision:0},headers);
+  const first=call("POST","/api/home/ask",{message:"Cancel fixture",modelId:"claude",onDevice:false,attachmentIds:[],expectedRevision:saved.data.draft.revision},headers);
+  await vi.waitFor(()=>expect(existsSync(marker)).toBe(true),5000);
+  const active=await get();
+  expect((await call("POST","/api/home/cancel",{id:active.active.id},headers)).status).toBe(200);
+  await first;
+  await vi.waitFor(async()=>expect((await get()).active?.phase).toBe("interrupted"),5000);
+  const end=await get();
+  expect(end.turns).toEqual([]);
+  expect(end.draft.value).toBe("Cancel fixture");
 });

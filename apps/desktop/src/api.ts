@@ -1,3 +1,5 @@
+import type { HomeConversationState, HomeDraft, HomeActive } from '../../../packages/core/src/db/homeConversationState'
+export type { HomeConversationState, HomeDraft, HomeActive } from '../../../packages/core/src/db/homeConversationState'
 import type { QuotaStatus } from '../../../packages/core/src/models/quotaStatus'
 import type { LocalSearchSnapshot } from '../../../packages/core/src/db/localSearchSnapshot'
 export type { LocalSearchSnapshot } from '../../../packages/core/src/db/localSearchSnapshot'
@@ -352,10 +354,19 @@ export const api = {
   timelineContext:(signal?:AbortSignal)=>request<{workspaceKey:string;appearance:SolumSettings['appearance'];language:SolumSettings['general']['language'];shortcut:string}>('timeline/context','GET',undefined,signal),
   activity: (signal?:AbortSignal) => request<LiveActivity>('activity','GET',undefined,signal),
   security: (signal:AbortSignal) => request<Pick<Bootstrap,'audit'|'exclusionRules'>>('security','GET',undefined,signal),
+  homeConversation: (signal?:AbortSignal) => request<HomeConversationState>('home/conversation','GET',undefined,signal,ASKED),
+  saveHomeDraft: (value:string,onDevice:boolean,attachmentIds:string[],expectedRevision:number) => request<{draft:HomeDraft}>('home/draft','PATCH',{value,onDevice,attachmentIds,expectedRevision},undefined,ASKED),
+  askHome: (body:{message:string;modelId?:string;attachmentIds:string[];onDevice?:boolean;web?:string;tools?:string;toolsGrant?:string;localSearchSessionId?:string;expectedRevision:number}) => request<Reply|Waiting|Queued>('home/ask','POST',body,undefined,ASKED),
+  decideHomeCall: (call:string,approved:boolean,always?:{warned:boolean}) => request<Reply|Waiting>('home/calls/'+id(call),'POST',{approved,...(always&&{always:true,...always})},undefined,ASKED),
+  dropHomeCall: (call:string) => request<{dropped:boolean}>('home/calls/'+id(call),'DELETE',undefined,undefined,ASKED),
+  cancelHome: (activeId:string) => request<{active?:HomeActive}>('home/cancel','POST',{id:activeId},undefined,ASKED),
+  previewHomeReset: () => request<{token:string;conversations:number;turns:number;queued:number}>('home/reset','POST',{},undefined,ASKED),
+  confirmHomeReset: (confirmToken:string) => request<{cleared:boolean;state:HomeConversationState}>('home/reset','POST',{confirmToken},undefined,ASKED),
   /** Without a model, solumd uses the default of the workspace as it is at that moment. */
   /** Without a conversation, solumd starts one. Otherwise its earlier messages go along. */
-  chat: (message:string,modelId:string|undefined,attachmentIds:string[],onDevice=false,conversationId?:string,/** The models that may search the web for it, and use the tools of the user. */ web?:string,tools?:string,/** The tools that were on when the user said so. */ toolsGrant?:string) =>
-    post<Reply|Waiting|Queued>('chat',{message,modelId,attachmentIds,onDevice,conversationId,web,tools,toolsGrant}),
+  chat: (message:string,modelId:string|undefined,attachmentIds:string[],onDevice=false,conversationId?:string,/** The models that may search the web for it, and use the tools of the user. */ web?:string,tools?:string,/** The tools that were on when the user said so. */ toolsGrant?:string,localSearchSessionId?:string) =>
+    localSearchSessionId!==undefined ? request<Reply|Waiting|Queued>('chat','POST',{message,modelId,attachmentIds,onDevice,conversationId,web,tools,toolsGrant,localSearchSessionId},undefined,ASKED)
+      : post<Reply|Waiting|Queued>('chat',{message,modelId,attachmentIds,onDevice,conversationId,web,tools,toolsGrant}),
   /** With `always`, the tool of this call needs no question from now on. `warned` says that the user has read what that means for one that acts. */
   decideCall: (call:string,approved:boolean,always?:{warned:boolean}) => post<Reply|Waiting>('chat/calls/'+id(call),{approved,...(always&&{always:true,...always})}),
   decideTurnCall: (call:string,approved:boolean,signal?:AbortSignal,always?:{warned:boolean}) => request<TurnReply|Waiting>('chat/calls/'+id(call),'POST',{approved,...(always&&{always:true,...always})},signal),

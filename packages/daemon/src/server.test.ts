@@ -7,7 +7,7 @@ import { checkMcpServer, createBackup, getSettings, prepareRestore, Recordings, 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { handleMcpRequest } from "./mcp.js";
-import {createLocalSearch,getLocalSearch} from "./searchSession.js";
+import {createLocalSearch,getLocalSearch,resolveComposerSearch} from "./searchSession.js";
 
 let workspaceDir: string;
 let ctx: SolumContext;
@@ -80,6 +80,41 @@ describe("server basics", () => {
     const second=await ok("POST",route,body,ASKED);
     ctx.db.updateRecord(record.id,{body:"changed"});
     expect((await call("GET",route+"/"+second.sessionId+"?workspace="+ctx.workspaceKey,undefined,ASKED)).status).toBe(409);
+  });
+
+  it("verifies explicit composer search context for the exact query without rerunning or exposing stale sources",async()=>{
+    const query="synthetic evening nightjar", signal=new AbortController().signal;
+    const record=ctx.db.createRecord({type:"note",title:query,body:"Fixture body",provenance:"user_direct"});
+    const folder=path.join(ctx.memoryHub.rootDir,"02-ltm");
+    await mkdir(folder,{recursive:true});
+    const page=path.join(folder,"evening.md");
+    await writeFile(page,"# Evening\n\n"+query);
+    const snapshot=await createLocalSearch(ctx,query,{},signal);
+    const memorySearch=vi.spyOn(ctx.memoryHub,"search");
+    const bound=await resolveComposerSearch(ctx,snapshot.sessionId,query,signal);
+    expect(bound.snapshot).toEqual(snapshot);
+    expect(bound.current()).toBe(true);
+    expect(bound.memoryCitations).toMatchObject([{path:"02-ltm/evening.md",instance:snapshot.memory.instance}]);
+    expect(bound.memoryRevision).toBeTruthy();
+    expect(await bound.revalidate(signal)).toEqual(snapshot);
+    expect(memorySearch).not.toHaveBeenCalled();
+    // Mutating a caller's copy cannot change the shared immutable cache.
+    bound.snapshot.records.length=0;
+    expect((await bound.revalidate(signal)).records.map(hit=>hit.recordId)).toContain(record.id);
+    await expect(resolveComposerSearch(ctx,snapshot.sessionId,"different query",signal)).rejects.toMatchObject({status:409});
+    expect((await call("POST","/api/chat",{message:query,modelId:"solum-local",localSearchSessionId:snapshot.sessionId})).status).toBe(403);
+    expect((await call("POST","/api/chat",{message:"changed",modelId:"solum-local",localSearchSessionId:snapshot.sessionId},ASKED)).status).toBe(409);
+    expect((await call("POST","/api/chat",{message:query,modelId:"solum-local",localSearchSessionId:"invalid"},ASKED)).status).toBe(409);
+    expect((await call("GET","/api/conversations")).data.conversations).toEqual([]);
+    expect(memorySearch).not.toHaveBeenCalled();
+    await writeFile(page,"# Changed");
+    await expect(bound.revalidate(signal)).rejects.toMatchObject({status:409});
+    expect(bound.current()).toBe(false);
+    const next=await createLocalSearch(ctx,query,{},signal,false);
+    const boundRecord=await resolveComposerSearch(ctx,next.sessionId,query,signal);
+    ctx.db.updateRecord(record.id,{body:"changed"});
+    expect(boundRecord.current()).toBe(false);
+    await expect(boundRecord.revalidate(signal)).rejects.toMatchObject({status:409});
   });
 
   it("never searches a custom adapter automatically and bounds live local search session count",async()=>{

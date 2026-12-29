@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { RecordSearch, type RecordSearchFilters, type MemorySearchHit, type LocalSearchSnapshot } from "@solum/core";
+import { RecordSearch, checkedChatMemoryContext, type MemoryCitation, type RecordSearchFilters, type MemorySearchHit, type LocalSearchSnapshot } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { HttpError } from "./refuse.js";
 
@@ -82,6 +82,17 @@ export async function createLocalSearch(ctx:SolumContext,query:string,filters:Re
   return snapshot;
 }
 
+/** Synchronous last-mile guard; async revalidation additionally verifies exact memory pages before the tool/read. */
+function entryCurrent(ctx:SolumContext,id:string,entry:Entry):boolean {
+  try {
+    const {snapshot,records,memory}=entry,hub=ctx.memoryHub;
+    return cache(ctx).get(id)===entry && ctx.workspaceKey===snapshot.workspaceKey && hub.activeKind===snapshot.memory.system &&
+      hub.instance()===snapshot.memory.instance && hub.changes===entry.memoryChanges &&
+      (!memory || (!hub.activeKind.startsWith("custom:")&&!hub.unavailableDir())) &&
+      [...records].every(([ref,hash])=>recordFingerprint(ctx,ref)===hash);
+  } catch { return false; }
+}
+
 /** Never returns old private text if a result was removed/changed, backup restored, or active memory changed. */
 async function validEntry(ctx:SolumContext,id:string,signal:AbortSignal):Promise<Entry> {
   if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id))throw expired();
@@ -117,6 +128,39 @@ async function validEntry(ctx:SolumContext,id:string,signal:AbortSignal):Promise
 export async function getLocalSearch(ctx:SolumContext,id:string,signal:AbortSignal) {
   return (await validEntry(ctx,id,signal)).snapshot;
 }
+/** An ephemeral, request-scoped local search attachment. It is not a prompt, tool authorization, or queue record. */
+export interface VerifiedComposerSearch {
+  snapshot:LocalSearchSnapshot;
+  memoryRevision?:string;
+  memoryCitations:MemoryCitation[];
+  current:()=>boolean;
+  /** Revalidates source hashes/revision, never reruns a query. Call at tool invocation/just before a dispatch using it. */
+  revalidate:(signal:AbortSignal)=>Promise<LocalSearchSnapshot>;
+}
+
+/** A composer may attach an existing exact session only for the same effective query and current workspace. */
+export async function resolveComposerSearch(ctx:SolumContext,id:string,message:string,signal:AbortSignal):Promise<VerifiedComposerSearch> {
+  const entry=await validEntry(ctx,id,signal);
+  if(entry.snapshot.query.trim()!==message.trim())throw new HttpError(409,"The lookup query changed. Remove its context or search again.");
+  const current=()=>entryCurrent(ctx,id,entry);
+  const revalidate=async(nextSignal:AbortSignal)=>{
+    if(!current() || await validEntry(ctx,id,nextSignal)!==entry)throw expired();
+    return structuredClone(entry.snapshot);
+  };
+  const memoryRevision=entry.memory?.revision, memoryCitations:MemoryCitation[]=[];
+  if(memoryRevision && entry.snapshot.memory.instance) {
+    const {memory}=entry.snapshot;
+    for(const hit of memory.hits) {
+      // Core validates logical path/system/instance/line/title; never relabel malformed sources.
+      const checked=checkedChatMemoryContext({revision:memoryRevision,sources:[{
+        system:hit.system,instance:memory.instance,path:hit.path,line:hit.line,title:hit.title,
+      }]});
+      if(checked)memoryCitations.push(checked.sources[0]!);
+    }
+  }
+  return {snapshot:structuredClone(entry.snapshot),memoryRevision,memoryCitations,current,revalidate};
+}
+
 /** Only an explicit main-app search saves history; repeated reopens/folds never do. */
 export async function rememberLocalSearch(ctx:SolumContext,id:string,signal:AbortSignal) {
   const entry=await validEntry(ctx,id,signal), {query,filters,records}=entry.snapshot;

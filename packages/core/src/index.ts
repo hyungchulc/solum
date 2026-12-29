@@ -121,3 +121,4 @@ export * from "./models/chatMemory.js";
 export type { LocalSearchSnapshot } from "./db/localSearchSnapshot.js";
 
 export * from "./models/chatRecords.js";
+export type { HomeConversationState,HomeDraft,HomeActive } from "./db/homeConversationState.js";
