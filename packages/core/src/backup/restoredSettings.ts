@@ -68,6 +68,8 @@ export const RESTORED: {
       },
       monthlyBudgetUsd: { pick: least, narrowest: 0.01 },
       autoFallbackOnRateLimit: offWins,
+      // To send later and to ask another model are two different things, and neither is less than the other.
+      whenOffline: { pick: (now, backup) => now === backup ? now : "tell", narrowest: "tell" },
       tokenLimits: {
         pick: (now, backup) => Object.fromEntries([...new Set([...Object.keys(backup), ...Object.keys(now)])].map((id) => [id, least(now[id] ?? 0, backup[id] ?? 0)])),
         narrowest: Object.fromEntries(models.providerPriority.map((id) => [id, 1])),
@@ -105,7 +107,8 @@ export const RESTORED: {
   /** Solum's own notes among the settings. One that is not here is of another version. It does nothing in this one, and does not come back to do it later. */
   keys: {
     // The number of password fields that were met belongs to the captures that come back with it.
-    "workspace.id": "back", "workspace.generation": "new", "search.indexVersion": "back", "capture.skippedSecureFields": "back",
+    // The count of the choices for messages without a connection says nothing by itself: each yes to waiting is bound to the generation too.
+    "workspace.id": "back", "workspace.generation": "new", "chat.offlineChoices": "back", "search.indexVersion": "back", "capture.skippedSecureFields": "back",
     // `restore.ts` has the code of these. A workspace that never had an answer about encryption takes the one of a backup that the user has just opened.
     "backup.encryption": "now",
     // Only what this workspace had too, and the agent of a forest never.
@@ -127,6 +130,8 @@ export const RESTORED: {
     scheduler_jobs: "narrower", scheduler_pipelines: "narrower", scheduler_open_runs: "narrower", scheduler_run_steps: "back",
     // The model of a chat, and whether it stays on this computer.
     conversations: "narrower",
+    // They come back and stay in their chats, but none goes out by itself. The yes to waiting was for the workspace before the restore, see `ChatQueue.consent`.
+    chat_queue: "back",
     // The window that recorded has to begin anew.
     recordings: "narrower",
     // What an agent, a server or a skill may do: every no of both, and only a yes that is in both. So one that was taken back or used up since stays so.

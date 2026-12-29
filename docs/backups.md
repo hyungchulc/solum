@@ -80,6 +80,7 @@ After a crash in the middle, the next start goes on where it stopped. Until then
 Some things are changed on purpose:
 
 - **Messengers are off.** The backup would otherwise answer everything that arrived since it was made. Turning one on starts at the newest message. On another computer, connect it again, because its password is not in the backup.
+- **Chat messages that wait for a connection** are not sent. They stay in their chats, also when both this workspace and the backup let them wait, and you can take them back and send them again. One that was sent since the backup is there again too, so look before you send it.
 - **Steps of the nightly run are on only if this workspace had the same step on**, a prompt with the same words for the same model. The [settings](#settings-after-a-restore) that say how far a step reaches (the models for Auto, the budget, the limits, the days until something is deleted) allow no more than they did here, so a step asks and removes no more than it would have without the restore. When one of those settings could not be read here, or a step for Auto would ask another model than here, the step is off. A run that was going on when the backup was made is shown as stopped. The Backups panel names the steps that are off.
 - **The inbox for agents is closed**, no agent has a good token, and tasks that were open in the backup are cancelled, because they can have been done since. Open the inbox again and make new tokens.
 - **Memory plugins** start only when this workspace already had the same plugin from the same folder. A plugin is a program, and a backup from someone else must not start one.
@@ -109,6 +110,7 @@ A restore is no new yes. What you have switched off or narrowed since the backup
 | Execution Gate, flags for suspicious directives, skipping password fields, removing keys and passwords from captures | Strict, or on, if it is in one of them |
 | Excluded apps, notification apps and keywords | Those of both |
 | Auto or one model | Auto only if both have it |
+| What happens to a message when there is no connection | The choice that is in both, or else "Only tell me" |
 | The default model and the ones for a kind of task | The one of now, unless the backup had one that stays on this computer (Solum Local, or Ollama as a whole) |
 | The list for Auto | Models that are in both, in your order of now |
 | Budget and limits of tokens | The smaller one. 0 is no limit, so the other one counts |

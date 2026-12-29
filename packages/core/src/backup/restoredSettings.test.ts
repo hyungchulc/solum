@@ -6,6 +6,7 @@ import { McpServers } from "../adapters/mcpServers.js";
 import { OneDb } from "../db/oneDb.js";
 import { DEFAULT_SOLUM_SETTINGS, getSettings, OLD_SETTINGS, moveOldSettings, SETTINGS_SECTIONS, updateSettings } from "../settings/settings.js";
 import type { SettingsPatch } from "../types.js";
+import { ChatQueue } from "../models/chatQueue.js";
 import { LimitLog } from "../models/limits.js";
 import { budgetStatus, UsageLog } from "../models/usage.js";
 import { ProjectProfileStore } from "../profiles/projectProfiles.js";
@@ -66,7 +67,7 @@ describe("the decisions of a restore", () => {
     const found = files.flatMap((text) => {
       const here = names(text);
       // Also in a file that writes to the table without `setSetting`.
-      return [...text.matchAll(/\.setSetting\(\s*([^,\s]+),/g), ...(text.includes("INTO settings") ? text.matchAll(/\b([A-Z_]*KEY) = "/g) : [])].map(([, name]) => {
+      return [...text.matchAll(/\.setSetting\(\s*([^,\s]+),/g), ...(text.includes("INTO settings") ? text.matchAll(/\b([A-Z_]*(?:KEY|CHOICES)) = "/g) : [])].map(([, name]) => {
         let to = name!;
         while (here.has(to) || everywhere.has(to)) to = here.get(to) ?? everywhere.get(to)!;
         return to.startsWith('"') ? JSON.parse(to) as string : to;
@@ -97,6 +98,7 @@ const CASES: [path: string, backup: unknown, now: unknown, after: unknown][] = [
   ["models.defaultProvider", "codex", "solum-local", "solum-local"], ["models.defaultProvider", "solum-local", "codex", "solum-local"], ["models.defaultProvider", "codex", "claude", "claude"],
   // By its name alone nobody knows where it runs.
   ["models.defaultProvider", "ollama/big-cloud", "claude", "claude"], ["models.defaultProvider", "ollama", "claude", "ollama"],
+  ...[["wait", "wait", "wait"], ["local", "local", "local"], ["wait", "tell", "tell"], ["tell", "wait", "tell"], ["wait", "local", "tell"], ["local", "wait", "tell"]].map((all) => ["models.whenOffline", ...all] as [string, unknown, unknown, unknown]),
   ["models.providerPriority", ["codex", "claude", "ollama"], ["ollama", "claude"], ["ollama", "claude"]], ["models.providerPriority", ["ollama"], ["codex", "ollama"], ["ollama"]],
   ["models.taskOverrides", { coding: "codex", chat: "ollama" }, { chat: "claude", analysis: "grok" }, { chat: "ollama", coding: "", analysis: "grok", quick_lookup: "", local_private: "" }],
   ["models.monthlyBudgetUsd", 50, 5, 5], ["models.monthlyBudgetUsd", 5, 50, 5], ["models.monthlyBudgetUsd", 0, 5, 5], ["models.monthlyBudgetUsd", 5, 0, 5], ["models.monthlyBudgetUsd", 0, 0, 0],
@@ -269,6 +271,23 @@ describe("a restore", () => {
     choose(backup);
     await restored(() => choose(now));
     expect(db.getSetting("extensions.choices")).toEqual(after);
+  });
+
+  it("brings messages back that wait for a connection, and sends none of them, though waiting is on in both", async () => {
+    updateSettings(db, { models: { whenOffline: "wait" } });
+    const sent: string[] = [], place = { at: "provider", name: "Claude" } as const, queue = () => new ChatQueue(db, async ({ message }) => { sent.push(message); }, Date.now, () => "10.0.0.2");
+    const put = (message: string) => queue().add({ message, chosen: "claude", modelId: "claude", web: false, files: [], consent: queue().consent(), reach: { to: [{ model: "claude", place }], fallback: false, budget: 0, limits: [0] } })!.conversation.id;
+    const ids = [put("Taken back since"), put("On its way")];
+    db.sqlite.exec("UPDATE chat_queue SET state = 'sending', claim = 'x' WHERE message = 'On its way'");
+    await restored(() => { db.sqlite.exec("DELETE FROM chat_queue"); });
+    expect(value("models.whenOffline")).toBe("wait");
+    await queue().run(new AbortController().signal);
+    expect(ids.flatMap((id) => queue().of(id)).map(({ message, state }) => [message, state])).toEqual([["Taken back since", "held"], ["On its way", "held"]]);
+    expect(sent).toEqual([]);
+    // One that is written now is a new yes.
+    put("New");
+    await queue().run(new AbortController().signal);
+    expect(sent).toEqual(["New"]);
   });
 
   it("lets a chat that is here too reach no further, and leaves the others as they were", async () => {
