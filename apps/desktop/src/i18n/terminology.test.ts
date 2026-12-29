@@ -46,6 +46,17 @@ describe('terminology consistency', () => {
     expect(violations(locale, en, catalog)).toEqual([])
   })
 
+  it('requires debt entries to describe an exact current violation, so fixed terms cannot regress later', () => {
+    for (const [locale, catalog] of [['ko', ko], ['ja', ja]] as const) {
+      for (const rule of rules[locale]) {
+        for (const [key, existingValue] of termDebt[rule.id] ?? []) {
+          expect(catalog[key], `Remove stale terminology debt: ${rule.id}: ${key}`).toBe(existingValue)
+          expect(rule.source.test(en[key]) && rule.forbidden.test(existingValue), `Remove obsolete terminology debt: ${rule.id}: ${key}`).toBe(true)
+        }
+      }
+    }
+  })
+
   it('rejects new variants and an English-identical untranslated value', () => {
     expect(violations('ko', { 'New note': 'New note', 'A record': 'A record', 'Open chat': 'Open chat', Settings: 'Settings' }, {
       'New note': '새 노트', 'A record': '레코드 하나', 'Open chat': '대화 열기', Settings: 'Settings',
@@ -53,10 +64,11 @@ describe('terminology consistency', () => {
     expect(violations('ja', { 'A record': 'A record' }, { 'A record': '記録を一つ' })).toEqual(['ja:record: A record'])
   })
 
-  it('allows intentional names, explicit messenger context, and fixes without baseline edits', () => {
+  it('allows intentional names, explicit messenger context, and rejects old or new variants after a fix', () => {
     expect(violations('ko', { 'One DB': 'One DB', 'Show chats': 'Show chats', 'Edit notes': 'Edit notes' }, {
       'One DB': 'One DB', 'Show chats': '대화 보기', 'Edit notes': '메모 편집',
     })).toEqual([])
+    expect(violations('ko', { 'Edit notes': 'Edit notes' }, { 'Edit notes': '노트 편집' })).toEqual(['ko:note: Edit notes'])
     expect(violations('ko', { 'Edit notes': 'Edit notes' }, { 'Edit notes': '노트를 편집' })).toEqual(['ko:note: Edit notes'])
     expect(violations('ja', { 'LLM Wiki': 'LLM Wiki', 'A record': 'A record' }, { 'LLM Wiki': 'LLM Wiki', 'A record': 'レコード' })).toEqual([])
   })

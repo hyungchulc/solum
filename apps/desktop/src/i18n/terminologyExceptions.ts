@@ -6,10 +6,6 @@ import type { MessageKey } from "./locales/en"
 export const termDebt: Record<string, ReadonlyArray<readonly [MessageKey, string]>> = {
   "ko:note": [
     [
-      "Edit notes",
-      "노트 편집"
-    ],
-    [
       "Compact daily notes for owner review.",
       "일일 노트를 정리해 소유자가 검토할 수 있게 합니다."
     ],
