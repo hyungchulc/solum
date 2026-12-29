@@ -230,10 +230,15 @@ export class AppPlugins {
     entry.process = new PluginProcess(copy, (method, params) => this.answer(id, digest, entry.process, denied, method, params), (fault) => {
       if (this.running.get(id) === entry) this.running.delete(id);
       if (!fault || this.closed) return;
-      this.db.transaction(() => {
-        this.db.sqlite.prepare("UPDATE app_plugins SET note = ? WHERE id = ? AND digest = ?").run(JSON.stringify(toNote(fault)), id, digest);
-        this.audit(id, "shell_exec", `run the app plugin ${id}`, false, "Stopped: the plugin did not work as it should.", fault.message);
-      });
+      try {
+        this.db.transaction(() => {
+          this.db.sqlite.prepare("UPDATE app_plugins SET note = ? WHERE id = ? AND digest = ?").run(JSON.stringify(toNote(fault)), id, digest);
+          this.audit(id, "shell_exec", `run the app plugin ${id}`, false, "Stopped: the plugin did not work as it should.", fault.message);
+        });
+      } catch (error) {
+        // Nobody waits for this, so it would end solumd.
+        console.error(error);
+      }
     });
     if (!entry.process.ended) this.running.set(id, entry);
     return entry.process;

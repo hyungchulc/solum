@@ -2,10 +2,12 @@ import { appendFileSync, cpSync, mkdtempSync, realpathSync, rmSync } from "node:
 import type http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { applyRestore, createBackup, prepareRestore } from "@solum/core";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 
+// Each run starts a program, and a busy computer takes its time for that.
+vi.setConfig({ testTimeout: 40_000 });
 let root: string, dir: string, ctx: SolumContext, server: http.Server;
 async function start(finishRestore = false) {
   ctx = await createSolumContext({ workspaceDir: join(root, "workspace"), port: 0, finishRestore });

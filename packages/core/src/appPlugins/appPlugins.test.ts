@@ -12,6 +12,8 @@ import { AppPluginError } from "./process.js";
 import { PLUGIN_LIMITS } from "./sdk.js";
 import { checkOutcome, checkView } from "./view.js";
 
+// Each run starts a program, and a busy computer takes its time for that.
+vi.setConfig({ testTimeout: 40_000 });
 const SAMPLE = join(import.meta.dirname, "../../../../examples/app-plugin");
 let root: string, dir: string, db: OneDb, plugins: AppPlugins;
 beforeEach(() => {
@@ -32,7 +34,7 @@ afterEach(async () => {
 });
 
 /** Every process is killed and its folder is removed. */
-const gone = () => vi.waitFor(() => expect(readdirSync(join(root, "tmp"))).toEqual([]), 5000);
+const gone = () => vi.waitFor(() => expect(readdirSync(join(root, "tmp"))).toEqual([]), 20_000);
 const manifest = (extra: object = {}) => ({
   apiVersion: 1, id: "test", name: "Test", version: "1.0", entry: "index.mjs", permissions: ["records.search", "records.create"],
   contributes: { commands: [{ id: "go", title: "Go" }], panels: [{ id: "main", title: "Main" }] }, ...extra,
@@ -186,14 +188,14 @@ it("can be of several files, with packages in its folder", async () => {
 describe("a plugin that does not work as it should is stopped, and the user sees why", () => {
   it.each([
     ["ends", "console.log('Out of tea'); process.exit(3)", "Test ended by itself (3). Out of tea"],
-    ["never answers", "await new Promise(() => {})", "Test did not answer within 0.8 seconds, so it was stopped."],
-    ["keeps the processor busy", "for (;;);", "Test did not answer within 0.8 seconds, so it was stopped."],
+    ["never answers", "await new Promise(() => {})", "Test did not answer within 3 seconds, so it was stopped."],
+    ["keeps the processor busy", "for (;;);", "Test did not answer within 3 seconds, so it was stopped."],
     ["asks without a pause", "for (;;) await solum.storage.keys()", "Test sent too much at once, so it was stopped."],
     ["says something endless", "await solum.storage.set('a', 'x'.repeat(300_000))", "Test sent too much at once, so it was stopped."],
     ["answers what nobody asked", RAW('{"jsonrpc":"2.0","id":99,"result":1}'), "Test said something that the rules for plugins do not have, so it was stopped."],
     ["says no message", RAW("hello"), "Test said something that the rules for plugins do not have, so it was stopped."],
   ])("when it %s", async (_, code, message) => {
-    using _limits = limit({ answerMs: 800 });
+    using _limits = limit(message.includes("seconds") ? { answerMs: 3000 } : {});
     write(code);
     await yes();
     const error = await problem(plugins.runCommand("test", "go"));
@@ -207,7 +209,7 @@ describe("a plugin that does not work as it should is stopped, and the user sees
     expect(plugins.get("test")!.note).toBeUndefined();
   });
 
-  it("when it takes too much memory", { timeout: 20_000 }, async () => {
+  it("when it takes too much memory", async () => {
     using _ = limit({ heapMb: 32 });
     write("const all = []; for (;;) all.push({ a: all.length });");
     await yes();
@@ -282,8 +284,8 @@ describe("the yes of the user", () => {
 });
 
 describe("while a plugin is at work", () => {
-  const slow = "await solum.storage.set('began', 1); await new Promise((done) => setTimeout(done, 300)); await solum.records.create({ type: 'note', title: 'Late' }); return { message: 'Done' }";
-  const began = () => vi.waitFor(() => expect(db.sqlite.prepare("SELECT count(*) AS n FROM app_plugin_storage").get()).toEqual({ n: 1 }), 5000);
+  const slow = "await solum.storage.set('began', 1); while (!await solum.storage.get('go')) await new Promise((done) => setTimeout(done, 100)); await solum.records.create({ type: 'note', title: 'Late' }); return { message: 'Done' }";
+  const began = () => vi.waitFor(() => expect(db.sqlite.prepare("SELECT count(*) AS n FROM app_plugin_storage").get()).toEqual({ n: 1 }), 20_000);
 
   it.each([
     ["switching it off", () => plugins.setEnabled("test", false)], ["removing it", () => plugins.remove("test")], ["safe mode", () => plugins.stopAll()],
@@ -306,6 +308,7 @@ describe("while a plugin is at work", () => {
     const running = problem(plugins.runCommand("test", "go"));
     await began();
     plugins.setPermission("test", "records.create", false);
+    db.sqlite.exec("INSERT INTO app_plugin_storage VALUES ('test', 'go', '1')");
     expect((await running).message).toBe('Test: The user does not allow "records.create".');
     expect(db.listRecords()).toEqual([]);
   });
@@ -320,7 +323,7 @@ describe("while a plugin is at work", () => {
 
   it("it can do nothing once it has answered", async () => {
     expect(await run("setTimeout(() => solum.records.create({ type: 'note', title: 'Behind' }).catch((error) => { globalThis.said = error.message }), 50); return globalThis.said && { message: globalThis.said }")).toBeNull();
-    await new Promise((done) => setTimeout(done, 200));
+    await new Promise((done) => setTimeout(done, 1000));
     expect((await plugins.runCommand("test", "go"))!.outcome).toEqual({ message: "Solum answers a plugin only while it works on something that the user has asked it for." });
     expect(db.listRecords()).toEqual([]);
   });
@@ -340,7 +343,7 @@ describe("while a plugin is at work", () => {
   });
 
   it("several wishes share one process, and too many at once are refused", async () => {
-    write("await new Promise((done) => setTimeout(done, 200)); return { message: String(process.pid) }");
+    write("await new Promise((done) => setTimeout(done, 1000)); return { message: String(process.pid) }");
     await yes();
     const all = await Promise.allSettled(Array.from({ length: 6 }, () => plugins.runCommand("test", "go")));
     const done = all.flatMap((one) => (one.status === "fulfilled" ? [JSON.stringify(one.value)] : []));

@@ -202,7 +202,13 @@ export class PluginProcess {
 
   private tidy() {
     running.delete(this.killNow);
-    if (this.home) rmSync(this.home, { recursive: true, force: true, maxRetries: 2 });
+    const { home } = this;
     this.home = undefined;
+    try {
+      if (home) rmSync(home, { recursive: true, force: true, maxRetries: 2 });
+    } catch (error) {
+      // The plugin can have changed the modes in there. That must not stop solumd.
+      console.error(`The temporary folder of the plugin ${this.plugin.manifest.id} is still there: ${(error as Error).message}`);
+    }
   }
 }
