@@ -10,16 +10,17 @@ import {
   checkSignIn, Conversations,
   agentEndpoint, BRIDGE_PORT, bridgeCommand, detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
-  ModelError, moveOldSettings, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
+  ModelError, REPORT_PARTS, moveOldSettings, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
   summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language,
   type ExecutionGateRequest,
-  type McpGrants, type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type SettingsPatch, type SolumSettings, type SolumText,
+  type McpGrants, type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
   type UpdateRecordInput,
 } from "@solum/core";
 import { handleMcpRequest, mcpParseError } from "./mcp.js";
 import { diagnose } from "./doctor.js";
+import { problemReport } from "./problemReport.js";
 import { HttpError, refuse } from "./refuse.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
 import { bringNotes, previewNotes, takeNotes } from "./noteTransfer.js";
@@ -1246,6 +1247,17 @@ function removeMcpServer({ ctx, params }: RouteCall) {
   return { removed: servers.remove(params[0]!) };
 }
 
+const checkSetup = (ctx: SolumContext, signal: AbortSignal) => diagnose({
+  workspaceDir: ctx.workspaceDir, port: ctx.port, signal,
+  running: { activeKind: () => ctx.memoryHub.activeKind, backendReady: (kind) => ctx.memoryHub.kinds.includes(kind) && !ctx.memoryHub.unavailableDir(kind) },
+});
+
+function reportParts(body: Input): ReportPart[] {
+  const parts = optStrings(body, "parts") ?? [];
+  if (parts.some((part) => !(REPORT_PARTS as readonly string[]).includes(part))) throw new InputError(`parts must be some of: ${REPORT_PARTS.join(", ")}.`);
+  return parts as ReportPart[];
+}
+
 const ROUTES: Route[] = [
   route("GET", "/api/mcp/servers", ({ ctx }) => { const servers = new McpServers(ctx.db); return { servers: servers.list(), grants: servers.grants() }; }),
   route("POST", "/api/mcp/servers", startsPrograms(addMcpServer)),
@@ -1395,10 +1407,12 @@ const ROUTES: Route[] = [
   route("GET", "/api/harness/versions", harnessVersions),
   route("POST", "/api/harness/versions/:id/restore", restoreHarness),
   route("POST", "/api/harness/preview", previewHarness),
-  route("GET", "/api/doctor", startsPrograms(async ({ ctx, signal }) => ({report: await diagnose({
-    workspaceDir: ctx.workspaceDir, port: ctx.port, signal,
-    running: {activeKind: () => ctx.memoryHub.activeKind, backendReady: kind => ctx.memoryHub.kinds.includes(kind) && !ctx.memoryHub.unavailableDir(kind)},
-  })}))),
+  route("GET", "/api/doctor", startsPrograms(async ({ ctx, signal }) => ({ report: await checkSetup(ctx, signal) }))),
+  route("POST", "/api/problem-report", startsPrograms(async ({ ctx, body, signal }) => ({
+    report: await problemReport({
+      db: ctx.db, version: VERSION, description: optString(body, "description") ?? "", parts: reportParts(body), doctor: () => checkSetup(ctx, signal),
+    }),
+  }))),
   route("GET", "/api/settings", ({ ctx }) => ({ settings: getSettings(ctx.db) })),
   route("PATCH", "/api/settings", changeSettings),
   route("POST", "/api/settings/reset", restoreSettings),

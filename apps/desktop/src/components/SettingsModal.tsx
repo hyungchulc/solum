@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowDown, ArrowUp, BarChart3, CalendarClock, Cpu, Palette, Plug, ShieldCheck, SlidersHorizontal, Trees, Wrench, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, BarChart3, CalendarClock, CircleHelp, Cpu, Palette, Plug, ShieldCheck, SlidersHorizontal, Trees, Wrench, X } from 'lucide-react'
 import { type Bootstrap, type SettingsPatch, type SettingsSection, type SignInCheck, type SolumSettings, type TaskCategory } from '../api'
 import { useApi } from '../workspace'
 import { SETTING_RANGES, SETTINGS_SECTIONS, STAGED_SETTINGS, mergeSettings } from '../../../../packages/core/src/settings/settings'
@@ -8,6 +8,7 @@ import { initializeI18n, LOCALES, SUPPORTED_LOCALES, useI18n, type MessageKey } 
 import { said } from '../i18n/said'
 import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
 import { BackupPanel } from './BackupPanel'
+import type { HelpPlace } from '../help'
 import { ShortcutRecorder } from './ShortcutRecorder'
 import { StoragePanel } from './StoragePanel'
 import { DoctorPanel } from './DoctorPanel'
@@ -100,10 +101,11 @@ function NativeNoticeSetting() {
 }
 type Option = { value: string; label: string }
 
-export function SettingsModal({ data, initialTab = 'general', close, onSettings, onData = async () => {} }: {
+export function SettingsModal({ data, initialTab = 'general', close, onSettings, onData = async () => {}, help = () => {} }: {
   data: Bootstrap; initialTab?: SettingsSection; close: () => void; onSettings: (settings: SolumSettings) => void
   /** Records were removed. */
   onData?: () => Promise<void>
+  help?: (place: HelpPlace) => void
 }) {
   const api = useApi()
   const { t, locale } = useI18n()
@@ -179,6 +181,7 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings,
           {field('general', 'defaultLandingView', 'Default landing view', options(['Home', 'One DB', 'Memory', 'Scheduler', 'Connections', 'Security'].map(value => [value, value as MessageKey])), 'Saved for the next workspace launch.')}
           {field('general', 'noticePopups', 'Show new notices as they come', undefined, 'The bell at the top counts them either way.')}
           <NativeNoticeSetting/>
+          {field('general', 'showTips', 'Show tips on Home')}
         </Group>
         <Group title={t('Startup')} >
           {field('general', 'launchAtLogin', 'Launch at login')}
@@ -279,6 +282,9 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings,
         <Group title={t('Capture exclusions')} hint={t('Exclusions apply before ingestion and take effect immediately.')}>
           {([['excludeApps','Excluded Apps'],['excludeNotificationApps','Excluded Notification Apps'],['excludeNotificationKeywords','Excluded Notification Keywords']] as const).map(([key,label]) => <PillList key={key} label={t(label)} items={settings.privacy[key]} onChange={value => change('privacy',key,value)}/>)}
         </Group>
+        <Group title={t('Problem reports')} hint={t('Solum never sends diagnostics. A report is made only when you ask for it, and you see all of it before you save or copy it.')}>
+          <Row label={t('Report a problem')}><button type="button" className="btn" aria-haspopup="dialog" onClick={() => help('report')}>{t('Report a problem')}</button></Row>
+        </Group>
       </>
       case 'usage': return <Group title={t('Usage preferences')} hint={t('Every request to a model is counted. Its text is not stored there.')}>
         {field('usage','showCompactIndicator','Show compact usage indicator')}{field('usage','showEstimatedBadges','Show Measured vs Estimated badges')}
@@ -314,7 +320,9 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings,
         document.getElementById(`settings-tab-${settingsTabs[next].id}`)?.focus()
       }}><Icon/><span>{t(title)}</span></button>)}
     </div><p>{t('Changes save automatically.')}</p></aside>
-    <div className="settings-content"><header className="settings-header"><div><h2>{t(current.title)}</h2><p>{t(current.description)}</p></div><button type="button" className="icon" aria-label={t('Close')} disabled={busy} onClick={close}><X/></button></header>
+    <div className="settings-content"><header className="settings-header"><div><h2>{t(current.title)}</h2><p>{t(current.description)}</p></div><div className="flex gap-2">
+      <button type="button" className="icon" aria-label={t('Help: {topic}', { topic: t(current.title) })} title={t('Help: {topic}', { topic: t(current.title) })} aria-haspopup="dialog" onClick={() => help(`settings:${tab}`)}><CircleHelp/></button>
+      <button type="button" className="icon" aria-label={t('Close')} disabled={busy} onClick={close}><X/></button></div></header>
       <div className="settings-pane" role="tabpanel" id={`settings-pane-${tab}`} aria-labelledby={`settings-tab-${tab}`} tabIndex={0} key={tab}>
         <fieldset disabled={busy} className="settings-fields">{pane()}</fieldset>
         {reset && <section className="settings-confirm" role="alertdialog" aria-label={reset==='all' ? t('Reset all settings to defaults?') : t('Reset {section}?',{section:t(settingsTabs.find(item=>item.id===reset)!.title)})}>

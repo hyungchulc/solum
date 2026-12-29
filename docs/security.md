@@ -80,6 +80,14 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 - A server can repeat its secret, so Solum takes it out of everything that the server says before it is saved, shown, logged or given to a model. A tool that has it in its name or input is left out. A secret needs at least 6 characters, because a shorter one could not be found. One that the server writes in another way is not found either.
 - What a tool gets can also go over plain http to another computer, because a tunnel or a VPN may protect that. The app warns about it.
 
+## Reports about a problem
+
+- Solum has no telemetry and sends no report. A report is a text that solumd makes when the user asks for it. The app shows it whole, and saves or copies that same text. solumd keeps neither the report nor what the user wrote for it.
+- It is made from fixed lines and values of a known form (`packages/daemon/src/problemReport.ts`), and not by taking things out of a log: versions, the kind of system, the messages of `solum doctor`, numbers, switches, choices from fixed lists, and the kinds of jobs that failed. A setting that holds anything else is only "(default)" or "(changed)", so a new setting with text cannot get in by mistake. When a part cannot be read, the report says so without the error.
+- solumd writes no log file, so none goes along.
+- `POST /api/problem-report` needs the header `X-Solum-Request: 1`, because the setup check asks installed commands whether they are signed in. Agents cannot ask for a report over MCP.
+- What the user writes is not looked through. The app says so beside the field.
+
 ## Known limits
 
 1. **Programs of the same user are trusted.** The REST API has no password. A program that runs under the user's account can call it, and so can an agent with a shell, including to approve its own memory proposal. MCP refuses that, but it cannot stop an agent from going around MCP. To close this, the app has to start the daemon itself and hand it a secret that no file or process list shows. That belongs with the packaged app (#20). Until then, connect only agents that you would trust with your files.
