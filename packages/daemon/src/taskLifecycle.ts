@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 import {
   TaskAdmissions, TaskDispatch, taskAdmissionProposal, taskModelAdapter, taskModelPayload, workspaceKey,
-  budgetStatus, getSettings, isSafeMode,
+  budgetStatus, getSettings, isSafeMode, taskPlannerProposal,
   type OneDb, type TaskAdmissionAuthority, type TaskPlan, type TaskRecipientGrant, type TaskPayloadIdentity,
-  type TaskModelApproval,
+  type TaskModelApproval, type TaskPlannerScope, type CurrentPlannerScope,
 } from "@solum/core";
 import { HttpError } from "./refuse.js";
 
@@ -95,6 +95,31 @@ export class TaskLifecycle {
     allowed(proposal.plan);
     return this.admissions.admit(proposal,this.authority(proposal.plan));
   }
+  /** Trusted selected-LLM tool handler; not a REST or MCP endpoint. Only opt-in current direct turns can create
+   * this inert Task. The scope and current-turn check are host-owned, never copied from tool output. */
+  admitPlanned(raw:unknown,scope:TaskPlannerScope,current:CurrentPlannerScope) {
+    this.requireOpen();
+    const bound=structuredClone(scope);
+    if(bound.workspace!==workspaceKey(this.db))throw new HttpError(409,"Task planner workspace changed.");
+    const proposal=taskPlannerProposal(raw,bound,current);
+    if(!current(bound))throw new HttpError(409,"Task planner turn changed.");
+    return this.admit(proposal);
+  }
+  /** A trusted chat boundary may start an admitted plan only when current user approval covers every exact
+   * payload and accepts soft limits. No model-provided grant, digest or boolean is accepted here.
+   * The same current approval is checked again at each actual pre-send callback. */
+  async startPlanned(runId:string,scope:TaskPlannerScope,current:CurrentPlannerScope,grant:TaskModelApproval,signal:AbortSignal) {
+    this.requireOpen();
+    const bound=structuredClone(scope),run=this.inspect(runId);
+    const submission="planner:"+createHash("sha256").update(JSON.stringify([bound.workspace,bound.conversationId,bound.turnId])).digest("hex");
+    if(bound.source!=="direct_user_turn"||bound.allowCreate!==true||bound.localOnly!==false||bound.workspace!==workspaceKey(this.db)||!current(bound)||
+      run.run.submissionId!==submission||run.run.conversationId!==bound.conversationId||this.db.getRecord(run.run.recordId)?.body!==bound.directMessage||
+      JSON.stringify(run.run.plan?.main.destination)!==JSON.stringify(bound.main.destination)||!run.payloads.length||
+      grant.acceptsSoftBudget!==true||run.payloads.some(({runId,workerId,destination,digest})=>grant.permits({runId,workerId,destination,digest})!==true))
+      throw new HttpError(409,"Current direct-turn exact Task approval is required.");
+    return this.start(runId,{payloadDigests:run.payloads.map(({digest})=>digest),acceptsSoftBudget:true},signal,
+      payload=>bound.allowCreate===true&&bound.localOnly===false&&current(bound)&&grant.acceptsSoftBudget===true&&grant.permits(payload)===true);
+  }
   inspect(runId:string) {
     const run=this.admissions.read(runId);
     if(!run||run.workspace!==workspaceKey(this.db)) throw new HttpError(404,"Task not found.");
@@ -103,7 +128,7 @@ export class TaskLifecycle {
     const payloads=current&&!state?run.plan!.workers.map(worker=>taskModelPayload(this.db,runId,worker.id)):[];
     return {run,dispatch:this.dispatch.snapshot(runId),start:state??"not_started",payloads};
   }
-  async start(runId:string,raw:unknown,signal:AbortSignal) {
+  async start(runId:string,raw:unknown,signal:AbortSignal,currentGrant?:(payload:TaskPayloadIdentity)=>boolean) {
     this.requireOpen();
     const body=object(raw,["payloadDigests","acceptsSoftBudget"]);
     if(body.acceptsSoftBudget!==true) throw new HttpError(400,"Explicit soft budget acceptance is required.");
@@ -142,7 +167,7 @@ export class TaskLifecycle {
     });
     const exact=new Map(inspected.payloads.map(({runId,workerId,destination,digest})=>[workerId,hash({runId,workerId,destination,digest})]));
     const approval:TaskModelApproval={acceptsSoftBudget:true,permits:(payload:TaskPayloadIdentity)=>
-      !this.closing&&!signal.aborted&&exact.get(payload.workerId)===hash(payload)&&authority().policyRevision===before.policyRevision&&
+      !this.closing&&!signal.aborted&&exact.get(payload.workerId)===hash(payload)&&(!currentGrant||currentGrant(payload)===true)&&authority().policyRevision===before.policyRevision&&
       !authority().localOnly&&authority().workspace===before.workspace};
     const cancel=()=>this.dispatch.cancel(runId);
     // An abort event cannot throw into Node's event loop; final permission already rejects an aborted signal.

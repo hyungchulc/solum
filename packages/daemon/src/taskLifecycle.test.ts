@@ -4,7 +4,7 @@ import { chmodSync, existsSync,mkdirSync,mkdtempSync,rmSync,writeFileSync } from
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach,beforeEach,expect,it,vi } from "vitest";
-import { OneDb,updateSettings,workspaceKey,type Destination,type TaskAdmissionRequest } from "@solum/core";
+import { OneDb,updateSettings,workspaceKey,Conversations,type TaskPlannerScope,type Destination,type TaskAdmissionRequest } from "@solum/core";
 import { TaskLifecycle } from "./taskLifecycle.js";
 import { createSolumServer,type SolumContext } from "./app.js";
 import { managedHttpVerifier,MANAGED_NONCE_HEADER,MANAGED_HTTP_HEADER } from "./managedLaunch.js";
@@ -106,4 +106,28 @@ it("reserves configured provider tokens and monthly cost across independent comp
   updateSettings(db,{models:{tokenLimits:{},monthlyBudgetUsd:0.005}});
   const next=api.admit(fixture("two"));
   await expect(api.start(next.id,approve(api,next.id),signal())).rejects.toThrow("monthly budget");
+});
+
+it("selected LLM tool creates only one inert Task in its direct conversation; trusted exact current grant starts workers",async()=>{
+  const drafts=new Conversations(db),conversationId=db.transaction(()=>drafts.touch(undefined,"Synthetic direct task","claude",false))!;
+  const scope:TaskPlannerScope={source:"direct_user_turn",workspace:workspaceKey(db),conversationId,turnId:"user-turn",directMessage:"Synthetic direct task",allowCreate:true,localOnly:false,
+    main:{destination:claude,budget:{maxTokens:100,maxCostMicros:1000}},recipients:[claude,codex].map((destination,i)=>({id:String(i),destination,budget:{maxTokens:100,maxCostMicros:1000},maxWorkers:1})),
+    maxWorkers:2,maxConcurrent:2,budget:{maxTokens:300,maxCostMicros:3000}};
+  const raw={tool:"plan_task",title:"LLM proposed task",maxConcurrent:2,workers:["0","1"].map(id=>({id,recipient:id,role:"fixture",instruction:"Synthetic instruction",dependsOn:[],deadlineMs:15000,budget:{maxTokens:100,maxCostMicros:1000}}))};
+  let live=true;const current=()=>live;
+  const run=api.admitPlanned(raw,scope,current);
+  expect(api.admitPlanned(raw,scope,current).id).toBe(run.id);
+  expect(()=>api.admitPlanned({...raw,title:"different proposal"},scope,current)).toThrow("another request");
+  expect(run.conversationId).toBe(conversationId);expect(db.getRecord(run.recordId)?.body).toBe(scope.directMessage);
+  expect(existsSync(join(dir,"claude.started"))).toBe(false);
+  const allowed=new Set(api.inspect(run.id).payloads.map(p=>p.digest));
+  await expect(api.startPlanned(run.id,scope,current,{acceptsSoftBudget:true,permits:()=>false},signal())).rejects.toThrow("approval");
+  live=false;
+  await expect(api.startPlanned(run.id,scope,current,{acceptsSoftBudget:true,permits:p=>allowed.has(p.digest)},signal())).rejects.toThrow("approval");
+  expect(()=>api.admitPlanned(raw,scope,current)).toThrow("enabled");
+  live=true;
+  install("claude",'console.log(JSON.stringify({type:"result",is_error:false,result:"A",usage:{input_tokens:2,output_tokens:1},total_cost_usd:0.000002}))');
+  install("codex",'console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"B"}}));console.log(JSON.stringify({type:"turn.completed",usage:{input_tokens:3,output_tokens:1}}))');
+  const done=await api.startPlanned(run.id,scope,current,{acceptsSoftBudget:true,permits:p=>allowed.has(p.digest)},signal());
+  expect(done.dispatch.workers.map(w=>w.state)).toEqual(["succeeded","succeeded"]);
 });

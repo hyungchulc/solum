@@ -87,3 +87,34 @@ Synthetic tests use isolated fake Claude/Codex executables that must overlap
 to succeed, independent SQLite connections, managed HTTP proof, stale target
 and revision rejection, cancellation, and cumulative cost/token reservation
 checks. No actual provider, accounts, personal data or native UI was used.
+
+### Typed selected-LLM planner seam (next slice)
+
+The selected LLM, not a keyword matcher, may choose the local `plan_task`
+tool when a trusted direct conversation turn has opted into automatic Task
+creation. The host constructs a `TaskPlannerScope` from the *current direct
+user turn*, canonical conversation/session ID, selected main destination,
+allowlisted worker recipient IDs (exact destination mapping), and explicit
+worker count, concurrency, token/cost bounds. It checks current scope again;
+no imported message, meeting, inbound agent or tool result may manufacture
+that capability. `taskPlannerOffer` lists the choices and typed input.
+Model output can choose title, worker roles/instructions, opaque recipient IDs,
+dependencies, deadlines and smaller budgets only. It cannot choose workspace,
+conversation, submission ID, raw direct request, arbitrary model/host,
+fallback, additional context refs, dispatch flags or grants. The stable host
+turn ID produces one admission identity, so changed replay is rejected.
+The current adapter supports only previously reviewed Claude/Codex default
+worker routes and refuses local-only mode rather than silently using a remote.
+
+The internal `TaskLifecycle.admitPlanned` handler creates an inert visible
+Task in the same canonical conversation. It must never be registered as a
+generic MCP/remote tool. A future chat loop can proceed with the local Task
+receipt, while displaying the exact worker payload preview in that same
+conversation. `startPlanned` is a separate trusted handler: an already
+established exact current user payload grant must cover every worker, the
+recipient and soft-budget acceptance; that same host-owned grant and turn
+scope is checked again at each actual pre-send transition. A model-produced
+digest or "approved" boolean is not a grant, and no standing "can create
+Tasks" preference authorizes an outside send. These are integration seams:
+there is no production Home registration, persistent opt-in UI, user consent
+dialog, named model choice, local model dispatch or result aggregation yet.
