@@ -1485,7 +1485,7 @@ describe("settings", () => {
   it("refuses bad values and settings that do nothing yet, and then saves none of the change", async () => {
     const before = await ok("GET", "/api/settings");
     for (const [patch, reason] of [
-      [{ appearance: { theme: "dark", accent: "teal" } }, "appearance.accent must be one of"],
+      [{ appearance: { theme: "dark", accent: "teal" } }, "appearance.accent must be a preset or #RRGGBB."],
       [{ appearance: { theme: "dark" }, general: { launchAtLogin: true } }, "general.launchAtLogin cannot be changed yet"],
       [{ models: { claudeAuthMode: "oauth" } }, "Unknown setting"],
     ] as const) {
