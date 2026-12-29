@@ -129,6 +129,16 @@ describe("server basics", () => {
     } finally { recordings.end(record.id); }
   });
 
+  it("limits tray status to booleans and rejects a stale workspace capture toggle", async () => {
+    const before = getSettings(ctx.db).connections.repriseCaptureEnabled;
+    const snapshot = await ok("GET", "/api/tray-status");
+    expect(snapshot).toEqual({workspace: ctx.workspaceKey, recording: false, agents: false, captureEnabled: before});
+    expect((await call("GET", "/api/tray-status", undefined, {Origin:"https://untrusted.example"})).status).toBe(403);
+    expect((await call("POST", "/api/reprise/toggle", {enabled: !before},
+      {...ASKED, "X-Solum-Workspace":"stale-fixture"})).status).toBe(409);
+    expect(getSettings(ctx.db).connections.repriseCaptureEnabled).toBe(before);
+  });
+
   it("detects CLIs for onboarding without a sign-in check, and asks only when the user asks", async () => {
     const { connections } = await ok("GET", "/api/onboarding");
     expect(connections.signInChecked).toBe(false);
