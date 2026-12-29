@@ -408,6 +408,8 @@ describe("what this list goes by", () => {
       "packages/core/src/memory/checkPlugin.ts", "packages/core/src/memory/forestAgent.ts",
       // A pass of a Memory Forest writes only into the copy in the workspace that it puts into the forest or throws away, and keeps what would have been lost there.
       "packages/core/src/memory/forestCopy.ts", "packages/core/src/memory/forestLock.ts", "packages/core/src/memory/forestPasses.ts", "packages/core/src/memory/forestTools.ts", "packages/core/src/memory/memoryForest.ts", "packages/core/src/memory/memoryHub.ts", "packages/core/src/models/providers.ts",
+      // Runs a CLI for its own quota status in a temporary folder named Solum, and removes it afterwards (#356).
+      "packages/core/src/models/quotaStatus.ts",
       // Writes the recovery log and safe mode file in the workspace.
       "packages/core/src/recovery/recovery.ts",
       "packages/core/src/reprise/repriseFiles.ts", "packages/core/src/reprise/repriseMigration.ts", "packages/core/src/reprise/repriseVault.ts", "packages/core/src/reprise/staging.ts", "packages/core/src/scheduler/jobLock.ts",
@@ -422,17 +424,18 @@ describe("what this list goes by", () => {
       "packages/daemon/src/app.ts", "packages/daemon/src/daemonOwnership.ts",
     ]);
     // Every temporary folder has a name that `findPlaces` looks for.
-    expect(sources.flatMap((path) => [...read(path).matchAll(/\bmkdtemp(?:Sync)?\((.*)\);/g)].map((found) => found[1]))).toEqual(['join(realpathSync(tmpdir()), "solum-plugin-")', ...["answer-adapter", "retrieval-eval", "memory-check", "model"].map((name) => `join(tmpdir(), "solum-${name}-")`)]);
+    expect(sources.flatMap((path) => [...read(path).matchAll(/\bmkdtemp(?:Sync)?\((.*)\);/g)].map((found) => found[1]))).toEqual(['join(realpathSync(tmpdir()), "solum-plugin-")', ...["answer-adapter", "retrieval-eval", "memory-check", "model", "quota"].map((name) => `join(tmpdir(), "solum-${name}-")`)]);
     // Nor in a way that the line above does not see.
     expect(sources.filter((path) => /import (?:\* as )?\w+ from "(?:node:)?fs|import\("(?:node:)?fs/.test(read(path)))).toEqual([]);
     expect(sources.filter((path) => /homedir\b/.test(read(path)))).toEqual(["packages/core/src/adapters/mcpSession.ts", "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/removal/places.ts", "packages/daemon/src/app.ts", "packages/daemon/src/doctor.ts", "packages/daemon/src/server.ts"]);
     expect(sources.filter((path) => /\bspawn\w*\(|\bexec(?:File)?(?:Sync)?\(["'`a-z]/.test(read(path)) && /node:child_process/.test(read(path)))).toEqual([
-      "packages/core/src/adapters/mcpSession.ts", "packages/core/src/adapters/tunnels.ts", "packages/core/src/appPlugins/process.ts", "packages/core/src/benchmarks/answerAdapter.ts", "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/extensions/clis.ts", "packages/core/src/memory/agentForest.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/memory/forestLock.ts", "packages/core/src/memory/forestPasses.ts", "packages/core/src/memory/forestTools.ts", "packages/core/src/models/providers.ts", "packages/core/src/security/keychain.ts", "packages/core/src/security/secretService.ts", "packages/core/src/timeline/pictureStorage.ts",
+      "packages/core/src/adapters/mcpSession.ts", "packages/core/src/adapters/tunnels.ts", "packages/core/src/appPlugins/process.ts", "packages/core/src/benchmarks/answerAdapter.ts", "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/extensions/clis.ts", "packages/core/src/memory/agentForest.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/memory/forestLock.ts", "packages/core/src/memory/forestPasses.ts", "packages/core/src/memory/forestTools.ts", "packages/core/src/models/providers.ts", "packages/core/src/models/quotaStatus.ts", "packages/core/src/security/keychain.ts", "packages/core/src/security/secretService.ts", "packages/core/src/timeline/pictureStorage.ts",
     ]);
     // The keychain has its own line in the list.
-    // clis.ts names the CLIs' own settings files for extensions; privacySummary.ts only has a text key called provider.codex.
+    // clis.ts names the CLIs' own settings files for extensions; privacySummary.ts only has a text key called provider.codex;
+    // quotaStatus.ts only names the Codex account bucket `rateLimitsByLimitId.codex` of its own status answer, not a settings file.
     expect(sources.filter((path) => /\.claude\.json|claude_desktop_config|\.codex\b|\.mcp\.json|\bmcp add\b|LaunchAgents|crontab|keytar|add-generic-password/.test(read(path)))).toEqual([
-      "packages/core/src/extensions/clis.ts", "packages/core/src/extensions/skillFolders.ts", "packages/core/src/privacy/privacySummary.ts", "packages/core/src/security/keychain.ts",
+      "packages/core/src/extensions/clis.ts", "packages/core/src/extensions/skillFolders.ts", "packages/core/src/models/quotaStatus.ts", "packages/core/src/privacy/privacySummary.ts", "packages/core/src/security/keychain.ts",
     ]);
   });
 
