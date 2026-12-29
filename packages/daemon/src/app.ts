@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmod, mkdir, open, readFile, rm, stat, writeFile, type FileHandle } from "node:fs/promises";
+import { chmod, mkdir, open, readdir, readFile, rm, stat, writeFile, type FileHandle } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -115,6 +115,7 @@ export async function createSolumContext(
     // The same in the middle of an import. Only solumd knows that nobody is importing.
     if (options.finishRestore) {
       await clearStaging(db);
+      await clearSamples(workspaceDir);
       new SentLog(db).tidy();
       await clearBackupLeftovers(workspaceDir).catch((error: Error) => console.error(`What a backup or a restore has left in the workspace could not be removed yet: ${error.message}`));
     }
@@ -122,7 +123,7 @@ export async function createSolumContext(
     await memoryHub.init();
     const scheduler = new SchedulerEngine(db);
     await scheduler.init();
-    const repriseCapture = new RepriseCaptureController({ getRules: () => exclusionRules(db) });
+    const repriseCapture = new RepriseCaptureController({ getRules: () => exclusionRules(db), skipSecureFields: () => getSettings(db).privacy.skipSecureFields });
     const vectors = new VectorIndex(db, embedOnDevice, (model) => getSettings(db).memory.embeddingModel === model);
     memoryHub.retrieval = (kind) => {
       const { memory } = getSettings(db);
@@ -312,16 +313,20 @@ async function listModels({ db }: SolumContext): Promise<ModelProviderInfo[]> {
 }
 
 const USAGE_DAYS = 30;
+/** As long as a memory window can reach back; more is a typo and would make the date invalid. */
+const MAX_USAGE_DAYS = 3650;
+const MAX_USAGE_CALLS = 500;
 
 function usage({ ctx, query }: RouteCall) {
   const log = new UsageLog(ctx.db);
   const days = optCount(query, "days") || USAGE_DAYS;
+  if (days > MAX_USAGE_DAYS) throw new InputError(`days must be at most ${MAX_USAGE_DAYS}.`);
   const today = new Date();
   // Today and the days before it, from midnight, so that totals and days add up.
   const since = new Date(today.getFullYear(), today.getMonth(), today.getDate() - days + 1);
   return {
     days, totals: log.totals(since, today), daily: log.daily(since, today), budget: budgetStatus(ctx.db, today),
-    calls: log.list(optCount(query, "limit") ?? 50), limits: new LimitLog(ctx.db).list().map(({ knownAs: _, ...limit }) => limit),
+    calls: log.list(Math.min(optCount(query, "limit") ?? 50, MAX_USAGE_CALLS)), limits: new LimitLog(ctx.db).list().map(({ knownAs: _, ...limit }) => limit),
   };
 }
 
@@ -603,8 +608,15 @@ async function cleanStorage({ ctx, body }: RouteCall) {
 function decodeBase64(value: unknown): Buffer {
   if (typeof value !== "string") throw new InputError("contentBase64 must be a string.");
   const data = value.replace(/^data:[^,]{0,300};base64,/, "").replace(/\s+/g, "");
-  // Buffer.from skips invalid characters, which would silently store a corrupt file.
-  if (/[^A-Za-z0-9+/=]/.test(data) || data.replace(/={1,2}$/, "").includes("=") || data.length % 4 === 1) {
+  // Buffer.from is deliberately forgiving: it discards bad characters, malformed padding and unused bits.
+  // Accept the existing whitespace/data-URL forms and canonical Base64 with or without terminal padding.
+  const bare = data.replace(/={1,2}$/, "");
+  const padding = data.length - bare.length, tail = bare.length % 4;
+  const last = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".indexOf(bare.slice(-1));
+  if (/[^A-Za-z0-9+/]/.test(bare) || tail === 1 ||
+      (padding !== 0 && padding !== 4 - tail) ||
+      // The final sextet has four unused bits for one byte, or two for two bytes. Check without re-encoding a large upload.
+      (tail === 2 && (last & 15) !== 0) || (tail === 3 && (last & 3) !== 0)) {
     throw new InputError("contentBase64 is not valid base64.");
   }
   return Buffer.from(data, "base64");
@@ -894,12 +906,14 @@ async function addPlugin({ ctx, body }: RouteCall) {
 }
 
 function removePlugin({ ctx, params }: RouteCall) {
-  const { [params[0]!]: dirPath, ...others } = storedPlugins(ctx.db);
-  found(dirPath, "Memory plugin");
-  authorizeUserAction(ctx, "settings_change", `remove memory plugin ${params[0]!}`);
-  ctx.memoryHub.removePlugin(`custom:${params[0]!}`);
+  const id = params[0]!, stored = storedPlugins(ctx.db);
+  // An own key only: names such as __proto__ or constructor are on every object, and are no plugin.
+  if (!Object.hasOwn(stored, id)) throw new HttpError(404, "Memory plugin not found.");
+  const others = Object.fromEntries(Object.entries(stored).filter(([key]) => key !== id));
+  authorizeUserAction(ctx, "settings_change", `remove memory plugin ${id}`);
+  ctx.memoryHub.removePlugin(`custom:${id}`);
   ctx.db.setSetting(MEMORY_PLUGINS_KEY, others);
-  return { removed: `custom:${params[0]!}` };
+  return { removed: `custom:${id}` };
 }
 
 function channelLogin({ ctx, params, body }: RouteCall) {
@@ -1145,6 +1159,7 @@ function repriseMigration(ctx: SolumContext, language?: Language): Migrate {
       db: ctx.db,
       // The user can change this and the setting below during a large import. Both count from the next capture on.
       get rules() { return exclusionRules(ctx.db); },
+      get scrubCaptures() { return getSettings(ctx.db).privacy.scrubCaptures; },
       notBefore: keepDays ? new Date(Date.now() - keepDays * 86_400_000) : undefined,
       memoryIndexKey: createHash("sha256").update(adapter.kind + "\0" + adapter.rootDir).digest("hex"),
       // Without it, captures are only records. An import after switching it on adds the pages that are missing.
@@ -1175,6 +1190,14 @@ function startRepriseImport({ ctx, body }: RouteCall) {
   if (!path.isAbsolute(sourcePath)) throw new InputError("sourcePath must be an absolute path.");
   const request = { sourcePath, recoveryKey: optString(body, "recoveryKey"), withFiles: optBoolean(body, "withFiles") ?? false };
   return { import: ctx.repriseImport.start(request, repriseMigration(ctx, optEnum(body, "language", LANGUAGES))) };
+}
+
+/** What a sample is in until it is read, as it came. */
+const SAMPLE = /^\.reprise-sample-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.jsonl$/;
+
+/** solumd may have stopped before it removed one. */
+async function clearSamples(workspaceDir: string): Promise<void> {
+  for (const name of await readdir(workspaceDir)) if (SAMPLE.test(name)) await rm(path.join(workspaceDir, name), { force: true });
 }
 
 /** A few lines to try it with. */
@@ -1337,8 +1360,9 @@ const ROUTES: Route[] = [
   route("POST", "/api/recording", ({ ctx, body }) => new Recordings(ctx.db).start(reqString(body, "title").trim().slice(0, 200), undefined, optString(body, "lease"))),
   route("POST", "/api/recording/audio", ({ ctx, body }) => {
     const { offset } = body;
-    if (typeof offset !== "number" || !Number.isSafeInteger(offset)) throw new InputError("offset must be a whole number.");
-    return new Recordings(ctx.db).add(reqString(body, "lease"), offset, Buffer.from(optString(body, "contentBase64") ?? "", "base64"));
+    if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) throw new InputError("offset must be a non-negative whole number.");
+    // The same check as an upload: Buffer.from would skip characters that are not base64 and keep corrupt audio.
+    return new Recordings(ctx.db).add(reqString(body, "lease"), offset, decodeBase64(optString(body, "contentBase64") ?? ""));
   }),
   route("POST", "/api/recording/end", endRecording),
   route("POST", "/api/views", ({ ctx, body }) => ({ view: new SavedViews(ctx.db).create(reqString(body, "name"), body.view, optBoolean(body, "pinned")) })),

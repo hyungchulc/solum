@@ -78,7 +78,7 @@ solum/
 
 ### 3.3 One Database (`packages/core/src/db/oneDb.ts`)
 - Uses Node 24's built-in `node:sqlite` (`DatabaseSync`) in WAL mode—zero native C++ build friction across macOS, Linux, and Windows.
-- Tables: `records`, `attachments`, `record_changes`, `trash`, `dashboards`, `scheduler_jobs`, `scheduler_runs`, `security_audit`, `settings`.
+- Tables include `records`, `attachments`, `record_links`, `record_changes`, `trash`, `trash_links`, `saved_views`, `dashboards`, `conversations`, `conversation_turns`, `captures`, `recordings`, `transcripts`, `meeting_summaries`, `scheduler_jobs`, `scheduler_runs`, `model_usage`, `sent_requests`, `mcp_servers`, `channel_connections`, `memory_vectors`, `security_audit` and `settings`; the schema lives in `packages/core/src/db/`.
 - Declarative live dashboards store widget definitions (`kpi`, `status_bar`, `record_list`, `timeline`) evaluated dynamically against One-DB queries.
 
 ### 3.3.0 Record search (`packages/core/src/db/recordSearch.ts`)
@@ -180,7 +180,7 @@ A connected Agent Memory Forest and a plugin with its own `search` keep their ow
 - A failed job, an eval below the user's mark, a memory page that waits for approval, the budget at its warning mark or limit, and a limit of a model that its program reported at the user's mark (`models.limitWarningPct`) or as reached. They are worked out from the last runs, the proposals, the budget and those reports each time, so nothing has to be written when something happens, one thing is one notice, and it goes away when it is over.
 - `notices_seen` holds only the ids that the user has seen. One is forgotten 90 days after Solum looked and it was not there. What could not be looked at, such as a memory that is away, is not over. While the scheduler is paused, jobs are no notice. The user's own proposals never are. Every memory is asked, also those that are not in use, and one that does not answer is named as not looked at.
 - A warning about a limit is one for each window, known by its reset time. Without one there is no warning, because nobody can tell one window from the next.
-- The app asks once a minute and shows a bell with a count, and a small message for what came up while it is open. Notices of the operating system are not there yet.
+- The app asks once a minute and shows a bell with a count, and a small message for what came up while it is open. The installed Tauri desktop app can also show a generic operating-system notification when new notices arrive while Solum is open: it is off by default, enabled per device in Settings → General (never through the workspace database, backups or an agent's settings API), and the OS sees only a fixed message in the app's language from `apps/desktop/src-tauri/src/lib.rs`, never a notice's job, memory path, author, cost or summary. Browser-only mode has no system-notification switch.
 
 ### 3.6 Reprise Absorption (`packages/core/src/reprise/`)
 - `migrateRepriseDatabase(sourcePath, oneDb, memoryHub, ingestFilter)`: Reads existing Reprise SQLite or JSONL capture exports, applies `excludeApps` filtering, tags provenance as `ocr`, and imports into One-DB + active memory search index.

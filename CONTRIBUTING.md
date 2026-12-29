@@ -76,3 +76,7 @@ Do not open a public issue with exploit details. Use the repository's private se
 ## Release hygiene
 
 Before the repository becomes public, the checklist in [`docs/release-checklist.md`](docs/release-checklist.md) covers history scanning, screenshots, documentation and owner sign-off.
+
+## Review flow (#218)
+
+The merge queue is the only writer to `main`. See [`docs/review-flow.md`](docs/review-flow.md). Open a PR, let CI run, and the queue squash-merges it when **CI required** is green, it is not a draft, and it has no `hold`. Risky paths get `needs-review` and wait for review. The older rule that every reviewer must give FINAL on the same head still applies only to pull requests labeled `needs-review` or `hold`.
