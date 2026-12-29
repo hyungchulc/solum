@@ -1,5 +1,5 @@
-// Adapted from Reprise (MIT), copyright (c) 2026 hyungchulc.
-// Source: hyungchulc/reprise at ac7fc332b4d579930fe757f8b393285ab9345fb6. See ../../LICENSE.
+// Adapted from Reprise by the same author; covered by the Solum License in the repository root.
+// Source: hyungchulc/reprise at ac7fc332b4d579930fe757f8b393285ab9345fb6.
 import CoreGraphics
 import Foundation
 

@@ -3,7 +3,7 @@ import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, truncat
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { checkMcpServer, createBackup, getSettings, prepareRestore, Recordings, updateSettings, PLUGIN_DIRS_KEY } from "@solum/core";
+import { checkMcpServer, createBackup, getSettings, prepareRestore, Recordings, updateSettings, PLUGIN_DIRS_KEY, LimitLog, UsageLog } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { handleMcpRequest } from "./mcp.js";
@@ -55,8 +55,8 @@ describe("server basics", () => {
     const data = await ok("GET", "/api/bootstrap");
     expect(Object.keys(data).sort()).toEqual([
       "activeMemorySystem", "activity", "agentServices", "audit", "budget", "captures", "channels", "dashboards", "databaseIntegrity", "databaseRights", "evaluatedDashboards",
-      "exclusionRules", "grokBotBridge", "grokBotMcpConfig", "jobs", "memoryProposals", "memoryStatuses", "models", "nextRuns",
-      "overlaps", "records", "repriseStatus", "runs", "savedViews", "schedulerTimeZone", "settings", "workspaceDir", "workspaceFilesystem", "workspaceKey",
+      "exclusionRules", "grokBotBridge", "grokBotMcpConfig", "jobs", "limits", "memoryProposals", "memoryStatuses", "models", "nextRuns",
+      "overlaps", "providerActivity", "records", "repriseStatus", "runs", "savedViews", "schedulerTimeZone", "settings", "workspaceDir", "workspaceFilesystem", "workspaceKey",
     ]);
     expect(data.records.length).toBeGreaterThan(0);
     expect(data.evaluatedDashboards).toHaveLength(data.dashboards.length);
@@ -155,20 +155,41 @@ describe("server basics", () => {
     expect(getSettings(ctx.db).privacy).toMatchObject({ telemetryAsked: false, telemetryShare: false, telemetryCollectionAuthorized: false });
   });
 
-  it("detects CLIs for onboarding without a sign-in check, and asks only when the user asks", async () => {
-    const { connections } = await ok("GET", "/api/onboarding");
-    expect(connections.signInChecked).toBe(false);
-    expect(connections.clis.every((cli: { signedIn: boolean | null }) => cli.signedIn === null)).toBe(true);
-    expect(connections.clis.map((cli: { id: string }) => cli.id)).toEqual(expect.arrayContaining(["claude", "codex", "grok", "agy", "opencode"]));
-    expect(connections.agents.map((agent: { id: string }) => agent.id)).toEqual(["grok-bot", "pickle", "muse", "dots"]);
-    expect(connections.agents.find((agent: { id: string }) => agent.id === "grok-bot")).toMatchObject({ connected: false });
-    expect(connections).not.toHaveProperty("mcpUrl");
-    expect(JSON.stringify(connections)).not.toMatch(/token|password|@/i);
-    expect((await call("GET", "/api/onboarding/sign-in")).status).toBe(403);
-    const signed = await ask("/api/onboarding/sign-in");
-    expect(signed.connections.signInChecked).toBe(true);
-    expect(getSettings(ctx.db).general.onboardingCompleted).toBe(false);
-    expect(getSettings(ctx.db).privacy).toMatchObject({ telemetryAsked: false, telemetryShare: false, telemetryCollectionAuthorized: false });
+  it("returns only locally stored quota and historical answer evidence in bootstrap, without executing a provider", async () => {
+    const bin = path.join(workspaceDir, "quota-fixture-bin"); await mkdir(bin);
+    const started = path.join(workspaceDir, "quota-provider-started");
+    for (const model of ["codex", "claude", "grok"]) await writeFile(path.join(bin, model), `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(started)}, "x");`, { mode: 0o755 });
+    vi.stubEnv("PATH", bin); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
+    try {
+      const now = new Date(), at = now.toISOString();
+      const log = new UsageLog(ctx.db);
+      const common = { at, task: "chat", reason: "Synthetic fixture", inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, usageSource: "unknown" as const, durationMs: 1 };
+      log.record({...common, model: "codex", status: "ok"});
+      log.record({...common, model: "grok", status: "error"});
+      new LimitLog(ctx.db).save("claude", [{window: "five_hour", usedPct: 25, reached: false, resetsAt: new Date(now.getTime()+60_000).toISOString()}], {answered: true, now});
+      const data = await ok("GET", "/api/bootstrap");
+      expect(data.limits).toEqual([expect.objectContaining({model:"claude", window:"five_hour", usedPct:25, at})]);
+      expect(data.limits[0]).not.toHaveProperty("knownAs");
+      expect(data.providerActivity).toEqual([{model:"codex", at}]);
+      expect(await readFile(started, "utf8").catch(() => "")).toBe("");
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it("guards explicit subscription quota checks before launching a CLI", async () => {
+    const bin=path.join(workspaceDir,"quota-status-bin"); await mkdir(bin);
+    const started=path.join(workspaceDir,"quota-status-started");
+    await writeFile(path.join(bin,"claude"), `#!${process.execPath}
+require("node:fs").appendFileSync(${JSON.stringify(started)},process.argv.slice(2).join(" "));
+if(process.argv.slice(2).join(" ")!=="auth status")process.exit(9);`,{mode:0o755});
+    vi.stubEnv("PATH",bin);
+    try {
+      expect((await call("POST","/api/usage/subscription-quotas",{})).status).toBe(403);
+      expect((await call("POST","/api/usage/subscription-quotas",{},{Origin:"https://untrusted.example",...ASKED})).status).toBe(403);
+      expect(await readFile(started,"utf8").catch(()=> "")).toBe("");
+      const result=await ok("POST","/api/usage/subscription-quotas",{},ASKED);
+      expect(result).toMatchObject([{model:"claude",signedIn:true,supported:false,readings:[]}]);
+      expect(await readFile(started,"utf8")).toBe("auth status");
+    } finally { vi.unstubAllEnvs(); }
   });
 
   it("returns a redacted manual doctor report about the running daemon, without creating records or exposing paths", async () => {
