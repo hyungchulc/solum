@@ -3,7 +3,7 @@ import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { INBOX_LIMITS, updateSettings } from "@solum/core";
+import { INBOX_LIMITS, updateSettings, type PermissionList, type PermissionLogEntry, type TakenBack } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { INBOX_SERVER_LIMITS } from "./inboxServer.js";
@@ -306,5 +306,29 @@ describe("the inbox for agents outside", () => {
     await expect(readFile(ran)).rejects.toThrow();
     expect((await ok("GET", "/tunnels", undefined, { "X-Solum-Request": "1" })).tunnels).toEqual([{ program: "tailscale", state: "signed_out" }, { program: "cloudflared", state: "missing" }]);
     expect(await readFile(ran, "utf8")).toBe("status --json");
+  });
+
+  it("is on the list of what is allowed, writes down each task that an agent takes, and is taken back at once", async () => {
+    const list = async () => { const response = await fetch(`http://127.0.0.1:${ctx.port}/api/permissions`); return ((await response.json()) as PermissionList).permissions.filter(({ kind }) => kind.startsWith("inbox")); };
+    const log = async () => { const response = await fetch(`http://127.0.0.1:${ctx.port}/api/permissions/log`); return ((await response.json()) as { entries: PermissionLogEntry[] }).entries.reverse().map(({ event, name, level, by }) => [event, name, level, by].filter(Boolean).join(" ")); };
+    const revoke = async (...ids: string[]) => { const all = await list(), items = ids.map((id) => ({ id, revision: all.find((item) => item.id === id)?.revision ?? "gone" })); const response = await fetch(`http://127.0.0.1:${ctx.port}/api/permissions/revoke`, { method: "POST", headers: { "Content-Type": "application/json", "X-Solum-Request": "1" }, body: JSON.stringify({ items }) }); return await response.json() as TakenBack; };
+    expect(await list()).toEqual([]);
+    await open(); const { id, token } = await connect(), task = await give(id, "a private task");
+    expect((await list()).map(({ kind, name, level, lastUsed }) => [kind, name, level, !!lastUsed])).toEqual([["inbox", "", "on", false], ["inbox-agent", "Pickle", "on", false]]);
+    expect((await outside("POST", "/v1/inbox/claim", { token, body: {} })).data.task.id).toBe(task.id);
+    expect((await list()).map(({ lastUsed }) => !!lastUsed)).toEqual([true, true]);
+    // Without the inbox the token waits for it, and is still something to take back.
+    expect(await revoke("inbox")).toMatchObject({ failed: [] }); expect((await list()).map(({ kind, level }) => [kind, level])).toEqual([["inbox-agent", "off"]]);
+    await expect(outside("GET", "/v1/inbox/count", { token })).rejects.toThrow();
+    await open(); expect(await revoke(`inbox-agent:${id}`)).toMatchObject({ failed: [] });
+    expect([(await list()).map(({ kind }) => kind), (await outside("GET", "/v1/inbox/count", { token })).status, ctx.inbox.task(task.id)!.state]).toEqual([["inbox"], 401, "cancelled"]);
+    const written = await log(); expect(written).toEqual(["granted on user", "granted Pickle on user", "used Pickle inbox", "revoked Pickle off user", "revoked off user", "granted on user", "granted Pickle on user", "revoked Pickle off user"]);
+    expect(JSON.stringify([written, await list()])).not.toMatch(new RegExp(`private|${token}`));
+  });
+
+  it("can be closed also when solumd has its port by now", async () => {
+    ctx.inbox.setDoor({ enabled: true, port: ctx.port });
+    await ok("PATCH", "", { enabled: false }); expect(ctx.inbox.door().enabled).toBe(false);
+    expect((await app("PATCH", "", { enabled: false, port: 80 })).status).toBe(400);
   });
 });

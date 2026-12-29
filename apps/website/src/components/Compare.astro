@@ -1,0 +1,24 @@
+---
+import type { Dict } from "../i18n";
+interface Props { t: Dict }
+const { t } = Astro.props;
+const c = t.hero.compare;
+---
+<figure class="versus" aria-label={c.aria}>
+  <div class="versus-col versus-before">
+    <p class="versus-tag">{c.beforeTag}</p>
+    <ul class="versus-lines">
+      {c.before.map((row) => (
+        <li>
+          <span class="versus-who">{row.who}</span>
+          <span class="versus-say">{row.say}</span>
+        </li>
+      ))}
+    </ul>
+  </div>
+  <div class="versus-col versus-after">
+    <p class="versus-tag">{c.afterTag}</p>
+    <p class="versus-big">{c.afterBig.split("\n").map((line, i) => (<Fragment>{i > 0 && <br />}<span class="versus-big-line">{line}</span></Fragment>))}</p>
+    <p class="versus-note">{c.afterNote}</p>
+  </div>
+</figure>

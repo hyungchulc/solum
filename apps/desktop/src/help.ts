@@ -21,7 +21,7 @@ const basics = {
 } as const satisfies Record<string, { title: MessageKey; text: readonly MessageKey[] }>
 
 const views = {
-  Home: 'Write a message and press Enter. The model that is picked below it answers, with the notes and records that fit. Chats are saved, and you can rename, pin and search them. Ask for a dashboard, and it appears in the inspector.',
+  Home: 'Write a message and press Enter. The model that is picked below it answers, with the notes and records that fit. Chats are saved, and you can rename, pin and search them. Ask for a dashboard, and it appears in the inspector. The inspector also shows live activity: which model or agent is working, on what task, and whether it is running, waiting, done or failed. Projects in progress are listed together when more than one is under way.',
   Search: 'Search finds records by their words, on this computer. “Ask” lets a model write an answer from the records that are found, and names them as its sources. Mark a record with the star to find it under Bookmarks.',
   'One DB': 'Tasks, events, notes, projects and captures are records in one place. Look at them as a table, a board, a gallery, a calendar or a dashboard, and save a view with its filters. Deleted records go to the trash, and a record can go back to an earlier version.',
   Memory: 'Memory is a set of Markdown pages that models get when they fit a question. Read and edit the pages here, follow their links, and approve or reject the pages that are proposed. Further down, you can connect another folder, add a plugin or change the memory in use.',
@@ -30,7 +30,7 @@ const views = {
   Rules: 'Rules are standing instructions that a model gets with every message. Write them for every model, for one model or for a kind of message. Every save is kept, so you can go back. “What a model gets” shows the exact text.',
   Connections: 'See which models are installed. Let Solum answer in one chat of iMessage or Telegram. Under Extensions, install an MCP server or a skill once for all CLIs on this computer. Add MCP servers for the chat, sign in to the ones that ask for it, and switch on the tools that a model may use there. Other agents reach Solum at the MCP address that is shown here. Leave tasks for Pickle or Muse in the inbox for agents, once you have connected them. A Reprise library is imported here too.',
   Usage: 'The requests, the tokens and the cost that providers report, by model and day. Some models report no numbers, so the real spend can be higher. The budget and the limits are in Settings, Models. Claude also reports how much of each limit of your subscription is used, and when it resets. “What leaves your computer” lists each request to a model or a tool, each task picked up by an agent, and what was in it.',
-  Security: 'Choose apps and notifications that Solum never stores. The audit log shows what the execution gate has allowed and blocked, and why. “Test Gate” checks a request without carrying it out.',
+  Security: '“What you have allowed” lists everything that may act or reach beyond the workspace, since when, and when it was last used. Take back one of it or all at once: it counts immediately. Choose apps and notifications that Solum never stores. The audit log shows what the execution gate has allowed and blocked, and why. “Test Gate” checks a request without carrying it out.',
 } as const satisfies Record<Page, MessageKey>
 
 const settings = {

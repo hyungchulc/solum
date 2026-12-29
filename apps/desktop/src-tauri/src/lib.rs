@@ -4,6 +4,8 @@ mod managed_daemon;
 mod native_shortcuts;
 #[cfg(target_os = "macos")]
 mod onboarding_window;
+#[cfg(desktop)]
+mod tray;
 use serde::Serialize;
 #[cfg(target_os = "macos")]
 use tauri::Manager;
@@ -96,7 +98,13 @@ pub fn run() {
     #[cfg(desktop)]
     let builder = builder
         .manage(native_shortcuts::NativeShortcuts::default())
-        .setup(|app| native_shortcuts::setup(app))
+        .setup(|app| {
+            native_shortcuts::setup(app)?;
+            if let Err(error) = tray::setup(app) {
+                eprintln!("Tray icon could not start: {error}");
+            }
+            Ok(())
+        })
         .on_window_event(native_shortcuts::on_window_event);
     // This state owns no process at startup. A future vetted launcher may admit one.
     #[cfg(target_os = "macos")]
@@ -115,15 +123,23 @@ pub fn run() {
             #[cfg(desktop)]
             native_shortcuts::hide_quick_capture,
             #[cfg(target_os = "macos")]
-            onboarding_window::setup_window_mode
+            onboarding_window::setup_window_mode,
+            #[cfg(desktop)]
+            tray::set_tray_labels,
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|_app, _event| {
+        .run(|app, event| {
             #[cfg(target_os = "macos")]
-            if matches!(_event, tauri::RunEvent::Exit) {
+            if matches!(event, tauri::RunEvent::Reopen { .. }) {
+                tray::show_main(app);
+            }
+            if matches!(event, tauri::RunEvent::Exit) {
+                #[cfg(desktop)]
+                tray::shutdown(app);
                 // ExitRequested may be cancelled; close admission only at final exit.
-                if let Some(host) = _app.try_state::<managed_daemon::ManagedDaemonHost>() {
+                #[cfg(target_os = "macos")]
+                if let Some(host) = app.try_state::<managed_daemon::ManagedDaemonHost>() {
                     if let Some(Err(error)) = host.close() {
                         // Sanitized enum; child logs, arguments and paths are never printed.
                         eprintln!("Managed daemon shutdown did not complete: {error:?}");
