@@ -205,10 +205,39 @@ describe('HIG design contracts', () => {
     const block = css.match(new RegExp(appearance === 'light' ? '\\[data-contrast="more"\\] \\{([^}]+)\\}' : '\\[data-theme="dark"\\]\\[data-contrast="more"\\] \\{([^}]+)\\}'))![1]
     for (const [key, value] of Object.entries(highContrastTokens[appearance])) expect(block, key).toContain('--' + key + ': ' + value + ';')
     expect(css).toContain('[data-contrast="more"] {\n  --label-secondary')
-    expect(css).toContain('--focus-ring: var(--accent);')
+    expect(css).toContain('--focus-ring: var(--label-primary); --focus-width: 3px;')
     expect(css).toContain('@media (prefers-contrast: more)')
     expect(css).toContain('@media (prefers-reduced-transparency: reduce)')
   })
+
+  it('uses one neutral focus edge, retaining visible keyboard focus for labelled and hidden-file controls', () => {
+    expect(css).not.toContain('label:has(input:focus-visible)');
+    expect(css).toContain('label:has(input.sr-only[type="file"]:focus-visible)');
+    expect(css).toContain('label input.sr-only[type="file"]:focus-visible { outline: none; }');
+    expect(css).toContain(':focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }');
+    expect(css).toContain('.field:focus { border-color: var(--focus-ring); outline: var(--focus-width) solid var(--focus-ring); outline-offset: -1px; }');
+    expect(css).not.toContain('.composer:focus-within');
+    for (const selector of ['.composer:has(textarea:focus)', '.command-palette-input:has(input:focus)', '.quick-capture-text:focus']) {
+      expect(css).toContain(selector + ' {');
+    }
+    expect(css).toContain('input[type="radio"], input[type="checkbox"] { accent-color: var(--accent); }');
+    expect(css).toContain('::selection { background: var(--accent-soft); }');
+  });
+
+  it('keeps selected navigation neutral across Home, Settings, Help, Memory, Meetings and menus', () => {
+    for (const selector of ['.source-row[aria-current]', '.settings-sidebar [role="tab"][aria-selected="true"]', '.help-nav button[aria-current="page"]', '.memory-page-item[aria-current]', '.meeting-row[aria-current]', '.chat-list li[data-current]']) {
+      expect(css).toContain(selector + ' { background: var(--fill-active); color: var(--label-primary);');
+    }
+    expect(css).toContain('#notes-menu [role="option"][aria-selected="true"] { background: var(--fill-active); color: var(--label-primary); }');
+    expect(css).toContain('.chat-open):focus-visible { outline-offset: -2px; }');
+    expect(source('./components/OneDbView.tsx')).not.toContain('hover:ring-1 ring-accent');
+    expect(source('./components/RecordForm.tsx')).toContain('className="field" name="tags"');
+    expect(css).toContain('.mac-switch[aria-checked="true"] { background: var(--accent); }');
+    expect(css).toContain('.accent-swatch[aria-pressed="true"] { outline: 1px solid var(--label-secondary); outline-offset: 2px; }');
+    expect(css).toContain('.accent-swatch:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }');
+    expect(css).toContain('.memory-choice:has(input:checked) { background: var(--fill-active); color: var(--label-primary); }');
+    expect(css).toContain('.memory-system-card[data-active-memory] { border-color: var(--label-secondary); }');
+  });
 
   it('meets WCAG AA for text in both themes, and more contrast makes the muted text readable', () => {
     const rgb = (value: string, base: readonly number[]): number[] => {
@@ -226,6 +255,11 @@ describe('HIG design contracts', () => {
     for (const theme of ['light', 'dark'] as const) {
       const canvas = rgb(appearanceTokens[theme]['bg-canvas'], [0, 0, 0])
       const tokens = appearanceTokens[theme]
+      const focus = theme === 'light' ? '#64615D' : '#A7A7AB'
+      expect(css).toContain('--focus-ring: ' + focus + '; --focus-width: 2px;')
+      expect(contrast(rgb(focus, canvas), canvas)).toBeGreaterThanOrEqual(3)
+      const elevated = rgb(tokens['bg-elevated'], canvas)
+      expect(contrast(rgb(focus, elevated), elevated)).toBeGreaterThanOrEqual(3)
       for (const [key, value] of Object.entries({ 'label-primary': tokens['label-primary'], 'label-secondary': tokens['label-secondary'], destructive: tokens.destructive })) {
         expect(contrast(rgb(value, canvas), canvas), `${theme} ${key}`).toBeGreaterThanOrEqual(4.5)
       }
@@ -405,8 +439,10 @@ describe('reusable HIG controls', () => {
 })
 
 describe('desktop workflow preservation', () => {
-  it('navigates the six views, persists appearance, and toggles panes with physical macOS shortcuts', async () => {
-    vi.spyOn(api, 'bootstrap').mockResolvedValue(fixture())
+  it('navigates the six views, persists appearance only in Settings, and toggles panes with physical macOS shortcuts', async () => {
+    let settings = fixture().settings
+    vi.spyOn(api, 'bootstrap').mockImplementation(async () => ({...fixture(), settings: structuredClone(settings)}))
+    vi.spyOn(api, 'updateSettings').mockImplementation(async patch => { settings = mergeSettings(settings, patch); return {settings: structuredClone(settings)} })
     render(h(App))
     await screen.findByRole('heading', { name: 'Home' })
     expect(document.querySelector('.brand')?.getAttribute('data-tauri-drag-region')).toBe('deep')
@@ -421,15 +457,30 @@ describe('desktop workflow preservation', () => {
     const wasHidden = inspector.hidden
     fireEvent.keyDown(window, { code: 'KeyI', key: 'ˆ', metaKey: true, altKey: true })
     expect(inspector.hidden).toBe(!wasHidden)
-    fireEvent.click(screen.getByRole('radio', { name: 'Dark' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Purple accent' }))
+    expect(within(sidebar).queryByRole('radiogroup', { name: 'Appearance' })).toBeNull()
+    expect(within(sidebar).queryByRole('group', { name: 'Accent color' })).toBeNull()
+    expect(sidebar.querySelector('.accent-picker')).toBeNull()
+    fireEvent.keyDown(window, { key: ',', code: 'Comma', metaKey: true })
+    const dialog = screen.getByRole('dialog', { name: 'Settings' })
+    fireEvent.click(within(dialog).getByRole('tab', { name: 'Appearance' }))
+    const themes = within(dialog).getByRole('radiogroup', { name: 'Theme' })
+    const accent = within(dialog).getByRole('group', { name: 'Accent color' })
+    expect(within(themes).getAllByRole('radio')).toHaveLength(3)
+    expect(within(accent).getAllByRole('button')).toHaveLength(accentColors.length)
+    fireEvent.click(within(themes).getByRole('radio', { name: 'Dark' }))
+    await waitFor(() => expect(settings.appearance.theme).toBe('dark'))
+    fireEvent.click(within(accent).getByRole('button', { name: 'Purple' }))
+    await waitFor(() => expect(settings.appearance.accent).toBe('purple'))
     expect(document.documentElement.dataset).toMatchObject({ theme: 'dark', accent: 'purple' })
     expect(localStorage.getItem('solum.theme')).toBe('dark')
     expect(localStorage.getItem('solum.accent')).toBe('purple')
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: 'Settings' })).toBeNull()
     for (const page of ['One DB', 'Memory', 'Scheduler', 'Connections', 'Security', 'Home']) {
       fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: page }))
       expect(await screen.findByRole('heading', { name: page })).toBeTruthy()
     }
+    expect(document.documentElement.dataset).toMatchObject({ theme: 'dark', accent: 'purple' })
   })
 
   it('opens a pinned view from the sidebar, as it was saved, each time', async () => {
@@ -543,8 +594,9 @@ describe('desktop workflow preservation', () => {
 
   it('groups connections and keeps MCP configuration collapsed', () => {
     render(h(ConnectionsView, { data: fixture(), refresh }))
-    for (const name of ['Installed Models', 'Messaging Channels', 'External Agents', 'Reprise Import']) expect(screen.getByRole('heading', { name })).toBeTruthy()
+    for (const name of ['Installed Models', 'Messaging Channels', 'Registered memory systems', 'External Agents', 'Reprise Import']) expect(screen.getByRole('heading', { name })).toBeTruthy()
     expect(screen.getByText('MCP Connection Config').closest('details')?.open).toBe(false)
+    screen.getByText(/Its token gives access only to its own tasks/)
   })
 
   it('connects an iMessage chat only after the user confirms who is in it', async () => {
@@ -938,12 +990,36 @@ describe('redesign regression cases', () => {
     expect((await screen.findByText('Score details')).closest('details')!.textContent).toContain('This memory ranks its pages itself.Total: 12.5')
   })
 
+  it('shows who wrote each entry, and one author alone in the same days', async () => {
+    const data = fixture(), memory = data.memoryStatuses.find(status => status.kind === data.activeMemorySystem)!
+    memory.instance = 'one'
+    const entry = (title: string, authors?: string[]) => ({ date: '2026-12-28', title, path: `05-daily/${title}.md`, layer: 'daily' as const, excerpt: title, authors })
+    const all = [entry('one', ['codex']), entry('two', ['@user', 'codex']), entry('three', ['']), entry('four')]
+    const recent = vi.spyOn(api, 'recentMemory').mockImplementation(async ({ author }) => ({ system: memory.kind, instance: 'one', revision: 'r', readAt: '2026-12-28T14:59:41Z', changed: false, incomplete: false, truncated: false, authors: ['', '@user', 'codex'],
+      entries: author === 'codex' ? all.slice(0, 2) : author === undefined ? all : [] }))
+    render(h(MemoryView, { data, refresh }))
+    const details = screen.getByText(/^Timeline of the last/).closest('details')!
+    details.open = true; fireEvent(details, new Event('toggle'))
+    const names = () => within(details).queryAllByRole('listitem').map(item => item.querySelectorAll('.chip')[1]!.textContent)
+    await waitFor(() => expect(names()).toEqual(['codex', 'You, codex', 'Unknown author', 'Unknown author']))
+    const select = within(details).getByLabelText('Written by') as HTMLSelectElement
+    expect([...select.options].map(({ text }) => text)).toEqual(['Everybody', 'Unknown author', 'You', 'codex'])
+    fireEvent.change(select, { target: { value: 'by codex' } })
+    await waitFor(() => expect(names()).toEqual(['codex', 'You, codex']))
+    expect(recent.mock.lastCall![0]).toEqual({ ...recent.mock.calls[0]![0], author: 'codex' })
+    fireEvent.change(select, { target: { value: 'by ' } })
+    await waitFor(() => expect(within(details).getByText('Nothing with a date from these days is by this author.')).toBeTruthy())
+    expect([recent.mock.lastCall![0].author, select.value]).toEqual(['', 'by '])
+    fireEvent.change(select, { target: { value: 'all' } })
+    await waitFor(() => expect(names()).toHaveLength(4)); expect(recent.mock.lastCall![0]).not.toHaveProperty('author')
+  })
+
   it('lists what the memory dates in the days of the setting, from the memory that is shown and nothing older', async () => {
     vi.useFakeTimers({ now: new Date(2026, 11, 28, 23, 59, 40) })
     try {
       const settle = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
       const entry = (date: string, title: string) => ({ date, title, path: `05-daily/${title}.md`, layer: 'daily' as const, excerpt: `<b>${title}</b>` })
-      const reply = (entries: ReturnType<typeof entry>[], truncated = false) => ({ system: memory.kind, instance: 'one', revision: 'r', readAt: '2026-12-28T14:59:41Z', changed: false, incomplete: false, truncated, entries })
+      const reply = (entries: ReturnType<typeof entry>[], truncated = false) => ({ system: memory.kind, instance: 'one', revision: 'r', readAt: '2026-12-28T14:59:41Z', changed: false, incomplete: false, truncated, entries, authors: [''] })
       const data = fixture(); data.settings.memory.timelineWindowDays = 3
       const memory = data.memoryStatuses.find(status => status.kind === data.activeMemorySystem)!
       memory.instance = 'one'

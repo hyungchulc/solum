@@ -1,0 +1,708 @@
+//! One authenticated API request over one direct HTTP/1 loopback connection.
+//! A server must prove possession of the fresh per-launch secret on this exact
+//! stream before receiving a credential, workspace key or request body.
+use bytes::Bytes;
+use hmac::{Hmac, KeyInit, Mac};
+use http_body_util::{BodyExt, Full};
+use hyper::{
+    body::Incoming,
+    client::conn::http1,
+    header::{HeaderName, HeaderValue, CONNECTION, CONTENT_TYPE, HOST},
+    Request, Response, StatusCode,
+};
+use hyper_util::rt::TokioIo;
+use sha2::Sha256;
+use solum_managed_launch::{LaunchChallenge, ManagedHttpToken};
+use std::{net::SocketAddr, sync::Arc, time::Duration};
+use tokio::{net::TcpStream, task::JoinHandle, time::timeout};
+use url::Url;
+
+pub const BODY_LIMIT: usize = 100 * 1024 * 1024;
+pub const RESPONSE_LIMIT: usize = 128 * 1024 * 1024;
+pub const MEDIA_LIMIT: usize = 8 * 1024 * 1024;
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
+const PROOF_TIMEOUT: Duration = Duration::from_secs(3);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(600);
+const PROOF_PATH: &str = "/api/managed-proof";
+const PROOF_DOMAIN: &[u8] = b"solum-managed-proof-v1\0";
+const NONCE: &str = "x-solum-managed-nonce";
+const PROOF: &str = "x-solum-managed-proof";
+const TOKEN: &str = "x-solum-managed-token";
+
+#[derive(Clone)]
+pub struct Connection {
+    pub port: u16,
+    pub token: Arc<ManagedHttpToken>,
+}
+#[derive(Debug, PartialEq, Eq)]
+pub enum TransportError {
+    InvalidRequest,
+    Unavailable,
+    ProofFailed,
+    TimedOut,
+    TooLarge,
+    InvalidResponse,
+}
+impl TransportError {
+    pub fn message(&self) -> &'static str {
+        match self {
+            Self::InvalidRequest => "Invalid native daemon request.",
+            Self::Unavailable => "The verified local daemon is unavailable.",
+            Self::ProofFailed => "The local daemon could not prove its identity.",
+            Self::TimedOut => "The local daemon request timed out. Whether it finished is unknown.",
+            Self::TooLarge => "The local daemon request or response is too large.",
+            Self::InvalidResponse => "The local daemon returned an invalid response.",
+        }
+    }
+}
+
+pub fn valid_workspace(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+}
+
+pub fn valid_attachment(value: &str) -> bool {
+    valid_workspace(value)
+}
+
+pub fn valid_request_id(value: &str) -> bool {
+    value.len() == 36
+        && value.bytes().enumerate().all(|(i, c)| {
+            if [8, 13, 18, 23].contains(&i) {
+                c == b'-'
+            } else {
+                c.is_ascii_hexdigit()
+            }
+        })
+}
+
+/// Validate origin-form, not a complete URL. Reject normalization/traversal
+/// and all credential/proof endpoints from generic app requests.
+pub fn valid_api_path(path: &str) -> bool {
+    if path.len() > 8192
+        || !path.starts_with("/api/")
+        || path.starts_with("//")
+        || path.contains('\\')
+        || path.contains('#')
+        || path.bytes().any(|b| b <= 0x20 || b == 0x7f)
+    {
+        return false;
+    }
+    let before_query = path.split('?').next().unwrap_or_default();
+    if before_query == PROOF_PATH || before_query.split('/').any(|s| s == "." || s == "..") {
+        return false;
+    }
+    let Ok(parsed) = Url::parse(&format!("http://127.0.0.1:1{path}")) else {
+        return false;
+    };
+    parsed.host_str() == Some("127.0.0.1")
+        && parsed.port() == Some(1)
+        && parsed.path() == before_query
+        && parsed.username().is_empty()
+        && parsed.password().is_none()
+        && parsed.fragment().is_none()
+}
+
+pub struct ApiRequest {
+    pub method: String,
+    pub path: String,
+    pub body: Option<String>,
+    pub workspace: Option<String>,
+    pub confirmed: bool,
+}
+
+pub struct Reply {
+    pub status: u16,
+    pub content_type: Option<String>,
+    pub content_range: Option<String>,
+    pub accept_ranges: Option<String>,
+    pub body: Vec<u8>,
+}
+
+struct Driver(JoinHandle<()>);
+impl Drop for Driver {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+fn token_header(token: &ManagedHttpToken) -> Result<HeaderValue, TransportError> {
+    let mut value =
+        HeaderValue::from_str(token.as_str()).map_err(|_| TransportError::Unavailable)?;
+    value.set_sensitive(true);
+    Ok(value)
+}
+
+fn lower_hex(value: &str) -> Option<[u8; 32]> {
+    if value.len() != 64 {
+        return None;
+    }
+    let mut bytes = [0; 32];
+    let nibble = |b: u8| match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        _ => None,
+    };
+    for (i, pair) in value.as_bytes().chunks_exact(2).enumerate() {
+        bytes[i] = nibble(pair[0])? * 16 + nibble(pair[1])?;
+    }
+    Some(bytes)
+}
+
+fn proof_valid(response: &Response<Incoming>, token: &ManagedHttpToken, nonce: &str) -> bool {
+    if response.status() != StatusCode::NO_CONTENT
+        || response.headers().get_all(PROOF).iter().count() != 1
+    {
+        return false;
+    }
+    let Some(proof) = response
+        .headers()
+        .get(PROOF)
+        .and_then(|h| h.to_str().ok())
+        .and_then(lower_hex)
+    else {
+        return false;
+    };
+    let Ok(mut mac) = Hmac::<Sha256>::new_from_slice(token.as_str().as_bytes()) else {
+        return false;
+    };
+    mac.update(PROOF_DOMAIN);
+    mac.update(nonce.as_bytes());
+    mac.verify_slice(&proof).is_ok()
+}
+
+async fn bounded_body(mut body: Incoming, limit: usize) -> Result<Vec<u8>, TransportError> {
+    let mut bytes = Vec::new();
+    while let Some(frame) = body.frame().await {
+        let frame = frame.map_err(|_| TransportError::InvalidResponse)?;
+        if let Some(data) = frame.data_ref() {
+            if data.len() > limit.saturating_sub(bytes.len()) {
+                return Err(TransportError::TooLarge);
+            }
+            bytes.extend_from_slice(data);
+        }
+    }
+    Ok(bytes)
+}
+
+async fn exchange(
+    connection: Connection,
+    mut request: Request<Full<Bytes>>,
+    limit: usize,
+) -> Result<Reply, TransportError> {
+    let addr = SocketAddr::from(([127, 0, 0, 1], connection.port));
+    let stream = timeout(CONNECT_TIMEOUT, TcpStream::connect(addr))
+        .await
+        .map_err(|_| TransportError::TimedOut)?
+        .map_err(|_| TransportError::Unavailable)?;
+    let (mut sender, conn) = timeout(PROOF_TIMEOUT, http1::handshake(TokioIo::new(stream)))
+        .await
+        .map_err(|_| TransportError::TimedOut)?
+        .map_err(|_| TransportError::Unavailable)?;
+    let _driver = Driver(tokio::spawn(async move {
+        let _ = conn.await;
+    }));
+    let nonce_frame = LaunchChallenge::new().map_err(|_| TransportError::Unavailable)?;
+    let nonce =
+        std::str::from_utf8(&nonce_frame.frame()[..64]).map_err(|_| TransportError::Unavailable)?;
+    let authority = format!("127.0.0.1:{}", connection.port);
+    let challenge = Request::builder()
+        .method("GET")
+        .uri(PROOF_PATH)
+        .header(HOST, &authority)
+        .header(NONCE, nonce)
+        .body(Full::new(Bytes::new()))
+        .map_err(|_| TransportError::InvalidRequest)?;
+    let proof = timeout(PROOF_TIMEOUT, sender.send_request(challenge))
+        .await
+        .map_err(|_| TransportError::ProofFailed)?
+        .map_err(|_| TransportError::ProofFailed)?;
+    if !proof_valid(&proof, &connection.token, nonce) {
+        return Err(TransportError::ProofFailed);
+    }
+    timeout(PROOF_TIMEOUT, bounded_body(proof.into_body(), 0))
+        .await
+        .map_err(|_| TransportError::ProofFailed)?
+        .map_err(|_| TransportError::ProofFailed)?;
+    // The sender belongs to the exact same HTTP1 connection. There is no pool,
+    // reconnect, redirect or proxy. Only now insert credential and send data.
+    request.headers_mut().insert(
+        HOST,
+        HeaderValue::from_str(&authority).map_err(|_| TransportError::InvalidRequest)?,
+    );
+    request.headers_mut().insert(
+        HeaderName::from_static(TOKEN),
+        token_header(&connection.token)?,
+    );
+    request
+        .headers_mut()
+        .insert(CONNECTION, HeaderValue::from_static("close"));
+    let response = sender
+        .send_request(request)
+        .await
+        .map_err(|_| TransportError::Unavailable)?;
+    if response.status().is_redirection() {
+        return Err(TransportError::InvalidResponse);
+    }
+    let get = |name: &str| {
+        response
+            .headers()
+            .get(name)
+            .and_then(|h| h.to_str().ok())
+            .map(str::to_owned)
+    };
+    let status = response.status().as_u16();
+    let content_type = get("content-type");
+    let content_range = get("content-range");
+    let accept_ranges = get("accept-ranges");
+    let body = bounded_body(response.into_body(), limit).await?;
+    Ok(Reply {
+        status,
+        content_type,
+        content_range,
+        accept_ranges,
+        body,
+    })
+}
+
+pub const STARTUP_HEALTH_TIMEOUT: Duration = Duration::from_secs(5);
+/// No app data, workspace selector or mutations are submitted for readiness.
+pub async fn startup_health(connection: Connection) -> Result<(), TransportError> {
+    let request = Request::builder()
+        .method("GET")
+        .uri("/health")
+        .body(Full::new(Bytes::new()))
+        .map_err(|_| TransportError::InvalidRequest)?;
+    let reply = timeout(
+        STARTUP_HEALTH_TIMEOUT,
+        exchange(connection, request, 16 * 1024),
+    )
+    .await
+    .map_err(|_| TransportError::TimedOut)??;
+    if reply.status != 200
+        || !reply
+            .content_type
+            .as_deref()
+            .is_some_and(|kind| kind.split(';').next() == Some("application/json"))
+        || serde_json::from_slice::<serde_json::Value>(&reply.body)
+            .ok()
+            .and_then(|value| value.get("ok").and_then(|ok| ok.as_bool()))
+            != Some(true)
+    {
+        return Err(TransportError::InvalidResponse);
+    }
+    Ok(())
+}
+
+pub enum TrayRequest {
+    Status,
+    Capture { workspace: String, enabled: bool },
+}
+/// The native tray needs no arbitrary API authority and never reads full workspace data.
+pub async fn tray_request(
+    connection: Connection,
+    endpoint: TrayRequest,
+) -> Result<Reply, TransportError> {
+    let request = match endpoint {
+        TrayRequest::Status => Request::builder()
+            .method("GET")
+            .uri("/api/tray-status")
+            .body(Full::new(Bytes::new())),
+        TrayRequest::Capture { workspace, enabled } => {
+            if !valid_workspace(&workspace) {
+                return Err(TransportError::InvalidRequest);
+            }
+            Request::builder()
+                .method("POST")
+                .uri("/api/reprise/toggle")
+                .header("X-Solum-Workspace", workspace)
+                .header("X-Solum-Request", "1")
+                .header(CONTENT_TYPE, "application/json")
+                .body(Full::new(Bytes::from(if enabled {
+                    r#"{"enabled":true}"#
+                } else {
+                    r#"{"enabled":false}"#
+                })))
+        }
+    }
+    .map_err(|_| TransportError::InvalidRequest)?;
+    timeout(
+        Duration::from_secs(4),
+        exchange(connection, request, 32 * 1024),
+    )
+    .await
+    .map_err(|_| TransportError::TimedOut)?
+}
+
+pub async fn request(connection: Connection, input: ApiRequest) -> Result<Reply, TransportError> {
+    if !valid_api_path(&input.path)
+        || !matches!(
+            input.method.as_str(),
+            "GET" | "POST" | "PUT" | "PATCH" | "DELETE"
+        )
+        || input
+            .workspace
+            .as_deref()
+            .is_some_and(|w| !valid_workspace(w))
+        || input.body.as_ref().is_some_and(|b| b.len() > BODY_LIMIT)
+    {
+        return Err(TransportError::InvalidRequest);
+    }
+    let mut builder = Request::builder()
+        .method(input.method.as_str())
+        .uri(input.path);
+    if let Some(workspace) = input.workspace {
+        builder = builder.header("X-Solum-Workspace", workspace);
+    }
+    if input.confirmed {
+        builder = builder.header("X-Solum-Request", "1");
+    }
+    if input.body.is_some() {
+        builder = builder.header(CONTENT_TYPE, "application/json");
+    }
+    let request = builder
+        .body(Full::new(Bytes::from(input.body.unwrap_or_default())))
+        .map_err(|_| TransportError::InvalidRequest)?;
+    timeout(
+        REQUEST_TIMEOUT,
+        exchange(connection, request, RESPONSE_LIMIT),
+    )
+    .await
+    .map_err(|_| TransportError::TimedOut)?
+}
+
+/// Bound single-range media requests even when the WebView requests an open range.
+pub fn bounded_range(value: Option<&str>) -> Option<String> {
+    let Some(value) = value else {
+        return Some(format!("bytes=0-{}", MEDIA_LIMIT - 1));
+    };
+    let (a, b) = value.strip_prefix("bytes=")?.split_once('-')?;
+    if a.is_empty() {
+        let suffix = b.parse::<u64>().ok()?;
+        if suffix == 0 {
+            return None;
+        }
+        return Some(format!("bytes=-{}", suffix.min(MEDIA_LIMIT as u64)));
+    }
+    let start = a.parse::<u64>().ok()?;
+    let max = start.checked_add(MEDIA_LIMIT as u64 - 1)?;
+    let end = if b.is_empty() {
+        max
+    } else {
+        b.parse::<u64>().ok()?.min(max)
+    };
+    if end < start {
+        return None;
+    }
+    Some(format!("bytes={start}-{end}"))
+}
+
+pub async fn media(
+    connection: Connection,
+    attachment: &str,
+    workspace: &str,
+    range: Option<&str>,
+) -> Result<Reply, TransportError> {
+    if !valid_attachment(attachment) || !valid_workspace(workspace) {
+        return Err(TransportError::InvalidRequest);
+    }
+    let range = bounded_range(range).ok_or(TransportError::InvalidRequest)?;
+    let request = Request::builder()
+        .method("GET")
+        .uri(format!("/api/attachments/{attachment}/audio"))
+        .header("Range", range)
+        .header("X-Solum-Workspace", workspace)
+        .body(Full::new(Bytes::new()))
+        .map_err(|_| TransportError::InvalidRequest)?;
+    timeout(
+        Duration::from_secs(30),
+        exchange(connection, request, MEDIA_LIMIT),
+    )
+    .await
+    .map_err(|_| TransportError::TimedOut)?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        io::{BufRead, BufReader, Read, Write},
+        net::TcpListener,
+        thread,
+    };
+
+    fn read_message(reader: &mut BufReader<std::net::TcpStream>) -> (String, Vec<u8>) {
+        let mut head = String::new();
+        loop {
+            let mut line = String::new();
+            assert!(reader.read_line(&mut line).unwrap() > 0);
+            head.push_str(&line);
+            if line == "\r\n" {
+                break;
+            }
+            assert!(head.len() < 8192);
+        }
+        let len = header(&head, "content-length")
+            .and_then(|n| n.parse::<usize>().ok())
+            .unwrap_or(0);
+        assert!(len < 1024);
+        let mut body = vec![0; len];
+        reader.read_exact(&mut body).unwrap();
+        (head, body)
+    }
+    fn header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
+        head.lines()
+            .skip(1)
+            .filter_map(|line| line.split_once(':'))
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.trim())
+    }
+    fn mock_connection(listener: &TcpListener) -> Connection {
+        Connection {
+            port: listener.local_addr().unwrap().port(),
+            token: Arc::new(LaunchChallenge::new().unwrap().http_token()),
+        }
+    }
+    fn input() -> ApiRequest {
+        ApiRequest {
+            method: "POST".into(),
+            path: "/api/inert?name=fixture".into(),
+            body: Some("{\"fixture\":true}".into()),
+            workspace: Some("fixture-key".into()),
+            confirmed: true,
+        }
+    }
+    #[test]
+    fn path_and_ranges_are_bounded() {
+        for bad in [
+            "http://evil.invalid/api/x",
+            "//evil.invalid/api/x",
+            "/api/../health",
+            "/api/%2e%2e/health",
+            "/api/managed-proof",
+            "/api/x#frag",
+            "/api/x\\y",
+            "/api/x\r\nX: y",
+        ] {
+            assert!(!valid_api_path(bad), "{bad}");
+        }
+        assert!(valid_api_path("/api/records/id?search=a%20b"));
+        assert!(valid_workspace("fixture-key"));
+        assert!(!valid_workspace("../foo"));
+        assert_eq!(
+            bounded_range(Some("bytes=0-0")).as_deref(),
+            Some("bytes=0-0")
+        );
+        assert_eq!(
+            bounded_range(Some("bytes=10-")).unwrap(),
+            format!("bytes=10-{}", 10 + MEDIA_LIMIT - 1)
+        );
+        assert_eq!(bounded_range(Some("bytes=0-1,4-5")), None);
+    }
+    #[test]
+    fn proof_and_api_use_same_connection() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let connection = mock_connection(&listener);
+        let fixture_token = connection.token.clone();
+        let worker = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let (first, body) = read_message(&mut reader);
+            assert!(first.starts_with("GET /api/managed-proof HTTP/1.1"));
+            assert!(
+                header(&first, TOKEN).is_none()
+                    && header(&first, "x-solum-workspace").is_none()
+                    && body.is_empty()
+            );
+            let nonce = header(&first, NONCE).unwrap();
+            assert!(lower_hex(nonce).is_some());
+            let mut mac =
+                Hmac::<Sha256>::new_from_slice(fixture_token.as_str().as_bytes()).unwrap();
+            mac.update(PROOF_DOMAIN);
+            mac.update(nonce.as_bytes());
+            let proof = mac
+                .finalize()
+                .into_bytes()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>();
+            write!(
+                stream,
+                "HTTP/1.1 204 No Content\r\nX-Solum-Managed-Proof: {proof}\r\n\r\n"
+            )
+            .unwrap();
+            let (next, body) = read_message(&mut reader);
+            assert!(next.starts_with("POST /api/inert?name=fixture HTTP/1.1"));
+            assert_eq!(header(&next, TOKEN), Some(fixture_token.as_str()));
+            assert_eq!(header(&next, "x-solum-workspace"), Some("fixture-key"));
+            assert_eq!(header(&next, "x-solum-request"), Some("1"));
+            assert_eq!(body, b"{\"fixture\":true}");
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}").unwrap();
+        });
+        let reply = tauri::async_runtime::block_on(request(connection, input())).unwrap();
+        assert_eq!(reply.status, 200);
+        assert_eq!(reply.body, b"{}");
+        worker.join().unwrap();
+    }
+    #[test]
+    fn startup_health_requires_proof_and_positive_bounded_json() {
+        for (body, expected) in [
+            (r#"{"ok":true}"#, true),
+            (r#"{"ok":false}"#, false),
+            ("not json", false),
+        ] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let connection = mock_connection(&listener);
+            let token = connection.token.clone();
+            let worker = thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let (first, empty) = read_message(&mut reader);
+                assert!(header(&first, TOKEN).is_none() && empty.is_empty());
+                let mut mac = Hmac::<Sha256>::new_from_slice(token.as_str().as_bytes()).unwrap();
+                mac.update(PROOF_DOMAIN);
+                mac.update(header(&first, NONCE).unwrap().as_bytes());
+                let proof = mac
+                    .finalize()
+                    .into_bytes()
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>();
+                write!(
+                    stream,
+                    "HTTP/1.1 204 No Content\r\nX-Solum-Managed-Proof: {proof}\r\n\r\n"
+                )
+                .unwrap();
+                let (next, empty) = read_message(&mut reader);
+                assert!(next.starts_with("GET /health HTTP/1.1"));
+                assert_eq!(header(&next, TOKEN), Some(token.as_str()));
+                assert!(header(&next, "x-solum-workspace").is_none() && empty.is_empty());
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            });
+            assert_eq!(
+                tauri::async_runtime::block_on(startup_health(connection)).is_ok(),
+                expected
+            );
+            worker.join().unwrap();
+        }
+    }
+    #[test]
+    fn tray_capture_uses_owned_scope_and_explicit_intent_on_proved_stream() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let connection = mock_connection(&listener);
+        let token = connection.token.clone();
+        let worker = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let (first, empty) = read_message(&mut reader);
+            assert!(header(&first, TOKEN).is_none() && empty.is_empty());
+            let mut mac = Hmac::<Sha256>::new_from_slice(token.as_str().as_bytes()).unwrap();
+            mac.update(PROOF_DOMAIN);
+            mac.update(header(&first, NONCE).unwrap().as_bytes());
+            let proof = mac
+                .finalize()
+                .into_bytes()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>();
+            write!(
+                stream,
+                "HTTP/1.1 204 No Content\r\nX-Solum-Managed-Proof: {proof}\r\n\r\n"
+            )
+            .unwrap();
+            let (next, body) = read_message(&mut reader);
+            assert!(next.starts_with("POST /api/reprise/toggle HTTP/1.1"));
+            assert_eq!(header(&next, TOKEN), Some(token.as_str()));
+            assert_eq!(header(&next, "x-solum-workspace"), Some("shown-fixture"));
+            assert_eq!(header(&next, "x-solum-request"), Some("1"));
+            assert_eq!(body, br#"{"enabled":false}"#);
+            stream.write_all(b"HTTP/1.1 409 Conflict\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}").unwrap();
+            listener.set_nonblocking(true).unwrap();
+            thread::sleep(Duration::from_millis(100));
+            assert!(listener.accept().is_err(), "stale capture must not retry");
+        });
+        let reply = tauri::async_runtime::block_on(tray_request(
+            connection,
+            TrayRequest::Capture {
+                workspace: "shown-fixture".into(),
+                enabled: false,
+            },
+        ))
+        .unwrap();
+        assert_eq!(reply.status, 409);
+        worker.join().unwrap();
+    }
+    #[test]
+    fn unrelated_listener_never_receives_token_or_body() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let connection = mock_connection(&listener);
+        let worker = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let (first, body) = read_message(&mut reader);
+            assert!(header(&first, TOKEN).is_none() && body.is_empty());
+            assert!(lower_hex(header(&first, NONCE).unwrap()).is_some());
+            write!(
+                stream,
+                "HTTP/1.1 204 No Content\r\nX-Solum-Managed-Proof: {}\r\n\r\n",
+                "0".repeat(64)
+            )
+            .unwrap();
+            let mut extra = [0; 1];
+            // EOF or reset proves no authenticated request on this stream.
+            assert!(matches!(reader.read(&mut extra), Ok(0) | Err(_)));
+        });
+        assert!(matches!(
+            tauri::async_runtime::block_on(request(connection, input())),
+            Err(TransportError::ProofFailed)
+        ));
+        worker.join().unwrap();
+    }
+    #[test]
+    fn valid_proof_then_disconnect_does_not_reconnect() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let connection = mock_connection(&listener);
+        let token = connection.token.clone();
+        let worker = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let (first, body) = read_message(&mut reader);
+            assert!(header(&first, TOKEN).is_none() && body.is_empty());
+            let mut mac = Hmac::<Sha256>::new_from_slice(token.as_str().as_bytes()).unwrap();
+            mac.update(PROOF_DOMAIN);
+            mac.update(header(&first, NONCE).unwrap().as_bytes());
+            let proof = mac
+                .finalize()
+                .into_bytes()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>();
+            write!(stream,"HTTP/1.1 204 No Content\r\nConnection: close\r\nX-Solum-Managed-Proof: {proof}\r\n\r\n").unwrap();
+            drop(reader);
+            drop(stream);
+            listener.set_nonblocking(true).unwrap();
+            thread::sleep(Duration::from_millis(150));
+            assert!(listener.accept().is_err(), "must not open a second stream");
+        });
+        assert!(tauri::async_runtime::block_on(request(connection, input())).is_err());
+        worker.join().unwrap();
+    }
+}

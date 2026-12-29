@@ -8,7 +8,7 @@ import { initializeI18n } from './i18n'
 import { WorkspaceApi } from './workspace'
 
 const agent:ForestStatus['agent'] = {dir:'/made up/forest',id:'solum',name:'Solum',main:true,conversations:'all',keeper:'nobody',real:'/made up/forest',record:'r',key:'k',began:0,after:0}
-const api = {forest:vi.fn(),previewForest:vi.fn(),setUpForest:vi.fn(),checkForest:vi.fn(),bringToForest:vi.fn(),leaveForest:vi.fn(),conversations:vi.fn(),updateConversation:vi.fn()}
+const api = {forest:vi.fn(),previewForest:vi.fn(),setUpForest:vi.fn(),checkForest:vi.fn(),bringToForest:vi.fn(),leaveForest:vi.fn(),previewKeeper:vi.fn(),keepForest:vi.fn(),conversations:vi.fn(),updateConversation:vi.fn()}
 const refresh = vi.fn(async()=>{})
 const click = (name:string|RegExp,within_:{getByRole:typeof screen.getByRole}=screen) => act(async()=>{ fireEvent.click(within_.getByRole('button',{name})) })
 async function open(status:ForestStatus) {
@@ -27,9 +27,9 @@ it('says with every request to solumd that it may start the program',async()=>{
   vi.stubGlobal('fetch',send)
   try {
     showWorkspace('key'); const api = apiOf('key')
-    for (const ask of [()=>api.forest(),()=>api.previewForest(answers),()=>api.setUpForest(answers,'d'),()=>api.checkForest(true),()=>api.bringToForest(),()=>api.leaveForest()]) await ask()
+    for (const ask of [()=>api.forest(),()=>api.previewForest(answers),()=>api.setUpForest(answers,'d'),()=>api.checkForest(true),()=>api.bringToForest(),()=>api.leaveForest(),()=>api.previewKeeper(),()=>api.keepForest('d')]) await ask()
   } finally { vi.unstubAllGlobals() }
-  expect(send.mock.calls.map(([path,{method,headers}])=>[method,path,(headers as Record<string,string>)['X-Solum-Request']])).toEqual([['GET',''],['POST','/preview'],['POST','/setup'],['POST','/doctor'],['POST','/bring'],['DELETE','']].map(([method,path])=>[method,'/api/forest'+path,'1']))
+  expect(send.mock.calls.map(([path,{method,headers}])=>[method,path,(headers as Record<string,string>)['X-Solum-Request']])).toEqual([['GET',''],['POST','/preview'],['POST','/setup'],['POST','/doctor'],['POST','/bring'],['DELETE',''],['POST','/keeper/preview'],['POST','/keeper']].map(([method,path])=>[method,'/api/forest'+path,'1']))
 })
 
 it('says how to install the program, and installs nothing',async()=>{
@@ -81,6 +81,27 @@ it('shows what waits and why, checks with a proof, and stops after a second step
   await click('Bring in nothing more'); expect(api.leaveForest).not.toHaveBeenCalled()
   api.leaveForest.mockResolvedValue({version:'1.0.0b6'})
   await click('Stop'); screen.getByRole('form',{name:'Set up a Memory Forest'})
+})
+
+it('lets Solum keep the forest only as it was shown, and in place of another agent only by a second yes',async()=>{
+  await open({version:'1.0.0b6',agent,waiting:0,keeper:{name:'Fern',self:false},unfinished:'/made up/forest',kept:'/made up/kept'})
+  screen.getByText(/^Somebody else has changed pages while Solum put a pass into the forest.*in this folder: \/made up\/kept\./)
+  screen.getByText('Fern keeps this forest: it writes the daily record and files it.'); screen.getByText(/^A pass was cut off while its pages were put into the forest.*: \/made up\/forest\./)
+  api.previewKeeper.mockResolvedValue({preview:{from:{id:'fern',name:'Fern',when:'23:30'},changes:['fern.json: keeper other','solum.json: keeper this'],digest:'k1'}})
+  await click('Let Solum keep it')
+  const shown = within(screen.getByRole('group',{name:'Let Solum keep it'})), yes = shown.getByRole('button',{name:'Let Solum keep it'}) as HTMLButtonElement
+  shown.getByText('fern.json: keeper other'); shown.getByText(/cannot switch off what Fern has scheduled for itself.*It said that it runs: 23:30/)
+  expect(yes.disabled).toBe(true); expect(api.keepForest).not.toHaveBeenCalled()
+  fireEvent.click(shown.getByRole('checkbox',{name:'Yes, Solum takes this over from Fern.'}))
+  api.keepForest.mockResolvedValue({version:'1.0.0b6',agent:{...agent,keeper:'this'},waiting:0,keeper:{name:'Solum',self:true}})
+  await act(async()=>{ fireEvent.click(yes) })
+  expect(api.keepForest).toHaveBeenCalledExactlyOnceWith('k1','fern')
+  screen.getByText(/^Solum keeps this forest\. Which passes run/); expect(screen.queryByRole('button',{name:'Let Solum keep it'})).toBeNull()
+  // Nobody has kept it: there is one yes.
+  cleanup(); api.forest.mockClear(); await open({version:'1.0.0b6',agent,waiting:0})
+  api.previewKeeper.mockResolvedValue({preview:{changes:['solum.json: keeper this'],digest:'k2'}})
+  await click('Let Solum keep it'); await click('Let Solum keep it',within(screen.getByRole('group',{name:'Let Solum keep it'})))
+  expect(api.keepForest).toHaveBeenLastCalledWith('k2',undefined)
 })
 
 it('lets the user mark chats only for a forest that takes the marked ones, and none that stays on this computer',async()=>{

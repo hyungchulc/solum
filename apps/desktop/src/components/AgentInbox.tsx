@@ -245,14 +245,14 @@ function Connect({kind,shown}:{kind:'pickle'|'muse';shown:(answer:InboxState&{id
 function AddAgent({shown}:{shown:(answer:InboxState&{id:string;token:string})=>void}) {
   const api = useApi(), {t} = useI18n(), {busy,error,run} = useAction()
   const [open,setOpen] = useState(false), [kind,setKind] = useState<InboxKind>('other'), [name,setName] = useState('')
-  if (!open) return <div><button className="btn" onClick={()=>setOpen(true)}>{t('Connect another agent')}</button></div>
+  if (!open) return <div><button className="btn" onClick={()=>{setKind('other');setName('');setOpen(true)}}>{t('Connect another agent')}</button></div>
   return <form className="card space-y-3" aria-label={t('Connect another agent')} onSubmit={e=>{ e.preventDefault();void run('add',async()=>{ shown(await api.addInboxAgent(kind,name.trim()));setOpen(false);setName('') }) }}>
     <h3>{t('Connect another agent')}</h3>
-    <p className="muted">{t('For a second Pickle or Muse, or any agent that can send HTTPS requests by itself.')}</p>
+    <p className="muted">{t('For a second Pickle or Muse, or your own agent that can use HTTPS or MCP. Creating a token registers the agent, but does not make a connection or send any task.')}</p>
     <label className="block space-y-1"><span>{t('App')}</span><select className="field" value={kind} disabled={!!busy} onChange={e=>setKind(e.target.value as InboxKind)}>
       <option value="other">{t('Another one')}</option><option value="pickle">{APPS.pickle.name}</option><option value="muse">{APPS.muse.name}</option></select></label>
     <label className="block space-y-1"><span>{t('Name')}</span><input className="field" autoFocus required maxLength={60} value={name} disabled={!!busy} onChange={e=>setName(e.target.value)}/></label>
-    <div className="actions"><button type="button" className="btn" disabled={!!busy} onClick={()=>setOpen(false)}>{t('Cancel')}</button><button className="btn primary" disabled={!!busy||!name.trim()}>{t('Connect')}</button></div>
+    <div className="actions"><button type="button" className="btn" disabled={!!busy} onClick={()=>setOpen(false)}>{t('Cancel')}</button><button className="btn primary" disabled={!!busy||!name.trim()}>{t('Create agent token')}</button></div>
     {error && <p role="alert">{error}</p>}
   </form>
 }

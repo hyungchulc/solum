@@ -170,43 +170,30 @@ put the credential in a URL,
 webview JavaScript, local storage, logs or the receipt. An authenticated
 request still passes the existing Host/Origin checks and route-specific
 workspace and user-action guards. No anonymous media or preflight exception
-is provided: a future trusted native IPC/proxy must authenticate media too.
+is provided: the trusted native IPC/media protocol authenticates media too.
 Manual daemon and browser development launches retain their existing local
 HTTP workflow. The separate opt-in inbox listener retains its own scoped
 agent token protocol, not this app capability.
 
-The receipt does not supervise the child if the launcher later exits. Native
-lifecycle and authenticated IPC/proxy integration remain separate work.
+### Authenticated packaged launcher and frontend
 
-This is **not** a self-contained macOS app or distribution build. It does not
-bundle Node itself, add a Tauri resource mapping, start/stop a sidecar in the
-window, change the fixed daemon endpoint, or sign/notarize anything.
-A future native launcher must use a verified
-platform/architecture-specific Node distribution and preserve its license,
-manage only its own daemon, fail safely if a port or workspace is occupied,
-and handle graceful shutdown. Issue #20 remains open through native integration,
-actual install, and signed/notarized build verification.
+The native Tauri host validates canonical bundled resources, opens a dynamic
+IPv4 loopback port for its own direct child, and requires a proved positive
+health response before admitting the workspace. The webview uses native IPC
+for relative API paths and a narrow authenticated media protocol, never a
+direct loopback URL. Startup, transport failure, and child exit fail closed;
+the desktop cannot adopt an unrelated listener. Browser development remains
+a separate, explicit same-origin workflow.
 
-### While the authenticated launcher is unfinished
-
-The packaged desktop does not auto-launch a daemon or adopt a loopback
-listener based on an HTTP health response. It cannot yet verify ownership
-of an endpoint or authenticate each request, so it shows a connection
-unavailable state, refuses daemon requests and excludes the loopback
-transport from its production CSP. It does not open the workspace, apply
-a restore, run a scheduler or stop an externally started daemon. The
-existing explicit Vite/browser development workflow remains same-origin.
-
-The macOS Tauri host is inert at startup and retains no child. A future
-trusted native launcher must independently establish executable/resource,
-workspace and authenticated endpoint trust before admitting its own
-`OwnedChild`; a startup receipt alone is not HTTP authentication.
-Final Tauri Exit closes admission and gracefully shuts down only its
-retained direct child (three-second grace and force/reap fallback). No
-global process search or unowned listener adoption. The owned child tests
-use a disposable test executable, not a live daemon. Issue #20 still
-requires authenticated request binding and signed/installed lifecycle QA
-before enabling packaged workspace requests.
+The app shuts down only its retained direct child on final exit (three-second
+grace and force/reap fallback). It constructs a bounded PATH of normal system
+and user CLI install locations, including ~/.local/bin and ~/.grok/bin;
+it does not execute login shell startup scripts. See
+[native transport](native-authenticated-transport.md) and
+[frontend transport](managed-frontend.md) for the protocol and limitations.
+Actual installed lifecycle, migration, provider, media, CSP and release
+artifact checks remain in the release checklist; no public distribution is
+implied by the implementation.
 
 ### Local headless macOS bundle/DMG (no Finder automation)
 
@@ -225,7 +212,23 @@ pnpm release:mac:local --tauri-cli-version X.Y.Z \
 ```
 
 `SOLUM_TAURI_CLI_VERSION` and `SOLUM_NODE_ARCHIVE` are equivalent inputs.
-`--skip-build` skips the initial workspace build; it does not skip Tauri's
+The initial build runs only the core, daemon and desktop projects, not
+the website. A fresh desktop-only dependency install can select those
+projects and the root toolchain:
+
+```sh
+pnpm --filter solum --filter @solum/core --filter @solum/daemon --filter @solum/desktop install --frozen-lockfile
+```
+
+The desktop workspace lock is verified in full by pnpm's supply-chain
+policy, even with filters. The website is now a separate workspace and keeps
+its own frozen lockfile and the same minimum 24-hour release-age policy and
+approved build scripts; website CI remains required. If either lock fails its
+policy, stop and resolve that workspace's failure or wait for the cutoff.
+Do not build using files left by a failed install, weaken the policy, or bypass
+lock verification.
+
+`--skip-build` skips that initial app-project build; it does not skip Tauri's
 own build. The command stages resources under an invocation-owned directory
 and holds an exclusive build lock in the Tauri checkout. A pre-existing lock
 (including one left by a terminated build) is never removed automatically;

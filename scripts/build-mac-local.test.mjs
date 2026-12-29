@@ -57,6 +57,7 @@ function fixture(t, variant = '') {
   const sentinel = join(root, 'sentinel'); put(sentinel, 'untouched');
   const run = (bin, args) => {
     commands.push([bin, ...args]);
+    if (bin === "pnpm") return;
     if (bin === cli && args[0] === '--version') return variant === 'cli-version' ? 'tauri-cli 2.98.0\n' : 'tauri-cli 2.99.0\n';
     if (bin === process.execPath && args[0].endsWith('stage-node.mjs')) {
       if (variant === 'stage-error') throw Error('fake invalid archive');
@@ -96,7 +97,7 @@ function fixture(t, variant = '') {
     if (bin === 'hdiutil' && args[0] === 'verify') { if (variant === 'verify-failure') throw Error('fake verify failure'); return; }
     throw Error('Unexpected command in fake build: ' + bin);
   };
-  const build = () => buildMacLocal({ argv: ['--skip-build', '--node-archive', archive, '--output', output, '--tauri-cli-version', '2.99.0'], env: {}, repoDir: root, platform: 'darwin', arch: 'arm64', run });
+  const build = (skipBuild = true) => buildMacLocal({ argv: [...(skipBuild ? ['--skip-build'] : []), '--node-archive', archive, '--output', output, '--tauri-cli-version', '2.99.0'], env: {}, repoDir: root, platform: 'darwin', arch: 'arm64', run });
   const preserved = () => {
     assert.equal(readFileSync(legacy, 'utf8'), 'prior staging'); assert.equal(readFileSync(overlay, 'utf8'), 'prior overlay');
     assert.equal(readFileSync(sentinel, 'utf8'), 'untouched'); assert.equal(statSync(sentinel).mode & 0o777, 0o600);
@@ -110,6 +111,15 @@ test('fake success: verifies staged resources, stages image privately, publishes
   const f = fixture(t), receipt = await f.build();
   assert.equal(readFileSync(f.output, 'utf8'), 'synthetic image'); assert.equal(receipt.dmgPath, f.output); assert.equal(receipt.sizeBytes, 15); assert.match(receipt.sha256, /^[a-f0-9]{64}$/);
   assert.ok(f.commands.some(([bin, op]) => bin === 'hdiutil' && op === 'verify'));
+  f.preserved();
+});
+test('initial local app build selects only bundled desktop/core/daemon projects', async t => {
+  const f = fixture(t);
+  await f.build(false);
+  assert.deepEqual(f.commands.filter(([bin]) => bin === "pnpm"), [
+    ["pnpm", "--recursive", "--filter", "@solum/core", "--filter", "@solum/daemon", "--filter", "@solum/desktop", "build"],
+  ]);
+  assert.equal(f.commands.some(command => command.includes("@solum/website")), false);
   f.preserved();
 });
 for (const [variant, pattern] of [ ['speech-build', /fake Swift failure/], ['speech-escape', /escaped private staging/], ['speech-missing', /canonical executable/], ['speech-arch', /selected architecture/], ['speech-bundle', /speech helper is missing or invalid/], ['stage-error', /fake invalid archive/], ['cli-version', /version mismatch/], ['bad-bytes', /does not match/], ['bad-link', /canonical regular/], ['bad-mode', /missing or invalid/], ['extra-file', /manifest does not match/], ['bad-copy', /does not match/], ['image-failure', /fake hdiutil failure/], ['verify-failure', /fake verify failure/], ['output-race', /EEXIST/] ]) {

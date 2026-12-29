@@ -5,7 +5,7 @@ import { useApi } from '../workspace'
 import { useI18n, type MessageKey } from '../i18n'
 import { DirectiveWarning } from './DirectiveWarning'
 import { ForestPanel } from './ForestPanel'
-import { layers } from './memoryLayers'
+import { authorNames, layers } from './memoryLayers'
 import { MemoryPages } from './MemoryPages'
 import { MemoryTimeline } from './MemoryTimeline'
 import { Disclosure, EmptyState, MetricWidget, SegmentedControl, StatusPill, errorMessage, memoryNames, stamp, useAction, type ViewProps } from './ui'
@@ -61,7 +61,7 @@ function MemorySearch({name,open}:{name:string; open:(path:string)=>void}) {
     {error ? <p role="alert">{error}</p> : term && <div aria-live="polite" className="divide-y">
       {!hits ? <p className="muted">{t('Searching…')}</p> : !hits.length ? <p className="muted">{t('No matching pages.')}</p> :
         hits.map(hit=><article key={hit.path+':'+hit.line} className="py-3 space-y-1">
-          <div className="flex items-center gap-2"><button type="button" className="memory-hit" onClick={()=>open(hit.path)}><strong>{hit.title}</strong></button><span className="chip">{t(layers[hit.layer])}</span></div>
+          <div className="flex items-center gap-2"><button type="button" className="memory-hit" onClick={()=>open(hit.path)}><strong>{hit.title}</strong></button><span className="chip">{t(layers[hit.layer])}</span><span className="chip">{authorNames(hit.authors,t)}</span></div>
           <p>{hit.excerpt}</p><Score hit={hit}/>
         </article>)}
     </div>}
@@ -139,7 +139,7 @@ export function MemoryView({data,refresh,page}:ViewProps & {page?:{path:string}}
           {memoryStatuses.map(({kind,rootDir,fileCount,pendingProposals,readOnly,unavailableDir,pluginDir})=>{
             const selected = kind===active, name = nameOf(kind)
             const Icon = kind==='memory-forest' ? Trees : isPlugin(kind) ? Plug : BookOpen
-            return <article key={kind} className={'card space-y-4 '+(selected?'border-accent/60':'')}>
+            return <article key={kind} className="card space-y-4 memory-system-card" data-active-memory={selected||undefined}>
               <div className="flex items-center gap-2 flex-wrap">
                 <Icon className="text-accent"/><h2>{name}</h2>{readOnly && <span className="chip">{t('Read only')}</span>}
                 {selected ? <span className="ml-auto"><StatusPill tone="success">{t('Active')}</StatusPill></span> :
@@ -198,7 +198,7 @@ export function MemoryView({data,refresh,page}:ViewProps & {page?:{path:string}}
           const stale = !!p.stale
           return <article key={p.id} className="mt-4 pt-4 border-t space-y-3">
             <h3 className="break-all">{p.path}</h3>
-            <p className="muted tabular-nums">{t(p.mode==='replace'?'Replaces the page':'Adds to the page')} · {p.provenance} · {p.authorModel} · {stamp(p.createdAt,locale)}</p>
+            <p className="muted tabular-nums">{t(p.mode==='replace'?'Replaces the page':'Adds to the page')} · {p.provenance} · {p.agent && p.agent+' · '}{p.authorModel} · {p.session && t('Session {id}',{id:p.session})+' · '}{stamp(p.createdAt,locale)}</p>
             <pre className="bg-canvas rounded-lg p-3 whitespace-pre-wrap max-h-64 overflow-auto text-xs">{p.content}</pre>
             {data.settings.privacy.flagSuspiciousDirectives && p.provenance!=='user_direct' && <DirectiveWarning text={p.content}/>}
             {!!p.evidenceRefs.length && <Disclosure title={t('Evidence ({count})',{count:p.evidenceRefs.length})}>{p.evidenceRefs.map(ref=><p key={ref}>{ref}</p>)}</Disclosure>}
