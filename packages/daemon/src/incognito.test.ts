@@ -168,7 +168,7 @@ describe("an incognito session", () => {
     for (const row of usage) {
       expect(row).toEqual({
         id: expect.any(String), at: expect.any(String), model: "claude", task: "incognito", reason: expect.stringMatching(/^Incognito: only /), status: expect.stringMatching(/^(ok|error)$/), error: null,
-        input_tokens: expect.any(Number), cached_input_tokens: 0, output_tokens: expect.any(Number), usage_source: expect.any(String), cost_usd: row.status === "ok" ? 0.02 : null, duration_ms: expect.any(Number), rules: null, hit_limit: null, why: null, mode: null,
+        input_tokens: expect.any(Number), cached_input_tokens: 0, output_tokens: expect.any(Number), usage_source: expect.any(String), cost_usd: 0.02, duration_ms: expect.any(Number), rules: null, hit_limit: null, why: null, mode: null,
       });
     }
     for (const row of changed.sent_requests!.added.map((item) => JSON.parse(item))) {
