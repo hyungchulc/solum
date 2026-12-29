@@ -381,7 +381,7 @@ describe("what this list goes by", () => {
     const writes = /import \{[^}]*\b(?:writeFile|writeFileSync|appendFile|appendFileSync|copyFile|copyFileSync|cp|cpSync|createWriteStream|rename|renameSync|mkdir|mkdirSync|mkdtemp|mkdtempSync|symlink|symlinkSync|link|open|openSync)\b[^}]*\} from "node:fs(?:\/promises)?"/;
     expect(sources.filter((path) => writes.test(read(path)))).toEqual([
       // In the workspace, in folders that the user names, in connected memories, or in a temporary folder with a name of Solum.
-      "packages/core/src/backup/backup.ts", "packages/core/src/backup/restore.ts", "packages/core/src/benchmarks/answerAdapter.ts", "packages/core/src/benchmarks/retrievalBenchmark.ts",
+      "packages/core/src/backup/backup.ts", "packages/core/src/backup/cutOff.ts", "packages/core/src/backup/restore.ts", "packages/core/src/benchmarks/answerAdapter.ts", "packages/core/src/benchmarks/retrievalBenchmark.ts",
       // Writes the backup folder pointer beside the workspace so a damaged database can still find its backups (#240).
       "packages/core/src/db/backupFolderPointer.ts", "packages/core/src/db/oneDb.ts",
       // Writes the recovery journal and keeps the damaged database in a `damaged-…/` folder inside the workspace (#240).

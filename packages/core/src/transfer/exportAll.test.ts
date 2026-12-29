@@ -91,8 +91,8 @@ describe("what somebody has decided about", () => {
     const sources = [join(import.meta.dirname, ".."), join(import.meta.dirname, "../../../daemon/src")]
       .flatMap((root) => files(root).filter((path) => path.endsWith(".ts") && !/\.test\.ts$|testVault/.test(path)).map((path) => readFileSync(join(root, path), "utf8")));
     const made = sources.flatMap((source) => [...source.matchAll(/CREATE (?:VIRTUAL )?TABLE (?:IF NOT EXISTS )?([a-z_]+)/g)].map((found) => found[1]!));
-    // solum_keyring_lock is in a lock database of its own beside a keyring index, never in One DB.
-    expect([...new Set(made)].filter((name) => name !== "solum_keyring_lock").sort()).toEqual(known.sort());
+    // solum_keyring_lock is in a lock database of its own beside a keyring index, and unfinished_backup in one in `locks`. Neither is in One DB.
+    expect([...new Set(made)].filter((name) => name !== "solum_keyring_lock" && name !== "unfinished_backup").sort()).toEqual(known.sort());
   });
 
   // A passphrase takes about a second, as in encryption.test.ts, and more when the computer is busy.

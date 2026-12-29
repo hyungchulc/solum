@@ -7,7 +7,7 @@ import { pipeline } from "node:stream/promises";
 import {
   Extensions, EXTENSION_TARGETS, OFFICIAL_PLACES, ServerSources, SourceError, type CliPlace,
   GITHUB, SKILL_FOLDERS, Skills, SkillSources,
-  applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup,
+  applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, removeCutOff, restoreStatus, stopEncryptingBackups, unknownUnfinished, verifyBackup,
   FOREST_CHOICES, superseded, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   ChatQueue, checkSignIn, chosenNow, Conversations, detectOnboardingConnections, LiveBoard,
   agentEndpoint, BRIDGE_PORT, bridgeCommand, detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
@@ -80,6 +80,8 @@ export interface SolumContext {
   inboxServer: InboxServer;
   port: number;
   mcpEndpointUrl: string;
+  /** Aborted when solumd ends, for what a request has begun and what would hold that up. */
+  closing: AbortController;
   /** Whether the workspace is on a local, synced or network filesystem, and any warning about it (#242). */
   workspaceFilesystem: WorkspaceFilesystemState;
   /** When an agent last asked through the bridge, since solumd started. */
@@ -224,6 +226,8 @@ export async function createSolumContext(
       await clearSamples(workspaceDir);
       new SentLog(db).tidy();
       await clearBackupLeftovers(workspaceDir).catch((error: Error) => console.error(`What a backup or a restore has left in the workspace could not be removed yet: ${error.message}`));
+      // On a slow or missing disk this can take long, and nothing waits for it.
+      void removeCutOff(db);
     }
     const memoryHub = new MemoryHub(workspaceDir);
     await memoryHub.init();
@@ -254,7 +258,7 @@ export async function createSolumContext(
     const ctx: SolumContext = {
       extensions, skills: new Skills(db, cliPlace, skillSources, () => extensions.choices()),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), channels, mcpServers: new McpServers(db), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), channels, mcpServers: new McpServers(db), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), closing: new AbortController(), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     // What came in last may have been left when solumd stopped.
@@ -334,7 +338,7 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
     chatQueue,
     skills: unavailable("skills") as Skills,
     workspaceFilesystem: checkWorkspaceFilesystem(workspaceDir),
-    port, mcpEndpointUrl: endpointUrl(port), databaseIntegrity, databaseRecovery, followSettings: async () => {}, recoveryOnly: true,
+    port, mcpEndpointUrl: endpointUrl(port), closing: new AbortController(), databaseIntegrity, databaseRecovery, followSettings: async () => {}, recoveryOnly: true,
   };
 }
 
@@ -552,12 +556,12 @@ async function backups({ ctx }: RouteCall) {
     return { workspace: ctx.workspaceDir, folder: folder ?? null, restore: restoreStatus(ctx.workspaceDir), backups: list, recoveryOnly: true };
   }
   const folder = backupDir(ctx);
-  const backups = folder ? await listBackups(ctx.db, folder) : [], encryption = encryptionId(ctx.db);
-  return { workspace: ctx.workspaceDir, folder, restore: restoreStatus(ctx.workspaceDir), backups, ...(encryption && { encryption }) };
+  const backups = folder ? await listBackups(ctx.db, folder) : [], unfinished = folder ? await unknownUnfinished(ctx.db, folder) : [], encryption = encryptionId(ctx.db);
+  return { workspace: ctx.workspaceDir, folder, restore: restoreStatus(ctx.workspaceDir), backups, ...(unfinished.length && { unfinished }), ...(encryption && { encryption }) };
 }
 
 /** `encryption` is what the user saw, where empty means none. Without it, such as from a script, the setting of now decides. */
-const makeBackup = async ({ ctx, body }: RouteCall) => ({ backup: await createBackup(ctx.db, backupDir(ctx), { seen: "encryption" in body ? optString(body, "encryption") || null : undefined }) });
+const makeBackup = async ({ ctx, body }: RouteCall) => ({ backup: await createBackup(ctx.db, backupDir(ctx), { seen: "encryption" in body ? optString(body, "encryption") || null : undefined, signal: ctx.closing.signal }) });
 
 /** A new passphrase, also in place of another one. `seen` stands for that one, as it was shown. */
 async function lockBackups({ ctx, body }: RouteCall) {

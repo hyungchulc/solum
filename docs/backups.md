@@ -24,6 +24,14 @@ A file that the database lists and the disk does not have, and a link inside one
 
 When the folder is not there, such as on a disk that is not connected, no backup is made and the job fails. Solum tells you so.
 
+### When a backup is cut off
+
+Quitting Solum ends a backup that is being made, and what was written of it goes at once. After a crash, or when the disk was taken away, a hidden folder that ends in `.partial` can stay. It is no backup. Solum removes it at the next start and before the next backup, but only when a note in this workspace (in `locks/`) says that this workspace wrote it, and nobody is writing it now. While its disk is away, the note waits.
+
+A `.partial` folder that this workspace has no note about stays, and the Backups panel names it. It can be from an older version of Solum, or another computer that shares the folder is writing it at this moment. When none is, delete it yourself. One without encryption is readable.
+
+When this happens to a scheduled backup, or to one that you started in the Scheduler, the run is in the history of the job as failed, and a notice says so.
+
 ## Encrypted backups
 
 "Encrypt new backups" asks for a passphrase of at least 12 characters, twice. Nobody can recover it, and Solum does not keep it. Without it, the backups that are made with it are lost.
@@ -44,7 +52,7 @@ When the folder is not there, such as on a disk that is not connected, no backup
 
 So whoever has the folder sees how many files there are, how big each one is and when the backup was made. They see no names, no text and no counts of records.
 
-While Solum makes one, nothing readable gets into the folder for backups, not even for a moment. SQLite can only copy the database into a file, so that copy is in the workspace (`.backup-copy-…`, mode 600) until it is encrypted. What a crash leaves of it goes at the next start. In the folder for backups a crash can leave a hidden folder that ends in `.partial`. It is no backup, and you can delete it. One from before you turned encryption on is readable. A plain backup that is being made while you turn encryption on is thrown away. The schedule then makes it again with encryption, and the app asks you to try again.
+While Solum makes one, nothing readable gets into the folder for backups, not even for a moment. SQLite can only copy the database into a file, so that copy is in the workspace (`.backup-copy-…`, mode 600) until it is encrypted. What a crash leaves of it goes at the next start. In the folder for backups a crash can leave a hidden folder that ends in `.partial`, see [below](#when-a-backup-is-cut-off). A plain backup that is being made while you turn encryption on is thrown away. The schedule then makes it again with encryption, and the app asks you to try again.
 
 ### What can be checked without the passphrase
 
