@@ -388,6 +388,7 @@ beforeEach(() => {
   vi.spyOn(api, 'repriseImport').mockResolvedValue(null)
   vi.spyOn(api, 'mcpServers').mockResolvedValue({servers:[],grants:{chat:'c',meeting:'m'}})
   vi.spyOn(api, 'extensions').mockResolvedValue({ state: { clis: [], items: [], found: [], choices: { sync: true, out: [] } } })
+  vi.spyOn(api, 'devices').mockResolvedValue({door:{enabled:false,open:false,port:47824,address:'',refused:0},waiting:[],devices:[]})
   vi.spyOn(api, 'inbox').mockResolvedValue({door:{enabled:false,open:false,agentsOff:false,port:47823,url:'',refused:0},agents:[]})
   vi.spyOn(api, 'memoryPages').mockImplementation(async (instance) => ({ instance, readOnly: false, listed: true, pages: [], dailyNotes: [], dailyFolder: '05-daily' }))
   window.matchMedia = vi.fn(() => Object.assign(new EventTarget(), { matches: false, media: colorSchemeQuery })) as unknown as typeof window.matchMedia

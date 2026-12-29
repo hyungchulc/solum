@@ -1,3 +1,4 @@
+import type { DeviceRight } from "../adapters/devices.js";
 import type { SolumText } from "../texts.js";
 import type { PermissionCapability, PermissionLevel, PermissionMode, PermissionSubjectKind } from "./permissions.js";
 
@@ -7,7 +8,7 @@ import type { PermissionCapability, PermissionLevel, PermissionMode, PermissionS
  * such as system notifications, is not here.
  */
 export type PermissionKind =
-  | "mcp-server" | "mcp-tool" | "agents" | "agents-write" | "agents-http" | "inbox" | "inbox-agent" | "channel" | "folder" | "plugin" | "forest" | "models" | "capture" | "backup" | "rule";
+  | "mcp-server" | "mcp-tool" | "agents" | "agents-write" | "agents-http" | "inbox" | "inbox-agent" | "devices" | "device" | "channel" | "folder" | "plugin" | "forest" | "models" | "capture" | "backup" | "rule";
 
 /** One thing that is allowed now, read from the feature itself. */
 export interface Permission {
@@ -39,6 +40,8 @@ export interface Permission {
   secrets?: string[];
   /** Who can write and read in a chat. */
   people?: string[];
+  /** What a paired device may do. */
+  may?: DeviceRight[];
   /** Which chats a forest gets. */
   chats?: "all" | "asked" | "none";
   /** The models that get messages by default, by id, and whether Auto picks among them. */

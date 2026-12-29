@@ -136,6 +136,8 @@ export const EXPORTED: Record<string, Kept> = {
   inbox_tasks: { file: "inbox-tasks", plain: "number id agent_id text created_at state reason finished_at claims claim_id lease_until", not: "post_key" },
   inbox_claims: { file: "inbox-claims", plain: "id task_id agent_id at given sent_id answer answer_status answered_at late", not: "claim_key" },
   inbox_notes: { file: "inbox-notes", plain: "number task_id claim_id at text", not: "note_key" },
+  // The phones and other devices of the user, never the hash of a token.
+  devices: { file: "paired-devices", plain: "id name paired_at last_seen_at", json: "may", not: "token_hash" },
 };
 
 /** The settings have rows of their own kinds, so `exportAll` goes through them by name. */
@@ -146,8 +148,8 @@ export const OTHER_SETTINGS: ReadonlySet<string> = new Set([CONNECTED_DIRS_KEY, 
 /** Rows of it that stay behind on purpose: the locked key of backups, which nothing but a passphrase guards, and notes of Solum about itself. */
 export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
   ENCRYPTION_KEY, GENERATION_KEY, "workspace.id", "search.indexVersion", SECURE_SKIPS_KEY,
-  // Which CLIs extensions are written to, and the open door of the inbox for agents: state of Solum's own files and server, not a setting.
-  "extensions.choices", "agentInbox.door",
+  // Which CLIs extensions are written to, and the open doors for agents and for devices: state of Solum's own files and server, not a setting.
+  "extensions.choices", "agentInbox.door", "devices.door",
   // What the last startup database recovery did, shown once as a notice: Solum's own work, not a setting of the user.
   "database.recovery",
   // Which pages each pass of a Memory Forest has last seen: a note of Solum about its own work, made again with the next pass.

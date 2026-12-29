@@ -58,6 +58,10 @@ beforeEach(() => {
     items: [{ id: 'docs', kind: 'mcp', name: 'docs', title: 'Docs', source: { type: 'registry', ref: 'a/docs', version: '1.0.0' }, url: 'https://docs.example/mcp', settings: {}, secrets: [], addedAt: '2026-12-01T00:00:00Z', leaving: false, places: [{ target: 'solum', state: 'absent' }, { target: 'codex', state: 'gone', file: '/home/me/.codex/config.toml' }] }],
     found: [{ cli: 'codex', name: 'mine', url: 'https://mine.example/mcp', settings: {}, secrets: [], more: [] }],
   } })
+  vi.spyOn(api, 'devices').mockResolvedValue({
+    door: { enabled: true, open: true, port: 47824, address: 'https://mac.tail1.ts.net:9443', refused: 0 },
+    waiting: [{ id: 'w', name: 'Phone', may: ['note', 'today'], check: '012345', until: '2026-12-01T00:05:00Z' }], devices: [{ id: 'd', name: 'Tablet', may: ['today'], pairedAt: '2026-12-01T00:00:00Z' }],
+  })
   vi.spyOn(api, 'inbox').mockResolvedValue({
     door: { enabled: true, open: true, agentsOff: false, port: 47823, url: 'https://mac.tail1.ts.net', refused: 1 },
     agents: [{ id: 'p', kind: 'pickle', name: 'Pickle', createdAt: '2026-12-01T00:00:00Z', token: 'active', tokenMadeAt: '2026-12-01T00:00:00Z', waiting: 1, claimed: 0,

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { McpServers } from "../adapters/mcpServers.js";
 import { AgentInbox } from "../adapters/agentInbox.js";
+import { Devices } from "../adapters/devices.js";
 import { Conversations } from "../db/conversations.js";
 import { OneDb } from "../db/oneDb.js";
 import { setPartOf } from "../db/recordLinks.js";
@@ -66,7 +67,7 @@ const put = (path: string, content: string) => { mkdirSync(join(path, ".."), { r
 async function everything() {
   await new SchedulerEngine(db).init();
   new Notices(db, hub); new VectorIndex(db, async () => []); new NativeCaptureWriter(db, () => true); new CapturePictures(db);
-  new AgentInbox(db); new AnswerFeedbackStore(db); new LimitLog(db); new TaskAdmissions(db);
+  new AgentInbox(db); new Devices(db); new AnswerFeedbackStore(db); new LimitLog(db); new TaskAdmissions(db);
   const extensions = new Extensions(db, { home: workspace, env: {} }, () => ({ list: () => [], add: async () => { throw new Error("not used"); }, remove: () => false }));
   new Skills(db, { home: workspace, env: {} }, new SkillSources(workspace), () => extensions.choices());
   return {
@@ -102,7 +103,7 @@ describe("what somebody has decided about", () => {
     await encryptBackups(db, "correct horse battery staple", null);
     workspaceKey(db);
     db.setSetting("memory.connectedDirs", {}); db.setSetting("memory.plugins", {}); db.setSetting("memory.forestAgent", null); db.setSetting("memory.forestPassSeen", {}); db.setSetting("capture.skippedSecureFields", 2);
-    db.setSetting("extensions.choices", { sync: true, out: [] }); db.setSetting("agentInbox.door", { enabled: false, port: 47823, url: "" });
+    db.setSetting("extensions.choices", { sync: true, out: [] }); db.setSetting("agentInbox.door", { enabled: false, port: 47823, url: "" }); db.setSetting("devices.door", { enabled: false });
     db.setSetting("database.recovery", { at: "2030-01-01T00:00:00.000Z", outcome: "empty" });
     updateSettings(db, { appearance: { theme: "dark" } });
     const rows = db.sqlite.prepare("SELECT key FROM settings").all().map(({ key }) => key as string).filter((key) => key !== "appearance.theme");
