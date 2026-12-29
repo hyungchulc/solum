@@ -1,4 +1,4 @@
-import { MOMENT, SOLUM_TEXTS, type SolumText } from '../../../../packages/core/src/texts'
+import { MOMENT, PICK_TEXTS, SOLUM_TEXTS, type SolumText } from '../../../../packages/core/src/texts'
 import { formatMoment, initializeI18n, translate, type MessageKey, type SupportedLocale } from './index'
 
 /** The type checker wants every one of them in the catalogs. */
@@ -7,7 +7,7 @@ const localeNow = () => initializeI18n().getSnapshot().locale
 
 /** The words that core puts in for a kind of task or a field of a schedule. */
 const words: Record<string, Record<string, MessageKey>> = {
-  task: { chat: 'Chat', coding: 'Coding', analysis: 'Analysis', 'quick lookup': 'Quick Lookup' },
+  task: { chat: 'Chat', coding: 'Coding', analysis: 'Analysis', 'quick lookup': 'Quick Lookup', summary: 'Summarizing', writing: 'Writing' },
   field: { minute: 'Minute', hour: 'Hour', 'day of month': 'Day of the month', month: 'Month', 'day of week': 'Day of the week' },
 }
 const word = (locale: SupportedLocale, name: string, value: string) =>
@@ -57,6 +57,12 @@ export function said(text: string, list: readonly MessageKey[], locale: Supporte
     if (found) return translate(locale, key, Object.fromEntries(Object.entries(found).map(([name, value]) => [name, word(locale, name, value)])))
   }
   return text
+}
+
+/** Why a model was asked, in one line. By its keys, or by the words for what an earlier version of Solum has stored. */
+export function whyText({why,reason}: {why?: SolumText[]; reason: string}, locale?: SupportedLocale): string {
+  const lines = why?.map(text => inLocale(text, locale))
+  return lines?.length && !lines.includes(undefined) ? lines.join(' ') : said(reason, PICK_TEXTS, locale)
 }
 
 /** For a text whose later lines are the user's own. */

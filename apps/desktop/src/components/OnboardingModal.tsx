@@ -2,6 +2,8 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { ArrowRight, ArrowLeft, Check, Cloud, Cpu, Sparkles, Terminal, X } from 'lucide-react'
 import { useApi } from '../workspace'
 import { useI18n, type MessageKey } from '../i18n'
+import { isChoosing } from '../../../../packages/core/src/settings/settings'
+import { startAuto } from '../../../../packages/core/src/settings/presets'
 import { said } from '../i18n/said'
 import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
 import type { ExclusionRules } from '../../../../packages/core/src/types'
@@ -32,7 +34,7 @@ const memoryIdentity = (data: ViewProps['data'], kind: ViewProps['data']['active
 }
 
 const chosenModel = (settings: ViewProps['data']['settings']) =>
-  settings.models.routingMode === 'auto' ? 'auto' : settings.models.defaultProvider
+  isChoosing(settings.models.routingMode) ? settings.models.routingMode : settings.models.defaultProvider
 
 type ModelCard={id:string;name:string;available:boolean;note:string;status:MessageKey;tone:'success'|'warning'|'neutral'}
 function modelCards(models:ViewProps['data']['models'],found?:OnboardingConnections):ModelCard[]{
@@ -141,7 +143,7 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
       const saved=await api.updateSettings({
         general: { onboardingCompleted: true },
         ...(privacyEdited ? { privacy: { telemetryAsked: true, telemetryShare: share } } : {}),
-        ...(modelEdited ? { models: model === 'auto' ? { routingMode: 'auto' as const } : { routingMode: 'manual' as const, defaultProvider: model } } : {}),
+        ...(modelEdited ? { models: isChoosing(model) ? { routingMode: model, ...(model !== 'quota' && startAuto(fresh.settings.models)) } : { routingMode: 'manual' as const, defaultProvider: model } } : {}),
       })
       if(firstRun){
         if(!saved.settings.general.onboardingCompleted)throw new Error(t('Setup completion could not be verified. Try again.'))
@@ -205,7 +207,7 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
       </div>
       <fieldset className="space-y-2">
         <legend className="mb-2">{t('Memory system')}</legend>
-        {data.memoryStatuses.map(({kind:id,name})=><label key={id} className="flex gap-3 items-center rounded-lg border p-3 cursor-pointer has-checked:border-accent">
+        {data.memoryStatuses.map(({kind:id,name})=><label key={id} className="flex gap-3 items-center rounded-lg border p-3 cursor-pointer memory-choice">
           <input type="radio" name="memory" className="accent-accent" checked={kind===id} onChange={()=>setKind(id)}/>
           <span>{name??memoryNames[id]}<span className="block muted">{t(id==='memory-forest'?'Organize notes automatically by memory layer.':id==='llm-wiki'?'Keep a wiki of linked Markdown pages.':'A memory plugin that you added.')}</span></span>
         </label>)}

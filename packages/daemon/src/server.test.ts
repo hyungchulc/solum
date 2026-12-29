@@ -1465,6 +1465,43 @@ describe("models", () => {
   });
 });
 
+describe("Quota", () => {
+  it("chooses by what was reported, says so with the answer and in the usage, and takes a level for one message", async () => {
+    const bin = await mkdtemp(path.join(os.tmpdir(), "solum-bin-"));
+    const install = (command: string, line: string) => writeFile(path.join(bin, command), `#!${process.execPath}\nrequire("node:fs").readFileSync(0); const args = process.argv.slice(2).join(" ");\n${line}`, { mode: 0o755 });
+    const resetsAt = Math.floor(Date.now() / 1000) + 9 * 3600;
+    await install("claude", `for (const line of [{ type: "rate_limit_event", rate_limit_info: { status: "allowed", rateLimitType: "seven_day", utilization: 0.38, resetsAt: ${resetsAt} } }, { type: "result", is_error: false, result: args }]) console.log(JSON.stringify(line));`);
+    await install("codex", 'for (const line of [{ type: "item.completed", item: { type: "agent_message", text: args } }, { type: "turn.completed" }]) console.log(JSON.stringify(line));');
+    vi.stubEnv("PATH", bin); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
+    try {
+      await ok("PATCH", "/api/settings", { models: { routingMode: "quota", providerPriority: ["codex", "claude"], taskOverrides: { coding: "claude" } } });
+      const { models } = await ok("GET", "/api/bootstrap");
+      expect(models.filter(({ kind }: { kind: string }) => kind === "builtin").map(({ id, available }: Record<string, unknown>) => [id, available])).toEqual([["solum-local", true], ["auto", true], ["quota", true], ["auto_quota", true]]);
+      expect(models.find(({ id }: { id: string }) => id === "quota").note).toBe("Picks by what is left of your subscriptions and when that expires, and says why. It may ask Claude, Codex.");
+      expect(models.find(({ id }: { id: string }) => id === "claude")).toMatchObject({ takesModel: true, efforts: ["low", "medium", "high", "xhigh", "max"] });
+
+      // Nothing is known at first, so the list decides, and then it is the turn of the other one.
+      expect((await ok("POST", "/api/chat", { message: "Hi" })).modelUsed).toBe("codex");
+      expect((await ok("POST", "/api/chat", { message: "Hi" })).modelUsed).toBe("claude");
+      const answer = await ok("POST", "/api/chat", { message: "Hi", effort: "max" });
+      expect(answer).toMatchObject({ modelUsed: "claude", reply: expect.stringContaining("--effort max"), routing: { mode: "quota", reason: expect.stringMatching(/^62% of its weekly limit is left .* Thinking: Maximum\.$/) } });
+      expect((await ok("GET", `/api/conversations/${answer.conversation.id}`)).turns[0].routing).toEqual(answer.routing);
+      const usage = await ok("GET", "/api/usage");
+      expect(usage.quota).toEqual([{ model: "claude", reserve: 10, why: answer.routing.why[0] }, { model: "codex", reserve: 10, why: { key: expect.stringContaining("has not reported lately") } }]);
+      expect(usage.calls[0]).toMatchObject({ mode: "quota", why: answer.routing.why });
+
+      expect((await call("POST", "/api/chat", { message: "Hi", effort: "most" })).status).toBe(400);
+      for (const wrong of [{ tierModels: { claude: { top: "--mcp-config x" } } }, { reserves: { claude: 91 } }, { roles: { chat: { min: "top", max: "light" } } }]) expect((await call("PATCH", "/api/settings", { models: wrong })).status).toBe(400);
+      // What the app has announced must be what holds: a change of the mode is a change of who gets the records.
+      const asked = await call("POST", "/api/search/ask", { question: "Launch?", announcedDefault: "codex" });
+      expect([asked.status, asked.data.error]).toEqual([409, expect.stringContaining("is now \"quota\"")]);
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(bin, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("limits", () => {
   it("keeps with the answer which limit was hit and who answered, shows and warns of it once, also after a restart", async () => {
     const bin = await mkdtemp(path.join(os.tmpdir(), "solum-bin-"));
