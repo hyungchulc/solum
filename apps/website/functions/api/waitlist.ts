@@ -7,6 +7,7 @@ import {
   localeOf,
   methodNotAllowed,
   normalizeEmail,
+  normalizePlatforms,
   rateLimited,
   readBody,
   verifyTurnstile,
@@ -24,6 +25,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const email = normalizeEmail(body.email);
   if (!email) return json({ ok: false, error: "invalid_email" }, 400);
 
+  const platforms = normalizePlatforms(body.platforms);
+
   if (await rateLimited(env, request, "waitlist")) {
     return json({ ok: false, error: "rate_limited" }, 429, { "retry-after": "600" });
   }
@@ -33,10 +36,17 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   if (turnstile !== "ok") return json({ ok: false, error: "verification_failed" }, 403);
 
   const result = await env.DB.prepare(
-    `INSERT INTO waitlist (email, locale, referrer, source, country) VALUES (?1, ?2, ?3, ?4, ?5)
+    `INSERT INTO waitlist (email, locale, referrer, source, country, platforms) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
      ON CONFLICT(email) DO NOTHING`,
   )
-    .bind(email, localeOf(body.locale), cleanReferrer(body.referrer, request), cleanSource(body.source), countryOf(request))
+    .bind(
+      email,
+      localeOf(body.locale),
+      cleanReferrer(body.referrer, request),
+      cleanSource(body.source),
+      countryOf(request),
+      platforms,
+    )
     .run();
 
   const inserted = (result.meta?.changes ?? 0) > 0;

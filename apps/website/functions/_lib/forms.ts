@@ -12,6 +12,10 @@ export interface Env {
 
 export type Locale = "en" | "ko";
 
+export const PLATFORMS = ["macos", "windows", "linux", "ios", "android"] as const;
+export type Platform = (typeof PLATFORMS)[number];
+const PLATFORM_SET = new Set<string>(PLATFORMS);
+
 const MAX_BODY_BYTES = 16 * 1024;
 const SITEVERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
 
@@ -46,7 +50,14 @@ export async function readBody(request: Request): Promise<Record<string, unknown
       const form = await request.formData();
       const out: Record<string, unknown> = {};
       form.forEach((value, key) => {
-        if (typeof value === "string") out[key] = value;
+        if (typeof value !== "string") return;
+        if (key === "platforms") {
+          const prev = Array.isArray(out[key]) ? (out[key] as string[]) : [];
+          prev.push(value);
+          out[key] = prev;
+        } else {
+          out[key] = value;
+        }
       });
       return out;
     }
@@ -68,6 +79,21 @@ export function normalizeEmail(value: unknown): string | null {
   const email = str(value, 320).toLowerCase();
   if (!email || email.length > 254 || !EMAIL_RE.test(email) || email.includes("..")) return null;
   return email;
+}
+
+export function normalizePlatforms(value: unknown): string | null {
+  const raw: string[] = Array.isArray(value)
+    ? value.filter((v): v is string => typeof v === "string")
+    : typeof value === "string"
+      ? value.split(",")
+      : [];
+  const chosen = new Set<string>();
+  for (const item of raw) {
+    const clean = str(item, 20).toLowerCase();
+    if (PLATFORM_SET.has(clean)) chosen.add(clean);
+  }
+  const ordered = PLATFORMS.filter((p) => chosen.has(p));
+  return ordered.length ? ordered.join(",") : null;
 }
 
 export function localeOf(value: unknown): Locale {

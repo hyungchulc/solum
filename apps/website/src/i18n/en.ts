@@ -5,20 +5,20 @@ export const en = {
   otherLangLabel: "한국어",
   otherLangName: "Switch to Korean",
   meta: {
-    title: "Solum, one local memory for every AI agent you use",
+    title: "Solum — Never explain yourself from scratch again",
     description:
-      "Solum is a local-first desktop workspace for macOS. Your notes, tasks, meetings and memory live in one place on your computer, and Claude Code, Codex and other agents can read the same memory. Free for personal use.",
-    privacyTitle: "Privacy and data",
+      "Solum quietly remembers what you see and do on your computer, so every AI you use already knows your context. Stays on your device. Free for individuals. macOS beta first, with Windows, Linux, iOS, and Android to follow.",
+    privacyTitle: "Privacy and how it works",
     privacyDescription:
-      "What Solum keeps on your computer, what goes to which AI service, and what this website stores when you join the waitlist.",
+      "What Solum keeps on your device, what goes to AI services, how it works under the hood, and what this website stores when you join the waitlist.",
     licenseTitle: "License",
     licenseDescription:
       "Solum is free for individuals for personal, non-commercial use. Companies and organizations need a separate license.",
     notFoundTitle: "Page not found",
   },
   nav: {
-    memory: "Memory",
-    agents: "Agents",
+    day: "A day",
+    forest: "Memory Forest",
     privacy: "Privacy",
     companies: "Companies",
     waitlist: "Join the waitlist",
@@ -27,186 +27,190 @@ export const en = {
     home: "Solum home",
   },
   hero: {
-    kicker: "A local-first desktop workspace for macOS",
-    titleA: "One memory.",
-    titleB: "Every agent reads from it.",
+    kicker: "A computer that remembers for you",
+    titleA: "Never explain yourself",
+    titleB: "from scratch again.",
     lead:
-      "Solum keeps your notes, tasks, meetings, chats and memory in one place on your Mac. Claude Code, Codex and the other agents you use can read that same memory, so you stop explaining yourself to each one.",
-    note: "Not released yet. Leave your email and we will write when the Mac build is ready.",
-    shotAlt: "Solum Memory view in English, light appearance, showing Memory Forest as the active memory",
-    shotCaption: "The Memory view, from the current build. Sample workspace.",
+      "Solum quietly remembers what you saw and what you were working on. Open any AI you like and pick up mid-thought.",
+    note: "The macOS beta opens first. Pick your devices and we’ll write when yours is ready.",
+    forestCaption: "Memory Forest · everything you see and do settles here",
+    dayChips: [
+      "That tab you closed",
+      "Yesterday’s half-finished draft",
+      "That number from the meeting",
+      "Last week’s good read",
+    ],
   },
   form: {
     emailLabel: "Email",
     emailPlaceholder: "you@example.com",
-    submit: "Join the waitlist",
+    platformsLabel: "Devices you use",
+    submit: "Save my spot",
     sending: "Sending",
-    joined: "You are on the list. We will write when the Mac build is ready.",
+    joined: "You’re on the list. We’ll write when Solum is ready for your device.",
     already: "This email is already on the list.",
     invalid: "That does not look like an email address.",
     verify: "The spam check did not pass. Please try again.",
     limited: "Too many tries. Please wait a few minutes.",
     error: "Something went wrong. Please try again later.",
-    privacyNote: "We store your email only to tell you about Solum.",
+    privacyNote: "We only use your email and device choice to tell you about Solum.",
     privacyLink: "What this site stores",
     honeypot: "Leave this field empty",
   },
-  memory: {
-    label: "Memory",
-    title: "A forest, not a pile of chat logs.",
-    body:
-      "Memory in Solum is a set of Markdown pages arranged in layers, the way a memory forest is kept. Today's notes sit at the bottom. What stays true over time moves up, and changes to the upper layers wait for your approval.",
-    body2:
-      "You can use Memory Forest, an interlinked LLM Wiki, a folder of Markdown notes, or your own memory as a plugin. Pages are plain files, so you can open them in any editor.",
-    layers: [
-      { id: "01", name: "Overview", note: "the few things that hold everywhere" },
-      { id: "02", name: "Long-term", note: "what stays settled about each subject" },
-      { id: "03", name: "Mid-term", note: "a page per person, project or topic" },
-      { id: "04", name: "Short-term", note: "details with their dates" },
-      { id: "05", name: "Daily", note: "what happened today" },
-    ],
-    layersCaption: "The layers of a memory forest, top to bottom.",
-    facts: [
-      ["Search", "By words, by meaning, by structure, or a mix you can weight. Searching never leaves this computer."],
-      ["Bring your notes", "Import Markdown from Obsidian, a Notion export, or any folder of notes, with a preview first."],
-      ["Bring your chats", "Import your ChatGPT or Claude data export. Imported chats are marked, and nothing comes in twice."],
-    ],
-  },
-  agents: {
-    label: "Agents",
-    title: "Use the AI you already pay for.",
-    body:
-      "Solum has no subscription and no model of its own to sell. It runs models through the command-line tools already installed and signed in on your Mac, or through a local Ollama.",
-    runsTitle: "Answers in Solum today",
-    runs: [
-      ["Claude Code", "claude"],
-      ["Codex", "codex"],
-      ["Ollama", "local models"],
-      ["Solum Local", "offline search, no model needed"],
-    ],
-    detectedTitle: "Detected, not run yet",
-    detected: [
-      ["Grok CLI", ""],
-      ["Antigravity CLI", "agy"],
-      ["Cursor CLI", ""],
-    ],
-    mcpTitle: "Other agents, through MCP",
-    mcp:
-      "Solum runs a local MCP server. An agent that connects to it can search and read your memory, records, timeline and meetings, and create records. Connections lists Grok Bot, Meta Muse, Pickle and a generic MCP agent.",
-    auto: "Auto picks a model for each task and writes down why.",
-  },
-  workspace: {
-    label: "Workspace",
-    title: "The rest of your work lives next to the memory.",
+  moments: {
+    label: "A day with Solum",
+    title: "Your day, without the retracing.",
     items: [
-      ["One DB", "Tasks, notes, projects, meetings and dashboards in one local database, shown as a table, board, gallery, calendar or dashboard."],
-      ["Meetings", "Record from the microphone, add a transcript, and summarize decisions and to-dos. The sound stays on your Mac."],
-      ["Scheduler", "Nightly maintenance, retrieval checks and your own jobs, with a history of every run."],
-      ["Rules", "Standing instructions for every model or for one, with version history and a preview of what a model gets."],
+      {
+        time: "Morning",
+        icon: "morning",
+        title: "Start where you stopped",
+        body: "No piecing together where you left off. You’re back in yesterday’s work before the coffee cools.",
+      },
+      {
+        time: "Afternoon",
+        icon: "afternoon",
+        title: "Switch AIs, skip the backstory",
+        body: "Open a different AI whenever you want. It already knows what you’re in the middle of.",
+      },
+      {
+        time: "Evening",
+        icon: "evening",
+        title: "“Where did I see that?” Just ask.",
+        body: "Something you skimmed at lunch comes back to you. Describe the bit you remember, and Solum finds the rest.",
+      },
     ],
-    shotAlt: "Solum One DB table view",
   },
-  leaves: {
-    label: "What leaves your computer",
-    title: "See every request that went out.",
+  forest: {
+    label: "Memory Forest",
+    title: "Your days grow into a forest.",
     body:
-      "When Solum asks a model something, the request goes through that model's own tool to its provider, under that provider's terms. Solum writes down each one: when, which program, where it ran, what was included and how much. The list stays on your computer. You can filter it, export it or delete it.",
-    body2:
-      "Local Ollama calls are marked as staying on this computer. Solum itself has no server that receives your work.",
-    logTitle: "What leaves your computer",
-    logNote: "Illustration of the in-app list.",
-    cols: ["Time", "Task", "Program", "Where", "Included"],
-    rows: [
-      ["09:12", "Chat", "claude", "Anthropic", "Your message, 3 memory pages"],
-      ["09:40", "Meeting summary", "Ollama", "This computer", "Transcript"],
-      ["11:05", "Web lookup", "codex", "OpenAI", "Your message, web search on"],
-      ["14:22", "Nightly maintenance", "claude", "Anthropic", "2 daily notes"],
-    ],
-    shotAlt: "Solum Security view with privacy exclusions and the provenance gate",
-    shotCaption: "Privacy exclusions keep chosen apps and notification text out before anything is stored.",
+      "What you read, wrote, and puzzled over settles quietly into Memory Forest. Forget about it until you need it, and it’ll still be there.",
+    shotAlt: "Solum Memory Forest view in English, light appearance",
+    shotCaption: "Memory Forest inside Solum. Sample workspace.",
   },
-  privacyTeaser: {
-    title: "Plain about data.",
-    body: "The privacy page lists what stays on your Mac, what each AI tool receives, and what this website stores.",
-    link: "Read the privacy and data page",
+  trust: {
+    label: "Peace of mind",
+    title: "Your life stays yours.",
+    body:
+      "Your memory stays on your device, and you can always see what goes to AI. Free for individuals, with no subscription.",
+    points: [
+      {
+        icon: "device",
+        title: "Stays on your device",
+        body: "What you see and do lives on your own computer, not on someone else’s server.",
+      },
+      {
+        icon: "eye",
+        title: "Shared in plain sight",
+        body: "Whenever an AI sees something from your memory, you can see exactly what went out.",
+      },
+      {
+        icon: "free",
+        title: "Free for individuals",
+        body: "Use the AI accounts you already have. No Solum subscription and no monthly bill.",
+      },
+    ],
+    moreLink: "How it works & privacy details",
+  },
+  platforms: {
+    label: "Every screen you use",
+    title: "Known on every device you own.",
+    body:
+      "Starting with a macOS beta, with Windows, Linux, iOS, and Android to follow. Private sync across your own devices is on the way, so your memories come with you.",
+    items: [
+      { id: "macos", name: "macOS", status: "Beta first", primary: true },
+      { id: "windows", name: "Windows", status: "Coming", primary: false },
+      { id: "linux", name: "Linux", status: "Coming", primary: false },
+      { id: "ios", name: "iOS", status: "Coming", primary: false },
+      { id: "android", name: "Android", status: "Coming", primary: false },
+    ],
   },
   companies: {
-    label: "Companies",
-    title: "Free for people. Licensed for companies.",
+    label: "For companies",
+    title: "Want Solum for your team?",
     body:
-      "Individuals can use Solum free for personal, non-commercial use. Use by or for a company or organization needs a separate license. Tell us about your team and we will get back to you.",
-    planned:
-      "Planned for teams: a central company server that people ask through Slack or Teams, where each answer only uses what the person asking is allowed to see.",
+      "Solum is free for personal use. If you’d like it at work or want to talk about a company license, send a note and tell us about your team.",
     licenseLink: "Read the license summary",
-    fields: {
+    form: {
       company: "Company",
+      companyPlaceholder: "Company or organization",
       name: "Your name",
+      namePlaceholder: "Full name",
       email: "Work email",
-      teamSize: "Team size",
-      teamSizePlaceholder: "Choose",
-      message: "What would you use Solum for?",
+      emailPlaceholder: "you@company.com",
+      size: "Team size",
+      sizes: [
+        ["", "Choose one"],
+        ["1-10", "1 to 10"],
+        ["11-50", "11 to 50"],
+        ["51-200", "51 to 200"],
+        ["201-1000", "201 to 1,000"],
+        ["1000+", "More than 1,000"],
+      ],
+      message: "How would your team use Solum?",
+      messagePlaceholder: "A short note is enough.",
       submit: "Send inquiry",
       sending: "Sending",
+      sent: "Thanks. Your note is in, and we will write back.",
+      invalid: "Please fill in the highlighted fields.",
+      verify: "The spam check did not pass. Please try again.",
+      limited: "Too many tries. Please wait a few minutes.",
+      error: "Something went wrong. Please try again later.",
+      privacyNote: "We use this only to answer your inquiry.",
     },
-    sent: "Thank you. Your inquiry is saved, and we will reply by email.",
-    invalid: "Please check the marked fields.",
   },
-  faq: {
-    label: "Questions",
-    title: "Short answers.",
-    items: [
-      ["What is Solum?", "Solum is a local-first desktop workspace for macOS. It keeps notes, tasks, projects, chats, meetings and memory in one local database, and lets AI models work with them through their own command-line tools."],
-      ["Does Solum need a subscription?", "No. Solum runs models through the Claude Code or Codex CLI you are already signed in to, or a local Ollama. You pay those providers only what you already pay them, if anything."],
-      ["Where is my data stored?", "On your computer, in a workspace folder. Solum's background service listens only on your own computer."],
-      ["Is Solum open source?", "No. Solum is proprietary software. It is free for individuals for personal, non-commercial use."],
-      ["Which platforms are supported?", "macOS first. Windows, Linux and mobile apps are planned."],
-      ["Can other agents use Solum's memory?", "Yes. Solum has a local MCP server that agents can use to search and read memory, records, the timeline and meetings."],
-    ],
+  closing: {
+    title: "Let Solum do the remembering.",
+    note: "Leave your email and the devices you use. We’ll write when it’s your turn.",
   },
   footer: {
-    tagline: "One local memory for every agent you use.",
-    privacy: "Privacy and data",
+    tagline: "Free for individuals. Companies contact us.",
+    privacy: "Privacy & how it works",
     license: "License",
-    github: "Contact on GitHub",
-    fonts: "Set in Inter and Pretendard.",
+    github: "Owner on GitHub",
   },
   privacy: {
-    kicker: "Privacy and data",
-    title: "What stays, what leaves, and where.",
-    updated: "Written from the current build and the open plans, December 2026. It will be updated before release.",
+    kicker: "Privacy & how it works",
+    title: "What stays with you, and what leaves.",
+    updated: "Updated December 2026",
     sections: [
       {
-        h: "On your computer",
+        h: "What stays on your device",
         p: [
-          "Your notes, tasks, projects, chats, meetings, recordings, transcripts and memory are stored in a workspace folder on your computer, unencrypted today. An optional encrypted vault is in progress.",
-          "Solum's background service listens only on your own computer and refuses requests from other websites.",
-          "Privacy exclusions remove chosen apps and notification text before anything is stored. Actions that send or change things outside Solum only run when you asked for them directly or approved a plan.",
+          "Solum keeps your notes, tasks, meetings, chats, and Memory Forest in a workspace folder on your own computer. Its background service (solumd) listens only on your device.",
+          "Memory Forest stores your memory as plain Markdown files arranged in layers — from today’s notes up to settled long-term context — so you can always inspect or edit them in any editor. You can also bring notes from Obsidian, Notion, or exported chats from ChatGPT and Claude.",
+          "Searching your memory runs locally and never leaves your computer.",
         ],
       },
       {
-        h: "What goes to AI services",
+        h: "How AI tools connect, and what goes out",
         p: [
-          "When you ask a model, Solum runs that model's command-line tool on your Mac, and the tool sends the request to its provider. That can include your message, earlier turns of the chat, and the memory pages, records or files Solum picked for the answer. The provider handles it under its own terms.",
-          "Local Ollama models run on your computer. Web lookup, which you switch on per chat, sends search queries out through Claude or Codex.",
-          "The in-app list \"What leaves your computer\" records every model request and tool call: when, which program, where it ran, what was included and how much. It stays on your computer.",
+          "Solum does not require a Solum AI subscription. It works with the AI tools and accounts you already use — such as Claude Code, Codex, local Ollama models, and other compatible agents through Solum’s local MCP server.",
+          "When you ask a cloud AI model to help, only the context needed for that request is sent to that provider under your own account and their privacy terms. Local models and built-in offline search send nothing over the network.",
+          "Inside Solum, a local log shows every outbound request — when it ran, which AI tool sent it, and what was included. That log never leaves your device.",
+        ],
+      },
+      {
+        h: "Devices and sync",
+        p: [
+          "The desktop app ships for macOS first, with Windows and Linux desktop builds and iOS and Android companion apps (paired with your own computer) on the roadmap.",
+          "Sync between your own devices is designed to be end-to-end encrypted — either through a folder you already sync or a direct link between your devices, with no Solum cloud holding your data by default.",
         ],
       },
       {
         h: "Usage and crash reports",
         p: [
-          "The current build sends no usage or crash reports.",
-          "A later version plans anonymous usage and crash reports, asked during first setup with two equal choices and nothing pre-selected. Nothing is sent until you answer, and you can change the choice any time in Settings. The planned fields are a random install ID, the Solum version, the OS and chip type, language, and crash reports with file paths cleaned of user names. Never names, emails, notes, chats, memory or prompts. The final list will be published here before it ships.",
+          "The current build sends no usage or crash reports. Before public release, we plan to add optional, opt-in anonymous bug reports asked clearly during first setup — off unless you choose to turn it on.",
         ],
       },
       {
-        h: "This website",
+        h: "What this website stores",
         p: [
-          "This site uses no analytics, no advertising and no tracking cookies.",
-          "If you join the waitlist, we store your email, the page language, the page that referred you (without its query string), a source tag if the link had one, a coarse country from the network, and the time. We use it only to tell you about Solum.",
-          "If you send a company inquiry, we store the company, your name, work email, team size, message, and the same context fields, to reply to you.",
-          "To stop spam, the forms use Cloudflare Turnstile, and we keep a short-lived counter keyed by a scrambled version of your IP address. The site is hosted by Cloudflare, which processes requests as the host.",
-          "Fonts are served from this site. No font or script is loaded from other companies, except the Turnstile check on the forms.",
-          "To see or delete what you sent, contact the owner on GitHub.",
+          "When you join the waitlist, we store your email address, the devices you selected, the time you signed up, the page language, and basic source/country context so we know which platforms people want first.",
+          "When you send a company inquiry, we store your company, name, work email, team size, and message so we can reply.",
+          "Forms use Cloudflare Turnstile to stop spam and a salted hash of your IP address for short-window rate limiting. Fonts are served directly from this site, with no third-party analytics or tracking scripts.",
+          "To view or delete anything you submitted, contact the owner on GitHub.",
         ],
       },
     ],
@@ -214,22 +218,32 @@ export const en = {
   license: {
     kicker: "License",
     title: "Free for personal use.",
-    lead: "This is a plain summary. The license text that comes with the app is the one that counts.",
+    lead: "A plain-language summary. The full license text shipped with the app is what governs.",
     rows: [
-      ["Individuals", "Free, for your own personal, non-commercial use."],
-      ["Companies and organizations", "Need a separate written license, including use by an employee or contractor for work."],
-      ["Not allowed without permission", "Copying or redistributing the app, modifying it, reverse engineering it, selling or renting it, or offering it as a service to others."],
-      ["Third-party parts", "Included software and fonts keep their own licenses."],
+      ["Individuals", "Free for your own personal, non-commercial use."],
+      ["Companies and organizations", "Requires a separate written license, including work use by employees or contractors."],
+      ["What is not allowed without permission", "Copying, redistributing, modifying, reverse engineering, selling, renting, or offering Solum as a service to others."],
+      ["Third-party components", "Included software and fonts follow their own licenses."],
       ["Warranty", "Provided as is, without warranty."],
     ],
-    contact: "To ask for a company license, use the company form or contact the owner on GitHub.",
-    formLink: "Company form",
+    contact: "For a company license, use the company inquiry form on the home page or reach the owner on GitHub.",
+    formLink: "Company inquiry form",
   },
   notFound: {
-    title: "This page is not here.",
+    title: "There is no page here.",
     body: "The link may be old. The home page has the waitlist.",
-    link: "Go to the home page",
+    link: "Go home",
   },
 };
 
-export type Dict = typeof en;
+type Widen<T> = T extends string
+  ? string
+  : T extends boolean
+    ? boolean
+    : T extends readonly (infer U)[]
+      ? readonly Widen<U>[]
+      : T extends object
+        ? { readonly [K in keyof T]: Widen<T[K]> }
+        : T;
+
+export type Dict = Widen<typeof en>;

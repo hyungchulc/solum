@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cleanReferrer, cleanSource, honeypotTripped, normalizeEmail, str } from "../functions/_lib/forms";
+import { cleanReferrer, cleanSource, honeypotTripped, normalizeEmail, normalizePlatforms, readBody, str } from "../functions/_lib/forms";
 import { preferredLang } from "../functions/_middleware";
 
 const req = (referer?: string) => new Request("https://example.com/api/waitlist", { headers: referer ? { referer } : {} });
@@ -15,6 +15,29 @@ describe("email", () => {
   });
   it("accepts plus tags and subdomains", () => {
     expect(normalizeEmail("a+news@mail.example.co.kr")).toBe("a+news@mail.example.co.kr");
+  });
+});
+
+describe("platforms", () => {
+  it("normalizes, deduplicates, and orders platforms canonically", () => {
+    expect(normalizePlatforms(["Android", "macos", "windows", "macos"])).toBe("macos,windows,android");
+    expect(normalizePlatforms("ios, linux, windows")).toBe("windows,linux,ios");
+  });
+  it("ignores unknown platforms and returns null when none are valid", () => {
+    expect(normalizePlatforms(["bsd", "chromeos", 123 as unknown as string])).toBeNull();
+    expect(normalizePlatforms([])).toBeNull();
+    expect(normalizePlatforms(undefined)).toBeNull();
+    expect(normalizePlatforms(["windows", "fake"])).toBe("windows");
+  });
+  it("collects repeated platform keys from urlencoded form bodies", async () => {
+    const formReq = new Request("https://example.com/api/waitlist", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: "email=a%40b.com&platforms=windows&platforms=android",
+    });
+    const parsed = await readBody(formReq);
+    expect(parsed?.platforms).toEqual(["windows", "android"]);
+    expect(normalizePlatforms(parsed?.platforms)).toBe("windows,android");
   });
 });
 

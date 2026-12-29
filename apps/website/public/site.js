@@ -90,7 +90,6 @@
       });
     }
 
-    // Render early so the invisible check is done by the time the visitor submits.
     var early = null;
     if (siteKey && holder) {
       early = loadTurnstile().then(function () {
@@ -112,7 +111,13 @@
       ev.preventDefault();
       var data = new FormData(form);
       var payload = {};
-      data.forEach(function (v, k) { payload[k] = typeof v === "string" ? v : ""; });
+      data.forEach(function (v, k) {
+        if (k === "platforms") return;
+        payload[k] = typeof v === "string" ? v : "";
+      });
+      if (kind === "waitlist") {
+        payload.platforms = data.getAll("platforms").filter(function (v) { return typeof v === "string"; });
+      }
       payload.locale = document.documentElement.lang === "ko" ? "ko" : "en";
       payload.referrer = document.referrer || "";
       payload.source = sourceTag();

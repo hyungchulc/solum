@@ -20,224 +20,255 @@ const jsonLd = [
     description: t.meta.description,
     url: home,
     applicationCategory: "ProductivityApplication",
-    operatingSystem: "macOS",
+    operatingSystem: ["macOS", "Windows", "Linux", "iOS", "Android"],
     inLanguage: ["en", "ko"],
     image: new URL(`/og-${locale}.png`, SITE_URL).href,
     offers: {
       "@type": "Offer",
       price: "0",
       priceCurrency: "USD",
-      description: locale === "ko" ? "개인의 개인적, 비상업적 사용은 무료. 회사와 단체는 별도 라이선스." : "Free for individuals for personal, non-commercial use. Companies and organizations need a separate license.",
+      description:
+        locale === "ko"
+          ? "개인의 비상업적 사용은 무료. 회사와 단체는 별도 라이선스."
+          : "Free for individuals for personal, non-commercial use. Companies and organizations need a separate license.",
     },
-    featureList: locale === "ko"
-      ? ["로컬 메모리 숲", "Claude Code, Codex, Ollama 실행", "다른 에이전트를 위한 로컬 MCP 서버", "내 컴퓨터를 떠나는 것 기록", "One DB"]
-      : ["Local memory forest", "Runs Claude Code, Codex and Ollama", "Local MCP server for other agents", "What leaves your computer log", "One DB"],
-  },
-  {
-    "@context": "https://schema.org",
-    "@type": "FAQPage",
-    mainEntity: t.faq.items.map(([q, a]) => ({
-      "@type": "Question",
-      name: q,
-      acceptedAnswer: { "@type": "Answer", text: a },
-    })),
   },
 ];
 ---
 <Base locale={locale} path="/" jsonLd={jsonLd}>
+  <!-- HERO: one feeling, living Memory Forest visual, and cross-platform waitlist -->
   <section class="hero wrap" id="waitlist">
-    <div class="hero-grid">
-      <div>
-        <p class="kicker">{t.hero.kicker}</p>
-        <h1><span>{t.hero.titleA}</span><span class="b">{t.hero.titleB}</span></h1>
+    <div class="hero-top">
+      <div class="hero-copy">
+        <p class="kicker"><i aria-hidden="true"></i>{t.hero.kicker}</p>
+        <h1>
+          <span>{t.hero.titleA}</span>
+          <span class="b">{t.hero.titleB}</span>
+        </h1>
         <p class="lead">{t.hero.lead}</p>
       </div>
-      <div class="waitlist">
-        <p class="note">{t.hero.note}</p>
-        <WaitlistForm t={t} id="wl-hero" />
+      <div class="hero-visual">
+        <Forest t={t} />
       </div>
     </div>
-    <div class="hero-shot">
-      <Shot name="03-memory-hub" locale={locale} alt={t.hero.shotAlt} caption={t.hero.shotCaption} eager />
+
+    <div class="hero-waitlist-band">
+      <p class="waitlist-note">{t.hero.note}</p>
+      <WaitlistForm t={t} id="wl-hero" />
     </div>
   </section>
 
-  <section class="wrap" id="memory">
+  <!-- 01 · MOMENTS FROM A REAL DAY -->
+  <section class="wrap section-band reveal" id="day">
     <div class="section-head">
-      <p class="label"><span class="num">01</span>{t.memory.label}</p>
-      <div>
-        <h2>{t.memory.title}</h2>
-      </div>
+      <p class="label">{t.moments.label}</p>
+      <h2>{t.moments.title}</h2>
     </div>
-    <div class="memory-grid">
-      <div class="section-body" style="grid-column:auto">
-        <div class="prose" style="margin-top:28px">
-          <p>{t.memory.body}</p>
-          <p>{t.memory.body2}</p>
-        </div>
-        <ul class="facts">
-          {t.memory.facts.map(([k, v]) => <li><strong>{k}</strong><span>{v}</span></li>)}
-        </ul>
-      </div>
-      <Forest t={t} />
-    </div>
-  </section>
-
-  <section class="wrap" id="agents">
-    <div class="section-head">
-      <p class="label"><span class="num">02</span>{t.agents.label}</p>
-      <div>
-        <h2>{t.agents.title}</h2>
-        <div class="prose"><p>{t.agents.body}</p></div>
-      </div>
-    </div>
-    <div class="agents-grid">
-      <div>
-        <div class="index-block">
-          <p class="index-title">{t.agents.runsTitle}</p>
-          <ul class="index">
-            {t.agents.runs.map(([n, c]) => <li><span>{n}</span>{c && <small>{c}</small>}</li>)}
-          </ul>
-        </div>
-        <div class="index-block">
-          <p class="index-title">{t.agents.detectedTitle}</p>
-          <ul class="index muted">
-            {t.agents.detected.map(([n, c]) => <li><span>{n}</span>{c && <small>{c}</small>}</li>)}
-          </ul>
-        </div>
-      </div>
-      <div class="agents-side">
-        <h3>{t.agents.mcpTitle}</h3>
-        <p>{t.agents.mcp}</p>
-        <p>{t.agents.auto}</p>
-        <Shot name="01-home-chat" locale={locale} alt={locale === "ko" ? "한국어 다크 모드의 Solum 홈 대화 화면" : "Solum Home chat in English, light appearance"} />
-      </div>
-    </div>
-  </section>
-
-  <section class="wrap" id="workspace">
-    <div class="section-head">
-      <p class="label"><span class="num">03</span>{t.workspace.label}</p>
-      <h2>{t.workspace.title}</h2>
-    </div>
-    <div class="workspace-grid">
-      <dl class="deflist">
-        {t.workspace.items.map(([k, v]) => <div><dt>{k}</dt><dd>{v}</dd></div>)}
-      </dl>
-      <Shot name="02-one-db" locale={locale} alt={t.workspace.shotAlt} class="reveal" />
-    </div>
-  </section>
-
-  <section class="wrap" id="leaves">
-    <div class="section-head">
-      <p class="label"><span class="num">04</span>{t.leaves.label}</p>
-      <div>
-        <h2>{t.leaves.title}</h2>
-      </div>
-    </div>
-    <div class="leaves-grid">
-      <div class="prose" style="margin-top:0">
-        <p>{t.leaves.body}</p>
-        <p>{t.leaves.body2}</p>
-      </div>
-      <div>
-        <div class="log reveal">
-          <div class="log-head"><strong>{t.leaves.logTitle}</strong><span>{t.leaves.logNote}</span></div>
-          <table>
-            <thead><tr>{t.leaves.cols.map((c, i) => <th scope="col" class={i === 1 ? "col-task" : undefined}>{c}</th>)}</tr></thead>
-            <tbody>
-              {t.leaves.rows.map((r) => (
-                <tr>
-                  <td>{r[0]}</td>
-                  <td class="col-task">{r[1]}</td>
-                  <td class="mono">{r[2]}</td>
-                  <td>{r[3] === "This computer" || r[3] === "이 컴퓨터" ? <span class="stay">{r[3]}</span> : r[3]}</td>
-                  <td>{r[4]}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <div class="leaves-shot">
-          <Shot name="06-security-gate" locale={locale} alt={t.leaves.shotAlt} caption={t.leaves.shotCaption} />
-        </div>
-      </div>
-    </div>
-    <div class="teaser">
-      <p><strong>{t.privacyTeaser.title}</strong>{t.privacyTeaser.body}</p>
-      <a class="arrow-link" href={localePath(locale, "/privacy/")}>{t.privacyTeaser.link}<span aria-hidden="true">→</span></a>
-    </div>
-  </section>
-
-  <section class="companies" id="companies">
-    <div class="wrap companies-grid">
-      <div>
-        <p class="label"><span class="num">05</span>{t.companies.label}</p>
-        <h2 style="margin-top:16px">{t.companies.title}</h2>
-        <div class="prose"><p>{t.companies.body}</p></div>
-        <p class="planned">{t.companies.planned}</p>
-        <p style="margin-top:24px"><a class="arrow-link" href={localePath(locale, "/license/")}>{t.companies.licenseLink}<span aria-hidden="true">→</span></a></p>
-      </div>
-      <form class="stack" method="post" action="/api/contact" data-form="contact" id="contact" novalidate data-sitekey={siteKey}
-        data-msg-sent={t.companies.sent} data-msg-invalid={t.companies.invalid} data-msg-verify={t.form.verify}
-        data-msg-limited={t.form.limited} data-msg-error={t.form.error} data-msg-sending={t.companies.fields.sending}>
-        <div class="field">
-          <label for="c-company">{t.companies.fields.company}</label>
-          <input id="c-company" name="company" required maxlength="200" autocomplete="organization" />
-        </div>
-        <div class="field">
-          <label for="c-name">{t.companies.fields.name}</label>
-          <input id="c-name" name="name" required maxlength="120" autocomplete="name" />
-        </div>
-        <div class="field">
-          <label for="c-email">{t.companies.fields.email}</label>
-          <input id="c-email" name="email" type="email" required maxlength="254" autocomplete="email" />
-        </div>
-        <div class="field">
-          <label for="c-team">{t.companies.fields.teamSize}</label>
-          <select id="c-team" name="teamSize">
-            <option value="">{t.companies.fields.teamSizePlaceholder}</option>
-            <option>1-9</option><option>10-49</option><option>50-199</option><option>200-999</option><option>1000+</option>
-          </select>
-        </div>
-        <div class="field full">
-          <label for="c-message">{t.companies.fields.message}</label>
-          <textarea id="c-message" name="message" required minlength="10" maxlength="4000"></textarea>
-        </div>
-        <div class="hp" aria-hidden="true">
-          <label for="c-hp">{t.form.honeypot}</label>
-          <input id="c-hp" name="website_url" type="text" tabindex="-1" autocomplete="off" />
-        </div>
-        <div class="full turnstile" data-turnstile-for="contact"></div>
-        <div class="actions">
-          <button class="btn" type="submit">{t.companies.fields.submit}</button>
-          <p class="status" role="status" aria-live="polite" data-status-for="contact"></p>
-        </div>
-      </form>
-    </div>
-  </section>
-
-  <section class="wrap" id="faq">
-    <div class="section-head">
-      <p class="label"><span class="num">06</span>{t.faq.label}</p>
-      <h2>{t.faq.title}</h2>
-    </div>
-    <div class="faq-list">
-      {t.faq.items.map(([q, a]) => (
-        <details>
-          <summary>{q}</summary>
-          <p>{a}</p>
-        </details>
+    <ol class="moments-list">
+      {t.moments.items.map((m) => (
+        <li class="moment-row">
+          <div class="moment-time">
+            {m.icon === "morning" && (
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 4v2.5M5.6 8.6l1.8 1.8M18.4 8.6l-1.8 1.8M3 16h18M7 16a5 5 0 0 1 10 0" />
+              </svg>
+            )}
+            {m.icon === "afternoon" && (
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="4.2" />
+                <path d="M12 2.8v2.2M12 19v2.2M2.8 12H5M19 12h2.2M5.5 5.5l1.6 1.6M16.9 16.9l1.6 1.6M5.5 18.5l1.6-1.6M16.9 7.1l1.6-1.6" />
+              </svg>
+            )}
+            {m.icon === "evening" && (
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10Z" />
+              </svg>
+            )}
+            <span>{m.time}</span>
+          </div>
+          <div class="moment-copy">
+            <h3>{m.title}</h3>
+            <p>{m.body}</p>
+          </div>
+        </li>
       ))}
+    </ol>
+  </section>
+
+  <!-- 02 · MEMORY FOREST & REAL APP -->
+  <section class="wrap section-band reveal" id="forest">
+    <div class="section-head">
+      <p class="label">{t.forest.label}</p>
+      <div>
+        <h2>{t.forest.title}</h2>
+        <p class="section-lead">{t.forest.body}</p>
+      </div>
+    </div>
+    <div class="app-frame">
+      <Shot name="03-memory-hub" locale={locale} alt={t.forest.shotAlt} caption={t.forest.shotCaption} eager />
     </div>
   </section>
 
-  <section class="wrap closing">
-    <div class="closing-box">
-      <h2>{locale === "ko" ? "Mac 빌드가 나오면 알려 드릴게요." : "Be there when the Mac build is ready."}</h2>
-      <div class="waitlist">
-        <WaitlistForm t={t} id="wl-closing" />
+  <!-- 03 · PEACE OF MIND / TRANSPARENCY -->
+  <section class="wrap section-band reveal" id="trust">
+    <div class="trust-grid">
+      <div class="trust-intro">
+        <p class="label">{t.trust.label}</p>
+        <h2>{t.trust.title}</h2>
+        <p class="section-lead">{t.trust.body}</p>
+        <p class="trust-more">
+          <a class="arrow-link" href={localePath(locale, "/privacy/")}>{t.trust.moreLink}<span aria-hidden="true">→</span></a>
+        </p>
       </div>
+      <ul class="trust-list">
+        {t.trust.points.map((pt) => (
+          <li>
+            <span class="trust-icon" aria-hidden="true">
+              {pt.icon === "device" && (
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="3" y="4.5" width="18" height="12" rx="2" />
+                  <path d="M2 19.5h20" />
+                </svg>
+              )}
+              {pt.icon === "eye" && (
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z" />
+                  <circle cx="12" cy="12" r="2.7" />
+                </svg>
+              )}
+              {pt.icon === "free" && (
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M20 7.5 10 17.5l-5-5" />
+                </svg>
+              )}
+            </span>
+            <div>
+              <h3>{pt.title}</h3>
+              <p>{pt.body}</p>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </div>
+  </section>
+
+  <!-- 04 · CROSS-PLATFORM ROADMAP ROW -->
+  <section class="wrap section-band reveal" id="platforms">
+    <div class="section-head">
+      <p class="label">{t.platforms.label}</p>
+      <div>
+        <h2>{t.platforms.title}</h2>
+        <p class="section-lead">{t.platforms.body}</p>
+      </div>
+    </div>
+    <ul class="platforms-row">
+      {t.platforms.items.map((pl) => (
+        <li class={pl.primary ? "plat-item primary" : "plat-item"}>
+          <span class="plat-icon" aria-hidden="true">
+            {pl.id === "macos" && (
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="4.5" width="18" height="12" rx="2" />
+                <path d="M2 19.5h20" />
+              </svg>
+            )}
+            {pl.id === "windows" && (
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">
+                <rect x="3.5" y="4" width="7.2" height="7.2" rx="1" />
+                <rect x="13.3" y="4" width="7.2" height="7.2" rx="1" />
+                <rect x="3.5" y="13.3" width="7.2" height="7.2" rx="1" />
+                <rect x="13.3" y="13.3" width="7.2" height="7.2" rx="1" />
+              </svg>
+            )}
+            {pl.id === "linux" && (
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
+                <path d="m8 10 2.5 2L8 14M12.5 14h3.5" />
+              </svg>
+            )}
+            {pl.id === "ios" && (
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="6.5" y="2.8" width="11" height="18.4" rx="2.4" />
+                <path d="M10.5 18h3" />
+              </svg>
+            )}
+            {pl.id === "android" && (
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="6" y="3" width="12" height="18" rx="2.4" />
+                <circle cx="12" cy="17.8" r="0.8" fill="currentColor" />
+              </svg>
+            )}
+          </span>
+          <span class="plat-name">{pl.name}</span>
+          <span class="plat-status">{pl.status}</span>
+        </li>
+      ))}
+    </ul>
+  </section>
+
+  <!-- 05 · FOR COMPANIES -->
+  <section class="wrap section-band reveal" id="companies">
+    <div class="company-grid">
+      <div class="company-intro">
+        <p class="label">{t.companies.label}</p>
+        <h2>{t.companies.title}</h2>
+        <p class="section-lead">{t.companies.body}</p>
+        <p class="trust-more">
+          <a class="arrow-link" href={localePath(locale, "/license/")}>{t.companies.licenseLink}<span aria-hidden="true">→</span></a>
+        </p>
+      </div>
+      <div>
+        <form class="stack" method="post" action="/api/contact" data-form="contact" data-sitekey={siteKey} novalidate id="co-form"
+          data-msg-sent={t.companies.form.sent} data-msg-invalid={t.companies.form.invalid}
+          data-msg-verify={t.companies.form.verify} data-msg-limited={t.companies.form.limited}
+          data-msg-error={t.companies.form.error} data-msg-sending={t.companies.form.sending}>
+          <div class="row2">
+            <div class="field">
+              <label for="co-company">{t.companies.form.company}</label>
+              <input id="co-company" name="company" type="text" required maxlength="120" autocomplete="organization" placeholder={t.companies.form.companyPlaceholder} />
+            </div>
+            <div class="field">
+              <label for="co-name">{t.companies.form.name}</label>
+              <input id="co-name" name="name" type="text" required maxlength="120" autocomplete="name" placeholder={t.companies.form.namePlaceholder} />
+            </div>
+          </div>
+          <div class="row2">
+            <div class="field">
+              <label for="co-email">{t.companies.form.email}</label>
+              <input id="co-email" name="email" type="email" inputmode="email" required maxlength="254" autocomplete="email" placeholder={t.companies.form.emailPlaceholder} />
+            </div>
+            <div class="field">
+              <label for="co-size">{t.companies.form.size}</label>
+              <select id="co-size" name="teamSize">
+                {t.companies.form.sizes.map(([v, l]) => <option value={v}>{l}</option>)}
+              </select>
+            </div>
+          </div>
+          <div class="field">
+            <label for="co-msg">{t.companies.form.message}</label>
+            <textarea id="co-msg" name="message" required maxlength="2000" placeholder={t.companies.form.messagePlaceholder}></textarea>
+          </div>
+          <div class="hp" aria-hidden="true">
+            <label for="co-hp">{t.form.honeypot}</label>
+            <input id="co-hp" name="website_url" type="text" tabindex="-1" autocomplete="off" />
+          </div>
+          <input type="hidden" name="locale" value={t.lang} />
+          <div>
+            <button class="btn" type="submit">{t.companies.form.submit}</button>
+          </div>
+          <div class="turnstile" data-turnstile-for="co-form"></div>
+          <p class="status" role="status" aria-live="polite" data-status-for="co-form"></p>
+          <p class="fine">{t.companies.form.privacyNote}</p>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <!-- CLOSING WAITLIST -->
+  <section class="wrap closing reveal">
+    <h2>{t.closing.title}</h2>
+    <p class="closing-note">{t.closing.note}</p>
+    <div class="closing-form">
+      <WaitlistForm t={t} id="wl-bottom" />
     </div>
   </section>
 </Base>

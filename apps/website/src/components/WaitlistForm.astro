@@ -3,20 +3,43 @@ import type { Dict } from "../i18n";
 interface Props { t: Dict; id: string }
 const { t, id } = Astro.props;
 const siteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || "";
+
+const platformOptions = [
+  { id: "macos", label: "macOS" },
+  { id: "windows", label: "Windows" },
+  { id: "linux", label: "Linux" },
+  { id: "ios", label: "iOS" },
+  { id: "android", label: "Android" },
+] as const;
 ---
-<form class="inline" method="post" action="/api/waitlist" data-form="waitlist" data-sitekey={siteKey} novalidate id={id}
+<form class="waitlist-form" method="post" action="/api/waitlist" data-form="waitlist" data-sitekey={siteKey} novalidate id={id}
   data-msg-joined={t.form.joined} data-msg-already={t.form.already} data-msg-invalid={t.form.invalid}
   data-msg-verify={t.form.verify} data-msg-limited={t.form.limited} data-msg-error={t.form.error}
   data-msg-sending={t.form.sending}>
-  <label class="sr-only" for={`${id}-email`}>{t.form.emailLabel}</label>
-  <input id={`${id}-email`} name="email" type="email" inputmode="email" autocomplete="email" required maxlength="254" placeholder={t.form.emailPlaceholder} />
-  <div class="hp" aria-hidden="true">
-    <label for={`${id}-hp`}>{t.form.honeypot}</label>
-    <input id={`${id}-hp`} name="website_url" type="text" tabindex="-1" autocomplete="off" />
+  <fieldset class="platform-picker">
+    <legend>{t.form.platformsLabel}</legend>
+    <div class="platform-pills">
+      {platformOptions.map((p) => (
+        <label class="platform-pill">
+          <input type="checkbox" name="platforms" value={p.id} />
+          <span>{p.label}</span>
+        </label>
+      ))}
+    </div>
+  </fieldset>
+  <div class="waitlist-submit-col">
+    <div class="inline">
+      <label class="sr-only" for={`${id}-email`}>{t.form.emailLabel}</label>
+      <input id={`${id}-email`} name="email" type="email" inputmode="email" autocomplete="email" required maxlength="254" placeholder={t.form.emailPlaceholder} />
+      <div class="hp" aria-hidden="true">
+        <label for={`${id}-hp`}>{t.form.honeypot}</label>
+        <input id={`${id}-hp`} name="website_url" type="text" tabindex="-1" autocomplete="off" />
+      </div>
+      <input type="hidden" name="locale" value={t.lang} />
+      <button class="btn" type="submit">{t.form.submit}</button>
+    </div>
+    <div class="turnstile" data-turnstile-for={id}></div>
+    <p class="status" role="status" aria-live="polite" data-status-for={id}></p>
+    <p class="fine">{t.form.privacyNote} <a class="nowrap" href={t.lang === "ko" ? "/ko/privacy/#website" : "/privacy/#website"}>{t.form.privacyLink}</a></p>
   </div>
-  <input type="hidden" name="locale" value={t.lang} />
-  <button class="btn" type="submit">{t.form.submit}</button>
 </form>
-<div class="turnstile" data-turnstile-for={id}></div>
-<p class="status" role="status" aria-live="polite" data-status-for={id}></p>
-<p class="fine">{t.form.privacyNote} <a class="nowrap" href={t.lang === "ko" ? "/ko/privacy/#website" : "/privacy/#website"}>{t.form.privacyLink}</a></p>
