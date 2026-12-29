@@ -63,7 +63,9 @@ it("takes the ways in which people paste an address", async () => {
   await expect(sources.find("https://github.com/me/tools/tree/main/skills/none")).rejects.toThrow("There is no SKILL.md in this folder.");
   sources = new SkillSources(dir, sources["places"]);
   await expect(sources.find("https://github.com/me/tools/tree/main/skills/none")).rejects.toThrow("There is no folder at me/tools/skills/none");
-  delete repo["skills/pdf/SKILL.md"]; await expect(sources.find("https://github.com/me/tools/tree/main/skills/pdf")).rejects.toThrow("There is no SKILL.md");
+  // A name that looks like another one is not offered.
+  repo["skills/\u202efdp/SKILL.md"] = { content: md }; expect((await sources.find("https://github.com/me/tools")).paths).toEqual(["skills/pdf", "skills/web"]);
+  delete repo["skills/pdf/SKILL.md"]; sources = new SkillSources(dir, sources["places"]); await expect(sources.find("https://github.com/me/tools/tree/main/skills/pdf")).rejects.toThrow("There is no SKILL.md");
 });
 
 it("refuses what is not what the commit has, and what it cannot take", async () => {

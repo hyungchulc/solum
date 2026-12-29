@@ -212,12 +212,13 @@ it("updates only when asked, shows what changes, and leaves what was changed by 
 
 it("reads the top of a SKILL.md with care", () => {
   const front = (top: string) => readFront(`---\n${top}\n---\nbody`).front;
-  expect(readFront("\ufeff---\r\nname: a-1\r\ndescription: \"Say \\\"hi\\\" \\u00e9\"\r\n---\r\nx\r\n")).toEqual({ front: { name: "a-1", description: 'Say "hi" é', others: [], loose: false }, body: "x\n" });
+  expect(readFront("\ufeff---\r\nname: a-1\r\ndescription: \"Say \\\"hi\\\" \\u00e9\"\r\n---\r\nx\r\n")).toEqual({ front: { name: "a-1", description: 'Say "hi" é', others: [], loose: false, long: false }, body: "x\n" });
   expect(front("name: a\n# a note\ndescription: >-\n  One\n  two\n\n  three\nallowed-tools: Bash(git:*) Read\nmetadata:\n  author: me").others).toEqual([{ name: "allowed-tools", value: "Bash(git:*) Read" }, { name: "metadata", value: "  author: me" }]);
   expect(front("name: a\ndescription: >-\n  One\n  two\n\n  three").description).toBe("One two\nthree");
   expect(front("name: 'a'\ndescription: 메모를 정리해요\n  둘째 줄 # why").description).toBe("메모를 정리해요 둘째 줄");
   expect(front("name: a\ndescription: Use when: always")).toMatchObject({ description: "Use when: always", loose: true });
-  for (const bad of ["name: A\ndescription: x", "name: a--b\ndescription: x", "name: ../x\ndescription: x", "name: con\ndescription: x", "name: synced\ndescription: x", "name: a", "name: a\ndescription: ''", `name: a\ndescription: ${"x".repeat(1025)}`, "name: a\nname: b\ndescription: x", "name: a\ndescription: &x y", "name: a\ndescription: *x", "name: a\ndescription: \"open", "name: a\ndescription: [x]", "name: a\ndescription: !!str x", "{name: a, description: x}", "name: a\ndescription: |2\n  x", "name: a\ndescription: \"\\q\""])
+  expect([1024, 1025].map((count) => front(`name: a\ndescription: ${"x".repeat(count)}`).long)).toEqual([false, true]);
+  for (const bad of ["name: A\ndescription: x", "name: a--b\ndescription: x", "name: ../x\ndescription: x", "name: con\ndescription: x", "name: synced\ndescription: x", "name: a", "name: a\ndescription: ''", `name: a\ndescription: ${"x".repeat(4097)}`, "name: a\nname: b\ndescription: x", "name: a\ndescription: &x y", "name: a\ndescription: *x", "name: a\ndescription: \"open", "name: a\ndescription: [x]", "name: a\ndescription: !!str x", "{name: a, description: x}", "name: a\ndescription: |2\n  x", "name: a\ndescription: \"\\q\""])
     expect(() => front(bad), bad).toThrow();
   for (const bad of ["", "# Title", "---\nname: a\ndescription: x\n", " ---\nname: a\ndescription: x\n---"]) expect(() => readFront(bad), bad).toThrow("does not start with");
 });
@@ -233,6 +234,12 @@ it("says what a skill asks for, and never that it is safe", () => {
   expect(about.files.find(({ path }) => path === "a.png")!.text).toBeUndefined();
   expect(() => aboutSkill([file("SKILL.md", Buffer.from([0xff, 0xfe]))])).toThrow("as text"); expect(() => aboutSkill([file("skill.md", text)])).toThrow("no SKILL.md");
   expect(() => aboutSkill([file("SKILL.md", text + "x".repeat(300_000))])).toThrow("too long");
+});
+
+it("is not held up by a text that is made for that", () => {
+  const top = "---\nname: a\ndescription: x\n---\n", start = Date.now();
+  for (const text of ["\n".repeat(190_000), " ".repeat(190_000), "```!\n".repeat(30_000), "ignore ".repeat(27_000), `http://${"a.".repeat(90_000)}`]) aboutSkill([{ path: "SKILL.md", executable: false, content: Buffer.from(top + text) }]);
+  expect(Date.now() - start).toBeLessThan(3_000);
 });
 
 it("takes only names and sizes that are the same on every disk", async () => {

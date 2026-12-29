@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readdirSync, statSync } from "node:fs";
 import { basename, isAbsolute, join, normalize, relative, sep } from "node:path";
 import { told } from "../texts.js";
-import { checkedPaths, isLeftover, SKILL_FILE, type SkillFile } from "./skill.js";
+import { checkedPaths, isLeftover, SKILL_FILE, visible, type SkillFile } from "./skill.js";
 import { readSkill } from "./skillFolders.js";
 import { SourceError } from "./sources.js";
 
@@ -24,7 +24,7 @@ export interface SkillFinds { source: SkillSource; paths: string[]; /** There ar
 export interface SkillPlaces { api: string; raw: string }
 export const GITHUB: SkillPlaces = { api: "https://api.github.com", raw: "https://raw.githubusercontent.com" };
 
-const ANSWER_MS = 20_000, TREE_BYTES = 10 * 1024 * 1024, AT_ONCE = 6, MOST = 300, LOOKED_AT = 20_000, DEEPEST = 6;
+const ANSWER_MS = 20_000, TREE_BYTES = 10 * 1024 * 1024, AT_ONCE = 6, MOST = 300, LOOKED_AT = 5_000, DEEPEST = 6;
 const PLACE = "GitHub", COMMIT = /^[0-9a-f]{40}$/;
 
 interface Entry { path: string; mode: string; type: string; sha: string; size: number }
@@ -156,7 +156,9 @@ export class SkillSources {
   }
 }
 
-function finds(source: SkillSource, found: string[]): SkillFinds {
+function finds(source: SkillSource, all: string[]): SkillFinds {
+  // The user chooses by these names, so they have to be what they look like.
+  const found = all.filter((path) => visible(path) === path);
   if (!found.length) throw told(TypeError, "There is no SKILL.md in this folder.");
   return { source, paths: found.sort().slice(0, MOST), ...(found.length > MOST && { more: true as const }) };
 }

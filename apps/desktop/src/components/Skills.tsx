@@ -54,6 +54,7 @@ function AboutSkill({about,source}:{about:About; source:SkillSource}) {
     {!!about.inner.length && <p className="warning rounded-lg p-3">{t('There are more skills inside, and some CLIs load them too: {files}',{files:about.inner.join(', ')})}</p>}
     {about.hidden && <p className="warning rounded-lg p-3">{t('There are letters in it that cannot be seen. They are shown as ‹U+…› here.')}</p>}
     {about.loose && <p className="muted">{t('Its name or description has a colon without quotes. Some CLIs may not read it.')}</p>}
+    {about.long && <p className="muted">{t('Its description is longer than the 1024 characters that the format allows. Some CLIs may cut it, or leave the skill out.')}</p>}
     {!!about.orders.length && <div className="warning rounded-lg p-3 space-y-1"><p>{t('Look closely at these places. A skill without such places is not safe for that reason.')}</p>
       <ul className="list-disc pl-5 break-words">{about.orders.map(({file,words},index)=><li key={index}>{t('{name}: {reason}',{name:file,reason:words})}</li>)}</ul></div>}
     <div className="space-y-1"><h4 id="skill-text">SKILL.md</h4><pre className="extension-diff" tabIndex={0} aria-labelledby="skill-text">{about.text}</pre></div>

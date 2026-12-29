@@ -431,7 +431,7 @@ export const ERROR_TEXTS = [
   "Solum does not understand line {line} of SKILL.md, so it does not take this skill.",
   "This SKILL.md does not start with its name and description between two lines of \"---\".",
   "This skill has no name that every CLI takes. A name has small letters, digits and single hyphens, with 64 at most.",
-  "This skill needs a description with 1024 characters at most.",
+  "This skill needs a description, with {count} characters at most.",
   "There is no SKILL.md in this folder.",
   "Solum cannot read this SKILL.md as text.",
   "This SKILL.md is too long to be read here, so Solum does not take it.",

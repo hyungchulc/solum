@@ -60,8 +60,11 @@ export interface SkillFront {
   others: { name: string; value: string }[];
   /** A colon in a text without quotes. Some programs refuse that. */
   loose: boolean;
+  /** Longer than the format allows. Others publish such skills too, and not every CLI takes them. */
+  long: boolean;
 }
 
+const MOST_WORDS = 1024, TAKEN_WORDS = 4096;
 const unreadable = (line: number) => told(TypeError, "Solum does not understand line {line} of SKILL.md, so it does not take this skill.", { line });
 const ESCAPES: Record<string, string> = { n: "\n", t: "\t", r: "\r", '"': '"', "\\": "\\", "/": "/", " ": " " };
 
@@ -113,9 +116,9 @@ export function readFront(text: string): { front: SkillFront; body: string } {
   const name = read("name"), description = read("description");
   if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name.value) || name.value.length > 64 || WINDOWS_NAME.test(name.value) || ["synced", "anthropic-skills"].includes(name.value))
     throw told(TypeError, "This skill has no name that every CLI takes. A name has small letters, digits and single hyphens, with 64 at most.");
-  if (!description.value || description.value.length > 1024) throw told(TypeError, "This skill needs a description with 1024 characters at most.");
+  if (!description.value || description.value.length > TAKEN_WORDS) throw told(TypeError, "This skill needs a description, with {count} characters at most.", { count: TAKEN_WORDS });
   const others = [...fields].filter(([key]) => key !== "name" && key !== "description").map(([key, { first, more }]) => ({ name: key, value: visible([first, ...more].join("\n").trimEnd().replace(/^\n/, "")) }));
-  return { front: { name: name.value, description: visible(description.value), others, loose: name.loose || description.loose }, body: lines.slice(end + 1).join("\n") };
+  return { front: { name: name.value, description: visible(description.value), others, loose: name.loose || description.loose, long: description.value.length > MOST_WORDS }, body: lines.slice(end + 1).join("\n") };
 }
 
 /** Shows letters that hide. */
@@ -153,6 +156,7 @@ export interface SkillAbout {
   orders: { file: string; words: string }[];
   hidden: boolean;
   loose: boolean;
+  long: boolean;
   /** Files that make more of it than a skill, such as a plugin with hooks of its own. */
   more: string[];
   /** Skills inside this one, that some CLIs load too. */
@@ -168,7 +172,7 @@ export function aboutSkill(files: SkillFile[]): SkillAbout {
   if (!main) throw told(TypeError, "There is no SKILL.md in this folder.");
   if (given === undefined) throw told(TypeError, "Solum cannot read this SKILL.md as text.");
   if (main.content.length > SKILL_LIMITS.text) throw told(TypeError, "This SKILL.md is too long to be read here, so Solum does not take it.");
-  const { front: { name, description, others, loose }, body } = readFront(given), isRight = (key: string) => /^(allowed[-_]tools|hooks)$/i.test(key);
+  const { front: { name, description, others, loose, long }, body } = readFront(given), isRight = (key: string) => /^(allowed[-_]tools|hooks)$/i.test(key);
   const texts = files.flatMap((file) => { const text = textOfFile(file.content); return text === undefined ? [] : [{ file: file.path, text }]; });
   let room = SHOWN_ALL;
   const shown = [...files].sort((one, other) => (one.path < other.path ? -1 : 1)).map((file): ShownFile => {
@@ -179,11 +183,11 @@ export function aboutSkill(files: SkillFile[]): SkillAbout {
   return {
     name, description, text: visible(given.replace(/^\ufeff/, "")), rights: others.filter(({ name }) => isRight(name)), others: others.filter(({ name }) => !isRight(name)),
     // https://code.claude.com/docs/en/skills#inject-dynamic-context
-    commands: once([...[...body.matchAll(/(?:^|\s)!`([^`\n]+)`/g)].map(([, words]) => words!), ...[...body.matchAll(/^\s*```!\s*\n([\s\S]*?)^\s*```/gm)].map(([, words]) => words!.trim())].map((words) => visible(words).slice(0, 500))),
+    commands: once([...[...body.matchAll(/(?:^|\s)!`([^`\n]+)`/g)].map(([, words]) => words!), ...[...body.matchAll(/^[ \t]*```![ \t]*\r?\n([\s\S]*?)^[ \t]*```/gm)].map(([, words]) => words!.trim())].map((words) => visible(words).slice(0, 500))),
     files: shown, hosts: once(texts.flatMap(({ text }) => [...text.matchAll(/\bhttps?:\/\/([a-z\d-]+(?:\.[a-z\d-]+)*(?::\d+)?)/gi)].map(([, host]) => host!.toLowerCase())).sort()),
     // To run something is what many skills are for, so that alone says nothing.
-    orders: texts.flatMap(({ file, text }) => detectSuspiciousDirectives(text).matches.filter((words) => !/^(run|execute)\b/i.test(words)).map((words) => ({ file, words: visible(words).slice(0, 160) }))).slice(0, LISTED),
-    hidden: texts.some(({ text }) => text.replace(/^\ufeff/, "").search(HIDDEN) >= 0), loose,
+    orders: texts.filter(({ text }) => text.length <= SKILL_LIMITS.text).flatMap(({ file, text }) => detectSuspiciousDirectives(text).matches.filter((words) => !/^(run|execute)\b/i.test(words)).map((words) => ({ file, words: visible(words).slice(0, 160) }))).slice(0, LISTED),
+    hidden: texts.some(({ text }) => text.replace(/^\ufeff/, "").search(HIDDEN) >= 0), loose, long,
     more: files.map(({ path }) => path).filter((path) => /^(\.claude-plugin\/plugin\.json|agents\/openai\.ya?ml|\.mcp\.json)$/i.test(path)),
     inner: files.map(({ path }) => path).filter((path) => path !== SKILL_FILE && /(^|\/)skill\.md$/i.test(path)),
     bytes: files.reduce((sum, { content }) => sum + content.length, 0), digest: digestOf(files),
@@ -194,7 +198,7 @@ export function aboutSkill(files: SkillFile[]): SkillAbout {
 export type DiffLine = readonly ["+" | "-" | " ", string] | null;
 export interface FileDifference { path: string; change: "added" | "removed" | "changed"; /** Missing when it is no text, or too much. */ lines?: DiffLine[]; /** Whether it can be started now, when that has changed. */ executable?: boolean }
 
-const AROUND = 2, MOST_CELLS = 4_000_000, MOST_LINES = 2_000;
+const AROUND = 2, MOST_CELLS = 4_000_000, MOST_LINES = 2_000, MOST_FILES = 50;
 
 /** What has to go and to come between two texts, with a little of what stays. */
 export function diffLines(before: string, after: string): DiffLine[] | undefined {
@@ -222,11 +226,12 @@ export function diffLines(before: string, after: string): DiffLine[] | undefined
 
 export function differences(before: SkillFile[], after: SkillFile[]): FileDifference[] {
   const old = new Map(before.map((file) => [file.path, file])), now = new Map(after.map((file) => [file.path, file]));
+  let compared = 0;
   return [...new Set([...old.keys(), ...now.keys()])].sort().flatMap((path): FileDifference[] => {
     const one = old.get(path), other = now.get(path), isSame = !!one && !!other && one.content.equals(other.content), modes = HAS_MODES && !!other && (one?.executable ?? false) !== other.executable;
     if (isSame && !modes) return [];
     const [was, is] = [one, other].map((file) => (file ? file.content.length > SKILL_LIMITS.text ? undefined : textOfFile(file.content) : ""));
-    const lines = isSame || was === undefined || is === undefined ? undefined : diffLines(was, is);
+    const lines = isSame || was === undefined || is === undefined || ++compared > MOST_FILES ? undefined : diffLines(was, is);
     return [{ path, change: !one ? "added" : !other ? "removed" : "changed", ...(lines && { lines }), ...(modes && { executable: other!.executable }) }];
   });
 }
