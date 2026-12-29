@@ -4,9 +4,9 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_SNOOZE_MS, MODEL_UPDATES_FILE, canDetectProvider, canSwitchModel, clearModelDecision, compareModels,
-  diffModelCatalogs, dismissModel, eligibleCatalogs, emptyModelUpdatesStore, ignoreModel, modelFingerprint,
-  modelUpdateStatus, muteProvider, readModelUpdatesFile, snoozeModel, unmuteProvider, writeModelUpdatesFile,
-  type CatalogModel, type ModelUpdateState, type ProviderCatalog,
+  diffModelCatalogs, dismissModel, dismissModels, eligibleCatalogs, emptyModelUpdatesStore, ignoreModel, modelFingerprint,
+  modelUpdateStatus, muteProvider, readModelUpdatesFile, snoozeModel, summarizeModelSuggestions, unmuteProvider,
+  writeModelUpdatesFile, type CatalogModel, type ModelUpdateState, type ProviderCatalog,
 } from "./modelUpdates.js";
 
 const at = (iso = "2026-12-30T00:00:00.000Z") => new Date(iso);
@@ -251,6 +251,62 @@ describe("new model catalog diff (#527)", () => {
     const cleared = clearModelDecision(state, "openai", "a");
     expect(cleared.decisions.openai).toEqual({ b: state.decisions.openai!.b });
     expect(clearModelDecision(cleared, "openai", "b").decisions).toEqual({});
+  });
+});
+
+describe("suggestion summary and batch dismiss (#527 Slice 3)", () => {
+  it("summarizes waiting suggestions by provider and consent need, counting a duplicate suggestion once", () => {
+    const snapshot = baseline([apiCatalog(), cliCatalog(), localCatalog()]);
+    const diff = diffModelCatalogs({
+      catalogs: [
+        apiCatalog([model("gpt-5.2"), model("gpt-5.3")]),
+        cliCatalog([model("claude-opus-4-6"), model("claude-sonnet-5", { learns: true })]),
+        localCatalog([model("qwen3:32b", { fast: false }), model("qwen4:72b", { fast: false })]),
+      ],
+      snapshot, now: at(),
+    });
+    expect(summarizeModelSuggestions([])).toEqual({ count: 0, byProvider: {}, requiresConsent: 0 });
+    expect(summarizeModelSuggestions(diff.suggestions)).toEqual({
+      count: 3, byProvider: { openai: 1, claude: 1, ollama: 1 }, requiresConsent: 1,
+    });
+    // The same suggestion passed twice is still one notice.
+    expect(summarizeModelSuggestions([...diff.suggestions, ...diff.suggestions])).toEqual(summarizeModelSuggestions(diff.suggestions));
+  });
+
+  it("dismisses several suggestions at once, keeps other decisions and mutes, and never mutates what it is given", () => {
+    const state = muteProvider(ignoreModel(emptyState(), { provider: "ollama", modelId: "qwen3:32b", fingerprint: "f0", now: at() }), "claude");
+    const before = JSON.stringify(state);
+    const next = dismissModels(state, [
+      { provider: "openai", modelId: "gpt-5.3", fingerprint: "f1", now: at() },
+      { provider: "ollama", modelId: "qwen4:72b", fingerprint: "f2", now: at() },
+      // The last decision for the same provider and model wins.
+      { provider: "openai", modelId: "gpt-5.3", fingerprint: "f3", now: at("2026-12-30T01:00:00.000Z") },
+    ]);
+    expect(JSON.stringify(state)).toBe(before);
+    expect(next.decisions.openai!["gpt-5.3"]).toEqual({ status: "dismissed", fingerprint: "f3", updatedAt: "2026-12-30T01:00:00.000Z" });
+    expect(next.decisions.ollama!["qwen4:72b"]).toMatchObject({ status: "dismissed", fingerprint: "f2" });
+    expect(next.decisions.ollama!["qwen3:32b"]).toEqual(state.decisions.ollama!["qwen3:32b"]);
+    expect(next.mutedProviders).toEqual(["claude"]);
+    expect(dismissModels(state, [])).toEqual(state);
+  });
+
+  it("keeps a batch-dismissed suggestion quiet until its capability changes again", () => {
+    const snapshot = baseline([apiCatalog()]);
+    const candidates = [model("gpt-5.3"), model("gpt-5.4")];
+    const found = diffModelCatalogs({ catalogs: [apiCatalog([model("gpt-5.2"), ...candidates])], snapshot, now: at() });
+    expect(found.suggestions).toHaveLength(2);
+    const state = dismissModels(emptyState(), found.suggestions.map((s) => ({
+      provider: s.provider, modelId: s.modelId, fingerprint: s.fingerprint, now: at(),
+    })));
+    const quiet = diffModelCatalogs({
+      catalogs: [apiCatalog([model("gpt-5.2"), ...candidates])], snapshot: found.snapshot, state, now: at("2026-12-31T00:00:00.000Z"),
+    });
+    expect(quiet.suggestions).toEqual([]);
+    const bumped = diffModelCatalogs({
+      catalogs: [apiCatalog([model("gpt-5.2"), model("gpt-5.3"), model("gpt-5.4", { contextLength: 1_000_000 })])],
+      snapshot: found.snapshot, state, now: at("2026-12-31T00:00:00.000Z"),
+    });
+    expect(bumped.suggestions.map((s) => s.modelId)).toEqual(["gpt-5.4"]);
   });
 });
 
