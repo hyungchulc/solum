@@ -3587,4 +3587,9 @@ export const ko = {
   "Devices that you have paired can come in on a port of their own. There is only what they are allowed.": "연결한 기기가 전용 포트로 접속할 수 있습니다. 그 포트에는 허용한 기능만 있습니다.",
   "No device is let in now. This one gets in again when you let devices in.": "지금은 기기 접속이 꺼져 있습니다. 기기 접속을 허용하면 이 기기도 다시 접속할 수 있습니다.",
   "A paired device": "연결된 기기",
+  "This page is not saved as UTF-8 text, and a change by Solum would destroy what is in it. Nothing was changed. Save it as UTF-8 in another editor first: {path}": "이 페이지는 UTF-8 텍스트로 저장되어 있지 않아서, Solum이 바꾸면 내용이 망가집니다. 바뀐 것은 없습니다. 먼저 다른 편집기에서 UTF-8로 저장하십시오: {path}",
+  "Solum began a new list of proposals for {memory}": "{memory}의 제안 목록을 새로 시작했습니다",
+  "The old one was damaged, such as by a power cut. Your pages are as they were. What waited for your approval there is not in the new list. The damaged file is still here: {file}": "이전 목록은 정전 등으로 손상되었습니다. 페이지는 그대로입니다. 승인을 기다리던 제안은 새 목록에 없습니다. 손상된 파일은 그대로 남아 있습니다: {file}",
+  "This page or folder of the memory cannot be read: {path}": "메모리의 이 페이지나 폴더를 읽을 수 없습니다: {path}",
+  "These cannot be read at the moment, so they are missing here and in the search: {paths}": "지금은 다음 항목을 읽을 수 없어서 여기와 검색에 나오지 않습니다: {paths}",
 } satisfies Record<MessageKey, string>

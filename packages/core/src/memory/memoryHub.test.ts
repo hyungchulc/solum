@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MemoryAdapter, MemoryLayer, MemorySystemKind, ProvenanceTag } from "../types.js";
 import { LlmWikiAdapter } from "./llmWiki.js";
-import { MemoryForestAdapter } from "./memoryForest.js";
+import { MemoryForestAdapter, pageHash } from "./memoryForest.js";
 import { MemoryHub } from "./memoryHub.js";
 
 let dir: string;
@@ -205,6 +205,44 @@ describe("MemoryForestAdapter", () => {
     });
   });
 
+  it("keeps its pages in reach when its own list was damaged, and keeps the damaged file", async () => {
+    const state = file(".solum-meta/state.json");
+    writeFileSync(file("04-stm/kim.md"), "# Kim\n\nkimchi\n");
+    // Empty, cut off, and something else.
+    for (const [index, damaged] of ["", readFileSync(state, "utf8").slice(0, 20), "null", "[]"].entries()) {
+      await propose(forest, "02-ltm/rules.md", "ltm", "- waits\n");
+      const { currentRevision } = await forest.status();
+      writeFileSync(state, damaged);
+      await expect(forest.status()).rejects.toThrow();
+      const next = new MemoryForestAdapter(root);
+      await next.init();
+      expect(await next.status()).toMatchObject({ fileCount: 3, pendingProposals: 0 });
+      // What an agent knows from before must not fit by chance.
+      expect((await next.status()).currentRevision).not.toBe(currentRevision);
+      expect((await next.search("kimchi")).map(({ path }) => path)).toEqual(["04-stm/kim.md"]);
+      const kept = await next.damagedStates();
+      expect(kept).toHaveLength(index + 1);
+      expect(kept.map(({ file }) => readFileSync(file, "utf8"))).toContain(damaged);
+      expect(kept.every(({ at }) => Math.abs(Date.now() - Date.parse(at)) < 60_000)).toBe(true);
+      await new Promise((resolve) => setTimeout(resolve, 2));
+    }
+    // One that is fine stays, and so does what waits in it.
+    await propose(forest, "02-ltm/rules.md", "ltm", "- waits\n");
+    await new MemoryForestAdapter(root).init();
+    expect((await forest.status()).pendingProposals).toBe(1);
+    expect(await forest.damagedStates()).toHaveLength(4);
+  });
+
+  it("searches and shows the timeline when what a page was before is damaged", async () => {
+    const { revisionId } = await propose(forest, "04-stm/kim.md", "stm", "# Kim\n\n2026-12-20 kimchi\n", { mode: "replace" });
+    for (const damaged of ["", '{"path":"04-stm/ki']) {
+      writeFileSync(file(`.solum-meta/revisions/${revisionId}.json`), damaged);
+      expect(await forest.search("kimchi")).toMatchObject([{ path: "04-stm/kim.md", authors: [""] }]);
+      expect(await forest.timeline({ since: "2026-12-20", until: "2026-12-20" })).toMatchObject([{ path: "04-stm/kim.md" }]);
+      await expect(forest.rollback(revisionId!, "user", "user_direct")).rejects.toThrow("Unknown revision");
+    }
+  });
+
   it("requires initialization", async () => {
     await expect(new MemoryForestAdapter(join(dir, "new")).status()).rejects.toThrow("not initialized");
   });
@@ -356,6 +394,37 @@ describe("MemoryForestAdapter", () => {
     await expect(forest.commitWrite(id, "owner", "user_direct")).rejects.toThrow("No pending proposal");
   });
 
+  it("never writes over a page that is not UTF-8 text", async () => {
+    // "회의" and "김치" as an old Korean Windows writes them, UTF-16, and UTF-8 that ends in the middle of a character.
+    const pages = {
+      "old.md": Buffer.concat([Buffer.from("# "), Buffer.from([0xc8, 0xb8, 0xc0, 0xc7]), Buffer.from("\n\n"), Buffer.from([0xb1, 0xe8, 0xc4, 0xa1, 0x0a])]),
+      "utf16.md": Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from("# 회의\n", "utf16le")]),
+      "cut.md": Buffer.from("# 회의\n").subarray(0, 4),
+    };
+    for (const [name, bytes] of Object.entries(pages)) {
+      writeFileSync(file("04-stm/" + name), bytes);
+      for (const mode of ["append", "replace"] as const) {
+        await expect(propose(forest, "04-stm/" + name, "stm", "- added\n", { mode })).rejects.toThrow(`not saved as UTF-8 text`);
+      }
+      expect(readFileSync(file("04-stm/" + name)).equals(bytes)).toBe(true);
+    }
+    // What was asked for before this check was there.
+    const { id } = await propose(forest, "02-ltm/rules.md", "ltm", "- added\n");
+    writeFileSync(file("02-ltm/rules.md"), pages["old.md"]);
+    const state = JSON.parse(readFileSync(file(".solum-meta/state.json"), "utf8"));
+    state.baseHashes[id] = pageHash(pages["old.md"].toString("utf8"));
+    writeFileSync(file(".solum-meta/state.json"), JSON.stringify(state));
+    await expect(forest.commitWrite(id, "user", "user_direct")).rejects.toThrow("not saved as UTF-8 text");
+    expect(readFileSync(file("02-ltm/rules.md")).equals(pages["old.md"])).toBe(true);
+    expect((await forest.status()).pendingProposals).toBe(1);
+  });
+
+  it("changes a page of Windows Notepad, which marks UTF-8 at its beginning", async () => {
+    writeFileSync(file("04-stm/bom.md"), "\ufeff# 회의\r\n");
+    await propose(forest, "04-stm/bom.md", "stm", "김치\n");
+    expect(readFileSync(file("04-stm/bom.md"), "utf8")).toBe("\ufeff# 회의\r\n김치\n");
+  });
+
   it("rolls back replaced and newly created pages", async () => {
     const path = "04-stm/note.md";
     const created = await propose(forest, path, "stm", "original");
@@ -424,6 +493,14 @@ describe("LlmWikiAdapter", () => {
     await wiki.rollback(revisionId, "owner", "user_direct");
     expect(text("index.md")).not.toContain(link);
     expect(text("log.md")).toContain("Restored " + path);
+  });
+
+  it("leaves an index that is not UTF-8 text as it is, and the page with it", async () => {
+    const index = Buffer.from([0x23, 0x20, 0xc8, 0xb8, 0xc0, 0xc7, 0x0a]);
+    writeFileSync(join(root, "index.md"), index);
+    await expect(propose(wiki, "topics/04-stm/new.md", "stm", "# New\n")).rejects.toThrow("index.md");
+    expect(readFileSync(join(root, "index.md")).equals(index)).toBe(true);
+    expect(existsSync(join(root, "topics/04-stm/new.md"))).toBe(false);
   });
 
   it("finds wiki pages by body text", async () => {
