@@ -195,6 +195,7 @@ describe("connector accounts API (#521)", () => {
     expect(gmail.capabilityScopes.read[0]).toMatchObject({ scope: READ_SCOPE, sensitivity: "restricted" });
     expect(google.services.find((service: { serviceId: string }) => service.serviceId === "calendar")).toMatchObject({ state: "discovered", available: ["read"] });
     expect(google.services.find((service: { serviceId: string }) => service.serviceId === "drive")).toMatchObject({ state: "discovered", available: ["read"] });
+    expect(google.services.find((service: { serviceId: string }) => service.serviceId === "sheets")).toMatchObject({ state: "discovered", available: ["read"] });
     expect(google.services.find((service: { serviceId: string }) => service.serviceId === "tasks")).toMatchObject({ state: "discovered", available: ["read"] });
     expect(google.services.find((service: { serviceId: string }) => service.serviceId === "docs")).toMatchObject({ state: "discovered", available: ["read"] });
     const slack = connectors.find((connector: { id: string }) => connector.id === "slack");
@@ -331,6 +332,9 @@ describe("connector accounts API (#521)", () => {
     const docsNotConnected = await call("POST", "/api/connectors/google/services/docs/capabilities", { capability: "read", enabled: true });
     expect(docsNotConnected.status).toBe(409);
     expect(docsNotConnected.data.error).toContain("Connect Google Docs first");
+    const sheetsNotConnected = await call("POST", "/api/connectors/google/services/sheets/capabilities", { capability: "read", enabled: true });
+    expect(sheetsNotConnected.status).toBe(409);
+    expect(sheetsNotConnected.data.error).toContain("Connect Google Sheets first");
     const tasksNotConnected = await call("POST", "/api/connectors/google/services/tasks/capabilities", { capability: "read", enabled: true });
     expect(tasksNotConnected.status).toBe(409);
     expect(tasksNotConnected.data.error).toContain("Connect Google Tasks first");

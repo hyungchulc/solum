@@ -17,7 +17,8 @@ import {
  *
  * Only the hidden capabilities of the registry can be asked for: this build has Gmail read (`gmail.ts`), Contacts
  * read (`contacts.ts`), Google Calendar read (`calendar.ts`), Google Drive read (`drive.ts`), Google Docs read
- * (`docs.ts`) and Google Tasks read (`tasks.ts`). Nothing here sends, drafts or changes anything at Google, and the broad `https://mail.google.com/`
+ * (`docs.ts`), Google Sheets read (`sheets.ts`) and Google Tasks read (`tasks.ts`). Nothing here sends, drafts or
+ * changes anything at Google, and the broad `https://mail.google.com/`
  * scope is never asked.
  */
 
@@ -36,6 +37,8 @@ export interface GoogleEndpoints {
   drive: string;
   /** The root of the Google Docs API v1, ending before `/documents/...`. */
   docs: string;
+  /** The root of the Google Sheets API v4, ending before `/spreadsheets` and `/spreadsheets/...`. */
+  sheets: string;
   /** The root of the Google Tasks API v1, ending before `/users/@me/lists` and `/lists/...`. */
   tasks: string;
 }
@@ -50,6 +53,7 @@ export const GOOGLE_ENDPOINTS: GoogleEndpoints = {
   calendar: "https://www.googleapis.com/calendar/v3",
   drive: "https://www.googleapis.com/drive/v3",
   docs: "https://docs.googleapis.com/v1",
+  sheets: "https://sheets.googleapis.com/v4",
   tasks: "https://tasks.googleapis.com/tasks/v1",
 };
 

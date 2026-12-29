@@ -4,7 +4,8 @@ Part of [#521](https://github.com/hyungchulc/solum/issues/521), slice 1 of
 [docs/research/connector-catalog.md](research/connector-catalog.md). This page describes what exists today in
 `packages/core/src/connectors/`: the connector registry, the state machine, the Google account (OAuth 2.0, PKCE,
 loopback redirect, your own OAuth client), **Gmail read-only**, **Google Contacts read-only**, **Google Calendar
-read-only**, **Google Drive read-only**, **Google Docs read-only** and **Google Tasks read-only**. There is no screen
+read-only**, **Google Drive read-only**, **Google Docs read-only**, **Google Sheets read-only** and **Google Tasks
+read-only**. There is no screen
 yet: the Connections card, the daemon route and EN/KO/JA strings come in a following slice, so nothing user-visible
 has changed.
 
@@ -25,7 +26,8 @@ and Workspace directory scopes are the advanced choice. Calendar asks only for `
 `calendar.calendarlist.readonly`; the write scope `calendar.events` is listed and refused. Drive asks only for the
 non-sensitive `drive.file` (files opened with Solum's picker or created by Solum) and refuses writing, deleting and
 sharing in this build. Docs asks only for `documents.readonly`; the write scope `documents` is listed and refused.
-Tasks asks only for `tasks.readonly`; the write scope `tasks` is listed and refused.
+Sheets asks only for `spreadsheets.readonly`; the write scope `spreadsheets` is listed and refused. Tasks asks only
+for `tasks.readonly`; the write scope `tasks` is listed and refused.
 
 ### Google Workspace services and their scopes
 
@@ -38,7 +40,7 @@ own; a new consent asks Google only for the scopes not granted yet (`include_gra
 | Calendar | `calendar.events.readonly`, `calendar.calendarlist.readonly` | `calendar.events` | **read** (#143 is two-way sync) |
 | Drive | `drive.file` (non-sensitive); `drive.readonly` and `drive.metadata.readonly` advanced | `drive.file` | **read** (picker and whole-Drive search not yet) |
 | Docs | `documents.readonly` | `documents` | **read** (list and search come from Drive) |
-| Sheets | `spreadsheets.readonly` | `spreadsheets` | — |
+| Sheets | `spreadsheets.readonly` | `spreadsheets` | **read** |
 | Slides | `presentations.readonly` | `presentations` | — |
 | Tasks | `tasks.readonly` | `tasks` | **read** (#144 is two-way sync) |
 | Contacts | `contacts.readonly`; `contacts.other.readonly` and `directory.readonly` advanced | `contacts` | **read** |
@@ -67,7 +69,8 @@ these tables.
 The user brings their own Google OAuth client; Solum ships no client ID and no secret.
 
 1. In Google Cloud, make a project of your own and enable the API of each service you want: the Gmail API, the
-   People API (Contacts), the Google Calendar API, the Google Drive API, the Google Docs API, the Google Tasks API.
+   People API (Contacts), the Google Calendar API, the Google Drive API, the Google Docs API, the Google Sheets API,
+   the Google Tasks API.
 2. On the OAuth consent screen, use Google's **Personal mode** for your own account (Google's docs say it needs no app
    verification for that account), or an External consent screen with your own account as a test user.
 3. Under credentials, create an OAuth client ID of the kind **Desktop app**, and copy the Client ID and Client secret.
@@ -300,6 +303,39 @@ provider in `src/reminders/reminders.ts`) stays in #144 and is untouched.
   only Tasks `needs_reauth` (the account stays as it was); a 401 buys one new token and retries once, and a second
   401 ends the sign-in.
 
+## Google Sheets read-only (slice 3f)
+
+`SheetsReader` (`sheets.ts`) reads only while Sheets is `authenticated`, `connected` or `error` **and** the read switch
+is on; otherwise it refuses with a sign-in error before any call to the Google Sheets API v4
+(`sheets.googleapis.com/v4`). The default consent asks for the one least-privilege scope `spreadsheets.readonly`
+only; the write scope `spreadsheets` is not asked for and is refused by the registry, the grant store and the broker.
+
+- **`getSpreadsheetMetadata(spreadsheetId)`** — `spreadsheets.get` by id: the spreadsheet title and its sheet tabs,
+  with each tab's numeric sheet id, title, index, type, hidden flag, row count and column count when Google gives
+  them. At most 100 tabs are listed (`tabsTruncated` says when more were left out). Spreadsheet ids are validated
+  (`A-Z a-z 0-9 _ -`, at most 256) and URL-encoded.
+- **`readRange(spreadsheetId, range, { maxRows, maxCols, maxChars, valueRenderOption })`** —
+  `spreadsheets.values.get` of one range in A1 notation: 1 to 1,000 rows per call (default 100), 1 to 100 columns
+  (default 26) and 1 to 100,000 cell characters (default 10,000). A range is trimmed, checked for control and
+  URL-breaking characters, limited to 1,000 characters and URL-encoded. The result says how many rows and columns
+  Google returned before the bounds (`rowsReturned`, `columnsReturned`), how many cell characters the bounded rows and
+  columns held (`chars`), which bound cut the answer (`rowsTruncated`, `columnsTruncated`, `charsTruncated`) and the
+  overall `truncated`; a cut string keeps its first cells and the first characters that fit. `UNFORMATTED_VALUE`
+  (the default) returns the stored values and `FORMATTED_VALUE` the displayed text; formulas are never asked for.
+  Cells are kept only as text, finite numbers, booleans or null, with line endings made `\n` and unsafe control
+  characters dropped.
+- **Bounded always.** One answer is read up to 4 MB (a larger answer is refused with status 413, not cut); a bad or
+  larger answer never marks Sheets broken.
+- **Everything is data.** Every spreadsheet, tab and range result carries the provenance `sheets`, which the execution
+  gate treats as untrusted: a spreadsheet title, tab name or cell value can never authorize a send or any other
+  action, whatever it says.
+- **Not built:** changing cells or formatting, adding or deleting tabs, creating a spreadsheet, copying sheets,
+  formulas (`FORMULA`), and the Drive picker or whole-Drive search. `spreadsheets` (write) is refused in this build.
+- **Errors** follow Gmail's: a 429 (or a rate 403) throws `SheetsError` with `waitMs` from `Retry-After`; a 5xx or
+  400 marks Sheets `error` (the next success clears it); a 404 leaves the service alone; a 403 for a missing scope
+  marks only Sheets `needs_reauth` (the account stays as it was); a 401 buys one new token and retries once, and a
+  second 401 ends the sign-in.
+
 ## Shared-connection broker (core, slice 2)
 
 Slice 2 of [docs/research/connector-catalog.md](research/connector-catalog.md), pure core only: provider tokens stay in
@@ -311,7 +347,7 @@ are later.
   `connection_grants` table of One DB: the capabilities, the approved provider scopes, the expiry, whether it is
   switched on, whether it was revoked, and the workspace generation it was given in. A grant never holds a token, a
   provider message or the agent's reason text. `grant` accepts only capabilities this build has (`Gmail read`,
-  `Contacts read`, `Calendar read`, `Drive read`, `Docs read`, `Tasks read`; `gmail.send`, `gmail.compose`, `contacts` write, `calendar.events` write, Drive write, Docs write (`documents`) and Tasks write (`tasks`) are refused), replaces an earlier grant of the same agent and service, and binds the row to
+  `Contacts read`, `Calendar read`, `Drive read`, `Docs read`, `Sheets read`, `Tasks read`; `gmail.send`, `gmail.compose`, `contacts` write, `calendar.events` write, Drive write, Docs write (`documents`), Sheets write (`spreadsheets`) and Tasks write (`tasks`) are refused), replaces an earlier grant of the same agent and service, and binds the row to
   `workspaceKey`. `enable` / `disable` / `revoke` / `revokeAgent` / `revokeAll` change one grant or every grant at once;
   a revoked, expired or other-workspace grant cannot be switched back on. `connection_grants` is in `NOT_SYNCED` and
   `LEFT_TABLES` (a yes counts only where it was given), and `clearRestoredConnectionGrants` deletes every row on a
@@ -356,11 +392,16 @@ are later.
   (`getDocument`, `getOutline`) and nothing else. Writing and deleting are refused here and in the grant store and
   broker; every result keeps provenance `docs`. Input is validated and unknown fields are refused before Docs is
   called. The daemon's broker registers it next to the Gmail, Contacts, Calendar and Drive adapters.
+- **Sheets adapter (`sheetsAdapter.ts`)** — `SheetsReadOnlyAdapter` wraps `SheetsReader` with exactly the two read
+  actions (`getSpreadsheetMetadata`, `readRange`) and nothing else. Writing, formatting, adding and deleting tabs are
+  refused here and in the grant store and broker; every result keeps provenance `sheets`. Input is validated and
+  unknown fields are refused before Sheets is called. The daemon's broker registers it next to the Gmail, Contacts,
+  Calendar, Drive and Docs adapters.
 - **Tasks adapter (`tasksAdapter.ts`)** — `TasksReadOnlyAdapter` wraps `TasksReader` with exactly the three read
   actions (`listTaskLists`, `listTasks`, `getTask`) and nothing else. Writing, completing and deleting are refused here
   and in the grant store and broker; every result keeps provenance `tasks`. Input is validated and unknown fields are
-  refused before Tasks is called. The daemon's broker registers it next to the Gmail, Contacts, Calendar, Drive and
-  Docs adapters.
+  refused before Tasks is called. The daemon's broker registers it next to the Gmail, Contacts, Calendar, Drive, Docs
+  and Sheets adapters.
 - **Audit (`brokerAudit.ts`)** — `buildConnectionAuditEntry` builds a closed record of only the agent
   (`actor: agent:<id>`), connector and service (`subject: connector:<connector>/<service>`), action (`target`) and
   verdict (`allow` / `deny` / `ask`). `ConnectionAudit` writes it to the #188 permission audit log
@@ -374,9 +415,9 @@ Slice 2b of [docs/research/connector-catalog.md](research/connector-catalog.md),
 user's own routes on the app port, and the three tools a cloud agent calls on the agent inbox port. No screen and no
 i18n string yet. The broker is built on first use for each workspace database: `openGoogleConnection(db)` +
 `GmailReadOnlyAdapter` over `GmailReader`, `ContactsReadOnlyAdapter` over `ContactsReader`, `CalendarReadOnlyAdapter`
-over `CalendarReader`, `DriveReadOnlyAdapter` over `DriveReader`, `DocsReadOnlyAdapter` over `DocsReader` and
-`TasksReadOnlyAdapter` over `TasksReader`, with
-`ConnectionGrants` and `ConnectionAudit` on the same One DB.
+over `CalendarReader`, `DriveReadOnlyAdapter` over `DriveReader`, `DocsReadOnlyAdapter` over `DocsReader`,
+`SheetsReadOnlyAdapter` over `SheetsReader` and `TasksReadOnlyAdapter` over `TasksReader`, with `ConnectionGrants`
+and `ConnectionAudit` on the same One DB.
 
 - **The user's routes** (`packages/daemon/src/connectionGrants.ts`, the app's own port):
   - `GET /api/connection-grants` — every grant in whatever state it is, newest first: agent, connector and service names,
@@ -406,7 +447,7 @@ over `CalendarReader`, `DriveReadOnlyAdapter` over `DriveReader`, `DocsReadOnlyA
     a refusal carries the broker's denial code. Fields the adapter refuses (an unknown field, `maxResults` out of
     range) are JSON-RPC invalid params (`-32602`); a provider refusal (Gmail 429, outage, sign-in lost) answers
     `{ allowed: false, decision: "error", denial: "provider_error", reason }` — the grant stood, the call did not.
-    Results keep the adapter's provenance: `mail` for Gmail, `contacts` for Contacts, `calendar` for Calendar, `drive` for Drive, `docs` for Docs, `tasks` for Tasks.
+    Results keep the adapter's provenance: `mail` for Gmail, `contacts` for Contacts, `calendar` for Calendar, `drive` for Drive, `docs` for Docs, `sheets` for Sheets, `tasks` for Tasks.
   - `openGoogleConnection(db, options)` in core (`connectors/google.ts`) builds the workspace's `GoogleConnection`
     with its client and tokens in `Credentials` under `credentials-connectors`.
   - `POST /api/inbox/agents/:id/revoke` and `DELETE /api/inbox/agents/:id` revoke the inbox token (and cancel its open
@@ -458,7 +499,7 @@ sign-in started through the routes is the connection `GmailReader` reads with. N
 ## Tests
 
 `packages/core/src/connectors/` has a fake Google server (`google.testServer.ts`: OAuth token, revoke, userinfo,
-Gmail, People, Calendar, Drive, Docs and Tasks endpoints on `127.0.0.1`) and tests for the catalog, the state machine, the store, the sign-in (PKCE, loopback
+Gmail, People, Calendar, Drive, Docs, Sheets and Tasks endpoints on `127.0.0.1`) and tests for the catalog, the state machine, the store, the sign-in (PKCE, loopback
 redirect, state check, decline, incremental scopes, already-granted), renewal, disconnect, restore clearing, Gmail
 search and thread reading, bounds and every error path. The broker slice adds `connectionGrants.test.ts` (7 tests:
 grant creation and least-privilege scopes, refusals for unbuilt capabilities and bad input, replacement and agent
@@ -506,7 +547,14 @@ an empty document and a malformed structure read as no text, an answer larger th
 refused by the execution gate, bad inputs refused before any call, and the 429/5xx/404/413/403/401 paths) and
 `docsAdapter.test.ts` (6 tests: the adapter's read-only actions and input checks, the broker's fail-closed decisions
 for Docs, Docs writes refused by the grant store and broker, Docs reads through the broker with provenance `docs` and
-masked accounts, and audit rows with no title, text or token).
+masked accounts, and audit rows with no title, text or token). Slice 3f adds `sheets.test.ts` (19 tests: the
+least-privilege `spreadsheets.readonly`-only consent, getSpreadsheetMetadata and readRange parsing and bounds, the
+100-tab limit, row/column/character truncation with `truncated`, `UNFORMATTED_VALUE` and `FORMATTED_VALUE`, safe
+cell cleanup, the 4 MB guard with 413, `sheets` provenance refused by the execution gate, bad inputs refused before
+any call, and the 429/5xx/404/403/401 paths) and `sheetsAdapter.test.ts` (6 tests: the adapter's read-only actions
+and input checks, the broker's fail-closed decisions for Sheets, Sheets writes refused by the grant store and broker,
+Sheets reads through the broker with provenance `sheets` and masked accounts, and audit rows with no title, tab
+name, cell, range or token).
 
 **Not verified:** no real Google account, client or Gmail API was used for this slice. Everything was tested against
 the fake server only; the real-account check on the owner's machine is still to be done and recorded.
@@ -521,9 +569,10 @@ the fake server only; the real-account check on the owner's machine is still to 
 - Slice 2's UI: consent cards in Connections and Security, the grant list screen and its EN/KO/JA strings, the
   outbound receipt of #501. Slice 2b has the daemon routes and the `connections_list` / `connections_request` /
   `connections_call` tools over the agent inbox port (HTTP and MCP).
-- Slice 3, the rest of the Google Workspace read surface (the Drive picker, Sheets, Slides) and any write
-  or send. Contacts read is done in slice 3a, Google Calendar read in slice 3b, Google Drive read in slice 3c
-  (`drive.file` only), Google Tasks read in slice 3d (`tasks.readonly` only) and Google Docs read in slice 3e
-  (`documents.readonly` only); the Drive picker and whole-Drive search (`drive.readonly`, `drive.metadata.readonly`),
-  Contacts writes, other contacts, the Workspace directory, Calendar writes, Calendar two-way sync (#143), Drive
-  writes, deleting and sharing, Docs writes, Tasks writes and Google Tasks two-way sync (#144) are not.
+- Slice 3, the rest of the Google Workspace read surface (the Drive picker, Slides) and any write or send. Contacts
+  read is done in slice 3a, Google Calendar read in slice 3b, Google Drive read in slice 3c (`drive.file` only),
+  Google Tasks read in slice 3d (`tasks.readonly` only), Google Docs read in slice 3e (`documents.readonly` only) and
+  Google Sheets read in slice 3f (`spreadsheets.readonly` only); the Drive picker and whole-Drive search
+  (`drive.readonly`, `drive.metadata.readonly`), Contacts writes, other contacts, the Workspace directory, Calendar
+  writes, Calendar two-way sync (#143), Drive writes, deleting and sharing, Docs writes, Sheets writes, Tasks writes
+  and Google Tasks two-way sync (#144) are not.
