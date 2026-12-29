@@ -81,7 +81,8 @@ const PARTS: [PartKind, RegExp][] = [
 /** What Finder and Explorer leave in a folder that was opened. */
 const OF_THE_SYSTEM = /^(?:\.DS_Store|desktop\.ini|Thumbs\.db)$/i;
 /** How Solum names its temporary folders. Anybody can name one so, and nothing in them says who made them, so they are only shown. */
-const TEMPORARY = /^solum-(?:model|memory-check|retrieval-eval|answer-adapter)-[A-Za-z0-9]{6}$/;
+// A run of a model has the id of the Solum that made it after "model", so that a crash can leave its folder to that Solum.
+const TEMPORARY = /^solum-(?:model(?:-\d+)?|memory-check|retrieval-eval|answer-adapter)-[A-Za-z0-9]{6}$/;
 const UNFINISHED_BACKUP = /^\.solum-(?:backup|export)-\d{8}-\d{6}(?:-\d{1,3})?-[0-9a-f]{8}\.partial$/;
 /** A copy of the database that was to become a backup. */
 const DATABASE_COPY = /^\.backup-copy-.+$/;

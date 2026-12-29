@@ -21,6 +21,7 @@ import { PermissionStore } from "../security/permissions.js";
 import { SentLog } from "../models/sentLog.js";
 import { UsageLog } from "../models/usage.js";
 import { Notices } from "../notices.js";
+import { moveOldSettings } from "../settings/settings.js";
 import { NativeCaptureWriter } from "../reprise/nativeCaptureWriter.js";
 import { SchedulerEngine } from "../scheduler/scheduler.js";
 import { Extensions } from "../extensions/extensions.js";
@@ -63,6 +64,7 @@ const put = (path: string, content: string) => { mkdirSync(join(path, ".."), { r
 /** Makes every table that Solum has. */
 async function everything() {
   await new SchedulerEngine(db).init();
+  moveOldSettings(db);
   new Notices(db, hub); new VectorIndex(db, async () => []); new NativeCaptureWriter(db, () => true);
   new AgentInbox(db); new AnswerFeedbackStore(db); new LimitLog(db);
   const extensions = new Extensions(db, { home: workspace, env: {} }, () => ({ list: () => [], add: async () => { throw new Error("not used"); }, remove: () => false }));
@@ -107,7 +109,7 @@ describe("what somebody has decided about", () => {
     // Whoever adds another one, in any file, comes by here and decides about it in transfer/exportTables.ts.
     const src = join(import.meta.dirname, "../.."), roots = [join(src, "src"), join(src, "../daemon/src")];
     const stored = roots.flatMap((root) => files(root).filter((path) => path.endsWith(".ts") && !path.endsWith(".test.ts")).flatMap((path) => [...readFileSync(join(root, path), "utf8").matchAll(/\.setSetting\(([^,]+),/g)].map(([, key]) => key!)));
-    expect([...new Set(stored)].sort()).toEqual(['"workspace.id"', "CHOICES_KEY", "DOOR_KEY", "ENCRYPTION_KEY", "FOREST_AGENT_KEY", "MEMORY_DIRS_KEY", "MEMORY_PLUGINS_KEY", "SECURE_SKIPS_KEY", "path"]);
+    expect([...new Set(stored)].sort()).toEqual(['"models.providerPriority"', '"workspace.id"', "CHOICES_KEY", "DOOR_KEY", "ENCRYPTION_KEY", "FOREST_AGENT_KEY", "LIST_CLEARED", "MEMORY_DIRS_KEY", "MEMORY_PLUGINS_KEY", "SECURE_SKIPS_KEY", "path"]);
   }, 30_000);
 
   // A passphrase takes about a second, as in encryption.test.ts, and more when the computer is busy.
