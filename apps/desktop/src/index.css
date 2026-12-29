@@ -265,6 +265,15 @@
   .notice-panel li[data-seen="true"] { color: var(--label-secondary); }
   .notice-popup { position: fixed; z-index: 40; bottom: 20px; inset-inline-end: 20px; width: min(420px, calc(100vw - 40px)); display: flex; align-items: center; gap: 10px; padding: 12px 14px; background: var(--bg-elevated); border: 1px solid var(--separator); border-radius: 12px; box-shadow: 0 12px 32px rgb(0 0 0 / 0.18); }
   .toolbar-divider { height: 15px; width: 1px; background: var(--separator); }
+  .running-indicator { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border-radius: var(--radius-control); background: var(--fill-subtle); font: var(--type-caption); color: var(--label-secondary); }
+  .running-indicator:hover { background: var(--fill-active); }
+  .live-activity { margin-block-end: 18px; }
+  .live-activity h3, .live-activity h4 { font: 500 calc(11px * var(--text-scale))/calc(15px * var(--text-scale)) var(--font-sans); text-transform: uppercase; letter-spacing: 0.04em; color: var(--label-tertiary); margin-block: 12px 8px; }
+  .live-activity .empty-state { padding: 16px 0 8px; }
+  .live-row { display: flex; gap: 8px; align-items: flex-start; padding-block: 6px; }
+  .live-row-title { font: 500 calc(12.5px * var(--text-scale))/calc(17px * var(--text-scale)) var(--font-sans); overflow-wrap: anywhere; }
+  .live-projects ul { display: flex; flex-wrap: wrap; gap: 6px; }
+  .live-projects li { padding: 3px 8px; border-radius: 99px; background: var(--fill-subtle); font: var(--type-caption); }
 
   /* Clean right Inspector (Notion Calendar / Cursor style) */
   .inspector { width: var(--inspector-width); flex-shrink: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; background: var(--surface-inspector); border-inline-start: 1px solid var(--separator); }

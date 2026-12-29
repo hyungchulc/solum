@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
+import { McpServers } from "../adapters/mcpServers.js";
+import { PermissionStore } from "../security/permissions.js";
 import { OneDb } from "../db/oneDb.js";
 import { RecordTrash } from "../db/recordTrash.js";
 import { AUDIO, Recordings } from "../meetings/recordings.js";
@@ -506,6 +508,41 @@ describe("a restore", () => {
     expect(db.getSetting(FOREST_AGENT_KEY) ?? null).toBeNull();
     expect(getSettings(db).advanced.backupDir).toBe(folder);
     expect(db.sqlite.prepare("SELECT id FROM scheduler_jobs WHERE enabled = 1").all()).toEqual([{ id: "a" }]);
+  });
+
+  it("keeps off what the user has switched off here since, and lets no tool go on without a question", async () => {
+    void new McpServers(db);
+    const tools = [{ name: "send", mode: "free", warned: true }, { name: "find", mode: "free" }, { name: "read", mode: "ask" }, { name: "x", mode: "off" }];
+    db.sqlite.prepare("INSERT INTO mcp_servers (id, name, secrets, enabled, tools, last_check) VALUES ('m', 'Mail', '[]', 1, ?, '{\"ok\":true}')").run(JSON.stringify(tools));
+    updateSettings(db, { models: { defaultProvider: "claude", routingMode: "auto" }, connections: { repriseCaptureEnabled: true } });
+    const { name } = await createBackup(db, folder);
+    updateSettings(db, { models: { routingMode: "manual" }, connections: { mcpServerEnabled: false, repriseCaptureEnabled: false }, privacy: { gateStrictness: "strict" } });
+    await prepareRestore(db, folder, name);
+    expect(await restart()).toMatchObject({ done: true });
+    const { models, connections, privacy } = getSettings(db);
+    // The default model was not taken back, so it is the one of the backup.
+    expect([models.routingMode, models.defaultProvider, connections.mcpServerEnabled, connections.mcpHttpEnabled, connections.repriseCaptureEnabled, privacy.gateStrictness]).toEqual(["manual", "claude", false, true, false, "strict"]);
+    expect(new McpServers(db).get("m")).toMatchObject({ enabled: false, tools: [{ name: "send", mode: "ask" }, { name: "find", mode: "ask" }, { mode: "ask" }, { mode: "off" }] });
+    expect(new McpServers(db).get("m")!.tools[0]).not.toHaveProperty("warned");
+  });
+
+  it("brings back no rule that allows something, and keeps every refusal, of the backup and of now", async () => {
+    const subject = { kind: "mcp_server", id: "m" } as const, ask = (target: string) => ({ subject, capability: "read_files", target }) as const;
+    const store = new PermissionStore(db), rules = () => new PermissionStore(db).list().map(({ mode, scope }) => `${mode} ${scope}`).sort();
+    const always = store.decide(ask("/a"), "always_allow"); store.decide(ask("/b"), "allow_once"); store.decide(ask("/c"), "deny"); const both = store.decide(ask("/d"), "deny");
+    const { name } = await createBackup(db, folder);
+    for (const { id } of [always, both]) store.revoke(id);
+    store.decide(ask("/d"), "deny"); store.decide(ask("/e"), "deny"); store.decide(ask("/f"), "always_allow");
+    await prepareRestore(db, folder, name);
+    expect(await restart()).toMatchObject({ done: true });
+    expect(rules()).toEqual(["deny /c", "deny /d", "deny /e"]);
+    expect(new PermissionStore(db).listAudit(2).map(({ event, scope, actor }) => [event, scope, actor]).sort()).toEqual([["revoked", "/a", "solum"], ["revoked", "/b", "solum"]]);
+    // A backup from before Solum had rules.
+    db.sqlite.exec("DROP TABLE permission_grants; DROP TABLE permission_audit");
+    const old = await createBackup(db, folder);
+    new PermissionStore(db).decide(ask("/g"), "deny");
+    await prepareRestore(db, folder, old.name); await restart();
+    expect(rules()).toEqual(["deny /g"]);
   });
 
   it("works in an empty workspace on another computer", async () => {
