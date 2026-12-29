@@ -7,7 +7,7 @@ import { ForestPanel } from './components/ForestPanel'
 import { initializeI18n } from './i18n'
 import { WorkspaceApi } from './workspace'
 
-const agent:ForestStatus['agent'] = {dir:'/made up/forest',id:'solum',name:'Solum',main:true,conversations:'all',keeper:'nobody',since:''}
+const agent:ForestStatus['agent'] = {dir:'/made up/forest',id:'solum',name:'Solum',main:true,conversations:'all',keeper:'nobody',real:'/made up/forest',record:'r',key:'k',began:0,after:0}
 const api = {forest:vi.fn(),previewForest:vi.fn(),setUpForest:vi.fn(),checkForest:vi.fn(),bringToForest:vi.fn(),leaveForest:vi.fn(),conversations:vi.fn(),updateConversation:vi.fn()}
 const refresh = vi.fn(async()=>{})
 const click = (name:string|RegExp,within_:{getByRole:typeof screen.getByRole}=screen) => act(async()=>{ fireEvent.click(within_.getByRole('button',{name})) })

@@ -1711,4 +1711,8 @@ export const ko = {
   "Yes": "예",
   "No": "아니요",
   "OK": "정상",
+  "Stale choice: something else was chosen meanwhile, so Solum does not use this folder. If a forest was set up there, it stays.": "그사이 다른 것을 선택해서 Solum은 이 폴더를 쓰지 않습니다. 거기에 포레스트를 만들었다면 그대로 남습니다.",
+  "This is not the forest any more in which you have set Solum up, or it was set up there in another way. Nothing goes there until you do that again: {folder}": "Solum을 설정한 포레스트가 아니거나, 그곳에서 설정이 바뀌었습니다. 다시 설정하기 전에는 아무것도 보내지 않습니다: {folder}",
+  "This has to be a folder, not a link: {folder}": "링크가 아닌 폴더여야 합니다: {folder}",
+  "No forest takes chats that you mark.": "표시한 채팅을 받는 포레스트가 없습니다.",
 } satisfies Record<MessageKey, string>

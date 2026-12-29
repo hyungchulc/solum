@@ -6,7 +6,7 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import {
   applyRestore, assertNoExchange, cancelRestore, CONNECTED_DIRS_KEY, createBackup, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, verifyBackup,
-  FOREST_CHOICES, ForestAgent, ForestError, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
+  FOREST_CHOICES, superseded, ForestAgent, ForestError, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   checkSignIn, Conversations,
   agentEndpoint, BRIDGE_PORT, bridgeCommand, detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
@@ -136,7 +136,7 @@ export async function createSolumContext(
       workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), channels, toolRuns: new Map(), forest, port, mcpEndpointUrl: endpointUrl(port), followSettings,
     };
     // What came in last may have been left when solumd stopped.
-    if (options.finishRestore) bringToForest(ctx);
+    if (options.finishRestore) { forest.start(); bringToForest(ctx); }
     return ctx;
   } catch (error) {
     db.close();
@@ -158,7 +158,7 @@ function settingsFollower(db: OneDb, hub: MemoryHub, capture: RepriseCaptureCont
       try {
         // Connecting creates missing folders, which would hide an unmounted drive behind an empty store.
         await requireDirectory(dir);
-        if (away || hub.getAdapter(kind).rootDir !== path.resolve(dir)) await hub.useFolder(kind, dir, { reader: forest.readerOf(dir) });
+        if (away || hub.getAdapter(kind).rootDir !== path.resolve(dir)) await hub.useFolder(kind, dir, { reader: () => forest.readerOf(dir) });
       } catch (error) {
         if (away === dir) continue;
         console.error(`The connected ${kind} folder cannot be used: ${(error as Error).message}`);
@@ -778,7 +778,7 @@ function forgetVectors({ vectors }: SolumContext, { memory }: SolumSettings) {
 
 async function changeSettings({ ctx, body }: RouteCall) {
   const active = validateSettingsPatch(body).memory?.activeSystem;
-  if (active) requireKind(ctx, active);
+  if (active) { requireKind(ctx, active); ctx.forest.begin(); }
   const settings = updateSettings(ctx.db, body);
   forgetVectors(ctx, settings);
   await ctx.followSettings();
@@ -786,6 +786,7 @@ async function changeSettings({ ctx, body }: RouteCall) {
 }
 
 async function restoreSettings({ ctx, body }: RouteCall) {
+  ctx.forest.begin();
   const settings = resetSettings(ctx.db, optEnum(body, "section", SETTINGS_SECTIONS));
   forgetVectors(ctx, settings);
   await ctx.followSettings();
@@ -891,6 +892,7 @@ async function switchMemory({ ctx, body }: RouteCall) {
   // The connection that the user has confirmed, if the sender names it.
   const instance = optString(body, "instance");
   if (instance && ctx.memoryHub.instance(kind) !== instance) throw refuse(409, "This memory was connected again meanwhile. Look at it once more, then switch.");
+  ctx.forest.begin();
   updateSettings(ctx.db, { memory: { activeSystem: kind } });
   await ctx.followSettings();
   return { active: kind, status: await ctx.memoryHub.getAdapter(kind).status() };
@@ -902,10 +904,16 @@ async function connectMemory({ ctx, body }: RouteCall) {
   await requireDirectory(dirPath);
   // Another folder is another forest. Solum has no place there, and the one before gets no more chats.
   if (kind === "memory-forest" && !ctx.forest.readerOf(dirPath)) ctx.forest.leave();
-  const status = await ctx.memoryHub.connectExisting(kind, dirPath, { reader: ctx.forest.readerOf(dirPath) });
-  ctx.db.setSetting(MEMORY_DIRS_KEY, { ...ctx.db.getSetting<Input>(MEMORY_DIRS_KEY), [kind]: dirPath });
-  updateSettings(ctx.db, { memory: { activeSystem: kind } });
-  return { active: kind, status };
+  return { active: kind, status: await useFolder(ctx, kind, dirPath, ctx.forest.begin()) };
+}
+
+/** Opening a folder takes time, and what the user has chosen last counts. */
+async function useFolder({ db, forest, memoryHub }: SolumContext, kind: MemorySystemKind, dir: string, newest: () => boolean) {
+  const status = await memoryHub.connectExisting(kind, dir, { reader: () => forest.readerOf(dir) }, newest);
+  if (!newest()) throw superseded();
+  db.setSetting(MEMORY_DIRS_KEY, { ...db.getSetting<Input>(MEMORY_DIRS_KEY), [kind]: dir });
+  updateSettings(db, { memory: { activeSystem: kind } });
+  return status;
 }
 
 /** The chat does not wait for it. What fails stands on the page of the forest and is tried again with the next chat. */
@@ -928,20 +936,19 @@ function forestAnswers(body: Input) {
 async function setUpForest({ ctx, body }: RouteCall) {
   const answers = forestAnswers(body), { forest } = ctx;
   authorizeUserAction(ctx, "settings_change", `make Solum an agent of the Memory Forest in ${answers.root}`);
-  const { dir, id } = await forest.apply(answers, reqString(body, "digest"));
-  await ctx.memoryHub.connectExisting("memory-forest", dir, { reader: id });
-  ctx.db.setSetting(MEMORY_DIRS_KEY, { ...ctx.db.getSetting<Input>(MEMORY_DIRS_KEY), "memory-forest": dir });
-  updateSettings(ctx.db, { memory: { activeSystem: "memory-forest" } });
+  const newest = forest.begin(), { dir } = await forest.apply(answers, reqString(body, "digest"), newest);
+  await useFolder(ctx, "memory-forest", dir, newest);
   bringToForest(ctx);
   return forestStatus(ctx);
 }
 
 /** Solum reads the forest from then on as one that it does not know, so only what everybody may see. */
-async function leaveForest({ ctx }: RouteCall) {
+function leaveForest({ ctx }: RouteCall) {
   const { dir } = found(ctx.forest.info() ?? null, "Forest");
   authorizeUserAction(ctx, "settings_change", `bring no more chats to the Memory Forest in ${dir}`);
   ctx.forest.leave();
-  if (!ctx.memoryHub.unavailableDir("memory-forest") && ctx.memoryHub.getAdapter("memory-forest").rootDir === path.resolve(dir)) await ctx.memoryHub.useFolder("memory-forest", dir);
+  // What the app shows was read as its agent.
+  if (!ctx.memoryHub.unavailableDir("memory-forest")) ctx.memoryHub.registerAdapter(ctx.memoryHub.getAdapter("memory-forest"));
   return forestStatus(ctx);
 }
 
@@ -1296,7 +1303,9 @@ const ROUTES: Route[] = [
     return { conversation: found(conversations.get(params[0]!), "Chat"), turns: conversations.turns(params[0]!) };
   }),
   route("PATCH", "/api/conversations/:id", ({ ctx, params, body }) => {
-    const conversation = found(new Conversations(ctx.db).update(params[0]!, { title: optString(body, "title"), pinned: optBoolean(body, "pinned"), forest: optBoolean(body, "forest") }), "Chat");
+    const forest = optBoolean(body, "forest");
+    if (forest && ctx.forest.info()?.conversations !== "asked") throw refuse(409, "No forest takes chats that you mark.");
+    const conversation = found(new Conversations(ctx.db).update(params[0]!, { title: optString(body, "title"), pinned: optBoolean(body, "pinned"), forest }), "Chat");
     if (conversation.forest) bringToForest(ctx);
     return { conversation };
   }),

@@ -1711,4 +1711,8 @@ export const ja = {
   "Yes": "はい",
   "No": "いいえ",
   "OK": "正常",
+  "Stale choice: something else was chosen meanwhile, so Solum does not use this folder. If a forest was set up there, it stays.": "その間に別のものが選ばれたため、Solum はこのフォルダを使いません。そこにフォレストを作った場合、それはそのまま残ります。",
+  "This is not the forest any more in which you have set Solum up, or it was set up there in another way. Nothing goes there until you do that again: {folder}": "Solum を設定したフォレストではなくなったか、そこで設定が変わりました。もう一度設定するまで何も送りません: {folder}",
+  "This has to be a folder, not a link: {folder}": "リンクではなくフォルダでなければなりません: {folder}",
+  "No forest takes chats that you mark.": "印を付けたチャットを受け取るフォレストがありません。",
 } satisfies Record<MessageKey, string>

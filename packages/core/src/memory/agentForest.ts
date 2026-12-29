@@ -13,14 +13,17 @@ export type ForestRunner = (args: string[], signal?: AbortSignal) => Promise<unk
 export interface AgentForestOptions {
   /**
    * The agent whose scope applies, as registered in the forest. Without one, the forest answers from its
-   * shared trees only, so nothing an agent keeps to itself is shown by accident.
+   * shared trees only, so nothing an agent keeps to itself is shown by accident. Asked for each time.
    */
-  reader?: string;
+  reader?: () => string | undefined;
   run?: ForestRunner;
 }
 
 /** The forest refused something or could not be asked. The message is for the user. */
 export class ForestError extends Error {}
+
+/** Of anything that took its time to use a folder. */
+export const superseded = () => told(Error, "Stale choice: something else was chosen meanwhile, so Solum does not use this folder. If a forest was set up there, it stays.");
 
 type Section = { kind?: string; status?: string; lines?: [number, number]; text?: string; why?: string[] };
 type Answer = { results: { path: string; sections: Section[] }[] };
@@ -84,17 +87,17 @@ function pageOf(path: string) {
 export class AgentForestAdapter implements MemoryAdapter {
   readonly kind = "memory-forest";
   readonly rootDir: string;
-  private readonly reader?: string;
+  private readonly reader: () => string | undefined;
   private readonly run: ForestRunner;
 
   constructor(rootDir: string, options: AgentForestOptions = {}) {
     this.rootDir = resolve(rootDir);
-    this.reader = options.reader;
+    this.reader = options.reader ?? (() => undefined);
     this.run = options.run ?? runForest;
   }
 
   private async ask(command: string[], value: string, flags: string[] = [], signal?: AbortSignal): Promise<Answer> {
-    const reader = this.reader === undefined ? [] : ["--as=" + this.reader];
+    const id = this.reader(), reader = id === undefined ? [] : ["--as=" + id];
     // Everything after "--" is text, so a query cannot pass options such as --root.
     const answer = await this.run([...command, "--json", "--root", this.rootDir, ...reader, ...flags, "--", value], signal);
     return answer as Answer;
@@ -103,9 +106,10 @@ export class AgentForestAdapter implements MemoryAdapter {
   /** Checks that the forest opens and knows the reader. */
   async init(): Promise<void> {
     const { agents } = (await this.run(["agents", "--json", "--root", this.rootDir])) as { agents: { id: string }[] };
-    if (this.reader !== undefined && !agents.some((agent) => agent.id === this.reader)) {
+    const reader = this.reader();
+    if (reader !== undefined && !agents.some((agent) => agent.id === reader)) {
       const known = agents.map((agent) => agent.id).join(", ") || "none";
-      throw new Error(`This forest has no agent "${this.reader}". Known agents: ${known}.`);
+      throw new Error(`This forest has no agent "${reader}". Known agents: ${known}.`);
     }
   }
 

@@ -1709,5 +1709,9 @@ export const en = {
   "Yes": "Yes",
   "No": "No",
   "OK": "OK",
+  "Stale choice: something else was chosen meanwhile, so Solum does not use this folder. If a forest was set up there, it stays.": "Stale choice: something else was chosen meanwhile, so Solum does not use this folder. If a forest was set up there, it stays.",
+  "This is not the forest any more in which you have set Solum up, or it was set up there in another way. Nothing goes there until you do that again: {folder}": "This is not the forest any more in which you have set Solum up, or it was set up there in another way. Nothing goes there until you do that again: {folder}",
+  "This has to be a folder, not a link: {folder}": "This has to be a folder, not a link: {folder}",
+  "No forest takes chats that you mark.": "No forest takes chats that you mark.",
 } as const
 export type MessageKey = keyof typeof en

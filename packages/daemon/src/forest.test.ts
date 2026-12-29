@@ -34,7 +34,7 @@ function installForest() {
     const root = of("root") ?? args[args.indexOf("--root") + 1], isNew = !fs.existsSync(root + "/forest.toml");
     const say = (value, code = 0) => { console.log(JSON.stringify(value)); process.exit(code); };
     if (args[0] === "setup") {
-      if (!args.includes("--dry-run")) { fs.mkdirSync(root, { recursive: true }); fs.writeFileSync(root + "/forest.toml", ""); }
+      if (!args.includes("--dry-run")) { fs.mkdirSync(root, { recursive: true }); fs.writeFileSync(root + "/forest.toml", ""); fs.mkdirSync(root + "/.forest/setup", { recursive: true }); fs.writeFileSync(root + "/.forest/setup/solum.json", String(process.hrtime.bigint())); }
       say({ next: "done", new: isNew, agent: { id: "solum", name: of("as") }, changed: isNew ? ["a new forest"] : [], todo: [] });
     }
     if (args[0] === "agents") say({ agents: [{ id: "solum" }] });
@@ -42,6 +42,7 @@ function installForest() {
       if (fs.existsSync(${JSON.stringify(join(dir, "busy"))})) say({ ok: false, error: { code: "lock_busy", message: "Another writer works." } }, 2);
       fs.appendFileSync(${JSON.stringify(join(dir, "lane"))}, fs.readFileSync(of("transcript"))); say({ ok: true, files: [{ read_to_end: true }] });
     }
+    if (args[0] === "index") while (fs.existsSync(${JSON.stringify(join(dir, "hold"))})) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
     if (args[0] === "doctor") say({ result: "passed", checks: [] }, 1);
     say({ ok: true, results: [] });`);
   chmodSync(join(dir, "forest"), 0o755);
@@ -102,4 +103,32 @@ it("brings nothing more after another folder was connected, also when the first 
   expect((await call("POST", "/api/memory/connect", { kind: "memory-forest", dirPath: join(dir, "own") })).status).toBe(200);
   await call("POST", "/api/memory/connect", { kind: "memory-forest", dirPath: answers().root });
   expect((await call("GET", "/api/forest")).data).toEqual({ version: "1.0.0b6" });
+});
+
+it("lets what the user wants last win over a setup that is on its way", async () => {
+  installForest(); mkdirSync(join(dir, "own"));
+  const setUp = async (more: object) => { const all = { ...answers(), ...more }, { preview } = (await call("POST", "/api/forest/preview", all)).data; return call("POST", "/api/forest/setup", { ...all, digest: preview.digest }); };
+  const newer = [
+    () => call("DELETE", "/api/forest"),
+    () => call("POST", "/api/memory/connect", { kind: "memory-forest", dirPath: join(dir, "own") }),
+    () => call("POST", "/api/memory/connect", { kind: "memory-forest", dirPath: answers().root }),
+  ];
+  for (const [index, choose] of newer.entries()) {
+    expect((await setUp({ conversations: "asked" })).status).toBe(200);
+    writeFileSync(join(dir, "hold"), ""); const builds = () => lines("log").filter(([command]) => command === "index").length, before = builds();
+    const late = setUp({ root: join(dir, `late ${index}`) });
+    await vi.waitFor(() => expect(builds()).toBeGreaterThan(before));
+    expect((await choose()).status).toBe(200);
+    rmSync(join(dir, "hold"));
+    expect(await late).toMatchObject({ status: 409, data: { text: { key: expect.stringContaining("something else was chosen meanwhile") } } });
+    const dirs = ctx.db.getSetting<Record<string, string>>("memory.connectedDirs");
+    expect([ctx.memoryHub.getAdapter("memory-forest").rootDir, ctx.forest.info()?.dir, dirs?.["memory-forest"]]).toEqual(
+      [index === 1 ? join(dir, "own") : answers().root, index === 2 ? answers().root : undefined, index === 1 ? join(dir, "own") : answers().root]);
+  }
+  // Marks are only for a forest that takes marked chats.
+  const { conversation } = (await call("POST", "/api/chat", { message: "Mark me", modelId: "solum-local" })).data;
+  const mark = () => call("PATCH", `/api/conversations/${conversation.id}`, { forest: true });
+  expect((await mark()).status).toBe(200);
+  await call("DELETE", "/api/forest");
+  expect((await mark()).status).toBe(409);
 });
