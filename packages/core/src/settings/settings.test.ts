@@ -83,6 +83,10 @@ describe("settings", () => {
       }
       expect(()=>updateSettings(db,{general:{assistantName:"new",assistantIcon:"https://fixture.invalid/icon.svg"}})).toThrow();
       expect(getSettings(other).general).toMatchObject({assistantName:"아리아",assistantIcon:"orbit"});
+      for (const icon of ["rabbit","cat","dog","panda","bird","turtle","snail","squirrel","fish","paw","flower","heart","cloud"] as const) {
+        expect(updateSettings(db,{general:{assistantIcon:icon}}).general.assistantIcon).toBe(icon);
+        expect(getSettings(other).general.assistantIcon).toBe(icon);
+      }
       db.setSetting("general.assistantName","unsafe\nvalue");db.setSetting("general.assistantIcon","constructor");
       expect(getSettings(other).general).toMatchObject({assistantName:"",assistantIcon:"solum"});
       expect(resetSettings(db,"general").general).toMatchObject({assistantName:"",assistantIcon:"solum"});

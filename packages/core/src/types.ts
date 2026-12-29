@@ -391,7 +391,7 @@ export interface RepriseImportState {
   errorText?: SolumText;
 }
 
-export type AssistantIcon = "solum" | "sparkles" | "orbit" | "leaf" | "star" | "bot" | "moon";
+export type AssistantIcon = "solum" | "sparkles" | "orbit" | "leaf" | "star" | "bot" | "moon" | "rabbit" | "cat" | "dog" | "panda" | "bird" | "turtle" | "snail" | "squirrel" | "fish" | "paw" | "flower" | "heart" | "cloud";
 export type ThemePreference = "light" | "dark" | "system";
 export type AccentPreset = "blue" | "purple" | "pink" | "orange" | "green" | "graphite";
 /** Custom values are canonical #RRGGBB after settings validation. */

@@ -934,14 +934,17 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 .source-row .assistant-avatar, .toolbar-heading .assistant-avatar { align-self: center; line-height: 0; }
 .source-row .assistant-avatar { margin-inline-end: 0; }
 .toolbar-heading h1 > span:last-child { min-width: 0; }
+.assistant-icon-picker { display:grid; grid-template-columns:repeat(auto-fill,minmax(36px,1fr)); gap:6px; max-inline-size:420px; }
+.assistant-icon-choice { min-inline-size:0; min-block-size:36px; padding:6px; display:flex; justify-content:center; align-items:center; }
 .assistant-icon-choice[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
 .assistant-icon-choice:focus-visible { outline: var(--focus-width) solid var(--focus-ring); }
+.assistant-icon-choice[aria-pressed="true"]:focus-visible { border-color:transparent; }
 .assistant-identity-fields { min-width: 0; }
 
 /* Keep identity choices compact in the dedicated setup frame. */
 .setup-identity { padding:12px; border:1px solid var(--separator); border-radius:12px; background:var(--bg-canvas); min-width:0; }
 .setup-identity .assistant-icon-picker { gap:6px; }
-.setup-identity .assistant-icon-choice { min-inline-size:36px; padding:6px; }
+.setup-identity .assistant-icon-choice { min-inline-size:0; padding:6px; }
 .setup-identity .assistant-identity-fields > label > input { margin-block-start:4px; }
 /* Reprise-style native display overlay: keep system menu bar/notch/Dock clearance
    while the borderless window itself covers the pointer's monitor. */

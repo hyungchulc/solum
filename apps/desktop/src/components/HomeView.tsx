@@ -58,11 +58,12 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
     ...(turn.imported&&!turn.message&&!turn.files.length?[]:[{text:turn.message,files:turn.files.map(f=>f.name),onDevice:turn.onDevice}]),
     ...(turn.imported&&!turn.reply&&!turn.context.length?[]:[{text:turn.reply,model:turn.modelUsed,context:turn.context,memoryContext:turn.memoryContext,recordContext:turn.recordContext,routing:turn.routing,rules:turn.rules,web:turn.web,tools:turn.tools}]),
   ])
-  const requestedModel=picked||defaultModel
+  const sharedPick=canonical.draft.modelId??''
+  const requestedModel=sharedPick||defaultModel
   const isLocal=(id:string)=>id==='auto'||id==='solum-local'||data.models.some(item=>item.id===id&&item.kind==='local')
   const model=onDevice&&!isLocal(requestedModel)?'auto':requestedModel
-  // Capture the visible selection for this turn; later model switches only affect the next Ask.
-  const modelForSend=model
+  // The inspector mirrors the shared selection, never owns it.
+  useEffect(()=>{if(canonical.ready)selectModel(model===requestedModel?sharedPick:model)},[canonical.ready,model,requestedModel,sharedPick,selectModel])
   const web=!onDevice&&data.settings?.privacy?.homeWebSearch!==false&&WEB_MODELS.includes(model)
   // Only already enabled tools and their exact current grant are offered. No new grants or Auto provider switching.
   const mine=useMyTools('chat',visible,true)
@@ -98,10 +99,16 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
     try {
       // Flush this draft through its exact revision before the sole canonical
       // Ask route claims it. Never construct a conversation or send on a read.
-      canonical.editDraft({value:text,onDevice})
-      const accepted=await canonical.flush()
+      canonical.editDraft({value:text,onDevice,...(model!==requestedModel&&{modelId:model})})
+      let accepted=await canonical.flush()
       if(!accepted||accepted.value.trim()!==message)return
-      const result=await api.askHome({message,modelId:accepted.onDevice&&!isLocal(modelForSend)?'auto':modelForSend,attachmentIds:accepted.attachmentIds,onDevice:accepted.onDevice,expectedRevision:accepted.revision,
+      // A server-accepted private draft may have become private in another
+      // window. Persist the local-only model before claiming the exact turn.
+      if(accepted.onDevice&&!isLocal(accepted.modelId??defaultModel)){
+        canonical.editDraft({modelId:'auto'});accepted=await canonical.flush()
+        if(!accepted||accepted.value.trim()!==message||accepted.modelId!=='auto')return
+      }
+      const result=await api.askHome({message,modelId:accepted.modelId,attachmentIds:accepted.attachmentIds,onDevice:accepted.onDevice,expectedRevision:accepted.revision,
         ...(web&&!accepted.onDevice?{web:model}:{}),...(tools&&!accepted.onDevice?{tools:model,toolsGrant:mine.grant}:{})})
       if(!result.waiting&&!result.queued&&(result.evaluatedDashboard||result.generatedDashboard)){
         setGenerated(result.evaluatedDashboard??undefined)
@@ -208,7 +215,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
               void uploads.add(Array.from(e.target.files??[]));e.target.value=''
             }}/>
             <button type="button" className="btn !px-2" disabled={busy||!!uploads.pending} title={t('Attach files or drop a folder')} aria-label={t('Attach files')} onClick={()=>fileInput.current?.click()}><Paperclip/></button>
-            <ModelPicker models={onDevice?data.models.filter(item=>isLocal(item.id)):data.models} label={t('Chat model')} picked={model!==requestedModel?model:picked} defaultModel={onDevice&&!isLocal(defaultModel)?'auto':defaultModel} disabled={!canonical.ready} onChange={selectModel}/>
+            <ModelPicker models={onDevice?data.models.filter(item=>isLocal(item.id)):data.models} label={t('Chat model')} picked={model!==requestedModel?model:sharedPick} defaultModel={onDevice&&!isLocal(defaultModel)?'auto':defaultModel} disabled={!canonical.ready} onChange={id=>canonical.editDraft({modelId:id||undefined})}/>
             <button className="send" disabled={locked||!draft.trim()} aria-label={t('Send message')}><ArrowUp/></button>
           </div>
         </form>

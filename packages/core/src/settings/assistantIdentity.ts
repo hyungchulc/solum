@@ -1,6 +1,6 @@
 import type { AssistantIcon } from "../types.js";
 
-export const ASSISTANT_ICONS = ["solum", "sparkles", "orbit", "leaf", "star", "bot", "moon"] as const satisfies readonly AssistantIcon[];
+export const ASSISTANT_ICONS = ["solum", "sparkles", "orbit", "leaf", "star", "bot", "moon", "rabbit", "cat", "dog", "panda", "bird", "turtle", "snail", "squirrel", "fish", "paw", "flower", "heart", "cloud"] as const satisfies readonly AssistantIcon[];
 export const DEFAULT_ASSISTANT_ICON: AssistantIcon = "solum";
 export const ASSISTANT_NAME_LIMIT = 40;
 
