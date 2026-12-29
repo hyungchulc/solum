@@ -35,6 +35,7 @@ import { CapturePictures } from "../timeline/pictureStorage.js";
 import { SchedulerEngine } from "../scheduler/scheduler.js";
 import { TaskAdmissions } from "../scheduler/taskAdmission.js";
 import { TaskRoutingStore } from "../db/taskRoutingStore.js";
+import { WorkspaceLayoutStore } from "../settings/layoutStore.js";
 import { Extensions } from "../extensions/extensions.js";
 import { Skills } from "../extensions/skills.js";
 import { SkillSources } from "../extensions/skillSources.js";
@@ -81,6 +82,7 @@ async function everything() {
   void new ConnectionGrants(db);
   void new CliPermissionStore(db);
   void new TaskRoutingStore(db);
+  void new WorkspaceLayoutStore(db);
   await new SchedulerEngine(db).init();
   new Notices(db, hub); new VectorIndex(db, async () => []); new NativeCaptureWriter(db, () => true); new CapturePictures(db);
   new AgentInbox(db); new Devices(db); new AppPlugins(db); new AnswerFeedbackStore(db); new LimitLog(db); new FolderSync(db); new TaskAdmissions(db); new Calendars(db, () => DEFAULT_EXCLUSION_RULES); Team.setUp(db, hub);

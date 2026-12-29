@@ -60,6 +60,8 @@ export const NOT_SYNCED: ReadonlySet<string> = new Set([
   "forest_read_grants", "forest_read_prompts",
   // CLI permission presets, Bypass consents and the Bypass audit log: a choice and a yes count only on the device where they were given (#525).
   "cli_permission_presets", "cli_bypass_consents", "cli_bypass_audit",
+  // The sidebar and landing dashboard layouts are this computer's view (#518, #519), like settings and dashboards.
+  "workspace_layouts",
   // Connector states: a sign-in and a granted scope count only on the device where the user gave them (#521).
   "connector_accounts", "connector_services",
   // Connection broker grants: a yes to an agent counts only where and while it was given (#521).
