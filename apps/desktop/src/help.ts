@@ -14,7 +14,7 @@ const basics = {
   data: { title: 'What leaves this computer', text: [
     'Solum keeps your records, chats, memory and recordings on this computer. It has no server of its own.',
     'When you ask Claude or Codex, it gets your message, your rules, and the notes and records that fit. With “Only on this computer”, no model elsewhere is asked.',
-    'These send something too, once you use or connect them: looking it up on the web, tools of MCP servers, iMessage and Telegram, other agents that read Solum over MCP, and speech recognition that this computer cannot do itself.',
+    'These send something too, once you use them: looking it up on the web, tools of MCP servers, keeping a Memory Forest, iMessage and Telegram, agents that read Solum over MCP, and speech recognition that this computer cannot do itself.',
     '“What leaves your computer” in Usage lists each request that went to a model or a tool, and what was in it.',
     'Solum sends no reports about problems. You make one yourself, read it, and save or copy it.',
   ] },
@@ -26,7 +26,7 @@ const views = {
   'One DB': 'Tasks, events, notes, projects and captures are records in one place. Look at them as a table, a board, a gallery, a calendar or a dashboard, and save a view with its filters. Deleted records go to the trash, and a record can go back to an earlier version.',
   Memory: 'Memory is a set of Markdown pages that models get when they fit a question. Read and edit the pages here, follow their links, and approve or reject the pages that are proposed. Further down, you can connect another folder, add a plugin or change the memory in use.',
   Meetings: 'Record a meeting from the microphone. The sound stays on this computer. Solum does not write the transcript itself yet, so paste one or choose a file. Then you can rename speakers, play the sound from a line and ask for a summary.',
-  Scheduler: 'Jobs run by themselves at their time, while the background program of Solum runs. Switch a job off, change its schedule or run it now, and see how the last runs went. When a job fails, the bell at the top says so. The nightly job shows its steps and what each of them does, and you can put them in another order.',
+  Scheduler: 'Jobs run by themselves at their time, while the background program of Solum runs. Switch a job off, change its schedule or run it now, and see how the last runs went. When a job fails, the bell at the top says so. The nightly job shows its steps and what each of them does, and you can put them in another order. There you can also let Claude or Codex keep your Memory Forest.',
   Rules: 'Rules are standing instructions that a model gets with every message. Write them for every model, for one model or for a kind of message. Every save is kept, so you can go back. “What a model gets” shows the exact text.',
   Connections: 'See which models are installed. Let Solum answer in one chat of iMessage or Telegram. Add MCP servers, and switch on the tools that a model may use in the chat. Other agents reach Solum at the MCP address that is shown here. A Reprise library is imported here too.',
   Usage: 'The requests, the tokens and the cost that providers report, by model and day. Some models report no numbers, so the real spend can be higher. The budget and the limits are in Settings, Models. “What leaves your computer” lists each request that went to a model or a tool, and what was in it.',

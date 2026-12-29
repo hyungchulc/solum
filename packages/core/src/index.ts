@@ -41,6 +41,8 @@ export * from "./memory/vectors.js";
 export * from "./memory/llmWiki.js";
 export * from "./memory/agentForest.js";
 export * from "./memory/forestAgent.js";
+export { ForestPasses, type PageChange, type PassOffer, type PassSettings } from "./memory/forestPasses.js";
+export type { ForestPass } from "./memory/forestTools.js";
 export * from "./memory/memoryHub.js";
 export { isDay } from "./memory/newest.js";
 export * from "./scheduler/scheduler.js";

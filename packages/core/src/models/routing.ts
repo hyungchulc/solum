@@ -93,7 +93,7 @@ function refusal(db: OneDb, id: string, task: ModelTask, onDevice: boolean, mode
 }
 
 /** Sends the request to the model of this attempt. It is written down right before that, and nothing goes to a model in another way. */
-export type Send = (request: ModelRequest, options?: CallOptions) => Promise<ModelAnswer>;
+export type Send = (request: ModelRequest, options?: CallOptions & { /** With its entry in the log, right before it goes out. */ began?: (entry: string) => void }) => Promise<ModelAnswer>;
 
 export interface RoutedCall {
   /** For the log of what was sent. */
@@ -133,6 +133,7 @@ export async function runRouted(
         const { system, prompt, web } = request;
         entry = log.begin({ usedFor, name: modelId, place, task, reason, parts: about, web, text: { system, prompt } });
         sent.set(entry, undefined);
+        options.began?.(entry);
       } }).catch((error: unknown) => {
         if (error instanceof ModelError && error.unsent) unsent.add(entry);
         throw error;
@@ -162,7 +163,7 @@ export async function runRouted(
       return reply.modelUsed === LOCAL_MODEL ? reply : { ...reply, ...rules };
     } catch (error) {
       if (error instanceof ModelError) {
-        record({ status: error.kind === "limit" || error.kind === "stopped" ? error.kind : "error", error: error.message, ...rules });
+        record({ status: error.kind === "limit" || error.kind === "stopped" ? error.kind : "error", error: error.message, ...rules, ...(error.usage && { ...error.usage, usageSource: "measured" }) });
       } else for (const entry of sent.keys()) log.end(entry, "error");
       throw error;
     }

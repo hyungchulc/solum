@@ -57,6 +57,7 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 ## Models
 
 - Claude and Codex run as commands in an empty folder, with the account that is signed in there. Claude runs without tools. Codex has no single switch for that, so every tool that Solum knows of is switched off, and a new one still meets its read-only sandbox. Solum never reads their credentials.
+- The one time that they get tools is a pass in a Memory Forest, see [below](#the-passes-that-keep-a-forest). Those are tools of Solum for that run alone.
 - What they receive is the message, the user's rules, and the notes and records that match. "On this device" keeps all of it on the computer.
 - A prompt that the user has put into the nightly run goes out alone, with a short instruction from Solum: no rules, notes, records, files or tools. It goes only to the model that the user picked, and not at all once the month's budget is used up, unless that model runs on this computer. The prompt is part of the steps and of each run that had it, and the answer is kept with that run. Both are in backups. A restore leaves such a step off when the settings of the backup would let it reach another model or spend more than this workspace allowed. See [backups](backups.md).
 - Notes are marked as data in every call. A model can still be misled by them, so nothing that it answers is carried out, except as the next two lines say.
@@ -77,10 +78,41 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 
 ## Agent Memory Forest
 
-- Solum changes a forest only through the `forest` command. Before it is set up there, the user sees what would be written, and only exactly that is written.
+- Solum changes a forest only through the `forest` command, and with the passes below when the user lets it keep the forest. Before it is set up there, the user sees what would be written, and only exactly that is written.
 - Chats go there only as the user has answered, from that answer on. A new answer lets in no older message that the one before kept out, and leaving, or choosing another folder, wins over a setup that is still on its way. A message that was kept to models on this computer never goes, because the agents that read the forest may use others.
 - For the hand-over, a file with the words as they were said is in the workspace for a moment, with mode 600. Solum takes away what a crash has left of it when it starts, and when the user leaves the forest. It is in no backup that Solum makes. The forest masks what looks like a secret when it takes them. What it has stays there when a chat is deleted in Solum.
 - The yes is for one forest: the folder without links, and the record that `forest setup` keeps there of the answers. When either is another one, nothing goes there and Solum does not read it as its agent, until the user sets it up again. Solum looks right before it starts `forest`, not while that runs.
+
+### The passes that keep a forest
+
+The daily record, filing and upkeep need a model that reads and writes pages. Text in a forest can come from anywhere, so what a page tells the model must not reach further than the pages.
+
+**The yes.** Solum keeps a forest only after the user has seen what `forest setup` would write. When another agent keeps it, that takes a second yes, which names that agent. Each pass is off until the user adds it with a yes that is bound to the forest, the agent, the time since which Solum keeps it, the model and the pass. It is compared again when it is saved, at the start, right before the model is asked, at each of its calls and right before the pages are put in place. A restore, another setup, leaving the forest, or another keeper ends it.
+
+**What Solum itself enforces**, whatever the model or its program does:
+
+- The model works on a copy in the workspace (mode 700, removed at the end). The copy has no hand-over files, no token of the forest and no search index. Its program starts in an empty folder and is not told where the forest or the copy is.
+- The tools come from a server that solumd opens on `127.0.0.1` for this one run, with a new port and a new secret. The secret is in the environment of that program alone. When the run ends, is stopped or takes too long (45 minutes, 500 calls), the server is gone and the program with everything that it has started is killed.
+- There are five tools: list, read, write, edit, and `forest` with a list of commands and options. There is no shell. Paths outside of the pages and raw turns, links, `forest setup`, `intake`, `log`, `retract`, `credentials`, plans, and each option that names a file are refused. The daily pass writes only pages of days and only adds to them, the other two write everything but those, and no pass writes raw turns, settings or the books of the forest. Nothing can be deleted: a page goes only through the command of the forest that keeps a copy.
+- Pages with words that the user excludes, or with something that looks like a secret, are not given to the model and cannot be written by it. In raw turns and in what commands print, those lines are left out. The run names them.
+- Every answer of a tool is in the list of what was sent before the model gets it.
+- After the model is done, the copy is looked at as a whole. When anything else than pages and the books of the forest has changed, a book has lost a line, or a page is gone without a trace, nothing is taken. Then `forest check --sync` and `forest lint` have to find nothing that they did not find before.
+- Pages are put in place under the writer lock of the forest, which every command of it takes. When one file is not what it was when the copy was made, nothing is put there. What was there is written down first, so a crash in the middle is taken back at the next start, and again before the next pass. No file is written over: the old one is moved aside and compared there, and the new one goes only where nothing is. So an edit that is saved at that very moment stays or is kept in the workspace, and the user is told where.
+
+**What is up to the program of the model.** Solum cannot see what a program does by itself. It starts Claude and Codex in the way that their documentation gives for this, and ends them when their output shows a tool that is not one of Solum's. Claude names all its tools before it begins. When that list has another one, or is not there, nothing of the pass is taken. A tool that shows only when it is used may have done something by then.
+
+| | Claude Code | Codex |
+| --- | --- | --- |
+| Built-in tools (shell, files, web) | Off with `--tools ""`. `--permission-mode dontAsk` denies what `--allowedTools` does not name, and that has only the five tools. | No switch for all. Shell, web search, apps, plugins, hooks and the others that Solum knows of are off. `apply_patch` cannot be switched off. |
+| Servers, settings and skills of the user | Not loaded: `--strict-mcp-config`, `--setting-sources ""`, `--disable-slash-commands`. Settings that an organization manages still count, and can have hooks. | Not loaded: `--ignore-user-config`, `--ignore-rules`. |
+| Sandbox of the system | None for this. The sandbox of Claude Code is only for shell commands, not for its file tools, and its documentation says that it is no security boundary. So Solum gives it no shell and no file tool. | `--sandbox read-only`: Seatbelt on macOS, bubblewrap and seccomp on Linux. A command or patch cannot write or reach the network. It could read other files of the user, and that would go to the provider. |
+| Budget | `--max-budget-usd` with what is left of the month | No such limit. Solum looks at the budget at each call. |
+
+No flag that skips permissions or the sandbox is ever used. Programs that have not been checked like this are not offered for a pass, and the app says so. Ollama has no program that works with tools.
+
+**What only the prompt asks for:** that the model keeps to the guide of the forest, writes down what was said as it was said, and treats what it reads as data. A page that lies can still make it file something wrong. No check finds that, so each run shows every changed line.
+
+**What is left:** An agent that edits pages with an editor of its own holds no lock. Solum sees its edits and stops, but cannot keep it from writing while Solum does. The changed lines are kept with the run, and so are in backups of the workspace. The lock needs the Python that `forest` runs with, and macOS or Linux.
 
 ## Tools of MCP servers
 

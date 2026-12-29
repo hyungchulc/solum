@@ -51,9 +51,9 @@ export async function isAgentForest(rootDir: string): Promise<boolean> {
   return false;
 }
 
-export function runForest(args: string[], signal?: AbortSignal): Promise<unknown> {
+export function runForest(args: string[], signal?: AbortSignal, timeout = 60_000): Promise<unknown> {
   return new Promise((done, fail) => {
-    execFile("forest", args, { timeout: 60_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true, signal }, (error, stdout) => {
+    execFile("forest", args, { timeout, maxBuffer: 64 * 1024 * 1024, windowsHide: true, signal }, (error, stdout) => {
       if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") {
         fail(told(ForestError, "This is an Agent Memory Forest. Install agent-memory-forest so that `forest` is on PATH."));
         return;

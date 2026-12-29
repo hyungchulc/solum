@@ -14,6 +14,19 @@ export interface ModelRequest {
   effort?: "low" | "medium" | "high";
   /** Lets the model search the web and use nothing else. What it searches for can hold any part of the request, so nothing private may be in it. */
   web?: boolean;
+  /** Lets the model use the tools of one server that Solum runs for this request alone, and nothing else. Not together with `web`. */
+  tools?: ToolServer;
+}
+
+export interface ToolServer {
+  name: string;
+  /** On this computer. */
+  url: string;
+  /** Only the program that is started for this request knows it. */
+  token: string;
+  names: string[];
+  /** Where the program can hold itself to that. */
+  maxUsd?: number;
 }
 
 export interface ModelAnswer {
@@ -28,6 +41,8 @@ export interface ModelAnswer {
 export class ModelError extends Error {
   /** It is certain that nobody got the request: the program never started, or nobody took the connection. */
   unsent?: true;
+  /** What it cost all the same, where the provider has said so. */
+  usage?: ModelAnswer["usage"];
 
   constructor(message: string, readonly kind: "failed" | "limit" | "timeout" | "stopped" = "failed") {
     super(message);
@@ -53,11 +68,17 @@ interface CliProvider {
    * it did something that is not known to be harmless. That comes too late to prevent it, which is up to `args`.
    */
   web: { args(args: string[]): string[]; words(event: Json): (string | typeof OTHER_TOOL)[] };
+  /**
+   * What is different with a tool server. `stray` names whatever an event says that it has, or did, beside the tools of that server.
+   * `args` has to prevent it. When it is seen, the program is ended and nothing that came of it counts. `lists` is the event that
+   * names everything it has, for a program that has one. Without it, nothing counts either.
+   */
+  tools: { args(args: string[], server: ToolServer): string[]; files?(server: ToolServer): Record<string, string>; env?: Record<string, string>; lists?(event: Json): boolean; stray(event: Json, server: ToolServer): string | undefined };
   /** Throws a ModelError when the output reports a failure. Returns null when it holds no answer. */
   parse(stdout: string): ModelAnswer | null;
 }
 
-const SYSTEM_FILE = "instructions.txt";
+const SYSTEM_FILE = "instructions.txt", SERVER_FILE = "tools.json", TOKEN = "SOLUM_TOOLS_TOKEN";
 const OTHER_TOOL = Symbol();
 
 type Json = Record<string, any>;
@@ -72,6 +93,9 @@ function parseJson(text: string): Json | null {
 }
 
 const eventsOf = (stdout: string) => stdout.split("\n").flatMap((line) => parseJson(line) ?? []);
+
+/** Its tools as Claude names them. */
+const claudeNames = ({ name, names }: ToolServer) => names.map((tool) => `mcp__${name}__${tool}`);
 
 const count = (value: unknown) => (typeof value === "number" && value > 0 ? value : 0);
 
@@ -98,25 +122,41 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
         ["text", "thinking", "redacted_thinking", "tool_result"].includes(part?.type) ? []
           : part?.type === "tool_use" && part.name === "WebSearch" ? [String(part.input?.query ?? "")] : [OTHER_TOOL])),
     },
+    // Its built-in tools stay off, so it has no shell, no file and no web. It denies whatever nobody has allowed in advance.
+    tools: {
+      args: (args, server) => [
+        ...args.map((arg, index) => (args[index - 1] === "--output-format" ? "stream-json" : arg)),
+        "--verbose", "--mcp-config", SERVER_FILE, "--allowedTools", claudeNames(server).join(","),
+        ...(server.maxUsd === undefined ? [] : ["--max-budget-usd", server.maxUsd.toFixed(2)]),
+      ],
+      files: ({ name, url }) => ({ [SERVER_FILE]: JSON.stringify({ mcpServers: { [name]: { type: "http", url, headers: { Authorization: `Bearer \${${TOKEN}}` } } } }) }),
+      // Each of these could add a tool of its own. Without the search for tools, ours are there from the start.
+      env: { ENABLE_TOOL_SEARCH: "false", ENABLE_CLAUDEAI_MCP_SERVERS: "false", CLAUDE_CODE_DISABLE_ARTIFACT: "1", CLAUDE_CODE_EXPERIMENTAL_CODE_MODE: "0", CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" },
+      lists: ({ type, subtype, tools }) => type === "system" && subtype === "init" && Array.isArray(tools),
+      stray({ type, subtype, tools, message }, server) {
+        // A name that our server does not have is refused there. The other one lets a model end a conversation, and does nothing else.
+        const isOurs = (name: string) => name.startsWith(`mcp__${server.name}__`) || name === "EndConversation";
+        const used = type === "system" && subtype === "init" ? (Array.isArray(tools) ? tools : [])
+          : type === "assistant" && Array.isArray(message?.content) ? message.content.filter((part: Json) => /tool_use$/.test(part?.type)).map((part: Json) => part.name) : [];
+        return used.map(String).find((name: string) => !isOurs(name));
+      },
+    },
     // The default keeps retrying for minutes, also when the sign-in is wrong.
     env: { CLAUDE_CODE_MAX_RETRIES: "2" },
     parse(stdout) {
       const result = parseJson(stdout) ?? eventsOf(stdout).findLast(({ type }) => type === "result");
-      if (typeof result?.result !== "string") return null;
-      // Failures such as a missing sign-in or a rate limit arrive as the result text.
-      if (result.is_error) throw new ModelError(result.result);
-      const usage = result.usage;
-      return {
-        text: result.result,
-        ...(usage && {
-          usage: {
-            inputTokens: count(usage.input_tokens) + count(usage.cache_creation_input_tokens) + count(usage.cache_read_input_tokens),
-            cachedInputTokens: count(usage.cache_read_input_tokens),
-            outputTokens: count(usage.output_tokens),
-            ...(typeof result.total_cost_usd === "number" && { costUsd: result.total_cost_usd }),
-          },
-        }),
+      const counted = result?.usage;
+      const usage = counted && {
+        inputTokens: count(counted.input_tokens) + count(counted.cache_creation_input_tokens) + count(counted.cache_read_input_tokens),
+        cachedInputTokens: count(counted.cache_read_input_tokens),
+        outputTokens: count(counted.output_tokens),
+        ...(typeof result.total_cost_usd === "number" && { costUsd: result.total_cost_usd }),
       };
+      // Failures such as a missing sign-in or a rate limit arrive as the result text, and one of its own limits as a kind alone.
+      const failure = result?.subtype === "error_max_budget_usd" ? told(ModelError, "It stopped, because what is left of this month's budget is used up.")
+        : result?.is_error ? new ModelError(String(result.result ?? result.subtype)) : undefined;
+      if (failure) throw Object.assign(failure, usage && { usage });
+      return typeof result?.result === "string" ? { text: result.result, ...(usage && { usage }) } : null;
     },
   },
   codex: {
@@ -136,6 +176,20 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
       args: (args) => args.map((arg) => (arg === 'web_search="disabled"' ? 'web_search="live"' : arg)),
       words: ({ type, item }) => (!String(type).startsWith("item.") || ["agent_message", "reasoning", "todo_list", "error"].includes(item?.type) ? []
         : item?.type !== "web_search" ? [OTHER_TOOL] : type === "item.completed" ? [String(item.query ?? "")] : []),
+    },
+    // The same as always: no shell, and a sandbox of the system that lets nothing write or reach the network. Our server is outside of it.
+    tools: {
+      args: (args, { name, url, names }) => args.toSpliced(-1, 0, ...[
+        `mcp_servers.${name}.url=${JSON.stringify(url)}`, `mcp_servers.${name}.bearer_token_env_var="${TOKEN}"`, `mcp_servers.${name}.required=true`,
+        `mcp_servers.${name}.enabled_tools=${JSON.stringify(names)}`, `mcp_servers.${name}.tool_timeout_sec=600`,
+        // Without that, it refuses every tool that changes something, because nobody is there to ask.
+        `mcp_servers.${name}.default_tools_approval_mode="approve"`,
+        "skills.include_instructions=false", "features.goals=false", "features.memories=false",
+      ].flatMap((setting) => ["-c", setting])),
+      stray({ type, item }, { name }) {
+        if (!String(type).startsWith("item.") || ["agent_message", "reasoning", "todo_list", "error"].includes(item?.type)) return undefined;
+        return item?.type === "mcp_tool_call" && item.server === name ? undefined : [item?.type, item?.server, item?.tool].filter(Boolean).join(" ");
+      },
     },
     parse(stdout) {
       const events = eventsOf(stdout);
@@ -164,7 +218,7 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
 /** Commands Solum can find but not run yet. */
 const UNSUPPORTED = { grok: "Grok", agy: "Gemini", "cursor-agent": "Cursor" };
 
-async function findExecutable(command: string): Promise<string | undefined> {
+export async function findExecutable(command: string): Promise<string | undefined> {
   const extensions = process.platform === "win32"
     ? (process.env.PATHEXT ?? ".EXE;.CMD;.BAT").split(";") : [""];
   for (const dir of (process.env.PATH ?? "").split(delimiter).filter(Boolean)) {
@@ -188,23 +242,49 @@ export interface CallOptions {
   check?: () => void;
 }
 
+/** A program goes to this computer directly, also when it goes elsewhere through a proxy. */
+const LOOPBACK = "127.0.0.1";
+const direct = (env: NodeJS.ProcessEnv) => Object.fromEntries(["NO_PROXY", "no_proxy"].map((name) => [name, [env[name] ?? env.NO_PROXY ?? env.no_proxy, LOOPBACK].filter(Boolean).join(",")]));
+
 async function runCli(id: string, provider: CliProvider, request: ModelRequest, signal: AbortSignal, check: () => void): Promise<ModelAnswer> {
+  const { tools } = request;
   const path = await findExecutable(id);
   if (!path) throw told(ModelError, "The {command} command was not found on PATH.", { command: id });
   const cwd = await mkdtemp(join(tmpdir(), "solum-model-"));
   try {
     if (provider.systemFile) await writeFile(join(cwd, SYSTEM_FILE), request.system);
+    for (const [name, text] of Object.entries(tools ? provider.tools.files?.(tools) ?? {} : {})) await writeFile(join(cwd, name), text, { mode: 0o600 });
     check();
     const { code, stdout, stderr } = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
       // After "exec" or "-p", because the last argument of Codex stands for its input.
-      const base = request.web ? provider.web.args(provider.args) : provider.args;
+      const base = tools ? provider.tools.args(provider.args, tools) : request.web ? provider.web.args(provider.args) : provider.args;
       const args = request.effort ? base.toSpliced(1, 0, ...provider.effort(request.effort)) : base;
       const child = spawn(path, args, {
-        cwd, signal, stdio: "pipe", windowsHide: true, env: { ...provider.env, ...process.env },
+        cwd, signal, stdio: "pipe", windowsHide: true, env: { ...provider.env, ...process.env, ...(tools && { ...provider.tools.env, ...direct(process.env), [TOKEN]: tools.token }) },
+        // Some of these commands only start another program, which would go on when the command alone is ended.
+        ...(tools && { signal: undefined, detached: process.platform !== "win32" }),
       });
-      let stdout = "";
+      const endAll = () => {
+        try { if (process.platform === "win32") child.kill("SIGKILL"); else process.kill(-child.pid!, "SIGKILL"); } catch { /* Nobody is left. */ }
+      };
+      const cut = () => { endAll(); reject(signal.reason); };
+      if (tools && child.pid !== undefined) {
+        signal.addEventListener("abort", cut, { once: true });
+        child.on("close", () => signal.removeEventListener("abort", cut));
+        child.on("exit", endAll);
+        if (signal.aborted) cut();
+      }
+      let stdout = "", seen = 0;
       let stderr = "";
-      child.stdout.setEncoding("utf8").on("data", (chunk: string) => { stdout += chunk; });
+      child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+        stdout += chunk;
+        if (!tools) return;
+        const end = stdout.lastIndexOf("\n") + 1, stray = eventsOf(stdout.slice(seen, end)).map((event) => provider.tools.stray(event, tools)).find(Boolean);
+        seen = end;
+        if (!stray) return;
+        endAll();
+        reject(told(ModelError, "It has another tool than those of Solum ({tool}), so it was stopped and nothing of its work was kept.", { tool: stray.slice(0, 80) }));
+      });
       child.stderr.setEncoding("utf8").on("data", (chunk: string) => { stderr = (stderr + chunk).slice(-2000); });
       child.on("error", (error) => reject(child.pid === undefined ? Object.assign(error, { unsent: true }) : error));
       child.on("close", (code) => resolve({ code, stdout, stderr }));
@@ -214,6 +294,8 @@ async function runCli(id: string, provider: CliProvider, request: ModelRequest, 
     });
     const answer = provider.parse(stdout);
     if (code === 0 && answer?.text.trim()) {
+      const lists = tools && provider.tools.lists;
+      if (lists && !eventsOf(stdout).some(lists)) throw told(ModelError, "It did not say which tools it has, so nothing of its work was kept. An older version may not be able to.");
       if (!request.web) return answer;
       const used = eventsOf(stdout).flatMap(provider.web.words);
       if (used.includes(OTHER_TOOL)) throw told(ModelError, "It used something else than a search of the web, so its answer was thrown away.");
@@ -273,6 +355,9 @@ export const canAsk = (modelId: string) =>
 /** Whether a model can search the web here. The same list is in the app, where it says who can be chosen. */
 export const canSearchWeb = (modelId: string) => Object.hasOwn(CLI_PROVIDERS, modelId);
 
+/** Whether a model can work with a tool server of Solum: its program can be kept to that server and nothing else. */
+export const canUseTools = (modelId: string) => Object.hasOwn(CLI_PROVIDERS, modelId);
+
 /** Asks one model once. It never falls back to another, because each one sends the user's text somewhere else. */
 export async function askModel(
   modelId: string,
@@ -282,6 +367,7 @@ export async function askModel(
   const cli = Object.hasOwn(CLI_PROVIDERS, modelId) ? CLI_PROVIDERS[modelId]! : undefined;
   if (!cli && !modelId.startsWith(OLLAMA_PREFIX)) throw told(ModelError, "Solum cannot run the model \"{model}\".", { model: modelId });
   if (request.web && !cli) throw cannotSearch();
+  if (request.tools && !cli) throw new TypeError("This model cannot use tools here.");
   const name = cli?.name ?? "Ollama";
   const timeout = AbortSignal.timeout(timeoutMs);
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
@@ -299,7 +385,8 @@ export async function askModel(
     if (timeout.aborted) throw told(ModelError, "{name} did not answer within {seconds} seconds.", { name, seconds: Math.round(timeoutMs / 1000) }, "timeout");
     if (signal?.aborted) throw told(ModelError, "{name} was stopped.", { name }, "stopped");
     if (error instanceof ModelError) {
-      throw told(ModelError, "{name}: {reason}", { name, reason: reasonOf(error) }, LIMIT_REPORT.test(error.message) ? "limit" : "failed");
+      const failure = told(ModelError, "{name}: {reason}", { name, reason: reasonOf(error) }, LIMIT_REPORT.test(error.message) ? "limit" : "failed");
+      throw error.usage ? Object.assign(failure, { usage: error.usage }) : failure;
     }
     const failure = cli ? told(ModelError, "{name} could not start: {reason}", { name, reason: (error as Error).message }) : told(ModelError, "Ollama is not running. Open it and try again.");
     if (wasUnsent(error)) failure.unsent = true;

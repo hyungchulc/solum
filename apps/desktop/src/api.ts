@@ -29,7 +29,8 @@ import type { MemoryPageOutline } from '../../../packages/core/src/memory/links'
 import type { MemoryBacklink, ResolvedMemoryLink } from '../../../packages/core/src/memory/pages'
 import type { McpGrants, McpServerInfo, McpToolMode, NewMcpServer } from '../../../packages/core/src/adapters/mcpServers'
 import type { SentEntry, SentFilter } from '../../../packages/core/src/models/sentLog'
-import type { ForestAgent, ForestAgentInfo, ForestAnswers, ForestPreview } from '../../../packages/core/src/memory/forestAgent'
+import type { ForestAgent, ForestAgentInfo, ForestAnswers, ForestPreview, KeeperPreview } from '../../../packages/core/src/memory/forestAgent'
+import type { PageChange, PassOffer, PassSettings } from '../../../packages/core/src/memory/forestPasses'
 import type { ToolCall, ToolStep } from '../../../packages/core/src/models/chatTools'
 import type { Conversation, ConversationTurn } from '../../../packages/core/src/db/conversations'
 import type { ChannelLogin } from '../../../packages/core/src/adapters/channelRuntime'
@@ -50,15 +51,15 @@ import type { SolumText } from '../../../packages/core/src/texts'
 
 export type * from '../../../packages/core/src/types'
 export type { Conversation, ConversationTurn, McpServerInfo, NewMcpServer, SentEntry, SentFilter, ToolCall, ToolStep }
-export type { ForestAnswers, ForestPreview }
+export type { ForestAnswers, ForestPreview, KeeperPreview, PageChange, PassOffer, PassSettings }
 export type { PipelineStep, PromptSettings, RunDetail, StepInfo, StepRun, StepState }
 /** The steps of a job, and what there is to know about each kind. */
 export interface PipelineReply {pipeline:PipelineView; catalog:StepInfo[]}
 /** solumd gives a new one its id. */
 export type NewStep = Omit<PipelineStep,'id'>&{id?:string}
 export type ForestReport = Awaited<ReturnType<ForestAgent['doctor']>>
-/** `version` is null while the forest program is not installed. */
-export interface ForestStatus {version:string|null; agent?:ForestAgentInfo; waiting?:number; problem?:{error:string; text?:SolumText}}
+/** `version` is null while the forest program is not installed. `unfinished` is the forest in which a pass was cut off whose pages could not go back yet. */
+export interface ForestStatus {version:string|null; agent?:ForestAgentInfo; waiting?:number; keeper?:PassOffer['keeper']; unfinished?:string; problem?:{error:string; text?:SolumText}}
 export type { ChannelChat, ChannelLogin, CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
 export type { BackupSummary, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus }
 export type { RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
@@ -381,6 +382,11 @@ export const api = {
   forest:() => request<ForestStatus>('forest','GET',undefined,undefined,ASKED),
   previewForest:(answers:ForestAnswers) => request<{preview:ForestPreview}>('forest/preview','POST',answers,undefined,ASKED),
   setUpForest:(answers:ForestAnswers,digest:string) => request<ForestStatus>('forest/setup','POST',{...answers,digest},undefined,ASKED),
+  /** What a yes to a pass in the forest would be to, and which models can do one. */
+  forestPasses:() => request<{offer:PassOffer}>('forest/passes'),
+  previewKeeper:() => request<{preview:KeeperPreview}>('forest/keeper/preview','POST',{},undefined,ASKED),
+  /** `takeOver` is the ID of the agent that keeps it now, as a yes to exactly that. */
+  keepForest:(digest:string,takeOver?:string) => request<ForestStatus>('forest/keeper','POST',{digest,takeOver},undefined,ASKED),
   checkForest:(phrase:boolean) => request<{report:ForestReport}>('forest/doctor','POST',{phrase},undefined,ASKED),
   bringToForest:() => request<{brought:number}>('forest/bring','POST',{},undefined,ASKED),
   leaveForest:() => request<ForestStatus>('forest','DELETE',undefined,undefined,ASKED),

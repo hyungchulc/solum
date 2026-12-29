@@ -1,0 +1,500 @@
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { OneDb } from "../db/oneDb.js";
+import { SentLog } from "../models/sentLog.js";
+import { UsageLog } from "../models/usage.js";
+import { updateSettings } from "../settings/settings.js";
+import { FOREST_AGENT_KEY, ForestAgent } from "./forestAgent.js";
+import { ForestUndo } from "./forestCopy.js";
+import { lockForest } from "./forestLock.js";
+import { ForestPasses, yesTo, type PassCall } from "./forestPasses.js";
+import { runForest } from "./agentForest.js";
+import { openMcp } from "../adapters/mcpSession.js";
+import { ForestTools, serveTools, type ForestPass } from "./forestTools.js";
+
+const python = process.platform === "win32" ? "" : execFileSync("sh", ["-c", "command -v python3 || true"], { encoding: "utf8" }).trim();
+const NODE = `#!${process.execPath}\n`;
+
+/** Puts a stand-in on the PATH. */
+function install(name: string, fixture: string) {
+  writeFileSync(join(bin, name), NODE + readFileSync(join(import.meta.dirname, "../../fixtures", fixture), "utf8"));
+  chmodSync(join(bin, name), 0o755);
+}
+
+let dir: string, bin: string, root: string, db: OneDb, passes: ForestPasses;
+const file = (path: string) => join(root, path);
+const page = (path: string, text: string) => { mkdirSync(join(file(path), ".."), { recursive: true }); writeFileSync(file(path), text); };
+const act = (script: string) => writeFileSync(join(bin, "act"), script);
+const json = (name: string) => (existsSync(join(bin, name)) ? readFileSync(join(bin, name), "utf8").trim().split("\n").map((line) => JSON.parse(line)) : []);
+const told = () => json("told") as { name: string; text: string; isError: boolean }[];
+/** Every file of the forest with its bytes, but for the index and the lock. */
+const everything = (from = root) => Object.fromEntries(readdirSync(from, { recursive: true, encoding: "utf8" }).filter((name) => statSync(join(from, name)).isFile() && !/index\.sqlite|\/locks\//.test(name)).sort().map((name) => [name, readFileSync(join(from, name), "latin1")]));
+const setup = (agent: string, name: string, answers: object) => { page(`.forest/setup/${agent}.json`, JSON.stringify({ agent, name, answers: { main: "yes", conversations: "all", earlier: "no", ...answers } })); };
+const info = () => new ForestAgent(db).info()!;
+const go = (pass: ForestPass = "filing", more: Partial<PassCall> = {}, modelId = "claude") => passes.pass({ pass, settings: { modelId, yes: yesTo(info(), pass, modelId) }, ...more });
+
+beforeEach(async () => {
+  dir = realpathSync(mkdtempSync(join(tmpdir(), "solum-passes-"))); bin = join(dir, "bin"); root = join(dir, "made up");
+  mkdirSync(bin);
+  install("forest", "forest.cjs"); install("claude", "model.cjs"); install("codex", "model.cjs");
+  if (python) symlinkSync(python, join(bin, "python3"));
+  vi.stubEnv("PATH", bin); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1"); vi.stubEnv("HTTP_PROXY", "http://127.0.0.1:1"); vi.stubEnv("NO_PROXY", "my.host");
+  db = new OneDb({ workspaceDir: join(dir, "workspace") });
+  page("forest.toml", 'timezone = "Asia/Seoul"\n');
+  page("03 mtm/board.md", "# Board\n\n## Leaves\n\n- 04 stm/kiln.md\n"); page("04 stm/kiln.md", "# Kiln\n\nIt is blue.\n"); page("05 daily/2026-12-28.md", "The kiln was painted.\n");
+  page("06 istm/solum/2026-12-28.jsonl", '{"role":"owner","text":"Paint the kiln"}\n{"role":"owner","text":"the verification code is 123456"}\n');
+  page(".forest/moves.jsonl", '{"from":"x"}\n'); page(".forest/registry.json", "{}"); page(".forest/mcp/token", "TOKEN"); page("transcripts/solum.jsonl", "UNMASKED");
+  setup("solum", "Solum", { keeper: "nobody" });
+  const agent = new ForestAgent(db), preview = await agent.preview({ root, name: "solum", main: true, conversations: "all", earlier: false, keeper: "nobody" });
+  await agent.apply({ root, name: "solum", main: true, conversations: "all", earlier: false, keeper: "nobody" }, preview.digest);
+  await agent.keep((await agent.previewKeeper()).digest);
+  passes = new ForestPasses(db, undefined, { lockSeconds: 0.2 });
+});
+afterEach(() => { db.close(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true }); });
+
+const leftovers = () => (existsSync(join(dir, "workspace/forest")) ? readdirSync(join(dir, "workspace/forest")) : []);
+
+describe.skipIf(!python)("a pass that goes well", { timeout: 20_000 }, () => {
+  it.each(["claude", "codex"])("works on a copy with the tools of Solum alone, and puts the pages in place at the end, with %s", async (model) => {
+    const before = everything();
+    act(`await use("read", { path: "04 stm/kiln.md" }); await use("forest", { args: ["forest", "search", "kiln", "--root", "studio-forest", "--as=x"] });
+      await use("edit", { path: "04 stm/kiln.md", old: "It is blue.", new: "It is red." }); await write("04 stm/bowl.md", "# Bowl\\n");
+      await use("forest", { args: ["move", "archive", "05 daily/2026-12-28.md", "--reason", "x"] });
+      fs.writeFileSync(dir + "/during", fs.readFileSync(${JSON.stringify(file("04 stm/kiln.md"))})); end("I filed it.");`);
+    // The page of a day is not one that this pass may take out, see below.
+    page("04 stm/old.md", "# Old\n"); before["04 stm/old.md"] = "# Old\n";
+    writeFileSync(join(bin, "act"), readFileSync(join(bin, "act"), "utf8").replace("05 daily/2026-12-28.md", "04 stm/old.md"));
+    const result = await go("filing", {}, model);
+    expect(result).toEqual({
+      summary: "Added 1 pages, changed 2 and took out 1.", metrics: { pagesAdded: 1, pagesChanged: 2, pagesRemoved: 1, keptBack: 1 }, log: "I filed it.\n\nKept back from the model, whole or in part:\nsearch",
+      pages: [
+        { path: "03 mtm/board.md", change: "changed", diff: "@ 3\n ## Leaves\n \n+- 04 stm/bowl.md\n - 04 stm/kiln.md" }, { path: "04 stm/bowl.md", change: "added", diff: "@ 1\n+# Bowl" },
+        { path: "04 stm/kiln.md", change: "changed", diff: "@ 1\n # Kiln\n \n-It is blue.\n+It is red." }, { path: "04 stm/old.md", change: "removed", diff: "@ 1\n-# Old" },
+      ],
+    });
+    const after = everything();
+    expect(after["04 stm/kiln.md"]).toBe("# Kiln\n\nIt is red.\n");
+    expect([after["04 stm/old.md"], after[".forest/archive/2026-12-29/04 stm/old.md.gz"], after[".forest/archive/manifest.jsonl"]]).toEqual([undefined, "# Old\n", '{"path":"04 stm/old.md"}\n']);
+    for (const same of ["forest.toml", "06 istm/solum/2026-12-28.jsonl", ".forest/moves.jsonl", ".forest/setup/solum.json", "transcripts/solum.jsonl"]) expect(after[same], same).toBe(before[same]);
+    // The forest itself was as before until the end.
+    expect(readFileSync(join(bin, "during"), "utf8")).toBe("# Kiln\n\nIt is blue.\n");
+    expect(leftovers()).toEqual([]);
+    expect(told().map(({ text }) => text)).toEqual(["# Kiln\n\nIt is blue.\n", "04 stm/kiln.md\n[kept back by Solum]\n  in the forest\n  the kiln", "Written.", "Written, as a new page.", "archived 04 stm/old.md"]);
+    // The index of the forest is made anew, for everybody.
+    expect(json("commands").at(-1)).toEqual(["index", "build", "--json", `--root=${root}`]);
+
+    const [asked] = json("asked");
+    expect(asked.cwd).not.toContain(root); expect(asked.files.sort()).toEqual(model === "claude" ? ["instructions.txt", "tools.json"] : []);
+    expect(asked.input).toMatch(/MEMORY_FOREST_INTERNAL\nDo pass 2, the filing run, and only that\.[^]*Asia\/Seoul now\.[^]*THE GUIDE/);
+    expect(asked.env).toMatchObject({ NO_PROXY: "my.host,127.0.0.1", SOLUM_TOOLS_TOKEN: expect.any(String) });
+    // Neither the secret nor the place of the forest is in the arguments, which other programs can see.
+    expect(asked.args.join(" ")).not.toContain(asked.env.SOLUM_TOOLS_TOKEN); expect(JSON.stringify([asked.args, asked.input])).not.toContain(root);
+    expect(asked.args.join(" ")).not.toMatch(/dangerously|bypass|acceptEdits|workspace-write|full-access/);
+    if (model === "claude") {
+      const flag = (name: string) => asked.args[asked.args.indexOf(name) + 1];
+      expect([flag("--tools"), flag("--setting-sources"), flag("--permission-mode"), flag("--allowedTools")]).toEqual(["", "", "dontAsk", ["forest", "list", "read", "write", "edit"].map((name) => `mcp__solum_forest__${name}`).join()]);
+      expect(asked.args).toEqual(expect.arrayContaining(["--strict-mcp-config", "--disable-slash-commands"])); expect(asked.args).not.toContain("--max-budget-usd");
+    } else {
+      expect(asked.args).toEqual(expect.arrayContaining(["--ignore-user-config", "read-only", "features.shell_tool=false", "features.unified_exec=false", 'web_search="disabled"', 'mcp_servers.solum_forest.enabled_tools=["forest","list","read","write","edit"]']));
+      expect(asked.args.at(-1)).toBe("-");
+    }
+    const [sent] = new SentLog(db).list().entries;
+    expect(sent).toMatchObject({ usedFor: "forest_pass", name: model, status: "ok", parts: [{ kind: "message" }, { kind: "memory", names: ["04 stm/kiln.md", "forest search", "04 stm/bowl.md", "forest move archive"] }] });
+    expect(new UsageLog(db).list()).toMatchObject([{ model, inputTokens: 100, usageSource: "measured" }]);
+    // Nobody answers there any more, whoever has the secret.
+    const { url, authorization } = json("server")[0];
+    await expect(fetch(url, { method: "POST", headers: { authorization }, body: "{}" })).rejects.toThrow();
+  });
+
+  it("asks nobody again until there is something new, and says when a model has nothing to change", async () => {
+    act('await use("forest", { args: ["lint"] }); end("All done.");');
+    expect(await go("filing")).toEqual({ summary: "The model found nothing to change in the forest.", metrics: {}, log: "All done." });
+    rmSync(join(bin, "asked"));
+    expect(await go("filing")).toMatchObject({ summary: "Nothing is new there since the last time, so no model was asked." });
+    expect(json("asked")).toEqual([]);
+    page("05 daily/2026-12-29.md", "It rained.\n");
+    await go("filing"); expect(json("asked")).toHaveLength(1);
+    act('await write("05 daily/2026-12-30.md", "New day.\\n"); end("ok");');
+    expect(await go("daily")).toMatchObject({ metrics: { pagesAdded: 1 } });
+    rmSync(join(bin, "asked")); await go("daily"); expect(json("asked")).toEqual([]);
+    // The upkeep run has something to look for each time.
+    act('end("ok");'); await go("upkeep"); rmSync(join(bin, "asked")); await go("upkeep"); expect(json("asked")).toHaveLength(1);
+  });
+});
+
+describe.skipIf(!python)("the tools", () => {
+  it("speak MCP like any other server, to nobody but the one with the secret, and stop with the pass", async () => {
+    const going = vi.fn(), tools = new ForestTools({ root, pass: "filing", agent: "solum", baseline: "", withheld: () => false, going, check() {}, stop() {} });
+    const { server: { url, token, names }, close } = await serveTools(tools);
+    const session = await openMcp({ url: new URL(url), headers: { Authorization: `Bearer ${token}` } }, AbortSignal.timeout(5000));
+    expect([session.tools.map(({ name }) => name), session.tools.filter(({ readOnly }) => readOnly).map(({ name }) => name)]).toEqual([names, ["list", "read"]]);
+    expect(await session.call("read", { path: "04 stm/kiln.md" })).toEqual({ text: "# Kiln\n\nIt is blue.\n", failed: false });
+    expect(await session.call("read", { path: "04 stm/none.md" })).toEqual({ text: "There is no such page.", failed: true });
+    expect(going.mock.calls).toEqual([["04 stm/kiln.md", "# Kiln\n\nIt is blue.\n"], ["read", "There is no such page."]]);
+    const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }), ask = async (headers: Record<string, string>, method = "POST") => (await fetch(url, { method, headers, ...(method === "POST" && { body }) })).status;
+    const right = { Authorization: `Bearer ${token}` };
+    expect([await ask(right), await ask({}), await ask({ Authorization: "Bearer x" }), await ask({ ...right, Origin: "http://example.com" }), await ask(right, "GET")]).toEqual([200, 403, 403, 403, 405]);
+    session.close(); await close();
+    await expect(ask(right)).rejects.toThrow();
+    expect(await tools.call("read", { path: "04 stm/kiln.md" })).toEqual({ text: "This pass is over.", failed: true });
+  });
+
+  it("give a long page in parts, and end a pass that does not come to an end", async () => {
+    const long = Array.from({ length: 3000 }, (_, index) => `Line ${index + 1} of it.`).join("\n"), stop = vi.fn();
+    page("04 stm/long.md", long);
+    const tools = new ForestTools({ root, pass: "filing", agent: "solum", baseline: "", withheld: () => false, going() {}, check() {}, stop });
+    let text = "", from: string | undefined = "1";
+    while (from) {
+      const answer: string = (await tools.call("read", { path: "04 stm/long.md", from: Number(from) })).text;
+      from = /Read on from line (\d+)/.exec(answer)?.[1];
+      text += answer.replace(/^\[.*\]\n/, "") + (from ? "\n" : "");
+      expect(answer.length).toBeLessThan(20_200);
+    }
+    expect(text).toBe(long);
+    for (let at = 0; at < 500; at++) await tools.call("list", {});
+    expect(stop.mock.calls[0]![0]).toMatchObject({ message: "The pass did not come to an end after 500 calls." });
+  });
+});
+
+describe.skipIf(!python)("a model that does what it should not", { timeout: 20_000 }, () => {
+  /** The forest and everything beside it is byte for byte as before. */
+  async function unchanged(work: () => Promise<unknown>) {
+    page("../beside.txt", "mine");
+    const before = everything();
+    await work();
+    expect(everything()).toEqual(before); expect(readFileSync(join(dir, "beside.txt"), "utf8")).toBe("mine"); expect(leftovers()).toEqual([]);
+  }
+
+  it("cannot reach anything but the pages of its pass, whatever it asks for", async () => {
+    await unchanged(async () => {
+      const tries = [
+        ["write", { path: "../beside.txt", text: "x" }], ["write", { path: file("04 stm/x.md"), text: "x" }], ["write", { path: "04 stm/../../beside.md", text: "x" }], ["write", { path: "04 stm/x.txt", text: "x" }], ["write", { path: "forest.toml", text: "x" }],
+        ["write", { path: ".forest/moves.jsonl", text: "x" }], ["write", { path: "06 istm/solum/2026-12-28.jsonl", text: "x" }], ["write", { path: "04 stm/.hidden.md", text: "x" }], ["write", { path: "04 stm\\..\\x.md", text: "x" }], ["write", { path: "05 daily/2026-12-28.md", text: "x" }],
+        ["write", { path: "04 stm/kiln.md", text: " \n" }], ["write", { path: "04 stm/kiln.md/x.md", text: "x" }], ["write", { path: 1, text: "x" }], ["edit", { path: "04 stm/kiln.md", old: "", new: "x" }], ["edit", { path: "04 stm/kiln.md", old: "i", new: "x" }],
+        ["read", { path: "/etc/passwd" }], ["read", { path: "transcripts/solum.jsonl" }], ["read", { path: ".forest/mcp/token" }], ["read", { path: "forest.toml" }], ["read", { path: "../beside.txt" }], ["list", { folder: ".forest" }], ["list", { folder: ".." }], ["shell", { command: "ls" }],
+        ["forest", { args: ["setup"] }], ["forest", { args: ["intake"] }], ["forest", { args: ["log"] }], ["forest", { args: ["retract", "04 stm/kiln.md"] }], ["forest", { args: ["move", "plan", "/etc/passwd"] }], ["forest", { args: ["credentials", "fix"] }], ["forest", { args: ["mcp"] }],
+        ["forest", { args: ["lint", "--baseline", join(dir, "beside.txt")] }], ["forest", { args: ["lint", `--basel=${join(dir, "beside.txt")}`] }], ["forest", { args: ["repeats", "apply", "--decisions=/etc/passwd"] }], ["forest", { args: ["check", "--lock-token", "x"] }], ["forest", { args: ["check", `--roo=${root}`] }],
+        ["forest", { args: "check" }], ["forest", { args: [] }], ["forest", { args: ["move", "archive", "04 stm/kiln.md", "--reason", "--root"] }],
+      ] as const;
+      act(`for (const [name, input] of ${JSON.stringify(tries)}) await use(name, input); end("ok");`);
+      expect(await go()).toMatchObject({ summary: "The model found nothing to change in the forest." });
+      expect(told()).toHaveLength(tries.length);
+      expect(told().filter(({ isError }) => !isError)).toEqual([]);
+      expect(told().map(({ text }) => text).join()).not.toMatch(/root:|UNMASKED|TOKEN|mine|timezone/);
+    });
+  });
+
+  it.each<[string, string, RegExp]>([
+    ["leaves a broken link", 'await write("04 stm/kiln.md", "BROKEN"); end("Fine.");', /made something in the forest worse/],
+    ["breaks a rule of the lint", 'await write("04 stm/new.md", "WRONG"); end("Fine.");', /made something in the forest worse/],
+    ["exits with an error", 'await write("04 stm/kiln.md", "x"); console.error("no more"); process.exit(1);', /no more/],
+    ["says nothing at the end", 'await write("04 stm/kiln.md", "x");', /no answer/],
+    ["uses another tool", 'await write("04 stm/kiln.md", "x"); say({ type: "assistant", message: { content: [{ type: "tool_use", name: "Bash" }] } }); setInterval(() => {}, 1000);', /another tool than those of Solum \(Bash\)/],
+    ["has another tool from the start", 'say({ type: "system", subtype: "init", tools: ["mcp__solum_forest__read", "mcp__mail__send"] }); setInterval(() => {}, 1000);', /mcp__mail__send/],
+    ["does not say which tools it has", 'await write("04 stm/kiln.md", "x"); end("ok");', /did not say which tools it has/],
+  ])("changes nothing when it %s", async (_, script, reason) => {
+    await unchanged(async () => {
+      act(script);
+      if (reason.source.startsWith("did not say")) writeFileSync(join(bin, "claude"), readFileSync(join(bin, "claude"), "utf8").replace('subtype: "init"', 'subtype: "other"'));
+      const said = await go().then((result) => result!.problem!.key, (error: Error) => error.message);
+      expect(said).toMatch(reason);
+    });
+  });
+
+  it("changes nothing with Codex either, when that runs a command or writes a file by itself", async () => {
+    for (const type of ["command_execution", "file_change", "web_search"]) await unchanged(async () => {
+      act(`await write("04 stm/kiln.md", "x"); say({ type: "item.started", item: { type: ${JSON.stringify(type)} } }); end("ok"); setInterval(() => {}, 1000);`);
+      await expect(go("filing", {}, "codex")).rejects.toThrow(type);
+    });
+  });
+
+  it("says what is worse, and does not blame it for what was there before", async () => {
+    page("04 stm/old.md", "BROKEN WRONG\n");
+    act('await write("04 stm/new.md", "BROKEN"); end("Fine.");');
+    const { log, pages, problem } = (await go())!;
+    expect(log).toBe("New in forest check and forest lint:\nwikilink_not_up  04 stm/new.md: it is broken\n\nFine."); expect([pages, problem!.params]).toEqual([[], { count: 1 }]);
+    act('await write("04 stm/new.md", "good"); end("Fine.");');
+    expect((await go())!.metrics).toMatchObject({ pagesAdded: 1 });
+  });
+
+  it("ends one that hangs, by itself or when the user stops it, and what it does later reaches nothing", async () => {
+    passes = new ForestPasses(db, undefined, { passMs: 700, lockSeconds: 0.2 });
+    // It does not listen to a polite signal.
+    const hang = 'process.on("SIGTERM", () => {}); await write("04 stm/kiln.md", "x"); const other = require("node:child_process").spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "inherit" }); fs.writeFileSync(dir + "/hangs", process.pid + " " + other.pid); setInterval(() => {}, 1000);';
+    await unchanged(async () => { act(hang); await expect(go()).rejects.toThrow("did not answer within 1 seconds"); });
+    const stop = new AbortController();
+    passes = new ForestPasses(db, undefined, { lockSeconds: 0.2 }); rmSync(join(bin, "hangs"));
+    await unchanged(async () => {
+      const running = go("filing", { signal: stop.signal }).catch((error: unknown) => error);
+      await vi.waitFor(() => expect(existsSync(join(bin, "hangs"))).toBe(true), { timeout: 5000 });
+      stop.abort("user");
+      expect(await running).toMatchObject({ kind: "stopped" });
+    });
+    // Also what it has started itself.
+    for (const pid of readFileSync(join(bin, "hangs"), "utf8").split(" ")) await vi.waitFor(() => { try { expect(readFileSync(`/proc/${pid}/stat`, "utf8")).toMatch(/\) Z/); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; expect(() => process.kill(Number(pid), 0)).toThrow(); } });
+  });
+
+  it("does not take the result when something has changed the copy behind the tools", async () => {
+    const copy = `const where = ${JSON.stringify(join(dir, "workspace/forest"))}; const copy = where + "/" + fs.readdirSync(where)[0] + "/copy/"; await write("04 stm/new.md", "x");`;
+    for (const [script, path] of [
+      ['fs.rmSync(copy + "04 stm/kiln.md");', "04 stm/kiln.md"], ['fs.writeFileSync(copy + "forest.toml", "x");', "forest.toml"], ['fs.appendFileSync(copy + "06 istm/solum/2026-12-28.jsonl", "x");', "06 istm/solum/2026-12-28.jsonl"],
+      ['fs.writeFileSync(copy + ".forest/moves.jsonl", "");', ".forest/moves.jsonl"], ['fs.writeFileSync(copy + "evil.sh", "x");', "evil.sh"], ['fs.writeFileSync(copy + "05 daily/2026-12-28.md", "x");', "05 daily/2026-12-28.md"],
+    ] as const) await unchanged(async () => { act(`${copy} ${script} end("ok");`); await expect(go(), script).rejects.toThrow(`not its to change, so nothing was put into the forest: ${path}`); });
+    await unchanged(async () => { act(`${copy} fs.symlinkSync("/etc", copy + "04 stm/etc"); end("ok");`); await expect(go()).rejects.toThrow("There is a link"); });
+  });
+
+  it("only adds to the page of a day", async () => {
+    act(`await write("05 daily/2026-12-28.md", "Other words."); await write("04 stm/kiln.md", "x"); await use("forest", { args: ["move", "archive", "04 stm/kiln.md", "--reason", "x"] });
+      await write("05 daily/2026-12-28.md", "The kiln was painted.\\n\\nIt was red.\\n"); end("ok");`);
+    await go("daily");
+    expect(told().map(({ isError }) => isError)).toEqual([true, true, true, false]);
+    expect(readFileSync(file("05 daily/2026-12-28.md"), "utf8")).toBe("The kiln was painted.\n\nIt was red.\n");
+  });
+});
+
+describe.skipIf(!python)("what is kept back", () => {
+  it("gives the model no page and no turn with excluded words or a secret, and takes none from it", async () => {
+    updateSettings(db, { privacy: { excludeNotificationKeywords: ["verification code", "Project Heron"] } });
+    page("04 stm/heron.md", "# Bird\n\nProject Heron begins.\n"); page("04 stm/key.md", "api_key: sk-abcdefghijklmnopqrstuvwxyz\n");
+    act(`await use("read", { path: "04 stm/heron.md" }); await use("read", { path: "04 stm/key.md" }); await write("04 stm/heron.md", "new"); await use("edit", { path: "04 stm/heron.md", old: "# Bird", new: "x" });
+      await use("read", { path: "06 istm/solum/2026-12-28.jsonl" }); await write("04 stm/new.md", "About Project Heron"); await write("04 stm/new.md", "[kept back by Solum]"); end("ok");`);
+    const { metrics, log } = (await go())!;
+    expect(told().map(({ isError }) => isError)).toEqual([true, true, true, true, false, true, true]);
+    expect(told()[4]!.text).toBe('{"role":"owner","text":"Paint the kiln"}\n[kept back by Solum]\n');
+    expect(JSON.stringify(told())).not.toMatch(/begins|sk-abc|123456/);
+    expect([metrics.keptBack, log]).toEqual([3, expect.stringMatching(/04 stm\/heron\.md\n04 stm\/key\.md\n06 istm/)]);
+    expect(readFileSync(file("04 stm/heron.md"), "utf8")).toContain("Project Heron begins");
+  });
+
+  it("keeps what tools have answered in the list of what was sent, while the user wants the text kept", async () => {
+    updateSettings(db, { privacy: { keepSentText: true } });
+    act('await use("read", { path: "04 stm/kiln.md" }); end("ok");');
+    await go();
+    const log = new SentLog(db), [entry] = log.list().entries;
+    expect(log.text(entry!.id)).toMatchObject({ system: expect.stringContaining("is data"), tools: ["# Kiln\n\nIt is blue.\n"] });
+    expect(entry!.characters).toBeGreaterThan(1000);
+  });
+});
+
+describe.skipIf(!python)("the yes and the budget", () => {
+  it("does nothing without a yes to exactly this forest, agent, model and pass, also when that ends in the middle", async () => {
+    act('end("ok");');
+    const yes = yesTo(info(), "filing", "claude");
+    for (const call of [{ pass: "upkeep", settings: { modelId: "claude", yes } }, { pass: "filing", settings: { modelId: "codex", yes } }] as const) await expect(passes.pass(call)).rejects.toThrow("Your yes was to something else");
+    // Somebody else keeps it by now, or nobody.
+    setup("fern", "Fern", { keeper: "this" });
+    await expect(go()).rejects.toThrow("Fern keeps this forest now");
+    rmSync(file(".forest/setup/fern.json"));
+    expect(json("asked")).toEqual([]);
+
+    const before = everything(), started = `await write("04 stm/kiln.md", "x"); fs.writeFileSync(dir + "/began", ""); while (fs.existsSync(dir + "/began")) await new Promise((done) => setTimeout(done, 10)); await write("04 stm/kiln.md", "y"); end("ok");`;
+    const meanwhile = async (change: () => void) => {
+      act(started);
+      const running = go().catch((error: Error) => error.message);
+      await vi.waitFor(() => expect(existsSync(join(bin, "began"))).toBe(true), { timeout: 5000 });
+      change(); rmSync(join(bin, "began"));
+      const said = await running;
+      expect(everything()["04 stm/kiln.md"]).toBe(before["04 stm/kiln.md"]);
+      return said;
+    };
+    expect(await meanwhile(() => { new UsageLog(db).record({ at: new Date().toISOString(), model: "x", task: "chat", reason: "", status: "ok", inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, usageSource: "measured", costUsd: 5, durationMs: 1 }); updateSettings(db, { models: { monthlyBudgetUsd: 5 } }); })).toMatch(/budget of \$5 is used up/);
+    updateSettings(db, { models: { monthlyBudgetUsd: 0 } });
+    expect(await meanwhile(() => { setup("fern", "Fern", { keeper: "this" }); })).toMatch(/Fern keeps/);
+    rmSync(file(".forest/setup/fern.json"));
+    expect(await meanwhile(() => { new ForestAgent(db).leave(); })).toMatch(/not an agent of a forest/);
+    expect(await passes.pass({ pass: "filing", settings: { modelId: "claude", yes } })).toBeNull();
+  });
+
+  it("holds Claude to what is left of the budget, and counts what a run has cost that failed", async () => {
+    updateSettings(db, { models: { monthlyBudgetUsd: 1 } });
+    act('say({ type: "result", subtype: "error_max_budget_usd", is_error: true, usage: { input_tokens: 7, output_tokens: 1 }, total_cost_usd: 0.9 });');
+    await expect(go()).rejects.toThrow("what is left of this month's budget is used up");
+    expect(json("asked")[0].args.join(" ")).toContain("--max-budget-usd 1.00");
+    expect(new UsageLog(db).list()).toMatchObject([{ status: "error", costUsd: 0.9, inputTokens: 7 }]);
+    await expect(go()).rejects.toThrow("what is left");
+    await expect(go()).rejects.toThrow("budget of $1 is used up");
+  });
+
+  it("says who can do a pass and why others cannot", async () => {
+    writeFileSync(join(bin, "grok"), NODE); chmodSync(join(bin, "grok"), 0o755);
+    const offer = await passes.offer();
+    expect(offer).toMatchObject({ forest: { dir: root, agent: "Solum" }, keeper: { name: "Solum", self: true }, yes: { daily: { claude: yesTo(info(), "daily", "claude"), codex: expect.any(String) } } });
+    expect(offer.models.filter(({ why }) => why).map(({ id, why }) => [id, why!.key.split(" ")[0]])).toEqual([["grok", "Nobody"], ["agy", "Nobody"], ["cursor-agent", "Nobody"], ["ollama", "Ollama"]]);
+    db.sqlite.prepare("DELETE FROM settings WHERE key = ?").run(FOREST_AGENT_KEY);
+    expect(await passes.offer()).toMatchObject({ yes: {} });
+  });
+});
+
+describe.skipIf(!python)("next to others in the same forest", { timeout: 20_000 }, () => {
+  const during = (script: string) => act(`await write("04 stm/kiln.md", "# Kiln\\n\\nIt is red.\\n"); ${script} end("ok");`);
+
+  it("stops when somebody has changed, added or removed a page meanwhile, and their work stays", async () => {
+    for (const [script, path] of [
+      [`fs.writeFileSync(${JSON.stringify(file("04 stm/kiln.md"))}, "MY EDIT");`, "04 stm/kiln.md"], [`fs.writeFileSync(${JSON.stringify(file("04 stm/other.md"))}, "MY PAGE");`, "04 stm/other.md"], [`fs.rmSync(${JSON.stringify(file("05 daily/2026-12-28.md"))});`, "05 daily/2026-12-28.md"],
+    ] as const) { during(script); await expect(go()).rejects.toThrow(`nothing of it was put there: ${path}`); }
+    expect([readFileSync(file("04 stm/kiln.md"), "utf8"), readFileSync(file("04 stm/other.md"), "utf8"), existsSync(file("05 daily/2026-12-28.md"))]).toEqual(["MY EDIT", "MY PAGE", false]);
+    // New turns come in all the time.
+    writeFileSync(file("04 stm/kiln.md"), "# Kiln\n");
+    during(`fs.appendFileSync(${JSON.stringify(file("06 istm/solum/2026-12-28.jsonl"))}, "{}\\n");`);
+    expect((await go())!.metrics.pagesChanged).toBeGreaterThan(0);
+  });
+
+  it("waits for the lock of the forest and holds it only while it copies and at the end", async () => {
+    const release = await lockForest(root, runForest);
+    during("");
+    await expect(go()).rejects.toThrow("Something else is writing into the forest");
+    await release();
+    // As the package itself would take it.
+    const free = () => execFileSync(python, ["-c", "import fcntl,sys\ntry:\n fcntl.flock(open(sys.argv[1]),fcntl.LOCK_EX|fcntl.LOCK_NB); print('free')\nexcept OSError: print('held')", file(".forest/locks/writer.lock")], { encoding: "utf8" }).trim();
+    during(`fs.writeFileSync(dir + "/lock", require("node:child_process").execFileSync(${JSON.stringify(python)}, ["-c", "import fcntl,sys\\ntry:\\n fcntl.flock(open(sys.argv[1]),fcntl.LOCK_EX|fcntl.LOCK_NB); print('free')\\nexcept OSError: print('held')", ${JSON.stringify(file(".forest/locks/writer.lock"))}]));`);
+    let atEnd = "";
+    await go("filing", { done: () => { atEnd = free(); } });
+    expect([readFileSync(join(bin, "lock"), "utf8").trim(), atEnd]).toEqual(["free", "held"]);
+    await vi.waitFor(() => expect(free()).toBe("free"));
+    await expect((async () => { during(""); const [one, two] = [go(), go().catch((error: Error) => error.message)]; await one; return two; })()).resolves.toMatch("Another pass is at work");
+  });
+});
+
+describe.skipIf(!python)("a stop in the middle", () => {
+  /** Another process does the last part of a pass and dies at the given call to the file system. */
+  async function dieAt(at: number): Promise<boolean> {
+    const script = join(dir, "die.mjs");
+    writeFileSync(script, `
+      import fs from "node:fs"; import { syncBuiltinESMExports } from "node:module";
+      let left = ${at};
+      for (const name of ["renameSync", "openSync", "writeSync", "mkdirSync", "unlinkSync", "rmSync", "writeFileSync", "fsyncSync"]) { const real = fs[name]; fs[name] = (...args) => { if (left-- === 0) { if (name === "writeSync") real(args[0], args[1], 0, 3); process.kill(process.pid, "SIGKILL"); } return real(...args); }; }
+      syncBuiltinESMExports();
+      const { ForestUndo, snapshot, changesBetween } = await import(${JSON.stringify(join(import.meta.dirname, "../../dist/memory/forestCopy.js"))});
+      const real = ${JSON.stringify(root)}, copy = ${JSON.stringify(join(dir, "copy"))}, before = await snapshot(real), changes = changesBetween(before, await snapshot(copy));
+      left = ${at};
+      new ForestUndo(${JSON.stringify(join(dir, "workspace"))}).put(real, copy, changes, undefined, () => {});`);
+    const child = spawn(process.execPath, ["--no-warnings", script], { stdio: "inherit" }), [code] = await once(child, "exit");
+    return code === 0;
+  }
+
+  it("puts every page back as it was at the next start, wherever it was, or keeps all of it", async () => {
+    page("04 stm/gone.md", "GOES\n"); chmodSync(file("04 stm/gone.md"), 0o640); page("04 stm/old/last.md", "LAST\n");
+    cpSync(root, join(dir, "copy"), { recursive: true });
+    const copy = join(dir, "copy");
+    writeFileSync(join(copy, "04 stm/kiln.md"), "NEW KILN\n"); rmSync(join(copy, "04 stm/gone.md")); rmSync(join(copy, "04 stm/old"), { recursive: true }); mkdirSync(join(copy, "04 stm/deep/er"), { recursive: true }); writeFileSync(join(copy, "04 stm/deep/er/new.md"), "NEW\n");
+    writeFileSync(join(copy, ".forest/moves.jsonl"), '{"from":"x"}\n{"from":"y"}\n');
+    cpSync(root, join(dir, "saved"), { recursive: true });
+    const before = everything(), folders = () => readdirSync(root, { recursive: true, encoding: "utf8" }).filter((name) => statSync(join(root, name)).isDirectory() && name !== ".forest/locks").sort(), dirs = folders();
+    const after = { ...before, ...everything(copy) };
+    delete after["04 stm/gone.md"]; delete after["04 stm/old/last.md"];
+    let at = 0, taken = 0;
+    for (; !(await dieAt(at)); at++) {
+      const cutOff = passes.unfinished !== undefined, undo = new ForestUndo(join(dir, "workspace"));
+      // As `recover` does, without the programs for the lock.
+      undo.takeBack(); undo.tidy();
+      if (cutOff) taken++;
+      const now = everything();
+      // Before the last step nothing stays, and after it everything does.
+      expect([before, after], `stop ${at}`).toContainEqual(now);
+      if (cutOff) { expect(now, `stop ${at}`).toEqual(before); expect(folders()).toEqual(dirs); expect(statSync(file("04 stm/gone.md")).mode & 0o777).toBe(0o640); }
+      expect([passes.unfinished, leftovers()], `stop ${at}`).toEqual([undefined, []]);
+      if (now["04 stm/kiln.md"] === after["04 stm/kiln.md"]) { rmSync(root, { recursive: true }); cpSync(join(dir, "saved"), root, { recursive: true }); chmodSync(file("04 stm/gone.md"), 0o640); }
+    }
+    expect(at).toBeGreaterThan(25); expect(taken).toBeGreaterThan(15);
+    expect(everything()).toEqual(after); expect(existsSync(file("04 stm/old"))).toBe(false);
+  }, 60_000);
+
+  it("leaves alone what somebody has written since, and says so", async () => {
+    cpSync(root, join(dir, "copy"), { recursive: true });
+    writeFileSync(join(dir, "copy/04 stm/kiln.md"), "NEW KILN\n"); writeFileSync(join(dir, "copy/04 stm/bowl.md"), "NEW\n");
+    let at = 0;
+    do { await passes.recover(); await dieAt(at++); } while (!(passes.unfinished && existsSync(file("04 stm/bowl.md")) && readFileSync(file("04 stm/bowl.md"), "utf8") === "NEW\n" && existsSync(file("04 stm/kiln.md"))));
+    writeFileSync(file("04 stm/bowl.md"), "MINE");
+    // A drive that is not there.
+    renameSync(root, root + " away");
+    await expect(passes.recover()).rejects.toThrow("the forest is not there to put its pages back");
+    expect(await passes.recover().catch(() => passes.unfinished)).toBe(root);
+    // Another forest at the same place.
+    cpSync(root + " away", root, { recursive: true });
+    await expect(passes.recover()).rejects.toThrow("is not there to put its pages back");
+    rmSync(root, { recursive: true }); renameSync(root + " away", root);
+    expect(passes.giveUp()).toBeUndefined();
+    expect(await passes.recover()).toEqual({ left: ["04 stm/bowl.md"] });
+    expect([readFileSync(file("04 stm/bowl.md"), "utf8"), readFileSync(file("04 stm/kiln.md"), "utf8")]).toEqual(["MINE", "# Kiln\n\nIt is blue.\n"]);
+  }, 30_000);
+
+  it("gives up on a forest that is gone, and keeps what would have gone back", async () => {
+    cpSync(root, join(dir, "copy"), { recursive: true }); writeFileSync(join(dir, "copy/04 stm/kiln.md"), "NEW KILN\n");
+    let at = 0;
+    while (!passes.unfinished) await dieAt(at++);
+    rmSync(root, { recursive: true });
+    const folder = passes.giveUp()!;
+    expect([passes.unfinished, readFileSync(join(folder, "before/0"), "utf8")]).toEqual([undefined, "# Kiln\n\nIt is blue.\n"]);
+  }, 30_000);
+
+  it("keeps what an editor writes into the old file while the new one is put in place", async () => {
+    cpSync(root, join(dir, "copy"), { recursive: true }); writeFileSync(join(dir, "copy/04 stm/kiln.md"), "NEW KILN\n");
+    const script = join(dir, "late.mjs");
+    writeFileSync(script, `
+      import fs from "node:fs"; import { syncBuiltinESMExports } from "node:module";
+      const page = ${JSON.stringify(file("04 stm/kiln.md"))}, open = fs.openSync(page, "a"), real = fs.openSync;
+      // The old file has been moved aside by then. An editor that has it open writes into it all the same.
+      fs.openSync = (path, ...rest) => { if (path === page && rest[0] === "wx") { fs.writeSync(open, "MY EDIT"); fs.openSync = real; syncBuiltinESMExports(); } return real(path, ...rest); };
+      syncBuiltinESMExports();
+      const { ForestUndo, snapshot, changesBetween } = await import(${JSON.stringify(join(import.meta.dirname, "../../dist/memory/forestCopy.js"))});
+      try { new ForestUndo(${JSON.stringify(join(dir, "workspace"))}).put(${JSON.stringify(root)}, ${JSON.stringify(join(dir, "copy"))}, changesBetween(await snapshot(${JSON.stringify(root)}), await snapshot(${JSON.stringify(join(dir, "copy"))})), undefined, () => {}); }
+      catch (error) { console.log(error.message); }`);
+    const said = execFileSync(process.execPath, ["--no-warnings", script], { encoding: "utf8" });
+    expect(said).toMatch("Somebody else wrote into 04 stm/kiln.md at the very moment");
+    expect([readFileSync(file("04 stm/kiln.md"), "utf8"), readFileSync(/What they wrote is in (.*)\.$/m.exec(said)![1]!, "utf8"), passes.unfinished]).toEqual(["# Kiln\n\nIt is blue.\n", "# Kiln\n\nIt is blue.\nMY EDIT", undefined]);
+  });
+
+  it("loses no edit that is saved at the very moment when the pages are put in place", () => {
+    cpSync(root, join(dir, "copy"), { recursive: true }); writeFileSync(join(dir, "copy/04 stm/kiln.md"), "NEW KILN\n");
+    const undo = new ForestUndo(join(dir, "workspace")), hash = (text: string) => execFileSync(python, ["-c", "import hashlib,sys;print(hashlib.sha256(sys.argv[1].encode()).hexdigest())", text], { encoding: "utf8" }).trim();
+    const change = [{ path: "04 stm/kiln.md", before: hash("# Kiln\n\nIt is blue.\n"), after: hash("NEW KILN\n") }];
+    const place = undo.put.bind(undo, root, join(dir, "copy"), change, undefined);
+    expect(() => place(() => { throw new Error("cannot be written down"); })).toThrow("cannot be written down");
+    expect([readFileSync(file("04 stm/kiln.md"), "utf8"), undo.standing()]).toEqual(["# Kiln\n\nIt is blue.\n", undefined]);
+    writeFileSync(file("04 stm/kiln.md"), "MY EDIT");
+    expect(() => place(() => {})).toThrow("Somebody else has changed the forest");
+    expect([readFileSync(file("04 stm/kiln.md"), "utf8"), undo.standing()]).toEqual(["MY EDIT", undefined]);
+  });
+});
+
+describe.skipIf(!python)("who keeps the forest", () => {
+  it("takes it over from another agent only by a yes to that, and only as it was shown", async () => {
+    const agent = new ForestAgent(db);
+    setup("solum", "Solum", { keeper: "nobody" }); setup("fern", "Fern", { keeper: "this", when: "23:30", conversations: "none", earlier: null });
+    // Somebody has written the answers anew, so it is not what the user has set up.
+    await expect(agent.previewKeeper()).rejects.toThrow("not the forest any more");
+    const answers = { root, name: "solum", main: true, conversations: "all", earlier: false, keeper: "nobody" } as const;
+    await agent.apply(answers, (await agent.preview(answers)).digest);
+    const { key } = agent.info()!, preview = await agent.previewKeeper();
+    expect(preview).toEqual({ from: { id: "fern", name: "Fern", when: "23:30" }, changes: [".forest/setup/fern.json: keeper other", ".forest/setup/solum.json: keeper this"], digest: expect.any(String) });
+    await expect(agent.keep(preview.digest)).rejects.toThrow("Fern keeps this forest. Taking that over needs a yes of its own.");
+    await expect(agent.keep(preview.digest, "someone")).rejects.toThrow("yes of its own");
+    setup("fern", "Fern", { keeper: "this", when: "later", conversations: "none", earlier: null });
+    await expect(agent.keep(preview.digest, "fern")).rejects.toThrow("Stale preview");
+    expect(agent.keepers().map(({ id }) => id)).toEqual(["fern"]);
+    const next = await agent.keep((await agent.previewKeeper()).digest, "fern");
+    expect([next.keeper, next.key, agent.keepers().map(({ id }) => id), agent.readerOf(root)]).toEqual(["this", key, ["solum"], "solum"]);
+    expect(JSON.parse(readFileSync(file(".forest/setup/fern.json"), "utf8")).answers).toEqual({ conversations: "none", earlier: null, keeper: "other", main: "yes", when: null });
+    // The answers of the setup can say again that somebody else does. To begin once more is no yes to the passes from before.
+    const yes = yesTo(info(), "filing", "claude");
+    expect(passes.allowed("filing", { modelId: "claude", yes })).toBe(true);
+    await agent.apply(answers, (await agent.preview(answers)).digest);
+    await expect(go()).rejects.toThrow("Solum does not keep this forest");
+    await agent.keep((await agent.previewKeeper()).digest);
+    await expect(passes.pass({ pass: "filing", settings: { modelId: "claude", yes } })).rejects.toThrow("Your yes was to something else");
+  });
+
+  it("is only for the main agent, and one at a time", async () => {
+    const agent = new ForestAgent(db);
+    setup("fern", "Fern", { keeper: "this" }); setup("moss", "Moss", { keeper: "this" });
+    await expect(agent.previewKeeper()).rejects.toThrow("More than one agent");
+    rmSync(file(".forest/setup/moss.json"));
+    const answers = { root, name: "solum", main: false, conversations: "all", earlier: false, keeper: "other" } as const;
+    await agent.apply(answers, (await agent.preview(answers)).digest);
+    await expect(agent.previewKeeper()).rejects.toThrow("Only your main agent can keep the forest");
+  });
+});

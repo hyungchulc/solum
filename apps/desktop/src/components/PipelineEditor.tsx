@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from 'react'
-import { ArrowDown, ArrowUp, Copy, GripVertical, ListTree, Pencil, Plus, RotateCcw, ScrollText, Square, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, Copy, FileCheck, GripVertical, ListTree, Pencil, Plus, RotateCcw, ScrollText, Square, Trash2 } from 'lucide-react'
 import { RUN_TEXTS } from '../../../../packages/core/src/texts'
-import type { Bootstrap, NewStep, PipelineReply, PipelineStep, PromptSettings, RunDetail, SchedulerJob, StepInfo, StepRun, StepState } from '../api'
+import type { Bootstrap, NewStep, PageChange, PassOffer, PassSettings, PipelineReply, PipelineStep, PromptSettings, RunDetail, SchedulerJob, StepInfo, StepRun, StepState } from '../api'
 import { useApi } from '../workspace'
 import { formatNumber, intlLocale, useI18n, type MessageKey, type SupportedLocale } from '../i18n'
 import { errorText, inLocale, saidLines } from '../i18n/said'
@@ -45,6 +45,15 @@ function Outcome({ run }: { run: StepRun }) {
     : <p className="muted whitespace-pre-line">{saidLines(run.summary, RUN_TEXTS, locale)}</p>
 }
 
+const changes: Record<PageChange['change'], MessageKey> = { added: 'New', changed: 'Changed', removed: 'Taken out' }
+
+/** The pages of a forest that a pass has changed, each with its lines. */
+function Pages({ pages }: { pages: PageChange[] }) {
+  const { t } = useI18n()
+  return <ul className="space-y-1" aria-label={t('Pages')}>{pages.map(({ path, change, diff }) => <li key={path}><details><summary><span className="chip">{t(changes[change])}</span> <span className="break-all">{path}</span></summary>
+    <pre className="pipeline-text">{diff.split('\n').map((line, index) => <span key={index} className="diff-line" data-mark={line[0]}>{line + '\n'}</span>)}</pre></details></li>)}</ul>
+}
+
 /** Every step of one run as it was then, with its log. Reads again while the run goes on. */
 export function RunView({ jobId, runId, catalog, models, close }: { jobId: string; runId: string; catalog?: StepInfo[]; models: Bootstrap['models']; close: () => void }) {
   const api = useApi()
@@ -80,6 +89,7 @@ export function RunView({ jobId, runId, catalog, models, close }: { jobId: strin
           <Outcome run={step}/>
           {info && <Counts info={info} run={step}/>}
           {step.prompt && <details><summary className="muted">{t('The prompt, for {model}', { model: modelName(step.prompt.modelId, models, t) })}</summary><pre className="pipeline-text">{step.prompt.prompt}</pre></details>}
+          {!!step.pages?.length && <Pages pages={step.pages}/>}
           {step.log !== undefined && <details open={detail.steps.filter(({ hasLog }) => hasLog).length === 1}><summary className="muted">{t(step.kind === 'prompt' ? 'The answer' : 'Log')}</summary><pre className="pipeline-text">{step.log}</pre></details>}
         </li>
       })}</ol>
@@ -129,6 +139,51 @@ function PromptForm({ writing: { of, first }, now, models, busy, error, save, cl
   </Modal>
 }
 
+/** A pass in the forest: with which model, and the yes to exactly what stands here. Another model needs another yes. */
+function PassForm({ info, step, busy, error, save, close }: { info: StepInfo; /** The one that is there. */ step?: PipelineStep; busy: boolean; error: string; save: (pass: PassSettings) => void; close: () => void }) {
+  const api = useApi()
+  const { t, locale } = useI18n()
+  const [offer, setOffer] = useState<PassOffer>()
+  const [failure, setFailure] = useState('')
+  const [modelId, setModelId] = useState(step?.pass?.modelId ?? '')
+  const [agreed, setAgreed] = useState('')
+  useEffect(() => {
+    let here = true
+    // After a refusal something is another one by now.
+    api.forestPasses().then(reply => { if (here) { setOffer(reply.offer); setFailure('') } }, e => { if (here) setFailure(errorMessage(e)) })
+    return () => { here = false }
+  }, [api, error])
+  const { forest, keeper, models = [] } = offer ?? {}
+  const able = models.filter(({ why }) => !why), model = able.find(({ id }) => id === modelId), yes = offer?.yes[info.pass!]?.[modelId]
+  return <Modal title={t(info.title)} close={close} busy={busy}><form className="space-y-4" onSubmit={event => { event.preventDefault(); if (yes && agreed === yes) save({ modelId, yes }) }}>
+    <p>{t(info.does)}</p>
+    {failure && <p role="alert">{failure}</p>}
+    {!offer ? !failure && <p role="status">{t('Loading…')}</p>
+      : !forest ? <p role="alert">{t('Solum is not set up in a forest yet. Do that first, in Memory under Agent Memory Forest.')}</p>
+      : !keeper?.self ? <p role="alert">{keeper ? t('{name} keeps this forest now, so Solum does not. Only one agent may do that.', { name: keeper.name }) : t('Solum does not keep this forest. Let it do that first, in Memory under Agent Memory Forest.')}</p>
+      : <>
+        <label>{t('Model')}<select className="field" required value={model ? modelId : ''} disabled={busy} onChange={event => { setModelId(event.target.value); setAgreed('') }}>
+          <option value="" disabled>{t('Choose a model')}</option>
+          {able.map(({ id, name, available }) => <option key={id} value={id} disabled={!available}>{name}{available ? '' : ' · ' + t('Unavailable')}</option>)}
+        </select></label>
+        <details><summary className="muted">{t('Why other models are not here')}</summary><ul className="pipeline-list">{models.map(({ id, name, why }) => why && <li key={id}>{name}: {inLocale(why, locale) ?? why.key}</li>)}</ul></details>
+        {model && yes && <div role="group" aria-label={t('What you say yes to')} className="card space-y-2">
+          <dl className="pipeline-facts"><div><dt>{t('Forest')}</dt><dd className="break-all">{forest.dir}</dd></div><div><dt>{t('Agent')}</dt><dd>{forest.agent}</dd></div><div><dt>{t('Model')}</dt><dd>{model.name}</dd></div></dl>
+          <ul className="pipeline-list">
+            <li>{t('{model} reads the pages and the raw turns of every agent in this forest, and they go to its provider. What has words that you exclude, or looks like a secret, is kept back.', { model: model.name })}</li>
+            <li>{t('It gets tools for a copy of the forest and for the forest command, and nothing else: no web, no shell, no other files, and none of your settings, servers and skills.')}</li>
+            <li>{t('That its other tools stay off is up to the program of {model}. Solum starts it that way, and ends it when it sees another tool.', { model: model.name })}</li>
+            <li>{t('The pages are put into the forest only when its own checks find nothing worse than before and nobody has changed it meanwhile. Whether what they say is right, no check can tell. Each run shows every change.')}</li>
+            <li>{t('Each time can take up to 45 minutes and much of your limit. Nothing is asked once the month’s budget is used up.')}</li>
+          </ul>
+          <label className="flex items-center gap-2"><input type="checkbox" checked={agreed === yes} disabled={busy} onChange={event => setAgreed(event.target.checked ? yes : '')}/>{t('Yes, {model} may do this in this forest each time the job runs.', { model: model.name })}</label>
+        </div>}
+      </>}
+    {error && <p role="alert">{error}</p>}
+    <div className="actions"><button type="button" className="btn" disabled={busy} onClick={close}>{t('Cancel')}</button><button className="btn primary" disabled={busy || !yes || agreed !== yes}>{t(step ? 'Save' : 'Add this step')}</button></div>
+  </form></Modal>
+}
+
 /** The steps of a job. Every change is made for the version that is on the screen, so one from another window is never written over. */
 export function PipelineEditor({ job, jobs, models, latest, starting = false, actions }: {
   job: SchedulerJob; jobs: SchedulerJob[]; models: Bootstrap['models']; /** The user has just started it from here. */ starting?: boolean; /** Of the runs. Changes when one is over, so the steps are read again. */ latest?: string; actions?: ReactNode
@@ -142,6 +197,8 @@ export function PipelineEditor({ job, jobs, models, latest, starting = false, ac
   const [over, setOver] = useState<{ id: string; after: boolean }>()
   const [adding, setAdding] = useState(false)
   const [writing, setWriting] = useState<Writing>()
+  const [allowing, setAllowing] = useState<{ info: StepInfo; step?: PipelineStep }>()
+  const [offer, setOffer] = useState<PassOffer>()
   const [removing, setRemoving] = useState<string>()
   const [resetting, setResetting] = useState<PipelineReply['pipeline']>()
   const [shownRun, setShownRun] = useState<string>()
@@ -155,6 +212,9 @@ export function PipelineEditor({ job, jobs, models, latest, starting = false, ac
     catch (e) { if (asked.current === mine) setFailure(errorMessage(e)) }
   }, [api, job.id])
   useEffect(() => { void load(); return () => { asked.current++ } }, [load, latest])
+  const passes = !!reply?.pipeline.steps.some(({ pass }) => pass)
+  // Whether what the user said yes to is still what it was.
+  useEffect(() => { if (passes) api.forestPasses().then(found => setOffer(found.offer), () => setOffer(undefined)) }, [api, reply, passes])
   const running = starting || !!reply?.pipeline.running
   // Seldom while nothing runs, because the job can begin by itself at any time.
   useEffect(() => { const timer = setInterval(() => void load(), running ? POLL : POLL * 10); return () => clearInterval(timer) }, [load, running])
@@ -220,6 +280,7 @@ export function PipelineEditor({ job, jobs, models, latest, starting = false, ac
   const open = catalog.filter(info => info.twice || !steps.some(({ kind }) => kind === info.kind))
   const add = (info: StepInfo) => {
     setAdding(false)
+    if (info.pass) { clear(); setAllowing({ info }); return }
     if (info.kind === 'prompt') { clear(); setWriting({ first: { name: '', prompt: '', modelId: '', onDevice: false } }); return }
     void change([...steps, { kind: info.kind, enabled: true, onFailure: 'continue' }], t('{step} was added at the end.', { step: t(info.title) }))
   }
@@ -229,6 +290,13 @@ export function PipelineEditor({ job, jobs, models, latest, starting = false, ac
       : await change([...steps, { kind: 'prompt', enabled: true, onFailure: 'continue', prompt }], t('{step} was added at the end.', { step: prompt.name }))
     if (done) setWriting(undefined)
   }
+  const savePass = async (pass: PassSettings) => {
+    const { info, step } = allowing!, name = t(info.title)
+    const done = step ? await patch(step, { pass }, t('{step} was changed.', { step: name }))
+      : await change([...steps, { kind: info.kind, enabled: true, onFailure: 'continue', pass }], t('{step} was added at the end.', { step: name }))
+    if (done) setAllowing(undefined)
+  }
+  const isStale = (step: PipelineStep) => !!step.pass && !!offer && (!offer.keeper?.self || offer.yes[infoOf(step).pass!]?.[step.pass.modelId] !== step.pass.yes)
   const remove = (step: PipelineStep, index: number) => {
     const next = steps[index + 1] ?? steps[index - 1]
     setRemoving(undefined)
@@ -246,7 +314,7 @@ export function PipelineEditor({ job, jobs, models, latest, starting = false, ac
     <p className="muted">{t('These steps run one after another, from top to bottom: {when}. Drag one to another place, or use its arrows.', { when: describeSchedule(job.schedule, locale, t) })}
       {!job.enabled && ' ' + t('The job is off, so none of them runs.')}</p>
     {working && <p className="muted">{t('It runs right now, with the steps that it began with. What you change counts from the next run on.')}</p>}
-    {(failure || error && !writing) && <p role="alert">{failure || error}</p>}
+    {(failure || error && !writing && !allowing) && <p role="alert">{failure || error}</p>}
     {pipeline.warnings.map((warning, index) => <p key={index} className="warning rounded-lg p-3">{inLocale(warning, locale) ?? warning.key}</p>)}
     <p role="status" className="sr-only">{said}</p>
     <ol className="space-y-3" ref={list}>{steps.map((step, index) => {
@@ -268,10 +336,11 @@ export function PipelineEditor({ job, jobs, models, latest, starting = false, ac
         <p>{t(info.does)}</p>
         {step.prompt && <pre className="pipeline-text line-clamp-3">{step.prompt.prompt}</pre>}
         {alsoRuns(info)}
+        {isStale(step) && <p className="warning rounded-lg p-3">{t('This step does nothing now: Solum does not keep the forest, or it is not the one that you said yes to. Look at it again.')}</p>}
         <dl className="pipeline-facts">
           <div><dt>{t('Goes in')}</dt>{info.reads.map(text => <dd key={text}>{t(text)}</dd>)}</div>
           <div><dt>{t('Comes out')}</dt>{info.writes.map(text => <dd key={text}>{t(text)}</dd>)}</div>
-          <div><dt>{t('Model')}</dt><dd>{step.prompt ? modelName(step.prompt.modelId, models, t) + (step.prompt.onDevice ? ' · ' + t('Only on this computer') : '') : t(info.model === 'local' ? 'Solum Local. Nothing is sent.' : 'No model')}</dd></div>
+          <div><dt>{t('Model')}</dt><dd>{step.pass ? modelName(step.pass.modelId, models, t) : step.prompt ? modelName(step.prompt.modelId, models, t) + (step.prompt.onDevice ? ' · ' + t('Only on this computer') : '') : t(info.model === 'local' ? 'Solum Local. Nothing is sent.' : 'No model')}</dd></div>
           <div><dt><label htmlFor={'failure-' + step.id}>{t('If it fails')}</label></dt><dd><select id={'failure-' + step.id} className="field" value={step.onFailure}
             onChange={event => void patch(step, { onFailure: event.target.value as PipelineStep['onFailure'] }, t('{step} was changed.', { step: name }))}>
             <option value="stop">{t('The run ends there')}</option><option value="continue">{t('The run goes on')}</option></select></dd></div>
@@ -289,6 +358,7 @@ export function PipelineEditor({ job, jobs, models, latest, starting = false, ac
           <button className="icon" {...handles} data-control="down" aria-disabled={index === steps.length - 1} aria-label={t('Move {step} down', { step: name })} title={t('Move down')} onClick={() => move(step, index + 1, 'down')}><ArrowDown/></button>
           {step.prompt && <><button className="icon" aria-label={t('Change {step}', { step: name })} title={t('Edit')} onClick={() => { clear(); setWriting({ of: step, first: step.prompt! }) }}><Pencil/></button>
             <button className="icon" aria-label={t('Make another like {step}', { step: name })} title={t('Duplicate')} onClick={() => { clear(); setWriting({ first: step.prompt! }) }}><Copy/></button></>}
+          {step.pass && <button className="icon" aria-label={t('Look at {step} and its model', { step: name })} title={t('Model and yes')} onClick={() => { clear(); setAllowing({ info, step }) }}><FileCheck/></button>}
           <button className="icon me-auto" aria-label={t('Remove {name}', { name })} title={t('Remove')} onClick={() => step.prompt ? setRemoving(step.id) : remove(step, index)}><Trash2/></button>
           {shown && <button className="btn" aria-label={t('Log of {step}', { step: name })} onClick={() => setShownRun(shown.runId)}><ScrollText/>{t('Log')}</button>}
         </div>
@@ -302,6 +372,7 @@ export function PipelineEditor({ job, jobs, models, latest, starting = false, ac
       <div className="flex items-center gap-2"><strong className="font-medium me-auto">{t(info.title)}</strong><button className="btn" aria-label={t('Add {step}', { step: t(info.title) })} onClick={() => add(info)}><Plus/>{t('Add')}</button></div>
       <p className="muted">{t(info.does)}</p>{alsoRuns(info)}</li>)}</ul></Modal>}
     {writing && <PromptForm writing={writing} now={steps.find(({ id }) => id === writing.of?.id)} models={models} busy={busy === 'steps'} error={error} save={prompt => void savePrompt(prompt)} close={() => { clear(); setWriting(undefined) }}/>}
+    {allowing && <PassForm info={allowing.info} step={allowing.step} busy={busy === 'steps'} error={error} save={pass => void savePass(pass)} close={() => { clear(); setAllowing(undefined) }}/>}
     {resetting && <Modal title={t('Back to the default')} close={() => setResetting(undefined)} busy={!!busy}><div className="space-y-4">
       {!!goes.length && <div><p>{t('These steps go:')}</p><ul className="pipeline-list">{goes.map(step => <li key={step.id}>{nameOf(step)}{step.prompt && <pre className="pipeline-text">{step.prompt.prompt}</pre>}</li>)}</ul></div>}
       {!!back.length && <div><p>{t('These steps come back or are on again:')}</p><ul className="pipeline-list">{back.map(step => <li key={step.id}>{nameOf(step)}</li>)}</ul></div>}

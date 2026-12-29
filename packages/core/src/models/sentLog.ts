@@ -30,7 +30,7 @@ CREATE INDEX IF NOT EXISTS idx_sent_requests_at ON sent_requests(at);`;
 /** Where a request went. A program on this computer can send on what it gets, and Solum cannot see that. */
 export type SentPlace = { at: "here" | "unknown" } | { at: "provider" | "host" | "program"; name: string };
 
-export type SentUse = "chat" | "channel" | "web_search" | "tool_choice" | "tool" | "record_plan" | "record_answer" | "captions" | "meeting_answer" | "meeting_summary" | "scheduled_prompt";
+export type SentUse = "chat" | "channel" | "web_search" | "tool_choice" | "tool" | "record_plan" | "record_answer" | "captions" | "meeting_answer" | "meeting_summary" | "scheduled_prompt" | "forest_pass";
 
 /** One thing that a request had in it. `names` are titles of pages and records, names of files, or addresses. */
 export interface SentPart {
@@ -82,7 +82,7 @@ export interface SentFilter {
   until?: string;
 }
 
-export const SENT_USES: readonly SentUse[] = ["chat", "channel", "web_search", "tool_choice", "tool", "record_plan", "record_answer", "captions", "meeting_answer", "meeting_summary", "scheduled_prompt"];
+export const SENT_USES: readonly SentUse[] = ["chat", "channel", "web_search", "tool_choice", "tool", "record_plan", "record_answer", "captions", "meeting_answer", "meeting_summary", "scheduled_prompt", "forest_pass"];
 const SELECT = `SELECT s.rowid AS number, s.id, s.at, s.used_for, s.name, s.place, s.task, s.reason, s.parts, s.characters, s.web, s.searched, s.status, s.text IS NOT NULL AS has_text,
   u.input_tokens, u.output_tokens, u.usage_source, u.rules FROM sent_requests s LEFT JOIN model_usage u ON u.id = s.usage_id`;
 const DAY = 86_400_000;
@@ -106,6 +106,20 @@ export class SentLog {
       .run(id, this.now().toISOString(), usedFor, name, JSON.stringify(place), task ?? null, reason ?? null, JSON.stringify(parts.filter(({ count, names }) => count !== 0 && names?.length !== 0)),
         characters, Number(web), keepSentText ? JSON.stringify(text) : null);
     return id;
+  }
+
+  /** What a tool has answered while the request goes on, before the model gets it. When this fails, it must not get it. */
+  more(id: string, name: string, text: string): void {
+    this.db.transaction(() => {
+      const row = this.db.sqlite.prepare("SELECT parts, text FROM sent_requests WHERE id = ?").get(id);
+      // The user can empty the list meanwhile.
+      if (!row) return;
+      const parts = JSON.parse(row.parts as string) as SentPart[], kept = row.text === null ? null : JSON.parse(row.text as string) as { tools?: string[] };
+      const memory = parts.find(({ kind }) => kind === "memory") ?? parts[parts.push({ kind: "memory", names: [] }) - 1]!;
+      memory.names = [...new Set([...memory.names!, name])];
+      this.db.sqlite.prepare("UPDATE sent_requests SET parts = ?, characters = characters + ?, text = ? WHERE id = ?")
+        .run(JSON.stringify(parts), text.length, kept && JSON.stringify({ ...kept, tools: [...kept.tools ?? [], text] }), id);
+    });
   }
 
   end(id: string, status: Exclude<SentEntry["status"], "running">, { usageId, searched }: { usageId?: string; searched?: string[] } = {}): void {

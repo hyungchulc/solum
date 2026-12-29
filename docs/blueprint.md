@@ -188,6 +188,13 @@ A connected Agent Memory Forest and a plugin with its own `search` keep their ow
 - Each step checks for itself, right before it works, that the memory is in reach and that Solum keeps it. Highlights are proposed only in the memory that the notes are from. A step that does the same as a job does not run at the same time as that job.
 - `GET /api/scheduler/:id/runs/:run` has the log of each step. The answer to a prompt is only there: no list of runs has it, and no agent gets it over MCP.
 
+### 3.5.3 Passes in a forest (`memory/forestPasses.ts`)
+- `forest_daily`, `forest_filing` and `forest_upkeep` are kinds of steps with `pass: { modelId, yes }`. `yes` is a hash that `GET /api/forest/passes` gives for what the app shows, and `yesTo` works it out again each time. `POST /api/forest/keeper/preview` and `/keeper` make Solum the one who keeps the forest, with `takeOver` for the agent that did until then.
+- `ForestPasses.pass` copies the forest under its lock (`forestCopy.ts`, `forestLock.ts`), takes `forest check` and a baseline of `forest lint`, lets the model work (`letWork`), compares, and puts the difference in place (`ForestUndo.put`). A pass whose input is the same as the last time asks nobody.
+- `ForestTools` in `forestTools.ts` has the tools, and `serveTools` offers them over MCP. `ModelRequest.tools` gives the server to the program of a model. For another program, add its `tools` in `CLI_PROVIDERS` after checking in its documentation that everything else can be switched off, with `stray` to see that it is.
+- `ForestUndo` writes a journal in `<workspace>/forest/undo` before the first change. `recover` takes it back: solumd calls it before it looks at the last run, and each pass before it begins. The end of the step is written down while the journal still stands, so a step never says "done" for pages that went back.
+- The tests use stand-ins from `packages/core/fixtures`, which do with made-up files what `forest`, `claude` and `codex` do.
+
 ### 3.6 Reprise Absorption (`packages/core/src/reprise/`)
 - `migrateRepriseDatabase(sourcePath, oneDb, memoryHub, ingestFilter)`: Reads existing Reprise SQLite or JSONL capture exports, applies `excludeApps` filtering, tags provenance as `ocr`, and imports into One-DB + active memory search index.
 - `RepriseCaptureController`: Clean interface + config for built-in OS screen/audio capture (staged native daemon hook; no separate Reprise app required).
