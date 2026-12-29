@@ -3,6 +3,7 @@ import {ChevronRight} from 'lucide-react'
 import type {Bootstrap,ConversationTurn} from '../api'
 import {useI18n} from '../i18n'
 import {saidFirst,whyText} from '../i18n/said'
+import {NO_AI_TEXTS} from '../../../../packages/core/src/models/noAi'
 import {LOCAL_TEXTS} from '../../../../packages/core/src/texts'
 import {MODE_NAMES} from '../modelChoice'
 import {insteadText} from '../limits'
@@ -14,10 +15,17 @@ import {ToolsUsed} from './ChatTools'
 import {RulesUsed} from './RulesUsed'
 import {Disclosure,Mark} from './ui'
 
+/** Older chats hold this text. */
+const OLD_NO_AI='No language model was used. Solum Local cannot choose search tools or reason over workspace sources. Select an available model to ask the assistant.'
+/** Whether this says that no AI has answered, and not something that Solum Local found. */
+export const isNoAi=({reply,modelUsed}:{reply:string;modelUsed?:string})=>modelUsed==='solum-local'&&(reply===OLD_NO_AI||(Object.values(NO_AI_TEXTS) as string[]).includes(reply))
+
 type Answer = Pick<ConversationTurn,'reply'|'modelUsed'|'web'|'tools'|'routing'|'rules'|'recordContext'|'memoryContext'|'context'>
-export function ChatAnswer({answer,modelName,models=[],records,memoryStatuses,visible,onOpenRecord,onReviewHome}:{answer:Answer;modelName:(id:string)=>string;models?:Bootstrap['models'];records?:Bootstrap['records'];memoryStatuses?:Bootstrap['memoryStatuses'];visible?:boolean;onOpenRecord?:(id:string)=>void|Promise<unknown>;onReviewHome?:()=>void|Promise<void>}) {
+export function ChatAnswer({answer,modelName,models=[],records,memoryStatuses,visible,onOpenRecord,onReviewHome,onConnect}:{answer:Answer;modelName:(id:string)=>string;models?:Bootstrap['models'];records?:Bootstrap['records'];memoryStatuses?:Bootstrap['memoryStatuses'];visible?:boolean;onOpenRecord?:(id:string)=>void|Promise<unknown>;onReviewHome?:()=>void|Promise<void>
+  /** Opens the step of Setup where an AI is chosen. */
+  onConnect?:()=>void}) {
   const {t,locale}=useI18n(),details=useRef<HTMLDetailsElement>(null)
-  const text=answer.modelUsed==='solum-local'?saidFirst(answer.reply,LOCAL_TEXTS,locale):answer.reply
+  const text=answer.modelUsed==='solum-local'?saidFirst(answer.reply===OLD_NO_AI?NO_AI_TEXTS.none:answer.reply,LOCAL_TEXTS,locale):answer.reply
   const instead=insteadText(locale,answer.routing,answer.modelUsed,modelName)
   const count=(answer.recordContext?.sources.length??0)+(answer.memoryContext?.sources.length??0)+(answer.web?.pages.length??0)
   const citationActions=new Map<string,()=>void>()
@@ -36,6 +44,7 @@ export function ChatAnswer({answer,modelName,models=[],records,memoryStatuses,vi
   return <article className="message-assistant chat-answer">
     <div className="chat-answer-header"><Mark width={12}/><span dir="auto">{modelName(answer.modelUsed)}</span></div>
     <Markdown text={text} citations={citationActions}/>
+    {onConnect&&isNoAi(answer)&&<div className="actions"><button type="button" className="btn primary" onClick={onConnect}>{t('Connect an AI')}</button></div>}
     {/* Live approval and durable Task controls remain outside the disclosure. */}
     {!!answer.tools?.length&&<TaskReceiptList steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord} onReviewHome={onReviewHome}/>}
     {instead&&<p className="chat-answer-warning" role="status">{instead}</p>}

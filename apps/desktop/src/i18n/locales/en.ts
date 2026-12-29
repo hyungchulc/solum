@@ -982,7 +982,6 @@ export const en = {
   "Rules for a kind of message win over those for a model. Solum guesses the kind from the words of the message, whichever model answers.": "Rules for a kind of message win over those for a model. Solum guesses the kind from the words of the message, whichever model answers.",
   "Kind of message to preview": "Kind of message to preview",
   "Any kind": "Any kind",
-  "Solum Local is not a language model. Connect an available model for continuous conversation.": "Solum Local is not a language model. Connect an available model for continuous conversation.",
   "Opening chat…": "Opening chat…",
   "Needs BlueBubbles Server on a Mac. Messages on that Mac has to use another account than the one you write from, because Solum does not answer messages from that account.": "Needs BlueBubbles Server on a Mac. Messages on that Mac has to use another account than the one you write from, because Solum does not answer messages from that account.",
   "Address of BlueBubbles Server": "Address of BlueBubbles Server",
@@ -1240,7 +1239,6 @@ export const en = {
   "Ollama has no model \"{model}\". Download it with: ollama pull {model}": "Ollama has no model \"{model}\". Download it with: ollama pull {model}",
   "\"{model}\" runs on Ollama's servers, not on this computer.": "\"{model}\" runs on Ollama's servers, not on this computer.",
   "Created “{title}” with live One DB queries.": "Created “{title}” with live One DB queries.",
-  "No language model was used. Solum Local cannot choose search tools or reason over workspace sources. Select an available model to ask the assistant.": "No language model was used. Solum Local cannot choose search tools or reason over workspace sources. Select an available model to ask the assistant.",
   "From your workspace": "From your workspace",
   "I couldn’t find supporting notes for that question. One DB has {total} records, including {tasks} tasks, {projects} projects and {events} events. Try a project name or a tag.": "I couldn’t find supporting notes for that question. One DB has {total} records, including {tasks} tasks, {projects} projects and {events} events. Try a project name or a tag.",
   "Workspace overview": "Workspace overview",
@@ -3482,5 +3480,9 @@ export const en = {
   "What Solum filters": "What Solum filters",
   "Permissions of this computer": "Permissions of this computer",
   "The computer asks for each one when you first use what needs it, such as the microphone when you record. Solum shows what this window can tell.": "The computer asks for each one when you first use what needs it, such as the microphone when you record. Solum shows what this window can tell.",
+  "No AI is connected yet. Connect one and I can answer.": "No AI is connected yet. Connect one and I can answer.",
+  "Solum Local is chosen here, and it cannot answer questions. Choose an AI and I can answer.": "Solum Local is chosen here, and it cannot answer questions. Choose an AI and I can answer.",
+  "None of your AIs could answer this time. Open “Answer details” to see why, then choose one and ask again.": "None of your AIs could answer this time. Open “Answer details” to see why, then choose one and ask again.",
+  "Connect an AI": "Connect an AI",
 } as const
 export type MessageKey = keyof typeof en

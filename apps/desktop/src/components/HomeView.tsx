@@ -16,7 +16,8 @@ import { MODE_NAMES } from '../modelChoice'
 import { DashboardPicker } from './Dashboard'
 import { emptyLiveActivity, LiveActivity } from './LiveActivity'
 import { chatOrigins } from './ChatImport'
-import {ChatAnswer} from './ChatAnswer'
+import {ChatAnswer,isNoAi} from './ChatAnswer'
+import {NO_AI_TEXTS} from '../../../../packages/core/src/models/noAi'
 import { TaskReceiptList } from './TaskReceipt'
 import { AllowCall, alwaysOf, ToolsUsed, useMyTools, type Decision } from './ChatTools'
 import { pressed } from '../shortcuts'
@@ -30,10 +31,12 @@ const prompts = [
 ] as const satisfies readonly {icon:unknown;label:MessageKey;message:MessageKey}[]
 type Message = {text:string; model?:string; files?:string[]; context?:string[]; memoryContext?:ConversationTurn['memoryContext']; recordContext?:ConversationTurn['recordContext']; routing?:ConversationTurn['routing']; rules?:number[]; web?:ConversationTurn['web']; tools?:ConversationTurn['tools']; onDevice?:boolean}
 
-export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,inspector,openInspector,activity,openTaskRecord}:ViewProps & {
+export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,inspector,openInspector,activity,openTaskRecord,openSetup}:ViewProps & {
   /** The model for this chat only. Empty follows the default of the workspace. */
   picked:string; defaultModel:string; selectModel:(id:string)=>void; visible:boolean
   activity?:LiveActivityData; openTaskRecord?:(id:string)=>Promise<unknown>|void
+  /** Setup at the step where an AI is chosen. */
+  openSetup?:()=>void
 }) {
   const api = useApi()
   const { t, locale } = useI18n()
@@ -160,13 +163,20 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   const modelName=(id:string)=>models.find(o=>o.id===id)?.name??id
   const nameOf=(id:string)=>isChoosing(id)?t(MODE_NAMES[id]):modelName(id)
   const alone=model==='solum-local'
+  const others=models.some(item=>item.available&&item.id!=='solum-local'&&!isChoosing(item.id))
+  const last=messages.at(-1)
+  /** The question goes back to where it was written, so that it only has to be sent again. */
+  const connect=openSetup&&((question?:string)=>{
+    canonical.editDraft(current=>({modelId:undefined,effort:undefined,...(question&&!current.value.trim()&&{value:question,onDevice:current.onDevice||onDevice})}))
+    openSetup()
+  })
   const withheld=!onDevice&&messages.some(m=>m.onDevice)
   return <div className="home-view" hidden={!visible}>
       {!empty && <div ref={chat} role="log" className="chat-thread">
         <div className="chat-thread-inner">
           {conversation?.importedFrom&&<p className="muted">{t('Imported from {app}. When you go on here, the end of this chat goes along to the model that you choose. Tools and searches of the web never get it.',{app:chatOrigins[conversation.importedFrom]})}</p>}
           {messages.map((m,i)=>{
-            return m.model?<ChatAnswer key={i} answer={{reply:m.text,modelUsed:m.model,context:m.context??[],memoryContext:m.memoryContext,recordContext:m.recordContext,routing:m.routing,rules:m.rules,web:m.web,tools:m.tools}} modelName={modelName} models={data.models} records={data.records} memoryStatuses={data.memoryStatuses} visible={visible} onOpenRecord={openTaskRecord}/>:<div key={i} className="message-user">
+            return m.model?<ChatAnswer key={i} answer={{reply:m.text,modelUsed:m.model,context:m.context??[],memoryContext:m.memoryContext,recordContext:m.recordContext,routing:m.routing,rules:m.rules,web:m.web,tools:m.tools}} modelName={modelName} models={data.models} records={data.records} memoryStatuses={data.memoryStatuses} visible={visible} onOpenRecord={openTaskRecord} onConnect={alone&&connect?()=>connect(messages[i-1]?.model?undefined:messages[i-1]?.text):undefined}/>:<div key={i} className="message-user">
             {m.text}{m.files?.map((f,j)=><div key={j} className="muted mt-1">{f}</div>)}
           </div>})}
           {queue.map(item=><div key={'queued-'+item.id} className="message-queued">
@@ -220,7 +230,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
         </form>
         <div className="home-composer-notices">
           {onDevice&&<span className="home-privacy-note">{t('This Home chat stays on this computer.')}</span>}
-          {alone&&<span role="status">{t('Solum Local is not a language model. Connect an available model for continuous conversation.')}</span>}
+          {alone&&!(last&&isNoAi({reply:last.text,modelUsed:last.model}))&&<span role="status">{t(others?NO_AI_TEXTS.picked:NO_AI_TEXTS.none)}{connect&&<> <button type="button" className="btn" onClick={()=>connect()}>{t('Connect an AI')}</button></>}</span>}
           {!modelAvailable&&<span role="status">{t('Selected model is unavailable.')}</span>}
           {(!empty||web||tools||onDevice)&&<details className="home-context-details"><summary>{t('Context & privacy')}{web&&<span> · {t('Web allowed')}</span>}{tools&&<span> · {t('Tools allowed')}</span>}</summary>
             {!empty&&!alone&&<p>{t(withheld?'Earlier messages of this chat go along with yours, except the ones that you kept on this computer.':'Earlier messages of this chat go along with yours.')}</p>}

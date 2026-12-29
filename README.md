@@ -224,7 +224,7 @@ flowchart LR
 
 - **Node.js >= 22.13** (tested on Node 24)
 - **pnpm >= 10**
-- For models: the Claude Code or Codex CLI, signed in, or Ollama. Without them, chat still works with **Solum Local**, the built-in offline search that quotes your notes and builds live dashboards.
+- For models: the Claude Code or Codex CLI, signed in, or Ollama. Without them, your notes, search and live dashboards still work (**Solum Local**), but the chat cannot answer questions. It says so and has a button that connects an AI.
 - *(Optional, for native desktop builds)* **Rust + Tauri v2** system prerequisites
 
 ### Install and run in a browser

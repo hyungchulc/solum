@@ -4,7 +4,7 @@ import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, truncat
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { checkMcpServer, createBackup, getSettings, MeetingCompletion, prepareRestore, Recordings, updateSettings, PLUGIN_DIRS_KEY, LimitLog, UsageLog, Conversations } from "@solum/core";
+import { checkMcpServer, createBackup, getSettings, MeetingCompletion, prepareRestore, Recordings, updateSettings, PLUGIN_DIRS_KEY, LimitLog, UsageLog, Conversations, NO_AI_TEXTS } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { handleMcpRequest } from "./mcp.js";
@@ -748,7 +748,7 @@ const replies=${JSON.stringify(replies)}; console.log(JSON.stringify({type:"resu
       expect(a.reply).toBe("Hello.");expect(a.memoryContext).toBeUndefined();expect(a.recordContext).toBeUndefined();
       expect(search).not.toHaveBeenCalled();expect(await prompts()).toHaveLength(1);
       const local=await canonicalAsk("daily journal","solum-local");
-      expect(local.reply).toContain("No language model");expect(search).not.toHaveBeenCalled();
+      expect(local.reply).toBe(NO_AI_TEXTS.picked);expect(search).not.toHaveBeenCalled();
     } finally {search.mockRestore();vi.unstubAllEnvs();}
   });
 
@@ -1734,7 +1734,7 @@ describe("models", () => {
       routing: { task: "quick_lookup", skipped: [{ model: "not-installed", reason: "It is not available." }] },
     });
     const shared=await canonicalAsk("Which notes mention the launch?","auto");
-    expect(shared).toMatchObject({modelUsed:"solum-local",reply:expect.stringContaining("No language model was used"),routing:{task:"quick_lookup",skipped:[{model:"not-installed",reason:"It is not available."}]}});
+    expect(shared).toMatchObject({modelUsed:"solum-local",reply:NO_AI_TEXTS.none,routing:{task:"quick_lookup",skipped:[{model:"not-installed",reason:"It is not available."}]}});
     expect((await homeState()).turns.at(-1).routing).toEqual(shared.routing);
     expect((await call("POST", "/api/chat", { message: "Hi", modelId: "not-installed" })).status).toBe(502);
     expect((await call("GET", "/api/models/solum-local/sign-in", undefined, { "X-Solum-Request": "1" })).status).toBe(404);
