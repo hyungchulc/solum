@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, readFile, rm } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { getSettings, modelFingerprint, readModelUpdatesFile, type ModelUpdateSuggestion } from "@solum/core";
+import { getSettings, modelFingerprint, readModelUpdatesFile, type ModelChangedField, type ModelDefaultComparison, type ModelUpdateSuggestion } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 
@@ -401,5 +401,98 @@ describe("suggestion summary and batch dismiss (#527 Slice 3)", () => {
     expect(await summary()).toMatchObject({ count: 0, byProvider: {}, requiresConsent: 0, enabled: false, baseline: false });
     expect(ollamaHits).toBe(hits);
     expect(existsSync(storeFile())).toBe(false);
+  });
+});
+
+type ComparedSuggestion = ModelUpdateSuggestion & {
+  previousFingerprint?: string;
+  changedFields?: ModelChangedField[];
+  comparison: ModelDefaultComparison;
+};
+
+const compared = async () => (await suggestions()).suggestions as ComparedSuggestion[];
+
+describe("suggestion comparison and change reason (#527 Slice 4)", () => {
+  it("adds a verified comparison with the current manual default model and switches nothing", async () => {
+    await suggestions();
+    // Default is Solum Local, which the checked catalogs do not list: nothing to compare with, nothing guessed.
+    expect((await call("PATCH", "/api/settings", { models: { defaultProvider: "solum-local" } })).status).toBe(200);
+    tags.push({ name: "qwen4:72b", digest: "sha256:qwen4-a", context: 262144 });
+    const [plain] = await compared();
+    expect(plain!.comparison).toEqual({ defaultModel: "solum-local", comparison: null, unavailable: "default-not-in-catalog" });
+
+    // Now the manual default is the baseline Ollama model: the suggestion is compared with it.
+    expect((await call("PATCH", "/api/settings", { models: { defaultProvider: "ollama/qwen3:32b" } })).status).toBe(200);
+    tags.push({ name: "qwen5:32b", digest: "sha256:qwen5-a", context: 524288 });
+    const [found] = await compared();
+    expect(found!.modelId).toBe("ollama/qwen5:32b");
+    expect(found!.comparison).toEqual({
+      defaultModel: "ollama/qwen3:32b",
+      comparison: {
+        fromModelId: "ollama/qwen3:32b", toModelId: "ollama/qwen5:32b",
+        contextLength: { from: 8192, to: 524288, delta: 516096 },
+        efforts: { from: [], to: [], added: [], removed: [] },
+        fast: { from: null, to: null },
+        learns: { from: false, to: false },
+        pricingNote: { from: null, to: null },
+        version: { from: "sha256:qwen3-a", to: "sha256:qwen5-a" },
+      },
+    });
+    // Nothing was switched: the default and routing are what the user set.
+    expect(getSettings(ctx.db).models).toMatchObject({ routingMode: "manual", defaultProvider: "ollama/qwen3:32b" });
+    expect(await compared()).toEqual([]);
+  });
+
+  it("reports why nothing can be compared: not manual, or the default model itself changed", async () => {
+    await suggestions();
+    expect((await call("PATCH", "/api/settings", { models: { routingMode: "auto" } })).status).toBe(200);
+    tags.push({ name: "qwen4:72b", digest: "sha256:qwen4-a", context: 262144 });
+    const [auto] = await compared();
+    expect(auto!.comparison).toEqual({ defaultModel: "auto", comparison: null, unavailable: "not-manual" });
+    expect(getSettings(ctx.db).models.routingMode).toBe("auto");
+
+    expect((await call("PATCH", "/api/settings", { models: { routingMode: "manual", defaultProvider: "ollama/qwen3:32b" } })).status).toBe(200);
+    tags[0]!.context = 16384;
+    const [bumped] = await compared();
+    expect(bumped!.modelId).toBe("ollama/qwen3:32b");
+    expect(bumped!.comparison).toEqual({ defaultModel: "ollama/qwen3:32b", comparison: null, unavailable: "same-as-default" });
+    expect(bumped!.changedFields).toEqual([{ field: "contextLength", from: 8192, to: 16384 }]);
+  });
+
+  it("names what changed since the previously seen version when a seen model changes again", async () => {
+    await suggestions();
+    tags.push({ name: "qwen4:72b", digest: "sha256:qwen4-a", context: 262144 });
+    const [first] = await compared();
+    expect(first!.previousFingerprint).toBeUndefined();
+    expect(first!.changedFields).toBeUndefined();
+
+    tags[1] = { name: "qwen4:72b", digest: "sha256:qwen4-b", context: 524288 };
+    const [again] = await compared();
+    expect(again!.modelId).toBe("ollama/qwen4:72b");
+    expect(again!.previousFingerprint).toBe(first!.fingerprint);
+    expect(again!.changedFields).toEqual([
+      { field: "version", from: "sha256:qwen4-a", to: "sha256:qwen4-b" },
+      { field: "contextLength", from: 262144, to: 524288 },
+    ]);
+    expect(await compared()).toEqual([]);
+  });
+
+  it("keeps the summary a light non-consuming count and the suggestions response additive", async () => {
+    await suggestions();
+    tags.push({ name: "qwen4:72b", digest: "sha256:qwen4-a", context: 262144 });
+    const before = await readFile(storeFile(), "utf8");
+    const counted = await summary();
+    expect(Object.keys(counted).sort()).toEqual(["baseline", "byProvider", "checkedAt", "count", "enabled", "mutedProviders", "requiresConsent"]);
+    expect(counted).toMatchObject({ count: 1, byProvider: { ollama: 1 }, requiresConsent: 0 });
+    expect(await readFile(storeFile(), "utf8")).toBe(before);
+
+    const response = await call("GET", "/api/models/suggestions");
+    expect(Object.keys(response.data).sort()).toEqual(["baseline", "checkedAt", "enabled", "mutedProviders", "stored", "suggestions"]);
+    const [suggestion] = response.data.suggestions as ComparedSuggestion[];
+    expect(Object.keys(suggestion!).sort()).toEqual([
+      "actions", "autoSwitched", "comparison", "consent", "discoveredAt", "facts", "fingerprint", "id", "modelId",
+      "options", "provider", "providerKind", "providerName", "requiresConsent",
+    ]);
+    expect(await summary()).toMatchObject({ count: 0, byProvider: {} });
   });
 });

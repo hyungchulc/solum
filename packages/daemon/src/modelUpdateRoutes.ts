@@ -1,17 +1,19 @@
 import { join } from "node:path";
 import {
-  canDetectProvider, catalogsFromDetectedModels, catalogsFromLocalModels, clearModelDecision, detectAvailableModels,
-  diffModelCatalogs, dismissModel, dismissModels, forgetSeenModel, getSettings, ignoreModel, MODEL_UPDATES_FILE,
-  modelUpdatePolicy, muteProvider, ollamaElsewhere, readLocalModels, readModelUpdatesFile, snoozeModel,
-  summarizeModelSuggestions, unmuteProvider, workspaceKey, writeModelUpdatesFile, type ModelProviderInfo,
-  type ModelUpdateState, type ModelUpdateSummary, type ModelUpdatesStore, type ProviderCatalog,
+  canDetectProvider, catalogsFromDetectedModels, catalogsFromLocalModels, clearModelDecision, compareWithDefaultModel,
+  detectAvailableModels, diffModelCatalogs, dismissModel, dismissModels, forgetSeenModel, getSettings, ignoreModel,
+  MODEL_UPDATES_FILE, modelUpdatePolicy, muteProvider, ollamaElsewhere, readLocalModels, readModelUpdatesFile,
+  snoozeModel, summarizeModelSuggestions, unmuteProvider, workspaceKey, writeModelUpdatesFile,
+  type ModelDefaultComparison, type ModelProviderInfo, type ModelUpdateState, type ModelUpdateSuggestion,
+  type ModelUpdateSummary, type ModelUpdatesStore, type ProviderCatalog,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { refuse } from "./refuse.js";
 import { asObject, InputError, optString, reqString } from "./validate.js";
 
 /**
- * The daemon side of new model detection (#527, Slice 2; summary and batch dismiss in Slice 3).
+ * The daemon side of new model detection (#527, Slice 2; summary and batch dismiss in Slice 3; comparison against
+ * the current default and the change reason in Slice 4).
  *
  * A check reads free metadata only: which CLI programs are on PATH, OpenCode's compiled-in list, and the tags of the
  * configured Ollama. No model request is sent, nothing is bought, and nothing is switched here — a check only records
@@ -64,8 +66,17 @@ async function readCatalogs(policy: ReturnType<typeof modelUpdatePolicy>, signal
   ];
 }
 
+export interface ComparedModelSuggestion extends ModelUpdateSuggestion {
+  /**
+   * Verified-fact comparison with the model `defaultModelOf` picks now (#527, Slice 4), computed from the catalogs
+   * read in this check only. `comparison` is null with an `unavailable` reason when it cannot be verified (not a
+   * manual default, default not listed, or the suggestion is the default model itself).
+   */
+  comparison: ModelDefaultComparison;
+}
+
 export interface ModelSuggestionsAnswer {
-  suggestions: ReturnType<typeof diffModelCatalogs>["suggestions"];
+  suggestions: ComparedModelSuggestion[];
   /** True when this check only recorded the models that were already there. */
   baseline: boolean;
   checkedAt: string;
@@ -80,28 +91,36 @@ export interface ModelSuggestionsAnswer {
 async function checkModelUpdates(ctx: SolumContext, signal: AbortSignal) {
   const now = new Date(), store = readModelUpdatesFile(storePath(ctx));
   const policy = modelUpdatePolicy(getSettings(ctx.db));
-  if (policy.enabled === false) return { now, store, diff: null };
+  if (policy.enabled === false) return { now, store, diff: null, catalogs: [] as ProviderCatalog[] };
   const catalogs = await readCatalogs(policy, signal);
   const diff = diffModelCatalogs({ catalogs, snapshot: store.snapshot, state: store.state, now, policy });
-  return { now, store, diff };
+  return { now, store, diff, catalogs };
 }
 
 /**
  * Checks the configured providers against the last snapshot and returns what is new. The returned snapshot holds the
  * announced models, so an unchanged catalog yields none on the next call. Only a client of this workspace records
  * what it saw: a call without the workspace key gets suggestions but cannot silence a notice for it.
+ *
+ * Each suggestion carries additive comparison metadata (#527, Slice 4): `comparison` with the current manual
+ * default model, and — when the model was recorded before with other verified facts — `previousFingerprint` and
+ * `changedFields` (#527, Slice 4). Nothing is switched, and no default, role or Auto route changes.
  */
 export async function modelSuggestions(call: ModelCall): Promise<ModelSuggestionsAnswer> {
   const { ctx, signal, workspaceSeen } = call;
   return serialized(ctx, async () => {
-    const { now, store, diff } = await checkModelUpdates(ctx, signal);
+    const { now, store, diff, catalogs } = await checkModelUpdates(ctx, signal);
     if (!diff) {
       return { suggestions: [], baseline: false, checkedAt: now.toISOString(), enabled: false, stored: false, mutedProviders: store.state.mutedProviders };
     }
+    const models = getSettings(ctx.db).models;
+    const suggestions: ComparedModelSuggestion[] = diff.suggestions.map((suggestion) => ({
+      ...suggestion, comparison: compareWithDefaultModel(suggestion, models, catalogs),
+    }));
     const stored = !ctx.recoveryOnly && workspaceKey(ctx.db) === ctx.workspaceKey && workspaceSeen === ctx.workspaceKey;
     if (stored) writeModelUpdatesFile(storePath(ctx), { snapshot: diff.snapshot, state: store.state });
     return {
-      suggestions: diff.suggestions, baseline: diff.baseline, checkedAt: now.toISOString(), enabled: true, stored,
+      suggestions, baseline: diff.baseline, checkedAt: now.toISOString(), enabled: true, stored,
       mutedProviders: store.state.mutedProviders,
     };
   });
