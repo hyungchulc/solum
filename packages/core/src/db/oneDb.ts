@@ -19,6 +19,7 @@ import { RECORDINGS_SCHEMA } from "../meetings/recordings.js";
 import { NEWEST_CAPTURES, TIMELINE_SCHEMA } from "../timeline/captureWindow.js";
 import { noteBookmark, noteEdit, TRASH_SCHEMA } from "./recordTrash.js";
 import { rememberBackupFolder } from "./backupFolderPointer.js";
+import { holds } from "./searchIndex.js";
 import { pinWorkspaceIdentity } from "./workspaceIdentity.js";
 import { isBusyError, scrubDatabase, type ScrubResult } from "./scrub.js";
 
@@ -311,6 +312,7 @@ const restrictiveLegacyValue: Record<string, unknown> = {
   "connections.mcpServerEnabled": false, "connections.mcpHttpEnabled": false,
   "connections.tailscaleBridgeEnabled": false, "scheduler.enabled": false,
   "memory.autoIndexCaptures": false, "general.launchAtLogin": false,
+  "privacy.homeLocalOnly": true, "privacy.homeWebSearch": false,
   "privacy.keepSentText": false, "privacy.skipSecureFields": true,
   "privacy.scrubCaptures": true, "privacy.flagSuspiciousDirectives": true,
   "privacy.gateStrictness": "strict", "models.routingMode": "manual",
@@ -516,7 +518,7 @@ function buildWhere(filter: ListRecordsFilter): { where: string; params: SQLInpu
     params.push(filter.status);
   }
   if (filter.tag) {
-    clauses.push("EXISTS (SELECT 1 FROM json_each(records.tags) WHERE lower(value) = lower(?))");
+    clauses.push("EXISTS (SELECT 1 FROM json_each(records.tags) WHERE lower(nfc(value)) = lower(nfc(?)))");
     params.push(filter.tag);
   }
   if (filter.bookmarked !== undefined) clauses.push(`${filter.bookmarked ? "" : "NOT "}EXISTS (SELECT 1 FROM bookmarks WHERE record_id = records.id)`);
@@ -528,11 +530,8 @@ function buildWhere(filter: ListRecordsFilter): { where: string; params: SQLInpu
   if (filter.captures === false) clauses.push("(type < 'capture' OR type > 'capture')");
   const search = filter.search?.trim();
   if (search) {
-    const pattern = `%${search.replace(/[\\%_]/g, "\\$&")}%`;
-    clauses.push(
-      `(title LIKE ? ESCAPE '\\' OR body LIKE ? ESCAPE '\\'
-        OR EXISTS (SELECT 1 FROM json_each(records.tags) WHERE value LIKE ? ESCAPE '\\'))`,
-    );
+    const { pattern, where } = holds(search);
+    clauses.push(`(${where("title")} OR ${where("body")} OR EXISTS (SELECT 1 FROM json_each(records.tags) WHERE ${where("value")}))`);
     params.push(pattern, pattern, pattern);
   }
   return { where: clauses.length ? `WHERE ${clauses.join(" AND ")}` : "", params };
@@ -650,6 +649,7 @@ export class OneDb {
       this.rights = restrict(this.dbPath);
     }
     this.sqlite = new DatabaseSync(this.dbPath);
+    this.sqlite.function("nfc", { deterministic: true }, (text) => (typeof text === "string" ? text.normalize("NFC") : text));
     this.sqlite.exec(
       // The timeout comes first: switching to WAL needs a lock that another starting process may hold.
       // secure_delete overwrites the cells of deleted rows, so their text does not wait in free pages for reuse.
@@ -658,6 +658,9 @@ export class OneDb {
     migrateLegacySettingsTable(this.sqlite);
     this.sqlite.exec(SCHEMA + TRASH_SCHEMA + LINKS_SCHEMA + TIMELINE_SCHEMA + RECORDINGS_SCHEMA + SCRUB_STATE_SCHEMA);
     addColumn(this, "dashboards", "drawn_by_solum", "INTEGER");
+    // What the import wrote, to tell later what the user has changed. And for a deleted record, where it came from.
+    addColumn(this, "imported_notes", "written", "TEXT");
+    addColumn(this, "trash", "imported", "TEXT");
     // A row written before the pending flag existed only stayed behind while a scrub was needed.
     addColumn(this, "scrub_state", "pending", "INTEGER NOT NULL DEFAULT 1");
     // A scrub that could not finish last time (the database was busy, or the process stopped) is tried again now.
@@ -842,13 +845,15 @@ export class OneDb {
   updateRecord(id: string, patch: UpdateRecordInput, actor?: string): OneDbRecord | null {
     const set = columnsOf(patch);
     if (actor === undefined) this.write(id, set);
-    else {
-      this.transaction(() => {
-        noteEdit(this.sqlite, id, actor, set);
-        this.write(id, set);
-      });
-    }
+    else this.transaction(() => this.editRecord(id, patch, actor));
     return this.getRecord(id);
+  }
+
+  /** The same for a caller that holds the transaction. */
+  editRecord(id: string, patch: UpdateRecordInput, actor: string): void {
+    const set = columnsOf(patch);
+    noteEdit(this.sqlite, id, actor, set);
+    this.write(id, set);
   }
 
   /** A bookmark keeps a capture from being removed when it gets old. Returns null when there is no such record. */
@@ -922,7 +927,7 @@ export class OneDb {
     return meta;
   }
 
-  /** Puts a file into the workspace. Until `listFile`, nothing knows of it. */
+  /** Puts a file into the workspace. `listFile` has to follow before anything else happens, or it is removed with the deleted files. */
   storeFile(input: Omit<AddAttachmentInput, "recordId">): AttachmentMeta {
     const id = randomUUID();
     const name = baseName(input.name) || "file";
@@ -940,6 +945,8 @@ export class OneDb {
 
     const absolutePath = join(this.workspaceDir, meta.relativePath);
     mkdirSync(dirname(absolutePath), { recursive: true });
+    // Until it is listed, it counts as one to be removed. So nothing stays when Solum stops in between.
+    this.sqlite.prepare("INSERT OR IGNORE INTO deleted_files VALUES (?)").run(meta.relativePath);
     try {
       writeFileSync(absolutePath, input.bytes, { flag: "wx", mode: 0o600 });
     } catch (error) {
@@ -952,6 +959,7 @@ export class OneDb {
   /** For a file that did not get listed. */
   dropFile({ relativePath }: AttachmentMeta): void {
     rmSync(join(this.workspaceDir, relativePath), { force: true });
+    this.sqlite.prepare("DELETE FROM deleted_files WHERE relative_path = ?").run(relativePath);
   }
 
   /** Makes a stored file an attachment. The caller holds the transaction. */
@@ -962,6 +970,7 @@ export class OneDb {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(id, recordId ?? null, name, mimeType, sizeBytes, relativePath, kind, uploadedAt);
+    this.sqlite.prepare("DELETE FROM deleted_files WHERE relative_path = ?").run(relativePath);
     if (recordId !== undefined) this.sqlite.prepare("UPDATE records SET updated_at = ? WHERE id = ?").run(uploadedAt, recordId);
   }
 
@@ -1226,14 +1235,16 @@ export class OneDb {
 
   /** Takes the write lock first, so what `work` reads cannot change under it in another process. */
   transaction<T>(work: () => T): T {
-    this.sqlite.exec("BEGIN IMMEDIATE");
+    // One inside another is a part of it: it can fail alone, and nothing of it stays when the outer one fails.
+    const inner = this.transactionDepth > 0;
+    this.sqlite.exec(inner ? "SAVEPOINT inner" : "BEGIN IMMEDIATE");
     this.transactionDepth++;
     try {
       const result = work();
-      this.sqlite.exec("COMMIT");
+      this.sqlite.exec(inner ? "RELEASE inner" : "COMMIT");
       return result;
     } catch (error) {
-      this.sqlite.exec("ROLLBACK");
+      this.sqlite.exec(inner ? "ROLLBACK TO inner; RELEASE inner" : "ROLLBACK");
       throw error;
     } finally {
       this.transactionDepth--;
