@@ -130,9 +130,10 @@ describe("iMessage", () => {
     expect(gone.status).toBe(502);
     expect(JSON.stringify(gone.data)).not.toContain("made-up");
     await listen(mac.server);
-    expect((await call("POST", "/api/channels/slack/chats", login())).status).toBe(404);
+    expect((await call("POST", "/api/channels/whatsapp/chats", login())).status).toBe(404);
     // Telegram has one address for everybody, so another one is not asked for or used.
     expect(await call("POST", "/api/channels/telegram/chats", login())).toMatchObject({ status: 400, data: { error: expect.stringContaining("not the token of a bot") } });
+    expect(await call("POST", "/api/channels/slack/chats", { password: "xoxb-made-up-bot-token" })).toMatchObject({ status: 400, data: { error: expect.stringContaining("app-level token"), text: { key: expect.any(String) } } });
     expect((await call("PATCH", "/api/channels/imessage", { enabled: true })).status).toBe(404);
   });
 
@@ -530,6 +531,29 @@ describe("iMessage", () => {
     mac.write("A real one", { chat });
     await check();
     expect(mac.sent).toHaveLength(1);
+  });
+
+  it("goes on when Messages counts from the start again, such as on a new Mac, and answers nothing twice", async () => {
+    for (let i = 0; i < 20; i++) mac.write("Before", { dateCreated: Date.now() - 60_000 });
+    await connect();
+    mac.write("Hello");
+    await check();
+    expect(mac.sent).toHaveLength(1);
+    // The new Mac has the same messages under lower numbers, and one more that arrived meanwhile.
+    mac.rows = mac.rows.slice(-3).map((row, index) => ({ ...row, originalROWID: index + 1 }));
+    await check();
+    expect(mac.sent).toHaveLength(1);
+    mac.write("And now?", { guid: "new" });
+    await check();
+    expect(mac.sent).toHaveLength(2);
+    // Also with an empty one, and once that has more.
+    mac.rows = [];
+    await check();
+    mac.write("Still there?", { guid: "newer" });
+    await check();
+    await check();
+    expect(mac.sent).toHaveLength(3);
+    expect((await channel()).problem).toBeUndefined();
   });
 
   it("asks again for a message when Solum stops while a model is answering", async () => {
