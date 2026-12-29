@@ -627,8 +627,15 @@ async function cleanStorage({ ctx, body }: RouteCall) {
 function decodeBase64(value: unknown): Buffer {
   if (typeof value !== "string") throw new InputError("contentBase64 must be a string.");
   const data = value.replace(/^data:[^,]{0,300};base64,/, "").replace(/\s+/g, "");
-  // Buffer.from skips invalid characters, which would silently store a corrupt file.
-  if (/[^A-Za-z0-9+/=]/.test(data) || data.replace(/={1,2}$/, "").includes("=") || data.length % 4 === 1) {
+  // Buffer.from is deliberately forgiving: it discards bad characters, malformed padding and unused bits.
+  // Accept the existing whitespace/data-URL forms and canonical Base64 with or without terminal padding.
+  const bare = data.replace(/={1,2}$/, "");
+  const padding = data.length - bare.length, tail = bare.length % 4;
+  const last = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".indexOf(bare.slice(-1));
+  if (/[^A-Za-z0-9+/]/.test(bare) || tail === 1 ||
+      (padding !== 0 && padding !== 4 - tail) ||
+      // The final sextet has four unused bits for one byte, or two for two bytes. Check without re-encoding a large upload.
+      (tail === 2 && (last & 15) !== 0) || (tail === 3 && (last & 3) !== 0)) {
     throw new InputError("contentBase64 is not valid base64.");
   }
   return Buffer.from(data, "base64");
