@@ -1,6 +1,6 @@
 import type { QuotaStatus } from '../../../packages/core/src/models/quotaStatus'
-import type { LocalSearchSnapshot } from '../../../packages/daemon/src/searchSession'
-export type { LocalSearchSnapshot } from '../../../packages/daemon/src/searchSession'
+import type { LocalSearchSnapshot } from '../../../packages/core/src/db/localSearchSnapshot'
+export type { LocalSearchSnapshot } from '../../../packages/core/src/db/localSearchSnapshot'
 import { initializeI18n, translate } from './i18n'
 import { isNativeTimelineWindow } from './nativeTimelineWindow'
 import { packagedDaemonUnavailable, usesManagedDaemon, managedRequest, managedMediaAddress, managedDaemonGeneration, requireManagedGeneration, type ManagedMethod } from './daemonConnection'

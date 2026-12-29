@@ -109,3 +109,5 @@ export { checkedSource, GITHUB, SkillSources, type SkillFinds, type SkillPlaces,
 export * from "./recovery/recovery.js";
 
 export * from "./models/chatMemory.js";
+
+export type { LocalSearchSnapshot } from "./db/localSearchSnapshot.js";

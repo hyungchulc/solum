@@ -1,18 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
-import { RecordSearch, type RecordSearchFilters, type RecordSearchHit, type MemorySearchHit, type MemorySystemKind } from "@solum/core";
+import { RecordSearch, type RecordSearchFilters, type MemorySearchHit, type LocalSearchSnapshot } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { HttpError } from "./refuse.js";
 
-export interface LocalSearchSnapshot {
-  sessionId:string;
-  workspaceKey:string;
-  query:string;
-  filters:RecordSearchFilters;
-  records:RecordSearchHit[];
-  memory:{system?:MemorySystemKind;instance?:string;hits:MemorySearchHit[];skipped:boolean;problem?:boolean};
-  recordProblem?:boolean;
-  createdAt:string;
-}
+
 type Entry = {
   snapshot:LocalSearchSnapshot;
   expires:number;
