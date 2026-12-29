@@ -17,6 +17,50 @@ fn hex32(bytes: &[u8; 32]) -> [u8; 64] {
     out
 }
 
+const HTTP_DOMAIN: &[u8] = b"solum-managed-http-v1\0";
+const PROOF_DOMAIN: &[u8] = b"solum-managed-proof-v1\0";
+
+/// Derived HTTP capability for one managed launch. The receipt digest is not this value.
+pub fn http_token(challenge_hex: &[u8]) -> [u8; 64] {
+    let mut hasher = Sha256::new();
+    hasher.update(HTTP_DOMAIN);
+    hasher.update(challenge_hex);
+    hex32(&hasher.finalize().into())
+}
+
+/// Proof the daemon returns for one nonce, keyed by the derived HTTP token.
+pub fn http_proof(token: &[u8; 64], nonce_hex: &[u8]) -> [u8; 64] {
+    hex32(&hmac_sha256(token, &[PROOF_DOMAIN, nonce_hex].concat()).into())
+}
+
+pub fn fresh_nonce() -> Result<[u8; 64], getrandom::Error> {
+    let mut random = [0; 32];
+    getrandom::fill(&mut random)?;
+    Ok(hex32(&random))
+}
+
+fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
+    let mut block = [0u8; 64];
+    if key.len() > block.len() {
+        block[..32].copy_from_slice(&Sha256::digest(key));
+    } else {
+        block[..key.len()].copy_from_slice(key);
+    }
+    let mut inner_key = [0x36u8; 64];
+    let mut outer_key = [0x5cu8; 64];
+    for i in 0..64 {
+        inner_key[i] ^= block[i];
+        outer_key[i] ^= block[i];
+    }
+    let mut inner = Sha256::new();
+    inner.update(inner_key);
+    inner.update(message);
+    let mut outer = Sha256::new();
+    outer.update(outer_key);
+    outer.update(inner.finalize());
+    outer.finalize().into()
+}
+
 /// A fresh challenge for one owned child; do not log or reuse it.
 /// Intentionally neither Clone nor Debug.
 pub struct LaunchChallenge {
@@ -169,6 +213,21 @@ mod tests {
         format!(
             "SOLUM_MANAGED_READY {{\"version\":{version},\"digest\":\"{digest}\",\"pid\":{pid},\"port\":{port}}}\n"
         )
+    }
+
+    #[test]
+    fn http_token_and_proof_match_the_daemon() {
+        let challenge = b"abababababababababababababababababababababababababababababababab";
+        let token = http_token(challenge);
+        assert_eq!(
+            &token,
+            b"f58ea77495cd0ef61d9bda5752f8943433d4eeeb0ea06192acc389b5d920312e"
+        );
+        let nonce = b"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd";
+        assert_eq!(
+            &http_proof(&token, nonce),
+            b"c3ebd81cee203973d9e427de8625d0e6b330acc8907d8079084e9f7bb31fb7d2"
+        );
     }
 
     #[test]

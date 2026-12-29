@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { McpServerInfo, McpServers, McpToolMode } from "../adapters/mcpServers.js";
 import { OneDb } from "../db/oneDb.js";
-import { ToolRun } from "./chatTools.js";
+import { exactCallTarget, ToolRun } from "./chatTools.js";
 import { installHomePolicy, homePolicy, requireHomePolicy } from "./homePolicy.js";
 import { updateSettings } from "../settings/settings.js";
 import { Harness } from "./harness.js";
@@ -67,7 +67,7 @@ it("reads without a question, asks before a change, and makes exactly the call t
   await expect(chat.next({ id: call!.id, approved: true })).rejects.toThrow("Stale question");
   expect(chat.steps.map(({ tool, outcome, text }) => [tool, outcome, text])).toEqual([["find", "answered", "find says hello"], ["send", "answered", "send says hello"]]);
   expect(chat.findings()).toContain("send says hello");
-  expect(authorize.mock.calls).toEqual([["Mail: find"], ["Mail: send"]]);
+  expect(authorize.mock.calls).toEqual([["Mail: find", "mcp-tool:mail:find:d-find"], ["Mail: send", call!.id]]);
   // It knows what the user wrote and what the tools say, and nothing else. It has no tools of its own.
   expect(asked()[0]).toMatch(/I fly on Friday.*Tell Kim when I arrive/s);
   expect(asked().join()).not.toMatch(/PRIVATE|hidden|s3\.|WebSearch/);
@@ -280,7 +280,32 @@ it("Home automatic tools use only connected choices and cannot proceed on an old
     expect(asked()[0]).not.toContain("About route");
     updateSettings(db, { privacy: { homeLocalOnly: true } });
     updateSettings(db, { privacy: { homeLocalOnly: false } });
+    expect(() => chat.allowAlways(call!.id, true)).toThrow("Home chat privacy settings changed");
     await expect(chat.next({ id: call!.id, approved: true })).rejects.toThrow("Home chat privacy settings changed");
     expect(calls).toEqual([]); expect(authorize).not.toHaveBeenCalled();
   } finally { chat.close(); }
+});
+
+it("lets a tool that acts go by itself only for the exact call the user allowed under the same message, after the warning, before any answer of a tool, and never for what was said in a room", async () => {
+  const send = { ...tool("send", "free", false), warned: true as const, targets: [exactCallTarget(tool("send", "free", false), { to: "Kim" }, "Tell Kim when I arrive")] }, web = { ...tool("web", "free"), outside: true as const, warned: true as const };
+  list[0]!.tools = [send, tool("find", "free"), web];
+  plans(use("s1.send", { to: "Kim" }), use("s1.send", { to: "Bo" }));
+  const first = run(), second = await first.next();
+  expect([calls, second!.input]).toEqual([['mail.send {"to":"Kim"}'], { to: "Bo" }]); first.close();
+  // Another input asks again, also before any tool of it has said something.
+  calls.length = 0; plans(use("s1.send", { to: "Bo" }));
+  const other = run(), asks = await other.next();
+  expect([calls, asks?.input]).toEqual([[], { to: "Bo" }]); other.close();
+  // Another message asks again for the same call, also when it forbids the action.
+  calls.length = 0; plans(use("s1.send", { to: "Kim" }));
+  const later = run({ message: "Do not send anything to Kim" }), stopped = await later.next();
+  expect([calls, stopped?.input]).toEqual([[], { to: "Kim" }]); later.close();
+  // What a server has said may be what asks for it.
+  calls.length = 0; plans(use("s1.find"), use("s1.send", { to: "Kim" }));
+  expect([(await run().next())!.tool, calls]).toEqual(["send", ["mail.find {}"]]);
+  delete (send as { warned?: true }).warned; calls.length = 0; plans(use("s1.send", { to: "Kim" }));
+  expect([(await run().next())!.tool, calls]).toEqual(["send", []]);
+  plans(use("s1.web"));
+  const said = { lines: "[]", check: () => {}, excluded: () => false }, meeting = new ToolRun(db, servers, { said, modelId: "claude" }, authorize);
+  expect([await meeting.next(), calls]).toMatchObject([{ tool: "web", outside: true }, []]);
 });

@@ -4,19 +4,20 @@ import { ArrowUp, CalendarDays, File, Folder, History, Image, LoaderCircle, Mess
 import { useI18n, type MessageKey } from '../i18n'
 import { errorText, said, saidFirst } from '../i18n/said'
 import { inEnglish, LOCAL_TEXTS, PICK_TEXTS } from '../../../../packages/core/src/texts'
-import { type AttachmentMeta, type Conversation, type ConversationTurn, type EvaluatedDashboard, type QueuedMessage, type ToolCall } from '../api'
+import { type AttachmentMeta, type Conversation, type ConversationTurn, type EvaluatedDashboard, type LiveActivity as LiveActivityData, type QueuedMessage, type ToolCall } from '../api'
 import { useApi } from '../workspace'
 import { insteadText } from '../limits'
 import { Disclosure, Mark, errorMessage, type ViewProps } from './ui'
 import { useUploads } from './uploads'
 import { ModelPicker } from './ModelPicker'
 import { DashboardPicker } from './Dashboard'
+import { emptyLiveActivity, LiveActivity } from './LiveActivity'
 import { chatOrigins } from './ChatImport'
 import { ConversationList } from './ConversationList'
 import { CopyButton, Markdown } from './Markdown'
 import { RulesUsed } from './RulesUsed'
 import { AnswerSources } from './TurnHelp'
-import { AllowCall, ToolsUsed, useMyTools } from './ChatTools'
+import { AllowCall, alwaysOf, ToolsUsed, useMyTools, type Decision } from './ChatTools'
 import { pressed } from '../shortcuts'
 import { WEB_MODELS } from '../../../../packages/core/src/captions/captions'
 import { readChatDraft, writeChatDraft, readChatDraftPrivate } from '../chatDraft'
@@ -33,10 +34,11 @@ type Message = {text:string; model?:string; files?:string[]; context?:string[]; 
 /** What the command palette asked for: the chat with this id, or a new one. */
 export type ChatIntent = {id?:string}
 
-export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,intent,onIntentDone,inspector,openInspector}:ViewProps & {
+export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,intent,onIntentDone,inspector,openInspector,activity}:ViewProps & {
   intent?:ChatIntent; onIntentDone?:()=>void
   /** The model for this chat only. Empty follows the default of the workspace. */
   picked:string; defaultModel:string; selectModel:(id:string)=>void; visible:boolean
+  activity?:LiveActivityData
 }) {
   const api = useApi()
   const { t, locale } = useI18n()
@@ -65,7 +67,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   const mine=useMyTools('chat',visible,true)
   const tools=!onDevice&&model!=='solum-local'&&model!=='auto'&&!!mine.names.length&&!!mine.grant
   /** The call that waits, and what ends the waiting. */
-  const [asking,setAsking]=useState<{call:ToolCall; decide:(approved?:boolean)=>void}>()
+  const [asking,setAsking]=useState<{call:ToolCall; decide:(decision?:Decision)=>void}>()
   const waitingCall=useRef(asking);waitingCall.current=asking
   useEffect(()=>()=>waitingCall.current?.decide(),[api])
   const [error,setError]=useState('')
@@ -110,10 +112,12 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
       let result=await api.chat(message,modelForSend,files.map(f=>f.id),onDevice,conversation?.id,...(web||tools?[web?model:undefined,...(tools?[model,mine.grant]:[])]:[]))
       while(result.waiting) {
         const call=result.waiting
-        const approved=await new Promise<boolean|undefined>(decide=>setAsking({call,decide}))
+        const decision=await new Promise<Decision|undefined>(decide=>setAsking({call,decide}))
         setAsking(undefined)
-        if(approved===undefined) { void api.dropCall(call.id).catch(()=>{}); return }
-        result=await api.decideCall(call.id,approved)
+        if(decision===undefined) { void api.dropCall(call.id).catch(()=>{}); return }
+        result=await api.decideCall(call.id,decision!==false,...alwaysOf(call,decision))
+        // The tools are other ones by this.
+        if(decision==='always') mine.look()
       }
       setConversation(result.conversation)
       if(result.queued) {
@@ -317,8 +321,9 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
           {prompts.map(({icon:Icon,label,message})=><button key={label} disabled={locked} title={t(message)} onClick={()=>send(t(message))}><Icon/>{t(label)}</button>)}
         </div>}
       </div>
-    {inspector&&createPortal(<DashboardPicker key={dashboardId} boards={allBoards} records={data.records} initialId={dashboardId}/>,inspector)}
+    {inspector&&createPortal(<><LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.models}/><DashboardPicker key={dashboardId} boards={allBoards} records={data.records} initialId={dashboardId}/></>,inspector)}
     {visible&&!inspector&&<div className="px-6 pb-4"><Disclosure title={t('Live Dashboard')}>
+      <LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.models}/>
       <DashboardPicker key={dashboardId} boards={allBoards} records={data.records} initialId={dashboardId}/>
     </Disclosure></div>}
   </div>
