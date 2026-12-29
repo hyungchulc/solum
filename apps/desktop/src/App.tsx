@@ -36,6 +36,7 @@ import { emptyLiveActivity, RunningIndicator } from './components/LiveActivity'
 import { recorder } from './recorder'
 import type { OneDbIntent } from './components/OneDbView'
 import { useI18n, type MessageKey } from './i18n'
+import { defaultModelOf } from '../../../packages/core/src/settings/settings'
 
 const UsageView = lazy(() => import('./components/UsageView').then(module => ({ default: module.UsageView })))
 
@@ -407,8 +408,7 @@ export default function App() {
   </main>
 
   const here = apiOf(data.workspaceKey)
-  const {routingMode,defaultProvider} = data.settings.models
-  const defaultModel = routingMode==='auto' ? 'auto' : defaultProvider
+  const defaultModel = defaultModelOf(data.settings.models)
   const modelId = picked || defaultModel
   const View = page==='Home' || page==='One DB' || page==='Memory' || page==='Meetings' || page==='Search' || page==='Rules' || page==='Usage' ? null : views[page]
   const openView = (view?:string) => setOneDb(({start})=>({view,start:start+1}))

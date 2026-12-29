@@ -1,7 +1,7 @@
 import type { QuotaRow, QuotaStatus } from '../../../../packages/core/src/models/quotaStatus'
 import { BarChart3 } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { LIMIT_NAMES, LIMIT_READING_FRESH_MS, LIMIT_WINDOW_MS } from '../../../../packages/core/src/models/limits'
+import { FRESH_MS, LIMIT_NAMES, WINDOW_MS } from '../../../../packages/core/src/models/limits'
 import type { Bootstrap, ModelLimit } from '../api'
 import { formatMoment, formatNumber, useI18n } from '../i18n'
 import { ago } from '../limits'
@@ -10,10 +10,10 @@ import { ago } from '../limits'
 export function compactQuotaState(limit: ModelLimit, now: number): { kind: 'remaining'; percent: number } | { kind: 'reset' | 'stale' | 'reached' | 'unknown' } {
   const at = Date.parse(limit.at), age = now - at
   const reset = limit.resetsAt === undefined ? undefined : Date.parse(limit.resetsAt)
-  const length = limit.window && LIMIT_WINDOW_MS[limit.window]
+  const length = limit.window && WINDOW_MS[limit.window]
   if (limit.over || (reset !== undefined && Number.isFinite(reset) && reset <= now) ||
     (reset === undefined && length !== undefined && age >= length)) return { kind: 'reset' }
-  if (!Number.isFinite(age) || age < 0 || age >= LIMIT_READING_FRESH_MS || (reset !== undefined && !Number.isFinite(reset))) return { kind: 'stale' }
+  if (!Number.isFinite(age) || age < 0 || age >= FRESH_MS || (reset !== undefined && !Number.isFinite(reset))) return { kind: 'stale' }
   if (limit.reached) return { kind: 'reached' }
   const used = limit.usedPct
   if (typeof used !== 'number' || !Number.isFinite(used) || used < 0 || used > 100) return { kind: 'unknown' }
