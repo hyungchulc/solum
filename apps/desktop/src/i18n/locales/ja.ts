@@ -3462,4 +3462,6 @@ export const ja = {
   "This page is not saved as UTF-8 text, and a change by Solum would destroy what is in it. Nothing was changed. Save it as UTF-8 in another editor first: {path}": "このページは UTF-8 のテキストとして保存されていないため、Solum が変更すると内容が壊れます。何も変更していません。先に別のエディターで UTF-8 として保存してください: {path}",
   "Solum began a new list of proposals for {memory}": "{memory} の提案の一覧を新しく作りました",
   "The old one was damaged, such as by a power cut. Your pages are as they were. What waited for your approval there is not in the new list. The damaged file is still here: {file}": "前の一覧は、停電などで壊れていました。ページはそのままです。承認を待っていた提案は、新しい一覧にはありません。壊れたファイルはここに残っています: {file}",
+  "This page or folder of the memory cannot be read: {path}": "メモリのこのページまたはフォルダーを読み込めません: {path}",
+  "These cannot be read at the moment, so they are missing here and in the search: {paths}": "次の項目は現在読み込めないため、ここにも検索にも表示されません: {paths}",
 } satisfies Record<MessageKey, string>

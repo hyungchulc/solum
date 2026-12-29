@@ -236,7 +236,7 @@ export interface MemoryAdapterStatus {
   instance?: string;
   /** Set for a memory plugin by solumd: the folder its code is loaded from. */
   pluginDir?: string;
-  /** Why a memory plugin gives no answers at the moment. */
+  /** Why a memory gives no answers at the moment. */
   problem?: string;
 }
 
@@ -275,6 +275,8 @@ export interface MemoryAdapter {
   proposeAll(inputs: Parameters<MemoryAdapter["proposeWrite"]>[0][]): Promise<(MemoryProposal | Error)[]>;
   /** All pages without their texts. Missing when the memory does not give out its list. */
   outlines?(): Promise<MemoryPageOutline[]>;
+  /** What the last `outlines` has left out, because it could not be read: paths of pages and folders. */
+  unreadable?(): string[];
   commitWrite(
     proposalId: string,
     actor: string,

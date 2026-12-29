@@ -533,6 +533,7 @@ export const ERROR_TEXTS = [
   // memory pages
   "This page was changed elsewhere while it was open here. Nothing was saved.",
   "This page is not saved as UTF-8 text, and a change by Solum would destroy what is in it. Nothing was changed. Save it as UTF-8 in another editor first: {path}",
+  "This page or folder of the memory cannot be read: {path}",
   "This is not a page of this memory: {path}",
   "This memory is read-only in Solum.",
   "This page is too large to save here.",

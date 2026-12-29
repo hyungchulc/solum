@@ -3460,5 +3460,7 @@ export const en = {
   "This page is not saved as UTF-8 text, and a change by Solum would destroy what is in it. Nothing was changed. Save it as UTF-8 in another editor first: {path}": "This page is not saved as UTF-8 text, and a change by Solum would destroy what is in it. Nothing was changed. Save it as UTF-8 in another editor first: {path}",
   "Solum began a new list of proposals for {memory}": "Solum began a new list of proposals for {memory}",
   "The old one was damaged, such as by a power cut. Your pages are as they were. What waited for your approval there is not in the new list. The damaged file is still here: {file}": "The old one was damaged, such as by a power cut. Your pages are as they were. What waited for your approval there is not in the new list. The damaged file is still here: {file}",
+  "This page or folder of the memory cannot be read: {path}": "This page or folder of the memory cannot be read: {path}",
+  "These cannot be read at the moment, so they are missing here and in the search: {paths}": "These cannot be read at the moment, so they are missing here and in the search: {paths}",
 } as const
 export type MessageKey = keyof typeof en

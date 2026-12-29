@@ -1,5 +1,6 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import files, { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
+import { syncBuiltinESMExports } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -226,5 +227,64 @@ describe("memory pages", () => {
     await writeFile(onDisk("04-stm/new.md"), "# New\n");
     expect((await get("pages")).data.pages.map((p: { path: string }) => p.path)).toContain("04-stm/new.md");
     expect(read()).toEqual(["04-stm/new.md"]);
+  });
+
+  describe("what cannot be read", () => {
+    /** As without permission, or for a file that is only in the cloud. Changing the rights would do nothing for root. */
+    const readable = () => { vi.restoreAllMocks(); syncBuiltinESMExports(); };
+    const deny = (denied: string[]) => {
+      readable();
+      const { readFile, readdir } = files, places = new Set<unknown>(denied.map(onDisk)), no = (at: unknown) => places.has(at);
+      const refuse = (what: string) => Object.assign(new Error(`EACCES: permission denied, ${what}`), { code: "EACCES" });
+      vi.spyOn(files, "readFile").mockImplementation((async (at: string, ...more: []) => { if (no(at)) throw refuse("open"); return readFile(at, ...more); }) as typeof readFile);
+      vi.spyOn(files, "readdir").mockImplementation((async (at: string, ...more: []) => { if (no(at)) throw refuse("scandir"); return readdir(at, ...more); }) as typeof readdir);
+      syncBuiltinESMExports();
+    };
+    beforeEach(async () => {
+      await mkdir(onDisk("04-stm/private"));
+      for (const [p, text] of [["kim.md", `# Kim\n\n${fixtureDay} kimchi\n`], ["lee.md", "# Lee\n"], ["private/park.md", "# Park\n"]]) await writeFile(onDisk("04-stm/" + p), text!);
+    });
+    afterEach(readable);
+
+    it("hides nothing else, and is named", async () => {
+      deny(["04-stm/lee.md", "04-stm/private"]);
+      await ok("GET", "/api/bootstrap");
+      const { data } = await get("pages"), paths = data.pages.map((p: { path: string }) => p.path);
+      expect(paths).toContain("04-stm/kim.md");
+      expect(paths).not.toContain("04-stm/lee.md");
+      expect(data.unreadable).toEqual(["04-stm/lee.md", "04-stm/private"]);
+      expect((await ok("GET", "/api/memory/search?q=kimchi")).hits).toMatchObject([{ path: "04-stm/kim.md" }]);
+      expect((await ok("GET", `/api/memory/timeline?since=${fixtureDay}&until=${fixtureDay}`)).entries).toMatchObject([{ path: "04-stm/kim.md" }]);
+      // A copy would lack them, and nobody would have said so.
+      expect(await call("POST", "/api/memory/migrate", { from: "memory-forest", to: "llm-wiki" })).toMatchObject({ status: 400, data: { text: { key: "This page or folder of the memory cannot be read: {path}", params: { path: "04-stm/private" } } } });
+      readable();
+      const again = (await get("pages")).data;
+      expect(again.unreadable).toEqual([]);
+      expect(again.pages.map((p: { path: string }) => p.path)).toEqual(expect.arrayContaining(["04-stm/lee.md", "04-stm/private/park.md"]));
+    });
+
+    it("keeps the rest of the app open when the whole memory is one of them", async () => {
+      deny([".solum-meta/state.json"]);
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const { memoryStatuses, memoryProposals } = await ok("GET", "/api/bootstrap");
+      expect(memoryStatuses).toMatchObject([{ kind: "memory-forest", problem: "EACCES: permission denied, open" }, { kind: "llm-wiki", fileCount: 2 }]);
+      expect(memoryStatuses[1]).not.toHaveProperty("problem");
+      expect(memoryProposals).toEqual([]);
+      await ok("POST", "/api/memory/switch", { kind: "llm-wiki" });
+      expect((await get("pages")).status).toBe(200);
+    });
+
+    it("keeps the links to it in the index of a wiki", async () => {
+      await ok("POST", "/api/memory/switch", { kind: "llm-wiki" });
+      await save("topics/04-stm/deep/kim.md", "# Kim\n");
+      await save("topics/04-stm/lee.md", "# Lee\n");
+      deny(["topics/04-stm/deep"]);
+      await save("topics/04-stm/park.md", "# Park\n");
+      expect((await page("index.md")).content).toContain("topics/04-stm/deep/kim.md");
+      expect((await page("index.md")).content).not.toContain("topics/04-stm/park.md");
+      deny(["topics/04-stm/lee.md"]);
+      await save("topics/04-stm/choi.md", "# Choi\n");
+      for (const p of ["deep/kim", "lee", "park", "choi"]) expect((await page("index.md")).content).toContain(`topics/04-stm/${p}.md`);
+    });
   });
 });
