@@ -233,16 +233,15 @@ describe("server basics", () => {
     ctx.live.end(old, "done", new Date(Date.now() - 11 * 60_000));
     try {
       const live = await ok("GET", "/api/activity");
-      expect(live.items).toEqual([expect.objectContaining({ kind: "queue", task: "Waiting message", status: "waiting" })]);
-      expect(live).toMatchObject({ running: 0, waiting: 1 });
+      expect(live.items).toEqual([]);
+      expect(live).toMatchObject({ running: 0, waiting: 0 });
       expect(live.recent.some((item: { task: string }) => item.task === "Finished long ago")).toBe(false);
       // A recording that still delivers is live work.
       ctx.db.sqlite.prepare("UPDATE recordings SET heard_at = ?").run(new Date().toISOString());
       const withRecording = await ok("GET", "/api/activity");
-      expect(withRecording).toMatchObject({ running: 1, waiting: 1 });
+      expect(withRecording).toMatchObject({ running: 1, waiting: 0 });
       expect(withRecording.items).toEqual(expect.arrayContaining([
         expect.objectContaining({ kind: "recording", task: "Client call", status: "running" }),
-        expect.objectContaining({ kind: "queue", task: "Waiting message", status: "waiting" }),
       ]));
       expect(withRecording.items.some((item: { task: string }) => item.task === "Held message")).toBe(false);
     } finally { recordings.end(record.id); }

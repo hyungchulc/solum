@@ -26,10 +26,9 @@ describe("live activity", () => {
     ], [
       { id: "4", kind: "chat", agent: "codex", task: "Done already", status: "done", startedAt: "2026-12-29T00:00:00Z", finishedAt: "2026-12-29T00:00:03Z" },
     ], projects);
-    expect(activity.running).toBe(2);
+    expect(activity.running).toBe(1);
     expect(activity.waiting).toBe(1);
     expect(activity.groups.map((group) => [group.title, group.items.map((item) => item.id)])).toEqual([
-      ["Website refresh", ["1"]],
       ["", ["2", "3"]],
     ]);
     expect(activity.projects).toEqual([]);

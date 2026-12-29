@@ -92,7 +92,8 @@ export function groupLiveWork(items: readonly LiveWork[], projects: readonly Liv
 }
 
 export function assembleLiveActivity(live: readonly LiveWork[], recent: readonly LiveWork[], projects: readonly LiveProject[]): LiveActivity {
-  const items = live.map((item) => withProject(item, projects));
+  // Foreground conversations, their tool calls and queued messages belong to Home, not delegated work.
+  const items = live.filter(item=>!["chat","tool","queue"].includes(item.kind)).map((item) => withProject(item, projects));
   const background=(item:LiveWork)=>item.kind==="task_worker"||item.kind==="job"||item.kind==="inbox";
   const done = recent.filter(item=>background(item)&&(item.kind!=="task_worker"||item.actuallyStarted===true)).map((item) => withProject(item, projects)).sort((a,b)=>(b.finishedAt??"").localeCompare(a.finishedAt??"")).slice(0,12);
   const runningProjects=new Set(items.filter(item=>background(item)&&item.status==="running"&&item.projectMatch==="link").map(item=>item.projectId));

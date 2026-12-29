@@ -209,11 +209,11 @@ it("ends a waiting chat when its tool question expires, without leaving it on th
   }) as typeof setTimeout);
   try {
     const { data: { waiting } } = await call("POST", "/api/chat", { message: "Tell Kim", modelId: "claude", tools: "claude", toolsGrant: (await grants()).chat });
-    expect((await call("GET", "/api/activity")).data).toMatchObject({ waiting: 1, items: [{ kind: "chat", status: "waiting" }] });
+    expect((await call("GET", "/api/activity")).data).toMatchObject({ waiting: 0, items: [] });
     expect(expire).toHaveLength(1);
     expire[0]!();
     expect((await call("GET", "/api/activity")).data).toMatchObject({ running: 0, waiting: 0, items: [] });
-    expect((await call("GET", "/api/activity")).data.recent).toEqual(expect.arrayContaining([expect.objectContaining({ kind: "chat", status: "failed" })]));
+    expect((await call("GET", "/api/activity")).data.recent).toEqual([]);
     expect((await call("POST", `/api/chat/calls/${waiting.id}`, { approved: true })).status).toBe(409);
   } finally {
     spy.mockRestore();

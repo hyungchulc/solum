@@ -44,6 +44,8 @@ describe('Live activity', () => {
     const { rerender } = render(<RunningIndicator activity={emptyLiveActivity()} open={open}/>)
     expect(screen.queryByRole('button', { name: 'Open live activity' })).toBeNull()
     rerender(<RunningIndicator activity={activity} open={open}/>)
+    expect(screen.queryByRole('button', { name: 'Open live activity' })).toBeNull()
+    rerender(<RunningIndicator activity={assembleLiveActivity([{id:'worker',kind:'task_worker',agent:'claude',task:'Delegated',status:'running',actuallyStarted:true,startedAt:'2026-12-29T00:00:00Z'}],[],[])} open={open}/>)
     fireEvent.click(screen.getByRole('button', { name: 'Open live activity' }))
     expect(open).toHaveBeenCalledOnce()
     expect(screen.getByText('1 running')).toBeTruthy()
@@ -51,7 +53,7 @@ describe('Live activity', () => {
 
   it('names running and waiting apart when both are under way', () => {
     const activity = assembleLiveActivity([
-      { id: '1', kind: 'chat', agent: 'claude', model: 'claude', task: 'Hello', status: 'running', startedAt: '2026-12-29T00:00:00Z' },
+      { id: '1', kind: 'task_worker', agent: 'claude', model: 'claude', task: 'Delegated', actuallyStarted:true,status: 'running', startedAt: '2026-12-29T00:00:00Z' },
       { id: '2', kind: 'inbox', agent: 'Pickle', task: 'Book a table', status: 'waiting', startedAt: '2026-12-29T00:00:01Z' },
     ], [], [])
     render(<RunningIndicator activity={activity} open={() => {}}/>)

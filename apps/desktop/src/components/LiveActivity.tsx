@@ -41,7 +41,7 @@ export function LiveActivity({activity,models,onOpenModelSettings}:{activity:Liv
   useEffect(()=>{setSelection(undefined);setRefreshToken(0);returnFocus.current=null},[api])
   useLayoutEffect(()=>{if(!selection)return;const element=dialog.current;if(!element)return;element.showModal();dialogHeading.current?.focus();return()=>{if(element.open)element.close()}},[selection])
   const modelName=(id:string)=>id==='auto'?t('Auto'):models.find(model=>model.id===id)?.name??id
-  // Foreground chat/queue/tool activity remains in the shell's running count and Home itself.
+  // Also guard against foreground entries from an older daemon during an upgrade.
   const background=(item:LiveWork)=>!['chat','tool','queue'].includes(item.kind)
   const groups=activity.groups.map(group=>({...group,items:group.items.filter(background)})).filter(group=>group.items.length)
   const recent=activity.recent.filter(item=>item.kind==='inbox'||item.kind==='job'||item.kind==='task_worker'&&item.actuallyStarted===true)
