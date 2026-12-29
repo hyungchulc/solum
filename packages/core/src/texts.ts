@@ -236,6 +236,12 @@ export const NOTE_TEXTS = [
 
 /** Errors, and since they come with their keys too, the reasons in `why`. So none of them has to be recognized by its words. */
 export const ERROR_TEXTS = [
+  "The selected model or Fast mode is no longer available. No request was sent.",
+  "This model does not support the selected thinking level. No request was sent.",
+  "The selected model is no longer in the provider catalog. No request was sent.",
+  "The selected Antigravity model already specifies its listed mode. No request was sent.",
+  "The model executable changed after catalog verification. No request was sent.",
+  "Fast requires an explicit supported named model. No request was sent.",
   ...Object.values(GROK_COMPATIBILITY_NOTES),
   "Grok compatibility could not be verified. Solum did not send your request.",
   "This Grok CLI version does not advertise all required no-tools, no-memory and no-update controls. Solum did not send your request.",

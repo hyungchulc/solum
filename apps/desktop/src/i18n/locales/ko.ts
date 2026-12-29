@@ -3522,5 +3522,11 @@ export const ko = {
   "The Grok executable changed after compatibility was checked. Solum did not send your request.": "호환성을 확인한 뒤 Grok 실행 파일이 변경되었습니다. Solum은 요청을 보내지 않았습니다.",
   "Check compatibility and sign-in": "호환성 및 로그인 확인",
   "{model} may search the web when the selected model decides it is needed. Your notes, files and earlier answers are not part of the search.": "선택한 모델이 필요하다고 판단하면 {model}이 웹을 검색할 수 있습니다. 메모, 파일 및 이전 답변은 검색에 포함되지 않습니다.",
+  "The selected model or Fast mode is no longer available. No request was sent.": "선택한 모델이나 Fast 모드를 더 이상 사용할 수 없어요. 요청은 전송되지 않았어요.",
+  "This model does not support the selected thinking level. No request was sent.": "이 모델은 선택한 추론 수준을 지원하지 않아요. 요청은 전송되지 않았어요.",
+  "The selected model is no longer in the provider catalog. No request was sent.": "선택한 모델이 서비스의 모델 목록에 없어요. 요청은 전송되지 않았어요.",
+  "The selected Antigravity model already specifies its listed mode. No request was sent.": "선택한 Antigravity 모델에는 이미 추론 모드가 지정되어 있어요. 요청은 전송되지 않았어요.",
+  "The model executable changed after catalog verification. No request was sent.": "모델 목록을 확인한 뒤 실행 파일이 변경되었어요. 요청은 전송되지 않았어요.",
+  "Fast requires an explicit supported named model. No request was sent.": "Fast 모드를 지원하는 모델을 직접 선택해야 해요. 요청은 전송되지 않았어요.",
   "Use settings default": "설정의 기본 모델 사용",
 } satisfies Record<MessageKey, string>

@@ -571,19 +571,26 @@ const securityStatus = ({ db }: SolumContext) => ({
 // signs in, runs a model prompt or transfers records. A narrow Timeline read
 // does not start a fresh check on every context poll.
 const HOME_MODEL_CACHE_MS=30_000;
-const modelInventory=new WeakMap<SolumContext,{models:ModelProviderInfo[];checkedAt:number}>();
-const observingModels=new WeakMap<SolumContext,Promise<ModelProviderInfo[]>>();
+const modelInventory=new WeakMap<SolumContext,{models:ModelProviderInfo[];checkedAt:number;setup:boolean}>();
+const observingModels=new WeakMap<SolumContext,{setup:boolean;promise:Promise<ModelProviderInfo[]>}>();
 function observeModels(ctx:SolumContext):Promise<ModelProviderInfo[]>{
-  const pending=observingModels.get(ctx);if(pending)return pending;
-  const next=(async()=>{const detected=await detectAvailableModels(),models=[...detected,...await namedModelRows(detected)];modelInventory.set(ctx,{models,checkedAt:performance.now()});return models;})();
-  observingModels.set(ctx,next);
-  void next.finally(()=>{if(observingModels.get(ctx)===next)observingModels.delete(ctx);}).catch(()=>{});
+  const setup=getSettings(ctx.db).general.onboardingCompleted===true;
+  const pending=observingModels.get(ctx);if(pending?.setup===setup)return pending.promise;
+  const next=(async()=>{
+    const detected=await detectAvailableModels();
+    if((getSettings(ctx.db).general.onboardingCompleted===true)!==setup)return observeModels(ctx);
+    const models=[...detected,...await namedModelRows(detected,{includeAccountCatalogs:setup,includeCliCatalogs:setup})];
+    if((getSettings(ctx.db).general.onboardingCompleted===true)!==setup)return observeModels(ctx);
+    modelInventory.set(ctx,{models,checkedAt:performance.now(),setup});return models;
+  })();
+  observingModels.set(ctx,{setup,promise:next});
+  void next.finally(()=>{if(observingModels.get(ctx)?.promise===next)observingModels.delete(ctx);}).catch(()=>{});
   return next;
 }
 function modelChoices(db:OneDb,models:ModelProviderInfo[]):ModelProviderInfo[] {
   const { providerPriority, taskOverrides, roles } = getSettings(db).models;
   const listed = resolveModels([...providerPriority, ...Object.values(taskOverrides).filter(Boolean), ...Object.values(roles).flatMap(({ order }) => order)], models);
-  const names = models.filter((model) => model.available && listed.includes(model.id)).map((model) => model.name).join(", ");
+  const names = models.filter((model) => model.id!==LOCAL_MODEL && model.available && listed.includes(model.id)).map((model) => model.name).join(", ");
   const choosing = (id: string, name: string, note: string): ModelProviderInfo =>
     ({ id, name, kind: "builtin", available: names !== "", note: names ? note : "None of the models Auto may ask is available." });
   return [...models,
@@ -601,7 +608,8 @@ async function homeModelChoices(call:RouteCall){
   if(call.workspaceSeen!==ctx.workspaceKey)throw new HttpError(409,"The shared conversation is for another workspace. Refresh it.");
   if(Object.keys(call.query).length)throw new HttpError(400,"Model choices take no query parameters.");
   const observed=modelInventory.get(ctx),age=observed?performance.now()-observed.checkedAt:Infinity;
-  const models=observed&&age>=0&&age<HOME_MODEL_CACHE_MS?observed.models:await observeModels(ctx);
+  const setup=getSettings(ctx.db).general.onboardingCompleted===true;
+  const models=observed&&observed.setup===setup&&age>=0&&age<HOME_MODEL_CACHE_MS?observed.models:await observeModels(ctx);
   // No paths, command, login/credential metadata, routing rules or account details.
   return {workspaceKey:ctx.workspaceKey,defaultModel:defaultModelOf(getSettings(ctx.db).models),
     models:modelChoices(ctx.db,models).map(({id,name,kind,available,efforts,provider,model,serviceTier})=>({id,name,kind,available,note:"",...(efforts&&{efforts}),...(provider&&{provider,model,serviceTier})}))};
@@ -1097,8 +1105,8 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   };
   // The explicit accepted direct user turn is the local proposal authority; model output cannot grant it.
   // No task planning after an external MCP result, attached private source or local-only turn.
-  const taskOffer=home&&taskAuthorized&&ctx.taskLifecycle&&canonicalToken&&conversationId&&chosen!==LOCAL_MODEL&&!chosen.startsWith("ollama/")&&!onDevice&&!home.localOnly&&!findings&&!answered.length&&!files.length&&!attached.length&&!ctx.recoveryOnly
-    ?await homeTaskOffer(ctx.db,{workspace:ctx.workspaceKey,conversationId,turnId:canonicalToken,message,localOnly:!!onDevice},()=>{
+  const taskOffer=home&&taskAuthorized&&beforeSettings.models.autoTaskProposals===true&&ctx.taskLifecycle&&canonicalToken&&conversationId&&chosen!==LOCAL_MODEL&&!chosen.startsWith("ollama/")&&!onDevice&&!home.localOnly&&!findings&&!answered.length&&!files.length&&!attached.length&&!ctx.recoveryOnly
+    ?()=>homeTaskOffer(ctx.db,{workspace:ctx.workspaceKey,conversationId,turnId:canonicalToken,message,localOnly:!!onDevice},()=>{
       try{requireCurrent();return homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message)&&!ctx.recoveryOnly;}catch{return false;}
     },signal):undefined;
   // Only an explicitly admitted canonical Home turn uses the shared-assistant

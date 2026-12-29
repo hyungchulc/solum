@@ -55,14 +55,14 @@ function fixture(t, variant = '') {
   const legacy = join(tauri, '.staged-resources/keep'); put(legacy, 'prior staging');
   const overlay = join(tauri, 'tauri.local-bundle.generated.json'); put(overlay, 'prior overlay');
   const sentinel = join(root, 'sentinel'); put(sentinel, 'untouched');
-  const run = (bin, args) => {
+  const run = (bin, args, options) => {
     commands.push([bin, ...args]);
     if (bin === "pnpm") return;
     if (bin === cli && args[0] === '--version') return variant === 'cli-version' ? 'tauri-cli 2.98.0\n' : 'tauri-cli 2.99.0\n';
     if (bin === process.execPath && args[0].endsWith('stage-node.mjs')) {
       if (variant === 'stage-error') throw Error('fake invalid archive');
       if (variant === 'stage-replaced') { const original = dirname(args[3]); renameSync(original, join(root, 'saved-owned-stage')); put(join(original, 'other-owner'), 'not ours'); throw Error('fake staging replacement'); }
-      const staged = args[3]; put(join(staged, 'bin/node'), 'synthetic runtime', 0o755); put(join(staged, 'runtime.json'), '{}'); put(join(staged, 'LICENSE'), 'synthetic license'); return;
+      const staged = args[3]; put(join(staged, 'bin/node'), 'synthetic runtime', 0o755); put(join(staged, 'runtime.json'), '{}'); put(join(staged, 'LICENSE'), 'synthetic license'); if(args.includes('--capture-headers')) for(const name of ['node_api.h','node_api_types.h','js_native_api.h','js_native_api_types.h']) put(join(staged,'capture-headers',name),'synthetic header'); return;
     }
     if (bin === process.execPath && args[0].endsWith('stage-daemon.mjs')) { put(join(args[1], 'daemon/dist/server.js'), 'synthetic daemon'); put(join(args[1], 'LICENSE'), 'license'); return; }
     if (bin === 'swift' && args[0] === 'build') {
@@ -75,8 +75,41 @@ function fixture(t, variant = '') {
       put(join(out, 'solum-local-speech-file'), speechBytes(variant === 'speech-arch' ? 'x64' : 'arm64'), 0o700);
       return;
     }
+    if (bin === '/usr/bin/swift') {
+      const scratch=args[args.indexOf('--scratch-path')+1], out=join(scratch,'release');
+      assert.ok(args.includes('solum-native-capture'));assert.ok(args.includes('--disable-automatic-resolution'));
+      if(args.includes('--show-bin-path'))return out+'\n';
+      put(join(out,'solum-native-capture'),speechBytes(),0o700);return;
+    }
+    if (bin === '/usr/bin/clang') {
+      const output=args.at(-1), bytes=speechBytes();
+      if(output.endsWith('.node')) {
+        assert.ok(args.includes('-DSOLUM_CAPTURE_LOCAL_TEAM="ABCDE12345"'));
+        assert.ok(args.some(a=>a.startsWith('-I')&&a.endsWith('/headers')));
+        bytes.writeUInt32LE(variant==='capture-wrong-addon'?2:8,12);
+      }
+      put(output,bytes,0o700);return;
+    }
+    if (bin === '/usr/bin/codesign') {
+      assert.ok(!args.includes('--deep')||args.includes('--verify'));
+      if(args.includes('--sign')) {
+        assert.equal(args[args.indexOf('--sign')+1],'A'.repeat(40));
+        assert.ok(args.includes('runtime,library'));assert.ok(args.at(-1).includes('solum-dmg-stage-'));
+        if(args.includes('dev.solum.app.capture-runtime'))assert.ok(readFileSync(args[args.indexOf('--entitlements')+1],'utf8').includes('allow-jit'));
+      }
+      if(variant==='capture-sign-failure')throw Error('fake codesign refusal');
+      return;
+    }
+    if(bin.endsWith('/verify-signature')) {
+      if(variant==='capture-static-refusal')throw Error('fake hardened verification refusal');
+      assert.match(args[1],/ABCDE12345/);return;
+    }
     if (bin === cli && args[0] === 'build') {
       const config = JSON.parse(readFileSync(args.at(-1), 'utf8'));
+      if(config.bundle.macOS) {
+        assert.equal(config.bundle.macOS.signingIdentity,'-');
+        assert.ok(!options.env.APPLE_SIGNING_IDENTITY);
+      }
       mkdirSync(resources, { recursive: true });
       for (const [source, dest] of Object.entries(config.bundle.resources)) cpSync(join(tauri, source), join(resources, dest), { recursive: true });
       if (variant === 'speech-bundle') chmodSync(join(resources, 'speech/bin/solum-local-speech-file'), 0o600);
@@ -97,7 +130,7 @@ function fixture(t, variant = '') {
     if (bin === 'hdiutil' && args[0] === 'verify') { if (variant === 'verify-failure') throw Error('fake verify failure'); return; }
     throw Error('Unexpected command in fake build: ' + bin);
   };
-  const build = (skipBuild = true, env = {}) => buildMacLocal({ argv: [...(skipBuild ? ['--skip-build'] : []), '--node-archive', archive, '--output', output, '--tauri-cli-version', '2.99.0'], env, repoDir: root, platform: 'darwin', arch: 'arm64', run });
+  const build = (skipBuild = true, env = {}, extra = []) => buildMacLocal({ argv: [...extra,...(skipBuild ? ['--skip-build'] : []), '--node-archive', archive, '--output', output, '--tauri-cli-version', '2.99.0'], env, repoDir: root, platform: 'darwin', arch: 'arm64', run });
   const preserved = () => {
     assert.equal(readFileSync(legacy, 'utf8'), 'prior staging'); assert.equal(readFileSync(overlay, 'utf8'), 'prior overlay');
     assert.equal(readFileSync(sentinel, 'utf8'), 'untouched'); assert.equal(statSync(sentinel).mode & 0o777, 0o600);
@@ -120,7 +153,7 @@ test('capture signing plan is exact, local/production mutually exclusive and req
     { path: '.', identifier: 'dev.solum.app' },
   ]);
   assert.equal(captureSigningPlan(local).helperProduct, 'solum-native-capture');
-  assert.equal(captureSigningPlan(local).state, 'blocked-until-helper-parent-grant');
+  assert.equal(captureSigningPlan(local).state, 'package-only-capture-dormant');
   assert.equal(JSON.stringify(captureSigningPlan(local)).includes('ABCDE12345'), false);
   assert.throws(() => captureSigningPlan({ ...local, ...release }), /exactly one/);
   for (const value of ['', 'adhoc', 'AAAAA1234"', 'AAAAA1234\n', 'aaaaa12345'])
@@ -132,7 +165,7 @@ test('capture signing profiles cannot accidentally ship the unauthenticated help
     { SOLUM_CAPTURE_LOCAL_DEVELOPMENT_TEAM_ID: 'ABCDE12345' },
     { SOLUM_CAPTURE_SIGNING_TEAM_ID: 'ABCDE12345' },
   ]) {
-    await assert.rejects(f.build(true, env), /helper parent\/grant and nested signing are not yet wired/);
+    await assert.rejects(f.build(true, env), /exact certificate SHA-1/);
     assert.deepEqual(f.commands, []);
     assert.equal(existsSync(f.output), false);
     f.preserved();
@@ -178,4 +211,29 @@ test('entry guard follows an invocation alias instead of silently succeeding', t
   const alias = join(dir, 'alias.mjs'); symlinkSync(fileURLToPath(new URL('./build-mac-local.mjs', import.meta.url)), alias);
   const result = spawnSync(process.execPath, [alias, '--unknown'], { encoding: 'utf8' });
   assert.equal(result.status, 1); assert.match(result.stderr, /Unknown argument|must be run on macOS/);
+});
+
+const signedEnv={SOLUM_CAPTURE_LOCAL_DEVELOPMENT_TEAM_ID:'ABCDE12345',APPLE_SIGNING_IDENTITY:'not selected'};
+const signedArgs=['--capture-identity','A'.repeat(40)];
+test('explicit signed package fake: exact nested roles, outer last, verified before image, no capture launch',async t=>{
+  const f=fixture(t), receipt=await f.build(false,signedEnv,signedArgs);
+  assert.equal(receipt.capturePackage,'signed-dormant');
+  assert.equal(receipt.appPathIsUnsignedBuild,true);
+  const signatures=f.commands.filter(c=>c[0]==='/usr/bin/codesign'&&c.includes('--sign'));
+  assert.deepEqual(signatures.map(c=>c[c.indexOf('--identifier')+1]),[
+    'dev.solum.app.capture-runtime','dev.solum.app.capture-helper','dev.solum.app.capture-attestation','dev.solum.app.local-speech','dev.solum.app']);
+  assert.ok(f.commands.indexOf(signatures.at(-1))<f.commands.findIndex(c=>c[0]==='hdiutil'));
+  assert.equal(f.commands.filter(c=>c[0].endsWith('/verify-signature')).length,9);
+  f.preserved();
+});
+for(const variant of ['capture-wrong-addon','capture-sign-failure','capture-static-refusal'])test('signed package refusal '+variant,async t=>{
+  const f=fixture(t,variant);await assert.rejects(f.build(false,signedEnv,signedArgs));
+  assert.equal(existsSync(f.output),false);assert.ok(!f.commands.some(c=>c[0]==='hdiutil'));f.preserved();
+});
+test('explicit certificate required, no skip-build or identity-only selection',async t=>{
+  const f=fixture(t);
+  await assert.rejects(f.build(true,signedEnv,signedArgs),/fresh build/);
+  await assert.rejects(f.build(false,{},signedArgs),/explicit capture signing profile/);
+  await assert.rejects(f.build(false,signedEnv,['--capture-identity','-']),/exact certificate SHA-1/);
+  assert.deepEqual(f.commands,[]);
 });

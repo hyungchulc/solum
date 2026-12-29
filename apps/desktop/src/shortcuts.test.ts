@@ -18,8 +18,8 @@ describe('the list of shortcuts and the handlers', () => {
   })
   it('misses none, because no other code looks at Command or Control itself', () => {
     const own = sources.filter(({ text }) => /\b(metaKey|ctrlKey|matchesShortcut|matchesKeys)\b/.test(text)).map(({ name }) => name.replaceAll('\\', '/')).sort()
-    // The recorder takes any keys as a new shortcut. The other two only leave a key alone while one of these is held.
-    expect(own).toEqual(['components/NotesEditor.tsx', 'components/ShortcutRecorder.tsx', 'components/Timeline.tsx', 'shortcuts.ts'])
+    // The recorder records arbitrary chords. Editor/Timeline/Quick Ask only ignore modified keys when handling plain local navigation or Enter.
+    expect(own).toEqual(['components/NotesEditor.tsx', 'components/QuickAskOverlay.tsx', 'components/ShortcutRecorder.tsx', 'components/Timeline.tsx', 'components/TimelineConversation.tsx', 'shortcuts.ts'])
   })
   it('keeps the user from choosing the keys that work everywhere', () => {
     expect(isTakenShortcut('CommandOrControl+Enter')).toBe(true)

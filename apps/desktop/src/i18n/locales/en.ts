@@ -3520,6 +3520,12 @@ export const en = {
   "The Grok executable changed after compatibility was checked. Solum did not send your request.": "The Grok executable changed after compatibility was checked. Solum did not send your request.",
   "Check compatibility and sign-in": "Check compatibility and sign-in",
   "{model} may search the web when the selected model decides it is needed. Your notes, files and earlier answers are not part of the search.": "{model} may search the web when the selected model decides it is needed. Your notes, files and earlier answers are not part of the search.",
+  "The selected model or Fast mode is no longer available. No request was sent.": "The selected model or Fast mode is no longer available. No request was sent.",
+  "This model does not support the selected thinking level. No request was sent.": "This model does not support the selected thinking level. No request was sent.",
+  "The selected model is no longer in the provider catalog. No request was sent.": "The selected model is no longer in the provider catalog. No request was sent.",
+  "The selected Antigravity model already specifies its listed mode. No request was sent.": "The selected Antigravity model already specifies its listed mode. No request was sent.",
+  "The model executable changed after catalog verification. No request was sent.": "The model executable changed after catalog verification. No request was sent.",
+  "Fast requires an explicit supported named model. No request was sent.": "Fast requires an explicit supported named model. No request was sent.",
   "Use settings default": "Use settings default",
 } as const
 export type MessageKey = keyof typeof en
