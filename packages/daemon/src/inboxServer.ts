@@ -58,6 +58,8 @@ const COUNT = "/v1/inbox/count";
 const sha256 = (text: string) => createHash("sha256").update(text).digest();
 const STATUS: Record<InboxRefusal["code"], number> = { invalid: 400, not_found: 404, claim_over: 409, conflict: 409, too_long: 413, too_many: 429 };
 
+const notKept = (port: number) => told(Error, "Solum could not start the small program that keeps port {port} when Solum ends. So the inbox is closed there. Switch it on again to try once more.", { port });
+
 class Refused extends Error {
   constructor(readonly status: number, message: string, readonly headers: http.OutgoingHttpHeaders = {}) { super(message); }
 }
@@ -107,6 +109,7 @@ export class InboxServer {
   private readonly ports = new WeakMap<http.Server, number>();
   private problem?: Error;
   private closed = false;
+  private stuck = false;
   private refused = 0;
   private last: Promise<unknown> = Promise.resolve();
   private readonly strangers = new Brake(INBOX_SERVER_LIMITS.wrong);
@@ -181,12 +184,28 @@ export class InboxServer {
     // The port it has already can always be closed, also when solumd has that one itself by now.
     if (change.port !== undefined && change.port !== this.inbox.door().port) check(change.port);
     return this.oneByOne(async () => {
-      const before = this.inbox.door(), { enabled, port } = { ...before, ...change }, isPublic = !!before.funnel || !!before.url;
-      if (enabled) { check(port); await this.open(port, isPublic); }
-      else this.retire(isPublic);
+      const before = this.inbox.door(), { enabled, port, url } = { ...before, ...change }, isPublic = !!before.funnel || !!before.url;
+      /** Nothing leads to a port that the inbox has not had until now. */
+      const isNew = this.listening() !== port && !this.old.some((one) => one.port === port);
+      let problem: Error | undefined;
+      if (!enabled) this.retire(isPublic);
+      // An address can always be taken away, also when the port is not to be had.
+      else if (change.url === "" && change.enabled === undefined && change.port === undefined) await this.open(port, isPublic).catch((error: Error) => { problem = error; });
+      else { check(port); await this.open(port, isPublic); }
+      // No address leads to a port that would be free when solumd ends.
+      if (enabled && url && !await this.isKept(url)) {
+        const { server } = this;
+        if (isNew && server) { this.server = undefined; this.shut(server); }
+        const back = before.enabled && (!before.url || this.keepers.some((one) => one.lives && one.port === before.port));
+        if (back) await this.open(before.port).catch((error: Error) => { problem = error; }); else this.retire(isPublic);
+        this.problem = problem;
+        await this.giveBack();
+        await this.keep();
+        throw told(Error, "Solum could not start the small program that keeps port {port} when Solum ends. An address may only lead to a port that is kept, so nothing was changed. Try it again.", { port });
+      }
       // The yes to an address ends with the inbox, and so does the address.
       this.inbox.setDoor({ ...change, ...(!enabled && before.funnel && { funnel: undefined, ...(before.url === before.funnel.address && { url: "" }) }) });
-      this.problem = undefined;
+      this.problem = problem;
       await this.giveBack();
       await this.keep();
     });
@@ -204,11 +223,20 @@ export class InboxServer {
     await this.last;
     stop();
     await this.giveBack();
-    // solumd ends now. What is still kept is with its keepers from here on, on the same sockets, so nothing is free in between.
-    await this.keep();
+    // solumd ends now. What is still kept is with its keepers from here on, on the same sockets, so nothing is free in between. Without a
+    // keeper it goes on refusing everybody there itself, and does not end before there is one or nothing public leads there.
+    for (let wait = 200; !await this.keep(); wait = Math.min(wait * 2, 5_000)) {
+      this.stuck = true;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      await this.giveBack();
+    }
+    this.stuck = false;
     for (const keeper of this.keepers.splice(0)) keeper.leave();
     for (const { server } of this.old.splice(0)) this.shut(server);
   }
+
+  /** While it closes: an address may lead to a port that nobody else can keep, so solumd has to stay. */
+  get mustStay(): boolean { return this.stuck; }
 
   /** The keeper that an earlier solumd has left goes on listening, and this one gets the requests from it. */
   private async attach(kept: KeptPort): Promise<http.Server | undefined> {
@@ -221,7 +249,7 @@ export class InboxServer {
   }
 
   /** Whether Tailscale can say when nothing leads to a port any more. */
-  private asks() { const { url } = this.inbox.door(); return !url || isTailscaleHost(url); }
+  private asks(url = this.inbox.door().url) { return !url || isTailscaleHost(url); }
 
   /** When a keeper ends although nobody has asked it to, its port gets another one at once. */
   private watched(keeper: PortKeeper) {
@@ -241,8 +269,25 @@ export class InboxServer {
     };
   }
 
-  /** Every port to which an address may lead has a keeper, and no other one. */
-  private async keep() {
+  /** Written down before anything depends on it. */
+  private note() { this.inbox.setKeptPorts([...this.keepers, ...this.lost].map(({ port, secret }) => ({ port, secret }))); }
+
+  /** Whether the port of now has a keeper that has said so, before an address may lead there. */
+  private async isKept(url: string): Promise<boolean> {
+    const port = this.listening();
+    if (!this.server || port === undefined) return false;
+    let one = this.keepers.find((keeper) => keeper.lives && keeper.port === port);
+    if (!one) {
+      one = PortKeeper.start(port, this.server, this.asks(url));
+      this.watched(one);
+      this.keepers.push(one);
+      this.note();
+    }
+    return one.ready;
+  }
+
+  /** Every port to which an address may lead has a keeper, and no other one. False when one of them cannot have one. */
+  private async keep(): Promise<boolean> {
     const { url } = this.inbox.door(), here = this.listening(), asks = this.asks();
     // One that listens for this solumd stays for as long as the inbox is open there, because the port would go with it.
     const wanted = [...(this.server && here !== undefined && (url || this.keepers.some((one) => one.attached && one.port === here)) ? [{ server: this.server, port: here }] : []), ...this.old];
@@ -251,14 +296,16 @@ export class InboxServer {
     for (const one of made) this.watched(one);
     this.keepers = [...stay, ...made];
     for (const one of this.keepers) one.mind(asks);
-    // Written down before anything depends on it.
-    this.inbox.setKeptPorts([...this.keepers, ...this.lost].map(({ port, secret }) => ({ port, secret })));
+    this.note();
+    let all = true;
     for (const one of go) one.free();
     for (const one of this.keepers) if (!await one.ready) {
       // Without it the port would be free when solumd ends. So nobody gets in as long as that is so.
       if (one.port === this.listening()) this.retire(true);
-      this.problem = told(Error, "Solum could not start the small program that keeps port {port} when Solum ends. So the inbox is closed there. Switch it on again to try once more.", { port: one.port });
+      this.problem = notKept(one.port);
+      all = false;
     }
+    return all;
   }
 
   private oneByOne<T>(work: () => Promise<T>): Promise<T> {

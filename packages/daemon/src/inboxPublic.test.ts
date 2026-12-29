@@ -454,6 +454,66 @@ describe("a public address with Tailscale Funnel", () => {
     });
   });
 
+  /** Without the program that keeps a port, as when Node.js was moved or the computer starts nothing more. */
+  async function withoutKeepers(work: () => Promise<void>) {
+    const { execPath } = process;
+    try { process.execPath = path.join(dir, "nothing"); await work(); } finally { process.execPath = execPath; }
+  }
+  const OWN = "https://inbox.example.com";
+
+  it.skipIf(process.platform === "win32")("has the port kept as soon as an address of the user's own is saved, also when only the address changes", async () => {
+    await open(); expect(holders()).toEqual([]);
+    await ok("PATCH", "", { url: OWN }); expect(ctx.inbox.keptPorts()).toEqual([{ port, secret: expect.any(String) }]); const kept = holders(); expect(kept).toHaveLength(1);
+    await ok("PATCH", "", { url: "https://other.example.com" }); expect(holders()).toEqual(kept);
+    const watched = grab(soon()); await ctx.inboxServer.close(); expect(await watched).toEqual(["EADDRINUSE"]); expect(await knock(port)).toBe(401);
+    for (const pid of holders()) process.kill(Number(pid), "SIGKILL");
+  });
+
+  it.skipIf(process.platform === "win32")("takes no address while the port cannot be kept, and leaves everything as it was", async () => {
+    const token = (await ok("POST", "/agents", { kind: "other", name: "Mine" })).token as string, another = await freePort();
+    await withoutKeepers(async () => {
+      expect(await app("PATCH", "", { enabled: true, port, url: OWN })).toMatchObject({ status: 400, data: { text: { key: expect.stringContaining("so nothing was changed") } } });
+      expect(ctx.inboxServer.status()).toMatchObject({ enabled: false, open: false, url: "" }); expect(await knock(port, token)).toBeUndefined(); expect(ctx.inbox.keptPorts()).toEqual([]);
+      await open();
+      expect((await app("PATCH", "", { url: OWN })).status).toBe(400);
+      expect(ctx.inboxServer.status()).toMatchObject({ enabled: true, open: true, url: "" }); expect(ctx.inboxServer.status().problem).toBeUndefined(); expect(await knock(port, token)).toBe(200);
+    });
+    // And one that has a keeper goes on there when the other port gets none.
+    await ok("PATCH", "", { url: OWN });
+    await withoutKeepers(async () => { expect((await app("PATCH", "", { port: another })).status).toBe(400); });
+    expect(ctx.inboxServer.status()).toMatchObject({ open: true, port, url: OWN }); expect([await knock(port, token), await knock(another, token)]).toEqual([200, undefined]); expect(holders()).toHaveLength(1);
+  });
+
+  it.skipIf(process.platform === "win32")("does not end before somebody else keeps the port of an address", async () => {
+    await open(); await ok("PATCH", "", { url: OWN }); let ended = false, closing!: Promise<void>;
+    await withoutKeepers(async () => {
+      process.kill(Number(holders()[0]), "SIGKILL"); await vi.waitFor(() => expect(ctx.inboxServer.status().open).toBe(false), 10_000);
+      const watched = grab(soon(2_000)); closing = ctx.inboxServer.close().then(() => { ended = true; }); expect(await watched).toEqual(["EADDRINUSE"]);
+      expect([ended, ctx.inboxServer.mustStay, await knock(port)]).toEqual([false, true, 401]);
+    });
+    const watched = grab(soon(6_000)); await closing; expect(ctx.inboxServer.mustStay).toBe(false); expect(await knock(port)).toBe(401); expect(await watched).toEqual(["EADDRINUSE"]);
+    for (const pid of holders()) process.kill(Number(pid), "SIGKILL");
+  }, 30_000);
+
+  it.skipIf(process.platform === "win32")("takes an address away also when another program has the port", async () => {
+    const other = net.createServer((socket) => socket.destroy()); await new Promise<void>((resolve) => other.listen(port, "127.0.0.1", resolve));
+    try {
+      ctx.inbox.setDoor({ enabled: true, port, url: OWN }); await ctx.inboxServer.start();
+      await ok("PATCH", "", { url: "" }); expect(ctx.inboxServer.status()).toMatchObject({ enabled: true, open: false, url: "", problem: { text: { key: "Another program uses port {port}. Choose another one." } } });
+    } finally { await new Promise((resolve) => other.close(resolve)); }
+  });
+
+  it.skipIf(process.platform === "win32")("takes only 64 small hex digits for a proof, and goes on after anything else", async () => {
+    await open(); await ok("PATCH", "", { url: OWN }); await ctx.inboxServer.close(); const [holder] = holders();
+    for (const given of ["é".repeat(64), "\u0100".repeat(64), "A".repeat(64), "0".repeat(63), "0".repeat(65), "0".repeat(64), "", " "]) {
+      const socket = net.connect(port, "127.0.0.1").on("error", () => {}), ended = new Promise((resolve) => socket.on("close", resolve));
+      socket.write(`SOLUM-KEEPER ${"0".repeat(48)}\n`); await new Promise((resolve) => socket.once("data", resolve)); socket.resume();
+      socket.write(`owner ${given}\n`, "latin1"); await ended;
+    }
+    expect(holders()).toEqual([holder]); expect(await knock(port)).toBe(401);
+    process.kill(Number(holder), "SIGKILL");
+  });
+
   it.skipIf(process.platform === "win32")("lets go of a port by itself when Tailscale says that the address of the user's own is gone", async () => {
     await open(); set({ config: entry(443, `http://127.0.0.1:${port}`) }); await ok("PATCH", "", { url: FIRST });
     await ctx.inboxServer.close(); expect(await knock(port)).toBe(401);

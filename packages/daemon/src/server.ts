@@ -55,7 +55,9 @@ function shutdown() {
   // Stop accepting/writing new work. Keep the lease until existing work is
   // drained and the database is closed; a crash releases it automatically.
   const stopped = Promise.all([stopScheduler(), stopChannels(), stopChatQueue(), ctx?.repriseImport.close(), ctx?.dataExport.close(), ctx?.mcpServers.close(), ctx?.inboxServer.close(), ctx?.funnel.stop()]);
-  const deadline = setTimeout(() => exitDaemon(1), 3000);
+  // Only the port of a public address makes it wait for longer: the next program there would get what agents send.
+  const late = () => { if (!ctx?.inboxServer.mustStay) exitDaemon(1); deadline = setTimeout(late, 500); };
+  let deadline = setTimeout(late, 3000);
   deadline.unref();
   server.close(async () => {
     try {

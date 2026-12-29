@@ -3250,4 +3250,5 @@ export const ko = {
   "These send something too: looking it up on the web, extensions, tools of MCP servers, a Memory Forest, iMessage and Telegram, agents that read Solum or take tasks, and speech recognition that this computer cannot do itself.": "다음 기능도 사용하면 내용을 밖으로 보냅니다: 웹에서 찾아보기, 확장 기능, MCP 서버의 도구, Memory Forest, iMessage와 Telegram, Solum을 읽거나 작업을 가져가는 에이전트, 이 컴퓨터가 직접 할 수 없는 음성 인식.",
   "Another program has port {port} now, and a public address may still lead there. Switch that address off.": "지금 다른 프로그램이 포트 {port}을(를) 쓰고 있는데, 공개 주소가 아직 그리로 이어질 수 있습니다. 그 주소를 끄세요.",
   "Solum could not start the small program that keeps port {port} when Solum ends. So the inbox is closed there. Switch it on again to try once more.": "Solum이 꺼져도 포트 {port}을(를) 지키는 작은 프로그램을 시작하지 못했습니다. 그래서 작업함을 닫아 두었습니다. 다시 켜서 한 번 더 시도하세요.",
+  "Solum could not start the small program that keeps port {port} when Solum ends. An address may only lead to a port that is kept, so nothing was changed. Try it again.": "Solum이 꺼져도 포트 {port}을(를) 지키는 작은 프로그램을 시작하지 못했습니다. 주소는 지켜지는 포트로만 이어질 수 있어서 아무것도 바꾸지 않았습니다. 다시 시도하세요.",
 } satisfies Record<MessageKey, string>

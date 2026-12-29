@@ -1800,9 +1800,9 @@ async function changeInboxDoor({ ctx, body }: RouteCall) {
     await ctx.inboxServer.change({ ...change, ...(url !== undefined && { url }) });
     if (ctx.inbox.door().enabled) await ctx.funnel.resume();
   } else if (url !== undefined) {
+    await ctx.inboxServer.change({ url });
     // The user takes another way.
     if (url !== ctx.inbox.door().funnel?.address) await ctx.funnel.close();
-    ctx.inbox.setDoor({ url });
   }
   return inboxStatus(ctx);
 }

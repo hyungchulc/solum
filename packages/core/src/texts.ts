@@ -626,6 +626,7 @@ export const ERROR_TEXTS = [
   "Another program uses port {port}. Choose another one.",
   "Another program has port {port} now, and a public address may still lead there. Switch that address off.",
   "Solum could not start the small program that keeps port {port} when Solum ends. So the inbox is closed there. Switch it on again to try once more.",
+  "Solum could not start the small program that keeps port {port} when Solum ends. An address may only lead to a port that is kept, so nothing was changed. Try it again.",
   "The inbox could not be opened: {reason}",
   "Tailscale gave no clear answer. It may not be running, or there is no network.",
   "Tailscale gives this computer no public name.",

@@ -43,7 +43,8 @@ const routeGone = async (find, port, goOn = () => true) => {
 /** Of a proof that each side of a connection gives, so that neither the secret nor a proof that is good again ever goes over it. */
 const PROOF = `
 const proof = (secret, ...parts) => require("node:crypto").createHmac("sha256", secret).update(JSON.stringify(parts)).digest("hex");
-const same = (a, b) => a.length === b.length && require("node:crypto").timingSafeEqual(Buffer.from(a), Buffer.from(b));
+/** What is given comes from anybody, and only 64 small hex digits are a proof. */
+const same = (given, right) => /^[0-9a-f]{64}$/.test(given) && require("node:crypto").timingSafeEqual(Buffer.from(given), Buffer.from(right));
 /** Calls got with each line. When that gives a function, it is over, what came after the line goes back to the socket, and the function goes on. */
 const lines = (socket, got) => {
   let text = Buffer.alloc(0);
@@ -141,7 +142,7 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => {
 export interface KeptPort { port: number; secret: string }
 
 const proof = (secret: string, ...parts: (string | number)[]) => createHmac("sha256", secret).update(JSON.stringify(parts)).digest("hex");
-const same = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
+const same = (given: string, right: string) => /^[0-9a-f]{64}$/.test(given) && timingSafeEqual(Buffer.from(given), Buffer.from(right));
 
 /** One line, and what came after it goes back to the socket. Undefined when the other side ends or takes too long. */
 function lineFrom(socket: Socket, ms?: number): Promise<string | undefined> {
