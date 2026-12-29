@@ -125,7 +125,7 @@ describe("macOS keychain vault", () => {
     vault.tidy(["tokens"], new Date(Date.now() + 1000));
     expect([existsSync(sealed("other")), vault.get("other")]).toEqual([false, undefined]);
     vault.set("tokens", long); vault.delete("tokens");
-    expect([readdirSync(folder), fake.items.size]).toEqual([[], 0]);
+    expect([readdirSync(folder), fake.items.size]).toEqual([[".lock"], 0]);
   });
 
   it("fails closed on keychain errors, a foreign or malformed item, a damaged index entry, and a save that does not read back", () => {
