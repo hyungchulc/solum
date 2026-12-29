@@ -394,6 +394,8 @@ export type ModelRoutingMode = "auto" | "manual";
 export type OpenAiAuthMode = "codex-cli" | "chatgpt-oauth";
 /** "auto" leaves it to the provider. */
 export type ReasoningEffort = "auto" | "low" | "medium" | "high";
+/** What a chat message that needs a connection does while this computer is offline: tell me, use a local model, or queue until online. */
+export type OfflineBehavior = "tell" | "local" | "queue";
 export type TaskCategory = "chat" | "coding" | "analysis" | "quick_lookup" | "local_private";
 /** With "strict", agents can only read and propose memory. */
 export type GateStrictness = "strict" | "standard";
@@ -429,6 +431,8 @@ export interface SolumSettings {
   models: {
     routingMode: ModelRoutingMode; defaultProvider: string; openaiAuthMode: OpenAiAuthMode;
     reasoningEffort: ReasoningEffort; providerPriority: string[];
+    /** Applies to the chat in the desktop app, which sees the connection of this computer. */
+    offlineBehavior: OfflineBehavior;
     taskOverrides: Record<TaskCategory, string>; monthlyBudgetUsd: number; autoFallbackOnRateLimit: boolean;
     /**
      * Where Auto stops asking a model in a budget period, in tokens in and out by model id. It is Solum's own count of finished

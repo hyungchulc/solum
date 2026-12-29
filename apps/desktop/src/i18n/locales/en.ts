@@ -1937,5 +1937,16 @@ export const en = {
   "An export has all that these filters find, also what is not shown yet.": "An export has all that these filters find, also what is not shown yet.",
   "An export has all that these filters find, also what is not shown yet, with the exact words where they are kept.": "An export has all that these filters find, also what is not shown yet, with the exact words where they are kept.",
   "View as table": "View as table",
+  "When offline": "When offline",
+  "Just tell me": "Just tell me",
+  "Use a local model": "Use a local model",
+  "Queue until online": "Queue until online",
+  "For chat messages that need a connection. Local models, memory, records and notes keep working.": "For chat messages that need a connection. Local models, memory, records and notes keep working.",
+  "You’re offline, and {model} needs a connection. Switch to an on-device model, or choose what happens offline in Settings > Models.": "You’re offline, and {model} needs a connection. Switch to an on-device model, or choose what happens offline in Settings > Models.",
+  "You’re offline, and no on-device model is available to answer instead. Switch to an on-device model, or choose what happens offline in Settings > Models.": "You’re offline, and no on-device model is available to answer instead. Switch to an on-device model, or choose what happens offline in Settings > Models.",
+  "You’re offline, so {model} could not answer. Wait for the connection or switch to an on-device model.": "You’re offline, so {model} could not answer. Wait for the connection or switch to an on-device model.",
+  "You were offline, so this answer came from {model} on this computer.": "You were offline, so this answer came from {model} on this computer.",
+  "{count} messages are waiting for a connection. They will be sent when you are back online.": "{count} messages are waiting for a connection. They will be sent when you are back online.",
+  "Remove queued messages": "Remove queued messages",
 } as const
 export type MessageKey = keyof typeof en

@@ -229,6 +229,9 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings,
           <Row label={t('Routing mode')}><SegmentedControl label={t('Routing mode')} value={settings.models.routingMode} options={options([['auto','Auto'],['manual','Manual']])} onChange={value => change('models','routingMode',value as 'auto' | 'manual')}/></Row>
           {field('models','openaiAuthMode','OpenAI / GPT auth mode',options([['codex-cli','Codex CLI (Default)'],['chatgpt-oauth','ChatGPT Login']]))}
         </Group>
+        <Group title={t('Offline')} hint={t('For chat messages that need a connection. Local models, memory, records and notes keep working.')}>
+          {field('models','offlineBehavior','When offline',options([['tell','Just tell me'],['local','Use a local model'],['queue','Queue until online']]))}
+        </Group>
         <Group title={t('Detected CLI providers')} hint={t('Installed does not mean signed in. Each CLI manages its own authentication.')}>
           {data.models.filter(model => model.kind === 'cli').map(model => <Row key={model.id} label={model.name} hint={model.available ? undefined : said(model.note, NOTE_TEXTS, locale)}>{model.available ? <SignIn model={model.id}/> : <StatusPill>{t('Unavailable')}</StatusPill>}</Row>)}
         </Group>

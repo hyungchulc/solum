@@ -23,6 +23,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     // Messages and notes leave this computer only once the user picks a model or turns Auto on.
     routingMode: "manual", defaultProvider: "solum-local", openaiAuthMode: "codex-cli", reasoningEffort: "auto",
     providerPriority: ["codex", "claude", "grok", "agy", "cursor-agent", "ollama"],
+    offlineBehavior: "tell",
     taskOverrides: { chat: "", coding: "", analysis: "", quick_lookup: "", local_private: "" },
     monthlyBudgetUsd: 0, autoFallbackOnRateLimit: true, tokenLimits: {},
   },
@@ -73,6 +74,7 @@ const CHOICES: Record<string, readonly string[]> = {
   "memory.retrievalMode": ["hybrid", "keyword", "vector", "hierarchy"],
   "models.openaiAuthMode": ["codex-cli", "chatgpt-oauth"],
   "models.reasoningEffort": ["auto", "low", "medium", "high"],
+  "models.offlineBehavior": ["tell", "local", "queue"],
   "privacy.gateStrictness": ["strict", "standard"],
 };
 
