@@ -2,7 +2,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync
 import { join } from "node:path";
 import { told } from "../texts.js";
 import { KeychainVault, type SecretVault } from "./keychain.js";
-import { SecretServiceVault, secretServiceAvailable } from "./secretService.js";
+import { hasKeyringIndex, SecretServiceVault, secretServiceAvailable } from "./secretService.js";
 
 const UNUSED_MS = 60 * 60 * 1000;
 
@@ -10,13 +10,22 @@ const UNUSED_MS = 60 * 60 * 1000;
  * The user's default keychain (usually the login keychain) is used by the app on macOS, chosen through
  * `security default-keychain -d user` without changing it. On Linux a desktop Secret Service (GNOME Keyring, KWallet,
  * KeePassXC) is used when `secret-tool` is on PATH, a session bus exists and the service answers; a headless system
- * without one keeps the private files. Tests and development (NODE_ENV=test / VITEST), `SOLUM_CREDENTIALS=file` and
- * other systems keep the files as before.
+ * without one keeps the private files. A workspace and folder that already used the keyring (`.solum-keyring/...`
+ * index exists) stays on the keyring even if the probe fails at a later start, failing closed rather than writing the
+ * password as a file. Tests and development (NODE_ENV=test / VITEST), `SOLUM_CREDENTIALS=file` and other systems keep
+ * the files as before.
  */
 export function systemVault(workspaceDir: string, folder: string, platform: string = process.platform, env: NodeJS.ProcessEnv = process.env): SecretVault | undefined {
   if (env.SOLUM_CREDENTIALS === "file" || env.NODE_ENV === "test" || env.VITEST) return undefined;
   if (platform === "darwin") return new KeychainVault(workspaceDir, folder);
-  if (platform === "linux" && secretServiceAvailable(env)) return new SecretServiceVault(workspaceDir, folder);
+  if (platform === "linux") {
+    if (secretServiceAvailable(env)) return new SecretServiceVault(workspaceDir, folder);
+    // The keyring was used for this workspace and folder before (it has the index of what Solum put there), so a
+    // probe that fails now (headless start, locked keyring, no session bus yet) must fail closed instead of reading
+    // and writing plaintext files next to the items that are still in the keyring. Only a folder that never used the
+    // keyring, or the explicit SOLUM_CREDENTIALS=file choice above, keeps password files on a headless system.
+    if (hasKeyringIndex(workspaceDir, folder)) return new SecretServiceVault(workspaceDir, folder);
+  }
   return undefined;
 }
 

@@ -24,8 +24,10 @@ function fakeSecretTool() {
     if (args[0] === "store") {
       if (!args[1]?.startsWith("--label=Solum ")) return { status: 1, stdout: "", stderr: "missing label" };
       if (failStore) return { status: 1, stdout: "", stderr: "secret-tool: failed" };
-      if (!ignoreStore) items.set(account, input ?? "");
-      return { status: 0, stdout: "", stderr: "" };
+      // Upstream read_password_stdin reads stdin into an 8192-byte buffer: a full buffer warns and the rest is cut.
+      const raw = input ?? "";
+      if (!ignoreStore) items.set(account, raw.length >= 8192 ? raw.slice(0, 8192) : raw);
+      return { status: 0, stdout: "", stderr: raw.length >= 8192 ? "secret-tool: password is too long" : "" };
     }
     if (args[0] === "clear") {
       if (failClear) return { status: 1, stdout: "", stderr: "secret-tool: busy" };
@@ -113,6 +115,43 @@ describe("Linux Secret Service vault", () => {
     expect(() => a.set("bad name", "value")).toThrow(/Not a name for a password/);
     expect(() => a.set("big", "x".repeat(256 * 1024 + 1))).toThrow(/too long/);
     expect(fake.calls).toHaveLength(before);
+  });
+
+  it("refuses a value that secret-tool would cut short before changing the stored value, its index, or the keyring", () => {
+    dir = mkdtempSync(join(tmpdir(), "solum-keyring-"));
+    const workspace = join(dir, "workspace"), fake = fakeSecretTool(), vault = new SecretServiceVault(workspace, "credentials", fake.run);
+    const account = (name: string) => keychainAccount(workspace, "credentials", name);
+    const createdAt = (name: string) => journal(workspace)[account(name)]?.createdAt;
+    vault.set("token", "short-old-value");
+    const tokenAt = createdAt("token");
+    expect(tokenAt).toBeTypeOf("number");
+
+    // Printable ASCII is stored as v1:<value>; 8188 bytes fit under the 8191-byte encoded limit, one more does not.
+    const fitsAscii = "a".repeat(8188);
+    vault.set("token", fitsAscii);
+    expect(vault.get("token")).toBe(fitsAscii);
+    expect(fake.items.get(account("token"))).toBe("v1:" + fitsAscii);
+    expect(createdAt("token")).toBe(tokenAt);
+    const calls = fake.calls.length;
+    expect(() => vault.set("token", "a".repeat(8189))).toThrow(/too long to store in the system keyring/);
+    expect(fake.calls.length).toBe(calls);
+
+    // Non-ASCII is base64 encoded (v2:), so 6141 bytes fit and 6144 do not.
+    const fitsWide = "\ud55c".repeat(2047);
+    vault.set("wide", fitsWide);
+    expect(vault.get("wide")).toBe(fitsWide);
+    expect(fake.items.get(account("wide"))).toMatch(/^v2:/);
+    const wideCalls = fake.calls.length;
+    expect(() => vault.set("wide", "\ud55c".repeat(2048))).toThrow(/too long to store in the system keyring/);
+    expect(fake.calls.length).toBe(wideCalls);
+
+    // A same-name replacement over the limit leaves the old value, its index entry and the keyring untouched.
+    const itemsBefore = new Map(fake.items), journalBefore = journal(workspace), beforeCalls = fake.calls.length;
+    expect(() => vault.set("token", "b".repeat(16 * 1024))).toThrow(/too long to store in the system keyring/);
+    expect(fake.calls.length).toBe(beforeCalls);
+    expect(fake.items).toEqual(itemsBefore);
+    expect(journal(workspace)).toEqual(journalBefore);
+    expect(vault.get("token")).toBe(fitsAscii);
   });
 
   it("fails closed on keyring errors, foreign or malformed items, a damaged index entry, and a save that does not read back", () => {
@@ -346,5 +385,35 @@ describe("choosing the Secret Service on Linux", () => {
     expect(systemVault(workspace, "credentials", "win32", env)).toBeUndefined();
     expect(systemVault(workspace, "credentials", "darwin", { SOLUM_CREDENTIALS: "file" })).toBeUndefined();
     expect(systemVault(workspace, "credentials", "darwin", {})).toBeInstanceOf(KeychainVault);
+  });
+
+  it.skipIf(process.platform === "win32")("stays on the keyring after a restart even when the probe fails, instead of falling back to files", () => {
+    dir = mkdtempSync(join(tmpdir(), "solum-keyring-"));
+    const workspace = join(dir, "workspace"), bin = join(dir, "bin");
+    mkdirSync(bin);
+    // First start: the keyring works, and one token is saved there (its index entry exists).
+    const fake = fakeSecretTool();
+    new SecretServiceVault(workspace, "credentials", fake.run).set("token", "stored-in-keyring");
+    const account = keychainAccount(workspace, "credentials", "token");
+    expect(journal(workspace)[account]).toBeDefined();
+    // Next start: bus and secret-tool exist, but the service does not answer the probe (locked or not ready yet).
+    script(bin, "echo 'secret-tool: The name org.freedesktop.secrets was not provided' >&2; exit 1");
+    const env = { PATH: bin, DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/bus" };
+    expect(secretServiceAvailable(env)).toBe(false);
+    const vault = systemVault(workspace, "credentials", "linux", env);
+    expect(vault).toBeInstanceOf(SecretServiceVault);
+    const credentials = new Credentials(workspace, "credentials", vault);
+    // It fails closed: no missing token, no plaintext replacement and no "removed" answer while the keyring item stays.
+    expect(() => credentials.get("token")).toThrow(/keyring/);
+    expect(() => credentials.add("token", "new-plaintext")).toThrow(/keyring/);
+    expect(existsSync(join(workspace, "credentials", "token"))).toBe(false);
+    expect(() => credentials.delete("token")).toThrow(/keyring/);
+    expect(journal(workspace)[account]).toBeDefined();
+    expect(fake.items.get(account)).toBe("v1:stored-in-keyring");
+    // The explicit file choice and a folder that never used the keyring still keep files when there is no keyring.
+    expect(systemVault(workspace, "credentials", "linux", { ...env, SOLUM_CREDENTIALS: "file" })).toBeUndefined();
+    expect(systemVault(workspace, "credentials-mcp", "linux", env)).toBeUndefined();
+    // A workspace that never used the keyring still starts on files when the probe fails.
+    expect(systemVault(join(dir, "fresh"), "credentials", "linux", env)).toBeUndefined();
   });
 });

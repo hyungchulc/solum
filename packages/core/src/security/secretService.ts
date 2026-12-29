@@ -9,8 +9,14 @@ export type SecretToolRun = (args: string[], input?: string) => { status: number
 
 const TOOL = "secret-tool";
 const SERVICE = "com.solum.credentials";
-/** The tokens of a sign-in can take some 16 KB each. Nothing that Solum saves is longer than this. */
-const MAX_VALUE = 256 * 1024;
+/**
+ * `secret-tool store` reads its value from stdin into an 8192-byte buffer (`read_password_stdin` in libsecret's
+ * secret-tool.c): a value of 8192 bytes or more prints "password is too long" and is stored cut to 8192 bytes. The
+ * encoded value (including the `v1:`/`v2:` prefix) is kept below that so a save can never be silently truncated; a
+ * longer value is refused before the index or the keyring is touched. That leaves 8188 bytes of printable ASCII, or
+ * 6141 bytes of UTF-8 stored as base64.
+ */
+const MAX_ENCODED = 8191;
 const ACCOUNT = /^[a-z0-9]{24}-[A-Za-z0-9_.-]+$/;
 const PROBE_ACCOUNT = "000000000000000000000000-credentials-probe";
 
@@ -98,6 +104,22 @@ function decodeSecret(stored: string): string {
 /** One item this vault wrote: when. The keyring item itself is found by its service and account attributes. */
 interface KeyringItem { createdAt: number }
 
+const safeFolder = (folder: string) => folder.replace(/[^A-Za-z0-9_.-]/g, "_");
+const indexDirOf = (workspaceDir: string, folder: string) => join(workspaceDir, ".solum-keyring", safeFolder(folder));
+
+/**
+ * Whether this workspace and folder ever wrote to the Secret Service (their index directory exists). Such a workspace
+ * must not quietly fall back to files because the keyring could not be reached at one start.
+ */
+export function hasKeyringIndex(workspaceDir: string, folder: string): boolean {
+  try {
+    return statSync(indexDirOf(workspaceDir, folder)).isDirectory();
+  } catch (error) {
+    // An index that cannot be looked at is no reason to fall back to plain files either.
+    return (error as NodeJS.ErrnoException).code !== "ENOENT";
+  }
+}
+
 /**
  * Passwords and tokens in the Linux Secret Service (GNOME Keyring, KWallet, KeePassXC and others that implement the
  * freedesktop.org Secret Service API), through the `secret-tool` program of libsecret. Items use the same service
@@ -131,8 +153,7 @@ export class SecretServiceVault implements SecretVault {
   }
 
   private indexDir() {
-    const safe = this.folder.replace(/[^A-Za-z0-9_.-]/g, "_");
-    return join(this.workspaceDir, ".solum-keyring", safe);
+    return indexDirOf(this.workspaceDir, this.folder);
   }
 
   private entryFile(account: string) {
@@ -223,11 +244,13 @@ export class SecretServiceVault implements SecretVault {
 
   set(name: string, value: string): void {
     const account = this.account(name);
-    if (Buffer.byteLength(value, "utf8") > MAX_VALUE) throw new Error("This password is too long to store in the system keyring.");
+    const encoded = encodeSecret(value);
+    // Checked before the index or the keyring is changed: a value secret-tool would cut short must not replace a good one.
+    if (Buffer.byteLength(encoded, "utf8") > MAX_ENCODED) throw new Error("This password is too long to store in the system keyring.");
     const existing = this.readEntry(account);
     // Remember the item's name before saving it, so a crash before the database row is saved leaves it findable.
     this.writeEntry(account, { createdAt: existing?.createdAt ?? this.now() });
-    const result = this.run(["store", `--label=Solum ${this.folder}: ${name}`, "service", SERVICE, "account", account], encodeSecret(value));
+    const result = this.run(["store", `--label=Solum ${this.folder}: ${name}`, "service", SERVICE, "account", account], encoded);
     if (result.status !== 0) throw saveError();
     if (this.get(name) !== value) throw saveError();
   }
