@@ -229,14 +229,14 @@ flowchart LR
 ```bash
 git clone https://github.com/hyungchulc/solum.git
 cd solum
-pnpm install
+pnpm install --frozen-lockfile
 pnpm build
 pnpm dev
 ```
 
 Open `http://127.0.0.1:1420` in your browser. `pnpm dev` starts the local daemon `solumd` on `http://127.0.0.1:47821` and the UI. Workspace data is stored in `~/.solum` (override with `SOLUM_WORKSPACE_DIR`, and the port with `SOLUM_PORT`).
 
-Run `pnpm build` before `pnpm typecheck`: the daemon's type check reads the built `@solum/core` types.
+Run `pnpm build` before `pnpm typecheck`: the daemon's type check reads the built `@solum/core` types. The root workspace is the desktop, core and daemon. The independent [website workspace](apps/website/README.md) keeps its own lockfile and has its own frozen install/build/typecheck/test, also required by CI.
 
 ### Run as a native desktop app (Tauri v2)
 
