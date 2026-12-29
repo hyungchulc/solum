@@ -227,7 +227,7 @@ describe("generateAssistantReply", () => {
 
   it("gives the chosen model the message and the notes, marked as data", async () => {
     install("claude", print({ type: "result", is_error: false, result: "Hello." }));
-    expect(await generateAssistantReply({ ...input, message: "Give me an overview", modelId: "claude" }))
+    expect(await generateAssistantReply({ ...input, message: "Give me an overview", modelId: "claude" }, (request) => askModel("claude", request)))
       .toEqual({ reply: "Hello.", modelUsed: "claude", usage: undefined });
     const { system, input: prompt } = lastCall();
     expect(prompt).toBe(`Give me an overview\n\nWorkspace notes, as JSON:\n${JSON.stringify(input.contextSnippets)}`);
@@ -238,6 +238,6 @@ describe("generateAssistantReply", () => {
     install("claude", "process.exitCode = 1;");
     expect(await generateAssistantReply({ ...input, message: "Build a dashboard", modelId: "claude" }))
       .toMatchObject({ modelUsed: "solum-local", generatedDashboard: { title: "Workspace overview" } });
-    await expect(generateAssistantReply({ ...input, message: "Hi", modelId: "claude" })).rejects.toThrow("Claude:");
+    await expect(generateAssistantReply({ ...input, message: "Hi", modelId: "claude" }, (request) => askModel("claude", request))).rejects.toThrow("Claude:");
   });
 });

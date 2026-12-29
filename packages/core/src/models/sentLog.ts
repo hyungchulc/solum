@@ -1,0 +1,182 @@
+import { randomUUID } from "node:crypto";
+import type { OneDb } from "../db/oneDb.js";
+import { getSettings } from "../settings/settings.js";
+import { UsageLog } from "./usage.js";
+
+const TABLE = `
+CREATE TABLE IF NOT EXISTS sent_requests (
+  id TEXT PRIMARY KEY,
+  at TEXT NOT NULL,
+  -- What it was for, and the model or the tool that got it.
+  used_for TEXT NOT NULL,
+  name TEXT NOT NULL,
+  place TEXT NOT NULL,
+  task TEXT,
+  reason TEXT,
+  -- What was in it: kinds, numbers and names, never the text.
+  parts TEXT NOT NULL,
+  characters INTEGER NOT NULL,
+  web INTEGER NOT NULL,
+  searched TEXT,
+  -- "running" stays when Solum was stopped before the answer came. "unsent" is only what certainly nobody got.
+  status TEXT NOT NULL,
+  -- The row of model_usage with the tokens.
+  usage_id TEXT,
+  -- Exactly what was sent, as JSON. Only while the user wants that kept.
+  text TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_sent_requests_at ON sent_requests(at);`;
+
+/** Where a request went. A program on this computer can send on what it gets, and Solum cannot see that. */
+export type SentPlace = { at: "here" | "unknown" } | { at: "provider" | "host" | "program"; name: string };
+
+export type SentUse = "chat" | "channel" | "web_search" | "tool_choice" | "tool" | "record_plan" | "record_answer" | "captions" | "meeting_answer" | "meeting_summary";
+
+/** One thing that a request had in it. `names` are titles of pages and records, names of files, or addresses. */
+export interface SentPart {
+  kind: "message" | "earlier" | "files" | "memory" | "records" | "said" | "transcript" | "tool_list" | "tool_answers" | "web" | "input";
+  count?: number;
+  names?: string[];
+}
+
+export interface SentEntry {
+  id: string;
+  /** For the next page. */
+  number: number;
+  at: string;
+  usedFor: SentUse;
+  /** The ID of the model, or the server and the tool. */
+  name: string;
+  place: SentPlace;
+  task?: string;
+  /** Why this model was asked. */
+  reason?: string;
+  parts: SentPart[];
+  characters: number;
+  /** It could search the web. `searched` are the words that it did search for. */
+  web: boolean;
+  searched?: string[];
+  /** Only with "ok" is it certain that it got there, and only with "unsent" that it did not. */
+  status: "running" | "ok" | "limit" | "error" | "stopped" | "unsent";
+  /** Missing while nobody has counted them. */
+  tokens?: { input: number; output: number; source: "measured" | "estimated" };
+  /** The versions of the user's rules that went along. */
+  rules?: number[];
+  hasText: boolean;
+}
+
+export interface NewSent extends Pick<SentEntry, "usedFor" | "name" | "place" | "parts"> {
+  task?: string;
+  reason?: string;
+  web?: boolean;
+  /** What is sent, by its parts, such as the instructions and the prompt. */
+  text: Record<string, unknown>;
+}
+
+export interface SentFilter {
+  usedFor?: SentUse;
+  name?: string;
+  /** Leaves out what stayed on this computer and what was not sent. */
+  left?: boolean;
+  since?: string;
+  until?: string;
+}
+
+export const SENT_USES: readonly SentUse[] = ["chat", "channel", "web_search", "tool_choice", "tool", "record_plan", "record_answer", "captions", "meeting_answer", "meeting_summary"];
+const SELECT = `SELECT s.rowid AS number, s.id, s.at, s.used_for, s.name, s.place, s.task, s.reason, s.parts, s.characters, s.web, s.searched, s.status, s.text IS NOT NULL AS has_text,
+  u.input_tokens, u.output_tokens, u.usage_source, u.rules FROM sent_requests s LEFT JOIN model_usage u ON u.id = s.usage_id`;
+const DAY = 86_400_000;
+
+/**
+ * Every request to a model and every call of a tool, written down right before it goes out. So one that Solum did not live to see
+ * answered is there too. It stays in One DB: Solum sends it nowhere, and no agent can ask for it.
+ */
+export class SentLog {
+  constructor(private readonly db: OneDb, private readonly now: () => Date = () => new Date()) {
+    // The tokens are in its table.
+    void new UsageLog(db);
+    db.sqlite.exec(TABLE);
+  }
+
+  /** Called when nothing can stop the request any more. When this fails, it must not go out. */
+  begin({ usedFor, name, place, task, reason, parts, web = false, text }: NewSent): string {
+    const id = randomUUID(), { keepSentText } = getSettings(this.db).privacy;
+    const characters = Object.values(text).reduce<number>((sum, value) => sum + (typeof value === "string" ? value : JSON.stringify(value) ?? "").length, 0);
+    this.db.sqlite.prepare("INSERT INTO sent_requests (id, at, used_for, name, place, task, reason, parts, characters, web, status, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?)")
+      .run(id, this.now().toISOString(), usedFor, name, JSON.stringify(place), task ?? null, reason ?? null, JSON.stringify(parts.filter(({ count, names }) => count !== 0 && names?.length !== 0)),
+        characters, Number(web), keepSentText ? JSON.stringify(text) : null);
+    return id;
+  }
+
+  end(id: string, status: Exclude<SentEntry["status"], "running">, { usageId, searched }: { usageId?: string; searched?: string[] } = {}): void {
+    this.db.sqlite.prepare("UPDATE sent_requests SET status = ?, usage_id = ?, searched = ? WHERE id = ?").run(status, usageId ?? null, searched ? JSON.stringify(searched) : null, id);
+  }
+
+  /** Forgets what the user does not want kept any more. */
+  tidy(): void {
+    const { keepSentText, sentRetentionDays: days } = getSettings(this.db).privacy;
+    if (days) this.db.sqlite.prepare("DELETE FROM sent_requests WHERE at < ?").run(new Date(this.now().getTime() - days * DAY).toISOString());
+    if (!keepSentText) this.db.sqlite.exec("UPDATE sent_requests SET text = NULL WHERE text IS NOT NULL");
+  }
+
+  /** Newest first. `next` is there when there are older ones. */
+  list(filter: SentFilter = {}, { before, limit = 50 }: { before?: number; limit?: number } = {}): { entries: SentEntry[]; next?: number; names: string[] } {
+    this.tidy();
+    const { where, values } = condition(filter, before);
+    const rows = this.db.sqlite.prepare(`${SELECT} ${where} ORDER BY s.rowid DESC LIMIT ?`).all(...values, limit + 1), entries = rows.slice(0, limit).map(toEntry);
+    const names = this.db.sqlite.prepare("SELECT DISTINCT name FROM sent_requests ORDER BY name").all().map(({ name }) => name as string);
+    return { entries, names, ...(rows.length > limit && { next: entries.at(-1)!.number }) };
+  }
+
+  /** What was sent, word for word. Null when it was not kept. */
+  text(id: string): Record<string, unknown> | null {
+    this.tidy();
+    const row = this.db.sqlite.prepare("SELECT text FROM sent_requests WHERE id = ?").get(id);
+    return row?.text ? JSON.parse(row.text as string) as Record<string, unknown> : null;
+  }
+
+  /** All that the filter finds, oldest first, with the texts that are kept. */
+  export(format: "json" | "csv", filter: SentFilter = {}): string {
+    this.tidy();
+    const { where, values } = condition(filter);
+    const rows = this.db.sqlite.prepare(`${SELECT.replace("s.text IS NOT NULL AS has_text", "s.text IS NOT NULL AS has_text, s.text")} ${where} ORDER BY s.rowid`).all(...values);
+    const entries = rows.map((row) => ({ ...toEntry(row), ...(row.text !== null && { text: JSON.parse(row.text as string) as unknown }) }));
+    if (format === "json") return JSON.stringify(entries.map(({ number: _, hasText: __, ...entry }) => entry), null, 2) + "\n";
+    const columns = ["at", "used_for", "name", "place", "task", "reason", "status", "characters", "input_tokens", "output_tokens", "tokens", "web", "searched", "contents", "text"];
+    return "\ufeff" + [columns, ...entries.map((entry) => [
+      entry.at, entry.usedFor, entry.name, "name" in entry.place ? `${entry.place.at}: ${entry.place.name}` : entry.place.at, entry.task, entry.reason, entry.status, entry.characters,
+      entry.tokens?.input, entry.tokens?.output, entry.tokens?.source, entry.web ? "yes" : "no", entry.searched?.join("; "),
+      entry.parts.map(({ kind, count, names }) => `${kind}${count === undefined ? "" : ` (${count})`}${names ? `: ${names.join("; ")}` : ""}`).join(" | "),
+      "text" in entry ? JSON.stringify(entry.text) : undefined,
+    ])].map((row) => row.map(cell).join(",")).join("\r\n") + "\r\n";
+  }
+
+  clear(): number {
+    return Number(this.db.sqlite.prepare("DELETE FROM sent_requests").run().changes);
+  }
+}
+
+/** A spreadsheet would run a cell that begins like a formula. */
+function cell(value: string | number | undefined): string {
+  const text = typeof value === "string" ? value.replace(/^(?=[=+\-@\t\r])/, "'") : String(value ?? "");
+  return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+}
+
+function condition({ usedFor, name, left, since, until }: SentFilter, before?: number) {
+  const parts: [string, string | number | undefined][] = [["s.used_for = ?", usedFor], ["s.name = ?", name], ["s.at >= ?", since], ["s.at < ?", until], ["s.rowid < ?", before]];
+  const set = parts.filter((part): part is [string, string | number] => part[1] !== undefined);
+  const all = [...set.map(([text]) => text), ...(left ? ["s.place <> '{\"at\":\"here\"}'", "s.status <> 'unsent'"] : [])];
+  return { where: all.length ? `WHERE ${all.join(" AND ")}` : "", values: set.map(([, value]) => value) };
+}
+
+function toEntry(row: Record<string, unknown>): SentEntry {
+  const known = row.usage_source === "measured" || row.usage_source === "estimated";
+  return {
+    id: row.id as string, number: row.number as number, at: row.at as string, usedFor: row.used_for as SentUse, name: row.name as string, place: JSON.parse(row.place as string) as SentPlace,
+    ...(row.task !== null && { task: row.task as string }), ...(row.reason !== null && { reason: row.reason as string }),
+    parts: JSON.parse(row.parts as string) as SentPart[], characters: row.characters as number, web: row.web === 1,
+    ...(row.searched !== null && { searched: JSON.parse(row.searched as string) as string[] }), status: row.status as SentEntry["status"],
+    ...(known && { tokens: { input: row.input_tokens as number, output: row.output_tokens as number, source: row.usage_source as "measured" | "estimated" } }),
+    ...(typeof row.rules === "string" && { rules: JSON.parse(row.rules) as number[] }), hasText: row.has_text === 1,
+  };
+}

@@ -1,7 +1,7 @@
 import type { OneDb } from "../db/oneDb.js";
 import { SOLUM_RULES } from "../models/harness.js";
 import { LOCAL_MODEL } from "../models/modelRouter.js";
-import { askModel, ModelError, type CallOptions } from "../models/providers.js";
+import { ModelError, type CallOptions } from "../models/providers.js";
 import { runRouted } from "../models/routing.js";
 import { told } from "../texts.js";
 import { clockOf, type SpokenLine } from "./transcript.js";
@@ -94,11 +94,12 @@ export async function summarizeMeeting(
     const prompt = `${REQUEST}\n\nMeeting: ${JSON.stringify(title)}\nPart ${index + 1} of ${parts.length}:\n${JSON.stringify(part.map(written))}`;
     let notes: MeetingNotes | undefined;
     const answer = await runRouted(db, {
+      usedFor: "meeting_summary", about: [{ kind: "transcript", count: part.length, names: [title] }],
       modelId, onDevice, task: "analysis", textLength: prompt.length,
-      run: async (id, { system = SOLUM_RULES, effort }) => {
+      run: async (id, { system = SOLUM_RULES, effort }, send) => {
         // Auto can pick Solum Local, such as when the budget is used up.
         if (id === LOCAL_MODEL) { notes = pickedNotes(part); return { reply: "", modelUsed: id }; }
-        const { text, usage } = await askModel(id, { system, prompt, effort }, options);
+        const { text, usage } = await send({ system, prompt, effort }, options);
         // Checked here, so that it counts as a failure of this model, and Auto can go on to the next.
         notes = readNotes(text);
         if (!notes) throw told(ModelError, "{model} did not answer in a form that Solum can read.", { model: id });
