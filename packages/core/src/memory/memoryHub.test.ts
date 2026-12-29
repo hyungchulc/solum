@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MemoryAdapter, MemoryLayer, MemorySystemKind, ProvenanceTag } from "../types.js";
 import { LlmWikiAdapter } from "./llmWiki.js";
 import { MemoryForestAdapter } from "./memoryForest.js";
@@ -52,6 +52,19 @@ describe("MemoryForestAdapter", () => {
     await forest.init();
     expect(await forest.status()).toEqual(initial);
     expect(readFileSync(file("01-xltm/index.md"), "utf8")).toBe("# Mine\n");
+  });
+
+  it("names the first daily note by the local day", async () => {
+    vi.stubEnv("TZ", "Asia/Seoul");
+    // Half past eight in the morning of the 30th in Seoul.
+    vi.useFakeTimers({ now: Date.UTC(2026, 11, 29, 23, 30), toFake: ["Date"] });
+    try {
+      await new MemoryForestAdapter(join(dir, "seoul")).init();
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    }
+    expect(readdirSync(join(dir, "seoul", "05-daily"))).toEqual(["2026-12-30.md"]);
   });
 
   it("requires initialization", async () => {
