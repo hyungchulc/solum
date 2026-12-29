@@ -5,7 +5,7 @@ Status: Authoritative v2 (incorporates owner decisions from 2026-12-28 21:21 KST
 
 ## 1. Vision
 
-Solum is an open-source, local-first **Agent OS** desktop workspace. Instead of scattering AI chat, notes, databases, calendars, memory pipelines, screen captures, and scheduled jobs across separate tools, Solum puts every layer behind one calm, minimal interface inspired by Claude, ChatGPT, and ORBIT.
+Solum is a local-first **Agent OS** desktop workspace. Instead of scattering AI chat, notes, databases, calendars, memory pipelines, screen captures, and scheduled jobs across separate tools, Solum puts every layer behind one calm, minimal interface inspired by Claude, ChatGPT, and ORBIT.
 
 Solum is designed as a **public product from day one**. It ships with zero hardcoded personal paths or single-user assumptions, runs cross-platform via Tauri v2 (macOS, Linux, Windows) and local web mode, and lets power users connect existing workflows (such as Aria, Reprise, or Grok Bot) through clean adapters.
 

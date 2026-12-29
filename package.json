@@ -2,8 +2,8 @@
   "name": "solum",
   "version": "0.1.0",
   "private": true,
-  "description": "Solum — Local-first open-source Agent OS desktop workspace",
-  "license": "MIT",
+  "description": "Solum — Local-first Agent OS desktop workspace",
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "engines": {
     "node": ">=22.13.0"
