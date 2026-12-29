@@ -365,7 +365,11 @@ export class KeychainVault implements SecretVault {
     const result = this.run(["-i"], line);
     // The folder that is here now may not say that this item exists, so nobody is told that it is saved.
     this.still();
-    if (result.status !== 0 || this.read(account, keychain) !== value) {
+    const readBack = result.status === 0 && this.read(account, keychain) === value;
+    // The folder and its lock can have been replaced, for example by a restore, while the keychain answered or was read
+    // back: then nothing here is the one that saved it, so neither success nor cleanup is reported for the old folder.
+    this.still();
+    if (!readBack) {
       const now = version && this.inUse(account, keychain);
       if (version && now !== undefined && now !== version) this.drop(account, version);
       throw new Error("The password could not be saved in the macOS keychain.");
@@ -387,6 +391,8 @@ export class KeychainVault implements SecretVault {
     const version = this.versionsOf(account).length ? this.inUse(account, keychain) : undefined;
     this.still();
     const { status } = this.run(["delete-generic-password", "-s", SERVICE, "-a", account, keychain]);
+    // Also with no entry to forget afterwards: a folder that was replaced while the keychain answered is not this change's.
+    this.still();
     if (status !== 0 && status !== 44) return false;
     if (version) this.drop(account, version);
     return true;

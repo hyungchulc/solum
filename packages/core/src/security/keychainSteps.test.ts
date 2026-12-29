@@ -281,6 +281,27 @@ describe("the folder with the list", () => {
     }
   });
 
+  it("does not report a short save or a delete without a journal as done when the folder was replaced during the last read-back", () => {
+    // A short value has no sealed file, so the first time the keychain is asked in this save is the read-back after the add.
+    vault().set("token", "old");
+    expect(sealed()).toHaveLength(0);
+    once("find", true, replace(folder(), "theirs"));
+    expect(() => vault().set("token", "mine")).toThrow(moved);
+    expect([vault().get("token"), files(".json").length, sealed().length]).toEqual(["theirs", 1, 0]);
+    vault().tidy([], LATER);
+    expect([files(), items.size]).toEqual([[], 0]);
+
+    // Same for a delete whose journal entry is already gone: the delete command answered, then the folder was replaced.
+    rmSync(folder() + "-before", { recursive: true, force: true });
+    vault().set("token", "old");
+    for (const name of files(".json")) rmSync(join(folder(), name));
+    once("delete", true, replace(folder(), "theirs"));
+    expect(() => vault().delete("token")).toThrow(moved);
+    expect([vault().get("token"), files(".json").length, sealed().length]).toEqual(["theirs", 1, 0]);
+    vault().tidy([], LATER);
+    expect([files(), items.size]).toEqual([[], 0]);
+  });
+
   it("is not used when it was replaced while a change waited for it", async () => {
     vault().set("token", "old");
     const holder = spawn(process.execPath, ["--no-warnings", "-e", `
