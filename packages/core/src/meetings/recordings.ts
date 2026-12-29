@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { closeSync, existsSync, fstatSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { OneDb } from "../db/oneDb.js";
+import { IncognitoError, isIncognito } from "../incognito/session.js";
 import { told } from "../texts.js";
 import type { OneDbRecord } from "../types.js";
 
@@ -103,6 +104,7 @@ export class Recordings {
   }
 
   private begin(title: string, now: Date, lease: string): { record: OneDbRecord; lease: string } {
+    this.allowed();
     const mine = this.row();
     if (mine?.lease === lease) return { record: this.db.getRecord(mine.recordId)!, lease };
     const before = this.state(now.getTime());
@@ -138,6 +140,7 @@ export class Recordings {
 
   private put(lease: string, offset: number, audio: Uint8Array, now: Date): { bytes: number } {
     const row = this.mine(lease);
+    this.allowed();
     if (audio.byteLength % 2 || audio.byteLength > RECORDING_LIMITS.pieceBytes) throw told(TypeError, "This piece of the recording is not audio that Solum can keep.");
     if (offset > row.bytes || offset < 0 || offset % 2) throw told(TypeError, "A piece of the recording before this one is missing.");
     const end = Math.max(row.bytes, offset + audio.byteLength);
@@ -166,6 +169,11 @@ export class Recordings {
     }
     this.db.sqlite.prepare("UPDATE recordings SET bytes = ?, heard_at = ? WHERE lease = ?").run(end, now.toISOString(), lease);
     return { bytes: end };
+  }
+
+  /** What was recorded before can still be finished. */
+  private allowed(): void {
+    if (isIncognito(this.db)) throw told(IncognitoError, "Solum is incognito, so it records nothing. Leave that first.");
   }
 
   private mine(lease: string): Row {

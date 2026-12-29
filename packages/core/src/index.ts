@@ -29,6 +29,8 @@ export { workspaceKey } from "./db/workspaceKey.js";
 export * from "./db/recordViews.js";
 export * from "./db/savedViews.js";
 export * from "./db/conversations.js";
+export * from "./incognito/session.js";
+export * from "./incognito/chats.js";
 export * from "./settings/settings.js";
 export * from "./languages.js";
 export * from "./reprise/repriseMigration.js";

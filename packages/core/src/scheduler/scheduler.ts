@@ -10,6 +10,7 @@ import { nextSlot, parseCron, previousSlot } from "./cron.js";
 import { lockJob } from "./jobLock.js";
 import { hasSteps, isDone, Pipelines, runMetrics, type PipelineView, type RunDetail, type StepEnd } from "./pipeline.js";
 import { STEPS, type PipelineStep, type StepCall, type StepKind } from "./steps.js";
+import { IncognitoError, isIncognito } from "../incognito/session.js";
 import { isSafeMode } from "../recovery/recovery.js";
 import { inEnglish, textOf, told, type RUN_TEXTS } from "../texts.js";
 
@@ -128,6 +129,14 @@ export class SchedulerEngine {
   constructor(private readonly db: OneDb) {
     db.sqlite.exec(SCHEMA);
     this.pipelines = new Pipelines(db);
+  }
+
+  /** Safe mode and incognito leave out every job that would start by itself. What is missed is caught up once after that, like after a pause. */
+  private resting() { return isSafeMode(this.db.workspaceDir) || isIncognito(this.db); }
+
+  /** Also for a job that the user starts: its result would be kept, and it works on what a session leaves alone. */
+  private assertAwake() {
+    if (isIncognito(this.db)) throw told(IncognitoError, "Solum is incognito, so no job runs. Leave that first.");
   }
 
   async init() {
@@ -278,8 +287,8 @@ export class SchedulerEngine {
   async nextRuns(now = new Date()): Promise<Record<string, string>> {
     const { enabled, timeZone } = getSettings(this.db).scheduler;
     const next: Record<string, string> = {};
-    // Safe mode leaves scheduled jobs out until it is turned off; nothing is due while it is on.
-    if (!enabled || isSafeMode(this.db.workspaceDir)) return next;
+    // Safe mode and incognito leave scheduled jobs out until they are turned off; nothing is due while one of them is on.
+    if (!enabled || this.resting()) return next;
     for (const job of (await this.listJobs()).filter((job) => isScheduled(job) && job.schedule !== ON_MEMORY_CHANGE)) {
       const slot = nextSlot(job.schedule, now, timeZone);
       if (slot) next[job.id] = slot.toISOString();
@@ -296,7 +305,7 @@ export class SchedulerEngine {
     return this.db.transaction(() => {
       const { enabled, timeZone } = getSettings(this.db).scheduler;
       // Safe mode may have been turned on since the caller looked; then the slot stays unclaimed for later.
-      const slot = enabled && !isSafeMode(this.db.workspaceDir) && previousSlot(schedule, now, timeZone);
+      const slot = enabled && !this.resting() && previousSlot(schedule, now, timeZone);
       return slot ? this.take(id, slot.toISOString()) : false;
     });
   }
@@ -316,7 +325,7 @@ export class SchedulerEngine {
    */
   private claimChange(id: string, revision: string, now: Date) {
     return this.db.transaction(() => {
-      if (!getSettings(this.db).scheduler.enabled || isSafeMode(this.db.workspaceDir)) return false;
+      if (!getSettings(this.db).scheduler.enabled || this.resting()) return false;
       const job = this.find(id);
       const seen = this.db.sqlite.prepare("SELECT revision FROM scheduler_seen_memory WHERE job_id = ?").get(id)?.revision;
       if (!job || !isScheduled(job) || seen === revision) return false;
@@ -333,11 +342,11 @@ export class SchedulerEngine {
     const runs: SchedulerRunRecord[] = [];
     // Safe mode: no job runs on its own. One the user runs now (`runJobNow`) still runs, and the slots that passed meanwhile
     // are caught up once, like after a pause, when safe mode is turned off.
-    if (isSafeMode(this.db.workspaceDir)) return runs;
+    if (this.resting()) return runs;
     for (const { id } of (await this.listJobs()).filter(isScheduled)) {
       if (this.halted) break;
       // Safe mode may have been turned on while an earlier job of this pass was running.
-      if (isSafeMode(this.db.workspaceDir)) break;
+      if (this.resting()) break;
       // A run in progress, here or in another process, keeps the slot open for the next check.
       const unlock = lockJob(this.db, id);
       if (!unlock) continue;
@@ -346,7 +355,7 @@ export class SchedulerEngine {
         const job = this.find(id);
         if (!job || !isScheduled(job)) continue;
         // Checked again right before claiming, so the slot of a job skipped for safe mode is still caught up later.
-        if (isSafeMode(this.db.workspaceDir)) continue;
+        if (this.resting()) continue;
         let due: boolean;
         if (job.schedule === ON_MEMORY_CHANGE) {
           const revision = await memoryRevision(hub);
@@ -361,6 +370,7 @@ export class SchedulerEngine {
   }
 
   async runJobNow(jobId: string, hub: MemoryHub): Promise<SchedulerRunRecord> {
+    this.assertAwake();
     const unlock = lockJob(this.db, jobId);
     if (!unlock) throw told(Error, "Job is already running");
     try {
@@ -376,6 +386,7 @@ export class SchedulerEngine {
     const job = this.find(jobId);
     if (!job) throw new Error("Unknown scheduler job: " + jobId);
     if (!isScheduled(job)) throw told(Error, "Job is disabled or has an external owner");
+    this.assertAwake();
     if (hasSteps(job)) return this.runSteps(job, hub);
     const startedAt = new Date().toISOString();
     let result: Result;
@@ -432,7 +443,7 @@ export class SchedulerEngine {
       return await this.work(kind, { ...call, prompt, signal });
     } catch (error) {
       const known = textOf(error);
-      if (signal.aborted && error instanceof ModelError && error.kind === "stopped") return signal.reason === "user" ? { state: "stopped" } : { state: "interrupted" };
+      if (signal.aborted && error instanceof ModelError && error.kind === "stopped") return signal.reason === "halt" ? { state: "interrupted" } : { state: "stopped" };
       return { state: "error", summary: error instanceof Error ? error.message : String(error), ...(known && { problem: known }) };
     } finally {
       unlock();
@@ -449,6 +460,8 @@ export class SchedulerEngine {
     try {
       for (const [position, step] of steps.entries()) {
         if (!step.enabled) continue;
+        // Another program on this workspace can have run the job.
+        if (!stop.signal.aborted && isIncognito(this.db)) stop.abort("incognito");
         let end: StepEnd;
         if (failed) end = { state: "not_run", summary: "Not run, because a step before it failed." satisfies RunText };
         else if (stop.signal.aborted) end = { state: "not_run", summary: "Not run, because the run ended before that." satisfies RunText };
@@ -466,12 +479,12 @@ export class SchedulerEngine {
     const cut = !failed && ends.some(({ state }) => state === "stopped" || state === "interrupted" || state === "not_run");
     const errors = ends.filter(({ state }) => state === "error").map(({ step, summary }) => (step.prompt ? `${step.prompt.name}: ${summary}` : summary));
     const said = ends.filter(({ state, summary }) => state === "ok" || summary === READ_ONLY || summary === ALREADY).map(({ summary }) => summary);
-    const byUser = stop.signal.reason === "user";
+    const byUser = stop.signal.reason === "user" || stop.signal.reason === "incognito";
     return this.finish(job, {
       id: runId, startedAt, ...(steps.length && { steps: steps.length }), metrics: runMetrics(ends),
       status: errors.length || cut && !byUser ? "error" : cut ? "stopped" : "ok",
       summary: [...new Set([
-        ...errors, ...(cut ? [byUser ? "You stopped this run." : "Solum was stopped in the middle of this run.", `Finished steps: ${ends.filter(isDone).length} of ${ends.length}.`] : []), ...said,
+        ...errors, ...(cut ? [stop.signal.reason === "incognito" ? "Solum went incognito in the middle of this run." : byUser ? "You stopped this run." : "Solum was stopped in the middle of this run.", `Finished steps: ${ends.filter(isDone).length} of ${ends.length}.`] : []), ...said,
       ])].join("\n") || ("Nothing had to be done." satisfies RunText),
     });
   }
@@ -521,6 +534,12 @@ export class SchedulerEngine {
     if (stop) return stop.abort("user");
     this.settle(jobId);
     throw this.pipelines.open(jobId) ? told(Error, "Job is run by another program that uses this workspace, so it cannot be stopped from here.") : told(Error, "Job is not running any more.");
+  }
+
+  /** For the beginning of an incognito session. A step that asks a model ends at once, any other one when it is done. */
+  rest(): number {
+    for (const stop of this.running.values()) stop.abort("incognito");
+    return this.running.size;
   }
 
   /** For the end of Solum: no further step begins. */

@@ -43,7 +43,8 @@ export class VectorIndex {
   private last?: VectorStatus;
 
   /** `inUse` says whether the user still wants this model. It is asked before each call and before anything is stored, because making vectors takes a while. */
-  constructor(private readonly db: OneDb, private readonly embed: Embed, private readonly inUse: (model: string) => boolean = () => true) {
+  constructor(private readonly db: OneDb, private readonly embed: Embed, private readonly inUse: (model: string) => boolean = () => true,
+    /** Without it, only what is there already is compared. */ private readonly mayStore: () => boolean = () => true) {
     db.sqlite.exec(SCHEMA);
   }
 
@@ -61,16 +62,16 @@ export class VectorIndex {
     const status: VectorStatus = { model, ready: 0, total: pages.length };
     this.last = status;
     try {
-      this.prune(system, model, new Set(hashes.values()));
+      if (this.mayStore()) this.prune(system, model, new Set(hashes.values()));
       const [wanted] = await this.embed(model, [asQuery(model, query)]);
       if (!wanted) return null;
       const target = unit(wanted);
-      await this.fill(system, model, pages, hashes, target.length);
+      if (this.mayStore()) await this.fill(system, model, pages, hashes, target.length);
 
       const byHash = new Map<string, Similarity>();
       for (const row of this.db.sqlite
-        .prepare("SELECT page_hash, line, start, end, vector FROM memory_vectors WHERE system = ? AND model = ?")
-        .iterate(system, model)) {
+        .prepare("SELECT page_hash, line, start, end, vector FROM memory_vectors WHERE system = ? AND model = ? AND length(vector) = ?")
+        .iterate(system, model, target.length * 4)) {
         const similarity = dot(target, floats(row.vector as Uint8Array));
         const known = byHash.get(row.page_hash as string);
         if (!known || similarity > known.similarity) byHash.set(row.page_hash as string, { similarity, line: row.line as number, start: row.start as number, end: row.end as number });
@@ -121,13 +122,13 @@ export class VectorIndex {
       const passages = batch.flatMap((page) => page.passages);
       const vectors: number[][] = [];
       for (let i = 0; i < passages.length; i += TOGETHER) {
-        if (!this.inUse(model)) return false;
+        if (!this.inUse(model) || !this.mayStore()) return false;
         vectors.push(...await this.embed(model, passages.slice(i, i + TOGETHER).map(({ text }) => text)));
       }
       if (vectors.length !== passages.length) throw new Error(`${model} returned ${vectors.length} vectors for ${passages.length} texts.`);
       // Whole pages at once, so a page is never compared by half of its text.
       const stored = this.db.transaction(() => {
-        if (!this.inUse(model)) return false;
+        if (!this.inUse(model) || !this.mayStore()) return false;
         let next = 0;
         for (const { hash, passages } of batch) {
           for (const [part, { line, start, end }] of passages.entries()) {

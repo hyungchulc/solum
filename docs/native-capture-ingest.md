@@ -26,6 +26,10 @@ No Swift or Rust code in this repository calls the preflight or the writer yet. 
 
 Both privacy switches belong to the policy generation: changing one invalidates a ticket that is out.
 
+## Incognito
+
+While Solum is [incognito](incognito.md), `shouldCapture` answers `matchedRule: "capture:incognito"`, `begin` gives no ticket and `commit` stores nothing. Nothing is counted either. The owner must stop there, before it acquires pixels or sound, and end a stream that is running. The session belongs to the policy generation, so a ticket from before it is worth nothing in it, and one that saw a session begin and end is worth nothing afterwards. The writer stays armed, so capture goes on by itself once the user has left. `repriseStatus.incognito` in `GET /api/bootstrap` says it to the app.
+
 ## Text and its places
 
 Send the text of a frame as one string, with its lines in reading order and `\n` between them. A key that lies over several OCR blocks can only be found when they come together. Core stores no positions of blocks, and marks of a search are made from the stored text, so they fit it. If positions are ever stored, they have to be made from the text after `removeSecrets`, never from the one before it, and a block that lost text must not keep it somewhere else.

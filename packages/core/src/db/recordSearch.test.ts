@@ -79,7 +79,7 @@ describe("RecordSearch", () => {
     add("a", "The heron flies");
     add("b", "Heron");
     const hits = await search.search("heron");
-    const saved = search.save("heron", { type: "capture" }, hits);
+    const saved = search.save("heron", { type: "capture" }, hits)!;
     expect(saved).toMatchObject({ query: "heron", filters: { type: "capture" }, hitCount: 2 });
     add("c", "Heron");
     expect(search.reopen(saved.id)).toEqual({ search: saved, hits });
@@ -90,7 +90,7 @@ describe("RecordSearch", () => {
     // Another record under the same id, as an import can make, is not what the search found.
     add("a", "Something else");
     expect(search.reopen(saved.id)!.hits.map(({ recordId }) => recordId)).toEqual(["b"]);
-    expect(search.save("late", {}, [...hits, { ...hits[0]!, recordId: "gone" }]).hitCount).toBe(2);
+    expect(search.save("late", {}, [...hits, { ...hits[0]!, recordId: "gone" }])!.hitCount).toBe(2);
   });
 
   it("shows the line that matched in every spelling, or says that only the title, app or tags did", async () => {

@@ -99,7 +99,7 @@ export async function answerFromRecords(
   const others = !hits.length && plan.by === "model" && plan.queries.length && Object.keys(plan.filters).length > Object.keys(filters).length
     ? await find(search, { ...plan, filters }) : [];
   const suggestions = others.length ? { suggestions: others } : {};
-  const saved = save ? { search: search.save(question, plan.filters, hits) } : {};
+  const kept = save && search.save(question, plan.filters, hits), saved = kept ? { search: kept } : {};
   const sources = hits.map((hit, i) => ({ ...hit, number: i + 1, cited: false }));
   if (!sources.length || modelId === LOCAL_MODEL) return { answer: null, sources, ...suggestions, plan, modelUsed: planner, ...saved };
 

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { addColumn, type OneDb } from "../db/oneDb.js";
+import { isIncognito } from "../incognito/session.js";
 import { getSettings } from "../settings/settings.js";
 import type { HitLimit } from "./limits.js";
 
@@ -69,6 +70,10 @@ const cost = (value: unknown) => (typeof value === "number" ? { costUsd: value }
 
 const hit = (value: unknown) => (typeof value === "string" ? { limit: JSON.parse(value) as HitLimit } : {});
 
+/** What the logs say about a request of an incognito chat or session, in place of its kind and its reason, which come from its words. */
+export const INCOGNITO_USE = "incognito";
+const INCOGNITO_REASON = "Incognito: only the time, how long it took, the model, where that runs, the tokens, the cost and how it ended are noted.";
+
 /** Every call to a model, also one that failed or was stopped, kept in One DB. It holds no message text. */
 export class UsageLog {
   constructor(private readonly db: OneDb) {
@@ -77,8 +82,9 @@ export class UsageLog {
     addColumn(db, "model_usage", "hit_limit", "TEXT");
   }
 
-  record(call: Omit<ModelCall, "id">): ModelCall {
-    const saved = { id: randomUUID(), ...call };
+  /** An error can repeat what was asked, so it stays out while Solum is incognito, and for a request that began so. */
+  record({ error, rules, ...call }: Omit<ModelCall, "id">, incognito = isIncognito(this.db)): ModelCall {
+    const saved: ModelCall = { id: randomUUID(), ...call, ...(incognito ? { task: INCOGNITO_USE, reason: INCOGNITO_REASON } : { error, rules }) };
     this.db.sqlite
       .prepare(
         `INSERT INTO model_usage (id, at, model, task, reason, status, error, input_tokens, cached_input_tokens,

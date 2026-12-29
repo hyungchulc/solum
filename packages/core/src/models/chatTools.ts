@@ -4,6 +4,7 @@ import { McpError, type McpServerInfo, type McpServers, type McpToolChoice, type
 import type { McpSession } from "../adapters/mcpSession.js";
 import type { EarlierMessage } from "../db/conversations.js";
 import type { OneDb } from "../db/oneDb.js";
+import { IncognitoError, isIncognito } from "../incognito/session.js";
 import { told } from "../texts.js";
 import type { ChatWeb } from "./chatSources.js";
 import { LOCAL_MODEL, type AssistantReply } from "./modelRouter.js";
@@ -244,6 +245,7 @@ Say what was done and what was not, only as it stands here. "failed" means that 
   private async make(offered: Offered, input: Record<string, unknown>, approved: boolean, signal?: AbortSignal): Promise<boolean> {
     const { server, tool } = offered;
     const allowed = () => {
+      if (isIncognito(this.db)) throw told(IncognitoError, "Tools are off in incognito, because Solum cannot see what a tool or its server keeps.");
       this.question.said?.check(this.shown);
       if (this.question.said?.excluded(input)) throw told(McpError, "What the tool {tool} should get has words that you have excluded, so it was not used.", { tool: tool.name });
       const now = this.now(offered);

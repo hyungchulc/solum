@@ -4,6 +4,7 @@ import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSyn
 import { isAbsolute, join, resolve } from "node:path";
 import type { OneDb } from "../db/oneDb.js";
 import { Conversations } from "../db/conversations.js";
+import { isIncognito } from "../incognito/session.js";
 import { told } from "../texts.js";
 import { ForestError, runForest, superseded, type ForestRunner } from "./agentForest.js";
 
@@ -249,6 +250,8 @@ export class ForestAgent {
   private async bringAll(): Promise<number> {
     let brought = 0;
     for (;;) {
+      // They wait for the end of the session, and go with the next chat after it.
+      if (isIncognito(this.db)) return brought;
       // Asked again each time, because the user can leave in between.
       const info = this.info(), turns = info ? this.turns(info, BATCH) : [];
       if (!info || !turns.length) {

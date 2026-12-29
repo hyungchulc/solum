@@ -8,6 +8,7 @@ import { initializeI18n, LOCALES, SUPPORTED_LOCALES, useI18n, type MessageKey } 
 import { said } from '../i18n/said'
 import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
 import { BackupPanel } from './BackupPanel'
+import { IncognitoSettings } from './Incognito'
 import type { HelpPlace } from '../help'
 import { ShortcutRecorder } from './ShortcutRecorder'
 import { isNativeQuickCapture, type NativeCaptureStatus } from '../nativeQuickCapture'
@@ -102,8 +103,9 @@ function NativeNoticeSetting() {
 }
 type Option = { value: string; label: string }
 
-export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, initialTab = 'general', close, onSettings, onData = async () => {}, openSent, help = () => {} }: {
+export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, initialTab = 'general', incognito, close, onSettings, onData = async () => {}, openSent, help = () => {} }: {
   data: Bootstrap; nativeTimelineStatus?:NativeCaptureStatus; nativeTimelineEnabled?:boolean; nativeTimelinePreferenceFailed?:boolean; onNativeTimelineEnabled?:(value:boolean)=>void; initialTab?: SettingsSection; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; close: () => void; onSettings: (settings: SolumSettings) => void
+  incognito?: { enter: (reads: boolean) => Promise<unknown>; leave: () => void }
   /** Shows the log of what was sent. */
   openSent?: () => void
   /** Records were removed. */
@@ -299,6 +301,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         {field('scheduler','evalAlertPct','Tell me when an evaluation scores below (%)',undefined,'By top 1 for retrieval and grounded answers for answers. 0 turns it off.')}
       </Group>
       case 'privacy': return <>
+        {incognito && <IncognitoSettings state={data.incognito} {...incognito}/>}
         <Group title={t('Execution policy')} hint={t('Structural provenance always controls execution. External content and agents cannot gain execution authority by changing these preferences.')}>
           {field('privacy','gateStrictness','Execution Gate strictness',options([['standard','Standard'],['strict','Strict']]),'For agents that are connected through MCP. Standard is how it has worked so far. Strict lets them read, and propose changes to memory. They cannot add records, run jobs or change how Solum looks. It does not hold back other programs on this computer.')}
           {field('privacy','flagSuspiciousDirectives','Flag suspicious directives',undefined,'Marks text from elsewhere that reads like orders to an AI. It is never followed either way.')}

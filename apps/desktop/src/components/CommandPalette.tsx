@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import {
   BarChart3, Bug, CalendarClock, Captions, CircleHelp, CornerDownLeft, Database, House, History, Keyboard, Languages, Moon, PanelLeft, PanelRight, Play, Plug, Plus,
-  RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, MessageSquare, MessageSquarePlus, Mic, Sun, Users, Trees, ArrowRightLeft, BookOpen
+  RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, MessageSquare, MessageSquarePlus, Mic, Sun, Users, Trees, ArrowRightLeft, BookOpen, VenetianMask
 } from 'lucide-react'
 import { useRecorder } from './RecordingBar'
 import { type Bootstrap, type Conversation, type MemorySearchHit, type MemorySystemKind, type OneDbRecord, type RecordSearchHit, type SettingsSection } from '../api'
@@ -30,6 +30,9 @@ export interface PaletteActions {
   captions: () => void
   openMemoryPage: (hit: { path: string; title: string }) => void
   newChat: () => void
+  newIncognitoChat: () => void
+  /** Begins it for all of Solum, or asks before it ends. */
+  incognito: () => Promise<unknown> | void
   openChat: (id: string) => void
   openSearch: () => void
   toggleTheme: () => Promise<unknown>
@@ -178,6 +181,10 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
     command({ id: 'action:captions', title: t('Live captions'), keywords: ['captions', 'subtitles', 'translate', 'listen', '자막', '번역'], icon: <Captions />, shortcut: 'captions', run: actions.captions }),
     command({ id: 'action:meeting', title: t(recording ? 'End the recording' : 'Record a meeting'), keywords: ['meeting', 'record', 'microphone', '회의', '녹음'], icon: <Mic />, shortcut: 'meeting', run: actions.meeting })
     command({ id: 'action:new-chat', title: t('New chat'), keywords: ['new chat', '새 채팅'], icon: <MessageSquarePlus />, run: actions.newChat })
+    // Never remembered as chosen last, because that would outlive it.
+    const secret = ['incognito', 'private', '시크릿', '비공개', 'シークレット']
+    command({ id: 'action:incognito', title: t(data.incognito?.session ? 'Leave incognito' : 'Go incognito'), keywords: secret, icon: <VenetianMask />, once: true, run: actions.incognito })
+    if (!data.incognito?.session) command({ id: 'action:incognito-chat', title: t('New incognito chat'), keywords: secret, icon: <VenetianMask />, once: true, run: actions.newIncognitoChat })
     command({ id: 'action:search', title: t('Search records'), keywords: ['search', 'find', '검색'], icon: <Search />, run: actions.openSearch })
     command({ id: 'action:theme', title: t(dark ? 'Switch to light theme' : 'Switch to dark theme'), keywords: ['theme', 'dark', 'light', '테마', '다크', '라이트'], icon: dark ? <Sun /> : <Moon />, run: actions.toggleTheme })
     for (const code of SUPPORTED_LOCALES) if (code !== locale) command({ id: 'action:language-' + code, title: t('Switch to {language}', { language: LOCALES[code].name }), keywords: ['language', '언어', '言語', new Intl.DisplayNames(['en'], { type: 'language' }).of(code)!], icon: <Languages />, run: () => actions.switchLanguage(code) })
@@ -205,7 +212,7 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
       })
     }
     return items
-  }, [actions, dark, data.activeMemorySystem, data.jobs, data.memoryStatuses, locale, recording, t])
+  }, [actions, dark, data.activeMemorySystem, data.incognito?.session, data.jobs, data.memoryStatuses, locale, recording, t])
 
   /** Only a command that is still there can be confirmed. */
   const pending = asked === undefined ? undefined : catalog.find(item => item.confirm && targetOf(item) === asked)

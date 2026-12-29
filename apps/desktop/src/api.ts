@@ -35,6 +35,7 @@ import type { TunnelCheck } from '../../../packages/core/src/adapters/tunnels'
 import type { ForestAgent, ForestAgentInfo, ForestAnswers, ForestPreview } from '../../../packages/core/src/memory/forestAgent'
 import type { ToolCall, ToolStep } from '../../../packages/core/src/models/chatTools'
 import type { Conversation, ConversationTurn } from '../../../packages/core/src/db/conversations'
+import type { Discarded, HeldChat, IncognitoEnded, IncognitoState } from '../../../packages/core/src/incognito/chats'
 import type { ChannelLogin } from '../../../packages/core/src/adapters/channelRuntime'
 import type { ChannelChat } from '../../../packages/core/src/adapters/channels'
 import type { DatabaseRights } from '../../../packages/core/src/db/oneDb'
@@ -55,6 +56,7 @@ import type { SolumText } from '../../../packages/core/src/texts'
 export type * from '../../../packages/core/src/types'
 export type { Conversation, ConversationTurn, McpServerInfo, NewMcpServer, SentEntry, SentFilter, ToolCall, ToolStep }
 export type { ForestAnswers, ForestPreview }
+export type { Discarded, HeldChat, IncognitoEnded, IncognitoState }
 export type { PipelineStep, PromptSettings, RunDetail, StepInfo, StepRun, StepState }
 /** The steps of a job, and what there is to know about each kind. */
 export interface PipelineReply {pipeline:PipelineView; catalog:StepInfo[]}
@@ -132,6 +134,7 @@ export interface Bootstrap {
   grokBotMcpConfig: { mcpServers: { solum: { type: string; url: string } } }
   exclusionRules: ExclusionRules
   repriseStatus: RepriseCaptureStatus
+  incognito: IncognitoState
   audit: SecurityAuditEntry[]
 }
 
@@ -285,6 +288,13 @@ export const api = {
   /** Without a conversation, solumd starts one. Otherwise its earlier messages go along. */
   chat: (message:string,modelId:string|undefined,attachmentIds:string[],onDevice=false,conversationId?:string,/** The models that may search the web for it, and use the tools of the user. */ web?:string,tools?:string,/** The tools that were on when the user said so. */ toolsGrant?:string) =>
     post<Reply|Waiting>('chat',{message,modelId,attachmentIds,onDevice,conversationId,web,tools,toolsGrant}),
+  /** Only in the memory of solumd. `reads` is whether memory and records may go along. */
+  chatIncognito: (ask:{message:string;modelId?:string;attachmentIds:string[];onDevice:boolean;conversationId?:string;web?:string;reads:boolean}) => post<Reply>('chat',{...ask,incognito:true}),
+  incognito: () => request<{incognito:IncognitoState}>('incognito'),
+  /** Also changes `reads` in a session that is on. */
+  enterIncognito: (reads:boolean) => request<{incognito:IncognitoState;ended:IncognitoEnded}>('incognito','PUT',{reads}),
+  /** `mark` comes with what the user has seen and wants to discard. */
+  leaveIncognito: (mark:string) => request<{incognito:IncognitoState;discarded:Discarded}>('incognito','DELETE',{mark}),
   decideCall: (call:string,approved:boolean) => post<Reply|Waiting>('chat/calls/'+id(call),{approved}),
   decideTurnCall: (call:string,approved:boolean,signal?:AbortSignal) => request<TurnReply|Waiting>('chat/calls/'+id(call),'POST',{approved},signal),
   dropCall: (call:string) => request<{dropped:boolean}>('chat/calls/'+id(call),'DELETE'),
@@ -321,9 +331,12 @@ export const api = {
   conversations: (q:string,signal?:AbortSignal) => request<{conversations:Conversation[]}>('conversations?q='+id(q),'GET',undefined,signal),
   conversation: (key:string) => request<{conversation:Conversation; turns:ConversationTurn[]}>('conversations/'+id(key)),
   updateConversation: (key:string,patch:{title?:string; pinned?:boolean; forest?:boolean}) => request<{conversation:Conversation}>('conversations/'+id(key),'PATCH',patch),
-  deleteConversation: (key:string) => request<{deleted:boolean}>('conversations/'+id(key),'DELETE'),
-  upload: (file:Pick<AttachmentMeta,'kind'|'mimeType'|'name'> & {contentBase64:string}, recordId?:string) =>
-    post<{attachment:AttachmentMeta}>('upload',{...file,recordId}),
+  /** `discarded` for an incognito one. */
+  deleteConversation: (key:string) => request<{deleted:boolean;discarded?:Discarded}>('conversations/'+id(key),'DELETE'),
+  upload: (file:Pick<AttachmentMeta,'kind'|'mimeType'|'name'> & {contentBase64:string}, recordId?:string, incognito?:boolean) =>
+    post<{attachment:AttachmentMeta}>('upload',{...file,recordId,...(incognito&&{incognito})}),
+  /** One that was attached for an incognito chat and not sent. */
+  dropUpload: (key:string) => request<{removed:boolean}>('upload/'+id(key),'DELETE'),
   /** With a workspace, only there: solumd refuses when it has another one open by now. */
   recordsOf: (ids:string[]) => request<{records:OneDbRecord[]}>('records?'+new URLSearchParams({ids:JSON.stringify(ids)})),
   create: (input:CreateRecordInput,workspace?:string) => post<{record:OneDbRecord}>('records',{...input,...(workspace!==undefined&&{workspace})}),

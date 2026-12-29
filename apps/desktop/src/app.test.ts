@@ -337,7 +337,8 @@ const fixture = (): Bootstrap => ({
   agentServices: [{ id: 'grok-bot', name: 'Grok Bot', kind: 'mcp-client', connected: false, enabled: true, provenanceRequired: true, description: 'External assistant', configHint: 'Connect MCP' }],
   grokBotBridge: { command: 'ssh …' }, grokBotMcpConfig: { mcpServers: { solum: { type: 'http', url: 'http://127.0.0.1:47821/mcp' } } },
   exclusionRules: { excludeApps: ['Diary'], excludeNotifications: { apps: [], keywords: [] } },
-  repriseStatus: { enabled: false, capturing: false, stage: 'staged', platform: 'linux', platformSupported: false, nativeBackendAvailable: false, requiredPermissions: [], note: 'Capture is staged', config: { enabled: false, captureScreen: true, captureAudio: false, intervalSeconds: 10 } }, audit: [],
+  incognito: { chats: [], holds: { chats: 0, turns: 0, files: 0, unanswered: 0 }, mark: ':0' },
+  repriseStatus: { enabled: false, capturing: false, stage: 'staged', platform: 'linux', platformSupported: false, nativeBackendAvailable: false, incognito: false, requiredPermissions: [], note: 'Capture is staged', config: { enabled: false, captureScreen: true, captureAudio: false, intervalSeconds: 10 } }, audit: [],
 })
 const conversation = { id: 'c1', title: 'Chat', pinned: false, onDevice: false, createdAt: '', updatedAt: '' }
 const refresh = vi.fn(async () => {})

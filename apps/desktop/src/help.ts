@@ -18,6 +18,11 @@ const basics = {
     '“What leaves your computer” in Usage lists what went to a model or a tool, and each task that an agent took.',
     'Solum sends no reports about problems. You make one yourself, read it, and save or copy it.',
   ] },
+  incognito: { title: 'Incognito', text: [
+    'Switch it on in Settings, Privacy & Security, or in the command palette, for all of Solum. Or mark “Incognito” below the message for one new chat. Such chats are only in the memory of solumd and end when you end them.',
+    'While all of Solum is incognito, it captures and records nothing, and jobs, messengers and agents wait. What you save yourself is kept.',
+    'For each request to a model, Solum still notes the time, the model, the tokens and the cost, and never what it was about. The provider of the model gets what you ask, as always.',
+  ] },
 } as const satisfies Record<string, { title: MessageKey; text: readonly MessageKey[] }>
 
 const views = {

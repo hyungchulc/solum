@@ -18,7 +18,7 @@ const KEPT = 20
  * Answers to what was said last. What an answer was about is not sent again, and nothing is stored. By itself it asks only while
  * `byItself` is on, once for each pause, and never again after a failure.
  */
-export function useTurnHelp({ heard, modelId, onDevice, pauseMs, looking }: { heard: SpeechState; modelId: string; onDevice: boolean; pauseMs: number; /** The options are open, so what they offer is looked up again. */ looking: boolean }) {
+export function useTurnHelp({ heard, modelId, onDevice, pauseMs, looking, session }: { /** Solum is incognito: no tools, and records and memory only when the user lets it. */ session?: { reads: boolean };  heard: SpeechState; modelId: string; onDevice: boolean; pauseMs: number; /** The options are open, so what they offer is looked up again. */ looking: boolean }) {
   const api = useApi()
   const [allowed, setAllowed] = useState<string>(), [asking, setAsking] = useState(false)
   const [given, setGiven] = useState<Given[]>([]), [problem, setProblem] = useState<unknown>()
@@ -30,8 +30,8 @@ export function useTurnHelp({ heard, modelId, onDevice, pauseMs, looking }: { he
   // The same for what the model may get besides, or do. Another model or another session begins without it, and so does coming back.
   const [recordsFor, setRecordsFor] = useState<string>(), [webFor, setWebFor] = useState<string>(), [toolsFor, setToolsFor] = useState<string>()
   const canSearch = !onDevice && WEB_MODELS.includes(modelId)
-  const records = heard.step !== 'off' && recordsFor === terms, web = heard.step !== 'off' && canSearch && webFor === terms
-  const offered = useMyTools('meeting', looking), toolTerms = JSON.stringify([terms, offered.grant]), canUseTools = !onDevice && !!offered.names.length && modelId !== 'solum-local', tools = heard.step !== 'off' && canUseTools && toolsFor === toolTerms
+  const canRead = session?.reads !== false, records = heard.step !== 'off' && canRead && recordsFor === terms, web = heard.step !== 'off' && canSearch && webFor === terms
+  const offered = useMyTools('meeting', looking), toolTerms = JSON.stringify([terms, offered.grant]), canUseTools = !session && !onDevice && !!offered.names.length && modelId !== 'solum-local', tools = heard.step !== 'off' && canUseTools && toolsFor === toolTerms
   /** The call that waits for the user, and what ends the waiting. */
   const [deciding, setDeciding] = useState<{ call: ToolCall; decide: (approved: boolean) => void }>()
   const fresh = heard.lines.filter(({ id }) => id > done), last = fresh.at(-1)
@@ -82,7 +82,7 @@ export function useTurnHelp({ heard, modelId, onDevice, pauseMs, looking }: { he
   // Other tools need another yes, also when these come back.
   useEffect(() => setToolsFor(undefined), [offered.grant])
   // Who gets it is something else now, so what is on its way is let go.
-  useEffect(() => { stop(); forbid(); setProblem(undefined) }, [api, modelId, onDevice])
+  useEffect(() => { stop(); forbid(); setProblem(undefined) }, [api, modelId, onDevice, !!session])
   // What it may use has changed while it was asked.
   useEffect(() => { letGo(); setAsking(false) }, [records, web, tools])
   // The answers say what was heard, so they go away with it.
@@ -95,6 +95,7 @@ export function useTurnHelp({ heard, modelId, onDevice, pauseMs, looking }: { he
   }, [byItself, heard.step, heard.interim, asking, last?.id, pauseMs, terms])
 
   return {
+    canRead,
     modelId, records, setRecords: (on: boolean) => setRecordsFor(on ? terms : undefined), web, setWeb: (on: boolean) => setWebFor(on ? terms : undefined), canSearch,
     tools, setTools: (on: boolean) => setToolsFor(on ? toolTerms : undefined), canUseTools, toolNames: offered.names, deciding,
     byItself, setByItself, asking, given, problem, ready: turn.length > 0 && !asking, ask: () => void asked.current(), stop,

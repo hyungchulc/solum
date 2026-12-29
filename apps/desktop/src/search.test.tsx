@@ -26,7 +26,8 @@ const fixture=():Bootstrap=>({
     {id:'theirs',name:'Theirs',type:'brief',schedule:'*/10 1-5 * * 1',owner:'external_mcp',enabled:true,description:''},
   ],runs:[],overlaps:[],channels:[],agentServices:[],
   grokBotBridge: { command: 'ssh …' }, grokBotMcpConfig:{mcpServers:{solum:{type:'http',url:''}}},exclusionRules:{excludeApps:[],excludeNotifications:{apps:[],keywords:[]}},audit:[],
-  repriseStatus:{enabled:false,capturing:false,stage:'staged',platform:'linux',platformSupported:true,nativeBackendAvailable:false,requiredPermissions:[],note:'',config:{enabled:false,captureScreen:true,captureAudio:false,intervalSeconds:10}},
+  incognito: { chats: [], holds: { chats: 0, turns: 0, files: 0, unanswered: 0 }, mark: ':0' },
+  repriseStatus: {enabled:false,capturing:false,stage:'staged',platform:'linux',platformSupported:true,nativeBackendAvailable: false, incognito: false,requiredPermissions:[],note:'',config:{enabled:false,captureScreen:true,captureAudio:false,intervalSeconds:10}},
 })
 const refresh=vi.fn(async()=>{})
 const saved={id:'s1',query:'old words',filters:{app:'Notes'},searchedAt:'2026-12-22T10:00:00Z',hitCount:1}

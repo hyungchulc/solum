@@ -126,7 +126,7 @@ export function SearchView({data,refresh,visible,defaultModel}:ViewProps & {visi
         <ModelPicker models={data.models} label={t('Model for answers')} picked={picked} defaultModel={defaultModel} disabled={!!busy} onChange={setPicked}/>
         <OnDeviceSwitch checked={onDevice} disabled={!!busy} onChange={setOnDevice}/>
       </div>
-      <p className="muted">{t('Searching never leaves this computer.')} {destination}</p>
+      <p className="muted">{t('Searching never leaves this computer.')} {destination}{data.incognito?.session && <> {t('Solum is incognito, so this search is not kept.')}</>}</p>
     </form>
     {(failure||error) && <p role="alert">{failure||error}</p>}
     {busy && <p role="status" className="muted flex items-center gap-2"><LoaderCircle className="animate-spin"/>{t(busy==='ask'?'Finding records and writing an answer…':'Searching…')}</p>}

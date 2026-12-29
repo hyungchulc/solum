@@ -16,7 +16,7 @@ import {
   summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
   type ExecutionGateRequest,
-  type McpGrants, type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
+  assertNotIncognito, IncognitoChats, IncognitoError, incognitoSession, isIncognito, type HeldChat, type McpGrants, type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
   type UpdateRecordInput,
 } from "@solum/core";
 import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
@@ -34,6 +34,7 @@ import {
   parseWidgets, PRIORITIES, RECORD_STATUSES, RECORD_TYPES, reqEnum, reqString, searchFilters, WRITE_MODES, type Input,
 } from "./validate.js";
 import { changeSafeMode, clearRecoveryLog, readRecovery } from "./recoveryRoutes.js";
+import { attachHere, enterIncognito, incognitoState, leaveIncognito } from "./incognito.js";
 
 export interface SolumContext {
   workspaceDir: string;
@@ -56,6 +57,8 @@ export interface SolumContext {
   /** Tasks for agents in the cloud, and the port on which those can ask for them. */
   inbox: AgentInbox;
   inboxServer: InboxServer;
+  /** The chats that are kept nowhere else. */
+  incognito: IncognitoChats;
   port: number;
   mcpEndpointUrl: string;
   /** When an agent last asked through the bridge, since solumd started. */
@@ -139,8 +142,9 @@ export async function createSolumContext(
     await memoryHub.init();
     const scheduler = new SchedulerEngine(db);
     await scheduler.init();
-    const repriseCapture = new RepriseCaptureController({ getRules: () => exclusionRules(db), skipSecureFields: () => getSettings(db).privacy.skipSecureFields });
-    const vectors = new VectorIndex(db, embedOnDevice, (model) => getSettings(db).memory.embeddingModel === model);
+    const repriseCapture = new RepriseCaptureController({ getRules: () => exclusionRules(db), skipSecureFields: () => getSettings(db).privacy.skipSecureFields, incognito: () => isIncognito(db) });
+    const vectors = new VectorIndex(db, embedOnDevice, (model) => getSettings(db).memory.embeddingModel === model, () => !isIncognito(db));
+    memoryHub.incognito = () => isIncognito(db);
     memoryHub.retrieval = (kind) => {
       const { memory } = getSettings(db);
       return {
@@ -160,7 +164,7 @@ export async function createSolumContext(
     const ctx: SolumContext = {
       extensions: new Extensions(db, cliPlace, () => new McpServers(db)),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), channels, toolRuns: new Map(), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), channels, toolRuns: new Map(), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled, () => isIncognito(db)), incognito: new IncognitoChats(), port, mcpEndpointUrl: endpointUrl(port), followSettings,
     };
     // What came in last may have been left when solumd stopped.
     if (options.finishRestore) { forest.start(); bringToForest(ctx); }
@@ -453,6 +457,7 @@ async function bootstrap({ ctx }: RouteCall) {
     repriseStatus: ctx.repriseCapture.status(),
     settings: getSettings(ctx.db),
     budget: budgetStatus(ctx.db),
+    incognito: incognitoState(ctx),
     ...securityStatus(ctx),
   };
 }
@@ -645,6 +650,9 @@ function decodeBase64(value: unknown): Buffer {
 
 function upload({ ctx, body }: RouteCall) {
   const recordId = optString(body, "recordId");
+  if (recordId === undefined && (optBoolean(body, "incognito") || isIncognito(ctx.db))) {
+    return { attachment: attachHere(ctx, { name: reqString(body, "name"), mimeType: optString(body, "mimeType"), kind: optEnum(body, "kind", ATTACHMENT_KINDS), bytes: decodeBase64(body.contentBase64) }) };
+  }
   if (recordId !== undefined) found(ctx.db.getRecord(recordId), "Record");
   return {
     attachment: ctx.db.addAttachment({
@@ -676,11 +684,14 @@ function attachmentsOf({ db }: SolumContext, ids: string[]): AttachmentMeta[] {
 async function attachmentSnippets(ctx: SolumContext, items: AttachmentMeta[]): Promise<string[]> {
   return Promise.all(items.map(async (item) => {
     const label = `Attached ${item.kind}: ${item.name}`;
-    if (!/^text\/|json|xml|yaml/.test(item.mimeType)) return label;
-    const bytes = await readFile(path.join(ctx.workspaceDir, item.relativePath));
-    const excerpt = bytes.subarray(0, ATTACHMENT_EXCERPT_BYTES).toString("utf8").trim();
-    return excerpt ? `${label}\n${excerpt}` : label;
+    return isText(item) ? withExcerpt(label, await readFile(path.join(ctx.workspaceDir, item.relativePath))) : label;
   }));
+}
+
+const isText = ({ mimeType }: AttachmentMeta) => /^text\/|json|xml|yaml/.test(mimeType);
+function withExcerpt(label: string, bytes: Buffer) {
+  const excerpt = bytes.subarray(0, ATTACHMENT_EXCERPT_BYTES).toString("utf8").trim();
+  return excerpt ? `${label}\n${excerpt}` : label;
 }
 
 interface Question {
@@ -697,6 +708,9 @@ interface Question {
   answered?: string[];
   usedFor?: "chat" | "channel";
   files?: Pick<AttachmentMeta, "name">[];
+  incognito?: boolean;
+  /** Whether what is in memory and in One DB may go along. */
+  reads?: boolean;
 }
 
 /** The default can have changed since the user allowed a model to search or to use tools. */
@@ -708,11 +722,11 @@ function chosenModel(ctx: SolumContext, modelId: string | undefined, ...allowed:
 }
 
 /** Answers with what the workspace knows. Changes nothing in it. */
-async function answerQuestion(ctx: SolumContext, { message, history, attached = [], files = [], modelId, onDevice, web, findings, answered = [], usedFor }: Question, signal: AbortSignal) {
+async function answerQuestion(ctx: SolumContext, { message, history, attached = [], files = [], modelId, onDevice, web, findings, answered = [], usedFor, incognito, reads = true }: Question, signal: AbortSignal) {
   const chosen = chosenModel(ctx, modelId, web);
-  const hits = await ctx.memoryHub.search(message, { limit: 5 });
+  const hits = reads ? await ctx.memoryHub.search(message, { limit: 5 }) : [];
   const contextSnippets = [...attached, ...hits.map((hit) => hit.excerpt).filter(Boolean)];
-  const recordStats = {
+  const recordStats = !reads ? { total: 0, tasks: 0, projects: 0, events: 0 } : {
     total: ctx.db.countRecords(), tasks: ctx.db.countRecords({ type: "task" }), projects: ctx.db.countRecords({ type: "project" }), events: ctx.db.countRecords({ type: "event" }),
   };
   const answer: Awaited<ReturnType<typeof answerChatFromWeb>> = await (web ? answerChatFromWeb : answerChat)(ctx.db, {
@@ -722,7 +736,7 @@ async function answerQuestion(ctx: SolumContext, { message, history, attached = 
       ...(findings ? [{ kind: "tool_answers" as const, names: answered }] : []),
     ],
     modelId: chosen,
-  }, { signal });
+  }, { signal, incognito });
   return { ...answer, contextSnippets, recordStats };
 }
 
@@ -749,6 +763,8 @@ function allowedTools({ db }: SolumContext, body: Input, use: keyof McpGrants): 
 
 async function chat({ ctx, body, signal }: RouteCall) {
   const conversationId = optString(body, "conversationId"), onDevice = optBoolean(body, "onDevice") ?? false, tools = optString(body, "tools");
+  const held = conversationId === undefined ? null : ctx.incognito.get(conversationId);
+  if (held || optBoolean(body, "incognito") || isIncognito(ctx.db)) return incognitoChat({ ctx, body, signal }, held);
   const conversations = new Conversations(ctx.db);
   if (conversationId !== undefined) found(conversations.get(conversationId), "Chat");
   const files = attachmentsOf(ctx, optStrings(body, "attachmentIds") ?? []);
@@ -767,10 +783,52 @@ async function chat({ ctx, body, signal }: RouteCall) {
   return goOn(ctx, { run, finish }, undefined, signal);
 }
 
+/**
+ * A chat that is only in the memory of solumd. The window says whether it takes the chat for one, so that a session that has ended
+ * elsewhere meanwhile makes nothing of it a saved one. What `reads` leaves out in the session, no message brings back.
+ */
+async function incognitoChat({ ctx, body, signal }: Pick<RouteCall, "ctx" | "body" | "signal">, held: HeldChat | null) {
+  const conversationId = optString(body, "conversationId"), onDevice = optBoolean(body, "onDevice") ?? false, message = reqString(body, "message"), session = incognitoSession(ctx.db);
+  if (conversationId !== undefined && !held) {
+    if (!new Conversations(ctx.db).get(conversationId)) throw refuse(409, "This incognito chat is over, so nothing was sent.");
+    throw session ? refuse(409, "While Solum is incognito, chats that are saved can only be read. Start a new one.") : refuse(409, "A saved chat cannot become incognito. Start a new one.");
+  }
+  if (optString(body, "tools")) throw refuse(409, "Tools are off in incognito, because Solum cannot see what a tool or its server keeps.");
+  const noDashboard = () => refuse(409, "Solum keeps a dashboard in One DB, so it makes none in incognito.");
+  if (isDashboardRequest(message)) throw noDashboard();
+  const reads = (session?.reads ?? true) && (optBoolean(body, "reads") ?? true), modelId = optString(body, "modelId") || undefined;
+  const files = (optStrings(body, "attachmentIds") ?? []).map((id) => found(ctx.incognito.file(id), "Attachment"));
+  const question = ctx.incognito.ask(held?.id);
+  try {
+    const { reply, modelUsed, usage, routing, rules, web, contextSnippets, generatedDashboard } = await answerQuestion(ctx, {
+      message, modelId, onDevice, web: optString(body, "web"), incognito: true, reads, files: files.map(({ meta }) => meta),
+      history: held ? ctx.incognito.history(held.id, onDevice) : [],
+      attached: files.map(({ meta, bytes }) => { const label = `Attached ${meta.kind}: ${meta.name}`; return isText(meta) ? withExcerpt(label, bytes) : label; }),
+    }, AbortSignal.any([signal, question.signal]));
+    if (generatedDashboard) throw noDashboard();
+    // It would say that there are no records.
+    if (!reads && modelUsed === LOCAL_MODEL) throw refuse(409, "Solum Local only looks through your memory and records, and those are switched off for incognito. Choose another model.");
+    // Nobody waits for it any more, or the session is over.
+    if (!question.signal.aborted) signal.throwIfAborted();
+    const conversation = question.answer({ message, reply, modelId, modelUsed, routing, rules, web, onDevice, context: contextSnippets, files: files.map(({ meta: { id, name } }) => ({ id, name })) });
+    if (!conversation) throw endedMeanwhile();
+    return { reply, modelUsed, usage, routing, rules, web, contextSnippets, conversation };
+  } catch (error) {
+    throw question.signal.aborted ? endedMeanwhile() : error;
+  } finally {
+    question.close();
+  }
+}
+
+const endedMeanwhile = () => refuse(409, "This incognito chat was ended while Solum was answering, so nothing of the answer was kept.");
+
 /** About what was said last in a meeting. Nothing of it is stored. */
 async function answerCaptions({ ctx, body, signal }: RouteCall) {
   const turn = captionLines(body), modelId = reqString(body, "modelId"), onDevice = optBoolean(body, "onDevice");
-  const question = { ...turn, modelId, onDevice, records: optBoolean(body, "records"), web: optBoolean(body, "web") };
+  // In a session that leaves them alone, records and memory stay out whatever the window says.
+  const session = incognitoSession(ctx.db), records = optBoolean(body, "records") && (session?.reads ?? true);
+  if (session && optBoolean(body, "tools")) throw refuse(409, "Tools are off in incognito, because Solum cannot see what a tool or its server keeps.");
+  const question = { ...turn, modelId, onDevice, records, web: optBoolean(body, "web") };
   const finish = async (tools: ToolRun | undefined, signal: AbortSignal) => ({
     help: await answerTurn(ctx.db, question, { signal, tools, memory: (words, limit) => ctx.memoryHub.search(words, { limit }) }),
   });
@@ -798,7 +856,7 @@ async function goOn(ctx: SolumContext, { run, finish }: Pick<WaitingChat, "run" 
   }
 }
 
-function letGo({ toolRuns }: SolumContext, id: string): WaitingChat | undefined {
+export function letGo({ toolRuns }: SolumContext, id: string): WaitingChat | undefined {
   const chat = toolRuns.get(id);
   clearTimeout(chat?.timer);
   toolRuns.delete(id);
@@ -1221,6 +1279,7 @@ function repriseMigration(ctx: SolumContext, language?: Language): Migrate {
 }
 
 function startRepriseImport({ ctx, body }: RouteCall) {
+  assertNotIncognito(ctx.db);
   const sourcePath = reqString(body, "sourcePath");
   if (!path.isAbsolute(sourcePath)) throw new InputError("sourcePath must be an absolute path.");
   const request = { sourcePath, recoveryKey: optString(body, "recoveryKey"), withFiles: optBoolean(body, "withFiles") ?? false };
@@ -1237,6 +1296,7 @@ async function clearSamples(workspaceDir: string): Promise<void> {
 
 /** A few lines to try it with. */
 async function migrateSample({ ctx, body }: RouteCall) {
+  assertNotIncognito(ctx.db);
   const sample = reqString(body, "sampleJsonl");
   const tempFile = path.join(ctx.workspaceDir, `.reprise-sample-${crypto.randomUUID()}.jsonl`);
   try {
@@ -1253,11 +1313,13 @@ async function searchRecords({ ctx, body }: RouteCall) {
   const filters = searchFilters(body);
   const search = new RecordSearch(ctx.db);
   const hits = await search.search(query, { ...filters, limit: optCount(body, "limit") });
-  return { hits, ...(optBoolean(body, "save") && { search: search.save(query, filters, hits) }) };
+  const kept = optBoolean(body, "save") && search.save(query, filters, hits);
+  return { hits, ...(kept && { search: kept }) };
 }
 
 /** The records that are found go to the chosen model, so it is always the user's own request, never an agent's. */
 function askRecords({ ctx, body, signal }: RouteCall) {
+  if (incognitoSession(ctx.db)?.reads === false) throw refuse(409, "Your memory and records are switched off for incognito, so nothing was asked.");
   const { routingMode, defaultProvider } = getSettings(ctx.db).models;
   const defaultModel = routingMode === "auto" ? AUTO_MODEL : defaultProvider;
   const picked = optString(body, "modelId");
@@ -1372,6 +1434,7 @@ const withInboxAgent = (what: string, change: (inbox: AgentInbox, id: string) =>
 };
 
 function postInboxTask({ ctx, params, body }: RouteCall) {
+  assertNotIncognito(ctx.db);
   const { id, name } = found(ctx.inbox.agent(params[0]!), "Agent"), text = reqString(body, "text"), key = reqString(body, "key");
   authorizeUserAction(ctx, "agent_service_call", `a task for ${name}`);
   found(ctx.inbox.post(id, { text, key }), "Agent");
@@ -1496,6 +1559,11 @@ const ROUTES: Route[] = [
     forgotten: found(new RecordSearch(ctx.db).forget(params[0]!) || null, "Search"),
   })),
   route("POST", "/api/upload", upload),
+  // Only one that an incognito chat has not used yet. Any other upload belongs to the workspace.
+  route("DELETE", "/api/upload/:id", ({ ctx, params }) => ({ removed: ctx.incognito.detach(params[0]!) > 0 })),
+  route("GET", "/api/incognito", ({ ctx }) => ({ incognito: incognitoState(ctx) })),
+  route("PUT", "/api/incognito", enterIncognito),
+  route("DELETE", "/api/incognito", leaveIncognito),
   route("GET", "/api/dashboards", ({ ctx }) => listDashboards(ctx)),
   route("POST", "/api/dashboards", createDashboard),
   route("POST", "/api/chat", chat),
@@ -1503,17 +1571,26 @@ const ROUTES: Route[] = [
   route("DELETE", "/api/chat/calls/:id", dropCall),
   route("GET", "/api/conversations", ({ ctx, query }) => ({ conversations: new Conversations(ctx.db).list(optString(query, "q")) })),
   route("GET", "/api/conversations/:id", ({ ctx, params }) => {
+    const held = ctx.incognito.get(params[0]!);
+    if (held) return { conversation: held, turns: ctx.incognito.turns(held.id) };
     const conversations = new Conversations(ctx.db);
     return { conversation: found(conversations.get(params[0]!), "Chat"), turns: conversations.turns(params[0]!) };
   }),
   route("PATCH", "/api/conversations/:id", ({ ctx, params, body }) => {
     const forest = optBoolean(body, "forest");
+    if (ctx.incognito.get(params[0]!)) {
+      if (forest !== undefined || body.pinned !== undefined) throw refuse(400, "An incognito chat is not kept, so it can neither be pinned nor go to a forest.");
+      return { conversation: ctx.incognito.rename(params[0]!, reqString(body, "title")) };
+    }
     if (forest && ctx.forest.info()?.conversations !== "asked") throw refuse(409, "No forest takes chats that you mark.");
     const conversation = found(new Conversations(ctx.db).update(params[0]!, { title: optString(body, "title"), pinned: optBoolean(body, "pinned"), forest }), "Chat");
     if (conversation.forest) bringToForest(ctx);
     return { conversation };
   }),
-  route("DELETE", "/api/conversations/:id", ({ ctx, params }) => ({ deleted: found(new Conversations(ctx.db).delete(params[0]!) || null, "Chat") })),
+  route("DELETE", "/api/conversations/:id", ({ ctx, params }) => {
+    const discarded = ctx.incognito.discard(params[0]!);
+    return discarded ? { deleted: true, discarded } : { deleted: found(new Conversations(ctx.db).delete(params[0]!) || null, "Chat") };
+  }),
   route("GET", "/api/models/:id/sign-in", startsPrograms(modelSignIn)),
   route("POST", "/api/agents/check", checkAgent),
   route("GET", "/api/memory/status", ({ ctx }) => memoryStatus(ctx)),
@@ -1540,7 +1617,7 @@ const ROUTES: Route[] = [
   route("POST", "/api/forest/preview", startsPrograms(async ({ ctx, body }) => ({ preview: await ctx.forest.preview(forestAnswers(body)) }))),
   route("POST", "/api/forest/setup", startsPrograms(setUpForest)),
   route("POST", "/api/forest/doctor", startsPrograms(async ({ ctx, body }) => ({ report: await ctx.forest.doctor(optBoolean(body, "phrase")) }))),
-  route("POST", "/api/forest/bring", startsPrograms(async ({ ctx }) => ({ brought: await ctx.forest.bring() }))),
+  route("POST", "/api/forest/bring", startsPrograms(async ({ ctx }) => { assertNotIncognito(ctx.db); return { brought: await ctx.forest.bring() }; })),
   route("DELETE", "/api/forest", startsPrograms(leaveForest)),
   route("POST", "/api/memory/propose", proposeMemory),
   route("POST", "/api/memory/commit", commitMemory),
@@ -1646,6 +1723,7 @@ async function readBody(req: http.IncomingMessage): Promise<string> {
 
 function errorStatus(error: unknown): number {
   if (error instanceof HttpError) return error.status;
+  if (error instanceof IncognitoError) return 409;
   if ([StalePageError, StaleBackupError, StaleImportError].some((Kind) => error instanceof Kind)) return 409;
   if (error instanceof ModelError) return 502;
   if (error instanceof ChannelError) return error.refused ? 400 : 502;
@@ -1773,7 +1851,9 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   const gone = new AbortController();
   res.on("close", () => gone.abort());
   await ctx.followSettings();
-  await send(res, 200, await match.handler({ ctx, params, query, body, signal: gone.signal, asked: req.headers["x-solum-request"] === "1" }));
+  // What begins in an incognito session ends with it, so that no later part of it is written down like any other request.
+  const signal = isIncognito(ctx.db) ? AbortSignal.any([gone.signal, ctx.incognito.signal]) : gone.signal;
+  await send(res, 200, await match.handler({ ctx, params, query, body, signal, asked: req.headers["x-solum-request"] === "1" }));
 }
 
 export function createSolumServer(ctx: SolumContext, server = http.createServer()): http.Server {

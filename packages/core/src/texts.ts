@@ -11,6 +11,7 @@ export const PICK_TEXTS = [
   "Your choice for {task}.",
   "First available in your list for {task}.",
   "The others in your list come first for this kind of task.",
+  "Incognito: only the time, how long it took, the model, where that runs, the tokens, the cost and how it ended are noted.",
 ] as const;
 
 /** What a scheduled run did: each line of `summary` when it went well. The later lines of a daily brief are titles of pages. */
@@ -46,6 +47,7 @@ export const RUN_TEXTS = [
   "Not run, because the run ended before that.",
   "Not known. The backup was made before that.",
   "You stopped this run.",
+  "Solum went incognito in the middle of this run.",
   "Solum was stopped in the middle of this run.",
   "Solum was stopped or could not go on in the middle of this run.",
   "This run was still going on when the backup was made that you restored.",
@@ -548,6 +550,22 @@ export const ERROR_TEXTS = [
   "Solum is still writing this.",
   "Solum keeps each header like a secret, and {name} is too short for that. Leave out the header or Solum.",
   "There is a server with this name already. Choose another one.",
+  "Solum is incognito, so this waits until you leave that. Nothing was saved.",
+  "Solum went incognito before this answer was there, so neither it nor your message was saved.",
+  "Solum is incognito, so it records nothing. Leave that first.",
+  "Solum is incognito, so no job runs. Leave that first.",
+  "This incognito chat is over, so nothing was sent.",
+  "This incognito chat was ended while Solum was answering, so nothing of the answer was kept.",
+  "While Solum is incognito, chats that are saved can only be read. Start a new one.",
+  "A saved chat cannot become incognito. Start a new one.",
+  "Tools are off in incognito, because Solum cannot see what a tool or its server keeps.",
+  "Solum keeps a dashboard in One DB, so it makes none in incognito.",
+  "Solum Local only looks through your memory and records, and those are switched off for incognito. Choose another model.",
+  "Your memory and records are switched off for incognito, so nothing was asked.",
+  "An incognito chat is not kept, so it can neither be pinned nor go to a forest.",
+  "The files of incognito chats are only in memory, and there is no room for more than {megabytes} MB. End a chat, or leave files out.",
+  "Something has changed in incognito since you looked, so nothing was discarded. Look again.",
+  "Solum is not incognito any more.",
 ] as const;
 
 export const SOLUM_TEXTS = [...PICK_TEXTS, ...RUN_TEXTS, ...STEP_TEXTS, ...GATE_TEXTS, ...LOCAL_TEXTS, ...DASHBOARD_TEXTS, ...NOTE_TEXTS, ...ERROR_TEXTS] as const;

@@ -106,7 +106,8 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
           : part?.type === "tool_use" && part.name === "WebSearch" ? [String(part.input?.query ?? "")] : [OTHER_TOOL])),
     },
     // The default keeps retrying for minutes, also when the sign-in is wrong.
-    env: { CLAUDE_CODE_MAX_RETRIES: "2" },
+    // The other two are the documented switches for keeping no history of prompts and no memory of its own.
+    env: { CLAUDE_CODE_MAX_RETRIES: "2", CLAUDE_CODE_SKIP_PROMPT_HISTORY: "1", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" },
     parse(stdout) {
       const result = parseJson(stdout) ?? eventsOf(stdout).findLast(({ type }) => type === "result");
       if (typeof result?.result !== "string") return null;
@@ -195,6 +196,8 @@ export interface CallOptions {
   timeoutMs?: number;
   /** Throws when the request may not go out any more. Asked right before that, after everything that takes time. */
   check?: () => void;
+  /** It belongs to an incognito chat, so the logs get only their minimum. See `IncognitoChats`. A session asks for that by itself. */
+  incognito?: boolean;
 }
 
 async function runCli(id: string, provider: CliProvider, request: ModelRequest, signal: AbortSignal, check: () => void): Promise<ModelAnswer> {

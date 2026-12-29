@@ -1,7 +1,8 @@
 import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Captions as CaptionsIcon, BarChart3, CalendarClock, CircleHelp, Database, History, House, LoaderCircle, PanelLeft, PanelRight, Pin, Plug, RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, Trees, Users } from 'lucide-react'
-import { api, apiOf, endpoint, showWorkspace, WorkspaceGone, type Bootstrap, type SolumSettings, type SettingsSection } from './api'
+import { api, apiOf, endpoint, showWorkspace, WorkspaceGone, type Bootstrap, type IncognitoEnded, type IncognitoState, type SolumSettings, type SettingsSection } from './api'
 import { WorkspaceApi } from './workspace'
+import { IncognitoBar, useHeldWords } from './components/Incognito'
 import { OfflineNotice } from './components/OfflineNotice'
 import { accentColors, useTheme } from './theme'
 import { Disclosure, Mark, MetricWidget, SegmentedControl, StatusDot, errorMessage, memoryNames } from './components/ui'
@@ -49,6 +50,8 @@ export const navigation = [
 ] as const
 const views = { Scheduler: SchedulerView, Connections: ConnectionsView, Security: SecurityView }
 export type Page = typeof navigation[number]['label']
+/** How soon this window sees what another one did. */
+const INCOGNITO_MS = 5000
 /** Below these widths, a panel lies over the content instead of beside it. The same as in index.css. */
 const overlays = { sidebar: '(max-width: 640px)', inspector: '(max-width: 900px)' }
 const over = (panel: keyof typeof overlays) => window.matchMedia(overlays[panel]).matches
@@ -119,6 +122,9 @@ export default function App() {
   /** The keyboard handler takes the newest one from here. */
   const toggleMeeting = useRef(()=>{})
   const timelineNow = useRef(false)
+  const [leaving,setLeaving] = useState(false)
+  const [incognitoNote,setIncognitoNote] = useState('')
+  const heldWords = useHeldWords()
   const theme = useTheme()
   const latest = useRef(0)
   const appearanceSave = useRef(Promise.resolve())
@@ -241,6 +247,23 @@ export default function App() {
     return ()=>{window.removeEventListener('keydown',onKey);window.removeEventListener('solum:quick-capture-fallback',nativeFallback);window.removeEventListener('solum:native-timeline-toggle',nativeTimelineToggle)}
   },[])
 
+  const shownKey=data?.workspaceKey
+  useEffect(()=>{
+    if(shownKey===undefined) return
+    // Another window can go incognito or leave it, and nobody may have to press anything here to see that.
+    const timer=setInterval(()=>{
+      if(document.visibilityState==='hidden') return
+      const asked=latest.current
+      apiOf(shownKey).incognito().then(({incognito})=>{ if(asked===latest.current) showIncognito(incognito) },()=>{})
+    },INCOGNITO_MS)
+    return ()=>clearInterval(timer)
+  },[shownKey])
+  const incognitoSince=data?.incognito?.session?.id
+  useEffect(()=>{
+    // solumd has ended it already. The microphone closes here at once, and not with the next piece that is refused.
+    if(incognitoSince!==undefined&&['starting','recording','paused'].includes(recorder.get().step)) recorder.stop()
+    if(incognitoSince===undefined) setLeaving(false)
+  },[incognitoSince])
   const quickCaptureShortcut=data?.settings.general.quickCaptureShortcut
   useEffect(()=>{
     if(!isNativeQuickCapture()||!quickCaptureShortcut)return
@@ -313,6 +336,20 @@ export default function App() {
   }
   const showView = (view: Page, moveFocus = false) => { setPage(view); setMemoryPage(undefined); if (over('sidebar')) setSidebarOpen(false); if (moveFocus) focusHeading() }
 
+  function showIncognito(incognito: IncognitoState) {
+    setData(previous=>previous&&JSON.stringify(previous.incognito)!==JSON.stringify(incognito)?{...previous,incognito}:previous)
+  }
+  /** Also changes what a session may read. */
+  async function enterIncognito(reads: boolean) {
+    const began=!data?.incognito?.session, {incognito,ended}=await apiOf(workspace.current).enterIncognito(reads)
+    showIncognito(incognito)
+    if(began) {
+      const texts: [keyof IncognitoEnded,MessageKey][] = [['recording','The recording of the meeting was ended. What came until then is kept.'],['import','The import was stopped. What came until then is kept, and it can go on later.'],
+        ['jobs','A job that was running is cut short.'],['calls','A call of a tool that waited for you was dropped.']]
+      setIncognitoNote(texts.filter(([key])=>ended[key]).map(([,text])=>t(text)).join(' '))
+    }
+    await refresh()
+  }
   function applySettings(settings: SolumSettings) {
     const previousSettings = settingsRef.current
     settingsRef.current = settings
@@ -372,6 +409,8 @@ export default function App() {
   const openView = (view?:string) => setOneDb(({start})=>({view,start:start+1}))
   const pinnedView = data.savedViews.find(view=>view.pinned&&view.id===oneDb.view)?.id
   const recordMeeting = (name = '') => {
+    // Before the microphone is asked for. solumd refuses it all the same.
+    if (data.incognito?.session) { setCommandError(t('Solum is incognito, so it records nothing. Leave that first.')); return }
     const {workspaceKey} = data
     const title = name || t('Meeting on {time}',{time:new Intl.DateTimeFormat(locale,{dateStyle:'medium',timeStyle:'short'}).format(Date.now())})
     void recorder.start(here,workspaceKey,title,async record=>{
@@ -406,6 +445,8 @@ export default function App() {
     captions: () => setCaptions(open=>!open),
     openMemoryPage: hit => { showView('Memory', true); setMemoryPage({path:hit.path}) },
     newChat: () => { setChatIntent({}); showView('Home') },
+    newIncognitoChat: () => { setChatIntent({incognito:true}); showView('Home') },
+    incognito: () => data.incognito?.session ? setLeaving(true) : once('incognito',()=>enterIncognito(true)),
     openChat: id => { setChatIntent({id}); showView('Home') },
     openSearch: () => {
       showView('Search')
@@ -484,6 +525,11 @@ export default function App() {
           <OfflineNotice/>
           <RecordingProblem/>
           {page==='Home' && general.showTips && <Tips general={general} done={()=>{ void showTips(false);helpButton.current?.focus() }}/>}
+          <IncognitoBar state={data.incognito} asking={leaving} ask={setLeaving} note={incognitoNote} seen={()=>setIncognitoNote('')} left={(state,discarded)=>{
+            ++latest.current;showIncognito(state)
+            setIncognitoNote(t('You have left incognito. Discarded: {what}',{what:heldWords(discarded)}))
+            void refresh()
+          }}/>
           {kept && <div className="refresh-notice" role="status"><span>{t('The recording of “{title}” is kept.',{title:kept})}</span>
             <button className="btn" onClick={()=>{ setKept('');showView('Meetings',true) }}>{t('Open')}</button><button className="btn" onClick={()=>setKept('')}>{t('Close')}</button></div>}
           {commandError && <div className="refresh-error" role="alert"><span>{commandError}</span><button className="btn" onClick={()=>setCommandError('')}>{t('Close')}</button></div>}
@@ -516,7 +562,7 @@ export default function App() {
         </aside>
       </div>
     </div>
-    {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} nativeTimelineStatus={nativeTimelineStatus} nativeTimelineEnabled={nativeTimelineEnabled} nativeTimelinePreferenceFailed={nativeTimelinePreferenceFailed} onNativeTimelineEnabled={toggleNativeTimeline} nativeCaptureStatus={nativeCaptureStatus} nativeCaptureEnabled={nativeCaptureEnabled} nativeCapturePreferenceFailed={nativeCapturePreferenceFailed} onNativeCaptureEnabled={toggleNativeCapture} initialTab={settingsTab} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh} openSent={()=>{ setSettingsTab(undefined);setUsageTab('sent');showView('Usage') }} help={openHelp}/>}
+    {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} nativeTimelineStatus={nativeTimelineStatus} nativeTimelineEnabled={nativeTimelineEnabled} nativeTimelinePreferenceFailed={nativeTimelinePreferenceFailed} onNativeTimelineEnabled={toggleNativeTimeline} nativeCaptureStatus={nativeCaptureStatus} nativeCaptureEnabled={nativeCaptureEnabled} nativeCapturePreferenceFailed={nativeCapturePreferenceFailed} onNativeCaptureEnabled={toggleNativeCapture} initialTab={settingsTab} incognito={{enter:enterIncognito,leave:()=>{setSettingsTab(undefined);setLeaving(true)}}} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh} openSent={()=>{ setSettingsTab(undefined);setUsageTab('sent');showView('Usage') }} help={openHelp}/>}
     {palette && <CommandPalette key={'palette '+data.workspaceKey} data={data} running={running} mode={palette} dark={theme.resolved==='dark'} actions={paletteActions} close={closePalette}/>}
     {help && <HelpWindow general={general} workspace={data.workspaceKey} place={help} go={setHelp} close={closeHelp} showTips={general.showTips ? undefined : ()=>void showTips(true)}/>}
     {capture>0 && <QuickCapture key={data.workspaceKey} workspace={data.workspaceKey} folder={data.workspaceDir} shortcut={data.settings.general.quickCaptureShortcut} asked={capture} close={closeCapture} onSaved={()=>void refresh()}

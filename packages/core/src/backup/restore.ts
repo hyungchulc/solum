@@ -13,6 +13,7 @@ import { ENCRYPTION_KEY, isKey } from "./encryption.js";
 import { RECORDINGS_FOLDER } from "../meetings/recordings.js";
 import { GENERATION_KEY } from "../db/workspaceKey.js";
 import { closeRestoredInbox } from "../adapters/agentInbox.js";
+import { INCOGNITO_KEY } from "../incognito/session.js";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
 import { NO_PIPELINES, pipelinesIn, restoredPipelines } from "../scheduler/pipeline.js";
 
@@ -283,11 +284,11 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
   };
   const dirs = (sqlite: DatabaseSync, key: string) => (setting(sqlite, key) ?? {}) as Record<string, string>;
   const jobsOn = (sqlite: DatabaseSync) => sqlite.prepare("SELECT id FROM scheduler_jobs WHERE enabled = 1").all().map((row) => row.id as string);
-  const now = { plugins: {} as Record<string, string>, folders: {} as Record<string, string>, jobs: [] as string[], pipelines: NO_PIPELINES, backups: [] as (string | undefined)[], encryption: undefined as unknown };
+  const now = { plugins: {} as Record<string, string>, folders: {} as Record<string, string>, jobs: [] as string[], pipelines: NO_PIPELINES, backups: [] as (string | undefined)[], encryption: undefined as unknown, incognito: undefined as unknown };
   if (existsSync(before)) {
     const old = new DatabaseSync(before, { readOnly: true });
     try {
-      Object.assign(now, { plugins: dirs(old, PLUGIN_DIRS_KEY), folders: dirs(old, CONNECTED_DIRS_KEY), jobs: jobsOn(old), pipelines: pipelinesIn(old), backups: BACKUP_KEYS.map((key) => old.prepare("SELECT value FROM settings WHERE key = ?").get(key)?.value), encryption: setting(old, ENCRYPTION_KEY) });
+      Object.assign(now, { plugins: dirs(old, PLUGIN_DIRS_KEY), folders: dirs(old, CONNECTED_DIRS_KEY), jobs: jobsOn(old), pipelines: pipelinesIn(old), backups: BACKUP_KEYS.map((key) => old.prepare("SELECT value FROM settings WHERE key = ?").get(key)?.value), encryption: setting(old, ENCRYPTION_KEY), incognito: setting(old, INCOGNITO_KEY) });
     } finally {
       old.close();
     }
@@ -324,7 +325,8 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     if (plugins.out.length) set(PLUGIN_DIRS_KEY, JSON.stringify(plugins.kept));
     if (folders.out.length) set(CONNECTED_DIRS_KEY, JSON.stringify(folders.kept));
     const from = setting(sqlite, ENCRYPTION_KEY), encryption = now.encryption ?? (isKey(from) && from.recipient === state.opened?.recipient ? from : undefined);
-    const kept = [...BACKUP_KEYS.map((key, index) => [key, now.backups[index]] as const), [ENCRYPTION_KEY, encryption === undefined ? undefined : JSON.stringify(encryption)] as const];
+    // Whether Solum is incognito is about now, not about the time of the backup. A session goes on through the restore.
+    const kept = [[INCOGNITO_KEY, now.incognito === undefined ? undefined : JSON.stringify(now.incognito)] as const, ...BACKUP_KEYS.map((key, index) => [key, now.backups[index]] as const), [ENCRYPTION_KEY, encryption === undefined ? undefined : JSON.stringify(encryption)] as const];
     for (const [key, value] of kept) {
       if (value === undefined) sqlite.prepare("DELETE FROM settings WHERE key = ?").run(key);
       else set(key, value);

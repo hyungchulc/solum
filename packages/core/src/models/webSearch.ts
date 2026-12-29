@@ -38,7 +38,7 @@ export async function searchWeb(
   if (modelId === AUTO_MODEL || modelId === LOCAL_MODEL || !canSearchWeb(modelId)) throw cannotSearch();
   let searched: string[] = [];
   const { reply } = await runRouted(db, {
-    usedFor: "web_search", about, modelId, task: "quick_lookup", textLength: RULES.length + text.length, bare: true,
+    usedFor: "web_search", about, modelId, task: "quick_lookup", textLength: RULES.length + text.length, bare: true, incognito: options.incognito,
     run: async (id, _, send) => {
       const { text: said, usage, searched: words = [] } = await send({ system: RULES, prompt: text, effort: "low", web: true }, { timeoutMs: 90_000, ...options });
       searched = words;

@@ -1,0 +1,355 @@
+import { once } from "node:events";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import type http from "node:http";
+import { createServer, type AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join, relative } from "node:path";
+import { getSettings, NativeCaptureWriter, updateSettings, type NativeCaptureContext } from "@solum/core";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { handleMcpRequest } from "./mcp.js";
+
+/** Made up, and looked for everywhere afterwards. */
+const SECRET = "zanzibar-heron-4417";
+let dir: string, workspaceDir: string, ctx: SolumContext, server: http.Server;
+
+async function open() {
+  ctx = await createSolumContext({ workspaceDir, port: 0 });
+  server = createSolumServer(ctx);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+}
+async function shut() {
+  server.closeAllConnections();
+  await new Promise((resolve) => server.close(resolve));
+  ctx.db.close();
+}
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), "solum-incognito-")); workspaceDir = join(dir, "workspace");
+  mkdirSync(join(dir, "bin")); mkdirSync(join(dir, "tmp"));
+  vi.stubEnv("PATH", join(dir, "bin")); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1"); vi.stubEnv("TMPDIR", join(dir, "tmp"));
+  await open();
+});
+afterEach(async () => { await shut(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true }); });
+
+async function call(method: string, route: string, body?: unknown) {
+  const response = await fetch(`http://127.0.0.1:${ctx.port}${route}`, { method, headers: { "Content-Type": "application/json", "X-Solum-Request": "1" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  return { status: response.status, data: await response.json() };
+}
+async function ok(method: string, route: string, body?: unknown) {
+  const { status, data } = await call(method, route, body);
+  expect(status, JSON.stringify(data)).toBe(200);
+  return data;
+}
+/** Answers with what it got, and writes down its arguments and variables. With `wait`, only once the file "go" is there. */
+function installClaude({ wait = false, fail = false } = {}) {
+  writeFileSync(join(dir, "bin", "claude"), `#!${process.execPath}
+    const fs = require("node:fs"), input = fs.readFileSync(0, "utf8"), dir = ${JSON.stringify(dir)};
+    fs.writeFileSync(dir + "/asked", JSON.stringify({ args: process.argv.slice(2), env: process.env, input }));
+    if (process.argv.includes("WebSearch")) console.log(JSON.stringify({ type: "assistant", message: { content: [{ type: "tool_use", name: "WebSearch", input: { query: "${SECRET}" } }] } }));
+    const say = () => { console.log(JSON.stringify({ type: "result", is_error: ${fail}, result: process.argv.includes("WebSearch") ? JSON.stringify({ answer: "Found", pages: [] }) : "Heard: " + input, usage: { input_tokens: 12, output_tokens: 5 }, total_cost_usd: 0.02 })); process.exit(0); };
+    ${wait} ? setInterval(() => { if (fs.existsSync(dir + "/go")) say(); }, 20) : say();`);
+  chmodSync(join(dir, "bin", "claude"), 0o755);
+}
+const asked = () => JSON.parse(readFileSync(join(dir, "asked"), "utf8")) as { args: string[]; env: Record<string, string>; input: string };
+const until = (what: () => unknown) => vi.waitFor(() => { if (!what()) throw new Error("not yet"); }, { timeout: 5000, interval: 20 });
+const enter = (body = {}) => ok("PUT", "/api/incognito", body);
+const leave = async () => ok("DELETE", "/api/incognito", { mark: (await ok("GET", "/api/incognito")).incognito.mark });
+const chat = (message: string, more = {}) => call("POST", "/api/chat", { message, modelId: "claude", ...more });
+
+type Rows = Record<string, string[]>;
+/** Every row of every table, and every file of the workspace but the database itself. A table without rows is like none. */
+function everything() {
+  const tables: Rows = {}, files: Record<string, string> = {};
+  for (const { name } of ctx.db.sqlite.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name").all()) {
+    const rows = ctx.db.sqlite.prepare(`SELECT * FROM "${name}"`).all().map((row) => JSON.stringify(row, (_, value: unknown) => (value instanceof Uint8Array ? Buffer.from(value).toString("hex") : value)));
+    if (rows.length) tables[name as string] = rows;
+  }
+  for (const entry of readdirSync(workspaceDir, { recursive: true, withFileTypes: true })) {
+    const path = join(entry.parentPath, entry.name), name = relative(workspaceDir, path);
+    if (!name.startsWith("solum.db")) files[name] = entry.isFile() ? readFileSync(path).toString("hex") : "folder";
+  }
+  return { tables, files };
+}
+/** The rows that are new or gone, by table. */
+function difference(before: Rows, after: Rows) {
+  const out: Record<string, { added: string[]; removed: string[] }> = {};
+  for (const name of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    const was = before[name] ?? [], is = after[name] ?? [];
+    const added = is.filter((row) => !was.includes(row)), removed = was.filter((row) => !is.includes(row));
+    if (added.length || removed.length) out[name] = { added, removed };
+  }
+  return out;
+}
+const raw = () => ["solum.db", "solum.db-wal"].map((name) => join(workspaceDir, name)).filter(existsSync).map((path) => readFileSync(path).toString("latin1")).join("");
+const text = (value: string) => Buffer.from(value).toString("base64");
+const window: NativeCaptureContext = {
+  activeApp: { name: "Editor", bundleId: "org.example.editor" }, windowTitle: "Draft", windowIdentity: "w1", displayId: 1, visibleApps: [{ name: "Editor", bundleId: "org.example.editor" }],
+  visibleNotificationApps: [], visibleWindowTitles: ["Draft"], hasCompleteSourceInventory: true, secureFieldActive: false,
+};
+
+describe("an incognito session", () => {
+  it("writes nothing into the database, the memory and the folders but the minimum about each request", async () => {
+    installClaude();
+    updateSettings(ctx.db, { privacy: { keepSentText: true }, connections: { repriseCaptureEnabled: true } });
+    // Everything has been used before, so that what is new is new because of the session.
+    const { id } = (await ok("POST", "/api/inbox/agents", { kind: "other", name: "Pickle" })), agent = id as string;
+    await ok("POST", "/api/search", { query: "plan", save: true });
+    const saved = (await chat("Hello before")).data.conversation;
+    const writer = new NativeCaptureWriter(ctx.db, () => true);
+    expect(writer.arm()).toBe(true);
+    const before = everything();
+
+    const { incognito } = await enter();
+    expect(incognito.session).toMatchObject({ reads: true });
+    expect(incognito.session.restarted).toBeUndefined();
+    const file = (await ok("POST", "/api/upload", { name: `${SECRET}.txt`, mimeType: "text/plain", contentBase64: text(`${SECRET} file`) })).attachment;
+    const first = await ok("POST", "/api/chat", { message: `What about ${SECRET}?`, modelId: "claude", attachmentIds: [file.id] });
+    expect(first.reply).toContain(`${SECRET} file`);
+    expect(first.conversation).toMatchObject({ incognito: true, turns: 1 });
+    expect((await ok("POST", "/api/chat", { message: "And then?", modelId: "claude", conversationId: first.conversation.id, web: "claude" })).web.searched).toEqual([SECRET]);
+    installClaude({ fail: true });
+    expect((await chat(`Fails with ${SECRET}`)).status).toBe(502);
+    installClaude();
+    // Searches, also with an answer, and what reads.
+    await ok("POST", "/api/search", { query: SECRET, save: true });
+    await ok("POST", "/api/search/ask", { question: `Where is ${SECRET}?`, modelId: "claude", save: true });
+    await ok("GET", `/api/memory/search?q=${SECRET}`);
+    await ok("POST", "/api/captions/answer", { lines: [`Who has ${SECRET}?`], modelId: "claude", records: true });
+    await ok("GET", "/api/bootstrap"); await ok("GET", "/api/notices"); await ok("GET", "/api/usage"); await ok("GET", "/api/sent"); await ok("GET", `/api/conversations?q=${SECRET}`);
+    expect((await ok("GET", `/api/conversations?q=${SECRET}`)).conversations).toEqual([]);
+    // What Solum takes in by itself, or from somebody else.
+    expect(writer.begin(window)).toBeNull();
+    expect(writer.begin({ ...window, secureFieldActive: true })).toBeNull();
+    expect(ctx.repriseCapture.shouldCapture({ appName: "Editor", secureFieldActive: false })).toEqual({ allowed: false, matchedRule: "capture:incognito" });
+    expect((await ok("GET", "/api/bootstrap")).repriseStatus).toMatchObject({ enabled: true, incognito: true });
+    const refused: [string, string, object][] = [
+      ["POST", "/api/recording", { title: SECRET }], ["POST", "/api/reprise/migrate", { sampleJsonl: `{"text":"${SECRET}"}` }], ["POST", "/api/reprise/import", { sourcePath: dir }],
+      ["POST", "/api/scheduler/nightly_maintenance/run", {}], ["POST", "/api/scheduler/brief/run", {}], ["POST", `/api/inbox/agents/${agent}/tasks`, { text: SECRET, key: "k" }], ["POST", "/api/forest/bring", {}],
+      ["POST", "/api/chat", { message: SECRET, modelId: "claude", conversationId: saved.id }], ["POST", "/api/chat", { message: SECRET, modelId: "claude", tools: "claude", toolsGrant: "x" }],
+      ["POST", "/api/chat", { message: `A dashboard for ${SECRET}` }], ["POST", "/api/captions/answer", { lines: [SECRET], modelId: "claude", tools: true, toolsGrant: "x" }],
+    ];
+    for (const [method, route, body] of refused) {
+      const { status, data } = await call(method, route, body);
+      expect([status, !!data.text], `${route} ${JSON.stringify(data)}`).toEqual([409, true]);
+    }
+    const notes = { workspace: workspaceDir, files: [{ path: "a.md", contentBase64: text(`# ${SECRET}\n`) }], destination: "records", conflicts: "skip" };
+    const { preview } = await ok("POST", "/api/notes/preview", notes);
+    expect((await call("POST", "/api/notes/import", { ...notes, receipt: preview.receipt })).status).toBe(409);
+    for (const [name, args] of [["memory_propose_write", { path: "05-daily/a.md", layer: "daily", content: SECRET }], ["db_create_record", { type: "note", title: SECRET }], ["settings_update", { patch: { appearance: { theme: "dark" } } }],
+      ["memory_commit_write", { proposalId: SECRET }], ["scheduler_run", { jobId: "brief" }]] as const) {
+      const { error } = await handleMcpRequest({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }, ctx, "stdio") as { error: { message: string } };
+      expect(error.message).toBe("Solum takes no changes from agents at the moment. Try again later.");
+    }
+    await expect(ctx.memoryHub.proposeWrite({ path: "05-daily/b.md", layer: "daily", content: SECRET, baseRevision: "", authorModel: "x", provenance: "tool_output", evidenceRefs: [] })).rejects.toThrow("incognito");
+    expect(await ctx.scheduler.runDue(ctx.memoryHub, new Date(Date.now() + 3 * 86_400_000))).toEqual([]);
+    expect(await ctx.scheduler.nextRuns()).toEqual({});
+    await ctx.channels.run(new AbortController().signal);
+
+    const during = everything(), changed = difference(before.tables, during.tables);
+    expect(during.files).toEqual(before.files);
+    expect(Object.keys(changed).sort()).toEqual(["model_usage", "native_capture_policy", "sent_requests", "settings"]);
+    expect(changed.settings).toMatchObject({ added: [expect.stringContaining("incognito.session")], removed: [] });
+    expect(changed.native_capture_policy).toEqual({ added: ['{"singleton":1,"generation":1}'].map((row) => expect.stringMatching(row.replace("1}", "\\d+}"))), removed: [expect.any(String)] });
+    // The minimum, in full. Nothing in it can hold a word of the user.
+    const usage = changed.model_usage!.added.map((row) => JSON.parse(row));
+    expect(usage.length).toBeGreaterThan(4);
+    for (const row of usage) {
+      expect(row).toEqual({
+        id: expect.any(String), at: expect.any(String), model: "claude", task: "incognito", reason: expect.stringMatching(/^Incognito: only /), status: expect.stringMatching(/^(ok|error)$/), error: null,
+        input_tokens: expect.any(Number), cached_input_tokens: 0, output_tokens: expect.any(Number), usage_source: expect.any(String), cost_usd: row.status === "ok" ? 0.02 : null, duration_ms: expect.any(Number), rules: null, hit_limit: null,
+      });
+    }
+    for (const row of changed.sent_requests!.added.map((item) => JSON.parse(item))) {
+      expect(row).toEqual({
+        id: expect.any(String), at: expect.any(String), used_for: "incognito", name: "claude", place: '{"at":"provider","name":"Claude"}', task: null, reason: null, parts: "[]", characters: 0, web: 0,
+        searched: null, status: expect.stringMatching(/^(ok|error)$/), usage_id: expect.any(String), text: null,
+      });
+    }
+    // An agent is not told of them either.
+    const status = await handleMcpRequest({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "usage_status", arguments: { calls: 50 } } }, ctx, "stdio");
+    expect(JSON.stringify(status)).not.toMatch(/incognito/i);
+
+    const { discarded, incognito: after } = await leave();
+    expect(discarded).toEqual({ chats: 1, turns: 2, files: 1, unanswered: 0 });
+    expect(after).toMatchObject({ chats: [], holds: { chats: 0, turns: 0, files: 0, unanswered: 0 } });
+    expect(after.session).toBeUndefined();
+    const end = difference(before.tables, everything().tables);
+    expect(Object.keys(end).sort()).toEqual(["model_usage", "native_capture_policy", "sent_requests"]);
+    expect(everything().files).toEqual(before.files);
+    // Neither in a page that SQLite has let go of, nor in a folder of a program.
+    expect(raw()).not.toContain(SECRET);
+    expect(readdirSync(join(dir, "tmp"))).toEqual([]);
+    // Everything works again.
+    expect(writer.begin(window)).toEqual(expect.any(String));
+    expect((await chat("Hello after", { conversationId: saved.id })).data.conversation.incognito).toBeUndefined();
+  });
+
+  it("passes the switches that keep the program from keeping a session, a history or a memory", async () => {
+    installClaude();
+    await enter();
+    await chat("Hi");
+    expect(asked().args).toContain("--no-session-persistence");
+    expect(asked().env).toMatchObject({ CLAUDE_CODE_SKIP_PROMPT_HISTORY: "1", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" });
+  });
+
+  it("is still on after a restart, without what it held, and says so", async () => {
+    installClaude();
+    await enter({ reads: false });
+    const { conversation } = (await chat("Hi")).data;
+    await shut(); await open();
+    const { incognito } = await ok("GET", "/api/incognito");
+    expect(incognito).toMatchObject({ session: { reads: false, restarted: true }, chats: [] });
+    // The window from before does not make a saved chat of it.
+    const gone = await chat("Go on", { conversationId: conversation.id, incognito: true });
+    expect([gone.status, gone.data.text.key]).toEqual([409, "This incognito chat is over, so nothing was sent."]);
+    expect((await call("POST", "/api/recording", { title: "x" })).status).toBe(409);
+    expect((await leave()).discarded).toEqual({ chats: 0, turns: 0, files: 0, unanswered: 0 });
+  });
+
+  it("does not write an answer that comes when it has ended, and stops the program", async () => {
+    installClaude({ wait: true });
+    await enter();
+    const before = everything(), late = chat(`Slow ${SECRET}`);
+    await until(() => existsSync(join(dir, "asked")));
+    expect((await leave()).discarded).toEqual({ chats: 0, turns: 0, files: 0, unanswered: 1 });
+    const { status, data } = await late;
+    expect([status, data.text.key]).toEqual([409, "This incognito chat was ended while Solum was answering, so nothing of the answer was kept."]);
+    writeFileSync(join(dir, "go"), "");
+    const changed = difference(before.tables, everything().tables);
+    expect(Object.keys(changed).sort()).toEqual(["model_usage", "sent_requests", "settings"]);
+    expect(JSON.parse(changed.model_usage!.added[0]!)).toMatchObject({ task: "incognito", status: "stopped", error: null });
+    expect((await ok("GET", "/api/conversations")).conversations).toEqual([]);
+    expect(raw()).not.toContain(SECRET);
+  });
+
+  it("does not write the answer of a saved chat that comes after it has begun", async () => {
+    installClaude({ wait: true });
+    const late = chat(`Before ${SECRET}`);
+    await until(() => existsSync(join(dir, "asked")));
+    await enter();
+    writeFileSync(join(dir, "go"), "");
+    const { status, data } = await late;
+    expect([status, data.text.key]).toEqual([409, "Solum went incognito before this answer was there, so neither it nor your message was saved."]);
+    expect(raw()).not.toContain(SECRET);
+  });
+
+  it("ends a recording that is running and keeps what came until then", async () => {
+    const { lease, record } = await ok("POST", "/api/recording", { title: "Standup" });
+    await ok("POST", "/api/recording/audio", { lease, offset: 0, contentBase64: Buffer.alloc(32_000, 1).toString("base64") });
+    expect((await enter()).ended).toMatchObject({ recording: true });
+    expect((await call("POST", "/api/recording/audio", { lease, offset: 32_000, contentBase64: Buffer.alloc(32_000, 1).toString("base64") })).status).toBe(409);
+    expect((await ok("GET", "/api/recording")).recording).toBeNull();
+    expect(ctx.db.getRecord(record.id)!.attachments).toHaveLength(1);
+  });
+
+  it("stops an import and drops a call that waits, and says so", async () => {
+    const source = join(dir, "captures.jsonl"), closed = vi.fn();
+    writeFileSync(source, "");
+    ctx.repriseImport.start({ sourcePath: source, withFiles: false }, (sourcePath, { signal }) => new Promise((resolve, reject) => {
+      signal!.addEventListener("abort", () => reject(new Error("stopped")));
+    }));
+    await until(() => ctx.repriseImport.current()?.step === "reading");
+    ctx.toolRuns.set("call", { run: { close: closed }, finish: async () => ({}), timer: setTimeout(() => {}, 0) } as never);
+    expect((await enter()).ended).toEqual({ recording: false, import: true, jobs: 0, calls: 1 });
+    expect(ctx.repriseImport.current()).toMatchObject({ running: false, report: { stopped: true } });
+    expect([closed.mock.calls.length, (await call("POST", "/api/chat/calls/call", { approved: true })).status]).toEqual([1, 409]);
+    // Another choice in the same session ends nothing more.
+    expect((await enter({ reads: false })).ended).toEqual({ recording: false, import: false, jobs: 0, calls: 0 });
+  });
+
+  it("gives an agent outside neither a task nor a reason, and takes nothing from it", async () => {
+    const { id, token } = await ok("POST", "/api/inbox/agents", { kind: "other", name: "Pickle" }), free = createServer().listen(0, "127.0.0.1");
+    await once(free, "listening");
+    const { port } = free.address() as AddressInfo;
+    await new Promise((done) => free.close(done));
+    await ok("POST", `/api/inbox/agents/${id}/tasks`, { text: "Look it up", key: "k" });
+    await ctx.inboxServer.change({ enabled: true, port });
+    try {
+      await enter();
+      const before = everything(), claim = () => fetch(`http://127.0.0.1:${port}/v1/inbox/claim`, { method: "POST", headers: { Authorization: `Bearer ${token}` }, body: "{}" });
+      const refused = await claim();
+      expect([refused.status, await refused.json()]).toEqual([503, { error: "The inbox takes and gives out nothing at the moment. Try again later." }]);
+      expect(difference(before.tables, everything().tables)).toEqual({});
+      await leave();
+      expect((await (await claim()).json()).task.text).toBe("Look it up");
+    } finally { await ctx.inboxServer.close(); }
+  });
+
+  it("is left only by a yes to exactly what is there", async () => {
+    installClaude();
+    const { incognito: { mark } } = await enter();
+    await chat("Another window");
+    const stale = await call("DELETE", "/api/incognito", { mark });
+    expect([stale.status, (await ok("GET", "/api/incognito")).incognito.chats.length]).toEqual([409, 1]);
+    await leave();
+    expect((await call("DELETE", "/api/incognito", { mark })).data.text.key).toBe("Solum is not incognito any more.");
+  });
+
+  it("leaves memory and records alone when the user wants that, whatever a message says", async () => {
+    installClaude();
+    await ctx.memoryHub.importEntries([{ path: "05-daily/heron.md", layer: "daily", title: "Heron", content: "# Heron\n\nThe heron nests by the lake.\n", updatedAt: new Date().toISOString() }], "test");
+    await enter();
+    expect((await chat("Where does the heron nest?")).data.contextSnippets.length).toBeGreaterThan(0);
+    await enter({ reads: false });
+    expect((await chat("Where does the heron nest?", { reads: true })).data.contextSnippets).toEqual([]);
+    expect(asked().input).not.toContain("by the lake");
+    expect((await chat("Where does the heron nest?", { modelId: "solum-local" })).status).toBe(409);
+    expect((await call("POST", "/api/search/ask", { question: "Where is the heron?", modelId: "claude" })).status).toBe(409);
+  });
+
+  it("keeps what the user saves by hand", async () => {
+    await enter();
+    const { record } = await ok("POST", "/api/records", { type: "note", title: "On purpose" });
+    await ok("POST", "/api/upload", { name: "a.txt", contentBase64: text("a"), recordId: record.id });
+    expect(ctx.db.getRecord(record.id)!.attachments).toHaveLength(1);
+    expect((await ok("PATCH", "/api/settings", { appearance: { theme: "dark" } })).settings.appearance.theme).toBe("dark");
+    await ok("POST", "/api/settings/reset", {});
+    expect((await ok("GET", "/api/incognito")).incognito.session).toBeTruthy();
+    expect(getSettings(ctx.db)).not.toHaveProperty("incognito");
+  });
+});
+
+describe("a single incognito chat", () => {
+  it("is in no table and no file, goes on, and is gone when it is ended", async () => {
+    installClaude();
+    await chat("A saved one");
+    const before = everything();
+    const file = (await ok("POST", "/api/upload", { name: "plan.txt", mimeType: "text/plain", contentBase64: text(SECRET), incognito: true })).attachment;
+    const { conversation } = (await chat("Hello", { incognito: true, attachmentIds: [file.id] })).data;
+    const { reply } = (await chat("More", { incognito: true, conversationId: conversation.id })).data;
+    expect(reply).toContain(SECRET);
+    expect((await ok("GET", `/api/conversations/${conversation.id}`)).turns).toHaveLength(2);
+    expect((await ok("GET", "/api/conversations")).conversations.map(({ title }: { title: string }) => title)).toEqual(["A saved one"]);
+    expect((await ok("PATCH", `/api/conversations/${conversation.id}`, { title: "Named" })).conversation.title).toBe("Named");
+    expect((await call("PATCH", `/api/conversations/${conversation.id}`, { pinned: true })).status).toBe(400);
+    expect((await ok("GET", "/api/bootstrap")).incognito).toMatchObject({ chats: [{ title: "Named", turns: 2 }], holds: { chats: 1, turns: 2, files: 1 } });
+    // The rest of Solum goes on as always.
+    expect((await ok("POST", "/api/recording", { title: "Meeting" })).record).toBeTruthy();
+    expect((await ok("DELETE", `/api/conversations/${conversation.id}`)).discarded).toEqual({ chats: 1, turns: 2, files: 1, unanswered: 0 });
+    expect((await call("GET", `/api/conversations/${conversation.id}`)).status).toBe(404);
+    expect((await call("POST", "/api/chat", { message: "Again", modelId: "claude", conversationId: conversation.id, incognito: true })).status).toBe(409);
+    expect(Object.keys(difference(before.tables, everything().tables)).sort()).toEqual(expect.arrayContaining(["model_usage", "sent_requests"]));
+    expect(ctx.db.sqlite.prepare("SELECT count(*) AS n FROM conversation_turns").get()!.n).toBe(1);
+    expect(raw()).not.toContain(SECRET);
+  });
+
+  it("takes back a file that was not sent, with those inside of a folder", async () => {
+    const put = async (more: object) => (await ok("POST", "/api/upload", { mimeType: "text/plain", contentBase64: text("a"), incognito: true, ...more })).attachment.id as string;
+    const inside = await put({ name: "a.txt" }), folder = await put({ name: "docs", kind: "folder", mimeType: "application/json", contentBase64: text(JSON.stringify([{ path: "a.txt", id: inside }])) });
+    expect(ctx.incognito.counts().files).toBe(2);
+    expect(await ok("DELETE", `/api/upload/${folder}`)).toEqual({ removed: true });
+    expect(ctx.incognito.counts().files).toBe(0);
+  });
+
+  it("does not begin in a saved chat, and an answer after its end goes nowhere", async () => {
+    installClaude();
+    const saved = (await chat("Saved")).data.conversation, first = (await chat("One", { incognito: true })).data.conversation;
+    expect((await chat("Two", { incognito: true, conversationId: saved.id })).data.text.key).toBe("A saved chat cannot become incognito. Start a new one.");
+    installClaude({ wait: true }); rmSync(join(dir, "asked"));
+    const late = chat("Slow", { incognito: true, conversationId: first.id });
+    await until(() => existsSync(join(dir, "asked")));
+    expect((await ok("DELETE", `/api/conversations/${first.id}`)).discarded.unanswered).toBe(1);
+    expect((await late).status).toBe(409);
+    expect((await ok("GET", "/api/incognito")).incognito.chats).toEqual([]);
+  });
+});

@@ -1,5 +1,5 @@
 import {
-  assertExecutionAllowed, budgetStatus, checkReaderPath, getSettings, isAgentWritable, RecordSearch, SETTINGS_SECTIONS, settingPaths, summaryOf, transcriptOf, updateSettings, UsageLog, validateSettingsPatch,
+  assertExecutionAllowed, budgetStatus, INCOGNITO_USE, isIncognito, checkReaderPath, getSettings, isAgentWritable, RecordSearch, SETTINGS_SECTIONS, settingPaths, summaryOf, transcriptOf, updateSettings, UsageLog, validateSettingsPatch,
   type ProtectedActionType,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
@@ -243,7 +243,7 @@ const TOOLS: Record<string, Tool> = {
     properties: { calls: count(`How many of the last calls, 0 when it is left out, ${MAX_CALLS} at most`) },
     run: async (args, ctx) => {
       const last = Math.min(optCount(args, "calls") ?? 0, MAX_CALLS);
-      return { budget: budgetStatus(ctx.db), calls: last ? new UsageLog(ctx.db).list(last).map(({ error: _, ...call }) => call) : [] };
+      return { budget: budgetStatus(ctx.db), calls: last ? new UsageLog(ctx.db).list(last).filter(({ task }) => task !== INCOGNITO_USE).map(({ error: _, ...call }) => call) : [] };
     },
   },
   db_create_record: {
@@ -353,6 +353,8 @@ async function callTool(params: Input, ctx: SolumContext, transport: McpTranspor
     await ctx.followSettings();
     // The settings pass can wait on connected folders; the user may have switched agents off meanwhile.
     assertSwitchedOn(ctx, transport);
+    // Before anything of it is looked at, because a refusal in the audit log would have its words. Reading goes on.
+    if (TOOLS[name]!.writes && isIncognito(ctx.db)) throw new RpcError(EXECUTION_DENIED, "Solum takes no changes from agents at the moment. Try again later.");
     const output = await TOOLS[name]!.run(args, ctx, `mcp_${transport}`);
     assertSwitchedOn(ctx, transport);
     return { content: [{ type: "text", text: JSON.stringify(output, null, 2) }], structuredContent: output, isError: false };

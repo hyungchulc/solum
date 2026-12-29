@@ -1,4 +1,5 @@
 import type { OneDb } from "../db/oneDb.js";
+import { isIncognito } from "../incognito/session.js";
 import { getSettings } from "../settings/settings.js";
 import type { ModelProviderInfo, TaskCategory } from "../types.js";
 import { Harness } from "./harness.js";
@@ -107,6 +108,8 @@ export interface RoutedCall {
   textLength: number;
   /** Without the rules of the user, because the request can search the web and its words may leave this computer. */
   bare?: boolean;
+  /** It belongs to an incognito chat. */
+  incognito?: boolean;
   /** With the standing rules and the user's settings for that model. Nothing for a model that takes none. */
   run(modelId: string, standing: Pick<AssistantRequest, "system" | "effort">, send: Send): Promise<AssistantReply>;
 }
@@ -114,11 +117,13 @@ export interface RoutedCall {
 /** Makes one call with the chosen model, or with Auto's pick, and records it. With Auto, a model that cannot answer is followed by the next. */
 export async function runRouted(
   db: OneDb,
-  { usedFor, about, modelId: wanted, onDevice, task, textLength, bare, run }: RoutedCall,
+  { usedFor, about, modelId: wanted, onDevice, task, textLength, bare, incognito, run }: RoutedCall,
   { now = () => new Date() }: { now?: () => Date } = {},
 ): Promise<AssistantReply & { routing?: Routing }> {
   const usage = new UsageLog(db), log = new SentLog(db, now), limits = new LimitLog(db);
   const harness = new Harness(db);
+  // One that begins incognito stays so in the logs, also when the session ends before it does. The other way round, the logs look themselves.
+  const secret = incognito || isIncognito(db);
 
   const ask = async (modelId: string, reason: string) => {
     const at = now();
@@ -130,22 +135,22 @@ export async function runRouted(
       const answer = await askModel(modelId, request, { ...options, check: () => {
         options.check?.();
         const { system, prompt, web } = request;
-        entry = log.begin({ usedFor, name: modelId, place, task, reason, parts: about, web, text: { system, prompt } });
+        entry = log.begin({ usedFor, name: modelId, place, task, reason, parts: about, web, text: { system, prompt }, incognito: secret });
         sent.set(entry, undefined);
       } }).catch((error: unknown) => {
         if (error instanceof ModelError && error.unsent) unsent.add(entry);
-        if (error instanceof ModelError && error.limits) limits.save(modelId, error.limits, { answered: false, now: now() });
+        if (error instanceof ModelError && error.limits && !secret) limits.save(modelId, error.limits, { answered: false, now: now() });
         throw error;
       });
       sent.set(entry, answer.searched);
-      limits.save(modelId, answer.limits ?? [], { answered: true, now: now() });
+      if (!secret) limits.save(modelId, answer.limits ?? [], { answered: true, now: now() });
       return answer;
     };
     const record = (call: Pick<ModelCall, "status"> & Partial<ModelCall>) => {
       const { id: usageId } = usage.record({
         at: at.toISOString(), model: modelId, task, reason, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, usageSource: "unknown",
         durationMs: Math.round(performance.now() - started), ...call,
-      });
+      }, secret || undefined);
       for (const [entry, searched] of sent) log.end(entry, unsent.has(entry) ? "unsent" : call.status, { usageId, searched });
     };
     const standing = canAsk(modelId) && !bare ? harness.compose(modelId, { task, onDevice }) : undefined;
@@ -216,6 +221,7 @@ export async function answerChat(
     usedFor, about: [{ kind: "message" }, { kind: "earlier", count: history.length }, ...about],
     modelId: request.modelId,
     onDevice: request.onDevice,
+    incognito: options.incognito,
     task: classifyTask(request.message),
     textLength: request.message.length + request.contextSnippets.join("").length + (request.findings?.length ?? 0) + (request.history ?? []).reduce((sum, { text }) => sum + text.length, 0),
     run: (modelId, standing, send) => generateAssistantReply({ ...request, ...standing, modelId }, (asked) => send(asked, options)),

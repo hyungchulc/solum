@@ -1,0 +1,54 @@
+import { beginIncognito, endIncognito, INCOGNITO_FILE_BYTES, incognitoSession, RecordSearch, Recordings, type AttachmentMeta, type Discarded, type IncognitoEnded, type IncognitoState } from "@solum/core";
+import { letGo, type SolumContext } from "./app.js";
+import { refuse } from "./refuse.js";
+import { optBoolean, reqString, type Input } from "./validate.js";
+
+export function incognitoState({ db, incognito }: SolumContext): IncognitoState {
+  const session = incognitoSession(db);
+  return { ...(session && { session: { ...session, ...(session.since < incognito.startedAt && { restarted: true as const }) } }), chats: incognito.list(), holds: incognito.counts(), mark: `${session?.id ?? ""}:${incognito.version}` };
+}
+
+/**
+ * From the first line on, nothing new is written, because every write asks for the session itself. What was at work ends as if the user
+ * had ended it: what a recording or an import has brought until then stays.
+ */
+export async function enterIncognito({ ctx, body }: { ctx: SolumContext; body: Input }): Promise<{ incognito: IncognitoState; ended: IncognitoEnded }> {
+  const { db } = ctx, before = incognitoSession(db), reads = optBoolean(body, "reads") ?? before?.reads ?? true, ended: IncognitoEnded = { recording: false, import: false, jobs: 0, calls: 0 };
+  if (!before) {
+    const recordings = new Recordings(db), running = recordings.state();
+    try {
+      if (running) { recordings.end(running.recordId); ended.recording = true; }
+    } catch (error) {
+      // It gets no more sound either way, and can be ended later.
+      console.error(`The recording could not be ended: ${(error as Error).message}`);
+    }
+  }
+  beginIncognito(db, reads);
+  if (!before) {
+    for (const id of [...ctx.toolRuns.keys()]) { letGo(ctx, id)?.run.close(); ended.calls++; }
+    ended.jobs = ctx.scheduler.rest();
+    const running = ctx.repriseImport.current();
+    if (running?.running) { await ctx.repriseImport.stop(running.id); ended.import = true; }
+    // What is saved already gets into the index for the search now, so that a search in the session has nothing to write.
+    else void new RecordSearch(db).catchUp(ctx.incognito.signal).catch((error: Error) => console.error(`The search index: ${error.message}`));
+  }
+  return { incognito: incognitoState(ctx), ended };
+}
+
+/** `mark` comes with what the user has seen and agreed to discard. */
+export function leaveIncognito({ ctx, body }: { ctx: SolumContext; body: Input }): { incognito: IncognitoState; discarded: Discarded } {
+  const { session, mark } = incognitoState(ctx);
+  if (!session) throw refuse(409, "Solum is not incognito any more.");
+  if (reqString(body, "mark") !== mark) throw refuse(409, "Something has changed in incognito since you looked, so nothing was discarded. Look again.");
+  // In this order, so that no answer on its way finds a workspace that takes it. After a stop in between, the session is still on.
+  const discarded = ctx.incognito.discardAll();
+  endIncognito(ctx.db);
+  return { incognito: incognitoState(ctx), discarded };
+}
+
+/** A file for an incognito chat. It is never on the disk. */
+export function attachHere({ incognito }: SolumContext, file: { name: string; mimeType?: string; kind?: AttachmentMeta["kind"]; bytes: Buffer }): AttachmentMeta {
+  const meta = incognito.attach(file);
+  if (!meta) throw refuse(413, "The files of incognito chats are only in memory, and there is no room for more than {megabytes} MB. End a chat, or leave files out.", { megabytes: INCOGNITO_FILE_BYTES / 1024 / 1024 });
+  return meta;
+}
