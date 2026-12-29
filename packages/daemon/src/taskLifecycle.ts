@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import {
-  TaskAdmissions, TaskDispatch, installTaskLifecycleSchema, taskAdmissionProposal, taskModelAdapter, taskModelPayload, workspaceKey,
-  budgetStatus, getSettings, isSafeMode, taskPlannerProposal,
+  TaskAdmissions, TaskDispatch, installTaskLifecycleSchema, taskAdmissionProposal, taskModelAdapter, taskModelPayload, taskWorkerProvider,workspaceKey,
+  budgetStatus, getSettings, settingsIn, isSafeMode, taskPlannerProposal,
   type OneDb,type TaskAdmission, type TaskAdmissionAuthority, type TaskPlan, type TaskRecipientGrant, type TaskPayloadIdentity,
   type TaskModelApproval, type TaskPlannerScope, type CurrentPlannerScope,clipTask,projectOf,type LiveWork,type LiveProject,
 } from "@solum/core";
@@ -16,6 +16,7 @@ const BLOCKS_START="(state='running' OR (state='uncertain' AND (reconciled_at IS
 const digestValid=(value:unknown):value is string=>typeof value==="string"&&/^[a-f0-9]{64}$/.test(value);
 const whenValid=(value:unknown):value is string=>typeof value==="string"&&Number.isFinite(Date.parse(value));
 const nonnegative=(value:unknown):value is number=>typeof value==="number"&&Number.isSafeInteger(value)&&value>=0;
+export type TaskStartBlocker="budget_configuration_invalid"|"monthly_budget_insufficient"|"token_budget_insufficient"|"other_running_or_uncertain"|"policy_changed";
 export type TaskReconciliationReason="ready"|"acknowledged"|"running"|"owner_unverified"|"worker_still_claimed"|"evidence_unavailable";
 export interface TaskReconciliationPreview {
   runId:string; recordId?:string; admissionState?:string; startedAt?:string;finishedAt?:string;
@@ -35,17 +36,16 @@ function object(raw: unknown, keys: string[]) {
   return raw as Record<string,unknown>;
 }
 const allowed = (plan:TaskPlan) => {
-  // Only the reviewed existing provider-default Claude/Codex worker adapter. No fallback, local/unknown
+  // Only the reviewed existing bounded Claude/Codex worker adapter (default or named). No fallback, local/unknown
   // route, implicit source or unsupported grant is silently substituted. Main is reserved, not invoked.
   const counts = new Map<string,number>();
   for (const worker of plan.workers) {
     const {destination} = worker;
-    if (worker.fallback.length || destination.place.at !== "provider" ||
-        !((destination.model === "claude" && destination.place.name === "Claude") ||
-          (destination.model === "codex" && destination.place.name === "Codex")) ||
+    const provider=taskWorkerProvider(destination);
+    if (worker.fallback.length || !provider ||
         worker.inputs.some(ref => ref.kind !== "direct_request") || !worker.budget.maxCostMicros || !worker.budget.maxTokens)
       throw new HttpError(400, "This task worker route, input or budget is not supported.");
-    counts.set(destination.model, (counts.get(destination.model) ?? 0) + 1);
+    counts.set(provider, (counts.get(provider) ?? 0) + 1);
   }
   if (plan.localOnly || plan.maxConcurrent > MAX_CONCURRENT || [...counts.values()].some(n=>n>MAX_PROVIDER_WORKERS))
     throw new HttpError(400, "Task capacity or local-only restriction is not supported.");
@@ -154,8 +154,9 @@ export class TaskLifecycle {
         const planned=new Map<string,number>();
         for(const worker of plan.workers){
           if(!nonnegative(worker.budget.maxTokens)||worker.budget.maxTokens===0)throw Error("Invalid reservation");
-          const total=(planned.get(worker.destination.model)??0)+worker.budget.maxTokens;
-          if(!nonnegative(total))throw Error("Invalid reservation");planned.set(worker.destination.model,total);
+          const provider=taskWorkerProvider(worker.destination)!;
+          const total=(planned.get(provider)??0)+worker.budget.maxTokens;
+          if(!nonnegative(total))throw Error("Invalid reservation");planned.set(provider,total);
         }
         reserved=plan.budget.maxCostMicros===start.reserved_cost&&planned.size===tokens.length&&tokens.every(row=>planned.get(String(row.model))===row.reserved_tokens);
       }catch{reserved=false;}
@@ -210,6 +211,41 @@ export class TaskLifecycle {
       return {reconciliation:this.reconciliationEvidence(runId)!};
     });
   }
+  private workerTokens(plan:TaskPlan){
+    const tokens=new Map<string,number>();
+    for(const worker of plan.workers){const provider=taskWorkerProvider(worker.destination)!;tokens.set(provider,(tokens.get(provider)??0)+worker.budget.maxTokens);}
+    return tokens;
+  }
+  /** Read-only eligibility preview. Start rechecks the same caps in its write transaction. */
+  private budgetBlocker(plan:TaskPlan,tokens:Map<string,number>,now=new Date(),budget=budgetStatus(this.db,now)):TaskStartBlocker|undefined {
+    const reserved=plan.budget.maxCostMicros;
+    const previous=Number(this.db.sqlite.prepare("SELECT COALESCE(SUM(reserved_cost),0) AS total FROM task_api_starts WHERE started_at>=?").get(budget.since)!.total);
+    // A missing row uses the product default (0 = no aggregate monthly cost cap).
+    // An unreadable stored value is not the user's choice to remove their cap.
+    const {settings,unread}=settingsIn(this.db.sqlite);
+    const budgetFields=new Set(["models.monthlyBudgetUsd","models.tokenLimits","models.dailyTokenLimits","models.tokenCapDay","models.tokenCapMonth","usage.resetDayOfMonth"]);
+    const limit=settings.models.monthlyBudgetUsd,max=Math.floor(limit*1_000_000),measured=Math.ceil(budget.spentUsd*1_000_000);
+    if(unread.some(key=>budgetFields.has(key))||!Number.isFinite(limit)||limit<0||!Number.isSafeInteger(max)||
+      !Number.isSafeInteger(previous)||previous<0||!Number.isSafeInteger(measured)||measured<0||!Number.isSafeInteger(reserved)||reserved<=0||
+      !Number.isSafeInteger(previous+measured+reserved)||!Number.isSafeInteger(plan.budget.maxTokens)||plan.budget.maxTokens<=0||!tokens.size||
+      [...tokens.values()].some(amount=>!Number.isSafeInteger(amount)||amount<=0))return "budget_configuration_invalid";
+    // A positive sub-micro-dollar setting is still a cap, even if it floors to zero micros.
+    if(limit>0&&previous+measured+reserved>max)return "monthly_budget_insufficient";
+    for(const [model,amount] of tokens){
+      const limit=budget.models.find(item=>item.model===model);
+      const old=Number(this.db.sqlite.prepare("SELECT COALESCE(SUM(t.reserved_tokens),0) AS total FROM task_api_tokens t JOIN task_api_starts s ON s.run_id=t.run_id WHERE t.model=? AND s.started_at>=?").get(model,budget.since)!.total);
+      if(limit&&(!Number.isSafeInteger(old)||old+limit.usedTokens+amount>limit.limitTokens))
+        return "token_budget_insufficient";
+    }
+    // #303 also adds daily per-provider and aggregate day/month limits. All Task workers use subscription CLIs.
+    for(const cap of budget.caps??[]){
+      const since=cap.period==="day"?new Date(now.getFullYear(),now.getMonth(),now.getDate()).toISOString():budget.since;
+      const old=Number(this.db.sqlite.prepare("SELECT COALESCE(SUM(t.reserved_tokens),0) AS total FROM task_api_tokens t JOIN task_api_starts s ON s.run_id=t.run_id WHERE (? IS NULL OR t.model=?) AND s.started_at>=?").get(cap.model??null,cap.model??null,since)!.total);
+      const amount=cap.model?tokens.get(cap.model)??0:[...tokens.values()].reduce((sum,n)=>sum+n,0);
+      if(amount&&(!Number.isSafeInteger(old)||old+cap.usedTokens+amount>cap.limitTokens))return "token_budget_insufficient";
+    }
+    return undefined;
+  }
   inspect(runId:string) {
     const run=this.admissions.read(runId);
     if(!run||run.workspace!==workspaceKey(this.db)) throw new HttpError(404,"Task not found.");
@@ -223,7 +259,12 @@ export class TaskLifecycle {
       worker.state==="claimed"||worker.state==="sending"?{...worker,state:"held" as const,reason:"owner_unverified",uncertain:true,leaseUntil:undefined}:
       worker.state==="queued"?{...worker,state:"held" as const,reason:"not_started"}:worker),waiting:[]}:snapshot;
     const reconciliation=state==="running"||state==="uncertain"?this.db.transaction(()=>this.reconciliationEvidence(runId)):null;
-    return {run,dispatch,start,payloads,...(reconciliation&&{reconciliation})};
+    const startBlocker:TaskStartBlocker|undefined=start!=="not_started"?undefined:!current?"policy_changed":
+      this.db.sqlite.prepare(`SELECT 1 FROM task_api_starts WHERE ${BLOCKS_START}`).get()?"other_running_or_uncertain":this.budgetBlocker(run.plan!,this.workerTokens(run.plan!));
+    const workerSummary={planned:run.plan?.workers.length??dispatch.workers.length,notStarted:Math.max(0,(run.plan?.workers.length??0)-dispatch.workers.length),
+      queued:0,claimed:0,sending:0,succeeded:0,failed:0,held:0,cancelled:0,uncertain:0};
+    for(const worker of dispatch.workers){workerSummary[worker.state]++;if(worker.uncertain)workerSummary.uncertain++;}
+    return {run,dispatch,start,payloads,workerSummary,...(startBlocker&&{startBlocker}),...(reconciliation&&{reconciliation})};
   }
   async start(runId:string,raw:unknown,signal:AbortSignal,currentGrant?:(payload:TaskPayloadIdentity)=>boolean) {
     this.requireOpen();
@@ -245,27 +286,12 @@ export class TaskLifecycle {
       if(current.localOnly||current.workspace!==inspected.run.workspace||current.policyRevision!==inspected.run.policyRevision||
         current.policyRevision!==before.policyRevision||this.db.sqlite.prepare(`SELECT 1 FROM task_api_starts WHERE ${BLOCKS_START}`).get())
         throw new HttpError(409,"A Task is running, uncertain, or the policy changed.");
-      const previous=Number(this.db.sqlite.prepare("SELECT COALESCE(SUM(reserved_cost),0) AS total FROM task_api_starts WHERE started_at>=?").get(budget.since)!.total);
-      const max=Math.floor(getSettings(this.db).models.monthlyBudgetUsd*1_000_000), measured=Math.ceil(budget.spentUsd*1_000_000);
-      if(!Number.isSafeInteger(max)||max<=0||!Number.isSafeInteger(previous)||!Number.isSafeInteger(measured)||previous+measured+reserved>max)
-        throw new HttpError(409,"Task requires sufficient configured monthly budget.");
+      const tokens=this.workerTokens(plan),blocker=this.budgetBlocker(plan,tokens,now,budget);
+      if(blocker==="budget_configuration_invalid")throw new HttpError(409,"Task budget settings or reservation cannot be verified. Check Settings and ask for a new Task proposal.");
+      if(blocker==="monthly_budget_insufficient")throw new HttpError(409,"Task requires sufficient configured monthly budget.");
+      if(blocker==="token_budget_insufficient")throw new HttpError(409,"Task requires sufficient configured provider token budget or aggregate token budget.");
       const row=this.db.sqlite.prepare("SELECT state,request_digest FROM task_admissions WHERE id=?").get(runId);
       if(row?.state!=="admitted"||row.request_digest!==inspected.run.requestDigest) throw new HttpError(409,"Task changed.");
-      const tokens=new Map<string,number>();
-      for(const worker of plan.workers)tokens.set(worker.destination.model,(tokens.get(worker.destination.model)??0)+worker.budget.maxTokens);
-      for(const [model,amount] of tokens){
-        const limit=budget.models.find(item=>item.model===model);
-        const old=Number(this.db.sqlite.prepare("SELECT COALESCE(SUM(t.reserved_tokens),0) AS total FROM task_api_tokens t JOIN task_api_starts s ON s.run_id=t.run_id WHERE t.model=? AND s.started_at>=?").get(model,budget.since)!.total);
-        if(limit&&(!Number.isSafeInteger(old)||old+limit.usedTokens+amount>limit.limitTokens))
-          throw new HttpError(409,"Task requires sufficient configured provider token budget.");
-      }
-      // #303 also adds daily per-provider and aggregate day/month limits. All Task workers use subscription CLIs.
-      for(const cap of budget.caps??[]){
-        const since=cap.period==="day"?new Date(now.getFullYear(),now.getMonth(),now.getDate()).toISOString():budget.since;
-        const old=Number(this.db.sqlite.prepare("SELECT COALESCE(SUM(t.reserved_tokens),0) AS total FROM task_api_tokens t JOIN task_api_starts s ON s.run_id=t.run_id WHERE (? IS NULL OR t.model=?) AND s.started_at>=?").get(cap.model??null,cap.model??null,since)!.total);
-        const amount=cap.model?tokens.get(cap.model)??0:[...tokens.values()].reduce((sum,n)=>sum+n,0);
-        if(amount&&(!Number.isSafeInteger(old)||old+cap.usedTokens+amount>cap.limitTokens))throw new HttpError(409,"Task requires sufficient configured daily or aggregate token budget.");
-      }
       this.db.sqlite.prepare("INSERT INTO task_api_starts(run_id,workspace,state,reserved_cost,started_at) VALUES(?,?,'running',?,?)").run(runId,current.workspace,reserved,now.toISOString());
       for(const [model,amount] of tokens)this.db.sqlite.prepare("INSERT INTO task_api_tokens VALUES(?,?,?)").run(runId,model,amount);
     });
@@ -329,7 +355,7 @@ export class TaskLifecycle {
       const finished=typeof row.finished_at==="string"?row.finished_at:undefined;
       const links=this.db.sqlite.prepare("SELECT whole_id FROM record_links WHERE part_id=? ORDER BY created_at,whole_id").all(run.recordId);
       const linked=links.map(link=>projects.find(item=>item.id===link.whole_id)).find(Boolean),project=linked??projectOf(title,projects);
-      const base={taskRunId:id,agent:"Solum",task:title,startedAt:born,...(project&&{projectId:project.id,projectTitle:project.title,projectMatch:linked?"link" as const:"name" as const})};
+      const base={taskRunId:id,taskRecordId:run.recordId,agent:"Solum",task:title,startedAt:born,...(project&&{projectId:project.id,projectTitle:project.title,projectMatch:linked?"link" as const:"name" as const})};
       const summary=(status:LiveWork["status"],taskPhase:LiveWork["taskPhase"],at?:string):LiveWork=>({id:"task-"+id,kind:"task",...base,status,taskPhase,...(at&&{finishedAt:at})});
       if(!start){
         if(current)live.push(summary("waiting","awaiting_approval"));
@@ -351,6 +377,7 @@ export class TaskLifecycle {
           model:planned.destination.model,agent:planned.destination.model,
           task:clipTask(title+" · "+planned.role),startedAt:date(worker.sentAt)??born,status,taskPhase,
           ...(at&&{finishedAt:at}),...(worker.overBudget&&{overBudget:true}),
+          ...{actuallyStarted:typeof worker.sentAt==="number"},
         });
         if(uncertain){
           doubts++;live.push(item("uncertain","uncertain",finishedAt));represented++;continue;

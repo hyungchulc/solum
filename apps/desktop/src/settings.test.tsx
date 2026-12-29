@@ -17,6 +17,7 @@ function fixture(): Bootstrap {
     settings: structuredClone(stored), workspaceDir: '/workspace/solum', workspaceKey: 'key', databaseRights: 'private', nextRuns: {}, schedulerTimeZone: 'UTC',
     budget: {limitUsd:0,spentUsd:0,callsWithoutCost:0,since:'2026-12-01T00:00:00Z',resetsAt:'2027-01-01T00:00:00Z',warning:false,usedUp:false,models:[]},
     models: [
+      {id:'solum-local',name:'Solum Local',kind:'builtin',available:true,note:'Local workspace'},
       {id:'codex',name:'Codex',kind:'cli',command:'codex',available:true,note:'Detected'},
       {id:'claude',name:'Claude',kind:'cli',command:'claude',available:false,note:'Command unavailable on PATH.'},
       {id:'ollama/small',name:'Small',kind:'local',command:'ollama',available:true,note:'On this computer'},
@@ -50,6 +51,18 @@ const select=(name:string,value:string)=>fireEvent.change(screen.getByRole('comb
 const tab=(name:string)=>fireEvent.click(screen.getByRole('tab',{name}))
 
 describe('Settings window integration',()=>{
+  it('offers a device-local Quick Ask shortcut opt-in and manual open without changing workspace settings',()=>{
+    const open=vi.fn(),toggle=vi.fn(),changeShortcut=vi.fn(async()=>true)
+    render(<SettingsModal data={fixture()} close={vi.fn()} onSettings={vi.fn()} quickAsk={{shortcut:'Alt+Space',enabled:false,status:'inactive',open,toggle,changeShortcut}}/>)
+    const switcher=screen.getByRole('switch',{name:'Global Quick Ask on this device'})
+    expect(switcher.getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(switcher);expect(toggle).toHaveBeenCalledExactlyOnceWith(true)
+    fireEvent.click(screen.getByRole('button',{name:'Open Quick Ask'}));expect(open).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button',{name:/^Quick Ask shortcut:/}))
+    fireEvent.keyDown(window,{key:'j',code:'KeyJ',metaKey:true,shiftKey:true})
+    expect(changeShortcut).toHaveBeenCalledTimes(1)
+    expect(api.updateSettings).not.toHaveBeenCalled()
+  })
   it('opens and toggles with Cmd+, closes with Escape and exposes one Settings button',async()=>{
     render(<App/>);await screen.findByRole('heading',{name:'Home'})
     expect(screen.getAllByRole('button',{name:/^Settings/})).toHaveLength(1)
@@ -285,19 +298,20 @@ describe('Settings window integration',()=>{
       await waitFor(()=>expect(vi.mocked(api.askHome).mock.calls.length).toBe(calls+1))
       return vi.mocked(api.askHome).mock.lastCall![0].modelId
     }
+    const blocked=()=>{fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:'Hello'}});expect((screen.getByRole('button',{name:'Send message'}) as HTMLButtonElement).disabled).toBe(true)}
     const open=async()=>{render(<App/>);await screen.findByRole('heading',{name:'Home'});await waitFor(()=>expect((screen.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement).disabled).toBe(false))}
 
 
     it('ignores stale model storage and lets Settings choose the default when no explicit shared model was selected',async()=>{
       localStorage.setItem('solum.model','codex');await open()
-      expect(shown()).toBe('Workspace default: solum-local');expect(await send()).toBeUndefined()
+      expect(shown()).toBe('No model');blocked()
     })
     it('shares the explicit next model in the canonical draft, not local storage or a new chat',async()=>{
       await open();select('Chat model','codex')
       expect(await send()).toBe('codex');expect(await send()).toBe('codex')
       expect(Object.values({...localStorage})).not.toContain('codex')
       expect(screen.queryByRole('button',{name:'New chat'})).toBeNull();expect(picker().value).toBe('codex')
-      select('Chat model','codex');select('Chat model','');expect(await send()).toBeUndefined()
+      expect([...picker().options].map(item=>item.value)).not.toContain('')
       select('Chat model','codex');await waitFor(()=>expect(home.read().draft.modelId).toBe('codex'));cleanup();await open();expect(await send()).toBe('codex')
     })
     it('drops the choice and the chat when solumd serves another workspace',async()=>{
@@ -305,22 +319,22 @@ describe('Settings window integration',()=>{
       home.replace(homeSnapshot('after a restore'))
       vi.mocked(api.bootstrap).mockImplementation(async()=>({...fixture(),workspaceKey:'after a restore'}))
       await act(async()=>{window.dispatchEvent(new Event('focus'))})
-      expect(picker().value).toBe('');expect(screen.queryByText('Answer')).toBeNull();expect(await send()).toBeUndefined()
+      expect(picker().value).toBe('__no_ai__');expect(screen.queryByText('Answer')).toBeNull();blocked()
     })
     it('shows a default that another window changed, and keeps an explicit choice',async()=>{
       await open();stored.models.defaultProvider='codex'
-      expect(await send()).toBeUndefined()
+      blocked()
       await act(async()=>{window.dispatchEvent(new Event('focus'))})
-      expect(shown()).toBe('Workspace default: Codex')
+      expect(shown()).toBe('Codex')
       select('Chat model','ollama/small');stored.models.routingMode='auto'
       await act(async()=>{window.dispatchEvent(new Event('focus'))})
-      expect(picker().options[0].textContent).toBe('Workspace default: Auto');expect(await send()).toBe('ollama/small')
+      expect(shown()).toBe('Small');expect(await send()).toBe('ollama/small');select('Chat model','');expect(shown()).toBe('Auto');expect(await send()).toBeUndefined()
     })
     it('never swaps a chosen model that is gone for another one',async()=>{
       await open();select('Chat model','ollama/small')
       vi.mocked(api.bootstrap).mockImplementation(async()=>({...fixture(),models:fixture().models.filter(model=>model.id!=='ollama/small')}))
       await act(async()=>{window.dispatchEvent(new Event('focus'))})
-      expect(shown()).toBe('ollama/small · Unavailable');expect(await send()).toBe('ollama/small')
+      expect(shown()).toBe('ollama/small · Unavailable');fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:'Hello'}});expect((screen.getByRole('button',{name:'Send message'}) as HTMLButtonElement).disabled).toBe(true);expect(api.askHome).not.toHaveBeenCalled();select('Chat model','codex');expect(await send()).toBe('codex')
     })
   })
   it('adds and removes privacy exclusions without overwriting the other lists',async()=>{

@@ -32,3 +32,16 @@ it("does not offer or admit planning from stale/disabled/local-only scope",()=>{
     expect(()=>taskPlannerProposal(decision,s,current)).toThrow();
   }
 });
+it("named aliases do not multiply a provider's allowed worker capacity and Fast cannot be offered",()=>{
+  const named={...scope,maxWorkers:4,maxConcurrent:4,budget:{maxTokens:500,maxCostMicros:5000},recipients:[
+    {id:"default",destination:{model:"claude",place:{at:"provider" as const,name:"Claude"}},budget,maxWorkers:2},
+    {id:"sonnet",destination:{model:"claude/sonnet",place:{at:"provider" as const,name:"Claude"}},budget,maxWorkers:2},
+    {id:"opus",destination:{model:"claude/opus",place:{at:"provider" as const,name:"Claude"}},budget,maxWorkers:2},
+    {id:"codex",destination:{model:"codex/fixture",place:{at:"provider" as const,name:"Codex"}},budget,maxWorkers:2},
+  ]};
+  const worker=(id:string,recipient:string)=>({id,recipient,role:"test",instruction:"Synthetic instruction",dependsOn:[],deadlineMs:1000,budget});
+  const valid=taskPlannerProposal({...decision,maxConcurrent:2,workers:[worker("a","sonnet"),worker("b","codex")]},named,()=>true);
+  expect(valid.plan.workers.map(w=>w.destination.model)).toEqual(["claude/sonnet","codex/fixture"]);
+  expect(()=>taskPlannerProposal({...decision,maxConcurrent:3,workers:[worker("a","default"),worker("b","sonnet"),worker("c","opus")]},named,()=>true)).toThrow("provider");
+  expect(()=>taskPlannerOffer({...named,recipients:[...named.recipients,{id:"fast",destination:{model:"codex/fixture/fast",place:{at:"provider",name:"Codex"}},budget,maxWorkers:1}]},()=>true)).toThrow("recipient");
+});

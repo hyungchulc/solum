@@ -31,10 +31,10 @@ const prompts = [
 ] as const satisfies readonly {icon:unknown;label:MessageKey;message:MessageKey}[]
 type Message = {text:string; model?:string; files?:string[]; context?:string[]; memoryContext?:ConversationTurn['memoryContext']; recordContext?:ConversationTurn['recordContext']; routing?:ConversationTurn['routing']; rules?:number[]; web?:ConversationTurn['web']; tools?:ConversationTurn['tools']; onDevice?:boolean}
 
-export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,inspector,openInspector,activity,openTaskRecord,openSetup}:ViewProps & {
+export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,inspector,openInspector,activity,openTaskRecord,openModelSettings,openSetup}:ViewProps & {
   /** The model for this chat only. Empty follows the default of the workspace. */
   picked:string; defaultModel:string; selectModel:(id:string)=>void; visible:boolean
-  activity?:LiveActivityData; openTaskRecord?:(id:string)=>Promise<unknown>|void
+  activity?:LiveActivityData; openTaskRecord?:(id:string)=>Promise<unknown>|void;openModelSettings?:()=>void
   /** Setup at the step where an AI is chosen. */
   openSetup?:()=>void
 }) {
@@ -176,7 +176,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
         <div className="chat-thread-inner">
           {conversation?.importedFrom&&<p className="muted">{t('Imported from {app}. When you go on here, the end of this chat goes along to the model that you choose. Tools and searches of the web never get it.',{app:chatOrigins[conversation.importedFrom]})}</p>}
           {messages.map((m,i)=>{
-            return m.model?<ChatAnswer key={i} answer={{reply:m.text,modelUsed:m.model,context:m.context??[],memoryContext:m.memoryContext,recordContext:m.recordContext,routing:m.routing,rules:m.rules,web:m.web,tools:m.tools}} modelName={modelName} models={data.models} records={data.records} memoryStatuses={data.memoryStatuses} visible={visible} onOpenRecord={openTaskRecord} onConnect={alone&&connect?()=>connect(messages[i-1]?.model?undefined:messages[i-1]?.text):undefined}/>:<div key={i} className="message-user">
+            return m.model?<ChatAnswer key={i} answer={{reply:m.text,modelUsed:m.model,context:m.context??[],memoryContext:m.memoryContext,recordContext:m.recordContext,routing:m.routing,rules:m.rules,web:m.web,tools:m.tools}} modelName={modelName} models={data.models} records={data.records} memoryStatuses={data.memoryStatuses} visible={visible} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings} onConnect={alone&&connect?()=>connect(messages[i-1]?.model?undefined:messages[i-1]?.text):undefined}/>:<div key={i} className="message-user">
             {m.text}{m.files?.map((f,j)=><div key={j} className="muted mt-1">{f}</div>)}
           </div>})}
           {queue.map(item=><div key={'queued-'+item.id} className="message-queued">
@@ -195,7 +195,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
               <button type="button" className="btn danger" disabled={resetBusy||canonical.saving||canonical.conflict} onClick={()=>void confirmReset()}>{t('Clear conversation history')}</button></>:<button type="button" className="btn" disabled={resetBusy||canonical.saving||canonical.conflict||!!(active&&active.phase!=='interrupted')} onClick={()=>void previewReset()}>{t('Review old conversation history')}</button>}
           </section>}
           {active&&<div className="message-user">{active.message}</div>}
-          {!!active?.tools?.length&&<><TaskReceiptList steps={active.tools.filter(step=>!step.taskProposal||!messages.some(message=>message.tools?.some(previous=>previous.taskProposal?.runId===step.taskProposal?.runId)))} visible={visible} onOpenRecord={openTaskRecord}/><ToolsUsed steps={active.tools}/></>}
+          {!!active?.tools?.length&&<><TaskReceiptList steps={active.tools.filter(step=>!step.taskProposal||!messages.some(message=>message.tools?.some(previous=>previous.taskProposal?.runId===step.taskProposal?.runId)))} visible={visible} onOpenRecord={openTaskRecord} onOpenModelSettings={openModelSettings}/><ToolsUsed steps={active.tools}/></>}
           {asking&&<AllowCall call={asking} model={nameOf(active?.modelId??'auto')} busy={busy} decide={decision=>void decide(decision)}/>}
           {asking&&active&&<button type='button' className='btn' onClick={()=>void cancel()}>{t('Cancel')}</button>}
           {active&&!asking&&<div className="muted flex gap-2 items-center">{active.phase==='interrupted'?t('Interrupted'):<><LoaderCircle className="animate-spin"/>{t('Thinking…')}</>}<button type="button" className="btn" onClick={()=>void cancel()}>{t('Cancel')}</button></div>}
@@ -231,7 +231,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
         <div className="home-composer-notices">
           {onDevice&&<span className="home-privacy-note">{t('This Home chat stays on this computer.')}</span>}
           {alone&&!(last&&isNoAi({reply:last.text,modelUsed:last.model}))&&<span role="status">{t(others?NO_AI_TEXTS.picked:NO_AI_TEXTS.none)}{connect&&<> <button type="button" className="btn" onClick={()=>connect()}>{t('Connect an AI')}</button></>}</span>}
-          {!modelAvailable&&<span role="status">{t('Selected model is unavailable.')}</span>}
+          {!modelAvailable&&!alone&&<span role="status">{t('Selected model is unavailable.')}</span>}
           {(!empty||web||tools||onDevice)&&<details className="home-context-details"><summary>{t('Context & privacy')}{web&&<span> · {t('Web allowed')}</span>}{tools&&<span> · {t('Tools allowed')}</span>}</summary>
             {!empty&&!alone&&<p>{t(withheld?'Earlier messages of this chat go along with yours, except the ones that you kept on this computer.':'Earlier messages of this chat go along with yours.')}</p>}
             {onDevice&&<p>{t('Manage new chats in Settings, Privacy & Security.')}</p>}
@@ -244,9 +244,9 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
           {prompts.map(({icon:Icon,label,message})=><button key={label} disabled={locked} title={t(message)} onClick={()=>{setDraft(t(message));composer.current?.focus()}}><Icon/>{t(label)}</button>)}
         </div>}
       </div>
-    {inspector&&createPortal(<><LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.models}/><DashboardPicker key={dashboardId} boards={allBoards} records={data.records} initialId={dashboardId}/></>,inspector)}
+    {inspector&&createPortal(<><LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings}/><DashboardPicker key={dashboardId} boards={allBoards} records={data.records} initialId={dashboardId}/></>,inspector)}
     {visible&&!inspector&&<div className="px-6 pb-4"><Disclosure title={t('Live Dashboard')}>
-      <LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.models}/>
+      <LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.homeModels??data.models} onOpenModelSettings={openModelSettings}/>
       <DashboardPicker key={dashboardId} boards={allBoards} records={data.records} initialId={dashboardId}/>
     </Disclosure></div>}
   </div>

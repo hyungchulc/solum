@@ -243,3 +243,53 @@ public func runOwnedCaptureV2(parent:NativeCaptureParentIdentity) async {
     guard parent.current(),let channel=CaptureV2Channel(fd:NativeCaptureParentIdentity.inheritedFD)else{return}
     await runCaptureV2Wire(channel:channel,authority:NativeCaptureSessionAuthority(parent:parent,channelCurrent:{channel.connected()}))
 }
+
+#if DEBUG
+import Security
+
+/// Debug-only SPI reachable solely from the separate, never-staged fixture
+/// executable. No injectable owner or real source; this supplies invented
+/// metadata/text and never touches the screen, AX, TCC or user files.
+@MainActor private final class SyntheticTypedV2Owner: NativeCaptureProtocolOwner {
+    private let context=NativeWireContext(ScreenCaptureContext(
+        activeApp:CaptureApp(name:"Fixture 한글 🧪",bundleID:"example.fixture"),
+        windowTitle:"A / B \"quote\"\nline",windowIdentity:"1:2:3",displayID:42,
+        visibleApps:[CaptureApp(name:"Fixture 한글 🧪",bundleID:"example.fixture")],
+        visibleNotificationApps:[],visibleWindowTitles:["A / B \"quote\"\nline"],
+        hasCompleteSourceInventory:true),secure:false)
+    private var prepared=false
+    private let current:@MainActor ()->Bool
+    private let changedBeforeGrant:Bool
+    init(current:@escaping @MainActor ()->Bool,changedBeforeGrant:Bool){self.current=current;self.changedBeforeGrant=changedBeforeGrant}
+    func permitted()->Bool{current()}
+    func prepare(policy:NativeWirePolicy) async -> NativeWireContext?{
+        prepared=policy.enabled&&policy.skipSecureFields&&current()
+        return prepared ? context : nil
+    }
+    func capture(policy:NativeWirePolicy,authorize:@MainActor (NativeWireContext) async -> Bool) async -> NativeWireSample?{
+        guard prepared,policy.enabled,policy.skipSecureFields,current()else{return nil}
+        prepared=false
+        // Deliberately changed synthetic window identity before the pre-pixel
+        // grant; the real v2 protocol must reject it without a sample.
+        if changedBeforeGrant{
+            let changed=NativeWireContext(ScreenCaptureContext(activeApp:CaptureApp(name:"Fixture changed",bundleID:"example.fixture"),
+                windowTitle:"Changed fixture",windowIdentity:"other:1",displayID:42,visibleApps:[CaptureApp(name:"Fixture changed",bundleID:"example.fixture")],
+                visibleNotificationApps:[],visibleWindowTitles:["Changed fixture"],hasCompleteSourceInventory:true),secure:false)
+            _=await authorize(changed);return nil
+        }
+        guard await authorize(context),current()else{return nil}
+        let time=ISO8601DateFormatter();time.formatOptions=[.withInternetDateTime,.withFractionalSeconds];time.timeZone=TimeZone(secondsFromGMT:0)
+        return NativeWireSample(context:context,text:"Synthetic nightjar fixture 예산안",capturedAt:time.string(from:Date()))
+    }
+}
+@_spi(SyntheticCaptureTests) @MainActor
+public func runSyntheticCaptureV2(changedBeforeGrant:Bool=false) async {
+    guard let channel=CaptureV2Channel(fd:3)else{return}
+    let authority=NativeCaptureSessionAuthority(verified:{channel.connected()},clock:{ProcessInfo.processInfo.systemUptime},random:{
+        var bytes=[UInt8](repeating:0,count:32)
+        guard SecRandomCopyBytes(kSecRandomDefault,bytes.count,&bytes)==errSecSuccess else{return nil}
+        return bytes.map{String(format:"%02x",$0)}.joined()
+    })
+    await runCaptureV2Wire(channel:channel,authority:authority,makeOwner:{SyntheticTypedV2Owner(current:$0,changedBeforeGrant:changedBeforeGrant)})
+}
+#endif

@@ -12,6 +12,7 @@ import {mockHome,homeConversationFixture} from './homeTestFixture'
 
 type Entry=Bootstrap['models'][number]&{provider?:string;serviceTier?:'fast'}
 const models:Entry[]=[
+  {id:'solum-local',name:'Solum Local',kind:'builtin',available:true,note:''},
   {id:'auto',name:'Auto',kind:'builtin',available:true,note:''},
   {id:'codex',name:'Codex',kind:'cli',available:true,note:'',efforts:['low','high']},
   {id:'codex/fixture-one',provider:'codex',model:'fixture-one',name:'Fixture One',kind:'cli',available:true,note:'',efforts:['low','high']},
@@ -58,10 +59,28 @@ describe('shared exact model selector',()=>{
     expect(screen.queryByRole('group',{name:'Turn on Fast mode?'})).toBeNull()
     expect(screen.queryByRole('button',{name:'Fast mode'})).toBeNull()
     expect([...select('Thinking').options].map(item=>item.value)).toEqual(['','medium'])
+    const oldVersion=select('Model version')
+    fireEvent.change(select('Chat model'),{target:{value:'claude'}})
+    expect(select('Model version')).not.toBe(oldVersion)
+    expect([...select('Model version').options].map(item=>item.value)).toEqual(['','claude/fixture-opus'])
+    expect([...select('Thinking').options].map(item=>item.value)).toEqual(['','high'])
+    expect(screen.getByTestId('selection').textContent).toBe('{"modelId":"claude"}')
+    fireEvent.change(select('Model version'),{target:{value:'claude/fixture-opus'}})
+    expect([...select('Thinking').options].map(item=>item.value)).toEqual(['','high','max'])
+    fireEvent.change(select('Chat model'),{target:{value:'codex'}})
+    expect([...select('Model version').options].map(item=>item.value)).toEqual(['','codex/fixture-one','codex/fixture-two'])
     fireEvent.change(select('Chat model'),{target:{value:'auto'}})
     expect(screen.queryByRole('combobox',{name:'Model version'})).toBeNull()
   })
 
+  it('never offers the internal workspace lookup as an AI model',()=>{
+    render(<Controls defaultModel="solum-local"/>)
+    expect(select('Chat model').selectedOptions[0].textContent).toBe('No model')
+    expect([...select('Chat model').options].map(item=>item.value)).not.toContain('solum-local')
+    expect(screen.queryByRole('combobox',{name:'Model version'})).toBeNull()
+    fireEvent.change(select('Chat model'),{target:{value:'claude'}})
+    expect(select('Chat model').value).toBe('claude')
+  })
   it('reflects a shared selection made in Home into Timeline and submits exactly that variant once',async()=>{
     const daemon=mockHome('key',{conversation:homeConversationFixture('continuous')})
     const data={settings:DEFAULT_SOLUM_SETTINGS,workspaceKey:'key',workspaceDir:'/synthetic',models:models.filter(row=>!row.provider),homeModels:models,evaluatedDashboards:[],records:[],savedViews:[],memoryStatuses:[]} as unknown as Bootstrap
