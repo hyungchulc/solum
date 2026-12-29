@@ -3604,5 +3604,11 @@ export const en = {
   "The old one was damaged, such as by a power cut. Your pages are as they were. What waited for your approval there is not in the new list. The damaged file is still here: {file}": "The old one was damaged, such as by a power cut. Your pages are as they were. What waited for your approval there is not in the new list. The damaged file is still here: {file}",
   "This page or folder of the memory cannot be read: {path}": "This page or folder of the memory cannot be read: {path}",
   "These cannot be read at the moment, so they are missing here and in the search: {paths}": "These cannot be read at the moment, so they are missing here and in the search: {paths}",
+  "The server spoke MCP {version} before and does not any more. Look at it again under Connections.": "The server spoke MCP {version} before and does not any more. Look at it again under Connections.",
+  "The server did not take the call, because it wants something else for this tool by now. Look at it again under Connections.": "The server did not take the call, because it wants something else for this tool by now. Look at it again under Connections.",
+  "The server knows neither way to begin that Solum speaks: MCP {version} or the older handshake.": "The server knows neither way to begin that Solum speaks: MCP {version} or the older handshake.",
+  "Resources: {count}": "Resources: {count}",
+  "Prompts: {count}": "Prompts: {count}",
+  "Tools left out, because what they want in a header breaks the rules of MCP: {count}": "Tools left out, because what they want in a header breaks the rules of MCP: {count}",
 } as const
 export type MessageKey = keyof typeof en

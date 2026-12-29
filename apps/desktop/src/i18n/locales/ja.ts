@@ -3606,4 +3606,10 @@ export const ja = {
   "The old one was damaged, such as by a power cut. Your pages are as they were. What waited for your approval there is not in the new list. The damaged file is still here: {file}": "前の一覧は、停電などで壊れていました。ページはそのままです。承認を待っていた提案は、新しい一覧にはありません。壊れたファイルはここに残っています: {file}",
   "This page or folder of the memory cannot be read: {path}": "メモリのこのページまたはフォルダーを読み込めません: {path}",
   "These cannot be read at the moment, so they are missing here and in the search: {paths}": "次の項目は現在読み込めないため、ここにも検索にも表示されません: {paths}",
+  "The server spoke MCP {version} before and does not any more. Look at it again under Connections.": "このサーバは以前 MCP {version} を使っていましたが、今は使っていません。「接続」でもう一度確認してください。",
+  "The server did not take the call, because it wants something else for this tool by now. Look at it again under Connections.": "サーバがこのツールに今は別のものを求めているため、呼び出しを受け付けませんでした。「接続」でもう一度確認してください。",
+  "The server knows neither way to begin that Solum speaks: MCP {version} or the older handshake.": "サーバは、Solum が使う 2 つの開始方法、MCP {version} と以前のハンドシェイクのどちらにも対応していません。",
+  "Resources: {count}": "リソース: {count}",
+  "Prompts: {count}": "プロンプト: {count}",
+  "Tools left out, because what they want in a header breaks the rules of MCP: {count}": "ヘッダーに求める内容が MCP の規則に合わないため除外されたツール: {count}",
 } satisfies Record<MessageKey, string>

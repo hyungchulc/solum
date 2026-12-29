@@ -64,6 +64,14 @@ it('shows how the last look went apart from what is allowed, and changes the nam
   screen.getByRole('article',{name:'Post'}); expect(screen.queryByLabelText('Name')).toBeNull()
 })
 
+it('counts the resources and prompts, and says how many tools are left out',async()=>{
+  api.mcpServers.mockResolvedValueOnce({servers:[{...mail,check:{...mail.check,protocolVersion:'2026-07-28',toolsUnusable:2,offers:{resources:{count:200,more:true},prompts:{count:3}}}}]})
+  render(<WorkspaceApi value={api as unknown as Api}><McpServersSection/></WorkspaceApi>)
+  const card = within(await screen.findByRole('article',{name:'Mail'}))
+  card.getByText('Server: Mail server 1.2.0 · Protocol: 2026-07-28 · Latency: 12 ms · Resources: 200+ · Prompts: 3')
+  card.getByText(/breaks the rules of MCP: 2$/)
+})
+
 it('allows a tool as it was shown, and offers no use without a question for one that may change something',async()=>{
   render(<WorkspaceApi value={api as unknown as Api}><McpServersSection/></WorkspaceApi>)
   const card = within(await screen.findByRole('article',{name:'Mail'}))
