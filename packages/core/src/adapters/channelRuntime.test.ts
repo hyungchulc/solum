@@ -133,3 +133,20 @@ it("answers everything that was written over hours while Solum was closed, and s
   await check();
   expect(runtime.status("imessage").problem).toContain("so it has paused");
 });
+
+it("does not say that a messenger is away once it is back, also when the last answer had failed before", async () => {
+  const mine = service(false), { receive } = mine.connector, problem = { key: "The saved password is gone. Connect this chat again." } as const;
+  let away = false, fails = true;
+  mine.connector.receive = async (...args) => { if (away) throw Object.assign(new ChannelError("away"), { unreached: true }); return receive(...args); };
+  const runtime = new ChannelRuntime(db, async () => ({ reply: "Hi", ...(fails && { problem }) }), { telegram: () => mine.connector }, () => now), check = () => runtime.run(new AbortController().signal);
+  const shown = () => runtime.status("telegram").problem;
+  await runtime.connect("telegram", { url: "", password: "x" }, "chat", [PERSON]);
+  mine.ask(); await check();
+  expect(shown()).toBe(problem.key);
+  away = true; await check(); await check();
+  expect(shown()).toBe("away");
+  away = false; await check(); await check();
+  expect(shown()).toBe(problem.key);
+  fails = false; mine.ask(); await check();
+  expect(shown()).toBeUndefined();
+});

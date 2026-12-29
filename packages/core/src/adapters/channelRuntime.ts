@@ -78,7 +78,8 @@ const sameChat = (a: string[], b: string[]) => a.length === b.length && a.every(
 
 export class ChannelRuntime {
   private readonly credentials: Credentials;
-  private readonly problems = new Map<ChannelId, Error>();
+  /** `reply` is why the last reply failed. It stays through an outage that hides it. */
+  private readonly problems = new Map<ChannelId, { error: Error; reply?: Error }>();
   private readonly checked = new Map<ChannelId, string>();
   /** Messengers that could not be reached. They are asked less and less often, until one answers or something says that it is worth a try. */
   private readonly resting = new Map<ChannelId, { until: number; tries: number }>();
@@ -113,7 +114,7 @@ export class ChannelRuntime {
 
   status(id: ChannelId): Pick<ChannelAdapterInfo, "available" | "configured" | "enabled" | "chat" | "problem" | "problemText" | "checkedAt"> {
     const connection = this.connection(id);
-    const problem = this.problems.get(id), problemText = textOf(problem);
+    const problem = this.problems.get(id)?.error, problemText = textOf(problem);
     return {
       available: this.isAvailable(id),
       configured: !!connection,
@@ -257,7 +258,7 @@ export class ChannelRuntime {
         if (error instanceof ChannelError && error.unreached) this.resting.set(id, { until: this.now() + Math.min(REST_MS * 2 ** tries, LONGEST_REST_MS), tries });
         else this.resting.delete(id);
         if (!(error instanceof ChannelError)) console.error(`${id}:`, error);
-        this.problems.set(id, error instanceof ChannelError ? error : told(ChannelError, "Something went wrong in Solum. Its log says more."));
+        this.problems.set(id, { ...this.problems.get(id), error: error instanceof ChannelError ? error : told(ChannelError, "Something went wrong in Solum. Its log says more.") });
       } finally {
         release();
       }
@@ -294,9 +295,13 @@ export class ChannelRuntime {
       }
     }
     this.db.sqlite.prepare("UPDATE channel_connections SET cursor = ? WHERE channel = ? AND consent = ?").run(cursor, id, connection.consent);
-    if (failed) throw failed;
-    // A reply that failed stays on show until the next one works.
-    if (messages.length || !this.lastReplyFailed(id)) this.problems.delete(id);
+    if (failed) {
+      this.problems.set(id, { error: failed, reply: failed });
+      throw failed;
+    }
+    // The messenger has answered. A reply that failed stays on show until the next one works.
+    const reply = this.problems.get(id)?.reply;
+    if (reply && !messages.length && this.lastReplyFailed(id)) this.problems.set(id, { error: reply, reply }); else this.problems.delete(id);
   }
 
   /** Until the user switches the chat off and on, or connects it again. */
