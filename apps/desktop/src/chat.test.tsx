@@ -337,8 +337,8 @@ describe('Chats',()=>{
       vi.spyOn(api,'conversation').mockResolvedValue({conversation:chat('a'),turns:[turn('Before')],queue:[waits(1)]})
       const incognito = {session:{id:'s',since:'2026-12-01T00:00:00Z',reads:true},chats:[],holds:{chats:0,messages:0,files:0,unanswered:0},mark:'s:0'}
       render(<HomeView {...props} data={{...props.data,incognito} as unknown as Bootstrap} selectModel={vi.fn()}/>)
-      await click('Chats'); await act(async()=>{ fireEvent.click(await screen.findByRole('button',{name:/^Chat a/})) })
-      screen.getByText('Waits until you leave incognito. Solum sends it to Claude then.')
+      await click('Chats'); fireEvent.click(await screen.findByRole('button',{name:/^Chat a/}))
+      await screen.findByText('Waits until you leave incognito. Solum sends it to Claude then.')
       expect((screen.getByRole('button',{name:'Cancel'}) as HTMLButtonElement).disabled).toBe(true)
     })
 
