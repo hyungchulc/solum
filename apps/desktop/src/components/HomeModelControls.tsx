@@ -53,13 +53,13 @@ export function HomeModelControls({models,picked,defaultModel,effort,disabled,ch
       {providers.map(item=><option key={item.id} value={item.id} disabled={!item.available}>{name(item)}{!item.available?' · '+t('Unavailable'):''}</option>)}
       {picked&&defaultModel!=='solum-local'&&<option value="">{t('Use settings default')}</option>}
     </select>
-    {canVersion&&<select key={provider} className="field model-picker home-model-version" aria-label={t('Model version')} title={base?.name??selected?.name} value={base?.id??(selected&&variant(selected)?selected.id:'')} disabled={disabled||(!standard.length&&!base)}
+    {canVersion&&<select key={"version:"+provider} className="field model-picker home-model-version" aria-label={t('Model version')} title={base?.name??selected?.name} value={base?.id??(selected&&variant(selected)?selected.id:'')} disabled={disabled||(!standard.length&&!base)}
       onChange={event=>{const next=event.target.value;if(!next||standard.some(item=>item.id===next&&item.available))choose(next||provider)}}>
       <option value="">{t('Provider chooses model')}</option>
       {!base&&selected&&variant(selected)&&<option value={selected.id} disabled>{selected.name} · {t('Unavailable')}</option>}
       {standard.map(option=><option key={option.id} value={option.id} disabled={!option.available}>{option.name}{option.available?'':' · '+t('Unavailable')}</option>)}
     </select>}
-    <EffortPicker key={id} models={models} modelId={id} picked={effort??''} disabled={disabled} onChange={next=>change({modelId:picked||undefined,effort:next||undefined})}/>
+    <EffortPicker key={"effort:"+id} models={models} modelId={id} picked={effort??''} disabled={disabled} onChange={next=>change({modelId:picked||undefined,effort:next||undefined})}/>
     {selected?.available&&fastPeer&&fastPeer.available&&<button type="button" className="btn home-fast-mode" aria-label={t('Fast mode')} aria-pressed={!!fastOn} title={t(fastOn?'Fast mode is on':'Fast mode')} disabled={disabled}
       onClick={()=>{if(fastOn)choose(fastPeer.id);else setConfirmation({from:id,to:fastPeer.id})}}><Zap fill={fastOn?'currentColor':'none'} aria-hidden="true"/><span>{t('Fast')}</span></button>}
     {confirmation&&confirmation.from===id&&confirmation.to===fast?.id&&!disabled&&<div className="home-fast-confirm" role="group" aria-label={t('Turn on Fast mode?')}>
