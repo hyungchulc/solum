@@ -4,13 +4,14 @@ import { ArrowUp, CalendarDays, File, Folder, History, Image, LoaderCircle, Mess
 import { useI18n, type MessageKey } from '../i18n'
 import { errorText, said, saidFirst } from '../i18n/said'
 import { inEnglish, LOCAL_TEXTS, PICK_TEXTS } from '../../../../packages/core/src/texts'
-import { type AttachmentMeta, type Conversation, type ConversationTurn, type EvaluatedDashboard, type QueuedMessage, type ToolCall } from '../api'
+import { type AttachmentMeta, type Conversation, type ConversationTurn, type EvaluatedDashboard, type LiveActivity as LiveActivityData, type QueuedMessage, type ToolCall } from '../api'
 import { useApi } from '../workspace'
 import { insteadText } from '../limits'
 import { Disclosure, Mark, errorMessage, type ViewProps } from './ui'
 import { useUploads } from './uploads'
 import { ModelPicker, OnDeviceSwitch } from './ModelPicker'
 import { DashboardPicker } from './Dashboard'
+import { emptyLiveActivity, LiveActivity } from './LiveActivity'
 import { chatOrigins } from './ChatImport'
 import { ConversationList } from './ConversationList'
 import { CopyButton, Markdown } from './Markdown'
@@ -33,10 +34,11 @@ type Message = {text:string; model?:string; files?:string[]; context?:string[]; 
 /** What the command palette asked for: the chat with this id, or a new one. */
 export type ChatIntent = {id?:string}
 
-export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,intent,onIntentDone,inspector,openInspector}:ViewProps & {
+export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,intent,onIntentDone,inspector,openInspector,activity}:ViewProps & {
   intent?:ChatIntent; onIntentDone?:()=>void
   /** The model for this chat only. Empty follows the default of the workspace. */
   picked:string; defaultModel:string; selectModel:(id:string)=>void; visible:boolean
+  activity?:LiveActivityData
 }) {
   const api = useApi()
   const { t, locale } = useI18n()
@@ -307,8 +309,9 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
           {prompts.map(({icon:Icon,label,message})=><button key={label} disabled={locked} title={t(message)} onClick={()=>send(t(message))}><Icon/>{t(label)}</button>)}
         </div>}
       </div>
-    {inspector&&createPortal(<DashboardPicker key={dashboardId} boards={allBoards} records={data.records} initialId={dashboardId}/>,inspector)}
+    {inspector&&createPortal(<><LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.models}/><DashboardPicker key={dashboardId} boards={allBoards} records={data.records} initialId={dashboardId}/></>,inspector)}
     {visible&&!inspector&&<div className="px-6 pb-4"><Disclosure title={t('Live Dashboard')}>
+      <LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.models}/>
       <DashboardPicker key={dashboardId} boards={allBoards} records={data.records} initialId={dashboardId}/>
     </Disclosure></div>}
   </div>
