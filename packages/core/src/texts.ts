@@ -168,6 +168,7 @@ export const NOTE_TEXTS = [
   "Runs through the {command} command, with the account signed in there. It receives your message and matching notes.",
   "Installed, but Solum cannot use it yet.",
   "Installed but not running. Open Ollama to use its models.",
+  "Installed. Running state has not been checked.",
   "Running, but no model is downloaded yet.",
   "Runs on this computer.",
   "Runs on Ollama's servers, not on this computer.",
