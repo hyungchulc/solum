@@ -124,7 +124,7 @@ function pageText(bundle: Bundle, note: ReadNote, target: string, at: (note: Rea
     const heading = link.heading && "#" + link.heading, sign = link.embed ? "!" : "";
     if (link.kind === "markdown") return `${sign}[${link.text}](${linkTarget(posix.relative(posix.dirname(target), page))}${heading && "#" + encodeURIComponent(link.heading)})`;
     const name = page.slice(0, -3);
-    return lower(posix.basename(name)) === lower(posix.basename(link.target)) ? undefined : `${sign}[[${name}${heading}|${link.text || link.target}]]`;
+    return lower(posix.basename(name)) === lower(posix.basename(link.target)) ? undefined : `${sign}[[${name}${heading}${link.inTable ? "\\|" : "|"}${link.text || link.target}]]`;
   });
   const front: [string, unknown][] = [["title", note.title], ...(note.tags.length ? [["tags", note.tags] as [string, unknown]] : [])];
   for (const key of ["type", "status", "priority"] as const) if (note[key]) front.push([key, note[key]]);

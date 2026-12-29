@@ -335,6 +335,16 @@ describe("importing into a memory", () => {
     expect((await bring(await notion(), PAGES)).seen.counts).toMatchObject({ duplicate: 6 });
   });
 
+  it("leaves a table whole when a link in it gets another page", async () => {
+    // Its page has another name, because there is one already.
+    const { currentRevision } = await memory.status();
+    await memory.proposeWrite({ path: "04-stm/imported/Kim.md", layer: "stm", content: "# Mine\n", mode: "replace", baseRevision: currentRevision, authorModel: "me", provenance: "user_direct", evidenceRefs: [] });
+    const root = await put("table", { "Kim.md": "Lead\n", "Team.md": "| Who | Since |\n| --- | --- |\n| [[Kim\\|김 팀장]] | 2024 |\n| [[Kim]] | 2025 |\n" });
+    await bring(root, { ...PAGES, conflicts: "copy" });
+    const { content } = (await memory.listProposals()).find(({ path }) => path === "04-stm/imported/Team.md")!;
+    expect(content).toContain("| [[04-stm/imported/Kim-2\\|김 팀장]] | 2024 |\n| [[04-stm/imported/Kim-2\\|Kim]] | 2025 |");
+  });
+
   it("keeps every field, and copies beside a page that is something else", async () => {
     const root = await vault(), { currentRevision } = await memory.status();
     await memory.proposeWrite({ path: "04-stm/imported/Meeting notes.md", layer: "stm", content: "# Mine\n", mode: "replace", baseRevision: currentRevision, authorModel: "me", provenance: "user_direct", evidenceRefs: [] });
