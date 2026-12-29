@@ -17,7 +17,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, vi } from 'vitest'
 import {
   accentColors, accentMetadata, appearanceTokens, colorSchemeQuery, createThemeController, highContrastTokens,
-  initializeTheme, isAccentColor, isReducedMotionMode, isThemeMode, resolveTheme, resolveTokens, textScaleFactors, themeModes, themeStorageKeys,
+  initializeTheme, isAccentColor, isReducedMotionMode, isThemeMode, resolveTheme, resolveTokens, textScaleFactors, themeModes, themeStorageKeys, customAccentTone, colorContrast,
 } from './theme'
 import { Disclosure, EmptyState, Mark, MetricWidget, SegmentedControl, StatusDot, StatusPill, colors, dateOf, dayKey, errorMessage, shortDate, statuses } from './components/ui'
 import { api, type Bootstrap, type OneDbRecord } from './api'
@@ -75,6 +75,54 @@ describe('appearance preferences', () => {
     const restored = themeHarness(Object.fromEntries(env.values))
     expect(restored.controller.getSnapshot().accent).toBe(accent)
     env.controller.dispose(); restored.controller.dispose()
+  })
+
+  it('persists canonical custom color, recomputes the accessible tone across themes, and removes it on preset switch',()=>{
+    const env=themeHarness({'solum.accent':'#aa00bb'})
+    expect(env.controller.getSnapshot().accent).toBe('#AA00BB')
+    expect(env.root.dataset.accent).toBe('custom')
+    expect(env.root.style.getPropertyValue('--accent')).toBe(customAccentTone('light','#AA00BB').accent)
+    env.system(true)
+    expect(env.root.style.getPropertyValue('--accent')).toBe(customAccentTone('dark','#AA00BB').accent)
+    env.controller.setHighContrast(true)
+    expect(env.root.style.getPropertyValue('--accent')).toBe(customAccentTone('dark','#AA00BB',true).accent)
+    env.controller.setAccent('#00fF00')
+    expect(env.values.get(themeStorageKeys.accent)).toBe('#00FF00')
+    env.controller.setAccent('#bad;--accent:red' as never)
+    expect(env.controller.getSnapshot().accent).toBe('#00FF00')
+    env.controller.setAccent('green')
+    expect(env.root.dataset.accent).toBe('green')
+    expect(env.root.style.getPropertyValue('--accent')).toBe('')
+    expect(env.root.style.getPropertyValue('--accent-contrast')).toBe('')
+    env.controller.syncFromSettings({...DEFAULT_SOLUM_SETTINGS.appearance,accent:'#garbage' as never})
+    expect(env.controller.getSnapshot().accent).toBe('blue')
+    expect(env.root.style.getPropertyValue('--accent')).toBe('')
+    env.controller.dispose()
+  })
+
+  it('updates custom tones for OS contrast changes and another window without changing the saved hex',()=>{
+    const root=document.createElement('html'), values=new Map([['solum.accent','#B7CA10']])
+    const contrast=Object.assign(new EventTarget(),{matches:false})
+    const media=Object.assign(new EventTarget(),{matches:false})
+    const events=new EventTarget()
+    const controller=createThemeController({root,storage:{getItem:key=>values.get(key)??null,setItem:(key,value)=>{values.set(key,value)}},media:media as unknown as MediaQueryList,contrastMedia:contrast as unknown as MediaQueryList,events:events as unknown as Window})
+    contrast.matches=true;contrast.dispatchEvent(new Event('change'))
+    expect(root.style.getPropertyValue('--accent')).toBe(customAccentTone('light','#B7CA10',true).accent)
+    expect(values.get('solum.accent')).toBe('#B7CA10')
+    values.set('solum.accent','#abc123')
+    events.dispatchEvent(new StorageEvent('storage',{key:'solum.accent'}))
+    expect(controller.getSnapshot().accent).toBe('#ABC123')
+    expect(root.style.getPropertyValue('--accent')).toBe(customAccentTone('light','#ABC123',true).accent)
+    controller.dispose()
+  })
+
+  it('keeps arbitrary custom shades readable for focus, text selection and controls in both themes',()=>{
+    for(const value of ['#000000','#FFFFFF','#FF0000','#00FF00','#0000FF','#AABBCC','#808080','#000001','#FFFFFE']) for(const theme of ['light','dark'] as const) for(const more of [false,true]) {
+      const tone=customAccentTone(theme,value,more), surface=theme==='dark'?'#414144':'#DAD9D7', threshold=more?7:4.5
+      expect(colorContrast(tone.accent,surface),`${value}/${theme}/${more} surface`).toBeGreaterThanOrEqual(threshold)
+      expect(colorContrast(tone.accent,tone.contrast),`${value}/${theme}/${more} text`).toBeGreaterThanOrEqual(threshold)
+      expect(tone.accent).toMatch(/^#[0-9A-F]{6}$/)
+    }
   })
 
   it('tracks OS changes only in system mode and resolves immediately when returning to system', () => {
@@ -205,12 +253,12 @@ describe('HIG design contracts', () => {
     const block = css.match(new RegExp(appearance === 'light' ? '\\[data-contrast="more"\\] \\{([^}]+)\\}' : '\\[data-theme="dark"\\]\\[data-contrast="more"\\] \\{([^}]+)\\}'))![1]
     for (const [key, value] of Object.entries(highContrastTokens[appearance])) expect(block, key).toContain('--' + key + ': ' + value + ';')
     expect(css).toContain('[data-contrast="more"] {\n  --label-secondary')
-    expect(css).toContain('--focus-ring: var(--label-primary); --focus-width: 3px;')
+    expect(css).toContain('--focus-width: 3px;')
     expect(css).toContain('@media (prefers-contrast: more)')
     expect(css).toContain('@media (prefers-reduced-transparency: reduce)')
   })
 
-  it('uses one neutral focus edge, retaining visible keyboard focus for labelled and hidden-file controls', () => {
+  it('uses one selected-accent focus edge, retaining visible keyboard focus for labelled and hidden-file controls', () => {
     expect(css).not.toContain('label:has(input:focus-visible)');
     expect(css).toContain('label:has(input.sr-only[type="file"]:focus-visible)');
     expect(css).toContain('label input.sr-only[type="file"]:focus-visible { outline: none; }');
@@ -221,7 +269,7 @@ describe('HIG design contracts', () => {
       expect(css).toContain(selector + ' {');
     }
     expect(css).toContain('input[type="radio"], input[type="checkbox"] { accent-color: var(--accent); }');
-    expect(css).toContain('::selection { background: var(--accent-soft); }');
+    expect(css).toContain('::selection { background: var(--accent); color: var(--accent-contrast); }');
   });
 
   it('keeps selected navigation neutral across Home, Settings, Help, Memory, Meetings and menus', () => {
@@ -233,7 +281,7 @@ describe('HIG design contracts', () => {
     expect(source('./components/OneDbView.tsx')).not.toContain('hover:ring-1 ring-accent');
     expect(source('./components/RecordForm.tsx')).toContain('className="field" name="tags"');
     expect(css).toContain('.mac-switch[aria-checked="true"] { background: var(--accent); }');
-    expect(css).toContain('.accent-swatch[aria-pressed="true"] { outline: 1px solid var(--label-secondary); outline-offset: 2px; }');
+    expect(css).toContain('.accent-swatch[aria-pressed="true"] { outline: 1px solid var(--focus-ring); outline-offset: 2px; }');
     expect(css).toContain('.accent-swatch:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }');
     expect(css).toContain('.memory-choice:has(input:checked) { background: var(--fill-active); color: var(--label-primary); }');
     expect(css).toContain('.memory-system-card[data-active-memory] { border-color: var(--label-secondary); }');
@@ -255,11 +303,14 @@ describe('HIG design contracts', () => {
     for (const theme of ['light', 'dark'] as const) {
       const canvas = rgb(appearanceTokens[theme]['bg-canvas'], [0, 0, 0])
       const tokens = appearanceTokens[theme]
-      const focus = theme === 'light' ? '#64615D' : '#A7A7AB'
-      expect(css).toContain('--focus-ring: ' + focus + '; --focus-width: 2px;')
-      expect(contrast(rgb(focus, canvas), canvas)).toBeGreaterThanOrEqual(3)
+      expect(css).toContain('--focus-ring: var(--accent); --focus-width: 2px;')
       const elevated = rgb(tokens['bg-elevated'], canvas)
-      expect(contrast(rgb(focus, elevated), elevated)).toBeGreaterThanOrEqual(3)
+      for (const accent of accentColors) {
+        const focus = resolveTokens(theme,accent).accent
+        expect(contrast(rgb(focus,canvas),canvas)).toBeGreaterThanOrEqual(3)
+        expect(contrast(rgb(focus,elevated),elevated)).toBeGreaterThanOrEqual(3)
+        expect(colorContrast(focus,resolveTokens(theme,accent)['accent-contrast'])).toBeGreaterThanOrEqual(4.5)
+      }
       for (const [key, value] of Object.entries({ 'label-primary': tokens['label-primary'], 'label-secondary': tokens['label-secondary'], destructive: tokens.destructive })) {
         expect(contrast(rgb(value, canvas), canvas), `${theme} ${key}`).toBeGreaterThanOrEqual(4.5)
       }
@@ -360,6 +411,15 @@ describe('HIG design contracts', () => {
     expect(source('./components/RecordingBar.tsx')).toContain('data-tauri-drag-region="false"')
     expect(source('./App.tsx')).toContain('pt-9')
   })
+
+  it('lets a clicked system notification bring the main window forward', () => {
+    const capability = JSON.parse(source('../src-tauri/capabilities/default.json'))
+    // Clicking a notice in the OS brings Solum forward, even when closing the window hid it (#77).
+    for (const permission of ['core:window:allow-show', 'core:window:allow-unminimize', 'core:window:allow-set-focus']) {
+      expect(capability.permissions).toContain(permission)
+    }
+    expect(source('./components/NoticeCenter.tsx')).toContain('nativeNotices.onTap(')
+  })
 })
 
 const record: OneDbRecord = { id: 'task-1', type: 'task', title: 'Plan the launch', body: 'Review the checklist', status: 'todo', priority: 'medium', tags: ['launch'], properties: {}, provenance: 'user_direct', attachments: [], createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-01T10:00:00Z' }
@@ -386,6 +446,7 @@ beforeEach(() => {
   let savedSettings = structuredClone(DEFAULT_SOLUM_SETTINGS)
   vi.spyOn(api, 'updateSettings').mockImplementation(async patch => { savedSettings=mergeSettings(savedSettings,patch); return {settings:savedSettings} })
   vi.spyOn(api, 'repriseImport').mockResolvedValue(null)
+  vi.spyOn(api, 'appPlugins').mockResolvedValue({ plugins: [], safeMode: false })
   vi.spyOn(api, 'mcpServers').mockResolvedValue({servers:[],grants:{chat:'c',meeting:'m'}})
   vi.spyOn(api, 'extensions').mockResolvedValue({ state: { clis: [], items: [], found: [], choices: { sync: true, out: [] } } })
   vi.spyOn(api, 'inbox').mockResolvedValue({door:{enabled:false,open:false,agentsOff:false,port:47823,url:'',refused:0},agents:[]})
@@ -662,6 +723,46 @@ describe('desktop workflow preservation', () => {
     expect(connect).toHaveBeenCalledExactlyOnceWith('telegram', login, chat, [])
   })
 
+  it('connects the Slack chat that sent the code, with both tokens of an app made from the manifest', async () => {
+    const data = fixture()
+    const slack = { id: 'slack' as const, name: 'Slack', protocol: 'Slack Socket Mode', available: true, configured: false, enabled: false, docsUrl: '' }
+    data.channels = [slack]
+    const chat = { id: 'T1/D1', name: 'Acme @solum', people: ['U1'] }
+    const chats = vi.spyOn(api, 'channelChats').mockResolvedValueOnce({ chats: [] }).mockResolvedValue({ chats: [chat] })
+    const connect = vi.spyOn(api, 'connectChannel').mockResolvedValue({ channel: slack })
+    const writeText = vi.fn(async (_: string) => {})
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    render(h(ConnectionsView, { data, refresh }))
+    const click = async (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })) })
+    // Copying is not the same as sending the form.
+    await click('Copy manifest')
+    expect(screen.getByText('Copied')).toBeTruthy()
+    expect(JSON.parse(writeText.mock.calls[0]![0])).toMatchObject({ settings: { socket_mode_enabled: true, event_subscriptions: { bot_events: ['message.im'] } }, oauth_config: { scopes: { bot: ['chat:write', 'im:history', 'im:read'] } } })
+    Reflect.deleteProperty(navigator, 'clipboard')
+    const code = screen.getByText(/^solum-[0-9a-f]{16}$/).textContent
+    const find = () => screen.getByRole('button', { name: 'Find my chat' }) as HTMLButtonElement
+    const bot = screen.getByLabelText('Bot token (starts with xoxb-)') as HTMLInputElement, app = screen.getByLabelText('App-level token (starts with xapp-)') as HTMLInputElement
+    expect([bot.type, app.type]).toEqual(['password', 'password'])
+    fireEvent.change(bot, { target: { value: ' xoxb-1 ' } })
+    expect(find().disabled).toBe(true)
+    fireEvent.change(app, { target: { value: 'xapp-1 ' } })
+    expect(chats).not.toHaveBeenCalled()
+    await click('Find my chat')
+    expect(screen.getByText(/^Solum does not see the code/)).toBeTruthy()
+    await click('Find my chat')
+    const login = { url: '', password: 'xoxb-1 xapp-1', code }
+    expect(chats).toHaveBeenLastCalledWith('slack', login)
+    expect(within(screen.getByRole('group', { name: 'Connect this chat?' })).getByText('Acme @solum (U1)')).toBeTruthy()
+    // Another app has other chats.
+    fireEvent.change(app, { target: { value: 'xapp-2' } })
+    expect(screen.queryByRole('button', { name: 'Yes, connect' })).toBeNull()
+    fireEvent.change(app, { target: { value: 'xapp-1' } })
+    await click('Find my chat')
+    expect(connect).not.toHaveBeenCalled()
+    await click('Yes, connect')
+    expect(connect).toHaveBeenCalledExactlyOnceWith('slack', login, chat, [])
+  })
+
   it('saves whether Grok Bot comes over the bridge, and shows what solumd says about it', async () => {
     const data = fixture(); data.agentServices = [{ id: 'grok-bot', name: 'Grok Bot', kind: 'mcp-client', description: '', configHint: '', connected: false, enabled: false, provenanceRequired: true }]
     const page = render(h(ConnectionsView, { data, refresh }))
@@ -733,6 +834,8 @@ describe('desktop workflow preservation', () => {
     render(h(OnboardingModal, { data: fixture(), refresh, defaultModel: 'other', close }))
     expect(screen.getByRole('dialog', { name: 'Setup Wizard' })).toBeTruthy()
     expect(await screen.findByText('Claude')).toBeTruthy()
+    expect(screen.getAllByText('Claude')).toHaveLength(1)
+    expect(screen.getByRole('radio',{name:/Claude/}).closest('.setup-provider')).toBeTruthy()
     expect(look).toHaveBeenCalled()
     expect(signIn).not.toHaveBeenCalled()
     expect(screen.queryByText('Not signed in')).toBeNull()
@@ -866,6 +969,35 @@ describe('desktop workflow preservation', () => {
     expect(screen.queryByText('Command unavailable on PATH.')).toBeNull()
   })
 
+  it('keeps first-run Setup isolated until a persisted completion has been verified',async()=>{
+    const fresh=fixture();fresh.settings.general.onboardingCompleted=false
+    vi.spyOn(api,'bootstrap').mockImplementation(async()=>structuredClone(fresh))
+    vi.spyOn(api,'onboarding').mockResolvedValue({connections:{
+      clis:[],ollama:{installed:false,running:false,modelCount:0,note:'Command unavailable on PATH.'},agents:[],inboxOpen:false,signInChecked:false,
+    }})
+    let verifyFails=true
+    const update=vi.spyOn(api,'updateSettings').mockImplementation(async patch=>{
+      if(!verifyFails)fresh.settings=mergeSettings(fresh.settings,patch)
+      return {settings:structuredClone(fresh.settings)}
+    })
+    render(h(App))
+    await screen.findByRole('dialog',{name:'Setup Wizard'})
+    expect(screen.queryByRole('navigation')).toBeNull()
+    fireEvent.keyDown(window,{key:',',code:'Comma',metaKey:true})
+    expect(screen.queryByRole('dialog',{name:'Settings'})).toBeNull()
+    for(let i=0;i<3;i++)fireEvent.click(screen.getByRole('button',{name:'Next'}))
+    fireEvent.click(screen.getByRole('radio',{name:'Don’t share'}))
+    expect(screen.getByRole('button',{name:'Finish setup'}).closest('.setup-footer')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))
+    expect(await screen.findByRole('alert')).toHaveProperty('textContent','Setup completion could not be verified. Try again.')
+    expect(screen.queryByRole('navigation')).toBeNull()
+    verifyFails=false
+    fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))
+    expect(await screen.findByRole('heading',{name:'Home'})).toBeTruthy()
+    expect(screen.queryByRole('dialog',{name:'Setup Wizard'})).toBeNull()
+    expect(update).toHaveBeenCalledTimes(2)
+  })
+
   it('opens Setup on a first run, and not again after it was finished', async () => {
     const fresh = fixture()
     fresh.settings.general.onboardingCompleted = false
@@ -875,7 +1007,13 @@ describe('desktop workflow preservation', () => {
       agents: [], inboxOpen: false, signInChecked: false,
     } })
     const { unmount } = render(h(App))
-    expect(await screen.findByRole('dialog', { name: 'Setup Wizard' })).toBeTruthy()
+    const wizard=await screen.findByRole('dialog', { name: 'Setup Wizard' })
+    expect(wizard.closest('.setup-shell')).toBeTruthy()
+    expect(screen.queryByRole('heading',{name:'Home'})).toBeNull()
+    expect(screen.queryByRole('navigation')).toBeNull()
+    expect(screen.queryByRole('button',{name:'Close'})).toBeNull()
+    expect(screen.getByRole('button',{name:'Back'})).toHaveProperty('disabled',true)
+    expect(screen.getByRole('button',{name:'Next'}).closest('.setup-footer')).toBeTruthy()
     unmount()
     vi.spyOn(api, 'bootstrap').mockResolvedValue(fixture())
     render(h(App))
