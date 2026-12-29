@@ -90,9 +90,11 @@ describe('Settings window integration',()=>{
     fireEvent.click(screen.getByRole('radio',{name:'Dark'}));expect(document.documentElement.dataset.theme).toBe('dark');await saved()
     fireEvent.click(screen.getByRole('button',{name:'Purple'}));await saved()
     select('Interface density','compact');expect(document.documentElement.dataset.density).toBe('compact');await saved()
+    select('Text size','large');expect(document.documentElement.dataset.textSize).toBe('large');await saved()
     fireEvent.click(screen.getByRole('switch',{name:'Reduce motion'}));expect(document.documentElement.dataset.reducedMotion).toBe('true');await saved()
-    expect(stored.appearance).toMatchObject({theme:'dark',accent:'purple',density:'compact',reducedMotion:true})
+    expect(stored.appearance).toMatchObject({theme:'dark',accent:'purple',density:'compact',reducedMotion:true,textSize:'large'})
     expect(localStorage.getItem('solum.density')).toBe('compact')
+    expect(localStorage.getItem('solum.textSize')).toBe('large')
   })
   it('switches English, Korean and Japanese live across settings and navigation',async()=>{
     render(<App/>);await screen.findByRole('heading',{name:'Home'})

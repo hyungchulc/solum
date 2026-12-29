@@ -219,6 +219,7 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings,
           <Row label={t('Accent color')}><div className="accent-picker" role="group" aria-label={t('Accent color')}>
             {accentColors.map(accent => <button type="button" key={accent} className="accent-swatch" data-accent={accent} title={t((accent[0].toUpperCase()+accent.slice(1)) as MessageKey)} aria-label={t((accent[0].toUpperCase()+accent.slice(1)) as MessageKey)} aria-pressed={settings.appearance.accent === accent} onClick={() => change('appearance','accent',accent)}/>)}</div></Row>
           {field('appearance','density','Interface density',options([['compact','Compact'],['comfortable','Comfortable'],['spacious','Spacious']]))}
+          {field('appearance','textSize','Text size',options([['default','Default'],['large','Large'],['larger','Extra large']]))}
         </Group>
         <Group title={t('Layout')} hint={t('Saved for the next workspace launch.')}>
           {field('appearance','sidebarDefaultOpen','Open sidebar by default')}{field('appearance','inspectorDefaultOpen','Open inspector by default')}
@@ -331,9 +332,9 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings,
         document.getElementById(`settings-tab-${settingsTabs[next].id}`)?.focus()
       }}><Icon/><span>{t(title)}</span></button>)}
     </div><p>{t('Changes save automatically.')}</p></aside>
-    <div className="settings-content"><header className="settings-header"><div><h2>{t(current.title)}</h2><p>{t(current.description)}</p></div><div className="flex gap-2">
+    <div className="settings-content"><div className="settings-header"><div><h2>{t(current.title)}</h2><p>{t(current.description)}</p></div><div className="flex gap-2">
       <button type="button" className="icon" aria-label={t('Help: {topic}', { topic: t(current.title) })} title={t('Help: {topic}', { topic: t(current.title) })} aria-haspopup="dialog" onClick={() => help(`settings:${tab}`)}><CircleHelp/></button>
-      <button type="button" className="icon" aria-label={t('Close')} disabled={busy} onClick={close}><X/></button></div></header>
+      <button type="button" className="icon" aria-label={t('Close')} disabled={busy} onClick={close}><X/></button></div></div>
       <div className="settings-pane" role="tabpanel" id={`settings-pane-${tab}`} aria-labelledby={`settings-tab-${tab}`} tabIndex={0} key={tab}>
         <fieldset disabled={busy} className="settings-fields">{pane()}</fieldset>
         {reset && <section className="settings-confirm" role="alertdialog" aria-label={reset==='all' ? t('Reset all settings to defaults?') : t('Reset {section}?',{section:t(settingsTabs.find(item=>item.id===reset)!.title)})}>
