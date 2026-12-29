@@ -1,0 +1,807 @@
+//! Dormant direct-host private transport for capture v2. The signed helper
+//! still has no production source/writer bridge. No IPC command, TCC, actual
+//! native helper launch or production consent issuer is wired. Every failure
+//! invalidates the session and drops only its owned child.
+#![allow(dead_code)]
+use super::native_capture_identity::VerifiedCapturePackage;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    ffi::{CString, OsStr},
+    io::{self, Read, Write},
+    net::Shutdown,
+    os::{
+        fd::{AsRawFd, FromRawFd, OwnedFd},
+        unix::{ffi::OsStrExt, net::UnixStream},
+    },
+    path::Path,
+    ptr,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::{Duration, Instant},
+};
+
+const MAX_LINE: usize = 128 * 1024;
+const FRESHNESS: Duration = Duration::from_secs(15);
+const REQUEST_ID_LIMIT: u64 = 9_007_199_254_740_991;
+
+fn invalid() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, "capture v2 transport rejected")
+}
+fn expired() -> io::Error {
+    io::Error::new(io::ErrorKind::TimedOut, "capture v2 deadline")
+}
+fn check_errno(result: libc::c_int) -> io::Result<()> {
+    if result == 0 {
+        Ok(())
+    } else {
+        Err(io::Error::from_raw_os_error(result))
+    }
+}
+fn hex(value: &[u8]) -> String {
+    value.iter().map(|b| format!("{b:02x}")).collect()
+}
+fn valid_hex(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+fn nonce() -> String {
+    let mut bytes = [0u8; 32];
+    // macOS system CSPRNG, no environment/credential input.
+    unsafe { libc::arc4random_buf(bytes.as_mut_ptr().cast(), bytes.len()) };
+    hex(&bytes)
+}
+fn digest(values: &[&str]) -> String {
+    hex(&Sha256::digest(values.join("\0").as_bytes()))
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Binding {
+    workspace: String,
+    generation: String,
+    policy: String,
+}
+impl Binding {
+    // The future trusted bridge supplies actual canonical policy bytes and
+    // current workspace/generation, never a renderer-supplied digest.
+    fn from_canonical(workspace: &[u8], generation: &[u8], policy: &[u8]) -> Self {
+        fn hash(domain: &[u8], value: &[u8]) -> String {
+            let mut hash = Sha256::new();
+            hash.update(domain);
+            hash.update([0]);
+            hash.update(value);
+            hex(&hash.finalize())
+        }
+        Self {
+            workspace: hash(b"solum-capture-workspace-v2", workspace),
+            generation: hash(b"solum-capture-generation-v2", generation),
+            policy: hash(b"solum-capture-policy-v2", policy),
+        }
+    }
+    fn valid(&self) -> bool {
+        [&self.workspace, &self.generation, &self.policy]
+            .iter()
+            .all(|x| valid_hex(x))
+    }
+}
+/// One-use direct native user note. Cannot be constructed by renderer or wire,
+/// and intentionally has no production constructor until native consent and
+/// current private writer bridge are connected. No saved preference restores it.
+struct Consent {
+    binding: Binding,
+    issued: Instant,
+    revoked: Arc<AtomicBool>,
+}
+impl Consent {
+    fn current(&self) -> bool {
+        self.binding.valid()
+            && self.issued.elapsed() <= FRESHNESS
+            && !self.revoked.load(Ordering::Acquire)
+    }
+}
+
+struct SpawnActions(libc::posix_spawn_file_actions_t);
+impl Drop for SpawnActions {
+    fn drop(&mut self) {
+        unsafe {
+            libc::posix_spawn_file_actions_destroy(&mut self.0);
+        }
+    }
+}
+struct SpawnAttrs(libc::posix_spawnattr_t);
+impl Drop for SpawnAttrs {
+    fn drop(&mut self) {
+        unsafe {
+            libc::posix_spawnattr_destroy(&mut self.0);
+        }
+    }
+}
+struct OwnedChild {
+    pid: libc::pid_t,
+    reaped: bool,
+}
+impl OwnedChild {
+    fn live(&mut self) -> bool {
+        if self.reaped {
+            return false;
+        }
+        loop {
+            match unsafe { libc::waitpid(self.pid, ptr::null_mut(), libc::WNOHANG) } {
+                0 => return true,
+                seen if seen == self.pid => {
+                    self.reaped = true;
+                    return false;
+                }
+                _ if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted => continue,
+                _ => {
+                    self.reaped = true;
+                    return false;
+                } // uncertainty: never signal an unowned PID
+            }
+        }
+    }
+}
+impl Drop for OwnedChild {
+    fn drop(&mut self) {
+        if !self.live() {
+            return;
+        }
+        // Exact unreaped direct child only. Never process groups, PID lookup,
+        // shell or a caller-provided signal target.
+        unsafe {
+            libc::kill(self.pid, libc::SIGKILL);
+        }
+        let deadline = Instant::now() + Duration::from_millis(500);
+        while self.live() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        if !self.reaped {
+            // Ownership moves to a no-signal waiter if the kernel has not
+            // reaped within the bounded drop interval.
+            let pid = self.pid;
+            self.reaped = true;
+            std::thread::spawn(move || loop {
+                let result = unsafe { libc::waitpid(pid, ptr::null_mut(), 0) };
+                if result == pid || io::Error::last_os_error().kind() != io::ErrorKind::Interrupted
+                {
+                    break;
+                }
+            });
+        }
+    }
+}
+struct OwnedSocket {
+    stream: UnixStream,
+    child: OwnedChild,
+    resumed: bool,
+}
+impl OwnedSocket {
+    fn resume(&mut self) -> io::Result<()> {
+        if self.resumed || !self.child.live() {
+            return Err(invalid());
+        }
+        if unsafe { libc::kill(self.child.pid, libc::SIGCONT) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        self.resumed = true;
+        if !self.child.live() {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+}
+impl Drop for OwnedSocket {
+    fn drop(&mut self) {
+        let _ = self.stream.shutdown(Shutdown::Both);
+    }
+}
+
+/// Fixed AF_UNIX pair; no listener, name, reconnection or inherited env.
+/// Internal seam: production caller uses only canonical signed package helper
+/// and literal v2 flag; tests use the test binary's isolated fixture entry.
+fn spawn_owned(path: &Path, args: &[&OsStr], env: &[&OsStr]) -> io::Result<OwnedSocket> {
+    let (parent, child) = UnixStream::pair()?;
+    // Duplicate above stdio + protocol fd even when parent/child occupied fd3.
+    let duplicate = unsafe { libc::fcntl(child.as_raw_fd(), libc::F_DUPFD_CLOEXEC, 4) };
+    if duplicate < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let duplicate = unsafe { OwnedFd::from_raw_fd(duplicate) };
+    // No SIGPIPE to the native host if the peer exits.
+    let on: libc::c_int = 1;
+    if unsafe {
+        libc::setsockopt(
+            parent.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_NOSIGPIPE,
+            (&on as *const libc::c_int).cast(),
+            std::mem::size_of_val(&on) as libc::socklen_t,
+        )
+    } != 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    let path = CString::new(path.as_os_str().as_bytes()).map_err(|_| invalid())?;
+    let argv: Vec<CString> = std::iter::once(Ok(path.clone()))
+        .chain(args.iter().map(|a| CString::new(a.as_bytes())))
+        .collect::<Result<_, _>>()
+        .map_err(|_| invalid())?;
+    let envp: Vec<CString> = env
+        .iter()
+        .map(|a| CString::new(a.as_bytes()))
+        .collect::<Result<_, _>>()
+        .map_err(|_| invalid())?;
+    let argv: Vec<_> = argv
+        .iter()
+        .map(|x| x.as_ptr().cast_mut())
+        .chain(std::iter::once(ptr::null_mut()))
+        .collect();
+    let envp: Vec<_> = envp
+        .iter()
+        .map(|x| x.as_ptr().cast_mut())
+        .chain(std::iter::once(ptr::null_mut()))
+        .collect();
+    unsafe {
+        let mut actions = ptr::null_mut();
+        check_errno(libc::posix_spawn_file_actions_init(&mut actions))?;
+        let mut actions = SpawnActions(actions);
+        let null = b"/dev/null\0";
+        for fd in 0..3 {
+            check_errno(libc::posix_spawn_file_actions_addopen(
+                &mut actions.0,
+                fd,
+                null.as_ptr().cast(),
+                libc::O_RDWR,
+                0,
+            ))?;
+        }
+        check_errno(libc::posix_spawn_file_actions_adddup2(
+            &mut actions.0,
+            duplicate.as_raw_fd(),
+            3,
+        ))?;
+        let mut attr = ptr::null_mut();
+        check_errno(libc::posix_spawnattr_init(&mut attr))?;
+        let mut attr = SpawnAttrs(attr);
+        check_errno(libc::posix_spawnattr_setflags(
+            &mut attr.0,
+            (libc::POSIX_SPAWN_CLOEXEC_DEFAULT | libc::POSIX_SPAWN_START_SUSPENDED)
+                as libc::c_short,
+        ))?;
+        let mut pid = 0;
+        check_errno(libc::posix_spawn(
+            &mut pid,
+            path.as_ptr(),
+            &actions.0,
+            &attr.0,
+            argv.as_ptr(),
+            envp.as_ptr(),
+        ))?;
+        if pid <= 0 {
+            return Err(invalid());
+        }
+        drop(child);
+        Ok(OwnedSocket {
+            stream: parent,
+            child: OwnedChild { pid, reaped: false },
+            resumed: false,
+        })
+    }
+}
+
+fn remaining(deadline: Instant) -> io::Result<Duration> {
+    deadline
+        .checked_duration_since(Instant::now())
+        .filter(|d| !d.is_zero())
+        .ok_or_else(expired)
+}
+fn write_frame<T: Serialize>(
+    stream: &mut UnixStream,
+    deadline: Instant,
+    frame: &T,
+) -> io::Result<()> {
+    let mut bytes = serde_json::to_vec(frame).map_err(|_| invalid())?;
+    if bytes.len() > MAX_LINE || bytes.iter().any(|b| !(32..=126).contains(b) || *b == b'\\') {
+        return Err(invalid());
+    }
+    bytes.push(b'\n');
+    let mut offset = 0;
+    while offset < bytes.len() {
+        stream.set_write_timeout(Some(remaining(deadline)?))?;
+        let n = stream.write(&bytes[offset..])?;
+        if n == 0 {
+            return Err(invalid());
+        }
+        offset += n;
+    }
+    Ok(())
+}
+fn read_frame<T: for<'de> Deserialize<'de>>(
+    stream: &mut UnixStream,
+    deadline: Instant,
+    mut current: impl FnMut() -> bool,
+) -> io::Result<T> {
+    let mut bytes = Vec::new();
+    // A byte at a time cannot read past a frame into another identity phase.
+    // The only current replies are bounded small fingerprint/control frames.
+    loop {
+        if !current() {
+            return Err(invalid());
+        }
+        stream.set_read_timeout(Some(remaining(deadline)?.min(Duration::from_millis(50))))?;
+        let mut b = [0u8; 1];
+        match stream.read(&mut b) {
+            Ok(1) => (),
+            Ok(_) => return Err(invalid()),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::Interrupted
+                        | io::ErrorKind::WouldBlock
+                        | io::ErrorKind::TimedOut
+                ) =>
+            {
+                continue
+            }
+            Err(e) => return Err(e),
+        }
+        if b[0] == b'\n' {
+            break;
+        }
+        if !(32..=126).contains(&b[0]) || b[0] == b'\\' || bytes.len() == MAX_LINE {
+            return Err(invalid());
+        }
+        bytes.push(b[0]);
+    }
+    serde_json::from_slice(&bytes).map_err(|_| invalid())
+}
+#[derive(Deserialize)]
+#[serde(tag = "type", deny_unknown_fields)]
+enum Hello {
+    #[serde(rename = "hello", rename_all = "camelCase")]
+    Hello { version: u8, helper_nonce: String },
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Admit<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    version: u8,
+    helper_nonce: &'a str,
+    host_nonce: &'a str,
+    workspace: &'a str,
+    generation: &'a str,
+    policy: &'a str,
+    explicit_consent: bool,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Admitted {
+    #[serde(rename = "type")]
+    kind: String,
+    version: u8,
+    session: String,
+    workspace: String,
+    generation: String,
+    policy: String,
+}
+#[derive(Serialize)]
+struct StatusRequest<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    version: u8,
+    session: &'a str,
+    workspace: &'a str,
+    generation: &'a str,
+    policy: &'a str,
+    id: u64,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StatusResponse {
+    #[serde(rename = "type")]
+    kind: String,
+    version: u8,
+    id: u64,
+    available: bool,
+}
+/// Owning session; not an acquisition authority. Production is dormant and
+/// status can only say unavailable. No prepare, capture, grant or sample path.
+struct DormantSession<V> {
+    socket: OwnedSocket,
+    consent: Consent,
+    session: String,
+    id: u64,
+    verified: V,
+}
+impl<V: FnMut(u32, &Binding) -> bool> DormantSession<V> {
+    fn check(
+        socket: &mut OwnedSocket,
+        consent: &Consent,
+        verified: &mut impl FnMut(u32, &Binding) -> bool,
+    ) -> io::Result<()> {
+        if !consent.current()
+            || !socket.child.live()
+            || !verified(socket.child.pid as u32, &consent.binding)
+            || !socket.child.live()
+            || !consent.current()
+        {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+    fn admit(mut socket: OwnedSocket, consent: Consent, mut verified: V) -> io::Result<Self> {
+        let deadline = consent.issued + FRESHNESS;
+        Self::check(&mut socket, &consent, &mut verified)?;
+        let Hello::Hello {
+            version,
+            helper_nonce,
+        } = read_frame(&mut socket.stream, deadline, || consent.current())?;
+        if version != 2 || !valid_hex(&helper_nonce) {
+            return Err(invalid());
+        }
+        let host_nonce = nonce();
+        if host_nonce == helper_nonce {
+            return Err(invalid());
+        }
+        let b = &consent.binding;
+        let session = digest(&[
+            "solum-capture-session-v2",
+            &helper_nonce,
+            &host_nonce,
+            &b.workspace,
+            &b.generation,
+            &b.policy,
+        ]);
+        Self::check(&mut socket, &consent, &mut verified)?;
+        let b = &consent.binding;
+        write_frame(
+            &mut socket.stream,
+            deadline,
+            &Admit {
+                kind: "admit",
+                version: 2,
+                helper_nonce: &helper_nonce,
+                host_nonce: &host_nonce,
+                workspace: &b.workspace,
+                generation: &b.generation,
+                policy: &b.policy,
+                explicit_consent: true,
+            },
+        )?;
+        let response: Admitted = read_frame(&mut socket.stream, deadline, || consent.current())?;
+        if response.kind != "admitted"
+            || response.version != 2
+            || response.session != session
+            || response.workspace != b.workspace
+            || response.generation != b.generation
+            || response.policy != b.policy
+        {
+            return Err(invalid());
+        }
+        Self::check(&mut socket, &consent, &mut verified)?;
+        Ok(Self {
+            socket,
+            consent,
+            session,
+            id: 0,
+            verified,
+        })
+    }
+    /// Consumes the dormant session; no retry, no successful availability,
+    /// no operation may be sent after an invalid identity or reply.
+    fn unavailable(mut self) -> io::Result<()> {
+        Self::check(&mut self.socket, &self.consent, &mut self.verified)?;
+        let id = self
+            .id
+            .checked_add(1)
+            .filter(|id| *id <= REQUEST_ID_LIMIT)
+            .ok_or_else(invalid)?;
+        let b = &self.consent.binding;
+        let deadline = self.consent.issued + FRESHNESS;
+        write_frame(
+            &mut self.socket.stream,
+            deadline,
+            &StatusRequest {
+                kind: "status",
+                version: 2,
+                session: &self.session,
+                workspace: &b.workspace,
+                generation: &b.generation,
+                policy: &b.policy,
+                id,
+            },
+        )?;
+        let response: StatusResponse =
+            read_frame(&mut self.socket.stream, deadline, || self.consent.current())?;
+        if response.kind != "status"
+            || response.version != 2
+            || response.id != id
+            || response.available
+        {
+            return Err(invalid());
+        }
+        Self::check(&mut self.socket, &self.consent, &mut self.verified)?;
+        Ok(())
+    }
+}
+/// Intentionally unreachable in production until trusted native consent issuer
+/// and authenticated writer bridge exist. No renderer route may construct a
+/// Consent or supply arbitrary path/identity/daemon generation. The bridge's
+/// callback must independently bind the same current native-owned daemon.
+fn launch_dormant<'a>(
+    package: &'a VerifiedCapturePackage,
+    consent: Consent,
+    mut bridge_current: impl FnMut(&Binding) -> bool + 'a,
+) -> io::Result<DormantSession<impl FnMut(u32, &Binding) -> bool + 'a>> {
+    if !consent.current() || !bridge_current(&consent.binding) || !package.unchanged() {
+        return Err(invalid());
+    }
+    let mut child = spawn_owned(package.helper(), &[OsStr::new("--owned-capture-v2")], &[])?;
+    // Suspended before user code runs; a replaced path cannot execute until
+    // exact live helper signing identity, unchanged package and bridge agree.
+    if !child.child.live()
+        || !package.child_verified(child.child.pid as u32)
+        || !child.child.live()
+        || !bridge_current(&consent.binding)
+        || !consent.current()
+    {
+        return Err(invalid());
+    }
+    child.resume()?;
+    DormantSession::admit(child, consent, move |pid, binding| {
+        bridge_current(binding) && package.child_verified(pid)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{json, Value};
+    const MARKER: &str = "SOLUM_SYNTHETIC_CAPTURE_CHILD";
+    fn binding() -> Binding {
+        Binding::from_canonical(
+            b"fixture workspace",
+            b"owned generation",
+            b"canonical policy",
+        )
+    }
+    fn consent() -> Consent {
+        Consent {
+            binding: binding(),
+            issued: Instant::now(),
+            revoked: Arc::new(AtomicBool::new(false)),
+        }
+    }
+    fn fixture_suspended(mode: &str) -> OwnedSocket {
+        // Own exact test binary only; no actual packaged helper/permission.
+        let path = std::env::current_exe().unwrap();
+        let env = format!("{MARKER}={mode}");
+        spawn_owned(
+            &path,
+            &[
+                OsStr::new("--exact"),
+                OsStr::new("native_capture_transport::tests::synthetic_child"),
+                OsStr::new("--test-threads=1"),
+            ],
+            &[OsStr::new(&env)],
+        )
+        .unwrap()
+    }
+    fn fixture(mode: &str) -> OwnedSocket {
+        let mut child = fixture_suspended(mode);
+        child.resume().unwrap();
+        child
+    }
+    #[test]
+    fn synthetic_child() {
+        let Ok(mode) = std::env::var(MARKER) else {
+            return;
+        };
+        // Inherited fd3 is the only private protocol stream.
+        let mut stream = unsafe { UnixStream::from_raw_fd(3) };
+        if let Some(fd) = mode
+            .strip_prefix("closed-fd-")
+            .and_then(|s| s.parse::<libc::c_int>().ok())
+        {
+            assert_eq!(unsafe { libc::fcntl(fd, libc::F_GETFD) }, -1);
+            assert_eq!(io::Error::last_os_error().raw_os_error(), Some(libc::EBADF));
+        }
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let helper_nonce = "ab".repeat(32);
+        if mode == "duplicate" {
+            stream.write_all(format!("{{\"type\":\"hello\",\"version\":2,\"version\":2,\"helperNonce\":\"{helper_nonce}\"}}\n").as_bytes()).unwrap();
+            return;
+        }
+        if mode == "unknown" {
+            write_frame(
+                &mut stream,
+                deadline,
+                &json!({"type":"hello","version":2,"helperNonce":helper_nonce,"extra":true}),
+            )
+            .unwrap();
+            return;
+        }
+        if mode == "stall" {
+            std::thread::sleep(Duration::from_secs(3));
+            return;
+        }
+        write_frame(
+            &mut stream,
+            deadline,
+            &json!({"type":"hello","version":2,"helperNonce":helper_nonce}),
+        )
+        .unwrap();
+        let Ok(admit): io::Result<Value> = read_frame(&mut stream, deadline, || true) else {
+            return;
+        };
+        assert_eq!(admit["type"], "admit");
+        assert_eq!(admit["version"], 2);
+        assert_eq!(admit["explicitConsent"], true);
+        assert_eq!(admit["helperNonce"], helper_nonce);
+        let host = admit["hostNonce"].as_str().unwrap();
+        let b = binding();
+        assert!(valid_hex(host) && host != helper_nonce);
+        assert_eq!(admit["workspace"], b.workspace);
+        assert_eq!(admit["generation"], b.generation);
+        assert_eq!(admit["policy"], b.policy);
+        let session = digest(&[
+            "solum-capture-session-v2",
+            &helper_nonce,
+            host,
+            &b.workspace,
+            &b.generation,
+            &b.policy,
+        ]);
+        let mut response = json!({"type":"admitted","version":2,"session":session,"workspace":b.workspace,"generation":b.generation,"policy":b.policy});
+        if mode == "wrong-receipt" {
+            response["session"] = json!("00".repeat(32));
+        }
+        if mode == "wrong-generation" {
+            response["generation"] = json!("00".repeat(32));
+        }
+        write_frame(&mut stream, deadline, &response).unwrap();
+        let Ok(status): io::Result<Value> = read_frame(&mut stream, deadline, || true) else {
+            return;
+        };
+        assert_eq!(status["type"], "status");
+        assert_eq!(status["id"], 1);
+        assert_eq!(status["session"], session);
+        assert_eq!(status["workspace"], b.workspace);
+        assert_eq!(status["generation"], b.generation);
+        assert_eq!(status["policy"], b.policy);
+        write_frame(
+            &mut stream,
+            deadline,
+            &json!({"type":"status","version":2,"id":1,"available":mode=="false-available"}),
+        )
+        .unwrap();
+        // Retain child until host completes its final identity check, then EOF.
+        let _ = read_frame::<Value>(&mut stream, deadline, || true);
+    }
+    #[test]
+    fn suspended_child_cannot_speak_and_unrelated_inherited_fd_is_closed() {
+        let (fixture_fd, _peer) = UnixStream::pair().unwrap();
+        // Test-owned non-CLOEXEC fd; the spawn policy must close it anyway.
+        let fd = unsafe { libc::fcntl(fixture_fd.as_raw_fd(), libc::F_DUPFD, 100) };
+        assert!(fd >= 100);
+        let _unrelated = unsafe { OwnedFd::from_raw_fd(fd) };
+        let mut child = fixture_suspended(&format!("closed-fd-{fd}"));
+        child
+            .stream
+            .set_read_timeout(Some(Duration::from_millis(50)))
+            .unwrap();
+        let mut one = [0u8; 1];
+        assert!(matches!(
+            child.stream.read(&mut one).unwrap_err().kind(),
+            io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+        ));
+        child.resume().unwrap();
+        assert!(child.resume().is_err());
+        let session = DormantSession::admit(child, consent(), |_, _| true).unwrap();
+        assert!(session.unavailable().is_ok());
+    }
+    #[test]
+    fn actual_owned_fd3_child_admits_and_only_reports_dormant() {
+        let child = fixture("ok");
+        let pid = child.child.pid as u32;
+        let session =
+            DormantSession::admit(child, consent(), move |p, b| p == pid && *b == binding())
+                .unwrap();
+        assert!(session.unavailable().is_ok());
+    }
+    #[test]
+    fn rejects_wrong_reply_unknown_duplicate_and_false_availability() {
+        for mode in ["duplicate", "unknown", "wrong-receipt", "wrong-generation"] {
+            assert!(
+                DormantSession::admit(fixture(mode), consent(), |_, _| true).is_err(),
+                "{mode}"
+            );
+        }
+        let session =
+            DormantSession::admit(fixture("false-available"), consent(), |_, _| true).unwrap();
+        assert!(session.unavailable().is_err());
+    }
+    #[test]
+    fn exact_live_authority_rechecked_and_revoked_while_waiting() {
+        let c = consent();
+        let revoked = c.revoked.clone();
+        let session = DormantSession::admit(fixture("ok"), c, |_, _| true).unwrap();
+        revoked.store(true, Ordering::Release);
+        assert!(session.unavailable().is_err());
+        let c = consent();
+        let r = c.revoked.clone();
+        let thread = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            r.store(true, Ordering::Release);
+        });
+        let start = Instant::now();
+        assert!(DormantSession::admit(fixture("stall"), c, |_, _| true).is_err());
+        thread.join().unwrap();
+        assert!(start.elapsed() < Duration::from_secs(2));
+        let c = Consent {
+            issued: Instant::now() - FRESHNESS,
+            ..consent()
+        };
+        assert!(DormantSession::admit(fixture("stall"), c, |_, _| panic!(
+            "expired note never verifies"
+        ))
+        .is_err());
+        let mut count = 0;
+        assert!(DormantSession::admit(fixture("ok"), consent(), |_, _| {
+            count += 1;
+            count == 1
+        })
+        .is_err());
+    }
+    #[test]
+    fn known_cross_language_receipt_and_fresh_challenge() {
+        let result = digest(&[
+            "solum-capture-session-v2",
+            &"ab".repeat(32),
+            &"cd".repeat(32),
+            &"01".repeat(32),
+            &"02".repeat(32),
+            &"03".repeat(32),
+        ]);
+        assert_eq!(
+            result,
+            "516b714c47652ff7d103f3eafc79aa89a4cb8870f7b4417864a10084caff2f30"
+        );
+        let a = nonce();
+        let b = nonce();
+        assert!(valid_hex(&a) && valid_hex(&b));
+        assert_ne!(a, b);
+        let token = "ab".repeat(32);
+        for frame in [
+            format!("{{\"type\":\"hello\",\"version\":2,\"version\":2,\"helperNonce\":\"{token}\"}}"),
+            format!("{{\"type\":\"hello\",\"version\":2,\"helperNonce\":\"{token}\",\"extra\":true}}"),
+            format!("{{\"type\":\"hello\",\"type\":\"hello\",\"version\":2,\"helperNonce\":\"{token}\"}}"),
+        ] { assert!(serde_json::from_str::<Hello>(&frame).is_err()); }
+    }
+    #[test]
+    fn strict_wire_rejects_escapes_cr_overlong_before_decode() {
+        for bytes in [
+            b"{\"type\":\"hello\\u0022\"}\n".to_vec(),
+            b"{}\r\n".to_vec(),
+            vec![b'a'; MAX_LINE + 1],
+        ] {
+            let (mut reader, mut writer) = UnixStream::pair().unwrap();
+            let worker = std::thread::spawn(move || {
+                let _ = writer.write_all(&bytes);
+            });
+            assert!(read_frame::<Value>(
+                &mut reader,
+                Instant::now() + Duration::from_secs(2),
+                || true
+            )
+            .is_err());
+            drop(reader);
+            worker.join().unwrap();
+        }
+    }
+}

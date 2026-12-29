@@ -284,14 +284,14 @@ fn verify_current(team: &str, profile: Profile) -> bool {
         SecCodeCheckValidity(code.0, NO_NETWORK, req.0) == 0
     }
 }
-fn verify_guest(pid: u32, team: &str, profile: Profile) -> bool {
+fn verify_guest(pid: u32, id: &str, team: &str, profile: Profile) -> bool {
     let Ok(pid) = i32::try_from(pid) else {
         return false;
     };
     if pid <= 0 {
         return false;
     }
-    let Some(req) = create_requirement(RUNTIME_ID, team, profile) else {
+    let Some(req) = create_requirement(id, team, profile) else {
         return false;
     };
     unsafe {
@@ -324,6 +324,61 @@ fn verify_guest(pid: u32, team: &str, profile: Profile) -> bool {
     }
 }
 
+/// Native-only, non-serializable identity binding. Not a user grant. The
+/// transport requires it together with a fresh native consent and writer bridge.
+pub(super) struct VerifiedCapturePackage {
+    package: Candidate,
+    profile: Profile,
+    team: &'static str,
+}
+impl VerifiedCapturePackage {
+    pub(super) fn helper(&self) -> &Path {
+        &self.package.helper
+    }
+    pub(super) fn unchanged(&self) -> bool {
+        self.package.unchanged()
+            && verify_current(self.team, self.profile)
+            && static_verify(&self.package.app, true, HOST_ID, self.team, self.profile)
+            && static_verify(
+                &self.package.helper,
+                false,
+                HELPER_ID,
+                self.team,
+                self.profile,
+            )
+            && self.package.unchanged()
+    }
+    pub(super) fn child_verified(&self, pid: u32) -> bool {
+        self.unchanged()
+            && verify_guest(pid, HELPER_ID, self.team, self.profile)
+            && self.package.unchanged()
+    }
+}
+/// Must be called with the live native-owned daemon generation (not a
+/// renderer-supplied PID). No caller is wired to capture launch yet.
+#[allow(dead_code)] // Dormant until native consent and the private writer bridge exist.
+pub(super) fn verified_capture_package(
+    resources: &Path,
+    daemon_pid: u32,
+) -> Option<VerifiedCapturePackage> {
+    let (profile, team) = profile(PINNED_TEAM, LOCAL_TEAM).ok()?;
+    let executable = std::env::current_exe().ok()?;
+    let package = candidate(resources, &executable).ok()?;
+    let verified = VerifiedCapturePackage {
+        package,
+        profile,
+        team,
+    };
+    if !verified.unchanged()
+        || !static_verify(&verified.package.node, false, RUNTIME_ID, team, profile)
+        || !verify_guest(daemon_pid, RUNTIME_ID, team, profile)
+        || !verified.package.unchanged()
+    {
+        return None;
+    }
+    Some(verified)
+}
+
 /// Only owned-child caller, never renderer-controlled paths/PID/team.
 /// Static bundle verification seals the daemon JS resources as well as
 /// the nested runtime/helper. Check canonical file identities again.
@@ -348,7 +403,7 @@ pub fn inspect_owned_package(resources: &Path, pid: u32) -> CaptureHostIdentity 
     {
         return State::SignatureRejected;
     }
-    if !verify_guest(pid, team, profile) || !package.unchanged() {
+    if !verify_guest(pid, RUNTIME_ID, team, profile) || !package.unchanged() {
         return State::ChildIdentityRejected;
     }
     // A future native-only grant must repeat these checks at every admission

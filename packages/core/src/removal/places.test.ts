@@ -456,8 +456,22 @@ describe("what this list goes by", () => {
       "fs,", "fs::{MetadataExt, PermissionsExt}", "fs::symlink_metadata", "fs::symlink_metadata",
       "fs::create_dir", "fs::remove_dir_all", "fs::create_dir_all", "fs::write", "fs::set_permissions", "fs::Permissions", "fs::remove_file", "fs::symlink",
     ]]]);
-    // The native shell plugs in only notifications. It starts the bundled daemon, and no other program (managed_daemon.rs).
+    // The native shell only plugs in notifications. The capture v2 code is dormant; its fixed nested helper spawn is audited separately below.
     expect([...shell.matchAll(/\.plugin\((\w+)/g)].map((found) => found[1])).toEqual(["tauri_plugin_notification"]);
+    // Capture v2 has one dormant native-only fixed nested child spawn, not an IPC command or a persistent service.
+    // Explicitly audit the exact libc launch/signal/wait references rather than permit arbitrary native process execution.
+    const ownedProcess = /\blibc::(?:posix_spawn\w*|kill|waitpid)\b/g;
+    expect(native.flatMap((path) => {
+      const refs = [...readFileSync(path, "utf8").matchAll(ownedProcess)].map(([name]) => name);
+      return refs.length ? [[basename(path), refs]] : [];
+    })).toEqual([["native_capture_transport.rs", [
+      "libc::posix_spawn_file_actions_t", "libc::posix_spawn_file_actions_destroy",
+      "libc::posix_spawnattr_t", "libc::posix_spawnattr_destroy",
+      "libc::waitpid", "libc::kill", "libc::waitpid", "libc::kill",
+      "libc::posix_spawn_file_actions_init", "libc::posix_spawn_file_actions_addopen",
+      "libc::posix_spawn_file_actions_adddup2", "libc::posix_spawnattr_init",
+      "libc::posix_spawnattr_setflags", "libc::posix_spawn",
+    ]]]);
     // Timeline compares the current PID to an already-running application's PID only, for safe focus restoration.
     // Permit exactly both read-only std::process::id() expressions in that file, not any other process API or Command::new.
     const selfPid = /\bstd::process::id\(\)/g;
