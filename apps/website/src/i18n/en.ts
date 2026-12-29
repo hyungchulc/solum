@@ -25,6 +25,7 @@ export const en = {
     "waitlist": "Join waitlist",
     "skip": "Skip to content",
     "theme": "Switch appearance",
+    "menu": "Open menu",
     "home": "Solum home"
   },
   "hero": {
@@ -363,7 +364,7 @@ export const en = {
         "p": [
           "When you join the waitlist, we store your email address, selected platforms, signup time, page language, and basic referrer and country metadata so we know which platforms to prioritize and can notify you at launch.",
           "When you send a company inquiry, we store your company, name, work email, team size, and message so we can reply.",
-          "We use Cloudflare Turnstile to block spam and a short-lived hashed IP rate limit. Fonts are self-hosted on this site, with no third-party analytics or tracking scripts. While headline versions are compared, a first-party cookie remembers only which version you saw (for example hero.a), and views and waitlist sign-ups are counted per version as totals that identify no one.",
+          "We use Cloudflare Turnstile to block spam and a short-lived hashed IP rate limit. Fonts are self-hosted on this site, with no third-party analytics or tracking scripts. While headline versions are compared, a first-party cookie remembers only which version you saw (A or B), and views and waitlist sign-ups are counted per version as totals that identify no one.",
           "To inspect or delete anything you submitted, contact the owner on GitHub."
         ]
       }
@@ -396,6 +397,7 @@ export const en = {
       ]
     ],
     "contact": "For a company license, use the team inquiry form on the home page or contact the owner on GitHub.",
+    "textLink": "Read the full license",
     "formLink": "Team inquiry form"
   },
   "notFound": {

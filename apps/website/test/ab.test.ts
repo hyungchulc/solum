@@ -62,7 +62,7 @@ describe("query override", () => {
   it("defines variant B copy in Korean and English", () => {
     const b = HERO_EXPERIMENT.variants.find((v) => v.id === "b")!;
     expect(b.copy.ko["hero.titleA"]).toBe("또 소개하지 마세요.");
-    expect(b.copy.ko["hero.titleB"]).toBe("거긴 이미 당신이에요.");
+    expect(b.copy.ko["hero.titleB"]).toBe("이미 당신을 알아요.");
     expect(b.copy.en["hero.titleA"]).toBe("Don't introduce yourself.");
     expect(slotHtml("<b>&")).toBe('<span class="lead-line">&lt;b&gt;&amp;</span>');
   });

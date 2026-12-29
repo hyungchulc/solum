@@ -37,7 +37,10 @@ const jsonLd = [
           <div>{s.p.map((p) => <p>{p}</p>)}</div>
         </section>
       ))}
-      <p style="margin-top:40px"><a href={OWNER_GITHUB} rel="noopener">{t.footer.github}</a></p>
+      <div class="doc-section doc-contact">
+        <span></span>
+        <p><a href={OWNER_GITHUB} rel="noopener">{t.footer.github}</a></p>
+      </div>
     </article>
   ) : (
     <article class="doc wrap">
@@ -54,11 +57,17 @@ const jsonLd = [
           {t.license.rows.map(([k, v]) => <div><dt>{k}</dt><dd>{v}</dd></div>)}
         </dl>
       </section>
-      <p style="margin-top:40px; max-width:40em; color: var(--label-secondary)">{t.license.contact}</p>
-      <p style="display:flex; gap:24px; flex-wrap:wrap">
-        <a class="arrow-link" href={`${localePath(locale)}#companies`}>{t.license.formLink}<span aria-hidden="true">→</span></a>
-        <a href={OWNER_GITHUB} rel="noopener">{t.footer.github}</a>
-      </p>
+      <div class="doc-section doc-contact">
+        <span></span>
+        <div>
+          <p class="doc-contact-text">{t.license.contact}</p>
+          <p class="doc-contact-links">
+            <a class="arrow-link" href="/license.txt">{t.license.textLink}<span aria-hidden="true">→</span></a>
+            <a class="arrow-link" href={`${localePath(locale)}#companies`}>{t.license.formLink}<span aria-hidden="true">→</span></a>
+            <a href={OWNER_GITHUB} rel="noopener">{t.footer.github}</a>
+          </p>
+        </div>
+      </div>
     </article>
   )}
 </Base>

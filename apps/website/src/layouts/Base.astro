@@ -76,6 +76,18 @@ const otherHref = localePath(t.otherLang as Locale, path);
             <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg>
           </button>
           <a class="btn btn-small" href={`${home}#waitlist`} data-nf-nav="waitlist">{t.nav.waitlist}</a>
+          <details class="nav-menu">
+            <summary class="icon-btn" aria-label={t.nav.menu} data-nf-menu>
+              <svg class="menu-open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+              <svg class="menu-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+            </summary>
+            <div class="nav-menu-panel">
+              <a href={`${home}#day`} data-nf-nav="day" data-nf-href="day">{t.nav.day}</a>
+              <a href={`${home}#forest`} data-nf-nav="forest" data-nf-href="forest">{t.nav.forest}</a>
+              <a href={localePath(locale, "/privacy/")} data-nf-nav="privacy" data-nf-href="privacy">{t.nav.privacy}</a>
+              <a href={`${home}#companies`} data-nf-nav="companies" data-nf-href="companies">{t.nav.companies}</a>
+            </div>
+          </details>
         </nav>
       </div>
     </header>

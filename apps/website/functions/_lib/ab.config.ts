@@ -49,7 +49,7 @@ export const HERO_EXPERIMENT: AbExperiment = {
         },
         ko: {
           "hero.titleA": "또 소개하지 마세요.",
-          "hero.titleB": "거긴 이미 당신이에요.",
+          "hero.titleB": "이미 당신을 알아요.",
         },
       },
     },

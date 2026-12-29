@@ -18,7 +18,7 @@ const c = t.hero.compare;
   </div>
   <div class="versus-col versus-after">
     <p class="versus-tag">{c.afterTag}</p>
-    <p class="versus-big">{c.afterBig}</p>
+    <p class="versus-big">{c.afterBig.split("\n").map((line, i) => (<Fragment>{i > 0 && <br />}<span class="versus-big-line">{line}</span></Fragment>))}</p>
     <p class="versus-note">{c.afterNote}</p>
   </div>
 </figure>

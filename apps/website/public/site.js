@@ -184,6 +184,14 @@
     });
   });
 
+  // Mobile section menu closes after a choice, on Escape, or on an outside tap.
+  var menu = document.querySelector("details.nav-menu");
+  if (menu) {
+    menu.addEventListener("click", function (ev) { if (ev.target.closest && ev.target.closest("a")) menu.open = false; });
+    document.addEventListener("keydown", function (ev) { if (ev.key === "Escape" && menu.open) { menu.open = false; menu.querySelector("summary").focus(); } });
+    document.addEventListener("click", function (ev) { if (menu.open && !menu.contains(ev.target)) menu.open = false; });
+  }
+
   // The static 404 page is English. Under /ko/, switch it to Korean.
   var nf = document.getElementById("nf-ko-data");
   if (nf && /^\/ko(\/|$)/.test(location.pathname)) {
@@ -202,6 +210,15 @@
       var v = { tagline: d.tagline, privacy: d.fprivacy, license: d.license, github: d.github }[k];
       if (v) a.textContent = v;
     });
+    // Links were rendered for English. Point them at the Korean pages.
+    var koHref = { day: "/ko/#day", forest: "/ko/#forest", privacy: "/ko/privacy/", companies: "/ko/#companies", waitlist: "/ko/#waitlist" };
+    each("[data-nf-nav]", function (a) { var h = koHref[a.getAttribute("data-nf-nav")]; if (h) a.setAttribute("href", h); });
+    each("[data-nf-foot]", function (a) {
+      var k = a.getAttribute("data-nf-foot");
+      if (k === "privacy") a.setAttribute("href", "/ko/privacy/");
+      if (k === "license") a.setAttribute("href", "/ko/license/");
+    });
+    each("[data-nf-menu]", function (b) { if (d.menu) b.setAttribute("aria-label", d.menu); });
     each("[data-nf-lang]", function (a) {
       a.textContent = d.switchLabel; a.setAttribute("href", "/"); a.setAttribute("hreflang", "en"); a.setAttribute("lang", "en");
       a.setAttribute("aria-label", d.switchLabel + ", " + d.switchName); a.setAttribute("data-set-lang", "en");
