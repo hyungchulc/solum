@@ -34,6 +34,7 @@ Some things are changed on purpose:
 - **Messengers are off.** The backup would otherwise answer everything that arrived since it was made. Turning one on starts at the newest message. On another computer, connect it again, because its password is not in the backup.
 - **Memory plugins** start only when this workspace already had the same plugin from the same folder. A plugin is a program, and a backup from someone else must not start one.
 - **Memory folders elsewhere** are connected only when this workspace already had the same folder connected.
+- **Chats go to no Memory Forest** until you set that up again under Memory.
 - **Jobs** are on only when they were on in this workspace too.
 - **The folder for backups** stays the one that is set now.
 

@@ -82,7 +82,7 @@ beforeEach(async () => {
 
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-const connect = (reader?: string) => hub.connectExisting("memory-forest", forest, { run, reader });
+const connect = (reader?: string) => hub.connectExisting("memory-forest", forest, { run, reader: () => reader });
 
 describe("connecting an Agent Memory Forest", () => {
   it("finds its pages and writes nothing into it", async () => {

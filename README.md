@@ -62,6 +62,7 @@ Command palette, in Korean and English:
   - **LLM Wiki**: an interlinked Markdown wiki (`index.md`, `entities/`, `topics/`, `log.md`).
   - **A folder of Markdown notes**, or **your own memory** as a [plugin](docs/memory-plugins.md).
 - Connect an existing folder, start fresh, or migrate between Memory Forest and LLM Wiki.
+- **Set Solum up in an Agent Memory Forest.** Solum asks the questions of `forest setup` in the app and shows what would be written before it writes anything. It then brings your chats there as you answered, and shows what `forest doctor` finds. Needs [Agent Memory Forest](https://github.com/hyungchulc/agent-memory-forest) on this computer. Filing chats and daily upkeep are not run by Solum yet ([#136](https://github.com/hyungchulc/solum/issues/136)).
 - **Page reader and editor** with backlinks, links between pages and daily notes. Memory also shows what its pages date over time.
 - **Retrieval** by words, meaning, structure, or a hybrid of them, with adjustable weights.
 
