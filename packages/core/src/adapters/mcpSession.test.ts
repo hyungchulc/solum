@@ -1,9 +1,11 @@
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { checkMcpServer } from "./mcpClient.js";
 import { MCP_CLIENT_MODERN_VERSION, McpRefused, openMcp } from "./mcpSession.js";
 
 const VERSION = "io.modelcontextprotocol/protocolVersion", CAPS = "io.modelcontextprotocol/clientCapabilities";
@@ -418,6 +420,127 @@ describe("a 2026-07-28 server over HTTP", () => {
   });
 });
 
+describe("what a server speaks", () => {
+  const open = (url: string, known?: string) => openMcp({ url: new URL(url) }, AbortSignal.timeout(5000), undefined, known);
+  const methods = (seen: Seen[]) => seen.map(({ method }) => method);
+  /** Knows only the handshake. What it says to `server/discover` is up to the test. */
+  const legacyServer = (seen: Seen[], unknown: (body: Record<string, unknown>, res: http.ServerResponse) => void) => (body: Record<string, unknown>, headers: http.IncomingHttpHeaders, res: http.ServerResponse) => {
+    seen.push({ method: String(body.method), headers });
+    if (body.method === "initialize") return json(res, { jsonrpc: "2.0", id: body.id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "Legacy", version: "1" } } });
+    if (body.method === "notifications/initialized") return void res.writeHead(202).end();
+    if (body.method === "tools/list") return json(res, { jsonrpc: "2.0", id: body.id, result: { tools: [{ name: "look", description: "Looks", annotations: { readOnlyHint: true } }] } });
+    unknown(body, res);
+  };
+  const refuse = (code: number, status: number) => (body: Record<string, unknown>, res: http.ServerResponse) => json(res, { jsonrpc: "2.0", id: body.id, error: { code, message: "Not like this" } }, status);
+
+  it("asks a known older server nothing that it does not know, and gives its tools the same digest as a modern one", async () => {
+    const seen: Seen[] = [], digests: string[] = [];
+    await withHttp(legacyServer(seen, refuse(-32601, 200)), async (url) => { const session = await open(url, "2025-06-18"); digests.push(session.tools[0]!.digest); session.close(); });
+    expect(methods(seen)).toEqual(["initialize", "notifications/initialized", "tools/list"]);
+    await withHttp(modernServer([]), async (url) => { const session = await open(url, "2026-07-28"); digests.push(session.tools[0]!.digest); session.close(); });
+    // What a user allowed before must still count, so this may not change by itself.
+    const digest = createHash("sha256").update(JSON.stringify(["look", "Looks", undefined, undefined, { readOnlyHint: true }])).digest("hex");
+    expect(digests).toEqual([digest, digest]);
+  });
+
+  it("finds out again when a known older server refuses its handshake", async () => {
+    const seen: Seen[] = [];
+    await withHttp(modernServer(seen), async (url) => {
+      const session = await open(url, "2025-06-18");
+      expect(session.protocolVersion).toBe("2026-07-28");
+      session.close();
+    });
+    expect(methods(seen)).toEqual(["initialize", "server/discover", "tools/list"]);
+    const busy: string[] = [];
+    await withHttp((body, _headers, res) => { busy.push(String(body.method)); res.writeHead(503).end(); }, async (url) => {
+      await expect(open(url, "2025-06-18")).rejects.toThrow("HTTP 503");
+    });
+    expect(busy).toEqual(["initialize"]);
+  });
+
+  it("never asks a server in the old way that was a modern one", async () => {
+    for (const [unknown, message] of [
+      [refuse(-32601, 404), "The server spoke MCP 2026-07-28 before and does not any more."],
+      [(_body: unknown, res: http.ServerResponse) => void res.writeHead(400).end("no"), "The server spoke MCP 2026-07-28 before and does not any more."],
+      [(_body: unknown, res: http.ServerResponse) => void res.writeHead(502).end("no"), "The server answered with HTTP 502."],
+    ] as const) {
+      const seen: Seen[] = [];
+      await withHttp(legacyServer(seen, unknown), async (url) => { await expect(open(url, "2026-07-28")).rejects.toThrow(message); });
+      expect(methods(seen)).toEqual(["server/discover"]);
+    }
+  });
+
+  it.each([
+    ["an error for nobody", (_body: unknown, res: http.ServerResponse) => json(res, { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Not initialized" } })],
+    ["words", (_body: unknown, res: http.ServerResponse) => void res.writeHead(200, { "Content-Type": "text/plain" }).end("Send initialize first")],
+    ["a stream without an answer", (_body: unknown, res: http.ServerResponse) => void res.writeHead(200, { "Content-Type": "text/event-stream" }).end(": nothing\n\n")],
+  ])("takes a server for an older one that answers the question with %s", async (_label, unknown) => {
+    const seen: Seen[] = [];
+    await withHttp(legacyServer(seen, unknown), async (url) => { const session = await open(url); expect(session.protocolVersion).toBe("2025-06-18"); session.close(); });
+    expect(methods(seen).slice(0, 2)).toEqual(["server/discover", "initialize"]);
+  });
+
+  it("says so when a server knows neither way to begin", async () => {
+    await withHttp((body, _headers, res) => refuse(-32601, 404)(body, res), async (url) => {
+      await expect(open(url)).rejects.toThrow("The server knows neither way to begin that Solum speaks: MCP 2026-07-28 or the older handshake.");
+    });
+  });
+
+  it("says in plain words what the errors of 2026-07-28 mean, and never makes a call twice", async () => {
+    for (const [answer, message] of [
+      [{ error: { code: -32021, message: "Missing required client capability", data: { requiredCapabilities: { elicitation: {} } } } }, "The server needs something that Solum cannot give."],
+      [{ error: { code: -32020, message: "Header mismatch" } }, "The server did not take the call, because it wants something else for this tool by now."],
+      [{ error: { code: -32022, message: "Unsupported protocol version", data: { supported: ["2027-01-01"] } } }, "The server does not support protocol version 2026-07-28."],
+      [{ result: { resultType: "input_required", inputRequests: { name: { method: "elicitation/create", params: { message: "Who are you?" } } }, requestState: "s" } }, "The server needs something that Solum cannot give."],
+      [{ result: { resultType: "task", content: [] } }, "The server sent an invalid JSON-RPC message."],
+    ] as const) {
+      const seen: Seen[] = [];
+      await withHttp(modernServer(seen, { call: (res, body) => json(res, { jsonrpc: "2.0", id: body.id, ...answer }, "error" in answer ? 400 : 200) }), async (url) => {
+        const session = await open(url);
+        await expect(session.call("look", {})).rejects.toThrow(message);
+        session.close();
+      });
+      expect(methods(seen)).toEqual(["server/discover", "tools/list", "tools/call"]);
+    }
+  });
+
+  it("ends a call by going away, without another message", async () => {
+    const seen: Seen[] = [], stop = new AbortController();
+    let gone: Promise<void> | undefined;
+    await withHttp(modernServer(seen, { call: (res) => { gone = new Promise((resolve) => res.on("close", resolve)); res.writeHead(200, { "Content-Type": "text/event-stream" }).write(": wait\n\n"); setTimeout(() => stop.abort(new Error("Enough")), 20); } }), async (url) => {
+      const session = await open(url);
+      await expect(session.call("look", {}, stop.signal)).rejects.toThrow("Enough");
+      await gone;
+      session.close();
+    });
+    expect(methods(seen)).toEqual(["server/discover", "tools/list", "tools/call"]);
+  });
+
+  it("follows an empty cursor, counts what else there is, and says how many tools it cannot use", async () => {
+    const asked: unknown[] = [];
+    await withHttp((body, _headers, res) => {
+      const { cursor } = body.params as { cursor?: string }, say = (result: object) => json(res, { jsonrpc: "2.0", id: body.id, result: { resultType: "complete", ttlMs: 60_000, cacheScope: "public", ...result } });
+      asked.push([body.method, cursor]);
+      if (body.method === "server/discover") return say({ supportedVersions: ["2026-07-28"], capabilities: { tools: {}, resources: {}, prompts: {} } });
+      if (body.method === "tools/list") return say(cursor === undefined ? { tools: [{ name: "a" }], nextCursor: "" } : { tools: [{ name: "b", inputSchema: { type: "object", properties: { n: { type: "number", "x-mcp-header": "N" } } } }], nextCursor: null });
+      if (body.method === "resources/list") return say({ resources: [{ uri: `memo://${asked.length}` }], nextCursor: "" });
+      json(res, { jsonrpc: "2.0", id: body.id, error: { code: -32603, message: "Broken" } });
+    }, async (url) => {
+      const session = await open(url);
+      expect([session.tools.map(({ name }) => name), session.toolsUnusable, session.toolsTruncated]).toEqual([["a"], 1, false]);
+      // One list goes on for longer than Solum reads, and the other one is broken.
+      expect(await session.count()).toEqual({ resources: { count: 5, more: true } });
+      const before = asked.length;
+      // What a server says about how long an answer is good changes nothing.
+      await session.listResources();
+      expect(asked.length).toBe(before + 5);
+      session.close();
+      expect(await checkMcpServer(url)).toMatchObject({ ok: true, protocolVersion: "2026-07-28", toolsUnusable: 1, offers: { resources: { count: 5, more: true } } });
+    });
+    expect(asked.slice(0, 3)).toEqual([["server/discover", undefined], ["tools/list", undefined], ["tools/list", ""]]);
+  });
+});
+
 describe("a program over stdio", () => {
   let dir: string;
   beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "solum-mcpsession-")); });
@@ -481,6 +604,65 @@ describe("a program over stdio", () => {
     expect(logged()[1]!.params).toBe("no-meta");
     expect(logged()[3]!.params).toBe("no-meta");
   });
+
+  /** Knows only 2026-07-28, from `ms` after its start. */
+  const modern = (ms: number) => program(`
+      await new Promise((resolve) => setTimeout(resolve, ${ms}));
+      say({ jsonrpc: "2.0", id: "s1", method: "ping" });
+      for await (const line of readline.createInterface({ input: process.stdin })) {
+        const { id, method } = JSON.parse(line);
+        fs.appendFileSync(log, JSON.stringify({ method }) + "\\n");
+        if (method === "server/discover") say({ jsonrpc: "2.0", id, result: { resultType: "complete", supportedVersions: ["2026-07-28"], capabilities: { tools: {} } } });
+        else if (method === "tools/list") { say({ jsonrpc: "2.0", id: "s2", method: "ping" }); say({ jsonrpc: "2.0", id, result: { resultType: "complete", tools: [{ name: "look" }] } }); }
+        else if (id !== undefined) say({ jsonrpc: "2.0", id, error: { code: -32602, message: "No _meta" } });
+      }`);
+  const methods = () => logged().map(({ method }) => method);
+
+  it("takes a modern program that starts slowly for what it is", async () => {
+    const session = await openMcp({ command: modern(3500) }, AbortSignal.timeout(15_000));
+    expect([session.protocolVersion, session.tools.map(({ name }) => name)]).toEqual(["2026-07-28", ["look"]]);
+    session.close();
+    expect(methods().filter(Boolean)).toEqual(["server/discover", "initialize", "tools/list"]);
+  }, 20_000);
+
+  it("waits for a program that is known as a modern one, and answers none of its questions", async () => {
+    const session = await openMcp({ command: modern(3500) }, AbortSignal.timeout(15_000), undefined, "2026-07-28");
+    session.close();
+    // The ping from its start gets an answer, because an older program could have asked that. The one after it does not.
+    expect(methods()).toEqual(["server/discover", undefined, "tools/list"]);
+  }, 20_000);
+
+  it("begins again with the handshake alone when an older program stops at the question", async () => {
+    const command = program(`
+      let begun = false;
+      for await (const line of readline.createInterface({ input: process.stdin })) {
+        const { id, method } = JSON.parse(line);
+        fs.appendFileSync(log, JSON.stringify({ method }) + "\\n");
+        if (method !== "initialize" && !begun) { console.error("expected initialize"); process.exit(1); }
+        begun = true;
+        if (method === "initialize") say({ jsonrpc: "2.0", id, result: { protocolVersion: "2025-06-18", capabilities: {}, serverInfo: { name: "Strict", version: "1" } } });
+      }`);
+    const session = await openMcp({ command }, AbortSignal.timeout(10_000));
+    expect(session.server.name).toBe("Strict");
+    session.close();
+    expect(methods().slice(0, 2)).toEqual(["server/discover", "initialize"]);
+  });
+
+  it("gives an older program that says nothing to the question the handshake, and does not wait when it is known", async () => {
+    const command = program(`
+      for await (const line of readline.createInterface({ input: process.stdin })) {
+        const { id, method } = JSON.parse(line);
+        fs.appendFileSync(log, JSON.stringify({ method }) + "\\n");
+        if (method === "initialize") say({ jsonrpc: "2.0", id, result: { protocolVersion: "2024-11-05", capabilities: {}, serverInfo: { name: "Quiet", version: "1" } } });
+      }`);
+    const session = await openMcp({ command }, AbortSignal.timeout(10_000));
+    session.close();
+    expect(session.protocolVersion).toBe("2024-11-05");
+    expect(methods().slice(0, 3)).toEqual(["server/discover", "initialize", "notifications/initialized"]);
+    rmSync(join(dir, "log"));
+    (await openMcp({ command }, AbortSignal.timeout(2500), undefined, session.protocolVersion)).close();
+    expect(methods()[0]).toBe("initialize");
+  }, 20_000);
 
   it("lists resources and gets a prompt on a legacy program, without any _meta", async () => {
     const command = program(`

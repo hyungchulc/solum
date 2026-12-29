@@ -3193,4 +3193,10 @@ export const ja = {
   "These send something too, once you use them: looking it up on the web, search for extensions, tools of MCP servers, keeping a Memory Forest, iMessage and Telegram, agents that read Solum or take tasks, and speech recognition that this computer cannot do itself.": "次のものも、使うと内容を外に送ります: ウェブで調べる機能、拡張機能の検索、MCP サーバのツール、Memory Forest の管理、iMessage と Telegram、Solum を読んだりタスクを受け取ったりするエージェント、このコンピュータではできない音声認識。",
   "The pass has changed a page that has words the owner keeps out, or something that looks like a secret, so nothing was put into the forest: {path}": "この作業が、所有者が伏せている言葉や秘密のように見えるものを含むページを変更したため、フォレストには何も反映していません: {path}",
   "These send something too: looking it up on the web, extensions, tools of MCP servers, a Memory Forest, iMessage and Telegram, agents that read Solum or take tasks, and speech recognition that this computer cannot do itself.": "次のものも、使うと内容を外に送ります: ウェブで調べる機能、拡張機能、MCP サーバのツール、Memory Forest、iMessage と Telegram、Solum を読んだりタスクを受け取ったりするエージェント、このコンピュータではできない音声認識。",
+  "The server spoke MCP {version} before and does not any more. Look at it again under Connections.": "このサーバは以前 MCP {version} を使っていましたが、今は使っていません。「接続」でもう一度確認してください。",
+  "The server did not take the call, because it wants something else for this tool by now. Look at it again under Connections.": "サーバがこのツールに今は別のものを求めているため、呼び出しを受け付けませんでした。「接続」でもう一度確認してください。",
+  "The server knows neither way to begin that Solum speaks: MCP {version} or the older handshake.": "サーバは、Solum が使う 2 つの開始方法、MCP {version} と以前のハンドシェイクのどちらにも対応していません。",
+  "Resources: {count}": "リソース: {count}",
+  "Prompts: {count}": "プロンプト: {count}",
+  "Tools left out, because what they want in a header breaks the rules of MCP: {count}": "ヘッダーに求める内容が MCP の規則に合わないため除外されたツール: {count}",
 } satisfies Record<MessageKey, string>

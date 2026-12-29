@@ -3191,5 +3191,11 @@ export const en = {
   "These send something too, once you use them: looking it up on the web, search for extensions, tools of MCP servers, keeping a Memory Forest, iMessage and Telegram, agents that read Solum or take tasks, and speech recognition that this computer cannot do itself.": "These send something too, once you use them: looking it up on the web, search for extensions, tools of MCP servers, keeping a Memory Forest, iMessage and Telegram, agents that read Solum or take tasks, and speech recognition that this computer cannot do itself.",
   "The pass has changed a page that has words the owner keeps out, or something that looks like a secret, so nothing was put into the forest: {path}": "The pass has changed a page that has words the owner keeps out, or something that looks like a secret, so nothing was put into the forest: {path}",
   "These send something too: looking it up on the web, extensions, tools of MCP servers, a Memory Forest, iMessage and Telegram, agents that read Solum or take tasks, and speech recognition that this computer cannot do itself.": "These send something too: looking it up on the web, extensions, tools of MCP servers, a Memory Forest, iMessage and Telegram, agents that read Solum or take tasks, and speech recognition that this computer cannot do itself.",
+  "The server spoke MCP {version} before and does not any more. Look at it again under Connections.": "The server spoke MCP {version} before and does not any more. Look at it again under Connections.",
+  "The server did not take the call, because it wants something else for this tool by now. Look at it again under Connections.": "The server did not take the call, because it wants something else for this tool by now. Look at it again under Connections.",
+  "The server knows neither way to begin that Solum speaks: MCP {version} or the older handshake.": "The server knows neither way to begin that Solum speaks: MCP {version} or the older handshake.",
+  "Resources: {count}": "Resources: {count}",
+  "Prompts: {count}": "Prompts: {count}",
+  "Tools left out, because what they want in a header breaks the rules of MCP: {count}": "Tools left out, because what they want in a header breaks the rules of MCP: {count}",
 } as const
 export type MessageKey = keyof typeof en

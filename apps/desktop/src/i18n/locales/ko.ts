@@ -3193,4 +3193,10 @@ export const ko = {
   "These send something too, once you use them: looking it up on the web, search for extensions, tools of MCP servers, keeping a Memory Forest, iMessage and Telegram, agents that read Solum or take tasks, and speech recognition that this computer cannot do itself.": "다음 기능도 사용하면 내용을 밖으로 보냅니다: 웹에서 찾아보기, 확장 기능 검색, MCP 서버의 도구, Memory Forest 관리, iMessage와 Telegram, Solum을 읽거나 작업을 가져가는 에이전트, 이 컴퓨터가 직접 할 수 없는 음성 인식.",
   "The pass has changed a page that has words the owner keeps out, or something that looks like a secret, so nothing was put into the forest: {path}": "이 작업이 소유자가 막아 둔 말이나 비밀처럼 보이는 것이 담긴 페이지를 바꾸어 포레스트에 아무것도 넣지 않았습니다: {path}",
   "These send something too: looking it up on the web, extensions, tools of MCP servers, a Memory Forest, iMessage and Telegram, agents that read Solum or take tasks, and speech recognition that this computer cannot do itself.": "다음 기능도 사용하면 내용을 밖으로 보냅니다: 웹에서 찾아보기, 확장 기능, MCP 서버의 도구, Memory Forest, iMessage와 Telegram, Solum을 읽거나 작업을 가져가는 에이전트, 이 컴퓨터가 직접 할 수 없는 음성 인식.",
+  "The server spoke MCP {version} before and does not any more. Look at it again under Connections.": "이 서버는 전에 MCP {version}을(를) 사용했지만 이제는 사용하지 않습니다. 연결에서 다시 확인하십시오.",
+  "The server did not take the call, because it wants something else for this tool by now. Look at it again under Connections.": "서버가 이 도구에 이제 다른 것을 요구하여 호출을 받지 않았습니다. 연결에서 다시 확인하십시오.",
+  "The server knows neither way to begin that Solum speaks: MCP {version} or the older handshake.": "서버가 Solum이 사용하는 두 가지 시작 방식인 MCP {version}과(와) 이전 핸드셰이크를 모두 알지 못합니다.",
+  "Resources: {count}": "리소스: {count}",
+  "Prompts: {count}": "프롬프트: {count}",
+  "Tools left out, because what they want in a header breaks the rules of MCP: {count}": "헤더에 요구하는 내용이 MCP 규칙에 맞지 않아 제외된 도구: {count}",
 } satisfies Record<MessageKey, string>
