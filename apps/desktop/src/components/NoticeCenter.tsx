@@ -6,8 +6,11 @@ import { formatCurrency, formatNumber, useI18n, type MessageKey } from '../i18n'
 import { errorMessage, memoryNames, stamp } from './ui'
 import { nativeNotices } from '../nativeNotices'
 import { jobName } from '../i18n/jobLabels'
+import { useOnline } from './OfflineNotice'
 
 const EVERY = 60_000
+/** The longest wait between tries while solumd does not answer. */
+const MOST = 5 * 60_000
 export type NoticePage = 'Scheduler'|'Memory'|'Usage'
 const pages = {job_failed:'Scheduler',eval_low:'Scheduler',proposal:'Memory',budget:'Usage'} as const satisfies Record<Notice['kind'],NoticePage>
 const actions = {Scheduler:'Open Scheduler',Memory:'Open Memory',Usage:'Open Usage'} as const satisfies Record<NoticePage,MessageKey>
@@ -45,6 +48,18 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
   const root = useRef<HTMLDivElement>(null)
   const announce = useRef(popups)
   announce.current = popups
+  const online = useOnline()
+  const wasOnline = useRef(online)
+  /** Consecutive looks that did not answer; the wait doubles while solumd is out of reach. */
+  const failures = useRef(0)
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  /** How long before the next look, shown while the last one failed. */
+  const [wait, setWait] = useState(EVERY)
+
+  function schedule(ms:number) {
+    clearTimeout(timer.current)
+    timer.current = setTimeout(()=>void load(),ms)
+  }
 
   function take({notices:list,unchecked:away}:NoticeList) {
     // What was there when the app opened is behind the bell. Only what comes up later is announced.
@@ -59,20 +74,45 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
     setNotices(list); setUnchecked(away)
     setPopup(shown=>[...added,...shown].filter(id=>list.some(notice=>notice.id===id&&!notice.seen)))
   }
+  /** The notices are worked out by solumd on this computer, so they are looked at also when the browser is offline. */
   async function load() {
     const mine = ++asked.current
     // The app says itself when solumd is out of reach.
-    try { const list = await api.notices(); if (asked.current===mine) { take(list); setRead(true) } } catch { if (asked.current===mine) setRead(false) }
+    try {
+      const list = await api.notices()
+      if (asked.current!==mine) return
+      take(list); setRead(true); failures.current=0; setWait(EVERY); schedule(EVERY)
+    } catch {
+      if (asked.current!==mine) return
+      setRead(false); failures.current+=1
+      const ms=Math.min(EVERY*2**Math.min(failures.current-1,4),MOST)
+      setWait(ms); schedule(ms)
+    }
   }
   async function see(ids:string[]) {
     const mine = ++asked.current
     setError('')
-    try { const list = await api.seeNotices(ids); if (asked.current===mine) { take(list); setRead(true) } } catch (e) { setError(errorMessage(e)) }
+    try {
+      const list = await api.seeNotices(ids)
+      if (asked.current!==mine) return
+      take(list); setRead(true); failures.current=0; setWait(EVERY)
+      // A look that was on its way is superseded by this answer and returns without scheduling: this one keeps the polling going.
+      schedule(EVERY)
+    } catch (e) {
+      if (asked.current!==mine) return
+      setError(errorMessage(e))
+      // The look this one superseded will not schedule either, so the next look is still set.
+      schedule(EVERY)
+    }
   }
   useEffect(()=>{ if (!popups) setPopup([]) },[popups])
   useEffect(()=>{ void load() },[fresh])
-  useEffect(()=>{ mounted.current=true; return ()=>{ mounted.current=false; ++asked.current } },[])
-  useEffect(()=>{ const timer = setInterval(()=>void load(),EVERY); return ()=>clearInterval(timer) },[])
+  useEffect(()=>{ mounted.current=true; return ()=>{ mounted.current=false; ++asked.current; clearTimeout(timer.current) } },[])
+  // When the connection comes back after a failed look, try again at once instead of waiting out the backoff.
+  useEffect(()=>{
+    if (online && !wasOnline.current && read===false) void load()
+    wasOnline.current = online
+  },[online])
   useEffect(()=>{
     if (!open) return
     const outside = (event:PointerEvent) => { if (!root.current?.contains(event.target as Node)) setOpen(false) }
@@ -95,7 +135,8 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
       <header className="flex items-center gap-2"><h2 className="me-auto">{t('Notices')}</h2>
         {!!unseen.length && <button className="btn" onClick={()=>void see(unseen.map(notice=>notice.id))}>{t('Mark all as seen')}</button>}</header>
       {error && <p role="alert">{error}</p>}
-      {!read && <p className="muted">{t(read===null?'Loading…':notices.length?'Solum could not look again just now, so this can be out of date.':'Solum could not look for notices. It tries again in a minute.')}</p>}
+      {!read && <p className="muted">{read===null ? t('Loading…') : notices.length ? t('Solum could not look again just now, so this can be out of date.')
+        : t('Solum could not look for notices. It tries again in {minutes} min.',{minutes:Math.max(1,Math.round(wait/60_000))})}</p>}
       {!!unchecked.length && <p className="muted">{t('Not looked at, because it is out of reach: {memories}.',{memories:unchecked.map(kind=>memoryNames[kind]).join(', ')})}</p>}
       {notices.length ? <ul>{notices.map(notice=>{
         const {title,detail} = words(notice)

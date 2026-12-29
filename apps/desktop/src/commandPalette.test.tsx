@@ -159,7 +159,7 @@ describe('command palette in the app', () => {
 
   it('opens from the toolbar button and closes with Escape', async () => {
     await openApp()
-    fireEvent.click(screen.getByRole('button', { name: 'Open command palette' }))
+    fireEvent.click(screen.getByRole('button', { name: /Open command palette/ }))
     const dialog = await screen.findByRole('dialog', { name: 'Command palette' })
     fireEvent.keyDown(within(dialog).getByRole('combobox'), { key: 'Escape' })
     await waitFor(() => expect(palette()).toBeNull())
