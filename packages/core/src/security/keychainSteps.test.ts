@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { createCipheriv, randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -6,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { KeychainVault, keychainAccount, type SecurityRun } from "./keychain.js";
 
 /** Every step that changes something asks here first, so that a test can stop the vault in front of it or right after it. */
-const steps = vi.hoisted(() => ({ at: 0, stopAt: 0, after: false, dead: false, crash: false, on: false, read: 0, moving: undefined as undefined | ((to: string, done: boolean) => void) }));
+const steps = vi.hoisted(() => ({ at: 0, stopAt: 0, after: false, dead: false, crash: false, on: false, read: 0 }));
 function step<T>(work: () => T): T {
   if (!steps.on) return work();
   if (steps.dead) throw new Error("stopped");
@@ -18,9 +19,7 @@ function step<T>(work: () => T): T {
 vi.mock("node:fs", async (original) => {
   const real = await original<typeof import("node:fs")>();
   const stepped = <A extends unknown[], R>(work: (...args: A) => R) => (...args: A) => step(() => work(...args));
-  const move = stepped(real.renameSync);
-  return { ...real, writeFileSync: stepped(real.writeFileSync), linkSync: stepped(real.linkSync),
-    renameSync: (from: string, to: string) => { steps.moving?.(to, false); move(from, to); steps.moving?.(to, true); }, rmSync: stepped(real.rmSync),
+  return { ...real, writeFileSync: stepped(real.writeFileSync), renameSync: stepped(real.renameSync), rmSync: stepped(real.rmSync),
     readSync: (...args: Parameters<typeof real.readSync>) => { const count = real.readSync(...args); steps.read += count; return count; },
     readFileSync: (...args: Parameters<typeof real.readFileSync>) => { const read = real.readFileSync(...args); steps.read += read.length; return read; } };
 });
@@ -44,7 +43,8 @@ const run: SecurityRun = (args, input = "") => {
 };
 const vault = () => new KeychainVault(workspace, FOLDER, run), folder = () => join(workspace, ".solum-keychain", FOLDER);
 const account = (name: string) => keychainAccount(workspace, FOLDER, name);
-const files = (end = "") => readdirSync(folder()).filter((name) => name.endsWith(end)), sealed = (name = "token") => files(".sealed").filter((file) => file.startsWith(account(name) + "."));
+/** Without the lock, which is always there and always empty. */
+const files = (end = "") => readdirSync(folder()).filter((name) => name.endsWith(end) && name !== ".lock"), sealed = (name = "token") => files(".sealed").filter((file) => file.startsWith(account(name) + "."));
 /** Does something once, at one moment of what is going on. */
 const once = (command: string, done: boolean, work: () => void) => {
   hook = (now, was) => { if (now === command && was === done) { hook = undefined; work(); } };
@@ -53,7 +53,7 @@ const once = (command: string, done: boolean, work: () => void) => {
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "solum-keychain-steps-"));
   workspace = join(dir, "workspace"); items = new Map(); hook = undefined; refuse = false;
-  Object.assign(steps, { at: 0, stopAt: 0, after: false, dead: false, crash: false, on: false, read: 0, moving: undefined });
+  Object.assign(steps, { at: 0, stopAt: 0, after: false, dead: false, crash: false, on: false, read: 0 });
 });
 afterEach(() => { steps.on = false; rmSync(dir, { recursive: true, force: true }); });
 
@@ -121,51 +121,6 @@ describe("replacing a saved password", () => {
   });
 });
 
-describe("a save while the same name is removed", () => {
-  const entry = () => readFileSync(join(folder(), `${account("token")}.json`), "utf8");
-  /** Once, right before or after a removal takes the entry of the index away. */
-  const whenTaken = (done: boolean, work: () => void) => {
-    steps.moving = (to, was) => { if (to.endsWith(".aside") && was === done) { steps.moving = undefined; work(); } };
-  };
-
-  it.each([["before", false], ["after", true]] as const)("keeps its entry, also in the same millisecond: right %s the old one is taken", (_, done) => {
-    for (const value of ["new", NEW]) {
-      const at = () => 5, one = () => new KeychainVault(workspace, FOLDER, run, at);
-      one().set("token", "old");
-      let written = "";
-      whenTaken(done, () => { one().set("token", value); written = entry(); });
-      one().delete("token");
-      expect(written).not.toBe("");
-      expect([entry(), one().get("token"), files(".aside")]).toEqual([written, value, []]);
-      one().tidy(["token"], LATER);
-      expect(one().get("token")).toBe(value);
-      one().tidy([], LATER);
-      expect([files(), items.size]).toEqual([[], 0]);
-    }
-  });
-
-  it("finds an entry again that a crash has left aside, also in another keychain than the default", () => {
-    vault().set("token", "old");
-    let elsewhere = "";
-    whenTaken(false, () => { vault().set("token", "new"); elsewhere = entry(); steps.moving = (to, was) => { if (was && to.endsWith(".aside")) throw new Error("stopped"); }; });
-    expect(() => vault().delete("token")).toThrow("index cannot be read");
-    steps.moving = undefined;
-    expect(files(".aside")).toHaveLength(1);
-    vault().tidy(["token"], new Date(0));
-    expect([entry(), files(".aside"), vault().get("token")]).toEqual([elsewhere, [], "new"]);
-  });
-
-  it("does not put an old entry over a newer one", () => {
-    vault().set("token", "old");
-    const old = entry();
-    vault().set("token", "new");
-    const now = entry();
-    writeFileSync(join(folder(), `.${account("token")}.00000000.aside`), old);
-    vault().tidy(["token"], new Date(0));
-    expect([entry(), files(".aside")]).toEqual([now, []]);
-  });
-});
-
 describe("what is left behind", () => {
   it("goes only when it is old and the keychain names another file", () => {
     vault().set("token", OLD);
@@ -189,31 +144,58 @@ describe("what is left behind", () => {
 });
 
 describe("two at once", () => {
-  it.each(["find", "add"])("keeps one of two saves, whole, when they meet at %s", (command) => {
-    for (const done of [false, true]) for (const [first, second] of [[OLD, NEW], [OLD, "new"], ["old", NEW]] as const) {
+  const busy = "being changed by another Solum";
+  const other = () => new KeychainVault(workspace, FOLDER, run, Date.now, 0);
+  const changes = { save: () => other().set("token", NEW), "save another": () => other().set("another", "x"), remove: () => other().delete("token") };
+
+  it.each(Object.entries(changes))("goes one after the other: %s in the middle of a change", (_, change) => {
+    for (const command of ["find", "add"]) for (const done of [false, true]) for (const value of [OLD, "short"]) {
       rmSync(workspace, { recursive: true, force: true }); items.clear();
       vault().set("token", "before ".repeat(500));
-      once(command, done, () => vault().set("token", second));
-      let failed = false;
-      try { vault().set("token", first); } catch { failed = true; }
-      // The one that lost says so.
-      expect(vault().get("token")).toBe(failed ? second : first);
-      vault().tidy(["token"], LATER);
-      expect(vault().get("token")).toBe(failed ? second : first);
-      expect(sealed().length).toBeLessThanOrEqual(1);
+      let met = 0;
+      once(command, done, () => { met++; expect(change).toThrow(busy); other().tidy([], LATER); });
+      new KeychainVault(workspace, FOLDER, run, Date.now, 0).set("token", value);
+      expect([met, vault().get("token"), items.size, sealed().length]).toEqual([1, value, 1, Number(value === OLD)]);
     }
-  });
-
-  it("saves or says that it did not when a removal comes in between, and leaves nothing that tidy cannot find", () => {
-    for (const command of ["find", "add"]) for (const done of [false, true]) for (const value of [NEW, "new"]) {
+    for (const done of [false, true]) {
       vault().set("token", OLD);
-      once(command, done, () => vault().delete("token"));
-      let failed = false;
-      try { vault().set("token", value); } catch { failed = true; }
-      expect(vault().get("token")).toBe(failed ? undefined : value);
-      vault().tidy([], LATER);
+      once("delete", done, () => expect(change).toThrow(busy));
+      other().delete("token");
       expect([files(), items.size]).toEqual([[], 0]);
     }
+  }, 60_000);
+
+  it("keeps an item in its keychain when the default changes while it is removed and saved again", () => {
+    const put: string[] = [];
+    let now = "/synthetic/first";
+    const spying: SecurityRun = (args, input) => {
+      if (args[0] === "default-keychain") return { status: 0, stdout: `"${now}"\n`, stderr: "" };
+      if (args[0] === "-i") put.push(/ "([^"]+)"\n$/.exec(input!)![1]!);
+      return run(args, input);
+    };
+    const one = () => new KeychainVault(workspace, FOLDER, spying, Date.now, 0);
+    one().set("token", "old");
+    now = "/synthetic/second";
+    once("delete", true, () => expect(() => one().set("token", "new")).toThrow(busy));
+    one().delete("token");
+    one().set("token", "new"); one().set("token", "newer");
+    expect(put).toEqual(["/synthetic/first", "/synthetic/second", "/synthetic/second"]);
+    one().tidy([], LATER);
+    expect([files(), items.size]).toEqual([[], 0]);
+  });
+
+  it("waits for another process, and for none that has ended", async () => {
+    vault().set("token", "old");
+    const holder = spawn(process.execPath, ["--no-warnings", "-e", `
+      const lock = new (require("node:sqlite").DatabaseSync)(process.argv[1]);
+      lock.exec("BEGIN IMMEDIATE"); console.log("held"); setTimeout(() => process.kill(process.pid, "SIGKILL"), 400);`, join(folder(), ".lock")], { stdio: ["ignore", "pipe", "inherit"] });
+    const ended = new Promise((resolve) => holder.on("close", resolve));
+    await new Promise((resolve) => holder.stdout.once("data", resolve));
+    expect(() => other().set("token", "new")).toThrow(busy);
+    expect(vault().get("token")).toBe("old");
+    vault().set("token", "new");
+    expect(vault().get("token")).toBe("new");
+    await ended;
   });
 
   it("reads the new one when the old one is replaced in the middle of reading, and does not tidy what was just saved again", () => {
@@ -221,13 +203,17 @@ describe("two at once", () => {
     once("find", true, () => vault().set("token", NEW));
     expect(vault().get("token")).toBe(NEW);
     const old = new KeychainVault(workspace, FOLDER, run, () => 1), hourAgo = new Date(Date.now() - 60 * 60_000);
-    for (const value of [NEW, "new"]) for (const gone of ["tidy", "delete"]) {
-      for (const name of ["a", "b"]) old.set(name, OLD);
-      once("delete", true, () => { for (const name of ["a", "b"]) vault().set(name, value); });
-      if (gone === "tidy") vault().tidy(["token"], hourAgo); else vault().delete("a");
-      expect([vault().get("a"), vault().get("b")]).toEqual([value, value]);
-      expect(files(".json")).toHaveLength(3);
-    }
+    for (const name of ["a", "b"]) old.set(name, OLD);
+    // Between two items, another one can save.
+    const { alone } = KeychainVault.prototype as unknown as { alone(work: () => unknown): unknown };
+    const spy = vi.spyOn(KeychainVault.prototype as unknown as { alone: typeof alone }, "alone").mockImplementationOnce(function (this: unknown, work) {
+      const result = alone.call(this, work);
+      for (const name of ["a", "b"]) vault().set(name, NEW);
+      return result;
+    });
+    vault().tidy(["token"], hourAgo);
+    spy.mockRestore();
+    expect([vault().get("a"), vault().get("b"), files(".json").length]).toEqual([NEW, NEW, 3]);
   });
 });
 

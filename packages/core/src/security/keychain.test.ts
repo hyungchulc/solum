@@ -106,7 +106,7 @@ describe("macOS keychain vault", () => {
       expect(vault.get("tokens")).toBe(value);
     }
     expect(fake.calls.every(({ input = "" }) => Buffer.byteLength(input) < 4096)).toBe(true);
-    expect(readdirSync(folder).sort()).toEqual([expect.stringMatching(new RegExp(`^${account("tokens")}\\.[0-9a-f]{16}\\.sealed$`)), `${account("tokens")}.json`]);
+    expect(readdirSync(folder).filter((name) => name !== ".lock").sort()).toEqual([expect.stringMatching(new RegExp(`^${account("tokens")}\\.[0-9a-f]{16}\\.sealed$`)), `${account("tokens")}.json`]);
     expect(statSync(sealed("tokens")).mode & 0o777).toBe(0o600);
     expect([readFileSync(sealed("tokens")), JSON.stringify([...fake.items])].some((text) => text.includes("synthetic-access"))).toBe(false);
     // A changed file, and the one of another item, are refused and not taken for something else.
@@ -247,30 +247,33 @@ describe("macOS keychain vault", () => {
     const interleaved: SecurityRun = (args, input) => {
       if (args[0] === "default-keychain" && !inDefaultLookup) {
         inDefaultLookup = true;
-        // Another process writes its own item while this one is waiting for the default keychain answer.
-        new KeychainVault(workspace, "credentials", fake.run).set("b", "from B");
+        // Another process cannot write its own item while this one is waiting for the default keychain answer.
+        expect(() => new KeychainVault(workspace, "credentials", fake.run, Date.now, 0).set("b", "from B")).toThrow("being changed by another Solum");
         inDefaultLookup = false;
       }
       return fake.run(args, input);
     };
     new KeychainVault(workspace, "credentials", interleaved).set("a", "from A");
+    new KeychainVault(workspace, "credentials", fake.run).set("b", "from B");
     expect(journal(workspace)[account("a")]).toMatchObject({ keychain: PATH });
     expect(journal(workspace)[account("b")]).toMatchObject({ keychain: PATH });
     expect(fake.items.get(`${PATH}|${account("a")}`)).toBe("v1:from A");
     expect(fake.items.get(`${PATH}|${account("b")}`)).toBe("v1:from B");
     expect(new KeychainVault(workspace, "credentials", fake.run).get("b")).toBe("from B");
 
-    // An old unused item is removed by tidy while another process writes a new one; the new entry stays.
+    // An old unused item is removed by tidy while another process wants to write a new one, which gets its turn after that.
     new KeychainVault(workspace, "credentials", fake.run, () => Date.now() - 2 * 60 * 60 * 1000).set("old-orphan", "old");
     let wroteDuringTidy = false;
     const tidyRun: SecurityRun = (args, input) => {
       if (args[0] === "delete-generic-password" && !wroteDuringTidy) {
         wroteDuringTidy = true;
-        new KeychainVault(workspace, "credentials", fake.run).set("written-during-tidy", "fresh");
+        expect(() => new KeychainVault(workspace, "credentials", fake.run, Date.now, 0).set("written-during-tidy", "fresh")).toThrow("being changed by another Solum");
       }
       return fake.run(args, input);
     };
     new KeychainVault(workspace, "credentials", tidyRun).tidy([], new Date(Date.now() - 60 * 60 * 1000));
+    expect(wroteDuringTidy).toBe(true);
+    new KeychainVault(workspace, "credentials", fake.run).set("written-during-tidy", "fresh");
     expect(fake.items.has(`${PATH}|${account("old-orphan")}`)).toBe(false);
     expect(journal(workspace)[account("old-orphan")]).toBeUndefined();
     expect(journal(workspace)[account("written-during-tidy")]).toMatchObject({ keychain: PATH });
