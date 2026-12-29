@@ -43,6 +43,11 @@ function outside(method: string, route: string, { token, body, headers = {} }: {
     req.end(body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body));
   });
 }
+/** Exactly these bytes, and all that comes back until the connection ends. */
+const bytes = (...parts: (string | Buffer)[]) => new Promise<string>((resolve) => {
+  let heard = ""; const socket = net.connect(port, "127.0.0.1").on("data", (chunk) => { heard += chunk; }).on("error", () => {}).on("close", () => resolve(heard));
+  socket.write(Buffer.concat(parts.map((part) => Buffer.from(part as string))));
+});
 const open = () => ok("PATCH", "", { enabled: true, port });
 const connect = async (kind = "pickle", name = "Pickle") => await ok("POST", "/agents", { kind, name }) as { id: string; token: string };
 const give = async (id: string, text: string, key: string = crypto.randomUUID()) => (await ok("POST", `/agents/${id}/tasks`, { text, key })).agents.find((agent: any) => agent.id === id).tasks[0];
@@ -176,6 +181,27 @@ describe("the inbox for agents outside", () => {
     expect((await ok("GET", "")).agents[0].tasks[0]).toMatchObject({ state: "cancelled", late: [{ text: "Paid" }] });
   });
 
+  it("carries out one request of a connection, so that no claim is lost behind the first", async () => {
+    await open();
+    const { id, token } = await connect(); for (const text of ["One", "Two", "Three"]) await give(id, text);
+    const claim = `POST /v1/inbox/claim HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer ${token}\r\nContent-Length: 2\r\n\r\n{}`;
+    expect((await bytes(claim.repeat(3))).match(/"claim"/g)).toHaveLength(1);
+    expect((await ok("GET", "")).agents[0]).toMatchObject({ waiting: 2, claimed: 1 });
+    const { entries } = await (await fetch(`http://127.0.0.1:${ctx.port}/api/sent?usedFor=agent_task`)).json() as any;
+    expect(entries).toHaveLength(1);
+  });
+
+  it("does not take an answer whose text is broken, because there is only one", async () => {
+    await open();
+    const { id, token } = await connect(), task = await give(id, "Write to me");
+    const { data: { task: { claim } } } = await outside("POST", "/v1/inbox/claim", { token });
+    const reply = (text: Buffer) => { const body = Buffer.concat([Buffer.from(`{"claim":"${claim}","status":"done","text":"`), text, Buffer.from('"}')]); return bytes(`POST /v1/inbox/reply HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer ${token}\r\nContent-Length: ${body.length}\r\n\r\n`, body); };
+    // "가" in EUC-KR.
+    expect(await reply(Buffer.from([0xb0, 0xa1]))).toMatch(/^HTTP\/1\.1 400 [^]*not valid UTF-8/);
+    expect(await reply(Buffer.from("가"))).toMatch(/^HTTP\/1\.1 200 /);
+    expect(ctx.inbox.task(task.id)).toMatchObject({ state: "done", answer: { text: "가" } });
+  });
+
   it("refuses bodies that are too long, no JSON or of the wrong kind", async () => {
     await open();
     const { id, token } = await connect(); await give(id, "Long");
@@ -210,6 +236,12 @@ describe("the inbox for agents outside", () => {
     expect([mine[0], mine.at(-1)]).toEqual([200, 429]);
     const second = await connect("muse", "Muse");
     expect((await outside("GET", "/v1/inbox/count", { token: second.token })).status).toBe(200);
+    // Nor can one agent keep all places with requests that never end.
+    const third = await connect("other", "Third"), held = Array.from({ length: INBOX_SERVER_LIMITS.connections }, () => net.connect(port, "127.0.0.1").on("error", () => {}));
+    for (const socket of held) socket.write(`POST /v1/inbox/claim HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer ${third.token}\r\nContent-Length: 2\r\n\r\n{`);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect((await outside("GET", "/v1/inbox/count", { token: second.token })).status).toBe(200);
+    for (const socket of held) socket.destroy();
   });
 
   it("offers the same over MCP and nothing more", async () => {

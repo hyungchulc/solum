@@ -1989,6 +1989,7 @@ export const en = {
   "Copy this text to {name}. Put the token only where it keeps secrets.": "Copy this text to {name}. Put the token only where it keeps secrets.",
   "Could not be opened": "Could not be opened",
   "Delete the task: {task}": "Delete the task: {task}",
+  "This deletes the task for good, with everything that the agent wrote about it.": "This deletes the task for good, with everything that the agent wrote about it.",
   "Did not work": "Did not work",
   "First give the public address of the inbox above. The text for {name} needs it.": "First give the public address of the inbox above. The text for {name} needs it.",
   "For a second Pickle or Muse, or any agent that can send HTTPS requests by itself.": "For a second Pickle or Muse, or any agent that can send HTTPS requests by itself.",

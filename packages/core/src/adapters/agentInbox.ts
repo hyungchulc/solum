@@ -57,7 +57,6 @@ CREATE TABLE IF NOT EXISTS inbox_claims (
   sent_id TEXT NOT NULL,
   answer TEXT,
   answer_status TEXT,
-  answer_key TEXT,
   answered_at INTEGER,
   -- 1 when it did not become the answer of the task.
   late INTEGER,
@@ -326,7 +325,8 @@ export class AgentInbox {
       if (!found) return unknownClaim();
       const task = this.taskRow(found.task_id);
       if (!isLive(task, found)) return over(task);
-      if (key !== undefined && sqlite.prepare("SELECT 1 FROM inbox_notes WHERE claim_id = ? AND note_key = ?").get(claim, key)) return { leaseUntil: iso(task.lease_until), replayed: true };
+      const before = key === undefined ? undefined : sqlite.prepare("SELECT text FROM inbox_notes WHERE claim_id = ? AND note_key = ?").get(claim, key);
+      if (before) return before.text === text ? { leaseUntil: iso(task.lease_until), replayed: true } : new InboxRefusal("conflict", "This key belongs to another note. Use a new key.");
       if (sqlite.prepare("SELECT COUNT(*) AS n FROM inbox_notes WHERE task_id = ?").get(task.id as string)!.n as number >= INBOX_LIMITS.notes) return new InboxRefusal("too_many", `A task takes at most ${INBOX_LIMITS.notes} notes. Send the answer.`);
       const until = this.now() + INBOX_LIMITS.leaseMs;
       sqlite.prepare("INSERT INTO inbox_notes (task_id, claim_id, note_key, at, text) VALUES (?, ?, ?, ?, ?)").run(task.id as string, claim, key ?? null, this.now(), text);
@@ -339,21 +339,20 @@ export class AgentInbox {
   /**
    * The answer of the last claim counts also when its lease has run out, as long as nobody has got the task again, because the work is
    * done. Any other late one is refused, but kept for the user: the agent may have done something twice, or after a cancel.
+   * The claim stands for the one answer. The same again is the same request, and another one never replaces it.
    */
-  reply(agentId: string, { claim, text: given, status, key }: { claim: string; text: string; status: "done" | "failed"; key?: string }): { task: string; state: InboxTaskState; replayed: boolean } {
-    checkKey(key);
+  reply(agentId: string, { claim, text: given, status }: { claim: string; text: string; status: "done" | "failed" }): { task: string; state: InboxTaskState; replayed: boolean } {
     const text = checkText(given, INBOX_LIMITS.answer);
     return this.act(() => {
       const { sqlite } = this.db, found = this.claimRow(agentId, claim);
       if (!found) return unknownClaim();
       const task = this.taskRow(found.task_id);
       if (found.answered_at !== null) {
-        const again = key !== undefined && key === found.answer_key || text === found.answer && status === found.answer_status;
-        if (!again) return new InboxRefusal("conflict", "This claim has another answer already. Nothing was changed.");
+        if (text !== found.answer || status !== found.answer_status) return new InboxRefusal("conflict", "This claim has another answer already. Nothing was changed.");
         return found.late ? over(task, KEPT) : { task: task.id as string, state: task.state as InboxTaskState, replayed: true };
       }
       const counts = task.claim_id === claim && (task.state === "waiting" || task.state === "claimed" || task.state === "failed" && (task.reason === "leases" || task.reason === "not_picked_up"));
-      sqlite.prepare("UPDATE inbox_claims SET answer = ?, answer_status = ?, answer_key = ?, answered_at = ?, late = ? WHERE id = ?").run(text, status, key ?? null, this.now(), Number(!counts), claim);
+      sqlite.prepare("UPDATE inbox_claims SET answer = ?, answer_status = ?, answered_at = ?, late = ? WHERE id = ?").run(text, status, this.now(), Number(!counts), claim);
       this.sent.end(found.sent_id as string, "ok");
       if (!counts) return over(task, KEPT);
       sqlite.prepare("UPDATE inbox_tasks SET state = ?, reason = ?, finished_at = ?, lease_until = NULL WHERE id = ?").run(status, status === "failed" ? "agent" : null, this.now(), task.id as string);
@@ -379,12 +378,14 @@ export class AgentInbox {
   }
 
   private settleNow() {
-    const due = this.db.sqlite.prepare("SELECT 1 FROM inbox_tasks WHERE (state = 'claimed' AND lease_until <= ?) OR (state = 'waiting' AND created_at <= ?) LIMIT 1");
-    if (due.get(this.now(), this.now() - INBOX_LIMITS.waitMs)) this.act(() => undefined);
+    const due = this.db.sqlite.prepare("SELECT 1 FROM inbox_tasks WHERE (state = 'claimed' AND lease_until NOT BETWEEN ? AND ?) OR (state = 'waiting' AND created_at <= ?) LIMIT 1");
+    if (due.get(this.now() + 1, this.now() + INBOX_LIMITS.leaseMs, this.now() - INBOX_LIMITS.waitMs)) this.act(() => undefined);
   }
 
   private settle() {
     const now = this.now(), { sqlite } = this.db;
+    // Only after the clock was put back. The agent would keep the task for as long as that was.
+    sqlite.prepare("UPDATE inbox_tasks SET lease_until = ? WHERE state = 'claimed' AND lease_until > ?").run(now + INBOX_LIMITS.leaseMs, now + INBOX_LIMITS.leaseMs);
     sqlite.prepare("UPDATE inbox_tasks SET state = 'failed', reason = 'leases', finished_at = ?, lease_until = NULL WHERE state = 'claimed' AND lease_until <= ? AND claims >= ?").run(now, now, INBOX_LIMITS.claims);
     sqlite.prepare("UPDATE inbox_tasks SET state = 'waiting', lease_until = NULL WHERE state = 'claimed' AND lease_until <= ?").run(now);
     sqlite.prepare("UPDATE inbox_tasks SET state = 'failed', reason = 'not_picked_up', finished_at = ? WHERE state = 'waiting' AND created_at <= ?").run(now, now - INBOX_LIMITS.waitMs);
@@ -436,7 +437,8 @@ export function publicAddress(text: string): string {
   if (url?.protocol !== "https:") throw told(TypeError, "Give the whole address that your tunnel shows. It starts with https://.");
   // It ends up in a small script, so nothing in it may mean something there.
   if (url.username || url.password || url.search || url.hash || text.length > 300 || !/^[\w./~%-]*$/.test(url.pathname)) throw told(TypeError, "Give only the address, without a password, a question mark or a # in it.");
-  if (!url.hostname.includes(".") || /^[\d.]+$|^\[|\.(local|internal|localhost|test)$/.test(url.hostname)) throw told(TypeError, "An agent in the cloud cannot reach this address. It needs a public name, such as the one that your tunnel shows.");
+  // A name can have a quote or $(…) in it for `URL`, and it also goes into a command for the terminal.
+  if (!/^[a-z\d-]+(\.[a-z\d-]+)+$/.test(url.hostname) || /^[\d.]+$|\.(local|internal|localhost|test)$/.test(url.hostname)) throw told(TypeError, "An agent in the cloud cannot reach this address. It needs a public name, such as the one that your tunnel shows.");
   return url.href.replace(/\/+$/, "");
 }
 

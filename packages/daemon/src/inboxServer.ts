@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import http from "node:http";
 import type { Socket } from "node:net";
 import { AgentInbox, BRIDGE_PORT, INBOX_LIMITS, InboxRefusal, reasonOf, textOf, told, type InboxDoor, type InboxRoute, type SolumText } from "@solum/core";
@@ -41,9 +42,9 @@ const ACTIONS: Action[] = [
     run: (inbox, agent, args) => inbox.progress(agent, { claim: reqString(args, "claim"), text: reqString(args, "text"), key: optString(args, "key") }),
   },
   {
-    route: ["POST", "/v1/inbox/reply"], tool: "inbox_reply", properties: { claim, text: text("Your answer, or why it did not work.", INBOX_LIMITS.answer), status: { type: "string", enum: ["done", "failed"] }, key }, required: ["claim", "text", "status"],
-    description: "Finish the task with your answer. Only once for each claim.",
-    run: (inbox, agent, args) => inbox.reply(agent, { claim: reqString(args, "claim"), text: reqString(args, "text"), status: reqEnum(args, "status", ["done", "failed"] as const), key: optString(args, "key") }),
+    route: ["POST", "/v1/inbox/reply"], tool: "inbox_reply", properties: { claim, text: text("Your answer, or why it did not work.", INBOX_LIMITS.answer), status: { type: "string", enum: ["done", "failed"] } }, required: ["claim", "text", "status"],
+    description: "Finish the task with your answer. Only once for each claim. If no answer arrives, send exactly the same again.",
+    run: (inbox, agent, args) => inbox.reply(agent, { claim: reqString(args, "claim"), text: reqString(args, "text"), status: reqEnum(args, "status", ["done", "failed"] as const) }),
   },
   {
     route: ["GET", "/v1/inbox/result"], tool: "inbox_result", reads: true, properties: { task: text("The id of a task that you had.", 64) }, required: ["task"],
@@ -121,8 +122,8 @@ export class InboxServer {
     if (!Number.isInteger(port) || port < 1024 || port > 65_535 || port === this.taken() || port === BRIDGE_PORT) throw told(TypeError, "Choose a port from 1024 to 65535 that Solum does not use for something else.");
     return this.oneByOne(async () => {
       if (enabled) await this.open(port);
+      else this.shut();
       this.inbox.setDoor({ enabled, port });
-      if (!enabled) this.shut();
       this.problem = undefined;
     });
   }
@@ -152,6 +153,9 @@ export class InboxServer {
     const { headersMs, requestMs } = INBOX_SERVER_LIMITS, address = this.server?.address();
     if (address && typeof address === "object" && address.port === port) return;
     const server = http.createServer({ headersTimeout: headersMs, requestTimeout: requestMs, connectionsCheckingInterval: 1_000, maxHeaderSize: 16_384 });
+    // So that a tunnel that keeps connections cannot mix a stranger with an agent. And what comes right behind the first request is not
+    // carried out: its answer would never arrive, and a claim would be lost.
+    server.maxRequestsPerSocket = 1;
     server.on("connection", (socket) => this.take(socket));
     server.on("request", (req, res) => void this.handle(req, res, server));
     await new Promise<void>((resolve, reject) => {
@@ -165,13 +169,12 @@ export class InboxServer {
     else this.server = server;
   }
 
-  /** Everybody comes through the same tunnel, so strangers must not take all places: one of them goes when a place is needed. */
+  /** Everybody comes through the same tunnel, so nobody may keep all places: the oldest goes when one is needed, strangers first. */
   private take(socket: Socket) {
     if (this.connections.size >= INBOX_SERVER_LIMITS.connections) {
-      const stranger = [...this.connections].find(([, known]) => !known)?.[0];
-      if (!stranger) { socket.destroy(); return; }
-      stranger.destroy();
-      this.connections.delete(stranger);
+      const all = [...this.connections], [oldest] = all.find(([, known]) => !known) ?? all[0]!;
+      oldest.destroy();
+      this.connections.delete(oldest);
     }
     this.connections.set(socket, false);
     const timer = setTimeout(() => socket.destroy(), INBOX_SERVER_LIMITS.connectionMs);
@@ -190,7 +193,6 @@ export class InboxServer {
       else if (req.socket.destroyed) return;
       else console.error(error);
     }
-    // One request for each connection, so that a tunnel that keeps connections cannot mix a stranger with an agent.
     res.writeHead(status, { ...headers, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", Connection: "close" });
     res.end(body === undefined ? undefined : JSON.stringify(body));
     // What is still coming is not kept, but read, so that the other side gets the answer.
@@ -274,7 +276,8 @@ async function readBody(req: http.IncomingMessage): Promise<string> {
       reject(tooLong());
     };
     req.on("data", add);
-    req.once("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    // An answer can be given only once, so one that is broken is sent back and not kept.
+    req.once("end", () => { const raw = Buffer.concat(chunks); if (isUtf8(raw)) resolve(raw.toString()); else reject(new InputError("The body is not valid UTF-8.")); });
     req.once("error", reject);
     req.once("close", () => reject(new Error("The request was cut off.")));
   });

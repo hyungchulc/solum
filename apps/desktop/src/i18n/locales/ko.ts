@@ -1991,6 +1991,7 @@ export const ko = {
   "Copy this text to {name}. Put the token only where it keeps secrets.": "이 글을 {name}에 붙여 넣으세요. 토큰은 비밀 정보를 저장하는 곳에만 넣으세요.",
   "Could not be opened": "열지 못함",
   "Delete the task: {task}": "작업 삭제: {task}",
+  "This deletes the task for good, with everything that the agent wrote about it.": "작업과 에이전트가 쓴 내용을 모두 영구 삭제합니다.",
   "Did not work": "실패",
   "First give the public address of the inbox above. The text for {name} needs it.": "먼저 위에 작업함의 공개 주소를 넣으세요. {name}에 붙여 넣을 글에 그 주소가 들어갑니다.",
   "For a second Pickle or Muse, or any agent that can send HTTPS requests by itself.": "두 번째 Pickle이나 Muse, 또는 스스로 HTTPS 요청을 보낼 수 있는 에이전트를 연결합니다.",

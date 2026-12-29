@@ -60,6 +60,9 @@ it('shows a new token once and never puts it into the text for the agent',async(
   await click('New token'); expect(api.renewInboxToken).not.toHaveBeenCalled()
   api.renewInboxToken.mockResolvedValueOnce({door:open,agents:[agent()],id:'p',token:TOKEN+'2'})
   await click('Make a new token'); screen.getByText(TOKEN+'2')
+  // Revoked somewhere else: nobody should copy it any more.
+  api.inbox.mockResolvedValue({door:open,agents:[agent({token:'revoked'})]}); await act(async()=>{ document.dispatchEvent(new Event('visibilitychange')) })
+  card().getByText('No good token'); expect(view.container.textContent).not.toContain(TOKEN)
   view.unmount(); const again = await show({door:open,agents:[agent()]}); expect(again.container.textContent).not.toContain(TOKEN)
   api.revokeInboxToken.mockResolvedValueOnce({door:open,agents:[agent({token:'revoked'})]})
   await click('Revoke'); expect(api.revokeInboxToken).not.toHaveBeenCalled(); await click('Revoke')
@@ -79,6 +82,17 @@ it('leaves one task when the same one is sent again after a lost answer',async()
   screen.getByText('Waits for the agent')
   fireEvent.change(field(),{target:{value:'Another'}}); api.postInboxTask.mockResolvedValueOnce({door,agents:[agent()]})
   await click('Leave it in the inbox'); expect(api.postInboxTask.mock.lastCall![2]).not.toBe(first![2])
+})
+
+it('loses no task from the list when a new one moves the pages on',async()=>{
+  const page = (from:number,to:number) => Array.from({length:from-to+1},(_,n)=>task(from-n,{state:'done'}))
+  await show({door:{...door,enabled:true,open:true},agents:[agent({tasks:page(30,6),next:6})]})
+  for (let n=0;n<2;n++) await click('Show more')
+  api.inboxTasks.mockResolvedValue({tasks:page(5,1)}); await click('Show more'); card().getByText('Task 6'); card().getByText('Task 5')
+  fireEvent.change(screen.getByLabelText('Task for Pickle'),{target:{value:'Task 31'}}); api.postInboxTask.mockResolvedValueOnce({door,agents:[agent({tasks:[task(31),...page(30,7)],next:7})]})
+  await click('Leave it in the inbox'); api.inboxTasks.mockResolvedValue({tasks:page(6,1)})
+  while (card().queryByRole('button',{name:'Show more'})) await click('Show more')
+  for (let n=1;n<=31;n++) card().getByText('Task '+n)
 })
 
 it('shows what an agent wrote as text, marks what reads like orders, and says what is not known',async()=>{
@@ -111,7 +125,8 @@ it('looks again by itself, and what the user did last wins over a look from befo
   api.inbox.mockImplementation(()=>new Promise(resolve=>{ late = resolve }))
   await act(async()=>{ await vi.advanceTimersByTimeAsync(5_000) })
   api.deleteInboxTask.mockResolvedValueOnce({removed:true,door,agents:[agent()]})
-  await click('Delete the task: Task 1'); card().getByText('No tasks yet.')
+  // It is asked first: the button was Cancel until the answer came.
+  await click('Delete the task: Task 1'); expect(api.deleteInboxTask).not.toHaveBeenCalled(); await click('Delete for good'); card().getByText('No tasks yet.')
   await act(async()=>late({door,agents:[agent({tasks:[task(1)]})]})); card().getByText('No tasks yet.')
 })
 

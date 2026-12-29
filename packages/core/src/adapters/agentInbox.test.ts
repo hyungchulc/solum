@@ -66,13 +66,13 @@ describe("a task", () => {
     clock += 60_000;
     expect(inbox.progress(id, { claim: given.claim, text: "Half", key: "p1" })).toEqual({ leaseUntil, replayed: true });
     expect(inbox.task(task.id)!.notes).toHaveLength(1);
-    const answer = { claim: given.claim, text: "Done", status: "done" as const, key: "r1" };
+    expect(code(() => inbox.progress(id, { claim: given.claim, text: "Paid already", key: "p1" }))).toBe("conflict");
+    const answer = { claim: given.claim, text: "Done", status: "done" as const };
     expect(inbox.reply(id, answer).replayed).toBe(false);
     const { finishedAt } = inbox.task(task.id)!;
     clock += 60_000;
-    // With the key, or without one and with the same words.
-    expect([inbox.reply(id, answer), inbox.reply(id, { ...answer, key: undefined })]).toEqual([{ task: task.id, state: "done", replayed: true }, { task: task.id, state: "done", replayed: true }]);
-    expect(code(() => inbox.reply(id, { ...answer, key: "r2", text: "Something else" }))).toBe("conflict");
+    expect(inbox.reply(id, answer)).toEqual({ task: task.id, state: "done", replayed: true });
+    for (const other of [{ text: "Something else" }, { status: "failed" as const }]) expect(code(() => inbox.reply(id, { ...answer, ...other }))).toBe("conflict");
     expect(inbox.task(task.id)).toMatchObject({ finishedAt, answer: { text: "Done" } });
     expect(code(() => inbox.progress(id, { claim: given.claim, text: "Half", key: "p1" }))).toBe("claim_over");
     expect(code(() => inbox.claim(id, { key: "c1" }))).toBe("claim_over");
@@ -91,6 +91,15 @@ describe("a task", () => {
     const old = post(id, "Tonight");
     clock += INBOX_LIMITS.waitMs;
     expect([inbox.count(id), inbox.task(old.id)!.reason]).toEqual([0, "not_picked_up"]);
+  });
+
+  it("does not stay with an agent for a day when the clock was put back by a day", () => {
+    const { id } = add(), task = post(id);
+    clock += 24 * 60 * 60_000; const { claim } = inbox.claim(id)!; clock -= 24 * 60 * 60_000;
+    expect(inbox.task(task.id)!.leaseUntil).toBe(new Date(clock + LEASE).toISOString());
+    clock += LEASE - 1; expect(inbox.count(id)).toBe(0);
+    clock += 1; expect(inbox.count(id)).toBe(1);
+    expect(inbox.reply(id, { claim, text: "Done", status: "done" }).state).toBe("done");
   });
 
   it("takes a late answer while nobody else has the task, and keeps any other one for the user without counting it", () => {
@@ -264,8 +273,11 @@ describe("the text for the agent", () => {
   it("takes only an address that an agent in the cloud can reach", () => {
     expect(publicAddress(" https://Inbox.Example.com/ ")).toBe("https://inbox.example.com");
     expect(publicAddress("https://a.ts.net:8443/solum/")).toBe("https://a.ts.net:8443/solum");
+    expect(publicAddress("https://작업함.example.com")).toBe("https://xn--5h5bx6az1x.example.com");
     expect(publicAddress("  ")).toBe("");
-    for (const bad of ["http://a.example.com", "a.example.com", "https://localhost", "https://127.0.0.1", "https://[::1]", "https://mac.local", "https://me:pw@a.example.com", "https://a.example.com/?token=x", "https://a.example.com/#x", "https://a.example.com/'$(x)`", "https://mac"]) {
+    for (const bad of ["http://a.example.com", "a.example.com", "https://localhost", "https://127.0.0.1", "https://[::1]", "https://mac.local", "https://me:pw@a.example.com", "https://a.example.com/?token=x", "https://a.example.com/#x", "https://a.example.com/'$(x)`", "https://mac",
+      // Names that `URL` lets through. They would run in the terminal, or end the text in check.sh.
+      "https://a$(id).example.com", "https://a`id`.example.com", "https://a;id.example.com", "https://a\".example.com", "https://a'&b.example.com", "https://mac.local."]) {
       expect(() => publicAddress(bad), bad).toThrow(TypeError);
     }
   });

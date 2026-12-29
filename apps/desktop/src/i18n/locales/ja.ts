@@ -1991,6 +1991,7 @@ export const ja = {
   "Copy this text to {name}. Put the token only where it keeps secrets.": "この文を {name} に貼り付けてください。トークンは、秘密情報を保存する場所にだけ入れてください。",
   "Could not be opened": "開けませんでした",
   "Delete the task: {task}": "タスクを削除: {task}",
+  "This deletes the task for good, with everything that the agent wrote about it.": "タスクと、エージェントが書いた内容をすべて完全に削除します。",
   "Did not work": "うまくいきませんでした",
   "First give the public address of the inbox above. The text for {name} needs it.": "先に、上で受信箱の公開アドレスを入力してください。{name} 用の文に必要です。",
   "For a second Pickle or Muse, or any agent that can send HTTPS requests by itself.": "2 つ目の Pickle や Muse、または自分で HTTPS リクエストを送れるエージェントのためのものです。",
