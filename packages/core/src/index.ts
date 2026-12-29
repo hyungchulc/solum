@@ -54,12 +54,14 @@ export { ForestPasses, type PageChange, type PassOffer, type PassSettings } from
 export type { ForestPass } from "./memory/forestTools.js";
 export * from "./memory/memoryHub.js";
 export { isDay } from "./memory/newest.js";
+export * from "./activity/liveActivity.js";
 export * from "./scheduler/scheduler.js";
 export { stepCatalog, type PipelineStep, type PromptSettings, type StepInfo, type StepKind } from "./scheduler/steps.js";
 export type { PipelineView, RunDetail, StepRun, StepState } from "./scheduler/pipeline.js";
 export * from "./notices.js";
 export * from "./scheduler/cron.js";
 export * from "./models/providers.js";
+export * from "./onboarding/connections.js";
 export * from "./models/ollamaInventory.js";
 export * from "./models/harness.js";
 export * from "./models/chatSources.js";

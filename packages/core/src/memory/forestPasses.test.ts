@@ -388,7 +388,7 @@ describe.skipIf(!python)("the yes and the budget", () => {
     writeFileSync(join(bin, "grok"), NODE); chmodSync(join(bin, "grok"), 0o755);
     const offer = await passes.offer();
     expect(offer).toMatchObject({ forest: { dir: root, agent: "Solum" }, keeper: { name: "Solum", self: true }, yes: { daily: { claude: yesTo(info(), "daily", "claude"), codex: expect.any(String) } } });
-    expect(offer.models.filter(({ why }) => why).map(({ id, why }) => [id, why!.key.split(" ")[0]])).toEqual([["grok", "Nobody"], ["agy", "Nobody"], ["cursor-agent", "Nobody"], ["ollama", "Ollama"]]);
+    expect(offer.models.filter(({ why }) => why).map(({ id, why }) => [id, why!.key.split(" ")[0]])).toEqual([["grok", "Nobody"], ["agy", "Nobody"], ["cursor-agent", "Nobody"], ["opencode", "Nobody"], ["ollama", "Ollama"]]);
     db.sqlite.prepare("DELETE FROM settings WHERE key = ?").run(FOREST_AGENT_KEY);
     expect(await passes.offer()).toMatchObject({ yes: {} });
   });
