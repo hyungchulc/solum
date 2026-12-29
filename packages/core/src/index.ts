@@ -90,6 +90,7 @@ export * from "./adapters/channels.js";
 export * from "./adapters/channelRuntime.js";
 export * from "./adapters/agentServices.js";
 export * from "./adapters/agentInbox.js";
+export * from "./adapters/devices.js";
 export * from "./adapters/agentInboxSetup.js";
 export * from "./adapters/tunnels.js";
 export * from "./adapters/mcpClient.js";

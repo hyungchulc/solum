@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createBackup } from "../backup/backup.js";
 import { applyRestore, prepareRestore } from "../backup/restore.js";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
+import { Conversations } from "./conversations.js";
 import { OneDb } from "./oneDb.js";
 import { RecordSearch } from "./recordSearch.js";
 import { RecordTrash } from "./recordTrash.js";
@@ -33,6 +34,17 @@ const inRawBytes = (marker: string, folder = dir) => {
 const pendingRow = () => db.sqlite.prepare("SELECT generation FROM scrub_state WHERE id = 1 AND pending = 1").get() as { generation: number } | undefined;
 /** The one scrub_state row, kept after a scrub with `pending = 0` so its generation is never reused. */
 const scrubRow = () => db.sqlite.prepare("SELECT generation, pending FROM scrub_state WHERE id = 1").get() as { generation: number; pending: number } | undefined;
+/** Damages the index the way a broken file on disk looks. Node 24's sqlite keeps defensive mode on, which refuses any write into a virtual table's shadow tables, so it is off for this one statement. */
+const damageSearchIndex = () => {
+  const sqlite = db.sqlite as unknown as { enableDefensive?: (on: boolean) => void };
+  sqlite.enableDefensive?.(false);
+  try {
+    db.sqlite.exec("UPDATE search_index_data SET block = x'0000' WHERE id > 10");
+  } finally {
+    sqlite.enableDefensive?.(true);
+  }
+};
+
 const add = (id: string, marker: string, more: Partial<Parameters<OneDb["createRecord"]>[0]> = {}) =>
   db.createRecord({ id, type: "note", title: `Title ${id}`, body: `a private note ${marker}`, provenance: "user_direct", ...more });
 
@@ -191,11 +203,55 @@ describe("secure delete and scrub", () => {
     trash.put("indexed", "me");
     const [{ id }] = trash.list().items;
     expect(trash.purge(id!)).toEqual({ removed: 1, filesLeft: 0 });
-    // The scrub rebuilt the index: no raw bytes of the file, WAL or FTS shadow tables hold the term and the index is empty.
+    // No raw bytes of the file, WAL or FTS shadow tables hold the term, and the index has only the record that remains.
     expect(inRawBytes(term)).toBe(false);
-    expect(db.sqlite.prepare("SELECT COUNT(*) AS n FROM search_index").get()).toEqual({ n: 0 });
-    // The remaining record is indexed again on the next search and still found.
+    expect(db.sqlite.prepare("SELECT COUNT(*) AS n FROM search_index").get()).toEqual({ n: 1 });
     expect((await search.search(term)).map(({ recordId }) => recordId)).toEqual([]);
+    expect((await search.search("stays")).map(({ recordId }) => recordId)).toEqual(["stays"]);
+  });
+
+  /** Every term that the index holds, also those of rows that a search would leave out. */
+  const indexedBytes = () => Buffer.concat(db.sqlite.prepare("SELECT block FROM search_index_data").all().map(({ block }) => Buffer.from(block as Uint8Array)));
+
+  it("reads no other record again after something was deleted for good, so the next search does not wait for that", async () => {
+    const search = new RecordSearch(db), chats = new Conversations(db);
+    for (let i = 0; i < 60; i++) {
+      add(`r${i}`, `common word${i} ${i === 31 ? "zebraquartzmarker" : ""}`);
+      // Many small segments, as after weeks of captures and searches.
+      if (i % 6 === 5) await search.search("common");
+    }
+    const waiting = () => db.sqlite.prepare("SELECT record_id FROM search_pending ORDER BY record_id").all().map(({ record_id }) => record_id);
+    expect(waiting()).toEqual([]);
+
+    // Nothing of a chat is in the index.
+    const chat = chats.add(undefined, { message: "hello", reply: "hi", modelUsed: "solum-local", onDevice: false, context: [], files: [] })!;
+    expect(chats.delete(chat.id)).toBe(true);
+    expect(db.hasPendingScrub).toBe(false);
+    expect(waiting()).toEqual([]);
+
+    add("new", "common brandnewword");
+    for (const id of ["r7", "r31"]) trash.put(id, "me");
+    expect(indexedBytes().includes("zebraquartzmarker")).toBe(true);
+    trash.empty(trash.list().through);
+    expect(db.hasPendingScrub).toBe(false);
+    // Only what nobody has searched since it was written.
+    expect(waiting()).toEqual(["new"]);
+    expect(indexedBytes().includes("zebraquartzmarker")).toBe(false);
+    expect(db.sqlite.prepare("SELECT COUNT(*) AS n FROM search_index").get()).toEqual({ n: 58 });
+    expect((await search.search("common", { limit: 100 })).length).toBe(59);
+    expect((await search.search("word30")).map(({ recordId }) => recordId)).toEqual(["r30"]);
+    expect(await search.search("zebraquartzmarker")).toEqual([]);
+  });
+
+  it("builds the index again when it is damaged", async () => {
+    add("gone", "a zebraquartzmarker");
+    add("stays", "a note that stays");
+    const search = new RecordSearch(db);
+    await search.search("note");
+    trash.put("gone", "me");
+    damageSearchIndex();
+    trash.empty(trash.list().through);
+    expect(db.hasPendingScrub).toBe(false);
     expect((await search.search("stays")).map(({ recordId }) => recordId)).toEqual(["stays"]);
   });
 

@@ -17,6 +17,7 @@ import { budgetStatus } from "../models/usage.js";
 import { getSettings, isChoosing } from "../settings/settings.js";
 import { told, type RUN_TEXTS, type SolumText, type STEP_TEXTS } from "../texts.js";
 import type { MemoryExportEntry, ProvenanceTag, SchedulerJob, SchedulerRunRecord } from "../types.js";
+import { dayIn } from "./cron.js";
 
 export type StepText = typeof STEP_TEXTS[number];
 export type StepKind = "old_captures" | "old_pictures" | "old_sound" | "old_trash" | "collect_notes" | "leave_out_repeats" | "propose_highlights"
@@ -382,7 +383,7 @@ function leaveOutRepeats(notes: CollectedNotes): StepResult {
   return { summary: `Left out ${repeated} repeated lines.`, metrics: { duplicatesRemoved: repeated } };
 }
 
-async function proposeHighlights({ hub, work }: StepCall): Promise<StepResult> {
+async function proposeHighlights({ db, hub, work }: StepCall): Promise<StepResult> {
   const { instance, paths, lines: found } = work.collect_notes!;
   const same = () => {
     if (hub.instance() !== instance) throw told(Error, "The memory was switched or connected again during this run, so nothing was proposed there from the notes of the other one.");
@@ -391,7 +392,8 @@ async function proposeHighlights({ hub, work }: StepCall): Promise<StepResult> {
   const facts = found.slice(0, 30);
   if (!facts.length) return { summary: NO_NOTES, metrics: { facts: 0, proposalsCreated: 0 } };
   const { currentRevision, kind } = await hub.status();
-  const date = new Date().toISOString().slice(0, 10);
+  // In the zone of the schedule. At two at night in Seoul, it is still yesterday in UTC.
+  const date = dayIn(getSettings(db).scheduler.timeZone, new Date());
   const path = (kind === "llm-wiki" ? "topics/" : "") + "03-mtm/nightly/" + date + ".md";
   const content = ["# Daily highlights " + date, "", ...facts.map((line) => "- " + line.slice(0, 500))].join("\n");
   const pages = await hub.exportEntries();
