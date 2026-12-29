@@ -38,7 +38,9 @@ jobs:
             echo "native=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          if git diff --name-only "$BASE_SHA" "$HEAD_SHA" | grep -Eq '^(native/|apps/desktop/src-tauri/)'; then
+          # Fail the changes job if git diff itself fails rather than skipping macOS.
+          changed=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")
+          if printf '%s\n' "$changed" | grep -Eq '^(native/|apps/desktop/src-tauri/|\.github/workflows/ci\.yml$)'; then
             echo "native=true" >> "$GITHUB_OUTPUT"
           else
             echo "native=false" >> "$GITHUB_OUTPUT"
@@ -81,6 +83,14 @@ jobs:
           workspaces: apps/desktop/src-tauri
       - run: cargo test --locked
         working-directory: apps/desktop/src-tauri
+      - name: Managed child Rust tests
+        shell: bash
+        run: |
+          if [ -f native/managed-launch/Cargo.toml ]; then
+            cargo test --locked --manifest-path native/managed-launch/Cargo.toml
+          else
+            echo "native/managed-launch is not on this ref; skipping cargo test"
+          fi
 
   macos:
     name: macOS native tests
@@ -96,13 +106,24 @@ jobs:
           workspaces: apps/desktop/src-tauri
       - run: cargo test --locked
         working-directory: apps/desktop/src-tauri
-      - name: Swift package tests
+      - name: Managed child Rust tests
+        shell: bash
         run: |
-          if [ -f native/macos-capture/Package.swift ]; then
-            swift test --package-path native/macos-capture
+          if [ -f native/managed-launch/Cargo.toml ]; then
+            cargo test --locked --manifest-path native/managed-launch/Cargo.toml
           else
-            echo "native/macos-capture is not on this ref; skipping swift test"
+            echo "native/managed-launch is not on this ref; skipping cargo test"
           fi
+      - name: Swift package tests
+        shell: bash
+        run: |
+          for package in native/macos-capture native/macos-speech; do
+            if [ -f "$package/Package.swift" ]; then
+              swift test --package-path "$package"
+            else
+              echo "$package is not on this ref; skipping swift test"
+            fi
+          done
 
   required:
     name: CI required
