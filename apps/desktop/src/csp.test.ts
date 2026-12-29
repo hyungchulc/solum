@@ -42,7 +42,7 @@ describe('the content security policy of the Tauri window', () => {
     expect(map.get('style-src')).toEqual(["'self'", "'unsafe-inline'"])
     expect(map.get('img-src')).toEqual(["'self'", 'data:'])
     expect(map.get('font-src')).toEqual(["'self'"])
-    expect(map.get('media-src')).toEqual(["'self'"])
+    expect(map.get('media-src')).toEqual(["'self'", 'solum-media://localhost'])
     expect(map.get('connect-src')).toEqual(["'self'", 'ipc:', 'http://ipc.localhost'])
     expect(map.get('worker-src')).toEqual(["'self'"])
     expect(map.get('object-src')).toEqual(["'none'"])
@@ -53,7 +53,7 @@ describe('the content security policy of the Tauri window', () => {
     for (const [name, sources] of map) {
       for (const source of sources) {
         const allowed = source === "'self'" || source === "'none'" || source === 'ipc:' || source === 'http://ipc.localhost'
-          || (name === 'img-src' && source === 'data:') || (name === 'style-src' && source === "'unsafe-inline'")
+          || (name === 'media-src' && source === 'solum-media://localhost') || (name === 'img-src' && source === 'data:') || (name === 'style-src' && source === "'unsafe-inline'")
         expect(allowed, `${name} ${source}`).toBe(true)
       }
     }
@@ -61,7 +61,7 @@ describe('the content security policy of the Tauri window', () => {
     expect(csp).not.toContain('blob:')
     expect(csp).not.toContain('https://')
     expect([...new Set([...map.values()].flat().filter((source) => source.includes('*')))]).toEqual([])
-    expect(csp.replaceAll('http://ipc.localhost', '')).not.toContain('localhost')
+    expect(csp.replaceAll('http://ipc.localhost', '').replaceAll('solum-media://localhost', '')).not.toContain('localhost')
   })
 
   it('allows Vite refresh and loopback development transport only in devCsp', () => {
