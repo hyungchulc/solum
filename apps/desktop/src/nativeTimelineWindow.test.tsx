@@ -10,7 +10,7 @@ const callbacks=vi.hoisted(()=>new Map<string,(event:{payload:number})=>void>())
 vi.mock('@tauri-apps/api/event',()=>({listen:vi.fn(async(name:string,handler:(event:{payload:number})=>void)=>{callbacks.set(name,handler);return()=>callbacks.delete(name)})}))
 type HomeSnapshot=Awaited<ReturnType<typeof api.homeConversation>>
 let home:HomeSnapshot
-const context=(workspaceKey:string)=>({workspaceKey,shortcut:'CommandOrControl+Shift+Space',language:'en' as const,identity:{assistantName:'',assistantIcon:'solum' as const},appearance:DEFAULT_SOLUM_SETTINGS.appearance})
+const context=(workspaceKey:string)=>({workspaceKey,shortcut:'CommandOrControl+Shift+Space',language:'en' as const,homeLocalOnly:false,identity:{assistantName:'',assistantIcon:'solum' as const},appearance:DEFAULT_SOLUM_SETTINGS.appearance})
 beforeEach(()=>{
   HTMLDialogElement.prototype.showModal=function(){this.open=true}
   HTMLDialogElement.prototype.close=function(){this.open=false}
@@ -104,6 +104,17 @@ describe('protected native timeline window',()=>{
     await act(async()=>{home={...home,draft:{...home.draft,value:'invented question',modelId:'other-model',revision:1}};finish({draft:home.draft})})
     await screen.findByText('The shared draft changed. Review it before sending.')
     expect(api.askHome).not.toHaveBeenCalled()
+  })
+  it('inherits local-only workspace policy without a separate privacy switch',async()=>{
+    vi.mocked(api.timelineContext).mockResolvedValue({...context('fixture'),homeLocalOnly:true})
+    render(<NativeTimelineWindow/>)
+    const input=await screen.findByRole('textbox',{name:'Message Solum'})
+    await waitFor(()=>expect((input as HTMLTextAreaElement).disabled).toBe(false))
+    expect(screen.queryByRole('checkbox')).toBeNull()
+    expect(screen.getByText('Only on this computer')).toBeTruthy()
+    fireEvent.change(input,{target:{value:'invented local question'}})
+    fireEvent.click(screen.getByRole('button',{name:'Ask'}))
+    await waitFor(()=>expect(api.askHome).toHaveBeenCalledWith(expect.objectContaining({message:'invented local question',onDevice:true})))
   })
   it('restricts monitor inset values to finite nonnegative display padding',()=>{
     expect(timelineInsets('?top=24&right=-5&bottom=99999&left=NaN')).toEqual({top:24,right:0,bottom:300,left:0})

@@ -12,9 +12,10 @@ import {errorMessage} from './ui'
 /** Presentation only. Both Home and Timeline edit the same daemon-owned
  * revisioned draft and read the same conversation. No automatic submit,
  * local storage, conversation creation, or prompt handoff. */
-export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,beforeClose,identity}:{workspaceKey:string;onExpandHome:()=>void|Promise<void>;nativeOverlay:boolean;beforeClose:RefObject<(()=>Promise<boolean>)|undefined>;identity?:Identity}) {
+export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,beforeClose,identity,policyLocalOnly=false}:{workspaceKey:string;onExpandHome:()=>void|Promise<void>;nativeOverlay:boolean;beforeClose:RefObject<(()=>Promise<boolean>)|undefined>;identity?:Identity;policyLocalOnly?:boolean}) {
   const api=useApi(),{t}=useI18n(),canonical=useCanonicalHome(workspaceKey)
   const {snapshot,draft,ready,conflict,saving,error,editDraft,flush,refresh,retryLocal,useRemote}=canonical
+  const localOnly=policyLocalOnly||draft.onDevice||snapshot?.conversation?.onDevice===true
   const [pending,setPending]=useState(false),[sending,setSending]=useState(false),[failure,setFailure]=useState('')
   const operating=useRef(false),submitting=useRef(false),alive=useRef(true)
   useEffect(()=>{alive.current=true;return()=>{alive.current=false}},[])
@@ -59,9 +60,12 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
   }
   const send=async()=>{
     if(submitting.current||!ready||conflict||snapshot?.active||snapshot?.queue.length||!draft.value.trim())return
-    const clicked={value:draft.value.trim(),modelId:draft.modelId,attachmentIds:[...draft.attachmentIds],onDevice:draft.onDevice||snapshot?.conversation?.onDevice===true}
+    const clicked={value:draft.value.trim(),modelId:draft.modelId,attachmentIds:[...draft.attachmentIds],onDevice:localOnly}
     submitting.current=true;setSending(true);setFailure('')
     try {
+      // No per-window privacy switch. An already-private draft or the workspace
+      // policy remains private; never lower privacy for this submission.
+      if(clicked.onDevice&&!draft.onDevice)editDraft({onDevice:true})
       const accepted=await flush()
       if(!accepted)return
       // A remote window may have edited the shared draft while our CAS was
@@ -95,8 +99,8 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
     <form className="timeline-conversation-compose" onSubmit={event=>{event.preventDefault();void send()}}>
       {conflict&&<div role="alert"><p>{t('The draft changed in another window. Choose which version to keep.')}</p><button className="btn" type="button" disabled={saving} onClick={()=>void retryLocal()}>{t('Keep this draft')}</button><button className="btn" type="button" disabled={saving} onClick={()=>void useRemote()}>{t('Use shared draft')}</button></div>}
       {!!draft.attachmentIds.length&&<p className="muted">{t('Files: {count}',{count:draft.attachmentIds.length})} {draft.attachments.map(item=>item.name).join(' · ')}</p>}
-      <textarea className="field" rows={3} maxLength={16000} aria-label={identity?.assistantName?t('Message {assistant}',{assistant:identity.assistantName}):t('Message Solum')} placeholder={identity?.assistantName?t('Ask {assistant} anything…',{assistant:identity.assistantName}):t('Ask Solum anything…')} disabled={!ready||pending||sending} value={draft.value} onChange={event=>editDraft({value:event.target.value})}/>
-      <div className="actions"><span className="muted" title={t('Chat model')}>{t('Chat model')}: {draft.modelId==='auto'?t('Auto'):draft.modelId??t('Default model')}</span><label><input type="checkbox" checked={draft.onDevice||snapshot?.conversation?.onDevice===true} disabled={!ready||pending||sending||snapshot?.conversation?.onDevice===true} onChange={event=>editDraft({onDevice:event.target.checked})}/> {t('Only on this computer')}</label>
+      <textarea className="field" rows={3} maxLength={16000} aria-label={identity?.assistantName?t('Message {assistant}',{assistant:identity.assistantName}):t('Message Solum')} placeholder={identity?.assistantName?t('Ask {assistant} anything…',{assistant:identity.assistantName}):t('Ask Solum anything…')} disabled={!ready||pending||sending} value={draft.value} onChange={event=>editDraft({value:event.target.value,...(localOnly&&{onDevice:true})})}/>
+      <div className="actions"><span className="muted" title={t('Chat model')}>{t('Chat model')}: {draft.modelId==='auto'?t('Auto'):draft.modelId??t('Default model')}</span>{localOnly&&<span className="muted">{t('Only on this computer')}</span>}
         <button type="submit" className="btn primary" disabled={!ready||pending||sending||conflict||!!snapshot?.active||!!snapshot?.queue.length||!draft.value.trim()}>{t('Ask')}</button>
       </div>
       {saving&&<span role="status" className="muted">{t('Saving…')}</span>}

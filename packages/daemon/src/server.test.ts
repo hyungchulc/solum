@@ -521,9 +521,10 @@ describe("records, uploads and dashboards", () => {
 
   it("limits native timeline context and images to capture-frame history",async()=>{
     const context=await ok("GET","/api/timeline/context");
-    expect(Object.keys(context).sort()).toEqual(["appearance","identity","language","shortcut","workspaceKey"]);
+    expect(Object.keys(context).sort()).toEqual(["appearance","homeLocalOnly","identity","language","shortcut","workspaceKey"]);
     expect(context.workspaceKey).toBe(ctx.workspaceKey);
     expect(context.identity).toEqual({assistantName:"",assistantIcon:"solum"});
+    expect(context.homeLocalOnly).toBe(false);
     const create=(id:string,type:"capture"|"note",properties:Record<string,string>={})=>ctx.db.createRecord({id,type,title:"Synthetic",body:"Synthetic",provenance:"ocr",properties});
     create("native-frame","capture");create("native-line","capture",{kind:"transcript"});create("native-note","note");
     const gif=Buffer.from("GIF89a").toString("base64");

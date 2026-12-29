@@ -805,7 +805,7 @@ async function timelineImage({ ctx, params }: RouteCall) {
 
 function timelineContext({ctx}:RouteCall) {
   const settings=getSettings(ctx.db);
-  return {workspaceKey:ctx.workspaceKey, appearance:settings.appearance, language:settings.general.language, shortcut:settings.general.globalShortcut, identity:{assistantName:settings.general.assistantName,assistantIcon:settings.general.assistantIcon}};
+  return {workspaceKey:ctx.workspaceKey, appearance:settings.appearance, language:settings.general.language, shortcut:settings.general.globalShortcut, identity:{assistantName:settings.general.assistantName,assistantIcon:settings.general.assistantIcon},homeLocalOnly:settings.privacy.homeLocalOnly};
 }
 
 /** An answer that is a file. Its first bytes said that it is safe to give out as this type. */
