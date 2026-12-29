@@ -296,7 +296,7 @@ export function AgentInbox({flag}:{flag:boolean}) {
     document.addEventListener('visibilitychange',look)
     return ()=>{ here = false;clearInterval(timer);document.removeEventListener('visibilitychange',look) }
   },[api])
-  const made:Made = next => { setTokens(({[next.id]:_,...rest})=>{ const secret = next.token ?? next.secret;return secret ? {...rest,[next.id]:secret} : rest });shown(next) }
+  const made:Made = next => { setTokens(rest=>({...rest,[next.id]:next.token ?? next.secret ?? ''}));shown(next) }
   const forget = (agent:string) => setTokens(({[agent]:_,...rest})=>rest)
   if (!state) return error ? <p role="alert">{error}</p> : null
   const {door,agents} = state

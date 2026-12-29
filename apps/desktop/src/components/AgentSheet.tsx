@@ -54,11 +54,12 @@ function NewSecret({agent,secret,forget}:{agent:Agent;secret:string;forget:()=>v
   </div>
 }
 
-/** Everything about the way through a Google Sheet, on the card of an agent. */
+/** Everything about the way through a Google Sheet, on the card of an agent. `secret` is empty when the user has just chosen this way, so that the focus goes on here. */
 export function SheetPart({agent,secret,shown,made,forget}:{agent:Agent;secret?:string;shown:(state:InboxState)=>void;made:(answer:InboxState&{id:string;secret?:string})=>void;forget:()=>void}) {
   const api = useApi(), {t,locale} = useI18n(), {busy,error,run} = useAction()
   const {sheet,name,kind,sheetRowsLeft:left} = agent
   const [link,setLink] = useState(''), [webApp,setWebApp] = useState(sheet?.webApp??''), [asking,setAsking] = useState(false), [note,setNote] = useState('')
+  const address = useRef<HTMLInputElement>(null)
   const act = (key:string,work:()=>Promise<InboxState>) => run(key,async()=>{ setNote('');shown(await work()) })
   const switchOn = () => void act('switch',()=>api.switchSheet(agent.id,{enabled:true,webApp:webApp.trim()||undefined}))
   const renew = () => void run('secret',async()=>{ made(await api.renewSheetSecret(agent.id));setAsking(false) })
@@ -70,7 +71,7 @@ export function SheetPart({agent,secret,shown,made,forget}:{agent:Agent;secret?:
     {viaSheet && <p className={sheet?.enabled?'muted':undefined}>{t('Google and everyone who can open the sheet can read the tasks and the answers. Everyone who can edit it can also change them, or leave a task for {name}. So share it with nobody else. The texts stay there until you clear them, and Google keeps earlier versions of the sheet even then.',{name})}</p>}
     {viaSheet && !sheet && <form className="space-y-1" onSubmit={e=>{ e.preventDefault();void run('choose',async()=>{ made(await api.chooseSheet(agent.id,link.trim()));setLink('') }) }}>
       <label className="block space-y-1"><span>{t('Link of a new, empty Google Sheet')}</span>
-        <span className="flex gap-2"><input className="field" type="url" required spellCheck={false} placeholder={sheetLink('…')} value={link} disabled={!!busy} onChange={e=>setLink(e.target.value)}/>
+        <span className="flex gap-2"><input className="field" type="url" required spellCheck={false} autoFocus={secret===''} placeholder={sheetLink('…')} value={link} disabled={!!busy} onChange={e=>setLink(e.target.value)}/>
           <button className="btn" disabled={!!busy||!link.trim()}>{t('Next')}</button></span></label>
       <p className="muted">{t('Make it in your own Google account. Nothing goes there yet.')}</p>
     </form>}
@@ -82,20 +83,20 @@ export function SheetPart({agent,secret,shown,made,forget}:{agent:Agent;secret?:
       {sheet.enabled && sheet.problem && <p role="alert">{errorText(sheet.problem.error,sheet.problem.text,locale)}</p>}
       {sheet.strangers>0 && <p className="warning rounded-lg p-2">{t('Tasks wait in the sheet that are not from this Solum: {count}. {name} may take them. Look into the sheet.',{count:formatNumber(locale,sheet.strangers),name})}</p>}
       {sheet.enabled && <div className="actions"><button className="btn" disabled={!!busy} onClick={()=>void act('look',()=>api.lookIntoSheet(agent.id))}>{t('Look now')}</button>
-        {sheet.finished>0 && <button className="btn" disabled={!!busy} onClick={clear}>{t(busy==='clear'?'Clearing…':'Clear finished tasks from the sheet ({count})',{count:formatNumber(locale,sheet.finished)})}</button>}</div>}
+        {sheet.finished>0 && <button className="btn max-w-full whitespace-normal" disabled={!!busy} onClick={clear}>{t(busy==='clear'?'Clearing…':'Clear finished tasks from the sheet ({count})',{count:formatNumber(locale,sheet.finished)})}</button>}</div>}
       {note && <p role="status">{note}</p>}
       <Disclosure title={t('Set up the sheet')} defaultOpen={!sheet.enabled||agent.lastRoute!=='sheet'}>
         <ol className="space-y-3 list-decimal ps-5">
           <li className="space-y-1"><p>{t('Make a new project at script.google.com and put this script there in place of what it shows. Do not open the script from inside the sheet: everyone who can edit the sheet could then read the secret.')}</p>
             <div className="[&_pre]:max-h-40 [&_pre]:overflow-auto"><CopyText text={sheetScript(sheetIdOf(sheet.link))}/></div></li>
           <li className="space-y-2"><p>{t('In the settings of that project, under Script Properties, add a property with the name {name} and the secret as its value.',{name:SHEET_SECRET})}</p>
-            {secret ? <NewSecret agent={agent} secret={secret} forget={forget}/> : asking ? <div role="group" aria-label={t('New secret')} className="space-y-2"><p>{t('The sheet is off until you have put the new secret into the script and switch it on again. Tasks in it stay.')}</p>
+            {secret ? <NewSecret agent={agent} secret={secret} forget={()=>{ address.current?.focus();forget() }}/> : asking ? <div role="group" aria-label={t('New secret')} className="space-y-2"><p>{t('The sheet is off until you have put the new secret into the script and switch it on again. Tasks in it stay.')}</p>
               <div className="actions"><button className="btn" autoFocus disabled={!!busy} onClick={()=>setAsking(false)}>{t('Cancel')}</button><button className="btn" disabled={!!busy} onClick={renew}>{t('Make a new secret')}</button></div></div>
               : <button className="btn" disabled={!!busy} onClick={()=>sheet.enabled?setAsking(true):renew()}>{t('New secret')}</button>}</li>
           <li><p>{t('Choose Deploy > New deployment > Web app. Execute as: Me. Who has access: Anyone. Google asks you to let your own script edit your spreadsheets, and may warn that it has not checked the script. “Anyone” means that everybody can call the address, but the script does nothing without the secret.')}</p></li>
           <li><form className="space-y-1" onSubmit={e=>{ e.preventDefault();switchOn() }}>
             <label className="block space-y-1"><span>{t('Address of the web app that Google shows then')}</span>
-              <span className="flex gap-2 flex-wrap"><input className="field flex-1" type="url" required spellCheck={false} placeholder={webAppLink('…')} value={webApp} disabled={!!busy} onChange={e=>setWebApp(e.target.value)}/>
+              <span className="flex gap-2 flex-wrap"><input ref={address} className="field flex-1" type="url" required spellCheck={false} placeholder={webAppLink('…')} value={webApp} disabled={!!busy} onChange={e=>setWebApp(e.target.value)}/>
                 <button className="btn primary" disabled={!!busy||!sheet.secret||!webApp.trim()}>{t(busy==='switch'?'Asking Google…':'Check and switch on')}</button></span></label>
             <p className="muted">{t('Solum then makes the tab “{tab}”, writes your tasks into it, and looks for answers every minute while a task is open.',{tab:SHEET_TAB})}</p></form></li>
           <li className="space-y-1"><p>{t('Copy this text into the chat with {name}. {name} uses its own Google connection and needs no secret.',{name})}</p>
