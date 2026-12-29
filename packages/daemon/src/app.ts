@@ -1334,10 +1334,6 @@ const ROUTES: Route[] = [
   route("POST", "/api/mcp/servers/:id/refresh", startsPrograms(async ({ ctx, params, signal }) => ({ server: found(await new McpServers(ctx.db).refresh(params[0]!, signal), "MCP server") }))),
   route("PATCH", "/api/mcp/servers/:id", changeMcpServer),
   route("DELETE", "/api/mcp/servers/:id", removeMcpServer),
-  route("GET", "/api/permissions", ({ ctx }) => listPermissions(ctx)),
-  route("GET", "/api/permissions/log", ({ ctx, query }) => permissionLog(ctx, { before: query.before === undefined ? undefined : rowId(optString(query, "before"), "before"), limit: Math.min(optCount(query, "limit") || 50, 200) })),
-  // It can go back to a memory that is read with a program.
-  route("POST", "/api/permissions/revoke", startsPrograms(({ ctx, body }) => takeBack(ctx, body))),
   route("GET", "/health", ({ ctx }) => ({ ok: true, workspaceDir: ctx.workspaceDir, version: VERSION })),
   route("GET", "/api/bootstrap", bootstrap),
   route("GET", "/api/records", ({ ctx, query }) => ({
@@ -1469,6 +1465,10 @@ const ROUTES: Route[] = [
   route("GET", "/api/usage", usage),
   route("POST", "/api/chats/preview", ({ ctx, body }) => previewChatImport(ctx, body)),
   route("POST", "/api/chats/import", ({ ctx, body }) => bringChats(ctx, body)),
+  route("GET", "/api/permissions", ({ ctx }) => listPermissions(ctx)),
+  route("GET", "/api/permissions/log", ({ ctx, query }) => permissionLog(ctx, { before: query.before === undefined ? undefined : rowId(optString(query, "before"), "before"), limit: Math.min(optCount(query, "limit") || 50, 200) })),
+  // It can go back to a memory that is read with a program.
+  route("POST", "/api/permissions/revoke", startsPrograms(({ ctx, body }) => takeBack(ctx, body))),
   route("GET", "/api/sent", ({ ctx, query }) => new SentLog(ctx.db).list(sentFilter(query), { before: query.before === undefined ? undefined : rowId(optString(query, "before"), "before"), limit: Math.min(optCount(query, "limit") || 50, 200) })),
   route("GET", "/api/sent/export", ({ ctx, query }) => ({ content: new SentLog(ctx.db).export(optEnum(query, "format", ["json", "csv"]) ?? "json", sentFilter(query)) })),
   route("GET", "/api/sent/:id/text", ({ ctx, params }) => ({ text: new SentLog(ctx.db).text(params[0]!) })),

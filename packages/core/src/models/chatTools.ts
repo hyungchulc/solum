@@ -257,12 +257,18 @@ Say what was done and what was not, only as it stands here. "failed" means that 
 
   /** False when it needs the yes of the user first. Then nothing was called. */
   private async call(offered: Offered, input: Record<string, unknown>, approved: boolean, signal?: AbortSignal): Promise<boolean> {
+    const stop = new AbortController(), { id } = offered.server;
+    this.running = { offered, stop };
     try {
-      return await this.make(offered, input, approved, signal);
+      return await this.make(offered, input, approved, stop.signal, signal);
     } catch (error) {
       if (signal?.aborted || !(error instanceof McpError)) throw error;
       this.steps.push({ server: offered.server.name, tool: offered.tool.name, input, outcome: "unused", text: error.message });
       return true;
+    } finally {
+      this.running = undefined;
+      // A program would go on with the call, also when another one of its tools is still allowed.
+      if (stop.signal.aborted) { this.sessions.get(id)?.close(); this.sessions.delete(id); }
     }
   }
 
@@ -277,8 +283,8 @@ Say what was done and what was not, only as it stands here. "failed" means that 
    * Makes the call when the user allows it: by a yes to exactly this one, or for good. What counts is what the user allows when it is
    * sent, so it is asked again after everything that takes time. Never twice. An McpError means that it was not made.
    */
-  private async make(offered: Offered, input: Record<string, unknown>, approved: boolean, signal?: AbortSignal): Promise<boolean> {
-    const { server, tool } = offered, stop = new AbortController(), during = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
+  private async make(offered: Offered, input: Record<string, unknown>, approved: boolean, stopped: AbortSignal, signal?: AbortSignal): Promise<boolean> {
+    const { server, tool } = offered, during = signal ? AbortSignal.any([signal, stopped]) : stopped;
     const gone = () => told(McpError, "The tool {tool} was switched off or has changed meanwhile, so it was not used.", { tool: tool.name });
     const allowed = () => {
       this.question.said?.check(this.shown);
@@ -288,42 +294,35 @@ Say what was done and what was not, only as it stands here. "failed" means that 
       return approved || (now.mode === "free" && (acts({ ...now, ...(tool.outside && { outside: tool.outside }) }) ? !this.question.said && !!now.warned && !this.heard.size : [...this.heard].every((id) => id === server.id)));
     };
     if (!allowed()) return false;
-    this.running = { offered, stop };
-    try {
-      let session = this.sessions.get(server.id);
-      if (!session) {
-        session = await this.servers.open(server.id, during).catch((error: unknown) => { throw stop.signal.aborted && !signal?.aborted ? gone() : error; });
-        this.sessions.set(server.id, session);
-      }
-      // The server can say something else about it than when the user allowed it.
-      const live = session.tools.find(({ name }) => name === tool.name);
-      if (live?.digest !== tool.digest) {
-        throw told(McpError, "The server says something else about the tool {tool} than when you allowed it, so it was not used. Look at it again under Connections.", { tool: tool.name });
-      }
-      // A workspace from before Solum kept this. Then the user has not been warned either.
-      if (live.outside) tool.outside = live.outside;
-      signal?.throwIfAborted();
-      if (!allowed()) return false;
-      // Nothing from here to the call may wait.
-      this.authorize(`${server.name}: ${tool.name}`);
-      const log = new SentLog(this.db), entry = log.begin({ usedFor: "tool", name: `${server.name}: ${tool.name}`, place: placeOfServer(server), parts: [{ kind: "input" }], text: { input } });
-      this.note("used", offered);
-      this.heard.add(server.id);
-      const late = AbortSignal.timeout(CALL_MS), step = { server: server.name, tool: tool.name, input };
-      try {
-        const { text, failed } = await session.call(tool.name, input, AbortSignal.any([during, late]));
-        this.steps.push({ ...step, outcome: failed ? "failed" : "answered", text });
-        log.end(entry, failed ? "error" : "ok");
-      } catch (error) {
-        log.end(entry, during.aborted ? "stopped" : "error");
-        signal?.throwIfAborted();
-        this.steps.push(stop.signal.aborted ? { ...step, outcome: "failed", text: "", takenBack: true } : { ...step, outcome: "failed", text: late.aborted ? "No answer in time." : (error as Error).message });
-      }
-      return true;
-    } finally {
-      this.running = undefined;
-      // A program would go on with the call, also when another one of its tools is still allowed.
-      if (stop.signal.aborted) { this.sessions.get(server.id)?.close(); this.sessions.delete(server.id); }
+    let session = this.sessions.get(server.id);
+    if (!session) {
+      session = await this.servers.open(server.id, during).catch((error: unknown) => { throw stopped.aborted && !signal?.aborted ? gone() : error; });
+      this.sessions.set(server.id, session);
     }
+    // The server can say something else about it than when the user allowed it.
+    const live = session.tools.find(({ name }) => name === tool.name);
+    if (live?.digest !== tool.digest) {
+      throw told(McpError, "The server says something else about the tool {tool} than when you allowed it, so it was not used. Look at it again under Connections.", { tool: tool.name });
+    }
+    // A workspace from before Solum kept this. Then the user has not been warned either.
+    if (live.outside) tool.outside = live.outside;
+    signal?.throwIfAborted();
+    if (!allowed()) return false;
+    // Nothing from here to the call may wait.
+    this.authorize(`${server.name}: ${tool.name}`);
+    const log = new SentLog(this.db), entry = log.begin({ usedFor: "tool", name: `${server.name}: ${tool.name}`, place: placeOfServer(server), parts: [{ kind: "input" }], text: { input } });
+    this.note("used", offered);
+    this.heard.add(server.id);
+    const late = AbortSignal.timeout(CALL_MS), step = { server: server.name, tool: tool.name, input };
+    try {
+      const { text, failed } = await session.call(tool.name, input, AbortSignal.any([during, late]));
+      this.steps.push({ ...step, outcome: failed ? "failed" : "answered", text });
+      log.end(entry, failed ? "error" : "ok");
+    } catch (error) {
+      log.end(entry, during.aborted ? "stopped" : "error");
+      signal?.throwIfAborted();
+      this.steps.push(stopped.aborted ? { ...step, outcome: "failed", text: "", takenBack: true } : { ...step, outcome: "failed", text: late.aborted ? "No answer in time." : (error as Error).message });
+    }
+    return true;
   }
 }

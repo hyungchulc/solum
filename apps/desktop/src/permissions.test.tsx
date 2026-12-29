@@ -47,8 +47,8 @@ afterEach(() => { cleanup(); showWorkspace(undefined); send.mockClear(); refresh
 it('says in plain words what may do what, since when, and when it was used only where that is known', async () => {
   await open()
   for (const words of ['Solum starts this program with all your rights', 'It gets these secrets of yours: KEY', 'Tools that are off: 3', 'Runs by itself', 'It may change something.', 'In the words of the server: Sends a mail', 'Asks each time', 'propose changes to memory',
-    'Since when is not known · Solum does not write down when it is used', 'This version records nothing yet']) expect(text()).toContain(words)
-  expect(text()).toMatch(/Last recorded use: Dec 3, 2026/); expect(text()).toMatch(/Already so on Dec 2, 2026.*, when this record began · No use recorded since (Nov 30|Dec 1)/)
+    'Since when is not known · Solum does not write down when it is used', 'This version captures nothing yet']) expect(text()).toContain(words)
+  expect(text()).toMatch(/Last recorded use: Dec 3, 2026/); expect(text()).toMatch(/Already so on Dec 2, 2026.*, when this log began · No use recorded since (Nov 30|Dec 1)/)
   expect([...document.querySelectorAll('h3')].map(({ textContent }) => textContent)).toEqual(['Tools of MCP servers', 'Other agents over MCP', 'This computer', 'What has no standing permission'])
 })
 

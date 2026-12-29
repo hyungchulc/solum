@@ -59,7 +59,7 @@ function useTexts(data: ViewProps['data']) {
       case 'plugin': return [t('This code runs in Solum with all your rights, and has the pages of its memory.')]
       case 'forest': return [t(CHATS[item.chats ?? 'none'])]
       case 'models': return [t(item.auto ? 'Auto may give your message, with the notes and records that fit, to: {models}' : 'Without another choice in the chat, your message goes there, with the notes and records that fit: {models}', { models: (item.models ?? []).map(model).join(', ') }), t('It also writes the answers in connected messengers.')]
-      case 'capture': return [t('Solum may record the screen. This version records nothing yet.')]
+      case 'capture': return [t('Solum may capture the screen. This version captures nothing yet.')]
       case 'backup': return [t(item.encrypted ? 'A copy of the whole workspace goes to this folder by itself, encrypted.' : 'A copy of the whole workspace goes to this folder by itself, without encryption.')]
       case 'rule': return [`${t(WHO[item.subject!])} · ${t(MAY[item.capability!])}`, ...(item.place === '*' ? [t('Without a limit')] : [])]
       case 'notices': return [t('On this device, Solum may show a general message of the system. It says nothing about the content.')]
@@ -76,7 +76,7 @@ const LEVELS = { free: 'Runs by itself', ask: 'Asks each time', on: 'Allowed', o
 function When({ item, recordedSince, texts: { t, time } }: { item: Item; recordedSince: string; texts: Texts }) {
   if (!('level' in item)) return null
   return <p className="muted text-xs">{[
-    !item.since ? t('Since when is not known') : item.before ? t('Already so on {time}, when this record began', { time: time(item.since) }) : t('Since {time}', { time: time(item.since) }),
+    !item.since ? t('Since when is not known') : item.before ? t('Already so on {time}, when this log began', { time: time(item.since) }) : t('Since {time}', { time: time(item.since) }),
     ...(isRefusal(item) || item.level === 'once' ? [] : [item.lastUsed ? t('Last recorded use: {time}', { time: time(item.lastUsed) }) : item.tracked ? t('No use recorded since {time}', { time: time(item.kind === 'rule' ? item.since! : recordedSince) }) : t('Solum does not write down when it is used')]),
   ].join(' · ')}</p>
 }
