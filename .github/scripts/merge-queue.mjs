@@ -207,8 +207,8 @@ function main() {
     if (hold) { say("skip", `standing HOLD in comments: ${hold}`); continue; }
 
     if (labels.includes("needs-review")) {
-      const ok = approvedReview(pr.number) || independentFinalOnHead(pr.comments, pr.headRefOid);
-      if (!ok) { say("skip", "needs-review and no approving review or independent FINAL on this head"); continue; }
+      const ok = approvedReview(pr.number);
+      if (!ok) { say("skip", "needs-review and no approving review on this head"); continue; }
     }
 
     const check = requiredCheckState(pr.headRefOid);
