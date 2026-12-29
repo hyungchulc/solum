@@ -144,7 +144,7 @@ Other open issues have a first slice on `main`:
 
 **Planned:**
 
-- Handing work to external agent services over MCP ([#18](https://github.com/hyungchulc/solum/issues/18)). Their tools can already be used in the chat, and Pickle and Muse can take tasks from the inbox or a Google Sheet.
+- Handing work to external agent services over MCP ([#18](https://github.com/hyungchulc/solum/issues/18)). Their tools can already be used in the chat, and there is an inbox or a Google Sheet where Pickle and Muse can take tasks, not tried with a real account yet.
 - Update checks and automatic updates ([#134](https://github.com/hyungchulc/solum/issues/134))
 - Calendar sync with Apple, Google, CalDAV and ICS calendars ([#143](https://github.com/hyungchulc/solum/issues/143))
 - Reminders sync with Apple Reminders, Google Tasks and Microsoft To Do ([#144](https://github.com/hyungchulc/solum/issues/144))
