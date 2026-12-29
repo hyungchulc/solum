@@ -10,6 +10,7 @@ import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
 import { BackupPanel } from './BackupPanel'
 import type { HelpPlace } from '../help'
 import { ShortcutRecorder } from './ShortcutRecorder'
+import { isNativeQuickCapture, type NativeCaptureStatus } from '../nativeQuickCapture'
 import { StoragePanel } from './StoragePanel'
 import { DoctorPanel } from './DoctorPanel'
 import { isNativeNoticeAvailable, nativeNotices } from '../nativeNotices'
@@ -101,8 +102,8 @@ function NativeNoticeSetting() {
 }
 type Option = { value: string; label: string }
 
-export function SettingsModal({ data, initialTab = 'general', close, onSettings, onData = async () => {}, openSent, help = () => {} }: {
-  data: Bootstrap; initialTab?: SettingsSection; close: () => void; onSettings: (settings: SolumSettings) => void
+export function SettingsModal({ data, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, initialTab = 'general', close, onSettings, onData = async () => {}, openSent, help = () => {} }: {
+  data: Bootstrap; initialTab?: SettingsSection; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; close: () => void; onSettings: (settings: SolumSettings) => void
   /** Shows the log of what was sent. */
   openSent?: () => void
   /** Records were removed. */
@@ -193,10 +194,16 @@ export function SettingsModal({ data, initialTab = 'general', close, onSettings,
             <ShortcutRecorder id="settings-general-globalShortcut" label={t('Timeline shortcut')} value={settings.general.globalShortcut} disabled={busy}
               onSave={shortcut => change('general', 'globalShortcut', shortcut)}/>
           </Row>
-          <Row label={t('Quick capture shortcut')} id="settings-general-quickCaptureShortcut" hint={t('Opens a small window for a note or a task, while Solum is in front.')}>
+          <Row label={t('Quick capture shortcut')} id="settings-general-quickCaptureShortcut" hint={t(nativeCaptureStatus==='active'?'Opens quick capture from any app.':nativeCaptureStatus==='checking'?'Checking whether the global shortcut is available…':'Opens a small window for a note or a task, while Solum is in front.')}>
             <ShortcutRecorder id="settings-general-quickCaptureShortcut" label={t('Quick capture shortcut')} value={settings.general.quickCaptureShortcut} disabled={busy}
               onSave={shortcut => change('general', 'quickCaptureShortcut', shortcut)}/>
           </Row>
+          {isNativeQuickCapture()&&onNativeCaptureEnabled&&<Row label={t('Global quick capture on this device')} id="native-quick-capture" hint={t('Off by default. Enabling this shortcut can override shortcuts in other apps, including Command+Shift+C in Finder.')}>
+            <button id="native-quick-capture" type="button" role="switch" className="mac-switch" aria-label={t('Global quick capture on this device')} aria-checked={nativeCaptureEnabled} disabled={nativeCaptureStatus==='checking'} onClick={()=>onNativeCaptureEnabled(!nativeCaptureEnabled)}><span/></button>
+            {nativeCapturePreferenceFailed&&<span role="alert" className="muted">{t('The device preference could not be saved. Global quick capture is off for this session.')}</span>}
+            {nativeCaptureStatus==='release_failed'&&<span role="alert" className="muted">{t('The previous shortcut could not be released. Quit Solum to release it.')}</span>}
+            {nativeCaptureStatus==='fallback'&&nativeCaptureEnabled&&<span role="status" className="muted">{t('The global shortcut is unavailable. The shortcut still works in Solum.')}</span>}
+          </Row>}
           <Row label={t('Meeting shortcut')} id="settings-general-meetingShortcut" hint={t('Starts and ends the recording of a meeting, while Solum is in front.')}>
             <ShortcutRecorder id="settings-general-meetingShortcut" label={t('Meeting shortcut')} value={settings.general.meetingShortcut} disabled={busy}
               onSave={shortcut => change('general', 'meetingShortcut', shortcut)}/>
