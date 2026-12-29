@@ -7,9 +7,10 @@ use std::{
     io::{Read, Write},
     net::{SocketAddr, TcpStream},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
     sync::Mutex,
-    time::Duration,
+    thread,
+    time::{Duration, Instant},
 };
 use tauri::Manager;
 
@@ -115,9 +116,11 @@ impl ManagedDaemonHost {
         }
         let current_path = std::env::var("PATH").ok();
         let home = std::env::var("HOME").ok();
+        let login_path = login_shell_path();
+        let merged = merge_path(current_path.as_deref(), login_path.as_deref());
         cmd.env(
             "PATH",
-            enrich_path(current_path.as_deref(), home.as_deref()),
+            enrich_path(merged.as_deref(), home.as_deref()),
         );
 
         let child = start_owned(&mut cmd, port, STARTUP_TIMEOUT)
@@ -223,9 +226,59 @@ pub fn enrich_path(existing: Option<&str>, home: Option<&str>) -> String {
     }
     if let Some(home_dir) = home.filter(|h| !h.is_empty()) {
         push(format!("{home_dir}/.local/bin"));
+        push(format!("{home_dir}/.grok/bin"));
         push(format!("{home_dir}/.cargo/bin"));
     }
     parts.join(":")
+}
+
+fn merge_path(existing: Option<&str>, extra: Option<&str>) -> Option<String> {
+    match (existing.filter(|value| !value.is_empty()), extra.filter(|value| !value.is_empty())) {
+        (Some(left), Some(right)) => Some(format!("{left}:{right}")),
+        (Some(left), None) => Some(left.to_string()),
+        (None, Some(right)) => Some(right.to_string()),
+        (None, None) => None,
+    }
+}
+
+/// A GUI launch does not read the user's shell startup files. The login shell does, and its PATH
+/// is the one that finds commands installed only for that user. A shell that hangs or prints
+/// anything but a single PATH line is ignored, and the known folders still count.
+fn login_shell_path() -> Option<String> {
+    let shell = std::env::var("SHELL").ok()?;
+    if !shell.starts_with('/') || shell.contains('\n') || !Path::new(&shell).is_file() {
+        return None;
+    }
+    let mut child = Command::new(&shell)
+        .args(["-lc", "printf %s \"$PATH\""])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if !status.success() {
+                    return None;
+                }
+                let mut stdout = String::new();
+                child.stdout.take()?.read_to_string(&mut stdout).ok()?;
+                let path = stdout.trim();
+                if path.is_empty() || path.len() > 16_384 || path.contains('\n') || path.contains('\0') {
+                    return None;
+                }
+                return Some(path.to_string());
+            }
+            Ok(None) if started.elapsed() < Duration::from_secs(2) => thread::sleep(Duration::from_millis(20)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
 }
 
 pub fn start_for_app(app: &tauri::App) {
@@ -254,6 +307,7 @@ mod tests {
         assert_eq!(items[1], "/opt/homebrew/bin");
         assert!(items.contains(&"/usr/local/bin"));
         assert!(items.contains(&"/Users/test/.local/bin"));
+        assert!(items.contains(&"/Users/test/.grok/bin"));
         assert!(items.contains(&"/Users/test/.cargo/bin"));
         let unique: HashSet<&str> = items.iter().copied().collect();
         assert_eq!(unique.len(), items.len());

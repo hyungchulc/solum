@@ -91,7 +91,7 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 
 ## Models
 
-- Claude and Codex run as commands in an empty folder, with the account that is signed in there. Claude runs without tools. Codex has no single switch for that, so every tool that Solum knows of is switched off, and a new one still meets its read-only sandbox. Solum never reads their credentials.
+- Claude, Codex, Grok and Gemini (`agy`) run as commands in an empty folder, with the account that is signed in there. Claude runs without tools. The others have no single switch for that, so every tool that Solum knows of is switched off or denied, and a new one still meets a read-only sandbox or a deny rule. Solum never reads their credentials.
 - What they receive is the message, the user's rules, and the notes and records that match. "On this device" keeps all of it on the computer.
 - A prompt that the user has put into the nightly run goes out alone, with a short instruction from Solum: no rules, notes, records, files or tools. It goes only to the model that the user picked, and not at all once the month's budget is used up, unless that model runs on this computer. The prompt is part of the steps and of each run that had it, and the answer is kept with that run. Both are in backups. A restore leaves such a step off when the settings of the backup would let it reach another model or spend more than this workspace allowed. See [backups](backups.md).
 - Notes are marked as data in every call. A model can still be misled by them, so nothing that it answers is carried out, except as the next two lines say.
