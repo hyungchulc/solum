@@ -188,7 +188,11 @@ a separate, explicit same-origin workflow.
 The app shuts down only its retained direct child on final exit (three-second
 grace and force/reap fallback). It constructs a bounded PATH of normal system
 and user CLI install locations, including ~/.local/bin and ~/.grok/bin;
-it does not execute login shell startup scripts. See
+it does not execute login shell startup scripts. solumd adds, after these, the
+folders in the home folder where nvm (its default version), fnm, asdf, mise,
+nodenv, pyenv, Volta, npm, pnpm, Bun and Deno put programs, when they are
+there (`packages/daemon/src/programFolders.ts`). It looks once, at its start. A
+program that is somewhere else needs a link in ~/.local/bin. See
 [native transport](native-authenticated-transport.md) and
 [frontend transport](managed-frontend.md) for the protocol and limitations.
 Actual installed lifecycle, migration, provider, media, CSP and release
