@@ -115,6 +115,13 @@ export class ChatQueue {
     return this.of(conversationId).some(({ state }) => state !== "held");
   }
 
+  /** Every message that still waits, is on its way, or is held, oldest first. */
+  open(): (QueuedMessage & { conversationId: string })[] {
+    this.settle();
+    return this.db.sqlite.prepare("SELECT * FROM chat_queue ORDER BY id").all()
+      .map((row) => ({ ...toQueued(row), conversationId: row.conversation_id as string }));
+  }
+
   /** `tried` says that the service was just out of reach. Null when the user does not want messages to wait now, or when the chat is gone. */
   add({ conversationId, message, chosen, modelId, web, files, consent, reach }: NewQueued, { tried = false } = {}): { queued: QueuedMessage; conversation: Conversation } | null {
     const conversations = new Conversations(this.db);

@@ -3,17 +3,33 @@ import type { OneDb } from "../db/oneDb.js";
 import { LANGUAGES } from "../languages.js";
 import { zoneOffset } from "../scheduler/cron.js";
 import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
-import type { ExclusionRules, SettingsPatch, SettingsSection, SolumSettings } from "../types.js";
+import type { Effort, ExclusionRules, ModelRole, RoleSettings, SettingsPatch, SettingsSection, SolumSettings, Tier } from "../types.js";
 import { isTakenShortcut, isValidShortcut, normalizeShortcut, shortcutsClash } from "../shortcuts/shortcuts.js";
 import { told } from "../texts.js";
 
 // The desktop app imports this file too, so nothing here may need Node at run time.
+
+export const TIERS: readonly Tier[] = ["light", "standard", "top"];
+export const EFFORTS: readonly Effort[] = ["low", "medium", "high", "xhigh", "max"];
+export const MODEL_ROLES: readonly ModelRole[] = ["chat", "coding", "analysis", "quick_lookup", "summary", "writing", "local_private"];
+/** What Quota keeps of a limit where the user has not said how much, in percent. */
+export const DEFAULT_RESERVE = 10;
+
+/** Every model id that stands for a choice by Solum: the routing modes but "manual". */
+export const CHOOSING_MODELS = ["auto", "quota", "auto_quota"] as const;
+export const isChoosing = (modelId: string): modelId is typeof CHOOSING_MODELS[number] => (CHOOSING_MODELS as readonly string[]).includes(modelId);
+/** Whom a request without a model of its own goes to. */
+export const defaultModelOf = ({ routingMode, defaultProvider }: Pick<SolumSettings["models"], "routingMode" | "defaultProvider">): string =>
+  routingMode === "manual" ? defaultProvider : routingMode;
+
+const perRole = <T>(make: () => T) => Object.fromEntries(MODEL_ROLES.map((role) => [role, make()])) as Record<ModelRole, T>;
 
 export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
   general: {
     launchAtLogin: false, defaultLandingView: "Home", globalShortcut: "CommandOrControl+Shift+Space",
     quickCaptureShortcut: "CommandOrControl+Shift+C", meetingShortcut: "CommandOrControl+Shift+M", captionsShortcut: "CommandOrControl+Shift+L",
     answerShortcut: "CommandOrControl+Shift+A", answerPauseMs: 2500, language: "system", noticePopups: true, showTips: true,
+    onboardingCompleted: false,
   },
   appearance: {
     theme: "system", accent: "blue", density: "comfortable", sidebarDefaultOpen: true, inspectorDefaultOpen: true, reducedMotion: "system", highContrast: false, textSize: "default",
@@ -23,8 +39,11 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     // Messages and notes leave this computer only once the user picks a model or turns Auto on.
     routingMode: "manual", defaultProvider: "solum-local", openaiAuthMode: "codex-cli", reasoningEffort: "auto",
     providerPriority: ["codex", "claude", "grok", "agy", "cursor-agent", "ollama"],
-    taskOverrides: { chat: "", coding: "", analysis: "", quick_lookup: "", local_private: "" },
-    monthlyBudgetUsd: 0, autoFallbackOnRateLimit: true, tokenLimits: {}, limitWarnings: true, limitWarningPct: 80,
+    taskOverrides: perRole(() => ""), roles: perRole((): RoleSettings => ({ effort: "", min: "light", max: "top", order: [] })),
+    // Off, Auto does what it did before there was such a choice. Whoever picks Auto in the app gets it switched on in the same step.
+    autoDifficulty: false, tierModels: {}, reserves: {}, quotaTurns: false,
+    monthlyBudgetUsd: 0, autoFallbackOnRateLimit: true, tokenLimits: {}, dailyTokenLimits: {}, tokenCapDay: 0, tokenCapMonth: 0,
+    limitWarnings: true, limitWarningPct: 80,
     // Nothing goes to another model or out at another time before the user says so.
     whenOffline: "tell",
   },
@@ -44,9 +63,10 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     excludeNotificationApps: DEFAULT_EXCLUSION_RULES.excludeNotifications.apps,
     excludeNotificationKeywords: DEFAULT_EXCLUSION_RULES.excludeNotifications.keywords,
     skipSecureFields: true, scrubCaptures: true, keepSentText: false, sentRetentionDays: 30,
+    telemetryAsked: false, telemetryShare: false, telemetryCollectionAuthorized: false,
   },
   usage: { showCompactIndicator: true, showEstimatedBadges: true, quotaWarningThresholdPct: 80, resetDayOfMonth: 1 },
-  advanced: { dataRetentionDays: 0, soundRetentionDays: 0, trashRetentionDays: 0, backupDir: "", backupsKept: 7 },
+  advanced: { dataRetentionDays: 0, shrinkCapturePicturesDays: 7, soundRetentionDays: 0, trashRetentionDays: 0, backupDir: "", backupsKept: 7 },
 };
 
 export const SETTINGS_SECTIONS = Object.keys(DEFAULT_SOLUM_SETTINGS) as SettingsSection[];
@@ -58,6 +78,7 @@ export const SETTINGS_SECTIONS = Object.keys(DEFAULT_SOLUM_SETTINGS) as Settings
 export const STAGED_SETTINGS: ReadonlySet<string> = new Set([
   "general.launchAtLogin",
   "models.openaiAuthMode",
+  "privacy.telemetryCollectionAuthorized",
 ]);
 
 /** Outside agents may change how Solum looks. Everything else can affect privacy, trust or cost. */
@@ -74,10 +95,13 @@ const CHOICES: Record<string, readonly string[]> = {
   "appearance.captionColor": ["white", "yellow", "black"],
   "appearance.captionSpoken": ["", ...CAPTION_LANGUAGES],
   "appearance.captionTarget": ["", ...CAPTION_LANGUAGES],
-  "models.routingMode": ["auto", "manual"],
+  "models.routingMode": ["manual", "auto", "quota", "auto_quota"],
   "memory.retrievalMode": ["hybrid", "keyword", "vector", "hierarchy"],
   "models.openaiAuthMode": ["codex-cli", "chatgpt-oauth"],
-  "models.reasoningEffort": ["auto", "low", "medium", "high"],
+  "models.reasoningEffort": ["auto", ...EFFORTS],
+  "models.roles.*.effort": ["", "auto", ...EFFORTS],
+  "models.roles.*.min": TIERS,
+  "models.roles.*.max": TIERS,
   "models.whenOffline": ["tell", "wait", "local"],
   "privacy.meetingAutoSummary": ["off","solum-local"],
   "privacy.gateStrictness": ["strict", "standard"],
@@ -106,6 +130,10 @@ export const SETTING_RANGES: Record<string, readonly [min: number, max: number]>
   "appearance.captionY": [0, 100],
   /** Of each model. 0 takes the limit away. */
   "models.tokenLimits": [0, 1_000_000_000_000],
+  "models.dailyTokenLimits": [0, 1_000_000_000_000],
+  "models.tokenCapDay": [0, 1_000_000_000_000],
+  "models.tokenCapMonth": [0, 1_000_000_000_000],
+  "models.reserves": [0, 90],
   "models.limitWarningPct": [1, 100],
   "memory.defaultSearchLimit": [1, 1000],
   "memory.keywordWeight": [0, 100],
@@ -117,6 +145,7 @@ export const SETTING_RANGES: Record<string, readonly [min: number, max: number]>
   "usage.resetDayOfMonth": [1, 31],
   "scheduler.evalAlertPct": [0, 100],
   "advanced.dataRetentionDays": [0, 36_500],
+  "advanced.shrinkCapturePicturesDays": [0, 36_500],
   "privacy.sentRetentionDays": [0, 36_500],
   "advanced.soundRetentionDays": [0, 36_500],
   "advanced.trashRetentionDays": [0, 36_500],
@@ -128,6 +157,26 @@ function entries(value: unknown, path: string): [string, unknown][] {
   return Object.entries(value);
 }
 
+/** Settings with a number for each provider or model. */
+const BY_MODEL = new Set(["models.tokenLimits", "models.dailyTokenLimits", "models.reserves"]);
+
+/** It becomes an argument of a program, so it can be no option of that program. */
+const MODEL_NAME = /^[A-Za-z0-9][\w.:/-]{0,99}$/;
+
+function parseTierModels(path: string, value: unknown) {
+  return Object.fromEntries(entries(value, path).map(([provider, names]) => {
+    if (!provider.trim() || provider.length > 200) throw new TypeError(`${path} must name providers.`);
+    return [provider, Object.fromEntries(entries(names, `${path}.${provider}`).map(([tier, name]) => {
+      if (!TIERS.includes(tier as Tier)) throw new TypeError(`Unknown setting: ${path}.${provider}.${tier}.`);
+      const model = typeof name === "string" ? name.trim() : undefined;
+      if (model === undefined || (model && !MODEL_NAME.test(model))) throw told(TypeError, "\"{name}\" is not a name of a model that Solum can pass on. Use letters, digits and . _ : / - only.", { name: String(name) });
+      // Claude can bill these beyond the plan: https://code.claude.com/docs/en/model-config
+      if (provider === "claude" && /fable/i.test(model)) throw told(TypeError, "Claude can charge for {name} beyond your subscription, so Auto and Quota do not use it.", { name: model });
+      return [tier, model];
+    }))];
+  }));
+}
+
 /** Returns the value to store, or throws. The default shows which kind of value belongs there. */
 function parse(path: string, value: unknown, fallback: unknown): unknown {
   if (Array.isArray(fallback)) {
@@ -135,7 +184,8 @@ function parse(path: string, value: unknown, fallback: unknown): unknown {
     return [...new Set(value.map((item: string) => item.trim()).filter(Boolean))];
   }
   // Any model can have one, also one that is not installed now.
-  if (path === "models.tokenLimits") {
+  if (path === "models.tierModels") return parseTierModels(path, value);
+  if (BY_MODEL.has(path)) {
     const [min, max] = SETTING_RANGES[path]!;
     return Object.fromEntries(entries(value, path).map(([model, tokens]) => {
       if (!model.trim() || model.length > 200) throw new TypeError(`${path} must name models.`);
@@ -151,7 +201,7 @@ function parse(path: string, value: unknown, fallback: unknown): unknown {
   }
   if (typeof value !== typeof fallback) throw new TypeError(`${path} must be a ${typeof fallback}.`);
   if (typeof value === "string") {
-    const allowed = CHOICES[path];
+    const allowed = CHOICES[path.replace(/^(models\.roles\.)\w+/, "$1*")];
     if (allowed && !allowed.includes(value)) throw new TypeError(`${path} must be one of: ${allowed.join(", ")}.`);
     if (path === "memory.activeSystem" && !/^(memory-forest|llm-wiki|custom:[a-z0-9-]+)$/.test(value)) {
       throw new TypeError(`${path} must be memory-forest, llm-wiki or custom: and the id of a memory plugin.`);
@@ -191,6 +241,9 @@ export function validateSettingsPatch(raw: unknown): SettingsPatch {
   }));
 }
 
+const mergeRoles = (roles: Record<ModelRole, RoleSettings>, changed: Partial<Record<ModelRole, Partial<RoleSettings>>> = {}) =>
+  Object.fromEntries(MODEL_ROLES.map((role) => [role, { ...roles[role], ...changed[role] }])) as Record<ModelRole, RoleSettings>;
+
 /** Lists are replaced, everything else is merged. */
 export function mergeSettings(current: SolumSettings, patch: SettingsPatch): SolumSettings {
   const valid = validateSettingsPatch(patch);
@@ -201,10 +254,23 @@ export function mergeSettings(current: SolumSettings, patch: SettingsPatch): Sol
     const other = Object.values(SHORTCUTS).find((item) => item.name !== name && shortcutsClash(next.general[name], next.general[item.name]));
     if (other) throw told(TypeError, other.taken);
   }
-  next.models.taskOverrides = { ...current.models.taskOverrides, ...valid.models?.taskOverrides };
-  next.models.tokenLimits = Object.fromEntries(
-    Object.entries({ ...current.models.tokenLimits, ...valid.models?.tokenLimits as Record<string, number> | undefined }).filter(([, tokens]) => tokens > 0),
-  );
+  const { models } = current, changed = (valid.models ?? {}) as Partial<SolumSettings["models"]>;
+  next.models.taskOverrides = { ...models.taskOverrides, ...changed.taskOverrides };
+  next.models.roles = mergeRoles(models.roles, changed.roles);
+  for (const role of Object.keys(changed.roles ?? {}) as ModelRole[]) {
+    const { min, max } = next.models.roles[role];
+    if (TIERS.indexOf(min) > TIERS.indexOf(max)) throw told(TypeError, "The weakest model for a role must not be stronger than the strongest one.");
+  }
+  // What means the same as no entry is taken out, so that nothing is left of a model that is gone.
+  const byModel = (key: "tokenLimits" | "dailyTokenLimits" | "reserves", none: number) =>
+    Object.fromEntries(Object.entries({ ...models[key], ...changed[key] }).filter(([, value]) => value !== none));
+  next.models.tokenLimits = byModel("tokenLimits", 0);
+  next.models.dailyTokenLimits = byModel("dailyTokenLimits", 0);
+  next.models.reserves = byModel("reserves", DEFAULT_RESERVE);
+  next.models.tierModels = Object.fromEntries([...new Set([...Object.keys(models.tierModels), ...Object.keys(changed.tierModels ?? {})])].flatMap((id) => {
+    const names = Object.entries({ ...models.tierModels[id], ...changed.tierModels?.[id] }).filter(([, name]) => name);
+    return names.length ? [[id, Object.fromEntries(names)]] : [];
+  }));
   return next;
 }
 
@@ -238,7 +304,10 @@ export function settingsIn(sqlite: OneDb["sqlite"]): { settings: SolumSettings; 
       // Versions before the three-way choice stored Reduce motion as true or false. false followed the system setting.
       if (row.key === "appearance.reducedMotion" && typeof stored === "boolean") stored = stored ? "on" : "system";
       const value = parse(row.key as string, stored, settings[section]![field]);
-      settings[section]![field] = field === "taskOverrides" ? { ...settings[section]![field] as object, ...value as object } : value;
+      const standard = settings[section]![field];
+      // Another version can know fewer roles.
+      settings[section]![field] = field === "taskOverrides" ? { ...standard as object, ...value as object }
+        : field === "roles" ? mergeRoles(standard as SolumSettings["models"]["roles"], value as object) : value;
     } catch {
       // Another version of Solum may have stored a value this one does not know. The default stays.
       unread.push(row.key as string);

@@ -19,6 +19,8 @@ import { MEETING_COMPLETION_SCHEMA } from "../meetings/meetingCompletion.js";
 import { RECORDINGS_SCHEMA } from "../meetings/recordings.js";
 import { NEWEST_CAPTURES, TIMELINE_SCHEMA } from "../timeline/captureWindow.js";
 import { noteBookmark, noteEdit, TRASH_SCHEMA } from "./recordTrash.js";
+import { rememberBackupFolder } from "./backupFolderPointer.js";
+import { pinWorkspaceIdentity } from "./workspaceIdentity.js";
 import { isBusyError, scrubDatabase, type ScrubResult } from "./scrub.js";
 
 // One row, marked in the same transaction as a permanent delete. The generation grows with every mark and the row is
@@ -668,6 +670,13 @@ export class OneDb {
         console.error(`Deleted data could not be scrubbed from the database yet: ${(error as Error).message}`);
       }
     }
+    // Keep the workspace id beside the database too, so a damaged database can still prove which backups are its own (#240).
+    if (this.dbPath !== ":memory:") {
+      try {
+        const id = this.getSetting("workspace.id");
+        if (typeof id === "string" && id) pinWorkspaceIdentity(this.workspaceDir, id);
+      } catch { /* A damaged database cannot be read here; recovery reads the pin instead. */ }
+    }
   }
 
   close(): void {
@@ -1060,6 +1069,13 @@ export class OneDb {
          ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
       )
       .run(key, JSON.stringify(value ?? null), new Date().toISOString());
+    // A damaged database cannot be read for this setting later. Keep the folder path beside the workspace as well (#240).
+    if (key === "advanced.backupDir" && this.dbPath !== ":memory:") {
+      rememberBackupFolder(this.workspaceDir, typeof value === "string" ? value : "");
+    }
+    if (key === "workspace.id" && this.dbPath !== ":memory:" && typeof value === "string" && value) {
+      pinWorkspaceIdentity(this.workspaceDir, value);
+    }
   }
 
   // Demo data
