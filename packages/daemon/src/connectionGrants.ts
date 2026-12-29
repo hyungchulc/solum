@@ -1,10 +1,11 @@
 import {
   assertExecutionAllowed, cleanConnectionAgentId, CONNECTION_BROKER_LIMITS, CONNECTION_GRANT_LIMITS, CONNECTOR_CAPABILITIES, connectorDefinition,
   ConnectionBroker, connectionGrantStatus, ConnectorStore, connectorService, GmailAdapterError, GmailReadOnlyAdapter, GmailReader, isCapabilityAvailable,
-  openGoogleConnection, scopeWordsFor, serviceScopeStrings, workspaceKey,
+  scopeWordsFor, serviceScopeStrings, workspaceKey,
   type ConnectionGrant, type ConnectionGrantInput, type ConnectionGrantStatus, type ConnectionRequestInput, type ConnectorCapability, type OneDb,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
+import { googleConnectionOf } from "./connectors.js";
 import type { InboxConnectionTools } from "./inboxServer.js";
 import { HttpError } from "./refuse.js";
 import { InputError, optString, optStrings, reqString, type Input } from "./validate.js";
@@ -39,7 +40,8 @@ const brokers = new WeakMap<OneDb, ConnectionBroker>();
 export function connectionBrokerOf(db: OneDb): ConnectionBroker {
   let broker = brokers.get(db);
   if (!broker) {
-    const google = openGoogleConnection(db);
+    // The same Google connection the connector routes use, so a sign-in started there is the one Gmail reads with.
+    const google = googleConnectionOf(db);
     broker = new ConnectionBroker({
       db,
       connectors: google.store,
@@ -259,6 +261,26 @@ export function revokeConnectionGrant({ ctx, params }: GrantCall) {
 export function revokeAllConnectionGrants({ ctx }: GrantCall) {
   authorize(ctx, "revoke the connection permission of every agent");
   return { revoked: connectionBrokerOf(ctx.db).grants.revokeAll(), ...connectionGrantsStatus({ ctx }) };
+}
+
+export type InboxAgentRevokeReason = "token_revoked" | "removed" | "permission_taken_back";
+
+const INBOX_REVOKE_WORDS: Record<InboxAgentRevokeReason, string> = {
+  token_revoked: "its inbox token was revoked",
+  removed: "it was removed from the inbox",
+  permission_taken_back: "its inbox permission was taken back",
+};
+
+/**
+ * An inbox agent whose token is revoked or that is removed from the inbox loses every connection grant at once:
+ * the token is what its grants were made to, so nothing outlives it. Each grant is revoked in the store (the
+ * broker's own #188 log records it) and, when any was still live, one `user_direct` settings change is written with
+ * fixed words only. Returns how many grants were revoked.
+ */
+export function revokeConnectionsOfInboxAgent(ctx: SolumContext, agentId: string, agentName: string, why: InboxAgentRevokeReason): number {
+  const revoked = connectionBrokerOf(ctx.db).grants.revokeAgent(agentId);
+  if (revoked > 0) authorize(ctx, `revoke every connection permission of agent ${labelOf(agentName, agentId)} because ${INBOX_REVOKE_WORDS[why]}`);
+  return revoked;
 }
 
 /**

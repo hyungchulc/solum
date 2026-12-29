@@ -438,3 +438,86 @@ describe("the connection broker on the agent inbox port (#521)", () => {
     expect(called.data.result.structuredContent).toMatchObject({ allowed: true, decision: "allowed", result: { provenance: "mail", messages: [{ id: "m1" }] } });
   });
 });
+
+describe("the inbox token and the connection grants it held (#521)", () => {
+  it("revokes every grant of an agent when its inbox token is revoked or it is removed, and nothing outlives the token", async () => {
+    await connectGmail();
+    await openInbox();
+    const pickle = await addAgent("pickle", "Pickle");
+    const muse = await addAgent("muse", "Muse");
+    await approve({ agentId: pickle.id, agentName: "Pickle" });
+    await approve({ agentId: muse.id, agentName: "Muse" });
+    const search = (token: string) => agentCall("POST", "/v1/connections/call", token, { connectorId: "google", serviceId: "gmail", action: "search", input: { query: "from:ann" } });
+    expect((await search(pickle.token)).data).toMatchObject({ allowed: true });
+
+    // The user revokes Pickle's inbox token: the token stops working at once and its connection grant is revoked with it.
+    const revoked = await ok("POST", `/api/inbox/agents/${pickle.id}/revoke`);
+    expect(revoked.revokedConnections).toBe(1);
+    expect((await agentCall("GET", "/v1/connections", pickle.token)).status).toBe(401);
+    const afterRevoke = (await ok("GET", "/api/connection-grants")).grants as { agentId: string; status: string; revoked: boolean; revokedAt?: string; enabled: boolean }[];
+    expect(afterRevoke.find((grant) => grant.agentId === pickle.id)).toMatchObject({ status: "revoked", revoked: true, enabled: false });
+    expect(typeof afterRevoke.find((grant) => grant.agentId === pickle.id)?.revokedAt).toBe("string");
+
+    // A new token for the same agent is a token again, but the revoked grant stays revoked: the call is refused before Gmail.
+    const renewed = await ok("POST", `/api/inbox/agents/${pickle.id}/token`);
+    expect((await agentCall("GET", "/v1/connections", renewed.token)).data.connections).toEqual([
+      expect.objectContaining({ connectorId: "google", serviceId: "gmail", status: "revoked", active: false, revoked: true }),
+    ]);
+    const before = gmailRequests.length;
+    expect((await search(renewed.token)).data).toMatchObject({ allowed: false, decision: "denied", denial: "grant_revoked" });
+    expect(gmailRequests).toHaveLength(before);
+
+    // Muse's grant was not touched by Pickle's revoke.
+    expect((await search(muse.token)).data).toMatchObject({ allowed: true });
+
+    // Removing an agent from the inbox revokes its grant too; the grant row stays for the record.
+    const removed = await ok("DELETE", `/api/inbox/agents/${muse.id}`);
+    expect(removed).toMatchObject({ removed: true, revokedConnections: 1 });
+    expect(ctx.inbox.agent(muse.id)).toBeNull();
+    const afterRemove = (await ok("GET", "/api/connection-grants")).grants.find((grant: { agentId: string }) => grant.agentId === muse.id);
+    expect(afterRemove).toMatchObject({ status: "revoked", revoked: true, enabled: false });
+
+    // A token revoked again, or an agent whose grant is already revoked, changes nothing and says 0.
+    expect((await ok("POST", `/api/inbox/agents/${pickle.id}/revoke`)).revokedConnections).toBe(0);
+
+    // Both are the user's own settings changes, naming the agent and no token; the broker's own rows name no token either.
+    const entries = ctx.db.listAudit({ limit: 100 }).filter(({ action }) => action === "settings_change");
+    expect(entries.every(({ allowed, provenance, actor }) => allowed && provenance === "user_direct" && actor === "desktop_ui")).toBe(true);
+    expect(entries.map(({ target }) => target)).toEqual(expect.arrayContaining([
+      "revoke every connection permission of agent Pickle because its inbox token was revoked",
+      "revoke every connection permission of agent Muse because it was removed from the inbox",
+    ]));
+    const stored = JSON.stringify(ctx.db.sqlite.prepare("SELECT * FROM security_audit").all())
+      + JSON.stringify(ctx.db.sqlite.prepare("SELECT * FROM connection_grants").all())
+      + JSON.stringify(ctx.db.sqlite.prepare("SELECT * FROM permission_audit").all());
+    expect(stored).not.toContain(pickle.token);
+    expect(stored).not.toContain(muse.token);
+    expect(stored).not.toContain(FAKE_ACCESS);
+  });
+
+  it("revokes the grants of an agent whose inbox permission is taken back in the permission list", async () => {
+    await connectGmail();
+    await openInbox();
+    const agent = await addAgent("pickle", "Pickle");
+    const { grant } = await approve({ agentId: agent.id, agentName: "Pickle" });
+    const list = await ok("GET", "/api/permissions");
+    const item = list.permissions.find((permission: { id: string }) => permission.id === `inbox-agent:${agent.id}`);
+    expect(item).toMatchObject({ kind: "inbox-agent", name: "Pickle", level: "on" });
+
+    const response = await fetch(`http://127.0.0.1:${ctx.port}/api/permissions/revoke`, {
+      method: "POST", headers: { "Content-Type": "application/json", "X-Solum-Request": "1" },
+      body: JSON.stringify({ items: [{ id: item.id, revision: item.revision }] }),
+    });
+    const taken = await response.json() as { failed: unknown[] };
+    expect(response.status).toBe(200);
+    expect(taken.failed).toEqual([]);
+
+    expect(ctx.inbox.agent(agent.id)).toMatchObject({ token: "revoked" });
+    const { grants } = await ok("GET", "/api/connection-grants");
+    expect(grants).toEqual([expect.objectContaining({ id: grant.id, status: "revoked", revoked: true, enabled: false })]);
+    const entries = ctx.db.listAudit({ limit: 100 }).filter(({ action }) => action === "settings_change");
+    expect(entries.map(({ target }) => target)).toContain("revoke every connection permission of agent Pickle because its inbox permission was taken back");
+    expect(entries.every(({ provenance }) => provenance === "user_direct")).toBe(true);
+    expect(JSON.stringify([taken, grants, entries])).not.toContain(agent.token);
+  });
+});
