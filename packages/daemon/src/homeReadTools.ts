@@ -89,7 +89,7 @@ export interface HomeReadResult {
 }
 /** Same runRouted/send boundary as ToolRun, but distinct, strictly read-only local
  * tools. No MCP connector receives search results and no plugin is invoked. */
-export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:string;history?:EarlierMessage[];modelId:string;effort?:Effort;onDevice?:boolean;web?:boolean;continuity?:HomeContinuity;taskOffer?:HomeTaskOffer;directReply?:boolean;saveNote?:boolean},signal:AbortSignal,
+export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:string;history?:EarlierMessage[];modelId:string;effort?:Effort;onDevice?:boolean;web?:boolean;continuity?:HomeContinuity;taskOffer?:()=>Promise<HomeTaskOffer|undefined>;directReply?:boolean;saveNote?:boolean},signal:AbortSignal,
   guard:()=>void,check?:(text:string[],to:Destination)=>void):Promise<HomeReadResult> {
   let modelId=question.modelId,onDevice=question.onDevice,destination:string|undefined,actualDestination:Destination|undefined,pinnedName:string|null|undefined,selectedEffort:Effort|undefined,initialRouting:Routing|undefined;
   const task=classifyTask(question.message),role=roleOf(question.message,task),need=needOf(question.message,role);
@@ -145,7 +145,9 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
   const considerTask=async():Promise<HomeTaskProposal|undefined>=>{
     if(!question.taskOffer||onDevice||modelId===LOCAL_MODEL)return;
     assert();
-    const prompt=JSON.stringify({question:question.message,offer:question.taskOffer.offer});
+    const offer=await question.taskOffer();assert();
+    if(!offer)return;
+    const prompt=JSON.stringify({question:question.message,offer:offer.offer});
     const planned=await runRouted(db,{usedFor:"tool_choice",about:[{kind:"message"},{kind:"tool_list",names:["plan_task"]}],modelId,onDevice,task,role,need,effort:selectedEffort??question.effort,pinnedName,captureRoute,certifiedUnsentOnly:true,textLength:HOME_TASK_RULES.length+prompt.length,bare:true,
       run:async(id,_,send)=>{
         if(id===LOCAL_MODEL)return {reply:"",modelUsed:id};
@@ -158,7 +160,7 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
     try{raw=JSON.parse(planned.reply.trim());}catch{/* malformed tool output has no effect */}
     if(raw&&typeof raw==="object"&&Object.hasOwn(raw,"tool")&&(raw as {tool?:unknown}).tool==="plan_task"&&!onDevice&&actualDestination){
       let proposal:HomeTaskProposal|undefined;
-      try{proposal=question.taskOffer.decision(raw,actualDestination);}catch(error){
+      try{proposal=offer.decision(raw,actualDestination);}catch(error){
         // Refuse malformed or out-of-scope plans. Never route a second worker or repair a model's unauthorized choice.
         assert();
         steps.push({server:"Solum",tool:"plan_task",input:{},outcome:"unused",text:"The proposed Task did not fit its allowed scope. No Task or worker was started."});

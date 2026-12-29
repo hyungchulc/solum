@@ -133,7 +133,7 @@ describe('uncertain Task acknowledgement',()=>{
   })
   it.each([['ko','불확실한 작업 검토','불확실성 확인'],['ja','結果不明のタスクを確認','不確実性を確認']] as const)('localizes review and explicit action in %s',async(locale,review,confirm)=>{
     act(()=>initializeI18n().setPreference(locale));const api=apiFixture();api.taskRun.mockResolvedValue(uncertain());setup(api)
-    fireEvent.click(await screen.findByRole('button',{name:review}));expect(screen.getByRole('button',{name:confirm})).toBeTruthy();expect((screen.getByRole('button',{name:confirm}) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(await screen.findByRole('button',{name:review}));const action=await screen.findByRole('button',{name:confirm});expect((action as HTMLButtonElement).disabled).toBe(true)
   })
 })
 

@@ -66,9 +66,9 @@ The managed desktop now has one read-only `native_capture_host_identity_status` 
 
 The preflight deliberately rejects missing or ambiguous compile-time signing pins. Production uses `SOLUM_CAPTURE_SIGNING_TEAM_ID` (ten uppercase/digit Developer ID team characters), and requires the owner's pinned Developer ID Application leaf (.1.13) and Developer ID CA issuer (.2.6). For explicit local development only, use the mutually exclusive `SOLUM_CAPTURE_LOCAL_DEVELOPMENT_TEAM_ID` pin and the pinned Apple Development leaf with *both* iOS (.1.2) and macOS (.1.12) extensions, WWDR issuer (.2.1), and no Developer ID leaf extension. These are the code-signing OIDs under `1.2.840.113635.100.6`, documented in [Apple TN3127](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements) and [Apple WWDR CPS §4.11.23](https://images.apple.com/certificateauthority/pdf/Apple_WWDR_CPS_v3.0.pdf). The local result is separately named `local-development-identity-verified-not-armed`; it never satisfies a production requirement. Both pins set, invalid pins or ad-hoc signatures fail closed; neither profile falls back to the other or reads runtime environment. Both use fixed identifiers `dev.solum.app`, `dev.solum.app.capture-runtime`, `dev.solum.app.capture-helper`. It verifies the running host and owned Node process dynamically; the whole canonical app bundle and expected nested helper/runtime statically, with strict resource/architecture/nested-code validation and no signing-network access. File identities are checked again after verification. The expected helper is `Contents/Helpers/solum-native-capture`, not a renderer-chosen resource path. This **diagnostic is not a reusable grant**: it never instantiates a daemon capture authority or launches/asks permission. Re-check actual file/signature and same-stream control/parent identity at activation time; a result from a prior check is not sufficient against replacement races.
 
-The current local build stages runtime, daemon and speech resources but **not** the independently signed capture helper or capture-runtime identity; do not simply copy the Swift helper into an ad-hoc-signed package. The helper's existing flag and inherited pipes alone are not a native-host authority. Before staging, the signing pipeline must arrange the nested code IDs/signatures (including app-owned runtime and sealed JS), and the helper must reject a direct/forged launch before any capture/AX operation by verifying its actual host-bound private grant and parent chain. The existing standalone synthetic target is not that helper and must stay unshipped. Actual signed package/TCC testing remains a prerequisite, not a claimed result.
+Ordinary local builds stage runtime, daemon and speech only. An explicitly pinned capture signing profile now enables **package construction, not capture activation**. It requires the owner's exact 40-hex certificate fingerprint via `--capture-identity`, a fresh build and the same pinned archive used for the runtime; N-API headers are extracted from that same immutable verified archive snapshot, removed from runtime resources and used for the addon build. Swift builds only the release helper (never the fixture) in private scratch. The helper, addon and verifier must be canonical thin Mach-O files for the selected architecture.
 
-The local release builder now performs a pure capture profile/staging preflight. It verifies the exact pin shape and plans only the declared Swift product, fixed nested paths/identifiers and signing order: Node at `Contents/Resources/runtime/bin/node` and helper at `Contents/Helpers/solum-native-capture`, followed by the enclosing `dev.solum.app`. A selected capture signing profile currently **stops the builder before any commands or staging**; this intentionally prevents shipping a signed but unauthenticated helper. Ordinary no-capture packages are unchanged. Once helper-side parent/grant authentication is independently accepted, build the dependency-free exact product in owned scratch, verify canonical thin Mach-O architecture/bytes, stage with no symlinks and no test fixture, sign only with explicitly selected local or production identity (not discovery by display-name substring), sign the sealed outer bundle last, and independently verify the exact no-network Security.framework requirements and final staged-copy manifest before packaging. No positive test on a real Apple Development identity, private-key signing, actual helper launch or TCC permission has been performed. A local Apple Development build is not a distribution/notarization replacement; Apple may attribute TCC differently between signing profiles, so actual explicit permission canary remains mandatory.
+The builder signs only the owned private DMG copy, never the original Tauri build or installed app. It selects the exact certificate, signs Node/helper/addon/speech before the enclosing app using explicit hardened runtime and library validation, with only Node's `allow-jit` entitlement. It verifies each nested role and the outer sealed package against exact profile requirements with Security.framework no-network validation, verifies flags/entitlements, then performs deep strict verification; all non-code resources retain their original manifest. Any failure prevents DMG publication. The signed result is in the DMG; the reported `appPath` is the unsigned/ad-hoc intermediate and must not be mistaken for that result. Local build signing disables timestamping and is **not** distribution/notarization. No real signed positive canary or actual private key has been used by this work. Production helper source factory, native gesture issuer and addon loading remain disabled; a static build signature is not runtime load authority. Native must verify the sealed package and actual Node kernel runtime/library-validation before the addon executes. Actual explicit signed local QA, Node JIT compatibility, TCC attribution and real owner consent remain prerequisites.
 
 ### Helper-side containment and future v2 transport
 
@@ -144,3 +144,58 @@ The Rust host now composes the actual typed v2 helper protocol and private write
 The helper's terminal sample is bounded at 7 MiB decoded envelope / 1 MiB text and exact source/timestamp shape; context is independently decoded and rehashed back to the same preparation and acquisition context. Only then does the writer consume the grant and revalidate current policy, source, secure input and permission inside its final SQLite transaction. No image bytes, actual app data or raw rejected content are stored by this host slice. Exact IDs/session/nonces, monotonic absolute deadline and state are single-use: no second acquisition, retry, or replay after any ambiguous result. The host checks retained helper generation/consent and native daemon generation during every bounded exchange; while waiting on the helper it also checks that the writer stream remains open and has no unsolicited data. Failure closes both owned streams, so a lost commit response is never retried. The active writer cheaply polls owner/current policy generation every 50 ms while waiting on a helper; a policy change/revert or owner loss closes the stream even without another request, and independent signed authority is still checked at each writer boundary. This is cooperative revocation, not a claim that remote policy change can roll back already acquired pixels or an admitted committed transaction.
 
 A **DEBUG-only, SPI test fixture** uses the separate never-staged Swift `NativeCaptureFixture` executable, fixed synthetic Unicode context and invented text over the real fd3 typed protocol; no ScreenCaptureKit, Vision, AX, TCC, model or screen is accessed. Actual Rust host→actual Swift fixture→actual Node private writer→disposable OneDB/FTS/Timeline was tested in two cases: successful exact one-shot stores exactly one searchable Timeline record; context changed immediately before acquisition produces no grant/sample and zero records. Native malformed/cross-bound/late/revoked payload tests and daemon policy ABA/independent authority tests cover additional denial paths. Existing Swift unit tests separately use generated-image OCR, not actual capture. The optional real signed helper/source factory, trusted native gesture/consent and signed hardened daemon addon remain **deliberately disabled in product** pending positive signed device/TCC/security canary. The synthetic fixture and its debug SPI are never a production launch alternative.
+
+### Independent pre-load trust checkpoint (not an activation)
+
+The private host-side verification now checks the actual live signed host and
+retained daemon/helper code object against its exact canonical package location,
+not just the certificate role/PID. It checks the static CodeDirectory for the
+explicit hardened-runtime and library-validation flags; the host, helper and
+addon allow no entitlements, and Node allows exactly `allow-jit` only. This
+matches the explicit signed package builder. Static entitlements must be
+requested using Security.framework's requirement-information flag; certificate
+information alone is not sufficient. Runtime code status is checked for valid
+and not debugged before and after examining the dynamic code's static identity.
+The native host, staged verifier and daemon-side N-API attestation share the
+same policy rather than accepting divergent exception lists. This uses public
+Security.framework signing and dynamic status APIs, without claiming those
+public status flags themselves attest an independent live library-validation
+bit. The actual signed Node load canary remains a release gate.
+
+The current product must remain dormant: no addon loading, no native gesture
+issuer, no actual helper source factory in its production entry point, no
+automatic permission request. The distinct one-shot typed bridge has a
+synthetic end-to-end canary; it does not establish a recurring capture
+scheduler or real TCC attribution. The real signed app requires a chosen,
+authorized Apple Development or Developer ID certificate under the existing
+pinned profiles, a successful exact nested package/load canary, and owner
+approval for screen and Accessibility permissions. Ad-hoc signatures,
+ambient environment, wire booleans or an inherited FD alone cannot replace
+that identity. A code change or reinstall does not itself grant permission.
+
+Reprise's native `CaptureEngine` (user-owned source reference
+`ac7fc332b4d579930fe757f8b393285ab9345fb6`) is a same-process Swift capture
+owner: it uses a display-wide ScreenCaptureKit filter with excluded
+applications, whereas Solum's existing `MacWindowCaptureSource` uses
+`desktopIndependentWindow` and exact before/after source inventory. A direct
+display-wide transplant would need to separately establish the same complete
+inventory and notification/secure-field boundaries. The existing
+`makeMacCaptureV2Owner` already composes the real foreground window source,
+secure-field probe and native OCR. The missing work is trusted activation
+and the lifetime of a real capture grant, not another screenshot engine.
+
+A same-process Swift library linked into Tauri's native host could remove the
+separate screen helper and its process-generation attestation. Such a design
+would require a new audited typed FFI boundary (opaque owner, cancellation,
+exact context/grant, bounded sample, no renderer access), the host's own
+ScreenCaptureKit and Accessibility permission attribution, and an independently
+authenticated daemon writer authority for the actual signed native host (not
+a generic HTTP route or a caller-supplied flag). It would retain OneDB's
+transactional owner; moving direct writes into Tauri would undermine that
+single-owner boundary. It would not remove the need for genuine signed package
+identity or actual TCC testing, and it would require re-verifying the existing
+cross-language end-to-end canary on the new path. Retaining the existing
+separate helper is the shorter defensible path with the current verified
+source, transport and storage composition. Actual full image retention and
+recurring capture are separate consent/storage/lifetime milestones from the
+present text-only foreground-window bridge.

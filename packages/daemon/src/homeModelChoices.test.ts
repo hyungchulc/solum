@@ -15,10 +15,10 @@ it("returns only workspace-scoped passive model choices and avoids discovery on 
  vi.stubEnv("CODEX_HOME",dir);
  writeFileSync(join(dir,"models_cache.json"),JSON.stringify({token:"fixture-private-envelope",models:[{slug:"fixture-codex",visibility:"list",supported_reasoning_levels:[{effort:"high"}],service_tiers:[{id:"priority"}]}]}));
  vi.stubEnv("HOME",dir);vi.stubEnv("PATH",dir);vi.stubEnv("SOLUM_CREDENTIALS","file");
- const invoked=join(dir,"invoked");
+ const invoked=join(dir,"invoked"),metadata=join(dir,"metadata");
  for(const name of ["claude","codex","agy","grok","ollama"]){
    const file=join(dir,name);writeFileSync(file,`#!${process.execPath}
-require("node:fs").writeFileSync(${JSON.stringify(invoked)},"unexpected CLI invocation");process.exit(1);`);chmodSync(file,0o755);
+const fs=require("node:fs");if(process.argv.includes("--help")&&["claude","agy"].includes(${JSON.stringify(name)})){fs.appendFileSync(${JSON.stringify(metadata)},${JSON.stringify(name)}+"\\n");console.log(${JSON.stringify(name==="claude"?"--model <model>  Model alias 'sonnet'\n--effort <level> low medium high":"no account catalog command")});process.exit(0)}fs.writeFileSync(${JSON.stringify(invoked)},"unexpected CLI invocation");process.exit(1);`);chmodSync(file,0o755);
  }
  let discoveries=0;
  ollama=http.createServer((req,res)=>{
@@ -48,7 +48,7 @@ require("node:fs").writeFileSync(${JSON.stringify(invoked)},"unexpected CLI invo
  expect(entries.find(m=>m.id==="grok")).toMatchObject({available:false});
  expect(entries.find(m=>m.id==="ollama/fixture-local")).toMatchObject({kind:"local",available:true});
  expect(entries.find(m=>m.id==="ollama/fixture-cloud")).toMatchObject({kind:"api",available:true});
- expect(entries.find(m=>m.id==="claude/sonnet")).toMatchObject({provider:"claude",model:"sonnet",available:true});
+ expect(entries.find(m=>m.id==="claude/sonnet")).toBeUndefined();expect(existsSync(metadata)).toBe(false);
  expect(entries.find(m=>m.id==="codex/fixture-codex/fast")).toMatchObject({provider:"codex",model:"fixture-codex",serviceTier:"fast",efforts:["high"],available:true});
  expect(entries.every(m=>Object.keys(m).every(k=>["id","name","kind","available","note","efforts","provider","model","serviceTier"].includes(k))&&m.note==="")).toBe(true);
  expect(JSON.stringify(snapshot.data)).not.toContain("fixture-private-envelope");
@@ -56,21 +56,24 @@ require("node:fs").writeFileSync(${JSON.stringify(invoked)},"unexpected CLI invo
  expect(discoveries).toBe(initial+1);
  for(let n=0;n<3;n++){expect((await call("GET","/api/timeline/context")).status).toBe(200);expect((await call("GET","/api/home/models")).status).toBe(200);}
  expect(discoveries).toBe(initial+1);
- updateSettings(ctx.db,{models:{routingMode:"manual",defaultProvider:"codex"}});
+ updateSettings(ctx.db,{general:{onboardingCompleted:true},models:{routingMode:"manual",defaultProvider:"codex"}});
+ const ready=await call("GET","/api/home/models");
+ expect(ready.data.models.find((m:{id:string})=>m.id==="claude/sonnet")).toMatchObject({provider:"claude",model:"sonnet",available:true});
+ expect(existsSync(metadata)).toBe(true);expect(existsSync(invoked)).toBe(false);
  expect((await call("GET","/api/home/models")).data.defaultModel).toBe("codex");
  expect((await call("GET","/api/timeline/context")).data.defaultModel).toBe("codex");
- expect(discoveries).toBe(initial+1);
+ expect(discoveries).toBe(initial+2);
  const state=(await call("GET","/api/home/conversation")).data;
  const picked=await call("PATCH","/api/home/draft",{value:"draft",onDevice:false,modelId:"claude",attachmentIds:[],expectedRevision:state.draft.revision});
- expect(picked.status).toBe(200);expect(discoveries).toBe(initial+2);
+ expect(picked.status).toBe(200);expect(discoveries).toBe(initial+3);
  const edited=await call("PATCH","/api/home/draft",{value:"draft text only",onDevice:false,modelId:"claude",effort:"low",attachmentIds:[],expectedRevision:picked.data.draft.revision});
- expect(edited.status).toBe(200);expect(discoveries).toBe(initial+2);
+ expect(edited.status).toBe(200);expect(discoveries).toBe(initial+3);
  // A cache entry expires. No app/provider call is sent; a new passive check observes removal.
  rmSync(join(dir,"claude"));
  const realNow=performance.now.bind(performance);vi.spyOn(performance,"now").mockImplementation(()=>realNow()+31_000);
  const refreshed=await call("GET","/api/home/models");
  expect(refreshed.data.models.find((m:{id:string})=>m.id==="claude")).toMatchObject({available:false});
- expect(discoveries).toBe(initial+3);
+ expect(discoveries).toBe(initial+4);
  expect(existsSync(invoked)).toBe(false);
  expect((await call("GET","/api/home/conversation")).data).toMatchObject({conversation:null,draft:{value:"draft text only",modelId:"claude",effort:"low"}});
 },20_000);

@@ -7,6 +7,7 @@ import { createSolumContext, createSolumServer, isTrustedLocalHttpRequest, type 
 import { afterManagedSetup,managedSetupReady } from "./managedSetup.js";
 import { acquireDaemonWorkspace } from "./daemonOwnership.js";
 import { allowManagedHttp, announceManagedReady, readManagedLaunch, type ManagedLaunch } from "./managedLaunch.js";
+import { withProgramFolders } from "./programFolders.js";
 
 const port = Number(process.env.SOLUM_PORT) || 47821;
 // Own the port before constructing a database, applying a restore, loading
@@ -80,6 +81,8 @@ process.once("SIGTERM", shutdown);
 
 try {
   managed = await readManagedLaunch();
+  // Expand known version-manager folders only for authenticated managed launch.
+  if (managed) process.env.PATH = withProgramFolders(process.env.PATH, os.homedir());
   if (stopping) exitDaemon(1);
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);

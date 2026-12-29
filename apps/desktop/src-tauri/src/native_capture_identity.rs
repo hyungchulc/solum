@@ -2,7 +2,7 @@
 //! process spawn or grant. Even a verified identity is NOT armed.
 use serde::Serialize;
 use std::{
-    ffi::c_void,
+    ffi::{c_char, c_void, CString},
     fs,
     os::unix::{
         ffi::OsStrExt,
@@ -79,7 +79,7 @@ fn requirement(id: &str, team: &str, profile: Profile) -> Option<String> {
     // no ad-hoc, legacy-only Mac Development, distribution or fallback.
     let class = match profile {
         Profile::DeveloperId => "certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists",
-        Profile::LocalDevelopment => "certificate 1[field.1.2.840.113635.100.6.2.1] exists and certificate leaf[field.1.2.840.113635.100.6.1.2] exists and certificate leaf[field.1.2.840.113635.100.6.1.12] exists and !certificate leaf[field.1.2.840.113635.100.6.1.13] exists",
+        Profile::LocalDevelopment => "certificate 1[field.1.2.840.113635.100.6.2.1] exists and certificate leaf[field.1.2.840.113635.100.6.1.2] exists and certificate leaf[field.1.2.840.113635.100.6.1.12] exists and !(certificate leaf[field.1.2.840.113635.100.6.1.13] exists)",
     };
     Some(format!("anchor apple generic and identifier \"{id}\" and certificate leaf[subject.OU] = \"{team}\" and {class}"))
 }
@@ -234,6 +234,40 @@ extern "C" {
     ) -> i32;
     static kSecGuestAttributePid: CFRef;
 }
+// Fixed same-package pre-load verifier uses public Security.framework APIs:
+// validated static CodeDirectory + exact entitlements, live validity/not
+// debugged, and actual dynamic code's canonical path. Does not load the addon.
+extern "C" {
+    fn solum_capture_static_profile(code: CFRef, node: bool) -> bool;
+    fn solum_capture_live_profile(
+        code: CFRef,
+        expected: *const c_char,
+        alternate: *const c_char,
+        node: bool,
+    ) -> bool;
+}
+
+fn live_profile(code: CFRef, expected: &Path, alternate: Option<&Path>, node: bool) -> bool {
+    let Ok(expected) = CString::new(expected.as_os_str().as_bytes()) else {
+        return false;
+    };
+    let alternate = match alternate {
+        Some(path) => match CString::new(path.as_os_str().as_bytes()) {
+            Ok(path) => Some(path),
+            Err(_) => return false,
+        },
+        None => None,
+    };
+    unsafe {
+        solum_capture_live_profile(
+            code,
+            expected.as_ptr(),
+            alternate.as_ref().map_or(ptr::null(), |path| path.as_ptr()),
+            node,
+        )
+    }
+}
+
 struct Cf(CFRef);
 impl Cf {
     fn new(value: CFRef) -> Option<Self> {
@@ -287,9 +321,10 @@ fn static_verify(path: &Path, directory: bool, id: &str, team: &str, profile: Pr
             return false;
         };
         SecStaticCodeCheckValidity(code.0, STATIC_FLAGS, req.0) == 0
+            && solum_capture_static_profile(code.0, id == RUNTIME_ID)
     }
 }
-fn verify_current(team: &str, profile: Profile) -> bool {
+fn verify_current(package: &Candidate, team: &str, profile: Profile) -> bool {
     let Some(req) = create_requirement(HOST_ID, team, profile) else {
         return false;
     };
@@ -302,9 +337,10 @@ fn verify_current(team: &str, profile: Profile) -> bool {
             return false;
         };
         SecCodeCheckValidity(code.0, NO_NETWORK, req.0) == 0
+            && live_profile(code.0, &package.app, Some(&package.executable), false)
     }
 }
-fn verify_guest(pid: u32, id: &str, team: &str, profile: Profile) -> bool {
+fn verify_guest(pid: u32, expected: &Path, id: &str, team: &str, profile: Profile) -> bool {
     let Ok(pid) = i32::try_from(pid) else {
         return false;
     };
@@ -341,6 +377,7 @@ fn verify_guest(pid: u32, id: &str, team: &str, profile: Profile) -> bool {
             return false;
         };
         SecCodeCheckValidity(code.0, NO_NETWORK, req.0) == 0
+            && live_profile(code.0, expected, None, id == RUNTIME_ID)
     }
 }
 
@@ -358,7 +395,7 @@ impl VerifiedCapturePackage {
     }
     pub(super) fn unchanged(&self) -> bool {
         self.package.unchanged()
-            && verify_current(self.team, self.profile)
+            && verify_current(&self.package, self.team, self.profile)
             && static_verify(&self.package.app, true, HOST_ID, self.team, self.profile)
             && static_verify(
                 &self.package.helper,
@@ -388,12 +425,12 @@ impl VerifiedCapturePackage {
                 self.team,
                 self.profile,
             )
-            && verify_guest(pid, RUNTIME_ID, self.team, self.profile)
+            && verify_guest(pid, &self.package.node, RUNTIME_ID, self.team, self.profile)
             && self.package.unchanged()
     }
     pub(super) fn child_verified(&self, pid: u32) -> bool {
         self.unchanged()
-            && verify_guest(pid, HELPER_ID, self.team, self.profile)
+            && verify_guest(pid, &self.package.helper, HELPER_ID, self.team, self.profile)
             && self.package.unchanged()
     }
 }
@@ -435,7 +472,7 @@ pub fn inspect_owned_package(resources: &Path, pid: u32) -> CaptureHostIdentity 
         Ok(package) => package,
         Err(state) => return state,
     };
-    if !verify_current(team, profile)
+    if !verify_current(&package, team, profile)
         || !static_verify(&package.app, true, HOST_ID, team, profile)
         || !static_verify(&package.node, false, RUNTIME_ID, team, profile)
         || !static_verify(&package.helper, false, HELPER_ID, team, profile)
@@ -444,7 +481,7 @@ pub fn inspect_owned_package(resources: &Path, pid: u32) -> CaptureHostIdentity 
     {
         return State::SignatureRejected;
     }
-    if !verify_guest(pid, RUNTIME_ID, team, profile) || !package.unchanged() {
+    if !verify_guest(pid, &package.node, RUNTIME_ID, team, profile) || !package.unchanged() {
         return State::ChildIdentityRejected;
     }
     // A future native-only grant must repeat these checks at every admission
@@ -492,6 +529,14 @@ mod tests {
             "ABCDE12345",
             Profile::DeveloperId
         ));
+    }
+    #[test]
+    fn live_guest_preload_rejects_unsigned_or_wrong_role_fixture() {
+        let fixture = std::env::current_exe().unwrap().canonicalize().unwrap();
+        let pid = unsafe { libc::getpid() } as u32;
+        assert!(!verify_guest(pid, &fixture, RUNTIME_ID, "ABCDE12345", Profile::LocalDevelopment));
+        assert!(!verify_guest(pid, &fixture, RUNTIME_ID, "ABCDE12345", Profile::DeveloperId));
+        assert!(!verify_guest(0, &fixture, RUNTIME_ID, "ABCDE12345", Profile::DeveloperId));
     }
     #[test]
     fn local_profile_is_explicit_distinct_and_compiles_without_real_key() {
