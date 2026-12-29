@@ -637,8 +637,8 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   async markOf(path: string, before?: PageMark | null): Promise<PageMark | null> {
     this.checkPage(path);
     try {
-      // Before the text, as in `outlines`.
-      const look = await this.stampOf(path), stamp = look?.stamp;
+      // Before the text, as in `outlines`. The time of a page that changed just now can stay the same with the next change.
+      const look = await this.stampOf(path), stamp = look?.settled ? look.stamp : undefined;
       if (stamp !== undefined && before?.stamp === stamp) return before;
       const content = await this.load(path);
       return content === null ? null : { hash: hash(content), stamp };
