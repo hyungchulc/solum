@@ -240,7 +240,7 @@ interface RouteCall {
 type Handler = (call: RouteCall) => unknown;
 
 /**
- * For a GET that starts programs of the user. A browser of any age asks solumd before it sends this header for another
+ * For a request that starts programs or loads code of the user. A browser of any age asks solumd before it sends this header for another
  * website, and is refused. A plain GET would get here without a question from a browser that names neither `Origin` nor site.
  */
 const startsPrograms = (handler: Handler): Handler => (call) => {
@@ -1433,7 +1433,7 @@ const ROUTES: Route[] = [
   }))),
   route("GET", "/api/memory/recent", startsPrograms(recentMemory)),
   route("GET", "/api/memory/plugins", listPlugins),
-  route("POST", "/api/memory/plugins", addPlugin),
+  route("POST", "/api/memory/plugins", startsPrograms(addPlugin)),
   route("DELETE", "/api/memory/plugins/:id", removePlugin),
   route("POST", "/api/memory/switch", switchMemory),
   route("POST", "/api/memory/connect", connectMemory),
