@@ -61,6 +61,7 @@ const ECHO_MS = 60_000;
 const MOST_ANSWERS = 12, ANSWERS_MS = 5 * 60_000;
 /** How long and how often an answer waits when the service wants a pause. Other chats wait along. */
 const MOST_WAIT_MS = 30_000, MOST_WAITS = 2;
+const REST_MS = 5_000, LONGEST_REST_MS = 60_000;
 /** What is left for Solum of a message, without its name. Undefined when the message is for someone else. */
 export function calledText(text: string, names: string[]): string | undefined {
   if (!names.length) return text;
@@ -84,6 +85,8 @@ export class ChannelRuntime {
   private readonly sent: SentLog;
   /** Connections that stay open between checks. Each one belongs to one consent. */
   private readonly live = new Map<ChannelId, { consent: string; connector: ChannelConnector }>();
+  /** Messengers that could not be reached. They are asked less and less often, until one answers or something says that it is worth a try. */
+  private readonly resting = new Map<ChannelId, { until: number; tries: number }>();
 
   constructor(
     private readonly db: OneDb,
@@ -178,6 +181,7 @@ export class ChannelRuntime {
     }
     if (old) this.credentials.delete(old.id);
     this.problems.delete(id);
+    this.resting.delete(id);
   }
 
   /** The password that belongs to exactly this connection. */
@@ -246,14 +250,18 @@ export class ChannelRuntime {
       if (!changes) throw told(ChannelError, "This chat was changed or switched off meanwhile, so it was not switched on.", undefined, true);
     }, true);
     this.problems.delete(id);
+    this.resting.delete(id);
   }
 
   removeUnusedPasswords() {
     this.credentials.removeUnused(this.db.sqlite.prepare("SELECT id FROM channel_connections").all().map(({ id }) => id as string));
   }
 
-  /** Answers what is new in every connected chat. */
-  async run(signal: AbortSignal) {
+  /** The connection may be back. */
+  hint() { this.resting.clear(); }
+
+  /** Answers what is new in every connected chat. `byItself` is for the check that comes back again and again, and lets a messenger rest. */
+  async run(signal: AbortSignal, { byItself = false }: { byItself?: boolean } = {}) {
     // Also for chats that are off. A pause stays, however long ago it began.
     this.db.sqlite.prepare("DELETE FROM channel_messages WHERE received_at < ? AND state <> 'halted'").run(new Date(this.now() - KEPT_DAYS * 86_400_000).toISOString());
     this.db.sqlite.prepare("DELETE FROM channel_sent WHERE began_at < ?").run(this.now() - TOO_OLD_MS);
@@ -262,16 +270,24 @@ export class ChannelRuntime {
       if (!this.status(id).enabled) {
         // Another process may have switched it off.
         this.hangUp(id);
+        this.resting.delete(id);
         continue;
       }
+      const rest = this.resting.get(id);
+      // A clock that was set back must not make it longer.
+      if (byItself && rest && this.now() < rest.until && rest.until - this.now() <= LONGEST_REST_MS) continue;
       // Another Solum on this workspace may be answering already.
       const release = lockJob(this.db, `channel ${id}`);
       if (!release) continue;
       try {
         await this.check(id, signal);
+        this.resting.delete(id);
         this.checked.set(id, new Date(this.now()).toISOString());
       } catch (error) {
         if (signal.aborted) return;
+        const tries = (this.resting.get(id)?.tries ?? 0) + 1;
+        if (error instanceof ChannelError && error.unreached) this.resting.set(id, { until: this.now() + Math.min(REST_MS * 2 ** tries, LONGEST_REST_MS), tries });
+        else this.resting.delete(id);
         if (!(error instanceof ChannelError)) console.error(`${id}:`, error);
         this.problems.set(id, error instanceof ChannelError ? error : told(ChannelError, "Something went wrong in Solum. Its log says more."));
       } finally {
@@ -471,7 +487,7 @@ export function startChannels(runtime: ChannelRuntime, { intervalMs = 5_000 }: {
   const stop = new AbortController();
   let current: Promise<unknown> | undefined;
   const check = () => {
-    current ??= runtime.run(stop.signal).catch(console.error).finally(() => { current = undefined; });
+    current ??= runtime.run(stop.signal, { byItself: true }).catch(console.error).finally(() => { current = undefined; });
   };
   const timer = setInterval(check, intervalMs);
   timer.unref();
