@@ -336,6 +336,7 @@ pub(super) struct VerifiedCapturePackage {
     package: Candidate,
     profile: Profile,
     team: &'static str,
+    daemon_pid: u32,
 }
 impl VerifiedCapturePackage {
     pub(super) fn helper(&self) -> &Path {
@@ -352,6 +353,21 @@ impl VerifiedCapturePackage {
                 self.team,
                 self.profile,
             )
+            && self.package.unchanged()
+    }
+    /// A proof for one daemon PID is not portable to another. Host additionally
+    /// pins the exact retained managed launch generation, not only this PID.
+    pub(super) fn daemon_verified(&self, pid: u32) -> bool {
+        pid == self.daemon_pid
+            && self.unchanged()
+            && static_verify(
+                &self.package.node,
+                false,
+                RUNTIME_ID,
+                self.team,
+                self.profile,
+            )
+            && verify_guest(pid, RUNTIME_ID, self.team, self.profile)
             && self.package.unchanged()
     }
     pub(super) fn child_verified(&self, pid: u32) -> bool {
@@ -374,12 +390,9 @@ pub(super) fn verified_capture_package(
         package,
         profile,
         team,
+        daemon_pid,
     };
-    if !verified.unchanged()
-        || !static_verify(&verified.package.node, false, RUNTIME_ID, team, profile)
-        || !verify_guest(daemon_pid, RUNTIME_ID, team, profile)
-        || !verified.package.unchanged()
-    {
+    if !verified.daemon_verified(daemon_pid) {
         return None;
     }
     Some(verified)

@@ -60,15 +60,15 @@ fn digest(values: &[&str]) -> String {
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Binding {
-    workspace: String,
-    generation: String,
-    policy: String,
+pub(super) struct Binding {
+    pub(super) workspace: String,
+    pub(super) generation: String,
+    pub(super) policy: String,
 }
 impl Binding {
     // The future trusted bridge supplies actual canonical policy bytes and
     // current workspace/generation, never a renderer-supplied digest.
-    fn from_canonical(workspace: &[u8], generation: &[u8], policy: &[u8]) -> Self {
+    pub(super) fn from_canonical(workspace: &[u8], generation: &[u8], policy: &[u8]) -> Self {
         fn hash(domain: &[u8], value: &[u8]) -> String {
             let mut hash = Sha256::new();
             hash.update(domain);
@@ -409,12 +409,33 @@ struct StatusResponse {
     id: u64,
     available: bool,
 }
+/// Opaque native helper admission receipt. Constructed only after exact
+/// same-stream proof and retained child verification; never from a renderer
+/// payload or plain digest. It is not Clone/Serialize and not a capture grant.
+pub(super) struct VerifiedHelperReceipt {
+    binding: Binding,
+    session: String,
+    helper_nonce: String,
+    host_nonce: String,
+}
+impl VerifiedHelperReceipt {
+    pub(super) fn binding(&self) -> &Binding {
+        &self.binding
+    }
+    pub(super) fn session(&self) -> &str {
+        &self.session
+    }
+    pub(super) fn nonces(&self) -> (&str, &str) {
+        (&self.helper_nonce, &self.host_nonce)
+    }
+}
 /// Owning session; not an acquisition authority. Production is dormant and
 /// status can only say unavailable. No prepare, capture, grant or sample path.
-struct DormantSession<V> {
+pub(super) struct DormantSession<V> {
     socket: OwnedSocket,
     consent: Consent,
-    session: String,
+    receipt: VerifiedHelperReceipt,
+    writer_claimed: bool,
     id: u64,
     verified: V,
 }
@@ -484,17 +505,62 @@ impl<V: FnMut(u32, &Binding) -> bool> DormantSession<V> {
             return Err(invalid());
         }
         Self::check(&mut socket, &consent, &mut verified)?;
+        let receipt = VerifiedHelperReceipt {
+            binding: consent.binding.clone(),
+            session,
+            helper_nonce,
+            host_nonce,
+        };
         Ok(Self {
             socket,
             consent,
-            session,
+            receipt,
+            writer_claimed: false,
             id: 0,
             verified,
         })
     }
+    /// Future writer composition may borrow only the receipt of this still
+    /// live verified helper/consent. Borrowed opaque evidence is not an
+    /// acquisition authority; writer independently revalidates the digest.
+    /// Lightweight wait-boundary check; full dynamic signed-package/identity
+    /// checks run immediately before and after admission via receipt_if_current.
+    fn invalidate_receipt(&mut self) {
+        self.consent.revoked.store(true, Ordering::Release);
+        let _ = self.socket.stream.shutdown(Shutdown::Both);
+    }
+    pub(super) fn receipt_liveness(&mut self) -> bool {
+        if self.consent.current() && self.socket.child.live() {
+            true
+        } else {
+            self.invalidate_receipt();
+            false
+        }
+    }
+    pub(super) fn receipt_if_current(&mut self) -> io::Result<&VerifiedHelperReceipt> {
+        if let Err(e) = Self::check(&mut self.socket, &self.consent, &mut self.verified) {
+            self.invalidate_receipt();
+            return Err(e);
+        }
+        Ok(&self.receipt)
+    }
+    /// One opaque helper admission receipt can be linked to a writer offer
+    /// once; mismatch, lost reply or timeout never permits another claim.
+    pub(super) fn claim_writer_receipt(&mut self) -> io::Result<&VerifiedHelperReceipt> {
+        if self.writer_claimed {
+            self.invalidate_receipt();
+            return Err(invalid());
+        }
+        self.writer_claimed = true;
+        self.receipt_if_current()
+    }
+    #[cfg(test)]
+    pub(crate) fn synthetic_revocation(&self) -> Arc<AtomicBool> {
+        self.consent.revoked.clone()
+    }
     /// Consumes the dormant session; no retry, no successful availability,
     /// no operation may be sent after an invalid identity or reply.
-    fn unavailable(mut self) -> io::Result<()> {
+    pub(super) fn unavailable(mut self) -> io::Result<()> {
         Self::check(&mut self.socket, &self.consent, &mut self.verified)?;
         let id = self
             .id
@@ -509,7 +575,7 @@ impl<V: FnMut(u32, &Binding) -> bool> DormantSession<V> {
             &StatusRequest {
                 kind: "status",
                 version: 2,
-                session: &self.session,
+                session: self.receipt.session(),
                 workspace: &b.workspace,
                 generation: &b.generation,
                 policy: &b.policy,
@@ -559,7 +625,7 @@ fn launch_dormant<'a>(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use serde_json::{json, Value};
     const MARKER: &str = "SOLUM_SYNTHETIC_CAPTURE_CHILD";
@@ -578,9 +644,22 @@ mod tests {
         }
     }
     fn fixture_suspended(mode: &str) -> OwnedSocket {
+        fixture_suspended_with_binding(mode, None)
+    }
+    fn fixture_suspended_with_binding(mode: &str, expected: Option<&Binding>) -> OwnedSocket {
         // Own exact test binary only; no actual packaged helper/permission.
         let path = std::env::current_exe().unwrap();
         let env = format!("{MARKER}={mode}");
+        let bound = expected.map(|b| {
+            format!(
+                "SOLUM_SYNTHETIC_CAPTURE_BINDING={}",
+                serde_json::to_string(b).unwrap()
+            )
+        });
+        let mut child_env = vec![OsStr::new(&env)];
+        if let Some(value) = &bound {
+            child_env.push(OsStr::new(value));
+        }
         spawn_owned(
             &path,
             &[
@@ -588,7 +667,7 @@ mod tests {
                 OsStr::new("native_capture_transport::tests::synthetic_child"),
                 OsStr::new("--test-threads=1"),
             ],
-            &[OsStr::new(&env)],
+            &child_env,
         )
         .unwrap()
     }
@@ -596,6 +675,20 @@ mod tests {
         let mut child = fixture_suspended(mode);
         child.resume().unwrap();
         child
+    }
+    /// Cross-component test uses a real synthetic fd3 peer to issue opaque
+    /// receipt for the writer's exact offer binding; no raw production seam.
+    pub(crate) fn synthetic_session_for_binding(
+        expected: Binding,
+    ) -> DormantSession<impl FnMut(u32, &Binding) -> bool> {
+        let mut child = fixture_suspended_with_binding("ok", Some(&expected));
+        child.resume().unwrap();
+        let pid = child.child.pid as u32;
+        let c = Consent {
+            binding: expected.clone(),
+            ..consent()
+        };
+        DormantSession::admit(child, c, move |p, b| p == pid && *b == expected).unwrap()
     }
     #[test]
     fn synthetic_child() {
@@ -644,7 +737,10 @@ mod tests {
         assert_eq!(admit["explicitConsent"], true);
         assert_eq!(admit["helperNonce"], helper_nonce);
         let host = admit["hostNonce"].as_str().unwrap();
-        let b = binding();
+        let b = std::env::var("SOLUM_SYNTHETIC_CAPTURE_BINDING")
+            .ok()
+            .map(|s| serde_json::from_str::<Binding>(&s).unwrap())
+            .unwrap_or_else(binding);
         assert!(valid_hex(host) && host != helper_nonce);
         assert_eq!(admit["workspace"], b.workspace);
         assert_eq!(admit["generation"], b.generation);
@@ -704,6 +800,29 @@ mod tests {
         assert!(child.resume().is_err());
         let session = DormantSession::admit(child, consent(), |_, _| true).unwrap();
         assert!(session.unavailable().is_ok());
+    }
+    #[test]
+    fn verified_helper_receipt_is_exact_and_only_borrowed_while_current() {
+        let c = consent();
+        let revoked = c.revoked.clone();
+        let mut session = DormantSession::admit(fixture("ok"), c, |_, _| true).unwrap();
+        let receipt = session.receipt_if_current().unwrap();
+        assert_eq!(*receipt.binding(), binding());
+        let (helper, host) = receipt.nonces();
+        assert_ne!(helper, host);
+        assert_eq!(
+            receipt.session(),
+            digest(&[
+                "solum-capture-session-v2",
+                helper,
+                host,
+                &receipt.binding().workspace,
+                &receipt.binding().generation,
+                &receipt.binding().policy
+            ])
+        );
+        revoked.store(true, Ordering::Release);
+        assert!(session.receipt_if_current().is_err());
     }
     #[test]
     fn actual_owned_fd3_child_admits_and_only_reports_dormant() {

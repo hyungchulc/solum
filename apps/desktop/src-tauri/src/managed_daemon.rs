@@ -4,7 +4,8 @@ use futures_util::future::{AbortHandle, AbortRegistration, Abortable};
 use serde::{Deserialize, Serialize};
 use solum_managed_launch::{
     start_owned_authenticated_cancellable, start_owned_authenticated_with_writer_channel,
-    ManagedHttpToken, OwnedChild, ShutdownError, ShutdownOutcome, StartupError,
+    ManagedHttpToken, OwnedCaptureWriterChannel, OwnedChild, ShutdownError, ShutdownOutcome,
+    StartupError,
 };
 use std::os::unix::fs::PermissionsExt;
 use std::{
@@ -186,6 +187,44 @@ impl Requests {
     }
 }
 
+/// Private owned-generation identity: Arc pointer cannot be replayed as a
+/// PID, port, public readiness digest, renderer token or saved setting.
+struct CaptureGeneration {
+    token: Arc<ManagedHttpToken>,
+    pid: u32,
+}
+impl CaptureGeneration {
+    fn same(&self, other: &Self) -> bool {
+        self.pid == other.pid && Arc::ptr_eq(&self.token, &other.token)
+    }
+    fn matches_slot(&self, slot: &Slot) -> bool {
+        !slot.closed
+            && slot.status == Status::Ready
+            && slot.child.as_ref().is_some_and(|c| c.id() == self.pid)
+            && slot
+                .connection
+                .as_ref()
+                .is_some_and(|c| Arc::ptr_eq(&self.token, &c.token))
+    }
+}
+/// This is a direct native *intent to request* consent, not recording consent.
+/// No production constructor yet: the native confirmation UI must explicitly
+/// issue it; tray preference toggle, settings, Tauri/renderer and wire values
+/// cannot construct it. Consumed on the first extraction attempt, even denied.
+#[allow(dead_code)]
+struct NativeCaptureGestureIntent {
+    generation: CaptureGeneration,
+    issued: Instant,
+    revoked: Arc<AtomicBool>,
+}
+impl NativeCaptureGestureIntent {
+    fn current_for(&self, generation: &CaptureGeneration) -> bool {
+        self.generation.same(generation)
+            && self.issued.elapsed() <= Duration::from_secs(15)
+            && !self.revoked.load(Ordering::Acquire)
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct ManagedDaemonHost {
     slot: Mutex<Slot>,
@@ -262,6 +301,58 @@ impl ManagedDaemonHost {
         slot.connection
             .clone()
             .ok_or("The verified local daemon is unavailable.")
+    }
+    fn capture_generation(&self) -> Option<CaptureGeneration> {
+        let before = self.connection().ok()?;
+        let slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        let generation = CaptureGeneration {
+            pid: slot.child.as_ref()?.id(),
+            token: before.token,
+        };
+        generation.matches_slot(&slot).then_some(generation)
+    }
+    fn capture_generation_current(&self, expected: &CaptureGeneration) -> bool {
+        self.capture_generation()
+            .is_some_and(|current| expected.same(&current))
+    }
+    /// Actual signed package proof is revalidated off-lock, then exact
+    /// generation/liveness and consumed private intent checked under slot lock.
+    /// No renderer endpoint or production intent issuer is wired. Extraction
+    /// yields a private writer *offer* only; it cannot authorize capture.
+    #[allow(dead_code)]
+    fn take_verified_capture_channel(
+        &self,
+        generation: &CaptureGeneration,
+        intent: NativeCaptureGestureIntent,
+        package: &crate::native_capture_identity::VerifiedCapturePackage,
+    ) -> Option<OwnedCaptureWriterChannel> {
+        self.take_capture_channel_after_verification(generation, intent, |pid| {
+            package.daemon_verified(pid)
+        })
+    }
+    fn take_capture_channel_after_verification(
+        &self,
+        generation: &CaptureGeneration,
+        intent: NativeCaptureGestureIntent,
+        verify: impl FnOnce(u32) -> bool,
+    ) -> Option<OwnedCaptureWriterChannel> {
+        if !intent.current_for(generation)
+            || !self.capture_generation_current(generation)
+            || !verify(generation.pid)
+            || !intent.current_for(generation)
+        {
+            return None;
+        }
+        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        if !generation.matches_slot(&slot)
+            || !intent.current_for(generation)
+            || self.cancelled.load(Ordering::Acquire)
+        {
+            return None;
+        }
+        // OwnedChild itself rechecks live process and allows one extraction;
+        // its independent revocation handle is retained through close/reap.
+        slot.child.as_mut()?.take_capture_writer_channel()
     }
     /// Fixed native tray routes, using the same verified owned connection as IPC.
     pub(crate) fn tray_request(&self, endpoint: transport::TrayRequest) -> Option<String> {
@@ -852,41 +943,11 @@ fn capture_identity_for_owned_child(
         }
     }
     let _release = Release(&host.capture_identity_checking);
-    let Ok(before) = host.connection() else {
+    let Some(generation) = host.capture_generation() else {
         return State::NoManagedChild;
     };
-    let pid = {
-        let slot = host.slot.lock().unwrap_or_else(|e| e.into_inner());
-        if slot.closed
-            || slot
-                .connection
-                .as_ref()
-                .is_none_or(|current| !Arc::ptr_eq(&before.token, &current.token))
-        {
-            return State::NoManagedChild;
-        }
-        let Some(child) = slot.child.as_ref() else {
-            return State::NoManagedChild;
-        };
-        child.id()
-    };
-    let result = inspect(pid);
-    let Ok(after) = host.connection() else {
-        return State::NoManagedChild;
-    };
-    // A PID alone is not identity; a replacement child's fresh secret is
-    // a different native Arc, even if the OS recycles its numeric PID.
-    if !Arc::ptr_eq(&before.token, &after.token) {
-        return State::NoManagedChild;
-    }
-    let slot = host.slot.lock().unwrap_or_else(|e| e.into_inner());
-    if slot.closed
-        || slot.child.as_ref().is_none_or(|child| child.id() != pid)
-        || slot
-            .connection
-            .as_ref()
-            .is_none_or(|current| !Arc::ptr_eq(&after.token, &current.token))
-    {
+    let result = inspect(generation.pid);
+    if !host.capture_generation_current(&generation) {
         return State::NoManagedChild;
     }
     result
@@ -1313,6 +1374,118 @@ mod tests {
         assert!(!host.beginning());
         assert_eq!(host.slot.lock().unwrap().child.as_ref().unwrap().id(), pid);
         assert!(host.close().is_some());
+    }
+    #[test]
+    fn native_capture_generation_gates_one_extraction_and_revokes_moved_channel() {
+        fn ready_writer() -> ManagedDaemonHost {
+            let mut cmd = Command::new(std::env::current_exe().unwrap());
+            cmd.env_clear().args([
+                "--exact",
+                "managed_daemon::tests::fake_child",
+                "--ignored",
+                "--nocapture",
+            ]);
+            let (owned, token) = start_owned_authenticated_with_writer_channel(
+                cmd,
+                43217,
+                Duration::from_secs(4),
+                &AtomicBool::new(false),
+            )
+            .unwrap();
+            let host = ManagedDaemonHost::default();
+            assert!(host.beginning());
+            assert!(host.admit(
+                owned,
+                Connection {
+                    port: 43217,
+                    token: Arc::new(token)
+                }
+            ));
+            host.finished(None);
+            host
+        }
+        fn gesture(g: &CaptureGeneration) -> NativeCaptureGestureIntent {
+            NativeCaptureGestureIntent {
+                generation: CaptureGeneration {
+                    token: g.token.clone(),
+                    pid: g.pid,
+                },
+                issued: Instant::now(),
+                revoked: Arc::new(AtomicBool::new(false)),
+            }
+        }
+        let host = ready_writer();
+        let generation = host.capture_generation().unwrap();
+        let expired = NativeCaptureGestureIntent {
+            issued: Instant::now() - Duration::from_secs(16),
+            ..gesture(&generation)
+        };
+        assert!(host
+            .take_capture_channel_after_verification(&generation, expired, |_| panic!(
+                "expired before signature"
+            ))
+            .is_none());
+        let revoked = gesture(&generation);
+        revoked.revoked.store(true, Ordering::Release);
+        assert!(host
+            .take_capture_channel_after_verification(&generation, revoked, |_| panic!(
+                "revoked before signature"
+            ))
+            .is_none());
+        // Same PID, another native launch token: not the retained generation.
+        let different = CaptureGeneration {
+            pid: generation.pid,
+            token: Arc::new(
+                solum_managed_launch::LaunchChallenge::new()
+                    .unwrap()
+                    .http_token(),
+            ),
+        };
+        assert!(host
+            .take_capture_channel_after_verification(&generation, gesture(&different), |_| panic!(
+                "wrong generation"
+            ))
+            .is_none());
+        assert!(host
+            .take_capture_channel_after_verification(&generation, gesture(&generation), |_| false)
+            .is_none());
+        let revoke_during = gesture(&generation);
+        let flag = revoke_during.revoked.clone();
+        assert!(host
+            .take_capture_channel_after_verification(&generation, revoke_during, |pid| {
+                assert_eq!(pid, generation.pid);
+                flag.store(true, Ordering::Release);
+                true
+            })
+            .is_none());
+        // All rejected intents leave the exact channel untouched; an explicit
+        // new synthetic intent + successful proof may extract once only.
+        let channel = host
+            .take_capture_channel_after_verification(&generation, gesture(&generation), |pid| {
+                pid == generation.pid
+            })
+            .unwrap();
+        assert!(host
+            .take_capture_channel_after_verification(&generation, gesture(&generation), |_| true)
+            .is_none());
+        let (_stream, _key, _digest, live) = channel.into_parts();
+        assert!(live.is_live());
+        assert!(host.close().is_some());
+        assert!(!live.is_live());
+        assert!(!host.capture_generation_current(&generation));
+        assert!(host
+            .take_capture_channel_after_verification(&generation, gesture(&generation), |_| panic!(
+                "closed host"
+            ))
+            .is_none());
+        let host = ready_writer();
+        let generation = host.capture_generation().unwrap();
+        assert!(host
+            .take_capture_channel_after_verification(&generation, gesture(&generation), |_| {
+                host.close();
+                true
+            })
+            .is_none());
     }
     #[test]
     fn capture_identity_preflight_never_uses_unowned_pid_or_survives_close() {

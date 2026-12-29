@@ -1,6 +1,7 @@
 //! Private writer-bridge framing. No native renderer command or production
 //! daemon fd injection yet: the signed helper and native issuer remain dormant.
 #![allow(dead_code)]
+use super::native_capture_transport::{Binding, DormantSession};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
@@ -112,22 +113,6 @@ fn decode<T: for<'de> Deserialize<'de> + Serialize>(
         return Err(invalid());
     }
     Ok(value)
-}
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Binding {
-    workspace: String,
-    generation: String,
-    policy: String,
-}
-impl Binding {
-    fn from_snapshot(workspace: &str, generation: &str, policy: &str) -> Self {
-        Self {
-            workspace: hash("solum-capture-workspace-v2", workspace.as_bytes()),
-            generation: hash("solum-capture-generation-v2", generation.as_bytes()),
-            policy: hash("solum-capture-policy-v2", policy.as_bytes()),
-        }
-    }
 }
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -337,10 +322,23 @@ impl<V: FnMut() -> bool> WriterWire<V> {
         &mut self,
         request: &Q,
     ) -> io::Result<R> {
+        self.exchange_guarded(request, || true)
+    }
+    fn exchange_guarded<Q: Serialize, R: for<'de> Deserialize<'de> + Serialize>(
+        &mut self,
+        request: &Q,
+        mut extra_current: impl FnMut() -> bool,
+    ) -> io::Result<R> {
+        if !extra_current() {
+            return Err(invalid());
+        }
         let bytes = encode(self.key.as_bytes(), "host", &self.salt, request)?;
         let mut offset = 0;
         while offset < bytes.len() {
             self.check()?;
+            if !extra_current() {
+                return Err(invalid());
+            }
             match self.stream.write(&bytes[offset..]) {
                 Ok(0) => return Err(invalid()),
                 Ok(n) => offset += n,
@@ -361,6 +359,9 @@ impl<V: FnMut() -> bool> WriterWire<V> {
         // Replies contain only control metadata and receipts, not capture text.
         loop {
             self.check()?;
+            if !extra_current() {
+                return Err(invalid());
+            }
             let mut b = [0u8; 1];
             match self.stream.read(&mut b) {
                 Ok(1) if b[0] == b'\n' => break,
@@ -380,6 +381,9 @@ impl<V: FnMut() -> bool> WriterWire<V> {
             }
         }
         self.check()?;
+        if !extra_current() {
+            return Err(invalid());
+        }
         decode(self.key.as_bytes(), "daemon", &self.salt, &out)
     }
     fn hello(
@@ -416,10 +420,10 @@ impl<V: FnMut() -> bool> WriterWire<V> {
             || reply.workspace_key != expected_workspace
             || reply.launch_digest != expected_launch
             || reply.binding
-                != Binding::from_snapshot(
-                    &reply.workspace_key,
-                    &reply.launch_digest,
-                    &reply.canonical_policy,
+                != Binding::from_canonical(
+                    reply.workspace_key.as_bytes(),
+                    reply.launch_digest.as_bytes(),
+                    reply.canonical_policy.as_bytes(),
                 )
         {
             return Err(invalid());
@@ -456,13 +460,14 @@ struct Granted<V> {
 impl<V: FnMut() -> bool> Offered<V> {
     /// Caller must bind this exact offer to a fresh direct native consent and
     /// verified helper receipt; no production caller exists.
-    fn admit(
+    fn admit<U: FnMut(u32, &Binding) -> bool>(
         mut self,
-        session: &str,
-        confirmed_binding: &Binding,
-        helper_nonce: &str,
-        helper_host_nonce: &str,
+        helper: &mut DormantSession<U>,
     ) -> io::Result<Admitted<V>> {
+        let receipt = helper.claim_writer_receipt()?;
+        let session = receipt.session();
+        let confirmed_binding = receipt.binding();
+        let (helper_nonce, helper_host_nonce) = receipt.nonces();
         let expected = hex(&Sha256::digest(
             [
                 "solum-capture-session-v2",
@@ -494,19 +499,28 @@ impl<V: FnMut() -> bool> Offered<V> {
             helper_nonce: helper_nonce.into(),
             helper_host_nonce: helper_host_nonce.into(),
         };
-        let reply: AdmittedResponse = self.wire.exchange(&request)?;
+        // Request owns all fields. While waiting on the writer, the exact
+        // helper must remain live; recheck full signed identity/consent again
+        // after the authenticated daemon response, before returning admission.
+        let reply: AdmittedResponse = self
+            .wire
+            .exchange_guarded(&request, || helper.receipt_liveness())?;
+        let current = helper.receipt_if_current()?;
+        if current.session() != request.session || *current.binding() != self.binding {
+            return Err(invalid());
+        }
         if reply.kind != "admitted"
             || reply.version != 1
             || reply.seq != 2
             || reply.binding != self.binding
-            || reply.session != session
+            || reply.session != request.session
         {
             return Err(invalid());
         }
         Ok(Admitted {
             wire: self.wire,
             binding: self.binding,
-            session: session.into(),
+            session: request.session,
         })
     }
 }
@@ -637,22 +651,18 @@ mod tests {
         let workspace = "abcd".repeat(8);
         let launch = "12".repeat(32);
         let policy = "[1,true,5,[],[],[],true,true]".to_owned();
-        let binding = Binding::from_snapshot(&workspace, &launch, &policy);
+        let binding =
+            Binding::from_canonical(workspace.as_bytes(), launch.as_bytes(), policy.as_bytes());
         let peer_binding = binding.clone();
-        let helper_nonce = "ab".repeat(32);
-        let helper_host_nonce = "cd".repeat(32);
-        let session = hex(&Sha256::digest(
-            [
-                "solum-capture-session-v2",
-                &helper_nonce,
-                &helper_host_nonce,
-                &binding.workspace,
-                &binding.generation,
-                &binding.policy,
-            ]
-            .join("\0")
-            .as_bytes(),
-        ));
+        let mut helper_session =
+            super::super::native_capture_transport::tests::synthetic_session_for_binding(
+                binding.clone(),
+            );
+        let session = helper_session
+            .receipt_if_current()
+            .unwrap()
+            .session()
+            .to_owned();
         let context = Context {
             active_app: AppSource {
                 name: "Fixture editor".into(),
@@ -787,9 +797,7 @@ mod tests {
             );
         });
         let offered = WriterWire::hello(host, key, &workspace, &launch, || true).unwrap();
-        let admitted = offered
-            .admit(&session, &binding, &helper_nonce, &helper_host_nonce)
-            .unwrap();
+        let admitted = offered.admit(&mut helper_session).unwrap();
         let pending = admitted.prepare(&context).unwrap();
         let granted = pending
             .grant(&context, 2, &"99".repeat(32), &context_hash)
@@ -798,6 +806,7 @@ mod tests {
             .commit(&context, "invented", "2026-01-01T00:00:00.000Z")
             .unwrap();
         worker.join().unwrap();
+        assert!(helper_session.unavailable().is_ok());
     }
     /// Explicit synthetic cross-language integration only. Requires the
     /// already-installed local Node/tsx, no actual daemon, signing or screen.
@@ -902,25 +911,85 @@ mod tests {
         let offered =
             WriterWire::hello(stream, key, &ws, &launch, move || live_check.is_live()).unwrap();
         let binding = offered.binding.clone();
-        let helper = "ab".repeat(32);
-        let host = "cd".repeat(32);
-        let session = hex(&Sha256::digest(
-            [
-                "solum-capture-session-v2",
-                &helper,
-                &host,
-                &binding.workspace,
-                &binding.generation,
-                &binding.policy,
-            ]
-            .join("\0")
-            .as_bytes(),
-        ));
+        let mut helper_session =
+            super::super::native_capture_transport::tests::synthetic_session_for_binding(binding);
         // Endpoint genuinely authenticated; production admission remains
         // unavailable absent actual signed helper and native direct consent.
-        assert!(offered.admit(&session, &binding, &helper, &host).is_err());
+        assert!(offered.admit(&mut helper_session).is_err());
+        assert!(helper_session.unavailable().is_ok());
         child.terminate().unwrap();
         assert!(!live.is_live());
+    }
+    #[test]
+    fn writer_rejects_typed_helper_receipt_for_different_offer_without_sending() {
+        use solum_managed_launch::LaunchChallenge;
+        let challenge = LaunchChallenge::new().unwrap();
+        let (stream, mut peer) = UnixStream::pair().unwrap();
+        let offered = Offered {
+            wire: WriterWire {
+                stream,
+                key: challenge.capture_writer_key(),
+                salt: "initial".into(),
+                deadline: Instant::now() + FRESHNESS,
+                current: || true,
+            },
+            binding: Binding::from_canonical(b"workspace", b"generation", b"policy"),
+            canonical_policy: "policy".into(),
+        };
+        let mut mismatch =
+            super::super::native_capture_transport::tests::synthetic_session_for_binding(
+                Binding::from_canonical(b"workspace", b"generation", b"changed policy"),
+            );
+        peer.set_read_timeout(Some(Duration::from_millis(200)))
+            .unwrap();
+        assert!(offered.admit(&mut mismatch).is_err());
+        assert!(mismatch.unavailable().is_ok());
+        assert_eq!(peer.read(&mut [0u8; 1]).unwrap(), 0);
+    }
+    #[test]
+    fn writer_admission_aborts_if_exact_helper_revoked_while_waiting() {
+        use solum_managed_launch::LaunchChallenge;
+        use std::sync::atomic::Ordering;
+        let challenge = LaunchChallenge::new().unwrap();
+        let (stream, mut peer) = UnixStream::pair().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_millis(50)))
+            .unwrap();
+        stream
+            .set_write_timeout(Some(Duration::from_millis(50)))
+            .unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let binding = Binding::from_canonical(b"workspace", b"generation", b"policy");
+        let offered = Offered {
+            wire: WriterWire {
+                stream,
+                key: challenge.capture_writer_key(),
+                salt: "initial".into(),
+                deadline: Instant::now() + FRESHNESS,
+                current: || true,
+            },
+            binding: binding.clone(),
+            canonical_policy: "policy".into(),
+        };
+        let mut helper =
+            super::super::native_capture_transport::tests::synthetic_session_for_binding(binding);
+        let revoked = helper.synthetic_revocation();
+        let peer_thread = std::thread::spawn(move || {
+            let mut one = [0u8; 1];
+            loop {
+                peer.read_exact(&mut one).unwrap();
+                if one[0] == b'\n' {
+                    break;
+                }
+            }
+            revoked.store(true, Ordering::Release);
+            assert_eq!(peer.read(&mut one).unwrap(), 0);
+        });
+        let start = Instant::now();
+        assert!(offered.admit(&mut helper).is_err());
+        assert!(start.elapsed() < Duration::from_secs(2));
+        assert!(helper.claim_writer_receipt().is_err());
+        peer_thread.join().unwrap();
     }
     #[test]
     fn writer_wire_known_vector_and_domain_separation() {
