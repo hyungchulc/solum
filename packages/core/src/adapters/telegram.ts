@@ -61,7 +61,7 @@ export class Telegram implements ChannelConnector {
       data = (await response.json()) as typeof data;
     } catch {
       // The cause is left out, because it can hold the address with the token.
-      throw told(ChannelError, timeout.aborted ? "Telegram did not answer in time." : "Telegram cannot be reached.");
+      throw Object.assign(told(ChannelError, timeout.aborted ? "Telegram did not answer in time." : "Telegram cannot be reached."), { unreached: true });
     }
     if (response.ok && data?.ok) return data.result as T;
     const { status } = response;
