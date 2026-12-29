@@ -23,7 +23,6 @@ import {
 } from "@solum/core";
 import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
 import { httpOut, McpListeners } from "./mcpListen.js";
-import type { WorkspaceFilesystem } from "@solum/core";
 import { SCRUB_WAITS, type WorkspaceFilesystem } from "@solum/core";
 import { diagnose } from "./doctor.js";
 import { forgetSyncDevice, lookAtSync, settleSyncConflict, startSyncing, stopSyncing, syncNow, syncStatus } from "./sync.js";
@@ -2359,8 +2358,6 @@ async function handleMcp(req: http.IncomingMessage, res: http.ServerResponse, ct
   const out = httpOut(res), response = await handleMcpRequest(rpcBody, ctx, "http", req.headers, out);
   if (res.headersSent) out.finish(response);
   else if (!out.signal.aborted) send(res, response === undefined ? 202 : mcpHttpStatus(rpcBody, response, req.headers), response);
-  const response = await ctx.db.writing(() => handleMcpRequest(rpcBody, ctx, "http", req.headers));
-  send(res, response === undefined ? 202 : mcpHttpStatus(rpcBody, response, req.headers), response);
 }
 
 async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: SolumContext) {
