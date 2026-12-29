@@ -55,6 +55,7 @@ import { connectionGrantsStatus, connectionToolsOf, disableConnectionGrant, enab
 import { acceptCliBypass, cliBypassAudit, cliPermissionStatus, probeCliPermissions, pruneCliPermissionAudit, revokeCliBypass, setCliPreset } from "./cliPermissions.js";
 import { connectGoogleService, disconnectGoogle, listConnectors, saveGoogleClient, setGoogleServiceCapability } from "./connectors.js";
 import { forgetAllPickedDriveFiles, forgetPickedDriveFile, listPickedDriveFiles, pickDriveFile } from "./drivePicker.js";
+import { readDrivePickerConfig, removeDrivePickerConfig, saveDrivePickerConfig } from "./pickerConfig.js";
 import { clearTaskRouting, listTaskRoutingAudit, planTaskRouting, readTaskRouting, setTaskRouting, summarizeTaskRouting } from "./taskRouting.js";
 import { exportWorkspaceLayout, getDashboardLayout, getSidebarLayout, importWorkspaceLayout, listLayoutPresets, putDashboardLayout, putSidebarLayout, resetDashboardLayout, resetLayoutPreset, resetSidebarLayout } from "./layoutRoutes.js";
 import { dashboardSummary } from "./dashboardSummary.js";
@@ -2416,6 +2417,8 @@ const ROUTES: Route[] = [
   route("POST", "/api/connectors/google/drive/picked", pickDriveFile),
   route("DELETE", "/api/connectors/google/drive/picked/:fileId", forgetPickedDriveFile),
   route("DELETE", "/api/connectors/google/drive/picked", forgetAllPickedDriveFiles),
+  // Google Drive Picker configuration (#521, slice 4a): the Cloud project number and API key the Picker needs.
+  route("GET", "/api/connectors/google/drive/picker-config", readDrivePickerConfig), route("PUT", "/api/connectors/google/drive/picker-config", saveDrivePickerConfig), route("DELETE", "/api/connectors/google/drive/picker-config", removeDrivePickerConfig),
   // Workspace layouts (#518 sidebar, #519 dashboard): the stored layout of this workspace, its save and its reset.
   route("GET", "/api/layouts/sidebar", getSidebarLayout), route("PUT", "/api/layouts/sidebar", putSidebarLayout), route("DELETE", "/api/layouts/sidebar", resetSidebarLayout),
   route("GET", "/api/layouts/dashboard", getDashboardLayout), route("PUT", "/api/layouts/dashboard", putDashboardLayout), route("DELETE", "/api/layouts/dashboard", resetDashboardLayout),
