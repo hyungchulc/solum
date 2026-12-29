@@ -383,7 +383,7 @@ describe("explicit named models and Fast",()=>{
     await expect(chat({modelId:"codex/unknown"})).rejects.toMatchObject({unsent:true});
   });
   it("Claude aliases are explicit names, not arbitrary flags or extra provider recipients",async()=>{
-    install("claude",'console.log(JSON.stringify({type:"result",result:JSON.stringify(process.argv.slice(2))}));');
+    install("claude",`if(process.argv.includes("--help")){console.log("--model <model>  Model alias 'sonnet'\\n--effort <level>  low medium high");process.exit(0);}console.log(JSON.stringify({type:"result",result:JSON.stringify(process.argv.slice(2))}));`);
     const result=await chat({modelId:"claude/sonnet",effort:"high"});
     expect(result.modelUsed).toBe("claude/sonnet");
     expect(JSON.parse(result.reply)).toEqual(expect.arrayContaining(["--model","sonnet","--effort","high"]));

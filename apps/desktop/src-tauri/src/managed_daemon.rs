@@ -449,6 +449,52 @@ fn bundled_paths(root: &Path) -> Option<(PathBuf, PathBuf)> {
     let entry = resource_file(root, &["daemon", "daemon", "dist", "server.js"])?;
     Some((node, entry))
 }
+/// Optional file-only speech helper from the exact bundled resource tree.
+/// The daemon must still revalidate the owned executable/file before each launch.
+/// Never inherit a path, probe PATH, or supply this capability for an old/incomplete bundle.
+pub(super) fn bundled_speech_path(root: &Path) -> Option<PathBuf> {
+    use std::{io::Read, os::unix::fs::{MetadataExt, OpenOptionsExt}};
+    let path = resource_file(root, &["speech", "bin", "solum-local-speech-file"])?;
+    let file = fs::OpenOptions::new().read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(&path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.nlink() != 1 || meta.permissions().mode() & 0o111 == 0
+        || meta.permissions().mode() & 0o022 != 0
+        || !(32..=64 * 1024 * 1024).contains(&meta.len())
+    {
+        return None;
+    }
+    let mut header = [0u8; 32];
+    (&file).read_exact(&mut header).ok()?;
+    let cpu = if cfg!(target_arch = "aarch64") { 0x0100000c_u32 }
+        else if cfg!(target_arch = "x86_64") { 0x01000007_u32 }
+        else { return None; };
+    if u32::from_le_bytes(header[0..4].try_into().ok()?) != 0xfeedfacf
+        || u32::from_le_bytes(header[4..8].try_into().ok()?) != cpu
+        || u32::from_le_bytes(header[12..16].try_into().ok()?) != 2
+    {
+        return None;
+    }
+    let current = fs::symlink_metadata(&path).ok()?;
+    if !current.is_file() || current.dev() != meta.dev() || current.ino() != meta.ino()
+        || current.len() != meta.len() || current.mtime() != meta.mtime()
+        || current.mtime_nsec() != meta.mtime_nsec() || current.ctime() != meta.ctime()
+        || current.ctime_nsec() != meta.ctime_nsec()
+        || current.permissions().mode() != meta.permissions().mode()
+        || path.canonicalize().ok()? != path
+    {
+        return None;
+    }
+    Some(path)
+}
+
+fn configure_bundled_speech(command: &mut Command, root: &Path) {
+    command.env_remove("SOLUM_SPEECH_HELPER");
+    if let Some(helper) = bundled_speech_path(root) {
+        command.env("SOLUM_SPEECH_HELPER", helper);
+    }
+}
+
 fn workspace(home: &Path) -> Option<PathBuf> {
     let home = home.canonicalize().ok()?;
     if !home.is_absolute() || !home.is_dir() {
@@ -558,6 +604,7 @@ fn launch(
     let username = effective_username();
     configure_daemon_env(&mut command, home, &work, port, username.as_deref())
         .ok_or(Reason::StartupFailed)?;
+    configure_bundled_speech(&mut command, root);
     let (child, token) = if crate::native_capture_identity::capture_profile_configured() {
         start_owned_authenticated_with_writer_channel(command, port, STARTUP_TIMEOUT, cancelled)
     } else {
@@ -1318,6 +1365,34 @@ mod tests {
         assert!(bundled_paths(&root).is_none());
         fs::set_permissions(&node, fs::Permissions::from_mode(0o700)).unwrap();
         assert!(bundled_paths(&root).is_some());
+        assert!(bundled_speech_path(&root).is_none());
+        let mut command = Command::new(&node);
+        command.env("SOLUM_SPEECH_HELPER", "/untrusted-fixture");
+        configure_bundled_speech(&mut command, &root);
+        assert!(command.get_envs().any(|(key, value)| key == "SOLUM_SPEECH_HELPER" && value.is_none()));
+        let speech = root.join("speech/bin/solum-local-speech-file");
+        fs::create_dir_all(speech.parent().unwrap()).unwrap();
+        let mut header = [0u8; 32];
+        header[0..4].copy_from_slice(&0xfeedfacf_u32.to_le_bytes());
+        let cpu = if cfg!(target_arch = "aarch64") { 0x0100000c_u32 } else { 0x01000007_u32 };
+        header[4..8].copy_from_slice(&cpu.to_le_bytes());
+        header[12..16].copy_from_slice(&2_u32.to_le_bytes());
+        fs::write(&speech, header).unwrap();
+        fs::set_permissions(&speech, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(bundled_speech_path(&root).is_none());
+        fs::set_permissions(&speech, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(bundled_speech_path(&root), speech.canonicalize().ok());
+        configure_bundled_speech(&mut command, &root);
+        let canonical = speech.canonicalize().unwrap();
+        assert!(command.get_envs().any(|(key, value)| key == "SOLUM_SPEECH_HELPER" && value == Some(canonical.as_os_str())));
+        header[12..16].copy_from_slice(&8_u32.to_le_bytes()); // not a main executable
+        fs::write(&speech, header).unwrap();
+        assert!(bundled_speech_path(&root).is_none());
+        fs::remove_file(&speech).unwrap();
+        symlink(&node, &speech).unwrap();
+        assert!(bundled_speech_path(&root).is_none());
+        configure_bundled_speech(&mut command, &root);
+        assert!(command.get_envs().any(|(key, value)| key == "SOLUM_SPEECH_HELPER" && value.is_none()));
         fs::remove_file(&entry).unwrap();
         symlink(&node, &entry).unwrap();
         assert!(bundled_paths(&root).is_none());

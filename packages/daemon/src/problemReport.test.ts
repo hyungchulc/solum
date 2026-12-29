@@ -88,12 +88,18 @@ const ALLOWED = [
 describe("the report about a problem", () => {
   it("holds nothing that the user typed, named or stored, and nothing that a program said", async () => {
     const id = await fill();
-    const text = await report();
-    expect(text.toLowerCase()).not.toContain(MARK);
-    for (const secret of [root, os.homedir(), os.hostname(), os.userInfo().username, id, workspaceKey(ctx.db), ctx.workspaceKey, "987654321", "4242", "31337", "31_337", "Chatham", "F19", "@", "/Users", "/Volumes"]) {
-      expect(text, secret).not.toContain(secret);
-    }
-    expect(text.trimEnd().split("\n").filter((line) => !ALLOWED.some((form) => form.test(line)))).toEqual([]);
+    // A generic CI username such as "agent" can occur in legitimate fixed report
+    // text. Use a distinctive synthetic identity and retain the exact line allowlist.
+    const user = os.userInfo();
+    const identity = vi.spyOn(os, "userInfo").mockReturnValue({...user, username: MARK+"-username"});
+    try {
+      const text = await report();
+      expect(text.toLowerCase()).not.toContain(MARK);
+      for (const secret of [root, os.homedir(), os.hostname(), os.userInfo().username, id, workspaceKey(ctx.db), ctx.workspaceKey, "987654321", "4242", "31337", "31_337", "Chatham", "F19", "@", "/Users", "/Volumes"]) {
+        expect(text, secret).not.toContain(secret);
+      }
+      expect(text.trimEnd().split("\n").filter((line) => !ALLOWED.some((form) => form.test(line)))).toEqual([]);
+    } finally { identity.mockRestore(); }
   });
 
   it("says what helps: versions, setup, counts, choices and kinds of failed jobs", async () => {

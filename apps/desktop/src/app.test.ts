@@ -434,6 +434,11 @@ const fixture = (): Bootstrap => ({
   exclusionRules: { excludeApps: ['Diary'], excludeNotifications: { apps: [], keywords: [] } },
   repriseStatus: { enabled: false, capturing: false, stage: 'staged', platform: 'linux', platformSupported: false, nativeBackendAvailable: false, requiredPermissions: [], note: 'Capture is staged', config: { enabled: false, captureScreen: true, captureAudio: false, intervalSeconds: 10 } }, audit: [],
 })
+// Synthetic connected LLM; Solum Local is no longer a selectable chat model.
+const llmFixture = (): Bootstrap => {
+  const data=fixture()
+  return {...data,settings:{...data.settings,models:{...data.settings.models,routingMode:'manual',defaultProvider:'claude'}},models:[...data.models,{id:'claude',name:'Claude',kind:'cli',available:true,note:''}]}
+}
 const conversation = { id: 'c1', title: 'Chat', pinned: false, onDevice: false, createdAt: '', updatedAt: '' }
 const refresh = vi.fn(async () => {})
 const openMemoryManagement = () => { const details=screen.getByText('Memory folders, plugins and migration').closest('details')!;details.open=true;fireEvent(details,new Event('toggle'));return details }
@@ -569,7 +574,7 @@ describe('desktop workflow preservation', () => {
   })
 
   it('keeps the chat draft across navigation and restores a failed message', async () => {
-    vi.spyOn(api, 'bootstrap').mockResolvedValue(fixture())
+    vi.spyOn(api, 'bootstrap').mockResolvedValue(llmFixture())
     const chat = vi.spyOn(api, 'askHome').mockRejectedValue(new Error('Model offline'))
     render(h(App)); await screen.findByRole('heading', { name: 'Home' })
     await waitFor(()=>expect((screen.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement).disabled).toBe(false))
@@ -588,8 +593,8 @@ describe('desktop workflow preservation', () => {
     const openInspector = vi.fn()
     const board = { dashboard: { id: 'board-1', title: 'Launch', description: '', widgets: [], createdAt: '', updatedAt: '' }, widgets: [], evaluatedAt: '' }
     const home=mockHome(fixture().workspaceKey)
-    home.ask.mockImplementation(async req=>home.accept(req,{reply:'Here is your dashboard',modelUsed:'solum-local',contextSnippets:['source note'],conversation,evaluatedDashboard:board}))
-    render(h(HomeView, { data: fixture(), refresh, visible: true, picked: '', defaultModel: 'solum-local', selectModel: vi.fn(), inspector, openInspector }))
+    home.ask.mockImplementation(async req=>home.accept(req,{reply:'Here is your dashboard',modelUsed:'claude',contextSnippets:['source note'],conversation,evaluatedDashboard:board}))
+    render(h(HomeView, { data: llmFixture(), refresh, visible: true, picked: '', defaultModel: 'claude', selectModel: vi.fn(), inspector, openInspector }))
     await waitFor(()=>expect((screen.getByRole('button',{name:'Build a live dashboard'}) as HTMLButtonElement).disabled).toBe(false))
     fireEvent.click(screen.getByRole('button', { name: 'Build a live dashboard' }))
     expect(home.ask).not.toHaveBeenCalled();expect((screen.getByRole('textbox',{name:'Message Solum'}) as HTMLTextAreaElement).value).toContain('Build a live dashboard')
@@ -605,9 +610,9 @@ describe('desktop workflow preservation', () => {
     const upload = vi.spyOn(api, 'upload').mockResolvedValue({ attachment: { id: 'file-1', name: 'notes.txt', kind: 'file', mimeType: 'text/plain', sizeBytes: 5, relativePath: 'files/notes.txt', uploadedAt: '' } })
     const home=mockHome(fixture().workspaceKey)
     home.attachments.set('file-1',{id:'file-1',name:'notes.txt',kind:'file',mimeType:'text/plain',sizeBytes:5,relativePath:'files/notes.txt',uploadedAt:''})
-    home.ask.mockImplementation(async req=>home.accept(req,{reply:'Noted',modelUsed:'solum-local',conversation}))
+    home.ask.mockImplementation(async req=>home.accept(req,{reply:'Noted',modelUsed:'claude',conversation}))
     const chat=home.ask
-    const { container } = render(h(HomeView, { data: fixture(), refresh, visible: true, picked: '', defaultModel: 'solum-local', selectModel: vi.fn() }))
+    const { container } = render(h(HomeView, { data: llmFixture(), refresh, visible: true, picked: '', defaultModel: 'claude', selectModel: vi.fn() }))
     await waitFor(()=>expect((screen.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement).disabled).toBe(false))
     const file = new File(['hello'], 'notes.txt', { type: 'text/plain' })
     const dataTransfer = { types: ['Files'], files: [file], items: [] }

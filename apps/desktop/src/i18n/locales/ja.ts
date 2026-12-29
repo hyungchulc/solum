@@ -3548,5 +3548,11 @@ export const ja = {
   "The Grok executable changed after compatibility was checked. Solum did not send your request.": "互換性の確認後に Grok の実行ファイルが変更されました。Solum はリクエストを送信しませんでした。",
   "Check compatibility and sign-in": "互換性とサインインを確認",
   "{model} may search the web when the selected model decides it is needed. Your notes, files and earlier answers are not part of the search.": "選択したモデルが必要と判断した場合、{model} はウェブを検索できます。ノート、ファイル、以前の回答は検索に含まれません。",
+  "The selected model or Fast mode is no longer available. No request was sent.": "選択したモデルまたは Fast モードは利用できなくなりました。リクエストは送信されていません。",
+  "This model does not support the selected thinking level. No request was sent.": "このモデルは選択した思考レベルに対応していません。リクエストは送信されていません。",
+  "The selected model is no longer in the provider catalog. No request was sent.": "選択したモデルはプロバイダの一覧にありません。リクエストは送信されていません。",
+  "The selected Antigravity model already specifies its listed mode. No request was sent.": "選択した Antigravity モデルには既に思考モードが指定されています。リクエストは送信されていません。",
+  "The model executable changed after catalog verification. No request was sent.": "カタログ確認後にモデルの実行ファイルが変更されました。リクエストは送信されていません。",
+  "Fast requires an explicit supported named model. No request was sent.": "Fast に対応するモデルを明示的に選択してください。リクエストは送信されていません。",
   "Use settings default": "設定の既定モデルを使う",
 } satisfies Record<MessageKey, string>

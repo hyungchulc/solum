@@ -132,7 +132,7 @@ function NativeNoticeSetting() {
     {error&&<span role="alert" className="muted">{t(error)}</span>}
   </Row>
 }
-type Option = { value: string; label: string }
+type Option = { value: string; label: string; disabled?: boolean }
 
 export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, quickAsk, initialTab = 'general', close, onSettings, onData = async () => {}, openSent, openPermissions, openSetup, openConnect, help = () => {} }: {
   data: Bootstrap; nativeTimelineStatus?:NativeCaptureStatus; nativeTimelineEnabled?:boolean; nativeTimelinePreferenceFailed?:boolean; onNativeTimelineEnabled?:(value:boolean)=>void; initialTab?: SettingsSection; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; quickAsk?:{shortcut:string;enabled:boolean;status:NativeCaptureStatus;error?:'conflict'|'storage';changeShortcut:(value:string)=>Promise<unknown>;toggle:(value:boolean)=>void;open:()=>void}; close: () => void; onSettings: (settings: SolumSettings) => void
@@ -205,13 +205,13 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
     const staged = STAGED_SETTINGS.has(path)
     return <Row key={id} label={t(label)} id={id} hint={staged ? t('Not available yet.') : hint && t(hint)}>
       {typeof value === 'boolean' ? <button id={id} disabled={staged} type="button" role="switch" className="mac-switch" aria-label={t(label)} aria-checked={value} onClick={() => update(!value)}><span/></button>
-        : choices ? <select id={id} disabled={staged} aria-label={t(label)} value={String(value)} onChange={event => update(event.target.value)}>{choices.map(option => <option key={option.value} value={option.value} disabled={option.value==="grok"&&!data.models.some(model=>model.id==="grok"&&model.available)}>{option.label}</option>)}</select>
+        : choices ? <select id={id} disabled={staged} aria-label={t(label)} value={String(value)} onChange={event => update(event.target.value)}>{choices.map(option => <option key={option.value} value={option.value} disabled={option.disabled||option.value==="grok"&&!data.models.some(model=>model.id==="grok"&&model.available)}>{option.label}</option>)}</select>
           : <ValueInput id={id} disabled={staged} label={t(label)} value={value as string | number} min={range?.[0]} max={range?.[1]} onChange={update}/>}
     </Row>
   }
   // What Solum can ask now, and what is already chosen. Auto is the routing mode and not a model of its own.
-  const providerOptions = [...new Set([...data.models.filter(model => model.available && !isChoosing(model.id)).map(model => model.id), settings.models.defaultProvider, ...Object.values(settings.models.taskOverrides).filter(Boolean)])]
-    .map(id => ({ value: id, label: (data.models.find(model => model.id === id)?.name ?? id)+(id==="grok"&&!data.models.some(model=>model.id===id&&model.available)?" · "+t("Unavailable"):"") }))
+  const providerOptions = [...new Set([...data.models.filter(model => model.available && model.id!=="solum-local" && !isChoosing(model.id)).map(model => model.id), settings.models.defaultProvider, ...Object.values(settings.models.taskOverrides).filter(Boolean)])]
+    .map(id => ({ value: id, disabled:id==="solum-local", label: (id==="solum-local"?t("No model"):data.models.find(model => model.id === id)?.name ?? id)+(id==="grok"&&!data.models.some(model=>model.id===id&&model.available)?" · "+t("Unavailable"):"") }))
   // Models on this computer cost nothing. One that has a limit is shown wherever it is, so that it can be taken away.
   const limited = [...new Set([...data.models.filter(model => model.available && model.kind === 'cli').map(model => model.id), ...Object.keys(settings.models.tokenLimits), ...Object.keys(settings.models.dailyTokenLimits)])]
     .map(id => ({ value: id, label: data.models.find(model => model.id === id)?.name ?? id }))

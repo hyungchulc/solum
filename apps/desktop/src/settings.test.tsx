@@ -232,6 +232,9 @@ describe('Settings window integration',()=>{
     fireEvent.click(screen.getByRole('radio',{name:'Auto'}));await saved()
     const choices=[...(screen.getByRole('combobox',{name:'Default provider'}) as HTMLSelectElement).options].map(option=>option.value)
     expect(choices.sort()).toEqual(['codex','ollama/small','solum-local'])
+    const legacy=(screen.getByRole('combobox',{name:'Default provider'}) as HTMLSelectElement).selectedOptions[0]
+    expect(legacy.textContent).toBe('No model');expect(legacy.disabled).toBe(true)
+    expect(screen.queryByRole('option',{name:'Solum Local'})).toBeNull()
     select('Default provider','codex');await saved();select('Coding','ollama/small');await saved()
     fireEvent.click(screen.getByRole('button',{name:'Move Claude up'}));await saved()
     expect(stored.models).toMatchObject({routingMode:'auto',defaultProvider:'codex',taskOverrides:{coding:'ollama/small'}})

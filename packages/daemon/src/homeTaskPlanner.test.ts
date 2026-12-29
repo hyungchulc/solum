@@ -14,6 +14,7 @@ const count=()=>Number(ctx.db.sqlite.prepare("SELECT count(*) AS n FROM task_adm
 const decisions=()=>logs().filter(item=>item.offer?.tool==="plan_task");
 const install=()=>{
   writeFileSync(join(bin,"claude"),`#!${process.execPath}
+if(process.argv.includes("--help")){console.log("--model <model>  Model alias 'sonnet'\\n--effort <level>  low medium high xhigh max");process.exit(0);}
 const fs=require("node:fs"),text=fs.readFileSync(0,"utf8");
 let data;try{data=JSON.parse(text)}catch{data={answerInput:text}};
 const system=fs.existsSync("instructions.txt")?fs.readFileSync("instructions.txt","utf8"):"";
@@ -156,6 +157,7 @@ function installNamedWorkers(mode:"success"|"uncertain"|"cancel"){
     const response=provider==="claude"?'console.log(JSON.stringify({type:"result",is_error:false,result:"Claude synthetic worker result",usage:{input_tokens:12,output_tokens:3},total_cost_usd:0.000025}));':
       mode==="uncertain"?'console.log(JSON.stringify({type:"turn.failed",error:{message:"Synthetic uncertain failure"}}));process.exitCode=1;':'console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"Codex synthetic worker result"}}));console.log(JSON.stringify({type:"turn.completed",usage:{input_tokens:10,output_tokens:2}}));';
     writeFileSync(join(bin,provider),`#!${process.execPath}
+if(process.argv.includes("--help")){console.log("--model <model>  Model alias 'sonnet'\\n--effort <level>  low medium high xhigh max");process.exit(0);}
 const fs=require("node:fs");const raw=fs.readFileSync(0,"utf8"),system=fs.existsSync("instructions.txt")?fs.readFileSync("instructions.txt","utf8"):"";
 fs.writeFileSync(${JSON.stringify(marker)},JSON.stringify({raw,system,args:process.argv.slice(2),at:Date.now()}));
 const timer=setInterval(()=>{if(fs.existsSync(${JSON.stringify(otherMarker)})&&fs.existsSync(${JSON.stringify(join(dir,"workers-release"))})){clearInterval(timer);${response}}},10);

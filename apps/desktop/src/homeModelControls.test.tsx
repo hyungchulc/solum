@@ -23,9 +23,9 @@ const models:Entry[]=[
 ]
 const select=(name:string)=>screen.getByRole('combobox',{name}) as HTMLSelectElement
 afterEach(()=>{cleanup();vi.restoreAllMocks();act(()=>initializeI18n().setPreference('en'))})
-function Controls({initial='',defaultModel='auto',disabled=false}:{initial?:string;defaultModel?:string;disabled?:boolean}) {
+function Controls({initial='',defaultModel='auto',disabled=false,choices=models}:{initial?:string;defaultModel?:string;disabled?:boolean;choices?:Entry[]}) {
   const [selection,setSelection]=useState<{modelId?:string;effort?:Effort}>({modelId:initial||undefined})
-  return <><HomeModelControls models={models} picked={selection.modelId??''} defaultModel={defaultModel} effort={selection.effort} disabled={disabled} change={setSelection}/><output data-testid="selection">{JSON.stringify(selection)}</output></>
+  return <><HomeModelControls models={choices} picked={selection.modelId??''} defaultModel={defaultModel} effort={selection.effort} disabled={disabled} change={setSelection}/><output data-testid="selection">{JSON.stringify(selection)}</output></>
 }
 
 describe('shared exact model selector',()=>{
@@ -71,6 +71,42 @@ describe('shared exact model selector',()=>{
     expect([...select('Model version').options].map(item=>item.value)).toEqual(['','codex/fixture-one','codex/fixture-two'])
     fireEvent.change(select('Chat model'),{target:{value:'auto'}})
     expect(screen.queryByRole('combobox',{name:'Model version'})).toBeNull()
+  })
+
+  it('groups only actual AGY level peers and preserves the exact model slug across family and thinking changes',()=>{
+    const agy=(model:string,name:string,available=true):Entry=>({id:'agy/'+model,provider:'agy',model,name,kind:'cli',available,note:'',efforts:[]})
+    const choices:Entry[]=[...models,{id:'agy',name:'Antigravity',kind:'cli',available:true,note:'',efforts:['high']},
+      agy('fixture-pro-none','Fixture Pro (None)'),agy('fixture-pro-high','Fixture Pro (High)'),
+      agy('fixture-pro-max','Fixture Pro (Max)',false),
+      agy('fixture-flash-low','Fixture Flash (Low)'),agy('fixture-flash-high','Fixture Flash (High)'),
+      agy('fixture-single-xhigh','Fixture single'),agy('fixture-pro-fast','Fixture Fast'),agy('ordinary-model','Ordinary')]
+    render(<Controls initial="agy" choices={choices}/>)
+    expect([...select('Chat model').options].map(item=>item.value)).toEqual(['auto','codex','claude','agy',''])
+    fireEvent.change(select('Thinking'),{target:{value:'high'}})
+    expect(screen.getByTestId('selection').textContent).toBe('{"modelId":"agy","effort":"high"}')
+    expect([...select('Model version').options].map(item=>[item.value,item.textContent])).toEqual([
+      ['','Provider chooses model'],['agy/fixture-pro-none','Fixture Pro'],['agy/fixture-flash-low','Fixture Flash'],
+      ['agy/fixture-single-xhigh','Fixture single'],['agy/fixture-pro-fast','Fixture Fast'],['agy/ordinary-model','Ordinary']])
+    fireEvent.change(select('Model version'),{target:{value:'agy/fixture-pro-none'}})
+    expect(screen.getByTestId('selection').textContent).toBe('{"modelId":"agy/fixture-pro-none"}')
+    expect([...select('Thinking').options].map(item=>[item.value,item.disabled])).toEqual([
+      ['agy/fixture-pro-none',false],['agy/fixture-pro-high',false],['agy/fixture-pro-max',true]])
+    fireEvent.change(select('Thinking'),{target:{value:'agy/fixture-pro-max'}})
+    expect(screen.getByTestId('selection').textContent).toBe('{"modelId":"agy/fixture-pro-none"}')
+    fireEvent.change(select('Thinking'),{target:{value:'agy/fixture-pro-high'}})
+    expect(select('Model version').value).toBe('agy/fixture-pro-none')
+    expect(screen.getByTestId('selection').textContent).toBe('{"modelId":"agy/fixture-pro-high"}')
+    fireEvent.change(select('Model version'),{target:{value:'agy/fixture-flash-low'}})
+    expect(select('Thinking').value).toBe('agy/fixture-flash-high')
+    expect(screen.getByTestId('selection').textContent).toBe('{"modelId":"agy/fixture-flash-high"}')
+    fireEvent.change(select('Model version'),{target:{value:'agy/fixture-single-xhigh'}})
+    expect(screen.queryByRole('combobox',{name:'Thinking'})).toBeNull()
+    expect(screen.getByTestId('selection').textContent).toBe('{"modelId":"agy/fixture-single-xhigh"}')
+    fireEvent.change(select('Model version'),{target:{value:'agy/fixture-pro-fast'}})
+    expect(screen.queryByRole('button',{name:'Fast mode'})).toBeNull()
+    expect(screen.getByTestId('selection').textContent).toBe('{"modelId":"agy/fixture-pro-fast"}')
+    fireEvent.change(select('Chat model'),{target:{value:'codex'}})
+    expect([...select('Model version').options].map(item=>item.value)).toEqual(['','codex/fixture-one','codex/fixture-two'])
   })
 
   it('never offers the internal workspace lookup as an AI model',()=>{
