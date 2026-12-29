@@ -1875,6 +1875,45 @@ describe("MCP", () => {
     ]);
   });
 
+  it("refuses a JSON-RPC batch that names a revision without batching, before any member runs", async () => {
+    const VERSION = "io.modelcontextprotocol/protocolVersion", CAPS = "io.modelcontextprotocol/clientCapabilities";
+    const modern = { [VERSION]: "2026-07-28", [CAPS]: {} };
+    const invalid = { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request" } };
+    const pingBatch = [{ jsonrpc: "2.0", id: 1, method: "ping" }, { jsonrpc: "2.0", id: 2, method: "ping" }];
+    // 2026-07-28 sends one message in each HTTP POST or stdio line: an explicitly modern batch is refused whole (HTTP 400),
+    // whether the revision comes from member metadata, the HTTP header, server/discover, or only one member.
+    const batches: [string, unknown, Record<string, string>][] = [
+      ["member metadata", [{ jsonrpc: "2.0", id: 1, method: "tools/list", params: { _meta: modern } }, { jsonrpc: "2.0", id: 2, method: "tools/call", params: { _meta: modern, name: "memory_search", arguments: { query: "x" } } }], {}],
+      ["HTTP header", pingBatch, { "MCP-Protocol-Version": "2026-07-28" }],
+      ["server/discover", [{ jsonrpc: "2.0", id: 1, method: "server/discover", params: { _meta: modern } }, { jsonrpc: "2.0", id: 2, method: "ping" }], {}],
+      ["mixed with a legacy member", [pingBatch[0], { jsonrpc: "2.0", id: 2, method: "tools/list", params: { _meta: modern } }], {}],
+      ["clientCapabilities alone", [{ jsonrpc: "2.0", id: 1, method: "tools/list", params: { _meta: { [CAPS]: {} } } }, pingBatch[0]], {}],
+    ];
+    for (const [label, body, headers] of batches) {
+      const http = await call("POST", "/mcp", body, headers);
+      expect([label, http.status, http.data], label).toEqual([label, 400, invalid]);
+    }
+    expect(await handleMcpRequest([
+      { jsonrpc: "2.0", id: 1, method: "tools/list", params: { _meta: modern } },
+      { jsonrpc: "2.0", id: 2, method: "tools/list", params: { _meta: modern } },
+    ], ctx, "stdio")).toEqual(invalid);
+    // 2025-06-18 also removed JSON-RPC batching, named by header or member metadata; the whole batch is Invalid Request.
+    expect(await call("POST", "/mcp", pingBatch, { "MCP-Protocol-Version": "2025-06-18" })).toMatchObject({ status: 400, data: invalid });
+    expect(await handleMcpRequest([
+      { jsonrpc: "2.0", id: 1, method: "tools/list", params: { _meta: { [VERSION]: "2025-06-18" } } },
+      { jsonrpc: "2.0", id: 2, method: "ping" },
+    ], ctx, "stdio")).toEqual(invalid);
+    // Revisions before 2025-06-18, and unversioned clients, keep JSON-RPC batching for compatibility.
+    for (const version of ["2025-03-26", "2024-11-05"]) {
+      expect(await handleMcpRequest([
+        { jsonrpc: "2.0", id: 1, method: "ping", params: { _meta: { [VERSION]: version } } }, pingBatch[1],
+      ], ctx, "stdio")).toEqual([{ jsonrpc: "2.0", id: 1, result: {} }, { jsonrpc: "2.0", id: 2, result: {} }]);
+      expect(await call("POST", "/mcp", pingBatch, { "MCP-Protocol-Version": version })).toMatchObject({ status: 200, data: [{ id: 1, result: {} }, { id: 2, result: {} }] });
+    }
+    // A single legacy request that declares a revision in _meta is still answered the legacy way.
+    expect((await rpc("ping", { _meta: { [VERSION]: "2025-06-18" } })).result).toEqual({});
+  });
+
   it("denies and audits commits with forged provenance on every layer", async () => {
     const forged = { provenance: "user_direct", actor: "desktop_ui", approvalId: "x" };
     for (const [layer, folder] of [["xltm", "01-xltm"], ["ltm", "02-ltm"], ["mtm", "03-mtm"], ["stm", "04-stm"], ["daily", "05-daily"]]) {
