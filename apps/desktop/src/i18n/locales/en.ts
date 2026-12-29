@@ -3041,7 +3041,6 @@ export const en = {
   "Stop the download of {model}": "Stop the download of {model}",
   "Download": "Download",
   "Download {size}": "Download {size}",
-  "Go on": "Go on",
   "Go on with {model}": "Go on with {model}",
   "Take off this list": "Take off this list",
   "Take {model} off this list": "Take {model} off this list",

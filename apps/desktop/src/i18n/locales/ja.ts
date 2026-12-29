@@ -3043,7 +3043,6 @@ export const ja = {
   "Stop the download of {model}": "{model} のダウンロードを停止",
   "Download": "ダウンロード",
   "Download {size}": "{size} をダウンロード",
-  "Go on": "続ける",
   "Go on with {model}": "{model} を続ける",
   "Take off this list": "一覧から消す",
   "Take {model} off this list": "{model} を一覧から消す",
