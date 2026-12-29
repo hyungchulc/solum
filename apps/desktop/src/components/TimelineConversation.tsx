@@ -2,8 +2,8 @@ import {useEffect,useRef,useState,type RefObject} from 'react'
 import {useApi} from '../workspace'
 import type {Bootstrap,Api} from '../api'
 import {isChoosing} from '../../../../packages/core/src/settings/settings'
-import {effortsFor,MODE_NAMES} from '../modelChoice'
-import {ModelPicker,EffortPicker} from './ModelPicker'
+import {MODE_NAMES} from '../modelChoice'
+import {HomeModelControls} from './HomeModelControls'
 import {pressed,timelineHomeKeys} from '../shortcuts'
 import {isImeEvent} from '../commandPalette'
 import {useCanonicalHome} from '../useCanonicalHome'
@@ -137,8 +137,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
       {!!draft.attachmentIds.length&&<p className="muted">{t('Files: {count}',{count:draft.attachmentIds.length})} {draft.attachments.map(item=>item.name).join(' · ')}</p>}
       <textarea className="field" rows={3} maxLength={16000} aria-label={identity?.assistantName?t('Message {assistant}',{assistant:identity.assistantName}):t('Message Solum')} placeholder={identity?.assistantName?t('Ask {assistant} anything…',{assistant:identity.assistantName}):t('Ask Solum anything…')} disabled={!ready||pending||sending} value={draft.value} onChange={event=>editDraft({value:event.target.value,...(localOnly&&{onDevice:true})})}/>
       <div className="actions">
-        {models&&defaultModel&&model?<><ModelPicker models={allowedModels} label={t('Chat model')} picked={model!==requestedModel?model:draft.modelId??''} defaultModel={localOnly&&!isLocal(defaultModel)?'auto':defaultModel} disabled={!ready||pending||sending||conflict} onChange={id=>editDraft(current=>({modelId:id||undefined,effort:current.effort&&effortsFor(allowedModels,id||(localOnly&&!isLocal(defaultModel)?'auto':defaultModel)).includes(current.effort)?current.effort:undefined,onDevice:current.onDevice||localOnly}))}/>
-        <EffortPicker models={allowedModels} modelId={model} picked={model!==requestedModel?'':draft.effort??''} disabled={!ready||pending||sending||conflict} onChange={effort=>editDraft({effort:effort||undefined})}/></>:<span className="muted" role="status">{t('Chat model')}: {model?friendly(model):t('Loading…')}</span>}
+        {models&&defaultModel&&model?<HomeModelControls models={allowedModels} picked={model!==requestedModel?model:draft.modelId??''} defaultModel={localOnly&&!isLocal(defaultModel)?'auto':defaultModel} effort={model!==requestedModel?undefined:draft.effort} disabled={!ready||pending||sending||conflict} change={selection=>editDraft(current=>({...selection,onDevice:current.onDevice||localOnly}))}/>:<span className="muted" role="status">{t('Chat model')}: {model?friendly(model):t('Loading…')}</span>}
         {localOnly&&<span className="muted">{t('Only on this computer')}</span>}
         <button type="submit" className="btn primary" disabled={!ready||!available||pending||sending||conflict||!!(snapshot?.active&&snapshot.active.phase!=='interrupted')||!!snapshot?.queue.length||!draft.value.trim()}>{t('Ask')}</button>
       </div>

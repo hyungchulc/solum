@@ -154,6 +154,8 @@ export interface Bootstrap {
   /** Goes back with every request. Another one after a restore, too. */
   workspaceKey: string
   models: ModelProviderInfo[]
+  /** Verified exact answer choices for Home/Timeline; provider-only inventory remains above. */
+  homeModels?: ModelProviderInfo[]
   /** All but older captures. See `captures`, and `recordsOf` for one that is not here. */
   records: OneDbRecord[]
   captures: {total:number;listed:number}

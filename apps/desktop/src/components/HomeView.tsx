@@ -10,9 +10,9 @@ import { Disclosure, errorMessage, type ViewProps } from './ui'
 import { AssistantAvatar } from './AssistantIdentity'
 import { assistantIdentity } from '../../../../packages/core/src/settings/assistantIdentity'
 import { useUploads } from './uploads'
-import { EffortPicker, ModelPicker } from './ModelPicker'
+import { HomeModelControls,availabilityOfChoice,providerOfChoice } from './HomeModelControls'
 import { isChoosing } from '../../../../packages/core/src/settings/settings'
-import { effortsFor, MODE_NAMES } from '../modelChoice'
+import { MODE_NAMES } from '../modelChoice'
 import { DashboardPicker } from './Dashboard'
 import { emptyLiveActivity, LiveActivity } from './LiveActivity'
 import { chatOrigins } from './ChatImport'
@@ -38,6 +38,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   const api = useApi()
   const { t, locale } = useI18n()
   const identity=assistantIdentity(data.settings.general)
+  const models=data.homeModels??data.models
   const draftKey=data.workspaceKey??''
   const legacyValue=readChatDraft(draftKey),legacyPrivate=readChatDraftPrivate(draftKey)
   const canonical=useCanonicalHome(draftKey,true,{value:legacyValue,onDevice:legacyPrivate,consume:()=>{
@@ -61,11 +62,11 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   ])
   const sharedPick=canonical.draft.modelId??''
   const requestedModel=sharedPick||defaultModel
-  const isLocal=(id:string)=>isChoosing(id)||id==='solum-local'||data.models.some(item=>item.id===id&&item.kind==='local')
+  const isLocal=(id:string)=>isChoosing(id)||id==='solum-local'||models.some(item=>item.id===id&&item.kind==='local')
   const model=onDevice&&!isLocal(requestedModel)?'auto':requestedModel
   // The inspector mirrors the shared selection, never owns it.
   useEffect(()=>{if(canonical.ready)selectModel(model===requestedModel?sharedPick:model)},[canonical.ready,model,requestedModel,sharedPick,selectModel])
-  const web=!onDevice&&data.settings?.privacy?.homeWebSearch!==false&&WEB_MODELS.includes(model)
+  const web=!onDevice&&data.settings?.privacy?.homeWebSearch!==false&&WEB_MODELS.includes(providerOfChoice(models,model))
   // Only already enabled tools and their exact current grant are offered. No new grants or Auto provider switching.
   const mine=useMyTools('chat',visible,true)
   const tools=!onDevice&&model!=='solum-local'&&!isChoosing(model)&&!!mine.names.length&&!!mine.grant
@@ -82,7 +83,8 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   const chat=useRef<HTMLDivElement>(null)
   const composer=useRef<HTMLTextAreaElement>(null)
   const preparing=busy&&(!active||active.phase==='interrupted')
-  const locked=busy||!!(active&&active.phase!=='interrupted')||!!queue.length||!!uploads.pending||!canonical.ready||canonical.conflict
+  const modelAvailable=availabilityOfChoice(models,model)
+  const locked=!modelAvailable||busy||!!(active&&active.phase!=='interrupted')||!!queue.length||!!uploads.pending||!canonical.ready||canonical.conflict
   const submitInFlight=useRef(false),cancelInFlight=useRef(false)
   useEffect(()=>{
     if(canonical.ready&&onDevice&&!canonical.draft.onDevice&&(draft.trim()||files.length||uploads.pending))canonical.editDraft({onDevice:true})
@@ -155,7 +157,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   }
   const legacyHistory=canonical.snapshot?.legacyHistory===true
   const empty=!messages.length&&!queue.length&&!active&&!legacyHistory
-  const modelName=(id:string)=>data.models.find(o=>o.id===id)?.name??id
+  const modelName=(id:string)=>models.find(o=>o.id===id)?.name??id
   const nameOf=(id:string)=>isChoosing(id)?t(MODE_NAMES[id]):modelName(id)
   const alone=model==='solum-local'
   const withheld=!onDevice&&messages.some(m=>m.onDevice)
@@ -212,15 +214,21 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
               void uploads.add(Array.from(e.target.files??[]));e.target.value=''
             }}/>
             <button type="button" className="btn !px-2" disabled={preparing||!!uploads.pending} title={t('Attach files or drop a folder')} aria-label={t('Attach files')} onClick={()=>fileInput.current?.click()}><Paperclip/></button>
-            <ModelPicker models={onDevice?data.models.filter(item=>isLocal(item.id)):data.models} label={t('Chat model')} picked={model!==requestedModel?model:sharedPick} defaultModel={onDevice&&!isLocal(defaultModel)?'auto':defaultModel} disabled={!canonical.ready||preparing} onChange={id=>canonical.editDraft(current=>({modelId:id||undefined,effort:current.effort&&effortsFor(data.models,id||defaultModel).includes(current.effort)?current.effort:undefined}))}/>
-            <EffortPicker models={onDevice?data.models.filter(item=>isLocal(item.id)):data.models} modelId={model} picked={canonical.draft.effort??''} disabled={!canonical.ready||preparing} onChange={effort=>canonical.editDraft({effort:effort||undefined})}/>
+            <HomeModelControls models={onDevice?models.filter(item=>isLocal(item.id)):models} picked={model!==requestedModel?model:sharedPick} defaultModel={onDevice&&!isLocal(defaultModel)?'auto':defaultModel} effort={model!==requestedModel?undefined:canonical.draft.effort} disabled={!canonical.ready||preparing||canonical.conflict} change={selection=>canonical.editDraft(selection)}/>
             <button className="send" disabled={locked||!draft.trim()} aria-label={t('Send message')}><ArrowUp/></button>
           </div>
         </form>
-        {!empty&&<p className="muted text-xs mt-2">{t(alone?'Solum Local is not a language model. Connect an available model for continuous conversation.':withheld?'Earlier messages of this chat go along with yours, except the ones that you kept on this computer.':'Earlier messages of this chat go along with yours.')}</p>}
-        {onDevice&&<p className="muted text-xs mt-2">{t('This Home chat stays on this computer. Manage new chats in Settings, Privacy & Security.')}</p>}
-        {web&&<p className="muted text-xs mt-2">{t('{model} may search the web when the selected model decides it is needed. Your notes, files and earlier answers are not part of the search.',{model:modelName(model)})}</p>}
-        {tools&&<p className="muted text-xs mt-2">{t('{model} chooses tools from what you write in this chat. Your notes, files and earlier answers are not part of it, but what a tool answers is.',{model:modelName(model)})} <span className="break-words">{mine.names.join(' · ')}</span></p>}
+        <div className="home-composer-notices">
+          {onDevice&&<span className="home-privacy-note">{t('This Home chat stays on this computer.')}</span>}
+          {alone&&<span role="status">{t('Solum Local is not a language model. Connect an available model for continuous conversation.')}</span>}
+          {!modelAvailable&&<span role="status">{t('Selected model is unavailable.')}</span>}
+          {(!empty||web||tools||onDevice)&&<details className="home-context-details"><summary>{t('Context & privacy')}{web&&<span> · {t('Web allowed')}</span>}{tools&&<span> · {t('Tools allowed')}</span>}</summary>
+            {!empty&&!alone&&<p>{t(withheld?'Earlier messages of this chat go along with yours, except the ones that you kept on this computer.':'Earlier messages of this chat go along with yours.')}</p>}
+            {onDevice&&<p>{t('Manage new chats in Settings, Privacy & Security.')}</p>}
+            {web&&<p>{t('{model} may search the web when the selected model decides it is needed. Your notes, files and earlier answers are not part of the search.',{model:modelName(model)})}</p>}
+            {tools&&<p>{t('{model} chooses tools from what you write in this chat. Your notes, files and earlier answers are not part of it, but what a tool answers is.',{model:modelName(model)})} <span className="break-words">{mine.names.join(' · ')}</span></p>}
+          </details>}
+        </div>
         {(recentError||canonical.error||uploads.error)&&<p role="alert">{recentError||canonical.error||uploads.error}</p>}
         {empty&&!draft.trim()&&!files.length&&<div className="prompts">
           {prompts.map(({icon:Icon,label,message})=><button key={label} disabled={locked} title={t(message)} onClick={()=>{setDraft(t(message));composer.current?.focus()}}><Icon/>{t(label)}</button>)}

@@ -1076,6 +1076,7 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 @container memory-reader (max-width:620px) { .memory-layer-nodes { grid-template-columns:repeat(2,minmax(0,1fr)); } .memory-layer-nodes li::after { display:none; } }
 @container memory-reader (max-width:300px) { .memory-layer-nodes { grid-template-columns:1fr; } .memory-layer-node { grid-template-columns:1fr auto; align-items:baseline; } }
 
+
 /* Chat answers: ordinary conversation first, optional provenance below it. */
 .chat-answer { min-width:0; overflow-wrap:anywhere; }
 .chat-answer-header { display:flex; align-items:center; gap:6px; margin-block-end:4px; color:var(--label-secondary); font:var(--type-caption); }
@@ -1095,3 +1096,25 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 .chat-answer-detail-body [data-chat-citation]:focus { outline:var(--focus-width) solid var(--focus-ring); outline-offset:2px; }
 .timeline-conversation-turn {gap:10px}
 .timeline-conversation-log {gap:18px}
+
+/* Shared composer model controls: actual provider, verified model version,
+   thinking and Fast only where the selected model supports it. */
+.home-model-controls { display:flex; align-items:center; flex-wrap:wrap; gap:6px; flex:1 1 auto; min-inline-size:0; }
+:is(.composer,.timeline-conversation-compose) .home-model-controls .model-picker {
+  inline-size:auto; max-inline-size:min(100%, 230px); min-inline-size:0; min-block-size:28px;
+  flex:0 1 auto; border:1px solid var(--separator); background:var(--bg-elevated); color:var(--label-primary);
+  border-radius:var(--radius-control); padding:4px 8px; font:var(--type-caption);
+}
+:is(.composer,.timeline-conversation-compose) .home-model-controls .model-picker:hover { background:var(--fill-subtle); }
+.home-model-controls .home-fast-mode { display:inline-flex; align-items:center; gap:4px; padding:4px 8px; min-block-size:28px; font:var(--type-caption); }
+.home-model-controls .home-fast-mode[aria-pressed="true"] { background:var(--fill-active); color:var(--label-primary); }
+.home-model-controls .home-fast-mode svg { inline-size:14px; block-size:14px; }
+.home-fast-confirm { display:flex; flex-wrap:wrap; align-items:center; gap:6px; flex:1 0 100%; padding:8px; border:1px solid var(--separator); border-radius:var(--radius-control); font:var(--type-caption); }
+.home-fast-confirm p { flex:1 0 100%; color:var(--label-secondary); }
+.home-composer-notices { display:flex; justify-content:space-between; flex-wrap:wrap; gap:4px 12px; inline-size:100%; margin-block-start:6px; font:var(--type-caption); color:var(--label-secondary); }
+.home-composer-notices:empty { display:none; }
+.home-context-details { min-inline-size:0; margin-inline-start:auto; }
+.home-context-details summary { text-align:end; cursor:pointer; }
+.home-context-details[open] { flex-basis:100%; }
+.home-context-details p { margin-block:6px; overflow-wrap:anywhere; }
+

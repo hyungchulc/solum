@@ -1,0 +1,107 @@
+// @vitest-environment jsdom
+import {act,cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react'
+import {afterEach,describe,expect,it,vi} from 'vitest'
+import {useState} from 'react'
+import {HomeModelControls} from './components/HomeModelControls'
+import {HomeView} from './components/HomeView'
+import {TimelineConversation} from './components/TimelineConversation'
+import type {Bootstrap,Effort} from './api'
+import {DEFAULT_SOLUM_SETTINGS} from '../../../packages/core/src/settings/settings'
+import {initializeI18n} from './i18n'
+import {mockHome,homeConversationFixture} from './homeTestFixture'
+
+type Entry=Bootstrap['models'][number]&{provider?:string;serviceTier?:'fast'}
+const models:Entry[]=[
+  {id:'auto',name:'Auto',kind:'builtin',available:true,note:''},
+  {id:'codex',name:'Codex',kind:'cli',available:true,note:'',efforts:['low','high']},
+  {id:'codex/fixture-one',provider:'codex',model:'fixture-one',name:'Fixture One',kind:'cli',available:true,note:'',efforts:['low','high']},
+  {id:'codex/fixture-one/fast',provider:'codex',model:'fixture-one',serviceTier:'fast',name:'Fixture One Fast',kind:'cli',available:true,note:'',efforts:['low']},
+  {id:'codex/fixture-two',provider:'codex',model:'fixture-two',name:'Fixture Two',kind:'cli',available:true,note:'',efforts:['medium']},
+  {id:'claude',name:'Claude',kind:'cli',available:true,note:'',efforts:['high']},
+  {id:'claude/fixture-opus',provider:'claude',model:'fixture-opus',name:'Fixture Opus',kind:'cli',available:true,note:'',efforts:['high','max']},
+]
+const select=(name:string)=>screen.getByRole('combobox',{name}) as HTMLSelectElement
+afterEach(()=>{cleanup();vi.restoreAllMocks();act(()=>initializeI18n().setPreference('en'))})
+function Controls({initial='',defaultModel='auto',disabled=false}:{initial?:string;defaultModel?:string;disabled?:boolean}) {
+  const [selection,setSelection]=useState<{modelId?:string;effort?:Effort}>({modelId:initial||undefined})
+  return <><HomeModelControls models={models} picked={selection.modelId??''} defaultModel={defaultModel} effort={selection.effort} disabled={disabled} change={setSelection}/><output data-testid="selection">{JSON.stringify(selection)}</output></>
+}
+
+describe('shared exact model selector',()=>{
+  it('shows the effective provider directly and only verified model versions',()=>{
+    render(<Controls defaultModel="codex"/>)
+    expect(select('Chat model').value).toBe('codex')
+    expect(select('Chat model').textContent).not.toContain('Workspace default')
+    expect([...select('Chat model').options].map(item=>item.value)).toEqual(['auto','codex','claude'])
+    expect([...select('Model version').options].map(item=>item.value)).toEqual(['','codex/fixture-one','codex/fixture-two'])
+    expect(screen.queryByRole('button',{name:'Fast mode'})).toBeNull()
+    expect(screen.getByTestId('selection').textContent).toBe('{}')
+    fireEvent.change(select('Model version'),{target:{value:'codex/fixture-one'}})
+    expect(screen.getByTestId('selection').textContent).toBe('{"modelId":"codex/fixture-one"}')
+    expect(screen.getByRole('button',{name:'Fast mode'})).toBeTruthy()
+    fireEvent.change(select('Thinking'),{target:{value:'high'}})
+    fireEvent.click(screen.getByRole('button',{name:'Fast mode'}))
+    expect(screen.getByRole('group',{name:'Turn on Fast mode?'})).toBeTruthy()
+    expect(screen.getByTestId('selection').textContent).toBe('{"modelId":"codex/fixture-one","effort":"high"}')
+    fireEvent.click(screen.getByRole('button',{name:'Cancel'}))
+    expect(screen.queryByRole('group',{name:'Turn on Fast mode?'})).toBeNull()
+    fireEvent.click(screen.getByRole('button',{name:'Fast mode'}))
+    fireEvent.click(screen.getByRole('button',{name:'Turn on Fast mode'}))
+    expect(screen.getByTestId('selection').textContent).toBe('{"modelId":"codex/fixture-one/fast"}')
+    expect(select('Model version').value).toBe('codex/fixture-one')
+    expect(screen.getByRole('button',{name:'Fast mode'}).getAttribute('aria-pressed')).toBe('true')
+    expect([...select('Thinking').options].map(item=>item.value)).toEqual(['','low'])
+    fireEvent.click(screen.getByRole('button',{name:'Fast mode'}))
+    expect(screen.getByTestId('selection').textContent).toBe('{"modelId":"codex/fixture-one"}')
+    fireEvent.click(screen.getByRole('button',{name:'Fast mode'}))
+    fireEvent.change(select('Model version'),{target:{value:'codex/fixture-two'}})
+    expect(screen.queryByRole('group',{name:'Turn on Fast mode?'})).toBeNull()
+    expect(screen.queryByRole('button',{name:'Fast mode'})).toBeNull()
+    expect([...select('Thinking').options].map(item=>item.value)).toEqual(['','medium'])
+    fireEvent.change(select('Chat model'),{target:{value:'auto'}})
+    expect(screen.queryByRole('combobox',{name:'Model version'})).toBeNull()
+  })
+
+  it('reflects a shared selection made in Home into Timeline and submits exactly that variant once',async()=>{
+    const daemon=mockHome('key',{conversation:homeConversationFixture('continuous')})
+    const data={settings:DEFAULT_SOLUM_SETTINGS,workspaceKey:'key',workspaceDir:'/synthetic',models:models.filter(row=>!row.provider),homeModels:models,evaluatedDashboards:[],records:[],savedViews:[],memoryStatuses:[]} as unknown as Bootstrap
+    const view=render(<><div data-testid="home"><HomeView data={data} refresh={async()=>{}} visible picked="" defaultModel="auto" selectModel={()=>{}}/></div>
+      <div data-testid="timeline"><TimelineConversation workspaceKey="key" onExpandHome={()=>{}} nativeOverlay={false} beforeClose={{current:undefined}} modelChoices={models} modelDefault="auto"/></div></>)
+    const home=within(view.getByTestId('home')),timeline=within(view.getByTestId('timeline'))
+    const homeProvider=home.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement
+    await waitFor(()=>expect(homeProvider.disabled).toBe(false))
+    await waitFor(()=>expect((timeline.getByRole('combobox',{name:'Chat model'}) as HTMLSelectElement).disabled).toBe(false))
+    fireEvent.change(homeProvider,{target:{value:'codex'}})
+    fireEvent.change(home.getByRole('combobox',{name:'Model version'}),{target:{value:'codex/fixture-one'}})
+    fireEvent.click(home.getByRole('button',{name:'Fast mode'}))
+    fireEvent.click(home.getByRole('button',{name:'Turn on Fast mode'}))
+    fireEvent.change(home.getByRole('combobox',{name:'Thinking'}),{target:{value:'low'}})
+    await waitFor(()=>expect(daemon.read().draft).toMatchObject({modelId:'codex/fixture-one/fast',effort:'low'}))
+    await waitFor(()=>expect(timeline.getByRole('button',{name:'Fast mode'}).getAttribute('aria-pressed')).toBe('true'),{timeout:3000})
+    expect((timeline.getByRole('combobox',{name:'Model version'}) as HTMLSelectElement).value).toBe('codex/fixture-one')
+    expect((timeline.getByRole('combobox',{name:'Thinking'}) as HTMLSelectElement).value).toBe('low')
+    expect(daemon.ask).not.toHaveBeenCalled()
+    fireEvent.change(timeline.getByRole('textbox',{name:'Message Solum'}),{target:{value:'Synthetic question'}})
+    fireEvent.click(timeline.getByRole('button',{name:'Ask'}))
+    await waitFor(()=>expect(daemon.ask).toHaveBeenCalledTimes(1))
+    expect(daemon.ask.mock.lastCall?.[0]).toMatchObject({message:'Synthetic question',modelId:'codex/fixture-one/fast',effort:'low'})
+    expect(daemon.read().conversation?.id).toBe('continuous')
+  })
+  it('keeps ordinary draft notices collapsed while preserving clear web and local-only warnings',async()=>{
+    mockHome('key')
+    const data={settings:{...DEFAULT_SOLUM_SETTINGS,privacy:{...DEFAULT_SOLUM_SETTINGS.privacy,homeWebSearch:true}},workspaceKey:'key',workspaceDir:'/synthetic',models:models.filter(row=>!row.provider),homeModels:models,evaluatedDashboards:[],records:[],savedViews:[],memoryStatuses:[]} as unknown as Bootstrap
+    const props={data,refresh:async()=>{},visible:true,picked:'',defaultModel:'codex',selectModel:()=>{}}
+    const page=render(<HomeView {...props}/>)
+    await waitFor(()=>expect(select('Chat model').disabled).toBe(false))
+    const details=page.container.querySelector<HTMLDetailsElement>('.home-context-details')!
+    expect(details.open).toBe(false)
+    expect(details.querySelector('summary')?.textContent).toContain('Web allowed')
+    expect(details.textContent).toContain('may search the web')
+    fireEvent.click(details.querySelector('summary')!)
+    expect(details.open).toBe(true)
+    // Workspace privacy remains a separate, always visible notice.
+    page.rerender(<HomeView {...props} data={{...data,settings:{...data.settings,privacy:{...data.settings.privacy,homeLocalOnly:true}}}}/>)
+    expect(screen.getByText('This Home chat stays on this computer.').closest('details')).toBeNull()
+    expect(screen.queryByText('Web allowed')).toBeNull()
+  })
+})
