@@ -1473,7 +1473,7 @@ describe("MCP", () => {
 
   it("lists memory pages as read-only MCP resources and reads one", async () => {
     const init = await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } });
-    expect(init.result.capabilities).toEqual({ tools: { listChanged: false }, resources: { subscribe: false, listChanged: false } });
+    expect(init.result.capabilities).toEqual({ tools: { listChanged: false }, resources: { subscribe: false, listChanged: false }, prompts: { listChanged: false } });
     const instance = ctx.memoryHub.instance() as string, mainUri = `solum://memory/${instance}/01-xltm/index.md`;
     const listed = await rpc("resources/list");
     expect(listed.result.resources).toContainEqual({ uri: mainUri, name: "Memory Forest", title: "Memory Forest", description: "Memory page (xltm)", mimeType: "text/markdown" });
@@ -1614,7 +1614,7 @@ describe("MCP", () => {
     const denied = { error: { code: -32001, message: expect.stringContaining("switched off") } };
 
     await ok("PATCH", "/api/settings", { connections: { mcpHttpEnabled: false } });
-    for (const method of ["initialize", "tools/list", "resources/list"]) expect(await rpc(method)).toMatchObject(denied);
+    for (const method of ["initialize", "tools/list", "resources/list", "prompts/list"]) expect(await rpc(method)).toMatchObject(denied);
     expect(await tool("db_query")).toMatchObject(denied);
     expect((await stdio("tools/list")).result.tools.length).toBeGreaterThan(0);
 
@@ -1674,6 +1674,20 @@ describe("MCP", () => {
       await ok("PATCH", "/api/settings", { connections: { mcpHttpEnabled: true } });
     }
     expect((await tool("memory_search", { query: "enduring principles" })).result.isError).toBe(false);
+  });
+
+  it("offers read-only prompt templates and validates their arguments", async () => {
+    const { prompts } = (await rpc("prompts/list")).result;
+    expect(prompts.map(({ name }: { name: string }) => name)).toEqual(["summarize_day", "find_in_memory", "meeting_follow_up"]);
+    expect(prompts.find(({ name }: { name: string }) => name === "summarize_day").arguments).toEqual([{ name: "date", description: "Day to summarize as YYYY-MM-DD; today when omitted." }]);
+    expect((await rpc("prompts/get", { name: "summarize_day" })).result.messages[0]).toEqual({ role: "user", content: { type: "text", text: expect.stringContaining("today") } });
+    expect((await rpc("prompts/get", { name: "summarize_day", arguments: { date: "2026-12-29" } })).result.messages[0].content.text).toContain('on "2026-12-29"');
+    expect((await rpc("prompts/get", { name: "find_in_memory", arguments: { question: "synthetic bluebird?" } })).result.messages[0].content.text).toContain('"synthetic bluebird?"');
+    expect((await rpc("prompts/get", { name: "meeting_follow_up", arguments: { meetingId: "talk" } })).result.messages[0].content.text).toContain('"talk"');
+    const code = async (params: object) => (await rpc("prompts/get", params)).error.code;
+    expect([await code({ name: "nope" }), await code({ name: "find_in_memory" }), await code({ name: "find_in_memory", arguments: { question: "x", extra: "y" } }),
+      await code({ name: "summarize_day", arguments: { date: "2026-02-31" } }), await code({ name: "find_in_memory", arguments: { question: "   " } }),
+      await code({ name: "find_in_memory", arguments: { question: 5 } }), await code({ name: "find_in_memory", arguments: [] })]).toEqual([-32602, -32602, -32602, -32602, -32602, -32602, -32602]);
   });
 
   it("reports protocol and tool errors", async () => {
