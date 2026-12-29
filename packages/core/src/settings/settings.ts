@@ -13,10 +13,10 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
   general: {
     launchAtLogin: false, defaultLandingView: "Home", globalShortcut: "CommandOrControl+Shift+Space",
     quickCaptureShortcut: "CommandOrControl+Shift+C", meetingShortcut: "CommandOrControl+Shift+M", captionsShortcut: "CommandOrControl+Shift+L",
-    answerShortcut: "CommandOrControl+Shift+A", answerPauseMs: 2500, language: "system", noticePopups: true,
+    answerShortcut: "CommandOrControl+Shift+A", answerPauseMs: 2500, language: "system", noticePopups: true, showTips: true,
   },
   appearance: {
-    theme: "system", accent: "blue", density: "comfortable", sidebarDefaultOpen: true, inspectorDefaultOpen: true, reducedMotion: false,
+    theme: "system", accent: "blue", density: "comfortable", sidebarDefaultOpen: true, inspectorDefaultOpen: true, reducedMotion: "system", highContrast: false, textSize: "default",
     captionSize: 28, captionColor: "white", captionBackdrop: 75, captionLines: 2, captionX: 50, captionY: 90, captionSpoken: "", captionTarget: "",
   },
   models: {
@@ -40,7 +40,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     excludeApps: DEFAULT_EXCLUSION_RULES.excludeApps,
     excludeNotificationApps: DEFAULT_EXCLUSION_RULES.excludeNotifications.apps,
     excludeNotificationKeywords: DEFAULT_EXCLUSION_RULES.excludeNotifications.keywords,
-    keepSentText: false, sentRetentionDays: 30,
+    skipSecureFields: true, scrubCaptures: true, keepSentText: false, sentRetentionDays: 30,
   },
   usage: { showCompactIndicator: true, showEstimatedBadges: true, quotaWarningThresholdPct: 80, resetDayOfMonth: 1 },
   advanced: { dataRetentionDays: 0, soundRetentionDays: 0, trashRetentionDays: 0, backupDir: "", backupsKept: 7 },
@@ -66,6 +66,8 @@ const CHOICES: Record<string, readonly string[]> = {
   "appearance.theme": ["light", "dark", "system"],
   "appearance.accent": ["blue", "purple", "pink", "orange", "green", "graphite"],
   "appearance.density": ["compact", "comfortable", "spacious"],
+  "appearance.reducedMotion": ["system", "on", "off"],
+  "appearance.textSize": ["default", "large", "larger"],
   "appearance.captionColor": ["white", "yellow", "black"],
   "appearance.captionSpoken": ["", ...CAPTION_LANGUAGES],
   "appearance.captionTarget": ["", ...CAPTION_LANGUAGES],
@@ -75,6 +77,9 @@ const CHOICES: Record<string, readonly string[]> = {
   "models.reasoningEffort": ["auto", "low", "medium", "high"],
   "privacy.gateStrictness": ["strict", "standard"],
 };
+
+/** Whether the value is one from a fixed list, so that it says nothing but which one the user picked. */
+export const isChoice = (path: string, value: unknown) => typeof value === "string" && !!CHOICES[path]?.includes(value);
 
 /** What each shortcut of the app is for. No two of them can be the same keys. */
 const SHORTCUTS = {
@@ -219,7 +224,10 @@ export function getSettings(db: OneDb): SolumSettings {
     // The table also holds Solum's own notes, which are not settings.
     if (!Object.hasOwn(settings, section) || !Object.hasOwn(settings[section]!, field)) continue;
     try {
-      const value = parse(row.key as string, JSON.parse(row.value as string), settings[section]![field]);
+      let stored: unknown = JSON.parse(row.value as string);
+      // Versions before the three-way choice stored Reduce motion as true or false. false followed the system setting.
+      if (row.key === "appearance.reducedMotion" && typeof stored === "boolean") stored = stored ? "on" : "system";
+      const value = parse(row.key as string, stored, settings[section]![field]);
       settings[section]![field] = field === "taskOverrides" ? { ...settings[section]![field] as object, ...value as object } : value;
     } catch {
       // Another version of Solum may have stored a value this one does not know. The default stays.

@@ -4,7 +4,8 @@ import {
   appLook, frameOfDay, moveStrip, nearestFrame, stripAround, type StripSizes, type TimelineFrame, type TimelineLines, type TimelineWindow,
 } from '../../../../packages/core/src/timeline/timeline'
 import { formatShortcut } from '../../../../packages/core/src/shortcuts/shortcuts'
-import { isApplePlatform, isImeEvent } from '../commandPalette'
+import { isImeEvent } from '../commandPalette'
+import { isApplePlatform, pressed } from '../shortcuts'
 import { useI18n } from '../i18n'
 import { createThumbnails } from '../thumbnails'
 import { useApi } from '../workspace'
@@ -230,13 +231,14 @@ export function Timeline({ shortcut, close, openRecord }: { shortcut: string; cl
   const onKeyDown = (event: KeyboardEvent) => {
     if (isImeEvent(event)) return
     // Not for Settings or anything else behind this.
-    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); return }
+    if (pressed(event, 'close')) { event.preventDefault(); event.stopPropagation(); close(); return }
     if (event.metaKey || event.ctrlKey || event.altKey || (event.target as HTMLElement).closest('input') || !current) return
-    const act = {
-      ArrowLeft: () => event.shiftKey ? jump(-JUMP_MS) : select(at => at - 1), ArrowRight: () => event.shiftKey ? jump(JUMP_MS) : select(at => at + 1),
-      Home: () => goTo(0, () => ({ index: 0 })), End: goToNewest,
-    }[event.key]
-    if (act) { event.preventDefault(); act() }
+    const acts = {
+      older: () => select(at => at - 1), newer: () => select(at => at + 1), jumpBack: () => jump(-JUMP_MS), jumpOn: () => jump(JUMP_MS),
+      oldest: () => goTo(0, () => ({ index: 0 })), newest: goToNewest,
+    }
+    const act = (Object.keys(acts) as (keyof typeof acts)[]).find(id => pressed(event, id))
+    if (act) { event.preventDefault(); acts[act]() }
   }
 
   const time = new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' })
@@ -248,7 +250,7 @@ export function Timeline({ shortcut, close, openRecord }: { shortcut: string; cl
   const appName = (frame: Pick<TimelineFrame, 'app'>) => frame.app || t('Unknown app')
 
   return <dialog ref={dialog} className="timeline" aria-label={t('Timeline')} onKeyDown={onKeyDown} onCancel={event => { event.preventDefault(); close() }}>
-    <header>
+    <div className="timeline-header">
       <h2>{t('Timeline')}</h2>
       {current && <time dateTime={new Date(current.at).toISOString()}>{full.format(current.at)}</time>}
       <span className="timeline-tools">
@@ -258,7 +260,7 @@ export function Timeline({ shortcut, close, openRecord }: { shortcut: string; cl
         <button type="button" className="btn" onClick={goToNewest}>{t('Newest')}</button>
         <button type="button" className="icon" aria-label={t('Close')} title={t('Close') + ' (Esc)'} onClick={close}><X/></button>
       </span>
-    </header>
+    </div>
     <p className="timeline-note" role="status">{note}</p>
     {!!problem && <div className="refresh-error" role="alert"><span>{t('The timeline could not be loaded.')} {errorMessage(problem.error)}</span><button type="button" className="btn" onClick={problem.again}>{t('Retry')}</button></div>}
     <div className="timeline-stage">

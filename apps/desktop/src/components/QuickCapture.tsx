@@ -2,7 +2,8 @@ import { useEffect, useRef, useSyncExternalStore, type KeyboardEvent } from 'rea
 import { ClipboardPaste, X } from 'lucide-react'
 import { WorkspaceGone, type Api } from '../api'
 import { useApi } from '../workspace'
-import { isApplePlatform, isImeEvent } from '../commandPalette'
+import { isImeEvent } from '../commandPalette'
+import { isApplePlatform, pressed } from '../shortcuts'
 import { useI18n, type MessageKey } from '../i18n'
 import { SegmentedControl, errorMessage } from './ui'
 import { buildQuickCaptureRecord, type QuickCaptureType } from '../../../../packages/core/src/capture/quickCapture'
@@ -122,8 +123,8 @@ export function QuickCapture({ workspace, folder, shortcut, asked, close, onSave
   const onKeyDown = (event: KeyboardEvent) => {
     if (isImeEvent(event)) return
     // Not for Settings or anything else behind this.
-    if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); return }
-    if (event.key !== 'Enter' || event.shiftKey || (event.target as HTMLElement).closest('button')) return
+    if (pressed(event, 'close')) { event.preventDefault(); event.stopPropagation(); close(); return }
+    if (!pressed(event, 'save') || (event.target as HTMLElement).closest('button')) return
     event.preventDefault()
     if (!event.repeat) void submit()
   }
@@ -131,7 +132,7 @@ export function QuickCapture({ workspace, folder, shortcut, asked, close, onSave
   return <dialog ref={dialog} className="quick-capture" aria-label={t('Quick capture')} onKeyDown={onKeyDown} onCancel={event => { event.preventDefault(); close() }}
     onMouseDown={event => { if (event.target === event.currentTarget) close() }}>
     <div className="quick-capture-body">
-      <header><h2>{t('Quick capture')}</h2><button type="button" className="icon" aria-label={t('Close')} onClick={close}><X/></button></header>
+      <div className="quick-capture-header"><h2>{t('Quick capture')}</h2><button type="button" className="icon" aria-label={t('Close')} onClick={close}><X/></button></div>
       {saved ? <>
         <p role="status">{t(saved.type === 'task' ? 'Saved the task “{title}” in the inbox of One DB.' : 'Saved the note “{title}” in the inbox of One DB.', { title: saved.title })}</p>
         <footer><button type="button" className="btn" autoFocus onClick={() => change({ saved: undefined })}>{t('Write another')}</button>

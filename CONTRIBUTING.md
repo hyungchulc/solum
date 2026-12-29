@@ -53,7 +53,7 @@ Things that are easy to get wrong:
 - **Link the issue** the PR works on (`Part of #N` for a slice, `Closes #N` only when every acceptance criterion is met).
 - **Keep the README current.** A PR that adds or changes a user-visible feature updates `README.md` (features and status) in the same PR.
 - **Tests for behaviour changes.** Add or update Vitest tests in the package you changed. Bug fixes need a regression test that fails before the fix.
-- **UI text goes through i18n.** Add keys to every catalog in `apps/desktop/src/i18n/locales/` (`en.ts`, `ko.ts`, `ja.ts`) (the tests fail on missing or extra keys and mismatched placeholders). Never translate user-entered names or content.
+- **UI text goes through i18n.** Add keys to every catalog in `apps/desktop/src/i18n/locales/` (`en.ts`, `ko.ts`, `ja.ts`) (the tests fail on missing or extra keys and mismatched placeholders). Reuse the product terminology in [the Korean/Japanese glossary](docs/i18n.md#korean-and-japanese-product-terminology); the terminology test checks reported mixed nouns and unexpected English-identical values. Never translate user-entered names or content.
 - **Keep the boundary crisp.** No new runtime dependency without a clear reason; prefer Node built-ins and the existing React/Tailwind stack.
 - **Progressive disclosure and calm UI.** Follow `docs/design-system.md`: semantic CSS variables, accessible labels, logical CSS properties (`margin-inline`, `border-inline-start`, …) and keyboard operation.
 - **Verification in the PR description.** Paste the exact commands you ran and their results (`pnpm typecheck`, `pnpm build`, `pnpm test` and any package-specific test). For UI changes, describe or attach before/after screenshots taken with synthetic data only.
@@ -76,3 +76,7 @@ Do not open a public issue with exploit details. Use the repository's private se
 ## Release hygiene
 
 Before the repository becomes public, the checklist in [`docs/release-checklist.md`](docs/release-checklist.md) covers history scanning, screenshots, documentation and owner sign-off.
+
+## Review flow (#218)
+
+The merge queue is observe-only. See [`docs/review-flow.md`](docs/review-flow.md). It cannot change branches, labels or comments, or merge. All PRs require green **CI required**, exact-current-head FINAL from every participating reviewer including independent review, no unresolved HOLD, and current-main integration verification before an authorized manual merge. Neither green CI nor observer output grants merge approval.

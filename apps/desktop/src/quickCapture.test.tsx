@@ -3,7 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_SOLUM_SETTINGS, mergeSettings } from '../../../packages/core/src/settings/settings'
 import type { SolumSettings } from '../../../packages/core/src/types'
-import { api } from './api'
+import { api, showWorkspace } from './api'
+import { NativeQuickCaptureWindow } from './components/NativeQuickCaptureWindow'
 import App from './App'
 import { quickCaptures } from './components/QuickCapture'
 import { recorder } from './recorder'
@@ -31,7 +32,7 @@ beforeEach(() => {
   vi.spyOn(api, 'bootstrap').mockImplementation(async () => fixture())
   vi.spyOn(api, 'updateSettings').mockImplementation(async patch => { stored = mergeSettings(stored, patch); return { settings: structuredClone(stored) } })
 })
-afterEach(() => { cleanup(); quickCaptures.clear(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
+afterEach(() => { cleanup(); quickCaptures.clear(); showWorkspace(undefined); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 const pressCapture = (init: KeyboardEventInit = {}) => fireEvent.keyDown(window, { key: 'C', code: 'KeyC', ctrlKey: true, shiftKey: true, ...init })
 const panel = () => screen.queryByRole('dialog', { name: 'Quick capture' })
@@ -358,5 +359,35 @@ describe('the shortcut in Settings', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('already use this shortcut')
     expect(api.updateSettings).not.toHaveBeenCalled()
     expect(recorder().textContent).toBe('Ctrl+Shift+C')
+  })
+})
+
+describe('native capture webview workspace binding', () => {
+  it('sends its bootstrap key, retains hidden drafts and requires explicit transfer after restore', async () => {
+    let key = 'native-before'
+    vi.mocked(api.bootstrap).mockImplementation(async () => ({ ...fixture(), workspaceKey: key }))
+    const request = vi.fn(async (_url: string, init: RequestInit) => {
+      const input = JSON.parse(String(init.body))
+      return new Response(JSON.stringify({ record: { ...input, id: 'native-record' } }))
+    })
+    vi.stubGlobal('fetch', request)
+    render(<NativeQuickCaptureWindow/>)
+    await screen.findByRole('textbox', { name: 'Note or task' })
+    write('Before native restore')
+    await act(async () => { window.dispatchEvent(new Event('solum:quick-capture-hide')) })
+    expect(panel()).toBeNull()
+    await act(async () => { window.dispatchEvent(new Event('solum:quick-capture-open')) })
+    expect(text().value).toBe('Before native restore')
+    key = 'native-after'
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    expect(text().value).toBe('')
+    fireEvent.click(button('Save'))
+    expect(request).not.toHaveBeenCalled()
+    fireEvent.click(button('Go on with it here'))
+    expect(text().value).toBe('Before native restore')
+    fireEvent.click(button('Save'))
+    await within(panel()!).findByRole('button', { name: 'Done' })
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(request.mock.calls[0]![1].headers).toMatchObject({ 'X-Solum-Workspace': 'native-after' })
   })
 })

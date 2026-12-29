@@ -23,7 +23,7 @@ An agent cannot claim more: what it says about its own provenance is ignored, an
 - A request needs a local `Host`, so a website cannot reach it through a domain name that points to this computer.
 - A request with an `Origin` must come from the Solum app or from a page with the same address as the request. A page on another port of this computer is refused like any other website.
 - Pictures, links and `no-cors` requests of a website have no `Origin`. The website cannot read the answer. solumd refuses them when the browser says in `Sec-Fetch-Site` that they come from another site. A browser without that header (Safari before 16.4) can still send them, so a plain GET must not start anything.
-- A GET that starts programs, such as asking a command-line tool whether it is signed in, or a connected Agent Memory Forest for its pages, therefore needs the header `X-Solum-Request: 1`. A browser asks solumd before it sends such a header for another website, and is refused. A script of the user can send it. The header is no password: programs on this computer are trusted, see below.
+- Requests that start programs, such as asking a command-line tool whether it is signed in, or a connected Agent Memory Forest for its pages, therefore need the header `X-Solum-Request: 1`. A browser asks solumd before it sends such a header for another website, and is refused. A script of the user can send it. The header is no password: programs on this computer are trusted, see below.
 - The app sends `X-Solum-Workspace` with every request: which workspace it shows, from `workspaceKey` of `GET /api/bootstrap`. When solumd has another one open by now, or a backup was restored in this one, it answers 409 and does nothing. So a form that was open meanwhile never changes the wrong workspace. A restart alone keeps the key. A script can leave the header out, and then means whatever is open.
 - The development server passes requests on with their `Host` unchanged (`changeOrigin: false`), so its own page counts as the same address.
 
@@ -35,12 +35,24 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 - The database gets mode 600 at every start, an older one too. Some drives, such as an external one without file modes, do not take it. Solum then still opens the database, because the user chose that place, but says so at the start and as `databaseRights: "shared"` in `GET /api/security`.
 - Uploads and memory pages get mode 600 when Solum writes them. Pages that were already in a connected folder keep theirs until then.
 - Memory paths cannot leave the memory folder, by `..` or by a symbolic link.
-- The database is not encrypted. Anyone who can read the user's files, or a backup of them, can read it. Encryption is open in #16.
+- The database is not encrypted. Anyone who can read the user's files, or a backup of them that is not encrypted, can read it. Encryption is open in #16.
 
 ## Captured text
 
-- Screen text that comes in as a capture (a Reprise import or the native capture writer) has credential-shaped strings replaced by `[redacted]` before it is stored or put into the memory index: `Bearer`/`Basic` headers, tokens with a known prefix (OpenAI/Anthropic, Stripe, GitHub, Slack, AWS, Google, JWT), PEM private key blocks, a password in an address, and `?token=`/`password=`-like values (including quoted values with spaces). A captured address that carries such a part is dropped instead of kept as a link. User-written records, chats and meeting transcripts are not changed.
-- This is a pattern-based safety net, not a proof that no secret is there: a password typed into an ordinary field, a secret in a picture, or one written in an unusual way is not recognised, and an excluded-app rule is still the main protection. Skipping capture while macOS Secure Input or a secure text field is active belongs with the native capture work (#165). What was stored before this change, record revisions, and the pixels of pictures are not rewritten or scanned.
+- Text and window titles that come in as a capture (an import from Reprise or the native capture writer) go through `removeSecrets` (`packages/core/src/security/scrubSecrets.ts`) in memory, before anything is stored, indexed, put into memory or given to a model. What it finds becomes `[redacted]`. A captured address with a secret in it is dropped, because the link would no longer work. The excluded apps and words are checked before that, on the text as it came.
+- It finds:
+  - tokens that say what they are: OpenAI and Anthropic (`sk-`), GitHub, GitLab, npm, Slack, AWS key ids, Google, Stripe, Hugging Face, Shopify, DigitalOcean, SendGrid, JWT, and webhooks of Slack and Discord;
+  - PEM private keys, also with lines that OCR has broken or slightly misread, and when only the beginning or the end is on the screen;
+  - `Bearer` and `Basic` headers, a password in an address, and `?token=`-like values;
+  - what stands behind a label with a colon or an equals sign, in English, Korean, Japanese and Chinese: `password: …`, `비밀번호: …`, `パスワード：…`, `DB_PASSWORD=…`, `"client_secret": "…"`. After a password label nearly everything counts. After `token`, `secret` or `api key` only what looks made by a program does.
+  - A token that a narrow window has broken into lines is followed over them. An end of fewer than 8 characters can stay.
+- It is a net and no proof. It does not find a password without a label or in a sentence ("the password is …"), one on the line below its label unless it has letters and digits, one with spaces that OCR has put into it, card numbers, session cookies, or anything in a picture. The pictures that an import brings show what the screen showed. An excluded app is still the main protection. It can also take out something harmless after such a label.
+- UUIDs, commits and checksums, pictures in base64, phone numbers and ordinary text stay, unless they stand behind such a label.
+- `properties.secretsRemoved` of a capture says how many were taken out, and so does the report of an import. Which ones, of what kind and where is written nowhere, also not in the audit log. The id of a capture is not made from a text with a secret in it, because it could be used to try passwords on.
+- `privacy.scrubCaptures` (on) is the switch. It is read again for each capture. What is stored already is not looked through when it changes. Another import of the same Reprise library brings the captures that it finds again to the state of the switch, in both directions, with their pages in memory. Captures that the user has edited, those from a JSONL file, the history of records, the trash and backups stay as they are.
+- Records, notes and chats that the user writes and meetings with their transcripts, also those from Reprise, are not changed.
+- A sample or a decrypted library that is being imported lies in the workspace as it came, with mode 600, until the import ends. After a crash, solumd removes it at its next start.
+- `privacy.skipSecureFields` (on) leaves out a capture whole unless the native side says that no password field was active, before anything is acquired and again before it is stored. Only a number of how often that happened is kept (`capture.skippedSecureFields`), without a time, an app or a title. Core does not look for password fields itself, and nothing native calls it in this build. What the native side has to send is in [native capture](native-capture-ingest.md). An app that draws its own field and does not tell the system is not noticed, and a terminal with "Secure Keyboard Entry" switched on counts as a password field all the time.
 
 ## Deleted and changed records
 
@@ -50,8 +62,12 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 
 ## Backups
 
-- A backup has the text of the whole workspace and is not encrypted. It gets the modes 700 and 600, where the drive has them. Passwords of messengers and secrets of MCP servers are not in it.
+- A backup has the text of the whole workspace. It is encrypted only when the user has set a passphrase for that. It gets the modes 700 and 600, where the drive has them. Passwords of messengers and secrets of MCP servers are not in it.
 - A restore takes only files that its manifest lists, inside the folders of a workspace. Their checksums find damage. They do not prove who made a backup, so restore only your own.
+- With a passphrase, every file is encrypted in the age v1 format, with the cryptography of Node (X25519, HKDF-SHA-256, ChaCha20-Poly1305, and scrypt with 2^18 rounds for the passphrase). Everything is encrypted to one X25519 key, and that key to the passphrase, because an age file for a passphrase may have no other recipient. The folder shows the date, sizes and number of files, and a random id of the workspace, and nothing else.
+- The passphrase is in the form while it is typed, in the one request that sends it, and in memory while it is used. It is in no database, backup, log, error or answer. The workspace has the public key, and the secret one only encrypted with the passphrase. Whoever has a backup can try passphrases on that, so its strength is all that protects it.
+- Encryption protects against reading. It does not prove who made a backup: whoever has the public key, which is in the workspace, can make one that opens. Somebody who can write to the folder can delete backups or put an older one back.
+- Nothing readable is ever written to the folder of an encrypted backup. The database is copied into the workspace first, with mode 600, and a prepared restore waits there without encryption, like the workspace itself. What a crash leaves of either goes at the next start.
 - A restored backup cannot send a message, use an MCP server or start a plugin by itself. See [backups](backups.md).
 
 ## Models
@@ -90,11 +106,19 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 - A server can repeat its secret, so Solum takes it out of everything that the server says before it is saved, shown, logged or given to a model. A tool that has it in its name or input is left out. A secret needs at least 6 characters, because a shorter one could not be found. One that the server writes in another way is not found either.
 - What a tool gets can also go over plain http to another computer, because a tunnel or a VPN may protect that. The app warns about it.
 
+## Reports about a problem
+
+- Solum has no telemetry and sends no report. A report is a text that solumd makes when the user asks for it. The app shows it whole, and saves or copies that same text. solumd keeps neither the report nor what the user wrote for it.
+- It is made from fixed lines and values of a known form (`packages/daemon/src/problemReport.ts`), and not by taking things out of a log: versions, the kind of system, the messages of `solum doctor`, numbers, switches, choices from fixed lists, and the kinds of jobs that failed. A setting that holds anything else is only "(default)" or "(changed)", so a new setting with text cannot get in by mistake. When a part cannot be read, the report says so without the error.
+- solumd writes no log file, so none goes along.
+- `POST /api/problem-report` needs the header `X-Solum-Request: 1`, because the setup check asks installed commands whether they are signed in. Agents cannot ask for a report over MCP.
+- What the user writes is not looked through. The app says so beside the field.
+
 ## Known limits
 
 1. **Programs of the same user are trusted.** The REST API has no password. A program that runs under the user's account can call it, and so can an agent with a shell, including to approve its own memory proposal. MCP refuses that, but it cannot stop an agent from going around MCP. To close this, the app has to start the daemon itself and hand it a secret that no file or process list shows. That belongs with the packaged app (#20). Until then, connect only agents that you would trust with your files.
-2. **Memory plugins are code.** They run with the user's rights. Only the user can add one.
-3. **The app window has no content security policy** (`csp: null` in `tauri.conf.json`). The interface does not insert HTML from notes, so nothing is known to get through. A policy would limit the damage if that changes. It needs a check in the built Mac app (#20).
+2. **Memory plugins are code.** They run with the user's rights. Only the user can add one; `POST /api/memory/plugins` requires `X-Solum-Request: 1` before adding or reloading a plugin. The same local request guard applies; it is not authentication for local programs.
+3. **The window's content security policy has not been checked in the packaged app yet.** `apps/desktop/src-tauri/tauri.conf.json` sets `app.security.csp`: the bundled page (`'self'`), the daemon on `http://127.0.0.1:*` (requests and recording playback), Tauri IPC (`ipc:`, `http://ipc.localhost`) and `data:` pictures. Scripts come only from the bundle (Tauri adds their hashes), objects, frames, a base URL override and arbitrary form targets are refused, and no remote host is allowed. Styles allow `'unsafe-inline'` because React sets style attributes; the HTML has no inline `<style>` element, so Tauri does not add a nonce to `style-src` that would void that allowance. A separate `devCsp` adds only Vite's hot-reload socket and its inline React refresh script for development. `apps/desktop/src/csp.test.ts` keeps the policy from going back to `null` or gaining a remote origin. The check in the built Mac app (#20) — opening each view with the Web Inspector and seeing no CSP violations — is still open.
 
 ## Before the repository becomes public
 

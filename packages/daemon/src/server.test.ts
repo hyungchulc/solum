@@ -3,7 +3,7 @@ import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, truncat
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { createBackup, getSettings, prepareRestore, updateSettings } from "@solum/core";
+import { checkMcpServer, createBackup, getSettings, prepareRestore, updateSettings, PLUGIN_DIRS_KEY } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { handleMcpRequest } from "./mcp.js";
@@ -36,7 +36,7 @@ async function call(method: string, route: string, body?: unknown, headers: Reco
   return { status: response.status, headers: response.headers, data: text ? JSON.parse(text) : undefined };
 }
 
-/** For a GET that can start programs. */
+/** For a request that can start programs or load code. */
 const ASKED = { "X-Solum-Request": "1" };
 const ask = (route: string) => ok("GET", route, undefined, ASKED);
 
@@ -935,6 +935,77 @@ describe("security and Reprise", () => {
     } finally { source.close(); }
   });
 
+  it("lets no key or password of a capture into a file, a search, an answer or a memory, and says how many there were", async () => {
+    const secrets = ["ghp_synthetic0123456789ABCDEFGHIJKLMNOPQR", "syntheticPhrase7", "syntheticTitle8", "syntheticQuery9"];
+    const line = { app_name: "Terminal", window_title: `Deploy password: ${secrets[2]}`, captured_at: "2030-01-02T03:04:05Z",
+      ocr_text: `osprey ${secrets[0]}\n비밀번호: ${secrets[1]}입니다\nhttps://a.test/?token=${secrets[3]}` };
+    const folder = await mkdtemp(path.join(os.tmpdir(), "solum-reprise-"));
+    let spoken: { mock: { calls: unknown[][] }; mockRestore(): void }[] = [];
+    const stored = async () => {
+      const names = await readdir(workspaceDir, { recursive: true, withFileTypes: true });
+      return Promise.all(names.filter((entry) => entry.isFile()).map(async (entry) => [entry.name, await readFile(path.join(entry.parentPath, entry.name), "latin1")] as const));
+    };
+    try {
+      const library = new DatabaseSync(path.join(folder, "library.sqlite"));
+      library.exec("CREATE TABLE moments (id TEXT, timestamp REAL, app_name TEXT, window_title TEXT, text TEXT, kind TEXT, url TEXT)");
+      library.prepare("INSERT INTO moments VALUES ('a', ?, 'Browser', ?, ?, 'screen', ?)").run(Date.now() / 1000, line.window_title, line.ocr_text, `https://a.test/?token=${secrets[3]}`);
+      library.close();
+      spoken = [vi.spyOn(console, "log"), vi.spyOn(console, "error"), vi.spyOn(console, "warn")];
+      expect((await ok("POST", "/api/reprise/migrate", { sampleJsonl: JSON.stringify(line) })).report).toMatchObject({ imported: 1, indexedInMemory: 1, secretsRemoved: 4, errors: [] });
+      expect((await importLibrary({ sourcePath: folder })).report).toMatchObject({ imported: 1, indexedInMemory: 1, secretsRemoved: 5, errors: [] });
+
+      const answers = [await ok("GET", "/api/bootstrap"), await ok("GET", "/api/security"), await ok("POST", "/api/search", { query: "osprey" }), await ask("/api/memory/search?q=osprey"), await tool("db_search", { query: "osprey" })];
+      expect(answers[2].hits).toHaveLength(2);
+      expect(answers[3].hits).toHaveLength(2);
+      for (const secret of secrets) {
+        expect((await ok("POST", "/api/search", { query: secret })).hits.filter(({ excerpt }: { excerpt: string }) => excerpt.includes(secret))).toEqual([]);
+        expect(JSON.stringify([answers, spoken.map((spy) => spy.mock.calls)])).not.toContain(secret);
+        expect((await stored()).filter(([, bytes]) => bytes.toLowerCase().includes(secret.toLowerCase())).map(([name]) => name)).toEqual([]);
+      }
+      expect(ctx.db.listRecords({ type: "capture" }).map(({ properties }) => properties.secretsRemoved).sort()).toEqual([4, 5]);
+      // The words are only looked for in captures. What the user writes stays, in every way in.
+      const { record } = await ok("POST", "/api/records", { type: "note", title: "Mine", body: `password: ${secrets[1]}`, provenance: "user_direct" });
+      expect(ctx.db.getRecord(record.id)!.body).toBe(`password: ${secrets[1]}`);
+
+      await ok("PATCH", "/api/settings", { privacy: { scrubCaptures: false } });
+      expect((await importLibrary({ sourcePath: folder })).report).toMatchObject({ updated: 1, errors: [] });
+      expect(ctx.db.listRecords({ search: secrets[0] })).toHaveLength(1);
+      await ok("PATCH", "/api/settings", { privacy: { scrubCaptures: true } });
+      expect((await importLibrary({ sourcePath: folder })).report).toMatchObject({ updated: 1, secretsRemoved: 5, errors: [] });
+      expect(ctx.db.listRecords({ search: secrets[0] })).toEqual([]);
+      expect((await ask(`/api/memory/search?q=${secrets[1]}`)).hits.filter(({ excerpt = "" }: { excerpt?: string }) => excerpt.includes(secrets[1]!))).toEqual([]);
+    } finally {
+      for (const spy of spoken) spy.mockRestore();
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
+  it("removes a sample that solumd left behind when it stopped, and nothing with another name", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "solum-sample-"));
+    const names = [".reprise-sample-0b0e6a3c-1111-4222-8333-444455556666.jsonl", ".reprise-sample-mine.jsonl"];
+    try {
+      for (const name of names) await writeFile(path.join(dir, name), "{}");
+      const other = await createSolumContext({ workspaceDir: dir, port: 0, finishRestore: true });
+      other.db.close();
+      expect((await readdir(dir)).filter((name) => name.startsWith(".reprise-sample"))).toEqual([names[1]]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("asks before a capture whether a password field is active, as the setting says", async () => {
+    const capture = { appName: "Browser", secureFieldActive: true }, silent = { appName: "Browser" } as typeof capture;
+    await ok("PATCH", "/api/settings", { connections: { repriseCaptureEnabled: true } });
+    expect(ctx.repriseCapture.shouldCapture(capture)).toEqual({ allowed: false, matchedRule: "secureField" });
+    expect(ctx.repriseCapture.shouldCapture(silent)).toEqual({ allowed: false, matchedRule: "secureField" });
+    expect(ctx.repriseCapture.shouldCapture({ ...capture, secureFieldActive: false })).toEqual({ allowed: true });
+    await ok("PATCH", "/api/settings", { privacy: { skipSecureFields: false } });
+    for (const candidate of [capture, silent]) expect(ctx.repriseCapture.shouldCapture(candidate)).toEqual({ allowed: true });
+    // An agent cannot switch either of them off.
+    for (const field of ["skipSecureFields", "scrubCaptures"]) expect(JSON.stringify(await tool("settings_update", { patch: { privacy: { [field]: false } } }))).toMatch(/error|not/i);
+    expect(getSettings(ctx.db).privacy.scrubCaptures).toBe(true);
+  });
+
   it("keeps captures out of memory while the user wants that, and adds them later", async () => {
     const sampleJsonl = JSON.stringify({ app_name: "Notes", window_title: "Plan", ocr_text: "quietheron" });
     const pages = async () => (await ask("/api/memory/search?q=quietheron")).hits;
@@ -1050,6 +1121,42 @@ describe("settings", () => {
     }
   });
 
+  it("requires the local request guard before loading a memory plugin, including reloads", async () => {
+    const dirPath = path.join(workspaceDir, "mock-plugin");
+    const kind = "custom:mock-plugin";
+    const registered = ctx.db.getSetting(PLUGIN_DIRS_KEY);
+    const auditCount = ctx.db.listAudit().length;
+    // Only a manifest and an inert placeholder; the loader is replaced, no plugin code runs.
+    await mkdir(dirPath);
+    await writeFile(path.join(dirPath, "solum-memory.json"), JSON.stringify({ id: "mock-plugin", name: "Mock", main: "placeholder.txt" }));
+    await writeFile(path.join(dirPath, "placeholder.txt"), "");
+    const load = vi.spyOn(ctx.memoryHub, "usePlugin").mockResolvedValue(kind);
+    const getAdapter = ctx.memoryHub.getAdapter.bind(ctx.memoryHub);
+    const adapter = vi.spyOn(ctx.memoryHub, "getAdapter").mockImplementation(id => getAdapter(id === kind ? "memory-forest" : id));
+    try {
+      for (const [body, headers] of [
+        [{ dirPath: path.join(workspaceDir, "nonexistent") }, {}],
+        [{ dirPath }, {}],
+        [{ dirPath, reload: kind }, {}],
+        [{ dirPath }, { "X-Solum-Request": "0" }],
+      ] as const) {
+        expect(await call("POST", "/api/memory/plugins", body, headers)).toMatchObject({
+          status: 403, data: { error: expect.stringContaining("X-Solum-Request: 1") },
+        });
+      }
+      expect(load).not.toHaveBeenCalled();
+      expect(ctx.db.getSetting(PLUGIN_DIRS_KEY)).toEqual(registered);
+      expect(ctx.db.listAudit()).toHaveLength(auditCount);
+      expect(await ok("POST", "/api/memory/plugins", { dirPath }, ASKED)).toMatchObject({ kind });
+      expect(load).toHaveBeenCalledExactlyOnceWith(dirPath);
+      expect(ctx.db.getSetting(PLUGIN_DIRS_KEY)).toEqual({ "mock-plugin": dirPath });
+      expect(ctx.db.listAudit().length).toBeGreaterThan(auditCount);
+    } finally {
+      adapter.mockRestore();
+      load.mockRestore();
+    }
+  });
+
   it("adds, follows and removes a memory plugin, for the user alone", async () => {
     const dirPath = await mkdtemp(path.join(os.tmpdir(), "solum-plugin-"));
     const moved = await mkdtemp(path.join(os.tmpdir(), "solum-plugin-"));
@@ -1059,24 +1166,24 @@ describe("settings", () => {
     const kind = "custom:one-file";
     try {
       expect((await call("PATCH", "/api/settings", { memory: { activeSystem: kind } })).status).toBe(400);
-      expect((await call("POST", "/api/memory/plugins", { dirPath })).status).toBe(400);
+      expect((await call("POST", "/api/memory/plugins", { dirPath }, ASKED)).status).toBe(400);
       await cp(example, dirPath, { recursive: true });
       await writeFile(path.join(dirPath, "index.mjs"), 'export default () => { throw new Error("no database") }');
-      expect(await call("POST", "/api/memory/plugins", { dirPath })).toMatchObject({ status: 400, data: { error: expect.stringContaining("no database") } });
+      expect(await call("POST", "/api/memory/plugins", { dirPath }, ASKED)).toMatchObject({ status: 400, data: { error: expect.stringContaining("no database") } });
       await cp(example, dirPath, { recursive: true });
-      expect(await ok("POST", "/api/memory/plugins", { dirPath })).toMatchObject({ kind, status: { name: "One file", fileCount: 0 } });
+      expect(await ok("POST", "/api/memory/plugins", { dirPath }, ASKED)).toMatchObject({ kind, status: { name: "One file", fileCount: 0 } });
       expect((await ok("GET", "/api/memory/plugins")).plugins).toEqual([{ kind, dirPath }]);
       const shown = async () => (await ok("GET", "/api/bootstrap")).memoryStatuses.find((status: { kind: string }) => status.kind === kind);
       expect((await shown()).pluginDir).toBe(dirPath);
-      expect(await ok("POST", "/api/memory/plugins", { dirPath, reload: kind })).toMatchObject({ kind });
+      expect(await ok("POST", "/api/memory/plugins", { dirPath, reload: kind }, ASKED)).toMatchObject({ kind });
       // Another client loads the same plugin from another folder, so the first folder is not run again.
       await cp(example, moved, { recursive: true });
-      await ok("POST", "/api/memory/plugins", { dirPath: moved });
+      await ok("POST", "/api/memory/plugins", { dirPath: moved }, ASKED);
       expect((await shown()).pluginDir).toBe(moved);
-      expect(await call("POST", "/api/memory/plugins", { dirPath, reload: kind })).toMatchObject({ status: 409, data: { error: expect.stringContaining("Nothing was run") } });
-      expect((await call("POST", "/api/memory/plugins", { dirPath: moved, reload: "custom:else" })).status).toBe(409);
+      expect(await call("POST", "/api/memory/plugins", { dirPath, reload: kind }, ASKED)).toMatchObject({ status: 409, data: { error: expect.stringContaining("Nothing was run") } });
+      expect((await call("POST", "/api/memory/plugins", { dirPath: moved, reload: "custom:else" }, ASKED)).status).toBe(409);
       expect((await shown()).pluginDir).toBe(moved);
-      await ok("POST", "/api/memory/plugins", { dirPath });
+      await ok("POST", "/api/memory/plugins", { dirPath }, ASKED);
       await ok("POST", "/api/memory/migrate", { from: "memory-forest", to: kind });
       await ok("PATCH", "/api/settings", { memory: { activeSystem: kind } });
       expect((await call("DELETE", "/api/memory/plugins/one-file")).status).toBe(409);
@@ -1354,6 +1461,60 @@ describe("backups", () => {
     await ok("PATCH", "/api/settings", { advanced: { backupDir: "" } });
   });
 
+  it("encrypts them with a passphrase that no answer, file or log has, and restores only with it", async () => {
+    const words = "correct horse battery", folder = await mkdtemp(path.join(os.tmpdir(), "solum-locked-")), said: string[] = [];
+    const logged = (["log", "warn", "error"] as const).map((name) => vi.spyOn(console, name).mockImplementation((...all) => { said.push(all.join(" ")); }));
+    const ask = async (method: string, route: string, body?: unknown) => { const answer = await call(method, route, body); said.push(JSON.stringify(answer.data)); return answer; };
+    try {
+      await ok("PATCH", "/api/settings", { advanced: { backupDir: folder } });
+      for (const body of [{}, { passphrase: "short" }, { passphrase: 5 }, { passphrase: words, seen: "another" }]) expect((await ask("PUT", "/api/backups/encryption", body)).status).toBe("seen" in body ? 409 : 400);
+      const { encryption } = (await ask("PUT", "/api/backups/encryption", { passphrase: words })).data;
+      expect((await ask("GET", "/api/backups")).data).toMatchObject({ encryption, backups: [] });
+      // A window that still shows that they are not encrypted, or that they are when they are not.
+      expect((await ask("POST", "/api/backups", { encryption: "" })).status).toBe(409);
+      const { backup } = (await ask("POST", "/api/backups", { encryption })).data;
+      expect(backup).toMatchObject({ encrypted: true, complete: true });
+      const { counts, leftOut, outside, ...open } = backup;
+      expect((await ask("GET", "/api/backups")).data.backups).toEqual([open]);
+      expect((await ask("POST", "/api/backups/verify", { name: backup.name })).data).toEqual({ backup: open });
+      const seen = { workspace: ctx.workspaceDir, folder, name: backup.name, digest: backup.digest, confirm: true };
+      for (const [body, key] of [[seen, "This backup is encrypted. Enter the passphrase that was set when it was made."], [{ ...seen, passphrase: "wrong horse battery" }, "This passphrase does not open this backup. Nothing was changed."]] as const) {
+        expect(await ask("POST", "/api/backups/restore", body)).toMatchObject({ status: 400, data: { text: { key } } });
+      }
+      expect((await ask("GET", "/api/backups")).data.restore).toBeNull();
+      const { restore } = (await ask("POST", "/api/backups/restore", { ...seen, passphrase: words })).data;
+      expect(restore).toMatchObject({ done: false, backup });
+      expect((await ask("DELETE", `/api/backups/restore/${restore.id}`)).status).toBe(200);
+      for (const route of ["/api/bootstrap", "/api/settings", "/api/security"]) await ask("GET", route);
+      expect((await ask("DELETE", "/api/backups/encryption/another")).status).toBe(409);
+      expect((await ask("DELETE", `/api/backups/encryption/${encryption}`)).data).toEqual({ encryption: null });
+      expect((await ask("GET", "/api/backups")).data).not.toHaveProperty("encryption");
+      expect((await ask("POST", "/api/backups", { encryption })).status).toBe(409);
+      expect((await ask("POST", "/api/backups", { encryption: "" })).data.backup).not.toHaveProperty("encrypted");
+      // The key in the settings is locked, and no answer has even that.
+      for (const mark of [words, "wrong horse", "AGE-SECRET-KEY", "age1", "\"locked\""]) expect(said.filter((text) => text.includes(mark)), mark).toEqual([]);
+      const written = async (dir: string): Promise<string[]> => (await Promise.all((await readdir(dir, { withFileTypes: true })).map((entry) => (entry.isDirectory() ? written(path.join(dir, entry.name)) : [path.join(dir, entry.name)])))).flat();
+      for (const file of [...await written(ctx.workspaceDir), ...await written(folder)]) for (const mark of [words, "wrong horse", "AGE-SECRET-KEY"]) expect((await readFile(file)).includes(mark), file).toBe(false);
+    } finally {
+      for (const spy of logged) spy.mockRestore();
+      await ok("PATCH", "/api/settings", { advanced: { backupDir: "" } });
+      await rm(folder, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("clears away what a stop left without encryption, but only when solumd starts", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "solum-swept-")), left = [path.join(dir, ".backup-copy-x.db"), path.join(dir, "restore/ready-stopped/solum.db")];
+    (await createSolumContext({ workspaceDir: dir })).db.close();
+    for (const place of left) { await mkdir(path.dirname(place), { recursive: true }); await writeFile(place, "readable"); }
+    const there = () => Promise.all(left.map((place) => stat(place).then(() => true, () => false)));
+    // The program of an agent starts while solumd may be making one.
+    (await createSolumContext({ workspaceDir: dir })).db.close();
+    expect(await there()).toEqual([true, true]);
+    (await createSolumContext({ workspaceDir: dir, finishRestore: true })).db.close();
+    expect(await there()).toEqual([false, false]);
+    await rm(dir, { recursive: true, force: true });
+  });
+
   it("puts a restore in place when solumd starts", async () => {
     const base = await mkdtemp(path.join(os.tmpdir(), "solum-restore-"));
     const workspaceDir = path.join(base, "workspace");
@@ -1476,21 +1637,34 @@ describe("MCP", () => {
     const meta = { [VERSION]: "2026-07-28", [CAPS]: {} };
     const serverInfo = { name: "solum", version: "0.1.0" };
     const capabilities = { tools: { listChanged: false }, resources: { subscribe: false, listChanged: false }, prompts: { listChanged: false } };
-    const post = (method: string, params?: unknown, id: number | string = 1) => call("POST", "/mcp", { jsonrpc: "2.0", id, method, ...(params !== undefined && { params }) });
-    const discovered = await rpc("server/discover", { _meta: meta });
+    const modernHeaders = (method: string, params?: unknown) => {
+      const p = typeof params === "object" && params !== null && !Array.isArray(params) ? params as Record<string, unknown> : {};
+      const inside = typeof p._meta === "object" && p._meta !== null && !Array.isArray(p._meta) ? p._meta as Record<string, unknown> : {};
+      const headers: Record<string, string> = { "MCP-Protocol-Version": typeof inside[VERSION] === "string" ? inside[VERSION] as string : "2026-07-28", "Mcp-Method": method };
+      const name = method === "tools/call" || method === "prompts/get" ? p.name : method === "resources/read" ? p.uri : undefined;
+      if (typeof name === "string") headers["Mcp-Name"] = name;
+      return headers;
+    };
+    const post = (method: string, params?: unknown, id: number | string = 1, headers: Record<string, string> = modernHeaders(method, params)) => call("POST", "/mcp", { jsonrpc: "2.0", id, method, ...(params !== undefined && { params }) }, headers);
+    const modern = async (method: string, params?: unknown) => {
+      const res = await post(method, params);
+      expect(res.status, JSON.stringify(res.data)).toBe(200);
+      return res.data;
+    };
+    const discovered = await modern("server/discover", { _meta: meta });
     expect(discovered.result).toMatchObject({
       resultType: "complete", supportedVersions: ["2026-07-28", "2025-06-18", "2025-03-26", "2024-11-05"], capabilities,
       _meta: { "io.modelcontextprotocol/serverInfo": serverInfo }, ttlMs: 0, cacheScope: "private",
     });
     // 2026-07-28 works without initialize or a session id, on both transports.
-    const listed = await rpc("tools/list", { _meta: meta });
+    const listed = await modern("tools/list", { _meta: meta });
     expect(listed.result).toMatchObject({ resultType: "complete", _meta: { "io.modelcontextprotocol/serverInfo": serverInfo }, ttlMs: 0, cacheScope: "private" });
     expect(listed.result.tools.map((t: { name: string }) => t.name)).toContain("memory_search");
-    const search = await rpc("tools/call", { _meta: meta, name: "memory_search", arguments: { query: "enduring principles" } });
+    const search = await modern("tools/call", { _meta: meta, name: "memory_search", arguments: { query: "enduring principles" } });
     expect(search.result).toMatchObject({ resultType: "complete", isError: false });
     expect(search.result).not.toHaveProperty("ttlMs");
     const instance = ctx.memoryHub.instance() as string, uri = `solum://memory/${instance}/01-xltm/index.md`;
-    expect((await rpc("resources/read", { _meta: meta, uri })).result).toMatchObject({ resultType: "complete", ttlMs: 0, cacheScope: "private" });
+    expect((await modern("resources/read", { _meta: meta, uri })).result).toMatchObject({ resultType: "complete", ttlMs: 0, cacheScope: "private" });
     const viaStdio = await handleMcpRequest({ jsonrpc: "2.0", id: 1, method: "tools/list", params: { _meta: meta } }, ctx, "stdio");
     expect(viaStdio).toMatchObject({ result: { resultType: "complete", _meta: { "io.modelcontextprotocol/serverInfo": serverInfo } } });
     // An unsupported revision fails with the spec error, the supported list and HTTP 400, not an internal error.
@@ -1530,6 +1704,77 @@ describe("MCP", () => {
     expect((await rpc("resources/read", { uri: missing })).error.code).toBe(-32002);
     // A declared legacy revision in _meta is still answered the legacy way (HTTP 200).
     expect((await rpc("tools/list", { _meta: { [VERSION]: "2025-06-18" } })).result).not.toHaveProperty("resultType");
+  });
+
+  it("is discovered and read by Solum's own dual-era client on 2026-07-28, without initialize or a session", async () => {
+    const endpoint = `http://127.0.0.1:${ctx.port}/mcp`;
+    const check = await checkMcpServer(endpoint);
+    expect(check).toMatchObject({
+      ok: true, protocolVersion: "2026-07-28", server: { name: "solum", version: "0.1.0" },
+      capabilities: { tools: { listChanged: false }, resources: { subscribe: false, listChanged: false }, prompts: { listChanged: false } }, toolsTruncated: false,
+    });
+    expect(check.tools?.map(({ name }) => name)).toEqual(expect.arrayContaining(["memory_search", "timeline_window"]));
+  });
+
+  it("validates 2026-07-28 Streamable HTTP headers against the request body", async () => {
+    const VERSION = "io.modelcontextprotocol/protocolVersion", CAPS = "io.modelcontextprotocol/clientCapabilities";
+    const meta = { [VERSION]: "2026-07-28", [CAPS]: {} };
+    const body = (method: string, params: unknown, id: number | string = 1) => ({ jsonrpc: "2.0", id, method, params });
+    const base = { "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/list" };
+    const headers = (extra: Record<string, string> = {}) => ({ ...base, ...extra });
+    const ok = await call("POST", "/mcp", body("tools/list", { _meta: meta }), headers());
+    expect(ok.status).toBe(200);
+    expect(ok.data.result.resultType).toBe("complete");
+    // Header names are case-insensitive.
+    const lower = await call("POST", "/mcp", body("tools/list", { _meta: meta }), { "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/list" });
+    expect(lower.status).toBe(200);
+    // MCP-Protocol-Version: missing or disagreeing with _meta.
+    const noVersion = await call("POST", "/mcp", body("tools/list", { _meta: meta }, 21), { "Mcp-Method": "tools/list" });
+    expect([noVersion.status, noVersion.data.id, noVersion.data.error.code]).toEqual([400, 21, -32020]);
+    const wrongVersion = await call("POST", "/mcp", body("tools/list", { _meta: meta }, 22), headers({ "MCP-Protocol-Version": "2025-06-18" }));
+    expect([wrongVersion.status, wrongVersion.data.id, wrongVersion.data.error.code]).toEqual([400, 22, -32020]);
+    // Mcp-Method: missing or wrong.
+    const noMethod = await call("POST", "/mcp", body("tools/list", { _meta: meta }, 23), { "MCP-Protocol-Version": "2026-07-28" });
+    expect([noMethod.status, noMethod.data.error.code]).toEqual([400, -32020]);
+    const wrongMethod = await call("POST", "/mcp", body("tools/list", { _meta: meta }, 24), headers({ "Mcp-Method": "tools/call" }));
+    expect([wrongMethod.status, wrongMethod.data.error.code]).toEqual([400, -32020]);
+    // Mcp-Name is required for tools/call, resources/read and prompts/get and must match params.name/uri.
+    const callParams = { _meta: meta, name: "memory_read", arguments: { path: "01-xltm/index.md" } };
+    const called = await call("POST", "/mcp", body("tools/call", callParams, 25), headers({ "Mcp-Method": "tools/call", "Mcp-Name": "memory_read" }));
+    expect(called.status).toBe(200);
+    expect(called.data.result.isError).toBe(false);
+    for (const [overrides, id] of [[{}, 26], [{ "Mcp-Name": "db_query" }, 27], [{ "Mcp-Name": "=?base64?!!!?=" }, 28]] as const) {
+      const bad = await call("POST", "/mcp", body("tools/call", callParams, id), headers({ "Mcp-Method": "tools/call", ...overrides }));
+      expect([bad.status, bad.data.id, bad.data.error.code]).toEqual([400, id, -32020]);
+    }
+    // The Base64 sentinel is decoded before comparing.
+    const encodedName = `=?base64?${Buffer.from("memory_read").toString("base64")}?=`;
+    const sentinel = await call("POST", "/mcp", body("tools/call", callParams, 29), headers({ "Mcp-Method": "tools/call", "Mcp-Name": encodedName }));
+    expect(sentinel.status).toBe(200);
+    expect(sentinel.data.result.isError).toBe(false);
+    // resources/read uses params.uri, and prompts/get uses params.name.
+    const uri = `solum://memory/${ctx.memoryHub.instance() as string}/01-xltm/index.md`;
+    const resource = await call("POST", "/mcp", body("resources/read", { _meta: meta, uri }, 30), headers({ "Mcp-Method": "resources/read", "Mcp-Name": uri }));
+    expect(resource.status).toBe(200);
+    const badResource = await call("POST", "/mcp", body("resources/read", { _meta: meta, uri }, 31), headers({ "Mcp-Method": "resources/read" }));
+    expect([badResource.status, badResource.data.error.code]).toEqual([400, -32020]);
+    const prompt = await call("POST", "/mcp", body("prompts/get", { _meta: meta, name: "summarize_day" }, 32), headers({ "Mcp-Method": "prompts/get", "Mcp-Name": "summarize_day" }));
+    expect(prompt.status).toBe(200);
+    // A refused header never runs the tool: memory_propose_write with a wrong Mcp-Name leaves no proposal.
+    const before = (await ctx.memoryHub.listProposals()).length;
+    const refused = await call("POST", "/mcp", body("tools/call", { _meta: meta, name: "memory_propose_write", arguments: { path: "04-stm/x.md", layer: "stm", content: "Not allowed" } }, 33), headers({ "Mcp-Method": "tools/call", "Mcp-Name": "memory_search" }));
+    expect([refused.status, refused.data.error.code]).toEqual([400, -32020]);
+    expect((await ctx.memoryHub.listProposals()).length).toBe(before);
+    // Legacy requests without modern _meta are not asked for these headers.
+    expect((await rpc("tools/list")).result).not.toHaveProperty("resultType");
+    expect((await call("POST", "/mcp", { jsonrpc: "2.0", id: 34, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } } }, { "MCP-Protocol-Version": "2025-06-18" })).status).toBe(200);
+    // The modern era is recognised from either side: a modern header with no body version or a legacy body version is refused, not served as legacy.
+    const headerOnly = await call("POST", "/mcp", body("tools/list", {}, 35), { "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/list" });
+    expect([headerOnly.status, headerOnly.data.id, headerOnly.data.error.code]).toEqual([400, 35, -32020]);
+    const headerModernBodyLegacy = await call("POST", "/mcp", body("tools/list", { _meta: { [VERSION]: "2025-06-18" } }, 36), { "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/list" });
+    expect([headerModernBodyLegacy.status, headerModernBodyLegacy.data.id, headerModernBodyLegacy.data.error.code]).toEqual([400, 36, -32020]);
+    const bodyModernHeaderLegacy = await call("POST", "/mcp", body("tools/list", { _meta: meta }, 37), { "MCP-Protocol-Version": "2025-06-18", "Mcp-Method": "tools/list" });
+    expect([bodyModernHeaderLegacy.status, bodyModernHeaderLegacy.data.id, bodyModernHeaderLegacy.data.error.code]).toEqual([400, 37, -32020]);
   });
 
   it("lists memory pages as read-only MCP resources and reads one", async () => {
@@ -1765,6 +2010,81 @@ describe("MCP", () => {
     expect(missing.result).toMatchObject({ isError: true, content: [{ text: "Memory page not found." }] });
   });
 
+  it("enforces MCP request IDs and batch envelope rules", async () => {
+    // IDs are a string or an integer, never null/boolean/object/array/non-integer.
+    for (const bad of [null, 1.5, true, {}, []]) {
+      const res = await call("POST", "/mcp", { jsonrpc: "2.0", id: bad, method: "ping" });
+      expect(res.status, JSON.stringify(bad)).toBe(200);
+      expect(res.data, JSON.stringify(bad)).toEqual({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request" } });
+      expect(await handleMcpRequest({ jsonrpc: "2.0", id: bad, method: "ping" }, ctx, "stdio")).toMatchObject({ id: null, error: { code: -32600 } });
+    }
+    for (const id of ["abc", "", 0, -7, 42]) {
+      const res = await call("POST", "/mcp", { jsonrpc: "2.0", id, method: "ping" });
+      expect(res.status).toBe(200);
+      expect(res.data).toEqual({ jsonrpc: "2.0", id, result: {} });
+    }
+    // An empty batch is one Invalid Request; a batch of only notifications has no response (202).
+    const empty = await call("POST", "/mcp", []);
+    expect(empty).toMatchObject({ status: 200, data: { jsonrpc: "2.0", id: null, error: { code: -32600 } } });
+    const notifications = await call("POST", "/mcp", [
+      { jsonrpc: "2.0", method: "notifications/initialized" },
+      { jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 1 } },
+    ]);
+    expect(notifications).toMatchObject({ status: 202, data: undefined });
+    // Mixed batch: responses keep the order, notifications are left out, and non-object items are Invalid Request.
+    const mixed = await call("POST", "/mcp", [
+      { jsonrpc: "2.0", id: "a", method: "ping" },
+      { jsonrpc: "2.0", method: "notifications/initialized" },
+      42,
+      { jsonrpc: "2.0", id: 2, method: "nope" },
+    ]);
+    expect(mixed.status).toBe(200);
+    expect(mixed.data).toEqual([
+      { jsonrpc: "2.0", id: "a", result: {} },
+      { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request" } },
+      { jsonrpc: "2.0", id: 2, error: { code: -32601, message: "Method not found: nope" } },
+    ]);
+  });
+
+  it("refuses a JSON-RPC batch that names a revision without batching, before any member runs", async () => {
+    const VERSION = "io.modelcontextprotocol/protocolVersion", CAPS = "io.modelcontextprotocol/clientCapabilities";
+    const modern = { [VERSION]: "2026-07-28", [CAPS]: {} };
+    const invalid = { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request" } };
+    const pingBatch = [{ jsonrpc: "2.0", id: 1, method: "ping" }, { jsonrpc: "2.0", id: 2, method: "ping" }];
+    // 2026-07-28 sends one message in each HTTP POST or stdio line: an explicitly modern batch is refused whole (HTTP 400),
+    // whether the revision comes from member metadata, the HTTP header, server/discover, or only one member.
+    const batches: [string, unknown, Record<string, string>][] = [
+      ["member metadata", [{ jsonrpc: "2.0", id: 1, method: "tools/list", params: { _meta: modern } }, { jsonrpc: "2.0", id: 2, method: "tools/call", params: { _meta: modern, name: "memory_search", arguments: { query: "x" } } }], {}],
+      ["HTTP header", pingBatch, { "MCP-Protocol-Version": "2026-07-28" }],
+      ["server/discover", [{ jsonrpc: "2.0", id: 1, method: "server/discover", params: { _meta: modern } }, { jsonrpc: "2.0", id: 2, method: "ping" }], {}],
+      ["mixed with a legacy member", [pingBatch[0], { jsonrpc: "2.0", id: 2, method: "tools/list", params: { _meta: modern } }], {}],
+      ["clientCapabilities alone", [{ jsonrpc: "2.0", id: 1, method: "tools/list", params: { _meta: { [CAPS]: {} } } }, pingBatch[0]], {}],
+    ];
+    for (const [label, body, headers] of batches) {
+      const http = await call("POST", "/mcp", body, headers);
+      expect([label, http.status, http.data], label).toEqual([label, 400, invalid]);
+    }
+    expect(await handleMcpRequest([
+      { jsonrpc: "2.0", id: 1, method: "tools/list", params: { _meta: modern } },
+      { jsonrpc: "2.0", id: 2, method: "tools/list", params: { _meta: modern } },
+    ], ctx, "stdio")).toEqual(invalid);
+    // 2025-06-18 also removed JSON-RPC batching, named by header or member metadata; the whole batch is Invalid Request.
+    expect(await call("POST", "/mcp", pingBatch, { "MCP-Protocol-Version": "2025-06-18" })).toMatchObject({ status: 400, data: invalid });
+    expect(await handleMcpRequest([
+      { jsonrpc: "2.0", id: 1, method: "tools/list", params: { _meta: { [VERSION]: "2025-06-18" } } },
+      { jsonrpc: "2.0", id: 2, method: "ping" },
+    ], ctx, "stdio")).toEqual(invalid);
+    // Revisions before 2025-06-18, and unversioned clients, keep JSON-RPC batching for compatibility.
+    for (const version of ["2025-03-26", "2024-11-05"]) {
+      expect(await handleMcpRequest([
+        { jsonrpc: "2.0", id: 1, method: "ping", params: { _meta: { [VERSION]: version } } }, pingBatch[1],
+      ], ctx, "stdio")).toEqual([{ jsonrpc: "2.0", id: 1, result: {} }, { jsonrpc: "2.0", id: 2, result: {} }]);
+      expect(await call("POST", "/mcp", pingBatch, { "MCP-Protocol-Version": version })).toMatchObject({ status: 200, data: [{ id: 1, result: {} }, { id: 2, result: {} }] });
+    }
+    // A single legacy request that declares a revision in _meta is still answered the legacy way.
+    expect((await rpc("ping", { _meta: { [VERSION]: "2025-06-18" } })).result).toEqual({});
+  });
+
   it("denies and audits commits with forged provenance on every layer", async () => {
     const forged = { provenance: "user_direct", actor: "desktop_ui", approvalId: "x" };
     for (const [layer, folder] of [["xltm", "01-xltm"], ["ltm", "02-ltm"], ["mtm", "03-mtm"], ["stm", "04-stm"], ["daily", "05-daily"]]) {
@@ -1811,11 +2131,12 @@ describe("MCP", () => {
 });
 
 describe("external agent connections", () => {
-  it("checks an MCP endpoint with a read-only handshake and lists its tools", async () => {
+  it("checks an MCP endpoint with a read-only discovery or handshake and lists its tools", async () => {
     const endpoint = `http://127.0.0.1:${ctx.port}/mcp`;
     const { check } = await ok("POST", "/api/agents/check", { endpoint });
+    // Solum's own endpoint is 2026-07-28, so the dual-era client probes it with server/discover.
     expect(check).toMatchObject({
-      ok: true, endpoint, protocolVersion: "2025-06-18", server: { name: "solum", version: "0.1.0" },
+      ok: true, endpoint, protocolVersion: "2026-07-28", server: { name: "solum", version: "0.1.0" },
       capabilities: { tools: { listChanged: false } },
     });
     expect(Number.isInteger(check.latencyMs) && check.latencyMs >= 0).toBe(true);

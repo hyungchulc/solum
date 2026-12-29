@@ -49,7 +49,7 @@ export function MeetingsView({ data, refresh, visible, defaultModel, opened, ope
       </div>}
     </form>
     {error && <p role="alert">{error}</p>}
-    {!meetings.length ? <EmptyState icon={<Users/>} title={t('No meetings yet')} description={t('A recorded meeting becomes a record in One DB, with its sound and its transcript.')}/>
+    {!meetings.length ? <EmptyState level={2} icon={<Users/>} title={t('No meetings yet')} description={t('A recorded meeting becomes a record in One DB, with its sound and its transcript.')}/>
       : <div className="grid gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
         <ul className="card !p-2 self-start" aria-label={t('Meetings')}>{meetings.map(meeting => <li key={meeting.id}>
           <button className="meeting-row" aria-current={meeting.id === chosen?.id || undefined} onClick={() => open(meeting.id)}>

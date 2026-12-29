@@ -1,0 +1,145 @@
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { beginRun } from "@solum/core";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+
+let workspaceDir: string;
+let ctx: SolumContext;
+let server: http.Server;
+
+beforeEach(async () => {
+  workspaceDir = await mkdtemp(path.join(os.tmpdir(), "solum-recovery-daemon-"));
+  ctx = await createSolumContext({ workspaceDir, port: 0 });
+  server = createSolumServer(ctx);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+});
+
+afterEach(async () => {
+  server.closeAllConnections();
+  await new Promise((resolve) => server.close(resolve));
+  ctx.db.close();
+  await rm(workspaceDir, { recursive: true, force: true });
+});
+
+async function call(method: string, route: string, body?: unknown, headers: Record<string, string> = { "X-Solum-Request": "1" }) {
+  const response = await fetch(`http://127.0.0.1:${ctx.port}${route}`, {
+    method, headers: { "Content-Type": "application/json", ...headers }, body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await response.text();
+  return { status: response.status, data: text ? JSON.parse(text) : undefined };
+}
+
+describe("crash recovery endpoints", () => {
+  it("reports safe mode and the crash log, lets the user turn safe mode on and off, and leaves jobs alone while it is on", async () => {
+    const initial = await call("GET", "/api/recovery");
+    expect(initial.status).toBe(200);
+    expect(initial.data.recovery).toEqual({ safeMode: { on: false }, running: false, uncleanShutdown: false, crashes: [], restartRequired: false });
+
+    const on = await call("PUT", "/api/recovery/safe-mode", { on: true });
+    expect(on.status).toBe(200);
+    expect(on.data.recovery.safeMode).toEqual({ on: true, source: "file", requestedAt: expect.any(String) });
+    expect(existsSync(path.join(workspaceDir, "recovery", "safe-mode.json"))).toBe(true);
+
+    // While safe mode is on, no scheduled job has a next time; the setting itself is unchanged.
+    const bootstrap = await call("GET", "/api/bootstrap");
+    expect(bootstrap.status).toBe(200);
+    expect(bootstrap.data.nextRuns).toEqual({});
+    expect(bootstrap.data.settings.scheduler.enabled).toBe(true);
+
+    const { audit } = (await call("GET", "/api/security")).data;
+    expect(audit.find((entry: { target: string }) => entry.target === "safe mode on")).toMatchObject({
+      allowed: true, action: "settings_change", target: "safe mode on", actor: "desktop_ui",
+    });
+
+    const off = await call("PUT", "/api/recovery/safe-mode", { on: false });
+    expect(off.status).toBe(200);
+    expect(off.data.recovery.safeMode).toEqual({ on: false });
+    expect(existsSync(path.join(workspaceDir, "recovery", "safe-mode.json"))).toBe(false);
+    expect((await call("GET", "/api/bootstrap")).data.nextRuns).not.toEqual({});
+
+    for (const body of [{}, { on: "yes" }, { on: 1 }]) {
+      expect((await call("PUT", "/api/recovery/safe-mode", body)).status).toBe(400);
+    }
+    expect((await call("GET", "/api/recovery")).data.recovery.safeMode).toEqual({ on: false });
+  });
+
+  it("shows a run that left its marker as an unclean stop, and empties the local crash log on request", async () => {
+    const gone = spawnSync(process.execPath, ["-e", "process.exit(0)"]).pid!;
+    beginRun(workspaceDir, { pid: gone, now: new Date("2026-01-01T00:00:00Z"), safeMode: false });
+    const shown = (await call("GET", "/api/recovery")).data.recovery;
+    expect(shown).toMatchObject({ running: false, uncleanShutdown: true });
+    expect(shown.crashes).toEqual([]);
+
+    // The next run records the stop; the status says so for the whole run, without any text the user wrote.
+    beginRun(workspaceDir, { pid: process.pid, now: new Date("2026-01-02T00:00:00Z"), safeMode: false });
+    const during = (await call("GET", "/api/recovery")).data.recovery;
+    expect(during).toMatchObject({ running: true, uncleanShutdown: true });
+    expect(during.crashes).toEqual([{ at: "2026-01-02T00:00:00.000Z", kind: "unclean_stop", pid: gone, startedAt: "2026-01-01T00:00:00.000Z", safeMode: false }]);
+    expect(JSON.stringify(during)).not.toContain(workspaceDir);
+
+    const cleared = await call("DELETE", "/api/recovery/crashes");
+    expect(cleared.status).toBe(200);
+    expect(cleared.data.recovery.crashes).toEqual([]);
+  });
+
+  it("gates a loaded plugin the moment safe mode is on and says a restart is still required", async () => {
+    const example = path.resolve(import.meta.dirname, "../../../examples/memory-plugin");
+    const added = await call("POST", "/api/memory/plugins", { dirPath: example });
+    expect(added.status).toBe(200);
+    const kind = added.data.kind as string;
+    expect((await call("POST", "/api/memory/switch", { kind })).status).toBe(200);
+    expect((await call("GET", "/api/recovery")).data.recovery.restartRequired).toBe(false);
+
+    const on = await call("PUT", "/api/recovery/safe-mode", { on: true });
+    expect(on.status).toBe(200);
+    expect(on.data.recovery.restartRequired).toBe(true);
+    // The plugin stays selected, but the hub answers through its stand-in and calls none of the plugin's code.
+    expect(ctx.memoryHub.activeKind).toBe(kind);
+    expect(await ctx.memoryHub.status()).toMatchObject({ kind, unavailableDir: example, fileCount: 0 });
+    const bootstrap = await call("GET", "/api/bootstrap");
+    expect(bootstrap.status).toBe(200);
+    expect(bootstrap.data.activeMemorySystem).toBe(kind);
+    expect(bootstrap.data.memoryStatuses.find((status: { kind: string }) => status.kind === kind)).toMatchObject({ unavailableDir: example });
+
+    const off = await call("PUT", "/api/recovery/safe-mode", { on: false });
+    expect(off.data.recovery.restartRequired).toBe(false);
+    expect(ctx.memoryHub.kinds).toContain(kind);
+    expect((await ctx.memoryHub.status()).unavailableDir).toBeUndefined();
+  });
+
+  it("asks for a restart even when a plugin's code began running and loading it then failed", async () => {
+    const folder = path.join(workspaceDir, "half-loaded-plugin");
+    await mkdir(folder, { recursive: true });
+    await writeFile(path.join(folder, "solum-memory.json"), JSON.stringify({ id: "half", name: "Half", main: "index.mjs" }));
+    await writeFile(path.join(folder, "index.mjs"), "export default () => { throw new Error('load failed after the code began'); };\n");
+    const added = await call("POST", "/api/memory/plugins", { dirPath: folder });
+    expect(added).toMatchObject({ status: 400, data: { error: expect.stringContaining("load failed after the code began") } });
+    expect(ctx.memoryHub.kinds).not.toContain("custom:half");
+    // Its code already ran in this process: while safe mode is on, a restart is still what stops it for good.
+    const on = await call("PUT", "/api/recovery/safe-mode", { on: true });
+    expect(on.status).toBe(200);
+    expect(on.data.recovery.restartRequired).toBe(true);
+    await call("PUT", "/api/recovery/safe-mode", { on: false });
+  });
+
+  it("keeps saying a restart is required after the plugin that ran in this process was removed", async () => {
+    const example = path.resolve(import.meta.dirname, "../../../examples/memory-plugin");
+    const added = await call("POST", "/api/memory/plugins", { dirPath: example });
+    expect(added.status).toBe(200);
+    const kind = added.data.kind as string;
+    // It is loaded (its code ran) but not the active memory, so it can be removed again.
+    await call("PUT", "/api/recovery/safe-mode", { on: true });
+    expect((await call("GET", "/api/recovery")).data.recovery.restartRequired).toBe(true);
+    const removed = await call("DELETE", `/api/memory/plugins/${encodeURIComponent(kind.slice("custom:".length))}`);
+    expect(removed.status).toBe(200);
+    // Its timers may still be running in this process: the history stays until a restart.
+    expect(ctx.memoryHub.kinds).not.toContain(kind);
+    expect((await call("GET", "/api/recovery")).data.recovery.restartRequired).toBe(true);
+    await call("PUT", "/api/recovery/safe-mode", { on: false });
+  });
+});

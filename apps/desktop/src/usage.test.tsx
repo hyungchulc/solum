@@ -6,7 +6,7 @@ import { api, type Bootstrap, type BudgetStatus, type ModelCall, type ModelUsage
 import App from './App'
 import { dailyPoints, UsageView } from './components/UsageView'
 import { HomeView } from './components/HomeView'
-import { BudgetGauge, UsageTrendAreaChart } from './components/charts/EvilCharts'
+import { BudgetGauge, ModelBreakdownBarChart, UsageTrendAreaChart } from './components/charts/EvilCharts'
 import { initializeI18n } from './i18n'
 import { initializeTheme } from './theme'
 
@@ -74,7 +74,7 @@ describe('Usage dashboard',()=>{
     for(const name of ['Daily usage over time','Usage by model']) expect(screen.getByRole('group',{name}).querySelector('svg')).toBeTruthy()
     const feed=screen.getByRole('region',{name:'Recent requests'})
     for(const text of ['Coding','Your choice for coding.','Answered','Limit reached','Codex says that its limit is used up.']) expect(within(feed).getByText(text)).toBeTruthy()
-    fireEvent.click(screen.getByRole('button',{name:'Open model routing settings'}));expect(openModelSettings).toHaveBeenCalledOnce()
+    fireEvent.click(screen.getByRole('button',{name:/Open model routing settings/}));expect(openModelSettings).toHaveBeenCalledOnce()
     fireEvent.click(screen.getByRole('radio',{name:'Requests'}));expect(screen.getByRole('radio',{name:'Requests'}).getAttribute('aria-checked')).toBe('true')
     expect(warn).not.toHaveBeenCalled();expect(error).not.toHaveBeenCalled()
   })
@@ -125,28 +125,74 @@ describe('Usage dashboard',()=>{
     expect(ring.getAttribute('stroke')).toBe('var(--status-destructive)');expect(ring.getAttribute('stroke-dasharray')).toBe('100 100')
     expect(document.querySelector('stop')?.getAttribute('stop-color')).toBe('var(--accent)')
   })
+
+  it('offers the usage charts as tables for keyboard and screen-reader users, and hides the drawing from them',()=>{
+    render(<>
+      <UsageTrendAreaChart data={[{date:'2026-12-28',tokens:1200,requests:3},{date:'2026-12-29',tokens:0,requests:1}]} metric="tokens"/>
+      <ModelBreakdownBarChart totals={[{...total('claude',{inputTokens:1000,outputTokens:500}),name:'Claude'}]}/>
+    </>)
+    const summaries=screen.getAllByText('View as table')
+    expect(summaries).toHaveLength(2)
+    expect(summaries.every(summary=>summary.tagName==='SUMMARY'&&summary.closest('details')?.classList.contains('chart-table'))).toBe(true)
+    const rows=(table:HTMLTableElement)=>[...table.querySelectorAll('tr')].map(row=>[...row.querySelectorAll('th,td')].map(cell=>cell.textContent))
+    const daily=summaries[0]!.closest('details')!.querySelector('table')!
+    expect(rows(daily).slice(0,1)).toEqual([['Date','Tokens']])
+    expect(rows(daily).slice(1)).toEqual([[expect.stringContaining('2026'),'1,200'],[expect.stringContaining('2026'),'0']])
+    const byModel=summaries[1]!.closest('details')!.querySelector('table')!
+    expect(rows(byModel)).toEqual([['Model','Input tokens','Output tokens'],['Claude','1,000','500']])
+    // The chart drawing is decorative once read out; the text alternative and summary carry it to assistive tech.
+    for(const summary of summaries){
+      const group=summary.closest('.evil-chart')!
+      expect(group.getAttribute('role')).toBe('group')
+      const drawing=group.querySelector('[aria-hidden="true"]')!
+      expect(drawing).toBeTruthy()
+      expect(drawing.contains(group.querySelector('table')!)).toBe(false)
+      // The Recharts accessibility layer is off for these charts: nothing focusable or application-like stays in the hidden drawing.
+      expect(drawing.querySelector('[tabindex]:not([tabindex="-1"])')).toBeNull()
+      expect(drawing.querySelector('[role="application"]')).toBeNull()
+    }
+  })
 })
 
 describe('compact usage and chat routing',()=>{
   it('shows the budget, opens Usage, and from there the model settings',async()=>{
     render(<App/>);await screen.findByRole('heading',{name:'Home'})
-    const indicator=screen.getByRole('button',{name:'Open usage dashboard'})
+    const indicator=screen.getByRole('button',{name:/Open usage dashboard/})
     expect(indicator.className).toContain('status-warning');expect(indicator.textContent).toContain('80%');expect(indicator.textContent).toContain('Incomplete')
     fireEvent.click(indicator);await screen.findByText('Reported spend')
     expect(screen.getByRole('main',{name:'Usage'})).toBeTruthy()
-    fireEvent.click(screen.getByRole('button',{name:'Open model routing settings'}))
+    fireEvent.click(screen.getByRole('button',{name:/Open model routing settings/}))
     expect(screen.getByRole('tab',{name:'Models'}).getAttribute('aria-selected')).toBe('true')
+  })
+
+  it('scales the SVG chart labels and the budget gauge with the text size setting',async()=>{
+    act(()=>initializeTheme().setTextSize('larger'))
+    try{
+      render(<UsageView data={fixture()} refresh={vi.fn(async()=>{})} openModelSettings={vi.fn()}/>)
+      await screen.findAllByText('View as table')
+      const ticks=await waitFor(()=>{
+        const found=[...document.querySelectorAll('.evil-chart svg text')] as SVGTextElement[]
+        expect(found.length).toBeGreaterThan(0)
+        return found
+      })
+      for(const tick of ticks) expect(Number(tick.getAttribute('font-size'))).toBeGreaterThanOrEqual(10.5*1.3-0.01)
+      const {container}=render(<BudgetGauge percent={80} label="Budget used"/>)
+      expect(container.querySelector('.quota-radial text')!.getAttribute('font-size')).toBe(String(11*1.3))
+      act(()=>initializeTheme().setTextSize('default'))
+      const {container:atDefault}=render(<BudgetGauge percent={80} label="Budget used"/>)
+      expect(atDefault.querySelector('.quota-radial text')!.getAttribute('font-size')).toBe('11')
+    } finally { act(()=>initializeTheme().setTextSize('default')) }
   })
 
   it('shows the amount without a budget, and nothing when switched off',async()=>{
     const data=fixture();data.budget={...budget,limitUsd:0,spentUsd:1.5,warning:false}
     vi.mocked(api.bootstrap).mockResolvedValue(data)
     const {unmount}=render(<App/>);await screen.findByRole('heading',{name:'Home'})
-    const indicator=screen.getByRole('button',{name:'Open usage dashboard'})
+    const indicator=screen.getByRole('button',{name:/Open usage dashboard/})
     expect(indicator.textContent).toContain('$1.50');expect(within(indicator).queryByRole('progressbar')).toBeNull()
     unmount();data.settings.usage.showCompactIndicator=false
     render(<App/>);await screen.findByRole('heading',{name:'Home'})
-    expect(screen.queryByRole('button',{name:'Open usage dashboard'})).toBeNull()
+    expect(screen.queryByRole('button',{name:/Open usage dashboard/})).toBeNull()
     expect(within(screen.getByRole('navigation')).getByRole('button',{name:'Usage'})).toBeTruthy()
   })
 
