@@ -2,7 +2,7 @@
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { startChannels, startChatQueue, startSync, startScheduler } from "@solum/core";
+import { startCalendars, startChannels, startChatQueue, startSync, startScheduler } from "@solum/core";
 import { createSolumContext, createSolumServer, isTrustedLocalHttpRequest, type SolumContext } from "./app.js";
 import { acquireDaemonWorkspace } from "./daemonOwnership.js";
 import { allowManagedHttp, announceManagedReady, readManagedLaunch, type ManagedLaunch } from "./managedLaunch.js";
@@ -28,6 +28,7 @@ let release: (() => void) | undefined;
 let stopScheduler = async () => {};
 let stopChannels = async () => {};
 let stopChatQueue = async () => {};
+let stopCalendars = async () => {};
 let stopSync = async () => {};
 let stopping = false;
 let ready = false;
@@ -57,7 +58,7 @@ function shutdown() {
   ctx?.appPlugins.close();
   // Stop accepting/writing new work. Keep the lease until existing work is
   // drained and the database is closed; a crash releases it automatically.
-  const stopped = Promise.all([stopScheduler(), stopChannels(), stopChatQueue(), stopSync(), ctx?.repriseImport.close(), ctx?.dataExport.close(), ctx?.mcpServers.close(), ctx?.modelDownloads.close(), ctx?.inboxServer.close(), ctx?.deviceServer.close()]);
+  const stopped = Promise.all([stopScheduler(), stopChannels(), stopChatQueue(), stopSync(), stopCalendars(), ctx?.repriseImport.close(), ctx?.dataExport.close(), ctx?.mcpServers.close(), ctx?.modelDownloads.close(), ctx?.inboxServer.close(), ctx?.deviceServer.close()]);
   const deadline = setTimeout(() => exitDaemon(1), 3000);
   deadline.unref();
   server.close(async () => {
@@ -107,6 +108,7 @@ try {
       });
       stopChannels = startChannels(ctx.channels);
       stopChatQueue = startChatQueue(ctx.chatQueue);
+      stopCalendars = startCalendars(ctx.calendars);
       stopSync = startSync(ctx.sync);
       // Only when the user has opened it.
       void ctx.inboxServer.start();

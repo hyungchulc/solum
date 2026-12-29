@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
+import { setTimeout as pause } from "node:timers/promises";
 import { textOf, told, withText, type SolumText } from "../texts.js";
 import { bearerChallenge, type McpChallenge } from "./mcpOauth.js";
 import { McpError } from "./mcpReach.js";
@@ -23,7 +24,10 @@ const MAX_LABEL = 200;
 const MAX_URI = 4096;
 const MAX_PROMPT_ARGUMENTS = 50;
 const MAX_ERROR_BYTES = 64_000;
-/** How long a stdio program has to answer `server/discover` before it is taken for a legacy server that does not know it. */
+/**
+ * How long a stdio program has to answer `server/discover` before it gets an `initialize` too, because a legacy one may say nothing to
+ * a method that it does not know. A modern one that starts slowly, like with npx, still counts when its answer comes later.
+ */
 const PROBE_MS = 3_000;
 const VERSION_KEY = "io.modelcontextprotocol/protocolVersion";
 const CAPABILITIES_KEY = "io.modelcontextprotocol/clientCapabilities";
@@ -35,6 +39,8 @@ const INVALID_MESSAGE = "The server sent an invalid JSON-RPC message.";
 const INVALID_INITIALIZE = "The server sent an invalid initialize result.";
 const INVALID_TOOLS = "The server sent an invalid tools/list result.";
 const IN_HEADER = "The server wants a part of this input in a header too, and that part has a saved secret in it. So Solum did not send it.";
+const NO_ANSWER = "The server sent no answer to the MCP request.";
+const CANNOT_GIVE = "The server needs something that Solum cannot give.";
 const INVALID_DISCOVER = "The server sent an invalid server/discover result.";
 const INVALID_RESOURCES = "The server sent an invalid resources/list result.";
 const INVALID_RESOURCE_READ = "The server sent an invalid resources/read result.";
@@ -140,6 +146,8 @@ export interface McpSession {
   toolsTruncated: boolean;
   /** Tools that are left out, because the server has put a secret of the user into what cannot be changed: their name or input. */
   toolsWithheld: number;
+  /** Tools that are left out, because what they want in a header breaks the rules of 2026-07-28, so no call could be right. */
+  toolsUnusable: number;
   /**
    * Whether the server did what the tool does is not known when this fails, except with an McpError: then it did not. `check` is called
    * right before every try, because a new token can be needed first. What it throws ends the call.
@@ -155,8 +163,14 @@ export interface McpSession {
   listPrompts(signal?: AbortSignal): Promise<McpPrompt[]>;
   /** Gets one prompt with its arguments, bounded. Throws when the server does not offer prompts. */
   getPrompt(name: string, args?: Record<string, string>, signal?: AbortSignal): Promise<McpPromptResult>;
+  /** How many resources and prompts it has, for the check of a server. Nothing for what it does not offer or does not list. */
+  count(signal?: AbortSignal): Promise<McpOffers>;
   close(): void;
 }
+
+/** `more` when it has more than Solum reads. */
+export interface McpCount { count: number; more?: true }
+export interface McpOffers { resources?: McpCount; prompts?: McpCount }
 
 /** A shorter one is in many texts by chance, so it could not be taken out of what a server says. */
 export const SHORTEST_SECRET = 6;
@@ -274,7 +288,13 @@ export class McpRpcError extends Error {
 }
 
 /** A refusal by HTTP status alone: no JSON-RPC error that this client can read. */
-class HttpStatusError extends Error {}
+class HttpStatusError extends Error {
+  constructor(message: string, readonly status: number) { super(message); }
+}
+/** It answered, but with nothing that is an answer. */
+class NoAnswer extends Error {}
+/** The program is not there any more, and Solum did not stop it. */
+class ProgramEnded extends Error {}
 
 function rpcFailure(message: JsonObject): McpRpcError {
   const detail = asObject(message.error)!;
@@ -286,12 +306,12 @@ function rpcFailure(message: JsonObject): McpRpcError {
 
 /** Validates the JSON-RPC envelope and returns `result`, or throws the server's error message. */
 function resultOf(message: JsonObject): unknown {
-  if (message.jsonrpc !== "2.0" || (typeof message.id !== "string" && typeof message.id !== "number")) throw told(Error, INVALID_MESSAGE);
+  if (message.jsonrpc !== "2.0" || (typeof message.id !== "string" && typeof message.id !== "number")) throw told(NoAnswer, INVALID_MESSAGE);
   const hasResult = Object.hasOwn(message, "result");
   const hasError = Object.hasOwn(message, "error");
-  if (hasResult === hasError) throw told(Error, INVALID_MESSAGE);
+  if (hasResult === hasError) throw told(NoAnswer, INVALID_MESSAGE);
   if (hasError) {
-    if (!asObject(message.error)) throw told(Error, INVALID_MESSAGE);
+    if (!asObject(message.error)) throw told(NoAnswer, INVALID_MESSAGE);
     throw rpcFailure(message);
   }
   return message.result;
@@ -325,7 +345,7 @@ function completeResult(value: unknown, invalid: SolumText["key"]): JsonObject {
   if (!result) throw told(Error, invalid);
   const type = result.resultType === undefined ? "complete" : typeof result.resultType === "string" ? result.resultType : "";
   if (type !== "complete") throw type === "input_required"
-    ? told(Error, "The server needs something that Solum cannot give.")
+    ? told(Error, CANNOT_GIVE)
     : told(Error, invalid);
   return result;
 }
@@ -497,7 +517,7 @@ function overHttp({ url, headers = {}, auth }: Extract<McpPlace, { url: URL }>, 
       // A modern 4xx carries a JSON-RPC error (for example -32022 Unsupported protocol version); a legacy refusal has none.
       const failure = await failed();
       if (failure) throw rpcFailure(failure);
-      throw told(HttpStatusError, "The server answered with HTTP {status}.", { status });
+      throw told(HttpStatusError, "The server answered with HTTP {status}.", { status }, status);
     }
     if (!modern) sessionId ??= res.headers.get("mcp-session-id") ?? undefined;
     // A notification or any response without an id needs no answer.
@@ -509,14 +529,14 @@ function overHttp({ url, headers = {}, auth }: Extract<McpPlace, { url: URL }>, 
     const type = res.headers.get("content-type") ?? "";
     if (type.includes("text/event-stream")) {
       const reader = res.body?.getReader();
-      if (!reader) throw told(Error, "The server sent an empty answer.");
+      if (!reader) throw told(NoAnswer, "The server sent an empty answer.");
       const decoder = new TextDecoder();
       let buffer = "";
       let size = 0;
       try {
         for (;;) {
           const { done, value } = await reader.read();
-          if (done) throw told(Error, "The server sent no answer to the MCP request.");
+          if (done) throw told(NoAnswer, NO_ANSWER);
           size += value.byteLength;
           if (size > MAX_RESPONSE_BYTES) throw told(Error, "The server's answer is too large.");
           buffer += decoder.decode(value, { stream: true });
@@ -537,10 +557,10 @@ function overHttp({ url, headers = {}, auth }: Extract<McpPlace, { url: URL }>, 
     try {
       parsed = text.trim() ? JSON.parse(text) : null;
     } catch {
-      throw told(Error, "The server did not answer with JSON-RPC.");
+      throw told(NoAnswer, "The server did not answer with JSON-RPC.");
     }
     const answer = findAnswer(Array.isArray(parsed) ? parsed : [parsed], wantId);
-    if (!answer) throw told(Error, "The server sent no answer to the MCP request.");
+    if (!answer) throw told(NoAnswer, NO_ANSWER);
     return resultOf(answer);
   }
 
@@ -577,7 +597,7 @@ function overStdio([command = "", ...args]: string[], env: Record<string, string
   // A group of its own, because programs like npx start the server as another one.
   const child = spawn(command, args, { cwd: homedir(), env: { ...passed, ...env }, stdio: "pipe", windowsHide: true, detached: group });
   const waiting = new Map<unknown, { resolve(value: JsonObject): void; reject(error: Error): void }>();
-  let ended: Error | undefined, gone = false, buffer = "", complaint = "";
+  let ended: Error | undefined, gone = false, modern = false, buffer = "", complaint = "";
   const kill = (signal: NodeJS.Signals) => {
     // Its number may belong to another program by then.
     if (gone) return;
@@ -605,8 +625,8 @@ function overStdio([command = "", ...args]: string[], env: Record<string, string
     try { message = asObject(JSON.parse(line)); } catch { return; }
     if (!message) return;
     if (typeof message.method === "string") {
-      // Solum offers nothing to a server but to say that it is there.
-      if (message.id !== undefined) write({ jsonrpc: "2.0", id: message.id, ...(message.method === "ping" ? { result: {} } : { error: { code: -32601, message: "Method not found" } }) });
+      // Solum offers nothing to a server but to say that it is there. A modern one may not ask, and gets no answer.
+      if (message.id !== undefined && !modern) write({ jsonrpc: "2.0", id: message.id, ...(message.method === "ping" ? { result: {} } : { error: { code: -32601, message: "Method not found" } }) });
       return;
     }
     const asked = waiting.get(message.id);
@@ -630,13 +650,13 @@ function overStdio([command = "", ...args]: string[], env: Record<string, string
   child.on("close", (code) => {
     // Before it is cut, so that no part of a secret is left.
     const said = hide(complaint).slice(-COMPLAINT).trim();
-    end(said ? new Error(said) : told(Error, "The program has ended with exit code {code}.", { code: String(code) }));
+    end(said ? new ProgramEnded(said) : told(ProgramEnded, "The program has ended with exit code {code}.", { code: String(code) }));
     kill("SIGKILL");
     gone = true;
     running.delete(killNow);
   });
   return {
-    agreed: () => {}, close,
+    agreed: (version) => { modern = version === MCP_CLIENT_MODERN_VERSION; }, close,
     send: async (message, signal, check) => {
       if (ended) throw ended;
       signal.throwIfAborted();
@@ -645,7 +665,8 @@ function overStdio([command = "", ...args]: string[], env: Record<string, string
       const answer = await new Promise<JsonObject>((resolve, reject) => {
         const stop = () => {
           waiting.delete(message.id);
-          write({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: message.id } });
+          // The older protocol forbids it for this one.
+          if (message.method !== "initialize") write({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: message.id } });
           reject(signal.reason as Error);
         };
         signal.addEventListener("abort", stop, { once: true });
@@ -683,41 +704,31 @@ function toResult(value: unknown): McpResult {
   return { text: text.length > MAX_RESULT ? text.slice(0, MAX_RESULT) + "\n[…]" : text, failed: result.isError === true };
 }
 
-/**
- * A dual-era client: probe with the 2026-07-28 `server/discover` first. A successful DiscoverResult keeps the modern
- * revision; a recognized modern JSON-RPC error (-32020 to -32022) means a modern server that needs another revision,
- * so it is never answered with an `initialize` it does not have. Any other error on stdio, and an HTTP status without
- * a modern JSON-RPC error on HTTP, means a legacy server and the initialize handshake is used instead. It comes back
- * as `undefined` for a legacy server. A 401 or 403 is about who asks and says nothing about the revision, so it is thrown
- * as it is: an `initialize` after it would hide what the server wants.
- */
-async function probeModern(
-  transport: Transport, kind: "http" | "stdio",
-  request: (method: string, params: JsonObject, during: AbortSignal) => Promise<unknown>, signal: AbortSignal,
-): Promise<{ protocolVersion: string; server: { name: string; version: string }; capabilities: JsonObject } | undefined> {
-  // Naming the modern revision makes the HTTP transport send its headers: MCP-Protocol-Version and Mcp-Method.
-  transport.agreed(MCP_CLIENT_MODERN_VERSION);
-  const timeout = kind === "stdio" ? AbortSignal.timeout(PROBE_MS) : undefined;
-  const during = timeout ? AbortSignal.any([signal, timeout]) : signal;
-  try {
-    return validDiscover(await request("server/discover", { _meta: MODERN_META }, during));
-  } catch (error) {
-    if (signal.aborted) throw error;
-    if (error instanceof McpRpcError) {
-      if (!MODERN_ERRORS.has(error.code)) return undefined; // a legacy server's answer, such as -32601 Method not found
-      if (error.code === -32022) throw told(Error, "The server does not support protocol version {version}.", { version: MCP_CLIENT_MODERN_VERSION });
-      throw error;
-    }
-    if (error instanceof HttpStatusError) return undefined; // another status than 401 and 403, without a JSON-RPC error: a legacy server
-    if (timeout?.aborted) return undefined; // stdio: a legacy program that does not answer a method it does not know
-    throw error;
-  }
+type Hello = { protocolVersion: string; server: { name: string; version: string }; capabilities: JsonObject };
+
+/** The errors that only 2026-07-28 has, in words that say what to do. */
+function plainly(error: unknown): unknown {
+  if (!(error instanceof McpRpcError)) return error;
+  if (error.code === -32022) return told(Error, "The server does not support protocol version {version}.", { version: MCP_CLIENT_MODERN_VERSION });
+  // Solum offers no server that it asks a model or the user something.
+  return error.code === -32021 ? told(Error, CANNOT_GIVE) : error;
 }
 
-/** The modern or legacy handshake, and the list of tools. Calls no tool and sends nothing about the workspace. Close it in the end. */
-export async function openMcp(place: McpPlace, signal: AbortSignal, fetchImpl?: typeof fetch): Promise<McpSession> {
+/** Whether a server that got a request which it does not know could have ended like this. Not when it is busy or cannot be reached. */
+const saysNo = (error: unknown) => error instanceof McpRpcError || error instanceof NoAnswer || error instanceof ProgramEnded
+  || (error instanceof HttpStatusError && error.status < 500 && error.status !== 408 && error.status !== 429);
+
+/**
+ * The modern or legacy handshake, and the list of tools. Calls no tool and sends nothing about the workspace. Close it in the end.
+ *
+ * Which of the two a server speaks belongs to the server. `known` is the version that it spoke the last time: a legacy server then gets
+ * no question that it does not know, and a modern one is never asked in the old way. Without `known`, and when a legacy server
+ * refuses its handshake, `server/discover` finds out.
+ */
+export async function openMcp(place: McpPlace, signal: AbortSignal, fetchImpl?: typeof fetch, known?: string): Promise<McpSession> {
   const hide = hiding(place), kind = "url" in place ? "http" : "stdio";
-  const transport = "url" in place ? overHttp(place, fetchImpl) : overStdio(place.command, place.env, hide);
+  const connect = () => ("url" in place ? overHttp(place, fetchImpl) : overStdio(place.command, place.env, hide));
+  let transport = connect();
   let lastId = 0;
   const send = async (message: JsonObject, during: AbortSignal, check?: () => void, extra?: Record<string, string>) => {
     try {
@@ -736,27 +747,90 @@ export async function openMcp(place: McpPlace, signal: AbortSignal, fetchImpl?: 
   /** As the server wrote it. */
   const raw = (method: string, params: JsonObject, during: AbortSignal, check?: () => void, extra?: Record<string, string>) => send({ jsonrpc: "2.0", id: ++lastId, method, params }, during, check, extra);
   const request = async (method: string, params: JsonObject, during: AbortSignal, check?: () => void, extra?: Record<string, string>) => hide(await raw(method, params, during, check, extra));
-  try {
-    const discovered = await probeModern(transport, kind, request, signal);
-    const modern = discovered !== undefined;
-    let protocolVersion: string, server: { name: string; version: string }, capabilities: JsonObject;
-    if (discovered) ({ protocolVersion, server, capabilities } = discovered);
-    else {
-      // A legacy server: no probe headers from here on, then the initialize handshake as before.
-      transport.agreed("");
-      ({ protocolVersion, server, capabilities } = validInitialize(await request("initialize", {
-        protocolVersion: MCP_CLIENT_PROTOCOL_VERSIONS[0], capabilities: {}, clientInfo: { name: "solum", version: MCP_CLIENT_VERSION },
-      }, signal)));
-      transport.agreed(protocolVersion);
-      // The lifecycle requires this notification. A refusal (HTTP error) ends it here.
-      await send({ jsonrpc: "2.0", method: "notifications/initialized" }, signal);
+  const initialize = async (during: AbortSignal): Promise<Hello> => {
+    // No headers of the modern revision from here on.
+    transport.agreed("");
+    const hello = validInitialize(await request("initialize", {
+      protocolVersion: MCP_CLIENT_PROTOCOL_VERSIONS[0], capabilities: {}, clientInfo: { name: "solum", version: MCP_CLIENT_VERSION },
+    }, during));
+    transport.agreed(hello.protocolVersion);
+    // The lifecycle requires this notification. A refusal (HTTP error) ends it here.
+    await send({ jsonrpc: "2.0", method: "notifications/initialized" }, during);
+    return hello;
+  };
+  /**
+   * Nothing for a legacy server: it answers with something that is no modern answer. An error that only 2026-07-28 has is one of a modern
+   * server, so no `initialize` follows it. A 401 or 403 is about who asks and says nothing about the revision, so it is thrown as it is.
+   */
+  const discover = async (during: AbortSignal): Promise<Hello | undefined> => {
+    // For the headers. A program has none, and a legacy one may still ask whether Solum is there.
+    if (kind === "http") transport.agreed(MCP_CLIENT_MODERN_VERSION);
+    try {
+      return validDiscover(await request("server/discover", { _meta: MODERN_META }, during));
+    } catch (error) {
+      if (during.aborted || error instanceof ProgramEnded) throw error;
+      if (error instanceof McpRpcError && MODERN_ERRORS.has(error.code)) throw plainly(error);
+      if (known === MCP_CLIENT_MODERN_VERSION) throw saysNo(error) ? told(Error, "The server spoke MCP {version} before and does not any more. Look at it again under Connections.", { version: known }) : error;
+      if (error instanceof McpRpcError || error instanceof HttpStatusError || error instanceof NoAnswer) return undefined;
+      throw error;
     }
+  };
+  /** Finds out what a program speaks that may also say nothing at all to a question that it does not know. */
+  const greet = async (): Promise<Hello> => {
+    const over = new AbortController(), during = AbortSignal.any([signal, over.signal]), asked = discover(during);
+    try {
+      const soon = await Promise.race([asked.then((found) => ({ found })), pause(PROBE_MS, undefined, { ref: false })]);
+      if (soon) return soon.found ?? await initialize(during);
+      // It reads one after the other, so a modern one answers the first question first, and then refuses the second.
+      const handshake = initialize(during);
+      return await Promise.race([
+        asked.then((found) => found ?? handshake),
+        handshake.catch(async (error: unknown) => {
+          const found = await Promise.race([asked, pause(PROBE_MS, undefined, { ref: false })]);
+          if (found) return found;
+          throw error;
+        }),
+      ]);
+    } finally {
+      over.abort();
+    }
+  };
+  const hello = async (): Promise<Hello> => {
+    const modern = known === MCP_CLIENT_MODERN_VERSION;
+    let refused: unknown;
+    if (known !== undefined && !modern) {
+      try { return await initialize(signal); } catch (error) {
+        if (signal.aborted || !saysNo(error)) throw error;
+        refused = error;
+        if (error instanceof ProgramEnded) transport = connect();
+      }
+      const found = await discover(kind === "stdio" ? AbortSignal.any([signal, AbortSignal.timeout(PROBE_MS)]) : signal).catch(() => undefined);
+      signal.throwIfAborted();
+      if (found) return found;
+      throw refused;
+    }
+    if (modern || kind === "http") {
+      const found = await discover(signal);
+      return found ?? await initialize(signal);
+    }
+    try { return await greet(); } catch (error) {
+      // Some legacy programs stop at a first message that is not `initialize`. So it gets that one alone, once.
+      if (signal.aborted || !(error instanceof ProgramEnded)) throw error;
+      transport = connect();
+      return await initialize(signal);
+    }
+  };
+  try {
+    const { protocolVersion, server, capabilities } = await hello().catch((error: unknown) => {
+      throw error instanceof McpRpcError && error.code === -32601 ? told(Error, "The server knows neither way to begin that Solum speaks: MCP {version} or the older handshake.", { version: MCP_CLIENT_MODERN_VERSION }) : error;
+    }), modern = protocolVersion === MCP_CLIENT_MODERN_VERSION;
+    transport.agreed(protocolVersion);
 
     const tools: McpTool[] = [];
     const paramHeaders = new Map<string, ParamHeader[]>();
-    let toolsTruncated = false, toolsWithheld = 0, cursor: string | undefined;
+    let toolsTruncated = false, toolsWithheld = 0, toolsUnusable = 0, cursor: string | undefined;
     for (let page = 1; capabilities.tools; page++) {
-      const answer = await raw("tools/list", modern ? { ...(cursor ? { cursor } : {}), _meta: MODERN_META } : cursor ? { cursor } : {}, signal);
+      const answer = await raw("tools/list", { ...(cursor !== undefined && { cursor }), ...(modern && { _meta: MODERN_META }) }, signal);
       const list = modern ? completeResult(answer, INVALID_TOOLS) : asObject(answer);
       if (!list || !Array.isArray(list.tools)) throw told(Error, INVALID_TOOLS);
       const more = (list.tools as unknown[]).slice(0, MAX_TOOLS - tools.length);
@@ -767,12 +841,13 @@ export async function openMcp(place: McpPlace, signal: AbortSignal, fetchImpl?: 
         // 2026-07-28 over Streamable HTTP: a tool whose x-mcp-header annotations break the rules is left out of tools/list
         // (stdio may ignore the annotations, as it has no headers).
         const headers = modern && kind === "http" ? paramHeadersOf(own.inputSchema) : [];
-        if (headers === undefined) continue;
+        if (headers === undefined) { toolsUnusable++; continue; }
         tools.push(shown);
         if (headers.length) paramHeaders.set(shown.name, headers);
       }
       const next = list.nextCursor ?? undefined;
-      if (next !== undefined && (typeof next !== "string" || !next)) throw told(Error, INVALID_TOOLS);
+      // Opaque: also an empty one leads to another page.
+      if (next !== undefined && typeof next !== "string") throw told(Error, INVALID_TOOLS);
       toolsTruncated = more.length < list.tools.length || (next !== undefined && page === MAX_TOOL_PAGES);
       if (toolsTruncated || next === undefined) break;
       cursor = next;
@@ -785,7 +860,7 @@ export async function openMcp(place: McpPlace, signal: AbortSignal, fetchImpl?: 
     };
     /** One result of a resources or prompts method: a complete modern result, or a legacy object. Raw: secrets are hidden field by field below. */
     const rawResult = async (method: string, params: JsonObject, during: AbortSignal, invalid: SolumText["key"]): Promise<JsonObject> => {
-      const answer = await raw(method, modern ? { ...params, _meta: MODERN_META } : params, during);
+      const answer = await raw(method, modern ? { ...params, _meta: MODERN_META } : params, during).catch((error: unknown) => { throw plainly(error); });
       const result = modern ? completeResult(answer, invalid) : asObject(answer);
       if (!result) throw told(Error, invalid);
       return result;
@@ -806,26 +881,27 @@ export async function openMcp(place: McpPlace, signal: AbortSignal, fetchImpl?: 
      * renamed, so there is never a fallback to raw text — and an item whose identity hiding would change (a resource uri, a
      * template or prompt name, a prompt argument name) is left out instead of being offered altered or unredacted.
      */
-    const listOf = async <T,>(method: string, field: string, read: (item: JsonObject, invalid: SolumText["key"]) => T | undefined, invalid: SolumText["key"], during: AbortSignal): Promise<T[]> => {
+    const listOf = async <T,>(method: string, field: string, read: (item: JsonObject, invalid: SolumText["key"]) => T | undefined, invalid: SolumText["key"], during: AbortSignal): Promise<{ items: T[]; more: boolean }> => {
       const items: T[] = [];
-      let cursor: string | undefined;
+      let cursor: string | undefined, more = false;
       for (let page = 1; page <= MAX_LIST_PAGES && items.length < MAX_LIST; page++) {
-        const result = await rawResult(method, cursor ? { cursor } : {}, during, invalid);
+        const result = await rawResult(method, cursor === undefined ? {} : { cursor }, during, invalid);
         const list = result[field];
         if (!Array.isArray(list)) throw told(Error, invalid);
         for (const entry of list) {
-          if (items.length >= MAX_LIST) break;
+          if (items.length >= MAX_LIST) return { items, more: true };
           const item = asObject(entry);
           if (!item) throw told(Error, invalid);
           const value = read(item, invalid);
           if (value !== undefined) items.push(value);
         }
-        const next = result.nextCursor;
-        if (next !== undefined && (typeof next !== "string" || !next)) throw told(Error, invalid);
+        const next = result.nextCursor ?? undefined;
+        if (next !== undefined && typeof next !== "string") throw told(Error, invalid);
+        more = next !== undefined;
         if (next === undefined) break;
         cursor = next;
       }
-      return items;
+      return { items, more };
     };
     const resourceOf = (item: JsonObject, invalid: SolumText["key"]): McpResource | undefined => {
       if (typeof item.uri !== "string" || !item.uri.trim() || item.uri.length > MAX_URI) throw told(Error, invalid);
@@ -882,6 +958,7 @@ export async function openMcp(place: McpPlace, signal: AbortSignal, fetchImpl?: 
     const readResource = async (uri: string, during = signal): Promise<McpResourceContent[]> => {
       if (!capabilities.resources) throw told(Error, "The server does not offer resources.");
       if (typeof uri !== "string" || !uri.trim() || uri.length > MAX_URI) throw new TypeError("Give the URI of a resource.");
+      if (modern && kind === "http" && !unchanged(uri)) throw told(McpError, IN_HEADER);
       const result = await rawResult("resources/read", { uri }, during, INVALID_RESOURCE_READ);
       const contents = result.contents;
       if (!Array.isArray(contents) || !contents.length || contents.length > MAX_LIST) throw told(Error, INVALID_RESOURCE_READ);
@@ -937,16 +1014,31 @@ export async function openMcp(place: McpPlace, signal: AbortSignal, fetchImpl?: 
       }
       return { ...(description && { description }), messages: out };
     };
+    const call: McpSession["call"] = async (name, input, during = signal, check) => {
+      if (!modern) return toResult(await request("tools/call", { name, arguments: input }, during, check));
+      const headers = kind === "http" ? mirrored(name, input) : undefined;
+      try {
+        return toResult(completeResult(await request("tools/call", { name, arguments: input, _meta: MODERN_META }, during, check, headers), INVALID_MESSAGE));
+      } catch (error) {
+        // It wants other headers than its own list says. Another list is another tool, which the user has not allowed, so there is no second try.
+        throw error instanceof McpRpcError && error.code === -32020 ? told(Error, "The server did not take the call, because it wants something else for this tool by now. Look at it again under Connections.") : plainly(error);
+      }
+    };
+    const resources = (during: AbortSignal) => listOf("resources/list", "resources", resourceOf, INVALID_RESOURCES, during);
+    const prompts = (during: AbortSignal) => listOf("prompts/list", "prompts", promptOf, INVALID_PROMPTS, during);
     return {
-      protocolVersion, server, capabilities, tools, toolsTruncated, toolsWithheld,
-      call: async (name, input, during = signal, check) => toResult(modern
-        ? completeResult(await request("tools/call", { name, arguments: input, _meta: MODERN_META }, during, check, kind === "http" ? mirrored(name, input) : undefined), INVALID_MESSAGE)
-        : await request("tools/call", { name, arguments: input }, during, check)),
-      listResources: (during = signal) => capabilities.resources ? listOf("resources/list", "resources", resourceOf, INVALID_RESOURCES, during) : Promise.resolve([]),
-      listResourceTemplates: (during = signal) => capabilities.resources ? listOf("resources/templates/list", "resourceTemplates", templateOf, INVALID_RESOURCES, during) : Promise.resolve([]),
+      protocolVersion, server, capabilities, tools, toolsTruncated, toolsWithheld, toolsUnusable, call,
+      listResources: async (during = signal) => (capabilities.resources ? (await resources(during)).items : []),
+      listResourceTemplates: async (during = signal) => (capabilities.resources ? (await listOf("resources/templates/list", "resourceTemplates", templateOf, INVALID_RESOURCES, during)).items : []),
       readResource,
-      listPrompts: (during = signal) => capabilities.prompts ? listOf("prompts/list", "prompts", promptOf, INVALID_PROMPTS, during) : Promise.resolve([]),
+      listPrompts: async (during = signal) => (capabilities.prompts ? (await prompts(during)).items : []),
       getPrompt,
+      count: async (during = signal) => {
+        // The check of a server is about its tools, so what goes wrong here says nothing against it.
+        const count = async (list: Promise<{ items: unknown[]; more: boolean }>): Promise<McpCount | undefined> => list.then(({ items, more }) => ({ count: items.length, ...(more && { more }) }), () => undefined);
+        const [some, others] = await Promise.all([capabilities.resources ? count(resources(during)) : undefined, capabilities.prompts ? count(prompts(during)) : undefined]);
+        return { ...(some && { resources: some }), ...(others && { prompts: others }) };
+      },
       close: () => transport.close(),
     };
   } catch (error) {

@@ -64,6 +64,8 @@ export * from "./memory/forestAgent.js";
 export { ForestPasses, type PageChange, type PassOffer, type PassSettings } from "./memory/forestPasses.js";
 export type { ForestPass } from "./memory/forestTools.js";
 export * from "./memory/memoryHub.js";
+export { Team, type Access, type Caller, type CheckSource, type EntryId, type EntryKind, type SourceSystem, type TeamLogEntry, type TeamOptions, type Who } from "./team/team.js";
+export type { Asking, TeamAnswer, TeamHit, TeamPrompt, TeamSource, TeamText } from "./team/asking.js";
 export { isDay } from "./memory/newest.js";
 export * from "./activity/liveActivity.js";
 export * from "./scheduler/scheduler.js";
@@ -108,6 +110,7 @@ export * from "./appPlugins/sdk.js";
 export * from "./shortcuts/shortcuts.js";
 export * from "./capture/quickCapture.js";
 export * from "./calendar/ics.js";
+export * from "./calendar/calendars.js";
 export { TransferError, writeZip } from "./transfer/zip.js";
 export type { ImportFormat, ImportSource, LeftOutFile } from "./transfer/notes.js";
 export * from "./transfer/importNotes.js";
@@ -115,6 +118,7 @@ export { importChats, previewChats, type ChatAction, type ChatPreview, type Plan
 export * from "./transfer/exportNotes.js";
 export * from "./transfer/exportAll.js";
 export * from "./removal/places.js";
+export * from "./removal/added.js";
 
 export * from "./doctorReport.js";
 export * from "./problemReport.js";

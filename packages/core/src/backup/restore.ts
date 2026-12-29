@@ -20,6 +20,7 @@ import { switchOffRestoredPlugins } from "../appPlugins/note.js";
 import { closeRestoredInbox } from "../adapters/agentInbox.js";
 import { MODEL_DOWNLOADS_KEY } from "../models/modelName.js";
 import { endRestoredDevices } from "../adapters/devices.js";
+import { restoreRights, rightsIn } from "../team/restore.js";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
 import { NO_PIPELINES, pipelinesIn, restoredPipelines } from "../scheduler/pipeline.js";
 
@@ -347,6 +348,7 @@ async function exchange(workspaceDir: string): Promise<RestoreStatus | null> {
  * it and their encryption. Only a workspace that never had an answer to that last one takes that of an encrypted backup, if it is
  * locked with the very key that the user has just opened. Otherwise it would go on without encryption, and nobody would have said so.
  * What the user has switched off or refused here themselves stays like that, and no tool goes on without a question.
+ * Of a team, nobody can read more than both the backup and the workspace of before let them.
  */
 function prepareDatabase(workspaceDir: string, before: string, state: RestoreState): void {
   const setting = (sqlite: DatabaseSync, key: string) => {
@@ -355,11 +357,11 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
   };
   const dirs = (sqlite: DatabaseSync, key: string) => (setting(sqlite, key) ?? {}) as Record<string, string>;
   const jobsOn = (sqlite: DatabaseSync) => sqlite.prepare("SELECT id FROM scheduler_jobs WHERE enabled = 1").all().map((row) => row.id as string);
-  const now = { plugins: {} as Record<string, string>, folders: {} as Record<string, string>, jobs: [] as string[], pipelines: NO_PIPELINES, backups: [] as (string | undefined)[], encryption: undefined as unknown, off: [] as typeof SWITCHED_OFF, names: [] as string[], refusals: [] as PermissionGrant[] };
+  const now = { plugins: {} as Record<string, string>, folders: {} as Record<string, string>, jobs: [] as string[], pipelines: NO_PIPELINES, backups: [] as (string | undefined)[], encryption: undefined as unknown, off: [] as typeof SWITCHED_OFF, names: [] as string[], refusals: [] as PermissionGrant[], rights: undefined as ReturnType<typeof rightsIn> };
   if (existsSync(before)) {
     const old = new DatabaseSync(before, { readOnly: true });
     try {
-      Object.assign(now, { plugins: dirs(old, PLUGIN_DIRS_KEY), folders: dirs(old, CONNECTED_DIRS_KEY), jobs: jobsOn(old), pipelines: pipelinesIn(old), backups: BACKUP_KEYS.map((key) => old.prepare("SELECT value FROM settings WHERE key = ?").get(key)?.value), encryption: setting(old, ENCRYPTION_KEY), off: SWITCHED_OFF.filter(([key, off]) => setting(old, key) === off), names: (setting(old, PRIVATE_NAMES_KEY) ?? []) as string[], refusals: refusalsIn(old) });
+      Object.assign(now, { plugins: dirs(old, PLUGIN_DIRS_KEY), folders: dirs(old, CONNECTED_DIRS_KEY), jobs: jobsOn(old), pipelines: pipelinesIn(old), backups: BACKUP_KEYS.map((key) => old.prepare("SELECT value FROM settings WHERE key = ?").get(key)?.value), encryption: setting(old, ENCRYPTION_KEY), off: SWITCHED_OFF.filter(([key, off]) => setting(old, key) === off), names: (setting(old, PRIVATE_NAMES_KEY) ?? []) as string[], refusals: refusalsIn(old), rights: rightsIn(old) });
     } catch (error) {
       // A damaged workspace from before cannot say which settings it had. The restore goes on with defaults (and the
       // backup folder remembered beside the workspace).
@@ -396,11 +398,14 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
         save.run(JSON.stringify(all.map(({ warned: _, ...tool }) => ({ ...tool, mode: tool.mode === "free" ? "ask" : tool.mode }))), id!);
       }
     }
+    // Neither are calendars. Their passwords are not in the backup either.
+    if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'calendar_accounts'").get()) sqlite.exec("UPDATE calendar_accounts SET enabled = 0");
     restorePermissions(sqlite, now.refusals);
     closeRestoredInbox(sqlite);
     clearRestoredAsks(sqlite);
     endRestoredDevices(sqlite);
     switchOffRestoredPlugins(sqlite);
+    restoreRights(sqlite, now.rights);
     // Chats go to a forest only after a new yes.
     sqlite.prepare("DELETE FROM settings WHERE key = ?").run(FOREST_AGENT_KEY);
     // They tell of the Ollama that was there when the backup was made.

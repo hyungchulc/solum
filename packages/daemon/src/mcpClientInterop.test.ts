@@ -1,7 +1,9 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import http from "node:http";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { openMcp } from "@solum/core";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
@@ -44,3 +46,19 @@ it("reads Solum's own memory resources and prompt templates through the 2026-07-
     session.close();
   }
 });
+
+it("speaks 2026-07-28 with Solum's own program over stdio, and counts what else it has", async () => {
+  // The real program, with a home and a workspace of its own.
+  const home = path.join(workspaceDir, "home"), env = { HOME: home, USERPROFILE: home, SOLUM_WORKSPACE_DIR: path.join(home, "workspace"), OLLAMA_HOST: "127.0.0.1:1" };
+  await mkdir(home);
+  const session = await openMcp({ command: [process.execPath, "--no-warnings", "--import", pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href, path.join(import.meta.dirname, "mcpStdio.ts")], env }, AbortSignal.timeout(40_000));
+  try {
+    expect([session.protocolVersion, session.toolsUnusable, session.toolsWithheld]).toEqual(["2026-07-28", 0, 0]);
+    expect(session.tools.length).toBeGreaterThan(0);
+    expect(await session.count()).toMatchObject({ resources: { count: expect.any(Number) }, prompts: { count: 3 } });
+    // An error of the tool is an answer, in both versions.
+    expect(await session.call("no_such_tool", {}).then(({ failed }) => failed, (error: Error) => error.message)).toBeTruthy();
+  } finally {
+    session.close();
+  }
+}, 45_000);
