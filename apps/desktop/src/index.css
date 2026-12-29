@@ -308,6 +308,12 @@
   /* Selected choices have neutral containers; their radio/active-status markings remain semantic. */
   .memory-choice:has(input:checked) { background: var(--fill-active); color: var(--label-primary); }
   .memory-system-card[data-active-memory] { border-color: var(--label-secondary); }
+  /* Read words rather than squeezing every column into a narrow pane; the wrapper owns horizontal scroll. */
+  .one-db-table table { min-inline-size: max(100%, 760px); }
+  .one-db-table th button, .one-db-table td .chip, .scheduler-run-button { white-space: nowrap; }
+  .one-db-table td { overflow-wrap: break-word; }
+  .scheduler-run-button svg { flex-shrink: 0; }
+  .scheduler-jobs-table table { min-inline-size: max(100%, 780px); }
   .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; }
   .muted, .empty { color: var(--label-secondary); font: var(--type-callout); }
   .empty { padding: 24px; text-align: center; }
