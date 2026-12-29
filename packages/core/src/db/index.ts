@@ -16,4 +16,5 @@ export * from "./taskRoutingStore.js";
 export * from "./savedViews.js";
 export * from "./conversations.js";
 export * from "./taskRouting.js";
+export * from "./taskRoutingEnvironment.js";
 
