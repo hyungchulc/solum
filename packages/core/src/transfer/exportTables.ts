@@ -170,6 +170,9 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   // What a Task was admitted with and whether that admission still holds in this workspace generation. The exported Task record
   // carries the user's request; the ledger itself is Solum's own authorization record and is never restored (a restored Task gets no plan back).
   "task_admissions",
+  // Each worker's claim, lease, reserved budget and untrusted result for an admitted Task. Like the admission ledger it is
+  // Solum's own execution record, never restored: a restored Task gets no plan or claim back, and nothing here may revive work.
+  "task_dispatch_workers",
   // Which old capture pictures were already made half the size, and the note of a run that stopped partway: bookkeeping of the files themselves, which stay as they are.
   "picture_compaction", "picture_compaction_pending",
 ]);
