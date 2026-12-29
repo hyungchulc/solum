@@ -119,6 +119,8 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             managed_daemon::managed_daemon_status,
             #[cfg(target_os = "macos")]
+            managed_daemon::managed_daemon_retry,
+            #[cfg(target_os = "macos")]
             managed_daemon::managed_daemon_request,
             #[cfg(target_os = "macos")]
             managed_daemon::managed_daemon_cancel,

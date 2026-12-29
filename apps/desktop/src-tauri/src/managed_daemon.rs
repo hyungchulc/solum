@@ -4,7 +4,7 @@ use futures_util::future::{AbortHandle, AbortRegistration, Abortable};
 use serde::{Deserialize, Serialize};
 use solum_managed_launch::{
     start_owned_authenticated_cancellable, ManagedHttpToken, OwnedChild, ShutdownError,
-    ShutdownOutcome,
+    ShutdownOutcome, StartupError,
 };
 use std::os::unix::fs::PermissionsExt;
 use std::{
@@ -22,7 +22,8 @@ use std::{
 use tauri::{Manager, WebviewWindow};
 
 const EXIT_GRACE: Duration = Duration::from_secs(3);
-const STARTUP_TIMEOUT: Duration = Duration::from_secs(15);
+// A cold launch on a busy machine can need more time. Keep receipt and proof strict.
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(25);
 const MAX_REQUESTS: usize = 16;
 const MAX_CANCELLED: usize = 64;
 const MAX_MEDIA: usize = 4;
@@ -32,6 +33,13 @@ const MAX_MEDIA: usize = 4;
 enum Reason {
     NotBundled,
     StartupFailed,
+    WorkspaceUnavailable,
+    PortUnavailable,
+    LaunchTimeout,
+    LaunchRejected,
+    ChildExited,
+    ChildStateUnknown,
+    HealthUnavailable,
     Exited,
     Unsupported,
 }
@@ -178,7 +186,13 @@ pub(crate) struct ManagedDaemonHost {
 impl ManagedDaemonHost {
     fn beginning(&self) -> bool {
         let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
-        if slot.closed || slot.working || slot.child.is_some() {
+        if slot.closed
+            || slot.working
+            || slot.child.is_some()
+            || slot.connection.is_some()
+            || slot.status != Status::Unavailable
+            || self.cancelled.load(Ordering::Acquire)
+        {
             return false;
         }
         slot.working = true;
@@ -211,18 +225,27 @@ impl ManagedDaemonHost {
         if slot.closed || slot.status != Status::Ready {
             return Err("The verified local daemon is unavailable.");
         }
-        let live = slot
-            .child
-            .as_mut()
-            .is_some_and(|child| matches!(child.try_wait(), Ok(None)));
-        if !live {
-            slot.status = Status::Unavailable;
-            slot.reason = Some(Reason::Exited);
-            slot.connection = None;
-            let child = slot.child.take();
-            drop(slot);
-            drop(child);
-            return Err("The verified local daemon exited.");
+        match slot.child.as_mut().map(|child| child.try_wait()) {
+            Some(Ok(None)) => {}
+            Some(Err(_)) => {
+                // A failed wait is not proof the old owned process is gone.
+                // Keep ownership; only final shutdown may resolve it.
+                slot.status = Status::Unavailable;
+                slot.reason = Some(Reason::ChildStateUnknown);
+                slot.connection = None;
+                return Err("The verified local daemon state is unknown.");
+            }
+            _ => {
+                slot.status = Status::Unavailable;
+                slot.reason = Some(Reason::Exited);
+                slot.connection = None;
+                // Reap the previous owned child before releasing admission.
+                // Here try_wait already established exit, or there is no child.
+                let child = slot.child.take();
+                drop(child);
+                drop(slot);
+                return Err("The verified local daemon exited.");
+            }
         }
         slot.connection
             .clone()
@@ -394,14 +417,14 @@ fn launch(
     cancelled: &AtomicBool,
 ) -> Result<(OwnedChild, u16, ManagedHttpToken), Reason> {
     let (node, entry) = bundled_paths(root).ok_or(Reason::NotBundled)?;
-    let work = workspace(home).ok_or(Reason::StartupFailed)?;
+    let work = workspace(home).ok_or(Reason::WorkspaceUnavailable)?;
     // An ephemeral allocation is not a reservation after drop. A racing
     // listener makes child bind/receipt fail; never adopt it. Each later
     // connection also requires proof before sending credential/data.
-    let lease = TcpListener::bind(("127.0.0.1", 0)).map_err(|_| Reason::StartupFailed)?;
+    let lease = TcpListener::bind(("127.0.0.1", 0)).map_err(|_| Reason::PortUnavailable)?;
     let port = lease
         .local_addr()
-        .map_err(|_| Reason::StartupFailed)?
+        .map_err(|_| Reason::PortUnavailable)?
         .port();
     drop(lease);
     if cancelled.load(Ordering::Acquire) {
@@ -414,26 +437,41 @@ fn launch(
         .ok_or(Reason::StartupFailed)?;
     let (child, token) =
         start_owned_authenticated_cancellable(&mut command, port, STARTUP_TIMEOUT, cancelled)
-            .map_err(|_| Reason::StartupFailed)?;
+            .map_err(launch_reason)?;
     Ok((child, port, token))
 }
 
-pub fn start_for_app(app: &tauri::App) {
-    if tauri::is_dev() {
-        return;
+fn launch_reason(error: StartupError) -> Reason {
+    match error {
+        StartupError::Timeout => Reason::LaunchTimeout,
+        StartupError::Receipt(_) => Reason::LaunchRejected,
+        StartupError::Exited => Reason::ChildExited,
+        _ => Reason::StartupFailed,
     }
+}
+
+pub fn start_for_app(app: &tauri::App) {
+    if !tauri::is_dev() {
+        start_for_handle(app.handle());
+    }
+}
+
+/// Shared initialization and explicit retry: only one worker can admit a
+/// fresh owned child. No caller supplies paths, credentials, or port.
+fn start_for_handle(app: &tauri::AppHandle) {
     let host = app.state::<ManagedDaemonHost>();
     if !host.beginning() {
         return;
     }
     let root = app.path().resource_dir().ok();
     let home = app.path().home_dir().ok();
-    let handle = app.handle().clone();
+    let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let host = handle.state::<ManagedDaemonHost>();
         let result = match (root, home) {
             (Some(root), Some(home)) => launch(&root, &home, &host.cancelled),
-            _ => Err(Reason::NotBundled),
+            (None, _) => Err(Reason::NotBundled),
+            (_, None) => Err(Reason::WorkspaceUnavailable),
         };
         let reason = match result {
             Ok((child, port, token)) => {
@@ -449,11 +487,12 @@ pub fn start_for_app(app: &tauri::App) {
                 {
                     None
                 } else {
-                    Some(Reason::StartupFailed)
+                    Some(Reason::HealthUnavailable)
                 }
             }
             Err(reason) => Some(reason),
         };
+        // Child drop/reap above completes before retry admission is reopened.
         host.finished(reason);
     });
 }
@@ -498,6 +537,22 @@ pub fn managed_daemon_status(
             state: Status::Unavailable,
             reason: Some(Reason::Unsupported),
         };
+    }
+    host.status()
+}
+/// Explicit user retry from packaged main only. Polling remains read-only.
+#[tauri::command]
+pub fn managed_daemon_retry(app: tauri::AppHandle, window: WebviewWindow) -> StatusReply {
+    if window.label() != "main" || !trusted_window(&window) {
+        return StatusReply {
+            state: Status::Unavailable,
+            reason: Some(Reason::Unsupported),
+        };
+    }
+    let host = app.state::<ManagedDaemonHost>();
+    // Status notices and reaps a departed child before considering admission.
+    if host.status().state == Status::Unavailable {
+        start_for_handle(&app);
     }
     host.status()
 }
@@ -863,6 +918,40 @@ mod tests {
         ] {
             assert!(parse(value).is_none(), "{value}");
         }
+    }
+    #[test]
+    fn explicit_retry_admits_at_most_one_new_worker_after_failure() {
+        let host = ManagedDaemonHost::default();
+        assert!(host.beginning());
+        assert_eq!(host.status().state, Status::Starting);
+        assert!(!host.beginning());
+        host.finished(Some(Reason::LaunchTimeout));
+        assert_eq!(host.status().reason, Some(Reason::LaunchTimeout));
+        assert!(host.beginning());
+        assert!(!host.beginning());
+        host.finished(Some(Reason::HealthUnavailable));
+        assert!(host.close().is_none());
+        assert!(!host.beginning());
+    }
+
+    #[test]
+    fn retry_never_replaces_ready_owned_child() {
+        let host = ManagedDaemonHost::default();
+        let (owned, token) = child();
+        let pid = owned.id();
+        assert!(host.beginning());
+        assert!(host.admit(
+            owned,
+            Connection {
+                port: 43217,
+                token: Arc::new(token)
+            }
+        ));
+        host.finished(None);
+        assert_eq!(host.status().state, Status::Ready);
+        assert!(!host.beginning());
+        assert_eq!(host.slot.lock().unwrap().child.as_ref().unwrap().id(), pid);
+        assert!(host.close().is_some());
     }
     #[test]
     fn inert_host_closes_and_rejects_late_own_child() {

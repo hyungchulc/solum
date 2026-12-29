@@ -2,7 +2,7 @@ import { useEffect, useSyncExternalStore } from 'react'
 import App from './App'
 import { NativeQuickCaptureWindow } from './components/NativeQuickCaptureWindow'
 import { PackagedConnectionUnavailable } from './components/PackagedConnectionUnavailable'
-import { managedDaemonSnapshot, refreshManagedDaemon, resetManagedDaemon, usesManagedDaemon, watchManagedDaemon } from './daemonConnection'
+import { managedDaemonSnapshot, refreshManagedDaemon, retryManagedDaemon, resetManagedDaemon, usesManagedDaemon, watchManagedDaemon } from './daemonConnection'
 import { showWorkspace } from './api'
 import { isNativeCaptureWindow, isNativeQuickCapture } from './nativeQuickCapture'
 import { useI18n } from './i18n'
@@ -22,7 +22,7 @@ function ManagedRoot() {
   },[])
   useEffect(()=>{if(status.state!=='ready')showWorkspace(undefined)},[status.state])
   // Only the verified native host's current state can open either window.
-  return status.state==='ready'?<WorkspaceRoot/>:<PackagedConnectionUnavailable starting={status.state==='starting'} retry={()=>void refreshManagedDaemon()}/>
+  return status.state==='ready'?<WorkspaceRoot/>:<PackagedConnectionUnavailable starting={status.state==='starting'} reason={status.reason} retry={isNativeCaptureWindow()?undefined:()=>void retryManagedDaemon()}/>
 }
 export function DesktopRoot() {
   const {t,locale}=useI18n()
