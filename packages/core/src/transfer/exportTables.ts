@@ -82,6 +82,8 @@ export const EXPORTED: Record<string, Kept> = {
   // The other columns are for the window that records, and one of them lets it go on.
   recordings: { file: "recording-now", plain: "record_id bytes started_at", not: "lane lease attachment_id heard_at" },
   harness_versions: { file: "rules", plain: "id scope text saved_at" },
+  project_profiles: { file: "project-profiles", plain: "id name extends_id created_at updated_at", json: "overrides" },
+  project_profile_folders: { file: "project-profile-folders", plain: "folder profile_id created_at" },
   scheduler_jobs: { file: "jobs", plain: "id name type schedule owner description last_run_at last_status", flags: "enabled", scrubbed: "last_summary" },
   scheduler_runs: { file: "job-runs", plain: "id job_id job_name job_type owner started_at finished_at status", json: "metrics", scrubbed: "summary" },
   model_usage: {
@@ -111,10 +113,13 @@ export const OTHER_SETTINGS: ReadonlySet<string> = new Set([CONNECTED_DIRS_KEY, 
 /** Rows of it that stay behind on purpose: the locked key of backups, which nothing but a passphrase guards, and notes of Solum about itself. */
 export const LEFT_SETTINGS: ReadonlySet<string> = new Set([ENCRYPTION_KEY, GENERATION_KEY, "workspace.id", "search.indexVersion"]);
 
-/** Tables that stay behind: what Solum makes again by itself, and notes about its own work. None has words of the user that are nowhere else. */
+/**
+ * Tables that stay behind: what Solum makes again by itself, and notes about its own work. None has words of the user that are nowhere else.
+ * And what the user has allowed, with its log: a yes counts only here, and a command that was allowed can hold a key.
+ */
 export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "search_docs", "search_index", "search_pending", "memory_vectors", "deleted_files", "channel_messages", "channel_sent", "notices_seen",
-  "scheduler_cursors", "scheduler_seen_memory", "native_capture_policy",
+  "scheduler_cursors", "scheduler_seen_memory", "native_capture_policy", "permission_grants", "permission_audit",
 ]);
 
 /** FTS5 and AUTOINCREMENT have tables of their own. */

@@ -421,6 +421,8 @@ export interface SolumSettings {
   appearance: {
     theme: ThemePreference; accent: AccentPreference; density: DensityMode;
     sidebarDefaultOpen: boolean; inspectorDefaultOpen: boolean; reducedMotion: boolean;
+    /** Stronger secondary and tertiary text, separators and focus ring. */
+    highContrast: boolean;
     /** Scales all text of the app: Default, Large (115%) or Larger (130%). */
     textSize: TextSize;
     /** Live captions. The size is in pixels, the backdrop in percent, and the place in percent of the room that is left around them. */

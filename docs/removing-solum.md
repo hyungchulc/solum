@@ -19,11 +19,11 @@ Settings, Advanced, Prepare to remove Solum. It shows every place on this comput
 | On a Mac, passwords of messengers and tool servers in the keychain, under `com.solum.credentials` | Disconnecting them in Connections deletes them. The app says how many are there, and in which keychain |
 | The settings that the window or the browser keeps, such as the language | The app says how many there are and where |
 
-What you connected wins over everything else here. A place that has a memory folder, plugin, forest, workspace, keychain or the folder for backups in it, or that is in such a memory, plugin or forest, does not go as a whole, not even a cache of the app. Links, `..` and upper and lower case make no difference, and what could be the same place counts as the same.
+What you connected wins over everything else here. A place that has a memory folder, plugin, forest, project with a [profile](profiles.md), workspace, keychain or the folder for backups in it, or that is in such a memory, plugin or forest, does not go as a whole, not even a cache of the app. Links, `..` and upper and lower case make no difference, and what could be the same place counts as the same.
 
 The plan has a command only for what holds no work of yours and is Solum's beyond doubt. It moves things to the trash (`mv` on a Mac, `gio trash` on Linux, the recycle bin on Windows), and Solum never runs it.
 
-Beyond that, Solum adds no login item and no shortcut of the system, and it changes no configuration of other programs, so there is none to put back. `packages/core/src/removal/places.test.ts` checks the code for this. Another test lets a real solumd work on a computer of its own and compares every file that it made with the list. A change that writes somewhere else has to add that place.
+Beyond that, Solum adds no login item, and it changes no configuration of other programs, so there is none to put back. The shortcut for [quick capture](native-quick-capture.md) in every app is off until you turn it on, and the system has it only while Solum runs. `packages/core/src/removal/places.test.ts` checks the code for this. Another test lets a real solumd work on a computer of its own and compares every file that it made with the list. A change that writes somewhere else has to add that place.
 
 ## What Solum cannot know
 

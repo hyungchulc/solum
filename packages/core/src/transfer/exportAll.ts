@@ -342,7 +342,9 @@ class Export {
     const head = JSON.stringify({
       format: FORMAT, app: "Solum", createdAt: this.options.now.toISOString(), encrypted: false, ...facts, leftOut: this.leftOut,
       notIncluded: [
-        "Passwords, tokens and keys of messengers and tool servers.", "How new backups are encrypted, and the locked key for it. Each encrypted backup has its own.", "The path of the address of a tool server, and what follows the name of its program, because they can hold a key.",
+        "Passwords, tokens and keys of messengers and tool servers.", "How new backups are encrypted, and the locked key for it. Each encrypted backup has its own.",
+        "What tools, skills, connectors and agents may do without asking, and the log of that. A yes counts only in this workspace, and a command that was allowed can hold a key.",
+        "The path of the address of a tool server, and what follows the name of its program, because they can hold a key.",
         "Files in the workspace that no record, chat or item in the trash has.", "Workspaces from before a restore, and backups.",
         "What Solum makes again by itself, such as the search index.", "What the tools of models keep, such as Claude, Codex and Ollama. Solum never reads it.",
       ],

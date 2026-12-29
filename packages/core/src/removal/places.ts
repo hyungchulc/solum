@@ -222,11 +222,13 @@ export async function findPlaces(db: OneDb, computer = thisComputer()): Promise<
   };
   const connected = Object.entries(db.getSetting<Record<string, string>>(CONNECTED_DIRS_KEY) ?? {}), plugins = Object.entries(db.getSetting<Record<string, string>>(PLUGIN_DIRS_KEY) ?? {});
   const forest = db.getSetting<ForestAgentInfo>(FOREST_AGENT_KEY), { backupDir } = getSettings(db).advanced;
+  // A project of the user's. One can be the whole home folder, so being in it says nothing.
+  const projects = db.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'project_profile_folders'").get() ? db.sqlite.prepare("SELECT folder FROM project_profile_folders").all().map(({ folder }) => folder as string) : [];
   const id = db.getSetting<string>("workspace.id") ?? undefined, keychains = [...keychainsOf(db.workspaceDir)], usual = join(computer.home, ".solum");
   const another = await realpath(usual).catch(() => undefined) !== await realpath(db.workspaceDir) && await infoOf(join(usual, "solum.db")) !== undefined;
   const yours: Yours = {
     folders: [...connected.map(([, dir]) => resolve(dir)), ...plugins.map(([, dir]) => resolve(dir)), ...(forest ? [resolve(forest.dir)] : [])],
-    holders: [computer.home, ...(backupDir ? [backupDir] : []), ...(another ? [usual] : []), ...(computer.program ? [computer.program] : []), ...keychains.map(([path]) => path)],
+    holders: [computer.home, ...projects, ...(backupDir ? [backupDir] : []), ...(another ? [usual] : []), ...(computer.program ? [computer.program] : []), ...keychains.map(([path]) => path)],
   };
   places.push(await workspacePlace(db.workspaceDir, yours, id));
   // It has the work of the user, so nothing goes that is around it, such as when somebody has put it into a folder of the app.

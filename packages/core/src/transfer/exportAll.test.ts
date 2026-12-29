@@ -15,6 +15,8 @@ import { withSummary, withTranscript } from "../meetings/transcript.js";
 import { MemoryHub } from "../memory/memoryHub.js";
 import { VectorIndex } from "../memory/vectors.js";
 import { Harness } from "../models/harness.js";
+import { ProjectProfileStore } from "../profiles/projectProfiles.js";
+import { PermissionStore } from "../security/permissions.js";
 import { SentLog } from "../models/sentLog.js";
 import { UsageLog } from "../models/usage.js";
 import { Notices } from "../notices.js";
@@ -58,6 +60,7 @@ async function everything() {
   new Notices(db, hub); new VectorIndex(db, async () => []); new NativeCaptureWriter(db, () => true);
   return {
     chats: new Conversations(db), usage: new UsageLog(db), sent: new SentLog(db), rules: new Harness(db), views: new SavedViews(db), search: new RecordSearch(db), servers: new McpServers(db),
+    profiles: new ProjectProfileStore(db), permissions: new PermissionStore(db),
   };
 }
 const turn = (message: string, reply: string, more = {}) => ({ message, reply, modelUsed: "claude", onDevice: false, context: [], files: [], ...more });
@@ -105,6 +108,21 @@ describe("what somebody has decided about", () => {
     expect(json(out, "manifest.json").notIncluded).toContain("How new backups are encrypted, and the locked key for it. Each encrypted backup has its own.");
     expect(text(out, "README.md")).toContain("Nor is the locked key of encrypted backups");
   }, 30_000);
+
+  it("has the profiles of projects with their folders, and nothing of what the user has allowed", async () => {
+    const { profiles, permissions } = await everything(), work = profiles.createProfile({ name: "Work", overrides: { harness: { global: "Be brief." }, models: { routingMode: "manual" } } });
+    profiles.bindFolder("/me/work", work.id);
+    const asked = (target: string) => ({ subject: { kind: "agent", id: "ALLOWED-agent" }, capability: "run_commands", target, actor: "ALLOWED-actor" }) as const;
+    permissions.decide(asked("deploy --token ALLOWED-key"), "always_allow", { scope: "deploy --token ALLOWED-key" });
+    expect(permissions.evaluate(asked("deploy --token ALLOWED-key")).decision).toBe("allow");
+    permissions.decide(asked("rm ALLOWED-not"), "deny");
+    const out = await run();
+    expect(json(out, "data/project-profiles.json")).toMatchObject([{ id: "default", extendsId: null, overrides: {} }, { id: work.id, name: "Work", extendsId: "default", overrides: { harness: { global: "Be brief." }, models: { routingMode: "manual" } } }]);
+    expect(json(out, "data/project-profile-folders.json")).toMatchObject([{ folder: "/me/work", profileId: work.id }]);
+    for (const path of files(out.folder)) expect(text(out, path), path).not.toContain("ALLOWED-");
+    expect(json(out, "manifest.json").notIncluded).toContainEqual(expect.stringMatching(/^What tools, skills, connectors and agents may do without asking, and the log of that\./));
+    expect(out.unknown).toEqual([]);
+  });
 
   it("leaves behind and names what it does not know", async () => {
     db.setSetting("later.thing", "KEY-IN-NEW-SETTING"); db.setSetting("privacy.laterField", "KEY-IN-NEW-FIELD");

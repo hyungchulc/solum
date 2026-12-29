@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createBackup } from "../backup/backup.js";
 import { encryptBackups, stopEncryptingBackups } from "../backup/encryption.js";
 import { OneDb } from "../db/oneDb.js";
+import { ProjectProfileStore } from "../profiles/projectProfiles.js";
 import { updateSettings } from "../settings/settings.js";
 import { APP_NAMES, appFolders, findPlaces, planRemoval, trashCommand, type Computer, type PlaceKind } from "./places.js";
 
@@ -212,6 +213,15 @@ describe("what the user has connected", () => {
     expect(await free()).toEqual(["workspace", "app_data"]);
   });
 
+  it("counts for the folder of a project with a profile, and a whole home folder as one keeps nothing back", async () => {
+    put(join(cache(), "x")); put(join(home, "Library/Caches/solum-desktop/x"));
+    const profiles = new ProjectProfileStore(db);
+    profiles.bindFolder(home, "default");
+    expect(await free()).toEqual(["workspace", "app_data", "app_data"]);
+    profiles.bindFolder(join(cache(), "project"), "default");
+    expect(await free()).toEqual(["workspace", "app_data"]);
+  });
+
   it("counts for a link that is the place itself", async () => {
     put(join(base, "disk/wiki/index.md")); mkdirSync(join(cache(), ".."), { recursive: true }); symlinkSync(join(base, "disk"), cache());
     memory(join(base, "disk/wiki"));
@@ -359,7 +369,7 @@ describe("what this list goes by", () => {
   });
 
   /**
-   * The app says that Solum has added no login item, no shortcut of the system, and has changed no
+   * The app says that Solum has added no login item, no shortcut that stays without it, and has changed no
    * configuration of other programs. When one of these fails, that is not true any more, or somebody has to look whether it is:
    * then add the new place to `findPlaces`, and change what the app says.
    */
@@ -386,8 +396,10 @@ describe("what this list goes by", () => {
   });
 
   it("holds for the shell of the app", () => {
-    const cargo = read("apps/desktop/src-tauri/Cargo.toml"), shell = read("apps/desktop/src-tauri/src/lib.rs") + read("apps/desktop/src-tauri/src/main.rs");
-    expect([...cargo.slice(cargo.indexOf("[dependencies]")).matchAll(/^([\w-]+) = /gm)].map((found) => found[1])).toEqual(["tauri", "tauri-plugin-notification", "serde", "serde_json"]);
-    expect([/std::fs|std::process|File::create/.exec(shell), [...shell.matchAll(/\.plugin\((\w+)/g)].map((found) => found[1])]).toEqual([null, ["tauri_plugin_notification"]]);
+    const cargo = read("apps/desktop/src-tauri/Cargo.toml"), native = files(join(root, "apps/desktop/src-tauri/src")), shell = native.map((path) => readFileSync(path, "utf8")).join("\n");
+    expect([...cargo.slice(cargo.indexOf("[dependencies]")).matchAll(/^([\w-]+) = /gm)].map((found) => found[1])).toEqual(["tauri", "tauri-plugin-notification", "serde", "serde_json", "global-hotkey"]);
+    // A shortcut for the whole system is registered for as long as the app runs, and only this file does it. No system keeps one after that.
+    expect(native.filter((path) => /global_hotkey/.test(readFileSync(path, "utf8"))).map((path) => basename(path))).toEqual(["native_shortcuts.rs"]);
+    expect([/\bfs::|\bprocess::|\bfs,|\bprocess,|File::create/.exec(shell), [...shell.matchAll(/\.plugin\((\w+)/g)].map((found) => found[1])]).toEqual([null, ["tauri_plugin_notification"]]);
   });
 });
