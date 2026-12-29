@@ -127,6 +127,11 @@ export const EXPORTED: Record<string, Kept> = {
     },
     not: "id secret_file last_check offs",
   },
+  // Calendars that are read. The address of a calendar can be its own key or name its owner, so only the host goes out.
+  calendar_accounts: { file: "calendar-accounts", plain: "id kind name host username created_at last_ok", flags: "enabled", not: "secret_file tries next_at problem" },
+  calendars: { file: "calendars", plain: "id account_id name synced_at", flags: "chosen", not: "href token" },
+  // Which event became which record.
+  calendar_events: { file: "calendar-events", plain: "calendar_id uid day record_id", flags: "gone", not: "href starts seen" },
   // A rating of an answer in a chat, and the fixed reason for a down vote. The hash that matches it to the answer stays.
   answer_feedback: { file: "answer-feedback", plain: "id conversation_id turn_id rating reason model task created_at updated_at", json: "rules", not: "answer_revision" },
   // Servers that the user installed for every CLI at once. `spec` holds the names of secrets, never a value of one.
@@ -190,6 +195,8 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "scheduler_cursors", "scheduler_seen_memory", "scheduler_open_runs", "native_capture_policy", "permission_grants", "permission_audit",
   // Where Solum has written extension entries in files of other programs: paths of this computer and what it wrote, which the export never carries.
   "extension_places",
+  // What was last read of each file of a calendar: marks of its server, without a word of an event.
+  "calendar_files",
   // What each program last reported about its limits; it comes again with the next answer.
   "model_limits",
   // What the system of a source said about somebody last. It is asked again with the next question.
