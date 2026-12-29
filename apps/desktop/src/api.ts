@@ -27,6 +27,7 @@ import type { PipelineStep, PromptSettings, StepInfo } from '../../../packages/c
 import type { HarnessVersion } from '../../../packages/core/src/models/harness'
 import type { MemoryPageOutline } from '../../../packages/core/src/memory/links'
 import type { MemoryBacklink, ResolvedMemoryLink } from '../../../packages/core/src/memory/pages'
+import type { McpSignIn } from '../../../packages/core/src/adapters/mcpAccounts'
 import type { McpGrants, McpServerInfo, McpToolMode, NewMcpServer } from '../../../packages/core/src/adapters/mcpServers'
 import type { SentEntry, SentFilter } from '../../../packages/core/src/models/sentLog'
 import type { ExtensionChoices, ExtensionPreview, ExtensionRequest as CoreExtensionRequest, ExtensionResult, ExtensionsState, ExtensionTarget, NewExtension, ShownDraft } from '../../../packages/core/src/extensions/extensions'
@@ -75,6 +76,7 @@ export type { ExtensionPreview, ExtensionResult, ExtensionsState, ExtensionTarge
 export type ExtensionRequest = Exclude<CoreExtensionRequest,{action:'install'}> | {action:'install'; server:Omit<NewExtension,'command'>&{command?:string}; targets:ExtensionTarget[]}
 /** `version` is null while the forest program is not installed. */
 export interface ForestStatus {version:string|null; agent?:ForestAgentInfo; waiting?:number; problem?:{error:string; text?:SolumText}}
+export type { McpSignIn }
 export type { ChannelChat, ChannelLogin, CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
 export type { BackupSummary, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus }
 export type { RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
@@ -307,7 +309,11 @@ export const api = {
   renameMcpServer: (key:string,name:string) => request<{server:McpServerInfo}>('mcp/servers/'+id(key),'PATCH',{name}),
   switchMcpServer: (key:string,enabled:boolean) => request<{server:McpServerInfo}>('mcp/servers/'+id(key),'PATCH',{enabled}),
   allowMcpTool: (key:string,{name,digest}:{name:string;digest:string},mode:McpToolMode) => request<{server:McpServerInfo}>('mcp/servers/'+id(key),'PATCH',{tool:name,digest,mode}),
-  removeMcpServer: (key:string) => request<{removed:boolean}>('mcp/servers/'+id(key),'DELETE'),
+  removeMcpServer: (key:string) => request<{removed:boolean}>('mcp/servers/'+id(key),'DELETE',undefined,undefined,ASKED),
+  /** Gives the address to open. Whether it worked is in the server, once the browser is back at solumd. */
+  signInMcpServer: (key:string,client:{clientId?:string; clientSecret?:string}) => request<{signIn:McpSignIn; server:McpServerInfo}>('mcp/servers/'+id(key)+'/sign-in','POST',client,undefined,ASKED),
+  cancelMcpSignIn: (key:string) => request<{server:McpServerInfo}>('mcp/servers/'+id(key)+'/sign-in','DELETE'),
+  signOutMcpServer: (key:string) => request<{server:McpServerInfo; revoked:boolean}>('mcp/servers/'+id(key)+'/account','DELETE',undefined,undefined,ASKED),
   inbox: () => request<InboxState>('inbox'),
   changeInbox: (change:Partial<InboxDoor>) => request<InboxState>('inbox','PATCH',change),
   /** Starts the programs that are installed, only to ask whether they are signed in. */
