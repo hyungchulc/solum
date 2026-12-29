@@ -364,7 +364,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         </Group>
       </>
       case 'usage': return <Group title={t('Usage preferences')} hint={t('Every request to a model is counted. Its text is not stored there.')}>
-        {field('usage','showCompactIndicator','Show compact usage indicator')}{field('usage','showEstimatedBadges','Show Measured vs Estimated badges')}
+        {field('usage','showCompactIndicator','Show subscription quotas in sidebar')}{field('usage','showEstimatedBadges','Show Measured vs Estimated badges')}
         {field('usage','quotaWarningThresholdPct','Budget warning at (%)')}{field('usage','resetDayOfMonth','Reset day of month')}
       </Group>
       case 'advanced': return <>

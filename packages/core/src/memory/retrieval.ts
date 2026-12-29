@@ -154,7 +154,7 @@ function linksOf(pages: readonly SearchablePage[]): (path: string) => string[] {
   }
   return (path) => {
     const targets = new Set<string | undefined>();
-    for (const [, wiki, file] of (content.get(path) ?? "").matchAll(/\[\[([^\]|#\n]+)[^\]\n]*\]\]|\]\(<?([^)>#\n]+\.md)[^)\n]*\)/g)) {
+    for (const [, wiki, file] of (content.get(path) ?? "").matchAll(/\[\[([^\]|#\n]+?)(?:\\?[|#][^\]\n]*)?\]\]|\]\(<?([^)>#\n]+\.md)[^)\n]*\)/g)) {
       if (wiki !== undefined) targets.add(byName.get(key(wiki)));
       else targets.add(byName.get(key(posix.join(posix.dirname(path), decoded(file!)))));
     }

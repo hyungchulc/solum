@@ -7,7 +7,7 @@ import type { MemoryHub } from "../memory/memoryHub.js";
 import { ModelError } from "../models/providers.js";
 import { DEFAULT_SOLUM_SETTINGS, getSettings } from "../settings/settings.js";
 import type { SchedulerJob, SchedulerOwner, SchedulerRunRecord } from "../types.js";
-import { nextSlot, parseCron, previousSlot } from "./cron.js";
+import { followTimeZone, nextSlot, parseCron, previousSlot } from "./cron.js";
 import { lockJob } from "./jobLock.js";
 import { hasSteps, isDone, Pipelines, runMetrics, type PipelineView, type RunDetail, type StepEnd } from "./pipeline.js";
 import { STEPS, type PipelineStep, type StepCall, type StepKind } from "./steps.js";
@@ -581,6 +581,8 @@ export function startScheduler(
 ): () => Promise<void> {
   let current: Promise<unknown> | undefined;
   const check = () => {
+    // Also during a long run, because the days and months of budgets go by the same zone.
+    followTimeZone();
     current ??= (async () => {
       const hub = await getHub();
       if (hub) await engine.runDue(hub);
