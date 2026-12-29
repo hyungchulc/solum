@@ -582,6 +582,7 @@ export const ERROR_TEXTS = [
   "Solum itself needs the secret {name}. Write it, or leave Solum out.",
   "Solum wrote it into {old} before. That file is not the one that {cli} uses now, so it stays as it is.",
   "It is not there any more.",
+  "The path leads to another folder than the one that Solum wrote into, which stays as it is.",
   "Somebody else has changed it there, so it stays.",
   "It is there already.",
   "It is there already, and not from Solum.",
@@ -638,6 +639,14 @@ export const ERROR_TEXTS = [
   "There is another skill with this name, and not from Solum.",
   "{file} is a file for secrets. Solum would copy it into its list and its backups, so it does not take this skill. Move the file out of the folder first.",
   "There seems to be a key or a password in {files}, and Solum would keep it in its list and its backups. Look at the skill before you take it: Paste {folder} under Add.",
+  "The export cannot go into the workspace or into a folder of a memory. Choose another folder.",
+  "Stale choice: this memory folder is not connected any more. Nothing was exported. Look at the list again.",
+  "Stale choice: this memory folder leads to another place than when you looked. Nothing was exported. Look at the list again.",
+  "There is not enough free space in this folder.",
+  "Stale request: an export of everything is running already.",
+  "Stale request: this export has ended, and another one may be running.",
+  "Stale list: something is in another place since you looked. Look at the list again.",
+  "This is not Solum's to remove, or nothing is there.",
 ] as const;
 
 export const SOLUM_TEXTS = [...PICK_TEXTS, ...RUN_TEXTS, ...STEP_TEXTS, ...GATE_TEXTS, ...LOCAL_TEXTS, ...DASHBOARD_TEXTS, ...NOTE_TEXTS, ...ERROR_TEXTS] as const;
