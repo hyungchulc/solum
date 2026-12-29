@@ -28,10 +28,10 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); showWorkspace(undefined) })
 const status = (sync: SyncStatus) => () => [200, { sync }] as [number, unknown]
 /** Finding wait out a loaded CI machine; the default second is too short for several parallel test files. */
-const FIND = { timeout: 15_000 }
+const FIND = { timeout: 5_000 }
 const button = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>('button', { name })
 const type = (label: string | RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
-const show = async (sync: SyncStatus) => { answers['GET sync'] = status(sync); render(<WorkspaceApi value={apiOf('key')}><SyncPanel changed={changed}/></WorkspaceApi>); await screen.findByText(/Solum encrypts everything there/, undefined, FIND) }
+const show = async (sync: SyncStatus) => { answers['GET sync'] = status(sync); render(<WorkspaceApi value={apiOf('key')}><SyncPanel changed={changed}/></WorkspaceApi>); await screen.findByText(/Solum encrypts everything there/, undefined, FIND); if (!sync.on && sync.dir) await waitFor(() => expect((screen.getByLabelText('Sync folder') as HTMLInputElement).value).toBe(sync.dir), FIND) }
 
 it('says what does not come along, and asks for a passphrase twice before it begins a folder', async () => {
   await show(off)
@@ -74,7 +74,7 @@ it('joins with the passphrase from the other device, and says when it is wrong o
   fireEvent.click(button('Turn sync on'))
   expect((await screen.findByRole('alert', undefined, FIND)).textContent).toBe(key)
   expect(changed).not.toHaveBeenCalled()
-}, 25_000)
+}, 15_000)
 
 it('shows both versions side by side, and sends the choice for exactly those', async () => {
   await show({ ...on, conflicts: [conflict()], conflictCount: 1 })
