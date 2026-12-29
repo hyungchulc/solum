@@ -198,6 +198,54 @@ it("takes what a program has left behind with it after an answer too", async () 
   expect(existsSync(join(dir, "late"))).toBe(false);
 });
 
+it("writes no more of the request to one that was stopped, also when it goes on reading", async () => {
+  const file = (name: string) => JSON.stringify(join(dir, name));
+  writeFileSync(join(dir, "opencode"), `#!${process.execPath}
+    const fs = require("node:fs");
+    let got = 0;
+    process.stdin.on("data", (chunk) => { got += chunk.length; });
+    process.stdin.once("data", () => { process.stdin.pause(); fs.writeFileSync(${file("reads")}, ""); });
+    process.on("SIGTERM", () => { process.stdin.resume(); setTimeout(() => { fs.writeFileSync(${file("got")}, String(got)); process.exit(0); }, 500); });
+    setInterval(() => {}, 1000);`);
+  chmodSync(join(dir, "opencode"), 0o755);
+  const stop = new AbortController(), asked = askModel(MODEL, { system: "", prompt: "x".repeat(10_000_000) }, { signal: stop.signal });
+  asked.catch(() => {});
+  expect(await until(() => existsSync(join(dir, "reads")))).toBe(true);
+  stop.abort();
+  await expect(asked).rejects.toMatchObject({ kind: "stopped" });
+  expect(Number(readFileSync(join(dir, "got"), "utf8"))).toBeLessThan(5_000_000);
+});
+
+/** Leaves a helper behind when it ends, which would write into `dir` a moment later. */
+const leavesHelper = (options: string, code = 0) => `
+  const helper = require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(`setTimeout(() => require("node:fs").writeFileSync(${JSON.stringify(join(dir, "late"))}, "x"), 1000); setTimeout(() => {}, 10_000)`)}], ${options});
+  helper.unref();
+  fs.writeFileSync(${JSON.stringify(join(dir, "left"))}, JSON.stringify({ helper: helper.pid, program: process.pid }));
+  process.exitCode = ${code};`;
+const left = (): { helper: number; program: number } => JSON.parse(readFileSync(join(dir, "left"), "utf8"));
+
+it("signals the group of one only until it has ended, because its number can belong to somebody else after that", async () => {
+  // A session of its own is out of reach. It holds the output open, so the request still waits when the program is long gone.
+  install("opencode", print(text("Hello."), finish()) + leavesHelper('{ stdio: ["ignore", "inherit", "ignore"], detached: true }'));
+  const kill = vi.spyOn(process, "kill"), toGroups = () => kill.mock.calls.filter(([pid]) => pid < 0);
+  try {
+    const stop = new AbortController(), asked = askModel(MODEL, request, { signal: stop.signal });
+    asked.catch(() => {});
+    expect(await until(() => toGroups().length > 0)).toBe(true);
+    expect(alive(left().program)).toBe(false);
+    const began = Date.now();
+    stop.abort();
+    await expect(asked).rejects.toMatchObject({ kind: "stopped" });
+    expect(Date.now() - began).toBeLessThan(2000);
+    expect(toGroups()).toEqual([[-left().program, "SIGKILL"]]);
+    expect(existsSync(called().cwd)).toBe(false);
+    expect(alive(left().helper)).toBe(true);
+  } finally {
+    kill.mockRestore();
+    if (existsSync(join(dir, "left"))) process.kill(left().helper, "SIGKILL");
+  }
+}, 20_000);
+
 it("stops one that hangs or never stops writing, and cleans up after it", async () => {
   install("opencode", "setInterval(() => {}, 1000);");
   await expect(askModel(MODEL, request, { timeoutMs: 400 })).rejects.toMatchObject({ kind: "timeout" });

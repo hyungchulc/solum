@@ -457,7 +457,7 @@ function runProgram(path: string, args: string[], { cwd, env, input, signal, rea
     if (signal.aborted) { reject(new Error("It was stopped.")); return; }
     const child = spawn(path, args, { cwd, stdio: "pipe", windowsHide: true, env, detached: GROUPS });
     let failed: Error | undefined, stderr = "", late: NodeJS.Timeout | undefined;
-    // The group stays ours only while the run lasts. Once it has ended, the same number can belong to another program.
+    // The group is ours only until the program has ended. After that, the same number can belong to another one.
     let owned = true;
     const kill = () => {
       if (!owned) return;
@@ -470,7 +470,9 @@ function runProgram(path: string, args: string[], { cwd, env, input, signal, rea
       failed = error;
       // First only the program itself, because it ends in good order what it has started.
       child.kill();
-      late = setTimeout(sweep, STOP_MS);
+      // It gets nothing more of the request, also when it goes on reading.
+      child.stdin.destroy();
+      if (owned) late = setTimeout(sweep, STOP_MS); else sweep();
     };
     const sweep = () => {
       kill();
@@ -491,8 +493,15 @@ function runProgram(path: string, args: string[], { cwd, env, input, signal, rea
       done();
       reject(Object.assign(error, { unsent: true }));
     });
-    // What a program has started in its group goes with it, also after an answer: nothing of the run stays behind.
-    child.on("exit", () => { if (failed) sweep(); else kill(); running.delete(kill); });
+    child.on("exit", () => {
+      // What the program has started in its group goes with it, also after an answer. Node has collected the program right before this, in
+      // the same turn of its loop, and the system gives its number to nobody else while one of its group is left. Later that is not
+      // certain, so this is the last signal to it.
+      kill();
+      owned = false;
+      running.delete(kill);
+      if (failed) sweep();
+    });
     child.on("close", (code) => {
       done();
       if (failed) reject(failed); else resolve({ code, stderr });
