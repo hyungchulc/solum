@@ -60,7 +60,8 @@ it('joins with the passphrase from the other device, and says when it is wrong o
   expect(screen.getByText(/A backup was restored in this workspace/)).toBeTruthy()
   answers['POST sync/look'] = () => [200, { there: 'wait' }]
   fireEvent.click(button('Go on'))
-  expect(await screen.findByText(/its key file has not arrived yet/)).toBeTruthy()
+  // Under the parallel desktop suite this can land past the 1 s default wait (seen flaking in CI).
+  expect(await screen.findByText(/its key file has not arrived yet/, undefined, { timeout: 5000 })).toBeTruthy()
   fireEvent.click(button('Back'))
   answers['POST sync/look'] = () => [200, { there: 'join' }]
   fireEvent.click(button('Go on'))
