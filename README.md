@@ -323,6 +323,7 @@ pnpm test
 - [Import and Export](docs/notes-import-export.md)
 - [Removing Solum](docs/removing-solum.md)
 - [Native Packaging](docs/daemon-packaging.md)
+- [Packaged App Verification](docs/packaged-verification.md)
 - [Security Boundaries](docs/security.md)
 - [Roadmap](docs/ROADMAP.md)
 - [Release Checklist](docs/release-checklist.md)
