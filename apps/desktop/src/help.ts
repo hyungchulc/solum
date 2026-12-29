@@ -8,15 +8,15 @@ import type { MessageKey } from './i18n'
 const basics = {
   models: { title: 'Connect a model', text: [
     'Solum Local answers without any setup. It quotes your notes, and nothing leaves this computer.',
-    'For Claude or Codex, install its command and sign in to it in a terminal. Then open Settings, Models, and press “Check sign-in”. Solum uses that sign-in and never reads its password or key. Models in Ollama show up by themselves while Ollama runs.',
+    'For Claude, Codex, Grok or Gemini, install its command and sign in to it in a terminal. Then open Settings, Models, and press “Check sign-in”. Solum uses that sign-in and never reads its password or key. Models in Ollama show up by themselves while Ollama runs.',
     'Pick a model below the message for one chat, or a default provider in Settings, Models.',
   ] },
   data: { title: 'What leaves this computer', text: [
     'Solum keeps your records, chats, memory and recordings on this computer. It has no server of its own.',
-    'When you ask Claude or Codex, it gets your message, your rules, and the notes and records that fit. With “Only on this computer”, no model elsewhere is asked.',
+    'When you ask Claude, Codex, Grok or Gemini, it gets your message, your rules, and the notes and records that fit. With “Only on this computer”, no model elsewhere is asked.',
     'These send something too, once you use them: looking it up on the web, search for extensions, tools of MCP servers, iMessage and Telegram, agents that read Solum or take tasks, and speech recognition that this computer cannot do itself.',
     '“What leaves your computer” in Usage lists what went to a model or a tool, and each task that an agent took.',
-    'Solum sends no reports about problems. You make one yourself, read it, and save or copy it.',
+    'Solum sends no problem reports. You make one, read it, and save or copy it.',
   ] },
 } as const satisfies Record<string, { title: MessageKey; text: readonly MessageKey[] }>
 
@@ -42,7 +42,7 @@ const settings = {
   scheduler: { title: 'Scheduler', text: 'Off pauses every job, and you can still run one yourself. The time zone decides when jobs run. With a score mark, the bell tells you when an evaluation ends below it.' },
   privacy: { title: 'Privacy & Security', text: 'With the strict gate, agents over MCP can only read and propose memory. What comes from an excluded app is not stored from then on, and what is stored already stays. Keys and passwords that Solum recognizes are taken out of captured text, but it cannot recognize all of them. Anonymous usage stays off unless you opt in, and this version still sends nothing. Solum sends no diagnostics.' },
   usage: { title: 'Usage', text: 'Choose whether the sidebar shows the small indicator, when the budget warns you and on which day of the month it starts over. The budget itself is in Models.' },
-  advanced: { title: 'Advanced', text: 'Choose how long captures, the sound of meetings and the trash are kept. Make, check and restore backups, and remove old captures. “Check setup” looks for problems and changes nothing. Backups can be locked with a passphrase, which nobody can recover for you.' },
+  advanced: { title: 'Advanced', text: 'Choose how long captures, the sound of meetings and the trash are kept. Make, check and restore backups, and remove old captures. “Run setup again” opens the Setup Wizard. “Check setup” looks for problems and changes nothing. Backups can be locked with a passphrase, which nobody can recover for you.' },
 } as const satisfies Record<SettingsSection, { title: MessageKey; text: MessageKey }>
 
 export type HelpTopicId = `basics:${keyof typeof basics}` | `view:${Page}` | `settings:${SettingsSection}`

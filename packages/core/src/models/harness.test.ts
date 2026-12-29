@@ -81,7 +81,8 @@ describe("Harness", () => {
   });
 
   it("refuses rules that would do nothing or are too long", () => {
-    for (const scope of ["grok", "solum-local", "auto", "", "ollama/", "ollama/ "]) expect(() => harness.save(scope, "Hi"), scope).toThrow("cannot run");
+    for (const scope of ["cursor-agent", "solum-local", "auto", "", "ollama/", "ollama/ "]) expect(() => harness.save(scope, "Hi"), scope).toThrow("cannot run");
+    expect(harness.save("grok", "Hi").text).toBe("Hi");
     expect(() => harness.save("claude", "x".repeat(MAX_RULES_LENGTH + 1))).toThrow("at most");
     expect(() => harness.save("claude", 3)).toThrow(TypeError);
     expect(harness.versions("claude")).toEqual([]);

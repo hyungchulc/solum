@@ -407,7 +407,7 @@ describe("privacy at a glance", () => {
     expect(summary.items.find((item) => item.id === "local.records")!.params).toEqual({ count: 0 });
     expect(summary.items.find((item) => item.id === "local.chats")!.params).toEqual({ count: 0, messages: 0 });
     expect(summary.appVersion).toBe("0.0.0");
-    expect(summary.items.some((item) => item.id.startsWith("can-leave.provider.") && !["can-leave.provider.claude", "can-leave.provider.codex"].includes(item.id))).toBe(false);
+    expect(summary.items.some((item) => item.id.startsWith("can-leave.provider.") && !["can-leave.provider.claude", "can-leave.provider.codex", "can-leave.provider.grok", "can-leave.provider.agy"].includes(item.id))).toBe(false);
     for (const locale of LANGUAGES) {
       const markdown = privacySummaryMarkdown(summary, locale);
       const whole = [markdown, ...summary.items.map((item) => privacySummaryLine(item, locale))].join("\n");

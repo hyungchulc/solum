@@ -102,10 +102,12 @@ function NativeNoticeSetting() {
 }
 type Option = { value: string; label: string }
 
-export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, initialTab = 'general', close, onSettings, onData = async () => {}, openSent, help = () => {} }: {
+export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, initialTab = 'general', close, onSettings, onData = async () => {}, openSent, openSetup, help = () => {} }: {
   data: Bootstrap; nativeTimelineStatus?:NativeCaptureStatus; nativeTimelineEnabled?:boolean; nativeTimelinePreferenceFailed?:boolean; onNativeTimelineEnabled?:(value:boolean)=>void; initialTab?: SettingsSection; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; close: () => void; onSettings: (settings: SolumSettings) => void
   /** Shows the log of what was sent. */
   openSent?: () => void
+  /** Runs the Setup Wizard again. */
+  openSetup?: () => void
   /** Records were removed. */
   onData?: () => Promise<void>
   help?: (place: HelpPlace) => void
@@ -344,6 +346,9 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('advanced','backupsKept','Scheduled backups to keep',undefined,'Older scheduled ones of this workspace are deleted. The ones you make yourself stay.')}
           <BackupPanel folder={data.settings.advanced.backupDir} jobs={data.jobs} changed={onData}/>
         </Group>
+        {openSetup && <Group title={t('Setup Wizard')} hint={t('Opens the first-start questions again: memory, the default model, and exclusions.')}>
+          <Row label={t('Run setup again')}><button type="button" className="btn" onClick={openSetup}>{t('Run setup again')}</button></Row>
+        </Group>}
         <Group title={t('Setup health')}><DoctorPanel/></Group>
         <Group title={t('Storage of captures')}><StoragePanel removed={onData}/></Group>
         <Group title={t('Restore defaults')}><Row label={t('Reset all settings')}><button type="button" className="btn danger" onClick={() => setReset('all')}>{t('Reset all settings')}</button></Row></Group>

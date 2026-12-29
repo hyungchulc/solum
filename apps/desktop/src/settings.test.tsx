@@ -47,16 +47,41 @@ const select=(name:string,value:string)=>fireEvent.change(screen.getByRole('comb
 const tab=(name:string)=>fireEvent.click(screen.getByRole('tab',{name}))
 
 describe('Settings window integration',()=>{
-  it('opens and toggles with Cmd+, closes with Escape and exposes both launch buttons',async()=>{
+  it('opens and toggles with Cmd+, closes with Escape and exposes one Settings button',async()=>{
     render(<App/>);await screen.findByRole('heading',{name:'Home'})
-    expect(screen.getAllByRole('button',{name:/^Settings/})).toHaveLength(2)
+    expect(screen.getAllByRole('button',{name:/^Settings/})).toHaveLength(1)
     fireEvent.keyDown(window,{key:',',code:'Comma',metaKey:true})
     expect(screen.getByRole('dialog',{name:'Settings'})).toBeTruthy()
     fireEvent.keyDown(window,{key:',',metaKey:true})
     expect(screen.queryByRole('dialog')).toBeNull()
-    fireEvent.click(screen.getAllByRole('button',{name:/^Settings/})[0])
+    fireEvent.click(screen.getByRole('button',{name:/^Settings/}))
     fireEvent.keyDown(window,{key:'Escape'})
     expect(screen.queryByRole('dialog')).toBeNull()
+  })
+  it('keeps one Settings button in the window chrome and reopens the Setup Wizard from Settings',async()=>{
+    render(<App/>);await screen.findByRole('heading',{name:'Home'})
+    const chrome=()=>{
+      const sidebar=document.getElementById('workspace-sidebar')!
+      const toolbar=document.querySelector('.unified-toolbar')!
+      return {
+        settings:[...sidebar.querySelectorAll('button'),...toolbar.querySelectorAll('button')].filter(button=>/^Settings/.test(button.getAttribute('aria-label')||button.textContent||'')),
+        setup:screen.queryByRole('button',{name:'Setup'}),
+        toolbarSettings:toolbar.querySelector('button[aria-label="Settings"]'),
+      }
+    }
+    for (const theme of ['light','dark'] as const) {
+      document.documentElement.dataset.theme=theme
+      const found=chrome()
+      expect(found.settings).toHaveLength(1)
+      expect(found.settings[0].classList.contains('settings-entry')).toBe(true)
+      expect(found.setup).toBeNull()
+      expect(found.toolbarSettings).toBeNull()
+    }
+    fireEvent.click(screen.getByRole('button',{name:/^Settings/}))
+    fireEvent.click(screen.getByRole('tab',{name:'Advanced'}))
+    fireEvent.click(screen.getByRole('button',{name:'Run setup again'}))
+    expect(screen.queryByRole('dialog',{name:'Settings'})).toBeNull()
+    expect(screen.getByRole('dialog',{name:'Setup Wizard'})).toBeTruthy()
   })
   it('keeps the panels off the content of a narrow window, until they are asked for',async()=>{
     const queries=new Map<string,EventTarget & {matches:boolean}>()

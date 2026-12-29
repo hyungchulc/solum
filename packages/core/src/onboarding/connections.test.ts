@@ -28,6 +28,8 @@ describe("detectOnboardingConnections", () => {
   it("asks an installed CLI for its own sign-in status and never reads what it prints", async () => {
     install("claude", 'console.log("owner@example.com"); process.exit(0);');
     install("codex", "process.exit(1);");
+    install("grok", 'console.log(JSON.stringify({ isAuthenticated: true, userEmail: "owner@example.com" }));');
+    install("agy", 'process.exit(process.argv.slice(2).join(" ") === "login --status" ? 0 : 7);');
     install("opencode", "process.exit(0);");
     const found = await detectOnboardingConnections({ mcpUrl: "http://127.0.0.1:47821/mcp", inboxOpen: false });
     expect(found.clis.find((cli) => cli.id === "claude")).toMatchObject({
@@ -36,6 +38,12 @@ describe("detectOnboardingConnections", () => {
     expect(found.clis.find((cli) => cli.id === "codex")).toMatchObject({
       installed: true, runnable: true, signedIn: false,
       note: 'Codex is not signed in. Run "codex" in a terminal and sign in there.',
+    });
+    expect(found.clis.find((cli) => cli.id === "grok")).toMatchObject({
+      installed: true, runnable: true, signedIn: true, note: "Grok is signed in.",
+    });
+    expect(found.clis.find((cli) => cli.id === "agy")).toMatchObject({
+      installed: true, runnable: true, signedIn: true, note: "Gemini is signed in.",
     });
     expect(found.clis.find((cli) => cli.id === "opencode")).toMatchObject({
       installed: true, runnable: false, signedIn: null, note: "Installed, but Solum cannot use it yet.",
