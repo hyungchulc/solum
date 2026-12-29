@@ -1,8 +1,9 @@
-import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { mkdir, readdir, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { backupFolder, verifyFolder } from "../backup/backup.js";
+import { backupFolder, StaleBackupError, verifyFolder } from "../backup/backup.js";
 import { applyRestore, prepareRestore, withRestoreLease } from "../backup/restore.js";
 import { readBackupFolder } from "./backupFolderPointer.js";
 import { checkDatabaseIntegrity, type DatabaseIntegrityResult } from "./integrity.js";
@@ -10,7 +11,9 @@ import { canonicalWorkspaceFolder, readWorkspaceIdentity } from "./workspaceIden
 
 // Startup database integrity check and recovery (#240, part 2). The read-only quick check itself is the helper of #264
 // (`./integrity.ts`); this module opens its own read-only connection, applies the result and, when the live database is
-// damaged, recovers it under the restore lease with a durable journal.
+// damaged, recovers it under the restore lease with a durable journal. A recovery that needs the owner's choice stops in
+// an awaiting state: no workspace database is opened until the owner restores a backup or explicitly chooses to continue
+// with an empty workspace.
 
 export type DatabaseIntegrityStatus = "pass" | "fail" | "skipped";
 export type DatabaseIntegrityReason = "missing" | "busy" | "read-only" | "unreadable" | "disabled" | "not-daemon";
@@ -19,20 +22,26 @@ export type DatabaseIntegrityReason = "missing" | "busy" | "read-only" | "unread
 export type DatabaseIntegrityReport = DatabaseIntegrityResult & { reason?: DatabaseIntegrityReason };
 
 export type RecoveryOutcome = "restored" | "empty" | "awaiting-choice";
-export type RecoveryReason = "identity-unverified" | "encrypted" | "backup-damaged" | "restore-failed" | "folder-unavailable";
+export type RecoveryReason =
+  | "identity-unverified" | "backup-identity-mismatch" | "encrypted" | "backup-damaged" | "restore-failed"
+  | "folder-unavailable" | "journal-invalid";
 
 /** What happened to a damaged database at start, kept for the app and for the user. */
 export interface DatabaseRecovery {
   at: string;
   outcome: RecoveryOutcome;
-  /** Folder inside the workspace that holds the damaged solum.db and its sidecars. */
-  damagedDir: string;
+  /** Folder inside the workspace that holds the damaged solum.db and its sidecars (absent when the journal cannot be trusted). */
+  damagedDir?: string;
   /** Set when a verified, owned backup was restored. */
   backup?: { name: string; folder: string };
   /** For `awaiting-choice`: why automatic recovery stopped and the owner has to choose. */
   reason?: RecoveryReason;
   /** The backup that needs the owner, such as an encrypted one that needs its passphrase. */
   candidate?: string;
+  /** The backup folder that was considered, so the waiting state can list its backups without a database. */
+  folder?: string;
+  /** The owner's explicit choice that ended an awaiting state: continuing with an empty workspace. */
+  chosen?: "empty";
 }
 
 export interface RecoverDatabaseResult {
@@ -46,7 +55,15 @@ export interface RecoverDatabaseResult {
 export const RECOVERY_JOURNAL_FILE = ".recovery-journal.json";
 const JOURNAL_VERSION = 1;
 const SIDECARS = ["", "-wal", "-shm", "-journal"] as const;
+/** The database file and the SQLite sidecars: the only names a journal may move, and only at the workspace root. */
+const OWNED_FILES = ["solum.db", "solum.db-wal", "solum.db-shm", "solum.db-journal"] as const;
+const DAMAGED_DIR_NAME = /^damaged-\d{8}-\d{6}(_\d+)?$/;
 const BACKUP_NAME = /^solum-backup-\d{8}-\d{6}(-\d{1,3})?$/;
+const OUTCOMES: readonly RecoveryOutcome[] = ["restored", "empty", "awaiting-choice"];
+const REASONS: readonly RecoveryReason[] = [
+  "identity-unverified", "backup-identity-mismatch", "encrypted", "backup-damaged", "restore-failed",
+  "folder-unavailable", "journal-invalid",
+];
 
 interface RecoveryJournal {
   version: 1;
@@ -59,10 +76,18 @@ interface RecoveryJournal {
   reason?: RecoveryReason;
   backup?: { name: string; folder: string };
   candidate?: string;
+  folder?: string;
+  /** The owner's explicit choice that ends an awaiting-choice state. */
+  resolved?: "empty" | "restore";
 }
 
 const journalPath = (workspaceDir: string) => join(workspaceDir, RECOVERY_JOURNAL_FILE);
 const skippedMessage = "SQLite quick check could not complete. Check access, locks and compatibility before retrying.";
+
+type JournalReading =
+  | { kind: "absent" }
+  | { kind: "valid"; journal: RecoveryJournal }
+  | { kind: "invalid" };
 
 function codeOf(error: unknown): { primary?: number; errno?: string } {
   const failure = error as { errcode?: number; code?: string } | null;
@@ -107,30 +132,71 @@ export function probeDatabase(dbPath: string, options: { busyTimeoutMs?: number 
   }
 }
 
+/**
+ * Writes the journal as Solum's own file: a random temporary name created exclusively (a symbolic link or file placed there
+ * by someone else makes the write fail rather than being written through), flushed, renamed over the name and the folder
+ * flushed. A stop in the middle leaves the old journal or none.
+ */
 function writeJournal(workspaceDir: string, journal: RecoveryJournal): void {
-  const path = journalPath(workspaceDir), tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(journal, null, 2), { mode: 0o600 });
-  const fd = openSync(tmp, "r+");
-  try { fsyncSync(fd); } finally { closeSync(fd); }
-  renameSync(tmp, path);
+  const path = journalPath(workspaceDir);
+  const tmp = `${path}.${randomUUID()}.tmp`;
   try {
-    const dir = openSync(workspaceDir, "r");
-    try { fsyncSync(dir); } finally { closeSync(dir); }
-  } catch { /* Some filesystems cannot flush a folder. */ }
+    writeFileSync(tmp, JSON.stringify(journal, null, 2), { flag: "wx", mode: 0o600 });
+    const fd = openSync(tmp, "r+");
+    try { fsyncSync(fd); } finally { closeSync(fd); }
+    renameSync(tmp, path);
+    try {
+      const dir = openSync(workspaceDir, "r");
+      try { fsyncSync(dir); } finally { closeSync(dir); }
+    } catch { /* Some filesystems cannot flush a folder. */ }
+  } catch (error) {
+    try { rmSync(tmp, { force: true }); } catch { /* nothing to clean */ }
+    throw error;
+  }
 }
 
-function readJournal(workspaceDir: string): RecoveryJournal | null {
+const isOwnedFile = (value: unknown): value is string => typeof value === "string" && (OWNED_FILES as readonly string[]).includes(value);
+
+/**
+ * Reads and validates the recovery journal. Anything that is there but is not exactly a journal Solum wrote — a link, a
+ * broken file, a path escaping the workspace, a file name that is not the database or a sidecar, an unknown step, outcome,
+ * reason or choice — is `invalid` and handled fail-closed: nothing is moved or opened on its word.
+ */
+function readJournal(workspaceDir: string): JournalReading {
   const path = journalPath(workspaceDir);
+  let info;
   try {
-    const info = lstatSync(path);
-    if (!info.isFile() || info.isSymbolicLink()) return null;
-    const parsed = JSON.parse(readFileSync(path, "utf8")) as RecoveryJournal;
-    if (parsed?.version !== JOURNAL_VERSION || typeof parsed.damagedDir !== "string" || !Array.isArray(parsed.files)) return null;
-    if (!["moving", "moved", "done"].includes(parsed.step)) return null;
-    return parsed;
-  } catch {
-    return null;
+    info = lstatSync(path);
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? { kind: "absent" } : { kind: "invalid" };
   }
+  if (!info.isFile() || info.isSymbolicLink()) return { kind: "invalid" };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    return { kind: "invalid" };
+  }
+  if (typeof parsed !== "object" || parsed === null) return { kind: "invalid" };
+  const j = parsed as Record<string, unknown>;
+  if (j.version !== JOURNAL_VERSION || typeof j.at !== "string" || Number.isNaN(Date.parse(j.at))) return { kind: "invalid" };
+  if (typeof j.damagedDir !== "string" || !DAMAGED_DIR_NAME.test(j.damagedDir)) return { kind: "invalid" };
+  if (!Array.isArray(j.files) || !j.files.every(isOwnedFile)) return { kind: "invalid" };
+  if (new Set(j.files).size !== j.files.length) return { kind: "invalid" };
+  if (j.step !== "moving" && j.step !== "moved" && j.step !== "done") return { kind: "invalid" };
+  if (j.outcome !== undefined && !(OUTCOMES as readonly unknown[]).includes(j.outcome)) return { kind: "invalid" };
+  if (j.step === "done" && j.outcome === undefined) return { kind: "invalid" };
+  if (j.reason !== undefined && !(REASONS as readonly unknown[]).includes(j.reason)) return { kind: "invalid" };
+  if (j.resolved !== undefined && j.resolved !== "empty" && j.resolved !== "restore") return { kind: "invalid" };
+  if (j.candidate !== undefined && (typeof j.candidate !== "string" || !BACKUP_NAME.test(j.candidate))) return { kind: "invalid" };
+  if (j.folder !== undefined && typeof j.folder !== "string") return { kind: "invalid" };
+  if (j.backup !== undefined) {
+    const backup = j.backup as { name?: unknown; folder?: unknown } | null;
+    if (typeof backup !== "object" || backup === null || typeof backup.name !== "string" || !BACKUP_NAME.test(backup.name) || typeof backup.folder !== "string") {
+      return { kind: "invalid" };
+    }
+  }
+  return { kind: "valid", journal: j as unknown as RecoveryJournal };
 }
 
 const two = (value: number) => String(value).padStart(2, "0");
@@ -145,22 +211,49 @@ function newDamagedDir(workspaceDir: string, now: Date): string {
   return name;
 }
 
-/** Moves the named files of a journal from the workspace root into damagedDir. Idempotent: what is already moved stays. */
-async function resumeMoves(workspaceDir: string, journal: RecoveryJournal, dbPath = join(workspaceDir, "solum.db")): Promise<void> {
+const entry = (path: string) => lstatSync(path, { throwIfNoEntry: false });
+
+/** A journal or workspace state that cannot be acted on safely; handled fail-closed as `journal-invalid`. */
+class JournalInvalid extends Error {}
+
+/** The files at the workspace root that this recovery moves: the database and its sidecars, only regular files. */
+function rootDatabaseFiles(workspaceDir: string): string[] {
+  const files: string[] = [];
+  for (const suffix of SIDECARS) {
+    const file = `solum.db${suffix}`;
+    const info = entry(join(workspaceDir, file));
+    if (!info) continue;
+    if (!info.isFile() || info.isSymbolicLink()) throw new JournalInvalid(`${file} is not a regular file`);
+    files.push(file);
+  }
+  return files;
+}
+
+/**
+ * Moves the named files of a journal from the workspace root into damagedDir. Idempotent: what is already moved stays.
+ * Only the validated owned file names at the root are moved, never a link and never a directory; a damagedDir that is a
+ * link or not a directory aborts the recovery instead of being written into.
+ */
+async function resumeMoves(workspaceDir: string, journal: RecoveryJournal): Promise<void> {
   const dir = join(workspaceDir, journal.damagedDir);
-  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const existing = entry(dir);
+  if (existing) {
+    if (!existing.isDirectory() || existing.isSymbolicLink()) throw new JournalInvalid(`${journal.damagedDir} is not a directory`);
+  } else {
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+  }
   for (const file of journal.files) {
+    if (!isOwnedFile(file)) throw new JournalInvalid(`unexpected file ${file}`);
     const at = join(workspaceDir, file);
+    const info = entry(at);
+    if (!info) continue;
+    if (!info.isFile() || info.isSymbolicLink()) throw new JournalInvalid(`${file} is not a regular file`);
     const to = join(dir, file);
-    if (!existsSync(at)) continue;
-    if (existsSync(to)) {
+    if (entry(to)) {
       // Both exist: the copy already in damagedDir is kept, the one still at the root gets its own name beside it.
-      await rename(at, `${to}.${Date.now()}`);
+      await rename(at, `${to}.${randomUUID()}`);
       continue;
     }
-    // Only a database file and its sidecars, never a link that leads elsewhere.
-    const info = lstatSync(at);
-    if (!info.isFile() || info.isSymbolicLink()) continue;
     await rename(at, to);
   }
 }
@@ -182,17 +275,31 @@ export function readSettingFromDatabase(dbPath: string, key: string): unknown {
 
 class LeaseBusy extends Error {}
 
+function recoveryOf(journal: RecoveryJournal): DatabaseRecovery {
+  return {
+    at: journal.at,
+    outcome: journal.outcome ?? "awaiting-choice",
+    ...(journal.damagedDir && { damagedDir: journal.damagedDir }),
+    ...(journal.backup && { backup: journal.backup }),
+    ...(journal.reason && { reason: journal.reason }),
+    ...(journal.candidate && { candidate: journal.candidate }),
+    ...(journal.folder && { folder: journal.folder }),
+    ...(journal.resolved === "empty" && { chosen: "empty" as const }),
+  };
+}
+
 async function decide(workspaceDir: string, journal: RecoveryJournal): Promise<void> {
   const damagedDb = join(workspaceDir, journal.damagedDir, "solum.db");
   const remembered = readSettingFromDatabase(damagedDb, "advanced.backupDir");
   // The pointer beside the workspace is Solum's own file and wins; the damaged database is only a second memory of it.
   const configured = readBackupFolder(workspaceDir) ?? (typeof remembered === "string" && remembered.trim() ? remembered : null);
-  const finish = (outcome: RecoveryOutcome, extra: Partial<Pick<RecoveryJournal, "reason" | "backup" | "candidate">> = {}) => {
+  const finish = (outcome: RecoveryOutcome, extra: Partial<Pick<RecoveryJournal, "reason" | "backup" | "candidate" | "folder">> = {}) => {
     journal.step = "done";
     journal.outcome = outcome;
     journal.reason = extra.reason;
     journal.backup = extra.backup;
     journal.candidate = extra.candidate;
+    journal.folder = extra.folder;
     writeJournal(workspaceDir, journal);
   };
   if (!configured) return finish("empty");
@@ -200,23 +307,24 @@ async function decide(workspaceDir: string, journal: RecoveryJournal): Promise<v
   try {
     root = await backupFolder(workspaceDir, configured);
   } catch {
-    return finish("awaiting-choice", { reason: "folder-unavailable" });
+    return finish("awaiting-choice", { reason: "folder-unavailable", folder: configured });
   }
   let names: string[];
   try {
     names = (await readdir(root, { withFileTypes: true })).filter((entry) => entry.isDirectory() && BACKUP_NAME.test(entry.name)).map((entry) => entry.name).sort().reverse();
   } catch {
-    return finish("awaiting-choice", { reason: "folder-unavailable" });
+    return finish("awaiting-choice", { reason: "folder-unavailable", folder: root });
   }
-  if (names.length === 0) return finish("empty");
+  if (names.length === 0) return finish("empty", { folder: root });
 
   // Ownership has to be proven by the identity pinned beside the workspace; the damaged database cannot be trusted or read.
   const identity = readWorkspaceIdentity(workspaceDir);
   if (!identity || identity.folder !== canonicalWorkspaceFolder(workspaceDir)) {
-    return finish("awaiting-choice", { reason: "identity-unverified" });
+    return finish("awaiting-choice", { reason: "identity-unverified", folder: root });
   }
 
   let sawDamaged = false;
+  let sawMismatch = false;
   for (const name of names) {
     let manifest;
     try {
@@ -229,27 +337,44 @@ async function decide(workspaceDir: string, journal: RecoveryJournal): Promise<v
     if (manifest.encrypted) {
       // It needs its passphrase, which nobody can type at start: stop here and let the owner choose, instead of
       // falling back to an older plain backup or an empty workspace without saying so.
-      return finish("awaiting-choice", { reason: "encrypted", candidate: name });
+      return finish("awaiting-choice", { reason: "encrypted", candidate: name, folder: root });
+    }
+    // The manifest is only a claim. The verified database in the backup has to carry this workspace's pinned id itself.
+    if (readSettingFromDatabase(join(root, name, "solum.db"), "workspace.id") !== identity.workspaceId) {
+      sawMismatch = true;
+      continue;
     }
     try {
-      await prepareRestore({ workspaceDir }, configured, name);
+      // Bind the restore to the exact manifest digest that was just verified, so nothing can be swapped in between.
+      await prepareRestore({ workspaceDir }, configured, name, { workspace: workspaceDir, folder: configured, digest: manifest.digest });
+    } catch (error) {
+      if (error instanceof StaleBackupError) {
+        // The backup, its folder or its manifest changed since the check above: not the verified copy any more.
+        sawDamaged = true;
+        continue;
+      }
+      return finish("awaiting-choice", { reason: "restore-failed", candidate: name, folder: root });
+    }
+    try {
       const applied = await applyRestore(workspaceDir);
       if (applied?.done && !applied.problem) return finish("restored", { backup: { name, folder: root } });
     } catch {
       // The restore did not happen. The damaged files stay in damagedDir; the owner can choose what to do.
     }
-    return finish("awaiting-choice", { reason: "restore-failed", candidate: name });
+    return finish("awaiting-choice", { reason: "restore-failed", candidate: name, folder: root });
   }
-  return finish("awaiting-choice", { reason: sawDamaged ? "backup-damaged" : "identity-unverified" });
+  return finish("awaiting-choice", { reason: sawDamaged ? "backup-damaged" : sawMismatch ? "backup-identity-mismatch" : "identity-unverified", folder: root });
 }
 
 /**
- * The daemon's startup check (#240). A healthy database is left alone. When solum.db (or a recovery a stop left unfinished)
+ * The daemon's startup check (#240). A healthy database is left alone, except while a recovery waits for the owner's choice:
+ * then the answer is `awaiting-choice` again and nothing is touched. When solum.db (or a recovery a stop left unfinished)
  * needs recovery, the restore lease of the workspace is taken first; if another program holds it, nothing is changed and the
  * result says `deferred`. Under the lease a durable journal is written before any file is moved, the damaged database and
  * its sidecars are moved into `damaged-…/` intact (resumable after a crash), and the newest verified backup that is proven
- * to belong to this workspace (pinned identity and folder) is restored. Encrypted, damaged, unverifiable or foreign
- * candidates are never chosen automatically: the outcome is `awaiting-choice` and the owner decides.
+ * to belong to this workspace (pinned identity and folder, manifest id and the verified database's own id) is restored
+ * bound to the exact manifest digest. Encrypted, damaged, unverifiable, foreign or mismatched candidates are never chosen
+ * automatically: the outcome is `awaiting-choice` and the owner decides.
  */
 export async function checkAndRecoverDatabase(
   workspaceDir: string,
@@ -257,47 +382,160 @@ export async function checkAndRecoverDatabase(
 ): Promise<RecoverDatabaseResult> {
   const dbPath = options.dbPath ?? join(workspaceDir, "solum.db");
   const probe = probeDatabase(dbPath, { busyTimeoutMs: options.busyTimeoutMs });
-  const unfinished = readJournal(workspaceDir);
-  const active = unfinished && unfinished.step !== "done" ? unfinished : null;
-  if (!active && probe.status !== "fail") return { integrity: probe };
-  const integrity: DatabaseIntegrityReport = probe.status === "fail" ? probe : {
+  const now = options.now ?? new Date();
+  const failReport = (): DatabaseIntegrityReport => (probe.status === "fail" ? probe : {
     id: "database.integrity", status: "fail", message: "SQLite quick check found a database integrity problem or an unrecognized database format.", durationMs: probe.durationMs,
-  };
+  });
 
-  let result: RecoverDatabaseResult;
+  const reading = readJournal(workspaceDir);
+  if (reading.kind === "invalid") {
+    // A malformed or unsafe marker fails closed: nothing is moved, no database is opened.
+    return { integrity: failReport(), recovery: { at: now.toISOString(), outcome: "awaiting-choice", reason: "journal-invalid" } };
+  }
+  const journal = reading.kind === "valid" ? reading.journal : null;
+  if (journal?.step === "done" && journal.outcome === "awaiting-choice" && !journal.resolved) {
+    // Still waiting for the owner's explicit choice from an earlier start: keep waiting, touch nothing.
+    return { integrity: failReport(), recovery: recoveryOf(journal) };
+  }
+  if (journal?.step === "done" && journal.resolved === "empty" && probe.status !== "pass") {
+    // The owner chose an empty workspace; the live database is created now and the notice is kept with it.
+    return { integrity: probe, recovery: recoveryOf(journal) };
+  }
+  const active = journal && journal.step !== "done" ? journal : null;
+  if (!active && probe.status !== "fail") return { integrity: probe };
+  const integrity = failReport();
+
   try {
-    result = await withRestoreLease(workspaceDir, () => new LeaseBusy(), async () => {
+    return await withRestoreLease(workspaceDir, () => new LeaseBusy(), async () => {
       // Read again inside the lease: another program may have finished a recovery meanwhile.
       const inside = readJournal(workspaceDir);
-      const pending = inside && inside.step !== "done" ? inside : null;
+      if (inside.kind === "invalid") {
+        return { integrity, recovery: { at: now.toISOString(), outcome: "awaiting-choice", reason: "journal-invalid" as const } };
+      }
+      const inner = inside.kind === "valid" ? inside.journal : null;
+      if (inner?.step === "done" && inner.outcome === "awaiting-choice" && !inner.resolved) {
+        return { integrity, recovery: recoveryOf(inner) };
+      }
+      const pending = inner && inner.step !== "done" ? inner : null;
       const liveProbe = probeDatabase(dbPath, { busyTimeoutMs: options.busyTimeoutMs });
       if (!pending && liveProbe.status !== "fail") return { integrity: liveProbe };
-      const now = options.now ?? new Date();
-      const journal: RecoveryJournal = pending ?? {
-        version: 1, at: now.toISOString(), damagedDir: newDamagedDir(workspaceDir, now),
-        files: SIDECARS.map((suffix) => `solum.db${suffix}`).filter((file) => existsSync(join(workspaceDir, file))),
-        step: "moving",
-      };
-      if (!pending) {
-        await mkdir(join(workspaceDir, journal.damagedDir), { recursive: true, mode: 0o700 });
-        // Durable before the first file moves: a stop right after this resumes from here instead of skipping.
-        writeJournal(workspaceDir, journal);
+      let journalToRun: RecoveryJournal;
+      try {
+        journalToRun = pending ?? {
+          version: 1, at: now.toISOString(), damagedDir: newDamagedDir(workspaceDir, now),
+          files: rootDatabaseFiles(workspaceDir),
+          step: "moving",
+        };
+        if (!pending) {
+          const dir = join(workspaceDir, journalToRun.damagedDir);
+          const existing = entry(dir);
+          if (existing && (!existing.isDirectory() || existing.isSymbolicLink())) throw new JournalInvalid("the damaged folder is not a directory");
+          await mkdir(dir, { recursive: true, mode: 0o700 });
+          // Durable before the first file moves: a stop right after this resumes from here instead of skipping.
+          writeJournal(workspaceDir, journalToRun);
+        }
+        await resumeMoves(workspaceDir, journalToRun);
+      } catch (error) {
+        if (error instanceof JournalInvalid) {
+          return { integrity, recovery: { at: now.toISOString(), outcome: "awaiting-choice", reason: "journal-invalid" as const } };
+        }
+        throw error;
       }
-      await resumeMoves(workspaceDir, journal, dbPath);
-      if (journal.step === "moving") {
-        journal.step = "moved";
-        writeJournal(workspaceDir, journal);
+      if (journalToRun.step === "moving") {
+        journalToRun.step = "moved";
+        writeJournal(workspaceDir, journalToRun);
       }
-      await decide(workspaceDir, journal);
-      const recovery: DatabaseRecovery = {
-        at: journal.at, outcome: journal.outcome!, damagedDir: journal.damagedDir,
-        ...(journal.backup && { backup: journal.backup }), ...(journal.reason && { reason: journal.reason }), ...(journal.candidate && { candidate: journal.candidate }),
-      };
-      return { integrity, recovery };
+      await decide(workspaceDir, journalToRun);
+      return { integrity, recovery: recoveryOf(journalToRun) };
     });
-    return result;
   } catch (error) {
     if (error instanceof LeaseBusy) return { integrity, deferred: "lease-busy" };
     throw error;
+  }
+}
+
+/**
+ * The waiting recovery choice of a workspace, if any: an earlier awaiting-choice journal that is still unresolved, or an
+ * untrusted journal marker. Cheap (one lstat and a small read, no database check); non-daemon opens (solum-mcp, one-shot
+ * callers) use it so they never open or create a workspace database while the owner has not chosen.
+ */
+export function waitingRecoveryChoice(workspaceDir: string, now = new Date()): DatabaseRecovery | undefined {
+  const reading = readJournal(workspaceDir);
+  if (reading.kind === "invalid") return { at: now.toISOString(), outcome: "awaiting-choice", reason: "journal-invalid" };
+  if (reading.kind === "valid" && reading.journal.step === "done" && reading.journal.outcome === "awaiting-choice" && !reading.journal.resolved) {
+    return recoveryOf(reading.journal);
+  }
+  return undefined;
+}
+
+/**
+ * Ends an awaiting-choice state by the owner's explicit choice to continue with an empty workspace. Anything damaged that
+ * is still at the workspace root is moved into a `damaged-…/` folder first (never deleted), the journal is marked resolved,
+ * and the next start opens a new empty workspace with the notice. Takes the restore lease; throws when the workspace is not
+ * waiting for a choice or another program holds the lease.
+ */
+export async function resolveRecoveryAsEmpty(workspaceDir: string, options: { now?: Date } = {}): Promise<DatabaseRecovery> {
+  try {
+    return await withRestoreLease(workspaceDir, () => new LeaseBusy(), async () => {
+      const now = options.now ?? new Date();
+      const reading = readJournal(workspaceDir);
+      if (reading.kind === "valid") {
+        const journal = reading.journal;
+        if (journal.step === "done" && journal.resolved === "empty") return recoveryOf(journal);
+        if (journal.step === "done" && (journal.outcome !== "awaiting-choice" || journal.resolved)) {
+          throw new Error("The workspace is not waiting for a recovery choice.");
+        }
+        if (journal.step !== "done") {
+          await resumeMoves(workspaceDir, journal);
+          journal.step = "moved";
+          writeJournal(workspaceDir, journal);
+        }
+        journal.step = "done";
+        journal.outcome = "empty";
+        journal.resolved = "empty";
+        journal.reason = undefined;
+        journal.candidate = undefined;
+        journal.backup = undefined;
+        writeJournal(workspaceDir, journal);
+        return recoveryOf(journal);
+      }
+      if (reading.kind === "absent") throw new Error("The workspace is not waiting for a recovery choice.");
+      // An untrusted journal: start a fresh one for whatever damaged files are still at the root (fail closed on links).
+      const journal: RecoveryJournal = {
+        version: 1, at: now.toISOString(), damagedDir: newDamagedDir(workspaceDir, now), files: rootDatabaseFiles(workspaceDir), step: "moving",
+      };
+      const dir = join(workspaceDir, journal.damagedDir);
+      const existing = entry(dir);
+      if (existing && (!existing.isDirectory() || existing.isSymbolicLink())) throw new JournalInvalid("the damaged folder is not a directory");
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+      writeJournal(workspaceDir, journal);
+      await resumeMoves(workspaceDir, journal);
+      journal.step = "done";
+      journal.outcome = "empty";
+      journal.resolved = "empty";
+      writeJournal(workspaceDir, journal);
+      return recoveryOf(journal);
+    });
+  } catch (error) {
+    if (error instanceof LeaseBusy) throw new Error("Another restore is being prepared or cancelled. Try again in a moment.");
+    if (error instanceof JournalInvalid) throw new Error(`The recovery could not be completed safely: ${error.message}.`);
+    throw error;
+  }
+}
+
+/**
+ * Marks an awaiting-choice journal as resolved after the owner's prepared restore was put in place. Keeps the journal
+ * (and the damaged folder it names) as the record of what happened. Does nothing when there is no waiting journal.
+ */
+export function markRecoveryResolvedByRestore(workspaceDir: string): void {
+  const reading = readJournal(workspaceDir);
+  if (reading.kind !== "valid") return;
+  const journal = reading.journal;
+  if (journal.step !== "done" || journal.outcome !== "awaiting-choice" || journal.resolved) return;
+  journal.resolved = "restore";
+  try {
+    writeJournal(workspaceDir, journal);
+  } catch {
+    // The restore itself succeeded; a journal that cannot be updated must not block the healthy restored database.
   }
 }

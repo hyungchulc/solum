@@ -1,5 +1,6 @@
 import { closeSync, fsyncSync, lstatSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { dirname, isAbsolute, join } from "node:path";
 
 /**
  * A small copy of the configured backup folder next to the workspace, so a damaged solum.db (whose settings table cannot be
@@ -21,12 +22,18 @@ export function rememberBackupFolder(workspaceDir: string, folder: string): void
     try { rmSync(path, { force: true }); } catch { /* nothing to remove */ }
     return;
   }
-  const tmp = `${path}.${process.pid}.${Date.now().toString(36)}.tmp`;
+  // A random name created exclusively (wx): a symbolic link or file placed at the temporary name by someone else makes the
+  // write fail instead of being written through or over.
+  const tmp = `${path}.${randomUUID()}.tmp`;
   try {
     writeFileSync(tmp, JSON.stringify({ folder }) + "\n", { flag: "wx", mode: 0o600 });
     const fd = openSync(tmp, "r+");
     try { fsyncSync(fd); } finally { closeSync(fd); }
     renameSync(tmp, path);
+    try {
+      const dir = openSync(dirname(path), "r");
+      try { fsyncSync(dir); } finally { closeSync(dir); }
+    } catch { /* Some filesystems cannot flush a folder. */ }
   } catch {
     try { rmSync(tmp, { force: true }); } catch { /* nothing to clean */ }
   }

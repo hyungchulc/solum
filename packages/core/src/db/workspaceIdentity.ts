@@ -1,5 +1,6 @@
 import { closeSync, existsSync, fsyncSync, lstatSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { randomUUID } from "node:crypto";
+import { dirname, join, resolve } from "node:path";
 
 /**
  * The identity of this workspace kept beside the database, so a damaged solum.db (whose settings table cannot be read) can
@@ -30,13 +31,19 @@ export function canonicalWorkspaceFolder(workspaceDir: string): string {
 export function pinWorkspaceIdentity(workspaceDir: string, workspaceId: string): void {
   if (!workspaceId) return;
   const target = workspaceIdentityPath(workspaceDir);
-  const tmp = `${target}.${process.pid}.${Date.now().toString(36)}.tmp`;
+  // A random name created exclusively (wx): a symbolic link or file placed at the temporary name by someone else makes the
+  // write fail instead of being written through or over.
+  const tmp = `${target}.${randomUUID()}.tmp`;
   try {
     const identity: WorkspaceIdentity = { workspaceId, folder: canonicalWorkspaceFolder(workspaceDir) };
     writeFileSync(tmp, JSON.stringify(identity) + "\n", { flag: "wx", mode: 0o600 });
     const fd = openSync(tmp, "r+");
     try { fsyncSync(fd); } finally { closeSync(fd); }
     renameSync(tmp, target);
+    try {
+      const dir = openSync(dirname(target), "r");
+      try { fsyncSync(dir); } finally { closeSync(dir); }
+    } catch { /* Some filesystems cannot flush a folder. */ }
   } catch {
     try { rmSync(tmp, { force: true }); } catch { /* nothing to clean */ }
   }

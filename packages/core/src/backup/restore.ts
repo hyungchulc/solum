@@ -85,12 +85,20 @@ function flush(path: string, flags: "r" | "r+"): void {
   }
 }
 
-/** In one step, so a crash leaves the old state or the new one. */
+/** In one step, so a crash leaves the old state or the new one. A random temporary name created exclusively, so a link
+ * placed at a predictable name is never written through. */
 function writeState(workspaceDir: string, state: RestoreState): void {
-  writeFileSync(`${stateFile(workspaceDir)}.new`, JSON.stringify(state, null, 2), { mode: 0o600 });
-  flush(`${stateFile(workspaceDir)}.new`, "r+");
-  renameSync(`${stateFile(workspaceDir)}.new`, stateFile(workspaceDir));
-  flush(home(workspaceDir), "r");
+  const path = stateFile(workspaceDir);
+  const tmp = `${path}.${randomUUID()}.new`;
+  try {
+    writeFileSync(tmp, JSON.stringify(state, null, 2), { flag: "wx", mode: 0o600 });
+    flush(tmp, "r+");
+    renameSync(tmp, path);
+    flush(home(workspaceDir), "r");
+  } catch (error) {
+    try { rmSync(tmp, { force: true }); } catch { /* nothing to clean */ }
+    throw error;
+  }
 }
 
 /** A restore that waits for the next start, or the last one that was done. */

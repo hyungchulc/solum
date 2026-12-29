@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -46,6 +46,30 @@ const damagedDirs = async () => (await readdir(workspaceDir)).filter((name) => n
 const makeBackup = async (db: OneDb, folder: string, now: Date) => {
   updateSettings(db, { advanced: { backupDir: folder } });
   return createBackup(db, folder, { now });
+};
+/** Serves a context on a loopback port for the tests that call the HTTP API. */
+const serve = async (ctx: SolumContext) => {
+  const server = createSolumServer(ctx);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const request = (method: string, pathname: string, body?: unknown) => fetch(`http://127.0.0.1:${ctx.port}${pathname}`, {
+    method,
+    ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+  });
+  const close = async () => {
+    server.closeAllConnections();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  };
+  return { request, close };
+};
+/** A workspace whose only backups in the folder and live database are damaged beyond quick_check. */
+const damagedWorkspace = async () => {
+  const initial = new OneDb({ workspaceDir });
+  add(initial, "lost");
+  const made = await makeBackup(initial, backups, new Date("2030-01-01T00:00:00Z"));
+  initial.close();
+  await corrupt(path.join(backups, made.name, "solum.db"));
+  await corrupt(path.join(workspaceDir, "solum.db"));
+  return made;
 };
 
 describe("startup database integrity and recovery (#240)", () => {
@@ -136,19 +160,17 @@ describe("startup database integrity and recovery (#240)", () => {
   });
 
   it("waits for the owner when every backup is damaged, keeping the damaged backups and the damaged database", async () => {
-    const initial = new OneDb({ workspaceDir });
-    add(initial, "lost");
-    const { name } = await makeBackup(initial, backups, new Date("2030-01-01T00:00:00Z"));
-    initial.close();
-    await corrupt(path.join(backups, name, "solum.db"));
-    await corrupt(path.join(workspaceDir, "solum.db"));
+    const { name } = await damagedWorkspace();
 
     const ctx = await start();
+    expect(ctx.recoveryOnly).toBe(true);
     expect(ctx.databaseRecovery).toMatchObject({ outcome: "awaiting-choice", reason: "backup-damaged" });
-    expect(ctx.db.listRecords()).toEqual([]);
+    // No writable empty workspace was opened while waiting.
+    expect(existsSync(path.join(workspaceDir, "solum.db"))).toBe(false);
+    expect(() => (ctx.db as unknown as OneDb).listRecords()).toThrow(/not open/);
     expect(await readdir(backups)).toEqual([name]);
     expect(await damagedDirs()).toHaveLength(1);
-    expect(warning.mock.calls.some(([message]) => /did not restore a backup by itself/.test(String(message)))).toBe(true);
+    expect(warning.mock.calls.some(([message]) => /did not restore a backup by itself/.test(String(message)) && /Waiting for your choice/.test(String(message)))).toBe(true);
   });
 
   it("never restores another workspace's backup when this workspace's identity cannot be verified", async () => {
@@ -169,9 +191,11 @@ describe("startup database integrity and recovery (#240)", () => {
     await corrupt(path.join(workspaceDir, "solum.db"));
 
     const ctx = await start();
+    expect(ctx.recoveryOnly).toBe(true);
     expect(ctx.databaseRecovery).toMatchObject({ outcome: "awaiting-choice", reason: "identity-unverified" });
-    expect(ctx.db.getRecord("foreign-record")).toBeNull();
-    expect(ctx.db.listRecords()).toEqual([]);
+    expect(existsSync(path.join(workspaceDir, "solum.db"))).toBe(false);
+    // No identity was pinned and no foreign record was put anywhere.
+    expect(existsSync(path.join(workspaceDir, ".workspace-identity"))).toBe(false);
     const [dir] = await damagedDirs();
     expect(existsSync(path.join(workspaceDir, dir!, "solum.db"))).toBe(true);
   });
@@ -203,13 +227,18 @@ describe("startup database integrity and recovery (#240)", () => {
     add(initial, "encrypted-newest");
     const encrypted = await createBackup(initial, backups, { seen: id, now: new Date("2030-01-02T00:00:00Z") });
     initial.close();
+    const pinBefore = await readFile(path.join(workspaceDir, ".workspace-identity"), "utf8");
     await corrupt(path.join(workspaceDir, "solum.db"));
 
     const ctx = await start();
+    expect(ctx.recoveryOnly).toBe(true);
     expect(ctx.databaseRecovery).toMatchObject({ outcome: "awaiting-choice", reason: "encrypted", candidate: encrypted.name });
     expect(ctx.databaseRecovery?.backup).toBeUndefined();
-    // Neither the older plain backup nor an empty workspace was taken silently as the answer.
-    expect(ctx.db.listRecords()).toEqual([]);
+    // Neither the older plain backup nor an empty workspace was taken silently as the answer, and the waiting state did
+    // not open a workspace, pin a new identity or make a new plaintext backup.
+    expect(existsSync(path.join(workspaceDir, "solum.db"))).toBe(false);
+    expect(await readFile(path.join(workspaceDir, ".workspace-identity"), "utf8")).toBe(pinBefore);
+    expect(await readdir(backups)).toHaveLength(2);
     expect(warning.mock.calls.some(([message]) => /did not restore a backup by itself.*encrypted/.test(String(message)) && String(message).includes(encrypted.name))).toBe(true);
   });
 
@@ -221,11 +250,15 @@ describe("startup database integrity and recovery (#240)", () => {
     const pin = JSON.parse(await readFile(path.join(workspaceDir, ".workspace-identity"), "utf8")) as { workspaceId: string; folder: string };
     expect(pin.folder).toBe(await realpath(workspaceDir));
     await writeFile(path.join(workspaceDir, ".workspace-identity"), JSON.stringify({ ...pin, folder: "/somewhere/else" }) + "\n");
+    const pinBefore = await readFile(path.join(workspaceDir, ".workspace-identity"), "utf8");
     await corrupt(path.join(workspaceDir, "solum.db"));
 
     const ctx = await start();
+    expect(ctx.recoveryOnly).toBe(true);
     expect(ctx.databaseRecovery).toMatchObject({ outcome: "awaiting-choice", reason: "identity-unverified" });
-    expect(ctx.db.listRecords()).toEqual([]);
+    expect(existsSync(path.join(workspaceDir, "solum.db"))).toBe(false);
+    // The rejected pin is left as it was; nothing was replaced by a new workspace identity.
+    expect(await readFile(path.join(workspaceDir, ".workspace-identity"), "utf8")).toBe(pinBefore);
   });
 
   it("preserves the original when the restore itself fails", async () => {
@@ -239,10 +272,11 @@ describe("startup database integrity and recovery (#240)", () => {
     await writeFile(path.join(workspaceDir, "restore"), "in the way");
 
     const ctx = await start();
+    expect(ctx.recoveryOnly).toBe(true);
     expect(ctx.databaseRecovery).toMatchObject({ outcome: "awaiting-choice", reason: "restore-failed" });
     const [dir] = await damagedDirs();
     expect(await readFile(path.join(workspaceDir, dir!, "solum.db"))).toEqual(damagedBytes);
-    expect(ctx.db.listRecords()).toEqual([]);
+    expect(existsSync(path.join(workspaceDir, "solum.db"))).toBe(false);
   });
 
   it("defers without moving anything while another program holds the restore lease", async () => {
@@ -361,5 +395,256 @@ describe("startup database integrity and recovery (#240)", () => {
     expect(mcpCorrupt.databaseIntegrity).toMatchObject({ status: "skipped", reason: "not-daemon", durationMs: 0 });
     expect(mcpCorrupt.databaseRecovery).toBeUndefined();
     expect(await damagedDirs()).toEqual([]);
+  });
+
+  it("keeps waiting without opening a workspace across restarts until the owner chooses", async () => {
+    await damagedWorkspace();
+    const pinBefore = await readFile(path.join(workspaceDir, ".workspace-identity"), "utf8");
+
+    const first = await start();
+    expect(first.recoveryOnly).toBe(true);
+    expect(first.databaseRecovery).toMatchObject({ outcome: "awaiting-choice", reason: "backup-damaged" });
+    const second = await start();
+    expect(second.recoveryOnly).toBe(true);
+    expect(second.databaseRecovery).toMatchObject({ outcome: "awaiting-choice", reason: "backup-damaged" });
+    expect(existsSync(path.join(workspaceDir, "solum.db"))).toBe(false);
+    expect(await damagedDirs()).toHaveLength(1);
+    expect(await readFile(path.join(workspaceDir, ".workspace-identity"), "utf8")).toBe(pinBefore);
+    // A solum-mcp style open refuses too instead of creating a fresh database while the choice is open.
+    await expect(start(false)).rejects.toThrow(/waiting for a recovery choice/);
+    expect(existsSync(path.join(workspaceDir, "solum.db"))).toBe(false);
+  });
+
+  it("answers only the read-only recovery status, backup list and recovery choice, and refuses records, backup creation and MCP", async () => {
+    const { name } = await damagedWorkspace();
+    const ctx = await start();
+    expect(ctx.recoveryOnly).toBe(true);
+    const { request, close } = await serve(ctx);
+    try {
+      const boot = await request("GET", "/api/bootstrap");
+      expect(boot.status).toBe(200);
+      const data = await boot.json() as { recoveryOnly: boolean; readOnly: boolean; databaseRecovery: { outcome: string }; databaseIntegrity: { status: string } };
+      expect(data).toMatchObject({ recoveryOnly: true, readOnly: true, databaseRecovery: { outcome: "awaiting-choice" }, databaseIntegrity: { status: "fail" } });
+
+      const list = await request("GET", "/api/backups");
+      expect(list.status).toBe(200);
+      const listed = await list.json() as { backups: { name: string }[]; recoveryOnly: boolean };
+      expect(listed.recoveryOnly).toBe(true);
+      expect(listed.backups.map((backup) => backup.name)).toEqual([name]);
+
+      expect((await request("GET", "/health")).status).toBe(200);
+
+      for (const [method, pathname, body] of [
+        ["POST", "/api/records", { type: "note", title: "dummy", provenance: "user_direct" }],
+        ["GET", "/api/records", undefined],
+        ["POST", "/api/backups", {}],
+        ["POST", "/api/chat", { message: "hello" }],
+        ["POST", "/api/settings/reset", {}],
+        ["POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "initialize", params: {} }],
+      ] as const) {
+        const response = await request(method, pathname, body);
+        expect(response.status, `${method} ${pathname}`).toBe(503);
+        expect((await response.json() as { error: string }).error, `${method} ${pathname}`).toMatch(/waiting for your recovery choice/);
+      }
+
+      // Nothing above opened or wrote a workspace database; the context's own handles refuse ordinary work.
+      expect(existsSync(path.join(workspaceDir, "solum.db"))).toBe(false);
+      expect(() => (ctx.db as unknown as OneDb).createRecord({ type: "note", title: "dummy", provenance: "user_direct" })).toThrow(/not open/);
+      expect(() => (ctx.scheduler as unknown as { init: unknown }).init).toThrow(/waiting for your recovery choice/);
+      expect(() => (ctx.memoryHub as unknown as { init: unknown }).init).toThrow(/waiting for your recovery choice/);
+      expect(ctx.db.close()).toBeUndefined();
+    } finally {
+      await close();
+    }
+  });
+
+  it("lets the owner choose the encrypted backup from the waiting status and restores it on the next start", async () => {
+    const initial = new OneDb({ workspaceDir });
+    add(initial, "older-plain");
+    await makeBackup(initial, backups, new Date("2030-01-01T00:00:00Z"));
+    const id = await encryptBackups(initial, "correct horse battery staple", null);
+    add(initial, "encrypted-newest");
+    const encrypted = await createBackup(initial, backups, { seen: id, now: new Date("2030-01-02T00:00:00Z") });
+    initial.close();
+    await corrupt(path.join(workspaceDir, "solum.db"));
+
+    const waiting = await start();
+    expect(waiting.recoveryOnly).toBe(true);
+    expect(waiting.databaseRecovery).toMatchObject({ outcome: "awaiting-choice", reason: "encrypted", candidate: encrypted.name });
+    const { request, close } = await serve(waiting);
+    try {
+      const listed = await (await request("GET", "/api/backups")).json() as { workspace: string; folder: string; backups: { name: string; digest: string; encrypted?: true }[] };
+      const shown = listed.backups.find((backup) => backup.name === encrypted.name)!;
+      expect(shown.encrypted).toBe(true);
+      // Without the explicit confirmation the restore is refused.
+      const unconfirmed = await request("POST", "/api/backups/restore", { name: encrypted.name, workspace: listed.workspace, folder: listed.folder, digest: shown.digest, passphrase: "correct horse battery staple" });
+      expect(unconfirmed.status).toBe(400);
+      const prepared = await request("POST", "/api/backups/restore", {
+        name: encrypted.name, workspace: listed.workspace, folder: listed.folder, digest: shown.digest, confirm: true, passphrase: "correct horse battery staple",
+      });
+      expect(prepared.status).toBe(200);
+      expect((await prepared.json() as { restore: { done: boolean } }).restore.done).toBe(false);
+      // Preparing the restore still does not open a workspace database.
+      expect(existsSync(path.join(workspaceDir, "solum.db"))).toBe(false);
+    } finally {
+      await close();
+    }
+    waiting.db.close();
+    opened = opened.filter((ctx) => ctx !== waiting);
+
+    // The next start applies the prepared restore the owner chose and resolves the waiting state.
+    const restored = await start();
+    expect(restored.recoveryOnly).toBeUndefined();
+    expect(restored.databaseRecovery).toBeUndefined();
+    expect(restored.db.getRecord("encrypted-newest")).not.toBeNull();
+  });
+
+  it("continues with an empty workspace only on the owner's explicit choice, keeping the damaged copy", async () => {
+    await damagedWorkspace();
+    const waiting = await start();
+    expect(waiting.recoveryOnly).toBe(true);
+    const { request, close } = await serve(waiting);
+    try {
+      // Without the explicit confirmation nothing changes.
+      expect((await request("POST", "/api/recovery/continue-empty", {})).status).toBe(400);
+      const chosen = await request("POST", "/api/recovery/continue-empty", { confirm: true });
+      expect(chosen.status).toBe(200);
+      expect(await chosen.json()).toMatchObject({ recovery: { outcome: "empty", chosen: "empty" } });
+      // The choice is recorded; the workspace is still closed until the next start.
+      expect(existsSync(path.join(workspaceDir, "solum.db"))).toBe(false);
+    } finally {
+      await close();
+    }
+    waiting.db.close();
+    opened = opened.filter((ctx) => ctx !== waiting);
+
+    const next = await start();
+    expect(next.recoveryOnly).toBeUndefined();
+    expect(next.db.listRecords()).toEqual([]);
+    expect(next.databaseRecovery).toMatchObject({ outcome: "empty", chosen: "empty" });
+    expect(await damagedDirs()).toHaveLength(1);
+    expect(next.db.getSetting("database.recovery")).toMatchObject({ outcome: "empty", chosen: "empty" });
+    next.db.close();
+    opened = opened.filter((ctx) => ctx !== next);
+
+    // Following starts are normal and keep the notice in the new database.
+    const third = await start();
+    expect(third.recoveryOnly).toBeUndefined();
+    expect(third.db.getSetting("database.recovery")).toMatchObject({ outcome: "empty", chosen: "empty" });
+  });
+
+  it("rejects a recovery journal that names a non-owned file or escapes the workspace without moving anything", async () => {
+    const initial = new OneDb({ workspaceDir });
+    add(initial, "lost");
+    initial.close();
+    await corrupt(path.join(workspaceDir, "solum.db"));
+    const damagedBytes = await readFile(path.join(workspaceDir, "solum.db"));
+    const sibling = path.join(base, "sibling.txt");
+    await writeFile(sibling, "not solum's");
+    const journals: unknown[] = [
+      // A sibling file outside the workspace named as if it were a database sidecar.
+      { version: 1, at: "2030-01-01T00:00:00.000Z", damagedDir: "damaged-20300101-000000", files: ["solum.db", "../sibling.txt"], step: "moving" },
+      // A damaged folder name that leaves the workspace.
+      { version: 1, at: "2030-01-01T00:00:00.000Z", damagedDir: "../outside", files: ["solum.db"], step: "moving" },
+      { version: 1, at: "2030-01-01T00:00:00.000Z", damagedDir: "damaged-20300101-000000", files: [".workspace-identity"], step: "moving" },
+      // Unknown enum values.
+      { version: 1, at: "2030-01-01T00:00:00.000Z", damagedDir: "damaged-20300101-000000", files: ["solum.db"], step: "bogus" },
+      { version: 1, at: "2030-01-01T00:00:00.000Z", damagedDir: "damaged-20300101-000000", files: ["solum.db"], step: "done", outcome: "weird" },
+      { version: 1, at: "2030-01-01T00:00:00.000Z", damagedDir: "damaged-20300101-000000", files: ["solum.db"], step: "done", outcome: "awaiting-choice", reason: "unknown-reason" },
+      { version: 1, at: "2030-01-01T00:00:00.000Z", damagedDir: "damaged-20300101-000000", files: ["solum.db"], step: "done", outcome: "awaiting-choice", resolved: "maybe" },
+    ];
+    for (const journal of journals) {
+      await writeFile(path.join(workspaceDir, ".recovery-journal.json"), JSON.stringify(journal));
+      const ctx = await start();
+      expect(ctx.recoveryOnly, JSON.stringify(journal)).toBe(true);
+      expect(ctx.databaseRecovery, JSON.stringify(journal)).toMatchObject({ outcome: "awaiting-choice", reason: "journal-invalid" });
+      expect(await damagedDirs(), JSON.stringify(journal)).toEqual([]);
+      expect(await readFile(path.join(workspaceDir, "solum.db"))).toEqual(damagedBytes);
+      expect(await readFile(sibling, "utf8")).toBe("not solum's");
+      expect(await readFile(path.join(workspaceDir, ".recovery-journal.json"), "utf8")).toBe(JSON.stringify(journal));
+      ctx.db.close();
+      opened = opened.filter((entry) => entry !== ctx);
+    }
+    // Broken JSON and a link at the journal name fail closed too.
+    await writeFile(path.join(workspaceDir, ".recovery-journal.json"), "{ not json");
+    expect((await start()).databaseRecovery).toMatchObject({ outcome: "awaiting-choice", reason: "journal-invalid" });
+    const linkTarget = path.join(base, "journal-target.json");
+    await writeFile(linkTarget, JSON.stringify({ version: 1, at: "2030-01-01T00:00:00.000Z", damagedDir: "damaged-20300101-000000", files: ["solum.db"], step: "moving" }));
+    await rm(path.join(workspaceDir, ".recovery-journal.json"), { force: true });
+    await symlink(linkTarget, path.join(workspaceDir, ".recovery-journal.json"));
+    const linked = await start();
+    expect(linked.recoveryOnly).toBe(true);
+    expect(linked.databaseRecovery).toMatchObject({ outcome: "awaiting-choice", reason: "journal-invalid" });
+    expect(await damagedDirs()).toEqual([]);
+  });
+
+  it("never writes the recovery journal through a symbolic link at a predictable temporary path", async () => {
+    const initial = new OneDb({ workspaceDir });
+    add(initial, "lost");
+    initial.close();
+    await corrupt(path.join(workspaceDir, "solum.db"));
+    const target = path.join(base, "do-not-touch.txt");
+    await writeFile(target, "do not touch");
+    // The old temporary name was predictable from the process id; a link placed there must not be followed.
+    await symlink(target, path.join(workspaceDir, `.recovery-journal.json.${process.pid}.tmp`));
+    const ctx = await start();
+    expect(ctx.databaseRecovery).toMatchObject({ outcome: "empty" });
+    expect(await readFile(target, "utf8")).toBe("do not touch");
+    const journal = JSON.parse(await readFile(path.join(workspaceDir, ".recovery-journal.json"), "utf8")) as { step: string; outcome: string };
+    expect(journal).toMatchObject({ step: "done", outcome: "empty" });
+    // No new temporary journal file is left behind; only the link that was planted there is still there.
+    expect((await readdir(workspaceDir)).filter((name) => name.startsWith(".recovery-journal.json.") && name.endsWith(".tmp"))).toEqual([`.recovery-journal.json.${process.pid}.tmp`]);
+  });
+
+  it("does not restore a backup whose manifest claims this workspace but whose verified database belongs to another one", async () => {
+    const initial = new OneDb({ workspaceDir });
+    add(initial, "mine");
+    const own = await makeBackup(initial, backups, new Date("2030-01-01T00:00:00Z"));
+    initial.close();
+    const pin = JSON.parse(await readFile(path.join(workspaceDir, ".workspace-identity"), "utf8")) as { workspaceId: string };
+    // Workspace B makes a verified backup in the same folder ...
+    const other = new OneDb({ workspaceDir: path.join(base, "other-workspace") });
+    add(other, "foreign-record");
+    const foreign = await makeBackup(other, backups, new Date("2030-01-02T00:00:00Z"));
+    other.close();
+    // ... and its manifest is edited to claim workspace A's pinned id. The files still verify (manifest.json is not in the
+    // hashed file list), but the database inside carries workspace B's own id.
+    const manifestPath = path.join(backups, foreign.name, "manifest.json");
+    const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as { workspaceId: string; files: { path: string }[] };
+    expect(manifest.files.some((file) => file.path === "manifest.json")).toBe(false);
+    await writeFile(manifestPath, JSON.stringify({ ...manifest, workspaceId: pin.workspaceId }));
+    await rename(path.join(backups, own.name), path.join(base, `held-${own.name}`));
+    await corrupt(path.join(workspaceDir, "solum.db"));
+
+    const waiting = await start();
+    expect(waiting.recoveryOnly).toBe(true);
+    expect(waiting.databaseRecovery).toMatchObject({ outcome: "awaiting-choice", reason: "backup-identity-mismatch" });
+    expect(waiting.databaseRecovery?.backup).toBeUndefined();
+    expect(existsSync(path.join(workspaceDir, "solum.db"))).toBe(false);
+    waiting.db.close();
+    opened = opened.filter((ctx) => ctx !== waiting);
+    await rename(path.join(base, `held-${own.name}`), path.join(backups, own.name));
+  });
+
+  it("skips a verified backup with a mismatched database identity and restores this workspace's own older backup", async () => {
+    const initial = new OneDb({ workspaceDir });
+    add(initial, "mine");
+    const own = await makeBackup(initial, backups, new Date("2030-01-01T00:00:00Z"));
+    initial.close();
+    const pin = JSON.parse(await readFile(path.join(workspaceDir, ".workspace-identity"), "utf8")) as { workspaceId: string };
+    const other = new OneDb({ workspaceDir: path.join(base, "other-workspace") });
+    add(other, "foreign-record");
+    const foreign = await makeBackup(other, backups, new Date("2030-01-02T00:00:00Z"));
+    other.close();
+    const manifestPath = path.join(backups, foreign.name, "manifest.json");
+    const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as { workspaceId: string };
+    await writeFile(manifestPath, JSON.stringify({ ...manifest, workspaceId: pin.workspaceId }));
+    await corrupt(path.join(workspaceDir, "solum.db"));
+
+    const ctx = await start();
+    expect(ctx.recoveryOnly).toBeUndefined();
+    expect(ctx.databaseRecovery).toMatchObject({ outcome: "restored", backup: { name: own.name } });
+    expect(ctx.db.getRecord("mine")).not.toBeNull();
+    expect(ctx.db.getRecord("foreign-record")).toBeNull();
   });
 });

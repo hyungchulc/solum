@@ -617,12 +617,12 @@ export async function verifyFolder(dir: string): Promise<StoredManifest> {
   return manifest;
 }
 
-export async function verifyBackup(db: OneDb, folder: string, name: string): Promise<BackupSummary> {
+export async function verifyBackup(db: Pick<OneDb, "workspaceDir">, folder: string, name: string): Promise<BackupSummary> {
   return summary(name, await verifyFolder(backupPath(await backupFolder(db.workspaceDir, folder), name)));
 }
 
 /** Newest first. One whose manifest cannot be read is listed with what is wrong. */
-export async function listBackups(db: OneDb, folder: string): Promise<(BackupSummary | { name: string; problem: string; text?: SolumText })[]> {
+export async function listBackups(db: Pick<OneDb, "workspaceDir">, folder: string): Promise<(BackupSummary | { name: string; problem: string; text?: SolumText })[]> {
   const root = await backupFolder(db.workspaceDir, folder);
   const names = (await readdir(root, { withFileTypes: true })).filter((entry) => entry.isDirectory() && NAME.test(entry.name)).map((entry) => entry.name);
   return Promise.all(names.sort().reverse().map(async (name) => {
