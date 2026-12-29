@@ -103,6 +103,7 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 - **Languages.** English, Korean and Japanese, picked in Settings or from the system language.
 - **Command palette** (`Cmd/Ctrl+K`) to go to any view, record or memory page and run commands.
 - **Backups.** Make, check, schedule and restore workspace backups, and encrypt new ones with a passphrase if you want (off by default). Encrypted ones are in the [age](https://age-encryption.org) format, so they also open without Solum. See [docs/backups.md](docs/backups.md).
+- **Sync between your own devices.** Records with their links, bookmarks and trash, and chats, on several of your computers, over a folder that they share, such as in iCloud Drive, Dropbox, Syncthing or on a network drive. Everything there is encrypted with a passphrase of yours, and there is no server. What was changed on two devices is shown side by side for you to choose. Off by default. Files, settings and memory do not come along yet. See [docs/sync.md](docs/sync.md).
 - **Export everything.** Take out all of a workspace in open formats: Markdown for notes, chats, memory pages and meetings, JSON for everything else, and your files as they are, with a list of checksums. See [docs/notes-import-export.md](docs/notes-import-export.md#everything).
 - **Prepare to remove Solum.** See every place where Solum has stored something, and get a plan for moving what you choose to the trash. Solum itself deletes nothing. See [docs/removing-solum.md](docs/removing-solum.md).
 - **Storage.** Storage overview and cleanup of old captures. On a Mac, old capture pictures can also be made half the size every night (`advanced.shrinkCapturePicturesDays`).
@@ -147,6 +148,7 @@ Other open issues have a first slice on `main`:
 
 - Crash recovery ([#190](https://github.com/hyungchulc/solum/issues/190)): unsent chat drafts are kept for each workspace in the app window's local storage after the app closes.
 - Offline mode ([#191](https://github.com/hyungchulc/solum/issues/191)): a notice, shown when the browser reports offline, says what still works without a network connection and what needs one.
+- Sync between your own devices ([#189](https://github.com/hyungchulc/solum/issues/189)): records and chats over a shared folder. Settings, memory, files, and a direct link between devices are missing, and no real sync service was tried yet.
 - Accessibility pass ([#192](https://github.com/hyungchulc/solum/issues/192)): the usage charts open as a table.
 
 **Planned:**
@@ -316,6 +318,7 @@ pnpm test
 - [Messaging Channels](docs/channels.md)
 - [Inbox for Agents in the Cloud](docs/integrations/agent-inbox.md)
 - [Backup and Restore](docs/backups.md)
+- [Sync between Your Own Devices](docs/sync.md)
 - [Crash Recovery and Safe Mode](docs/recovery.md)
 - [Import and Export](docs/notes-import-export.md)
 - [Removing Solum](docs/removing-solum.md)

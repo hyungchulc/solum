@@ -90,6 +90,13 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 - Nothing readable is ever written to the folder of an encrypted backup. The database is copied into the workspace first, with mode 600, and a prepared restore waits there without encryption, like the workspace itself. What a crash leaves of either goes at the next start.
 - A restored backup cannot send a message, use an MCP server, let in an agent through the inbox or start a plugin by itself. A tool that went without a question asks again, and what the user has switched off in this workspace stays off: agents, HTTP, capture, the strict gate, and a default model or Auto. See [backups](backups.md).
 
+## Sync between own devices
+
+- Off until the user names a folder and a passphrase, and on the list of what is allowed, where it can be taken back. Everything in the folder is encrypted as in a backup. The first line in each file, under an HMAC, says which place it is for, so one that was moved, or made without the key, is not taken. Whoever can write to the folder can still delete files or hold back the newest ones.
+- The key is with the passwords of the device (`credentials-sync`), and the passphrase nowhere. Every device that has joined can read and write everything there, and none can be shut out later without a new folder.
+- An allow-list decides what is sent, by table and column. Settings, passwords, consents, permissions, logs and captures are not on it. What comes in keeps its provenance, passes the exclusion rules of the device, and starts nothing.
+- A restored or copied workspace gets a new device id, and sync is off there until the user joins again. See [sync.md](sync.md).
+
 ## Export of everything
 
 - It has the text of the whole workspace and is not encrypted, which the app says before it starts. It gets the modes 700 and 600, where the drive has them. The folder is outside the workspace and the connected memories.

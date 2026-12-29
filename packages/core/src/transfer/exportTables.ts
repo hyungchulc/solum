@@ -3,6 +3,7 @@ import { ENCRYPTION_KEY } from "../backup/encryption.js";
 import { SECURE_SKIPS_KEY } from "../reprise/nativeCaptureWriter.js";
 import { GENERATION_KEY } from "../db/workspaceKey.js";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
+import { SYNC_KEY } from "../sync/folderSync.js";
 import { scrubSecrets } from "../security/scrubSecrets.js";
 
 export type Row = Record<string, unknown>;
@@ -138,6 +139,8 @@ export const EXPORTED: Record<string, Kept> = {
   inbox_agents: { file: "inbox-agents", plain: "id kind name created_at token_made_at token_ended last_seen_at last_route", not: "token_hash" },
   inbox_tasks: { file: "inbox-tasks", plain: "number id agent_id text created_at state reason finished_at claims claim_id lease_until", not: "post_key" },
   inbox_claims: { file: "inbox-claims", plain: "id task_id agent_id at given sent_id answer answer_status answered_at late", not: "claim_key" },
+  // Versions from another device that the user has not decided about yet.
+  sync_conflicts: { file: "sync-conflicts", plain: "id kind item_id device found_at", json: "content", not: "version" },
   inbox_notes: { file: "inbox-notes", plain: "number task_id claim_id at text", not: "note_key" },
 };
 
@@ -151,6 +154,8 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
   ENCRYPTION_KEY, GENERATION_KEY, "workspace.id", "search.indexVersion", SECURE_SKIPS_KEY,
   // Which CLIs extensions are written to, and the open door of the inbox for agents: state of Solum's own files and server, not a setting.
   "extensions.choices", "agentInbox.door",
+  // Where the sync folder is, and how far this device is with it.
+  SYNC_KEY,
   // What the last startup database recovery did, shown once as a notice: Solum's own work, not a setting of the user.
   "database.recovery",
   // Which pages each pass of a Memory Forest has last seen: a note of Solum about its own work, made again with the next pass.
@@ -170,6 +175,8 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "model_limits",
   // Where the overwrite of deleted rows stands, with the generation of the last mark: bookkeeping of the database itself.
   "scrub_state",
+  // What sync knows of versions and devices, by ids. The records and chats themselves are above.
+  "sync_items", "sync_changed", "sync_devices", "sync_links",
   // What a Task was admitted with and whether that admission still holds in this workspace generation. The exported Task record
   // carries the user's request; the ledger itself is Solum's own authorization record and is never restored (a restored Task gets no plan back).
   "task_admissions",

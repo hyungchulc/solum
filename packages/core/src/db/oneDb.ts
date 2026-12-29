@@ -1235,14 +1235,16 @@ export class OneDb {
 
   /** Takes the write lock first, so what `work` reads cannot change under it in another process. */
   transaction<T>(work: () => T): T {
-    this.sqlite.exec("BEGIN IMMEDIATE");
+    // One inside another is a part of it: it can fail alone, and nothing of it stays when the outer one fails.
+    const inner = this.transactionDepth > 0;
+    this.sqlite.exec(inner ? "SAVEPOINT inner" : "BEGIN IMMEDIATE");
     this.transactionDepth++;
     try {
       const result = work();
-      this.sqlite.exec("COMMIT");
+      this.sqlite.exec(inner ? "RELEASE inner" : "COMMIT");
       return result;
     } catch (error) {
-      this.sqlite.exec("ROLLBACK");
+      this.sqlite.exec(inner ? "ROLLBACK TO inner; RELEASE inner" : "ROLLBACK");
       throw error;
     } finally {
       this.transactionDepth--;
