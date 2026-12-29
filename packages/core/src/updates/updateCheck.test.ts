@@ -14,6 +14,11 @@ import {
   type UpdateRelease,
 } from "./updateCheck.js";
 
+// Small helper: calling the exported compare through a deliberately invalid version text reports version-length errors.
+function parseVersionOf(version: string): number {
+  return compareVersions(version, "0.0.0");
+}
+
 const keys = generateKeyPairSync("ed25519");
 const otherKeys = generateKeyPairSync("ed25519");
 const publicKeyPem = keys.publicKey.export({ type: "spki", format: "pem" }).toString();
@@ -129,14 +134,76 @@ describe("update check", () => {
       .toThrow(/Unsupported platform/);
   });
 
-  it("waits for a recording, a running job and a backup before installing", () => {
-    expect(installBlockers({})).toEqual([]);
-    expect(canInstallNow({})).toBe(true);
+  it("waits for a recording, a running job and a backup, requiring every blocker to be explicitly true or false", () => {
+    const idle = { recording: false, jobRunning: false, backupRunning: false };
+    expect(installBlockers(idle)).toEqual([]);
+    expect(canInstallNow(idle)).toBe(true);
     expect(installBlockers({ backupRunning: true, recording: true, jobRunning: true })).toEqual(["recording", "job", "backup"]);
-    expect(installBlockers({ jobRunning: true })).toEqual(["job"]);
-    expect(canInstallNow({ recording: true })).toBe(false);
-    expect(canInstallNow({ backupRunning: true })).toBe(false);
-    expect(canInstallNow({ jobRunning: false, recording: false, backupRunning: false })).toBe(true);
+    expect(installBlockers({ recording: false, jobRunning: true, backupRunning: false })).toEqual(["job"]);
+    expect(canInstallNow({ recording: true, jobRunning: false, backupRunning: false })).toBe(false);
+    expect(canInstallNow({ recording: false, jobRunning: false, backupRunning: true })).toBe(false);
+    // Missing, partial, non-boolean or unknown state is refused rather than read as "not running".
+    expect(() => canInstallNow({} as never)).toThrow(/true or false for recording/);
+    expect(() => installBlockers({ recording: false } as never)).toThrow(/true or false for jobRunning/);
+    expect(() => installBlockers({ recording: 0, jobRunning: false, backupRunning: false } as never)).toThrow(/true or false for recording/);
+    expect(() => installBlockers({ recording: false, jobRunning: false, backupRunning: false, other: true } as never)).toThrow(/Unknown install state field/);
+    expect(() => installBlockers(null as never)).toThrow(/must be an object/);
+  });
+
+  it("requires an actual ISO date-time with a real calendar date and a valid offset", () => {
+    const feedWith = (publishedAt: string) => feedFor(release({ publishedAt }));
+    expect(verifyUpdateFeed(feedWith("2026-12-28T12:30:00+09:00"), publicKeyPem).release.publishedAt).toBe("2026-12-28T12:30:00+09:00");
+    expect(verifyUpdateFeed(feedWith("2026-12-28T12:30:00.123Z"), publicKeyPem).release.publishedAt).toContain(".123Z");
+    for (const bad of [
+      "2026-02-30T00:00:00Z",
+      "2026-13-01T00:00:00Z",
+      "2026-12-28",
+      "2026-12-28 12:00:00Z",
+      "2026-12-28T24:00:00Z",
+      "2026-12-28T12:60:00Z",
+      "2026-12-28T12:00:00+24:00",
+      "2026-12-28T12:00:00+09:60",
+      "Dec 28 2026",
+      "yesterday",
+    ]) {
+      expect(() => verifyUpdateFeed(feedWith(bad), publicKeyPem)).toThrow(/ISO 8601/);
+    }
+    // Leap day is allowed only in a leap year.
+    expect(verifyUpdateFeed(feedWith("2024-02-29T00:00:00Z"), publicKeyPem).release.publishedAt).toBe("2024-02-29T00:00:00Z");
+    expect(() => verifyUpdateFeed(feedWith("2026-02-29T00:00:00Z"), publicKeyPem)).toThrow(/ISO 8601/);
+  });
+
+  it("compares oversized version components exactly and bounds the version text", () => {
+    expect(compareVersions("100000000000000000000000000000.0.0", "99999999999999999999999999999.0.0")).toBeGreaterThan(0);
+    expect(compareVersions("1.0.0", "1.0.1")).toBeLessThan(0);
+    expect(compareVersions("1.2.3", "1.2.3")).toBe(0);
+    expect(() => parseVersionOf(`1.${'0'.repeat(100)}.0`)).toThrow(/at most 100/);
+    expect(() => verifyUpdateFeed(feedFor(release({ version: `1.${'0'.repeat(100)}.0` })), publicKeyPem)).toThrow(/at most 100/);
+  });
+
+  it("rejects non-canonical base64, invalid UTF-8 and repeated JSON keys", () => {
+    // Canonical base64 of {} is e30=; e31= decodes to the same bytes but is not canonical.
+    const good = JSON.parse(feedFor());
+    expect(Buffer.from(good.payload, "base64").toString("utf8")).toBe(JSON.stringify(release()));
+    expect(() => verifyUpdateFeed(JSON.stringify({ ...good, payload: "e31=" }), publicKeyPem)).toThrow(/canonical base64/);
+    expect(() => verifyUpdateFeed(JSON.stringify({ ...good, payload: `${good.payload}\n` }), publicKeyPem)).toThrow(/not base64/);
+    expect(() => verifyUpdateFeed(JSON.stringify({ ...good, signature: `${good.signature}\n` }), publicKeyPem)).toThrow(/not base64/);
+
+    // Signed payload that is not valid UTF-8.
+    const badBytes = Buffer.from([0xff, 0xfe, 0x7b, 0x7d]);
+    const badUtf8 = JSON.stringify({ format: UPDATE_FEED_FORMAT, payload: badBytes.toString("base64"), signature: signPayload(badBytes) });
+    expect(() => verifyUpdateFeed(badUtf8, publicKeyPem)).toThrow(/UTF-8/);
+
+    // A signed payload with the same key twice is refused rather than letting the last value win.
+    const duplicated = `{"version":"1.4.0","version":"9.9.9","notes":"x","publishedAt":"2026-12-28T00:00:00.000Z","files":[${JSON.stringify(fileFor("darwin-arm64"))}]}`;
+    const dupBytes = Buffer.from(duplicated, "utf8");
+    const dupFeed = JSON.stringify({ format: UPDATE_FEED_FORMAT, payload: dupBytes.toString("base64"), signature: signPayload(dupBytes) });
+    expect(() => verifyUpdateFeed(dupFeed, publicKeyPem)).toThrow(/repeats the key "version"/);
+
+    // The feed envelope with a repeated field is refused too.
+    const envelope = JSON.parse(feedFor());
+    const dupEnvelope = `{"format":"solum-update","format":"solum-update","payload":"${envelope.payload}","signature":"${envelope.signature}"}`;
+    expect(() => verifyUpdateFeed(dupEnvelope, publicKeyPem)).toThrow(/repeats the key "format"/);
   });
 
   it("checks a downloaded file against the size and SHA-256 of the signed release", () => {
