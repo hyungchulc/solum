@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { chmod, cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, truncate, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, truncate, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { checkMcpServer, createBackup, getSettings, MeetingCompletion, prepareRestore, Recordings, RecordingSpeech, updateSettings, PLUGIN_DIRS_KEY, LimitLog, UsageLog, Conversations } from "@solum/core";
+import { checkMcpServer, createBackup, getSettings, MeetingCompletion, prepareRestore, Recordings, updateSettings, PLUGIN_DIRS_KEY, LimitLog, UsageLog, Conversations, NO_AI_TEXTS } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { handleMcpRequest } from "./mcp.js";
@@ -718,6 +718,121 @@ const replies=${JSON.stringify(replies)}; console.log(JSON.stringify({type:"resu
     return async()=>JSON.parse(await readFile(called,"utf8").catch(()=>"[]")) as string[];
   }
 
+  describe("a note from the chat", () => {
+    const notes = () => ctx.db.listRecords({ type: "note" }).filter(({ provenance }) => provenance === "user_direct");
+    const keep = (text: string) => JSON.stringify({ tool: "save_note", text });
+    const consider=JSON.stringify({tool:"consider_save_note"});
+    it("is saved at once in the user's own words, with the turn that shows it", async () => {
+      const before = notes().length, message = "메모해줘: 우유 사기 #장보기\n두 개", prompts = await fakeHomeModel([consider,keep("우유 사기 #장보기 두 개")]);
+      try {
+        const result = await canonicalAsk(message, "claude");
+        expect(result).toMatchObject({ reply: "Saved as a note.", modelUsed: "claude", tools: [{ tool: "save_note", savedNote: { title: "우유 사기" } }] });
+        expect(ctx.db.getRecord(result.tools[0].savedNote.recordId)).toMatchObject({ type: "note", title: "우유 사기", body: "두 개", tags: ["장보기"], provenance: "user_direct" });
+        expect((await homeState()).turns.at(-1)).toMatchObject({ message, tools: [{ savedNote: result.tools[0].savedNote }] });
+        expect(await prompts()).toHaveLength(2);
+        expect(notes()).toHaveLength(before + 1);
+      } finally { vi.unstubAllEnvs(); }
+    });
+
+    it.each([
+      ["words that are not in the message", "Make a note: what we decided yesterday", [consider,keep("Launch on Friday")]],
+      ["a message that does not speak of a note", "What is due on Friday?", [keep("What is due on Friday?")]],
+      ["what the model reads as no request", "Note: do not save anything; answer this question instead", []],
+      ["a step after a search", "Look for milk and note it down", [JSON.stringify({ tool: "search_records", query: "milk" }), keep("milk")]],
+      ["more fields than the tool has", "Make a note: buy milk", [consider,JSON.stringify({ tool: "save_note", text: "buy milk", title: "x" })]],
+    ])("is not made from %s", async (_, message, first) => {
+      const before = notes().length; await fakeHomeModel([...first, JSON.stringify({ answer: "Nothing was saved." }), JSON.stringify({ answer: "Nothing was saved." })]);
+      try {
+        const result = await canonicalAsk(message, "claude");
+        expect(result.reply).not.toBe("Saved as a note.");
+        expect((result.tools ?? []).some((step: { savedNote?: unknown }) => step.savedNote)).toBe(false);
+        expect(notes()).toHaveLength(before);
+      } finally { vi.unstubAllEnvs(); }
+    });
+
+    it("needs an AI, and is saved once for one message", async () => {
+      const before = notes().length;
+      await canonicalAsk("메모해줘: 우유 사기", "solum-local");
+      expect(notes()).toHaveLength(before);
+      await fakeHomeModel([consider,keep("once")]);
+      try {
+        const state = await homeState(), message = "Make a note: once";
+        const { draft } = await ok("PATCH", "/api/home/draft", { value: message, modelId: "claude", onDevice: false, attachmentIds: [], expectedRevision: state.draft.revision }, homeHeaders());
+        const send = () => call("POST", "/api/home/ask", { message, modelId: "claude", onDevice: false, attachmentIds: [], expectedRevision: draft.revision }, homeHeaders());
+        const answers = await Promise.all([send(), send()]);
+        expect(answers.map(({ status }) => status).sort()).toEqual([200, 409]);
+        expect(notes()).toHaveLength(before + 1);
+      } finally { vi.unstubAllEnvs(); }
+    });
+
+    it("binds Undo to an exact canonical receipt, original incarnation and atomic unchanged state", async () => {
+      const unrelated=ctx.db.createRecord({type:"task",title:"Unrelated fixture",provenance:"web"}).id;
+      const prompts=await fakeHomeModel([consider,keep("buy milk"),consider,keep("buy eggs")]);
+      const receipt=async(message:string)=>(await canonicalAsk(message,"claude")).tools[0].savedNote;
+      const kept=await receipt("Make a note: buy milk"),changed=await receipt("Make a note: buy eggs");
+      const get=(r:typeof kept)=>ok("GET",`/api/records/${r.recordId}/saved-note?receipt=${r.receiptId}`,undefined,homeHeaders());
+      const back=(r:typeof kept)=>call("POST",`/api/records/${r.recordId}/saved-note/undo`,{receipt:r.receiptId},homeHeaders());
+      const wrong={...kept,recordId:unrelated};
+      expect((await back(wrong)).data).toEqual({state:"missing"});expect(ctx.db.getRecord(unrelated)).not.toBeNull();
+      expect(await get(kept)).toEqual({state:"new",title:"buy milk"});
+      expect((await back(kept)).data).toEqual({state:"trash",title:"buy milk"});
+      expect((await back(kept)).data).toEqual({state:"trash",title:"buy milk"});
+      const item=(await ok("GET","/api/trash")).items[0];
+      await ok("POST",`/api/trash/${item.id}/restore`);
+      expect((await back(kept)).status).toBe(409);
+      expect(ctx.db.getRecord(kept.recordId)).not.toBeNull();
+      await ok("PATCH",`/api/records/${changed.recordId}`,{body:"two"});
+      expect((await back(changed)).status).toBe(409);
+      expect(ctx.db.getRecord(changed.recordId)).toMatchObject({body:"two"});
+      await ok("DELETE",`/api/records/${changed.recordId}`);
+      expect(await get(changed)).toMatchObject({state:"trash"});
+      await ok("DELETE",`/api/trash/${(await ok("GET","/api/trash")).items[0].id}`);
+      ctx.db.createRecord({id:changed.recordId,type:"task",title:"replacement",provenance:"web"});
+      expect((await back(changed)).data).toEqual({state:"missing"});
+      expect(ctx.db.getRecord(changed.recordId)).toMatchObject({title:"replacement"});
+      expect((await prompts()).length).toBe(4);
+      vi.unstubAllEnvs();
+    });
+    it("does not offer or commit a searchable note from a private on-device turn",async()=>{
+      const privateText="PRIVATE_NOTE_SCOPE_FIXTURE";
+      const bin=path.join(workspaceDir,"local-note-bin");await mkdir(bin);
+      await writeFile(path.join(bin,"ollama"),`#!${process.execPath}\nconsole.log("synthetic local Ollama");`,{mode:0o755});
+      const calls:string[]=[];
+      const local=http.createServer(async(req,res)=>{
+        let body="";for await(const chunk of req)body+=chunk;
+        if(req.url==="/api/tags"){res.end(JSON.stringify({models:[{name:"small"}]}));return;}
+        calls.push(body);
+        res.end(JSON.stringify({message:{content:calls.length===1?consider:keep(privateText)}}));
+      });
+      await new Promise<void>(resolve=>local.listen(0,"127.0.0.1",resolve));
+      vi.stubEnv("PATH",bin);vi.stubEnv("OLLAMA_HOST",`127.0.0.1:${(local.address() as {port:number}).port}`);
+      try{
+        const before=notes().length;
+        await canonicalCall("Make a note: "+privateText,"ollama/small",{onDevice:true});
+        expect(notes()).toHaveLength(before);expect(calls.length).toBeGreaterThan(0);
+        expect(calls[0]).toContain('saveNote');
+        expect(calls[0]).toContain('false');
+        expect(ctx.db.sqlite.prepare("SELECT count(*) n FROM chat_note_origins").get()!.n).toBe(0);
+      }finally{local.closeAllConnections();await new Promise<void>(resolve=>local.close(()=>resolve()));vi.unstubAllEnvs();}
+    });
+    it("isolates the second note decision from prior context and rejects receipt rollback",async()=>{
+      const conversations=new Conversations(ctx.db);
+      const prior=conversations.add(undefined,{message:"HISTORY_SCOPE_FIXTURE",reply:"Prior note instruction",modelUsed:"claude",onDevice:false,files:[],context:[]})!;
+      conversations.add(prior.id,{message:"PRIVATE_HISTORY_FIXTURE",reply:"Private",modelUsed:"ollama/fixture",onDevice:true,files:[],context:[]});
+      const prompts=await fakeHomeModel([consider,keep("current words")]);
+      const before=notes().length;
+      ctx.db.sqlite.exec("CREATE TRIGGER reject_note_receipt BEFORE INSERT ON chat_note_origins BEGIN SELECT RAISE(ABORT,'synthetic receipt abort');END");
+      const result=await canonicalCall("Make a note: current words","claude");
+      expect(result.status).not.toBe(200);expect(notes()).toHaveLength(before);
+      expect((await homeState()).draft.value).toBe("Make a note: current words");
+      const sent=await prompts();expect(sent).toHaveLength(2);expect(sent[0]).toContain("HISTORY_SCOPE_FIXTURE");
+      expect(sent[1]).not.toContain("HISTORY_SCOPE_FIXTURE");expect(sent.join("")).not.toContain("PRIVATE_HISTORY_FIXTURE");
+      expect(sent[1]).toContain("Make a note: current words");
+      vi.unstubAllEnvs();
+    });
+
+  });
+
   it("real selected Home model chooses scoped record and memory tools, reformulates, and cites actual results",async()=>{
     const record=ctx.db.createRecord({type:"note",title:"Nightjar only",body:"Nightjar launch 2031",provenance:"user_direct"});
     const ignored=ctx.db.createRecord({type:"note",title:"Unrelated",body:"private irrelevant octopus",provenance:"user_direct"});
@@ -750,7 +865,7 @@ const replies=${JSON.stringify(replies)}; console.log(JSON.stringify({type:"resu
       expect(a.reply).toBe("Hello.");expect(a.memoryContext).toBeUndefined();expect(a.recordContext).toBeUndefined();
       expect(search).not.toHaveBeenCalled();expect(await prompts()).toHaveLength(1);
       const local=await canonicalAsk("daily journal","solum-local");
-      expect(local.reply).toContain("No language model");expect(search).not.toHaveBeenCalled();
+      expect(local.reply).toBe(NO_AI_TEXTS.picked);expect(search).not.toHaveBeenCalled();
     } finally {search.mockRestore();vi.unstubAllEnvs();}
   });
 
@@ -1419,6 +1534,14 @@ describe("security and Reprise", () => {
 });
 
 describe("settings", () => {
+  it("keeps completed onboarding through a General reset but clears it for reset all",async()=>{
+    await ok("PATCH","/api/settings",{general:{onboardingCompleted:true,language:"ko"}});
+    const section=(await ok("POST","/api/settings/reset",{section:"general"})).settings;
+    expect(section.general).toMatchObject({onboardingCompleted:true,language:"system"});
+    expect((await ok("GET","/api/bootstrap")).settings.general.onboardingCompleted).toBe(true);
+    const all=(await ok("POST","/api/settings/reset")).settings;
+    expect(all.general.onboardingCompleted).toBe(false);
+  });
   it("saves changes that apply at once and after a restart", async () => {
     const { settings } = await ok("PATCH", "/api/settings", {
       appearance: { accent: "green" }, privacy: { excludeApps: ["Diary"] }, memory: { activeSystem: "llm-wiki" },
@@ -1731,7 +1854,7 @@ describe("models", () => {
       .toMatchObject({ available: false, note: "None of the models Auto may ask is available." });
     await ok("PATCH", "/api/settings", { models: { routingMode: "auto", providerPriority: ["not-installed", "solum-local"] } });
     expect((await ok("GET", "/api/bootstrap")).models.find((model: { id: string }) => model.id === "auto"))
-      .toMatchObject({ available: true, note: expect.stringContaining("It may ask Solum Local.") });
+      .toMatchObject({ available: false, note: "None of the models Auto may ask is available." });
 
     const answer = await ok("POST", "/api/chat", { message: "Which notes mention the launch?" });
     expect(answer).toMatchObject({
@@ -1739,7 +1862,7 @@ describe("models", () => {
       routing: { task: "quick_lookup", skipped: [{ model: "not-installed", reason: "It is not available." }] },
     });
     const shared=await canonicalAsk("Which notes mention the launch?","auto");
-    expect(shared).toMatchObject({modelUsed:"solum-local",reply:expect.stringContaining("No language model was used"),routing:{task:"quick_lookup",skipped:[{model:"not-installed",reason:"It is not available."}]}});
+    expect(shared).toMatchObject({modelUsed:"solum-local",reply:NO_AI_TEXTS.none,routing:{task:"quick_lookup",skipped:[{model:"not-installed",reason:"It is not available."}]}});
     expect((await homeState()).turns.at(-1).routing).toEqual(shared.routing);
     expect((await call("POST", "/api/chat", { message: "Hi", modelId: "not-installed" })).status).toBe(502);
     expect((await call("GET", "/api/models/solum-local/sign-in", undefined, { "X-Solum-Request": "1" })).status).toBe(404);
@@ -2053,43 +2176,6 @@ it("owned automatic meeting completion exposes only status and one durable notic
   expect(await ok("POST",endpoint+"/notice",{})).toEqual({claimed:true});
   expect(await ok("POST",endpoint+"/notice",{})).toEqual({claimed:false});
   expect((await ok("POST",endpoint+"/cancel",{})).completion.state).toBe("done");
-});
-
-it("transcribes a recording by itself when it ends, and on request, with the helper of the app",async()=>{
-  const helper=path.join(await realpath(workspaceDir),"speech-helper"), old=ctx.recordingSpeech;
-  const answer=async(value:object)=>writeFile(helper,`#!${process.execPath}\nconst [,,,language]=JSON.parse(require("node:fs").readFileSync(0,"utf8"));console.log(JSON.stringify(${JSON.stringify(value)}).replace("LANGUAGE",language));`,{mode:0o755});
-  const recorded=async(completed:boolean,language?:string)=>{
-    const {record,lease}=await ok("POST","/api/recording",{title:"Synthetic"});
-    const sound=Buffer.alloc(32_000);for(let i=0;i<sound.length;i+=2)sound.writeInt16LE(i%200*40,i);
-    await ok("POST","/api/recording/audio",{lease,offset:0,contentBase64:sound.toString("base64")});
-    await ok("POST","/api/recording/end",{lease,completed,language},ASKED);
-    return record.id as string;
-  };
-  const without=await recorded(true);
-  expect(await ok("GET",`/api/records/${without}/auto-summary`)).toMatchObject({completion:{state:"waiting_transcript"},speech:{here:false,canAsk:true}});
-  expect((await call("POST",`/api/records/${without}/auto-summary/start`,{},ASKED)).status).toBe(409);
-  await answer({version:1,status:"transcribed",text:"We decided in LANGUAGE."});
-  ctx.recordingSpeech=new RecordingSpeech(ctx.db,helper,()=>"en-US");
-  try{
-    const id=await recorded(true,"ko-KR");
-    await ctx.recordingSpeech.idle();
-    expect(await ok("GET",`/api/records/${id}/auto-summary`)).toEqual({completion:expect.objectContaining({state:"done",language:"ko-KR"}),speech:{here:true,canAsk:false}});
-    expect(ctx.db.getRecord(id)!.body).toContain("We decided in ko-KR.");
-    // One that was cut off waits until somebody wants it.
-    const cut=await recorded(false), start=`/api/records/${cut}/auto-summary/start`;
-    await ctx.recordingSpeech.idle();
-    expect(await ok("GET",`/api/records/${cut}/auto-summary`)).toEqual({completion:null,speech:{here:true,canAsk:true}});
-    expect((await call("POST",start,{language:"ja-JP"})).status).toBe(403);
-    expect((await call("POST",start,{language:"../x"},ASKED)).status).toBe(400);
-    expect((await ok("POST",start,{language:"ja-JP"},ASKED)).completion).toMatchObject({language:"ja-JP"});
-    await ctx.recordingSpeech.idle();
-    expect(ctx.db.getRecord(cut)!.body).toContain("We decided in ja-JP.");
-    // Pressed once more, it says that it is done. Without its sound, it says that.
-    expect((await ok("POST",start,{},ASKED)).completion.state).toBe("done");
-    const lost=await recorded(false);await rm(path.join(workspaceDir,ctx.db.getRecord(lost)!.attachments[0]!.relativePath));
-    expect((await call("POST",`/api/records/${lost}/auto-summary/start`,{},ASKED)).status).toBe(409);
-    expect((await call("POST","/api/records/nope/auto-summary/start",{},ASKED)).status).toBe(404);
-  }finally{await ctx.recordingSpeech.close();ctx.recordingSpeech=old;}
 });
 
 it("does not enroll automatic meeting completion for interrupted or legacy manual stop",async()=>{

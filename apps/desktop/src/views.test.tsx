@@ -49,6 +49,15 @@ it('shows what is in a project, and sorts by a property with the empty ones last
   expect(titles()).toHaveLength(4)
 })
 
+it('takes a property to filter by only once Korean or Japanese is not composed any more',()=>{
+  show(); fireEvent.click(button('Filters')); pick('Property','cost'); pick('Value','20')
+  // Safari says so only with the code.
+  for(const label of ['Property','Value']) fireEvent.keyDown(screen.getByLabelText(label),{key:'Enter',keyCode:229})
+  expect(titles()).toHaveLength(4)
+  fireEvent.keyDown(screen.getByLabelText('Value'),{key:'Enter',keyCode:13})
+  expect(titles()).toEqual(['Title b'])
+})
+
 it('saves a view, opens it as it was saved, and saves changes to it only when asked',async()=>{
   const create=vi.spyOn(api,'createView').mockImplementation(async(name,view)=>{
     const made={id:'v',name,pinned:false,view}

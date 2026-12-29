@@ -10,7 +10,7 @@ There is no new UI setting or OS permission request in this slice.
 | Stage | Current implementation | Missing native/product wiring |
 |---|---|---|
 | Start/end | #125 manual start/pause/end from Home/Meetings and the in-app shortcut. WebView microphone + AudioWorklet, an owned recording lease and bounded PCM upload to One DB WAV. | Verified joined/end source, device-local opt-in, macOS microphone/system-audio acquisition/permission ownership, actual global notification and recording state. |
-| Transcript | #125 preserves manually supplied text, timestamps and speaker labels; #289 native Swift file speech foundation. #301 open one-shot explicit file process bridge. | Built, see [meeting-auto-summary.md](meeting-auto-summary.md). A try with a real recording on a Mac, and speaker names. |
+| Transcript | #125 preserves manually supplied text, timestamps and speaker labels; #289 native Swift file speech foundation. #301 open one-shot explicit file process bridge. | Pass only the finalized owned audio file to the authorized on-device recognizer; write transcript to the same unchanged completed record; durable pending/failed state and retry/cancel. |
 | Summary | #126 manual review-and-save with existing structured decisions/todos/points; `summarizeMeeting` uses the chosen model or `pickedNotes` with no model. | Opt-in automatic local summary after a successful complete transcript; durable source-bound idempotent publication, notification after commit, explicit external-provider consent and a separately approved Memory Hub write/proposal. |
 | Mid-meeting assistance | #128/#129 in-app captions and latest-turn answer/auto-answer after silence with user-selected privacy/model and existing approval flow. Browser speech fails closed if local recognition cannot be proven. | Native local live recognizer and optional system audio, cross-app overlay/shortcut, exclusion/source checks immediately before acquisition and every provider dispatch. |
 
@@ -73,14 +73,15 @@ on its own:
 
 ## Completion pipeline
 
-For recordings that are made in the app this is built, see
-[meeting-auto-summary.md](meeting-auto-summary.md). The rules it follows, also for
-a later native recorder:
+There is no automatic-summary consent preference or automatic transcript-ready
+callback on current main. Do not run existing manual summary APIs automatically.
+After the native recorder and file transcription bridge are wired, the
+completion owner should:
 
 - finalize the owned recording once, retaining complete sealed audio before
   starting transcription; if no audio or transcript exists, report the
   waiting/failed state, not a successful summary;
-- transcribe on the device only, while the setting is on or the user asks; no
+- use explicit on-device transcription only after the user enables it; no
   external fallback without an independently chosen destination and informed
   consent for the transcript/audio;
 - bind a durable completion receipt to workspace generation, recording ID and

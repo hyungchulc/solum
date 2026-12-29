@@ -30,10 +30,9 @@ const claim=async(id:string)=>{
   return (await new MeetingCompletion(db).claim(id,digest(attachment.relativePath),true))!;
 };
 
-it("is on from the start and can be switched off, never enrolls arbitrary records or generic edits, and only schedules an owned completed recording",async()=>{
-  const first=stopOwned();expect(new MeetingCompletion(db).status(first.id)?.state).toBe("waiting_transcript");
-  updateSettings(db,{privacy:{meetingAutoSummary:"off"}});expect(new MeetingCompletion(db).status(first.id)?.state).toBe("cancelled");
-  const off=stopOwned();expect(new MeetingCompletion(db).status(off.id)).toBeNull();
+it("defaults on only for an explicitly completed recording, preserves an explicit Off, and never enrolls arbitrary records or generic edits",async()=>{
+  const normal=stopOwned();expect(new MeetingCompletion(db).status(normal.id)?.state).toBe("waiting_transcript");
+  updateSettings(db,{privacy:{meetingAutoSummary:"off"}});const off=stopOwned();expect(new MeetingCompletion(db).status(off.id)).toBeNull();
   enable();
   const other=stopOwned(false);expect(new MeetingCompletion(db).status(other.id)).toBeNull();
   const manual=db.createRecord({type:"event",title:"Synthetic manual",provenance:"user_direct",body:"## Transcript\n- We decided",properties:{kind:"meeting"},endAt:new Date().toISOString()});
@@ -142,4 +141,35 @@ it("Safe Mode blocks pending local completion and does not revive it afterward",
   setSafeMode(dir,false);
   expect(new MeetingCompletion(db).complete(ticket,terminal,true)?.state).toBe("cancelled");
   expect(new MeetingCompletion(db).notices()).toEqual([]);
+});
+
+it("renews only exact current claim before expiry and rejects wrong receipt identity or out-of-range segmented offsets",async()=>{
+ enable();const record=stopOwned(),service=new MeetingCompletion(db),file=record.attachments[0]!,at=new Date("2030-01-01T00:00:00Z");
+ const ticket=(await service.claim(record.id,digest(file.relativePath),true,at))!;
+ expect(service.renew({...ticket,sourceDigest:"0".repeat(64)},new Date(at.getTime()+100_000))).toBe(false);
+ expect(service.renew({...ticket,workspaceKey:"wrong"},new Date(at.getTime()+100_000))).toBe(false);
+ expect(service.renew({...ticket,relativePath:"wrong"},new Date(at.getTime()+100_000))).toBe(false);
+ expect(service.renew(ticket,new Date(at.getTime()+140_000))).toBe(true);
+ const result={version:1,status:"transcribedPieces",lines:[{ms:0,text:"We decided to test."}],missing:[]};
+ expect(service.complete({...ticket,attachmentId:"wrong"},result,true,new Date(at.getTime()+200_000))).toBeNull();
+ expect(service.complete({...ticket,sizeBytes:999},result,true,new Date(at.getTime()+200_000))).toBeNull();
+ expect(service.complete(ticket,result,true,new Date(at.getTime()+200_000))?.state).toBe("done");
+ const wrong=stopOwned(),other=await claim(wrong.id);
+ expect(service.complete(other,{...result,lines:[{ms:-1,text:"invalid offset"}]},true)?.state).toBe("failed");
+ expect(transcriptOf(db.getRecord(wrong.id)!.body)).toEqual([]);
+ const expired=stopOwned(),old=(await service.claim(expired.id,digest(expired.attachments[0]!.relativePath),true,at))!;
+ expect(service.renew(old,new Date(at.getTime()+150_000))).toBe(false);
+});
+it("restore forces explicit Off even when the saved workspace and fresh defaults enable local completion",async()=>{
+ const {createBackup}=await import("../backup/backup.js"),{prepareRestore,applyRestore}=await import("../backup/restore.js"),{getSettings}=await import("../settings/settings.js");
+ enable();const old=stopOwned();
+ // The backup folder must not be nested in the live workspace.
+ const external=mkdtempSync(join(tmpdir(),"solum-speech-restore-fixture-"));
+ try{
+  const {name}=await createBackup(db,external);
+  await prepareRestore(db,external,name);db.close();await applyRestore(dir);db=new OneDb({workspaceDir:dir});
+  expect(getSettings(db).privacy.meetingAutoSummary).toBe("off");
+  expect(new MeetingCompletion(db).status(old.id)?.state).not.toBe("transcribing");
+  expect(new MeetingCompletion(db).status(stopOwned().id)).toBeNull();
+ }finally{rmSync(external,{recursive:true,force:true});}
 });

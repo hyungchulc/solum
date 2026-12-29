@@ -15,7 +15,7 @@ import type {
 } from "../types.js";
 import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
 import { LINKS_SCHEMA } from "./recordLinks.js";
-import { addMeetingCompletionColumns, MEETING_COMPLETION_SCHEMA } from "../meetings/meetingCompletion.js";
+import { MEETING_COMPLETION_SCHEMA } from "../meetings/meetingCompletion.js";
 import { RECORDINGS_SCHEMA } from "../meetings/recordings.js";
 import { NEWEST_CAPTURES, TIMELINE_SCHEMA } from "../timeline/captureWindow.js";
 import { noteBookmark, noteEdit, TRASH_SCHEMA } from "./recordTrash.js";
@@ -670,8 +670,9 @@ export class OneDb {
     );
     migrateLegacySettingsTable(this.sqlite);
     this.sqlite.exec(SCHEMA + TRASH_SCHEMA + LINKS_SCHEMA + TIMELINE_SCHEMA + RECORDINGS_SCHEMA + MEETING_COMPLETION_SCHEMA + SCRUB_STATE_SCHEMA);
+    addColumn(this, "meeting_completion", "failure_reason", "TEXT");
+    addColumn(this, "meeting_completion", "speech_language", "TEXT");
     addColumn(this, "dashboards", "drawn_by_solum", "INTEGER");
-    addMeetingCompletionColumns((table, column, type) => addColumn(this, table, column, type));
     // A row written before the pending flag existed only stayed behind while a scrub was needed.
     addColumn(this, "scrub_state", "pending", "INTEGER NOT NULL DEFAULT 1");
     // A scrub that could not finish last time (the database was busy, or the process stopped) is tried again now.

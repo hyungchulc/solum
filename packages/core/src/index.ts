@@ -1,5 +1,6 @@
 export * from "./types.js";
 export * from "./texts.js";
+export * from "./models/noAi.js";
 export * from "./security/provenanceGate.js";
 export * from "./security/permissionCenter.js";
 export * from "./security/permissions.js";
@@ -32,7 +33,6 @@ export * from "./meetings/nativeRecorder.js";
 export * from "./meetings/nativeManualRecorder.js";
 export * from "./meetings/nativeMeetingConsent.js";
 export * from "./meetings/nativeSpeechCompletion.js";
-export * from "./meetings/recordingSpeech.js";
 export * from "./meetings/soundStorage.js";
 export * from "./meetings/summary.js";
 export * from "./meetings/transcript.js";

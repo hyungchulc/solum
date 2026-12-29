@@ -52,15 +52,32 @@ public final class NativeOwnedCapture: NativeCaptureProtocolOwner {
     private let source: OwnedWindowCaptureSource
     private let secureState: @MainActor () -> NativeSecureFieldState
     private let currentAuthority: @MainActor () -> Bool
+    private let securePermission: @MainActor () -> Bool
+    private let switchWait: Duration
     private var prepared: (context:ScreenCaptureContext,secure:Bool)?
     private var reader = ScreenOCRSession()
-    public init(source: OwnedWindowCaptureSource, secureState: @escaping @MainActor () -> NativeSecureFieldState,currentAuthority: @escaping @MainActor () -> Bool = {true}) {
+    public init(source: OwnedWindowCaptureSource, secureState: @escaping @MainActor () -> NativeSecureFieldState,currentAuthority: @escaping @MainActor () -> Bool = {true}, securePermission: @escaping @MainActor () -> Bool = {true}, switchWait: Duration = .zero) {
         self.source=source; self.secureState=secureState;self.currentAuthority=currentAuthority
+        self.securePermission=securePermission;self.switchWait=min(.seconds(4),max(.zero,switchWait))
     }
-    public func permitted() -> Bool { currentAuthority() && source.hasPermission() }
+    public func permitted() -> Bool { currentAuthority() && source.hasPermission() && securePermission() }
+    /// Explicit one-shot user can switch from the confirmation dialog back to
+    /// their chosen app. Only metadata, after admitted writer authority, no
+    /// automatic retry after an excluded/secure/unknown source is selected.
+    private func contextAfterSwitch() async -> ScreenCaptureContext? {
+        let clock=ContinuousClock(),deadline=clock.now.advanced(by:switchWait)
+        while permitted() {
+            do {
+                if let context=try await source.currentContext() { return permitted() ? context : nil }
+                guard permitted(),clock.now<deadline else{return nil}
+                try await Task.sleep(for:.milliseconds(100))
+            } catch{return nil}
+        }
+        return nil
+    }
     public func prepare(policy: NativeWirePolicy) async -> NativeWireContext? {
         prepared=nil
-        guard policy.enabled, permitted(), let context=try? await source.currentContext(), permitted(),
+        guard policy.enabled, permitted(), let context=await contextAfterSwitch(), permitted(),
               policy.privacy.preflight(context) else { reader=ScreenOCRSession();return nil }
         let secure=secureState().secureOrUnknown
         if !secure { prepared=(context,secure) }

@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Api, MeetingSpeechState, OneDbRecord } from './api'
+import type { SpeechFailure } from '../../../packages/core/src/meetings/meetingCompletion'
 import { MeetingSpeech } from './components/MeetingSpeech'
 import { initializeI18n } from './i18n'
 import { requestSpeechPermission } from './speechPermission'
@@ -11,7 +12,7 @@ vi.mock('./speechPermission', () => ({ requestSpeechPermission: vi.fn(), SPEECH_
 const permission = vi.mocked(requestSpeechPermission)
 const state = (completion: Partial<NonNullable<MeetingSpeechState['completion']>> | null, speech: Partial<MeetingSpeechState['speech']> = {}): MeetingSpeechState =>
   ({ completion: completion && { state: 'waiting_transcript', createdAt: '', ...completion }, speech: { here: true, canAsk: true, ...speech } })
-const api = { autoSummary: vi.fn(async () => state(null)), transcribe: vi.fn(async () => state({ state: 'transcribing' })), cancelAutoSummary: vi.fn(async () => state({ state: 'cancelled' })) }
+const api = { autoSummary: vi.fn(async () => state(null)), retryAutoSummary: vi.fn(async () => state({ state: 'transcribing' }, { canAsk: false })), cancelAutoSummary: vi.fn(async () => state({ state: 'cancelled' })) }
 const refresh = vi.fn(async () => {})
 const show = async (first: MeetingSpeechState, more: Partial<{ hasTranscript: boolean; visible: boolean; endAt: string | null }> = {}) => {
   api.autoSummary.mockResolvedValue(first)
@@ -27,66 +28,80 @@ beforeEach(() => { vi.useFakeTimers(); vi.clearAllMocks(); act(() => initializeI
 afterEach(() => { cleanup(); vi.useRealTimers() })
 
 it('shows how far it is, and loads the meeting again once the transcript is there', async () => {
-  await show(state({ state: 'transcribing' }, { progress: { doneMs: 61_000, totalMs: 600_000 } }))
+  await show(state({ state: 'transcribing' }, { canAsk: false, progress: { doneMs: 61_000, totalMs: 600_000 } }))
   expect(screen.getByRole('status').textContent).toBe('Writing down what was said, on this computer…')
   expect(screen.getByText('01:01 of 10:00')).toBeTruthy()
   api.autoSummary.mockRejectedValueOnce(new Error('Away for a moment.'))
   await wait(2000); expect(screen.getByRole('status')).toBeTruthy()
   api.autoSummary.mockResolvedValue(state({ state: 'done' }, { canAsk: false }))
   await wait(4000)
-  expect(refresh).toHaveBeenCalledOnce()
+  expect(refresh).toHaveBeenCalledOnce(); expect(document.body.textContent).toBe('')
   const looks = api.autoSummary.mock.calls.length
   await wait(20_000); expect(api.autoSummary.mock.calls.length).toBe(looks)
 })
 
-it('can be stopped, and started again in another language', async () => {
-  await show(state({ state: 'transcribing' }))
+it('can be stopped, and started again in another language once the program has ended', async () => {
+  await show(state({ state: 'transcribing' }, { canAsk: false }))
+  api.cancelAutoSummary.mockResolvedValueOnce(state({ state: 'cancelled' }, { canAsk: false }))
   await press('Stop'); expect(api.cancelAutoSummary).toHaveBeenCalledExactlyOnceWith('m')
-  expect(screen.queryByRole('status')).toBeNull()
+  expect([screen.queryByRole('status'), screen.queryByRole('button')]).toEqual([null, null])
+  api.autoSummary.mockResolvedValue(state({ state: 'cancelled' })); await wait(2000)
   fireEvent.change(screen.getByRole('combobox', { name: 'Spoken language' }), { target: { value: 'ja-JP' } })
-  await press('Transcribe the recording'); expect(api.transcribe).toHaveBeenCalledExactlyOnceWith('m', 'ja-JP')
+  await press('Transcribe the recording'); expect(api.retryAutoSummary).toHaveBeenCalledExactlyOnceWith('m', 'ja-JP')
   expect(screen.getByRole('status')).toBeTruthy()
 })
 
-it('asks macOS only after a press, and goes on by itself after a yes', async () => {
-  await show(state({ problem: 'permission' }))
-  expect(permission).not.toHaveBeenCalled(); expect(screen.queryByRole('alert')).toBeNull()
-  permission.mockResolvedValueOnce('prompt'); await press('Allow speech recognition')
-  expect([screen.getByRole('alert').textContent, api.transcribe.mock.calls.length]).toEqual(['macOS has no answer yet. Try again.', 0])
-  permission.mockResolvedValueOnce('granted'); await press('Allow speech recognition')
-  expect(api.transcribe).toHaveBeenCalledExactlyOnceWith('m', 'ko-KR'); expect(screen.getByRole('status')).toBeTruthy()
+it('starts one that was waiting when Solum was closed only after a press', async () => {
+  await show(state({ state: 'waiting_transcript', language: 'ja-JP' }))
+  await wait(20_000); expect(api.autoSummary).toHaveBeenCalledOnce(); expect(api.retryAutoSummary).not.toHaveBeenCalled()
+  await press('Transcribe the recording'); expect(api.retryAutoSummary).toHaveBeenCalledExactlyOnceWith('m', 'ja-JP')
 })
 
-it('says what to do after a no', async () => {
-  await show(state({ problem: 'permission' }))
+it('asks macOS only after a press, and goes on by itself after a yes', async () => {
+  await show(state({ state: 'failed', reason: 'authorizationNotDetermined' }))
+  expect(permission).not.toHaveBeenCalled(); expect(screen.queryByRole('alert')).toBeNull()
+  permission.mockResolvedValueOnce('prompt'); await press('Allow speech recognition')
+  expect([screen.getByRole('alert').textContent, api.retryAutoSummary.mock.calls.length]).toEqual(['macOS has no answer yet. Try again.', 0])
+  permission.mockResolvedValueOnce('granted'); await press('Allow speech recognition')
+  expect(api.retryAutoSummary).toHaveBeenCalledExactlyOnceWith('m', 'ko-KR'); expect(screen.getByRole('status')).toBeTruthy()
+})
+
+it('says what to do after a no, and looks whether it is allowed by now', async () => {
+  await show(state({ state: 'failed', reason: 'authorizationUnknown' }))
   permission.mockResolvedValueOnce('denied'); await press('Allow speech recognition')
   expect(screen.getByRole('alert').textContent).toMatch(/^Speech recognition is switched off for Solum\./)
   expect(screen.getByRole('link', { name: 'Open System Settings' }).getAttribute('href')).toBe('x-apple.systempreferences:speech')
-  await press('Try again'); expect(api.transcribe).toHaveBeenCalledOnce()
+  permission.mockResolvedValueOnce('denied'); await press('Try again'); expect(api.retryAutoSummary).not.toHaveBeenCalled()
+  permission.mockResolvedValueOnce('granted'); await press('Try again'); expect(api.retryAutoSummary).toHaveBeenCalledOnce()
 })
 
-it.each([
-  ['restricted', /does not allow/, false, false], ['language', /cannot recognize this language/, true, true], ['silent', /No speech was found/, true, true], ['failed', /It is kept/, true, false],
-] as const)('explains %s in one sentence', async (problem, text, again, picker) => {
-  await show(state({ state: problem === 'restricted' ? 'waiting_transcript' : 'failed', problem, language: 'ja-JP' }))
+it.each<[SpeechFailure, RegExp, boolean, boolean]>([
+  ['authorizationDenied', /switched off for Solum/, true, false], ['authorizationRestricted', /does not allow/, true, false], ['onDeviceUnsupported', /cannot recognize this language/, true, true], ['invalidLocale', /cannot recognize this language/, true, true],
+  ['emptyTranscript', /No speech was found/, true, true], ['fileTooLarge', /too long/, false, false], ['busy', /Another recording/, true, false], ['timedOut', /It is kept/, true, false], ['helperUnavailable', /It is kept/, true, false],
+])('explains %s in one sentence', async (reason, text, again, picker) => {
+  await show(state({ state: 'failed', reason, language: 'ja-JP' }))
   expect(screen.getByRole('alert').textContent).toMatch(text)
   expect([!!screen.queryByRole('button', { name: 'Try again' }), !!screen.queryByRole('combobox')]).toEqual([again, picker])
   // Nothing changes by itself, so nobody looks again and again.
   await wait(20_000); expect(api.autoSummary).toHaveBeenCalledOnce()
-  if (again) { await press('Try again'); expect(api.transcribe).toHaveBeenCalledWith('m', 'ja-JP') }
+  if (again && !reason.startsWith('auth')) { await press('Try again'); expect(api.retryAutoSummary).toHaveBeenCalledExactlyOnceWith('m', 'ja-JP') }
 })
 
 it('shows why the start was refused', async () => {
-  await show(state(null)); api.transcribe.mockRejectedValueOnce(new Error('Its recording is not there any more.'))
-  await press('Transcribe the recording'); expect(screen.getByRole('alert').textContent).toBe('Its recording is not there any more.')
+  await show(state({ state: 'cancelled' })); api.retryAutoSummary.mockRejectedValueOnce(new Error('The recording cannot be retried now.'))
+  await press('Transcribe the recording'); expect(screen.getByRole('alert').textContent).toBe('The recording cannot be retried now.')
   expect(button('Transcribe the recording').disabled).toBe(false)
 })
 
 it('offers nothing that cannot work, and does not look when there is nothing to see', async () => {
-  await show(state({ state: 'waiting_transcript' }, { here: false }))
+  await show(state({ state: 'waiting_transcript' }, { here: false, canAsk: false }))
   expect(screen.getByText(/cannot transcribe a recording by itself/)).toBeTruthy(); expect(screen.queryByRole('button')).toBeNull()
-  cleanup(); await show(state(null, { canAsk: false })); expect(screen.queryByRole('button')).toBeNull()
+  // One from before is not begun by itself, whatever else is there.
+  for (const canAsk of [true, false]) { cleanup(); await show(state(null, { canAsk })); expect(document.body.textContent).toBe('') }
+  // The setting was switched off in the meantime. It does not wait for something that never comes.
+  cleanup(); api.autoSummary.mockClear(); await show(state({ state: 'waiting_transcript' }, { canAsk: false })); await wait(120_000)
+  expect(screen.queryByRole('status')).toBeNull(); expect(api.autoSummary).toHaveBeenCalledTimes(15)
   for (const more of [{ hasTranscript: true }, { visible: false }, { endAt: null }]) {
-    cleanup(); api.autoSummary.mockClear(); await show(state(null), more); expect(api.autoSummary).not.toHaveBeenCalled(); expect(document.body.textContent).toBe('')
+    cleanup(); api.autoSummary.mockClear(); await show(state({ state: 'failed' }), more); expect(api.autoSummary).not.toHaveBeenCalled(); expect(document.body.textContent).toBe('')
   }
 })

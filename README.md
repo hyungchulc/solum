@@ -45,6 +45,7 @@ These screenshots are from the current build on `main` (7e4890d, 2026-12-29), ta
 - **Trash and history.** Deleted records go to the trash and can be restored. Earlier versions of a record can be viewed and restored.
 - **Import and export.** Import Markdown notes from an Obsidian vault, a Notion "Markdown & CSV" export, any folder of Markdown notes, or a Solum export, with a preview first. Export records and memory pages as Markdown in a zip file or folder. See [docs/notes-import-export.md](docs/notes-import-export.md).
 - **Quick capture.** Save a note or task from anywhere in the app with a shortcut (default `Cmd/Ctrl+Shift+C`). The shortcut works while Solum is in front.
+- **Notes from the chat.** Write “Make a note: buy milk” (메모해줘: 우유 사기, 牛乳を買うってメモして) in the Home chat, and your words are saved at once as a note, with **Undo**. A separate current-message-only AI check confirms your direct note request. Private on-device chats are not converted into ordinary searchable notes.
 - **Menu bar and system tray.** On macOS, a monochrome menu bar icon shows whether Solum is idle, recording a meeting, or running an agent task, and whether capture is paused. On Windows, the same status and actions sit in the notification-area tray. The menu opens Solum, opens the timeline, pauses or resumes capture, and quits. Closing the main window hides it and leaves the icon in place.
 
 ### Search
@@ -68,7 +69,7 @@ These screenshots are from the current build on `main` (7e4890d, 2026-12-29), ta
 
 ### Meetings, captions and timeline
 
-- **Meetings.** Record a meeting from the microphone (the sound stays on this computer). A recording becomes a record in One DB with its sound. When it ends, the Mac app writes down what was said on this computer, with times, and picks out decisions, to-dos and main points. macOS asks once whether Solum may recognize speech. **Settings → Privacy & Security** switches this off. You can also add a transcript by pasting it or choosing a file (plain lines, `[00:12] Ana: Hello`, WebVTT or SRT), and rename speakers.
+- **Meetings.** Record a meeting from the microphone (the sound stays on this computer). A recording becomes a record in One DB with its sound. When you end it, the Mac app writes down what was said on this computer, with times, and picks out decisions, to-dos and main points. macOS asks once whether Solum may recognize speech. **Settings → Privacy & Security** switches this off. You can also add a transcript by pasting it or choosing a file (plain lines, `[00:12] Ana: Hello`, WebVTT or SRT), and rename speakers.
 - **Recording retention.** In **Settings → Advanced**, choose how many days to keep meeting sound. Only the sound is removed; the meeting and its transcript stay. Bookmarked meetings and meetings without a transcript keep their sound.
 - **Summaries.** Summarize a meeting into decisions, to-dos and points, on this computer by default or with a model you pick.
 - **Live captions.** Captions in the app from the microphone, or from a meeting recording that has a transcript, with translation when you ask for it.
@@ -98,7 +99,7 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 
 ### Settings, language and data
 
-- **First launch.** A new workspace opens Setup by itself. It looks for Claude, Codex, Grok, Gemini (`agy`), Cursor, OpenCode and Ollama, and asks an installed Claude, Codex, Grok or Gemini whether it is signed in only when you press **Detect and check sign-in**. Each CLI keeps its own login. Solum never reads a CLI token. Setup does not offer a Grok Bot connection, and it does not show this Solum’s address as one to use. Pickle and Muse count as connected only when that inbox place has an active token and has been seen; a place alone is shown as configured. Setup also shows Screen Recording, Microphone, Speech Recognition and Accessibility, lets you pick one memory system, and asks once whether to share anonymous usage. Sharing stays off unless you opt in. That answer is a stored preference: it does not authorize collection, and this version still sends nothing. After you finish, Setup stays closed until you open it again or reset settings.
+- **First launch.** A new workspace opens Setup by itself. It looks for Claude, Codex, Grok, Gemini (`agy`), Cursor, OpenCode and Ollama, asks an installed Claude, Codex, Grok or Gemini whether it is signed in, and chooses that one beforehand, or Auto when there are more. You can pick another one before you finish. Each CLI keeps its own login. Solum never reads a CLI token. Setup does not offer a Grok Bot connection, and it does not show this Solum’s address as one to use. Pickle and Muse count as connected only when that inbox place has an active token and has been seen; a place alone is shown as configured. Setup also lets you pick one memory system. It asks for no permission: your computer asks for each one when you first use what needs it, and Settings → Privacy & Security shows them. Sharing anonymous usage is off unless you switch it on there. That switch is a stored preference: it does not authorize collection, and this version still sends nothing. After you finish, Setup stays closed until you open it again or reset settings.
 - **Settings** window with General, Appearance, Models, Memory, Connections, Scheduler, Privacy & Security, Usage and Advanced. Open it from the sidebar **Settings** row or with `Cmd/Ctrl+,`. **Advanced → Run setup again** opens the Setup Wizard.
 - **Languages.** English, Korean and Japanese, picked in Settings or from the system language.
 - **Command palette** (`Cmd/Ctrl+K`) to go to any view, record or memory page and run commands.
@@ -106,7 +107,7 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 - **Export everything.** Take out all of a workspace in open formats: Markdown for notes, chats, memory pages and meetings, JSON for everything else, and your files as they are, with a list of checksums. See [docs/notes-import-export.md](docs/notes-import-export.md#everything).
 - **Prepare to remove Solum.** See every place where Solum has stored something, and get a plan for moving what you choose to the trash. Solum itself deletes nothing. See [docs/removing-solum.md](docs/removing-solum.md).
 - **Storage.** Storage overview and cleanup of old captures. On a Mac, old capture pictures can also be made half the size every night (`advanced.shrinkCapturePicturesDays`).
-- **Help.** A help button in every view and every Settings tab explains it in a few sentences, in the language of the app. `?` opens the list of all keyboard shortcuts, with those that you changed. A few tips on Home can be skipped and shown again.
+- **Help.** A help button in every view and every Settings tab explains it in a few sentences, in the language of the app. `?` opens the list of all keyboard shortcuts, with those that you changed.
 - **Report a problem.** Write what happened, choose what goes along, read the whole report, and save or copy it. Solum never sends it. See [Reporting a problem](#reporting-a-problem).
 - **Setup health.** `solum doctor` and Settings → Advanced → Setup health check the setup without changing anything.
 - **Offline notice.** When the browser reports that it is offline, a notice at the top of the content area says that local models, memory, records and notes keep working, and that network models and web search need a connection. It follows the browser's own online status (`navigator.onLine`), not a test of whether the internet is reachable.
@@ -224,7 +225,7 @@ flowchart LR
 
 - **Node.js >= 22.13** (tested on Node 24)
 - **pnpm >= 10**
-- For models: the Claude Code or Codex CLI, signed in, or Ollama. Without them, chat still works with **Solum Local**, the built-in offline search that quotes your notes and builds live dashboards.
+- For models: the Claude Code or Codex CLI, signed in, or Ollama. Without them, your notes, search and live dashboards still work (**Solum Local**), but the chat cannot answer questions. It says so and has a button that connects an AI.
 - *(Optional, for native desktop builds)* **Rust + Tauri v2** system prerequisites
 
 ### Install and run in a browser

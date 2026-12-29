@@ -1,9 +1,10 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import App from './App'
 import { NativeQuickCaptureWindow } from './components/NativeQuickCaptureWindow'
 import { PackagedConnectionUnavailable } from './components/PackagedConnectionUnavailable'
 import { managedDaemonSnapshot, refreshManagedDaemon, retryManagedDaemon, resetManagedDaemon, usesManagedDaemon, watchManagedDaemon } from './daemonConnection'
 import { showWorkspace } from './api'
+import { openLinksOutside } from './desktopFiles'
 import { isNativeCaptureWindow,isNativeQuickCapture } from './nativeQuickCapture'
 import { isNativeTimelineWindow,nativeTimelineWindow } from './nativeTimelineWindow'
 import { NativeTimelineWindow } from './components/NativeTimelineWindow'
@@ -21,6 +22,8 @@ function TimelinePending({starting}:{starting:boolean}) {
 function ManagedRoot() {
   const status=useSyncExternalStore(watchManagedDaemon,managedDaemonSnapshot)
   const wasReady=useRef(false)
+  const [linkFailure,setLinkFailure]=useState('')
+  const {t}=useI18n()
   useEffect(()=>{
     let active=true,timer:ReturnType<typeof setTimeout>|undefined
     const poll=async()=>{
@@ -31,8 +34,10 @@ function ManagedRoot() {
     return()=>{active=false;clearTimeout(timer);resetManagedDaemon();showWorkspace(undefined)}
   },[])
   useEffect(()=>{if(status.state==='ready')wasReady.current=true;else{showWorkspace(undefined);if(wasReady.current&&isNativeTimelineWindow())void nativeTimelineWindow.close().catch(()=>{})}},[status.state])
+  // The native owner currently permits only the main packaged window.
+  useEffect(()=>isNativeTimelineWindow()||isNativeCaptureWindow()?undefined:openLinksOutside(setLinkFailure),[])
   // Only the verified native host's current state can open either window.
-  return status.state==='ready'?<WorkspaceRoot/>:isNativeTimelineWindow()?<TimelinePending starting={status.state==='starting'}/>:<PackagedConnectionUnavailable starting={status.state==='starting'} reason={status.reason} retry={isNativeCaptureWindow()?undefined:()=>void retryManagedDaemon()}/>
+  return status.state==='ready'?<><WorkspaceRoot/>{linkFailure&&<div className="refresh-notice fixed bottom-4 left-4 right-4 z-50" role="alert"><span>{linkFailure}</span><button type="button" className="btn" onClick={()=>setLinkFailure('')}>{t('Close')}</button></div>}</>:isNativeTimelineWindow()?<TimelinePending starting={status.state==='starting'}/>:<PackagedConnectionUnavailable starting={status.state==='starting'} reason={status.reason} retry={isNativeCaptureWindow()?undefined:()=>void retryManagedDaemon()}/>
 }
 export function DesktopRoot() {
   const {t,locale}=useI18n()

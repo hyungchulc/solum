@@ -443,6 +443,8 @@ const conversation = { id: 'c1', title: 'Chat', pinned: false, onDevice: false, 
 const refresh = vi.fn(async () => {})
 const openMemoryManagement = () => { const details=screen.getByText('Memory folders, plugins and migration').closest('details')!;details.open=true;fireEvent(details,new Event('toggle'));return details }
 beforeEach(() => {
+  // Setup asks this by itself.
+  vi.spyOn(api, 'onboardingSignIn').mockResolvedValue({connections:{clis:[],ollama:{installed:false,running:false,modelCount:0,note:'Command unavailable on PATH.'},agents:[],inboxOpen:false,signInChecked:true}})
   mockHome(fixture().workspaceKey)
   vi.clearAllMocks()
   let savedSettings = structuredClone(DEFAULT_SOLUM_SETTINGS)
@@ -807,6 +809,9 @@ describe('desktop workflow preservation', () => {
     await screen.findByText('Blocked')
     expect(testGate).toHaveBeenCalledWith({ action: 'send_message', target: 'team-chat', provenance: 'web' })
     fireEvent.change(screen.getByLabelText('App name or bundle ID'), { target: { value: 'Journal' } })
+    // Safari gives the Enter that ends a Korean or Japanese word only this code.
+    fireEvent.keyDown(screen.getByLabelText('App name or bundle ID'), { key: 'Enter', keyCode: 229 })
+    expect(screen.queryByRole('button', { name: 'Remove Journal from App name or bundle ID' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Save exclusions' }))
     await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ excludeApps: ['Diary', 'Journal'] })))
   })
@@ -818,22 +823,22 @@ describe('desktop workflow preservation', () => {
     const close=vi.fn()
     const open=()=>render(h(OnboardingModal,{data:fixture(),refresh,defaultModel:'solum-local',close}))
     const step=()=>fireEvent.click(screen.getByRole('button',{name:'Next'}))
-    const edit=()=>{step();step();fireEvent.change(screen.getByRole('textbox',{name:'Assistant name'}),{target:{value:'아리아'}});fireEvent.click(screen.getByRole('button',{name:'Orbit icon'}))}
-    const first=open();step();step()
+    const edit=()=>{step();fireEvent.change(screen.getByRole('textbox',{name:'Assistant name'}),{target:{value:'아리아'}});fireEvent.click(screen.getByRole('button',{name:'Orbit icon'}))}
+    const first=open();step()
     fireEvent.change(screen.getByRole('textbox',{name:'Assistant name'}),{target:{value:'x'.repeat(41)}})
-    expect(screen.getByRole('button',{name:'Next'})).toHaveProperty('disabled',true)
+    expect(screen.getByRole('button',{name:'Finish setup'})).toHaveProperty('disabled',true)
     fireEvent.change(screen.getByRole('textbox',{name:'Assistant name'}),{target:{value:'Cancelled'}})
     first.unmount();expect(settings).not.toHaveBeenCalled()
-    const second=open();edit();step();fireEvent.click(screen.getByRole('radio',{name:'Don’t share'}))
+    const second=open();edit()
     expect(settings).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))
     await waitFor(()=>expect(close).toHaveBeenCalledOnce())
-    expect(settings).toHaveBeenCalledExactlyOnceWith({general:{onboardingCompleted:true,assistantName:'아리아',assistantIcon:'orbit'},privacy:{telemetryAsked:true,telemetryShare:false}})
+    expect(settings).toHaveBeenCalledExactlyOnceWith({general:{onboardingCompleted:true,assistantName:'아리아',assistantIcon:'orbit'}})
     second.unmount()
     // Another settings window changed identity while setup was open; do not
     // overwrite it, or write completion / telemetry / any other choice.
     settings.mockClear();close.mockClear()
-    const third=open();edit();step();fireEvent.click(screen.getByRole('radio',{name:'Don’t share'}))
+    const third=open();edit()
     fresh.settings.general.assistantName='Other window'
     fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))
     expect(await screen.findByRole('alert')).toHaveProperty('textContent','Assistant identity changed while Setup was open. Setup was not saved.')
@@ -848,56 +853,150 @@ describe('desktop workflow preservation', () => {
     vi.spyOn(api,'onboarding').mockResolvedValue({connections:{clis:[],ollama:{installed:false,running:false,modelCount:0,note:'Command unavailable on PATH.'},agents:[],inboxOpen:false,signInChecked:false}})
     const close=vi.fn()
     render(h(OnboardingModal,{data:fixture(),refresh,defaultModel:'solum-local',close}))
-    for(let i=0;i<3;i++)fireEvent.click(screen.getByRole('button',{name:'Next'}))
-    fireEvent.click(screen.getByRole('radio',{name:'Don’t share'}))
+    fireEvent.click(screen.getByRole('button',{name:'Next'}))
     fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))
     await waitFor(()=>expect(close).toHaveBeenCalledOnce())
-    expect(settings).toHaveBeenCalledExactlyOnceWith({general:{onboardingCompleted:true},privacy:{telemetryAsked:true,telemetryShare:false}})
+    expect(settings).toHaveBeenCalledExactlyOnceWith({general:{onboardingCompleted:true}})
   })
 
-  it('completes all onboarding steps and saves the chosen default model, exclusions and telemetry choice', async () => {
-    const save = vi.spyOn(api, 'saveRules').mockResolvedValue({ exclusionRules: fixture().exclusionRules })
-    const settings = vi.spyOn(api, 'updateSettings').mockResolvedValue({ settings: fixture().settings })
-    vi.spyOn(api, 'bootstrap').mockResolvedValue(fixture())
-    const found = { connections: {
-      clis: [{ id: 'claude', name: 'Claude', command: 'claude', installed: true, runnable: true, signedIn: null, note: 'Runs through the claude command, with the account signed in there. It receives your message and matching notes.' }],
-      ollama: { installed: false, running: false, modelCount: 0, note: 'Command unavailable on PATH.' },
-      agents: [{ id: 'grok-bot' as const, name: 'Grok Bot', available: false, configured: false, connected: false }, { id: 'dots' as const, name: 'Dots', available: false, configured: false, connected: false }],
-      inboxOpen: false, signInChecked: false,
-    } }
-    const look = vi.spyOn(api, 'onboarding').mockResolvedValue(found)
-    const signIn = vi.spyOn(api, 'onboardingSignIn').mockResolvedValue({ connections: {
-      ...found.connections, signInChecked: true,
-      clis: [{ id: 'claude', name: 'Claude', command: 'claude', installed: true, runnable: true, signedIn: false, note: 'Claude is not signed in. Run "claude" in a terminal and sign in there.' }],
-    } })
-    const close = vi.fn()
-    render(h(OnboardingModal, { data: fixture(), refresh, defaultModel: 'other', close }))
-    expect(screen.getByRole('dialog', { name: 'Setup Wizard' })).toBeTruthy()
-    expect(await screen.findByText('Claude')).toBeTruthy()
-    expect(screen.getAllByText('Claude')).toHaveLength(1)
-    expect(screen.getByRole('radio',{name:/Claude/}).closest('.setup-provider')).toBeTruthy()
-    expect(look).toHaveBeenCalled()
-    expect(signIn).not.toHaveBeenCalled()
-    expect(screen.queryByText('Not signed in')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Detect and check sign-in' }))
-    expect(await screen.findByText('Not signed in')).toBeTruthy()
+  const detected=(clis:{id:string;name:string;signedIn:boolean|null;runnable?:boolean;installed?:boolean}[],signInChecked:boolean)=>({connections:{
+    clis:clis.map(({id,name,signedIn,runnable=true,installed=true})=>({id,name,command:id,installed,runnable,signedIn,note:`Runs through the ${id} command.`})),
+    ollama:{installed:false,running:false,modelCount:0,note:'Command unavailable on PATH.'},agents:[],inboxOpen:false,signInChecked,
+  }})
+  /** A new workspace with these models, besides Solum Local. */
+  const unset=(...ids:string[])=>{
+    const data=fixture();data.settings.general.onboardingCompleted=false
+    data.models=[...data.models.filter(({id})=>id==='solum-local'),...ids.map(id=>({...data.models[0],id,name:id[0].toUpperCase()+id.slice(1),kind:'cli' as const,available:true,note:'',command:id}))]
+    return data
+  }
+  const tile=(name:RegExp)=>screen.getByRole('radio',{name}) as HTMLInputElement
+  const next=()=>fireEvent.click(screen.getByRole('button',{name:'Next'})), done=()=>fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))
+  function first(data:ReturnType<typeof fixture>,clis:Parameters<typeof detected>[0],props:object={firstRun:true}){
+    const after=structuredClone(data);after.settings.general.onboardingCompleted=true
+    vi.spyOn(api,'bootstrap').mockResolvedValue(after)
+    vi.spyOn(api,'onboarding').mockResolvedValue(detected(clis.map(cli=>({...cli,signedIn:null})),false))
+    const signIn=vi.spyOn(api,'onboardingSignIn').mockResolvedValue(detected(clis,true))
+    const settings=vi.spyOn(api,'updateSettings').mockResolvedValue({settings:after.settings})
+    const complete=vi.fn(),close=vi.fn()
+    render(h(OnboardingModal,{data,refresh,defaultModel:'solum-local',close,complete,...props}))
+    return {signIn,settings,complete,close}
+  }
+
+  it('checks by itself who is signed in, and starts a new workspace with that AI', async () => {
+    const {signIn,settings,complete}=first(unset('claude','codex'),[{id:'claude',name:'Claude',signedIn:true},{id:'codex',name:'Codex',signedIn:false}])
+    await waitFor(()=>expect(tile(/^Claude/).checked).toBe(true))
     expect(signIn).toHaveBeenCalledOnce()
-    fireEvent.click(screen.getByRole('radio', { name: /Solum Local/ }))
-    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
-    expect(screen.getByText('Permissions')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    expect(tile(/^Codex/).disabled).toBe(true)
+    // Nothing is saved by the choice alone.
+    expect(settings).not.toHaveBeenCalled()
+    next();done()
+    await waitFor(()=>expect(complete).toHaveBeenCalledOnce())
+    expect(settings).toHaveBeenCalledExactlyOnceWith({general:{onboardingCompleted:true},models:{routingMode:'manual',defaultProvider:'claude'}})
+  })
+
+  it('starts with Auto when more than one AI is signed in', async () => {
+    const {settings,complete}=first(unset('auto','claude','codex'),[{id:'claude',name:'Claude',signedIn:true},{id:'codex',name:'Codex',signedIn:true}])
+    await waitFor(()=>expect(tile(/^Auto/).checked).toBe(true))
+    next();done()
+    await waitFor(()=>expect(complete).toHaveBeenCalledOnce())
+    expect(settings.mock.calls[0][0]).toMatchObject({models:{routingMode:'auto'}})
+  })
+
+  it('takes the AI that is signed in also when Setup is finished before the check is', async () => {
+    const data=unset('claude'),clis=[{id:'claude',name:'Claude',signedIn:true}]
+    const {settings,signIn,complete}=first(data,clis)
+    let answer:(value:ReturnType<typeof detected>)=>void=()=>{}
+    signIn.mockImplementation(()=>new Promise(resolve=>{answer=resolve}))
+    next();done()
+    await waitFor(()=>expect(signIn).toHaveBeenCalledOnce())
+    expect(settings).not.toHaveBeenCalled()
+    answer(detected(clis,true))
+    await waitFor(()=>expect(complete).toHaveBeenCalledOnce())
+    expect(settings.mock.calls[0][0]).toMatchObject({models:{routingMode:'manual',defaultProvider:'claude'}})
+  })
+
+  it('starts with the model on this computer when no other AI is signed in', async () => {
+    const local=(...names:string[])=>{const data=unset('auto','claude');data.models.push(...names.map(name=>({...data.models[0],id:'ollama/'+name,name:'Ollama · '+name,kind:'local' as const,available:true,note:'',command:'ollama'})));return data}
+    const {settings,complete}=first(local('nomic-embed-text','qwen4'),[{id:'claude',name:'Claude',signedIn:false}])
+    await waitFor(()=>expect(tile(/qwen4/).checked).toBe(true))
+    next();done()
+    await waitFor(()=>expect(complete).toHaveBeenCalledOnce())
+    expect(settings.mock.calls[0][0]).toMatchObject({models:{routingMode:'manual',defaultProvider:'ollama/qwen4'}})
+    cleanup()
+    first(local('qwen4','gemma5'),[{id:'claude',name:'Claude',signedIn:false}])
+    await waitFor(()=>expect(tile(/^Auto/).checked).toBe(true))
+    cleanup()
+    // Somebody who is signed in comes first.
+    first(local('qwen4'),[{id:'claude',name:'Claude',signedIn:true}])
+    await waitFor(()=>expect(tile(/^Claude/).checked).toBe(true))
+  })
+
+  it('does not save an AI that was picked during the check when nobody is signed in to it', async () => {
+    const clis=[{id:'claude',name:'Claude',signedIn:false}],{settings,signIn,complete}=first(unset('claude'),clis)
+    let answer:(value:ReturnType<typeof detected>)=>void=()=>{}
+    signIn.mockImplementation(()=>new Promise(resolve=>{answer=resolve}))
+    await waitFor(()=>expect(signIn).toHaveBeenCalledOnce())
+    fireEvent.click(tile(/^Claude/));next();done()
+    await act(async()=>{await Promise.resolve()})
+    expect(settings).not.toHaveBeenCalled()
+    await act(async()=>{answer(detected(clis,true))})
+    expect((await screen.findByRole('alert')).textContent).toBe('The selected model is no longer available. Choose another.')
+    expect(settings).not.toHaveBeenCalled();expect(complete).not.toHaveBeenCalled()
+  })
+
+  it('never replaces what the person has picked, or has chosen before', async () => {
+    const clis=[{id:'claude',name:'Claude',signedIn:true}]
+    const one=first(unset('claude'),clis)
+    let answer:(value:ReturnType<typeof detected>)=>void=()=>{}
+    one.signIn.mockImplementation(()=>new Promise(resolve=>{answer=resolve}))
+    fireEvent.click(tile(/^Solum Local/))
+    await waitFor(()=>expect(one.signIn).toHaveBeenCalledOnce())
+    await act(async()=>{answer(detected(clis,true))})
+    expect(await screen.findByText('Signed in')).toBeTruthy()
+    expect(tile(/^Solum Local/).checked).toBe(true)
+    next();done()
+    await waitFor(()=>expect(one.complete).toHaveBeenCalledOnce())
+    expect(one.settings).toHaveBeenCalledExactlyOnceWith({general:{onboardingCompleted:true}})
+    cleanup()
+    const again=first(unset('claude'),clis,{})
+    expect(await screen.findByText('Signed in')).toBeTruthy()
+    expect(tile(/^Solum Local/).checked).toBe(true)
+    next();done()
+    await waitFor(()=>expect(again.close).toHaveBeenCalledOnce())
+    expect(again.settings).toHaveBeenLastCalledWith({general:{onboardingCompleted:true}})
+  })
+
+  it('says so when no AI is signed in, and can look again', async () => {
+    const {signIn}=first(unset('claude'),[{id:'claude',name:'Claude',signedIn:false}])
+    const text='No AI on this computer is signed in yet. Sign in to one, then press “Check again”.'
+    expect(await screen.findByText(text)).toBeTruthy()
+    expect(tile(/^Solum Local/).checked).toBe(true)
+    signIn.mockResolvedValue(detected([{id:'claude',name:'Claude',signedIn:true}],true))
+    fireEvent.click(screen.getByRole('button',{name:'Check again'}))
+    await waitFor(()=>expect(tile(/^Claude/).checked).toBe(true))
+    expect(screen.queryByText(text)).toBeNull()
+  })
+
+  it('asks for no permission and nothing about usage data, and can be finished at once', async () => {
+    const {settings,complete}=first(unset(),[])
+    expect(screen.getByText('1 of 2')).toBeTruthy()
+    next()
     expect(screen.getByText('Memory system')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
-    expect(screen.getByRole('button', { name: 'Finish setup' })).toHaveProperty('disabled', true)
-    fireEvent.click(screen.getByRole('radio', { name: 'Don’t share' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Finish setup' }))
-    await waitFor(() => expect(close).toHaveBeenCalledOnce())
-    expect(save).not.toHaveBeenCalled()
-    expect(settings).toHaveBeenCalledExactlyOnceWith({
-      general: { onboardingCompleted: true },
-      privacy: { telemetryAsked: true, telemetryShare: false },
-      models: { routingMode: 'manual', defaultProvider: 'solum-local' },
-    })
+    for(const gone of ['Permissions','Screen Recording','Anonymous usage'])expect(screen.queryByText(gone)).toBeNull()
+    expect(screen.getByRole('button',{name:'Finish setup'})).toHaveProperty('disabled',false)
+    done()
+    await waitFor(()=>expect(complete).toHaveBeenCalledOnce())
+    expect(settings).toHaveBeenCalledExactlyOnceWith({general:{onboardingCompleted:true}})
+  })
+
+  it('saves what Solum filters when that was changed in Setup', async () => {
+    const save=vi.spyOn(api,'saveRules').mockResolvedValue({exclusionRules:fixture().exclusionRules})
+    const {complete}=first(unset(),[])
+    next()
+    fireEvent.change(screen.getByLabelText('App name or bundle ID'),{target:{value:'Journal'}})
+    done()
+    await waitFor(()=>expect(complete).toHaveBeenCalledOnce())
+    expect(save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({excludeApps:['Diary','Journal']}))
   })
 
   it('does not write an unchanged model or exclusions, and does not save after the workspace changed', async () => {
@@ -913,16 +1012,12 @@ describe('desktop workflow preservation', () => {
     const first = render(h(OnboardingModal, { data: fixture(), refresh, defaultModel: 'solum-local', close }))
     expect(await screen.findByRole('dialog', { name: 'Setup Wizard' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Next' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
-    fireEvent.click(screen.getByRole('radio', { name: 'Don’t share' }))
     fireEvent.click(screen.getByRole('button', { name: 'Finish setup' }))
     await waitFor(() => expect(close).toHaveBeenCalledOnce())
     expect(save).not.toHaveBeenCalled()
     expect(switched).not.toHaveBeenCalled()
     expect(settings).toHaveBeenCalledExactlyOnceWith({
       general: { onboardingCompleted: true },
-      privacy: { telemetryAsked: true, telemetryShare: false },
     })
     first.unmount()
     close.mockClear()
@@ -931,16 +1026,13 @@ describe('desktop workflow preservation', () => {
     render(h(OnboardingModal, { data: fixture(), refresh, defaultModel: 'solum-local', close }))
     expect(await screen.findByRole('dialog', { name: 'Setup Wizard' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Next' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
-    fireEvent.click(screen.getByRole('radio', { name: 'Don’t share' }))
     fireEvent.click(screen.getByRole('button', { name: 'Finish setup' }))
     expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'This workspace changed. Setup was not saved.')
     expect(settings).not.toHaveBeenCalled()
     expect(close).not.toHaveBeenCalled()
   })
 
-  it('leaves a new privacy choice alone when the opened wizard did not change it', async () => {
+  it('leaves the choice about usage data alone', async () => {
     const opened=fixture()
     opened.settings.privacy.telemetryAsked=true
     opened.settings.privacy.telemetryShare=false
@@ -954,40 +1046,28 @@ describe('desktop workflow preservation', () => {
     } })
     const close=vi.fn()
     render(h(OnboardingModal,{data:opened,refresh,defaultModel:'solum-local',close}))
-    for(let i=0;i<3;i++) fireEvent.click(screen.getByRole('button',{name:'Next'}))
+    fireEvent.click(screen.getByRole('button',{name:'Next'}))
     fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))
     await waitFor(()=>expect(close).toHaveBeenCalledOnce())
     expect(settings).toHaveBeenCalledExactlyOnceWith({general:{onboardingCompleted:true}})
   })
 
-  it('rejects a changed privacy preference or stale folder identity before any write', async () => {
+  it('rejects a stale folder identity before any write', async () => {
     const opened=fixture()
-    opened.settings.privacy.telemetryAsked=true
-    opened.settings.privacy.telemetryShare=false
-    const fresh=structuredClone(opened)
-    fresh.settings.privacy.telemetryShare=true
-    const settings=vi.spyOn(api,'updateSettings').mockResolvedValue({settings:fresh.settings})
+    const settings=vi.spyOn(api,'updateSettings').mockResolvedValue({settings:opened.settings})
     const connect=vi.spyOn(api,'connect').mockResolvedValue({} as never)
-    const boot=vi.spyOn(api,'bootstrap').mockResolvedValue(fresh)
     vi.spyOn(api,'onboarding').mockResolvedValue({ connections: {
       clis: [], ollama: {installed:false,running:false,modelCount:0,note:'Command unavailable on PATH.'},
       agents:[], inboxOpen:false, signInChecked:false,
     } })
     const close=vi.fn()
-    const first=render(h(OnboardingModal,{data:opened,refresh,defaultModel:'solum-local',close}))
-    for(let i=0;i<3;i++) fireEvent.click(screen.getByRole('button',{name:'Next'}))
-    fireEvent.click(screen.getByRole('radio',{name:'Share anonymous usage & crash data'}))
-    fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))
-    expect(await screen.findByRole('alert')).toHaveProperty('textContent','Privacy choice changed while Setup was open. Setup was not saved.')
-    first.unmount()
     const changed=structuredClone(opened)
     const active=changed.memoryStatuses.find(item=>item.kind===changed.activeMemorySystem)!
     active.rootDir='/synthetic/changed-memory'
-    boot.mockResolvedValue(changed)
+    vi.spyOn(api,'bootstrap').mockResolvedValue(changed)
     render(h(OnboardingModal,{data:opened,refresh,defaultModel:'solum-local',close}))
-    for(let i=0;i<2;i++) fireEvent.click(screen.getByRole('button',{name:'Next'}))
-    fireEvent.change(screen.getByLabelText('Connect an existing memory folder (optional)'),{target:{value:'/synthetic/new-folder'}})
     fireEvent.click(screen.getByRole('button',{name:'Next'}))
+    fireEvent.change(screen.getByLabelText('Connect an existing memory folder (optional)'),{target:{value:'/synthetic/new-folder'}})
     fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))
     expect(await screen.findByRole('alert')).toHaveProperty('textContent','The memory system changed while Setup was open. Setup was not saved.')
     expect(connect).not.toHaveBeenCalled()
@@ -1025,8 +1105,7 @@ describe('desktop workflow preservation', () => {
     expect(screen.queryByRole('navigation')).toBeNull()
     fireEvent.keyDown(window,{key:',',code:'Comma',metaKey:true})
     expect(screen.queryByRole('dialog',{name:'Settings'})).toBeNull()
-    for(let i=0;i<3;i++)fireEvent.click(screen.getByRole('button',{name:'Next'}))
-    fireEvent.click(screen.getByRole('radio',{name:'Don’t share'}))
+    fireEvent.click(screen.getByRole('button',{name:'Next'}))
     expect(screen.getByRole('button',{name:'Finish setup'}).closest('.setup-footer')).toBeTruthy()
     fireEvent.click(screen.getByRole('button',{name:'Finish setup'}))
     expect(await screen.findByRole('alert')).toHaveProperty('textContent','Setup completion could not be verified. Try again.')

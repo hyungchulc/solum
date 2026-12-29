@@ -9,11 +9,13 @@ import XCTest
     var permitted=true
     var image:CGImage
     var calls=0
+    var contextReads=0
+    var nilContexts=0
     var afterGrant:(()->Void)?
     var afterPixels:(()->Void)?
     init(image:CGImage){self.image=image}
     func hasPermission()->Bool{permitted}
-    func currentContext() async throws -> ScreenCaptureContext?{context}
+    func currentContext() async throws -> ScreenCaptureContext?{contextReads+=1;if nilContexts>0{nilContexts-=1;return nil};return context}
     func acquire(expected:ScreenCaptureContext,privacy:ScreenCapturePrivacy) async throws->CGImage?{nil}
     func acquireOwned(expected:ScreenCaptureContext,privacy:ScreenCapturePrivacy,
                       authorize:@MainActor () async -> Bool,secureAllowed:@MainActor () -> Bool) async throws->CGImage?{
@@ -35,6 +37,24 @@ import XCTest
     }
     private func policy(skip:Bool=true)->NativeWirePolicy {
         NativeWirePolicy(enabled:true,excludedApps:[],excludedTitles:[],excludedNotificationApps:[],excludedNotificationKeywords:[],skipSecureFields:skip)
+    }
+    func testMissingSecurePermissionStopsBeforeAnyMetadataAndPixels() async throws {
+        let source=Source(image:try image())
+        let owner=NativeOwnedCapture(source:source,secureState:{XCTFail("No secure probe before permission");return .clear},securePermission:{false},switchWait:.seconds(1))
+        XCTAssertFalse(owner.permitted())
+        let prepared=await owner.prepare(policy:policy())
+        XCTAssertNil(prepared);XCTAssertEqual(source.contextReads,0);XCTAssertEqual(source.calls,0)
+    }
+    func testExplicitBoundedSwitchWaitAndRevocationBeforeSource() async throws {
+        let source=Source(image:try image())
+        source.nilContexts=1
+        var current=true
+        let owner=NativeOwnedCapture(source:source,secureState:{.clear},currentAuthority:{current},switchWait:.seconds(1))
+        let prepared=await owner.prepare(policy:policy())
+        XCTAssertNotNil(prepared);XCTAssertEqual(source.contextReads,2);XCTAssertEqual(source.calls,0)
+        current=false
+        let sample=await owner.capture(policy:policy(),authorize:{_ in XCTFail("Revoked must not request pixels");return true})
+        XCTAssertNil(sample);XCTAssertEqual(source.calls,0)
     }
     func testSecureProbeDoesNotTreatUnexpectedAXStringsAsClear(){
         XCTAssertEqual(NativeSecureFieldProbe.classify(role:"AXUnknown",subrole:"AXSearchField",secureInput:false,sameApp:true),.unknown)

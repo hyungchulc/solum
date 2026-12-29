@@ -68,7 +68,7 @@ The preflight deliberately rejects missing or ambiguous compile-time signing pin
 
 Ordinary local builds stage runtime, daemon and speech only. An explicitly pinned capture signing profile now enables **package construction, not capture activation**. It requires the owner's exact 40-hex certificate fingerprint via `--capture-identity`, a fresh build and the same pinned archive used for the runtime; N-API headers are extracted from that same immutable verified archive snapshot, removed from runtime resources and used for the addon build. Swift builds only the release helper (never the fixture) in private scratch. The helper, addon and verifier must be canonical thin Mach-O files for the selected architecture.
 
-The builder signs only the owned private DMG copy, never the original Tauri build or installed app. It selects the exact certificate, signs Node/helper/addon/speech before the enclosing app using explicit hardened runtime and library validation, with only Node's `allow-jit` entitlement. It verifies each nested role and the outer sealed package against exact profile requirements with Security.framework no-network validation, verifies flags/entitlements, then performs deep strict verification; all non-code resources retain their original manifest. Any failure prevents DMG publication. The signed result is in the DMG; the reported `appPath` is the unsigned/ad-hoc intermediate and must not be mistaken for that result. Local build signing disables timestamping and is **not** distribution/notarization. No real signed positive canary or actual private key has been used by this work. Production helper source factory, native gesture issuer and addon loading remain disabled; a static build signature is not runtime load authority. Native must verify the sealed package and actual Node kernel runtime/library-validation before the addon executes. Actual explicit signed local QA, Node JIT compatibility, TCC attribution and real owner consent remain prerequisites.
+The builder signs only the owned private DMG copy, never the original Tauri build or installed app. It selects the exact certificate, signs Node/helper/addon/speech before the enclosing app using explicit hardened runtime and library validation, with only Node's `allow-jit` entitlement. It verifies each nested role and the outer sealed package against exact profile requirements with Security.framework no-network validation, verifies flags/entitlements, then performs deep strict verification; all non-code resources retain their original manifest. Any failure prevents DMG publication. The signed result is in the DMG; the reported `appPath` is the unsigned/ad-hoc intermediate and must not be mistaken for that result. Local build signing disables timestamping and is **not** distribution/notarization. No real signed positive canary or actual private key has been used by this work. The production helper source factory and dedicated native one-shot gesture are now wired, but addon loading remains disabled; a static build signature is not runtime load authority. Native must verify the sealed package and actual Node kernel runtime/library-validation before the addon executes. Actual explicit signed local QA, Node JIT compatibility, TCC attribution and real owner consent remain prerequisites.
 
 ### Helper-side containment and future v2 transport
 
@@ -111,7 +111,7 @@ The synthetic tests use both an actual isolated Node child with anonymous inheri
 
 The native managed launch now retains an actual separate anonymous AF_UNIX endpoint for explicit valid compile-time capture signing profiles; ordinary unpinned builds still perform exactly the old stdin EOF challenge and stdout readiness receipt, and remove any ambient writer descriptor hint. The optional launcher consumes its Command (not reusable), reserves a vacant descriptor 64–4096 with `F_DUPFD_CLOEXEC`, and clears CLOEXEC on only that reserved child descriptor in an async-signal-safe pre-exec callback. No dup2 over stdio or Rust's spawn error pipe. The parent duplicate closes when the consumed Command drops. The still-owned child retains an explicit revocation handle, shuts down the exact stream before its termination/reaping, and allows one extraction of a non-cloneable stream/key/launch digest only after authenticated readiness; no renderer command uses it. Standard managed HTTP proof/connection is independent.
 
-Node adopts only the optional inherited socket descriptor after the exact private stdin challenge has passed. It removes the hint from its environment, rejects non-sockets/TCP addresses, derives the separate writer key from that original challenge, and keeps the stream native-only. The server attaches it once after creating the owned workspace (never recovery-only), checks exact owner/context and persisted onboarding completion, and closes it before DB shutdown or startup error. A dormant channel does no writer/schema work and starts no 15-second admission timer until first frame. The production composition independently denies admission even if an authenticated caller presents a wire consent claim, because possession of the launch key alone does not prove a signed native host/helper or actual user gesture. Only synthetic test composition supplies an explicit positive authority closure. Actual native gesture issuer, verified signed helper source adapter, trust proof and UI/permission canary remain prerequisites.
+Node adopts only the optional inherited socket descriptor after the exact private stdin challenge has passed. It removes the hint from its environment, rejects non-sockets/TCP addresses, derives the separate writer key from that original challenge, and keeps the stream native-only. The server attaches it once after creating the owned workspace (never recovery-only), checks exact owner/context and persisted onboarding completion, and closes it before DB shutdown or startup error. A dormant channel does no writer/schema work and starts no bounded review timer until first frame (45 seconds for authenticated review, then one 15-second active lease after independent admission). The production composition independently denies admission even if an authenticated caller presents a wire consent claim, because possession of the launch key alone does not prove a signed native host/helper or actual user gesture. Only synthetic test composition supplies an explicit positive authority closure. A dedicated native one-shot gesture and verified signed helper source are wired, but the independent verified addon loader and actual signed UI/permission canary remain prerequisites.
 
 The explicit cross-language native synthetic test launches Node through the **actual Rust managed startup**, both ordinary mode and optional writer mode, using the real daemon `readManagedLaunch` parser and synthetic isolated DB. It proves exact readiness, independent HMAC offer, matching workspace/launch/policy binding, removal of the descriptor hint, no descriptor delegation to an actual test-only Node descendant, and rejection of production admission; no real Solum app, signed key, OS permission or screen source is used. The ordinary native fake-child launch suite separately checks no ambient writer hint, no writer channel, bounded shutdown; optional child test proves exact one extraction and revocation of even a moved channel. This is actual private transport composition, **not** capture activation.
 
@@ -143,7 +143,7 @@ The Rust host now composes the actual typed v2 helper protocol and private write
 
 The helper's terminal sample is bounded at 7 MiB decoded envelope / 1 MiB text and exact source/timestamp shape; context is independently decoded and rehashed back to the same preparation and acquisition context. Only then does the writer consume the grant and revalidate current policy, source, secure input and permission inside its final SQLite transaction. No image bytes, actual app data or raw rejected content are stored by this host slice. Exact IDs/session/nonces, monotonic absolute deadline and state are single-use: no second acquisition, retry, or replay after any ambiguous result. The host checks retained helper generation/consent and native daemon generation during every bounded exchange; while waiting on the helper it also checks that the writer stream remains open and has no unsolicited data. Failure closes both owned streams, so a lost commit response is never retried. The active writer cheaply polls owner/current policy generation every 50 ms while waiting on a helper; a policy change/revert or owner loss closes the stream even without another request, and independent signed authority is still checked at each writer boundary. This is cooperative revocation, not a claim that remote policy change can roll back already acquired pixels or an admitted committed transaction.
 
-A **DEBUG-only, SPI test fixture** uses the separate never-staged Swift `NativeCaptureFixture` executable, fixed synthetic Unicode context and invented text over the real fd3 typed protocol; no ScreenCaptureKit, Vision, AX, TCC, model or screen is accessed. Actual Rust host→actual Swift fixture→actual Node private writer→disposable OneDB/FTS/Timeline was tested in two cases: successful exact one-shot stores exactly one searchable Timeline record; context changed immediately before acquisition produces no grant/sample and zero records. Native malformed/cross-bound/late/revoked payload tests and daemon policy ABA/independent authority tests cover additional denial paths. Existing Swift unit tests separately use generated-image OCR, not actual capture. The optional real signed helper/source factory, trusted native gesture/consent and signed hardened daemon addon remain **deliberately disabled in product** pending positive signed device/TCC/security canary. The synthetic fixture and its debug SPI are never a production launch alternative.
+A **DEBUG-only, SPI test fixture** uses the separate never-staged Swift `NativeCaptureFixture` executable, fixed synthetic Unicode context and invented text over the real fd3 typed protocol; no ScreenCaptureKit, Vision, AX, TCC, model or screen is accessed. Actual Rust host→actual Swift fixture→actual Node private writer→disposable OneDB/FTS/Timeline was tested in two cases: successful exact one-shot stores exactly one searchable Timeline record; context changed immediately before acquisition produces no grant/sample and zero records. Native malformed/cross-bound/late/revoked payload tests and daemon policy ABA/independent authority tests cover additional denial paths. Existing Swift unit tests separately use generated-image OCR, not actual capture. The real signed helper/source factory and trusted native gesture/consent now compose the one-shot path; the signed hardened daemon addon remains **deliberately un-loaded**, so production cannot admit capture until a positive signed device/TCC/security canary. The synthetic fixture and its debug SPI are never a production launch alternative.
 
 ### Independent pre-load trust checkpoint (not an activation)
 
@@ -162,9 +162,9 @@ Security.framework signing and dynamic status APIs, without claiming those
 public status flags themselves attest an independent live library-validation
 bit. The actual signed Node load canary remains a release gate.
 
-The current product must remain dormant: no addon loading, no native gesture
-issuer, no actual helper source factory in its production entry point, no
-automatic permission request. The distinct one-shot typed bridge has a
+The current product remains denied at independent writer readiness: no addon
+loading or automatic permission request. The dedicated native menu gesture and
+verified helper source factory are now wired, but cannot receive a writer grant. The distinct one-shot typed bridge has a
 synthetic end-to-end canary; it does not establish a recurring capture
 scheduler or real TCC attribution. The real signed app requires a chosen,
 authorized Apple Development or Developer ID certificate under the existing
@@ -199,3 +199,45 @@ separate helper is the shorter defensible path with the current verified
 source, transport and storage composition. Actual full image retention and
 recurring capture are separate consent/storage/lifetime milestones from the
 present text-only foreground-window bridge.
+
+
+### Native one-shot entry (independent signed-loader gate remains closed)
+
+For a genuinely signed profile only, the separate native tray event "Capture
+screen text once…" can issue a one-use direct native intent. This is distinct
+from the persisted Pause/Resume preference and not a renderer/Tauri command.
+It retains the current owned daemon generation and exact workspace, verifies
+the signed nested package off the main thread, extracts just its private
+writer channel, and authenticates the exact policy offer. The offer's
+`authorityReady` is derived from presence of an independently constructed
+daemon native attestation, never a caller field or grant. In today's daemon it
+is false: the one-shot path returns `signed-verifier-unavailable` before a
+native dialog/helper, and stores nothing.
+
+Once that independently verified loader exists, the same path will require
+existing screen-recording and Accessibility grants on the native host before
+a main-thread AppKit confirmation, and recheck the exact retained generation
+and offer after the explicit click. The real signed direct helper is launched
+suspended and verified before resume. Only after its authenticated explicit
+session is admitted does it create the actual foreground-window source and
+secure probe. The helper checks its own existing TCC permissions without
+requesting either. Only after daemon-independent helper admission and exact
+policy snapshot can it wait up to four seconds for the user to switch from
+the confirmation window to the intended foreground app. Unknown or secure
+state rejects the selected source; this is not a search across excluded
+windows. The existing typed fresh context, daemon ticket, native challenge,
+writer-issued one-use pixel grant, before/after source checks and final
+transaction remain unchanged.
+
+The review deadline is 45 seconds, separate from the original 15-second
+active acquisition lease; no additional pixel time is granted by waiting on
+the dialog. A deny, timeout, cancellation, policy/identity drift or lost
+response never retries or restarts the managed child. The one-use stream is
+consumed, so another attempt requires a fresh authorized launch; persistent
+scheduling and safe renewal remain separate work. The main window receives
+only a coarse local `solum:native-capture-result` event, not any private
+content. This is a concrete signed-path composition, not a live capability
+claim. Actual before-load trust for the signed Node/addon, positive signed
+package identity, helper and host TCC attribution, and one explicit real
+capture must be separately verified with the owner's permission. No ad-hoc
+or unsigned path satisfies those gates.

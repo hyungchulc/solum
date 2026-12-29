@@ -210,7 +210,7 @@ export class Recordings {
   }
 
   /** Ends it, for who holds the lease. Null when nothing was recorded, and then there is no record either. */
-  stop(lease: string, now = new Date(), confirmedComplete = false, language?: string): OneDbRecord | null {
+  stop(lease: string, now = new Date(), confirmedComplete = false,language?:string): OneDbRecord | null {
     return this.db.transaction(() => { this.mine(lease); return this.finish(now,confirmedComplete===true,language); });
   }
 
@@ -227,7 +227,7 @@ export class Recordings {
    * Can be done again when it was interrupted anywhere. A record of which something was recorded always stays. When its sound is not
    * there, or not all of it, it says how much is missing.
    */
-  private finish(now?: Date,ownedStop=false,language?: string): OneDbRecord | null {
+  private finish(now?: Date,ownedStop=false,language?:string): OneDbRecord | null {
     const row = this.row()!, { live, kept, relativePath } = this.files(row);
     const endAt = (now ?? new Date(row.heardAt)).toISOString();
     if (existsSync(live) && row.bytes) {
