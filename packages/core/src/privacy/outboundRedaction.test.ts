@@ -74,6 +74,16 @@ describe("redactOutbound", () => {
     expect(restoreOutbound(result.text, result.replacements)).toBe(text);
   });
 
+  it("covers the phone tail when a 19-digit card is followed by a phone by one space", () => {
+    const text = "4000 0000 0000 0000 006 010-1234-5678";
+    const result = redactOutbound(text);
+    expect(result.text).toBe("[CARD_1]");
+    expect(result.replacements).toEqual([
+      { placeholder: "[CARD_1]", kind: "card", value: "4000 0000 0000 0000 006 010-1234-5678" },
+    ]);
+    expect(restoreOutbound(result.text, result.replacements)).toBe(text);
+  });
+
   it("keeps the whole card when a phone-shaped zero-leading group sits inside it", () => {
     const text = "Card 4242 0424 2424 2420 12/30 and call 010-1234-5678";
     const result = redactOutbound(text);

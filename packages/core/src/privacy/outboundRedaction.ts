@@ -286,8 +286,12 @@ function spansOf(text: string, options: OutboundRedactionOptions | undefined): S
   // not another phone. Keep the earlier (then longer) one, so the card behind it is not blocked.
   phones.sort((a, b) => a.start - b.start || b.end - a.end);
   const resolvedPhones: Span[] = [];
+  const setAsidePhones: Span[] = [];
   for (const phone of phones) {
-    if (resolvedPhones.length > 0 && phone.start < resolvedPhones[resolvedPhones.length - 1]!.end) continue;
+    if (resolvedPhones.length > 0 && phone.start < resolvedPhones[resolvedPhones.length - 1]!.end) {
+      setAsidePhones.push(phone);
+      continue;
+    }
     resolvedPhones.push(phone);
   }
   const ids: Span[] = [];
@@ -298,7 +302,41 @@ function spansOf(text: string, options: OutboundRedactionOptions | undefined): S
   found.push(...resolvedPhones, ...ids);
   // A card window only stands on its own: one that runs across a phone number or resident number is that number's
   // neighbour, not a card (e.g. a phone followed by a card by a single space).
-  found.push(...cardSpans(text, [...resolvedPhones, ...ids]));
+  const cards = cardSpans(text, [...resolvedPhones, ...ids]);
+  found.push(...cards);
+  // A phone match set aside as the tail of an earlier-recognized number can still hold digits that nothing else
+  // covers (e.g. a North-American-shaped start on a card's last group that ends inside the real phone). If any of its
+  // digits is left uncovered by the selected phone, resident and card spans, keep it so the union covers that tail.
+  if (setAsidePhones.length > 0) {
+    const covered = [...resolvedPhones, ...ids, ...cards].sort((a, b) => a.start - b.start);
+    const intervals: { start: number; end: number }[] = [];
+    for (const span of covered) {
+      const last = intervals[intervals.length - 1];
+      if (last && span.start <= last.end) last.end = Math.max(last.end, span.end);
+      else intervals.push({ start: span.start, end: span.end });
+    }
+    const coveredAt = (position: number): boolean => {
+      let low = 0, high = intervals.length - 1, hit = -1;
+      while (low <= high) {
+        const mid = (low + high) >> 1;
+        if (intervals[mid]!.start <= position) {
+          hit = mid;
+          low = mid + 1;
+        } else {
+          high = mid - 1;
+        }
+      }
+      return hit >= 0 && intervals[hit]!.end > position;
+    };
+    for (const phone of setAsidePhones) {
+      let uncovered = false;
+      for (let k = phone.start; k < phone.end && !uncovered; k++) {
+        const ch = text[k]!;
+        if (ch >= "0" && ch <= "9" && !coveredAt(k)) uncovered = true;
+      }
+      if (uncovered) found.push(phone);
+    }
+  }
   found.push(...nameSpans(text, options?.names));
   return found;
 }
