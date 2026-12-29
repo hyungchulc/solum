@@ -165,6 +165,27 @@ describe("a backup", () => {
     if (process.platform !== "win32") expect(leftOut).toContain("memory-forest/outside");
   });
 
+  it.runIf(process.platform !== "win32")("comes back with a page whose name has a colon or a backslash, as Finder and other editors write them", async () => {
+    const odd = ["memory-forest/04-stm/10:12 회의.md", "memory-forest/04-stm/a\\..\\b.md"];
+    for (const path of odd) page(path, `# ${path}`);
+    const backup = await createBackup(db, folder);
+    expect(await listBackups(db, folder)).toEqual([backup]);
+    expect(await verifyBackup(db, folder, backup.name)).toEqual(backup);
+    await prepareRestore(db, folder, backup.name);
+    for (const path of odd) rmSync(join(workspace, path));
+    expect(await restart()).toMatchObject({ done: true });
+    expect(odd.map((path) => readFileSync(join(workspace, path), "utf8"))).toEqual(odd.map((path) => `# ${path}`));
+    // On Windows a colon opens a stream and a backslash another folder, so nothing of it is touched there, and it is not called damaged.
+    const system = Object.getOwnPropertyDescriptor(process, "platform")!;
+    Object.defineProperty(process, "platform", { ...system, value: "win32" });
+    try {
+      expect(await listBackups(db, folder)).toEqual([{ name: backup.name, problem: expect.stringMatching(/^Windows cannot hold .*10:12 회의\.md$/), text: expect.anything() }]);
+      await expect(prepareRestore(db, folder, backup.name)).rejects.toThrow(/^Windows cannot hold/);
+    } finally {
+      Object.defineProperty(process, "platform", system);
+    }
+  });
+
   it("lets no damaged one push out the last good one, and removes none that is damaged", async () => {
     const at = (day: number) => createBackup(db, folder, { scheduled: true, now: new Date(2030, 0, day) });
     mkdirSync(folder);
