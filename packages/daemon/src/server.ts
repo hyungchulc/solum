@@ -99,7 +99,7 @@ try {
     // independently denied until verified native consent/helper integration.
     if (!ctx.recoveryOnly) {
       const owner=ctx;
-      managed?.captureWriter?.attach(owner.db,()=>!stopping&&ctx===owner&&owner.db.getSetting("general.onboardingCompleted")===true);
+      managed?.captureWriter?.attach(owner.db,()=>!stopping&&ctx===owner&&managedSetupReady(owner.db));
     } else managed?.captureWriter?.close();
     // The listener was bound before the context. A production port is fixed;
     // do not announce readiness until the actual context and handler exist.
