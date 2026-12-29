@@ -93,14 +93,17 @@ try {
     createSolumServer(ctx, server, managed?.verifyHttpToken);
     // The listener was bound before the context. A production port is fixed;
     // do not announce readiness until the actual context and handler exist.
-    stopScheduler = startScheduler(ctx.scheduler, async () => {
-      await ctx!.followSettings();
-      return ctx!.memoryHub.unavailableDir() ? null : ctx!.memoryHub;
-    });
-    stopChannels = startChannels(ctx.channels);
-    stopChatQueue = startChatQueue(ctx.chatQueue);
-    // Only when the user has opened it.
-    void ctx.inboxServer.start();
+    // A workspace that waits for the owner's recovery choice has no scheduler, channel, chat queue or inbox server to start.
+    if (!ctx.recoveryOnly) {
+      stopScheduler = startScheduler(ctx.scheduler, async () => {
+        await ctx!.followSettings();
+        return ctx!.memoryHub.unavailableDir() ? null : ctx!.memoryHub;
+      });
+      stopChannels = startChannels(ctx.channels);
+      stopChatQueue = startChatQueue(ctx.chatQueue);
+      // Only when the user has opened it.
+      void ctx.inboxServer.start();
+    }
     server.on("error", (error) => {
       console.error(`Solum daemon error: ${error.message}`);
       shutdown();
