@@ -39,7 +39,7 @@ import type { Permission, PermissionList, TakenBack } from '../../../packages/co
 import type { PermissionLogEntry } from '../../../packages/core/src/security/permissions'
 import type { SentEntry, SentFilter } from '../../../packages/core/src/models/sentLog'
 import type { OutboundKind } from '../../../packages/core/src/privacy/outboundRedaction'
-import type { ExtensionChoices, ExtensionPreview, ExtensionRequest as CoreExtensionRequest, ExtensionResult, ExtensionsState, ExtensionTarget, NewExtension, ShownDraft } from '../../../packages/core/src/extensions/extensions'
+import type { ExtensionChoices, ExtensionPreview, ExtensionRequest as CoreExtensionRequest, ExtensionResult, ExtensionsState, ExtensionTarget, NewExtension, ShownDraft, AddedEntry, TakenEntry } from '../../../packages/core/src/extensions/extensions'
 import type { SkillPreview, SkillRequest, SkillResult, SkillsState } from '../../../packages/core/src/extensions/skills'
 import type { SkillFinds, SkillSource } from '../../../packages/core/src/extensions/skillSources'
 import type { Device, DeviceDoor, WaitingDevice } from '../../../packages/core/src/adapters/devices'
@@ -62,12 +62,14 @@ import type { ImportSource } from '../../../packages/core/src/transfer/notes'
 import type { ExportedNotes } from '../../../packages/core/src/transfer/exportNotes'
 import type { ElsewhereMemory, ExportPlan, ExportState, LeftOut } from '../../../packages/core/src/transfer/exportAll'
 import type { Place, PlaceKind, PlaceList, RemovalStep } from '../../../packages/core/src/removal/places'
+import type { AddedList } from '../../../packages/core/src/removal/added'
 import type { SyncChoice, SyncConflict, SyncStart, SyncStatus } from '../../../packages/core/src/sync/folderSync'
 export type { SyncChoice, SyncConflict, SyncStatus }
 import type { ChatPreview, PlannedChat } from '../../../packages/core/src/transfer/chats'
 export type { Place, PlaceKind, RemovalStep }
 /** `mcp` is the address that the user may have given to other programs. */
-export type StoredPlaces = PlaceList & {mcp:string}
+export type StoredPlaces = PlaceList & {mcp:string; added:AddedList}
+export type { AddedEntry, TakenEntry }
 export type { ElsewhereMemory, ExportPlan, ExportState, LeftOut }
 export type { ChatPreview, PlannedChat, ExportedNotes, ImportOptions, ImportPreview, ImportResult, ImportSource }
 import type { ModelLimit } from '../../../packages/core/src/models/limits'
@@ -340,6 +342,8 @@ export const api = {
   places: () => request<StoredPlaces>('removal'),
   /** Steps for the user. solumd does none of them, and refuses when something is in another place than the list says. */
   planRemoval: async(workspace:string,digest:string,ids:string[]) => (await post<{steps:RemovalStep[]}>('removal/plan',{workspace,digest,ids})).steps,
+  /** Takes out exactly what goes in the list with this digest, or nothing. It can start the commands of other programs. */
+  takeOutAdded: async(workspace:string,digest:string) => (await request<{taken:TakenEntry[]}>('removal/added','POST',{workspace,digest},undefined,ASKED)).taken,
   backups: () => request<Backups>('backups'),
   /** Only as the user saw it: encrypted with the passphrase that was set then, or without encryption. */
   createBackup: (encryption?:string) => post<{backup:NewBackup}>('backups',{encryption:encryption??''}),
