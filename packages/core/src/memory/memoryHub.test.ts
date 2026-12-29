@@ -54,6 +54,18 @@ describe("MemoryForestAdapter", () => {
     expect(readFileSync(file("01-xltm/index.md"), "utf8")).toBe("# Mine\n");
   });
 
+  it("goes on without a page or folder whose name it does not take, such as 10/3 in the Finder", async () => {
+    writeFileSync(file("04-stm/plan.md"), "# Plan\nheron\n");
+    writeFileSync(file("04-stm/회의 10:3.md"), "# 회의\nheron\n");
+    mkdirSync(file("04-stm/etc."));
+    writeFileSync(file("04-stm/etc./more.md"), "# More\nheron\n");
+    expect((await forest.search("heron")).map(({ path }) => path)).toEqual(["04-stm/plan.md"]);
+    expect((await forest.outlines()).map(({ path }) => path)).toContain("04-stm/plan.md");
+    expect((await forest.exportEntries()).map(({ path }) => path)).toContain("04-stm/plan.md");
+    expect((await forest.timeline()).length).toBe(1);
+    expect(readFileSync(file("04-stm/회의 10:3.md"), "utf8")).toBe("# 회의\nheron\n");
+  });
+
   it("requires initialization", async () => {
     await expect(new MemoryForestAdapter(join(dir, "new")).status()).rejects.toThrow("not initialized");
   });
