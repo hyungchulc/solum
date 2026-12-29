@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 import type { DatabaseSync } from "node:sqlite";
 import type { OneDb } from "../db/oneDb.js";
 import { SentLog } from "../models/sentLog.js";
+import { PermissionStore } from "../security/permissions.js";
 import { told } from "../texts.js";
 
 /**
@@ -147,6 +148,9 @@ const PAGE = 25, SHOWN_NOTES = 10;
 export class InboxRefusal extends Error {
   constructor(readonly code: "invalid" | "not_found" | "claim_over" | "conflict" | "too_long" | "too_many", message: string) { super(message); }
 }
+
+/** Of one agent, for the log of permissions. */
+export const inboxPermission = (agentId: string) => `inbox-agent:${agentId}`;
 
 type Row = Record<string, unknown>;
 const iso = (ms: unknown) => new Date(ms as number).toISOString();
@@ -400,6 +404,7 @@ export class AgentInbox {
 
   private leaves(agentId: string, task: Row): string {
     const name = this.db.sqlite.prepare("SELECT name FROM inbox_agents WHERE id = ?").get(agentId)!.name as string;
+    new PermissionStore(this.db).noteFeature("used", { id: inboxPermission(agentId), name }, "inbox");
     return this.sent.begin({ usedFor: "agent_task", name, place: { at: "host", name }, parts: [{ kind: "task", count: 1 }], text: { task: task.text } });
   }
 

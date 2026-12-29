@@ -34,6 +34,7 @@ import { InboxServer } from "./inboxServer.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
 import { DataExport, exportPlan, startExport } from "./dataExport.js";
 import { bringChats, bringNotes, previewChatImport, previewNotes, requireWorkspace, takeNotes } from "./noteTransfer.js";
+import { listPermissions, notePermissions, permissionLog, takeBack } from "./permissions.js";
 import { listPages, readPage, requireInstance, savePage } from "./memoryPages.js";
 import { timelineLines, timelineWindow } from "./timeline.js";
 import {
@@ -184,7 +185,7 @@ export async function createSolumContext(
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     // What came in last may have been left when solumd stopped.
-    if (options.finishRestore) { forest.start(); bringToForest(ctx); }
+    if (options.finishRestore) { forest.start(); notePermissions(ctx, "solum"); bringToForest(ctx); }
     return ctx;
   } catch (error) {
     db.close();
@@ -195,12 +196,17 @@ export async function createSolumContext(
 const exclusionRules = (db: OneDb) => settingsToExclusionRules(getSettings(db));
 
 function settingsFollower(db: OneDb, hub: MemoryHub, capture: RepriseCaptureController, forest: ForestAgent): () => Promise<void> {
-  const failedPlugins = new Map<MemorySystemKind, number>();
+  const failedPlugins = new Map<MemorySystemKind, number>(), connected = new Set<MemorySystemKind>();
   const follow = async () => {
     const stored = db.getSetting<Partial<Record<MemorySystemKind, string>>>(MEMORY_DIRS_KEY) ?? {};
     for (const kind of FOLDER_KINDS) {
       const dir = stored[kind];
-      if (!dir) continue;
+      if (!dir) {
+        // Taken back, perhaps by another process on the workspace.
+        if (connected.delete(kind) && (hub.unavailableDir(kind) ?? hub.getAdapter(kind).rootDir) !== path.join(db.workspaceDir, kind)) await hub.leaveFolder(kind);
+        continue;
+      }
+      connected.add(kind);
       const away = hub.unavailableDir(kind);
       // Checked on every call, because a drive can go away and come back at any time.
       try {
@@ -288,11 +294,13 @@ function found<T>(value: T | null | undefined, label: string): T {
   return value;
 }
 
-function authorizeUserAction(ctx: SolumContext, action: ProtectedActionType, target: string) {
-  assertExecutionAllowed(
-    { action, target, provenance: "user_direct", actor: UI_ACTOR },
-    (d) => ctx.db.recordAudit({ ...d, actor: UI_ACTOR }),
-  );
+function authorizeUserAction(ctx: SolumContext, action: ProtectedActionType, target: string, approvalId?: string) {
+  // A model's tool call is never a direct request of the user: the user allowed that exact call by a yes to its question, or by
+  // a standing yes bound to the same call and the same message.
+  const request: ExecutionGateRequest = approvalId === undefined
+    ? { action, target, provenance: "user_direct", actor: UI_ACTOR }
+    : { action, target, provenance: "approved_plan", approvalId, approvedAction: action, approvedTarget: target, actor: UI_ACTOR };
+  assertExecutionAllowed(request, (d) => ctx.db.recordAudit({ ...d, actor: UI_ACTOR }));
 }
 
 const listDashboards = ({ db }: SolumContext) => {
@@ -804,7 +812,7 @@ export type ChatParts = ReturnType<typeof chatPartsOf>;
 async function answerNow(ctx: SolumContext, question: ChatQuestion, tools: string | undefined, body: Input, signal: AbortSignal) {
   if (!tools || isDashboardRequest(question.message)) return finishChat(ctx, question, await answerQuestion(ctx, question, signal));
   const { message, history, onDevice } = question, modelId = chosenModel(ctx, question.modelId, tools, question.web);
-  const run = new ToolRun(ctx.db, allowedTools(ctx, body, "chat"), { message, history, modelId, onDevice }, (target) => authorizeUserAction(ctx, "agent_service_call", target));
+  const run = new ToolRun(ctx.db, allowedTools(ctx, body, "chat"), { message, history, modelId, onDevice }, (target, approvalId) => authorizeUserAction(ctx, "agent_service_call", target, approvalId));
   const finish: WaitingChat["finish"] = async (run, signal) => {
     const reply = await run.answer((findings) => {
       const told = { ...question, findings, answered: run.answered() };
@@ -823,7 +831,7 @@ async function answerCaptions({ ctx, body, signal }: RouteCall) {
     help: await answerTurn(ctx.db, question, { signal, tools, memory: (words, limit) => ctx.memoryHub.search(words, { limit }) }),
   });
   if (!optBoolean(body, "tools")) return finish(undefined, signal);
-  const run = new ToolRun(ctx.db, allowedTools(ctx, body, "meeting"), { said: saidForTools(ctx.db, turn), modelId, onDevice }, (target) => authorizeUserAction(ctx, "agent_service_call", target));
+  const run = new ToolRun(ctx.db, allowedTools(ctx, body, "meeting"), { said: saidForTools(ctx.db, turn), modelId, onDevice }, (target, approvalId) => authorizeUserAction(ctx, "agent_service_call", target, approvalId));
   return goOn(ctx, { run, finish }, undefined, signal);
 }
 
@@ -857,7 +865,13 @@ function letGo({ toolRuns }: SolumContext, id: string): WaitingChat | undefined 
 async function decideCall({ ctx, params, body, signal }: RouteCall) {
   const approved = optBoolean(body, "approved");
   if (approved === undefined) throw new InputError("approved must be true or false.");
-  const id = params[0]!, chat = letGo(ctx, id);
+  const id = params[0]!;
+  // First, so that a refused one leaves the question open. It is bound to the tool as it was shown.
+  if (approved && optBoolean(body, "always")) {
+    ctx.toolRuns.get(id)?.run.allowAlways(id, optBoolean(body, "warned") ?? false);
+    notePermissions(ctx, "user");
+  }
+  const chat = letGo(ctx, id);
   if (!chat) throw refuse(409, "This question is no longer open, so nothing was done. Ask again.");
   return goOn(ctx, chat, { id, approved }, signal);
 }
@@ -1672,6 +1686,10 @@ const ROUTES: Route[] = [
   route("GET", "/api/usage", usage),
   route("POST", "/api/chats/preview", ({ ctx, body }) => previewChatImport(ctx, body)),
   route("POST", "/api/chats/import", ({ ctx, body }) => bringChats(ctx, body)),
+  route("GET", "/api/permissions", ({ ctx }) => listPermissions(ctx)),
+  route("GET", "/api/permissions/log", ({ ctx, query }) => permissionLog(ctx, { before: query.before === undefined ? undefined : rowId(optString(query, "before"), "before"), limit: Math.min(optCount(query, "limit") || 50, 200) })),
+  // It can go back to a memory that is read with a program.
+  route("POST", "/api/permissions/revoke", startsPrograms(({ ctx, body }) => takeBack(ctx, body))),
   route("GET", "/api/sent", ({ ctx, query }) => new SentLog(ctx.db).list(sentFilter(query), { before: query.before === undefined ? undefined : rowId(optString(query, "before"), "before"), limit: Math.min(optCount(query, "limit") || 50, 200) })),
   route("GET", "/api/sent/export", ({ ctx, query }) => ({ content: new SentLog(ctx.db).export(optEnum(query, "format", ["json", "csv"]) ?? "json", sentFilter(query)) })),
   route("GET", "/api/sent/:id/text", ({ ctx, params }) => ({ text: new SentLog(ctx.db).text(params[0]!) })),
@@ -1742,6 +1760,9 @@ function isLocalHost(host: string | undefined): boolean {
   const url = `http://${host}`;
   return host !== undefined && URL.canParse(url) && LOCAL_HOSTS.has(new URL(url).hostname);
 }
+
+/** Where the user allows something or takes it back. */
+const ALLOWS = /^\/api\/(settings|mcp|inbox|channels|memory|forest|scheduler|reprise)(\/|$)/;
 
 /** The same local request boundary applies to managed startup and ordinary ready routes. */
 export function isTrustedLocalHttpRequest(req: http.IncomingMessage): boolean {
@@ -1892,7 +1913,14 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   const gone = new AbortController();
   res.on("close", () => gone.abort());
   await ctx.followSettings();
-  await send(res, 200, await match.handler({ ctx, params, query, body, signal: gone.signal, asked: req.headers["x-solum-request"] === "1", waiting }));
+  let answer: unknown;
+  try {
+    answer = await match.handler({ ctx, params, query, body, signal: gone.signal, asked: req.headers["x-solum-request"] === "1", waiting });
+  } finally {
+    // A look at a server can end what was allowed before, and that is not the user's doing.
+    if (req.method !== "GET" && ALLOWS.test(url.pathname)) notePermissions(ctx, url.pathname.endsWith("/refresh") ? "solum" : "user");
+  }
+  await send(res, 200, answer);
 }
 
 export function createSolumServer(ctx: SolumContext, server = http.createServer(), managed?: ManagedHttpVerifier): http.Server {

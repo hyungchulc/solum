@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { OneDb } from "../db/oneDb.js";
-import { PermissionStore, OUTSIDE_CAPABILITIES, PERMISSION_CAPABILITIES, type PermissionRequest } from "./permissions.js";
+import { PermissionStore, OUTSIDE_CAPABILITIES, PERMISSION_CAPABILITIES, PERMISSION_LOG_KEPT, withoutSecrets, type PermissionRequest } from "./permissions.js";
 
 let dir: string, db: OneDb, store: PermissionStore;
 const now = { at: new Date("2026-12-29T06:00:00.000Z") };
@@ -327,3 +327,58 @@ function evaluateAt(at: string, request: PermissionRequest) {
   now.at = new Date("2026-12-29T06:00:00.000Z");
   return result;
 }
+
+describe("the log of what features have switches for", () => {
+  const later = (day: number) => { now.at = new Date(Date.UTC(2026, 11, day)); };
+  const lines = () => store.history({ limit: 100 }).entries.reverse().map(({ event, subject, name, level, by }) => [event, subject, name, level, by].join(" "));
+  const known = (id: string) => { const { level, at, before } = store.noted().get(id) ?? {}; return [level, at?.slice(0, 10), before]; };
+  beforeEach(() => { later(1); });
+
+  it("says since when, and that it does not know what was before it began", () => {
+    store.follow([{ id: "mcp:1:find", name: "Mail: find", level: "ask" }], "solum");
+    expect([lines(), store.began(), known("mcp:1:find")]).toEqual([[], "2026-12-01T00:00:00.000Z", ["ask", "2026-12-01", true]]);
+    later(2); store.follow([{ id: "mcp:1:find", name: "Post: find", level: "free" }, { id: "models", name: "", level: "on" }, { id: "mcp:2", name: "Off", level: "off" }], "user");
+    expect(known("mcp:1:find")).toEqual(["free", "2026-12-02", false]);
+    later(3); store.follow([{ id: "mcp:1:find", name: "Post: find", level: "ask" }, { id: "mcp:2", name: "Off", level: "off" }], "user"); store.follow([], "solum");
+    // The same again is nothing new.
+    store.follow([], "solum");
+    expect(lines()).toEqual(["granted mcp:1:find Post: find free user", "granted models  on user", "revoked mcp:1:find Post: find ask user", "revoked models  off user", "revoked mcp:1:find Post: find off solum"]);
+  });
+
+  it("is one log with that of the rules, which a switch never becomes", () => {
+    store.follow([], "solum"); store.follow([{ id: "agents", name: "", level: "on" }], "user");
+    const grant = store.decide(read("/Users/amy/notes"), "always_allow", { actor: "user" });
+    store.follow([{ id: "agents", name: "", level: "on" }], "solum");
+    expect(lines()).toEqual(["granted agents  on user", "granted mcp_server:notion notion always user"]);
+    expect(store.history().entries[0]).toMatchObject({ capability: "read_files", target: "/Users/amy/notes" });
+    expect([store.list().map(({ id }) => id), [...store.noted().keys()]]).toEqual([[grant.id], ["agents"]]);
+    expect(db.sqlite.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name LIKE 'permission%' ORDER BY name").all().map(({ name }) => name)).toEqual(["permission_audit", "permission_grants"]);
+  });
+
+  it("keeps so many uses that nobody can push out what others did, and always the last use of each", () => {
+    store.follow([{ id: "agents", name: "", level: "on" }], "user");
+    store.noteFeature("used", { id: "mcp:1:find", name: "Mail: find" }, "model"); store.noteFeature("used", { id: "agents", name: "db_query" }, "mcp_stdio");
+    later(2); db.sqlite.exec("BEGIN");
+    for (let count = 0; count < PERMISSION_LOG_KEPT + 50; count++) store.noteFeature("used", { id: "agents", name: "db_query" }, "mcp_http");
+    db.sqlite.exec("COMMIT");
+    const { entries } = store.history({ limit: 5000 });
+    expect([entries.length, entries.filter(({ by }) => by === "mcp_http").length]).toEqual([PERMISSION_LOG_KEPT + 2, PERMISSION_LOG_KEPT]);
+    expect([store.lastUse({ id: "mcp:1:find" }), store.lastUse({ under: "mcp:1:" }), store.lastUse({ under: "mcp:2:" }), store.lastUse({ by: "mcp_stdio" }), store.lastUse({ id: "agents" })].map((at) => at?.slice(8, 10))).toEqual(["01", "01", undefined, "01", "02"]);
+  });
+
+  it("goes on with a workspace whose log is from before", () => {
+    // As the first version of this store made it.
+    db.sqlite.exec("DROP INDEX idx_permission_audit_event");
+    store.decide(read("/Users/amy/notes"), "deny");
+    const again = new PermissionStore(db, clock);
+    again.follow([{ id: "agents", name: "", level: "on" }], "solum");
+    expect([again.list().length, again.history().entries.length, again.noted().get("agents")?.before]).toEqual([1, 1, true]);
+  });
+
+  it("writes no key of a command into the log, and decides by the whole command", () => {
+    const command = { subject: skill, capability: "run_commands", target: "deploy --token HERON-key --to prod" } as const;
+    store.decide(command, "always_allow"); expect(store.evaluate(command).decision).toBe("allow"); expect(store.evaluate({ ...command, target: "deploy --token other --to prod" }).decision).toBe("ask");
+    expect(JSON.stringify(store.listAudit())).not.toContain("HERON"); expect(store.history().entries[0]!.target).toBe("deploy --token [redacted] --to prod");
+    expect(["npx mail --api-key=abc x", "API_TOKEN=abc npx mail", 'srv --password "a b" x', "npx keymail --tokens-file"].map(withoutSecrets)).toEqual(["npx mail --api-key=[redacted] x", "API_TOKEN=[redacted] npx mail", "srv --password [redacted] x", "npx keymail --tokens-file"]);
+  });
+});

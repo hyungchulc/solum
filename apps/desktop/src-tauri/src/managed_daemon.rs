@@ -40,6 +40,12 @@ impl ManagedDaemonHost {
         Ok(())
     }
 
+    /// Capability of the child this host already admitted. Absent while the host is inert.
+    pub(crate) fn http_token(&self) -> Option<[u8; 64]> {
+        let slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        slot.child.as_ref().map(|child| *child.http_token())
+    }
+
     /// Final app exit, not a cancellable window-close or exit request. Admission
     /// stays closed even if graceful shutdown fails. Taking ownership before
     /// waiting keeps the lock free and makes repeated calls harmless.
