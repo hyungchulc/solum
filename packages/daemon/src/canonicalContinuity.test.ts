@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -19,11 +19,11 @@ it("carries a corrected fact across two canonical surfaces and model switch, wit
  const correction="Correction: our launch is Thursday CORRECTION-USER-982";
  const privateMarker="LOCAL-ONLY-NOT-TO-SEND-453";
  const currentQuestion="Check the corrected schedule and cite the current report.";
- const done=JSON.stringify({done:true}),search=(query:string)=>JSON.stringify({tool:"search_records",query});
+ const answer=(text:string)=>JSON.stringify({answer:text}),search=(query:string)=>JSON.stringify({tool:"search_records",query});
  const logs={claude:join(dir,"claude-input"),codex:join(dir,"codex-input")};
  for(const [name,replies] of Object.entries({
-  claude:[search(recordQuery),done,"Tuesday originally [R1].",done,"Acknowledged the correction to Thursday."],
-  codex:[search(otherQuery),search(recordQuery),done,"Thursday [R2]. Unsupported [R88]."],
+  claude:[search(recordQuery),answer("Tuesday originally [R1]."),answer("Acknowledged the correction to Thursday.")],
+  codex:[search(otherQuery),search(recordQuery),answer("Thursday [R2]. Unsupported [R88].")],
  })){
   const file=join(dir,name);
   writeFileSync(file,`#!${process.execPath}
@@ -96,7 +96,7 @@ ${name==="claude"?'console.log(JSON.stringify({type:"result",is_error:false,resu
  expect(snapshot.turns[3].recordContext).toEqual(final.recordContext);
  expect(snapshot.draft.value).toBe("");expect(snapshot.draft.modelId).toBe("codex");
  const claude=JSON.parse(readFileSync(logs.claude,"utf8")) as string[],codex=JSON.parse(readFileSync(logs.codex,"utf8")) as string[];
- expect(claude).toHaveLength(5);expect(codex).toHaveLength(4);
+ expect(claude).toHaveLength(3);expect(codex).toHaveLength(3);
  expect([...claude,...codex].join("\n")).not.toContain(privateMarker);
  const prompt=codex.at(-1)!;
  expect(prompt.split("CORRECTION-USER-982").length-1).toBe(1);
@@ -104,4 +104,37 @@ ${name==="claude"?'console.log(JSON.stringify({type:"result",is_error:false,resu
  expect(prompt).toContain("VERIFIED-CURRENT-RECORD");expect(prompt).toContain("VERIFIED-DECOY-RECORD");expect(prompt).not.toContain("VERIFIED-OLD-RECORD");
  expect(prompt.length).toBeLessThan(40_000);
  expect(ctx.db.sqlite.prepare("SELECT count(*) AS n FROM conversations").get()?.n).toBe(1);
+ // Memory is still selected by the model and may complete from one tool result + one answer decision.
+ const memoryDir=join(ctx.memoryHub.rootDir,"02-ltm");mkdirSync(memoryDir,{recursive:true});
+ writeFileSync(join(memoryDir,"owl-fixture.md"),"# Daily fixture\nowl fixture OWL-MEMORY-ONLY-71");
+ const memoryLog=join(dir,"memory-prompt");
+ writeFileSync(join(dir,"claude"),`#!${process.execPath}
+const fs=require("node:fs"),log=${JSON.stringify(memoryLog)};
+const seq=fs.existsSync(log)?JSON.parse(fs.readFileSync(log,"utf8")):[];seq.push(fs.readFileSync(0,"utf8"));fs.writeFileSync(log,JSON.stringify(seq));
+const reply=${JSON.stringify([JSON.stringify({tool:"search_memory",query:"owl fixture"}),answer("Memory result [M1].")])}[seq.length-1]??"UNEXPECTED";
+console.log(JSON.stringify({type:"result",result:reply}));`,{mode:0o755});
+ const memory=await send(home,"Look for owl fixture","claude");
+ expect(memory.reply).toBe("Memory result [M1].");expect(memory.memoryContext.sources).toEqual([expect.objectContaining({path:"02-ltm/owl-fixture.md"})]);
+ const memoryInputs=JSON.parse(readFileSync(memoryLog,"utf8")) as string[];
+ expect(memoryInputs).toHaveLength(2);expect(memoryInputs[0]).not.toContain("OWL-MEMORY-ONLY-71");expect(memoryInputs[1]).toContain("OWL-MEMORY-ONLY-71");
+
+ // Web remains a separate actual fake CLI invocation enabled only by the user-word capability.
+ // The combined decision receives context; the web invocation never receives workspace source bodies or earlier assistant answers.
+ const webLog=join(dir,"web-boundary-prompt");
+ writeFileSync(join(dir,"claude"),`#!${process.execPath}
+const fs=require("node:fs"),log=${JSON.stringify(webLog)};
+const seq=fs.existsSync(log)?JSON.parse(fs.readFileSync(log,"utf8")):[];
+const web=process.argv.includes("WebSearch");seq.push({web,input:fs.readFileSync(0,"utf8")});fs.writeFileSync(log,JSON.stringify(seq));
+const replies=${JSON.stringify([JSON.stringify({tool:"search_web"}),JSON.stringify({done:true}),JSON.stringify({answer:"Synthetic public result.",pages:[{title:"Fixture public page",url:"https://example.invalid/fixture"}]}),"Public answer [1]."])};
+if(web)console.log(JSON.stringify({type:"assistant",message:{content:[{type:"tool_use",name:"WebSearch",input:{query:"fixture public topic"}}]}}));
+console.log(JSON.stringify({type:"result",result:replies[seq.length-1]??"UNEXPECTED"}));`,{mode:0o755});
+ const webDraft=await save(timeline,"Look up public fixture topic","claude");
+ const web=await timeline("POST","/api/home/ask",{message:webDraft.value,modelId:"claude",web:"claude",onDevice:false,attachmentIds:[],expectedRevision:webDraft.revision});
+ expect(web.status,web.data.error).toBe(200);expect(web.data.reply).toBe("Public answer [1].");
+ expect(web.data.web.searched).toEqual(["fixture public topic"]);expect(web.data.web.pages[0]).toMatchObject({url:"https://example.invalid/fixture",cited:true});
+ const webCalls=JSON.parse(readFileSync(webLog,"utf8")) as {web:boolean;input:string}[];
+ expect(webCalls.map(call=>call.web)).toEqual([false,false,true,false]);
+ expect(webCalls[2]!.input).toContain("Look up public fixture topic");
+ for(const marker of ["OWL-MEMORY-ONLY-71","Memory result [M1]","VERIFIED-CURRENT-RECORD","LOCAL-ONLY-NOT-TO-SEND-453"])expect(webCalls[2]!.input).not.toContain(marker);
+
 },20_000);

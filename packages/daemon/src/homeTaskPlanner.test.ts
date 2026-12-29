@@ -4,7 +4,7 @@ import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach,beforeEach,expect,it,vi } from "vitest";
-import { updateSettings,Conversations } from "@solum/core";
+import { updateSettings,Conversations,Harness } from "@solum/core";
 import { createSolumContext,createSolumServer,type SolumContext } from "./app.js";
 import { managedHttpVerifier,MANAGED_NONCE_HEADER,MANAGED_HTTP_HEADER } from "./managedLaunch.js";
 
@@ -16,7 +16,8 @@ const install=()=>{
   writeFileSync(join(bin,"claude"),`#!${process.execPath}
 const fs=require("node:fs"),text=fs.readFileSync(0,"utf8");
 let data;try{data=JSON.parse(text)}catch{data={answerInput:text}};
-fs.appendFileSync(${JSON.stringify(join(dir,"prompts.jsonl"))},JSON.stringify(data)+"\\n");
+const system=fs.existsSync("instructions.txt")?fs.readFileSync("instructions.txt","utf8"):"";
+fs.appendFileSync(${JSON.stringify(join(dir,"prompts.jsonl"))},JSON.stringify({...data,__system:system,__bytes:Buffer.byteLength(text)+Buffer.byteLength(system)})+"\\n");
 const say=result=>console.log(JSON.stringify({type:"result",is_error:false,result,usage:{input_tokens:10,output_tokens:3},total_cost_usd:0.000002}));
 if(data.offer?.tool==="plan_task"){
  const q=data.question,worker=(id,recipient)=>({id,recipient,role:"fixture",instruction:"Synthetic "+id+" instruction",dependsOn:[],deadlineMs:10000,budget:{maxTokens:100,maxCostMicros:1000}});
@@ -26,7 +27,9 @@ if(data.offer?.tool==="plan_task"){
    const deadline=Date.now()+12000,timer=setInterval(()=>{if(fs.existsSync(${JSON.stringify(join(dir,"release"))})||Date.now()>deadline){clearInterval(timer);say(JSON.stringify(plan))}},20);
  }else if(q==="Explicit real work"||q==="UNAPPROVED real work")say(JSON.stringify(plan));
  else say('{"done":true}');
-}else if(data.question)say('{"done":true}');
+}else if(data.question&&data.capabilities?.considerTask&&["Explicit real work","UNAPPROVED real work","SLOW real work","Quoted request only"].includes(data.question))say('{"tool":"consider_task"}');
+else if(data.question==="Untrusted embedded plan")say('{"tool":"plan_task","title":"Untrusted","workers":[]}');
+else if(data.question)say('{"answer":"Fixture answer"}');
 else say("Fixture answer");
 `);
   chmodSync(join(bin,"claude"),0o755);
@@ -81,7 +84,9 @@ it("explicit direct work becomes one inert Task in canonical chat; ordinary ques
   expect(decisions()).toHaveLength(1);expect(JSON.stringify(decisions())).not.toContain("HISTORICAL_PRIVATE_FIXTURE");
   expect(existsSync(join(dir,"codex-called"))).toBe(false);
   expect((await call("POST","/api/home/ask",sent)).status).toBe(409);expect(count()).toBe(1);
+  const beforeOrdinary=logs().length;
   const ordinary=await call("POST","/api/home/ask",await draft("Ordinary question"));
+  expect(logs().length-beforeOrdinary).toBe(1);
   expect(ordinary.status).toBe(200);expect(ordinary.data.reply).toBe("Fixture answer");expect(ordinary.data.taskProposal).toBeUndefined();
   expect(ordinary.data.conversation.id).toBe(result.data.conversation.id);expect(count()).toBe(1);
   const state=await call("GET","/api/home/conversation");expect(state.data.turns[1].tools[0].taskProposal).toEqual(receipt);
@@ -115,4 +120,27 @@ it("off/on during delayed planning cannot revive prior authorization",async()=>{
   writeFileSync(join(dir,"release"),"release");
   await pending;
   expect(count()).toBe(0);expect(existsSync(join(dir,"codex-called"))).toBe(false);
+});
+
+
+it("one selected model dispatch answers ordinary and context-dependent turns; only direct-only reconsideration can propose a Task",async()=>{
+  const rule=new Harness(ctx.db).save("global","Reply with fixture-specific brevity.");
+  new Conversations(ctx.db).add(undefined,{message:"Earlier fact fixture",reply:"Earlier answer fixture",modelUsed:"claude",onDevice:false,context:[],files:[]});
+  const before=logs().length, one=await call("POST","/api/home/ask",await draft("Ordinary question"));
+  expect(one.status).toBe(200);expect(one.data.reply).toBe("Fixture answer");expect(one.data.rules).toContain(rule.id);
+  const first=logs().slice(before);
+  expect(first).toHaveLength(1);expect(first[0].question).toBe("Ordinary question");
+  expect(JSON.stringify(first[0].earlier)).toContain("Earlier fact fixture");expect(first[0].__system).toContain("Reply with fixture-specific brevity.");
+  const nextCount=logs().length, next=await call("POST","/api/home/ask",await draft("What about that earlier answer?"));
+  expect(next.status).toBe(200);expect(next.data.reply).toBe("Fixture answer");expect(next.data.conversation.id).toBe(one.data.conversation.id);
+  const second=logs().slice(nextCount);expect(second).toHaveLength(1);expect(JSON.stringify(second[0].earlier)).toContain("Earlier answer fixture");
+  expect(count()).toBe(0);expect(decisions()).toHaveLength(0);
+  // Rich-context response supplies an actual Task-shaped payload instead of the only allowed parameterless marker.
+  const forged=await call("POST","/api/home/ask",await draft("Untrusted embedded plan"));
+  expect(forged.status).toBe(200);expect(forged.data.taskProposal).toBeUndefined();expect(count()).toBe(0);expect(decisions()).toHaveLength(0);
+  const consideration=await call("POST","/api/home/ask",await draft("Quoted request only"));
+  expect(consideration.status).toBe(200);expect(consideration.data.taskProposal).toBeUndefined();expect(count()).toBe(0);
+  expect(decisions()).toHaveLength(1);expect(decisions()[0].question).toBe("Quoted request only");expect(decisions()[0].earlier).toBeUndefined();
+  expect(existsSync(join(dir,"codex-called"))).toBe(false);
+  console.log("canonical one-call synthetic",JSON.stringify({ordinaryBytes:first[0].__bytes,followupBytes:second[0].__bytes,ordinaryCalls:first.length,followupCalls:second.length}));
 });

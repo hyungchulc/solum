@@ -1,6 +1,15 @@
 import {describe,expect,it} from "vitest";
-import {parseHomeReadCall} from "./homeReadTools.js";
+import {parseHomeReadCall,parseHomeAnswer,requestsTaskConsideration} from "./homeReadTools.js";
 describe("bounded LLM Home commands",()=>{
+  it("accepts inert direct reply and only exact parameterless separate Task consideration",()=>{
+    expect(parseHomeAnswer('{"answer":"Fixture answer"}')).toBe("Fixture answer");
+    expect(parseHomeAnswer('{"answer":"answer","tool":"plan_task"}')).toBeUndefined();
+    expect(parseHomeAnswer('{"answer":" "}')).toBeUndefined();
+    expect(parseHomeAnswer('not JSON')).toBeUndefined();
+    expect(requestsTaskConsideration('{"tool":"consider_task"}')).toBe(true);
+    expect(requestsTaskConsideration('{"tool":"consider_task","workers":[]}')).toBe(false);
+    expect(requestsTaskConsideration('{"tool":"plan_task"}')).toBe(false);
+  });
   it("accepts only known read tools and bounded valid filters",()=>{
     expect(parseHomeReadCall('{"tool":"search_records","query":"","type":"meeting","since":"2031-04-01"}')).toMatchObject({tool:"search_records",query:"",filters:{type:"event",meeting:true,since:"2031-04-01"}});
     expect(parseHomeReadCall('{"tool":"search_records","query":""}')).toBeNull();
