@@ -205,6 +205,14 @@ describe('HIG design contracts', () => {
     }
   })
 
+  it('clears the settings backdrop blur when transparency is reduced, after the default rule that sets it', () => {
+    const base = css.indexOf('.settings-backdrop::backdrop { background: var(--scrim); backdrop-filter: blur(5px); }')
+    const reduce = css.lastIndexOf('@media (prefers-reduced-transparency: reduce)')
+    expect(base).toBeGreaterThan(-1)
+    expect(reduce).toBeGreaterThan(base)
+    expect(css.slice(reduce)).toMatch(/\.settings-backdrop::backdrop\s*\{\s*backdrop-filter:\s*none;\s*-webkit-backdrop-filter:\s*none;\s*\}/)
+  })
+
   it('uses SF typography, tabular figures, native pane geometry, vibrancy, focus rings and reduced motion', () => {
     expect(css).toContain('font-family: "Inter Variable"')
     expect(css).toContain('font-family: "Pretendard Variable"')

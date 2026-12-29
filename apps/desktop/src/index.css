@@ -149,7 +149,7 @@
 @media (prefers-reduced-transparency: reduce) {
   :root, [data-theme="light"] { --surface-sidebar: #F3F2ED; --surface-toolbar: #FAF9F6; --surface-inspector: #F7F6F2; --scrim: rgba(26, 25, 24, 0.5); }
   [data-theme="dark"] { --surface-sidebar: #131314; --surface-toolbar: #18181A; --surface-inspector: #151517; --scrim: rgba(0, 0, 0, 0.8); }
-  .sidebar, .unified-toolbar, .inspector, dialog::backdrop, .settings-backdrop::backdrop { backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .sidebar, .unified-toolbar, .inspector, dialog::backdrop { backdrop-filter: none; -webkit-backdrop-filter: none; }
 }
 
 @theme inline {
@@ -453,6 +453,10 @@
 .settings-entry { inline-size: 100%; margin-block-end: 12px; }
 .settings-entry kbd { margin-inline-start: auto; color: var(--label-tertiary); font: var(--type-caption); }
 .settings-backdrop::backdrop { background: var(--scrim); backdrop-filter: blur(5px); }
+/* Same selector as above, so the reduced-transparency override has to come after it to win. */
+@media (prefers-reduced-transparency: reduce) {
+  .settings-backdrop::backdrop { backdrop-filter: none; -webkit-backdrop-filter: none; }
+}
 .settings-window {
   padding: 0; inline-size: min(920px, calc(100vw - 48px)); max-inline-size: none;
   block-size: min(740px, calc(100dvh - 64px)); max-block-size: none; overflow: hidden;
