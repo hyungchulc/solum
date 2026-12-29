@@ -186,16 +186,13 @@ impl ManagedDaemonHost {
         slot.reason = None;
         true
     }
-    fn admit(&self, child: OwnedChild, port: u16, token: ManagedHttpToken) -> bool {
+    fn admit(&self, child: OwnedChild, connection: Connection) -> bool {
         let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
         if slot.closed || slot.child.is_some() {
             return false;
         }
         slot.child = Some(child);
-        slot.connection = Some(Connection {
-            port,
-            token: Arc::new(token),
-        });
+        slot.connection = Some(connection);
         slot.status = Status::Ready;
         slot.reason = None;
         true
@@ -252,7 +249,11 @@ impl ManagedDaemonHost {
             slot.connection = None;
             let (mut slot, _) = self
                 .finished
-                .wait_timeout_while(slot, STARTUP_TIMEOUT + EXIT_GRACE, |slot| slot.working)
+                .wait_timeout_while(
+                    slot,
+                    STARTUP_TIMEOUT + transport::STARTUP_HEALTH_TIMEOUT + EXIT_GRACE,
+                    |slot| slot.working,
+                )
                 .unwrap_or_else(|e| e.into_inner());
             slot.child.take()
         };
@@ -370,7 +371,16 @@ pub fn start_for_app(app: &tauri::App) {
         };
         let reason = match result {
             Ok((child, port, token)) => {
-                if host.admit(child, port, token) {
+                let connection = Connection {
+                    port,
+                    token: Arc::new(token),
+                };
+                if !host.cancelled.load(Ordering::Acquire)
+                    && tauri::async_runtime::block_on(transport::startup_health(connection.clone()))
+                        .is_ok()
+                    && !host.cancelled.load(Ordering::Acquire)
+                    && host.admit(child, connection)
+                {
                     None
                 } else {
                     Some(Reason::StartupFailed)
@@ -729,7 +739,13 @@ mod tests {
         let host = ManagedDaemonHost::default();
         assert!(host.close().is_none());
         let (candidate, token) = child();
-        assert!(!host.admit(candidate, 43217, token));
+        assert!(!host.admit(
+            candidate,
+            Connection {
+                port: 43217,
+                token: Arc::new(token)
+            }
+        ));
         assert!(host.close().is_none());
     }
     #[test]
@@ -737,9 +753,21 @@ mod tests {
         let host = ManagedDaemonHost::default();
         let (original, token) = child();
         let pid = original.id();
-        assert!(host.admit(original, 43217, token));
+        assert!(host.admit(
+            original,
+            Connection {
+                port: 43217,
+                token: Arc::new(token)
+            }
+        ));
         let (extra, token) = child();
-        assert!(!host.admit(extra, 43217, token));
+        assert!(!host.admit(
+            extra,
+            Connection {
+                port: 43217,
+                token: Arc::new(token)
+            }
+        ));
         assert_eq!(host.slot.lock().unwrap().child.as_ref().unwrap().id(), pid);
         assert!(matches!(
             host.close(),

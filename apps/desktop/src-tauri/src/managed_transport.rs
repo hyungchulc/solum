@@ -268,6 +268,35 @@ async fn exchange(
     })
 }
 
+pub const STARTUP_HEALTH_TIMEOUT: Duration = Duration::from_secs(5);
+/// No app data, workspace selector or mutations are submitted for readiness.
+pub async fn startup_health(connection: Connection) -> Result<(), TransportError> {
+    let request = Request::builder()
+        .method("GET")
+        .uri("/health")
+        .body(Full::new(Bytes::new()))
+        .map_err(|_| TransportError::InvalidRequest)?;
+    let reply = timeout(
+        STARTUP_HEALTH_TIMEOUT,
+        exchange(connection, request, 16 * 1024),
+    )
+    .await
+    .map_err(|_| TransportError::TimedOut)??;
+    if reply.status != 200
+        || !reply
+            .content_type
+            .as_deref()
+            .is_some_and(|kind| kind.split(';').next() == Some("application/json"))
+        || serde_json::from_slice::<serde_json::Value>(&reply.body)
+            .ok()
+            .and_then(|value| value.get("ok").and_then(|ok| ok.as_bool()))
+            != Some(true)
+    {
+        return Err(TransportError::InvalidResponse);
+    }
+    Ok(())
+}
+
 pub async fn request(connection: Connection, input: ApiRequest) -> Result<Reply, TransportError> {
     if !valid_api_path(&input.path)
         || !matches!(
@@ -480,6 +509,51 @@ mod tests {
         assert_eq!(reply.status, 200);
         assert_eq!(reply.body, b"{}");
         worker.join().unwrap();
+    }
+    #[test]
+    fn startup_health_requires_proof_and_positive_bounded_json() {
+        for (body, expected) in [
+            (r#"{"ok":true}"#, true),
+            (r#"{"ok":false}"#, false),
+            ("not json", false),
+        ] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let connection = mock_connection(&listener);
+            let token = connection.token.clone();
+            let worker = thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let (first, empty) = read_message(&mut reader);
+                assert!(header(&first, TOKEN).is_none() && empty.is_empty());
+                let mut mac = Hmac::<Sha256>::new_from_slice(token.as_str().as_bytes()).unwrap();
+                mac.update(PROOF_DOMAIN);
+                mac.update(header(&first, NONCE).unwrap().as_bytes());
+                let proof = mac
+                    .finalize()
+                    .into_bytes()
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>();
+                write!(
+                    stream,
+                    "HTTP/1.1 204 No Content\r\nX-Solum-Managed-Proof: {proof}\r\n\r\n"
+                )
+                .unwrap();
+                let (next, empty) = read_message(&mut reader);
+                assert!(next.starts_with("GET /health HTTP/1.1"));
+                assert_eq!(header(&next, TOKEN), Some(token.as_str()));
+                assert!(header(&next, "x-solum-workspace").is_none() && empty.is_empty());
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            });
+            assert_eq!(
+                tauri::async_runtime::block_on(startup_health(connection)).is_ok(),
+                expected
+            );
+            worker.join().unwrap();
+        }
     }
     #[test]
     fn unrelated_listener_never_receives_token_or_body() {
