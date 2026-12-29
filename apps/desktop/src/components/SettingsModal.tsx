@@ -313,6 +313,10 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         <Group title={t('Privacy at a glance')} hint={t('How it is at this moment. A copy or a file holds the same: numbers, switches and fixed sentences, and no title, path or name. Solum sends it nowhere.')}>
           <PrivacyOverview settings={data.settings} open={goTo} openSent={openSent}/>
         </Group>
+        <Group title={t('Home chat privacy')}>
+          {field('privacy','homeLocalOnly','Keep Home chats on this computer',undefined,'No web search or tools. Existing private chats and drafts stay private; start a new chat after switching this off. Messages that wait are held.')}
+          {field('privacy','homeWebSearch','Allow automatic web search in Home',undefined,'Claude and Codex can look up what your message needs. No web search when Home chats stay on this computer.')}
+        </Group>
         <Group title={t('Execution policy')} hint={t('Structural provenance always controls execution. External content and agents cannot gain execution authority by changing these preferences.')}>
           {field('privacy','gateStrictness','Execution Gate strictness',options([['standard','Standard'],['strict','Strict']]),'For agents that are connected through MCP. Standard is how it has worked so far. Strict lets them read, and propose changes to memory. They cannot add records, run jobs or change how Solum looks. It does not hold back other programs on this computer.')}
           {field('privacy','flagSuspiciousDirectives','Flag suspicious directives',undefined,'Marks text from elsewhere that reads like orders to an AI. It is never followed either way.')}
@@ -352,7 +356,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         </Group>
       </>
       case 'usage': return <Group title={t('Usage preferences')} hint={t('Every request to a model is counted. Its text is not stored there.')}>
-        {field('usage','showCompactIndicator','Show compact usage indicator')}{field('usage','showEstimatedBadges','Show Measured vs Estimated badges')}
+        {field('usage','showCompactIndicator','Show subscription quotas in sidebar')}{field('usage','showEstimatedBadges','Show Measured vs Estimated badges')}
         {field('usage','quotaWarningThresholdPct','Budget warning at (%)')}{field('usage','resetDayOfMonth','Reset day of month')}
       </Group>
       case 'advanced': return <>

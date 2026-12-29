@@ -141,7 +141,7 @@ CREATE TABLE IF NOT EXISTS model_limits (
 const SAME_WINDOW_MS = 5 * 60_000;
 
 /** A value this old says little about now, because the subscription can have been used elsewhere. */
-const FRESH_MS = 3_600_000;
+export const FRESH_MS = 3_600_000;
 const ROOM_PCT = 25;
 
 export interface ModelLimit extends LimitReading {
