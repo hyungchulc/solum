@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "./oneDb.js";
 import { setPartOf } from "./recordLinks.js";
 import { RecordTrash } from "./recordTrash.js";
@@ -130,6 +130,20 @@ describe("views", () => {
     expect([property("cost"), property("cost", "12"), property("area", "seoul"), property("empty"), property("toString"), property("cost", "1")]).toEqual(["ab", "a", "a", "", "", ""]);
   });
 
+  it("shows what goes on today, also when it has begun or is over", () => {
+    const at = (day: number, hour: number) => new Date(2030, 0, day, hour).toISOString();
+    add("a", { type: "event", startAt: at(10, 11), endAt: at(10, 13) });
+    add("b", { type: "event", startAt: at(10, 9), endAt: at(10, 10) });
+    add("c", { type: "event", startAt: "2030-01-08", endAt: "2030-01-12" });
+    add("d", { type: "event", startAt: at(9, 9), endAt: at(9, 10) });
+    // It is over at the midnight that today begins with.
+    add("g", { type: "event", startAt: at(9, 22), endAt: at(10, 0) });
+    add("e", { dueAt: at(10, 9) });
+    add("f", { dueAt: at(10, 9), status: "done" });
+    const sorted = (due: RecordViewSpec["due"]) => show({ due }).sort().join("");
+    expect([sorted("today"), sorted("week"), sorted("overdue")]).toEqual(["abcf", "abcf", "e"]);
+  });
+
   it("sorts, with what has no value last in both directions", () => {
     add("a", { properties: { n: -5 }, priority: "high", dueAt: "2030-02-01" });
     add("b", { properties: { n: 3 }, priority: "low", dueAt: "2030-01-31T23:00:00.000Z" });
@@ -141,6 +155,17 @@ describe("views", () => {
     expect(by("dueAt", -1).slice(2).split("").sort().join("")).toBe("cd");
     expect(by("status").at(-1)).toBe("c");
     expect(show({})).toEqual(["d", "c", "b", "a"]);
+  });
+
+  it("sorts texts without setting up the order of the language again for every comparison", () => {
+    for (const title of ["회의 10", "회의 9", "가계부", "Zebra"]) add(title);
+    const each = vi.spyOn(String.prototype, "localeCompare");
+    const sorted = show({ sort: { field: "title", direction: 1 } });
+    // With options it looks the language up each time, which took seconds for a large workspace, on every key typed in the search.
+    expect(each.mock.calls.filter(([, , options]) => options)).toEqual([]);
+    each.mockRestore();
+    expect(sorted.filter((title) => title.startsWith("회의"))).toEqual(["회의 9", "회의 10"]);
+    expect(sorted.indexOf("가계부")).toBeLessThan(sorted.indexOf("회의 9"));
   });
 
   it("keeps a view with a name, also after a restart", () => {

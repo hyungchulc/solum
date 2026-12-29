@@ -1,0 +1,109 @@
+import type { OneDbRecord, RecordStatus, RecordType } from "../types.js";
+import type { ReadNote } from "./notes.js";
+
+export const TYPES: readonly RecordType[] = ["task", "event", "note", "project", "artifact"];
+const PRIORITIES = ["low", "medium", "high"] as const;
+const STATUSES: Record<string, RecordStatus> = {
+  inbox: "inbox", todo: "todo", to_do: "todo", not_started: "todo", backlog: "todo", in_progress: "in_progress", doing: "in_progress", started: "in_progress",
+  done: "done", complete: "done", completed: "done", finished: "done", archived: "archived", archive: "archived",
+  // As Notion names them itself in Korean and Japanese.
+  시작_전: "todo", 할_일: "todo", 진행_중: "in_progress", 완료: "done", 보관: "archived",
+  未着手: "todo", 進行中: "in_progress", 完了: "done", アーカイブ: "archived",
+};
+/** Names of columns that mean one of the fields. */
+const COLUMNS: Record<string, string> = {
+  상태: "status", 태그: "tags", 우선순위: "priority", 마감일: "due", 날짜: "date", 시작일: "start", 종료일: "end",
+  ステータス: "status", タグ: "tags", 優先度: "priority", 期限: "due", 日付: "date", 開始日: "start", 終了日: "end",
+};
+const NOTION_ID = /[ _-]([0-9a-f]{32})$/i;
+const lower = (text: string) => text.trim().toLowerCase();
+
+/** A name as Notion writes it into its exports, without the id at its end. */
+export function withoutNotionId(name: string): { name: string; id?: string } {
+  const found = NOTION_ID.exec(name);
+  return found && found.index > 0 ? { name: name.slice(0, found.index).trim(), id: found[1]!.toLowerCase() } : { name };
+}
+
+export function parseCsv(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [], cell = "", quoted = false;
+  const all = text.replace(/^\uFEFF/, "");
+  for (let i = 0; i < all.length; i++) {
+    const c = all[i]!;
+    if (quoted) {
+      if (c !== '"') cell += c;
+      else if (all[i + 1] === '"') cell += all[++i];
+      else quoted = false;
+    } else if (c === '"') quoted = true;
+    else if (c === "," || c === "\n" || c === "\r") {
+      row.push(cell);
+      cell = "";
+      if (c === ",") continue;
+      if (c === "\r" && all[i + 1] === "\n") i++;
+      rows.push(row);
+      row = [];
+    } else cell += c;
+  }
+  if (cell || row.length) rows.push([...row, cell]);
+  return rows.filter((cells) => cells.some((value) => value.trim()));
+}
+
+const two = (n: number) => String(n).padStart(2, "0");
+
+/** A day as YYYY-MM-DD, or a moment in UTC when there is a time. Nothing for what is not a date. */
+export function dateOf(text: string): string | undefined {
+  // Notion writes "May 3, 2026 9:00 AM (GMT+9)", and what is in brackets would be left unread.
+  const value = text.trim().replace(/ \(((?:GMT|UTC)(?:[+-]\d{1,2}(?::?\d\d)?)?)\)$/, " $1");
+  if (/\d \([A-Z]|[AP]M \(/.test(value)) return undefined;
+  const day = /^(\d{4})(?:-|[./]\s?|년\s?)(\d{1,2})(?:-|[./]\s?|월\s?)(\d{1,2})(?:일|\.)?$/.exec(value);
+  if (day) {
+    const [year, month, date] = day.slice(1).map(Number) as [number, number, number];
+    const made = new Date(Date.UTC(year, month - 1, date));
+    return made.getUTCMonth() === month - 1 && made.getUTCDate() === date ? `${day[1]}-${two(month)}-${two(date)}` : undefined;
+  }
+  const time = /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d/.test(value), named = /^(?:[a-z]+,? )?(?:[a-z]{3,9}\.? \d{1,2}|\d{1,2} [a-z]{3,9}\.?),? \d{4}\b/i.test(value);
+  if (!time && !named) return undefined;
+  const at = new Date(time ? value.replace(" ", "T") : value);
+  if (Number.isNaN(at.getTime())) return undefined;
+  // As it is written, so that a record comes back from its file exactly as it was.
+  if (time) return /Z$/.test(value) ? value : at.toISOString();
+  return /\d:\d\d/.test(value) ? at.toISOString() : `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`;
+}
+
+export type Fields = Pick<ReadNote, "type" | "status" | "priority" | "dueAt" | "startAt" | "endAt" | "tags" | "properties">;
+
+/** What has a field of its own goes there. Everything else, also a status that Solum does not know, becomes a property. */
+export function fieldsOf(values: Iterable<[string, unknown]>, isRow = false, types = TYPES): Fields {
+  const fields: Fields = { tags: [], properties: {} }, rest: [string, unknown][] = [];
+  const oneOf = <T extends string>(all: readonly T[], value: unknown) => all.find((item) => item === lower(String(value ?? "")));
+  const put = (key: string, value: unknown): boolean => {
+    const plain = lower(key.normalize("NFC")).replace(/[\s_-]+/g, "_"), name = (isRow && Object.hasOwn(COLUMNS, plain) && COLUMNS[plain]) || plain, text = typeof value === "string" ? value : "";
+    if (name === "tags" || name === "tag") {
+      const list = Array.isArray(value) ? value : typeof value === "string" ? value.split(value.includes(",") ? "," : /\s+/) : value === null ? [] : [value];
+      if (list.some((item) => typeof item === "object" && item !== null)) return false;
+      fields.tags.push(...list.map((item) => String(item ?? "").trim().replace(/^#/, "")).filter(Boolean));
+      return true;
+    }
+    if (name === "type") return !!(fields.type = oneOf(types, value));
+    if (name === "priority") return !!(fields.priority = oneOf(PRIORITIES, value));
+    if (name === "status") {
+      const word = lower(text.normalize("NFC")).replace(/[\s-]+/g, "_");
+      fields.status = Object.hasOwn(STATUSES, word) ? STATUSES[word] : undefined;
+      // One that Solum has no name for keeps its own as well.
+      return !!fields.status && !(isRow && word === "backlog");
+    }
+    const isDue = /^(?:due|due_date|due_at|dueat)$/.test(name) || (isRow && name === "date");
+    const isStart = /^(?:start|start_date|start_at)$/.test(name);
+    if (!isDue && !isStart && !/^(?:end|end_date|end_at)$/.test(name)) return false;
+    // Notion writes "May 3, 2026 → May 5, 2026".
+    const [from, to, more] = text.split("→").map((part) => dateOf(part));
+    if (!from || more || (text.includes("→") && !to)) return false;
+    if (to) Object.assign(fields, { startAt: from, endAt: to, ...(isDue && { dueAt: to }) });
+    else fields[isDue ? "dueAt" : isStart ? "startAt" : "endAt"] = from;
+    return true;
+  };
+  for (const [key, value] of values) if (!put(key, value)) rest.push([key, value ?? ""]);
+  fields.tags = [...new Set(fields.tags)];
+  fields.properties = Object.fromEntries(rest);
+  return fields;
+}

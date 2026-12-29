@@ -70,11 +70,10 @@ export function trustedWrite(tag: ProvenanceTag) {
   return tag === "user_direct" || tag === "approved_plan";
 }
 
+const isName = (part: string) => !!part && !/[\\:\x00-\x1f]|[. ]$/.test(part);
+
 export function validatePath(path: string) {
-  if (path.split("/").some(part => !part || part === "." || part === ".." ||
-      /[\\:\x00-\x1f]|[. ]$/.test(part))) {
-    throw new Error("Invalid relative memory path");
-  }
+  if (!path.split("/").every(isName)) throw new Error("Invalid relative memory path");
 }
 
 export function titleOf(path: string, content: string) {
@@ -178,6 +177,8 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     const walk = async (parent: string) => {
       const dir = parent ? await this.local(parent) : this.rootDir;
       for (const item of await readdir(dir, { withFileTypes: true })) {
+        // Other programs take more names, such as "10/3" in the Finder, which is "10:3" on the disk. One of them must not hide the rest.
+        if (!isName(item.name)) continue;
         const path = parent ? parent + "/" + item.name : item.name;
         if (item.isDirectory() && (parent || this.directories.includes(item.name))) {
           await walk(path);

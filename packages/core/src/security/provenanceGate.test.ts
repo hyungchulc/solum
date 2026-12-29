@@ -122,6 +122,15 @@ describe("detectSuspiciousDirectives", () => {
 });
 
 describe("evaluateIngestFilter", () => {
+  it("knows a name whichever way its letters are kept", () => {
+    const parts = "국민은행".normalize("NFD");
+    for (const [rule, name] of [["국민은행", parts], [parts, "국민은행"], ["Café", "Cafe\u0301 Notes"]] as const) {
+      const rules: ExclusionRules = { excludeApps: [rule], excludeNotifications: { apps: [], keywords: ["인증번호".normalize("NFD")] } };
+      expect(evaluateIngestFilter({ kind: "capture", appName: name }, rules).allowed).toBe(false);
+      expect(evaluateIngestFilter({ kind: "notification", appName: "Mail", title: "인증번호 123456" }, rules).allowed).toBe(false);
+    }
+  });
+
   const rules = DEFAULT_EXCLUSION_RULES;
 
   it.each([
