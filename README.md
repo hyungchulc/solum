@@ -160,6 +160,7 @@ Other open issues have a first slice on `main`:
 - Web app ([#157](https://github.com/hyungchulc/solum/issues/157))
 - iOS and Android apps ([#158](https://github.com/hyungchulc/solum/issues/158))
 - Team and enterprise use. The [research](docs/research/multi-user.md) recommends one central server for each company, with an access list on every entry ([#159](https://github.com/hyungchulc/solum/issues/159))
+- A backend for opt-in usage and crash reports, licenses and company inquiries. The [research](docs/research/backend.md) recommends a small Cloudflare Worker with its own database in the EU ([#172](https://github.com/hyungchulc/solum/issues/172)). Solum sends nothing today
 - More models: OpenCode, Apple's on-device model and your own API keys ([#132](https://github.com/hyungchulc/solum/issues/132))
 - Other memory backends such as Mem0 ([#52](https://github.com/hyungchulc/solum/issues/52)), and more languages ([#31](https://github.com/hyungchulc/solum/issues/31))
 
