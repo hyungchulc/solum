@@ -302,7 +302,10 @@ and the wiring into `providers.ts` / `askModel` come in following slices.
 - **Manual is the default.** A CLI with no stored choice is Manual, and an unknown or damaged preset normalizes to
   Manual. Manual needs no probe, consent or attended path.
 - **Only a direct user chat carries Auto or Bypass.** Every other path (background, scheduler, messenger, external
-  agent — including an unknown one) resolves to the exact Manual arguments with `unattended_path`. A preset the CLI
+  agent — including an unknown one) resolves to the exact Manual arguments with `unattended_path`. An unattended-path
+  resolve never reads or expires a stored Bypass consent, so a background job (or any other unattended caller) cannot
+  revoke the user's consent or change a preset; only a direct-chat resolve or a re-probe (`applyProbe`) compares the
+  stored consent with the installed CLI. A preset the CLI
   does not document, or that the installed CLI cannot be verified to accept, stays Manual; OpenCode documents no
   Bypass mode, so it has none.
 - **Bypass is never chosen through the preset route.** `PUT /api/cli-permissions/:cli/preset` accepts only `manual`
@@ -332,17 +335,32 @@ and the wiring into `providers.ts` / `askModel` come in following slices.
 - **Bypass audit log.** Every Bypass invocation has one whitelisted row — CLI, CLI version, resolved arguments,
   cwd, path (`chat`), start/end, duration, outcome, exit code — written by `recordBypassAudit`; a prompt, message, note,
   token or environment passed beside them is dropped, and anything key-shaped in `cwd` or an argument is masked.
-  `GET /api/cli-permissions/audit` lists the rows newest first (`limit` clamped to 1–500, default 50, optional `cli`
-  filter); `GET /api/cli-permissions` carries the total and the latest five as its summary.
+  `GET /api/cli-permissions/audit` lists the rows newest first with keyset pagination on the stable row id: `limit`
+  is clamped to 1–500 (default 50), optional `cli` filters to one CLI, and `before` returns only rows with a smaller
+  row id than the cursor — pass the `nextBefore` of the previous page; the answer is `{ entries, limit, nextBefore? }`
+  and `nextBefore` appears only when an older page exists. A row recorded while paging gets a higher id and never
+  shifts an older page; a malformed `before` (not whole digits), `limit` or `cli` is `400`. Every entry carries only
+  the whitelisted audit fields — never a prompt, message, note, token or environment — and stays masked as recorded.
+  `GET /api/cli-permissions` carries the total and the latest five as its summary.
+- **Audit retention.** `POST /api/cli-permissions/audit/prune` removes old Bypass audit rows in one transaction: rows
+  recorded more than `olderThanDays` ago (default 90, clamped 1–36,500) and any beyond the newest `maxRows` rows
+  (default 10,000, clamped 100–1,000,000), the same safe clamps as the routing audit log (#517) and the Memory Forest
+  proposal queue (#524). Only `cli_bypass_audit` rows are deleted — presets, Bypass consents and probe snapshots are
+  never read or touched. The request needs the header `X-Solum-Request: 1` (403 without it), goes through the
+  `delete_record` gate as the user's own (`user_direct`, actor `desktop_ui`), is audited with the bounds only (never
+  a row, a path or an argument), refuses a negative or non-integer bound with `400` and returns only `{ deleted }`.
+  `CliPermissionStore.pruneAudit` holds the same bounds and clamps them again.
 - **Daemon API** (`packages/daemon/src/cliPermissions.ts`). `GET /api/cli-permissions` lists each CLI's preset,
   whether it has a Bypass mode (and why not), the stored consent and its state (`missing`, `active`, `revoked`,
   `version_changed`, `capability_changed`, `terms_changed`), the current terms version, and the audit summary.
   `PUT /api/cli-permissions/:cli/preset` with `{ preset: "manual" | "auto" }`. `POST
   /api/cli-permissions/:cli/accept-bypass` with `{ cliVersion, capabilityFingerprint, termsVersion, affirmative:
   true }`. `POST /api/cli-permissions/:cli/revoke-bypass` (an unknown CLI is `400`; revoking with nothing to revoke
-  answers `revoked: false`). Every change is a `settings_change` of the user (`provenance: user_direct`, actor
+  answers `revoked: false`). `POST /api/cli-permissions/audit/prune` with `{ olderThanDays?, maxRows? }` (see Audit
+  retention above). Every change is a `settings_change` of the user (`provenance: user_direct`, actor
   `desktop_ui`) with fixed words naming the CLI, the preset or the CLI version — never a request body, prompt, token
-  or secret — and a refused request writes nothing.
+  or secret — and a refused request writes nothing. The audit read and prune routes sit behind the daemon's local
+  boundary (own origin, matching `X-Solum-Workspace`, refused while the workspace waits for a recovery choice).
 
 ## Landing dashboard summary (#519)
 

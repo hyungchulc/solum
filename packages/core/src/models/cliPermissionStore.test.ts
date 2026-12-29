@@ -11,11 +11,11 @@ import {
   cliCapabilityFingerprint,
 } from "./cliPermissionProbe.js";
 import {
-  CLI_BYPASS_TERMS_VERSION, CLI_PERMISSION_CLIS, CLI_PERMISSION_MAP, bypassCapabilityFingerprint,
+  CLI_BYPASS_TERMS_VERSION, CLI_PERMISSION_CLIS, CLI_PERMISSION_MAP, UNATTENDED_CLI_PATHS, bypassCapabilityFingerprint,
   type CliPermissionCapabilities, type CliPermissionCli, type CliPermissionPreset, type CliPresetMapping,
 } from "./cliPermissions.js";
 import {
-  clearRestoredCliPermissions, CLI_BYPASS_AUDIT_LIMITS, CliPermissionStore, type AcceptBypassInput, type CliBypassAuditEntry,
+  clearRestoredCliPermissions, CLI_BYPASS_AUDIT_LIMITS, CLI_BYPASS_AUDIT_PRUNE_LIMITS, CliPermissionStore, type AcceptBypassInput, type CliBypassAuditEntry,
 } from "./cliPermissionStore.js";
 
 let dir: string, workspace: string, db: OneDb, store: CliPermissionStore;
@@ -461,5 +461,172 @@ describe("re-probing the installed CLI (#525, Slice 5)", () => {
     expect(store.getConsent("claude")).toMatchObject({ revokedAt: expect.any(String) });
     expect(store.getPreset("claude")).toBe("manual");
     expect(() => store.applyProbe({ cli: "mystery", status: "ok" })).toThrow(TypeError);
+  });
+});
+
+describe("Bypass audit pagination, pruning and the unattended boundary (#525, Slice 6)", () => {
+  const DAY = 86_400_000;
+  const seed = (rows: { cli: CliPermissionCli; at: Date }[]) => rows.map(({ cli, at }) => store.recordBypassAudit(auditInput({
+    cli, cliVersion: cli === "claude" ? "2.1.300" : "0.163.0", args: bypassArgs(cli),
+    startedAt: at.toISOString(), endedAt: new Date(at.getTime() + 1000).toISOString(),
+  }), at));
+
+  it("pages the audit log by row id, filters by CLI and refuses a bad cursor", () => {
+    const base = new Date("2026-12-30T02:00:00.000Z").getTime();
+    const seeded = seed([
+      { cli: "claude", at: new Date(base) },
+      { cli: "codex", at: new Date(base + 1000) },
+      { cli: "claude", at: new Date(base + 2000) },
+      { cli: "claude", at: new Date(base + 3000) },
+      { cli: "codex", at: new Date(base + 4000) },
+    ]);
+    expect(seeded.map(({ id }) => id)).toEqual([1, 2, 3, 4, 5]);
+
+    const first = store.listAudit({ limit: 2 });
+    expect(first.entries.map(({ id }) => id)).toEqual([5, 4]);
+    expect(first.nextBefore).toBe(4);
+    const second = store.listAudit({ limit: 2, before: first.nextBefore });
+    expect(second.entries.map(({ id }) => id)).toEqual([3, 2]);
+    expect(second.nextBefore).toBe(2);
+    const last = store.listAudit({ limit: 2, before: second.nextBefore });
+    expect(last.entries.map(({ id }) => id)).toEqual([1]);
+    expect(last).not.toHaveProperty("nextBefore");
+    // A cursor at or below the oldest row is a valid empty page.
+    expect(store.listAudit({ before: 1 })).toEqual({ entries: [] });
+    expect(store.listAudit({ before: 0 })).toEqual({ entries: [] });
+
+    // The cli filter combines with the cursor, and the limit keeps its clamps.
+    const claude = store.listAudit({ cli: "claude", limit: 2 });
+    expect(claude.entries.map(({ id }) => id)).toEqual([4, 3]);
+    expect(claude.nextBefore).toBe(3);
+    const olderClaude = store.listAudit({ cli: "claude", limit: 2, before: claude.nextBefore });
+    expect(olderClaude.entries.map(({ id }) => id)).toEqual([1]);
+    expect(olderClaude).not.toHaveProperty("nextBefore");
+    expect(store.listAudit({ cli: "grok" })).toEqual({ entries: [] });
+    expect(store.listAudit({ limit: 0 }).entries.map(({ id }) => id)).toEqual([5]);
+    expect(store.listAudit({ limit: 10_000 }).entries).toHaveLength(5);
+    expect(CLI_BYPASS_AUDIT_LIMITS).toEqual({ default: 50, max: 500 });
+
+    // A row recorded while paging gets a higher id and never shifts an older page.
+    store.recordBypassAudit(auditInput({ startedAt: "2026-12-30T03:00:00.000Z", endedAt: "2026-12-30T03:00:01.000Z" }));
+    expect(store.listAudit({ limit: 2, before: second.nextBefore }).entries.map(({ id }) => id)).toEqual([1]);
+    expect(store.listAudit({ limit: 2 }).entries.map(({ id }) => id)).toEqual([6, 5]);
+
+    for (const before of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1, "3" as never, null as never]) {
+      expect(() => store.listAudit({ before }), String(before)).toThrow(TypeError);
+    }
+    expect(() => store.listAudit({ cli: "mystery" })).toThrow(TypeError);
+  });
+
+  it("prunes only audit rows by age and row count within safe clamps, keeping presets, consents and probes", () => {
+    store.acceptBypass(consentInput("claude", "2.1.300"));
+    store.applyProbe({ cli: "claude", status: "ok", capabilities: verified("claude", "bypass", "2.1.300") });
+    const at = (daysAgo: number) => new Date(now.at.getTime() - daysAgo * DAY);
+    // now.at is 2026-12-30T01:00:00.000Z. The 90-day cutoff is strict: a row recorded exactly at it is kept.
+    const rows = seed([
+      { cli: "claude", at: at(100) },
+      { cli: "claude", at: at(91) },
+      { cli: "codex", at: at(90) },
+      { cli: "claude", at: at(10) },
+    ]);
+    expect(CLI_BYPASS_AUDIT_PRUNE_LIMITS).toEqual({ maxAgeDays: { default: 90, min: 1, max: 36_500 }, maxRows: { default: 10_000, min: 100, max: 1_000_000 } });
+
+    expect(store.pruneAudit()).toEqual({ deleted: 2 });
+    expect(store.listAudit().entries.map(({ id }) => id)).toEqual([rows[3]!.id, rows[2]!.id]);
+    expect(store.pruneAudit()).toEqual({ deleted: 0 });
+
+    // Start the clamp cases from an empty audit table.
+    db.sqlite.exec("DELETE FROM cli_bypass_audit");
+    // Lower age clamp (1 day): a two-hour-old row is never deleted, and NaN falls back to the 90-day default.
+    const twoHours = new Date(now.at.getTime() - 7_200_000);
+    const recent = store.recordBypassAudit(auditInput({ startedAt: twoHours.toISOString(), endedAt: null }), twoHours);
+    expect(store.pruneAudit({ maxAgeDays: 0 })).toEqual({ deleted: 0 });
+    expect(store.pruneAudit({ maxAgeDays: -10 })).toEqual({ deleted: 0 });
+    expect(store.pruneAudit({ maxAgeDays: Number.NaN })).toEqual({ deleted: 0 });
+    expect(store.listAudit().entries.map(({ id }) => id)).toContain(recent.id);
+    // An explicit 1-day bound removes a row recorded 25 hours ago.
+    const day25 = new Date(now.at.getTime() - 25 * 3_600_000);
+    const old25 = store.recordBypassAudit(auditInput({ startedAt: day25.toISOString(), endedAt: null }), day25);
+    expect(store.pruneAudit({ maxAgeDays: 1 })).toEqual({ deleted: 1 });
+    expect(store.listAudit().entries.map(({ id }) => id)).not.toContain(old25.id);
+
+    // Upper age clamp (36,500 days): 98 years old is kept, 106 years old goes even with a huge bound.
+    const old98 = store.recordBypassAudit(auditInput({ startedAt: "1928-01-01T00:00:00.000Z", endedAt: null }), new Date("1928-01-01T00:00:00.000Z"));
+    const old106 = store.recordBypassAudit(auditInput({ startedAt: "1920-01-01T00:00:00.000Z", endedAt: null }), new Date("1920-01-01T00:00:00.000Z"));
+    expect(store.pruneAudit({ maxAgeDays: 1_000_000 })).toEqual({ deleted: 1 });
+    const afterHuge = store.listAudit().entries.map(({ id }) => id);
+    expect(afterHuge).toContain(old98.id);
+    expect(afterHuge).not.toContain(old106.id);
+
+    // A bad clock is refused before anything is deleted.
+    expect(() => store.pruneAudit({ now: "never" })).toThrow(/valid time/);
+    expect(() => store.pruneAudit({ now: new Date("not a time") })).toThrow(/valid time/);
+    expect(store.listAudit().entries.map(({ id }) => id)).toEqual(afterHuge);
+
+    // Pruning touches only the audit log: the preset, the Bypass consent and the probe snapshot are intact.
+    expect(store.getPreset("claude")).toBe("bypass");
+    expect(store.getConsent("claude")).toMatchObject({ cliVersion: "2.1.300" });
+    expect(store.getConsent("claude")).not.toHaveProperty("invalidatedAt");
+    expect(store.getProbeSnapshot("claude")).toMatchObject({ cliVersion: "2.1.300" });
+    expect(store.resolve({ cli: "claude", path: "chat", capabilities: verified("claude", "bypass", "2.1.300") })).toMatchObject({ effective: "bypass" });
+  });
+
+  it("keeps the newest 100 rows at the row-count lower clamp and prunes the rest", () => {
+    const recordMany = (count: number) => {
+      for (let index = 0; index < count; index++) {
+        store.recordBypassAudit(auditInput({ startedAt: "2026-12-29T00:00:00.000Z", endedAt: null }));
+      }
+    };
+    recordMany(150);
+    // maxRows 0 clamps to the minimum of 100 rows kept: the newest 100 stay, the oldest 50 go.
+    expect(store.pruneAudit({ maxRows: 0 })).toEqual({ deleted: 50 });
+    expect(store.listAudit({ limit: 500 }).entries.map(({ id }) => id)).toEqual(Array.from({ length: 100 }, (_, index) => 150 - index));
+    expect(store.pruneAudit({ maxRows: 0 })).toEqual({ deleted: 0 });
+
+    // An explicit larger row bound keeps that many of the newest rows (101 of 150 -> 49 deleted).
+    db.sqlite.exec("DELETE FROM cli_bypass_audit");
+    recordMany(150);
+    expect(store.pruneAudit({ maxRows: 101, maxAgeDays: 36_500 })).toEqual({ deleted: 49 });
+    expect(store.listAudit({ limit: 500 }).entries).toHaveLength(101);
+    expect(store.listAudit({ limit: 500 }).entries.at(-1)!.id).toBe(50);
+    // A huge row bound clamps to 1,000,000 and deletes nothing here.
+    expect(store.pruneAudit({ maxRows: 1_000_000_000 })).toEqual({ deleted: 0 });
+  });
+
+  it("never lets an unattended path read or expire a stored Bypass consent, and always resolves it to Manual", () => {
+    store.acceptBypass(consentInput("claude", "2.1.300"));
+    const accepted = store.getConsent("claude");
+    const newer = verified("claude", "bypass", "2.1.301");
+    for (const path of [...UNATTENDED_CLI_PATHS, "unknown", "", null, undefined]) {
+      expect(store.resolve({ cli: "claude", path, capabilities: newer }), String(path)).toMatchObject({
+        ok: true, requested: "bypass", effective: "manual", downgraded: true, downgradeReason: "unattended_path",
+        args: CLI_PERMISSION_MAP.claude.manual.args,
+      });
+    }
+    // A background caller offering a different CLI version does not invalidate the user's consent or preset.
+    expect(store.getConsent("claude")).toEqual(accepted);
+    expect(store.getPreset("claude")).toBe("bypass");
+    expect(store.bypassConsentStatus("claude", verified("claude", "bypass", "2.1.300"))).toEqual({ ok: true, status: "ok" });
+    expect(store.resolve({ cli: "claude", path: "chat", capabilities: verified("claude", "bypass", "2.1.300") })).toMatchObject({ effective: "bypass" });
+
+    // Auto is lowered the same way on every unattended path and leaves the stored preset alone.
+    store.setPreset("codex", "auto");
+    for (const path of UNATTENDED_CLI_PATHS) {
+      expect(store.resolve({ cli: "codex", path, capabilities: verified("codex", "auto", "0.163.0") })).toMatchObject({
+        ok: true, requested: "auto", effective: "manual", downgraded: true, downgradeReason: "unattended_path",
+      });
+    }
+    expect(store.getPreset("codex")).toBe("auto");
+
+    // Only a direct chat resolve compares the stored consent with the installed CLI and expires it.
+    expect(store.resolve({ cli: "claude", path: "chat", capabilities: newer })).toMatchObject({
+      effective: "manual", downgradeReason: "bypass_consent_required", bypassConsent: { ok: false, status: "version_changed" },
+    });
+    expect(store.getConsent("claude")).toMatchObject({ invalidatedReason: "version_changed" });
+    for (const path of UNATTENDED_CLI_PATHS) {
+      expect(store.resolve({ cli: "claude", path, capabilities: verified("claude", "bypass", "2.1.300") })).toMatchObject({
+        effective: "manual", downgradeReason: "unattended_path",
+      });
+    }
   });
 });

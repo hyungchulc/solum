@@ -5,7 +5,7 @@ import { cliCapabilityFingerprint, normalizeProbeCapabilities, type CliProbeStat
 import {
   acceptBypassTerms, buildCliBypassAuditRecord, bypassCapabilityFingerprint, checkBypassConsent,
   CLI_BYPASS_AUDIT_OUTCOMES, CLI_BYPASS_TERMS_VERSION, cliPermissionMapping, CLI_PERMISSION_CLIS, CLI_PERMISSION_PRESETS, DEFAULT_CLI_PERMISSION_PRESET,
-  isCliPermissionCli, normalizeCliPermissionPreset, resolveCliPermission,
+  isCliPermissionCli, isUnattendedPath, normalizeCliPermissionPreset, resolveCliPermission,
   type BypassConsentStatus, type CliBypassAuditInput, type CliBypassAuditOutcome, type CliBypassAuditRecord, type CliBypassConsent,
   type CliBypassConsentCheck, type CliPermissionCapabilities, type CliPermissionCli, type CliPermissionPath, type CliPermissionPreset,
   type CliPermissionResolution,
@@ -25,6 +25,8 @@ import {
  * - `cli_bypass_audit` is the structured log of every Bypass invocation: only the whitelisted fields of
  *   `buildCliBypassAuditRecord` are stored (CLI, version, args, cwd, path, times, outcome, exit code). No prompt,
  *   message, note or token is ever kept, and anything that looks like a key in `cwd` or an argument is masked.
+ *   `listAudit` pages it by the stable row id (newest first, optional CLI filter) and `pruneAudit` drops old rows
+ *   within safe clamps (90 days and 10,000 rows by default) without touching presets, consents or probe snapshots.
  * - `cli_permission_probes` holds the last verified capability probe of one CLI: its version and the fingerprint of
  *   its flags and accepted values. Re-probing compares against this row: a changed version or capability set
  *   invalidates a stored Auto preset or Bypass consent and lowers that CLI to Manual (Slice 5).
@@ -159,6 +161,55 @@ export interface CliBypassAuditEntry extends CliBypassAuditRecord {
 }
 
 export const CLI_BYPASS_AUDIT_LIMITS = { default: 50, max: 500 } as const;
+
+/**
+ * Safe bounds for pruning the Bypass audit log. Each bound is clamped into its range, so a call can never delete rows
+ * younger than a day or cut the kept history below the newest 100 rows.
+ */
+export const CLI_BYPASS_AUDIT_PRUNE_LIMITS = {
+  maxAgeDays: { default: 90, min: 1, max: 36_500 },
+  maxRows: { default: 10_000, min: 100, max: 1_000_000 },
+} as const;
+
+const DAY_MS = 86_400_000;
+
+export interface CliBypassAuditListOptions {
+  /** Newest first. Defaults to 50 and is bounded to 1..500. */
+  limit?: number;
+  /** Only the rows of this CLI. */
+  cli?: string;
+  /**
+   * Page cursor: only rows with a smaller row id than this are returned. Pass the `nextBefore` of the previous page.
+   * Rows are ordered by the stable row id, so an invocation recorded meanwhile does not shift older pages.
+   */
+  before?: number;
+}
+
+/** One page of Bypass audit rows, newest first. */
+export interface CliBypassAuditPage {
+  entries: CliBypassAuditEntry[];
+  /** The id to pass as `before` for the next, older page. Absent on the last page. */
+  nextBefore?: number;
+}
+
+export interface CliBypassAuditPruneOptions {
+  /** Delete rows recorded more than this many days before `now`. Defaults to 90; clamped to 1..36,500. */
+  maxAgeDays?: number;
+  /** Keep at most the newest this many rows and delete the rest. Defaults to 10,000; clamped to 100..1,000,000. */
+  maxRows?: number;
+  /** Defaults to the store's clock. */
+  now?: Date | string;
+}
+
+export interface CliBypassAuditPruneResult {
+  /** How many audit rows were deleted. */
+  deleted: number;
+}
+
+function clampedPruneValue(value: unknown, range: { default: number; min: number; max: number }): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return range.default;
+  return Math.min(range.max, Math.max(range.min, Math.floor(value)));
+}
 
 type Row = Record<string, unknown>;
 
@@ -362,7 +413,11 @@ export class CliPermissionStore {
     const cli = typeof input.cli === "string" ? input.cli : String(input.cli ?? "");
     if (!isCliPermissionCli(cli)) return resolveCliPermission({ cli, preset: null, path: input.path, capabilities: input.capabilities });
     const preset = this.getPreset(cli);
-    if (preset !== "bypass") return resolveCliPermission({ cli, preset, path: input.path, capabilities: input.capabilities });
+    // An unattended path always runs Manual: it never reads or expires the stored Bypass consent, so a background job
+    // or another unattended caller cannot revoke the user's consent or change a preset.
+    if (preset !== "bypass" || isUnattendedPath(input.path)) {
+      return resolveCliPermission({ cli, preset, path: input.path, capabilities: input.capabilities });
+    }
     // Check the stored consent against the installed CLI first, so a version, plan or terms change expires it here.
     const check = this.bypassConsentStatus(cli, input.capabilities, input.now);
     const consent = check.ok ? this.getConsent(cli) ?? null : null;
@@ -392,16 +447,60 @@ export class CliPermissionStore {
     return { ...record, cli, args: JSON.parse(args) as string[], cwd, id: Number(inserted.lastInsertRowid), recordedAt: at };
   }
 
-  /** The most recent Bypass audit rows, newest first. `limit` is bounded to `CLI_BYPASS_AUDIT_LIMITS`. */
-  listBypassAudit(options: { limit?: number; cli?: string } = {}): CliBypassAuditEntry[] {
+  /**
+   * One page of the Bypass audit log, newest first. `limit` defaults to 50 and is bounded to 1..500; `cli` narrows the
+   * list to one CLI; `before` returns only rows with a smaller row id than that cursor and `nextBefore` is present
+   * when an older page exists. Fails on a bad cursor or an unknown CLI instead of guessing. Each entry carries only
+   * the whitelisted audit fields (never a prompt, message, note, token or environment), and anything key-shaped in
+   * `cwd` or an argument stays masked as recorded.
+   */
+  listAudit(options: CliBypassAuditListOptions = {}): CliBypassAuditPage {
     const raw = options.limit;
     const limit = typeof raw === "number" && Number.isFinite(raw)
       ? Math.min(CLI_BYPASS_AUDIT_LIMITS.max, Math.max(1, Math.floor(raw))) : CLI_BYPASS_AUDIT_LIMITS.default;
     const cli = options.cli === undefined ? undefined : cleanCli(options.cli);
-    const rows = (cli === undefined
-      ? this.db.sqlite.prepare("SELECT * FROM cli_bypass_audit ORDER BY id DESC LIMIT ?").all(limit)
-      : this.db.sqlite.prepare("SELECT * FROM cli_bypass_audit WHERE cli = ? ORDER BY id DESC LIMIT ?").all(cli, limit)) as Row[];
-    return rows.map(auditFromRow);
+    const before = options.before;
+    if (before !== undefined && (typeof before !== "number" || !Number.isSafeInteger(before) || before < 0)) {
+      throw new TypeError("The before cursor must be a non-negative whole number.");
+    }
+    const where: string[] = [], values: (string | number)[] = [];
+    if (cli !== undefined) { where.push("cli = ?"); values.push(cli); }
+    if (before !== undefined) { where.push("id < ?"); values.push(before); }
+    const clause = where.length === 0 ? "" : `WHERE ${where.join(" AND ")}`;
+    // One extra row says whether an older page exists without counting the rest of the table.
+    const rows = this.db.sqlite.prepare(`SELECT * FROM cli_bypass_audit ${clause} ORDER BY id DESC LIMIT ?`)
+      .all(...values, limit + 1) as Row[];
+    const entries = rows.slice(0, limit).map(auditFromRow);
+    return { entries, ...(rows.length > limit && { nextBefore: entries.at(-1)!.id }) };
+  }
+
+  /** The most recent Bypass audit rows, newest first (the first page of `listAudit`). */
+  listBypassAudit(options: CliBypassAuditListOptions = {}): CliBypassAuditEntry[] {
+    return this.listAudit(options).entries;
+  }
+
+  /**
+   * Deletes Bypass audit rows recorded older than `maxAgeDays` and any beyond the newest `maxRows`; an omitted bound
+   * uses its default (90 days, 10,000 rows). Both bounds are clamped to `CLI_BYPASS_AUDIT_PRUNE_LIMITS`, so a call
+   * never removes the newest kept rows or recent invocations. Only rows of `cli_bypass_audit` are deleted: presets,
+   * Bypass consents and probe snapshots are never read or touched. Returns how many rows were deleted.
+   */
+  pruneAudit(options: CliBypassAuditPruneOptions = {}): CliBypassAuditPruneResult {
+    const given = options.now === undefined ? this.now() : options.now;
+    const at = given instanceof Date ? given.getTime() : typeof given === "string" ? Date.parse(given) : NaN;
+    if (!Number.isFinite(at)) throw new RangeError("now must be a valid time.");
+    const ageDays = clampedPruneValue(options.maxAgeDays, CLI_BYPASS_AUDIT_PRUNE_LIMITS.maxAgeDays);
+    const maxRows = clampedPruneValue(options.maxRows, CLI_BYPASS_AUDIT_PRUNE_LIMITS.maxRows);
+    const cutoff = new Date(at - ageDays * DAY_MS).toISOString();
+    const deleted = this.db.transaction(() => {
+      const byAge = Number(this.db.sqlite.prepare("DELETE FROM cli_bypass_audit WHERE recorded_at < ?").run(cutoff).changes);
+      // The oldest row among the newest maxRows; NULL when there are fewer rows, so nothing is deleted then.
+      const byRows = Number(this.db.sqlite.prepare(
+        "DELETE FROM cli_bypass_audit WHERE id < (SELECT id FROM cli_bypass_audit ORDER BY id DESC LIMIT 1 OFFSET ?)",
+      ).run(maxRows - 1).changes);
+      return byAge + byRows;
+    });
+    return { deleted };
   }
 
   /**
