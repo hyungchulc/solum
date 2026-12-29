@@ -504,6 +504,13 @@ export const ERROR_TEXTS = [
   "The passphrase needs at least {count} characters. Several words that do not belong together are best.",
   "This backup is encrypted. Enter the passphrase that was set when it was made.",
   "This passphrase does not open this backup. Nothing was changed.",
+  "Solum could not set the damaged files aside, because there is a link or a folder where a file should be: {reason}. Nothing was deleted.",
+  "Solum found a damaged database and is waiting for your recovery choice. Nothing can be changed until a backup is restored or you choose to continue with an empty workspace.",
+  "Solum is not waiting for a choice about its database any more.",
+  "A backup is ready to take the place of the damaged database. Go on with it, or cancel it first.",
+  "Choose a backup or an empty workspace first.",
+  "Solum is opening the workspace. Try again in a moment.",
+  "This notice is about something else by now. Refresh to see it.",
   // daemon
   "The memories are being connected at the moment. Try again.",
   "Another memory is in use now, or it was connected again. Nothing is shown from it yet.",

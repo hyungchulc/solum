@@ -67,7 +67,8 @@ export interface SeenBackup {
   digest: string;
 }
 
-const ACTIVE_MEMORY_KEY = "memory.activeSystem", BACKUP_KEYS = ["advanced.backupDir", "advanced.backupsKept"];
+/** `database.recovery` is about folders in this workspace, so the one of now stays, too. */
+const ACTIVE_MEMORY_KEY = "memory.activeSystem", BACKUP_KEYS = ["advanced.backupDir", "advanced.backupsKept", "database.recovery"];
 /** What lets somebody else in or something out, with the value that stops it. */
 const SWITCHED_OFF: readonly (readonly [key: string, off: unknown])[] = [
   ["connections.mcpServerEnabled", false], ["connections.mcpHttpEnabled", false], ["connections.repriseCaptureEnabled", false], ["privacy.gateStrictness", "strict"],

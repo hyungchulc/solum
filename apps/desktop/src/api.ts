@@ -22,6 +22,7 @@ import type { ReportPart } from '../../../packages/core/src/problemReport'
 import type { CleanupPlan, CleanupResult, StorageAudit } from '../../../packages/core/src/db/storage'
 import type { BackupSummary, NewBackup } from '../../../packages/core/src/backup/backup'
 import type { RestoreStatus } from '../../../packages/core/src/backup/restore'
+import type { DatabaseRecovery } from '../../../packages/core/src/db/recovery'
 import type { Notice, NoticeList } from '../../../packages/core/src/notices'
 import type { PipelineView, RunDetail, StepRun, StepState } from '../../../packages/core/src/scheduler/pipeline'
 import type { PipelineStep, PromptSettings, StepInfo } from '../../../packages/core/src/scheduler/steps'
@@ -96,7 +97,7 @@ export type ExtensionRequest = Exclude<CoreExtensionRequest,{action:'install'}> 
 export interface ForestStatus {version:string|null; agent?:ForestAgentInfo; waiting?:number; keeper?:PassOffer['keeper']; unfinished?:string; kept?:string; problem?:{error:string; text?:SolumText}}
 export type { McpSignIn }
 export type { ChannelChat, ChannelLogin, CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
-export type { BackupSummary, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus }
+export type { BackupSummary, DatabaseRecovery, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus }
 export type { RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
 export type { BudgetStatus, EvaluatedDashboard, McpServerCheck, ModelCall, ModelLimit, ModelUsageTotal, SignInCheck, UpdateRecordInput }
 
@@ -108,6 +109,17 @@ export interface Backups {
   encryption?: string
   /** Newest first. */
   backups: (BackupSummary | {name:string; problem:string; text?:SolumText})[]
+  /** Only while solumd waits for a choice about a damaged database, and only when it knows for sure which one this workspace is. */
+  workspaceId?: string
+}
+
+/** All that solumd has to say while it waits for a choice about a damaged database. */
+export interface WaitingRecovery {recoveryOnly:true; workspaceDir:string; workspaceKey:string; databaseRecovery:DatabaseRecovery}
+/** No workspace is open, and none opens before the user has chosen. */
+export class RecoveryNeeded extends Error {
+  constructor(readonly waiting:WaitingRecovery) {
+    super(translate(initializeI18n().getSnapshot().locale,'Solum found a damaged database and waits for your choice in its main window.'))
+  }
 }
 
 /** Today and the days before it. The budget has a period of its own. */
@@ -157,6 +169,8 @@ export interface Bootstrap {
   grokBotMcpConfig: { mcpServers: { solum: { type: string; url: string } } }
   exclusionRules: ExclusionRules
   repriseStatus: RepriseCaptureStatus
+  /** What solumd did about a damaged database at a start. */
+  databaseRecovery?: DatabaseRecovery
   /** Running chats, jobs and agent tasks. Missing from older daemons. */
   activity?: LiveActivity
   audit: SecurityAuditEntry[]
@@ -340,7 +354,17 @@ export const api = {
   checkMcp: (endpoint: string) => post<{check: McpServerCheck}>('agents/check', {endpoint}),
   updateSettings: (patch: SettingsPatch) => request<{settings: SolumSettings}>('settings', 'PATCH', patch),
   resetSettings: (section?: SettingsSection) => post<{settings: SolumSettings}>('settings/reset', section ? {section} : {}),
-  bootstrap: () => request<Bootstrap>('bootstrap','GET',undefined,AbortSignal.timeout(12000)),
+  bootstrap: async() => {
+    const found = await request<Bootstrap|WaitingRecovery>('bootstrap','GET',undefined,AbortSignal.timeout(12000))
+    if (found && 'recoveryOnly' in found) throw new RecoveryNeeded(found)
+    return found
+  },
+  /** Only while solumd waits. The damaged files stay, and the workspace opens with `openAfterChoice`. */
+  chooseEmpty: () => post('recovery/continue-empty',{confirm:true}),
+  /** Does what was chosen without a restart. When `open` is false, the backup could not be put in place, and `backups` says why. */
+  openAfterChoice: () => request<{open:boolean}>('recovery/go-on','POST',{},undefined,ASKED),
+  /** The user has read what happened then. */
+  seeRecovery: (at:string) => post<{recovery:DatabaseRecovery}>('recovery/seen',{at}),
   activity: (signal?:AbortSignal) => request<LiveActivity>('activity','GET',undefined,signal),
   security: (signal:AbortSignal) => request<Pick<Bootstrap,'audit'|'exclusionRules'>>('security','GET',undefined,signal),
   /** Without a model, solumd uses the default of the workspace as it is at that moment. */

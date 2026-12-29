@@ -9,6 +9,25 @@ What Solum keeps when it stops unexpectedly, how a crash is noticed at the next 
 - **Chat drafts** are kept by the app on this computer, one for each workspace, until the message is sent.
 - **Records, chats and settings** live in One DB (SQLite with WAL), so a crash keeps what was committed.
 
+## A damaged database
+
+At every start, solumd checks One DB. How it finds damage, sets the files aside and picks a backup is in [backups](backups.md#if-the-database-is-damaged-at-start). This is what the app shows of it (#240).
+
+**While solumd waits for a choice**, a screen stands in for the app. It says why Solum has not decided alone, where the damaged files are and when they were last written, and lists the backups in the folder with date, size and what is known to be in them. When Solum knows for sure which workspace this is, a backup of another one is marked. There are two choices, and each says what it does and what is missing afterwards before it asks for its own yes:
+
+- **Restore a backup**, with its passphrase if it is encrypted. Solum checks every file first. What is damaged or was changed is refused, and nothing has happened then.
+- **Start with an empty workspace.** The damaged database, the backups, and the files and memory pages in the workspace folder stay.
+
+After the yes, solumd opens the workspace in the same process and the app goes on. When the backup could not be put in place, such as when its copy in the workspace has gone bad, the screen says why and offers to try again or to cancel. If another window has chosen meanwhile, this one opens the app and its own question does nothing. "Look again" is for a disk that was connected late.
+
+**After solumd has recovered by itself**, or the user has chosen the empty workspace, a notice stays at the top of the app until "Got it": which backup it was, what is missing since, where the damaged files and the files from before are, and what is off now. A normal restore neither brings back a notice from the backup nor removes one of this workspace.
+
+What Solum cannot do or know:
+
+- It gets nothing out of the damaged database. SQLite's own [`.recover`](https://www.sqlite.org/recovery.html) may still read parts of the copy in `damaged-…/`.
+- It cannot read what was switched off since the backup, so that may be on again. The question and the notice both say so.
+- "Up to" is the time that the disk has for the damaged files. If the damage itself was written later than your last change, it is later too.
+
 ## Safe mode
 
 Safe mode starts Solum without the things that run on their own:
@@ -62,6 +81,8 @@ It holds only a time, the kind, and the process id, start time and safe-mode fla
 - `GET /api/recovery` → `{ recovery: { safeMode: { on, source?, requestedAt? }, running, uncleanShutdown, crashes, restartRequired } }`.
   `running` is true when the marker belongs to a process that is alive; `uncleanShutdown` is true when the last run left its marker behind or the current run started after such a run; `restartRequired` is true while safe mode is on and plugin code loaded in this process before (see above).
 - `PUT /api/recovery/safe-mode` with `{ on: boolean }` → turns safe mode on or off for the file above and returns the new recovery status. Audited as `settings_change` (`safe mode on` / `safe mode off`).
+- `POST /api/recovery/go-on` → `{ open }`, only while solumd waits for a choice about a damaged database, and only after one was made. Opens the workspace as a start would. `open` is false when the chosen backup could not be put in place, and `GET /api/backups` then says why. It needs the header `X-Solum-Request: 1`. While it runs, every other request gets 503. Before a choice it is refused with 409, and so is `POST /api/recovery/continue-empty` while a backup is ready to be put in place.
+- `POST /api/recovery/seen` with `{ at }`, the time of the recovery that was shown → that recovery with `seenAt`. Another time than the one of now is refused with 409.
 - `DELETE /api/recovery/crashes` → empties the local crash log and returns the new recovery status.
 
 ## Files

@@ -49,7 +49,7 @@ const makeBackup = async (db: OneDb, folder: string, now: Date) => {
 };
 /** Serves a context on a loopback port for the tests that call the HTTP API. */
 const serve = async (ctx: SolumContext) => {
-  const server = createSolumServer(ctx);
+  const server = createSolumServer(ctx, undefined, undefined, (next) => { opened.push(next); });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const request = (method: string, pathname: string, body?: unknown) => fetch(`http://127.0.0.1:${ctx.port}${pathname}`, {
     method,
@@ -792,5 +792,95 @@ describe("startup database integrity and recovery (#240)", () => {
     expect(ctx.databaseRecovery).toMatchObject({ outcome: "restored", backup: { name: own.name } });
     expect(ctx.db.getRecord("mine")).not.toBeNull();
     expect(ctx.db.getRecord("foreign-record")).toBeNull();
+  });
+
+  /** An encrypted backup of this workspace is the newest one, and the live database is damaged. */
+  const waitingForPassphrase = async () => {
+    const initial = new OneDb({ workspaceDir });
+    add(initial, "older-plain");
+    await makeBackup(initial, backups, new Date("2030-01-01T00:00:00Z"));
+    const id = await encryptBackups(initial, "correct horse battery staple", null);
+    // A notice about an earlier recovery is in the backup, and is about folders that need not be here any more.
+    initial.setSetting("database.recovery", { at: "2029-01-01T00:00:00.000Z", outcome: "empty", damagedDir: "damaged-20290101-000000" });
+    await createBackup(initial, backups, { seen: id, now: new Date("2030-01-02T00:00:00Z") });
+    initial.close();
+    await corrupt(path.join(workspaceDir, "solum.db"));
+    const waiting = await start(), server = await serve(waiting);
+    const post = (pathname: string, body: unknown = {}, headers: Record<string, string> = {}) => fetch(`http://127.0.0.1:${waiting.port}${pathname}`, {
+      method: "POST", headers: { "Content-Type": "application/json", "X-Solum-Request": "1", ...headers }, body: JSON.stringify(body),
+    });
+    const goOn = () => post("/api/recovery/go-on");
+    const restoreNewest = async () => {
+      const listed = await (await server.request("GET", "/api/backups")).json() as { workspace: string; folder: string; workspaceId?: string; backups: { name: string; digest: string; workspaceId: string }[] };
+      const { name, digest } = listed.backups[0]!;
+      return { listed, prepared: await post("/api/backups/restore", { workspace: listed.workspace, folder: listed.folder, name, digest, passphrase: "correct horse battery staple", confirm: true }) };
+    };
+    return { ...server, post, goOn, restoreNewest };
+  };
+
+  it("opens the workspace after the choice without a restart, once for all who ask, and never before it", async () => {
+    const { request, close, post, goOn, restoreNewest } = await waitingForPassphrase();
+    try {
+      const before = await (await request("GET", "/api/bootstrap")).json() as { workspaceKey: string; databaseRecovery: { changedAt: string } };
+      expect(Date.parse(before.databaseRecovery.changedAt)).toBeGreaterThan(Date.now() - 60_000);
+      // Only a program that the owner uses can ask for it, and only after a choice.
+      expect((await request("POST", "/api/recovery/go-on", {})).status).toBe(403);
+      const early = await goOn();
+      expect([early.status, await early.json()]).toMatchObject([409, { text: { key: "Choose a backup or an empty workspace first." } }]);
+      expect(await readdir(workspaceDir)).not.toContain("solum.db");
+
+      const { listed, prepared } = await restoreNewest();
+      expect(prepared.status).toBe(200);
+      expect(listed.workspaceId).toBe(listed.backups[0]!.workspaceId);
+      // The other choice would be undone by the backup that waits.
+      const other = await post("/api/recovery/continue-empty", { confirm: true });
+      expect([other.status, (await other.json() as { text: { key: string } }).text.key]).toEqual([409, expect.stringContaining("A backup is ready")]);
+
+      const answers = await Promise.all([goOn(), goOn(), request("POST", "/api/recovery/continue-empty", { confirm: true })]);
+      expect(answers.map(({ status }) => status).slice(0, 2)).toEqual([200, 200]);
+      expect(answers[2]!.ok).toBe(false);
+      expect(await Promise.all(answers.slice(0, 2).map((answer) => answer.json()))).toEqual([{ open: true }, { open: true }]);
+      const after = await (await request("GET", "/api/bootstrap")).json() as { workspaceKey: string; records: { id: string }[]; databaseRecovery?: unknown };
+      expect(after.records.map(({ id }) => id)).toContain("older-plain");
+      expect(after.databaseRecovery).toBeUndefined();
+      // What a window still asks for the one that waited is refused.
+      expect((await post("/api/recovery/continue-empty", { confirm: true }, { "X-Solum-Workspace": before.workspaceKey })).status).toBe(409);
+      expect((await goOn()).status).toBe(409);
+      expect((await request("GET", "/api/backups")).status).toBe(200);
+    } finally { await close(); }
+  });
+
+  it("keeps the notice of this workspace through a restore, whatever the backup has", async () => {
+    const initial = new OneDb({ workspaceDir }), notice = { at: "2030-01-05T00:00:00.000Z", outcome: "empty", damagedDir: "damaged-20300105-000000" };
+    const { name } = await makeBackup(initial, backups, new Date("2030-01-01T00:00:00Z"));
+    initial.setSetting("database.recovery", notice);
+    await prepareRestore(initial, backups, name);
+    initial.close();
+    expect((await start()).databaseRecovery).toEqual(notice);
+  });
+
+  it("keeps waiting when the opening fails, and lets the owner try again", async () => {
+    const { request, close, goOn, post } = await waitingForPassphrase();
+    try {
+      expect((await post("/api/recovery/continue-empty", { confirm: true })).status).toBe(200);
+      // Another program works on a restore at that moment.
+      const lock = new (await import("node:sqlite")).DatabaseSync(path.join(workspaceDir, "restore.lock"));
+      lock.exec("BEGIN EXCLUSIVE");
+      const held = await goOn();
+      lock.close();
+      expect([held.status, (await held.json() as { error: string }).error]).toEqual([409, expect.stringContaining("Another restore is being prepared")]);
+      expect(await (await request("GET", "/api/bootstrap")).json()).toMatchObject({ recoveryOnly: true });
+      expect((await request("GET", "/api/records")).status).toBe(503);
+      expect(await (await goOn()).json()).toEqual({ open: true });
+      const { databaseRecovery } = await (await request("GET", "/api/bootstrap")).json() as { databaseRecovery: { at: string; changedAt: string } };
+      expect(databaseRecovery).toMatchObject({ outcome: "empty", chosen: "empty", changedAt: expect.any(String) });
+
+      // Read once, for this one only.
+      expect((await post("/api/recovery/seen", { at: "2029-01-01T00:00:00.000Z" })).status).toBe(409);
+      expect((await post("/api/recovery/seen")).status).toBe(400);
+      const seen = await (await post("/api/recovery/seen", { at: databaseRecovery.at })).json() as { recovery: { seenAt: string } };
+      expect(seen.recovery).toEqual({ ...databaseRecovery, seenAt: expect.any(String) });
+      expect(await (await post("/api/recovery/seen", { at: databaseRecovery.at })).json()).toEqual(seen);
+    } finally { await close(); }
   });
 });

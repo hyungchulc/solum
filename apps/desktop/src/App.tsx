@@ -1,9 +1,11 @@
 import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Captions as CaptionsIcon, BarChart3, CalendarClock, CircleHelp, Database, History, House, LoaderCircle, PanelLeft, PanelRight, Pin, Plug, RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, Trees, Users } from 'lucide-react'
-import { api, apiOf, endpoint, showWorkspace, WorkspaceGone, type Bootstrap, type LiveActivity, type SolumSettings, type SettingsSection } from './api'
+import { api, apiOf, endpoint, RecoveryNeeded, showWorkspace, WorkspaceGone, type Bootstrap, type LiveActivity, type SolumSettings, type SettingsSection } from './api'
 import { usesManagedDaemon } from './daemonConnection'
 import { WorkspaceApi } from './workspace'
 import { OfflineNotice } from './components/OfflineNotice'
+import { RecoveryNotice } from './components/RecoveryNotice'
+import { RecoveryScreen } from './components/RecoveryScreen'
 import { useTheme } from './theme'
 import { Disclosure, Mark, MetricWidget, SegmentedControl, StatusDot, errorMessage, memoryNames } from './components/ui'
 import { HomeView, type ChatIntent } from './components/HomeView'
@@ -70,6 +72,8 @@ export default function App() {
   /** The workspace whose first-run Setup was already offered in this window. */
   const offeredSetup = useRef('')
   const [data,setData] = useState<Bootstrap>()
+  /** Instead of `data` while solumd waits for a choice about a damaged database. */
+  const [waiting,setWaiting] = useState<RecoveryNeeded['waiting']>()
   const [activity,setActivity] = useState<LiveActivity>(emptyLiveActivity)
   const [error,setError] = useState('')
   /** What went wrong with a command after the palette was closed. */
@@ -146,6 +150,7 @@ export default function App() {
       if (request === latest.current) {
         showWorkspace(state.workspaceKey)
         setData(state)
+        setWaiting(undefined)
         setActivity(state.activity ?? emptyLiveActivity())
         if (workspace.current !== state.workspaceKey) { setPicked(''); setMemoryPage(undefined); setMeeting(undefined); setKept(''); setOneDbIntent(undefined); setChatIntent(undefined); setOneDb(({start})=>({start:start+1})) }
         workspace.current = state.workspaceKey
@@ -164,7 +169,9 @@ export default function App() {
         }
       }
     } catch (e) {
-      if (request === latest.current) setError(errorMessage(e))
+      if (request !== latest.current) return
+      if (e instanceof RecoveryNeeded) { showWorkspace(e.waiting.workspaceKey); setData(undefined); setWaiting(e.waiting) }
+      else setError(errorMessage(e))
     } finally {
       if (request === latest.current) setRefreshing(false)
     }
@@ -396,6 +403,7 @@ export default function App() {
     return appearanceSave.current
   }
 
+  if (waiting) return <RecoveryScreen waiting={waiting} refresh={refresh} problem={error}/>
   if (!data) return <main className="loading-screen">
     <Mark width={40}/>
     {error ? <>
@@ -517,6 +525,7 @@ export default function App() {
       <div className="workspace-body">
         <main id="main-content" tabIndex={-1} className="content-canvas" aria-label={t(page)}>
           <OfflineNotice/>
+          <RecoveryNotice data={data} refresh={refresh}/>
           {data.workspaceFilesystem?.warning && <div className="refresh-notice workspace-filesystem-warning" role="alert" data-workspace-filesystem={data.workspaceFilesystem.kind}><span>{data.workspaceFilesystem.warning}</span></div>}
           <RecordingProblem/>
           {page==='Home' && general.showTips && <Tips general={general} done={()=>{ void showTips(false);helpButton.current?.focus() }}/>}

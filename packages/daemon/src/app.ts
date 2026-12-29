@@ -27,7 +27,7 @@ import { checkWorkspaceFilesystem, type WorkspaceFilesystemState } from "./works
 import { applyExtension, chooseClis, requestOf, resolveServer, searchServers, takeServer, wordsFor } from "./extensions.js";
 import { applySkill, lookAtSkill, skillRequestOf, takeSkill, wordsForSkill } from "./skills.js";
 import { problemReport } from "./problemReport.js";
-import { checkAndRecoverDatabase, readBackupFolder, recoveryJournalFingerprint, resolveRecoveryAfterRestore, resolveRecoveryAsEmpty, waitingRecoveryChoice, type DatabaseIntegrityReport, type DatabaseRecovery } from "@solum/core";
+import { canonicalWorkspaceFolder, checkAndRecoverDatabase, damagedFilesChangedAt, readBackupFolder, readWorkspaceIdentity, recoveryJournalFingerprint, resolveRecoveryAfterRestore, resolveRecoveryAsEmpty, waitingRecoveryChoice, withRestoreLease, type DatabaseIntegrityReport, type DatabaseRecovery } from "@solum/core";
 import { HttpError, refuse } from "./refuse.js";
 import { allowManagedHttp, type ManagedHttpVerifier } from "./managedLaunch.js";
 import { answerHere, queueBehind, sendQueued, unreachedChat, writtenFor } from "./offline.js";
@@ -94,6 +94,12 @@ export interface SolumContext {
    * to continue with an empty workspace.
    */
   recoveryOnly?: boolean;
+  /** Only while it waits: opens the workspace as a start of solumd would, after the owner has chosen. */
+  reopen?: () => Promise<SolumContext>;
+  /** The same for the server, which goes on with what `reopen` gives. Whether the workspace is open then. */
+  goOn?: () => Promise<boolean>;
+  /** `goOn` is at it, or done: nobody may change anything through this context any more. */
+  leaving?: boolean;
   /**
    * Makes the memory in use and the capture preference follow the stored settings. Another process on the workspace may
    * have changed them, so every request and scheduled check does this first. Everything else reads settings when it needs them.
@@ -126,7 +132,7 @@ const APP_ORIGINS = new Set(["tauri://localhost", "http://tauri.localhost", "htt
 const endpointUrl = (port: number) => `http://127.0.0.1:${port}/mcp`;
 
 /** What the server answers for anything but status, backups and recovery while the owner has not chosen. */
-const RECOVERY_ONLY_MESSAGE = "Solum found a damaged database and is waiting for your recovery choice. Nothing can be changed until a backup is restored or you choose to continue with an empty workspace.";
+const recoveryOnlyError = () => refuse(503, "Solum found a damaged database and is waiting for your recovery choice. Nothing can be changed until a backup is restored or you choose to continue with an empty workspace.");
 
 export async function createSolumContext(
   options: {
@@ -179,7 +185,7 @@ export async function createSolumContext(
       const kept = recovery.damagedDir ? ` The damaged copy is kept in ${path.join(workspaceDir, recovery.damagedDir)}.` : "";
       console.warn(`Solum found a damaged database and did not restore a backup by itself (${recovery.reason ?? "needs your choice"}${recovery.candidate ? `: ${recovery.candidate}` : ""}). Waiting for your choice: the workspace database is not open and nothing can be changed until a backup is restored or you choose to continue with an empty workspace.${kept}`);
       // No workspace database is opened while the owner has not chosen: no new identity, no plain backup, no MCP/scheduler.
-      return recoveryOnlyContext(workspaceDir, port, integrity, recovery);
+      return { ...recoveryOnlyContext(workspaceDir, port, integrity, { ...recovery, changedAt: damagedFilesChangedAt(workspaceDir, recovery.damagedDir) }), reopen: () => createSolumContext(options) };
     }
     if (recovery) {
       const kept = recovery.damagedDir ? ` The damaged copy is kept in ${path.join(workspaceDir, recovery.damagedDir)}.` : "";
@@ -209,6 +215,7 @@ export async function createSolumContext(
       if (remembered) db.setSetting("advanced.backupDir", remembered);
     }
     if (recovery) {
+      recovery = { ...recovery, changedAt: damagedFilesChangedAt(workspaceDir, recovery.damagedDir) };
       db.setSetting("database.recovery", recovery);
       if (recovery.outcome === "restored" && recovery.backup) db.setSetting("advanced.backupDir", recovery.backup.folder);
     }
@@ -436,6 +443,7 @@ const RECOVERY_ONLY_ROUTES: readonly [string, RegExp][] = [
   ["POST", /^\/api\/backups\/restore$/],
   ["DELETE", /^\/api\/backups\/restore\/[^/]+$/],
   ["POST", /^\/api\/recovery\/continue-empty$/],
+  ["POST", /^\/api\/recovery\/go-on$/],
 ];
 const recoveryRouteAllowed = (method: string, pathname: string) => RECOVERY_ONLY_ROUTES.some(([m, pattern]) => m === method && pattern.test(pathname));
 
@@ -549,7 +557,9 @@ async function backups({ ctx }: RouteCall) {
   if (ctx.recoveryOnly) {
     const folder = recoveryBackupFolder(ctx);
     const list = folder ? await listBackups({ workspaceDir: ctx.workspaceDir }, folder) : [];
-    return { workspace: ctx.workspaceDir, folder: folder ?? null, restore: restoreStatus(ctx.workspaceDir), backups: list, recoveryOnly: true };
+    // Other workspaces can use the same folder. Without a good pin, nobody can say which backups are of this one.
+    const pin = readWorkspaceIdentity(ctx.workspaceDir), own = pin && canonicalWorkspaceFolder(pin.folder) === canonicalWorkspaceFolder(ctx.workspaceDir) ? pin.workspaceId : undefined;
+    return { workspace: ctx.workspaceDir, folder: folder ?? null, restore: restoreStatus(ctx.workspaceDir), backups: list, recoveryOnly: true, ...(own && { workspaceId: own }) };
   }
   const folder = backupDir(ctx);
   const backups = folder ? await listBackups(ctx.db, folder) : [], encryption = encryptionId(ctx.db);
@@ -594,11 +604,31 @@ async function restoreBackup({ ctx, body }: RouteCall) {
 async function continueEmpty({ ctx, body }: RouteCall) {
   if (!ctx.recoveryOnly) throw new InputError("Solum is not waiting for a recovery choice.");
   if (optBoolean(body, "confirm") !== true) throw new InputError("confirm must be true to continue with an empty workspace.");
+  // The next start would put that backup in place first, and so do what this choice is not.
+  if (restoreStatus(ctx.workspaceDir)?.done === false) throw refuse(409, "A backup is ready to take the place of the damaged database. Go on with it, or cancel it first.");
   try {
     return { recovery: await resolveRecoveryAsEmpty(ctx.workspaceDir) };
   } catch (error) {
-    throw new HttpError(409, (error as Error).message);
+    const text = textOf(error), refused = new HttpError(409, (error as Error).message);
+    throw text ? withText(refused, text) : refused;
   }
+}
+
+/**
+ * Opens the workspace after the owner's choice, so that nobody has to restart solumd. It is no choice itself: it does what the next
+ * start would do anyway. `open` is false when the backup could not be put in place, and then the list of backups says why.
+ */
+async function openAfterChoice({ ctx }: RouteCall) {
+  if (!ctx.goOn) throw refuse(409, "Solum is not waiting for a choice about its database any more.");
+  return { open: await ctx.goOn() };
+}
+
+/** The user has read what happened to the database. `at` says which time, so that a later one is not taken for read. */
+function seeRecovery({ ctx, body }: RouteCall) {
+  const at = reqString(body, "at"), recovery = ctx.databaseRecovery;
+  if (recovery?.at !== at) throw refuse(409, "This notice is about something else by now. Refresh to see it.");
+  if (!recovery.seenAt) ctx.db.setSetting("database.recovery", ctx.databaseRecovery = { ...recovery, seenAt: new Date().toISOString() });
+  return { recovery: ctx.databaseRecovery };
 }
 
 /** Marks the ones that the user has seen, and answers with how things are then. */
@@ -2034,6 +2064,9 @@ const ROUTES: Route[] = [
   route("POST", "/api/backups/restore", restoreBackup),
   route("DELETE", "/api/backups/restore/:id", async ({ ctx, params }) => { await cancelRestore(ctx.workspaceDir, params[0]!); return { restore: null }; }),
   route("POST", "/api/recovery/continue-empty", continueEmpty),
+  // The workspace that opens can have a plugin.
+  route("POST", "/api/recovery/go-on", startsPrograms(openAfterChoice)),
+  route("POST", "/api/recovery/seen", seeRecovery),
   route("GET", "/api/notices", ({ ctx }) => new Notices(ctx.db, ctx.memoryHub).list()),
   route("POST", "/api/notices/seen", seeNotices),
   route("GET", "/api/harness", harnessState),
@@ -2189,7 +2222,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   if (!URL.canParse(target)) throw new HttpError(400, "Invalid request URL.");
   const url = new URL(target);
   if (url.pathname === "/mcp") {
-    if (ctx.recoveryOnly) throw new HttpError(503, RECOVERY_ONLY_MESSAGE);
+    if (ctx.recoveryOnly) throw recoveryOnlyError();
     await handleMcp(req, res, ctx);
     return;
   }
@@ -2203,7 +2236,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   }
   // While the owner has not chosen how to recover the workspace database, nothing but the status, backup list and the
   // explicit restore or empty-workspace choice may run — no records, chats, settings, backup creation, scheduler or MCP.
-  if (ctx.recoveryOnly && !recoveryRouteAllowed(match.method, url.pathname)) throw new HttpError(503, RECOVERY_ONLY_MESSAGE);
+  if (ctx.recoveryOnly && !recoveryRouteAllowed(match.method, url.pathname)) throw recoveryOnlyError();
 
   // The app shows one workspace. What it asks or changes is never about another one, or about what was there before a restore.
   // An `<audio>` cannot send a header, so its address says it.
@@ -2235,6 +2268,8 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   const gone = new AbortController();
   res.on("close", () => gone.abort());
   if (!ctx.recoveryOnly) await ctx.followSettings();
+  // Looked at after the last wait: a yes that was given to the waiting workspace says nothing about the one that opens.
+  if (ctx.leaving && url.pathname !== "/api/recovery/go-on") throw refuse(503, "Solum is opening the workspace. Try again in a moment.");
   let answer: unknown;
   try {
     answer = await match.handler({ ctx, params, query, body, signal: gone.signal, asked: req.headers["x-solum-request"] === "1", waiting });
@@ -2245,7 +2280,31 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   await send(res, 200, answer);
 }
 
-export function createSolumServer(ctx: SolumContext, server = http.createServer(), managed?: ManagedHttpVerifier): http.Server {
+/** `opened` is told about the workspace that solumd goes on with after the owner's choice about a damaged database. */
+export function createSolumServer(first: SolumContext, server = http.createServer(), managed?: ManagedHttpVerifier, opened?: (ctx: SolumContext) => void): http.Server {
+  let ctx = first;
+  const show = (next: SolumContext) => {
+    ctx = next;
+    if (!next.reopen) return;
+    let going: Promise<boolean> | undefined;
+    // Two windows can ask at the same time. Both get what the one opening gives.
+    next.goOn = () => going ??= (async () => {
+      const waits = restoreStatus(next.workspaceDir);
+      if (waits?.done === false ? !waits.recoveryConfirmation : waitingRecoveryChoice(next.workspaceDir)) throw refuse(409, "Choose a backup or an empty workspace first.");
+      next.leaving = true;
+      // A backup that another window is getting ready would come over what opens now.
+      await withRestoreLease(next.workspaceDir, () => refuse(409, "Another restore is being prepared or cancelled. Try again in a moment."), async () => {});
+      const other = await next.reopen!();
+      show(other);
+      publishAddress();
+      opened?.(other);
+      return !other.recoveryOnly;
+    })().catch((error: unknown) => {
+      // Nothing was opened, so the waiting one goes on and the owner can try again.
+      if (ctx === next) { next.leaving = false; going = undefined; }
+      throw error;
+    });
+  };
   if (process.env.SOLUM_MANAGED_LAUNCH !== undefined && !managed) throw new Error("Managed daemon HTTP authentication is not initialized.");
   server.on("request", (req, res) => {
     if (!allowManagedHttp(req, res, managed)) return;
@@ -2271,6 +2330,7 @@ export function createSolumServer(ctx: SolumContext, server = http.createServer(
       ctx.mcpEndpointUrl = endpointUrl(address.port);
     }
   };
+  show(first);
   if (server.listening) publishAddress();
   else server.on("listening", publishAddress);
   return server;

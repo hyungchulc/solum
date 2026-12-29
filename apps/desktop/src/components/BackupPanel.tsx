@@ -12,6 +12,21 @@ import { errorMessage, stamp, Toggle, useAction } from './ui'
 
 const JOB = 'backup'
 
+/** What there is to say about a backup before one uses it. */
+export function useBackupWords() {
+  const {t,locale} = useI18n()
+  const count = (value:number) => formatNumber(locale,value)
+  const contents = ({counts,bytes}:BackupSummary) => !counts ? t('Encrypted. Only its passphrase shows what is in it. Size: {size}.',{size:formatBytes(locale,bytes)}) : t('Records: {records}. Memory files: {memory}. Attached files: {files}. Size: {size}.',
+    {records:count(counts.records),memory:count(counts.memoryFiles),files:count(counts.attachments),size:formatBytes(locale,bytes)})
+
+  /** What was missing in the workspace when the backup was made. Without this, a gap would only show after the restore. */
+  const gaps = ({leftOut,complete}:BackupSummary) => !leftOut ? !complete && <p>{t('Not complete. Only its passphrase shows what was missing when it was made.')}</p> : leftOut.length>0 && <details><summary>{t('Not complete. Left out, because the file was missing or is a link to somewhere else: {count}',{count:count(leftOut.length)})}</summary>
+    <ul className="muted max-h-40 overflow-y-auto break-all">{leftOut.map(path=><li key={path}>{path}</li>)}</ul></details>
+
+  const outside = ({outside:dirs}:BackupSummary) => !!dirs?.length && <p>{t('These folders are elsewhere, so the backup does not have what is in them: {folders}.',{folders:dirs.map(item=>item.dir).join(', ')})}</p>
+  return {contents,gaps,outside}
+}
+
 /** Makes, checks and restores backups in the folder that the user has chosen. `folder` is the stored one, so a change is read again. */
 export function BackupPanel({folder,jobs,changed}:{folder:string;jobs:SchedulerJob[];changed:()=>Promise<void>}) {
   const api = useApi()
@@ -26,7 +41,6 @@ export function BackupPanel({folder,jobs,changed}:{folder:string;jobs:SchedulerJ
   const ask = (next?:typeof question) => { setPassphrase(''); setAsking(next) }
   const [done,setDone] = useState('')
   const {run,busy,error} = useAction()
-  const count = (value:number) => formatNumber(locale,value)
   const job = jobs.find(({id})=>id===JOB)
   async function load() {
     try { setFound(await api.backups()); setFailure('') } catch (e) { setFound(undefined); setFailure(errorMessage(e)) }
@@ -34,14 +48,7 @@ export function BackupPanel({folder,jobs,changed}:{folder:string;jobs:SchedulerJ
   useEffect(()=>{ ask(); setDone(''); void load() },[folder])
   const act = async(key:string,action:()=>Promise<string>) => { setDone(''); ask(); await run(key,async()=>setDone(await action())); await load() }
   const restore = found?.restore
-  const contents = ({counts,bytes}:BackupSummary) => !counts ? t('Encrypted. Only its passphrase shows what is in it. Size: {size}.',{size:formatBytes(locale,bytes)}) : t('Records: {records}. Memory files: {memory}. Attached files: {files}. Size: {size}.',
-    {records:count(counts.records),memory:count(counts.memoryFiles),files:count(counts.attachments),size:formatBytes(locale,bytes)})
-
-  /** What was missing in the workspace when the backup was made. Without this, a gap would only show after the restore. */
-  const gaps = ({leftOut,complete}:BackupSummary) => !leftOut ? !complete && <p>{t('Not complete. Only its passphrase shows what was missing when it was made.')}</p> : leftOut.length>0 && <details><summary>{t('Not complete. Left out, because the file was missing or is a link to somewhere else: {count}',{count:count(leftOut.length)})}</summary>
-    <ul className="muted max-h-40 overflow-y-auto break-all">{leftOut.map(path=><li key={path}>{path}</li>)}</ul></details>
-
-  const outside = ({outside:dirs}:BackupSummary) => !!dirs?.length && <p>{t('These folders are elsewhere, so the backup does not have what is in them: {folders}.',{folders:dirs.map(item=>item.dir).join(', ')})}</p>
+  const {contents,gaps,outside} = useBackupWords()
   const checked = ({name,encrypted,complete,leftOut}:BackupSummary) => !encrypted ? t(leftOut?.length?'{name} is unchanged since it was made, but not complete.':'{name} is complete and unchanged.',{name})
     : t('Every encrypted file of {name} is there and unchanged. Whether a passphrase opens it shows only when you restore it.',{name})+(complete?'':' '+t('It was not complete when it was made.'))
 

@@ -3,7 +3,8 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readdir, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { backupFolder, StaleBackupError, verifyFolder } from "../backup/backup.js";
+import { told } from "../texts.js";
+import { backupFolder, BackupError, StaleBackupError, verifyFolder } from "../backup/backup.js";
 import { applyRestore, prepareRestore, restoreStatus, withRestoreLease } from "../backup/restore.js";
 import { readBackupFolder } from "./backupFolderPointer.js";
 import { checkDatabaseIntegrity, type DatabaseIntegrityResult } from "./integrity.js";
@@ -32,8 +33,8 @@ export interface DatabaseRecovery {
   outcome: RecoveryOutcome;
   /** Folder inside the workspace that holds the damaged solum.db and its sidecars (absent when the journal cannot be trusted). */
   damagedDir?: string;
-  /** Set when a verified, owned backup was restored. */
-  backup?: { name: string; folder: string };
+  /** Set when a verified, owned backup was restored. `createdAt` is missing from one that an older version has restored. */
+  backup?: { name: string; folder: string; createdAt?: string };
   /** For `awaiting-choice`: why automatic recovery stopped and the owner has to choose. */
   reason?: RecoveryReason;
   /** The backup that needs the owner, such as an encrypted one that needs its passphrase. */
@@ -42,6 +43,10 @@ export interface DatabaseRecovery {
   folder?: string;
   /** The owner's explicit choice that ended an awaiting state: continuing with an empty workspace. */
   chosen?: "empty";
+  /** When the damaged files were last written. What came after the backup and up to then is not in it. */
+  changedAt?: string;
+  /** When the user has read the notice about it. */
+  seenAt?: string;
 }
 
 export interface RecoverDatabaseResult {
@@ -74,7 +79,7 @@ interface RecoveryJournal {
   step: "moving" | "moved" | "done";
   outcome?: RecoveryOutcome;
   reason?: RecoveryReason;
-  backup?: { name: string; folder: string };
+  backup?: { name: string; folder: string; createdAt?: string };
   candidate?: string;
   folder?: string;
   /** The owner's explicit choice that ends an awaiting-choice state. */
@@ -288,6 +293,18 @@ export function readSettingFromDatabase(dbPath: string, key: string): unknown {
   }
 }
 
+/**
+ * When the damaged database or its log was last written, by the time that the disk has for them. Moving them keeps that time.
+ * Without a folder they are still in the workspace. Undefined when it cannot be told.
+ */
+export function damagedFilesChangedAt(workspaceDir: string, damagedDir = ""): string | undefined {
+  const times = ["solum.db", "solum.db-wal"].flatMap((file) => {
+    const info = entry(join(workspaceDir, damagedDir, file));
+    return info?.isFile() && info.size > 0 ? [info.mtimeMs] : [];
+  });
+  return times.length ? new Date(Math.max(...times)).toISOString() : undefined;
+}
+
 class LeaseBusy extends Error {}
 
 function recoveryOf(journal: RecoveryJournal): DatabaseRecovery {
@@ -374,7 +391,7 @@ async function decide(workspaceDir: string, journal: RecoveryJournal): Promise<v
     }
     try {
       const applied = await applyRestore(workspaceDir);
-      if (applied?.done && !applied.problem) return finish("restored", { backup: { name, folder: root } });
+      if (applied?.done && !applied.problem) return finish("restored", { backup: { name, folder: root, createdAt: manifest.createdAt } });
     } catch {
       // The restore did not happen. The damaged files stay in damagedDir; the owner can choose what to do.
     }
@@ -539,8 +556,8 @@ export async function resolveRecoveryAsEmpty(workspaceDir: string, options: { no
       return recoveryOf(journal);
     });
   } catch (error) {
-    if (error instanceof LeaseBusy) throw new Error("Another restore is being prepared or cancelled. Try again in a moment.");
-    if (error instanceof JournalInvalid) throw new Error(`The recovery could not be completed safely: ${error.message}.`);
+    if (error instanceof LeaseBusy) throw told(BackupError, "Another restore is being prepared or cancelled. Try again in a moment.");
+    if (error instanceof JournalInvalid) throw told(BackupError, "Solum could not set the damaged files aside, because there is a link or a folder where a file should be: {reason}. Nothing was deleted.", { reason: error.message });
     throw error;
   }
 }
