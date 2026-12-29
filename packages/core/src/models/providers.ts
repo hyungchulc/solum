@@ -744,7 +744,7 @@ export async function detectAvailableModels({ includeOllama = true }: { includeO
   });
   return [
     { id: "solum-local", name: "Solum Local", kind: "builtin", available: true,
-      note: "Offline workspace search and live dashboards." },
+      note: "Offline workspace tools; no language model." },
     ...(await Promise.all(clis)),
     ...(includeOllama ? await ollamaModels() : []),
   ];

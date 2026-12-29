@@ -7,7 +7,7 @@ import type { MessageKey } from './i18n'
 
 const basics = {
   models: { title: 'Connect a model', text: [
-    'Solum Local answers without any setup. It quotes your notes, and nothing leaves this computer.',
+    'Solum Local provides offline tools without a language model. Connect an available model for conversation and reasoning.',
     'For Claude, Codex, Grok or Gemini, install its command and sign in to it in a terminal. Then open Settings, Models, and press “Check sign-in”. Solum uses that sign-in and never reads its password or key. Models in Ollama show up by themselves while Ollama runs.',
     'Pick a model and how long it thinks below the message for one chat, or what holds for all of them in Settings, Models.',
   ] },

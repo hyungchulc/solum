@@ -104,10 +104,6 @@ export const termDebt: Record<string, ReadonlyArray<readonly [MessageKey, string
     [
       "Auto asks the models in your list and says why. Manual always asks the default model. You can still pick another in the chat.",
       "자동은 목록에 있는 모델 중에서 골라 요청하고 그 이유를 알려 줍니다. 수동은 항상 기본 모델에 요청합니다. 대화에서 다른 모델을 고를 수도 있습니다."
-    ],
-    [
-      "Solum Local looks only at your message, not at the chat before it.",
-      "Solum Local은 이전 대화를 보지 않고 이번 메시지만 봅니다."
     ]
   ],
   "ja:record": [

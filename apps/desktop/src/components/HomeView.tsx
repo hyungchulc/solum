@@ -205,10 +205,10 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
               <span className="muted">{t('A previous message is kept. New requests wait until it is resolved.')}</span>
             </div>
           </div>)}
-          {!!queue.length&&<section className="refresh-notice space-y-2" aria-label={t('Review old chat history')}>
-            {resetPreview?<><p>{t('Clear {conversations} chats, {turns} turns, {queued} queued messages and the unsent draft? Records, memory, captures and stored attachments are kept.',{conversations:resetPreview.conversations,turns:resetPreview.turns,queued:resetPreview.queued})}</p>
+          {!!queue.length&&<section className="refresh-notice space-y-2" aria-label={t('Review old conversation history')}>
+            {resetPreview?<><p>{t('Clear {conversations} conversations, {turns} turns, {queued} queued messages and the unsent draft? Records, memory, captures and stored attachments are kept.',{conversations:resetPreview.conversations,turns:resetPreview.turns,queued:resetPreview.queued})}</p>
               <button type="button" className="btn" disabled={resetBusy} onClick={()=>setResetPreview(undefined)}>{t('Cancel')}</button>
-              <button type="button" className="btn danger" disabled={resetBusy||canonical.saving||canonical.conflict} onClick={()=>void confirmReset()}>{t('Clear chat history')}</button></>:<button type="button" className="btn" disabled={resetBusy||canonical.saving||canonical.conflict||!!(active&&active.phase!=='interrupted')} onClick={()=>void previewReset()}>{t('Review old chat history')}</button>}
+              <button type="button" className="btn danger" disabled={resetBusy||canonical.saving||canonical.conflict} onClick={()=>void confirmReset()}>{t('Clear conversation history')}</button></>:<button type="button" className="btn" disabled={resetBusy||canonical.saving||canonical.conflict||!!(active&&active.phase!=='interrupted')} onClick={()=>void previewReset()}>{t('Review old conversation history')}</button>}
           </section>}
           {active&&<div className="message-user">{active.message}</div>}
           {!!active?.tools?.length&&<ToolsUsed steps={active.tools}/>}
@@ -245,7 +245,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
             <button className="send" disabled={locked||!draft.trim()} aria-label={t('Send message')}><ArrowUp/></button>
           </div>
         </form>
-        {!empty&&<p className="muted text-xs mt-2">{t(alone?'Solum Local looks only at your message, not at the chat before it.':withheld?'Earlier messages of this chat go along with yours, except the ones that you kept on this computer.':'Earlier messages of this chat go along with yours.')}</p>}
+        {!empty&&<p className="muted text-xs mt-2">{t(alone?'Solum Local is not a language model. Connect an available model for continuous conversation.':withheld?'Earlier messages of this chat go along with yours, except the ones that you kept on this computer.':'Earlier messages of this chat go along with yours.')}</p>}
         {onDevice&&<p className="muted text-xs mt-2">{t('This Home chat stays on this computer. Manage new chats in Settings, Privacy & Security.')}</p>}
         {web&&<p className="muted text-xs mt-2">{t('{model} searches the web with what you write in this chat. Your notes, files and earlier answers are not part of the search.',{model:modelName(model)})}</p>}
         {tools&&<p className="muted text-xs mt-2">{t('{model} chooses tools from what you write in this chat. Your notes, files and earlier answers are not part of it, but what a tool answers is.',{model:modelName(model)})} <span className="break-words">{mine.names.join(' · ')}</span></p>}

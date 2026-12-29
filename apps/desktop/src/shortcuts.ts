@@ -31,7 +31,7 @@ interface Shortcut {
  */
 export const shortcuts = {
   palette: { place: 'app', does: 'Open or close the command palette', keys: ['CommandOrControl+K'] },
-  goto: { place: 'app', does: 'Go to a view, chat, record or page', keys: ['CommandOrControl+P'] },
+  goto: { place: 'app', does: 'Go to a view, record or memory page', keys: ['CommandOrControl+P'] },
   quickCapture: { place: 'app', does: 'Write a note or a task', setting: 'quickCaptureShortcut' },
   timeline: { place: 'app', does: 'Open or close the timeline', setting: 'globalShortcut' },
   meeting: { place: 'app', does: 'Start or end the recording of a meeting', setting: 'meetingShortcut' },

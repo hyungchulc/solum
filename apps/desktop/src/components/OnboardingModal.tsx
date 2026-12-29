@@ -186,7 +186,7 @@ export function OnboardingModal({data,refresh,defaultModel,close,firstRun=false,
         {detecting&&<span role="status" className="muted">{t('Looking…')}</span>}</div>
       {detectError&&<p role="alert">{detectError}</p>}
       <fieldset className="setup-models"><legend>{t('Default model')}</legend>
-        <p className="muted">{t('Choose the default model of this workspace. Solum Local works offline.')}</p>
+        <p className="muted">{t('Choose a default language model. Solum Local is an offline fallback, not a language model.')}</p>
         <div className="setup-provider-grid">{shown.map(tile)}</div>
         {ollama.length>1&&<Disclosure title={t('Ollama models ({count})',{count:ollama.length})} defaultOpen={model.startsWith('ollama/')}><div className="setup-provider-grid">{ollama.map(tile)}</div></Disclosure>}
       </fieldset>

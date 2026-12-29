@@ -5,6 +5,8 @@ import {useI18n} from '../i18n'
 import {nativeTimelineWindow} from '../nativeTimelineWindow'
 import {AllowCall,alwaysOf,ToolsUsed,type Decision} from './ChatTools'
 import {Markdown} from './Markdown'
+import {saidFirst} from '../i18n/said'
+import {LOCAL_TEXTS} from '../../../../packages/core/src/texts'
 import {AssistantAvatar,type Identity} from './AssistantIdentity'
 import {RecordContextSources} from './RecordContextSources'
 import {errorMessage} from './ui'
@@ -13,7 +15,7 @@ import {errorMessage} from './ui'
  * revisioned draft and read the same conversation. No automatic submit,
  * local storage, conversation creation, or prompt handoff. */
 export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,beforeClose,identity,policyLocalOnly=false}:{workspaceKey:string;onExpandHome:()=>void|Promise<void>;nativeOverlay:boolean;beforeClose:RefObject<(()=>Promise<boolean>)|undefined>;identity?:Identity;policyLocalOnly?:boolean}) {
-  const api=useApi(),{t}=useI18n(),canonical=useCanonicalHome(workspaceKey)
+  const api=useApi(),{t,locale}=useI18n(),canonical=useCanonicalHome(workspaceKey)
   const {snapshot,draft,ready,conflict,saving,error,editDraft,flush,refresh,retryLocal,useRemote}=canonical
   const localOnly=policyLocalOnly||draft.onDevice||snapshot?.conversation?.onDevice===true
   const [pending,setPending]=useState(false),[sending,setSending]=useState(false),[failure,setFailure]=useState('')
@@ -87,7 +89,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
       {!ready&&<p role="status">{t('Loading…')}</p>}
       {snapshot?.turns.map((turn,index)=><div key={turn.createdAt+':'+index} className="timeline-conversation-turn">
         <p className="message-user whitespace-pre-wrap">{turn.message}</p>
-        <article className="message-assistant"><p className="muted">{turn.modelUsed}</p><Markdown text={turn.reply}/>{turn.recordContext&&<RecordContextSources context={turn.recordContext}/>} {!!turn.tools?.length&&<ToolsUsed steps={turn.tools}/>}</article>
+        <article className="message-assistant"><p className="muted">{turn.modelUsed==='solum-local'?'Solum Local':turn.modelUsed}</p><Markdown text={turn.modelUsed==='solum-local'?saidFirst(turn.reply,LOCAL_TEXTS,locale):turn.reply}/>{turn.recordContext&&<RecordContextSources context={turn.recordContext}/>} {!!turn.tools?.length&&<ToolsUsed steps={turn.tools}/>}</article>
       </div>)}
       {snapshot?.queue.map(item=><p key={item.id} className="muted">{t('Waiting')}: {item.message}</p>)}
       {snapshot?.active&&<div><p className="message-user whitespace-pre-wrap">{snapshot.active.message}</p><p role="status">{t(snapshot.active.phase==='waiting'?'Waiting for your approval':snapshot.active.phase==='interrupted'?'Interrupted':snapshot.active.phase==='cancelling'?'Stopping…':'Running…')}</p>

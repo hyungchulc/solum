@@ -157,6 +157,7 @@ export const GATE_TEXTS = [
 
 /** The first line of an answer of Solum Local. The lines after it are the user's notes. */
 export const LOCAL_TEXTS = [
+  "No language model was used. Solum Local cannot choose search tools or reason over workspace sources. Select an available model to ask the assistant.",
   "Created “{title}” with live One DB queries.",
   "From your workspace",
   "I couldn’t find supporting notes for that question. One DB has {total} records, including {tasks} tasks, {projects} projects and {events} events. Try a project name or a tag.",
@@ -181,7 +182,7 @@ export const NOTE_TEXTS = [
   "None of the models Auto may ask is available.",
   "Picks by what is left of your subscriptions and when that expires, and says why. It may ask {models}.",
   "Auto picks how strong a model answers, and Quota picks whose. It may ask {models}.",
-  "Offline workspace search and live dashboards.",
+  "Offline workspace tools; no language model.",
   "Command unavailable on PATH.",
   "Runs through the {command} command, with the account signed in there. It receives your message and matching notes.",
   "Installed, but Solum cannot use it yet.",
