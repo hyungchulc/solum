@@ -1040,6 +1040,9 @@ export const ja = {
   "The server sent an invalid JSON-RPC message.": "サーバが正しくない JSON-RPC メッセージを送りました。",
   "The server sent an invalid initialize result.": "サーバの初期化の結果が正しくありません。",
   "The server sent an invalid tools/list result.": "サーバのツール一覧が正しくありません。",
+  "The server sent an invalid server/discover result.": "サーバの server/discover の結果が正しくありません。",
+  "The server does not support protocol version {version}.": "サーバはプロトコルバージョン {version} に対応していません。",
+  "The server needs something that Solum cannot give.": "サーバは Solum が提供できないものを求めています。",
   "Enter the address of BlueBubbles Server, such as http://127.0.0.1:1234.": "BlueBubbles Server のアドレスを入力してください。例:http://127.0.0.1:1234",
   "Use an address on this computer, or one that starts with https.": "このコンピュータのアドレスか、https で始まるアドレスを使ってください。",
   "Enter the address alone, without a password or other parts.": "パスワードなどを付けず、アドレスだけを入力してください。",
@@ -1990,4 +1993,5 @@ export const ja = {
   "An export has all that these filters find, also what is not shown yet.": "書き出しには、このフィルターに合うすべての記録が入ります。まだ表示していないものも含みます。",
   "An export has all that these filters find, also what is not shown yet, with the exact words where they are kept.": "書き出しには、このフィルターに合うすべての記録が入ります。まだ表示していないものと、保存している実際の内容も含みます。",
   "View as table": "表で見る",
+  "The server wants a part of this input in a header too, and that part has a saved secret in it. So Solum did not send it.": "サーバーはこの入力の一部をヘッダーでも送るよう求めていますが、その部分に保存済みの秘密の値が含まれています。そのため Solum は送信しませんでした。",
 } satisfies Record<MessageKey, string>

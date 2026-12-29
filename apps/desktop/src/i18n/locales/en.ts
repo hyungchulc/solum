@@ -1073,6 +1073,9 @@ export const en = {
   "The server sent an invalid JSON-RPC message.": "The server sent an invalid JSON-RPC message.",
   "The server sent an invalid initialize result.": "The server sent an invalid initialize result.",
   "The server sent an invalid tools/list result.": "The server sent an invalid tools/list result.",
+  "The server sent an invalid server/discover result.": "The server sent an invalid server/discover result.",
+  "The server does not support protocol version {version}.": "The server does not support protocol version {version}.",
+  "The server needs something that Solum cannot give.": "The server needs something that Solum cannot give.",
   "Enter the address of BlueBubbles Server, such as http://127.0.0.1:1234.": "Enter the address of BlueBubbles Server, such as http://127.0.0.1:1234.",
   "Use an address on this computer, or one that starts with https.": "Use an address on this computer, or one that starts with https.",
   "Enter the address alone, without a password or other parts.": "Enter the address alone, without a password or other parts.",
@@ -1988,5 +1991,6 @@ export const en = {
   "An export has all that these filters find, also what is not shown yet.": "An export has all that these filters find, also what is not shown yet.",
   "An export has all that these filters find, also what is not shown yet, with the exact words where they are kept.": "An export has all that these filters find, also what is not shown yet, with the exact words where they are kept.",
   "View as table": "View as table",
+  "The server wants a part of this input in a header too, and that part has a saved secret in it. So Solum did not send it.": "The server wants a part of this input in a header too, and that part has a saved secret in it. So Solum did not send it.",
 } as const
 export type MessageKey = keyof typeof en

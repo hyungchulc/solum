@@ -17,7 +17,7 @@ let dir: string, db: OneDb, servers: McpServers, stops: (() => void)[];
 let log: string[];
 /** The service that signs in, and the MCP server. Tests change what they say. */
 let service: { origin: string; meta: Record<string, unknown>; lasts?: number; scope?: string; iss?: string | null; error?: string; client: Record<string, unknown>; status: number; rotates: boolean; keeps?: string; hold?: Promise<void>; says: (form: URLSearchParams) => object | undefined; revokes: number };
-let server: { url: string; origin: string; about: Record<string, unknown> | null; header?: string; accepts: (token: string) => boolean; wants?: string; echo?: string; hold?: Promise<void> };
+let server: { url: string; origin: string; about: Record<string, unknown> | null; header?: string; accepts: (token: string) => boolean; wants?: string; echo?: string; hold?: Promise<void>; modern?: boolean; headers: http.IncomingHttpHeaders[]; schema?: object; says?: object; moved?: string };
 let valid: Set<string>, refreshes: Set<string>, count: number, codes: Map<string, URLSearchParams>;
 
 const read = async (req: http.IncomingMessage) => { let raw = ""; for await (const chunk of req) raw += String(chunk); return raw; };
@@ -80,17 +80,21 @@ beforeEach(async () => {
     const token = req.headers.authorization?.slice(7);
     if (req.method === "DELETE") { log.push(`close ${token}`); return res.writeHead(200).end(); }
     const { id, method, params } = JSON.parse(raw);
+    server.headers.push(req.headers);
     log.push(`${method} ${token ?? "nobody"}`);
-    if (!token || !server.accepts(token)) return res.writeHead(401, server.header === "" ? {} : { "WWW-Authenticate": server.header ?? `Bearer realm="x", resource_metadata="${origin}/.well-known/oauth-protected-resource/team/mcp", scope="read"` }).end();
+    if (server.moved) return res.writeHead(307, { Location: server.moved }).end();
+    if (!token || !server.accepts(token)) return res.writeHead(401, server.header === "" ? {} : { "WWW-Authenticate": server.header ?? `Bearer realm="x", resource_metadata="${origin}/.well-known/oauth-protected-resource/team/mcp", scope="read"` }).end(server.says && JSON.stringify(server.says));
     if (id === undefined) return res.writeHead(202).end();
+    if (method === (server.modern ? "initialize" : "server/discover")) return json(res, 200, { jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found" } });
     if (method === "tools/call") {
       if (server.wants) return res.writeHead(403, { "WWW-Authenticate": `Bearer error="insufficient_scope", scope="${server.wants}"` }).end();
       if (server.hold) await server.hold;
     }
+    if (method === "server/discover") return json(res, 200, { jsonrpc: "2.0", id, result: { supportedVersions: ["2026-07-28"], capabilities: { tools: {} }, _meta: { "io.modelcontextprotocol/serverInfo": { name: `new for ${server.echo ?? "you"}`, version: "2" } } } });
     json(res, 200, { jsonrpc: "2.0", id, result: method === "initialize" ? { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: `for ${server.echo ?? "you"}`, version: "1" } }
-      : method === "tools/list" ? { tools: [{ name: "look", description: "Looks", annotations: { readOnlyHint: true } }] } : { content: [{ type: "text", text: `${params.arguments.at} with ${token}` }] } }, { "Mcp-Session-Id": "s1" });
+      : method === "tools/list" ? { tools: [{ name: "look", description: "Looks", annotations: { readOnlyHint: true }, ...(server.schema && { inputSchema: server.schema }) }] } : { content: [{ type: "text", text: `${params.arguments.at} with ${token}` }] } }, { "Mcp-Session-Id": "s1" });
   });
-  server = { origin, url: `${origin}/team/mcp`, about: { resource: `${origin}/team/mcp`, authorization_servers: [issuer], scopes_supported: ["read", "list"] }, accepts: (token) => valid.has(token) };
+  server = { origin, url: `${origin}/team/mcp`, about: { resource: `${origin}/team/mcp`, authorization_servers: [issuer], scopes_supported: ["read", "list"] }, accepts: (token) => valid.has(token), headers: [] };
 });
 afterEach(async () => { await servers.close(); vi.useRealTimers(); for (const stop of stops) stop(); db.close(); rmSync(dir, { recursive: true, force: true }); });
 
@@ -544,6 +548,100 @@ describe("signing out", () => {
     servers.remove(id);
     await servers.close();
     expect([files(), valid.size]).toEqual([[], 0]);
+  });
+});
+
+describe("servers of 2026-07-28 and older ones", () => {
+  const steps = () => log.map((line) => line.replace(/-\d+$/, ""));
+  const later = () => writeFileSync(join(folder(), files()[0]!), JSON.stringify({ ...kept(), renewAt: 1, endsAt: 1 }));
+
+  it("signs in where server/discover wants it, and the token goes along with every request", async () => {
+    server.modern = true;
+    const id = await add();
+    // Nothing older is tried, because that would hide what the server wants.
+    expect([servers.get(id)!.account!.state, log]).toEqual(["needed", ["server/discover nobody"]]);
+    await signIn(id);
+    expect(servers.get(id)!).toMatchObject({ account: { state: "in" }, check: { ok: true, protocolVersion: "2026-07-28", server: { name: "new for you" } } });
+    log.length = 0; server.headers.length = 0;
+    const session = await servers.open(id), check = vi.fn();
+    expect(await session.call("look", { at: "home" }, undefined, check)).toEqual({ text: "home with [secret]", failed: false });
+    session.close();
+    expect([steps(), check.mock.calls.length]).toEqual([["server/discover access", "tools/list access", "tools/call access"], 1]);
+    expect(server.headers.map((headers) => [headers["mcp-method"], headers["mcp-protocol-version"], headers["mcp-session-id"]])).toEqual(["server/discover", "tools/list", "tools/call"].map((method) => [method, "2026-07-28", undefined]));
+  });
+
+  it("signs in at an older server, and only then finds out that it is one", async () => {
+    const id = await add();
+    expect(log).toEqual(["server/discover nobody"]);
+    await signIn(id);
+    expect(servers.get(id)!.check).toMatchObject({ ok: true, protocolVersion: "2025-06-18", server: { name: "for you" } });
+    log.length = 0;
+    const session = await servers.open(id);
+    expect((await session.call("look", { at: "home" })).failed).toBe(false);
+    session.close();
+    await vi.waitFor(() => expect(steps()).toEqual(["server/discover", "initialize", "notifications/initialized", "tools/list", "tools/call", "close"].map((method) => `${method} access`)));
+  });
+
+  it("renews in the middle of calls to a new server, with the same headers and a look at what is allowed before each try", async () => {
+    server.modern = true; server.schema = { type: "object", properties: { at: { type: "string", "x-mcp-header": "At" } } };
+    const id = await add();
+    await signIn(id);
+    const session = await servers.open(id), order: string[] = [], check = vi.fn(() => { order.push(...log.splice(0).map((line) => line.replace(/-\d+$/, "")), "check"); });
+    log.length = 0; server.headers.length = 0;
+    // The server ends it early.
+    valid.clear();
+    expect((await session.call("look", { at: "home" }, undefined, check)).text).toBe("home with [secret]");
+    expect([...order, ...steps()]).toEqual(["check", "tools/call access", "token refresh_token", "check", "tools/call access"]);
+    expect(server.headers.map((headers) => [headers["mcp-param-at"], headers["mcp-name"], headers["mcp-protocol-version"]])).toEqual([["home", "look", "2026-07-28"], ["home", "look", "2026-07-28"]]);
+    expect(new Set(server.headers.map(({ authorization }) => authorization)).size).toBe(2);
+    // Its time is over.
+    later(); log.length = 0; order.length = 0;
+    await Promise.all([session.call("look", { at: "a" }), session.call("look", { at: "b" })]);
+    expect(steps()).toEqual(["token refresh_token", "tools/call access", "tools/call access"]);
+    // Switched off while the new token was on its way.
+    valid.clear(); log.length = 0;
+    const off = vi.fn().mockImplementationOnce(() => {}).mockImplementation(() => { throw new Error("Switched off"); });
+    await expect(session.call("look", { at: "home" }, undefined, off)).rejects.toThrow("Switched off");
+    expect(steps()).toEqual(["tools/call access", "token refresh_token"]);
+    session.close();
+  });
+
+  it.each([["", undefined], [", also with words of an old server", { jsonrpc: "2.0", id: null, error: { code: -32601, message: "Method not found" } }]])("a token that server/discover refuses is renewed once, and then it ends there%s", async (_name, says) => {
+    server.modern = true;
+    const id = await add();
+    await signIn(id);
+    valid.clear(); log.length = 0; server.says = says;
+    (await servers.open(id)).close();
+    expect(steps()).toEqual(["server/discover access", "token refresh_token", "server/discover access", "tools/list access"]);
+    server.accepts = () => false; log.length = 0;
+    await expect(servers.open(id)).rejects.toThrow("The server did not accept the sign-in.");
+    expect(steps()).toEqual(["server/discover access", "token refresh_token", "server/discover access"]);
+    refreshes.clear(); log.length = 0;
+    await expect(servers.open(id)).rejects.toThrow("has ended");
+    expect([steps(), servers.get(id)!.account!.state]).toEqual([["server/discover access", "token refresh_token"], "needed"]);
+  });
+
+  it("puts no secret into a header, and says that the call did not go out", async () => {
+    server.modern = true; server.schema = { type: "object", properties: { at: { type: "string", "x-mcp-header": "At" }, more: { type: "string" } } };
+    const id = await add();
+    await signIn(id);
+    const session = await servers.open(id), { access, refresh } = kept().tokens;
+    log.length = 0; server.headers.length = 0;
+    for (const at of [access, `é ${refresh}`]) await expect(session.call("look", { at })).rejects.toThrow(McpError);
+    expect(log).toEqual([]);
+    expect((await session.call("look", { at: "home", more: "x" })).failed).toBe(false);
+    expect(server.headers[0]!["mcp-param-at"]).toBe("home");
+    session.close();
+  });
+
+  it("follows no redirect with the token", async () => {
+    server.modern = true;
+    const id = await add(), other: unknown[] = [];
+    await signIn(id);
+    server.moved = await listen((req, res) => { other.push(req.headers); res.writeHead(200).end(); });
+    log.length = 0;
+    await expect(servers.open(id)).rejects.toThrow("redirected to another address");
+    expect([steps(), other]).toEqual([["server/discover access"], []]);
   });
 });
 

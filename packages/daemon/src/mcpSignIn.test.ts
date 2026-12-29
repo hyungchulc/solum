@@ -52,6 +52,7 @@ async function answer(req: http.IncomingMessage, res: http.ServerResponse) {
   if (!valid.has(token)) return res.writeHead(401, { "WWW-Authenticate": `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp"` }).end();
   const { id, method, params } = JSON.parse(raw);
   if (id === undefined) return res.writeHead(202).end();
+  if (method === "server/discover") return say(200, { jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found" } });
   if (method === "tools/call") calls.push(`${params.name} ${JSON.stringify(params.arguments)}`);
   say(200, { jsonrpc: "2.0", id, result: method === "initialize" ? { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: token, version: "1" } }
     : method === "tools/list" ? { tools: [{ name: "send", inputSchema: { type: "object" } }] } : { content: [{ type: "text", text: `Sent. ${token}` }] } });
