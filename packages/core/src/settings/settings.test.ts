@@ -55,6 +55,22 @@ describe("settings", () => {
     other.close();
   });
 
+  it("validates, canonicalizes, persists and resets custom accents without changing preset preferences",()=>{
+    const other = new OneDb({ workspaceDir: dir });
+    try {
+      expect(updateSettings(db,{appearance:{accent:"purple"}}).appearance.accent).toBe("purple");
+      expect(updateSettings(db,{appearance:{accent:"#ab12CD"}}).appearance.accent).toBe("#AB12CD");
+      expect(getSettings(other).appearance.accent).toBe("#AB12CD");
+      for (const accent of ["#123", "#12345678", "#123456\n", " #123456", "red", "var(--x)", "#000000;background:red", "constructor", null]) {
+        expect(()=>updateSettings(db,{appearance:{accent}})).toThrow();
+        expect(getSettings(other).appearance.accent).toBe("#AB12CD");
+      }
+      db.setSetting("appearance.accent","url(https://fixture.invalid)");
+      expect(getSettings(other).appearance.accent).toBe("blue");
+      expect(resetSettings(db,"appearance").appearance.accent).toBe("blue");
+    } finally { other.close(); }
+  });
+
   it("resets one section or everything, and leaves Solum's own notes alone", () => {
     db.setSetting("memory.connectedDirs", { "llm-wiki": "/notes" });
     updateSettings(db, { appearance: { theme: "dark" }, memory: { activeSystem: "llm-wiki" } });

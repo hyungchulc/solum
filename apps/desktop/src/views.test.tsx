@@ -58,6 +58,26 @@ it('takes a property to filter by only once Korean or Japanese is not composed a
   expect(titles()).toEqual(['Title b'])
 })
 
+it('shows an event on each of its days in the calendar, and one of a single day once',()=>{
+  vi.useFakeTimers({now:new Date(2030,0,10,12),toFake:['Date']})
+  try {
+    const at=(day:number,hour:number,month=0)=>new Date(2030,month,day,hour).toISOString()
+    data={...data,records:[
+      record('trip',{type:'event',startAt:'2030-01-08',endAt:'2030-01-10'}),record('visit',{type:'event',startAt:at(28,15,-1),endAt:at(2,9)}),
+      record('late',{type:'event',startAt:at(15,22),endAt:at(17,0)}),record('call',{type:'event',startAt:at(22,9),endAt:at(22,10)}),
+      record('odd',{type:'event',startAt:at(24,9),endAt:at(23,9)}),record('open',{type:'event',startAt:'2030-01-25'}),record('due',{dueAt:'2030-01-26'}),
+    ]}
+    show(); fireEvent.click(screen.getByRole('radio',{name:'Calendar'}))
+    // Of the days before this month, only New Year's Eve is on the page.
+    const days=(id:string)=>screen.queryAllByRole('button',{name:'Title '+id}).map(item=>item.parentElement!.firstElementChild!.textContent)
+    expect(Object.fromEntries(data.records.map(({id})=>[id,days(id)]))).toEqual({
+      trip:['8','9','10'],visit:['31','1','2'],late:['15','16'],call:['22'],odd:['24'],open:['25'],due:['26'],
+    })
+    pick('Calendar range','Week')
+    expect([days('trip'),days('visit')]).toEqual([['8','9','10'],[]])
+  } finally { vi.useRealTimers() }
+})
+
 it('saves a view, opens it as it was saved, and saves changes to it only when asked',async()=>{
   const create=vi.spyOn(api,'createView').mockImplementation(async(name,view)=>{
     const made={id:'v',name,pinned:false,view}
@@ -140,6 +160,28 @@ it('moves a card by dragging or with the arrows, and leaves types and other drag
   expect(update).toHaveBeenCalledTimes(3)
 })
 
+it('never moves a Board card on pointer cancellation, an outside drop, or a changed grouping',async()=>{
+  const update=vi.spyOn(api,'update').mockResolvedValue({record:data.records[0]})
+  show(); fireEvent.click(screen.getByRole('radio',{name:'Board'}))
+  const card=()=>screen.getByRole('button',{name:'Title b'}).closest('article')!
+  const target=()=>screen.getByRole('region',{name:'Done'})
+  const start=()=>{document.elementFromPoint=target;fireEvent.pointerDown(card(),{button:0,pointerId:1,clientX:10,clientY:10});fireEvent.pointerMove(card(),{pointerId:1,clientX:30,clientY:10});expect(target().dataset.dragging).toBe('true')}
+  start();fireEvent.pointerCancel(card(),{pointerId:1,clientX:30,clientY:10})
+  expect(update).not.toHaveBeenCalled();expect(target().dataset.dragging).toBe('false')
+  start();document.elementFromPoint=()=>null;fireEvent.pointerUp(card(),{pointerId:1,clientX:30,clientY:10})
+  expect(update).not.toHaveBeenCalled()
+  // Native mouse click can arrive after pointerup; do not open the record after a drag.
+  fireEvent.click(screen.getByRole('button',{name:'Title b'}),{detail:1});expect(screen.queryByLabelText('Title')).toBeNull()
+  // A fresh press remains a normal click.
+  fireEvent.pointerDown(card(),{button:0,pointerId:1,clientX:10,clientY:10});fireEvent.pointerUp(card(),{pointerId:1,clientX:10,clientY:10})
+  fireEvent.click(screen.getByRole('button',{name:'Title b'}),{detail:1});expect(screen.getByLabelText('Title')).toBeTruthy();fireEvent.click(button('Close'))
+  start();fireEvent(window,new Event('blur'));fireEvent.pointerUp(card(),{pointerId:1,clientX:30,clientY:10})
+  expect(update).not.toHaveBeenCalled()
+  start();fireEvent.click(button('Filters'));pick('Board columns','priority')
+  document.elementFromPoint=()=>screen.getByRole('region',{name:'High'});fireEvent.pointerUp(card(),{pointerId:1,clientX:30,clientY:10})
+  expect(update).not.toHaveBeenCalled()
+})
+
 it('still attaches a file dropped onto a board card',async()=>{
   const upload=vi.spyOn(api,'upload').mockResolvedValue({attachment:{id:'file-1',name:'notes.txt',kind:'file',mimeType:'text/plain',sizeBytes:5,relativePath:'files/notes.txt',uploadedAt:''}})
   show(); fireEvent.click(screen.getByRole('radio',{name:'Board'}))
@@ -156,6 +198,15 @@ it('shows the first picture of a record in the gallery',async()=>{
   expect(picture).toHaveBeenCalledExactlyOnceWith('pic',expect.any(AbortSignal))
   fireEvent.error(container.querySelector('img')!); expect(container.querySelector('img')).toBeNull()
   expect(screen.getAllByText('Picture not available')).toHaveLength(1)
+})
+
+it('finds a record whose title came from the Finder, where Korean letters are kept in parts, in the table and to link',()=>{
+  const title='한글.pdf'.normalize('NFD')
+  data.records.push(record('k',{title}))
+  show()
+  pick('Search records','한글'); expect(screen.getAllByRole('button',{name:title})).toHaveLength(1)
+  pick('Search records',''); fireEvent.click(button('Title p')); fireEvent.click(button('Link a record')); pick('Find a record to link','한글')
+  expect(button(title+' Task')).toBeTruthy()
 })
 
 it('links records from both sides, and does not lose what was typed',async()=>{
