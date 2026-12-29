@@ -99,14 +99,14 @@ describe("macOS keychain vault", () => {
     dir = mkdtempSync(join(tmpdir(), "solum-keychain-"));
     const workspace = join(dir, "workspace"), fake = fakeSecurity(), vault = new KeychainVault(workspace, "credentials-mcp", fake.run), folder = entryDir(workspace, "credentials-mcp");
     const long = JSON.stringify({ access: "synthetic-access-".repeat(900), refresh: "갱신".repeat(400) }), account = (name: string) => keychainAccount(workspace, "credentials-mcp", name);
-    const sealed = (name: string) => join(folder, `${account(name)}.sealed`);
+    const sealed = (name: string) => join(folder, readdirSync(folder).find((file) => file.startsWith(account(name)) && file.endsWith(".sealed")) ?? "none");
     // Around the longest that fits into a line of `security -i`, and far beyond it.
     for (const value of [...Array.from({ length: 200 }, (_, more) => "x".repeat(1800 + more)), long]) {
       vault.set("tokens", value);
       expect(vault.get("tokens")).toBe(value);
     }
     expect(fake.calls.every(({ input = "" }) => Buffer.byteLength(input) < 4096)).toBe(true);
-    expect(readdirSync(folder).sort()).toEqual([`${account("tokens")}.json`, `${account("tokens")}.sealed`]);
+    expect(readdirSync(folder).sort()).toEqual([expect.stringMatching(new RegExp(`^${account("tokens")}\\.[0-9a-f]{16}\\.sealed$`)), `${account("tokens")}.json`]);
     expect(statSync(sealed("tokens")).mode & 0o777).toBe(0o600);
     expect([readFileSync(sealed("tokens")), JSON.stringify([...fake.items])].some((text) => text.includes("synthetic-access"))).toBe(false);
     // A changed file, and the one of another item, are refused and not taken for something else.
