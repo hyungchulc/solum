@@ -134,7 +134,8 @@ is on; otherwise it refuses with a sign-in error before any call to Gmail.
 
 Slice 2 of [docs/research/connector-catalog.md](research/connector-catalog.md), pure core only: provider tokens stay in
 Solum, and a cloud agent asks for a connector through declared operations instead of receiving a token. The daemon
-routes and MCP tools on the agent inbox port, the consent cards and the outbound receipt (#501) are not in this slice.
+routes and the tools on the agent inbox port are in slice 2b below; the consent cards and the outbound receipt (#501)
+are later.
 
 - **Grants (`connectionGrants.ts`)** — `ConnectionGrants` keeps one row per agent, connector and service in the
   `connection_grants` table of One DB: the capabilities, the approved provider scopes, the expiry, whether it is
@@ -175,6 +176,45 @@ routes and MCP tools on the agent inbox port, the consent cards and the outbound
   back. There is no field for a mail body, token or secret, and the builder never copies any other input field into the
   record (`used`, `denied`, `granted` and `revoked` map to the existing #188 events).
 
+### Daemon routes and agent tools (slice 2b)
+
+Slice 2b of [docs/research/connector-catalog.md](research/connector-catalog.md), the daemon end of the broker: the
+user's own routes on the app port, and the three tools a cloud agent calls on the agent inbox port. No screen and no
+i18n string yet. The broker is built on first use for each workspace database: `openGoogleConnection(db)` +
+`GmailReadOnlyAdapter` over `GmailReader`, with `ConnectionGrants` and `ConnectionAudit` on the same One DB.
+
+- **The user's routes** (`packages/daemon/src/connectionGrants.ts`, the app's own port):
+  - `GET /api/connection-grants` — every grant in whatever state it is, newest first: agent, connector and service names,
+    the account, capabilities, approved scopes (and in words), enabled / revoked / expired / active / status, expiry.
+    No token is ever in a grant.
+  - `POST /api/connection-grants` — the user's explicit yes: `agentId`, `connectorId`, `serviceId`, `capabilities`,
+    optional `scopes` (a listed scope of that service; missing means the least-privilege scopes the capabilities need),
+    `agentName`, and a lifetime as `expiresAt` or `ttlMs` (default 24 hours, at most 7 days). Unbuilt capabilities
+    (Gmail `write` / `send`), non-shareable connectors (Location), unknown ones and bad lifetimes are 400 and change
+    nothing. A new yes replaces the earlier grant of that agent and service.
+  - `POST /api/connection-grants/:id/disable` | `enable` | `revoke` and `POST /api/connection-grants/revoke-all` —
+    switch off (the next call is refused at once), switch back on (a revoked, expired or other-workspace grant is 409:
+    it needs a new explicit yes), revoke for good, revoke every grant at once. An unknown id is 404.
+  - Every change is audited as a `user_direct` `settings_change` with a target built only from the registry's own words
+    (for example `let the agent Pickle read Gmail until 2026-12-31T03:00:00.000Z`, `switch off the connection permission
+    of agent Pickle for Gmail`). The grant's own `granted` / `revoked` rows go to the #188 log as in slice 2. No body,
+    token, secret or mail is written to either.
+- **The agent's tools on the inbox port** (`InboxServer`, bearer token of the agent inbox; the agent id always comes
+  from the token, never from an argument): plain HTTP `GET /v1/connections`, `POST /v1/connections/request`,
+  `POST /v1/connections/call`, and the same as MCP tools `connections_list`, `connections_request`, `connections_call`
+  (read-only hint only on the list).
+  - `connections_list` — only that agent's own grants (masked account, capabilities, scopes, expiry, state) and the
+    connected services it may ask for. Never another agent's grant, never a full address, never a token.
+  - `connections_request` — the broker's `needs_approval` / `already_granted` / `needs_connection` / denied decision;
+    it creates nothing, and only the user's `POST /api/connection-grants` writes a grant.
+  - `connections_call` — the grant and the connection state are read fresh before the adapter runs and again after it;
+    a refusal carries the broker's denial code. Fields the adapter refuses (an unknown field, `maxResults` out of
+    range) are JSON-RPC invalid params (`-32602`); a provider refusal (Gmail 429, outage, sign-in lost) answers
+    `{ allowed: false, decision: "error", denial: "provider_error", reason }` — the grant stood, the call did not.
+    Results keep the provenance `mail`.
+  - `openGoogleConnection(db, options)` in core (`connectors/google.ts`) builds the workspace's `GoogleConnection`
+    with its client and tokens in `Credentials` under `credentials-connectors`.
+
 ## Tests
 
 `packages/core/src/connectors/` has a fake Google server (`google.testServer.ts`: OAuth token, revoke, userinfo and
@@ -185,7 +225,10 @@ grant creation and least-privilege scopes, refusals for unbuilt capabilities and
 isolation, enable/disable/revoke/revoke-all, no stored token or body, restore clearing, sync/export classification)
 and `broker.test.ts` (14 tests: `connections_list` / `connections_request` / `connections_call` fail-closed decisions,
 prompt-injection and `gmail.send` refusal, Gmail reads through the broker with provenance `mail`, masked accounts,
-revocation during a call, and audit content safety).
+revocation during a call, and audit content safety). Slice 2b adds `packages/daemon/src/connectionGrants.test.ts`
+(10 tests: the REST routes for granting, switching off and on, revoking and revoke-all, 400 on unbuilt and invalid
+grants, the `user_direct` audit targets and no token or mail in the log, and the three agent tools over HTTP and MCP:
+list, ask, call through Gmail, grant checked on every call, agent isolation, invalid params and a provider refusal).
 
 **Not verified:** no real Google account, client or Gmail API was used for this slice. Everything was tested against
 the fake server only; the real-account check on the owner's machine is still to be done and recorded.
@@ -195,8 +238,8 @@ the fake server only; the real-account check on the owner's machine is still to 
 - The Connections screen: a Google card with a row per service and its state, the client form and the connect
   button; EN/KO/JA strings.
 - The daemon: routes for the sign-in and the state, renewal in the background (a daily read that keeps `connected`).
-- Slice 2's daemon and UI: `connections_list` / `connections_request` / `connections_call` over the agent inbox port
-  (HTTP and MCP), consent cards in Connections and Security, the outbound receipt of #501, and EN/KO/JA strings. The
-  pure core of the broker (grants, decisions, Gmail read-only adapter and audit) is in this build.
+- Slice 2's UI: consent cards in Connections and Security, the grant list screen and its EN/KO/JA strings, the
+  outbound receipt of #501. Slice 2b has the daemon routes and the `connections_list` / `connections_request` /
+  `connections_call` tools over the agent inbox port (HTTP and MCP).
 - Slice 3, the rest of the Google Workspace read surface (Drive with the picker, Docs, Sheets, Slides, Contacts) and
   any write or send.

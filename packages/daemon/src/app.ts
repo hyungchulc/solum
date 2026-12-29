@@ -48,6 +48,7 @@ import { answerAsk, clearAsk, listAsks } from "./agentChanges.js";
 import { listPermissions, notePermissions, permissionLog, takeBack } from "./permissions.js";
 import { listPages, readPage, requireInstance, savePage } from "./memoryPages.js";
 import { declineForestRead, disableForestRead, enableForestRead, forestGrantStatus, grantForestRead, reopenForestRead, revokeAllForestReads, revokeForestRead } from "./forestGrants.js";
+import { connectionGrantsStatus, connectionToolsOf, disableConnectionGrant, enableConnectionGrant, grantConnection, revokeAllConnectionGrants, revokeConnectionGrant } from "./connectionGrants.js";
 import { timelineLines, timelineWindow } from "./timeline.js";
 import {
   asObject, InputError, MEMORY_LAYERS, optBoolean, optCount, optDate, optEnum, optString, optStrings,
@@ -288,7 +289,7 @@ export async function createSolumContext(
       extensions, skills, added: new AddedEntries(extensions, skills),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
       appPlugins: new AppPlugins(db),
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), modelDownloads: new ModelDownloads(db), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings }), calendars: new Calendars(db, () => exclusionRules(db)), sync: new FolderSync(db, { rules: () => exclusionRules(db) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), modelDownloads: new ModelDownloads(db), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings }), calendars: new Calendars(db, () => exclusionRules(db)), sync: new FolderSync(db, { rules: () => exclusionRules(db) }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, devices, deviceServer: new DeviceServer(devices, () => ctx.port), inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled, connectionToolsOf(db)), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     ctx.closing = new AbortController();
@@ -2342,6 +2343,13 @@ const ROUTES: Route[] = [
   route("POST", "/api/forest-grants/:agentId/revoke", revokeForestRead),
   route("POST", "/api/forest-grants/:agentId/decline", declineForestRead),
   route("POST", "/api/forest-grants/:agentId/reopen", reopenForestRead),
+  // Connection broker grants (#521): the user's explicit yes for an agent to use a connected service, switch and revoke.
+  route("GET", "/api/connection-grants", connectionGrantsStatus),
+  route("POST", "/api/connection-grants", grantConnection),
+  route("POST", "/api/connection-grants/revoke-all", revokeAllConnectionGrants),
+  route("POST", "/api/connection-grants/:id/disable", disableConnectionGrant),
+  route("POST", "/api/connection-grants/:id/enable", enableConnectionGrant),
+  route("POST", "/api/connection-grants/:id/revoke", revokeConnectionGrant),
 ];
 
 /**

@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { waitForCallback, type Callback } from "../adapters/mcpCallback.js";
 import { isHere, reach, type Reached } from "../adapters/mcpReach.js";
 import type { OneDb } from "../db/oneDb.js";
-import type { Credentials } from "../security/credentials.js";
+import { Credentials } from "../security/credentials.js";
 import { getSettings } from "../settings/settings.js";
 import { ConnectorStore } from "./connectorStore.js";
 import {
@@ -501,3 +501,11 @@ export class GoogleConnection {
 
 /** The folder of the connector credentials: the client and the tokens of every connector are there, nowhere else. */
 export const CONNECTOR_CREDENTIALS_FOLDER = "credentials-connectors";
+
+/**
+ * The Google connection of one workspace: the client and the tokens in `Credentials` under
+ * `credentials-connectors` (the keychain where there is one), and the connector state in the workspace database.
+ */
+export function openGoogleConnection(db: OneDb, options: GoogleOptions = {}): GoogleConnection {
+  return new GoogleConnection(db, new Credentials(db.workspaceDir, CONNECTOR_CREDENTIALS_FOLDER), options);
+}
