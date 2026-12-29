@@ -3,6 +3,7 @@ export type { HomeConversationState, HomeDraft, HomeActive } from '../../../pack
 import type { QuotaStatus } from '../../../packages/core/src/models/quotaStatus'
 import type { LocalSearchSnapshot } from '../../../packages/core/src/db/localSearchSnapshot'
 export type { LocalSearchSnapshot } from '../../../packages/core/src/db/localSearchSnapshot'
+import type { MeetingCompletionStatus } from "../../../packages/core/src/meetings/meetingCompletion"
 import { initializeI18n, translate } from './i18n'
 import { isNativeTimelineWindow } from './nativeTimelineWindow'
 import { packagedDaemonUnavailable, usesManagedDaemon, managedRequest, managedMediaAddress, managedDaemonGeneration, requireManagedGeneration, type ManagedMethod } from './daemonConnection'
@@ -450,6 +451,9 @@ export const api = {
   /** Nothing of it is kept. The model has to be named, so nobody else gets it. */
   translateCaptions: (ask:CaptionContext&{lines:string[];to:string;modelId:string;onDevice:boolean},signal?:AbortSignal) => request<TranslatedCaptions>('captions/translate','POST',ask,signal),
   answerTurn: (ask:CaptionContext&{lines:string[];modelId:string;onDevice:boolean;records?:boolean;web?:boolean;tools?:boolean;toolsGrant?:string},signal?:AbortSignal) => request<TurnReply|Waiting>('captions/answer','POST',ask,signal),
+  autoSummary: (record:string,signal?:AbortSignal)=>request<{completion:MeetingCompletionStatus|null}>('records/'+id(record)+'/auto-summary','GET',undefined,signal),
+  cancelAutoSummary: (record:string)=>post<{completion:MeetingCompletionStatus|null}>('records/'+id(record)+'/auto-summary/cancel'),
+  claimMeetingNotice: (record:string)=>post<{claimed:boolean}>('records/'+id(record)+'/auto-summary/notice'),
   summarize: (key:string,ask:{seen:{title:string;body:string};modelId:string;onDevice:boolean},signal?:AbortSignal) => request<{summary:MeetingSummary}>('records/'+id(key)+'/summary','POST',ask,signal),
   audio: (attachment:string,signal?:AbortSignal) => fileAddress(attachment,signal),
   /** The recording that is being made, here or in another window. */

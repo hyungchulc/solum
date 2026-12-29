@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { closeSync, existsSync, fstatSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { enrollMeetingCompletion } from "./meetingCompletion.js";
 import type { OneDb } from "../db/oneDb.js";
 import { told } from "../texts.js";
 import type { OneDbRecord } from "../types.js";
@@ -176,7 +177,7 @@ export class Recordings {
 
   /** Ends it, for who holds the lease. Null when nothing was recorded, and then there is no record either. */
   stop(lease: string, now = new Date()): OneDbRecord | null {
-    return this.db.transaction(() => { this.mine(lease); return this.finish(now); });
+    return this.db.transaction(() => { this.mine(lease); return this.finish(now,true); });
   }
 
   /** Ends the recording of this record without its lease, because a user asked for it in another window, or the window is gone. */
@@ -192,7 +193,7 @@ export class Recordings {
    * Can be done again when it was interrupted anywhere. A record of which something was recorded always stays. When its sound is not
    * there, or not all of it, it says how much is missing.
    */
-  private finish(now?: Date): OneDbRecord | null {
+  private finish(now?: Date,ownedStop=false): OneDbRecord | null {
     const row = this.row()!, { live, kept, relativePath } = this.files(row);
     const endAt = (now ?? new Date(row.heardAt)).toISOString();
     if (existsSync(live) && row.bytes) {
@@ -223,6 +224,7 @@ export class Recordings {
       const missingMs = Math.round((row.bytes - found) / AUDIO.bytesPerSecond * 1000);
       record = this.db.updateRecord(row.recordId, { endAt, ...(missingMs > 0 && { properties: { ...before.properties, missingRecordingMs: missingMs } }) });
     }
+    if(ownedStop&&record&&found===row.bytes&&found>0) enrollMeetingCompletion(this.db,record,row.attachmentId,endAt);
     rmSync(live, { force: true });
     return record;
   }

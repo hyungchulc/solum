@@ -251,3 +251,18 @@ it('keeps polling when marking a notice seen overlaps a look that was already on
   await act(async()=>{ await vi.advanceTimersByTimeAsync(60_000) })
   expect(get).toHaveBeenCalledTimes(4)
 })
+
+it('announces a completed local meeting only after winning its durable claim, even across an app restart',async()=>{
+  const meeting:Notice={id:'meeting-summary:fixture',kind:'meeting_summary',recordId:'fixture',title:'Synthetic meeting',at,seen:false}
+  vi.spyOn(api,'notices').mockResolvedValue({notices:[meeting],unchecked:[]})
+  const claim=vi.spyOn(api,'claimMeetingNotice').mockResolvedValueOnce({claimed:true}).mockResolvedValue({claimed:false})
+  vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[{...meeting,seen:true}],unchecked:[]})
+  const first=render(<NoticeCenter fresh={1} popups memory="memory-forest" go={go}/>);await settle();await settle()
+  expect(screen.getByRole('status').textContent).toContain('Meeting summary saved on this computer')
+  expect(claim).toHaveBeenCalledExactlyOnceWith('fixture')
+  first.unmount()
+  render(<NoticeCenter fresh={1} popups memory="memory-forest" go={go}/>);await settle();await settle()
+  expect(screen.getByRole('status').textContent).toBe('')
+  fireEvent.click(button('Notices, 1 new'));fireEvent.click(button('Open Meetings'));await settle()
+  expect(go).toHaveBeenCalledExactlyOnceWith('Meetings','fixture')
+})

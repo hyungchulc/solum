@@ -92,6 +92,7 @@ export const EXPORTED: Record<string, Kept> = {
   chat_queue: { file: "chat-queue", plain: "id conversation_id message model chosen state reason created_at", json: "files reach", flags: "web", not: "consent claim" },
   // The other columns are for the window that records, and one of them lets it go on.
   recordings: { file: "recording-now", plain: "record_id bytes started_at", not: "lane lease attachment_id heard_at" },
+  meeting_completion: {file:"meeting-completion",plain:"record_id state created_at finished_at",not:"attachment_id workspace_key generation record_revision file_identity claim claim_at claim_expires_at source_digest notice_claimed_at"},
   harness_versions: { file: "rules", plain: "id scope text saved_at" },
   project_profiles: { file: "project-profiles", plain: "id name extends_id created_at updated_at", json: "overrides" },
   project_profile_folders: { file: "project-profile-folders", plain: "folder profile_id created_at" },
@@ -157,7 +158,7 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
  */
 export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "search_docs", "search_index", "search_pending", "memory_vectors", "deleted_files", "channel_messages", "channel_sent", "notices_seen",
-  "scheduler_cursors", "scheduler_seen_memory", "scheduler_open_runs", "native_capture_policy", "permission_grants", "permission_audit",
+  "meeting_completion_policy", "scheduler_cursors", "scheduler_seen_memory", "scheduler_open_runs", "native_capture_policy", "permission_grants", "permission_audit",
   // Where Solum has written extension entries in files of other programs: paths of this computer and what it wrote, which the export never carries.
   "extension_places",
   // What each program last reported about its limits; it comes again with the next answer.
