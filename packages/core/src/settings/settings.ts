@@ -47,6 +47,8 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     autoDifficulty: false, tierModels: {}, reserves: {}, quotaTurns: false,
     monthlyBudgetUsd: 0, autoFallbackOnRateLimit: true, tokenLimits: {}, dailyTokenLimits: {}, tokenCapDay: 0, tokenCapMonth: 0,
     limitWarnings: true, limitWarningPct: 80,
+    // "Tell me about new models" in Settings → Models (#527). On, a check only compares free provider metadata and asks before any switch.
+    newModelNotices: true,
     // Empty until the user agrees to a model whose terms say that it may learn from what is sent to it.
     learnsConsent: {},
     // Nothing goes to another model or out at another time before the user says so.

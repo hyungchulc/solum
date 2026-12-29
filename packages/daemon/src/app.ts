@@ -41,6 +41,7 @@ import { InboxServer } from "./inboxServer.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
 import { ModelDownloads } from "./modelDownloads.js";
 import { askForDownload, forgetDownload, goOnWithDownload, localModels, removeModel, stopDownload } from "./modelRoutes.js";
+import { clearSuggestion, dismissSuggestion, ignoreSuggestion, modelSuggestions, muteModelProvider, snoozeSuggestion, unmuteModelProvider } from "./modelUpdateRoutes.js";
 import { DataExport, exportPlan, startExport } from "./dataExport.js";
 import { bringChats, bringNotes, previewChatImport, previewNotes, requireWorkspace, takeNotes } from "./noteTransfer.js";
 import { answerAsk, clearAsk, listAsks } from "./agentChanges.js";
@@ -2187,6 +2188,13 @@ const ROUTES: Route[] = [
   route("POST", "/api/local-models/downloads/:id/stop", startsPrograms(stopDownload)),
   route("DELETE", "/api/local-models/downloads/:id", startsPrograms(forgetDownload)),
   route("POST", "/api/local-models/remove", startsPrograms(removeModel)),
+  route("GET", "/api/models/suggestions", modelSuggestions),
+  route("POST", "/api/models/suggestions/ignore", ignoreSuggestion),
+  route("POST", "/api/models/suggestions/dismiss", dismissSuggestion),
+  route("POST", "/api/models/suggestions/snooze", snoozeSuggestion),
+  route("POST", "/api/models/suggestions/clear", clearSuggestion),
+  route("POST", "/api/models/providers/:id/mute", muteModelProvider),
+  route("DELETE", "/api/models/providers/:id/mute", unmuteModelProvider),
   route("GET", "/api/models/:id/sign-in", startsPrograms(modelSignIn)),
   route("GET", "/api/onboarding", onboardingConnections),
   route("GET", "/api/onboarding/sign-in", startsPrograms(onboardingSignIn)),
