@@ -142,3 +142,22 @@ or a forged completion receipt. Native signed TCC attribution and physical
 start/stop/route switching must be verified on an authorized disposable Mac.
 The existing WebView manual recorder is still separate; WebView-level media
 permissions must not silently bypass the explicit user interaction.
+
+### Packaged WKWebView microphone permission
+
+On macOS, Solum's packaged Tauri shell sets an explicit new-permission callback:
+only the focused main window at the bundled `tauri://localhost` top-level origin
+can request a microphone prompt; camera, display capture (if delivered to the
+callback), and other permission kinds are denied. The existing Record and Listen
+controls remain explicit user actions. No permission is granted by this callback.
+
+This is defense in depth, not a new user-consent authority. Tauri 2.13.1 / Wry
+0.58.2 do not expose the requesting frame, actual security origin, or user gesture
+in this callback; already persisted WebKit decisions may skip it. The shipped
+CSP has `frame-src 'none'` and no remote script sources, and an unexpected
+current top-level URL is denied. Wry's macOS media delegate handles microphone
+and camera, not a guaranteed independent display-capture callback. Apple's TCC
+still applies. Signed-app checks of the explicit Record/Listen→prompt→deny/allow
+flow and a separately gated native audio owner remain required; the callback
+and these source tests do not prove actual hardware capture or revocation.
+Development behavior is unchanged.

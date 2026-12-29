@@ -5,6 +5,8 @@ mod managed_daemon;
 #[cfg(target_os = "macos")]
 mod managed_transport;
 #[cfg(target_os = "macos")]
+mod media_permissions;
+#[cfg(target_os = "macos")]
 mod native_capture_identity;
 #[cfg(target_os = "macos")]
 mod native_capture_transport;
@@ -118,6 +120,12 @@ pub fn run() {
     #[cfg(target_os = "macos")]
     let builder = builder
         .register_asynchronous_uri_scheme_protocol("solum-media", managed_daemon::media_protocol);
+    #[cfg(target_os = "macos")]
+    let builder = if tauri::is_dev() {
+        builder
+    } else {
+        builder.on_permission_request(media_permissions::on_request)
+    };
     #[cfg(desktop)]
     let builder = builder
         .manage(native_shortcuts::NativeShortcuts::default())
