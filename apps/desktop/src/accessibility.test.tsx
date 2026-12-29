@@ -29,7 +29,7 @@ const fixture = (): Bootstrap => ({
     { id: 'ollama/small', name: 'Small (Ollama)', kind: 'local', command: 'ollama', available: true, note: '' },
     { id: 'auto', name: 'Auto', kind: 'builtin', available: true, note: 'Picks for each message' },
   ],
-  savedViews: [], captures: { total: 0, listed: 0 }, records: [{ ...record }], dashboards: [], evaluatedDashboards: [], activeMemorySystem: 'memory-forest',
+  savedViews: [], profiles: [], captures: { total: 0, listed: 0 }, records: [{ ...record }], dashboards: [], evaluatedDashboards: [], activeMemorySystem: 'memory-forest',
   memoryStatuses: [
     { kind: 'memory-forest', rootDir: '/memory/forest', fileCount: 12, pendingProposals: 0, currentRevision: 'revision-1' },
     { kind: 'llm-wiki', rootDir: '/memory/wiki', fileCount: 3, pendingProposals: 0, currentRevision: 'revision-2' },
@@ -64,6 +64,7 @@ beforeEach(() => {
       tasks: [{ number: 1, id: 't1', text: 'Find a florist', createdAt: '2026-12-01T00:00:00Z', state: 'waiting', claims: 0, notes: [], noteCount: 0, late: [] }] }],
   })
   vi.spyOn(api, 'mcpServers').mockResolvedValue({ servers: [], grants: { chat: 'c', meeting: 'm' } })
+  vi.spyOn(api, 'profiles').mockResolvedValue({ profiles: [] })
   vi.spyOn(api, 'memoryPages').mockImplementation(async instance => ({ instance, readOnly: false, listed: true, pages: [], dailyNotes: [], dailyFolder: '05-daily' }))
   vi.spyOn(api, 'repriseImport').mockResolvedValue(null)
   vi.spyOn(api, 'timeline').mockResolvedValue({ frames: [], older: false, newer: false })
@@ -108,7 +109,7 @@ describe('automated accessibility check', () => {
     await screen.findByRole('heading', { name: 'Home' })
     fireEvent.keyDown(window, { key: ',', metaKey: true })
     const dialog = await screen.findByRole('dialog', { name: 'Settings' })
-    for (const name of ['General', 'Appearance', 'Models', 'Memory', 'Connections', 'Scheduler', 'Privacy & Security', 'Usage', 'Advanced']) {
+    for (const name of ['General', 'Appearance', 'Models', 'Profiles', 'Memory', 'Connections', 'Scheduler', 'Privacy & Security', 'Usage', 'Advanced']) {
       fireEvent.click(screen.getByRole('tab', { name }))
       await settle()
       await expectNoViolations(`Settings > ${name}`, dialog)

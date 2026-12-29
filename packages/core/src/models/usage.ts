@@ -182,8 +182,9 @@ export interface BudgetStatus {
 }
 
 /** The budget runs from the user's reset day to the next one. A month that is too short resets on its last day. */
-export function budgetStatus(db: OneDb, now = new Date()): BudgetStatus {
-  const { models, usage } = getSettings(db);
+/** `models` when other limits count than those in the settings, such as in a project profile. */
+export function budgetStatus(db: OneDb, now = new Date(), models = getSettings(db).models): BudgetStatus {
+  const { usage } = getSettings(db);
   const reset = (month: number) => {
     const lastDay = new Date(now.getFullYear(), month + 1, 0).getDate();
     return new Date(now.getFullYear(), month, Math.min(usage.resetDayOfMonth, lastDay));

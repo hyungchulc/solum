@@ -10,15 +10,18 @@ const shown = (input:Record<string,unknown>) => JSON.stringify(input,null,2)
  * The tools that a model could use here. `grant` stands for exactly these: solumd takes no other one, so what the user allows holds
  * only until they are changed, here or in another window. They are looked up when `shown` becomes true, and with `look`.
  */
-export function useMyTools(use:'chat'|'meeting',shown:boolean) {
-  const api = useApi(), [mine,setMine] = useState<{grant:string; names:string[]}>(), newest = useRef(0)
+export function useMyTools(use:'chat'|'meeting',shown:boolean,/** Its digest tells when it was changed. */ profile?:{id:string; digest?:string}) {
+  const api = useApi(), [mine,setMine] = useState<{grant:string; names:string[]}>(), newest = useRef(0), id = profile?.id, digest = profile?.digest
   const look = useCallback(() => {
     const now = ++newest.current, set = (value:typeof mine) => { if (now===newest.current) setMine(value) }
-    api.mcpServers().then(({servers,grants})=>{
+    (id===undefined?api.mcpServers():api.mcpServers(id)).then(({servers,grants})=>{
       const names = servers.flatMap(({name,enabled,tools})=>enabled?tools.filter(({mode,readOnly})=>mode!=='off'&&(readOnly||use==='chat')).map(tool=>`${name}: ${tool.name}`):[])
       set(names.length?{grant:grants[use],names}:undefined)
     },()=>set(undefined))
-  },[api,use])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[api,use,id,digest])
+  // What another profile may use is never on the screen for this one, not even until the answer is there.
+  useEffect(()=>setMine(undefined),[id,digest])
   useEffect(()=>{ if (shown) look() },[look,shown])
   useEffect(()=>()=>{ newest.current++ },[api])
   return {grant:mine?.grant,names:mine?.names??[],look}

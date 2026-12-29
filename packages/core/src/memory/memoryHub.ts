@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readdir } from "node:fs/promises";
-import { join, resolve } from "node:path";
-import type { MemoryAdapter, MemoryLayer, MemorySystemKind } from "../types.js";
+import { mkdir, readdir, realpath } from "node:fs/promises";
+import { join, relative, resolve, sep } from "node:path";
+import type { MemoryInUse } from "../profiles/profileInUse.js";
+import type { MemoryAdapter, MemoryLayer, MemorySearchHit, MemorySystemKind } from "../types.js";
 import { AgentForestAdapter, isAgentForest, superseded, type AgentForestOptions } from "./agentForest.js";
 import { folders, MemoryForestAdapter, type MemoryAudit } from "./memoryForest.js";
 import { LlmWikiAdapter } from "./llmWiki.js";
@@ -40,6 +41,9 @@ function whileAway(adapter: MemoryAdapter, dir: string): MemoryAdapter {
     },
   });
 }
+
+/** How many pages are looked through for those in one folder. */
+const FOLDER_HITS = 100;
 
 export const isPluginKind = (kind: MemorySystemKind) => kind.startsWith("custom:");
 const pluginId = (kind: MemorySystemKind) => kind.slice("custom:".length);
@@ -152,8 +156,8 @@ export class MemoryHub {
   unavailableDir(kind: MemorySystemKind = this.activeKind) { return this.away.get(kind); }
 
   /** For work that would make no sense on the folder in the workspace. */
-  requireReachable() {
-    const dir = this.unavailableDir();
+  requireReachable(kind: MemorySystemKind = this.activeKind) {
+    const dir = this.unavailableDir(kind);
     if (dir) throw unreachable(dir);
   }
 
@@ -252,11 +256,36 @@ export class MemoryHub {
 
   status() { return this.active.status(); }
   /** Searches the way the user chose. */
-  search(query: string, options: { limit?: number; layer?: MemoryLayer } = {}) {
-    const { limit, ...retrieval } = this.retrieval?.(this.activeKind) ?? {};
-    return this.active.search(query, {
-      ...options, limit: options.limit ?? limit, ...("mode" in retrieval && { retrieval: retrieval as RetrievalOptions }),
+  search(query: string, options: { limit?: number; layer?: MemoryLayer } = {}) { return this.searchIn(this.activeKind, query, options); }
+
+  private searchIn(kind: MemorySystemKind, query: string, options: { limit?: number; layer?: MemoryLayer }, mode?: RetrievalOptions["mode"]) {
+    const { limit, ...retrieval } = this.retrieval?.(kind) ?? {};
+    return this.getAdapter(kind).search(query, {
+      ...options, limit: options.limit ?? limit, ...("mode" in retrieval && { retrieval: { ...retrieval, ...(mode && { mode }) } as RetrievalOptions }),
     });
+  }
+
+  /**
+   * Searches what a project profile lets its chats read, without switching to it. A memory that the profile names has to be there
+   * itself: nothing else, such as the folder that stands in for one that is away, may take its place. The same goes for a folder.
+   */
+  async searchUnder({ kind, folder, mode }: MemoryInUse, query: string, limit: number): Promise<MemorySearchHit[]> {
+    const chosen = kind ?? this.activeKind;
+    if (!this.kinds.includes(chosen)) throw told(Error, "The memory {memory} of this profile is not connected here.", { memory: chosen.replace("custom:", "") });
+    if (kind || folder) this.requireReachable(chosen);
+    if (!folder) return this.searchIn(chosen, query, { limit }, mode);
+    const within = await this.folderIn(chosen, folder), hits = await this.searchIn(chosen, query, { limit: FOLDER_HITS }, mode);
+    return hits.filter(({ path }) => !within || path.startsWith(`${within}/`)).slice(0, limit);
+  }
+
+  /** Where a folder is in a memory, as the start of the paths of its pages. Throws when it is not a part of it. */
+  async folderIn(kind: MemorySystemKind, folder: string): Promise<string> {
+    const { rootDir } = this.getAdapter(kind);
+    // By what the folders really are, so that a link leads nowhere else.
+    const [root, inside] = await Promise.all([realpath(rootDir), realpath(folder)]).catch(() => []);
+    const within = root && inside && relative(root, inside).split(sep).join("/");
+    if (within === undefined || /^\.\.(\/|$)|^[A-Za-z]:|^\//.test(within)) throw told(Error, "The folder of this profile is not a part of its memory: {folder}", { folder });
+    return within;
   }
   read(...args: Parameters<MemoryAdapter["read"]>) { return this.active.read(...args); }
   timeline(...args: Parameters<MemoryAdapter["timeline"]>) { return this.active.timeline(...args); }

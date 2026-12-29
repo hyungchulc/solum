@@ -1,7 +1,8 @@
 import {
-  Conversations, getSettings, hasExcludedWords, isDashboardRequest, LOCAL_MODEL, ModelError, modelsHere, nobodyGot, placeOf, reachOf, reasonOf, told,
+  Conversations, getSettings, hasExcludedWords, isDashboardRequest, LOCAL_MODEL, ModelError, modelsHere, nobodyGot, placeOf, profileInUse, reachOf, reasonOf, told,
   type AnswerQueued, type Reach, type SolumText,
 } from "@solum/core";
+import { requireOpen } from "./profiles.js";
 import type { ChatParts, ChatQuestion, SolumContext } from "./app.js";
 import { refuse } from "./refuse.js";
 
@@ -13,14 +14,14 @@ const unreached = (error: unknown): error is ModelError => error instanceof Mode
 const choice = ({ db }: SolumContext) => getSettings(db).models.whenOffline;
 
 /** Who a message is written for, if it may wait. Asked before it is first tried, because the user can change the settings meanwhile. */
-export async function writtenFor(ctx: SolumContext, { onDevice, chosen, message }: ChatQuestion, consent: string): Promise<WrittenFor | undefined> {
-  return onDevice || chosen === LOCAL_MODEL || !consent ? undefined : { reach: await reachOf(ctx.db, chosen, message), consent };
+export async function writtenFor(ctx: SolumContext, { onDevice, chosen, message, profile }: ChatQuestion, consent: string): Promise<WrittenFor | undefined> {
+  return onDevice || chosen === LOCAL_MODEL || !consent ? undefined : { reach: await reachOf(ctx.db, chosen, message, new Date(), profile), consent };
 }
 /** `consent` is what the user had said about waiting when the message came in. Switched off and on again since, it is not for this one. */
 export interface WrittenFor { reach: Reach; consent: string }
 
-function queue({ db, chatQueue }: SolumContext, { message, modelId, chosen, web, conversationId, files }: ChatQuestion, written: WrittenFor, tried: boolean) {
-  const added = chatQueue.add({ ...written, message, modelId, chosen, web: !!web, conversationId, files: files.map(({ id, name }) => ({ id, name })) }, { tried });
+function queue({ db, chatQueue }: SolumContext, { message, modelId, chosen, web, conversationId, files, profile }: ChatQuestion, written: WrittenFor, tried: boolean) {
+  const added = chatQueue.add({ ...written, message, modelId, chosen, web: !!web, conversationId, files: files.map(({ id, name }) => ({ id, name })), ...(profile && { profile: { id: profile.id, name: profile.name, digest: profile.digest } }) }, { tried });
   if (!added && conversationId !== undefined && !new Conversations(db).get(conversationId)) throw refuse(409, "This chat was deleted while Solum was answering.");
   return added;
 }
@@ -63,7 +64,7 @@ export async function unreachedChat(parts: ChatParts, question: ChatQuestion, wr
  */
 export async function answerHere({ ctx, answer }: ChatParts, question: ChatQuestion, withoutTools: boolean, error: unknown, signal: AbortSignal) {
   if (!unreached(error) || question.onDevice || signal.aborted || choice(ctx) !== "local") throw error;
-  const reason = reasonOf(error), models = await modelsHere(ctx.db), reasons: SolumText[] = [];
+  const reason = reasonOf(error), models = await modelsHere(ctx.db, question.profile), reasons: SolumText[] = [];
   if (!models.length) throw told(ModelError, "{reason} There is no model on this computer that could answer instead.", { reason });
   // The user can switch it off meanwhile.
   const check = () => { if (choice(ctx) !== "local") throw error; };
@@ -80,12 +81,16 @@ export async function answerHere({ ctx, answer }: ChatParts, question: ChatQuest
 }
 
 /** Sends one that has waited, as an ordinary message of its chat as it is now. */
-export async function sendQueued({ ctx, answer, finish, files: read }: ChatParts, { conversationId, message, modelId, chosen, web, files }: Parameters<AnswerQueued>[0], { signal, check, take }: Parameters<AnswerQueued>[1]) {
+export async function sendQueued({ ctx, answer, finish, files: read }: ChatParts, { conversationId, message, modelId, chosen, web, files, profile: under }: Parameters<AnswerQueued>[0], { signal, check, take }: Parameters<AnswerQueued>[1]) {
   await ctx.followSettings();
   const attached = await read(files.map(({ id }) => id)).catch(() => { throw told(ModelError, "A file of this message cannot be read any more, so Solum did not send it."); });
+  // The queue has looked at it just now, and it is looked at again right before each request.
+  const profile = under && profileInUse(ctx.db, under.id);
+  if (profile?.digest !== under?.digest) throw told(ModelError, "The profile of this message was changed or deleted since you wrote it, so Solum does not send it by itself.");
+  await requireOpen(ctx, profile, modelId);
   const question: ChatQuestion = {
-    message, modelId, chosen, onDevice: false, conversationId, ...(web && { web: chosen }), because: WAITED,
-    history: new Conversations(ctx.db).history(conversationId, false), ...attached,
+    message, modelId, chosen, onDevice: false, conversationId, profile, ...(web && { web: chosen }), because: WAITED,
+    history: new Conversations(ctx.db).history(conversationId, false, profile?.id), ...attached,
   };
   return finish(question, await answer({ ...question, modelId: chosen }, signal!, check), take);
 }

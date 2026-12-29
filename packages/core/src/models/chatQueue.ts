@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { networkInterfaces } from "node:os";
 import { hasExcludedWords } from "../captions/withheld.js";
-import { Conversations, type Conversation, type ConversationTurn } from "../db/conversations.js";
+import { profileInUse, settingsUnder, type ProfileInUse } from "../profiles/profileInUse.js";
+import { Conversations, type ChatProfile, type Conversation, type ConversationTurn } from "../db/conversations.js";
 import type { OneDb } from "../db/oneDb.js";
 import { GENERATION_KEY, keyOf, workspaceKey } from "../db/workspaceKey.js";
 import { lockJob } from "../scheduler/jobLock.js";
@@ -20,6 +21,8 @@ export interface QueuedMessage {
   chosen: string;
   modelId?: string;
   web: boolean;
+  /** The project profile that it was written under. It goes out only under exactly this one. */
+  profile?: ChatProfile;
   files: ConversationTurn["files"];
   /** Only one that waits is sent by Solum. */
   state: "waiting" | "sending" | "held";
@@ -27,7 +30,7 @@ export interface QueuedMessage {
   reason?: string | SolumText;
   createdAt: string;
 }
-export type NewQueued = Pick<QueuedMessage, "message" | "chosen" | "modelId" | "web" | "files"> & {
+export type NewQueued = Pick<QueuedMessage, "message" | "chosen" | "modelId" | "web" | "files" | "profile"> & {
   conversationId?: string;
   /** Both from before it was first tried: `consent()` as it was then, and who the message was written for. */
   consent: string;
@@ -47,7 +50,8 @@ const stopped = (key: SolumText["key"], params?: SolumText["params"]) => told(Mo
 const OTHERS = "Your models or their limits have changed since you wrote this, and it could go to others or cost more now. Solum does not send it by itself.";
 const HELD = {
   consent: "The setting for messages without a connection has changed since, or a backup was restored. Solum does not send this by itself.",
-  chat: "This chat went on with another model or only on this computer, so Solum does not send this by itself.",
+  chat: "This chat went on with another model, under another profile or only on this computer, so Solum does not send this by itself.",
+  profile: "The profile of this message was changed or deleted since you wrote it, so Solum does not send it by itself.",
   earlier: "An earlier message of this chat was not sent, so Solum did not send this one either.",
   midway: "This was stopped while it was on its way, so it may have arrived. Solum does not send it again by itself.",
   unsure: "{reason} It may have arrived, so Solum does not send it again by itself.",
@@ -116,15 +120,15 @@ export class ChatQueue {
   }
 
   /** `tried` says that the service was just out of reach. Null when the user does not want messages to wait now, or when the chat is gone. */
-  add({ conversationId, message, chosen, modelId, web, files, consent, reach }: NewQueued, { tried = false } = {}): { queued: QueuedMessage; conversation: Conversation } | null {
+  add({ conversationId, message, chosen, modelId, web, files, profile, consent, reach }: NewQueued, { tried = false } = {}): { queued: QueuedMessage; conversation: Conversation } | null {
     const conversations = new Conversations(this.db);
     if (tried) this.notBefore = Math.max(this.notBefore, this.now() + FIRST_WAIT_MS);
     return this.db.transaction(() => {
       if (!consent || consent !== this.consent()) return null;
-      const chat = conversations.touch(conversationId, message, modelId, false);
+      const chat = conversations.touch(conversationId, message, modelId, false, profile);
       if (chat === null) return null;
-      const { lastInsertRowid } = this.db.sqlite.prepare(`INSERT INTO chat_queue (conversation_id, message, model, chosen, web, files, consent, reach, state, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?)`).run(chat, message, modelId ?? null, chosen, Number(web), JSON.stringify(files), consent, JSON.stringify(reach), new Date(this.now()).toISOString());
+      const { lastInsertRowid } = this.db.sqlite.prepare(`INSERT INTO chat_queue (conversation_id, message, model, chosen, web, files, consent, reach, state, created_at, profile)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'waiting', ?, ?)`).run(chat, message, modelId ?? null, chosen, Number(web), JSON.stringify(files), consent, JSON.stringify(reach), new Date(this.now()).toISOString(), profile ? JSON.stringify(profile) : null);
       return { queued: toQueued(this.db.sqlite.prepare("SELECT * FROM chat_queue WHERE id = ?").get(lastInsertRowid)!), conversation: conversations.get(chat)! };
     });
   }
@@ -144,9 +148,9 @@ export class ChatQueue {
     return taken;
   }
 
-  /** The chat stays on this computer from now on, or went on with this other model. */
-  chatChanged(conversationId: string, to?: { modelId?: string }): void {
-    const other = "conversation_id = ? AND (? OR model IS NOT ?)", which = [conversationId, Number(!to), to?.modelId ?? null];
+  /** The chat stays on this computer from now on, or went on with this other model or under this other profile. */
+  chatChanged(conversationId: string, to?: { modelId?: string; profile?: string }): void {
+    const other = "conversation_id = ? AND (? OR model IS NOT ? OR json_extract(profile, '$.id') IS NOT ?)", which = [conversationId, Number(!to), to?.modelId ?? null, to?.profile ?? null];
     this.db.sqlite.prepare(`UPDATE chat_queue SET state = 'held', reason = ? WHERE state = 'waiting' AND ${other}`).run(JSON.stringify({ key: HELD.chat }), ...which);
     // Another model for what comes next takes nothing back that is out already. Staying here does.
     const { current } = this;
@@ -210,10 +214,11 @@ export class ChatQueue {
       if (consent !== this.consent()) throw stopped(HELD.consent);
       // No row means that the user took it back, or deleted the chat.
       if (sqlite.prepare(`SELECT c.on_device FROM chat_queue JOIN conversations c ON c.id = conversation_id WHERE chat_queue.id = ? AND state = 'sending' AND claim = ?`).get(id, claim)?.on_device !== 0) throw stopped(HELD.chat);
-      if (chosenNow(this.db, queued.modelId) !== queued.chosen) throw stopped("Another model would get this now than the one that you wrote it for, so Solum does not send it by itself.");
-      this.checkBudget(queued.chosen);
+      const profile = this.profileOf(queued);
+      if (chosenNow(this.db, queued.modelId, profile) !== queued.chosen) throw stopped("Another model would get this now than the one that you wrote it for, so Solum does not send it by itself.");
+      this.checkBudget(queued.chosen, profile);
       if (hasExcludedWords(this.db, texts)) throw stopped("This goes out with words that you exclude, so Solum does not send it by itself.");
-      if (!to || !reach.to.some((other) => sameDestination(to, other)) || !staysWithin({ to: reach.to, ...bounds(this.db, reach.to, queued.chosen) }, reach)) throw stopped(OTHERS);
+      if (!to || !reach.to.some((other) => sameDestination(to, other)) || !staysWithin({ to: reach.to, ...bounds(this.db, reach.to, queued.chosen, profile) }, reach)) throw stopped(OTHERS);
     };
     const check: QueueCheck = (texts, to) => { allowed(texts, to); current.out = true; };
     const hold = (reason: string | SolumText) => this.db.transaction(() => {
@@ -224,7 +229,7 @@ export class ChatQueue {
     const wait = () => sqlite.prepare(`UPDATE chat_queue SET state = 'waiting', claim = NULL WHERE ${mine}`).run(id, claim);
     try {
       allowed([queued.message]);
-      if (!staysWithin(await reachOf(this.db, queued.chosen, queued.message, new Date(this.now())), reach)) throw stopped(OTHERS);
+      if (!staysWithin(await reachOf(this.db, queued.chosen, queued.message, new Date(this.now()), this.profileOf(queued)), reach)) throw stopped(OTHERS);
       stop.signal.throwIfAborted();
       await this.answer(queued, { signal: AbortSignal.any([signal, stop.signal]), check, take: () => sqlite.prepare(`DELETE FROM chat_queue WHERE ${mine}`).run(id, claim).changes === 1 });
       return true;
@@ -245,10 +250,17 @@ export class ChatQueue {
     }
   }
 
+  /** As it was when the message was written. Any other one, also with the same name, gets nothing. */
+  private profileOf({ profile }: Pick<QueuedMessage, "profile">): ProfileInUse | undefined {
+    const now = profile && profileInUse(this.db, profile.id);
+    if (now?.digest !== profile?.digest) throw stopped(HELD.profile);
+    return now;
+  }
+
   /** The user is not there to see what it costs. Auto looks at this itself, and may ask a model on this computer then. */
-  private checkBudget(chosen: string) {
+  private checkBudget(chosen: string, profile?: ProfileInUse) {
     if (chosen === AUTO_MODEL) return;
-    const { limitUsd, usedUp, models } = budgetStatus(this.db, new Date(this.now())), limit = models.find(({ model }) => model === chosen);
+    const { limitUsd, usedUp, models } = budgetStatus(this.db, new Date(this.now()), settingsUnder(this.db, profile).models), limit = models.find(({ model }) => model === chosen);
     if (usedUp) throw stopped("This month's budget of ${limit} is used up.", { limit: limitUsd });
     if (limit?.usedUp) throw stopped("Your limit for Auto of {limit} tokens a month for it is reached.", { limit: limit.limitTokens.toLocaleString("en-US") });
   }
@@ -256,6 +268,7 @@ export class ChatQueue {
 
 const toQueued = (row: Row): QueuedMessage => ({
   id: row.id as number, message: row.message as string, chosen: row.chosen as string, ...(row.model !== null && { modelId: row.model as string }), web: row.web === 1,
+  ...(row.profile !== null && { profile: JSON.parse(row.profile as string) as ChatProfile }),
   files: JSON.parse(row.files as string) as QueuedMessage["files"], state: row.state as QueuedMessage["state"],
   ...(row.reason !== null && { reason: JSON.parse(row.reason as string) as string | SolumText }), createdAt: row.created_at as string,
 });

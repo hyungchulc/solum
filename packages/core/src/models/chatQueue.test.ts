@@ -44,7 +44,7 @@ const reach = (model = "claude"): Reach => {
 const reasons = (queue: ChatQueue, id: string) => queue.of(id).map(({ message, state, reason }) => [message, state, ...(reason ? [typeof reason === "string" ? reason : reason.key] : [])]);
 const CHANGED = "The setting for messages without a connection has changed since, or a backup was restored. Solum does not send this by itself.";
 const MIDWAY = "This was stopped while it was on its way, so it may have arrived. Solum does not send it again by itself.";
-const CHAT = "This chat went on with another model or only on this computer, so Solum does not send this by itself.";
+const CHAT = "This chat went on with another model, under another profile or only on this computer, so Solum does not send this by itself.";
 
 it("sends each once, in the order of its chat, when the service can be reached, and tries less and less often until then", async () => {
   const queue = open(), { conversation: { id } } = put(queue, "One");
@@ -224,6 +224,8 @@ it("holds what the user would not send like that any more, with all that comes a
 it("holds what waits when its chat stays here or goes on with another model", async () => {
   const queue = open(), { conversation: { id } } = put(queue, "Hello");
   queue.chatChanged(id, { modelId: "claude" }); expect(reasons(queue, id)).toEqual([["Hello", "waiting"]]);
+  const other = put(queue, "Elsewhere").conversation.id;
+  queue.chatChanged(other, { modelId: "claude", profile: "work" }); expect(reasons(queue, other)).toEqual([["Elsewhere", "held", CHAT]]);
   queue.chatChanged(id, { modelId: "ollama/small" }); expect(reasons(queue, id)).toEqual([["Hello", "held", CHAT]]);
   const second = put(queue, "Private").conversation.id;
   during = () => queue.chatChanged(second);

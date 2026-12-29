@@ -33,6 +33,7 @@ These screenshots are from the current build on `main` (7e4890d, 2026-12-29), ta
 - **Without a connection.** What is on this computer goes on working: models in Ollama, memory, records, notes and search. When a chat message cannot reach the service of its model, Solum says so. In **Settings → Models → When there is no connection**, you can have a model on this computer answer instead, which the answer then says, or let the message wait. One that waits is shown in its chat with **Cancel** and is sent once, in its order, when the service can be reached. Only a message that certainly did not arrive waits: one to Claude, or to an Ollama on another computer. Codex and web lookups leave no proof of that, so Solum says that such a message may have arrived. It is not sent when you have changed the setting, the models that Auto may ask or the budget by then, have kept the chat on this computer, or have restored a backup. Solum asks no other host whether there is a connection. See [docs/decisions.md](docs/decisions.md#without-a-connection).
 - **Live dashboards.** Ask in chat for a dashboard, and Solum builds widgets from live One DB queries.
 - **Rules.** Standing instructions for every model, for one model, or for a kind of message, with version history and a preview of what a model gets. Each answer can show which rules it used.
+- **Project profiles.** A named set of models, tools, memory, privacy and rules for the chats of one project, chosen below the message or by its folder. It only narrows what Settings and Connections allow, each chat keeps its own, and a yes for one profile is none for another. Profiles can be based on each other, exported without addresses and secrets, and imported after a look at all they set. Skills are not part of it yet ([#187](https://github.com/hyungchulc/solum/issues/187)). See [docs/profiles.md](docs/profiles.md).
 - **Usage.** Tokens, reported cost and daily totals per model, budget and monthly per-model limits, and the log of routing decisions. Claude's 5-hour and weekly limits show how much is used, when they reset and how old the value is, with a hint when one resets soon with room left. Codex reports only when a limit that was hit resets. A notice warns once for each window (80% unless you change it, or off), and an answer that came from another model because of a limit says which limit, when it resets and who answered. Solum never buys or turns on paid extra use. The usage charts also open as a table.
 - **What leaves your computer.** A list, under Usage, of every request to a model, every call of your tools and every task that an agent took: when, where to, what was in it by name, and how much. It can be filtered, exported and deleted. The exact words are kept only if you switch that on.
 
@@ -298,6 +299,7 @@ pnpm test
 - [Internationalization and translation](docs/i18n.md)
 - [Engineering Blueprint](docs/blueprint.md)
 - [Architecture & Owner Decisions](docs/decisions.md)
+- [Project Profiles](docs/profiles.md)
 - [Memory Plugins](docs/memory-plugins.md)
 - [Messaging Channels](docs/channels.md)
 - [Inbox for Agents in the Cloud](docs/integrations/agent-inbox.md)

@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowDown, ArrowUp, BarChart3, CalendarClock, CircleHelp, Cpu, Palette, Plug, ShieldCheck, SlidersHorizontal, Trees, Wrench, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { ArrowDown, ArrowUp, BarChart3, CalendarClock, CircleHelp, Cpu, FolderCog, Palette, Plug, ShieldCheck, SlidersHorizontal, Trees, Wrench, X } from 'lucide-react'
 import { type Bootstrap, type SettingsPatch, type SettingsSection, type SignInCheck, type SolumSettings, type TaskCategory } from '../api'
 import { useApi } from '../workspace'
 import { SETTING_RANGES, SETTINGS_SECTIONS, STAGED_SETTINGS, mergeSettings } from '../../../../packages/core/src/settings/settings'
@@ -14,12 +14,15 @@ import { isNativeQuickCapture, type NativeCaptureStatus } from '../nativeQuickCa
 import { StoragePanel } from './StoragePanel'
 import { DoctorPanel } from './DoctorPanel'
 import { isNativeNoticeAvailable, nativeNotices } from '../nativeNotices'
+import { ProfilesPanel } from './ProfilesPanel'
+import { Group, Row, ValueInput } from './settingsParts'
 import { SegmentedControl, StatusPill, errorMessage, memoryNames } from './ui'
 
 export const settingsTabs = [
   { id: 'general', title: 'General', description: 'Make Solum feel at home.', icon: SlidersHorizontal },
   { id: 'appearance', title: 'Appearance', description: 'A workspace that feels right for you.', icon: Palette },
   { id: 'models', title: 'Models', description: 'Choose how your models work together.', icon: Cpu },
+  { id: 'profiles', title: 'Profiles', description: 'Give each project its own models, tools, memory and rules.', icon: FolderCog },
   { id: 'memory', title: 'Memory', description: 'Keep your knowledge organized.', icon: Trees },
   { id: 'connections', title: 'Connections', description: 'Manage the services around your workspace.', icon: Plug },
   { id: 'scheduler', title: 'Scheduler', description: 'Keep your routines running on time.', icon: CalendarClock },
@@ -27,32 +30,18 @@ export const settingsTabs = [
   { id: 'usage', title: 'Usage', description: 'Stay aware of your model usage.', icon: BarChart3 },
   { id: 'advanced', title: 'Advanced', description: 'Fine-tune your local workspace.', icon: Wrench },
 ] as const
+/** Profiles are no section of the settings: nothing of them is reset with those. */
+export type SettingsTab = SettingsSection | 'profiles'
 
-export function settingsTabFromUrl(search = window.location.search): SettingsSection | undefined {
+export function settingsTabFromUrl(search = window.location.search): SettingsTab | undefined {
   const value = new URLSearchParams(search).get('settings')
-  return SETTINGS_SECTIONS.includes(value as SettingsSection) ? value as SettingsSection : undefined
+  return value === 'profiles' || SETTINGS_SECTIONS.includes(value as SettingsSection) ? value as SettingsTab : undefined
 }
 export function syncSettingsPresentation(settings: SolumSettings) {
   initializeTheme().syncFromSettings(settings.appearance)
   initializeI18n().syncFromSettings(settings.general)
 }
 
-function Group({ title, children, hint }: { title: string; children: ReactNode; hint?: string }) {
-  return <section className="settings-group"><h3>{title}</h3><div className="settings-group-body">{children}</div>{hint && <p className="settings-hint">{hint}</p>}</section>
-}
-function Row({ label, children, hint, id }: { label: string; children: ReactNode; hint?: string; id?: string }) {
-  return <div className="settings-row"><div className="settings-label"><label htmlFor={id}>{label}</label>{hint && <p>{hint}</p>}</div><div className="settings-control">{children}</div></div>
-}
-function ValueInput({ value, label, id, onChange, min, max, disabled }: { value: string | number; label: string; id: string; onChange: (value: string | number) => Promise<boolean>; min?: number; max?: number; disabled?: boolean }) {
-  const [draft, setDraft] = useState(String(value))
-  useEffect(() => setDraft(String(value)), [value])
-  return <input id={id} aria-label={label} type={typeof value === 'number' ? 'number' : 'text'} value={draft} disabled={disabled} min={min} max={max} step={id.endsWith('monthlyBudgetUsd') ? '0.01' : 1}
-    onChange={event => setDraft(event.target.value)} onBlur={event => {
-      if (!event.currentTarget.checkValidity() || (typeof value === 'number' && !draft.trim())) { setDraft(String(value)); return }
-      const next = typeof value === 'number' ? Number(draft) : draft
-      if (next !== value) void onChange(next).then(saved => { if (!saved) setDraft(String(value)) })
-    }} onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur() }}/>
-}
 function PillList({ label, items, onChange }: { label: string; items: string[]; onChange: (items: string[]) => void }) {
   const { t } = useI18n()
   const [entry, setEntry] = useState('')
@@ -103,7 +92,7 @@ function NativeNoticeSetting() {
 type Option = { value: string; label: string }
 
 export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTimelineEnabled=false, nativeTimelinePreferenceFailed=false, onNativeTimelineEnabled, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, initialTab = 'general', close, onSettings, onData = async () => {}, openSent, help = () => {} }: {
-  data: Bootstrap; nativeTimelineStatus?:NativeCaptureStatus; nativeTimelineEnabled?:boolean; nativeTimelinePreferenceFailed?:boolean; onNativeTimelineEnabled?:(value:boolean)=>void; initialTab?: SettingsSection; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; close: () => void; onSettings: (settings: SolumSettings) => void
+  data: Bootstrap; nativeTimelineStatus?:NativeCaptureStatus; nativeTimelineEnabled?:boolean; nativeTimelinePreferenceFailed?:boolean; onNativeTimelineEnabled?:(value:boolean)=>void; initialTab?: SettingsTab; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; close: () => void; onSettings: (settings: SolumSettings) => void
   /** Shows the log of what was sent. */
   openSent?: () => void
   /** Records were removed. */
@@ -112,7 +101,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
 }) {
   const api = useApi()
   const { t, locale } = useI18n()
-  const [tab, setTab] = useState<SettingsSection>(initialTab)
+  const [tab, setTab] = useState<SettingsTab>(initialTab)
   const [settings, setSettings] = useState(data.settings)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -274,6 +263,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         <Group title={t('Per-task overrides')}>{overrides.map(([category,label]) => <Row key={category} id={`override-${category}`} label={t(label)}><select id={`override-${category}`} value={settings.models.taskOverrides[category]} onChange={event => change('models','taskOverrides',{...settings.models.taskOverrides,[category]:event.target.value})}>
           <option value="">{t('Use default')}</option>{providerOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></Row>)}</Group>
       </>
+      case 'profiles': return <ProfilesPanel data={data} settings={settings} changed={onData}/>
       case 'memory': return <>
         <Group title={t('Memory')}>
           {field('memory','activeSystem','Active memory system',[...new Set([...data.memoryStatuses.map(status=>status.kind),settings.memory.activeSystem])].map(kind=>({value:kind,label:memoryNames[kind]})))}
@@ -367,7 +357,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           <div><button className="btn" disabled={busy} onClick={() => setReset(undefined)}>{t('Cancel')}</button><button className="btn danger" disabled={busy} onClick={confirmReset}>{t('Reset')}</button></div>
         </section>}
       </div>
-      <footer className="settings-footer"><div role={error?'alert':'status'}>{error ? `${t('Settings could not be saved.')} ${error}` : t(busy?'Saving…':'Saved')}</div><button type="button" className="btn" disabled={busy} onClick={() => setReset(tab)}>{t('Reset current tab')}</button></footer>
+      <footer className="settings-footer"><div role={error?'alert':'status'}>{error ? `${t('Settings could not be saved.')} ${error}` : t(busy?'Saving…':'Saved')}</div>{tab !== 'profiles' && <button type="button" className="btn" disabled={busy} onClick={() => setReset(tab)}>{t('Reset current tab')}</button>}</footer>
     </div>
   </dialog>
 }

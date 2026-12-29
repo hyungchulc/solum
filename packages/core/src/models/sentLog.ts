@@ -34,7 +34,7 @@ export type SentUse = "chat" | "channel" | "web_search" | "tool_choice" | "tool"
 
 /** One thing that a request had in it. `names` are titles of pages and records, names of files, or addresses. */
 export interface SentPart {
-  kind: "message" | "earlier" | "files" | "memory" | "records" | "said" | "transcript" | "tool_list" | "tool_answers" | "web" | "input" | "task";
+  kind: "message" | "earlier" | "files" | "memory" | "records" | "said" | "transcript" | "tool_list" | "tool_answers" | "web" | "input" | "task" | /** Named by the profile. */ "profile_rules";
   count?: number;
   names?: string[];
 }
@@ -69,6 +69,8 @@ export interface NewSent extends Pick<SentEntry, "usedFor" | "name" | "place" | 
   task?: string;
   reason?: string;
   web?: boolean;
+  /** False when the project profile of the chat does not want the words kept. */
+  keepText?: boolean;
   /** What is sent, by its parts, such as the instructions and the prompt. */
   text: Record<string, unknown>;
 }
@@ -99,12 +101,12 @@ export class SentLog {
   }
 
   /** Called when nothing can stop the request any more. When this fails, it must not go out. */
-  begin({ usedFor, name, place, task, reason, parts, web = false, text }: NewSent): string {
+  begin({ usedFor, name, place, task, reason, parts, web = false, keepText = true, text }: NewSent): string {
     const id = randomUUID(), { keepSentText } = getSettings(this.db).privacy;
     const characters = Object.values(text).reduce<number>((sum, value) => sum + (typeof value === "string" ? value : JSON.stringify(value) ?? "").length, 0);
     this.db.sqlite.prepare("INSERT INTO sent_requests (id, at, used_for, name, place, task, reason, parts, characters, web, status, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'running', ?)")
       .run(id, this.now().toISOString(), usedFor, name, JSON.stringify(place), task ?? null, reason ?? null, JSON.stringify(parts.filter(({ count, names }) => count !== 0 && names?.length !== 0)),
-        characters, Number(web), keepSentText ? JSON.stringify(text) : null);
+        characters, Number(web), keepSentText && keepText ? JSON.stringify(text) : null);
     return id;
   }
 

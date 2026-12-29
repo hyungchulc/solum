@@ -31,7 +31,7 @@ it('translates what Solum Local says, but neither the notes it quotes nor anothe
     fireEvent.change(screen.getByRole('textbox',{name:'Solum에게 메시지 보내기'}),{target:{value:'?'}})
     await act(async()=>{ fireEvent.click(screen.getByRole('button',{name:'메시지 보내기'})) })
   }
-  render(<HomeView data={{models:[],conversations:[],evaluatedDashboards:[],records:[]} as unknown as Bootstrap} refresh={async()=>{}} visible picked="" defaultModel="solum-local" selectModel={()=>{}}/>)
+  render(<HomeView data={{models:[],conversations:[],evaluatedDashboards:[], profiles: [],records:[]} as unknown as Bootstrap} refresh={async()=>{}} visible picked="" defaultModel="solum-local" selectModel={()=>{}}/>)
   await answer('solum-local')
   expect(screen.getByText('작업 공간에서 찾은 내용')).toBeTruthy(); expect(screen.getByText('It is not available.')).toBeTruthy()
   expect(screen.getByText(/목록에서 대화에 쓸 수 있는 첫 모델입니다\./)).toBeTruthy()

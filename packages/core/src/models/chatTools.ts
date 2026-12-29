@@ -6,6 +6,7 @@ import type { McpSession } from "../adapters/mcpSession.js";
 import type { EarlierMessage } from "../db/conversations.js";
 import type { OneDb } from "../db/oneDb.js";
 import { told } from "../texts.js";
+import { mayUseTool, settingsUnder, type ProfileInUse } from "../profiles/profileInUse.js";
 import type { ChatWeb } from "./chatSources.js";
 import { LOCAL_MODEL, type AssistantReply } from "./modelRouter.js";
 import { ModelError, type CallOptions } from "./providers.js";
@@ -97,15 +98,16 @@ export class ToolRun {
     private readonly db: OneDb,
     private readonly servers: McpServers,
     /** `said` is for a meeting, in place of a message. */
-    private readonly question: { modelId: string; onDevice?: boolean } & ({ message: string; history?: EarlierMessage[]; said?: undefined } | { said: SaidForTools }),
+    private readonly question: { modelId: string; onDevice?: boolean; profile?: ProfileInUse } & ({ message: string; history?: EarlierMessage[]; said?: undefined } | { said: SaidForTools }),
     /** For the log of protected actions. Throws when it is not allowed. */
     private readonly authorize: (target: string) => void,
   ) {
     if (question.onDevice) throw told(ModelError, "A tool can send what it gets anywhere. Switch the tools off, or allow other models.");
     if (question.modelId === LOCAL_MODEL) throw told(ModelError, "Solum Local cannot use tools. Choose another model.");
     this.offered = servers.list().filter(({ enabled }) => enabled)
-      .flatMap((server, index) => server.tools.filter(({ mode, readOnly }) => mode !== "off" && (readOnly || !question.said)).map((tool) => ({ name: `s${index + 1}.${tool.name}`, server, tool })));
+      .flatMap((server, index) => server.tools.filter(({ mode, readOnly }) => mode !== "off" && (readOnly || !question.said)).filter(({ name }) => mayUseTool(question.profile, server.id, name)).map((tool) => ({ name: `s${index + 1}.${tool.name}`, server, tool })));
     if (this.offered.length) return;
+    if (question.profile) throw told(ModelError, "The profile \"{name}\" uses none of the tools that are switched on.", { name: question.profile.name });
     throw question.said ? told(ModelError, "No tool that changes nothing is switched on. Choose one under Connections.") : told(ModelError, "No tool is switched on. Choose some under Connections.");
   }
 
@@ -199,7 +201,7 @@ Say what was done and what was not, only as it stands here. "failed" means that 
         { kind: question.said ? "said" : "message" }, { kind: "earlier", count: earlier.length }, { kind: "tool_list", names: usable.map(({ server, tool }) => `${server.name}: ${tool.name}`) },
         { kind: "tool_answers", names: this.answered() },
       ],
-      modelId, task: "quick_lookup", textLength: system.length + prompt.length, bare: true,
+      modelId, profile: question.profile, task: "quick_lookup", textLength: system.length + prompt.length, bare: true,
       run: async (id, _, send) => {
         if (id === LOCAL_MODEL) throw told(ModelError, "Solum Local cannot use tools. Choose another model.");
         const { text, usage } = await send({ system, prompt, effort: "low" }, { ...options, ...(question.said && { check: () => question.said.check(along) }) });
@@ -235,6 +237,8 @@ Say what was done and what was not, only as it stands here. "failed" means that 
   private now({ server, tool }: Offered): { mode: McpToolMode; readOnly: boolean } | undefined {
     const now = this.servers.get(server.id), choice = now?.tools.find(({ name }) => name === tool.name);
     if (!now?.enabled || now.offs !== server.offs || !choice || choice.mode === "off" || choice.digest !== tool.digest) return undefined;
+    // Its tools were read when the user sent the message. A profile that is another one by now allows nothing.
+    if (this.question.profile && !this.question.profile.live()) return undefined;
     return { mode: choice.mode, readOnly: choice.readOnly };
   }
 
@@ -265,7 +269,7 @@ Say what was done and what was not, only as it stands here. "failed" means that 
     if (!allowed()) return false;
     // Nothing from here to the call may wait, but for a new token. After that it is asked once more.
     this.authorize(`${server.name}: ${tool.name}`);
-    const log = new SentLog(this.db), entry = log.begin({ usedFor: "tool", name: `${server.name}: ${tool.name}`, place: placeOfServer(server), parts: [{ kind: "input" }], text: { input } });
+    const log = new SentLog(this.db), entry = log.begin({ usedFor: "tool", name: `${server.name}: ${tool.name}`, place: placeOfServer(server), parts: [{ kind: "input" }], keepText: settingsUnder(this.db, this.question.profile).privacy.keepSentText, text: { input } });
     this.heard.add(server.id);
     let refusal: unknown, asks = false, left = false;
     const check = () => {

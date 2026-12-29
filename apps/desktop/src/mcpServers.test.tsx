@@ -128,7 +128,7 @@ it('offers a sign-in for more rights, and none while the server is off',async()=
   expect((card.getByRole('button',{name:'Sign out'}) as HTMLButtonElement).disabled).toBe(false)
 })
 
-const data = {workspaceDir:'/w',models:[{id:'claude',name:'Claude',kind:'cli',available:true,note:''}],evaluatedDashboards:[],savedViews:[],records:[]} as unknown as Bootstrap
+const data = {workspaceDir:'/w',models:[{id:'claude',name:'Claude',kind:'cli',available:true,note:''}],evaluatedDashboards:[],savedViews:[], profiles: [],records:[]} as unknown as Bootstrap
 const home = (extra:object={}) => <WorkspaceApi value={api as unknown as Api}><HomeView data={data} refresh={async()=>{}} visible picked="" defaultModel="claude" selectModel={()=>{}} {...extra}/></WorkspaceApi>
 const box = () => screen.getByRole('checkbox',{name:'Use my tools'}) as HTMLInputElement
 const write = async(text:string) => { fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:text}}); await click('Send message') }

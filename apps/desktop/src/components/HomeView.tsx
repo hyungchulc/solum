@@ -9,7 +9,8 @@ import { useApi } from '../workspace'
 import { insteadText } from '../limits'
 import { Disclosure, Mark, errorMessage, type ViewProps } from './ui'
 import { useUploads } from './uploads'
-import { ModelPicker, OnDeviceSwitch } from './ModelPicker'
+import { ModelPicker, OnDeviceSwitch, ProfilePicker } from './ModelPicker'
+import { DEFAULT_PROFILE, lastProfile, profileEffects, profileName } from '../profiles'
 import { DashboardPicker } from './Dashboard'
 import { chatOrigins } from './ChatImport'
 import { ConversationList } from './ConversationList'
@@ -28,12 +29,12 @@ const prompts = [
 ] as const satisfies readonly {icon:unknown;label:MessageKey;message:MessageKey}[]
 /** How often a chat with messages that wait is read again. */
 const LOOK_MS = 3000
-type Message = {text:string; model?:string; files?:string[]; context?:string[]; routing?:ConversationTurn['routing']; rules?:number[]; web?:ConversationTurn['web']; tools?:ConversationTurn['tools']; onDevice?:boolean}
+type Message = {text:string; model?:string; files?:string[]; context?:string[]; routing?:ConversationTurn['routing']; rules?:number[]; web?:ConversationTurn['web']; tools?:ConversationTurn['tools']; onDevice?:boolean; profile?:ConversationTurn['profile']; imported?:true}
 
 /** What the command palette asked for: the chat with this id, or a new one. */
 export type ChatIntent = {id?:string}
 
-export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,intent,onIntentDone,inspector,openInspector}:ViewProps & {
+export function HomeView({data,refresh,picked,defaultModel:workspaceModel,selectModel,visible,intent,onIntentDone,inspector,openInspector}:ViewProps & {
   intent?:ChatIntent; onIntentDone?:()=>void
   /** The model for this chat only. Empty follows the default of the workspace. */
   picked:string; defaultModel:string; selectModel:(id:string)=>void; visible:boolean
@@ -56,17 +57,21 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
     if(busy) return
     writeChatDraft(draftKey,draft)
   },[draftKey,draft,busy])
-  const [onDevice,setOnDevice]=useState(false)
-  // The model that may search the web in this chat. It ends with the chat, the model and the switch, and coming back is no new yes.
+  // The one that is chosen here counts, and it is always on the screen. An earlier chat brings its own along.
+  const [profileId,setProfileId]=useState(()=>lastProfile.get(draftKey))
+  const profile=profileId===DEFAULT_PROFILE?undefined:data.profiles.find(({id})=>id===profileId), noProfile=profileId!==DEFAULT_PROFILE&&!profile
+  const defaultModel=profile?.defaultModel??workspaceModel, terms=JSON.stringify([profileId,profile?.digest])
+  const [wantsHere,setOnDevice]=useState(false), onDevice=wantsHere||!!profile?.onDeviceOnly
+  // The model that may search the web in this chat. It ends with the chat, the profile, the model and the switch, and coming back is no new yes.
   const [webFor,setWebFor]=useState<string>()
-  const model=picked||defaultModel, canSearch=!onDevice&&WEB_MODELS.includes(model), web=canSearch&&webFor===model
+  const model=picked||defaultModel, canSearch=!onDevice&&profile?.webSearch!==false&&WEB_MODELS.includes(model), webTerms=model+terms, web=canSearch&&webFor===webTerms
   // The same for the tools of the user, which only exist when some are switched on.
-  const mine=useMyTools('chat',visible), hasTools=!!mine.names.length, toolTerms=JSON.stringify([model,mine.grant]), [toolsFor,setToolsFor]=useState<string>()
+  const mine=useMyTools('chat',visible&&!noProfile,profile), hasTools=!!mine.names.length, toolTerms=JSON.stringify([model,mine.grant,terms]), [toolsFor,setToolsFor]=useState<string>()
   const canUseTools=!onDevice&&hasTools&&model!=='solum-local', tools=canUseTools&&toolsFor===toolTerms
   // Other tools need another yes, also when these come back.
   useEffect(()=>setToolsFor(undefined),[mine.grant])
   const forbid=()=>{ setWebFor(undefined);setToolsFor(undefined) }
-  useEffect(forbid,[api,model,onDevice])
+  useEffect(forbid,[api,model,onDevice,terms])
   /** The call that waits, and what ends the waiting. */
   const [asking,setAsking]=useState<{call:ToolCall; decide:(approved?:boolean)=>void}>()
   const waitingCall=useRef(asking);waitingCall.current=asking
@@ -82,7 +87,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   /** The chat that is being opened. Only the newest wish counts, so an answer that comes late changes nothing. */
   const [opening,setOpening]=useState<string>()
   const wish=useRef(0)
-  const locked=busy||!!uploads.pending||!!opening
+  const locked=busy||!!uploads.pending||!!opening||noProfile
   /** Whether something is written, attached or still uploading, as of the last render. `open` waits, so its own values are old by then. */
   const waiting=useRef(false)
   waiting.current=!!(draft.trim()||files.length||uploads.pending)
@@ -97,13 +102,15 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
     const message=text.trim()
     if(!message||locked) return
     const previous=messages
-    setMessages([...messages,{text:message,files:files.map(f=>f.name),onDevice}])
+    const under=profile&&{id:profile.id,name:profile.name,digest:profile.digest}
+    setMessages([...messages,{text:message,files:files.map(f=>f.name),onDevice,profile:under}])
     setBusy(true)
     setError('')
     setDraft('')
     setFiles([])
     try {
-      let result=await api.chat(message,picked||undefined,files.map(f=>f.id),onDevice,conversation?.id,...(web||tools?[web?model:undefined,...(tools?[model,mine.grant]:[])]:[]))
+      const more:[web?:string,tools?:string,grant?:string,profile?:typeof profile]=profile?[web?model:undefined,tools?model:undefined,tools?mine.grant:undefined,profile]:tools?[web?model:undefined,model,mine.grant]:web?[model]:[]
+      let result=await api.chat(message,picked||undefined,files.map(f=>f.id),onDevice,conversation?.id,...more)
       while(result.waiting) {
         const call=result.waiting
         const approved=await new Promise<boolean|undefined>(decide=>setAsking({call,decide}))
@@ -120,7 +127,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
       }
       // An answer on this computer can keep back what still waits here.
       if(queue.length) void look(result.conversation.id)
-      setMessages(list=>[...list,{text:result.reply,model:result.modelUsed,context:result.contextSnippets,routing:result.routing,rules:result.rules,web:result.web,tools:result.tools}])
+      setMessages(list=>[...list,{text:result.reply,model:result.modelUsed,context:result.contextSnippets,routing:result.routing,rules:result.rules,web:result.web,tools:result.tools,profile:under}])
       if(result.evaluatedDashboard||result.generatedDashboard){
         setGenerated(result.evaluatedDashboard??undefined)
         setDashboardId(result.evaluatedDashboard?.dashboard.id??result.generatedDashboard?.id)
@@ -133,7 +140,14 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
       setFiles(files)
       setError(errorMessage(e))
       if(tools) mine.look()
+      // The profile can be another one by now. What was written is still there.
+      if(profile&&(e as {status?:number}).status===409) void refresh()
     } finally {setBusy(false)}
+  }
+  /** For this chat and the new ones after it. A model that was picked under another profile is no choice for this one. */
+  function selectProfile(id:string) {
+    setProfileId(id);lastProfile.set(draftKey,id);selectModel('');forbid();setError('')
+    if(data.profiles.find(one=>one.id===id)?.onDeviceOnly) keepHere()
   }
   /** What the user has typed or attached stays, here and in open. */
   function startNew() {
@@ -153,7 +167,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
     }
     if(wish.current!==mine) return
     setOpening(undefined)
-    setConversation(result.conversation);forbid()
+    setConversation(result.conversation);forbid();setProfileId(result.conversation.profile?.id??DEFAULT_PROFILE)
     show(result)
     // What waits in the field was written for this computer only, so opening a chat never loosens that.
     const keep=waiting.current
@@ -163,8 +177,8 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
     setQueue(result.queue??[])
     // One that was imported can lack the question or the answer.
     setMessages(result.turns.flatMap(turn=>[
-      ...(turn.imported&&!turn.message&&!turn.files.length?[]:[{text:turn.message,files:turn.files.map(f=>f.name),onDevice:turn.onDevice}]),
-      ...(turn.imported&&!turn.reply&&!turn.context.length?[]:[{text:turn.reply,model:turn.modelUsed,context:turn.context,routing:turn.routing,rules:turn.rules,web:turn.web,tools:turn.tools}])]))
+      ...(turn.imported&&!turn.message&&!turn.files.length?[]:[{text:turn.message,files:turn.files.map(f=>f.name),onDevice:turn.onDevice,profile:turn.profile,imported:turn.imported}]),
+      ...(turn.imported&&!turn.reply&&!turn.context.length?[]:[{text:turn.reply,model:turn.modelUsed,context:turn.context,routing:turn.routing,rules:turn.rules,web:turn.web,tools:turn.tools,profile:turn.profile}])]))
   }
   /** Reads the open chat again. Nothing comes of it when the user has gone on meanwhile. */
   async function look(id:string,still=()=>true) {
@@ -203,7 +217,10 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   /** Off wins: what waits in this chat does not leave this computer after that. */
   function stayHere(on:boolean) {
     setOnDevice(on)
-    if(!on||!queued) return
+    if(on) keepHere()
+  }
+  function keepHere() {
+    if(!queued) return
     const mine=wish.current
     void api.holdChat(queued).then(result=>{ if(wish.current===mine) setQueue(result.queue) },e=>setError(errorMessage(e)))
   }
@@ -223,6 +240,8 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   const nameOf=(id:string)=>id==='auto'?t('Auto'):modelName(id)
   const alone=model==='solum-local'
   const withheld=!onDevice&&messages.some(m=>m.onDevice)
+  const elsewhere=messages.some(m=>!m.model&&!m.imported&&(m.profile?.id??DEFAULT_PROFILE)!==profileId)
+  const nameNow=({id,name}:{id:string;name:string})=>data.profiles.find(now=>now.id===id)?.name??name
   return <div className="home-view" hidden={!visible}>
       <div className="home-actions">
         {conversation && <h2 className="truncate me-auto">{conversation.title}</h2>}
@@ -246,6 +265,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
             <Markdown text={text}/>
             {m.web && <AnswerSources sources={m.web.pages.map(page=>({...page,kind:'page'}))} searched={m.web.searched}/>}
             {!!m.tools?.length && <ToolsUsed steps={m.tools}/>}
+            {m.profile && <p className="routing-rationale"><span>{t('Project profile')}</span> {nameNow(m.profile)}{!data.profiles.some(({id,digest})=>id===m.profile?.id&&digest===m.profile.digest)&&' · '+t('changed or deleted since')}</p>}
             {m.routing && <p className="routing-rationale"><span>{t('Routing rationale')}</span> {said(m.routing.reason,PICK_TEXTS,locale)}</p>}
             {instead && <p className="routing-rationale">{instead}</p>}
             {!!m.rules?.length&&<RulesUsed ids={m.rules} models={data.models}/>}
@@ -285,19 +305,22 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
             onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{
               if(pressed(e,'send')&&!e.nativeEvent.isComposing) {e.preventDefault();void send(draft)}
             }}/>
-          <div className="flex gap-2 items-center">
+          <div className="flex flex-wrap gap-2 items-center">
             <input hidden multiple type="file" ref={fileInput} onChange={e=>{
               void uploads.add(Array.from(e.target.files??[]));e.target.value=''
             }}/>
             <button type="button" className="btn !px-2" disabled={busy||!!uploads.pending} title={t('Attach files or drop a folder')} aria-label={t('Attach files')} onClick={()=>fileInput.current?.click()}><Paperclip/></button>
-            <ModelPicker models={data.models} label={t('Chat model')} picked={picked} defaultModel={defaultModel} disabled={busy||!!opening} onChange={selectModel}/>
-            <OnDeviceSwitch checked={onDevice} disabled={busy||!!opening} onChange={stayHere}/>
-            <label className="flex items-center gap-2 text-xs" title={canSearch?undefined:t('Only Claude and Codex can search the web here.')}><input type="checkbox" checked={web} disabled={busy||!!opening||!canSearch} onChange={e=>setWebFor(e.target.checked?model:undefined)}/>{t('Look it up on the web')}</label>
-            <label className="flex items-center gap-2 text-xs" title={hasTools?undefined:t('Add an MCP server under Connections and switch a tool on first.')}><input type="checkbox" checked={tools} disabled={busy||!!opening||!canUseTools} onChange={e=>setToolsFor(e.target.checked?toolTerms:undefined)}/>{t('Use my tools')}</label>
+            <ProfilePicker profiles={data.profiles} picked={profileId} goneName={conversation?.profile?.id===profileId?conversation.profile.name:undefined} disabled={busy||!!opening} onChange={selectProfile}/>
+            <ModelPicker only={profile?.models} ofProfile={!!profile} models={data.models} label={t('Chat model')} picked={picked} defaultModel={defaultModel} disabled={busy||!!opening} onChange={selectModel}/>
+            <OnDeviceSwitch checked={onDevice} disabled={busy||!!opening||!!profile?.onDeviceOnly} onChange={stayHere}/>
+            <label className="flex items-center gap-2 text-xs" title={canSearch?undefined:t(profile?.webSearch===false?'No search of the web.':'Only Claude and Codex can search the web here.')}><input type="checkbox" checked={web} disabled={busy||!!opening||!canSearch} onChange={e=>setWebFor(e.target.checked?webTerms:undefined)}/>{t('Look it up on the web')}</label>
+            <label className="flex items-center gap-2 text-xs" title={hasTools?undefined:t(profile?'This profile uses none of the tools that are switched on.':'Add an MCP server under Connections and switch a tool on first.')}><input type="checkbox" checked={tools} disabled={busy||!!opening||!canUseTools} onChange={e=>setToolsFor(e.target.checked?toolTerms:undefined)}/>{t('Use my tools')}</label>
             <button className="send" disabled={locked||!draft.trim()} aria-label={t('Send message')}><ArrowUp/></button>
           </div>
         </form>
-        {!empty&&<p className="muted text-xs mt-2">{t(alone?'Solum Local looks only at your message, not at the chat before it.':withheld?'Earlier messages of this chat go along with yours, except the ones that you kept on this computer.':'Earlier messages of this chat go along with yours.')}</p>}
+        {noProfile&&<p role="alert">{t('This profile was deleted. Choose another one to go on. Nothing is sent until then.')}</p>}
+        {profile&&<p className="muted text-xs mt-2 break-words"><strong>{profileName(profile,t)}</strong> {profileEffects(profile,data.models,t).join(' ')||t('Goes by Settings in everything that you see here.')}</p>}
+        {!empty&&<p className="muted text-xs mt-2">{t(alone?'Solum Local looks only at your message, not at the chat before it.':withheld?'Earlier messages of this chat go along with yours, except the ones that you kept on this computer.':'Earlier messages of this chat go along with yours.')}{elsewhere&&!alone&&' '+t('What was written under another profile stays out.')}</p>}
         {web&&<p className="muted text-xs mt-2">{t('{model} searches the web with what you write in this chat. Your notes, files and earlier answers are not part of the search.',{model:modelName(model)})}</p>}
         {tools&&<p className="muted text-xs mt-2">{t('{model} chooses tools from what you write in this chat. Your notes, files and earlier answers are not part of it, but what a tool answers is.',{model:modelName(model)})} <span className="break-words">{mine.names.join(' · ')}</span></p>}
         {(error||uploads.error)&&<p role="alert">{error||uploads.error}</p>}

@@ -2,6 +2,7 @@ import type { OneDb } from "../db/oneDb.js";
 import { told } from "../texts.js";
 import { AUTO_MODEL, LOCAL_MODEL } from "./modelRouter.js";
 import { cannotSearch, canSearchWeb, ModelError, type CallOptions } from "./providers.js";
+import { mayBrowse, type ProfileInUse } from "../profiles/profileInUse.js";
 import { cite } from "./recordAnswers.js";
 import { runRouted } from "./routing.js";
 import type { SentPart } from "./sentLog.js";
@@ -31,14 +32,15 @@ When nothing has to be looked up, do not search, and reply {"answer": "", "pages
  */
 export async function searchWeb(
   db: OneDb,
-  { text, about, modelId, onDevice }: { /** All that it gets, as the user is told. */ text: string; /** What is in that, for the log. */ about: SentPart[]; modelId: string; onDevice?: boolean },
+  { text, about, modelId, onDevice, profile }: { /** All that it gets, as the user is told. */ text: string; /** What is in that, for the log. */ about: SentPart[]; modelId: string; onDevice?: boolean; profile?: ProfileInUse },
   options: CallOptions = {},
 ): Promise<WebFindings> {
   if (onDevice) throw told(ModelError, "A search of the web leaves this computer. Switch it off, or allow other models.");
   if (modelId === AUTO_MODEL || modelId === LOCAL_MODEL || !canSearchWeb(modelId)) throw cannotSearch();
+  if (!mayBrowse(profile)) throw told(ModelError, "The profile \"{name}\" does not search the web.", { name: profile!.name });
   let searched: string[] = [];
   const { reply } = await runRouted(db, {
-    usedFor: "web_search", about, modelId, task: "quick_lookup", textLength: RULES.length + text.length, bare: true,
+    usedFor: "web_search", about, modelId, profile, task: "quick_lookup", textLength: RULES.length + text.length, bare: true,
     run: async (id, _, send) => {
       const { text: said, usage, searched: words = [] } = await send({ system: RULES, prompt: text, effort: "low", web: true }, { timeoutMs: 90_000, ...options });
       searched = words;

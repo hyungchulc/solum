@@ -27,7 +27,7 @@ beforeEach(()=>{
   data={records:[
     record('a',{partOf:['p'],status:'done',properties:{cost:3}}),record('b',{partOf:['p'],dueAt:'2030-01-02',tags:['work'],properties:{cost:20}}),
     record('p',{type:'project',priority:'high'}),record('c',{attachments:[image]}),
-  ],savedViews:[],captures:{total:0,listed:0},evaluatedDashboards:[],settings:DEFAULT_SOLUM_SETTINGS} as unknown as Bootstrap
+  ],savedViews:[], profiles: [],captures:{total:0,listed:0},evaluatedDashboards:[],settings:DEFAULT_SOLUM_SETTINGS} as unknown as Bootstrap
 })
 afterEach(()=>{ cleanup(); vi.restoreAllMocks(); refresh.mockReset() })
 
@@ -85,7 +85,7 @@ it('shows everything again when the open view was deleted elsewhere',()=>{
   pick('Search records','title b'); fireEvent.click(button(/^Filters/)); fireEvent.click(button('Clear all filters')); pick('Search records','title b')
   data={...data,savedViews:[{...mine}]}; rerender(<View opened="v"/>)
   expect(titles()).toEqual(['Title b'])
-  data={...data,savedViews:[]}; rerender(<View opened="v"/>)
+  data={...data,savedViews:[], profiles: []}; rerender(<View opened="v"/>)
   expect(titles()).toHaveLength(4)
   expect([(screen.getByLabelText('Saved view') as HTMLSelectElement).value,(screen.getByLabelText('Search records') as HTMLInputElement).value]).toEqual(['',''])
   expect(screen.getByRole('radio',{name:'Board'}).getAttribute('aria-checked')).toBe('true')

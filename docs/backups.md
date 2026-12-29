@@ -88,6 +88,7 @@ Some things are changed on purpose:
 - **Chats go to no Memory Forest** until you set that up again under Memory.
 - **Extensions** are in the list again, and Solum shows which ones the CLIs do not have or have in another way. It writes nothing into a CLI until you ask for it.
 - **Jobs** are on only when they were on in this workspace too.
+- **Project profiles**, their folders and the profile of each chat come back as they were in the backup, also when you have deleted or narrowed one since. The app starts with the default profile again, so look at a profile before you choose it. The MCP servers that it names are off.
 - **The folder for backups**, how many scheduled ones stay in it, and their [encryption](#encrypted-backups) are what is set now.
 
 An app window that was open before the restore gets no answer for what it still shows (409) until it is refreshed.

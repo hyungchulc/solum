@@ -26,6 +26,18 @@ const turn = (message: string, extra: Partial<NewTurn> = {}): NewTurn =>
   ({ message, reply: `Re: ${message}`, modelUsed: "claude", onDevice: false, context: [], files: [], ...extra });
 
 describe("Conversations", () => {
+  it("keeps the profile of each message and of the chat, and sends along only what went under the same one", () => {
+    const work = { id: "w", name: "Work", digest: "1" };
+    const { id } = chats.add(undefined, turn("One", { profile: work }))!;
+    chats.add(id, turn("Two")); chats.add(id, turn("Three", { profile: { ...work, name: "Office", digest: "2" } }));
+    chats.bring(id, { from: "claude", id: "x", title: "", createdAt: "", updatedAt: "2026-01-01", here: 0, turns: [{ message: "Elsewhere", reply: "", modelUsed: "", context: [], createdAt: "", files: [] }] });
+    expect(chats.turns(id).map(({ profile }) => profile?.name)).toEqual(["Work", undefined, "Office", undefined]);
+    expect([chats.get(id)!.profile?.name, chats.countUnder("w")]).toEqual(["Office", 1]);
+    const said = (profile?: string) => chats.history(id, false, profile).filter(({ from }) => from === "user").map(({ text }) => text);
+    expect([said("w"), said(), said("x")]).toEqual([["One", "Three", "Elsewhere"], ["Two", "Elsewhere"], ["Elsewhere"]]);
+    chats.add(id, turn("Four")); expect([chats.get(id)!.profile, chats.countUnder("w")]).toEqual([undefined, 0]);
+  });
+
   it("keeps turns, the last choice of model, and a title", () => {
     const first = chats.add(undefined, turn("Plan the launch\nwith details", { modelId: "claude", context: ["note"], routing: { task: "chat", reason: "First", skipped: [] } }))!;
     expect(first).toMatchObject({ title: "Plan the launch", modelId: "claude", onDevice: false, pinned: false });

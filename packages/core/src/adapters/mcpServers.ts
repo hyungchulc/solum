@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { OneDb } from "../db/oneDb.js";
+import { mayUseTool, type ProfileInUse } from "../profiles/profileInUse.js";
 import { Credentials } from "../security/credentials.js";
 import { textOf, told } from "../texts.js";
 import { canSignIn, McpAccounts, McpSignInNeeded, type McpSignIn, type McpSignInState } from "./mcpAccounts.js";
@@ -127,11 +128,12 @@ export class McpServers {
   /**
    * Stand for the tools that are on now. The user lets a model use exactly these: after one was switched on or off, or says something
    * else, it is another grant, also when everything looks the same again. In a meeting only the ones count that change nothing.
+   * With a project profile only its tools count, and what was allowed for one profile is never a yes for another one.
    */
-  grants(): McpGrants {
-    const of = (meeting: boolean) => createHash("sha256").update(JSON.stringify(this.list().filter(({ enabled }) => enabled)
-      .map(({ id, offs, tools }) => [id, offs, tools.filter(({ mode, readOnly }) => mode !== "off" && (readOnly || !meeting)).map(({ name, digest, mode }) => [name, digest, mode])] as const)
-      .filter(([, , tools]) => tools.length))).digest("hex");
+  grants(profile?: ProfileInUse): McpGrants {
+    const of = (meeting: boolean) => createHash("sha256").update(JSON.stringify([...(profile ? [[profile.id]] : []), ...this.list().filter(({ enabled }) => enabled)
+      .map(({ id, offs, tools }) => [id, offs, tools.filter(({ name, mode, readOnly }) => mode !== "off" && (readOnly || !meeting) && mayUseTool(profile, id, name)).map(({ name, digest, mode }) => [name, digest, mode])] as const)
+      .filter(([, , tools]) => tools.length)])).digest("hex");
     return { chat: of(false), meeting: of(true) };
   }
 

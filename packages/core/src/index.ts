@@ -24,6 +24,8 @@ export * from "./meetings/soundStorage.js";
 export * from "./meetings/summary.js";
 export * from "./meetings/transcript.js";
 export * from "./profiles/projectProfiles.js";
+export * from "./profiles/profileInUse.js";
+export * from "./profiles/profileFile.js";
 export * from "./reminders/reminders.js";
 export * from "./timeline/captureWindow.js";
 export * from "./updates/updateCheck.js";

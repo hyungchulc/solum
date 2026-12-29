@@ -1,4 +1,5 @@
 import type { OneDb } from "../db/oneDb.js";
+import { settingsUnder, staysHere, type ProfileInUse } from "../profiles/profileInUse.js";
 import { getSettings } from "../settings/settings.js";
 import type { ModelProviderInfo, TaskCategory } from "../types.js";
 import { Harness } from "./harness.js";
@@ -18,6 +19,8 @@ export interface ChatRequest extends Omit<AssistantRequest, "system" | "effort">
   because?: string;
   /** What stands behind `contextSnippets` and `findings`, by name. */
   about?: SentPart[];
+  /** The project profile of the chat. */
+  profile?: ProfileInUse;
 }
 
 /** What a message asks for. Whether it must stay on this computer is the caller's choice, never a guess. */
@@ -51,31 +54,49 @@ export const resolveModels = (names: string[], models: ModelProviderInfo[]) => [
   return local.length ? local : [name];
 }))];
 
-/** Of the models in Ollama that run on this computer, the ones that the user has named first. Not Solum Local, which only quotes notes. */
-export async function modelsHere(db: OneDb): Promise<string[]> {
-  const models = await detectAvailableModels(), { models: { taskOverrides, providerPriority }, memory: { embeddingModel } } = getSettings(db);
-  const here = models.filter(({ kind, available, model }) => kind === "local" && available && ![embeddingModel, `${embeddingModel}:latest`].includes(model ?? "")).map(({ id }) => id);
-  return [...new Set([...resolveModels([taskOverrides.local_private, ...providerPriority], models).filter((id) => here.includes(id)), ...here])];
+/** Of the models in Ollama that run on this computer, the ones that the user has named first. Not Solum Local, which only quotes notes, and none that the profile leaves out. */
+export async function modelsHere(db: OneDb, profile?: ProfileInUse): Promise<string[]> {
+  const models = await detectAvailableModels(), { models: { taskOverrides, providerPriority }, memory: { embeddingModel } } = settingsUnder(db, profile), only = profile?.values.allowedProviders, own = only && resolveModels(only, models);
+  const here = models.filter(({ kind, available, model }) => kind === "local" && available && ![embeddingModel, `${embeddingModel}:latest`].includes(model ?? "")).map(({ id }) => id).filter((id) => !own || own.includes(id));
+  return [...new Set([...resolveModels([taskOverrides.local_private, ...(only ?? providerPriority)], models).filter((id) => here.includes(id)), ...here])];
 }
 
 /** Who gets a message for which the user picked this model, or none. */
-export function chosenNow(db: OneDb, picked?: string): string {
-  const { routingMode, defaultProvider } = getSettings(db).models;
+export function chosenNow(db: OneDb, picked?: string, profile?: ProfileInUse): string {
+  const { routingMode, defaultProvider } = settingsUnder(db, profile).models;
   return picked || (routingMode === "auto" ? AUTO_MODEL : defaultProvider);
 }
 
-/** The user's choice for the task and the user's list, as they are now. */
-function listed(db: OneDb, task: ModelTask, onDevice: boolean, models: ModelProviderInfo[]) {
-  const settings = getSettings(db).models;
-  return {
-    chosen: resolveModels([settings.taskOverrides[onDevice ? "local_private" : task]].filter(Boolean), models),
-    order: resolveModels(settings.providerPriority, models),
-  };
+/**
+ * The user's choice for the task and the user's list, as they are now. A project profile can choose others and another order, but
+ * only among what the settings let Auto ask for such a message, and only what is on its own list.
+ */
+function listed(db: OneDb, task: ModelTask, onDevice: boolean, models: ModelProviderInfo[], profile?: ProfileInUse) {
+  const kind = onDevice ? "local_private" : task, open = getSettings(db).models, { taskOverrides, providerPriority } = settingsUnder(db, profile).models;
+  const only = profile?.values.allowedProviders, own = only && resolveModels(only, models), all = resolveModels([open.taskOverrides[kind], ...open.providerPriority].filter(Boolean), models);
+  const may = (names: string[]) => resolveModels(names.filter(Boolean), models).filter((id) => all.includes(id) && (!own || own.includes(id)));
+  return { chosen: may([taskOverrides[kind]]), order: may(only ?? providerPriority) };
+}
+
+/**
+ * Whether the settings let Solum ask this model without the user picking it for a message: on the list of Auto, for a kind of message,
+ * or as the default. One that runs here needs none of that. A profile can prefer such a model, and no other.
+ */
+export function isOpen(db: OneDb, id: string, models: ModelProviderInfo[]): boolean {
+  const { providerPriority, taskOverrides, defaultProvider } = getSettings(db).models;
+  return id === AUTO_MODEL || id === LOCAL_MODEL || isOnDevice(id, models) || resolveModels([defaultProvider, ...providerPriority, ...Object.values(taskOverrides)].filter(Boolean), models).includes(id);
+}
+
+/** Refuses a model that the profile leaves out. Solum Local asks nobody, so it always may. */
+export function assertAllowed(profile: ProfileInUse | undefined, id: string, models: ModelProviderInfo[]): void {
+  const only = profile?.values.allowedProviders;
+  if (!only || id === AUTO_MODEL || id === LOCAL_MODEL || resolveModels(only, models).includes(id)) return;
+  throw told(ModelError, "The profile \"{name}\" does not use {model}. Choose another model or another profile.", { name: profile!.name, model: models.find((model) => model.id === id)?.name ?? id });
 }
 
 /** The models Auto may ask, best first. It never adds one that is not in the user's settings. */
-function candidates(db: OneDb, task: ModelTask, onDevice: boolean, models: ModelProviderInfo[]): { id: string; reason: string }[] {
-  const { chosen, order } = listed(db, task, onDevice, models);
+function candidates(db: OneDb, task: ModelTask, onDevice: boolean, models: ModelProviderInfo[], profile?: ProfileInUse): { id: string; reason: string }[] {
+  const { chosen, order } = listed(db, task, onDevice, models, profile);
   // Models on this computer are usually small, so harder work goes to the others first.
   const later = task === "coding" || task === "analysis" ? order.filter((id) => isOnDevice(id, models)) : [];
   const ranked = [...new Set([...chosen, ...order.filter((id) => !later.includes(id)), ...later])];
@@ -88,12 +109,12 @@ function candidates(db: OneDb, task: ModelTask, onDevice: boolean, models: Model
  * Why Auto must not ask a model now. Checked right before each attempt: while the model before it was at work, another request
  * can have used up the budget, and the user can have changed the settings.
  */
-function refusal(db: OneDb, id: string, task: ModelTask, onDevice: boolean, models: ModelProviderInfo[], now: Date): { reason: SolumText; limit?: HitLimit } | undefined {
-  const { chosen, order } = listed(db, task, onDevice, models);
+function refusal(db: OneDb, id: string, task: ModelTask, onDevice: boolean, models: ModelProviderInfo[], now: Date, profile?: ProfileInUse): { reason: SolumText; limit?: HitLimit } | undefined {
+  const { chosen, order } = listed(db, task, onDevice, models, profile);
   if (!chosen.includes(id) && !order.includes(id)) return { reason: { key: "It is no longer in your list." } };
   if (onDevice && !isOnDevice(id, models)) return { reason: { key: "It does not run on this computer." } };
   if (!models.some((model) => model.id === id && model.available)) return { reason: { key: "It is not available." } };
-  const budget = budgetStatus(db, now);
+  const budget = budgetStatus(db, now, settingsUnder(db, profile).models);
   if (budget.usedUp && !isOnDevice(id, models)) return { reason: { key: "This month's budget of ${limit} is used up.", params: { limit: budget.limitUsd } } };
   const limit = budget.models.find(({ model }) => model === id);
   if (limit?.usedUp) {
@@ -118,20 +139,20 @@ export interface Reach {
 }
 
 /** As far as it depends on settings alone. */
-export function bounds(db: OneDb, to: Destination[], modelId: string): Omit<Reach, "to"> {
-  const { autoFallbackOnRateLimit, monthlyBudgetUsd, tokenLimits } = getSettings(db).models;
+export function bounds(db: OneDb, to: Destination[], modelId: string, profile?: ProfileInUse): Omit<Reach, "to"> {
+  const { autoFallbackOnRateLimit, monthlyBudgetUsd, tokenLimits } = settingsUnder(db, profile).models;
   return { fallback: modelId === AUTO_MODEL && autoFallbackOnRateLimit, budget: monthlyBudgetUsd, limits: to.map(({ model }) => tokenLimits[model] ?? 0) };
 }
 
 /** Who would get this message for a service now. */
-export async function reachOf(db: OneDb, modelId: string, message: string, now = new Date()): Promise<Reach> {
+export async function reachOf(db: OneDb, modelId: string, message: string, now = new Date(), profile?: ProfileInUse): Promise<Reach> {
   let ids = [modelId];
   if (modelId === AUTO_MODEL) {
     const models = await detectAvailableModels(), task = classifyTask(message);
-    ids = candidates(db, task, false, models).map(({ id }) => id).filter((id) => !refusal(db, id, task, false, models, now));
+    ids = candidates(db, task, false, models, profile).map(({ id }) => id).filter((id) => !refusal(db, id, task, false, models, now, profile));
   }
   const to = await Promise.all(ids.map(async (model) => ({ model, place: await placeOf(model) })));
-  return { to, ...bounds(db, to, modelId) };
+  return { to, ...bounds(db, to, modelId, profile) };
 }
 
 export const sameDestination = (one: Destination, other: Destination) => one.model === other.model && JSON.stringify(one.place) === JSON.stringify(other.place);
@@ -166,6 +187,8 @@ export interface RoutedCall {
   because?: string;
   /** Without the rules of the user, because the request can search the web and its words may leave this computer. */
   bare?: boolean;
+  /** The project profile that it goes under. When it is not the same any more, nothing is sent. */
+  profile?: ProfileInUse;
   /** With the standing rules and the user's settings for that model. Nothing for a model that takes none. */
   run(modelId: string, standing: Pick<AssistantRequest, "system" | "effort">, send: Send): Promise<AssistantReply>;
 }
@@ -173,13 +196,15 @@ export interface RoutedCall {
 /** Makes one call with the chosen model, or with Auto's pick, and records it. With Auto, a model that cannot answer is followed by the next. */
 export async function runRouted(
   db: OneDb,
-  { usedFor, about, modelId: wanted, onDevice, task, textLength, because, bare, run }: RoutedCall,
+  { usedFor, about, modelId: wanted, onDevice: keep, task, textLength, because, bare, profile, run }: RoutedCall,
   { now = () => new Date() }: { now?: () => Date } = {},
 ): Promise<AssistantReply & { routing?: Routing }> {
   const usage = new UsageLog(db), log = new SentLog(db, now), limits = new LimitLog(db);
-  const harness = new Harness(db);
+  const harness = new Harness(db), onDevice = keep || staysHere(profile);
 
   const ask = async (modelId: string, reason: string) => {
+    const standing = canAsk(modelId) && !bare ? harness.compose(modelId, { task, onDevice, profile }) : undefined;
+    const parts = standing?.ofProfile ? [...about, { kind: "profile_rules" as const, names: [profile!.name] }] : about;
     const at = now();
     const started = performance.now();
     const sent = new Map<string, string[] | undefined>(), unsent = new Set<string>();
@@ -189,9 +214,10 @@ export async function runRouted(
       // One that may wait is sent again by Solum, so the command does not do that itself.
       const once = usedFor === "chat" && getSettings(db).models.whenOffline === "wait";
       const answer = await askModel(modelId, request, { ...options, once, check: () => {
+        profile?.check();
         options.check?.({ model: modelId, place });
         const { system, prompt, web } = request;
-        entry = log.begin({ usedFor, name: modelId, place, task, reason, parts: about, web, text: { system, prompt } });
+        entry = log.begin({ usedFor, name: modelId, place, task, reason, parts, web, keepText: settingsUnder(db, profile).privacy.keepSentText, text: { system, prompt } });
         sent.set(entry, undefined);
       } }).catch((error: unknown) => {
         if (error instanceof ModelError && error.unsent) unsent.add(entry);
@@ -209,10 +235,9 @@ export async function runRouted(
       });
       for (const [entry, searched] of sent) log.end(entry, unsent.has(entry) ? "unsent" : call.status, { usageId, searched });
     };
-    const standing = canAsk(modelId) && !bare ? harness.compose(modelId, { task, onDevice }) : undefined;
     const rules = standing && { rules: standing.versions };
     try {
-      const { reasoningEffort } = getSettings(db).models;
+      const { reasoningEffort } = settingsUnder(db, profile).models;
       const reply = await run(modelId, standing
         ? { system: standing.prompt, ...(reasoningEffort !== "auto" && { effort: reasoningEffort }) } : {}, send);
       if (reply.modelUsed !== LOCAL_MODEL) {
@@ -233,8 +258,10 @@ export async function runRouted(
   };
 
   if (wanted !== AUTO_MODEL) {
-    if (onDevice && !isOnDevice(wanted, await detectAvailableModels())) {
-      throw told(ModelError, "This message may only go to a model on this computer. Choose one of those.");
+    if (onDevice || profile) {
+      const models = await detectAvailableModels();
+      if (onDevice && !isOnDevice(wanted, models)) throw told(ModelError, "This message may only go to a model on this computer. Choose one of those.");
+      assertAllowed(profile, wanted, models);
     }
     const reply = await ask(wanted, because ?? "Chosen by you.");
     return because ? { ...reply, routing: { task, reason: because, skipped: [] } } : reply;
@@ -249,8 +276,8 @@ export async function runRouted(
     skipped.push({ model, reason: typeof reason === "string" ? reason : inEnglish(reason), ...(limit && { limit }) });
     reasons.push({ key: "{name}: {reason}", params: { name: model, reason } });
   };
-  for (const { id, reason } of candidates(db, task, onDevice === true, models)) {
-    const refused = refusal(db, id, task, onDevice === true, models, now());
+  for (const { id, reason } of candidates(db, task, onDevice === true, models, profile)) {
+    const refused = refusal(db, id, task, onDevice === true, models, now(), profile);
     if (refused) {
       skip(id, refused.reason, refused.limit);
       continue;
@@ -277,13 +304,13 @@ export async function answerChat(
   { now, ...options }: CallOptions & { now?: () => Date } = {},
 ): Promise<AssistantReply & { routing?: Routing }> {
   if (isDashboardRequest(request.message)) return generateAssistantReply({ ...request, modelId: LOCAL_MODEL });
-  const { usedFor = "chat", history = [], contextSnippets, findings, about = [
+  const { usedFor = "chat", profile, history = [], contextSnippets, findings, about = [
     ...(contextSnippets.length ? [{ kind: "memory" as const, count: contextSnippets.length }] : []), ...(findings ? [{ kind: "tool_answers" as const }] : []),
   ] } = request;
   return runRouted(db, {
     usedFor, about: [{ kind: "message" }, { kind: "earlier", count: history.length }, ...about],
     modelId: request.modelId,
-    onDevice: request.onDevice, because: request.because,
+    onDevice: request.onDevice, because: request.because, profile,
     task: classifyTask(request.message),
     textLength: request.message.length + request.contextSnippets.join("").length + (request.findings?.length ?? 0) + (request.history ?? []).reduce((sum, { text }) => sum + text.length, 0),
     run: (modelId, standing, send) => generateAssistantReply({ ...request, ...standing, modelId }, (asked) => send(asked, options)),

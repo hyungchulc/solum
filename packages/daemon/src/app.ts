@@ -12,11 +12,11 @@ import {
   agentEndpoint, BRIDGE_PORT, bridgeCommand, detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, REPORT_PARTS, moveOldSettings, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
-  resolveModels, SavedViews,
+  resolveModels, SavedViews, shortProfiles, staysHere, keptApart, memoryUnder, settingsUnder, mayUseTool, profileInUse,
   summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type QueueCheck, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
   type ExecutionGateRequest,
-  type McpGrants, type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
+  type McpGrants, type MemorySystemKind, type ProfileInUse, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
   type UpdateRecordInput,
 } from "@solum/core";
 import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
@@ -28,6 +28,7 @@ import { answerHere, queueBehind, sendQueued, unreachedChat, writtenFor } from "
 import { InboxServer } from "./inboxServer.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
 import { bringChats, bringNotes, previewChatImport, previewNotes, takeNotes } from "./noteTransfer.js";
+import { bindFolder, changeProfile, createProfile, deleteProfile, exportProfile, importProfile, knownProfile, listProfiles, previewImport, profileOfChat, profileOfFolder, requireOpen, unbindFolder } from "./profiles.js";
 import { listPages, readPage, requireInstance, savePage } from "./memoryPages.js";
 import { timelineLines, timelineWindow } from "./timeline.js";
 import {
@@ -444,6 +445,7 @@ async function bootstrap({ ctx }: RouteCall) {
     workspaceDir: ctx.workspaceDir,
     workspaceKey: ctx.workspaceKey,
     models,
+    profiles: shortProfiles(ctx.db, models),
     ...ctx.db.recordsAtHand(),
     savedViews: new SavedViews(ctx.db).list(),
     dashboards,
@@ -703,28 +705,31 @@ export interface Question {
   findings?: string;
   answered?: string[];
   usedFor?: "chat" | "channel";
+  /** The project profile of the chat. A connected chat has none and goes by the settings. */
+  profile?: ProfileInUse;
   files?: Pick<AttachmentMeta, "name">[];
   /** Why this model is asked, when the user did not pick it for this moment. */
   because?: string;
 }
 
 /** The default can have changed since the user allowed a model to search or to use tools. */
-function chosenModel(ctx: SolumContext, modelId: string | undefined, ...allowed: (string | undefined)[]): string {
-  const chosen = chosenNow(ctx.db, modelId);
+async function chosenModel(ctx: SolumContext, profile: ProfileInUse | undefined, modelId: string | undefined, ...allowed: (string | undefined)[]): Promise<string> {
+  await requireOpen(ctx, profile, modelId);
+  const chosen = chosenNow(ctx.db, modelId, profile);
   if (allowed.some((id) => id && id !== chosen)) throw refuse(409, "Another model would do this now than the one you allowed it for, so nothing was sent. Check the model and try again.");
   return chosen;
 }
 
 /** Answers with what the workspace knows. Changes nothing in it. `check` gets every text of the user that goes along, right before that. */
-async function answerQuestion(ctx: SolumContext, { message, history, attached = [], files = [], modelId, onDevice, web, findings, answered = [], usedFor, because }: Question, signal: AbortSignal, check?: QueueCheck) {
-  const chosen = chosenModel(ctx, modelId, web);
-  const hits = await ctx.memoryHub.search(message, { limit: 5 });
+async function answerQuestion(ctx: SolumContext, { message, history, attached = [], files = [], modelId, onDevice, web, findings, answered = [], usedFor, because, profile }: Question, signal: AbortSignal, check?: QueueCheck) {
+  const chosen = await chosenModel(ctx, profile, modelId, web), memory = memoryUnder(profile?.values ?? {});
+  const hits = !memory ? [] : profile ? await ctx.memoryHub.searchUnder(memory, message, 5) : await ctx.memoryHub.search(message, { limit: 5 });
   const contextSnippets = [...attached, ...hits.map((hit) => hit.excerpt).filter(Boolean)];
   const recordStats = {
     total: ctx.db.countRecords(), tasks: ctx.db.countRecords({ type: "task" }), projects: ctx.db.countRecords({ type: "project" }), events: ctx.db.countRecords({ type: "event" }),
   };
   const answer: Awaited<ReturnType<typeof answerChatFromWeb>> = await (web ? answerChatFromWeb : answerChat)(ctx.db, {
-    onDevice, message, history, contextSnippets, recordStats, findings, usedFor, because,
+    onDevice, message, history, contextSnippets, recordStats, findings, usedFor, because, profile,
     about: [
       { kind: "files", names: files.map(({ name }) => name) }, { kind: "memory", names: hits.filter(({ excerpt }) => excerpt).map(({ title }) => title) },
       ...(findings ? [{ kind: "tool_answers" as const, names: answered }] : []),
@@ -751,22 +756,23 @@ interface WaitingChat {
 }
 
 /** The user has let the model use the tools that were on then, in the window where they said so. */
-function allowedTools({ mcpServers: servers }: SolumContext, body: Input, use: keyof McpGrants): McpServers {
-  if (reqString(body, "toolsGrant") !== servers.grants()[use]) throw refuse(409, "Your tools have changed since you let a model use them here, so nothing was sent. Look at them and allow it again.");
+function allowedTools({ mcpServers: servers }: SolumContext, body: Input, use: keyof McpGrants, profile?: ProfileInUse): McpServers {
+  if (reqString(body, "toolsGrant") !== servers.grants(profile)[use]) throw refuse(409, "Your tools have changed since you let a model use them here, so nothing was sent. Look at them and allow it again.");
   return servers;
 }
 
 async function chat({ ctx, body, signal, waiting }: RouteCall) {
-  const conversationId = optString(body, "conversationId"), onDevice = optBoolean(body, "onDevice") ?? false, tools = optString(body, "tools");
-  const conversations = new Conversations(ctx.db);
-  if (conversationId !== undefined) found(conversations.get(conversationId), "Chat");
+  const conversationId = optString(body, "conversationId"), tools = optString(body, "tools"), conversations = new Conversations(ctx.db);
+  const profile = await profileOfChat(ctx, body, conversationId === undefined ? undefined : found(conversations.get(conversationId), "Chat"));
+  const onDevice = optBoolean(body, "onDevice") || staysHere(profile);
   const files = attachmentsOf(ctx, optStrings(body, "attachmentIds") ?? []);
   const modelId = optString(body, "modelId") || undefined;
   const question: ChatQuestion = {
-    message: reqString(body, "message"), modelId, chosen: chosenNow(ctx.db, modelId), onDevice, web: optString(body, "web"), conversationId, files,
-    history: conversationId === undefined ? [] : conversations.history(conversationId, onDevice),
+    message: reqString(body, "message"), modelId, chosen: chosenNow(ctx.db, modelId, profile), onDevice, web: optString(body, "web"), conversationId, files, profile,
+    history: conversationId === undefined ? [] : conversations.history(conversationId, onDevice, profile?.id),
     attached: await attachmentSnippets(ctx, files),
   };
+  await requireOpen(ctx, profile, modelId);
   const written = await writtenFor(ctx, question, waiting), behind = await queueBehind(ctx, question, written, tools);
   if (behind) return behind;
   try {
@@ -786,8 +792,8 @@ export type ChatParts = ReturnType<typeof chatPartsOf>;
 
 async function answerNow(ctx: SolumContext, question: ChatQuestion, tools: string | undefined, body: Input, signal: AbortSignal) {
   if (!tools || isDashboardRequest(question.message)) return finishChat(ctx, question, await answerQuestion(ctx, question, signal));
-  const { message, history, onDevice } = question, modelId = chosenModel(ctx, question.modelId, tools, question.web);
-  const run = new ToolRun(ctx.db, allowedTools(ctx, body, "chat"), { message, history, modelId, onDevice }, (target) => authorizeUserAction(ctx, "agent_service_call", target));
+  const { message, history, onDevice, profile } = question, modelId = await chosenModel(ctx, profile, question.modelId, tools, question.web);
+  const run = new ToolRun(ctx.db, allowedTools(ctx, body, "chat", profile), { message, history, modelId, onDevice, profile }, (target) => authorizeUserAction(ctx, "agent_service_call", target));
   const finish: WaitingChat["finish"] = async (run, signal) => {
     const reply = await run.answer((findings) => {
       const told = { ...question, findings, answered: run.answered() };
@@ -851,12 +857,13 @@ function dropCall({ ctx, params }: RouteCall) {
   return { dropped: !!chat };
 }
 
-function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversationId, files }: ChatQuestion, answer: Partial<Awaited<ReturnType<typeof answerQuestion>>> & AssistantReply & { contextSnippets: string[] }, steps: ToolStep[] = [], take?: () => boolean) {
+function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversationId, files, profile }: ChatQuestion, answer: Partial<Awaited<ReturnType<typeof answerQuestion>>> & AssistantReply & { contextSnippets: string[] }, steps: ToolStep[] = [], take?: () => boolean) {
   const { reply, modelUsed, usage, routing, rules, web, generatedDashboard, contextSnippets } = answer, tools = steps.length ? steps : undefined;
   const conversation = new Conversations(ctx.db).add(conversationId, {
     message, reply, modelId, modelUsed, routing, rules, web, tools, onDevice, context: contextSnippets, files: files.map(({ id, name }) => ({ id, name })),
+    ...(profile && { profile: { id: profile.id, name: profile.name, digest: profile.digest } }), apart: keptApart(profile),
   }, take);
-  if (conversation && !take) ctx.chatQueue.chatChanged(conversation.id, onDevice ? undefined : { modelId });
+  if (conversation && !take) ctx.chatQueue.chatChanged(conversation.id, onDevice ? undefined : { modelId, profile: profile?.id });
   // An answer from a service is the best sign of a connection.
   if (!onDevice && modelUsed !== LOCAL_MODEL && !modelUsed.startsWith("ollama/")) ctx.chatQueue.hint();
   if (!conversation) throw refuse(409, "This chat was deleted while Solum was answering.");
@@ -1390,6 +1397,17 @@ function removeMcpServer({ ctx, params }: RouteCall) {
   return { removed: servers.remove(params[0]!) };
 }
 
+/** With a project profile, only the tools that its chats may use, and what stands for them. */
+function mcpServers({ ctx, query }: RouteCall) {
+  const servers = ctx.mcpServers, id = optString(query, "profile"), profile = id === undefined ? undefined : profileInUse(ctx.db, knownProfile(ctx, id).id);
+  if (!profile) return { servers: servers.list(), grants: servers.grants() };
+  return { servers: servers.list().map((server) => ({ ...server, tools: server.tools.filter(({ name }) => mayUseTool(profile, server.id, name)) })), grants: servers.grants(profile) };
+}
+
+/** What the user changes about a profile goes into the log, by its name. */
+const withProfile = (change: (ctx: SolumContext, id: string, input: Input, allow: (what: string) => void) => unknown): Handler => ({ ctx, params, query, body }) =>
+  change(ctx, params[0]!, { ...query, ...body }, (what) => authorizeUserAction(ctx, "settings_change", what));
+
 /** Writes into the settings of other programs, so only the user can do it and it is audited. */
 async function carryOutExtension({ ctx, body }: RouteCall) {
   authorizeUserAction(ctx, "settings_change", await wordsFor(ctx, requestOf(body)));
@@ -1457,7 +1475,7 @@ function reportParts(body: Input): ReportPart[] {
 }
 
 const ROUTES: Route[] = [
-  route("GET", "/api/mcp/servers", ({ ctx }) => { const servers = ctx.mcpServers; return { servers: servers.list(), grants: servers.grants() }; }),
+  route("GET", "/api/mcp/servers", mcpServers),
   route("POST", "/api/mcp/servers", startsPrograms(addMcpServer)),
   route("POST", "/api/mcp/servers/:id/refresh", startsPrograms(async ({ ctx, params, signal }) => ({ server: found(await ctx.mcpServers.refresh(params[0]!, signal), "MCP server") }))),
   route("PATCH", "/api/mcp/servers/:id", changeMcpServer),
@@ -1662,6 +1680,16 @@ const ROUTES: Route[] = [
       db: ctx.db, version: VERSION, description: optString(body, "description") ?? "", parts: reportParts(body), doctor: () => checkSetup(ctx, signal),
     }),
   }))),
+  route("GET", "/api/profiles", ({ ctx }) => listProfiles(ctx)),
+  route("GET", "/api/profiles/for", ({ ctx, query }) => profileOfFolder(ctx, reqString(query, "folder"))),
+  route("POST", "/api/profiles", withProfile((ctx, _, input, allow) => createProfile(ctx, input, allow))),
+  route("POST", "/api/profiles/import/preview", ({ ctx, body }) => previewImport(ctx, body)),
+  route("POST", "/api/profiles/import", withProfile((ctx, _, input, allow) => importProfile(ctx, input, allow))),
+  route("PATCH", "/api/profiles/:id", withProfile(changeProfile)),
+  route("DELETE", "/api/profiles/:id", withProfile(deleteProfile)),
+  route("GET", "/api/profiles/:id/export", ({ ctx, params }) => exportProfile(ctx, params[0]!)),
+  route("PUT", "/api/profiles/:id/folders", withProfile(bindFolder)),
+  route("DELETE", "/api/profiles/:id/folders", withProfile(unbindFolder)),
   route("GET", "/api/settings", ({ ctx }) => ({ settings: getSettings(ctx.db) })),
   route("PATCH", "/api/settings", changeSettings),
   route("POST", "/api/settings/reset", restoreSettings),

@@ -4,6 +4,9 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
+import { McpServers } from "../adapters/mcpServers.js";
+import { Conversations } from "../db/conversations.js";
+import { ProjectProfileStore } from "../profiles/projectProfiles.js";
 import { OneDb } from "../db/oneDb.js";
 import { RecordTrash } from "../db/recordTrash.js";
 import { AUDIO, Recordings } from "../meetings/recordings.js";
@@ -485,6 +488,22 @@ describe("a restore", () => {
     expect(db.sqlite.prepare("SELECT enabled FROM channel_connections").get()!.enabled).toBe(0);
     expect(db.getSetting(PLUGIN_DIRS_KEY)).toEqual({ mine: "/plugins/mine" });
     expect(getSettings(db).memory.activeSystem).toBe("memory-forest");
+  });
+
+  it("brings the project profiles, their folders and the profile of each chat back, and leaves the MCP servers that they name off", async () => {
+    const profiles = new ProjectProfileStore(db), { id } = profiles.createProfile({ name: "Work", overrides: { enabledMcpServers: ["s"], privacy: { webSearch: false } } });
+    profiles.bindFolder("/projects/acme", id);
+    const chat = new Conversations(db).add(undefined, { message: "Hi", reply: "Hello", modelUsed: "claude", onDevice: false, context: [], files: [], profile: { id, name: "Work", digest: "d" } })!;
+    void new McpServers(db);
+    db.sqlite.exec("INSERT INTO mcp_servers (id, name, url, secrets, enabled, tools, last_check) VALUES ('s', 'S', 'http://localhost/mcp', '[]', 1, '[]', '{}')");
+    const { name } = await createBackup(db, folder);
+    profiles.deleteProfile(id);
+    await prepareRestore(db, folder, name);
+    expect(await restart()).toMatchObject({ done: true });
+    const back = new ProjectProfileStore(db);
+    expect([back.get(id)?.overrides, back.profileForFolder("/projects/acme/src")]).toEqual([{ enabledMcpServers: ["s"], privacy: { webSearch: false } }, id]);
+    expect(new Conversations(db).get(chat.id)!.profile).toEqual({ id, name: "Work", digest: "d" });
+    expect(new McpServers(db).get("s")!.enabled).toBe(false);
   });
 
   it("connects no folder and turns on no job that this workspace did not have on, and says which", async () => {

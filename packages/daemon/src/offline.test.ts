@@ -167,7 +167,7 @@ it("sends nothing that the user took back, kept here or switched off, and gives 
   local = [{ name: "small", says: "Here" }];
   const here = (await say("Out")).data.conversation.id;
   expect((await say("In", { conversationId: here, modelId: "ollama/small", onDevice: true })).data.reply).toBe("Here");
-  expect(await queueOf(here)).toEqual([["Out", "held", "This chat went on with another model or only on this computer, so Solum does not send this by itself."]]);
+  expect(await queueOf(here)).toEqual([["Out", "held", "This chat went on with another model, under another profile or only on this computer, so Solum does not send this by itself."]]);
   // What is written after a held one goes its own way.
   connection("on"); expect((await say("On", { conversationId: here })).data.reply).toBe("Answer"); connection("off");
 
@@ -413,4 +413,49 @@ it("does not send again what was answered when Solum was killed before it kept t
     await run(); await run();
     expect([arrived, await queueOf(id)]).toEqual([["claude"], [["Once", "held", "This was stopped while it was on its way, so it may have arrived. Solum does not send it again by itself."]]]);
   });
+});
+
+it("lets a message wait under its profile, and sends it only under exactly that one", async () => {
+  await choose("wait");
+  const id = (await call("POST", "/api/profiles", { name: "Work" })).data.id as string;
+  const now = async () => (await call("GET", "/api/profiles")).data.profiles.find((profile: { id: string }) => profile.id === id);
+  const change = async (overrides: object) => call("PATCH", `/api/profiles/${id}`, { version: (await now()).version, overrides });
+  await change({ models: { defaultProvider: "claude" } });
+  const under = async (message: string, extra: object = {}) => {
+    const { digest } = (await call("GET", "/api/bootstrap")).data.profiles.find((profile: { id: string }) => profile.id === id);
+    return (await call("POST", "/api/chat", { message, profile: { id, digest }, ...extra })).data;
+  };
+  const first = await under("One"), chat = first.conversation.id as string;
+  expect(first).toMatchObject({ queued: { profile: { id, name: "Work" }, chosen: "claude" }, conversation: { profile: { id } } });
+  await under("Two", { conversationId: chat });
+  connection("on"); await run();
+  expect([got(), (await read(chat)).turns.map((turn: { profile?: { name: string } }) => turn.profile?.name)]).toEqual([["One", "Two"], ["Work", "Work"]]);
+
+  // Changed, although it would still ask the same model.
+  connection("off"); const second = (await under("Three")).conversation.id as string;
+  await change({ models: { defaultProvider: "claude" }, privacy: { webSearch: false } });
+  connection("on"); await run();
+  expect(await queueOf(second)).toEqual([["Three", "held", "The profile of this message was changed or deleted since you wrote it, so Solum does not send it by itself."]]);
+
+  // One goes on under no profile, and the other one had a default that Settings lets Solum ask no more.
+  connection("off"); const third = (await under("Four")).conversation.id as string, fourth = (await under("Five")).conversation.id as string;
+  await call("POST", "/api/chat", { message: "Aside", conversationId: third, modelId: "solum-local", profile: { id: "default" } });
+  await choose("wait", { providerPriority: ["codex"] });
+  connection("on"); await run();
+  expect(await queueOf(third)).toEqual([["Four", "held", "This chat went on with another model, under another profile or only on this computer, so Solum does not send this by itself."]]);
+  expect(await queueOf(fourth)).toEqual([["Five", "held", "{model} is not among your models in Settings, Models, so a chat that goes by the default of this profile is not sent."]]);
+  expect(got()).toEqual(["One", "Two"]);
+});
+
+it("lets only a model of the profile answer here in place of a service", async () => {
+  local = [{ name: "small", says: "Small" }, { name: "other", says: "Other" }];
+  await choose("local");
+  const id = (await call("POST", "/api/profiles", { name: "Work" })).data.id as string;
+  const change = async (overrides: object) => call("PATCH", `/api/profiles/${id}`, { version: (await call("GET", "/api/profiles")).data.profiles[1].version, overrides });
+  const under = async () => call("POST", "/api/chat", { message: "Hi", modelId: "claude", profile: { id, digest: (await call("GET", "/api/bootstrap")).data.profiles[1].digest } });
+  await change({ allowedProviders: ["claude", "ollama/other"] });
+  expect((await under()).data).toMatchObject({ reply: "Other", modelUsed: "ollama/other", conversation: { profile: { id } } });
+  await change({ allowedProviders: ["claude"] });
+  expect((await under()).data.error).toContain("There is no model on this computer that could answer instead.");
+  expect(asked).toEqual(["other"]);
 });

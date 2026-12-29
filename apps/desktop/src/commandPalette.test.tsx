@@ -91,7 +91,7 @@ function fixture(): Bootstrap {
     budget: { limitUsd: 0, spentUsd: 0, callsWithoutCost: 0, since: '2026-12-01T00:00:00Z', resetsAt: '2027-01-01T00:00:00Z', warning: false, usedUp: false },
     models: [{ id: 'auto', name: 'Auto', kind: 'builtin', available: true, note: '' }],
     records: [record('r1', 'Weekly planning', 'Plan the week'), record('r2', '회의 준비', '회의 안건')],
-    savedViews: [], captures: {total:0,listed:0}, dashboards: [], evaluatedDashboards: [], activeMemorySystem: 'memory-forest',
+    savedViews: [], profiles: [], captures: {total:0,listed:0}, dashboards: [], evaluatedDashboards: [], activeMemorySystem: 'memory-forest',
     memoryStatuses: [
       { kind: 'memory-forest', rootDir: '/f', fileCount: 1, pendingProposals: 0, currentRevision: '1', instance: 'f' },
       { kind: 'llm-wiki', rootDir: '/w', fileCount: 1, pendingProposals: 0, currentRevision: '1', instance: 'w' },

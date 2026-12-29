@@ -1,4 +1,4 @@
-import type { SettingsSection } from './api'
+import type { SettingsTab } from './components/SettingsModal'
 import type { Page } from './App'
 import type { MessageKey } from './i18n'
 
@@ -37,15 +37,16 @@ const settings = {
   general: { title: 'General', text: 'Choose the language, the view that opens first and how notices show up. To change a shortcut, click it and press the new keys. Shortcuts work while Solum is in front.' },
   appearance: { title: 'Appearance', text: 'Theme, accent color and density change at once. Whether the sidebar and the inspector are open counts from the next start of Solum. “Reduce motion” leaves animations out.' },
   models: { title: 'Models', text: '“Manual” always asks the default provider. “Auto” picks a model from your list for each message and says why. “Check sign-in” asks an installed command whether it is signed in. When the monthly budget is used up, Auto asks only models on this computer. “When there is no connection” is about chat messages whose model cannot be reached: a model on this computer answers, the message waits and is sent later, or Solum only tells you. Another choice there keeps back the messages that still wait.' },
+  profiles: { title: 'Profiles', text: 'A profile is for one project: which models answer, which tools they may use, which memory they read, and rules on top of yours. Choose it below the message. It only narrows what Settings and Connections allow. A message goes along later in the same chat only under the same profile. Search, meetings, jobs and connected messengers go by Settings.' },
   memory: { title: 'Memory', text: 'Choose the memory in use and how its pages are found: by words, by meaning, by layer, or all combined. Finding by meaning needs an embedding model in Ollama on this computer.' },
   connections: { title: 'Connections', text: 'When the MCP server is off, no agent gets anything from Solum from its next request on. When only HTTP is off, agents that start the MCP program of Solum themselves still can. The capture switches record nothing in this version.' },
   scheduler: { title: 'Scheduler', text: 'Off pauses every job, and you can still run one yourself. The time zone decides when jobs run. With a score mark, the bell tells you when an evaluation ends below it.' },
   privacy: { title: 'Privacy & Security', text: 'With the strict gate, agents over MCP can only read and propose memory. What comes from an excluded app is not stored from then on, and what is stored already stays. Keys and passwords that Solum recognizes are taken out of captured text, but it cannot recognize all of them. Solum sends no diagnostics.' },
   usage: { title: 'Usage', text: 'Choose whether the sidebar shows the small indicator, when the budget warns you and on which day of the month it starts over. The budget itself is in Models.' },
   advanced: { title: 'Advanced', text: 'Choose how long captures, the sound of meetings and the trash are kept. Make, check and restore backups, and remove old captures. “Check setup” looks for problems and changes nothing. Backups can be locked with a passphrase, which nobody can recover for you.' },
-} as const satisfies Record<SettingsSection, { title: MessageKey; text: MessageKey }>
+} as const satisfies Record<SettingsTab, { title: MessageKey; text: MessageKey }>
 
-export type HelpTopicId = `basics:${keyof typeof basics}` | `view:${Page}` | `settings:${SettingsSection}`
+export type HelpTopicId = `basics:${keyof typeof basics}` | `view:${Page}` | `settings:${SettingsTab}`
 /** What the Help window can show. */
 export type HelpPlace = HelpTopicId | 'shortcuts' | 'report'
 

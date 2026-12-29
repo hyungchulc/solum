@@ -1,6 +1,6 @@
 import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Captions as CaptionsIcon, BarChart3, CalendarClock, CircleHelp, Database, History, House, LoaderCircle, PanelLeft, PanelRight, Pin, Plug, RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, Trees, Users } from 'lucide-react'
-import { api, apiOf, endpoint, showWorkspace, WorkspaceGone, type Bootstrap, type SolumSettings, type SettingsSection } from './api'
+import { api, apiOf, endpoint, showWorkspace, WorkspaceGone, type Bootstrap, type SolumSettings } from './api'
 import { WorkspaceApi } from './workspace'
 import { OfflineNotice } from './components/OfflineNotice'
 import { accentColors, useTheme } from './theme'
@@ -16,7 +16,7 @@ import { ConnectionsView } from './components/ConnectionsView'
 import { SecurityView } from './components/SecurityView'
 import { NoticeCenter } from './components/NoticeCenter'
 import { OnboardingModal } from './components/OnboardingModal'
-import { SettingsModal, settingsTabFromUrl, syncSettingsPresentation } from './components/SettingsModal'
+import { SettingsModal, settingsTabFromUrl, syncSettingsPresentation, type SettingsTab } from './components/SettingsModal'
 import { CommandPalette, type PaletteActions, type PaletteMode } from './components/CommandPalette'
 import { isImeEvent, paletteShortcut } from './commandPalette'
 import { isApplePlatform, pressed, shownKeys, type ShortcutId } from './shortcuts'
@@ -56,7 +56,7 @@ const over = (panel: keyof typeof overlays) => window.matchMedia(overlays[panel]
 export default function App() {
   const {t,locale} = useI18n()
   const [usageTab,setUsageTab] = useState<'usage'|'sent'>('usage')
-  const [settingsTab,setSettingsTab] = useState<SettingsSection | undefined>(()=>settingsTabFromUrl())
+  const [settingsTab,setSettingsTab] = useState<SettingsTab | undefined>(()=>settingsTabFromUrl())
   const loaded = useRef(false)
   const [page,setPage] = useState<Page>('Home')
   /** The saved view that is open in One DB. A click in the sidebar changes `start`, so that One DB starts again from what is saved. */
@@ -328,6 +328,8 @@ export default function App() {
       exclusionRules:{excludeApps:settings.privacy.excludeApps,excludeNotifications:{apps:settings.privacy.excludeNotificationApps,keywords:settings.privacy.excludeNotificationKeywords}},
       repriseStatus:{...previous.repriseStatus,enabled:settings.connections.repriseCaptureEnabled,config:{...previous.repriseStatus.config,enabled:settings.connections.repriseCaptureEnabled,intervalSeconds:settings.connections.captureIntervalSec}},
     } : previous)
+    // What a profile takes over from the settings is worked out by solumd.
+    if (previousSettings && data && data.profiles.length>1 && JSON.stringify([previousSettings.models,previousSettings.memory]) !== JSON.stringify([settings.models,settings.memory])) void refresh()
   }
   function saveAppearance(patch: Partial<SolumSettings['appearance']>) {
     if (!data) return Promise.resolve()

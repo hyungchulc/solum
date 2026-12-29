@@ -34,6 +34,8 @@ import type { ExtensionChoices, ExtensionPreview, ExtensionRequest as CoreExtens
 import type { InboxAgent, InboxDoor, InboxKind, InboxTask } from '../../../packages/core/src/adapters/agentInbox'
 import type { TunnelCheck } from '../../../packages/core/src/adapters/tunnels'
 import type { ForestAgent, ForestAgentInfo, ForestAnswers, ForestPreview } from '../../../packages/core/src/memory/forestAgent'
+import type { ProfileImport, ProfileShort, ProfileView } from '../../../packages/core/src/profiles/profileFile'
+import type { ProfileOverrides } from '../../../packages/core/src/profiles/projectProfiles'
 import type { ToolCall, ToolStep } from '../../../packages/core/src/models/chatTools'
 import type { Conversation, ConversationTurn } from '../../../packages/core/src/db/conversations'
 import type { QueuedMessage } from '../../../packages/core/src/models/chatQueue'
@@ -56,7 +58,7 @@ import type { SolumText } from '../../../packages/core/src/texts'
 
 export type * from '../../../packages/core/src/types'
 export type { Conversation, ConversationTurn, McpServerInfo, NewMcpServer, QueuedMessage, SentEntry, SentFilter, ToolCall, ToolStep }
-export type { ForestAnswers, ForestPreview }
+export type { ForestAnswers, ForestPreview, ProfileImport, ProfileOverrides, ProfileShort, ProfileView }
 export type { PipelineStep, PromptSettings, RunDetail, StepInfo, StepRun, StepState }
 /** The steps of a job, and what there is to know about each kind. */
 export interface PipelineReply {pipeline:PipelineView; catalog:StepInfo[]}
@@ -113,6 +115,8 @@ export interface Bootstrap {
   /** Goes back with every request. Another one after a restore, too. */
   workspaceKey: string
   models: ModelProviderInfo[]
+  /** The default one first. */
+  profiles: ProfileShort[]
   /** All but older captures. See `captures`, and `recordsOf` for one that is not here. */
   records: OneDbRecord[]
   captures: {total:number;listed:number}
@@ -137,6 +141,9 @@ export interface Bootstrap {
   repriseStatus: RepriseCaptureStatus
   audit: SecurityAuditEntry[]
 }
+
+/** Every profile, the default one first. */
+export interface Profiles { profiles:ProfileView[] }
 
 interface Reply {
   /** Only when Auto picked the model. */
@@ -289,8 +296,8 @@ export const api = {
   security: (signal:AbortSignal) => request<Pick<Bootstrap,'audit'|'exclusionRules'>>('security','GET',undefined,signal),
   /** Without a model, solumd uses the default of the workspace as it is at that moment. */
   /** Without a conversation, solumd starts one. Otherwise its earlier messages go along. */
-  chat: (message:string,modelId:string|undefined,attachmentIds:string[],onDevice=false,conversationId?:string,/** The models that may search the web for it, and use the tools of the user. */ web?:string,tools?:string,/** The tools that were on when the user said so. */ toolsGrant?:string) =>
-    post<Reply|Waiting|Queued>('chat',{message,modelId,attachmentIds,onDevice,conversationId,web,tools,toolsGrant}),
+  chat: (message:string,modelId:string|undefined,attachmentIds:string[],onDevice=false,conversationId?:string,/** The models that may search the web for it, and use the tools of the user. */ web?:string,tools?:string,/** The tools that were on when the user said so. */ toolsGrant?:string,/** The profile as the user sees it. solumd sends nothing under another one. */ profile:Pick<ProfileShort,'id'>&Partial<ProfileShort>={id:'default'}) =>
+    post<Reply|Waiting|Queued>('chat',{message,modelId,attachmentIds,onDevice,conversationId,web,tools,toolsGrant,profile:{id:profile.id,digest:profile.digest}}),
   decideCall: (call:string,approved:boolean) => post<Reply|Waiting>('chat/calls/'+id(call),{approved}),
   decideTurnCall: (call:string,approved:boolean,signal?:AbortSignal) => request<TurnReply|Waiting>('chat/calls/'+id(call),'POST',{approved},signal),
   dropCall: (call:string) => request<{dropped:boolean}>('chat/calls/'+id(call),'DELETE'),
@@ -303,7 +310,8 @@ export const api = {
   applyExtension: (wanted:ExtensionRequest,digest:string,values:Record<string,string>) => request<{results:ExtensionResult[]; state:ExtensionsState}>('extensions/apply','POST',{request:wanted,digest,values},undefined,ASKED),
   takeServer: (cli:string,name:string,as:string) => request<{id:string; state:ExtensionsState}>('extensions/take','POST',{cli,name,as},undefined,ASKED),
   releaseExtension: (key:string,target:ExtensionTarget) => request<{state:ExtensionsState}>('extensions/'+id(key)+'/places/'+target,'DELETE'),
-  mcpServers: () => request<{servers:McpServerInfo[]; grants:McpGrants}>('mcp/servers'),
+  /** With a profile, only the tools that its chats may use, and the grant for exactly these. */
+  mcpServers: (profile?:string) => request<{servers:McpServerInfo[]; grants:McpGrants}>('mcp/servers'+(profile===undefined?'':'?'+new URLSearchParams({profile}))),
   addMcpServer: (server:NewMcpServer) => request<{server:McpServerInfo}>('mcp/servers','POST',server,undefined,ASKED),
   refreshMcpServer: (key:string) => request<{server:McpServerInfo}>('mcp/servers/'+id(key)+'/refresh','POST',{},undefined,ASKED),
   renameMcpServer: (key:string,name:string) => request<{server:McpServerInfo}>('mcp/servers/'+id(key),'PATCH',{name}),
@@ -314,6 +322,17 @@ export const api = {
   signInMcpServer: (key:string,client:{clientId?:string; clientSecret?:string}) => request<{signIn:McpSignIn; server:McpServerInfo}>('mcp/servers/'+id(key)+'/sign-in','POST',client,undefined,ASKED),
   cancelMcpSignIn: (key:string) => request<{server:McpServerInfo}>('mcp/servers/'+id(key)+'/sign-in','DELETE'),
   signOutMcpServer: (key:string) => request<{server:McpServerInfo; revoked:boolean}>('mcp/servers/'+id(key)+'/account','DELETE',undefined,undefined,ASKED),
+  profiles: () => request<Profiles>('profiles'),
+  createProfile: (name:string,copy?:string) => post<Profiles&{id:string}>('profiles',{name,copy}),
+  /** `overrides` is all that it sets. solumd refuses when the profile is not the one that the user saw any more. */
+  changeProfile: ({id:key,version}:Pick<ProfileView,'id'|'version'>,change:{name?:string; extends?:string; overrides?:ProfileOverrides}) => request<Profiles>('profiles/'+id(key),'PATCH',{version,...change}),
+  deleteProfile: ({id:key,version}:Pick<ProfileView,'id'|'version'>) => request<Profiles>('profiles/'+id(key)+'?'+new URLSearchParams({version}),'DELETE'),
+  bindProfile: (key:string,folder:string) => request<Profiles>('profiles/'+id(key)+'/folders','PUT',{folder}),
+  unbindProfile: (key:string,folder:string) => request<Profiles>('profiles/'+id(key)+'/folders?'+new URLSearchParams({folder}),'DELETE'),
+  exportProfile: (key:string) => request<{name:string; content:string}>('profiles/'+id(key)+'/export'),
+  /** What an import would make here. Nothing is stored. */
+  previewProfile: (content:string) => post<{preview:ProfileImport}>('profiles/import/preview',{content}),
+  importProfile: (content:string,digest:string) => post<Profiles&{id:string}>('profiles/import',{content,digest}),
   inbox: () => request<InboxState>('inbox'),
   changeInbox: (change:Partial<InboxDoor>) => request<InboxState>('inbox','PATCH',change),
   /** Starts the programs that are installed, only to ask whether they are signed in. */

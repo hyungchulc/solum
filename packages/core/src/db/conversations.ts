@@ -70,6 +70,8 @@ export interface Conversation {
   onDevice: boolean;
   /** The user wants it in the forest that Solum is an agent of. Only for one that takes the chats that are asked for. */
   forest?: boolean;
+  /** The project profile that it went under last. Missing for the default one. It can be deleted by now. */
+  profile?: ChatProfile;
   /** Something in it was not sent yet. */
   unsent?: true;
   /** It began in another app. */
@@ -77,6 +79,9 @@ export interface Conversation {
   createdAt: string;
   updatedAt: string;
 }
+
+/** A project profile as it was then. The digest stands for what it set. */
+export interface ChatProfile { id: string; name: string; digest: string }
 
 /** A message with its answer. A message that got no answer is not kept, unless it was imported so. */
 export interface ConversationTurn {
@@ -92,6 +97,8 @@ export interface ConversationTurn {
   web?: ChatWeb;
   /** The tools that were used for it, also when the user declined them. */
   tools?: ToolStep[];
+  /** The project profile that it went under. Missing for the default one. */
+  profile?: ChatProfile;
   context: string[];
   /** Those of an imported message have no `id`, because only their names came along. */
   files: { id: string; name: string }[];
@@ -107,7 +114,7 @@ export interface EarlierMessage {
   imported?: true;
 }
 
-export type NewTurn = Omit<ConversationTurn, "createdAt" | "imported"> & { modelId?: string };
+export type NewTurn = Omit<ConversationTurn, "createdAt" | "imported"> & { modelId?: string; /** It stays out of the forest that takes every chat. */ apart?: boolean };
 
 export class Conversations {
   constructor(private readonly db: OneDb, private readonly now: () => Date = () => new Date()) {
@@ -119,6 +126,10 @@ export class Conversations {
     // Which forest has it.
     addColumn(db, "conversation_turns", "forest", "TEXT");
     addColumn(db, "conversation_turns", "imported", "INTEGER NOT NULL DEFAULT 0");
+    addColumn(db, "conversations", "profile", "TEXT");
+    addColumn(db, "conversation_turns", "profile", "TEXT");
+    addColumn(db, "conversation_turns", "apart", "INTEGER NOT NULL DEFAULT 0");
+    addColumn(db, "chat_queue", "profile", "TEXT");
     addColumn(db, "conversations", "imported_from", "TEXT");
     addColumn(db, "conversations", "imported_id", "TEXT");
     db.sqlite.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_conversations_imported ON conversations(imported_from, imported_id) WHERE imported_id IS NOT NULL");
@@ -179,10 +190,11 @@ export class Conversations {
 
   /**
    * What goes along with the next message, oldest first. Turns that the user wanted to keep on this computer are left out
-   * unless this message stays here too. When it gets too long, the oldest turns are left out.
+   * unless this message stays here too, and so are those that went under another project profile: they can repeat what this one must
+   * not see. When it gets too long, the oldest turns are left out.
    */
-  history(id: string, onDevice: boolean): EarlierMessage[] {
-    const turns = this.turns(id).filter((turn) => onDevice || !turn.onDevice).reverse();
+  history(id: string, onDevice: boolean, profile?: string): EarlierMessage[] {
+    const turns = this.turns(id).filter((turn) => (onDevice || !turn.onDevice) && (turn.imported || turn.profile?.id === profile)).reverse();
     const kept: ConversationTurn[] = [];
     let left = HISTORY_CHARS;
     for (const turn of turns) {
@@ -203,14 +215,14 @@ export class Conversations {
   }
 
   /** Starts a conversation without an id, or notes what the user has chosen in one. The caller holds the transaction. Null when it is gone. */
-  touch(id: string | undefined, message: string, modelId: string | undefined, onDevice: boolean): string | null {
-    const at = this.now().toISOString(), conversation = id ?? randomUUID();
+  touch(id: string | undefined, message: string, modelId: string | undefined, onDevice: boolean, profile?: ChatProfile): string | null {
+    const at = this.now().toISOString(), conversation = id ?? randomUUID(), under = profile ? JSON.stringify(profile) : null;
     if (id === undefined) {
       const [line = ""] = message.trim().split("\n");
-      this.db.sqlite.prepare("INSERT INTO conversations (id, title, model, on_device, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)")
-        .run(conversation, cut(line, TITLE_LENGTH), modelId ?? null, Number(onDevice), at, at);
-    } else if (!this.db.sqlite.prepare("UPDATE conversations SET model = ?, on_device = ?, updated_at = ? WHERE id = ?")
-      .run(modelId ?? null, Number(onDevice), at, id).changes) return null;
+      this.db.sqlite.prepare("INSERT INTO conversations (id, title, model, on_device, created_at, updated_at, profile) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .run(conversation, cut(line, TITLE_LENGTH), modelId ?? null, Number(onDevice), at, at, under);
+    } else if (!this.db.sqlite.prepare("UPDATE conversations SET model = ?, on_device = ?, updated_at = ?, profile = ? WHERE id = ?")
+      .run(modelId ?? null, Number(onDevice), at, under, id).changes) return null;
     return conversation;
   }
 
@@ -218,21 +230,26 @@ export class Conversations {
    * Without an id, this starts a conversation. Null when the user deleted it while the model was answering. `take` is for a message
    * that has waited: it takes it out of the queue in the same step, or says that it is not there any more, and then nothing is kept.
    */
-  add(id: string | undefined, { modelId, ...turn }: NewTurn, take?: () => boolean): Conversation | null {
+  add(id: string | undefined, { modelId, apart, ...turn }: NewTurn, take?: () => boolean): Conversation | null {
     const at = this.now().toISOString();
     return this.db.transaction(() => {
       if (take && !take()) return null;
       const onDevice = turn.onDevice ? 1 : 0;
       // What the user has chosen in the chat while a message waited stays.
       const conversation = take ? this.db.sqlite.prepare("UPDATE conversations SET updated_at = ? WHERE id = ?").run(at, id!).changes ? id! : null
-        : this.touch(id, turn.message, modelId, turn.onDevice);
+        : this.touch(id, turn.message, modelId, turn.onDevice, turn.profile);
       if (conversation === null) return null;
-      this.db.sqlite.prepare(`INSERT INTO conversation_turns (conversation_id, message, reply, model_used, on_device, routing, context, files, created_at, rules, web, tools)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(conversation, turn.message, turn.reply, turn.modelUsed, onDevice,
+      this.db.sqlite.prepare(`INSERT INTO conversation_turns (conversation_id, message, reply, model_used, on_device, routing, context, files, created_at, rules, web, tools, profile, apart)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(conversation, turn.message, turn.reply, turn.modelUsed, onDevice,
         turn.routing ? JSON.stringify(turn.routing) : null, JSON.stringify(turn.context), JSON.stringify(turn.files), at,
-        turn.rules ? JSON.stringify(turn.rules) : null, turn.web ? JSON.stringify(turn.web) : null, turn.tools ? JSON.stringify(turn.tools) : null);
+        turn.rules ? JSON.stringify(turn.rules) : null, turn.web ? JSON.stringify(turn.web) : null, turn.tools ? JSON.stringify(turn.tools) : null, turn.profile ? JSON.stringify(turn.profile) : null, Number(apart ?? false));
       return this.get(conversation);
     });
+  }
+
+  /** How many chats went under a project profile last. */
+  countUnder(profile: string): number {
+    return this.db.sqlite.prepare("SELECT COUNT(*) AS n FROM conversations WHERE json_extract(profile, '$.id') = ?").get(profile)!.n as number;
   }
 
   update(id: string, { title, pinned, forest }: { title?: string; pinned?: boolean; forest?: boolean }): Conversation | null {
@@ -271,7 +288,7 @@ type Row = Record<string, unknown>;
 const toConversation = (row: Row): Conversation => ({
   id: row.id as string, title: row.title as string, pinned: row.pinned === 1,
   ...(row.model !== null && { modelId: row.model as string }),
-  onDevice: row.on_device === 1, ...(row.forest === 1 && { forest: true }), ...(row.unsent === 1 && { unsent: true }), ...(row.imported_from !== null && { importedFrom: row.imported_from as ChatOrigin }), createdAt: row.created_at as string, updatedAt: row.updated_at as string,
+  onDevice: row.on_device === 1, ...(row.forest === 1 && { forest: true }), ...(row.profile !== null && { profile: JSON.parse(row.profile as string) as ChatProfile }), ...(row.unsent === 1 && { unsent: true }), ...(row.imported_from !== null && { importedFrom: row.imported_from as ChatOrigin }), createdAt: row.created_at as string, updatedAt: row.updated_at as string,
 });
 
 const toTurn = (row: Row): ConversationTurn => ({
@@ -280,6 +297,7 @@ const toTurn = (row: Row): ConversationTurn => ({
   ...(row.rules !== null && { rules: JSON.parse(row.rules as string) as number[] }),
   ...(row.web !== null && { web: JSON.parse(row.web as string) as ChatWeb }),
   ...(row.tools !== null && { tools: JSON.parse(row.tools as string) as ToolStep[] }),
+  ...(row.profile !== null && { profile: JSON.parse(row.profile as string) as ChatProfile }),
   context: JSON.parse(row.context as string) as string[], files: JSON.parse(row.files as string) as ConversationTurn["files"],
   ...(row.imported === 1 && { imported: true }),
   createdAt: row.created_at as string,

@@ -19,7 +19,7 @@ function fixture(): Bootstrap {
       {id:'claude',name:'Claude',kind:'cli',command:'claude',available:false,note:'Command unavailable on PATH.'},
       {id:'ollama/small',name:'Small',kind:'local',command:'ollama',available:true,note:'On this computer'},
       {id:'auto',name:'Auto',kind:'builtin',available:true,note:'Picks for each message'},
-    ], savedViews: [], captures: {total:0,listed:0}, records:[],dashboards:[],evaluatedDashboards:[],activeMemorySystem:'memory-forest',memoryStatuses:[{kind:'memory-forest',rootDir:'/f',fileCount:1,pendingProposals:0,currentRevision:'1'},{kind:'llm-wiki',rootDir:'/w',fileCount:1,pendingProposals:0,currentRevision:'1'},{kind:'custom:notes',rootDir:'/n',fileCount:1,pendingProposals:0,currentRevision:'1'}],memoryProposals:[],
+    ], savedViews: [], profiles: [], captures: {total:0,listed:0}, records:[],dashboards:[],evaluatedDashboards:[],activeMemorySystem:'memory-forest',memoryStatuses:[{kind:'memory-forest',rootDir:'/f',fileCount:1,pendingProposals:0,currentRevision:'1'},{kind:'llm-wiki',rootDir:'/w',fileCount:1,pendingProposals:0,currentRevision:'1'},{kind:'custom:notes',rootDir:'/n',fileCount:1,pendingProposals:0,currentRevision:'1'}],memoryProposals:[],
     jobs:[],runs:[],overlaps:[],channels:[{id:'slack',name:'Slack',protocol:'api',available:false,configured:false,enabled:false,docsUrl:''}],agentServices:[],
     grokBotBridge: { command: 'ssh …' }, grokBotMcpConfig:{mcpServers:{solum:{type:'http',url:'http://localhost:47821/mcp'}}},
     exclusionRules:{excludeApps:[],excludeNotifications:{apps:[],keywords:[]}},audit:[],
@@ -77,8 +77,8 @@ describe('Settings window integration',()=>{
     render(<App/>);await screen.findByRole('dialog')
     expect(screen.getByRole('tab',{name:'Models'}).getAttribute('aria-selected')).toBe('true')
   })
-  it('renders all nine tabs, changes panels, and supports vertical keyboard navigation',()=>{
-    modal();expect(screen.getAllByRole('tab')).toHaveLength(9)
+  it('renders all ten tabs, changes panels, and supports vertical keyboard navigation',()=>{
+    modal();expect(screen.getAllByRole('tab')).toHaveLength(10)
     for(const item of settingsTabs){tab(item.title);expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(`settings-tab-${item.id}`)}
     fireEvent.keyDown(screen.getByRole('tab',{name:'Advanced'}),{key:'Home'})
     expect(document.activeElement).toBe(screen.getByRole('tab',{name:'General'}))
@@ -159,7 +159,7 @@ describe('Settings window integration',()=>{
       tab(item.title)
       for(const control of screen.getByRole('tabpanel').querySelectorAll<HTMLButtonElement>('[id^="settings-"]:disabled')) disabled.push(control.id.replace('settings-','').replace('-','.'))
     }
-    expect((screen.getAllByRole('tab')).length).toBe(9)
+    expect((screen.getAllByRole('tab')).length).toBe(10)
     expect(disabled.sort()).toEqual([...STAGED_SETTINGS].sort())
   })
   it('puts back a value that is refused and stays usable',async()=>{

@@ -19,7 +19,7 @@ const KNOWN_NAMES: Record<string, readonly string[]> = {
 const COUNTED = {
   "Attached files": "attachments", "Records in the trash": "trash", "Bookmarks": "bookmarks", "Saved views": "saved_views", "Dashboards": "dashboards",
   "Chats": "conversations", "Messages in chats": "conversation_turns", "Jobs": "scheduler_jobs", "MCP servers": "mcp_servers", "Connected messengers": "channel_connections",
-  "Saved versions of rules": "harness_versions",
+  "Saved versions of rules": "harness_versions", "Project profiles": "project_profiles", "Folders of project profiles": "project_profile_folders",
 } as const;
 
 type Lines = string[];

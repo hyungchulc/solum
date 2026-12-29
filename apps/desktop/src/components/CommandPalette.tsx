@@ -4,10 +4,10 @@ import {
   RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, MessageSquare, MessageSquarePlus, Mic, Sun, Users, Trees, ArrowRightLeft, BookOpen
 } from 'lucide-react'
 import { useRecorder } from './RecordingBar'
-import { type Bootstrap, type Conversation, type MemorySearchHit, type MemorySystemKind, type OneDbRecord, type RecordSearchHit, type SettingsSection } from '../api'
+import { type Bootstrap, type Conversation, type MemorySearchHit, type MemorySystemKind, type OneDbRecord, type RecordSearchHit } from '../api'
 import { useApi } from '../workspace'
 import { LOCALES, SUPPORTED_LOCALES, useI18n, type MessageKey, type SupportedLocale } from '../i18n'
-import { settingsTabs } from './SettingsModal'
+import { settingsTabs, type SettingsTab } from './SettingsModal'
 import { helpTopics, type HelpPlace } from '../help'
 import { jobName } from '../i18n/jobLabels'
 import { pressed, shownKeys, type ShortcutId } from '../shortcuts'
@@ -20,7 +20,7 @@ export type PaletteMode = 'commands' | 'goto'
 
 export interface PaletteActions {
   goToView: (view: string) => void
-  openSettings: (tab: SettingsSection) => void
+  openSettings: (tab: SettingsTab) => void
   openRecord: (id: string) => Promise<unknown>
   newRecord: () => void
   quickCapture: () => void

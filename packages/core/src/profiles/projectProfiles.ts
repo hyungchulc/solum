@@ -3,6 +3,7 @@ import type { OneDb } from "../db/oneDb.js";
 import type { GateStrictness, MemorySystemKind, ModelRoutingMode, ReasoningEffort, SettingsPatch, TaskCategory } from "../types.js";
 import { MAX_RULES_LENGTH, EVERY_MODEL, TASK_SCOPES } from "../models/harness.js";
 import { canAsk } from "../models/providers.js";
+import { told } from "../texts.js";
 
 // Project profiles — core model (#187).
 //
@@ -11,8 +12,8 @@ import { canAsk } from "../models/providers.js";
 // default and overrides only what it sets. A folder can be bound to one profile, and the longest matching binding
 // chooses the profile for a path. Profiles are stored in One DB of the workspace; export/import is a JSON file.
 //
-// This file is the storage and resolution rule only: no daemon route, no Settings screen and no routing code reads
-// the profile yet (later slices of #187).
+// This file is the storage and the rule of resolution. profileInUse.ts says what a chat with a profile may do, and profileFile.ts
+// takes a profile out to a file and back in.
 
 export const DEFAULT_PROFILE_ID = "default";
 const MAX_NAME = 100;
@@ -49,6 +50,8 @@ export interface ProfileModels {
 }
 
 export interface ProfileMemory {
+  /** With false, a chat gets nothing from any memory. */
+  read?: boolean;
   activeSystem?: MemorySystemKind;
   retrievalMode?: typeof RETRIEVAL_MODES[number];
 }
@@ -57,6 +60,10 @@ export interface ProfilePrivacy {
   gateStrictness?: GateStrictness;
   keepSentText?: boolean;
   flagSuspiciousDirectives?: boolean;
+  /** With true, only models on this computer are asked, whatever the chat says. */
+  onDeviceOnly?: boolean;
+  /** With false, no model may search the web. */
+  webSearch?: boolean;
 }
 
 /** What a profile sets. Anything left out is inherited. */
@@ -68,6 +75,8 @@ export interface ProfileOverrides {
   enabledSkills?: string[];
   /** MCP server ids enabled in this project. The whole list is replaced when set. */
   enabledMcpServers?: string[];
+  /** The names of the tools that it may use of a server. All that are on for a server that is not here. Replaced as a whole when set. */
+  mcpTools?: Record<string, string[]>;
   memory?: ProfileMemory;
   /** Which memory this project sees. Replaced as a whole when set. */
   memoryScope?: MemoryScope;
@@ -130,6 +139,8 @@ function cleanText(value: unknown, field: string, max = MAX_TEXT): string {
 }
 
 function cleanName(value: unknown): string {
+  if (typeof value === "string" && !value.trim()) throw told(TypeError, "The profile name must not be empty.");
+  if (typeof value === "string" && value.trim().length > MAX_NAME) throw told(TypeError, "The profile name must be at most {count} characters.", { count: MAX_NAME });
   return cleanText(value, "The profile name", MAX_NAME);
 }
 
@@ -222,7 +233,7 @@ export function validateProfileOverrides(input: unknown): ProfileOverrides {
   if (input === undefined || input === null) return {};
   if (typeof input !== "object" || Array.isArray(input)) throw new TypeError("The profile settings must be an object.");
   const record = input as Record<string, unknown>;
-  onlyKeys(record, ["models", "allowedProviders", "enabledSkills", "enabledMcpServers", "memory", "memoryScope", "harness", "privacy"], "profile setting");
+  onlyKeys(record, ["models", "allowedProviders", "enabledSkills", "enabledMcpServers", "mcpTools", "memory", "memoryScope", "harness", "privacy"], "profile setting");
   const out: ProfileOverrides = {};
 
   if (record.models !== undefined) {
@@ -256,12 +267,20 @@ export function validateProfileOverrides(input: unknown): ProfileOverrides {
   if (record.allowedProviders !== undefined) out.allowedProviders = cleanList(record.allowedProviders, "allowedProviders");
   if (record.enabledSkills !== undefined) out.enabledSkills = cleanList(record.enabledSkills, "enabledSkills");
   if (record.enabledMcpServers !== undefined) out.enabledMcpServers = cleanList(record.enabledMcpServers, "enabledMcpServers");
+  if (record.mcpTools !== undefined) {
+    if (!record.mcpTools || typeof record.mcpTools !== "object" || Array.isArray(record.mcpTools)) throw new TypeError("mcpTools must be an object of server to tools.");
+    const servers = Object.entries(record.mcpTools as Record<string, unknown>);
+    if (servers.length > MAX_LIST) throw new TypeError(`mcpTools can have at most ${MAX_LIST} entries.`);
+    // From entries, so that no name can be more than a name.
+    out.mcpTools = Object.fromEntries(servers.map(([server, tools]) => [cleanText(server, "An MCP server"), cleanList(tools, "mcpTools")]));
+  }
 
   if (record.memory !== undefined) {
     if (!record.memory || typeof record.memory !== "object" || Array.isArray(record.memory)) throw new TypeError("memory must be an object.");
     const memory = record.memory as Record<string, unknown>;
-    onlyKeys(memory, ["activeSystem", "retrievalMode"], "memory setting");
+    onlyKeys(memory, ["read", "activeSystem", "retrievalMode"], "memory setting");
     const cleaned: ProfileMemory = {};
+    if (memory.read !== undefined) cleaned.read = cleanBool(memory.read, "memory.read");
     if (memory.activeSystem !== undefined) {
       const system = cleanText(memory.activeSystem, "memory.activeSystem");
       if (system !== "memory-forest" && system !== "llm-wiki" && !/^custom:[^:\s][^:]{0,190}$/.test(system)) {
@@ -296,11 +315,13 @@ export function validateProfileOverrides(input: unknown): ProfileOverrides {
   if (record.privacy !== undefined) {
     if (!record.privacy || typeof record.privacy !== "object" || Array.isArray(record.privacy)) throw new TypeError("privacy must be an object.");
     const privacy = record.privacy as Record<string, unknown>;
-    onlyKeys(privacy, ["gateStrictness", "keepSentText", "flagSuspiciousDirectives"], "privacy setting");
+    onlyKeys(privacy, ["gateStrictness", "keepSentText", "flagSuspiciousDirectives", "onDeviceOnly", "webSearch"], "privacy setting");
     const cleaned: ProfilePrivacy = {};
     if (privacy.gateStrictness !== undefined) cleaned.gateStrictness = cleanEnum(privacy.gateStrictness, GATE_STRICTNESS, "privacy.gateStrictness");
     if (privacy.keepSentText !== undefined) cleaned.keepSentText = cleanBool(privacy.keepSentText, "privacy.keepSentText");
     if (privacy.flagSuspiciousDirectives !== undefined) cleaned.flagSuspiciousDirectives = cleanBool(privacy.flagSuspiciousDirectives, "privacy.flagSuspiciousDirectives");
+    if (privacy.onDeviceOnly !== undefined) cleaned.onDeviceOnly = cleanBool(privacy.onDeviceOnly, "privacy.onDeviceOnly");
+    if (privacy.webSearch !== undefined) cleaned.webSearch = cleanBool(privacy.webSearch, "privacy.webSearch");
     if (Object.keys(cleaned).length > 0) out.privacy = cleaned;
   }
   return out;
@@ -337,8 +358,10 @@ function mergeInto(values: ProfileOverrides, sources: Record<string, string>, ne
   if (next.allowedProviders !== undefined) { values.allowedProviders = [...next.allowedProviders]; sources.allowedProviders = from; }
   if (next.enabledSkills !== undefined) { values.enabledSkills = [...next.enabledSkills]; sources.enabledSkills = from; }
   if (next.enabledMcpServers !== undefined) { values.enabledMcpServers = [...next.enabledMcpServers]; sources.enabledMcpServers = from; }
+  if (next.mcpTools !== undefined) { values.mcpTools = next.mcpTools; sources.mcpTools = from; }
   if (next.memory) {
     values.memory ??= {};
+    if (next.memory.read !== undefined) { values.memory.read = next.memory.read; sources["memory.read"] = from; }
     if (next.memory.activeSystem !== undefined) { values.memory.activeSystem = next.memory.activeSystem; sources["memory.activeSystem"] = from; }
     if (next.memory.retrievalMode !== undefined) { values.memory.retrievalMode = next.memory.retrievalMode; sources["memory.retrievalMode"] = from; }
   }
@@ -355,6 +378,8 @@ function mergeInto(values: ProfileOverrides, sources: Record<string, string>, ne
     if (next.privacy.gateStrictness !== undefined) { values.privacy.gateStrictness = next.privacy.gateStrictness; sources["privacy.gateStrictness"] = from; }
     if (next.privacy.keepSentText !== undefined) { values.privacy.keepSentText = next.privacy.keepSentText; sources["privacy.keepSentText"] = from; }
     if (next.privacy.flagSuspiciousDirectives !== undefined) { values.privacy.flagSuspiciousDirectives = next.privacy.flagSuspiciousDirectives; sources["privacy.flagSuspiciousDirectives"] = from; }
+    if (next.privacy.onDeviceOnly !== undefined) { values.privacy.onDeviceOnly = next.privacy.onDeviceOnly; sources["privacy.onDeviceOnly"] = from; }
+    if (next.privacy.webSearch !== undefined) { values.privacy.webSearch = next.privacy.webSearch; sources["privacy.webSearch"] = from; }
   }
 }
 
@@ -411,7 +436,7 @@ export class ProjectProfileStore {
       if (changes.extends === null) nextParent = null;
       else {
         nextParent = cleanText(changes.extends, "extends");
-        if (nextParent === cleanId) throw new TypeError("A profile cannot inherit from itself.");
+        if (nextParent === cleanId) throw told(TypeError, "A profile cannot inherit from itself.");
       }
     }
     return this.db.transaction(() => {
@@ -421,8 +446,8 @@ export class ProjectProfileStore {
         let seen: string | undefined = nextParent;
         const visited = new Set<string>();
         while (seen !== undefined) {
-          if (seen === cleanId) throw new TypeError("A profile cannot inherit from itself.");
-          if (visited.has(seen)) throw new TypeError("A profile cannot inherit from itself.");
+          if (seen === cleanId) throw told(TypeError, "A profile cannot inherit from itself.");
+          if (visited.has(seen)) throw told(TypeError, "A profile cannot inherit from itself.");
           visited.add(seen);
           const parentProfile = this.get(seen);
           if (!parentProfile) throw new Error(`There is no profile ${seen}.`);
@@ -460,7 +485,7 @@ export class ProjectProfileStore {
       const profile = this.get(cleanId);
       if (!profile) return false;
       const dependent = this.db.sqlite.prepare("SELECT name FROM project_profiles WHERE extends_id = ? LIMIT 1").get(cleanId) as { name: string } | undefined;
-      if (dependent) throw new Error(`Profile ${cleanId} is inherited by ${dependent.name}; change or delete that profile first.`);
+      if (dependent) throw told(Error, "This profile is inherited by {name}. Change or delete that profile first.", { name: dependent.name });
       this.db.sqlite.prepare("DELETE FROM project_profile_folders WHERE profile_id = ?").run(cleanId);
       this.db.sqlite.prepare("DELETE FROM project_profiles WHERE id = ?").run(cleanId);
       return true;
@@ -525,14 +550,14 @@ export class ProjectProfileStore {
    * A JSON file of the profile's effective values (own overrides over its parents), for sharing with a team. The
    * flattened values are checked against the exact import schema first (for example, a parent and child that together
    * hold more than 100 harness scopes cannot be one portable profile) and the serialized text against the import size
-   * bound, so an export is always something `importProfile` accepts.
+   * bound, so an export is always something `importProfile` accepts. `change` takes out what means nothing elsewhere.
    */
-  exportProfile(id: string): string {
+  exportProfile(id: string, change = (values: ProfileOverrides) => values): string {
     const profile = this.requireProfile(id);
-    const resolved = this.resolve(id);
+    const chosen = change(this.resolve(id).values);
     let values: ProfileOverrides;
     try {
-      values = validateProfileOverrides(resolved.values);
+      values = validateProfileOverrides(chosen);
     } catch (error) {
       throw new TypeError(`Profile ${profile.name} cannot be exported as one portable profile: ${(error as Error).message}`);
     }
@@ -550,19 +575,7 @@ export class ProjectProfileStore {
    * make it a child of this workspace's default instead.
    */
   importProfile(json: string, options: { name?: string; inheritDefault?: boolean } = {}): ProjectProfile {
-    if (typeof json !== "string") throw new TypeError("The profile file must be text.");
-    if (json.length > MAX_IMPORT_CHARS) throw new TypeError("The profile file is larger than 5 MB.");
-    let parsed: unknown;
-    try { parsed = JSON.parse(json); } catch { throw new TypeError("The profile file is not valid JSON."); }
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new TypeError("The profile file must be a JSON object.");
-    const record = parsed as Record<string, unknown>;
-    onlyKeys(record, EXPORT_KEYS, "profile file field");
-    if (record.format !== "solum-project-profile" || record.version !== 1) throw new TypeError("The file is not a Solum project profile.");
-    if (!record.overrides || typeof record.overrides !== "object" || Array.isArray(record.overrides)) {
-      throw new TypeError("The profile file needs an overrides object.");
-    }
-    const overrides = validateProfileOverrides(record.overrides);
-    const name = cleanName(options.name ?? record.name);
+    const { name, overrides } = readProfile(json, options.name);
     return this.createProfile({ name, ...(options.inheritDefault === true ? {} : { extends: null }), overrides });
   }
 
@@ -573,6 +586,22 @@ export class ProjectProfileStore {
   }
 }
 
+/** What an exported file holds, checked. Nothing is stored. `as` takes the place of its name. */
+export function readProfile(json: string, as?: string): { name: string; overrides: ProfileOverrides } {
+  if (typeof json !== "string") throw new TypeError("The profile file must be text.");
+  if (json.length > MAX_IMPORT_CHARS) throw new TypeError("The profile file is larger than 5 MB.");
+  let parsed: unknown;
+  try { parsed = JSON.parse(json); } catch { throw new TypeError("The profile file is not valid JSON."); }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new TypeError("The profile file must be a JSON object.");
+  const record = parsed as Record<string, unknown>;
+  onlyKeys(record, EXPORT_KEYS, "profile file field");
+  if (record.format !== "solum-project-profile" || record.version !== 1) throw new TypeError("The file is not a Solum project profile.");
+  if (!record.overrides || typeof record.overrides !== "object" || Array.isArray(record.overrides)) {
+    throw new TypeError("The profile file needs an overrides object.");
+  }
+  return { overrides: validateProfileOverrides(record.overrides), name: cleanName(as ?? record.name) };
+}
+
 /**
  * The part of a resolved profile that is a Solum settings patch (models, memory, privacy). The other fields
  * (allowed providers, enabled skills and MCP servers, memory scope, harness overlay) are read from
@@ -581,7 +610,8 @@ export class ProjectProfileStore {
 export function settingsPatchFor(values: ProfileOverrides): SettingsPatch {
   const patch: SettingsPatch = {};
   if (values.models) patch.models = { ...values.models };
-  if (values.memory) patch.memory = { ...values.memory };
-  if (values.privacy) patch.privacy = { ...values.privacy };
+  const { read: _, ...memory } = values.memory ?? {}, { onDeviceOnly: __, webSearch: ___, ...privacy } = values.privacy ?? {};
+  if (Object.keys(memory).length) patch.memory = memory;
+  if (Object.keys(privacy).length) patch.privacy = privacy;
   return patch;
 }

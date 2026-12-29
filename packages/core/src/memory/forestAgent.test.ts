@@ -44,9 +44,9 @@ beforeEach(() => {
 });
 afterEach(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
 
-function say(message: string, { onDevice = false, chat }: { onDevice?: boolean; chat?: string } = {}) {
+function say(message: string, { onDevice = false, chat, apart }: { onDevice?: boolean; chat?: string; apart?: boolean } = {}) {
   if (clock) now = new Date(now.getTime() + clock);
-  return chats.add(chat, { message, reply: `re ${message}`, modelUsed: "claude", onDevice, context: [], files: [] })!.id;
+  return chats.add(chat, { message, reply: `re ${message}`, modelUsed: "claude", onDevice, apart, context: [], files: [] })!.id;
 }
 const setUp = async (change: Partial<ForestAnswers> = {}) => agent.apply({ ...answers, ...change }, (await agent.preview({ ...answers, ...change })).digest);
 const words = () => sent.flat().map(({ role, text }) => `${role}: ${text}`);
@@ -116,6 +116,15 @@ describe("chats", () => {
     say("three", { chat }); await agent.bring();
     expect(words().slice(-2)).toEqual(["owner: three", "agent: re three"]);
     expect(words().join()).not.toMatch(/before|private|mine alone/);
+  });
+
+  it("leaves out what went under a profile with a memory of its own, until the user marks the chat", async () => {
+    await setUp();
+    say("open"); const own = say("own", { apart: true });
+    await agent.bring(); expect(words()).toEqual(["owner: open", "agent: re open"]);
+    await setUp({ conversations: "asked" });
+    say("also own", { apart: true, chat: own }); chats.update(own, { forest: true });
+    await agent.bring(); expect(words().slice(2)).toContain("owner: also own");
   });
 
   it("brings none, only the marked ones, or also those from before, as the user has answered", async () => {
