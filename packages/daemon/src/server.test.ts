@@ -1476,21 +1476,34 @@ describe("MCP", () => {
     const meta = { [VERSION]: "2026-07-28", [CAPS]: {} };
     const serverInfo = { name: "solum", version: "0.1.0" };
     const capabilities = { tools: { listChanged: false }, resources: { subscribe: false, listChanged: false }, prompts: { listChanged: false } };
-    const post = (method: string, params?: unknown, id: number | string = 1) => call("POST", "/mcp", { jsonrpc: "2.0", id, method, ...(params !== undefined && { params }) });
-    const discovered = await rpc("server/discover", { _meta: meta });
+    const modernHeaders = (method: string, params?: unknown) => {
+      const p = typeof params === "object" && params !== null && !Array.isArray(params) ? params as Record<string, unknown> : {};
+      const inside = typeof p._meta === "object" && p._meta !== null && !Array.isArray(p._meta) ? p._meta as Record<string, unknown> : {};
+      const headers: Record<string, string> = { "MCP-Protocol-Version": typeof inside[VERSION] === "string" ? inside[VERSION] as string : "2026-07-28", "Mcp-Method": method };
+      const name = method === "tools/call" || method === "prompts/get" ? p.name : method === "resources/read" ? p.uri : undefined;
+      if (typeof name === "string") headers["Mcp-Name"] = name;
+      return headers;
+    };
+    const post = (method: string, params?: unknown, id: number | string = 1, headers: Record<string, string> = modernHeaders(method, params)) => call("POST", "/mcp", { jsonrpc: "2.0", id, method, ...(params !== undefined && { params }) }, headers);
+    const modern = async (method: string, params?: unknown) => {
+      const res = await post(method, params);
+      expect(res.status, JSON.stringify(res.data)).toBe(200);
+      return res.data;
+    };
+    const discovered = await modern("server/discover", { _meta: meta });
     expect(discovered.result).toMatchObject({
       resultType: "complete", supportedVersions: ["2026-07-28", "2025-06-18", "2025-03-26", "2024-11-05"], capabilities,
       _meta: { "io.modelcontextprotocol/serverInfo": serverInfo }, ttlMs: 0, cacheScope: "private",
     });
     // 2026-07-28 works without initialize or a session id, on both transports.
-    const listed = await rpc("tools/list", { _meta: meta });
+    const listed = await modern("tools/list", { _meta: meta });
     expect(listed.result).toMatchObject({ resultType: "complete", _meta: { "io.modelcontextprotocol/serverInfo": serverInfo }, ttlMs: 0, cacheScope: "private" });
     expect(listed.result.tools.map((t: { name: string }) => t.name)).toContain("memory_search");
-    const search = await rpc("tools/call", { _meta: meta, name: "memory_search", arguments: { query: "enduring principles" } });
+    const search = await modern("tools/call", { _meta: meta, name: "memory_search", arguments: { query: "enduring principles" } });
     expect(search.result).toMatchObject({ resultType: "complete", isError: false });
     expect(search.result).not.toHaveProperty("ttlMs");
     const instance = ctx.memoryHub.instance() as string, uri = `solum://memory/${instance}/01-xltm/index.md`;
-    expect((await rpc("resources/read", { _meta: meta, uri })).result).toMatchObject({ resultType: "complete", ttlMs: 0, cacheScope: "private" });
+    expect((await modern("resources/read", { _meta: meta, uri })).result).toMatchObject({ resultType: "complete", ttlMs: 0, cacheScope: "private" });
     const viaStdio = await handleMcpRequest({ jsonrpc: "2.0", id: 1, method: "tools/list", params: { _meta: meta } }, ctx, "stdio");
     expect(viaStdio).toMatchObject({ result: { resultType: "complete", _meta: { "io.modelcontextprotocol/serverInfo": serverInfo } } });
     // An unsupported revision fails with the spec error, the supported list and HTTP 400, not an internal error.
@@ -1530,6 +1543,60 @@ describe("MCP", () => {
     expect((await rpc("resources/read", { uri: missing })).error.code).toBe(-32002);
     // A declared legacy revision in _meta is still answered the legacy way (HTTP 200).
     expect((await rpc("tools/list", { _meta: { [VERSION]: "2025-06-18" } })).result).not.toHaveProperty("resultType");
+  });
+
+  it("validates 2026-07-28 Streamable HTTP headers against the request body", async () => {
+    const VERSION = "io.modelcontextprotocol/protocolVersion", CAPS = "io.modelcontextprotocol/clientCapabilities";
+    const meta = { [VERSION]: "2026-07-28", [CAPS]: {} };
+    const body = (method: string, params: unknown, id: number | string = 1) => ({ jsonrpc: "2.0", id, method, params });
+    const base = { "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/list" };
+    const headers = (extra: Record<string, string> = {}) => ({ ...base, ...extra });
+    const ok = await call("POST", "/mcp", body("tools/list", { _meta: meta }), headers());
+    expect(ok.status).toBe(200);
+    expect(ok.data.result.resultType).toBe("complete");
+    // Header names are case-insensitive.
+    const lower = await call("POST", "/mcp", body("tools/list", { _meta: meta }), { "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/list" });
+    expect(lower.status).toBe(200);
+    // MCP-Protocol-Version: missing or disagreeing with _meta.
+    const noVersion = await call("POST", "/mcp", body("tools/list", { _meta: meta }, 21), { "Mcp-Method": "tools/list" });
+    expect([noVersion.status, noVersion.data.id, noVersion.data.error.code]).toEqual([400, 21, -32020]);
+    const wrongVersion = await call("POST", "/mcp", body("tools/list", { _meta: meta }, 22), headers({ "MCP-Protocol-Version": "2025-06-18" }));
+    expect([wrongVersion.status, wrongVersion.data.id, wrongVersion.data.error.code]).toEqual([400, 22, -32020]);
+    // Mcp-Method: missing or wrong.
+    const noMethod = await call("POST", "/mcp", body("tools/list", { _meta: meta }, 23), { "MCP-Protocol-Version": "2026-07-28" });
+    expect([noMethod.status, noMethod.data.error.code]).toEqual([400, -32020]);
+    const wrongMethod = await call("POST", "/mcp", body("tools/list", { _meta: meta }, 24), headers({ "Mcp-Method": "tools/call" }));
+    expect([wrongMethod.status, wrongMethod.data.error.code]).toEqual([400, -32020]);
+    // Mcp-Name is required for tools/call, resources/read and prompts/get and must match params.name/uri.
+    const callParams = { _meta: meta, name: "memory_read", arguments: { path: "01-xltm/index.md" } };
+    const called = await call("POST", "/mcp", body("tools/call", callParams, 25), headers({ "Mcp-Method": "tools/call", "Mcp-Name": "memory_read" }));
+    expect(called.status).toBe(200);
+    expect(called.data.result.isError).toBe(false);
+    for (const [overrides, id] of [[{}, 26], [{ "Mcp-Name": "db_query" }, 27], [{ "Mcp-Name": "=?base64?!!!?=" }, 28]] as const) {
+      const bad = await call("POST", "/mcp", body("tools/call", callParams, id), headers({ "Mcp-Method": "tools/call", ...overrides }));
+      expect([bad.status, bad.data.id, bad.data.error.code]).toEqual([400, id, -32020]);
+    }
+    // The Base64 sentinel is decoded before comparing.
+    const encodedName = `=?base64?${Buffer.from("memory_read").toString("base64")}?=`;
+    const sentinel = await call("POST", "/mcp", body("tools/call", callParams, 29), headers({ "Mcp-Method": "tools/call", "Mcp-Name": encodedName }));
+    expect(sentinel.status).toBe(200);
+    expect(sentinel.data.result.isError).toBe(false);
+    // resources/read uses params.uri, and prompts/get uses params.name.
+    const uri = `solum://memory/${ctx.memoryHub.instance() as string}/01-xltm/index.md`;
+    const resource = await call("POST", "/mcp", body("resources/read", { _meta: meta, uri }, 30), headers({ "Mcp-Method": "resources/read", "Mcp-Name": uri }));
+    expect(resource.status).toBe(200);
+    const badResource = await call("POST", "/mcp", body("resources/read", { _meta: meta, uri }, 31), headers({ "Mcp-Method": "resources/read" }));
+    expect([badResource.status, badResource.data.error.code]).toEqual([400, -32020]);
+    const prompt = await call("POST", "/mcp", body("prompts/get", { _meta: meta, name: "summarize_day" }, 32), headers({ "Mcp-Method": "prompts/get", "Mcp-Name": "summarize_day" }));
+    expect(prompt.status).toBe(200);
+    // A refused header never runs the tool: memory_propose_write with a wrong Mcp-Name leaves no proposal.
+    const before = (await ctx.memoryHub.listProposals()).length;
+    const refused = await call("POST", "/mcp", body("tools/call", { _meta: meta, name: "memory_propose_write", arguments: { path: "04-stm/x.md", layer: "stm", content: "Not allowed" } }, 33), headers({ "Mcp-Method": "tools/call", "Mcp-Name": "memory_search" }));
+    expect([refused.status, refused.data.error.code]).toEqual([400, -32020]);
+    expect((await ctx.memoryHub.listProposals()).length).toBe(before);
+    // Legacy requests without modern _meta are not asked for these headers.
+    expect((await rpc("tools/list")).result).not.toHaveProperty("resultType");
+    expect((await call("POST", "/mcp", { jsonrpc: "2.0", id: 34, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } } }, { "MCP-Protocol-Version": "2025-06-18" })).status).toBe(200);
   });
 
   it("lists memory pages as read-only MCP resources and reads one", async () => {
