@@ -1,0 +1,63 @@
+import { describe, expect, it } from 'vitest'
+import { en, type MessageKey } from './locales/en'
+import { ko } from './locales/ko'
+import { ja } from './locales/ja'
+import { termContext, termDebt } from './terminologyExceptions'
+
+type Locale = 'ko' | 'ja'
+type Catalog = Readonly<Record<string, string>>
+type Rule = { id: string; source: RegExp; forbidden: RegExp }
+
+// Narrow lexical checks, not automatic translation. Other nouns are a documented convention.
+const rules: Record<Locale, readonly Rule[]> = {
+  ko: [
+    { id: 'ko:note', source: /\bnotes?\b/i, forbidden: /노트/ },
+    { id: 'ko:record', source: /\brecords?\b/i, forbidden: /레코드/ },
+    { id: 'ko:chat', source: /\bchats?\b/i, forbidden: /대화/ },
+  ],
+  ja: [
+    { id: 'ja:record', source: /\brecords?\b/i, forbidden: /記録/ },
+  ],
+}
+const identical: Record<Locale, ReadonlySet<MessageKey>> = {
+  ko: new Set(['One DB', 'Node.js', '{name}: {reason}', 'Agent Memory Forest']),
+  ja: new Set(['One DB', 'Node.js', 'Memory Forest', 'Agent Memory Forest', 'LLM Wiki', 'Wiki']),
+}
+
+function violations(locale: Locale, source: Catalog, translations: Catalog): string[] {
+  const failures: string[] = []
+  for (const [key, english] of Object.entries(source)) {
+    const value = translations[key]
+    if (value === undefined) continue // structural coverage belongs to i18n.test.ts
+    if (value === english && !identical[locale].has(key as MessageKey)) failures.push(`English-identical: ${key}`)
+    for (const rule of rules[locale]) {
+      if (!rule.source.test(english) || !rule.forbidden.test(value)) continue
+      // A known mixed meaning is allowed. Translation debt is exact, never a wildcard.
+      if (termContext[rule.id]?.some(context => context === key)) continue
+      if (termDebt[rule.id]?.some(([existingKey, existingValue]) => existingKey === key && existingValue === value)) continue
+      failures.push(`${rule.id}: ${key}`)
+    }
+  }
+  return failures
+}
+
+describe('terminology consistency', () => {
+  it.each([['ko', ko], ['ja', ja]] as const)('does not introduce untranslated values or inconsistent core nouns in %s', (locale, catalog) => {
+    expect(violations(locale, en, catalog)).toEqual([])
+  })
+
+  it('rejects new variants and an English-identical untranslated value', () => {
+    expect(violations('ko', { 'New note': 'New note', 'A record': 'A record', 'Open chat': 'Open chat', Settings: 'Settings' }, {
+      'New note': '새 노트', 'A record': '레코드 하나', 'Open chat': '대화 열기', Settings: 'Settings',
+    })).toEqual(['ko:note: New note', 'ko:record: A record', 'ko:chat: Open chat', 'English-identical: Settings'])
+    expect(violations('ja', { 'A record': 'A record' }, { 'A record': '記録を一つ' })).toEqual(['ja:record: A record'])
+  })
+
+  it('allows intentional names, explicit messenger context, and fixes without baseline edits', () => {
+    expect(violations('ko', { 'One DB': 'One DB', 'Show chats': 'Show chats', 'Edit notes': 'Edit notes' }, {
+      'One DB': 'One DB', 'Show chats': '대화 보기', 'Edit notes': '메모 편집',
+    })).toEqual([])
+    expect(violations('ko', { 'Edit notes': 'Edit notes' }, { 'Edit notes': '노트를 편집' })).toEqual(['ko:note: Edit notes'])
+    expect(violations('ja', { 'LLM Wiki': 'LLM Wiki', 'A record': 'A record' }, { 'LLM Wiki': 'LLM Wiki', 'A record': 'レコード' })).toEqual([])
+  })
+})
