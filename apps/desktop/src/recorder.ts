@@ -27,6 +27,9 @@ export const openMicrophone: OpenMicrophone = async (samples, ended, signal) => 
   signal.addEventListener('abort', close, { once: true })
   try {
     context = new AudioContext({ sampleRate: RATE })
+    // The system suspends it, such as when the computer sleeps, and then no sound comes any more until it is told to go on.
+    const sound = context
+    sound.onstatechange = () => { if (sound.state !== 'running' && sound.state !== 'closed') void sound.resume().catch(() => undefined) }
     await context.audioWorklet.addModule('/recorder-worklet.js')
     const node = new AudioWorkletNode(context, 'recorder', { numberOfOutputs: 0 })
     node.port.onmessage = ({ data }) => samples(data as Float32Array)
@@ -150,6 +153,8 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
   async function send() {
     const mine = run
     if (!mine || sending) return
+    // Here too, because a microphone that hands on nothing at all says nothing either.
+    if (state.step === 'recording' && !state.quiet && Date.now() - heardAt > QUIET_MS) set({ quiet: true })
     sending = true
     try {
       const waiting = mine.made - mine.sent
