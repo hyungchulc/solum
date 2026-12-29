@@ -43,7 +43,7 @@ These screenshots are from the current build on `main` (7e4890d, 2026-12-29), ta
 - **Five views.** Table, Board, Gallery, Calendar and Dashboard. Saved views keep filters, sorting and grouping, and can be pinned to the sidebar. Records can link to each other and carry their own properties.
 - **Notes.** A block menu (type `/`), checklists you can tick, and properties.
 - **Trash and history.** Deleted records go to the trash and can be restored. Earlier versions of a record can be viewed and restored.
-- **Import and export.** Import Markdown notes from an Obsidian vault, a Notion "Markdown & CSV" export, any folder of Markdown notes, or a Solum export, with a preview first. Export records and memory pages as Markdown in a zip file or folder. See [docs/notes-import-export.md](docs/notes-import-export.md).
+- **Import and export.** Import an Obsidian vault, an export of a Notion workspace (HTML, or Markdown and CSV), any folder of Markdown notes, or a Solum export, with a preview first. From Notion come the tree of pages, databases with their kinds of columns and relations, and files, and the preview names what does not. Import again later, and only what is new or has changed there comes; what you have changed in Solum stays. Export records and memory pages as Markdown in a zip file or folder. See [docs/notes-import-export.md](docs/notes-import-export.md).
 - **Quick capture.** Save a note or task from anywhere in the app with a shortcut (default `Cmd/Ctrl+Shift+C`). The shortcut works while Solum is in front.
 - **Menu bar and system tray.** On macOS, a monochrome menu bar icon shows whether Solum is idle, recording a meeting, or running an agent task, and whether capture is paused. On Windows, the same status and actions sit in the notification-area tray. The menu opens Solum, opens the timeline, pauses or resumes capture, and quits. Closing the main window hides it and leaves the icon in place.
 
@@ -96,6 +96,8 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 - **Skills for every CLI.** Under **Connections → Extensions → Skills**, give the address of a public repository on GitHub, of a folder in it or of a `SKILL.md`, or a folder on this computer. Solum shows the whole `SKILL.md`, every file with its size, the programs in it, the rights that it asks for and the exact commit, and writes exactly that only after your yes. It uses the fewest folders that reach your CLIs: `~/.agents/skills` for Codex, Cursor, Grok, Gemini CLI, Antigravity and OpenCode (or `$GEMINI_CLI_HOME/.agents/skills` when Gemini CLI has its own home), and `~/.claude/skills` for Claude Code, which Cursor, Grok and OpenCode read too. A folder that somebody else has made or changed is replaced or removed only when you allow it, and a copy is kept. Skills that a CLI has already can be taken into the list, and Solum looks for an update when you ask and shows what is new first. Solum's own chat does not use skills yet.
 - **Messaging channels.** Solum answers in one chat of yours on **iMessage**, through [BlueBubbles Server](https://bluebubbles.app) on a Mac, or on **Telegram**, through a bot of your own. Messages are treated as untrusted and can only be answered. See [docs/channels.md](docs/channels.md). Slack and WhatsApp are not there yet.
 
+- **App plugins.** Add commands to the command palette, and panels that Solum draws, from a folder on this computer. The app shows what a plugin is, which files it has and what it may do, and nothing runs before your yes. Each one runs in a process of its own, and a change of its files switches it off. It is not kept from the network, so add only what you trust. See [docs/plugins.md](docs/plugins.md) for how to make one. More kinds of plugins are open in [#194](https://github.com/hyungchulc/solum/issues/194).
+
 ### Settings, language and data
 
 - **First launch.** A new workspace opens Setup by itself. It looks for Claude, Codex, Grok, Gemini (`agy`), Cursor, OpenCode and Ollama, and asks an installed Claude, Codex, Grok or Gemini whether it is signed in only when you press **Detect and check sign-in**. Each CLI keeps its own login. Solum never reads a CLI token. Setup does not offer a Grok Bot connection, and it does not show this Solum’s address as one to use. Pickle and Muse count as connected only when that inbox place has an active token and has been seen; a place alone is shown as configured. Setup also shows Screen Recording, Microphone, Speech Recognition and Accessibility, lets you pick one memory system, and asks once whether to share anonymous usage. Sharing stays off unless you opt in. That answer is a stored preference: it does not authorize collection, and this version still sends nothing. After you finish, Setup stays closed until you open it again or reset settings.
@@ -103,6 +105,7 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 - **Languages.** English, Korean and Japanese, picked in Settings or from the system language.
 - **Command palette** (`Cmd/Ctrl+K`) to go to any view, record or memory page and run commands.
 - **Backups.** Make, check, schedule and restore workspace backups, and encrypt new ones with a passphrase if you want (off by default). Encrypted ones are in the [age](https://age-encryption.org) format, so they also open without Solum. See [docs/backups.md](docs/backups.md).
+- **Sync between your own devices.** Records with their links, bookmarks and trash, and chats, on several of your computers, over a folder that they share, such as in iCloud Drive, Dropbox, Syncthing or on a network drive. Everything there is encrypted with a passphrase of yours, and there is no server. What was changed on two devices is shown side by side for you to choose. Off by default. Files, settings and memory do not come along yet. See [docs/sync.md](docs/sync.md).
 - **Export everything.** Take out all of a workspace in open formats: Markdown for notes, chats, memory pages and meetings, JSON for everything else, and your files as they are, with a list of checksums. See [docs/notes-import-export.md](docs/notes-import-export.md#everything).
 - **Prepare to remove Solum.** See every place where Solum has stored something, and get a plan for moving what you choose to the trash. Solum itself deletes nothing. See [docs/removing-solum.md](docs/removing-solum.md).
 - **Storage.** Storage overview and cleanup of old captures. On a Mac, old capture pictures can also be made half the size every night (`advanced.shrinkCapturePicturesDays`).
@@ -113,6 +116,7 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 
 ### Security
 
+- **Privacy at a glance.** A summary in **Settings → Privacy & Security** of what is on this computer, what can leave it and why, and how long things are kept, as it is at that moment. Each line leads to the screen that controls it. It can be copied or saved as Markdown for an IT reviewer, and holds only numbers, switches and fixed sentences: no title, path or name.
 - **What you have allowed.** The Security view lists everything that may act or reach beyond the workspace: MCP servers and each of their tools, other agents over MCP, the inbox for agents in the cloud and each agent with a token, connected messengers, memory folders and plugins, a connected Memory Forest, the models that get your messages by default, screen capture, scheduled backups and system notifications. Each has what it may do in plain words, since when, and its last use where Solum records that. **Take back** counts at once, also for a tool call that is under way, and **Take everything back** shows the whole list first and takes back only what was on it with the revision that was shown; what changed since is named and left alone. A record says by name, without contents, what was allowed, refused, taken back and used. See [docs/permissions.md](docs/permissions.md).
 - **Provenance Execution Gate.** Only `user_direct` requests or target-bound `approved_plan` requests can authorize outbound or mutating actions. Content from `web`, `mail`, `message`, `notification`, `ocr`, `file`, `tool_output` and external `agent_service` calls is untrusted data.
 - **Privacy exclusions.** `Exclude App` and `Exclude Notifications` rules filter sensitive content before it is stored.
@@ -146,6 +150,7 @@ Other open issues have a first slice on `main`:
 
 - Crash recovery ([#190](https://github.com/hyungchulc/solum/issues/190)): unsent chat drafts are kept for each workspace in the app window's local storage after the app closes.
 - Offline mode ([#191](https://github.com/hyungchulc/solum/issues/191)): a notice, shown when the browser reports offline, says what still works without a network connection and what needs one.
+- Sync between your own devices ([#189](https://github.com/hyungchulc/solum/issues/189)): records and chats over a shared folder. Settings, memory, files, and a direct link between devices are missing, and no real sync service was tried yet.
 - Accessibility pass ([#192](https://github.com/hyungchulc/solum/issues/192)): the usage charts open as a table.
 
 **Planned:**
@@ -158,7 +163,7 @@ Other open issues have a first slice on `main`:
 - Reminders sync with Apple Reminders, Google Tasks and Microsoft To Do ([#144](https://github.com/hyungchulc/solum/issues/144))
 - Windows and Linux desktop builds ([#156](https://github.com/hyungchulc/solum/issues/156))
 - Web app ([#157](https://github.com/hyungchulc/solum/issues/157))
-- iOS and Android apps ([#158](https://github.com/hyungchulc/solum/issues/158))
+- iOS and Android apps. The [research](docs/research/mobile.md) recommends one app with React Native and Expo ([#158](https://github.com/hyungchulc/solum/issues/158))
 - Team and enterprise use. The [research](docs/research/multi-user.md) recommends one central server for each company, with an access list on every entry ([#159](https://github.com/hyungchulc/solum/issues/159))
 - More models: OpenCode, Apple's on-device model and your own API keys ([#132](https://github.com/hyungchulc/solum/issues/132))
 - Other memory backends such as Mem0 ([#52](https://github.com/hyungchulc/solum/issues/52)), and more languages ([#31](https://github.com/hyungchulc/solum/issues/31))
@@ -315,6 +320,7 @@ pnpm test
 - [Messaging Channels](docs/channels.md)
 - [Inbox for Agents in the Cloud](docs/integrations/agent-inbox.md)
 - [Backup and Restore](docs/backups.md)
+- [Sync between Your Own Devices](docs/sync.md)
 - [Crash Recovery and Safe Mode](docs/recovery.md)
 - [Import and Export](docs/notes-import-export.md)
 - [Removing Solum](docs/removing-solum.md)

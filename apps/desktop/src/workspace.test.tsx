@@ -89,3 +89,24 @@ it('never puts files into the workspace that is shown when they have been read',
   await act(async () => reads[2]())
   expect(send.mock.lastCall![1].headers).toMatchObject({ 'X-Solum-Workspace': 'two' })
 })
+
+it('uploads what is dropped while other files are on their way, after them', async () => {
+  const answers: (() => void)[] = []
+  const send = sends(() => new Promise<Response>(resolve => { answers.push(() => resolve(new Response('{"attachment":{"id":"x"}}'))) }))
+  function Drop() {
+    const { dropProps, pending } = useUploads()
+    return <>{['a', 'b'].map(id => <div key={id} {...dropProps(id)}>{id}</div>)}<output>{pending}</output></>
+  }
+  showWorkspace('one')
+  render(<WorkspaceApi value={apiOf('one')}><Drop/></WorkspaceApi>)
+  const drop = (id: string) => fireEvent.drop(screen.getByText(id, { selector: 'div' }), { dataTransfer: { items: [], files: [new File(['x'], id + '.txt')] } })
+  const sent = () => send.mock.calls.map(([, init]) => { const { name, recordId } = JSON.parse(init.body as string); return [name, recordId] })
+  drop('a')
+  await waitFor(() => expect(sent()).toEqual([['a.txt', 'a']]))
+  drop('b')
+  await act(async () => answers[0]())
+  await waitFor(() => expect(sent()).toEqual([['a.txt', 'a'], ['b.txt', 'b']]))
+  expect(screen.getByRole('status').textContent).toBe('b')
+  await act(async () => answers[1]())
+  await waitFor(() => expect(screen.getByRole('status').textContent).toBe(''))
+})

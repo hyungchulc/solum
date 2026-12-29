@@ -50,6 +50,13 @@ describe("splitCommand", () => {
     expect(splitCommand(`npx -y "a b" 'c "d' e'f g' "" $HOME ~ C:\\x`)).toEqual(["npx", "-y", "a b", 'c "d', "ef g", "", "$HOME", "~", "C:\\x"]);
     expect(() => splitCommand("a 'b")).toThrow("not closed");
   });
+
+  it("reads a path with spaces as the terminal of a Mac writes it", () => {
+    expect(splitCommand("node /Users/me/Library/Application\\ Support/내\\ 도구/server.js --all")).toEqual(["node", "/Users/me/Library/Application Support/내 도구/server.js", "--all"]);
+    expect(splitCommand("'a\\ b' C:\\x\\")).toEqual(["a\\ b", "C:\\x\\"]);
+    // Also at the end, where a plain space is nothing.
+    expect([splitCommand("  node a\\ "), splitCommand("node a\\\t"), splitCommand("node a \t\n"), splitCommand(" ")]).toEqual([["node", "a "], ["node", "a\t"], ["node", "a"], []]);
+  });
 });
 
 describe("programs", () => {
