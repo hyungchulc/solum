@@ -86,7 +86,8 @@ describe('automated accessibility check', () => {
       await settle()
       await expectNoViolations(page)
     }
-  })
+    // axe over ten views takes a few seconds; the 5s default timed out on a loaded CI runner.
+  }, 30_000)
 
   it('finds no violations in the Settings tabs and the Help window', async () => {
     render(<App />)
@@ -161,6 +162,18 @@ describe('keyboard and landmarks', () => {
     fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Memory' }))
     await settle()
     expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Memory', level: 1 }))
+  })
+
+  it('keeps a control that was focused on purpose after choosing a view', async () => {
+    render(<App />)
+    await screen.findByRole('heading', { name: 'Home', level: 1 })
+    await settle()
+    const palette = screen.getByRole('button', { name: /Open command palette/ })
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Search' }))
+    palette.focus()
+    await settle()
+    expect(screen.getByRole('heading', { name: 'Search', level: 1 })).toBeTruthy()
+    expect(document.activeElement).toBe(palette)
   })
 
   it('lets an empty state keep the page heading order', () => {

@@ -275,8 +275,16 @@ export default function App() {
     try { await work() }
     finally { setRunning(inFlight.current = new Set([...inFlight.current].filter(other=>other!==key))) }
   }
-  /** After choosing another view, focus its heading. The first paint of the window does not call this. */
-  const focusHeading = () => requestAnimationFrame(()=>{ if (heading.current?.isConnected) heading.current.focus() })
+  /** After choosing another view, focus its heading unless something else was given focus in the same turn. */
+  const focusHeading = () => {
+    const from = document.activeElement
+    requestAnimationFrame(()=>{
+      const active = document.activeElement
+      // A control that was focused on purpose after the choice (another toolbar button, a field) keeps that focus.
+      const untouched = active === from || !active || active === document.body || active === document.documentElement
+      if (untouched && heading.current?.isConnected) heading.current.focus()
+    })
+  }
   const showView = (view: Page, moveFocus = false) => { setPage(view); setMemoryPage(undefined); if (over('sidebar')) setSidebarOpen(false); if (moveFocus) focusHeading() }
 
   function applySettings(settings: SolumSettings) {
@@ -482,7 +490,7 @@ export default function App() {
         </aside>
       </div>
     </div>
-    {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} nativeCaptureStatus={nativeCaptureStatus} nativeCaptureEnabled={nativeCaptureEnabled} nativeCapturePreferenceFailed={nativeCapturePreferenceFailed} onNativeCaptureEnabled={toggleNativeCapture} initialTab={settingsTab} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh} openSent={()=>{ setSettingsTab(undefined);setUsageTab('sent');showView('Usage',true) }} help={openHelp}/>}
+    {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} nativeCaptureStatus={nativeCaptureStatus} nativeCaptureEnabled={nativeCaptureEnabled} nativeCapturePreferenceFailed={nativeCapturePreferenceFailed} onNativeCaptureEnabled={toggleNativeCapture} initialTab={settingsTab} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh} openSent={()=>{ setSettingsTab(undefined);setUsageTab('sent');showView('Usage') }} help={openHelp}/>}
     {palette && <CommandPalette key={'palette '+data.workspaceKey} data={data} running={running} mode={palette} dark={theme.resolved==='dark'} actions={paletteActions} close={closePalette}/>}
     {help && <HelpWindow general={general} workspace={data.workspaceKey} place={help} go={setHelp} close={closeHelp} showTips={general.showTips ? undefined : ()=>void showTips(true)}/>}
     {capture>0 && <QuickCapture key={data.workspaceKey} workspace={data.workspaceKey} folder={data.workspaceDir} shortcut={data.settings.general.quickCaptureShortcut} asked={capture} close={closeCapture} onSaved={()=>void refresh()}
