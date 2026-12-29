@@ -213,6 +213,18 @@ it("takes back folders, a plugin in use, a chat, a forest, the models and the ba
   await stop(); await start(); expect([(await list()).permissions, await lines()]).toEqual([[], before]);
 });
 
+it("shows the backups that the nightly run makes, and takes them back there, too", async () => {
+  mkdirSync(join(dir, "backups"));
+  await call("PATCH", "/api/settings", { advanced: { backupDir: join(dir, "backups") } });
+  const nightly = "/api/scheduler/nightly_maintenance", steps = async () => (await call("GET", `${nightly}/pipeline`)).data.pipeline;
+  expect((await call("PUT", `${nightly}/pipeline`, { version: (await steps()).version, steps: [{ kind: "backup", enabled: true, onFailure: "stop" }] })).status).toBe(200);
+  expect((await call("POST", `${nightly}/run`)).data.run).toMatchObject({ status: "ok" });
+  const shown = await only("backup");
+  expect(shown).toMatchObject({ level: "on", place: join(dir, "backups"), lastUsed: expect.any(String) });
+  expect(kinds(await revoke(shown.id))).not.toContain("backup on");
+  expect((await steps()).steps).toMatchObject([{ kind: "backup", enabled: false }]);
+});
+
 it("takes a folder away from another program on the workspace, too, from its next request on", async () => {
   mkdirSync(join(dir, "wiki"));
   await call("POST", "/api/memory/connect", { kind: "llm-wiki", dirPath: join(dir, "wiki") });

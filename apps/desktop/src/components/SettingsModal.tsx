@@ -3,7 +3,8 @@ import { BarChart3, CalendarClock, CircleHelp, Cpu, Palette, Plug, ShieldCheck, 
 import { type Bootstrap, type SettingsPatch, type SettingsSection, type SignInCheck, type SolumSettings } from '../api'
 import { useApi } from '../workspace'
 import { SETTING_RANGES, SETTINGS_SECTIONS, STAGED_SETTINGS, isChoosing, mergeSettings } from '../../../../packages/core/src/settings/settings'
-import { accentColors, initializeTheme } from '../theme'
+import { accentColors, accentMetadata, initializeTheme, isCustomAccent } from '../theme'
+import { normalizeAccent } from '../../../../packages/core/src/settings/accent'
 import { initializeI18n, LOCALES, SUPPORTED_LOCALES, useI18n, type MessageKey } from '../i18n'
 import { said } from '../i18n/said'
 import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
@@ -42,6 +43,23 @@ export function settingsTabFromUrl(search = window.location.search): SettingsSec
 export function syncSettingsPresentation(settings: SolumSettings) {
   initializeTheme().syncFromSettings(settings.appearance)
   initializeI18n().syncFromSettings(settings.general)
+}
+
+function CustomAccent({value,disabled,onChange}:{value:SolumSettings['appearance']['accent'];disabled:boolean;onChange:(value:SolumSettings['appearance']['accent'])=>Promise<boolean>}) {
+  const {t}=useI18n()
+  const initial=()=>isCustomAccent(value)?value:accentMetadata[value].light
+  const [draft,setDraft]=useState<string>(initial)
+  useEffect(()=>setDraft(initial()),[value])
+  const valid=isCustomAccent(draft)
+  const apply=()=>{if (valid&&!disabled) void onChange(normalizeAccent(draft)!)}
+  return <div className="flex flex-wrap items-center gap-2">
+    <input type="color" aria-label={t('Choose custom accent color')} value={valid?draft.toLowerCase():initial().toLowerCase()} disabled={disabled} onChange={e=>setDraft(e.target.value.toUpperCase())}/>
+    <input type="text" aria-label={t('Custom accent hex')} className="field w-28!" value={draft} maxLength={7} spellCheck={false} autoComplete="off" aria-invalid={!valid} disabled={disabled}
+      onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();apply()}}}/>
+    <button type="button" className="btn" disabled={disabled||!valid} onClick={apply}>{t('Apply custom color')}</button>
+    {isCustomAccent(value)&&<span className="chip">{t('Custom color active')}</span>}
+    {!valid&&<p className="muted" role="status">{t('Enter a color in #RRGGBB format.')}</p>}
+  </div>
 }
 
 function PillList({ id, label, items, onChange }: { id: string; label: string; items: string[]; onChange: (items: string[]) => void }) {
@@ -234,6 +252,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           <Row label={t('Theme')}><SegmentedControl label={t('Theme')} value={settings.appearance.theme} options={options([['system','System'],['light','Light'],['dark','Dark']])} onChange={value => change('appearance','theme', value as SolumSettings['appearance']['theme'])}/></Row>
           <Row label={t('Accent color')}><div className="accent-picker" role="group" aria-label={t('Accent color')}>
             {accentColors.map(accent => <button type="button" key={accent} className="accent-swatch" data-accent={accent} title={t((accent[0].toUpperCase()+accent.slice(1)) as MessageKey)} aria-label={t((accent[0].toUpperCase()+accent.slice(1)) as MessageKey)} aria-pressed={settings.appearance.accent === accent} onClick={() => change('appearance','accent',accent)}/>)}</div></Row>
+          <Row label={t('Custom accent color')} hint={t('Colors adjust for readability in light and dark themes.')}><CustomAccent value={settings.appearance.accent} disabled={busy} onChange={value=>change('appearance','accent',value)}/></Row>
           {field('appearance','density','Interface density',options([['compact','Compact'],['comfortable','Comfortable'],['spacious','Spacious']]))}
           {field('appearance','textSize','Text size',options([['default','Default'],['large','Large'],['larger','Extra large']]))}
         </Group>
@@ -312,6 +331,10 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         <Group title={t('Privacy at a glance')} hint={t('How it is at this moment. A copy or a file holds the same: numbers, switches and fixed sentences, and no title, path or name. Solum sends it nowhere.')}>
           <PrivacyOverview settings={data.settings} open={goTo} openSent={openSent}/>
         </Group>
+        <Group title={t('Home chat privacy')}>
+          {field('privacy','homeLocalOnly','Keep Home chats on this computer',undefined,'No web search or tools. Existing private chats and drafts stay private; start a new chat after switching this off. Messages that wait are held.')}
+          {field('privacy','homeWebSearch','Allow automatic web search in Home',undefined,'Claude and Codex can look up what your message needs. No web search when Home chats stay on this computer.')}
+        </Group>
         <Group title={t('Execution policy')} hint={t('Structural provenance always controls execution. External content and agents cannot gain execution authority by changing these preferences.')}>
           {field('privacy','gateStrictness','Execution Gate strictness',options([['standard','Standard'],['strict','Strict']]),'For agents that are connected through MCP. Standard is how it has worked so far. Strict lets them read, and propose changes to memory. They cannot add records, run jobs or change how Solum looks. It does not hold back other programs on this computer.')}
           {field('privacy','flagSuspiciousDirectives','Flag suspicious directives',undefined,'Marks text from elsewhere that reads like orders to an AI. It is never followed either way.')}
@@ -319,7 +342,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         {openPermissions && <Group title={t('What you have allowed')} hint={t('Tools, agents, messengers, folders and everything else that may act or reach beyond this workspace, with a button to take each of them back.')}>
           <Row label={t('What you have allowed')}><button type="button" className="btn" onClick={openPermissions}>{t('Look at it')}</button></Row>
         </Group>}
-        <Group title={t('What leaves your computer')} hint={t('Solum writes down every request to a model and every call of your tools: when, where to, and what was in it by name. The list stays on this computer.')}>
+        <Group title={t('What leaves your computer')} hint={t('Solum writes down every request to a model, every call of your tools and every answer in a messenger: when, where to, and what was in it by name. The list stays on this computer.')}>
           {field('privacy','sentRetentionDays','Keep the list for (days)',undefined,'0 keeps it until you delete it.')}
           {field('privacy','keepSentText','Keep the exact words, too',undefined,'From now on. It is a second copy of your messages, notes and files in this workspace and its backups, and it stays when you delete the original. Switching it off deletes the words that were kept here, not those in backups.')}
           {openSent && <Row label={t('The list')}><button type="button" className="btn" onClick={openSent}>{t('Open the list')}</button></Row>}

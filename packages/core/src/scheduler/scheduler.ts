@@ -272,6 +272,21 @@ export class SchedulerEngine {
     this.db.sqlite.prepare("UPDATE scheduler_jobs SET enabled = 0 WHERE id = ?").run(id);
   }
 
+  /** Whether backups are made without anybody asking: by the job for them, or by a step of the nightly run. */
+  backupsByThemselves(): { on: boolean; lastRunAt?: string } {
+    const job = this.find(backupJob.id), last = this.pipelines.lastOf("backup");
+    const at = [job?.lastRunAt, last].filter((time) => time !== undefined).sort().at(-1);
+    return { on: !!job?.enabled || this.pipelines.withStep("backup").some((id) => this.find(id)?.enabled), ...(at && { lastRunAt: at }) };
+  }
+
+  /** Both of them, together. One that is being made is thrown away. */
+  stopBackups(): void {
+    this.db.transaction(() => {
+      this.switchOff(backupJob.id);
+      this.pipelines.switchOff("backup");
+    });
+  }
+
   /** A cron schedule or `ON_MEMORY_CHANGE`. The job waits for its next time, or for the next change. */
   async setSchedule(id: string, schedule: string) {
     checkSchedule(schedule);
@@ -419,7 +434,7 @@ export class SchedulerEngine {
     let result: Result;
     let status: SchedulerRunRecord["status"] = "ok";
     try {
-      const { state, summary = "", metrics = {} } = job.type === "brief" ? await brief(hub) : await this.work(job.type, { db: this.db, hub, work: {} });
+      const { state, summary = "", metrics = {} } = job.type === "brief" ? await brief(hub) : await this.work(job.type, { db: this.db, hub, work: {}, isOn: () => !!this.find(job.id)?.enabled });
       result = { summary, metrics };
       if (state === "error") status = "error";
     } catch (error) {
@@ -500,7 +515,7 @@ export class SchedulerEngine {
   }
 
   private async runSteps(job: SchedulerJob, hub: MemoryHub, startedAt: string, { runId, steps }: ReturnType<Pipelines["begin"]>): Promise<SchedulerRunRecord> {
-    const stop = new AbortController(), call: StepCall = { db: this.db, hub, work: {} };
+    const stop = new AbortController(), call = { db: this.db, hub, work: {} };
     this.running.set(job.id, stop);
     this.startedAt.set(job.id, startedAt);
     if (this.halted) stop.abort("halt");
@@ -515,7 +530,8 @@ export class SchedulerEngine {
         else {
           this.pipelines.start(runId, position);
           const done: StepCall["done"] = ({ problem: _, ...result }) => this.pipelines.end(runId, position, { ...result, state: "ok" });
-          end = await this.runStep(step, { ...call, run: { runId, position }, done }, stop.signal);
+          const isOn = () => this.pipelines.read(job.id).steps.some(({ id, enabled }) => id === step.id && enabled);
+          end = await this.runStep(step, { ...call, run: { runId, position }, done, isOn }, stop.signal);
           failed = end.state === "error" && step.onFailure === "stop";
         }
         this.pipelines.end(runId, position, end);

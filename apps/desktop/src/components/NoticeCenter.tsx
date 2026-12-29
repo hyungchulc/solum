@@ -18,6 +18,16 @@ export type NoticePage = 'Scheduler'|'Memory'|'Usage'|'Security'
 const pages = {job_failed:'Scheduler',eval_low:'Scheduler',proposal:'Memory',agent_change:'Security',budget:'Usage',limit:'Usage'} as const satisfies Record<Notice['kind'],NoticePage>
 const actions = {Scheduler:'Open Scheduler',Memory:'Open Memory',Usage:'Open Usage',Security:'Open Security'} as const satisfies Record<NoticePage,MessageKey>
 
+/** Bring the Solum window forward after its system notification was clicked. Best effort: outside the desktop app there is no window to show. */
+async function showWindow() {
+  if (typeof window==='undefined' || !('__TAURI_INTERNALS__' in window)) return
+  try {
+    const { getCurrentWindow } = await import('@tauri-apps/api/window')
+    const app = getCurrentWindow()
+    await app.show(); await app.unminimize(); await app.setFocus()
+  } catch { /* The window may already be in front; nothing depends on this. */ }
+}
+
 function useWords(memory:MemorySystemKind) {
   const {t,locale} = useI18n()
   return (notice:Notice):{title:string;detail:string} => {
@@ -119,6 +129,9 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
     }
   }
   useEffect(()=>{ if (!popups) setPopup([]) },[popups])
+  // A click on the generic system notification has no notice to point at, so it brings Solum forward and opens
+  // the list, where each notice leads to its own view.
+  useEffect(()=>nativeNotices.onTap(()=>{ setOpen(true); setPopup([]); void showWindow() }),[])
   useEffect(()=>{ void load() },[fresh])
   useEffect(()=>{ mounted.current=true; return ()=>{ mounted.current=false; ++asked.current; clearTimeout(timer.current) } },[])
   // When the connection comes back after a failed look, try again at once instead of waiting out the backoff.

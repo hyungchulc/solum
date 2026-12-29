@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { excerptAround, queryTerms, rankPages, type SearchablePage } from "./ranking.js";
 import { retrieve } from "./retrieval.js";
 import { assertExecutionAllowed } from "../security/provenanceGate.js";
@@ -8,12 +9,15 @@ import type {
   ExecutionGateDecision, MemoryAdapter, MemoryAdapterStatus, MemoryApproval, MemoryExportEntry, MemoryLayer,
   MemoryHitScores, MemoryProposal, MemorySearchHit, MemorySystemKind, MemoryTimelineEntry, ProvenanceTag,
 } from "../types.js";
-import { outlinedLinks, type MemoryPageOutline } from "./links.js";
+import { outlinedLinks, withoutCode, type MemoryPageOutline } from "./links.js";
 import { authorOf, isBy, linesIn, NOBODY } from "./authors.js";
 import { isDay, Newest } from "./newest.js";
+import { lockJob } from "../scheduler/jobLock.js";
 import { told } from "../texts.js";
 
 const READ_AT_ONCE = 32;
+/** How long a change waits for another program that changes the same memory. That takes some milliseconds. */
+const LOCK_WAIT_MS = 10_000;
 
 export const folders = {
   xltm: "01-xltm", ltm: "02-ltm", mtm: "03-mtm", stm: "04-stm", daily: "05-daily",
@@ -25,6 +29,7 @@ export type MemoryAudit = (entry: ExecutionGateDecision & { actor: string; summa
 type WriteInput = Parameters<MemoryAdapter["proposeWrite"]>[0];
 type State = {
   revision: string;
+  /** The text of one that is committed or rejected is in `textFile`, because this is read and written whole each time. */
   proposals: MemoryProposal[];
   baseHashes: Record<string, string>;
 };
@@ -40,6 +45,7 @@ type Snapshot = {
 /** Where Solum keeps proposals and revisions, apart from the pages. */
 export const meta = ".solum-meta";
 const stateFile = meta + "/state.json";
+const textFile = (proposalId: string) => `${meta}/texts/${proposalId}.txt`;
 const dayPattern = /\d{4}-\d{2}-\d{2}/;
 const queues = new Map<string, Promise<unknown>>();
 
@@ -70,8 +76,14 @@ export function validatePath(path: string) {
   if (!path.split("/").every(isName)) throw new Error("Invalid relative memory path");
 }
 
+/** The first top heading of a page. A comment in a block of code begins the same way, and is none. */
+export function headingOf(content: string): string | undefined {
+  const line = withoutCode(content).findIndex((text) => /^#[ \t]+./.test(text));
+  return line < 0 ? undefined : content.split(/\r?\n/)[line]!.slice(1).trim() || undefined;
+}
+
 export function titleOf(path: string, content: string) {
-  return content.match(/^#[ \t]+(.+)$/m)?.[1].trim() || basename(path, ".md");
+  return headingOf(content) ?? basename(path, ".md");
 }
 
 export abstract class MarkdownAdapter implements MemoryAdapter {
@@ -83,7 +95,8 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   protected abstract importPath(entry: MemoryExportEntry): string;
   protected async onChange(_paths: string[], _action: string) {}
 
-  constructor(rootDir: string, private readonly onAudit?: MemoryAudit) {
+  /** With a workspace, changes also wait for the other programs on it, such as the solum-mcp of each agent. */
+  constructor(rootDir: string, private readonly onAudit?: MemoryAudit, private readonly workspaceDir?: string) {
     this.rootDir = resolve(rootDir);
   }
 
@@ -96,6 +109,32 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
       return await next;
     } finally {
       if (queues.get(this.rootDir) === next) queues.delete(this.rootDir);
+    }
+  }
+
+  /**
+   * For everything that reads the state and writes it back. Without the lock, the later of two programs would undo what the
+   * other had just kept.
+   */
+  private async changing<T>(work: () => Promise<T>): Promise<T> {
+    return this.exclusive(async () => {
+      const unlock = await this.lock();
+      try {
+        return await work();
+      } finally {
+        unlock();
+      }
+    });
+  }
+
+  private async lock(): Promise<() => void> {
+    const { workspaceDir } = this;
+    if (!workspaceDir) return () => {};
+    for (const until = performance.now() + LOCK_WAIT_MS; ;) {
+      const unlock = lockJob({ workspaceDir, dbPath: join(workspaceDir, "solum.db") }, `memory ${this.rootDir}`);
+      if (unlock) return unlock;
+      if (performance.now() > until) throw told(Error, "Another program is changing this memory right now. Nothing was changed here. Try again in a moment.");
+      await sleep(2 + Math.random() * 10);
     }
   }
 
@@ -161,6 +200,13 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     return JSON.parse(data);
   }
 
+  private async keep(state: State) {
+    // An earlier version of Solum has left them all in the state.
+    const settled = new Set(state.proposals.filter(({ status, content }) => status !== "pending" && content)), texts = [...settled];
+    for (let i = 0; i < texts.length; i += READ_AT_ONCE) await Promise.all(texts.slice(i, i + READ_AT_ONCE).map(({ id, content }) => this.save(textFile(id), content)));
+    await this.save(stateFile, JSON.stringify({ ...state, proposals: state.proposals.map((item) => (settled.has(item) ? { ...item, content: "" } : item)) }));
+  }
+
   protected async pages(): Promise<string[]> {
     const paths: string[] = [];
     const walk = async (parent: string) => {
@@ -181,7 +227,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   }
 
   async init(): Promise<void> {
-    await this.exclusive(async () => {
+    await this.changing(async () => {
       for (const folder of [...this.directories, meta + "/revisions"]) {
         await mkdir(await this.local(folder), { recursive: true });
       }
@@ -255,7 +301,8 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
         const revision = proposal.mode === "append" ? "{}" : await this.load(`${meta}/revisions/${proposal.revisionId}.json`);
         if (revision === null) continue;
         const before = new Set(linesIn((JSON.parse(revision) as Partial<Snapshot>).before ?? ""));
-        for (const line of linesIn(proposal.content)) if (!before.has(line) && !(proposal.mode === "append" && by.has(line))) by.set(line, authorOf(proposal));
+        const text = proposal.content || ((await this.load(textFile(proposal.id))) ?? "");
+        for (const line of linesIn(text)) if (!before.has(line) && !(proposal.mode === "append" && by.has(line))) by.set(line, authorOf(proposal));
       }
       return (text) => [...new Set(linesIn(text).map((line) => by.get(line) ?? NOBODY))].sort();
     };
@@ -305,33 +352,47 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   }
 
   async proposeWrite(input: WriteInput): Promise<MemoryProposal> {
-    return this.exclusive(async () => {
-      if (this.checkPage(input.path) !== input.layer) throw new Error("Path and memory layer do not match");
-      const state = await this.state();
-      const { seen, ...rest } = input;
-      const before = await this.load(input.path);
-      if (seen === undefined) {
-        if (state.revision !== input.baseRevision) throw told(Error, "Stale baseRevision");
-      } else if (hash(before) !== seen) {
-        throw told(StalePageError, "This page was changed elsewhere while it was open here. Nothing was saved.", undefined, before);
-      }
-      const proposal: MemoryProposal = {
-        ...rest, baseRevision: state.revision, mode: input.mode ?? "append", id: randomUUID(), system: this.kind,
-        status: "pending", createdAt: new Date().toISOString(),
-      };
-      state.baseHashes[proposal.id] = hash(before);
-      state.proposals.push(proposal);
+    return this.changing(async () => {
+      const state = await this.state(), proposal = await this.propose(state, input);
       if ((input.layer === "stm" || input.layer === "daily") && trustedWrite(input.provenance)) {
         await this.commit(state, proposal, input.authorModel, input.provenance);
       } else {
-        await this.save(stateFile, JSON.stringify(state));
+        await this.keep(state);
       }
       return proposal;
     });
   }
 
+  async proposeAll(inputs: WriteInput[]): Promise<(MemoryProposal | Error)[]> {
+    return this.changing(async () => {
+      const state = await this.state(), results: (MemoryProposal | Error)[] = [];
+      for (const input of inputs) results.push(await this.propose(state, input).catch((error: Error) => error));
+      await this.keep(state);
+      return results;
+    });
+  }
+
+  /** Puts it into the state, which the caller keeps. */
+  private async propose(state: State, input: WriteInput): Promise<MemoryProposal> {
+    if (this.checkPage(input.path) !== input.layer) throw new Error("Path and memory layer do not match");
+    const { seen, ...rest } = input;
+    const before = await this.load(input.path);
+    if (seen === undefined) {
+      if (state.revision !== input.baseRevision) throw told(Error, "Stale baseRevision");
+    } else if (hash(before) !== seen) {
+      throw told(StalePageError, "This page was changed elsewhere while it was open here. Nothing was saved.", undefined, before);
+    }
+    const proposal: MemoryProposal = {
+      ...rest, baseRevision: state.revision, mode: input.mode ?? "append", id: randomUUID(), system: this.kind,
+      status: "pending", createdAt: new Date().toISOString(),
+    };
+    state.baseHashes[proposal.id] = hash(before);
+    state.proposals.push(proposal);
+    return proposal;
+  }
+
   async commitWrite(proposalId: string, actor: string, provenance: ProvenanceTag, approval: MemoryApproval = {}) {
-    return this.exclusive(async () => {
+    return this.changing(async () => {
       const state = await this.state();
       const proposal = this.pending(state, proposalId);
       const summary = `Commit ${proposal.path} (${proposal.layer})`;
@@ -345,13 +406,13 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   }
 
   async rejectWrite(proposalId: string, provenance: ProvenanceTag) {
-    return this.exclusive(async () => {
+    return this.changing(async () => {
       if (provenance !== "user_direct") throw new Error("Rejecting a proposal requires user_direct provenance");
       const state = await this.state();
       const proposal = this.pending(state, proposalId);
       proposal.status = "rejected";
       delete state.baseHashes[proposalId];
-      await this.save(stateFile, JSON.stringify(state));
+      await this.keep(state);
       return proposal;
     });
   }
@@ -394,7 +455,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
       // Inside, because a store of a plugin can report a failure after it has kept the page.
       await write(after);
       await this.onChange([path], action);
-      await this.save(stateFile, JSON.stringify(state));
+      await this.keep(state);
     } catch (error) {
       try {
         await write(before);
@@ -406,7 +467,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   }
 
   async rollback(revisionId: string, actor: string, provenance: ProvenanceTag) {
-    return this.exclusive(async () => {
+    return this.changing(async () => {
       if (provenance !== "user_direct") throw new Error("Rollback requires user_direct provenance");
       if (!/^[\da-f-]{36}$/.test(revisionId)) throw new Error("Invalid revision id");
       const data = await this.load(meta + "/revisions/" + revisionId + ".json");
@@ -474,7 +535,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
 
   /** Only the dedicated Reprise importer pages are eligible for guarded replacement. */
   async upsertImportedCapture(entry: MemoryExportEntry, previousPageHash?: string, copiedPageHashes: string[] = []): Promise<string> {
-    return this.exclusive(async () => {
+    return this.changing(async () => {
       if (entry.layer !== "daily" || !/^05-daily\/reprise\/reprise-[0-9a-f]{32}\.md$/.test(entry.path)) {
         throw new Error("Invalid imported capture path");
       }
@@ -502,7 +563,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   }
 
   async importEntries(entries: MemoryExportEntry[], actor: string) {
-    return this.exclusive(async () => {
+    return this.changing(async () => {
       const state = await this.state();
       const pages = entries.map(entry => {
         validatePath(entry.path);
@@ -528,7 +589,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
         if (added.length) {
           state.revision = randomUUID();
           await this.onChange(added, "Imported by " + actor.replace(/[\r\n]/g, " "));
-          await this.save(stateFile, JSON.stringify(state));
+          await this.keep(state);
         }
         return { imported: added.length };
       } catch (error) {
@@ -550,7 +611,8 @@ export class MemoryForestAdapter extends MarkdownAdapter implements MemoryAdapte
   protected async seed(paths: string[]) {
     if (paths.length) return;
     await this.save("01-xltm/index.md", "# Memory Forest\n\nKeep enduring workspace principles here.\n");
-    const day = new Date().toISOString().slice(0, 10);
+    // The local day. Before nine in the morning in Seoul, it is still yesterday in UTC.
+    const now = new Date(), day = new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
     await this.save("05-daily/" + day + ".md", "# Welcome to Solum\n\nCapture today's notes in your daily journal.\n");
   }
 

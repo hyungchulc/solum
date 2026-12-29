@@ -153,8 +153,31 @@ export class Pipelines {
     this.db.transaction(() => {
       const current = this.read(jobId);
       if (current.version !== version) throw told(Error, "Stale steps: they were changed somewhere else meanwhile, so nothing was changed from here. Look at them as they are now, and try again.");
-      this.db.sqlite.prepare("INSERT OR REPLACE INTO scheduler_pipelines (job_id, version, steps) VALUES (?, ?, ?)").run(jobId, version + 1, JSON.stringify(next(current.steps)));
+      this.write(jobId, version + 1, next(current.steps));
     });
+  }
+
+  private write(jobId: string, version: number, steps: PipelineStep[]): void {
+    this.db.sqlite.prepare("INSERT OR REPLACE INTO scheduler_pipelines (job_id, version, steps) VALUES (?, ?, ?)").run(jobId, version, JSON.stringify(steps));
+  }
+
+  /** The jobs in which a step of this kind is on. */
+  withStep(kind: StepKind): string[] {
+    return this.db.sqlite.prepare("SELECT job_id FROM scheduler_pipelines").all().map(({ job_id }) => job_id as string)
+      .filter((id) => this.read(id).steps.some((step) => step.kind === kind && step.enabled));
+  }
+
+  /** In every job, also while it runs. The caller holds the transaction. */
+  switchOff(kind: StepKind): void {
+    for (const id of this.withStep(kind)) {
+      const { version, steps } = this.read(id);
+      this.write(id, version + 1, steps.map((step) => step.kind === kind ? { ...step, enabled: false } : step));
+    }
+  }
+
+  /** When a step of this kind last did its work. */
+  lastOf(kind: StepKind): string | undefined {
+    return this.db.sqlite.prepare("SELECT finished_at FROM scheduler_run_steps WHERE step_id = ? AND state = 'ok' ORDER BY rowid DESC LIMIT 1").get(kind)?.finished_at as string | undefined;
   }
 
   view(jobId: string): PipelineView {

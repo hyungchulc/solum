@@ -1,5 +1,5 @@
 import {
-  Conversations, getSettings, hasExcludedWords, isDashboardRequest, LOCAL_MODEL, ModelError, modelsHere, nobodyGot, placeOf, reachOf, reasonOf, told,
+  Conversations, getSettings, homePolicy, requireHomePolicy, hasExcludedWords, isDashboardRequest, LOCAL_MODEL, ModelError, modelsHere, nobodyGot, placeOf, reachOf, reasonOf, told,
   type AnswerQueued, type Reach, type SolumText,
 } from "@solum/core";
 import type { ChatParts, ChatQuestion, SolumContext } from "./app.js";
@@ -81,10 +81,13 @@ export async function answerHere({ ctx, answer }: ChatParts, question: ChatQuest
 
 /** Sends one that has waited, as an ordinary message of its chat as it is now. */
 export async function sendQueued({ ctx, answer, finish, files: read }: ChatParts, { conversationId, message, modelId, chosen, web, files }: Parameters<AnswerQueued>[0], { signal, check, take }: Parameters<AnswerQueued>[1]) {
+  const home = homePolicy(ctx.db);
+  if (home.localOnly || web && !home.web) throw told(ModelError,"Home chat privacy settings changed. Nothing more was sent. Check Settings and try again.",undefined,"stopped");
   await ctx.followSettings();
+  requireHomePolicy(ctx.db,home);
   const attached = await read(files.map(({ id }) => id)).catch(() => { throw told(ModelError, "A file of this message cannot be read any more, so Solum did not send it."); });
   const question: ChatQuestion = {
-    message, modelId, chosen, onDevice: false, conversationId, ...(web && { web: chosen }), because: WAITED,
+    message, modelId, chosen, onDevice: false, conversationId, home, ...(web && { web: chosen }), because: WAITED,
     history: new Conversations(ctx.db).history(conversationId, false), ...attached,
   };
   return finish(question, await answer({ ...question, modelId: chosen }, signal!, check), take);
