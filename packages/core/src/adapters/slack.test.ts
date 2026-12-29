@@ -1,0 +1,450 @@
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { OneDb } from "../db/oneDb.js";
+import { SentLog } from "../models/sentLog.js";
+import { updateSettings } from "../settings/settings.js";
+import { ChannelRuntime, startChannels } from "./channelRuntime.js";
+import { plainText, Slack, slackParts, slackText } from "./slack.js";
+import { APP_TOKEN, BOT_TOKEN, CHAT, DM, FakeSlack, OWNER, TEAM, TOKENS } from "./slack.testServer.js";
+
+const CODE = "solum-0123456789abcdef";
+const login = { url: "", password: TOKENS, code: CODE };
+
+let dir: string;
+let db: OneDb;
+let slack: FakeSlack;
+let channels: ChannelRuntime;
+let asked: string[];
+let reply: string;
+/** Added to the real time. */
+let ahead: number;
+let onAnswer: () => unknown;
+const runtimes: ChannelRuntime[] = [];
+
+function runtime(database = db) {
+  const made = new ChannelRuntime(database, async ({ text }) => { asked.push(text); await onAnswer(); return { reply }; }, { slack: (to) => new Slack(to, slack.place, () => Date.now() + ahead) }, () => Date.now() + ahead);
+  runtimes.push(made);
+  return made;
+}
+const check = (on = channels) => on.run(new AbortController().signal);
+const problem = () => channels.status("slack").problem;
+/** Until the connection has brought all that was written so far. */
+const arrived = () => vi.waitFor(() => expect(slack.line.acks.length).toBeGreaterThan(0));
+const state = () => db.sqlite.prepare("SELECT state FROM channel_messages WHERE channel = 'slack' ORDER BY rowid").all().map((row) => row.state);
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), "solum-slack-"));
+  db = new OneDb({ workspaceDir: dir });
+  slack = new FakeSlack();
+  asked = [];
+  reply = "An answer";
+  ahead = 0;
+  onAnswer = () => {};
+  channels = runtime();
+  await slack.listen();
+});
+
+afterEach(async () => {
+  for (const each of runtimes.splice(0)) each.close();
+  await slack.close();
+  db.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+async function connect() {
+  slack.write(CODE);
+  await channels.connect("slack", login, CHAT, [OWNER]);
+  await check();
+}
+
+describe("Slack", () => {
+  it("finds only the direct messages that brought the code, and gives nothing away", async () => {
+    slack.write("Hello, it is me", { channel: "D0OTHER", user: "U0OTHER" });
+    expect(await channels.chats("slack", login)).toEqual([]);
+    slack.write(`Is it ${CODE}?`, { channel: "D0OTHER", user: "U0OTHER" });
+    // Written there by an app, not by the person.
+    slack.write(CODE, { channel: "D0OTHER", user: "U0OTHER", bot_id: "B1" });
+    slack.write(CODE);
+    // The other way round is the same two tokens.
+    for (const password of [TOKENS, `${APP_TOKEN} ${BOT_TOKEN}`]) {
+      expect(await channels.chats("slack", { ...login, password })).toEqual([{ id: CHAT, name: "Made up @solum", people: [OWNER] }]);
+    }
+    for (const code of [undefined, "", "Hello"]) await expect(channels.chats("slack", { ...login, code })).rejects.toThrow("Send the code");
+    await expect(channels.connect("slack", login, `${TEAM}/D0OTHER`, ["U0OTHER"])).rejects.toThrow("have changed");
+    // A chat with somebody of another company.
+    slack.chats[0]!.is_ext_shared = true;
+    expect(await channels.chats("slack", login)).toEqual([]);
+    expect([channels.isConnected("slack"), slack.lines.length]).toEqual([false, 0]);
+    for (const { params } of slack.calls) expect(JSON.stringify(params)).not.toMatch(/xox|xapp/);
+  });
+
+  it("checks both tokens, and never shows them", async () => {
+    for (const [password, text] of [["", "bot token"], [APP_TOKEN, "bot token"], [BOT_TOKEN, "app-level token"], ["xoxp-1234567890123 xapp-1", "bot token"], [`${BOT_TOKEN}\u0000 ${APP_TOKEN}`, "bot token"]] as const) {
+      await expect(channels.chats("slack", { ...login, password })).rejects.toThrow(`This is not the ${text}`);
+    }
+    expect(slack.calls).toEqual([]);
+    await expect(channels.chats("slack", { ...login, password: `${BOT_TOKEN}x ${APP_TOKEN}` })).rejects.toThrow("refused the bot token");
+    await expect(channels.chats("slack", { ...login, password: `${BOT_TOKEN} ${APP_TOKEN}x` })).rejects.toThrow("refused the app-level token");
+    // A server that repeats what it got.
+    for (const answer of [{ body: { ok: false, error: BOT_TOKEN } }, { status: 500, body: BOT_TOKEN }, { status: 302, headers: { Location: "https://example.com/" }, body: "" }, { body: `not JSON ${BOT_TOKEN}` }]) {
+      slack.answers["auth.test"] = () => answer;
+      const error = await channels.chats("slack", login).catch((failure: Error) => failure) as Error;
+      expect(error.message).toMatch(/^Slack /);
+      expect(error.message + String(error.cause)).not.toContain("made-up");
+    }
+    slack.answers = { "conversations.list": () => ({ body: { ok: false, error: "missing_scope", needed: "im:read" } }) };
+    await expect(channels.chats("slack", login)).rejects.toThrow("lacks a permission");
+  });
+
+  it.each(["wss://slack.com.example.com/x", "wss://example.com/?slack.com", "ws://wss.slack.com/x", "wss://wss.slack.com:444/x", "wss://a:b@wss.slack.com/x", "https://wss.slack.com/", "nothing"])("does not go to %s", async (url) => {
+    const real = new Slack(login);
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ ok: true, url, team_id: TEAM })));
+    try {
+      await expect(real.chats()).rejects.toThrow("not Slack’s own");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("answers what the owner writes, once, and leaves out everything else", async () => {
+    slack.write("Before");
+    await connect();
+    const row = slack.write("What is <next> & <https://example.com|this>?".replace("<next>", "&lt;next&gt;").replace(" & ", " &amp; "));
+    slack.write("By a bot", { bot_id: "B1" });
+    slack.write("By another person", { user: "U0OTHER" });
+    slack.write("Elsewhere", { channel: "D0OTHER" });
+    for (const subtype of ["message_changed", "message_deleted", "channel_join", "file_share", "me_message", "bot_message"]) slack.write(subtype, { subtype });
+    slack.line.send(slack.envelope(slack.row("Of another workspace"), { id: "other", team_id: "T0OTHER" }));
+    slack.line.send(slack.envelope(slack.row("Of a shared chat"), { id: "shared", is_ext_shared_channel: true }));
+    // Not something to handle, and still acknowledged.
+    slack.line.send({ type: "slash_commands", envelope_id: "command", payload: { text: "x" } });
+    for (const odd of ["{", "null", "[]", '{"type":"events_api"}', '{"type":"events_api","envelope_id":"odd","payload":{"event":null}}']) slack.line.send(odd);
+    // Again, as when the first acknowledgement was lost.
+    slack.deliver(row, { id: "again" });
+    await vi.waitFor(() => expect(slack.line.acks).toEqual(expect.arrayContaining(["other", "shared", "command", "odd", "again"])));
+    expect(slack.line.acks).toHaveLength(15);
+    await check();
+    slack.deliver(row, { id: "later" });
+    await vi.waitFor(() => expect(slack.line.acks).toContain("later"));
+    await check();
+    expect(asked).toEqual(["What is <next> & this (https://example.com)?"]);
+    expect(slack.sent).toEqual([{ channel: DM, text: "An answer", mrkdwn: "false", parse: "none", link_names: "false", unfurl_links: "false", unfurl_media: "false" }]);
+    expect(problem()).toBeUndefined();
+    expect(slack.lines).toHaveLength(1);
+    expect(db.listAudit().find(({ action }) => action === "send_message")).toMatchObject({ allowed: true, provenance: "approved_plan", actor: "channel:slack", target: CHAT });
+    // Neither text is kept.
+    expect(JSON.stringify(db.sqlite.prepare("SELECT * FROM channel_messages").all())).not.toMatch(/next|answer"/);
+  });
+
+  it("acknowledges while a model is still answering", async () => {
+    await connect();
+    let go = () => {};
+    onAnswer = () => new Promise<void>((resolve) => { go = resolve; });
+    slack.write("First");
+    await arrived();
+    const running = check();
+    await vi.waitFor(() => expect(asked).toEqual(["First"]));
+    slack.write("Second");
+    await vi.waitFor(() => expect(slack.line.acks).toHaveLength(2));
+    onAnswer = () => {};
+    go();
+    await running;
+    await check();
+    expect(asked).toEqual(["First", "Second"]);
+  });
+
+  it("answers a thread in the thread", async () => {
+    await connect();
+    const parent = slack.write("On top");
+    slack.write("In the thread", { thread_ts: parent.ts });
+    await vi.waitFor(() => expect(slack.line.acks).toHaveLength(2));
+    await check();
+    expect(slack.sent.map(({ thread_ts }) => thread_ts)).toEqual([undefined, parent.ts]);
+  });
+
+  it("sends text that can mention nobody and link nowhere", async () => {
+    await connect();
+    reply = "<!channel> <@U1> & <https://example.com|here>";
+    slack.write("Say it");
+    await arrived();
+    await check();
+    expect(slack.sent[0]!.text).toBe("&lt;!channel&gt; &lt;@U1&gt; &amp; &lt;https://example.com|here&gt;");
+  });
+
+  it("reads what was written while it was closed, also in threads, and answers nothing twice after a restart", async () => {
+    await connect();
+    const parent = slack.write("Before the stop");
+    await arrived();
+    await check();
+    channels.close();
+    await vi.waitFor(() => expect(slack.line.open).toBe(false));
+    for (let i = 0; i < 105; i++) slack.write("Noise", { user: "U0OTHER" });
+    slack.write("While closed");
+    slack.write("While closed, in the thread", { thread_ts: slack.rows.at(-2)!.ts });
+    // This parent is further away than one page.
+    slack.write("In an old thread", { thread_ts: parent.ts });
+    const restarted = runtime();
+    // Slack hands an old one over again too.
+    await check(restarted);
+    slack.deliver(parent, { id: "again" });
+    await vi.waitFor(() => expect(slack.line.acks).toContain("again"));
+    await check(restarted);
+    expect(asked).toEqual(["Before the stop", "While closed", "While closed, in the thread", "In an old thread"]);
+    expect(slack.sent.at(-1)!.thread_ts).toBe(parent.ts);
+  });
+
+  it("asks again for an acknowledged message when Solum stops before the answer, and never sends one twice", async () => {
+    await connect();
+    const stop = new AbortController();
+    onAnswer = () => { stop.abort(); };
+    slack.write("Hello");
+    await arrived();
+    await channels.run(stop.signal);
+    expect(slack.sent).toEqual([]);
+    onAnswer = () => {};
+    channels.close();
+    channels = runtime();
+    await check();
+    expect(slack.sent).toHaveLength(1);
+    // Stopped in the middle of sending.
+    db.sqlite.exec("UPDATE channel_messages SET state = 'sending'; UPDATE channel_connections SET cursor = since || '/0000000000.000000/'");
+    db.sqlite.prepare("UPDATE channel_connections SET cursor = ?").run(`${slack.rows[0]!.ts}/${slack.rows[0]!.ts}/`);
+    channels.close();
+    channels = runtime();
+    await check();
+    expect([slack.sent.length, state()]).toEqual([1, ["unsure"]]);
+  });
+
+  it.each(["warning", "refresh_requested"])("opens the next connection when Slack says %s, and loses nothing", async (reason) => {
+    await connect();
+    const [first] = slack.lines;
+    first!.send({ type: "disconnect", reason, debug_info: { host: "made-up" } });
+    first!.send(slack.envelope(slack.write("On the old one"), { id: "old" }));
+    await vi.waitFor(() => expect(first!.acks).toContain("old"));
+    // Too soon after the first one, so it waits a little.
+    await vi.waitFor(async () => { ahead += 5000; await check(); expect(slack.lines).toHaveLength(2); });
+    slack.write("On the new one");
+    await arrived();
+    await check();
+    expect(asked).toEqual(["On the old one", "On the new one"]);
+    expect(problem()).toBeUndefined();
+  });
+
+  it("opens the next connection at once after a long one", async () => {
+    await connect();
+    ahead += 3 * 3_600_000;
+    slack.line.send({ type: "disconnect", reason: "refresh_requested" });
+    await vi.waitFor(() => expect(slack.lines).toHaveLength(2));
+  });
+
+  it("waits longer each time while Slack cannot be reached", async () => {
+    await connect();
+    slack.answers["apps.connections.open"] = () => ({ status: 503, body: "" });
+    slack.line.cut();
+    await vi.waitFor(async () => { await check(); expect(slack.times("apps.connections.open")).toBeGreaterThan(2); ahead += 1000; });
+    const before = slack.times("apps.connections.open");
+    for (let i = 0; i < 600; i++) { ahead += 5000; await check(); }
+    // 50 minutes, with 2.5 to 5 minutes between two tries in the end.
+    expect(slack.times("apps.connections.open") - before).toBeLessThan(28);
+    expect(slack.times("apps.connections.open") - before).toBeGreaterThan(9);
+    expect(problem()).toContain("error 503");
+    slack.answers = {};
+    slack.write("Are you there?");
+    ahead += 300_000;
+    await check();
+    expect(asked).toEqual(["Are you there?"]);
+    expect(problem()).toBeUndefined();
+  });
+
+  it("notices a connection that is dead, or that belongs to another app, and answers all the same", async () => {
+    await connect();
+    slack.delivers = false;
+    slack.write("Can you hear me?");
+    await check();
+    expect(asked).toEqual([]);
+    ahead += 61_000;
+    await check();
+    expect(asked).toEqual(["Can you hear me?"]);
+    expect(slack.lines).toHaveLength(2);
+  });
+
+  it("gives up on a server that never says hello", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      slack.write(CODE);
+      await channels.connect("slack", login, CHAT, [OWNER]);
+      slack.hello = false;
+      const running = check();
+      while (!slack.lines.length) await new Promise(setImmediate);
+      await vi.advanceTimersByTimeAsync(10_000);
+      await running;
+      expect(problem()).toBe("Slack cannot be reached.");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops asking once a token is revoked, until the user connects again", async () => {
+    await connect();
+    slack.answers["conversations.info"] = () => ({ body: { ok: false, error: "token_revoked" } });
+    slack.write("Hello");
+    await arrived();
+    await check();
+    await vi.waitFor(() => expect(slack.line.open).toBe(false));
+    const before = slack.calls.length;
+    for (let i = 0; i < 5; i++) { ahead += 600_000; await check(); }
+    expect(slack.calls).toHaveLength(before);
+    expect(problem()).toContain("refused the bot token, so Solum has stopped");
+    expect([asked, slack.sent]).toEqual([[], []]);
+  });
+
+  it("stops when Socket Mode is switched off there", async () => {
+    await connect();
+    slack.line.send({ type: "disconnect", reason: "link_disabled" });
+    await vi.waitFor(() => expect(slack.line.open).toBe(false));
+    const before = slack.calls.length;
+    ahead += 600_000;
+    await check();
+    expect([slack.calls.length, problem()]).toEqual([before, expect.stringContaining("Socket Mode is switched off")]);
+  });
+
+  it("waits as long as Slack asks before it sends again, and asks the model once", async () => {
+    await connect();
+    let refusals = 0;
+    slack.answers["chat.postMessage"] = () => refusals++ ? undefined : { status: 429, headers: { "Retry-After": "1" }, body: { ok: false, error: "ratelimited" } };
+    slack.write("Hello");
+    await arrived();
+    const began = Date.now();
+    await check();
+    expect(Date.now() - began).toBeGreaterThanOrEqual(990);
+    expect([asked.length, slack.sent.length, state()]).toEqual([1, 2, ["answered"]]);
+    expect(problem()).toBeUndefined();
+  });
+
+  it.each([
+    ["switched off", async () => { await channels.setEnabled("slack", false); }, undefined],
+    ["shared with somebody else", () => { slack.chats[0]!.user = "U0OTHER"; }, "An answer was not sent"],
+  ])("sends nothing after a pause when the chat was %s meanwhile", async (_, change, text) => {
+    await connect();
+    slack.answers["chat.postMessage"] = async () => { slack.answers = {}; await change(); return { status: 429, headers: { "Retry-After": "1" }, body: "" }; };
+    slack.write("Hello");
+    await arrived();
+    await check();
+    expect(slack.sent).toHaveLength(1);
+    expect(state()).toEqual(["failed"]);
+    if (text) expect(problem()).toContain(text);
+  });
+
+  it("does not send again after a long pause, and calls the method no more before its end", async () => {
+    await connect();
+    slack.answers["chat.postMessage"] = () => ({ status: 429, headers: { "Retry-After": "900" }, body: "" });
+    slack.write("One");
+    await arrived();
+    await check();
+    expect(problem()).toBe("An answer was not sent. Slack asks Solum to wait for 900 seconds.");
+    slack.write("Two");
+    await vi.waitFor(() => expect(slack.line.acks).toHaveLength(2));
+    await check();
+    expect(slack.sent).toHaveLength(1);
+  });
+
+  it.each([
+    [{ body: { ok: false, error: "internal_error" } }, "cannot tell whether", "unsure", "error"],
+    [{ status: 503, body: "" }, "cannot tell whether", "unsure", "error"],
+    [{ body: "cut of" }, "cannot tell whether", "unsure", "error"],
+    [{ body: { ok: false, error: "is_archived" } }, "was not sent. Slack answered with the error is_archived.", "failed", "unsent"],
+  ])("says honestly what became of an answer after %j", async (answer, text, expected, listed) => {
+    await connect();
+    slack.answers["chat.postMessage"] = () => answer;
+    slack.write("Hello");
+    await arrived();
+    await check();
+    await check();
+    expect([slack.sent.length, state()]).toEqual([1, [expected]]);
+    expect(problem()).toContain(text);
+    expect(new SentLog(db).list().entries.map(({ status }) => status)).toEqual([listed]);
+  });
+
+  it("writes an answer into the list of what left this computer, with its text only when the user wants that", async () => {
+    await connect();
+    reply = "word ".repeat(1500);
+    slack.write("One");
+    await arrived();
+    await check();
+    const [entry] = new SentLog(db).list().entries;
+    expect(entry).toMatchObject({ usedFor: "channel", name: "Slack", place: { at: "host", name: "Slack" }, parts: [{ kind: "answer", count: 2 }], status: "ok", hasText: false });
+    updateSettings(db, { privacy: { keepSentText: true } });
+    slack.write("Two");
+    await vi.waitFor(() => expect(slack.line.acks.length).toBeGreaterThan(3));
+    await check();
+    const log = new SentLog(db);
+    expect(log.text(log.list().entries[0]!.id)).toEqual({ answer: reply });
+  });
+
+  it("ends the connection when it is switched off, and leaves out what was written until it is on again", async () => {
+    await connect();
+    const [line] = slack.lines;
+    await channels.setEnabled("slack", false);
+    await vi.waitFor(() => expect(line!.open).toBe(false));
+    const row = slack.write("While off");
+    await check();
+    expect(slack.lines).toHaveLength(1);
+    await channels.setEnabled("slack", true);
+    await check();
+    // Slack tries an old one again.
+    slack.deliver(row);
+    slack.write("While on");
+    await vi.waitFor(() => expect(slack.line.acks).toHaveLength(2));
+    await check();
+    expect(asked).toEqual(["While on"]);
+    channels.disconnect("slack");
+    await vi.waitFor(() => expect(slack.line.open).toBe(false));
+    expect(readdirSync(join(dir, "credentials"))).toEqual([]);
+  });
+
+  it("ends its connection when another Solum switches the chat off, and when Solum stops", async () => {
+    slack.write(CODE);
+    await channels.connect("slack", login, CHAT, [OWNER]);
+    const stop = startChannels(channels, { intervalMs: 20 });
+    await vi.waitFor(() => expect(slack.lines).toHaveLength(1));
+    await vi.waitFor(() => runtime().setEnabled("slack", false));
+    await vi.waitFor(() => expect(slack.line.open).toBe(false));
+    await vi.waitFor(() => runtime().setEnabled("slack", true));
+    await vi.waitFor(() => expect(slack.lines).toHaveLength(2));
+    await stop();
+    await vi.waitFor(() => expect(slack.line.open).toBe(false));
+  });
+
+  it("keeps both tokens in one place, and in nothing else", async () => {
+    await connect();
+    const [name] = readdirSync(join(dir, "credentials"));
+    expect(readFileSync(join(dir, "credentials", name!), "utf8")).toBe(TOKENS);
+    for (const { name: table } of db.sqlite.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all()) {
+      expect(JSON.stringify(db.sqlite.prepare(`SELECT * FROM "${table}"`).all())).not.toContain("made-up");
+    }
+  });
+
+  it("stops when the chat is no longer between the owner and the app", async () => {
+    await connect();
+    slack.chats[0]!.is_ext_shared = true;
+    slack.write("Hello");
+    await arrived();
+    await check();
+    expect([asked, slack.sent]).toEqual([[], []]);
+    expect(problem()).toContain("people in this chat have changed");
+  });
+});
+
+it("reads what the user typed out of Slack's own notation", () => {
+  expect(plainText("a &lt;b&gt; &amp;lt; <https://example.com> <https://example.com|example.com> <mailto:a@example.com|a@example.com>")).toBe("a <b> &lt; https://example.com https://example.com a@example.com");
+  expect(plainText("<@U1> <#C1|general> <!here> <!subteam^S1|@team> 1 < 2")).toBe("@U1 general !here @team 1 < 2");
+  expect(slackText("<!here> & <a>")).toBe("&lt;!here&gt; &amp; &lt;a&gt;");
+});
+
+it("cuts messages so that they still fit once they are escaped", () => {
+  const text = `${"<&>".repeat(3000)} ${"😀".repeat(3000)}`, parts = slackParts(text);
+  for (const part of parts) { expect(slackText(part).length).toBeLessThanOrEqual(4000); expect(Buffer.from(part).toString()).toBe(part); }
+  expect(parts.join("")).toBe(text.replace(" ", ""));
+});
