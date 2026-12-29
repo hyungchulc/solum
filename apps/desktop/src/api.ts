@@ -47,6 +47,8 @@ import type { ChannelChat } from '../../../packages/core/src/adapters/channels'
 import type { DatabaseRights } from '../../../packages/core/src/db/oneDb'
 import type { Routing } from '../../../packages/core/src/models/routing'
 import type { SignInCheck } from '../../../packages/core/src/models/providers'
+import type { OnboardingConnections } from '../../../packages/core/src/onboarding/connections'
+export type { OnboardingConnections }
 import type { ImportOptions, ImportPreview, ImportResult } from '../../../packages/core/src/transfer/importNotes'
 import type { ImportSource } from '../../../packages/core/src/transfer/notes'
 import type { ExportedNotes } from '../../../packages/core/src/transfer/exportNotes'
@@ -61,12 +63,14 @@ export type { ChatPreview, PlannedChat, ExportedNotes, ImportOptions, ImportPrev
 import type { ModelLimit } from '../../../packages/core/src/models/limits'
 import type { BudgetStatus, ModelCall, ModelUsageTotal } from '../../../packages/core/src/models/usage'
 import type { Language } from '../../../packages/core/src/languages'
+import type { LiveActivity } from '../../../packages/core/src/activity/liveActivity'
 import type { RepriseCaptureStatus } from '../../../packages/core/src/reprise/repriseCapture'
 import type { McpServerCheck } from '../../../packages/core/src/adapters/mcpClient'
 import type { SolumText } from '../../../packages/core/src/texts'
 
 export type * from '../../../packages/core/src/types'
 export type { Conversation, ConversationTurn, McpServerInfo, NewMcpServer, QueuedMessage, SentEntry, SentFilter, ToolCall, ToolStep }
+export type { LiveActivity } from '../../../packages/core/src/activity/liveActivity'
 export type { ForestAnswers, ForestPreview }
 export type { Permission, PermissionList, PermissionLogEntry }
 export type { PipelineStep, PromptSettings, RunDetail, StepInfo, StepRun, StepState }
@@ -152,6 +156,8 @@ export interface Bootstrap {
   grokBotMcpConfig: { mcpServers: { solum: { type: string; url: string } } }
   exclusionRules: ExclusionRules
   repriseStatus: RepriseCaptureStatus
+  /** Running chats, jobs and agent tasks. Missing from older daemons. */
+  activity?: LiveActivity
   audit: SecurityAuditEntry[]
 }
 
@@ -316,10 +322,14 @@ export const api = {
   exportSent: (format:'json'|'csv',filter:SentFilter) => request<{content:string}>('sent/export?'+sentQuery(filter,{format})),
   deleteSent: () => request<{removed:number}>('sent','DELETE'),
   signIn: (model: string) => request<SignInCheck>('models/'+id(model)+'/sign-in','GET',undefined,undefined,ASKED),
+  /** Looks for installed CLIs. Does not ask whether they are signed in. */
+  onboarding: (signal?:AbortSignal) => request<{connections:OnboardingConnections}>('onboarding','GET',undefined,signal),
+  onboardingSignIn: (signal?:AbortSignal) => request<{connections:OnboardingConnections}>('onboarding/sign-in','GET',undefined,signal,ASKED),
   checkMcp: (endpoint: string) => post<{check: McpServerCheck}>('agents/check', {endpoint}),
   updateSettings: (patch: SettingsPatch) => request<{settings: SolumSettings}>('settings', 'PATCH', patch),
   resetSettings: (section?: SettingsSection) => post<{settings: SolumSettings}>('settings/reset', section ? {section} : {}),
   bootstrap: () => request<Bootstrap>('bootstrap','GET',undefined,AbortSignal.timeout(12000)),
+  activity: (signal?:AbortSignal) => request<LiveActivity>('activity','GET',undefined,signal),
   security: (signal:AbortSignal) => request<Pick<Bootstrap,'audit'|'exclusionRules'>>('security','GET',undefined,signal),
   /** Without a model, solumd uses the default of the workspace as it is at that moment. */
   /** Without a conversation, solumd starts one. Otherwise its earlier messages go along. */

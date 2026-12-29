@@ -9,7 +9,7 @@ import {
   GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup,
   FOREST_CHOICES, superseded, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
-  ChatQueue, checkSignIn, chosenNow, Conversations,
+  ChatQueue, checkSignIn, chosenNow, Conversations, detectOnboardingConnections, LiveBoard,
   agentEndpoint, BRIDGE_PORT, bridgeCommand, detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
@@ -42,6 +42,7 @@ import {
   parseWidgets, PRIORITIES, RECORD_STATUSES, RECORD_TYPES, reqEnum, reqString, searchFilters, WRITE_MODES, type Input,
 } from "./validate.js";
 import { changeSafeMode, clearRecoveryLog, readRecovery } from "./recoveryRoutes.js";
+import { liveActivity } from "./activity.js";
 
 export interface SolumContext {
   workspaceDir: string;
@@ -63,6 +64,10 @@ export interface SolumContext {
   toolRuns: Map<string, WaitingChat>;
   /** Chat messages that wait until the service of their model can be reached. */
   chatQueue: ChatQueue;
+  /** Chat and channel answers that this process is still writing. */
+  live: LiveBoard;
+  /** The live-board id of a chat that waits for a tool decision. */
+  liveCalls: Map<string, string>;
   /** Solum as an agent of a Memory Forest, if the user has set that up. */
   forest: ForestAgent;
   /** What the user has installed for all CLIs at once. */
@@ -181,7 +186,7 @@ export async function createSolumContext(
     const ctx: SolumContext = {
       extensions, skills: new Skills(db, cliPlace, skillSources, () => extensions.choices()),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), channels, mcpServers: new McpServers(db), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), channels, mcpServers: new McpServers(db), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     // What came in last may have been left when solumd stopped.
@@ -489,6 +494,7 @@ async function bootstrap({ ctx }: RouteCall) {
     repriseStatus: ctx.repriseCapture.status(),
     settings: getSettings(ctx.db),
     budget: budgetStatus(ctx.db),
+    activity: liveActivity(ctx),
     ...securityStatus(ctx),
   };
 }
@@ -787,7 +793,33 @@ function allowedTools({ mcpServers: servers }: SolumContext, body: Input, use: k
   return servers;
 }
 
-async function chat({ ctx, body, signal, waiting }: RouteCall) {
+function chatReplyKind(result: unknown): "waiting" | "queued" | "done" {
+  if (result && typeof result === "object" && "waiting" in result && (result as { waiting?: unknown }).waiting) return "waiting";
+  if (result && typeof result === "object" && "queued" in result && (result as { queued?: unknown }).queued) return "queued";
+  return "done";
+}
+
+async function chat(call: RouteCall) {
+  const { ctx, body } = call;
+  const model = (typeof body.modelId === "string" && body.modelId) || chosenNow(ctx.db, undefined);
+  const id = ctx.live.begin({ kind: "chat", agent: model, model, task: typeof body.message === "string" ? body.message : "Chat", status: "running" });
+  try {
+    const result = await answerChatRequest(call);
+    const kind = chatReplyKind(result);
+    if (kind === "waiting") {
+      const waiting = (result as { waiting: { id: string; tool: string } }).waiting;
+      ctx.live.update(id, { status: "waiting", task: waiting.tool });
+      ctx.liveCalls.set(waiting.id, id);
+    } else if (kind === "queued") ctx.live.end(id, "waiting");
+    else ctx.live.end(id, "done");
+    return result;
+  } catch (error) {
+    ctx.live.end(id, "failed");
+    throw error;
+  }
+}
+
+async function answerChatRequest({ ctx, body, signal, waiting }: RouteCall) {
   const conversationId = optString(body, "conversationId"), onDevice = optBoolean(body, "onDevice") ?? false, tools = optString(body, "tools");
   const conversations = new Conversations(ctx.db);
   if (conversationId !== undefined) found(conversations.get(conversationId), "Chat");
@@ -849,7 +881,7 @@ async function goOn(ctx: SolumContext, { run, finish }: Pick<WaitingChat, "run" 
     if (call) {
       signal.throwIfAborted();
       waiting = true;
-      const timer = setTimeout(() => letGo(ctx, call.id)?.run.close(), DECIDE_MS);
+      const timer = setTimeout(() => expireCall(ctx, call.id), DECIDE_MS);
       timer.unref();
       ctx.toolRuns.set(call.id, { run, finish, timer });
       return { waiting: call, tools: run.steps };
@@ -867,8 +899,17 @@ function letGo({ toolRuns }: SolumContext, id: string): WaitingChat | undefined 
   return chat;
 }
 
+/** The question is no longer open, so the chat must not stay waiting on the Dashboard. */
+function expireCall(ctx: SolumContext, id: string): void {
+  letGo(ctx, id)?.run.close();
+  const live = ctx.liveCalls.get(id);
+  ctx.liveCalls.delete(id);
+  if (live) ctx.live.end(live, "failed");
+}
+
 /** Taken away first, so that no call is made twice. */
-async function decideCall({ ctx, params, body, signal }: RouteCall) {
+async function decideCall(call: RouteCall) {
+  const { ctx, params, body, signal } = call;
   const approved = optBoolean(body, "approved");
   if (approved === undefined) throw new InputError("approved must be true or false.");
   const id = params[0]!;
@@ -879,11 +920,31 @@ async function decideCall({ ctx, params, body, signal }: RouteCall) {
   }
   const chat = letGo(ctx, id);
   if (!chat) throw refuse(409, "This question is no longer open, so nothing was done. Ask again.");
-  return goOn(ctx, chat, { id, approved }, signal);
+  const live = ctx.liveCalls.get(id);
+  ctx.liveCalls.delete(id);
+  if (live) ctx.live.update(live, { status: "running" });
+  try {
+    const result = await goOn(ctx, chat, { id, approved }, signal);
+    const kind = chatReplyKind(result);
+    if (kind === "waiting") {
+      const waiting = (result as { waiting: { id: string; tool: string } }).waiting;
+      if (live) {
+        ctx.live.update(live, { status: "waiting", task: waiting.tool });
+        ctx.liveCalls.set(waiting.id, live);
+      }
+    } else if (live) ctx.live.end(live, "done");
+    return result;
+  } catch (error) {
+    if (live) ctx.live.end(live, "failed");
+    throw error;
+  }
 }
 
 function dropCall({ ctx, params }: RouteCall) {
   const chat = letGo(ctx, params[0]!);
+  const live = ctx.liveCalls.get(params[0]!);
+  ctx.liveCalls.delete(params[0]!);
+  if (live) ctx.live.end(live, "failed");
   chat?.run.close();
   return { dropped: !!chat };
 }
@@ -916,6 +977,18 @@ const CHAT_NOTICES = {
 
 /** For a message from a connected chat. It is only ever text for a model that has no tools. */
 async function answerMessage(ctx: SolumContext, { text }: Parameters<AnswerMessage>[0], signal: AbortSignal): ReturnType<AnswerMessage> {
+  const id = ctx.live.begin({ kind: "channel", agent: "Solum", task: text, status: "running" });
+  try {
+    const result = await answerChannel(ctx, text, signal);
+    ctx.live.end(id, "done");
+    return result;
+  } catch (error) {
+    ctx.live.end(id, "failed");
+    throw error;
+  }
+}
+
+async function answerChannel(ctx: SolumContext, text: string, signal: AbortSignal): ReturnType<AnswerMessage> {
   await ctx.followSettings();
   const notices = CHAT_NOTICES[/\p{Script=Hangul}/u.test(text) ? "ko" : /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text) ? "ja" : "en"];
   if (isDashboardRequest(text)) return { reply: notices.dashboard };
@@ -1372,6 +1445,27 @@ async function modelSignIn({ params, signal }: RouteCall) {
   return found(await checkSignIn(params[0]!, { signal }), "Model with a sign-in");
 }
 
+/** Looks for CLIs and agents. This does not start a sign-in command. */
+async function onboardingConnections({ ctx, signal }: RouteCall) {
+  return onboardingLook(ctx, signal, false);
+}
+
+/** Asks each installed runnable CLI whether it is signed in. Only an explicit request may do this. */
+async function onboardingSignIn({ ctx, signal }: RouteCall) {
+  return onboardingLook(ctx, signal, true);
+}
+
+async function onboardingLook(ctx: SolumContext, signal: AbortSignal, checkSignIn: boolean) {
+  return {
+    connections: await detectOnboardingConnections({
+      inboxOpen: ctx.inboxServer.status().open,
+      inboxAgents: ctx.inbox.agents().map(({ kind, token, lastSeenAt }) => ({ kind, token, lastSeenAt })),
+      checkSignIn,
+      signal,
+    }),
+  };
+}
+
 /** Checks an external MCP server with the read-only handshake of `initialize` and `tools/list`. No tool is called. */
 async function checkAgent({ body, signal }: RouteCall) {
   return { check: await checkMcpServer(reqString(body, "endpoint"), { signal }) };
@@ -1543,6 +1637,7 @@ const ROUTES: Route[] = [
   route("DELETE", "/api/inbox/tasks/:id", ({ ctx, params }) => ({ removed: ctx.inbox.forget(params[0]!), ...inboxStatus(ctx) })),
   route("GET", "/health", ({ ctx }) => ({ ok: true, workspaceDir: ctx.workspaceDir, version: VERSION })),
   route("GET", "/api/bootstrap", bootstrap),
+  route("GET", "/api/activity", ({ ctx }) => liveActivity(ctx)),
   route("GET", "/api/records", ({ ctx, query }) => ({
     records: ctx.db.listRecords({
       ...(query.ids !== undefined && { ids: idList(query) }),
@@ -1634,6 +1729,8 @@ const ROUTES: Route[] = [
   }),
   route("DELETE", "/api/conversations/:id", ({ ctx, params }) => ({ deleted: found(new Conversations(ctx.db).delete(params[0]!) || null, "Chat") })),
   route("GET", "/api/models/:id/sign-in", startsPrograms(modelSignIn)),
+  route("GET", "/api/onboarding", onboardingConnections),
+  route("GET", "/api/onboarding/sign-in", startsPrograms(onboardingSignIn)),
   route("POST", "/api/agents/check", checkAgent),
   route("GET", "/api/memory/status", ({ ctx }) => memoryStatus(ctx)),
   // A connected Agent Memory Forest answers these through its own command.
