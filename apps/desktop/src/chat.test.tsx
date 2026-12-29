@@ -36,6 +36,27 @@ describe('Markdown',()=>{
     expect(links.map(link=>link.getAttribute('href'))).toEqual(['https://example.com/a_(b)','https://example.com/x','https://example.com/pixel.png'])
     for (const link of links) expect([link.target,link.rel]).toEqual(['_blank','noreferrer'])
   })
+  it('hides HTML comments in previews without changing code, HTML safety or checklist source lines',()=>{
+    const source = '# Index\n\n<!-- solum:pages -->\n- [ ] first\n<!-- private\n# hidden heading\n[hidden](https://example.test/private)\n-->\n- [x] second\n<!-- /solum:pages -->\n\nBefore <!-- hidden `code` -->after\n\n`<!-- inline literal -->`\n\n```html\n<!-- fenced literal -->\n```\n\n> ```html\n> <!-- quoted literal -->\n> ```\n\n\\<!-- escaped opener --> <img src=x onerror=alert(1)>'
+    const ticks=vi.fn(),view=render(<Markdown text={source} note={{records:[],tick:ticks}}/>).container.querySelector('.markdown')!
+    expect(view.textContent).not.toMatch(/solum:pages|private|hidden heading|hidden `code`/)
+    expect(view.textContent).toContain('Before after')
+    expect(view.textContent).toContain('<!-- escaped opener -->')
+    expect(view.textContent).toContain('<img src=x onerror=alert(1)>')
+    expect(view.querySelector('a,img,script')).toBeNull()
+    expect([...view.querySelectorAll('code')].map(node=>node.textContent)).toEqual(['<!-- inline literal -->','<!-- fenced literal -->','<!-- quoted literal -->'])
+    const boxes=within(view as HTMLElement).getAllByRole('checkbox')
+    fireEvent.click(boxes[0]!);fireEvent.click(boxes[1]!)
+    expect(ticks.mock.calls).toEqual([[source.split('\n').indexOf('- [ ] first'),true],[source.split('\n').indexOf('- [x] second'),false]])
+  })
+  it('does not let a fence printed inside a comment hide subsequent real Markdown',()=>{
+    const view=show('<!--\n```html\n-->\n\nVisible\n\n<!-- another -->\n\n```html\n<!-- real code -->\n```')
+    expect(view.textContent).toContain('Visible')
+    expect(view.textContent).not.toContain('another')
+    expect(view.querySelector('code')?.textContent).toBe('<!-- real code -->')
+    cleanup()
+    expect(show('text <!-- unfinished').textContent).toBe('text <!-- unfinished')
+  })
   it('leaves ordinary text alone',()=>{
     for (const text of ['snake_case_name and 2 * 3 * 4','a ** b','#tag','3.5 is a number','한국어 문장입니다. *','C:\\\\Users','- ','```']) {
       expect(show(text).textContent!.length).toBeGreaterThanOrEqual(text==='```'||text==='- '?0:1)

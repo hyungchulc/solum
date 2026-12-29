@@ -5,7 +5,7 @@ import { LIMIT_NAMES, LIMIT_READING_FRESH_MS, LIMIT_WINDOW_MS } from '../../../.
 import type { Bootstrap, ModelLimit } from '../api'
 import { formatMoment, formatNumber, useI18n } from '../i18n'
 import { ago } from '../limits'
-import { quotaGroups,quotaPercent } from '../quotaPresentation'
+import { quotaGroups,quotaPercent,quotaGroupName } from '../quotaPresentation'
 
 /** A missing, reset or stale reading is not a current quota. Never infer utilization from a limit error. */
 export function compactQuotaState(limit: ModelLimit, now: number): { kind: 'remaining'; percent: number } | { kind: 'reset' | 'stale' | 'reached' | 'unknown' } {
@@ -64,14 +64,14 @@ export function CompactUsage({ data, live, current, open }: { data: Bootstrap; l
     {show && (providers.length ? <span className="compact-quota-list">{providers.map(({ model, windows, activity }) => <span className="compact-quota-provider" key={model.id}>
       <span className="compact-quota-name">{model.name}</span>
       {!windows.length && <span className="compact-quota-line" title={activity ? t('Last activity {ago}.',{ago:ago(locale, activity.at, now)}) : undefined}><span>{t('No quota reported')}</span></span>}
-      {quotaGroups(windows).map(group=><span className="compact-quota-group" key={group.name??''}>{group.name&&<span className="compact-quota-group-name" title={group.name}>{group.name}</span>}{group.windows.map(limit => {
+      {quotaGroups(windows).map(group=><span className="compact-quota-group" key={group.name??''}>{group.name&&<span className="compact-quota-group-name" title={quotaGroupName(locale,group.name)}>{quotaGroupName(locale,group.name)}</span>}{group.windows.map(limit => {
         const state = compactQuotaState(limit, now)
         const name = limit.window ? t(LIMIT_NAMES[limit.window]) : t('Limit')
         const amount=state.kind==='remaining'?quotaPercent(locale,state.percent):undefined
         const text = amount ? amount.compact
           : state.kind === 'reset' ? t('Started over since') : state.kind === 'stale' ? t('Report is stale')
           : state.kind === 'reached' ? t('Limit reached') : t('Not reported')
-        const detail = [amount?.text, limit.group, Number.isFinite(Date.parse(limit.at)) && t('Reported {ago}.',{ago:ago(locale, limit.at, now)}),
+        const detail = [amount?.text, limit.group&&quotaGroupName(locale,limit.group), Number.isFinite(Date.parse(limit.at)) && t('Reported {ago}.',{ago:ago(locale, limit.at, now)}),
           limit.resetsAt && Number.isFinite(Date.parse(limit.resetsAt)) && t('Resets {time}.',{time:formatMoment(locale,limit.resetsAt)})].filter(Boolean).join(' ')
         return <span className="compact-quota-window" key={(limit.group ?? '')+':'+(limit.window ?? '')} title={detail || undefined}>
           <span className="compact-quota-line"><span className="compact-quota-label">{name}</span><strong aria-hidden={amount&&amount.compact!==amount.text?true:undefined}>{text}</strong>{amount&&amount.compact!==amount.text&&<span className="sr-only">{amount.text}</span>}</span>

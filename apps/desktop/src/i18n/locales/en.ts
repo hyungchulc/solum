@@ -41,6 +41,7 @@ export const en = {
   "Refresh subscription quotas": "Refresh subscription quotas",
   "These are reported values from answers or a requested quota check. Solum never buys or turns on paid extra use.": "These are reported values from answers or a requested quota check. Solum never buys or turns on paid extra use.",
   "No quota reported": "No quota reported",
+  "Models within this group:": "Models within this group:",
   "<1% left": "<1% left",
   ">99% left": ">99% left",
   "Resets soon with quota remaining.": "Resets soon with quota remaining.",

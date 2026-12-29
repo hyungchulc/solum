@@ -43,6 +43,7 @@ export const ko = {
   "Refresh subscription quotas": "구독 한도 새로 고침",
   "These are reported values from answers or a requested quota check. Solum never buys or turns on paid extra use.": "응답 또는 요청한 한도 확인에서 보고된 값입니다. Solum은 추가 유료 사용을 구매하거나 활성화하지 않습니다.",
   "No quota reported": "보고된 구독 한도 없음",
+  "Models within this group:": "이 그룹의 모델:",
   "<1% left": "1% 미만 남음",
   ">99% left": "99% 초과 남음",
   "Resets soon with quota remaining.": "남은 사용량과 함께 곧 초기화됩니다.",

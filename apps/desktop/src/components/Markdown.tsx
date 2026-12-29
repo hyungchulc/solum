@@ -4,12 +4,12 @@ import type { OneDbRecord } from '../api'
 import type { ResolvedMemoryLink } from '../../../../packages/core/src/memory/pages'
 import { useI18n } from '../i18n'
 import { linkedRecord } from '../markdown/editing'
-import { INLINE, MAX_DEPTH, parseMarkdown, type Block } from '../../../../packages/core/src/markdown'
+import { INLINE, MAX_DEPTH, parseMarkdown, hideMarkdownComments, type Block } from '../../../../packages/core/src/markdown'
 
 export { parseMarkdown }
 
 /**
- * Shows Markdown that a model or someone else wrote. It only ever builds React elements, so HTML in the text stays text. Images are
+ * Shows Markdown that a model or someone else wrote. It only ever builds React elements, so HTML in the text stays text (comments are hidden). Images are
  * links, because loading one could tell its server what is in the text.
  */
 
@@ -119,7 +119,7 @@ function Blocks({blocks}:{blocks:Block[]}) {
 }
 
 export function Markdown({text,note,pages}:{text:string; note?:NoteActions; pages?:PageActions}) {
-  const blocks = useMemo(()=>parseMarkdown(text),[text])
+  const blocks = useMemo(()=>parseMarkdown(hideMarkdownComments(text)),[text])
   const links = useMemo(()=>{
     if (!pages?.links.length) return undefined
     const byText = new Map(pages.links.map(link=>[link.raw,link]))

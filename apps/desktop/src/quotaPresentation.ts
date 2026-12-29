@@ -20,3 +20,10 @@ export function quotaGroups(rows:readonly QuotaRow[]) {
   const rank=(window?:string)=>{const index=order.indexOf(window??'');return index<0?order.length:index}
   return [...groups].map(([name,windows])=>({name,windows:[...windows].sort((a,b)=>rank(a.window)-rank(b.window))}))
 }
+
+/** Translate the provider's known explanatory prefix, never its dynamic model names
+ * or the underlying bucket identity. Unknown provider descriptions stay verbatim. */
+export function quotaGroupName(locale:SupportedLocale,name:string):string {
+  const prefix='Models within this group:'
+  return name.startsWith(prefix) ? translate(locale,'Models within this group:')+name.slice(prefix.length) : name
+}

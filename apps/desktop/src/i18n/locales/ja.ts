@@ -43,6 +43,7 @@ export const ja = {
   "Refresh subscription quotas": "サブスクリプション上限を更新",
   "These are reported values from answers or a requested quota check. Solum never buys or turns on paid extra use.": "回答または要求した上限確認で報告された値です。Solumは追加の有料利用を購入・有効化しません。",
   "No quota reported": "利用枠の報告なし",
+  "Models within this group:": "このグループのモデル:",
   "<1% left": "残り1%未満",
   ">99% left": "残り99%超",
   "Resets soon with quota remaining.": "残量がある状態でまもなくリセットされます。",

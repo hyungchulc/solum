@@ -8,11 +8,11 @@ import App from './App'
 import { mockHome } from './homeTestFixture'
 import { dailyPoints, UsageView } from './components/UsageView'
 import { CompactUsage, compactQuotaState } from './components/CompactUsage'
-import { quotaGroups,quotaPercent } from './quotaPresentation'
+import { quotaGroups,quotaPercent,quotaGroupName } from './quotaPresentation'
 import type { QuotaRow } from '../../../packages/core/src/models/quotaStatus'
 import { HomeView } from './components/HomeView'
 import { BudgetGauge, ModelBreakdownBarChart, UsageTrendAreaChart } from './components/charts/EvilCharts'
-import { formatMoment, initializeI18n } from './i18n'
+import { formatMoment, initializeI18n, translate } from './i18n'
 import { errorText } from './i18n/said'
 import { initializeTheme } from './theme'
 
@@ -205,6 +205,25 @@ describe('limits that programs report',()=>{
     expect(five!.getAttribute('aria-valuetext')).toBe('99.875% left')
     expect(list.getByText('<1% left')).toBeTruthy();expect(list.getByText('>99% left')).toBeTruthy();expect(list.getByText('62% left')).toBeTruthy()
     expect(list.getAllByText('No quota reported')).toHaveLength(2)
+  })
+
+  it('localizes only the known quota group prefix in Usage and footer, keeping model names and identity',async()=>{
+    const data=fixture(),now=at(0),group='Models within this group: Gemini Ultra, Claude Sonnet'
+    data.models.push({id:'agy',name:'Gemini',kind:'cli',available:true,note:''})
+    const rows:QuotaRow[]=[{...limit({model:'agy',window:'seven_day',usedPct:25,at:now}),group}]
+    act(()=>initializeI18n().setPreference('ko'))
+    vi.mocked(api.usage).mockResolvedValue({...report(),limits:rows})
+    render(<UsageView data={data} refresh={vi.fn(async()=>{})} openModelSettings={vi.fn()}/>)
+    await screen.findByText(translate('ko','Reported spend'))
+    const list=within(screen.getByRole('list',{name:translate('ko','Limits of your subscriptions')}))
+    expect(list.getByText('이 그룹의 모델: Gemini Ultra, Claude Sonnet')).toBeTruthy()
+    expect(list.getByRole('progressbar').getAttribute('aria-label')).toContain('이 그룹의 모델: Gemini Ultra, Claude Sonnet')
+    cleanup()
+    render(<CompactUsage data={data} current={false} open={vi.fn()} live={[{model:'agy',at:now,signedIn:true,supported:true,readings:rows}]}/>)
+    expect(screen.getByText('이 그룹의 모델: Gemini Ultra, Claude Sonnet')).toBeTruthy()
+    expect(quotaGroups(rows)[0]!.name).toBe(group)
+    expect(quotaGroupName('ja',group)).toBe('このグループのモデル: Gemini Ultra, Claude Sonnet')
+    expect(quotaGroupName('ko','Provider: Another model')).toBe('Provider: Another model')
   })
 
   it('uses exact edge values and localized compact captions without turning partial quota into zero or full',()=>{
