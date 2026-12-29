@@ -1,0 +1,410 @@
+// Read-only ICS calendar feeds — RFC 5545 parsing (#143, first slice).
+//
+// This file only turns an ICS subscription text into events. It does not fetch anything, write records, expand
+// recurring events or turn a TZID into an UTC offset (no VTIMEZONE arithmetic); the date-time of an event with a
+// TZID is kept as the local wall time it was written with, together with the zone id. Syncing, the conflict rule and
+// the Settings screen come in later slices of #143.
+
+export interface IcsDateTime {
+  /** `YYYY-MM-DD` for a date, `YYYY-MM-DDTHH:MM:SS` for a date-time, as written (without `Z`). */
+  value: string;
+  kind: "date" | "date-time";
+  /** True when the date-time ended with `Z` (UTC). */
+  utc: boolean;
+  /** The TZID parameter when present. The value is that zone's wall time; this module computes no offset. */
+  timeZone?: string;
+}
+
+export interface IcsEvent {
+  /** UID as written (never shortened). Some feeds leave it out; the event is kept then. */
+  uid?: string;
+  summary: string;
+  description?: string;
+  location?: string;
+  url?: string;
+  start: IcsDateTime;
+  end?: IcsDateTime;
+  allDay: boolean;
+  /** DURATION as written when the event has one instead of DTEND. */
+  duration?: string;
+  /** RRULE as written. Occurrences are not expanded here. */
+  recurrence?: string;
+  /** RECURRENCE-ID as written when this event overrides one occurrence of a recurring event. */
+  recurrenceId?: IcsDateTime;
+  /** The RANGE parameter of RECURRENCE-ID (`THISANDFUTURE`) as written. Occurrences are not expanded here, so it is recorded, not applied. */
+  recurrenceRange?: string;
+  status?: string;
+  sequence?: number;
+  organizer?: string;
+  attendees?: string[];
+  /** TRANSP as written (OPAQUE / TRANSPARENT). */
+  transparency?: string;
+}
+
+export interface IcsCalendar {
+  /** X-WR-CALNAME when the feed names itself. */
+  name?: string;
+  events: IcsEvent[];
+  /** VEVENT blocks that could not be used (malformed event fields), counted rather than failing the whole feed. */
+  skippedEvents: number;
+}
+
+export class IcsParseError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "IcsParseError";
+  }
+}
+
+const MAX_INPUT_BYTES = 5 * 1024 * 1024;
+const MAX_EVENTS = 5000;
+const MAX_UID = 1000;
+const MAX_TZID = 200;
+const MAX_RRULE = 4096;
+const LIMITS = { summary: 2000, description: 20_000, location: 1000, url: 2000, text: 1000 } as const;
+
+/** Event properties that may appear at most once in a VEVENT. */
+const SINGLETONS = ["UID", "SUMMARY", "DESCRIPTION", "LOCATION", "URL", "DTSTART", "DTEND", "DURATION", "RRULE", "RECURRENCE-ID", "SEQUENCE", "STATUS", "ORGANIZER", "TRANSP"] as const;
+
+interface Prop {
+  name: string;
+  params: Record<string, string>;
+  value: string;
+  /** Set when the property's parameters are malformed (a bare parameter, an empty value or a duplicated name). */
+  invalid?: boolean;
+}
+
+/** Replaces `\n`, `\,`, `\;` and `\\` in a TEXT value. */
+function unescapeText(value: string): string {
+  return value.replace(/\\([\\,;nN])/g, (_, ch: string) => (ch === "n" || ch === "N" ? "\n" : ch));
+}
+
+function limitText(value: string, max: number): string {
+  return value.length > max ? value.slice(0, max) : value;
+}
+
+/** Splits a content line at the first colon that is not inside a quoted parameter value. */
+function splitContentLine(line: string): { left: string; value: string } | undefined {
+  let quoted = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i]!;
+    if (ch === '"') quoted = !quoted;
+    else if (ch === ":" && !quoted) return { left: line.slice(0, i), value: line.slice(i + 1) };
+  }
+  return undefined;
+}
+
+/** Splits on `separator`, ignoring separators inside double quotes. */
+function splitOutsideQuotes(text: string, separator: string): string[] {
+  const parts: string[] = [];
+  let current = "", quoted = false;
+  for (const ch of text) {
+    if (ch === '"') { quoted = !quoted; current += ch; }
+    else if (ch === separator && !quoted) { parts.push(current); current = ""; }
+    else current += ch;
+  }
+  parts.push(current);
+  return parts;
+}
+
+function unquote(value: string): string {
+  const trimmed = value.trim();
+  return trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"') ? trimmed.slice(1, -1) : trimmed;
+}
+
+function parseProperty(line: string): Prop | undefined {
+  const split = splitContentLine(line);
+  if (!split) return undefined;
+  const [name, ...rawParams] = splitOutsideQuotes(split.left, ";");
+  if (!name) return undefined;
+  const params: Record<string, string> = Object.create(null);
+  let invalid = false;
+  for (const raw of rawParams) {
+    const eq = raw.indexOf("=");
+    if (eq <= 0) { invalid = true; continue; }
+    const key = raw.slice(0, eq).trim().toUpperCase();
+    if (!key || Object.hasOwn(params, key)) { invalid = true; continue; }
+    const value = unquote(raw.slice(eq + 1));
+    if (value === "") { invalid = true; continue; }
+    params[key] = value;
+  }
+  return { name: name.trim().toUpperCase(), params, value: split.value, ...(invalid && { invalid: true }) };
+}
+
+/** RFC 5545 §3.1: a CRLF (or LF) followed by one space or tab continues the previous line. */
+function unfoldLines(text: string): string[] {
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  const unfolded: string[] = [];
+  for (const line of lines) {
+    if ((line.startsWith(" ") || line.startsWith("\t")) && unfolded.length > 0) {
+      unfolded[unfolded.length - 1] += line.slice(1);
+    } else {
+      unfolded.push(line);
+    }
+  }
+  return unfolded;
+}
+
+const DATE_VALUE = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z)?)?$/;
+
+/** RFC 5545 dur-value: a positive number of weeks, or of days with optional whole hours, minutes and seconds. Zero and malformed values are refused. */
+function isPositiveDuration(value: string): boolean {
+  if (/^P[+-]/.test(value) || value.startsWith("-") || value.startsWith("+")) return false;
+  const weeks = /^P(\d+)W$/.exec(value);
+  if (weeks) return Number(weeks[1]) > 0;
+  const match = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/.exec(value);
+  if (!match) return false;
+  const [, days, hours, minutes, seconds] = match;
+  if (days === undefined && hours === undefined && minutes === undefined && seconds === undefined) return false;
+  if (value.includes("T") && hours === undefined && minutes === undefined && seconds === undefined) return false;
+  return [days, hours, minutes, seconds].some((part) => part !== undefined && Number(part) > 0);
+}
+
+function hasTimePart(duration: string): boolean {
+  return duration.includes("T");
+}
+
+function isLeapYear(year: number): boolean {
+  return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+}
+
+function daysInMonth(year: number, month: number): number {
+  return [31, isLeapYear(year) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]!;
+}
+
+/**
+ * Parses a DATE or DATE-TIME property strictly: the date must exist on the calendar, `VALUE` must agree with the
+ * written value (`VALUE=DATE` is date-only, `VALUE=DATE-TIME` has a time; another VALUE is refused), a `TZID` is
+ * refused on a date or on a UTC value, and a TZID longer than 200 characters is refused (not shortened).
+ */
+function parseDateTime(prop: Prop): IcsDateTime | undefined {
+  const raw = prop.value.trim();
+  const match = DATE_VALUE.exec(raw);
+  if (!match) return undefined;
+  const [, year, month, day, hour, minute, second, z] = match;
+  const y = Number(year), m = Number(month), d = Number(day);
+  if (m < 1 || m > 12 || d < 1 || d > daysInMonth(y, m)) return undefined;
+  const valueKind = prop.params.VALUE?.toUpperCase();
+  if (valueKind !== undefined && valueKind !== "DATE" && valueKind !== "DATE-TIME") return undefined;
+  if (prop.params.TZID !== undefined && prop.params.TZID.length === 0) return undefined;
+  if (prop.params.TZID !== undefined && prop.params.TZID.length > MAX_TZID) return undefined;
+  if (hour === undefined) {
+    if (valueKind === "DATE-TIME") return undefined;
+    // TZID does not apply to a DATE value (RFC 5545 §3.2.19).
+    if (prop.params.TZID !== undefined) return undefined;
+    return { value: `${year}-${month}-${day}`, kind: "date", utc: false };
+  }
+  if (valueKind === "DATE") return undefined;
+  const hh = Number(hour), mm = Number(minute), ss = Number(second);
+  // Second 60 is the RFC 5545 leap second.
+  if (hh > 23 || mm > 59 || ss > 60) return undefined;
+  // TZID must not be applied when the value is UTC (RFC 5545 §3.2.19).
+  if (z && prop.params.TZID !== undefined) return undefined;
+  const timeZone = prop.params.TZID;
+  return {
+    value: `${year}-${month}-${day}T${hour}:${minute}:${second}`,
+    kind: "date-time",
+    utc: Boolean(z),
+    ...(timeZone !== undefined && { timeZone }),
+  };
+}
+
+function sameComparableZone(a: IcsDateTime, b: IcsDateTime): boolean {
+  return a.kind === b.kind && a.utc === b.utc && (a.timeZone ?? "") === (b.timeZone ?? "");
+}
+
+/**
+ * Parses one VEVENT's properties into an event, or returns `undefined` when the event is malformed. A malformed event
+ * is skipped and counted; it never becomes a master event without its identity or a half-filled event.
+ */
+function buildEvent(props: Record<string, Prop[]>): IcsEvent | undefined {
+  for (const name of SINGLETONS) {
+    if ((props[name]?.length ?? 0) > 1) return undefined;
+  }
+  // A property with a bare, empty or duplicated parameter makes the event malformed; it is never silently dropped.
+  if (Object.values(props).some((list) => list.some((prop) => prop.invalid))) return undefined;
+  const first = (name: string) => props[name]?.[0];
+  const textOf = (name: string, max: number) => {
+    const prop = first(name);
+    return prop ? limitText(unescapeText(prop.value.trim()), max) : undefined;
+  };
+
+  const dstart = first("DTSTART");
+  if (!dstart) return undefined;
+  const start = parseDateTime(dstart);
+  if (!start) return undefined;
+
+  let uid: string | undefined;
+  if (first("UID")) {
+    // UID is kept exactly as written (no trim, no shortening): leading or trailing spaces are part of the identity.
+    const rawUid = unescapeText(first("UID")!.value);
+    if (!rawUid.trim() || rawUid.length > MAX_UID || /[\x00-\x1f\x7f]/.test(rawUid)) return undefined;
+    uid = rawUid;
+  }
+
+  const dtend = first("DTEND"), durationProp = first("DURATION");
+  // DTEND and DURATION must not both be present (RFC 5545 §3.6.1).
+  if (dtend && durationProp) return undefined;
+  const end = dtend ? parseDateTime(dtend) : undefined;
+  if (dtend && !end) return undefined;
+  if (end) {
+    if (end.kind !== start.kind) return undefined;
+    // An explicit end must be later than the start in a comparable zone (equal is not a span).
+    if (sameComparableZone(start, end) && end.value <= start.value) return undefined;
+  }
+  let duration: string | undefined;
+  if (durationProp) {
+    const value = durationProp.value.trim();
+    if (!isPositiveDuration(value)) return undefined;
+    // A DATE start (all-day) takes a day or week duration only, never hours or minutes.
+    if (start.kind === "date" && hasTimePart(value)) return undefined;
+    duration = value;
+  }
+
+  const repeated = first("RECURRENCE-ID");
+  const recurrenceId = repeated ? parseDateTime(repeated) : undefined;
+  if (repeated) {
+    if (!recurrenceId || recurrenceId.kind !== start.kind) return undefined;
+    // An override belongs to a recurring master by UID; without a UID it cannot be attached to anything.
+    if (uid === undefined) return undefined;
+  }
+  let recurrenceRange: string | undefined;
+  if (recurrenceId && repeated?.params.RANGE !== undefined) {
+    const range = repeated.params.RANGE.toUpperCase();
+    if (range !== "THISANDFUTURE") return undefined;
+    recurrenceRange = range;
+  }
+
+  const sequenceProp = first("SEQUENCE");
+  let sequence: number | undefined;
+  if (sequenceProp) {
+    const text = sequenceProp.value.trim();
+    if (!/^\d{1,10}$/.test(text) || Number(text) > 2_147_483_647) return undefined;
+    sequence = Number(text);
+  }
+
+  const summary = textOf("SUMMARY", LIMITS.summary) ?? "";
+  const description = textOf("DESCRIPTION", LIMITS.description);
+  const location = textOf("LOCATION", LIMITS.location);
+  const url = first("URL") ? limitText(first("URL")!.value.trim(), LIMITS.url) : undefined;
+  // RRULE is a semantic recurrence rule, not display text: it is kept whole (up to 4096 characters) or the event is
+  // refused — never shortened into a different rule.
+  let recurrence: string | undefined;
+  if (first("RRULE")) {
+    const raw = unescapeText(first("RRULE")!.value.trim());
+    if (!raw || raw.length > MAX_RRULE || /[\r\n]/.test(raw) || !/^FREQ=[A-Z]+(?:;|$)/.test(raw)) return undefined;
+    recurrence = raw;
+  }
+  const status = textOf("STATUS", LIMITS.text);
+  const organizer = textOf("ORGANIZER", LIMITS.text);
+  const transparency = textOf("TRANSP", LIMITS.text);
+  const attendees = (props.ATTENDEE ?? []).map((prop) => limitText(prop.value.trim(), LIMITS.text)).filter(Boolean);
+
+  return {
+    ...(uid !== undefined && { uid }),
+    summary,
+    ...(description && { description }),
+    ...(location && { location }),
+    ...(url && { url }),
+    start,
+    ...(end && { end }),
+    allDay: start.kind === "date",
+    ...(duration !== undefined && { duration }),
+    ...(recurrence && { recurrence }),
+    ...(recurrenceId && { recurrenceId }),
+    ...(recurrenceRange && { recurrenceRange }),
+    ...(status && { status }),
+    ...(sequence !== undefined && { sequence }),
+    ...(organizer && { organizer }),
+    ...(attendees.length > 0 && { attendees }),
+    ...(transparency && { transparency }),
+  };
+}
+
+/**
+ * Parses an ICS calendar text (`BEGIN:VCALENDAR` … `END:VCALENDAR`) into its VEVENTs.
+ *
+ * Throws `IcsParseError` when the text is not a single well-formed calendar (missing or mismatched BEGIN/END, a VEVENT
+ * outside VCALENDAR, a component inside VEVENT other than VALARM, a property outside a component, a second calendar),
+ * is larger than 5 MB, or has more than 5000 VEVENT starts. A VEVENT with malformed fields (bad or missing DTSTART,
+ * impossible date, inconsistent VALUE/TZID, duplicate single property, DTEND with DURATION, DTEND before DTSTART,
+ * unreadable RECURRENCE-ID, negative SEQUENCE, overlong UID, …) is skipped and counted in `skippedEvents`.
+ */
+export function parseIcs(text: string): IcsCalendar {
+  if (typeof text !== "string") throw new IcsParseError("The calendar must be text.");
+  if (Buffer.byteLength(text, "utf8") > MAX_INPUT_BYTES) throw new IcsParseError("The calendar is larger than 5 MB.");
+  const source = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+  const lines = unfoldLines(source);
+
+  let calendarName: string | undefined;
+  let sawCalendar = false;
+  let closedCalendar = false;
+  const events: IcsEvent[] = [];
+  let skippedEvents = 0;
+  const stack: string[] = [];
+  let current: Record<string, Prop[]> | undefined;
+
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    const prop = parseProperty(line);
+    if (!prop) throw new IcsParseError("A content line has no name:value form.");
+    const top = stack[stack.length - 1];
+
+    if (prop.name === "BEGIN") {
+      const component = prop.value.trim().toUpperCase();
+      if (!component) throw new IcsParseError("BEGIN has no component name.");
+      if (component === "VCALENDAR") {
+        if (stack.length > 0 || sawCalendar) throw new IcsParseError("The text must hold exactly one VCALENDAR.");
+        sawCalendar = true;
+      } else if (component === "VEVENT") {
+        // Count every VEVENT start (even an invalidly nested one) against the cap.
+        if (events.length + skippedEvents >= MAX_EVENTS) throw new IcsParseError(`The calendar has more than ${MAX_EVENTS} events.`);
+        if (top !== "VCALENDAR") throw new IcsParseError("A VEVENT must be directly inside VCALENDAR.");
+        if (current) throw new IcsParseError("A VEVENT cannot be nested in another VEVENT.");
+        current = {};
+      } else if (component === "VALARM") {
+        if (top !== "VEVENT") throw new IcsParseError("A VALARM must be inside a VEVENT.");
+      } else if (top === "VEVENT") {
+        throw new IcsParseError(`${component} is not allowed inside a VEVENT.`);
+      } else if (top === undefined) {
+        throw new IcsParseError(`${component} appears outside VCALENDAR.`);
+      }
+      stack.push(component);
+      continue;
+    }
+
+    if (prop.name === "END") {
+      const component = prop.value.trim().toUpperCase();
+      if (stack.length === 0) throw new IcsParseError(`END:${component} has no matching BEGIN.`);
+      if (top !== component) throw new IcsParseError(`END:${component} does not match BEGIN:${top}.`);
+      stack.pop();
+      if (component === "VEVENT" && current) {
+        const event = buildEvent(current);
+        current = undefined;
+        if (event) events.push(event);
+        else skippedEvents += 1;
+      }
+      if (component === "VCALENDAR") closedCalendar = true;
+      continue;
+    }
+
+    if (top === undefined) throw new IcsParseError("A property appears outside a component.");
+    if (top === "VCALENDAR") {
+      if (prop.name === "X-WR-CALNAME" && calendarName === undefined) {
+        calendarName = limitText(unescapeText(prop.value.trim()), LIMITS.text) || undefined;
+      }
+      continue;
+    }
+    if (top === "VEVENT" && current) {
+      // Only the VEVENT's own properties; a nested VALARM's DESCRIPTION or SUMMARY is not the event's.
+      (current[prop.name] ??= []).push(prop);
+      continue;
+    }
+    // Properties of VALARM, VTIMEZONE, VTODO and other components are ignored.
+  }
+
+  if (stack.length > 0) throw new IcsParseError(`Missing END:${stack[stack.length - 1]}.`);
+  if (!sawCalendar) throw new IcsParseError("The text is not an ICS calendar (no BEGIN:VCALENDAR).");
+  if (!closedCalendar) throw new IcsParseError("Missing END:VCALENDAR.");
+  return { ...(calendarName !== undefined && { name: calendarName }), events, skippedEvents };
+}

@@ -132,7 +132,7 @@ export function QuickCapture({ workspace, folder, shortcut, asked, close, onSave
   return <dialog ref={dialog} className="quick-capture" aria-label={t('Quick capture')} onKeyDown={onKeyDown} onCancel={event => { event.preventDefault(); close() }}
     onMouseDown={event => { if (event.target === event.currentTarget) close() }}>
     <div className="quick-capture-body">
-      <header><h2>{t('Quick capture')}</h2><button type="button" className="icon" aria-label={t('Close')} onClick={close}><X/></button></header>
+      <div className="quick-capture-header"><h2>{t('Quick capture')}</h2><button type="button" className="icon" aria-label={t('Close')} onClick={close}><X/></button></div>
       {saved ? <>
         <p role="status">{t(saved.type === 'task' ? 'Saved the task “{title}” in the inbox of One DB.' : 'Saved the note “{title}” in the inbox of One DB.', { title: saved.title })}</p>
         <footer><button type="button" className="btn" autoFocus onClick={() => change({ saved: undefined })}>{t('Write another')}</button>
