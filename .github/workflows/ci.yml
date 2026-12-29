@@ -16,7 +16,7 @@ concurrency:
 jobs:
   changes:
     name: Detect native changes
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, solum-linux]
     timeout-minutes: 5
     outputs:
       native: ${{ steps.filter.outputs.native }}
@@ -47,7 +47,7 @@ jobs:
 
   linux:
     name: Linux build and tests
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, solum-linux]
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -58,6 +58,7 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       # The daemon resolves @solum/core from packages/core/dist, so build before typecheck.
       - run: pnpm build
@@ -65,9 +66,31 @@ jobs:
       - run: pnpm test
       - run: node --test scripts/*.test.mjs
 
+  website:
+    name: Website build and tests
+    runs-on: [self-hosted, solum-linux]
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/website
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: apps/website/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm typecheck
+      - run: pnpm test
+
   rust:
     name: Rust tests (Linux)
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, solum-linux]
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -86,7 +109,7 @@ jobs:
     name: macOS native tests
     needs: changes
     if: needs.changes.outputs.native == 'true'
-    runs-on: macos-latest
+    runs-on: [self-hosted, solum-mac]
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -106,22 +129,23 @@ jobs:
 
   required:
     name: CI required
-    needs: [changes, linux, rust, macos]
+    needs: [changes, linux, website, rust, macos]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, solum-linux]
     timeout-minutes: 5
     steps:
       - name: Require Linux jobs, and macOS when it ran
         env:
           CHANGES: ${{ needs.changes.result }}
           LINUX: ${{ needs.linux.result }}
+          WEBSITE: ${{ needs.website.result }}
           RUST: ${{ needs.rust.result }}
           MACOS: ${{ needs.macos.result }}
           NATIVE: ${{ needs.changes.outputs.native }}
         run: |
-          echo "changes=$CHANGES linux=$LINUX rust=$RUST macos=$MACOS native=$NATIVE"
+          echo "changes=$CHANGES linux=$LINUX website=$WEBSITE rust=$RUST macos=$MACOS native=$NATIVE"
           fail=0
-          for r in "$CHANGES" "$LINUX" "$RUST"; do
+          for r in "$CHANGES" "$LINUX" "$WEBSITE" "$RUST"; do
             [ "$r" = "success" ] || fail=1
           done
           if [ "$NATIVE" = "true" ] && [ "$MACOS" != "success" ]; then
