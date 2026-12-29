@@ -1,19 +1,31 @@
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { told } from "../texts.js";
+import { KeychainVault, type SecretVault } from "./keychain.js";
 
 const UNUSED_MS = 60 * 60 * 1000;
 
 /**
- * Passwords and tokens for the services that the user connects, each in a file of its own that only this account can read. They
- * never go into the settings or the database, and no request answers with one. A name is used once and never gets another value,
- * so what one process saves or removes cannot touch what another one uses.
+ * The macOS login keychain is used by the app on macOS. Tests and development (NODE_ENV=test / VITEST) and
+ * `SOLUM_CREDENTIALS=file` keep the private files, and other systems keep the files as before.
+ */
+export function systemVault(workspaceDir: string, folder: string, platform: string = process.platform, env: NodeJS.ProcessEnv = process.env): SecretVault | undefined {
+  if (platform !== "darwin" || env.SOLUM_CREDENTIALS === "file" || env.NODE_ENV === "test" || env.VITEST) return undefined;
+  return new KeychainVault(workspaceDir, folder);
+}
+
+/**
+ * Passwords and tokens for the services that the user connects. On macOS in the app they are generic-password items in
+ * the login keychain; elsewhere (and in tests) each is a file of its own that only this account can read. They never go
+ * into the settings or the database, and no request answers with one. A name is used once and never gets another value,
+ * so what one process saves or removes cannot touch what another one uses. A password saved as a file before is moved
+ * into the keychain on its first read.
  */
 export class Credentials {
   private readonly dir: string;
 
   /** Each folder has one owner, because `removeUnused` takes away what its caller does not know. */
-  constructor(workspaceDir: string, folder = "credentials") {
+  constructor(workspaceDir: string, folder = "credentials", private readonly vault: SecretVault | undefined = systemVault(workspaceDir, folder)) {
     this.dir = join(workspaceDir, folder);
   }
 
@@ -22,7 +34,7 @@ export class Credentials {
     return join(this.dir, name);
   }
 
-  get(name: string): string | undefined {
+  private readFile(name: string): string | undefined {
     try {
       return readFileSync(this.path(name), "utf8");
     } catch (error) {
@@ -31,9 +43,26 @@ export class Credentials {
     }
   }
 
-  /** Refuses where other accounts could read the file. */
+  get(name: string): string | undefined {
+    if (!this.vault) return this.readFile(name);
+    const stored = this.vault.get(name);
+    if (stored !== undefined) return stored;
+    // Saved before the keychain was used: move it over on the first read, and keep the file until the save succeeded.
+    const legacy = this.readFile(name);
+    if (legacy === undefined) return undefined;
+    this.vault.set(name, legacy);
+    rmSync(this.path(name), { force: true });
+    return legacy;
+  }
+
+  /** Refuses where other accounts could read the file. With the keychain, nothing is written to the workspace. */
   add(name: string, value: string) {
     const path = this.path(name);
+    if (this.vault) {
+      this.vault.set(name, value);
+      rmSync(path, { force: true });
+      return;
+    }
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     const temporary = path + ".new";
     try {
@@ -52,7 +81,9 @@ export class Credentials {
   }
 
   delete(name: string) {
-    rmSync(this.path(name), { force: true });
+    const path = this.path(name);
+    this.vault?.delete(name);
+    rmSync(path, { force: true });
   }
 
   /** Removes what Solum left behind when it stopped in the middle of a change. A new file may still be about to be used. */
