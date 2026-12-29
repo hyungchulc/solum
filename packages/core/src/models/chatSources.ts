@@ -34,9 +34,5 @@ export async function answerChatFromWeb(
   const reply = await answerChat(db, {
     ...request, ...(answer && { findings: `${request.findings ? `${request.findings}\n\n` : ""}${FINDINGS}\n${JSON.stringify({ text: answer, pages: pages.map(({ number, title, url }) => ({ number, title, url })) })}` }),
   }, options);
-  return { ...reply, reply: answer ? outsideCode(reply.reply, (text) => cite(text, pages).answer) : reply.reply, web: { searched, pages } };
+  return { ...reply, reply: answer ? cite(reply.reply, pages).answer : reply.reply, web: { searched, pages } };
 }
-
-/** In code, [1] is a place in a list. */
-const outsideCode = (text: string, change: (part: string) => string) =>
-  text.split(/(```[^]*?(?:```|$)|`[^`\n]+`)/).map((part, index) => (index % 2 ? part : change(part))).join("");

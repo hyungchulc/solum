@@ -1,0 +1,147 @@
+/**
+ * The Markdown that Solum shows, for the app that draws it and for what changes the text of a model. Both have to agree on what is
+ * code, so there is one reader.
+ */
+
+/** `line` is where the item starts in the source, counted from 0. */
+type Item = {done?:boolean; line:number; blocks:Block[]}
+export type Block =
+  | {kind:'heading'; level:number; text:string}
+  | {kind:'code'; text:string}
+  | {kind:'quote'; blocks:Block[]}
+  | {kind:'list'; ordered:boolean; start:number; items:Item[]}
+  | {kind:'table'; head:string[]; rows:string[][]}
+  | {kind:'rule'}
+  | {kind:'text'; text:string}
+
+const FENCE = /^ {0,3}(`{3,}|~{3,})[^`]*$/
+const HEADING = /^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$/
+const ITEM = /^( *)([-*+]|\d{1,9}[.)])(?: +(.*))?$/
+const RULE = /^ {0,3}([-*_])(?: *\1){2,} *$/
+const QUOTE = /^ {0,3}> ?/
+const TABLE_RULE = /^ {0,3}\|? *:?-+:? *(\| *:?-+:? *)*\|? *$/
+export const MAX_DEPTH = 8
+
+const cells = (line:string) => line.trim().replace(/^\||(?<!\\)\|$/g,'').split(/(?<!\\)\|/).map(cell=>cell.trim().replaceAll('\\|','|'))
+const indentOf = (line:string) => line.length-line.trimStart().length
+
+/** Tells which lines of the source a block of code, a text or a row of a table is made of. Other blocks have one line for each text. */
+type Seen = (kind:'code'|'text'|'row',lines:number[])=>void
+
+/** `at` has the line in the whole source of each line here. */
+export function parseMarkdown(source:string|string[],depth=0,at?:number[],seen?:Seen):Block[] {
+  const lines = typeof source==='string' ? source.replace(/\r\n?/g,'\n').replaceAll('\t','    ').split('\n') : source
+  const lineOf = (i:number) => at?.[i]??i
+  const saw = (kind:'code'|'text'|'row',from:number,to:number) => seen?.(kind,Array.from({length:to-from},(_,k)=>lineOf(from+k)))
+  if (depth>MAX_DEPTH) { saw('text',0,lines.length); return [{kind:'text',text:lines.join('\n')}] }
+  const blocks:Block[] = []
+  let i = 0
+  while (i<lines.length) {
+    const line = lines[i]!
+    if (!line.trim()) { i++; continue }
+    const fence = FENCE.exec(line)?.[1]
+    if (fence) {
+      const code:string[] = [], from = i
+      const end = new RegExp('^ {0,3}'+fence[0]+'{'+fence.length+',} *$')
+      const indent = indentOf(line)
+      // Without an end, the rest is code. An answer can be cut off.
+      for (i++; i<lines.length&&!end.test(lines[i]!); i++) code.push(lines[i]!.slice(Math.min(indent,indentOf(lines[i]!))))
+      i++
+      saw('code',from,Math.min(i,lines.length))
+      blocks.push({kind:'code',text:code.join('\n')})
+      continue
+    }
+    const heading = HEADING.exec(line)
+    if (heading) { blocks.push({kind:'heading',level:heading[1]!.length,text:heading[2]!}); i++; continue }
+    if (RULE.test(line)) { blocks.push({kind:'rule'}); i++; continue }
+    if (QUOTE.test(line)) {
+      const quoted:string[] = [], from:number[] = []
+      for (; i<lines.length&&QUOTE.test(lines[i]!); i++) { quoted.push(lines[i]!.replace(QUOTE,'')); from.push(lineOf(i)) }
+      blocks.push({kind:'quote',blocks:parseMarkdown(quoted,depth+1,from,seen)})
+      continue
+    }
+    if (line.includes('|')&&i+1<lines.length&&TABLE_RULE.test(lines[i+1]!)&&cells(line).length===cells(lines[i+1]!).length) {
+      const head = cells(line)
+      const rows:string[][] = []
+      saw('row',i,i+1)
+      for (i+=2; i<lines.length&&lines[i]!.includes('|'); i++) saw('row',i,i+1),rows.push(head.map((_,column)=>cells(lines[i]!)[column]??''))
+      blocks.push({kind:'table',head,rows})
+      continue
+    }
+    const first = ITEM.exec(line)
+    if (first) {
+      const base = first[1]!.length
+      const ordered = /\d/.test(first[2]!)
+      const items:Item[] = []
+      while (i<lines.length) {
+        const item = ITEM.exec(lines[i]!)
+        if (!item||RULE.test(lines[i]!)||item[1]!.length>base+1||item[1]!.length<base||/\d/.test(item[2]!)!==ordered) break
+        const content = item[1]!.length+item[2]!.length+1
+        const task = /^\[([ xX])\] +(.*)$/.exec(item[3]??'')
+        const inner = [task?task[2]!:item[3]??''], from = [lineOf(i)]
+        const add = (text:string) => { inner.push(text); from.push(lineOf(i)) }
+        for (i++; i<lines.length; i++) {
+          const next = lines[i]!
+          if (!next.trim()) {
+            // An empty line ends the item unless what follows belongs to it.
+            const after = lines.slice(i).find(rest=>rest.trim())
+            if (after===undefined||indentOf(after)<=base) break
+            add('')
+          } else if (indentOf(next)>base+1) add(next.slice(Math.min(content,indentOf(next))))
+          else if (ITEM.test(next)||startsBlock(next)) break
+          else add(next.trimStart())
+        }
+        items.push({...(task&&{done:task[1]!==' '}),line:from[0]!,blocks:parseMarkdown(inner,depth+1,from,seen)})
+        // One empty line may stand between two items.
+        if (i+1<lines.length&&!lines[i]!.trim()&&ITEM.test(lines[i+1]!)) i++
+      }
+      blocks.push({kind:'list',ordered,start:ordered?parseInt(first[2]!):1,items})
+      continue
+    }
+    const text = [line], from = i
+    for (i++; i<lines.length&&lines[i]!.trim()&&!startsBlock(lines[i]!)&&!ITEM.test(lines[i]!); i++) text.push(lines[i]!)
+    saw('text',from,i)
+    blocks.push({kind:'text',text:text.join('\n')})
+  }
+  return blocks
+}
+
+const startsBlock = (line:string) => FENCE.test(line)||HEADING.test(line)||RULE.test(line)||QUOTE.test(line)
+
+// Every part is bounded by characters that it cannot hold itself, so that no text takes long.
+export const INLINE = /(`+)(?!`)([^]*?[^`])\1(?!`)|!?\[([^\]\n]*)\]\(([^()\s]*(?:\([^()\s]*\)[^()\s]*)*)(?: +"[^"\n]*")?\)|\*\*(?=\S)([^*\n]+(?:\*[^*\n]+\*[^*\n]*)*)\*\*|~~(?=\S)([^~\n]+)~~|(?<![*\p{L}\p{N}])\*(?=\S)([^*\n]+)\*(?!\*)|(?<![_\p{L}\p{N}])_(?=\S)([^_\n]+)_(?![_\p{L}\p{N}])|(https?:\/\/[^\s<>()"'`]+[^\s<>()"'`.,:;!?\]])|\\([!-/:-@[-`{-~])/u
+
+/** Where code within a line begins and ends, with its marks. */
+function codeIn(text:string,offset=0,depth=0):[number,number][] {
+  const found:[number,number][] = []
+  for (let at = 0; at<text.length&&depth<=MAX_DEPTH;) {
+    const match = INLINE.exec(text.slice(at))
+    if (!match) break
+    const [all,,code,label,,bold,gone,star,underline] = match, start = at+match.index, inner = label||bold||gone||star||underline
+    if (code!==undefined) found.push([offset+start,offset+start+all.length])
+    else if (inner) found.push(...codeIn(inner,offset+start+all.indexOf(inner),depth+1))
+    at = start+all.length
+  }
+  return found
+}
+
+/** The same Markdown with `change` made to everything but its code. */
+export function changeProse(source:string,change:(text:string)=>string):string {
+  const parts = source.split(/(\r\n|\r|\n)/), starts:number[] = []
+  for (let i = 0, at = 0; i<parts.length; at += parts[i]!.length, i++) if (i%2===0) starts.push(at)
+  const whole = (line:number) => parts[line*2]??'', kept:[number,number][] = [], read = new Set<number>()
+  parseMarkdown(source,0,undefined,(kind,lines)=>{
+    const from = starts[lines[0]!]!, last = lines.at(-1)!, to = starts[last]!+whole(last).length
+    lines.forEach(line=>read.add(line))
+    if (kind==='code') kept.push([from,to])
+    else if (kind==='text') kept.push(...codeIn(source.slice(from,to),from))
+    else {
+      let at = from
+      for (const cell of source.slice(from,to).split(/(?<!\\)\|/)) { kept.push(...codeIn(cell,at)); at += cell.length+1 }
+    }
+  })
+  starts.forEach((start,line)=>{ if (!read.has(line)) kept.push(...codeIn(whole(line),start)) })
+  let changed = '', at = 0
+  for (const [from,to] of kept.sort(([a],[b])=>a-b)) { changed += change(source.slice(at,from))+source.slice(from,to); at = to }
+  return changed+change(source.slice(at))
+}
