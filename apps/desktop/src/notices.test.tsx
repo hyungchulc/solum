@@ -144,37 +144,56 @@ it('localizes only verified canonical scheduler notice labels, keeping custom na
   expect(screen.getAllByText('Nightly Memory Maintenance failed')).toHaveLength(2)
 })
 
-it('pauses the notice check while offline and checks again when the connection is back',async()=>{
-  let online=true
+it('keeps checking local notices while offline, and shows one that comes up then',async()=>{
+  let online=false
   Object.defineProperty(window.navigator,'onLine',{configurable:true,get:()=>online})
   const get=vi.spyOn(api,'notices').mockResolvedValue({notices:[failed('a')],unchecked:[]})
-  const {rerender}=render(<NoticeCenter fresh={1} popups memory="memory-forest" go={go}/>); await settle()
-  expect(get).toHaveBeenCalledTimes(1)
-  await act(async()=>{ online=false; window.dispatchEvent(new Event('offline')) })
-  await act(async()=>{ await vi.advanceTimersByTimeAsync(180_000) })
-  rerender(<NoticeCenter fresh={2} popups memory="memory-forest" go={go}/>); await settle()
+  render(<NoticeCenter fresh={1} popups memory="memory-forest" go={go}/>); await settle()
+  // solumd works out the notices on this computer, so the first look is made also while offline.
   expect(get).toHaveBeenCalledTimes(1)
   fireEvent.click(button('Notices, 1 new'))
-  expect(within(screen.getByRole('region',{name:'Notices'})).getByText('Solum checks for notices again when you are back online.')).toBeTruthy()
+  const panel=within(screen.getByRole('region',{name:'Notices'}))
+  expect(panel.getByText('Nightly failed')).toBeTruthy()
+  expect(panel.queryByText(/back online/)).toBeNull()
+  // A job that fails while the computer is offline is still noticed on the next minute.
   get.mockResolvedValue({notices:[failed('a'),proposal],unchecked:[]})
-  await act(async()=>{ online=true; window.dispatchEvent(new Event('online')); await Promise.resolve() })
+  await act(async()=>{ await vi.advanceTimersByTimeAsync(60_000) })
   expect(get).toHaveBeenCalledTimes(2)
   expect(button('Notices, 2 new')).toBeTruthy()
-  // The minute check runs again too.
-  await act(async()=>{ await vi.advanceTimersByTimeAsync(60_000) })
+  // Going offline in the middle does not stop the check either.
+  await act(async()=>{ window.dispatchEvent(new Event('offline')); await vi.advanceTimersByTimeAsync(60_000) })
   expect(get).toHaveBeenCalledTimes(3)
 })
 
-it('waits for a connection instead of reporting a failed check when the app opens offline',async()=>{
-  let online=false
+it('waits longer between tries while solumd cannot be reached, and tries at once when the connection is back',async()=>{
+  let online=true
   Object.defineProperty(window.navigator,'onLine',{configurable:true,get:()=>online})
-  const get=vi.spyOn(api,'notices').mockResolvedValue({notices:[],unchecked:[]})
+  const get=vi.spyOn(api,'notices').mockResolvedValueOnce({notices:[failed('a')],unchecked:[]}).mockRejectedValue(new Error('Away'))
   render(<NoticeCenter fresh={1} popups memory="memory-forest" go={go}/>); await settle()
-  expect(get).not.toHaveBeenCalled()
-  fireEvent.click(button('Notices'))
-  const panel=within(screen.getByRole('region',{name:'Notices'}))
-  expect(panel.getByText('Solum checks for notices again when you are back online.')).toBeTruthy()
-  expect(panel.queryByText(/could not look for notices/)).toBeNull()
-  await act(async()=>{ online=true; window.dispatchEvent(new Event('online')); await Promise.resolve() })
   expect(get).toHaveBeenCalledTimes(1)
+  // First minute: the look fails, and the last list stays with a stale note.
+  await act(async()=>{ await vi.advanceTimersByTimeAsync(60_000) })
+  expect(get).toHaveBeenCalledTimes(2)
+  fireEvent.click(button('Notices, 1 new'))
+  const panel=()=>within(screen.getByRole('region',{name:'Notices'}))
+  expect(panel().getByText(/could not look again just now/)).toBeTruthy()
+  expect(panel().getByText('Nightly failed')).toBeTruthy()
+  // Next try a minute later, then the wait doubles: 2 minutes, then 4.
+  await act(async()=>{ await vi.advanceTimersByTimeAsync(60_000) })
+  expect(get).toHaveBeenCalledTimes(3)
+  await act(async()=>{ await vi.advanceTimersByTimeAsync(60_000) })
+  expect(get).toHaveBeenCalledTimes(3)
+  await act(async()=>{ await vi.advanceTimersByTimeAsync(60_000) })
+  expect(get).toHaveBeenCalledTimes(4)
+  await act(async()=>{ await vi.advanceTimersByTimeAsync(60_000) })
+  expect(get).toHaveBeenCalledTimes(4)
+  // Back online: try again at once instead of waiting out the four minutes.
+  get.mockResolvedValue({notices:[failed('a'),proposal],unchecked:[]})
+  await act(async()=>{ online=false; window.dispatchEvent(new Event('offline')) })
+  await act(async()=>{ online=true; window.dispatchEvent(new Event('online')); await Promise.resolve() })
+  expect(get).toHaveBeenCalledTimes(5)
+  expect(button('Notices, 2 new')).toBeTruthy()
+  // And the usual minute check runs again.
+  await act(async()=>{ await vi.advanceTimersByTimeAsync(60_000) })
+  expect(get).toHaveBeenCalledTimes(6)
 })
