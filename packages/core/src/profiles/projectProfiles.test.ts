@@ -101,13 +101,16 @@ describe("project profiles", () => {
     expect(resolved.sources.memoryScope).toBe(mid.id);
     expect(resolved.sources.enabledSkills).toBe(mid.id);
 
-    // A cycle is refused when resolving, and a profile cannot be its own parent when updated.
-    store.updateProfile(mid.id, { extends: leaf.id });
-    expect(() => store.resolve(leaf.id)).toThrow(/cannot inherit from itself/);
-    store.updateProfile(mid.id, { extends: DEFAULT_PROFILE_ID });
+    // A cycle is refused when updating, before anything is written, and the old parent stays.
+    expect(() => store.updateProfile(mid.id, { extends: leaf.id })).toThrow(/cannot inherit from itself/);
+    expect(store.get(mid.id)!.extends).toBe(DEFAULT_PROFILE_ID);
     expect(store.resolve(leaf.id).chain).toEqual([leaf.id, mid.id, "default"]);
     expect(() => store.createProfile({ name: "Orphan", extends: "gone" })).toThrow(/no profile gone/);
+    // Deleting a parent is refused and its bindings stay (one transaction).
+    store.bindFolder("/Users/amy/mid", mid.id);
     expect(() => store.deleteProfile(mid.id)).toThrow(/inherited by Leaf/);
+    expect(store.bindings().some((binding) => binding.profileId === mid.id)).toBe(true);
+    expect(store.get(mid.id)).toBeDefined();
   });
 
   it("binds folders to profiles and picks the longest matching folder, never a sibling prefix", () => {
@@ -140,7 +143,7 @@ describe("project profiles", () => {
     expect(store.bindings().some((binding) => binding.profileId === client.id)).toBe(false);
   });
 
-  it("exports the effective profile and imports it as an independent profile", () => {
+  it("exports the effective profile and imports it as an independent portable snapshot", () => {
     store.updateProfile(DEFAULT_PROFILE_ID, { overrides: { privacy: { keepSentText: false }, models: { routingMode: "auto" } } });
     const work = store.createProfile({
       name: "Work",
@@ -153,19 +156,39 @@ describe("project profiles", () => {
     expect(Object.keys(parsed)).toEqual(["format", "version", "name", "overrides"]);
 
     store.deleteProfile(work.id);
+    // The destination default now holds broader settings that the exported snapshot never had.
+    store.updateProfile(DEFAULT_PROFILE_ID, { overrides: { privacy: { keepSentText: false, flagSuspiciousDirectives: false }, models: { routingMode: "auto", defaultProvider: "claude" } } });
     const imported = store.importProfile(file);
     expect(imported.id).not.toBe(work.id);
     expect(imported.name).toBe("Work");
-    expect(imported.extends).toBe(DEFAULT_PROFILE_ID);
+    expect(imported.extends).toBeUndefined();
+    // Portable snapshot: exactly the exported effective values, with nothing picked up from the destination default.
+    expect(store.resolve(imported.id).chain).toEqual([imported.id]);
     expect(store.resolve(imported.id).values).toEqual(effective);
+    expect(store.resolve(imported.id).values.models!.defaultProvider).toBeUndefined();
+    expect(store.resolve(imported.id).values.privacy!.flagSuspiciousDirectives).toBeUndefined();
+    // With inheritDefault the imported profile is a child of this workspace's default instead.
+    const inherited = store.importProfile(file, { name: "Work (inherited)", inheritDefault: true });
+    expect(inherited.extends).toBe(DEFAULT_PROFILE_ID);
+    expect(store.resolve(inherited.id).values.models!.defaultProvider).toBe("claude");
+    expect(store.resolve(inherited.id).values.privacy!.flagSuspiciousDirectives).toBe(false);
     // Importing again under another name keeps both.
     expect(store.importProfile(file, { name: "Work (shared)" }).name).toBe("Work (shared)");
-    expect(store.list().filter((profile) => profile.name.startsWith("Work"))).toHaveLength(2);
+    expect(store.list().filter((profile) => profile.name.startsWith("Work"))).toHaveLength(3);
 
     expect(() => store.exportProfile("missing")).toThrow(/no profile missing/);
     expect(() => store.importProfile("not json")).toThrow(/not valid JSON/);
-    expect(() => store.importProfile(JSON.stringify({ format: "other", version: 1, name: "X" }))).toThrow(/not a Solum project profile/);
-    expect(() => store.importProfile(JSON.stringify({ format: "solum-project-profile", version: 1 }))).toThrow(/name/);
+    expect(() => store.importProfile(JSON.stringify({ format: "other", version: 1, name: "X", overrides: {} }))).toThrow(/not a Solum project profile/);
+    expect(() => store.importProfile(JSON.stringify({ format: "solum-project-profile", version: 1, overrides: {} }))).toThrow(/name/);
+    expect(() => store.importProfile(JSON.stringify({ format: "solum-project-profile", version: 1, name: "X" }))).toThrow(/overrides object/);
+    expect(() => store.importProfile(JSON.stringify({ format: "solum-project-profile", version: 1, name: "X", overrides: {}, extra: 1 })))
+      .toThrow(/Unknown profile file field: extra/);
+    expect(() => store.importProfile(JSON.stringify({ format: "solum-project-profile", version: 2, name: "X", overrides: {} })))
+      .toThrow(/not a Solum project profile/);
+    expect(() => store.importProfile(JSON.stringify({ format: "solum-project-profile", version: 1, name: "X", overrides: { models: { defaultProvider: "claude" }, unexpected: true } })))
+      .toThrow(/Unknown profile setting: unexpected/);
+    expect(() => store.importProfile(JSON.stringify({ format: "solum-project-profile", version: 1, name: "X", overrides: {} }).padEnd(1_000_001, " ")))
+      .toThrow(/larger than 1 MB/);
   });
 
   it("turns models, memory and privacy into a settings patch and leaves the other fields in the resolved values", () => {
@@ -216,7 +239,11 @@ describe("project profiles", () => {
     expect(() => validateProfileOverrides({ memory: { activeSystem: "notes" } })).toThrow(/activeSystem/);
     expect(() => validateProfileOverrides({ memoryScope: { kind: "cloud" } })).toThrow(/memoryScope.kind/);
     expect(() => validateProfileOverrides({ memoryScope: { kind: "folder" } })).toThrow(/memory folder/);
-    expect(() => validateProfileOverrides({ harness: { "bad\nscope": "x" } })).toThrow(/one line/);
+    expect(() => validateProfileOverrides({ harness: { "bad scope!": "x" } })).toThrow(/safe scope name/);
+    expect(() => validateProfileOverrides({ harness: { "bad\nscope": "x" } })).toThrow(/control characters/);
+    expect(() => validateProfileOverrides(JSON.parse('{"harness":{"__proto__":"x"}}'))).toThrow(/safe scope name/);
+    expect(() => validateProfileOverrides({ harness: { constructor: "x" } })).toThrow(/safe scope name/);
+    expect(() => validateProfileOverrides({ harness: { prototype: "x" } })).toThrow(/safe scope name/);
     expect(() => validateProfileOverrides({ harness: { global: "x".repeat(20_001) } })).toThrow(/at most 20000/);
     expect(() => validateProfileOverrides({ privacy: { gateStrictness: "loose" } })).toThrow(/gateStrictness/);
     expect(() => validateProfileOverrides({ privacy: { keepSentText: "yes" } })).toThrow(/true or false/);
@@ -226,5 +253,18 @@ describe("project profiles", () => {
     // Valid overrides come back cleaned: duplicates in lists collapse and blank task routes are kept as "".
     expect(validateProfileOverrides({ enabledSkills: ["a", "a", " b "], models: { taskOverrides: { chat: "" } } }))
       .toEqual({ enabledSkills: ["a", "b"], models: { taskOverrides: { chat: "" } } });
+  });
+
+  it("refuses ambiguous folder paths for bindings and memory scope instead of guessing", () => {
+    const work = store.createProfile({ name: "Work" });
+    for (const bad of ["work", "work/notes", "./work", "/Users/amy/../private", "/Users/amy/./work", "/Users//amy", "/Users/amy/*", "\\\\server\\share\\work", "/Users/amy\u0000x"]) {
+      expect(() => store.bindFolder(bad, work.id)).toThrow(TypeError);
+      expect(() => store.profileForFolder(bad)).toThrow(TypeError);
+    }
+    expect(() => validateProfileOverrides({ memoryScope: { kind: "folder", folder: "../notes" } })).toThrow(TypeError);
+    expect(validateProfileOverrides({ memoryScope: { kind: "folder", folder: "/notes" } }))
+      .toEqual({ memoryScope: { kind: "folder", folder: "/notes" } });
+    expect(store.bindings()).toEqual([]);
+    expect(store.profileForFolder("/Users/amy/work/x")).toBe(DEFAULT_PROFILE_ID);
   });
 });

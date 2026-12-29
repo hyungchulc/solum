@@ -23,6 +23,11 @@ const ROUTING_MODES: readonly ModelRoutingMode[] = ["auto", "manual"];
 const EFFORTS: readonly ReasoningEffort[] = ["auto", "low", "medium", "high"];
 const RETRIEVAL_MODES = ["hybrid", "keyword", "vector", "hierarchy"] as const;
 const GATE_STRICTNESS: readonly GateStrictness[] = ["strict", "standard"];
+/** A harness scope is one safe word-like key: no leading punctuation, no whitespace, no prototype names. */
+const HARNESS_SCOPE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$/;
+const RESERVED_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const MAX_IMPORT_CHARS = 1_000_000;
+const EXPORT_KEYS = ["format", "version", "name", "overrides"] as const;
 
 export type MemoryScope =
   | { kind: "workspace" }
@@ -111,6 +116,7 @@ type Row = Record<string, unknown>;
 
 function cleanText(value: unknown, field: string, max = MAX_TEXT): string {
   if (typeof value !== "string") throw new TypeError(`${field} must be text.`);
+  if (/[\x00-\x1f\x7f]/.test(value)) throw new TypeError(`${field} must not contain control characters.`);
   const trimmed = value.trim();
   if (!trimmed) throw new TypeError(`${field} must not be empty.`);
   if (trimmed.length > max) throw new TypeError(`${field} must be at most ${max} characters.`);
@@ -145,13 +151,30 @@ function cleanEnum<T extends string>(value: unknown, allowed: readonly T[], fiel
   return value as T;
 }
 
-/** Paths use forward slashes and no trailing slash; a Windows drive-letter path is compared without case. */
+/**
+ * Canonical absolute folder path: forward slashes, no trailing slash, no empty segment, no `.` or `..` segment and no
+ * wildcard; a Windows drive path is compared without case. A relative path or a UNC path is refused as ambiguous.
+ */
 export function normalizeProfileFolder(value: string): string {
-  let path = value.replace(/\\/g, "/").replace(/\/{2,}/g, "/");
-  if (/^[A-Za-z]:/.test(path)) path = path.toLowerCase();
-  if (path.length > 1 && path.endsWith("/") && !/^[a-z]:\/$/.test(path)) path = path.replace(/\/+$/, "");
+  if (typeof value !== "string") throw new TypeError("The folder must be text.");
+  if (/[\x00-\x1f\x7f]/.test(value)) throw new TypeError("The folder must not contain control characters.");
+  if (value.includes("*") || value.includes("?")) throw new TypeError("The folder must not contain wildcards.");
+  const trimmed = value.trim();
+  if (!trimmed) throw new TypeError("The folder must not be empty.");
+  let path = trimmed.replace(/\\/g, "/");
+  if (path.includes("//")) throw new TypeError("The folder must not contain an empty path segment.");
+  const windows = /^[A-Za-z]:/.test(path);
+  if (windows) {
+    path = path.toLowerCase();
+    if (!/^[a-z]:\//.test(path)) throw new TypeError("The folder must be a drive path such as C:/folder.");
+  } else if (!path.startsWith("/")) {
+    throw new TypeError("The folder must be an absolute path.");
+  }
+  if (path.length > 1 && path.endsWith("/") && !/^[a-z]:\/$/.test(path) && path !== "/") path = path.replace(/\/+$/, "");
   if (/^[a-z]:\/$/.test(path)) path = path.slice(0, 2);
-  if (!path) throw new TypeError("The folder must not be empty.");
+  if (path.split("/").some((segment) => segment === "." || segment === "..")) {
+    throw new TypeError("The folder must not contain . or .. segments.");
+  }
   return path;
 }
 
@@ -241,7 +264,9 @@ export function validateProfileOverrides(input: unknown): ProfileOverrides {
     const harness: Record<string, string> = {};
     for (const [scope, text] of entries) {
       const name = cleanText(scope, "A harness scope", 100);
-      if (/[\r\n]/.test(name)) throw new TypeError("A harness scope must be one line.");
+      if (!HARNESS_SCOPE.test(name) || RESERVED_KEYS.has(name.toLowerCase())) {
+        throw new TypeError(`harness scope "${name}" is not a safe scope name.`);
+      }
       if (typeof text !== "string") throw new TypeError(`harness.${name} must be text.`);
       if (text.length > MAX_RULES_LENGTH) throw new TypeError(`harness.${name} must be at most ${MAX_RULES_LENGTH} characters.`);
       harness[name] = text;
@@ -339,33 +364,59 @@ export class ProjectProfileStore {
       .map(profileFromRow);
   }
 
-  /** Creates a profile that inherits from the default unless `extends` names another profile. */
-  createProfile(input: { name: string; extends?: string; overrides?: unknown }): ProjectProfile {
+  /** Creates a profile that inherits from the default unless `extends` names another profile or is `null`. */
+  createProfile(input: { name: string; extends?: string | null; overrides?: unknown }): ProjectProfile {
     const name = cleanName(input.name);
-    const parent = input.extends === undefined ? DEFAULT_PROFILE_ID : cleanText(input.extends, "extends");
-    this.requireProfile(parent);
+    let parent: string | null;
+    if (input.extends === null) parent = null;
+    else if (input.extends === undefined) parent = DEFAULT_PROFILE_ID;
+    else parent = cleanText(input.extends, "extends");
     const overrides = validateProfileOverrides(input.overrides);
-    const id = randomUUID(), at = this.now().toISOString();
-    this.db.sqlite.prepare("INSERT INTO project_profiles (id, name, extends_id, overrides, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)")
-      .run(id, name, parent, JSON.stringify(overrides), at, at);
-    return this.get(id)!;
+    return this.db.transaction(() => {
+      if (parent !== null) this.requireProfile(parent);
+      const id = randomUUID(), at = this.now().toISOString();
+      this.db.sqlite.prepare("INSERT INTO project_profiles (id, name, extends_id, overrides, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)")
+        .run(id, name, parent, JSON.stringify(overrides), at, at);
+      return this.get(id)!;
+    });
   }
 
-  /** Changes the name, parent or overrides of a profile (not the default's parent). */
-  updateProfile(id: string, changes: { name?: string; extends?: string; overrides?: unknown }): ProjectProfile {
-    const current = this.requireProfile(id);
-    const name = changes.name === undefined ? current.name : cleanName(changes.name);
-    let parent: string | undefined = current.extends;
+  /** Changes the name, parent or overrides of a profile (not the default's parent). A cycle is refused before writing. */
+  updateProfile(id: string, changes: { name?: string; extends?: string | null; overrides?: unknown }): ProjectProfile {
+    const cleanId = cleanText(id, "The profile id");
+    const nextName = changes.name === undefined ? undefined : cleanName(changes.name);
+    const nextOverrides = changes.overrides === undefined ? undefined : validateProfileOverrides(changes.overrides);
+    let nextParent: string | null | undefined;
     if (changes.extends !== undefined) {
-      if (id === DEFAULT_PROFILE_ID) throw new TypeError("The default profile cannot inherit from another profile.");
-      parent = cleanText(changes.extends, "extends");
-      if (parent === id) throw new TypeError("A profile cannot inherit from itself.");
-      this.requireProfile(parent);
+      if (cleanId === DEFAULT_PROFILE_ID) throw new TypeError("The default profile cannot inherit from another profile.");
+      if (changes.extends === null) nextParent = null;
+      else {
+        nextParent = cleanText(changes.extends, "extends");
+        if (nextParent === cleanId) throw new TypeError("A profile cannot inherit from itself.");
+      }
     }
-    const overrides = changes.overrides === undefined ? current.overrides : validateProfileOverrides(changes.overrides);
-    this.db.sqlite.prepare("UPDATE project_profiles SET name = ?, extends_id = ?, overrides = ?, updated_at = ? WHERE id = ?")
-      .run(name, parent ?? null, JSON.stringify(overrides), this.now().toISOString(), id);
-    return this.get(id)!;
+    return this.db.transaction(() => {
+      const current = this.requireProfile(cleanId);
+      if (nextParent !== undefined && nextParent !== null) {
+        // Walk the new parent's chain before writing; any loop or missing profile refuses the whole update.
+        let seen: string | undefined = nextParent;
+        const visited = new Set<string>();
+        while (seen !== undefined) {
+          if (seen === cleanId) throw new TypeError("A profile cannot inherit from itself.");
+          if (visited.has(seen)) throw new TypeError("A profile cannot inherit from itself.");
+          visited.add(seen);
+          const parentProfile = this.get(seen);
+          if (!parentProfile) throw new Error(`There is no profile ${seen}.`);
+          seen = parentProfile.extends;
+        }
+      }
+      const name = nextName ?? current.name;
+      const parent = nextParent === undefined ? current.extends : nextParent;
+      const overrides = nextOverrides ?? current.overrides;
+      this.db.sqlite.prepare("UPDATE project_profiles SET name = ?, extends_id = ?, overrides = ?, updated_at = ? WHERE id = ?")
+        .run(name, parent ?? null, JSON.stringify(overrides), this.now().toISOString(), cleanId);
+      return this.get(cleanId)!;
+    });
   }
 
   renameProfile(id: string, name: string): ProjectProfile {
@@ -377,32 +428,36 @@ export class ProjectProfileStore {
     const source = this.requireProfile(id);
     return this.createProfile({
       name: name ?? `${source.name} copy`,
-      ...(id !== DEFAULT_PROFILE_ID && source.extends !== undefined && { extends: source.extends }),
+      ...(id !== DEFAULT_PROFILE_ID && { extends: source.extends ?? null }),
       overrides: source.overrides,
     });
   }
 
-  /** Deletes a profile. The default profile and any parent of another profile cannot be deleted. */
+  /** Deletes a profile. The default profile and any parent of another profile cannot be deleted. One transaction. */
   deleteProfile(id: string): boolean {
-    if (id === DEFAULT_PROFILE_ID) throw new TypeError("The default profile cannot be deleted.");
-    const profile = this.get(id);
-    if (!profile) return false;
-    const dependent = this.db.sqlite.prepare("SELECT name FROM project_profiles WHERE extends_id = ? LIMIT 1").get(id) as { name: string } | undefined;
-    if (dependent) throw new Error(`Profile ${id} is inherited by ${dependent.name}; change or delete that profile first.`);
-    this.db.sqlite.prepare("DELETE FROM project_profile_folders WHERE profile_id = ?").run(id);
-    this.db.sqlite.prepare("DELETE FROM project_profiles WHERE id = ?").run(id);
-    return true;
+    const cleanId = cleanText(id, "The profile id");
+    if (cleanId === DEFAULT_PROFILE_ID) throw new TypeError("The default profile cannot be deleted.");
+    return this.db.transaction(() => {
+      const profile = this.get(cleanId);
+      if (!profile) return false;
+      const dependent = this.db.sqlite.prepare("SELECT name FROM project_profiles WHERE extends_id = ? LIMIT 1").get(cleanId) as { name: string } | undefined;
+      if (dependent) throw new Error(`Profile ${cleanId} is inherited by ${dependent.name}; change or delete that profile first.`);
+      this.db.sqlite.prepare("DELETE FROM project_profile_folders WHERE profile_id = ?").run(cleanId);
+      this.db.sqlite.prepare("DELETE FROM project_profiles WHERE id = ?").run(cleanId);
+      return true;
+    });
   }
 
   /** The merged view of a profile: its own overrides over its parent chain, and which profile set each value. */
   resolve(id: string): ResolvedProfile {
+    const cleanId = cleanText(id, "The profile id");
     const chain: string[] = [];
     const seen = new Set<string>();
-    let current: string | undefined = id;
+    let current: string | undefined = cleanId;
     while (current !== undefined) {
       if (seen.has(current)) throw new Error("A profile cannot inherit from itself.");
       const profile = this.get(current);
-      if (!profile) throw new Error(current === id ? `There is no profile ${id}.` : `Profile ${chain[chain.length - 1] ?? id} inherits from a missing profile ${current}.`);
+      if (!profile) throw new Error(current === cleanId ? `There is no profile ${cleanId}.` : `Profile ${chain[chain.length - 1] ?? cleanId} inherits from a missing profile ${current}.`);
       seen.add(current);
       chain.push(current);
       current = profile.extends;
@@ -411,18 +466,21 @@ export class ProjectProfileStore {
     for (const profileId of [...chain].reverse()) {
       mergeInto(values, sources, this.get(profileId)!.overrides, profileId);
     }
-    return { profileId: id, chain, values, sources };
+    return { profileId: cleanId, chain, values, sources };
   }
 
   /** Binds a folder to a profile. The longest bound folder covering a path wins. */
   bindFolder(folder: string, profileId: string): FolderBinding {
     const normalized = normalizeProfileFolder(cleanText(folder, "The folder", 1000));
-    this.requireProfile(profileId);
-    this.db.sqlite.prepare(
-      `INSERT INTO project_profile_folders (folder, profile_id, created_at) VALUES (?, ?, ?)
-       ON CONFLICT (folder) DO UPDATE SET profile_id = excluded.profile_id, created_at = excluded.created_at`,
-    ).run(normalized, profileId, this.now().toISOString());
-    return this.bindings().find((binding) => binding.folder === normalized)!;
+    const cleanProfileId = cleanText(profileId, "The profile id");
+    return this.db.transaction(() => {
+      this.requireProfile(cleanProfileId);
+      this.db.sqlite.prepare(
+        `INSERT INTO project_profile_folders (folder, profile_id, created_at) VALUES (?, ?, ?)
+         ON CONFLICT (folder) DO UPDATE SET profile_id = excluded.profile_id, created_at = excluded.created_at`,
+      ).run(normalized, cleanProfileId, this.now().toISOString());
+      return this.bindings().find((binding) => binding.folder === normalized)!;
+    });
   }
 
   unbindFolder(folder: string): boolean {
@@ -452,15 +510,27 @@ export class ProjectProfileStore {
     return JSON.stringify({ format: "solum-project-profile", version: 1, name: profile.name, overrides: resolved.values }, null, 2);
   }
 
-  /** Creates a new independent profile (inheriting from the default) from an exported file. */
-  importProfile(json: string, options: { name?: string } = {}): ProjectProfile {
+  /**
+   * Creates a profile from an exported file. By default it is a **portable snapshot**: an independent profile that
+   * carries the exported effective values and does not inherit this workspace's default profile (so the destination
+   * default's broader model, memory or privacy settings are not picked up silently). Pass `inheritDefault: true` to
+   * make it a child of this workspace's default instead.
+   */
+  importProfile(json: string, options: { name?: string; inheritDefault?: boolean } = {}): ProjectProfile {
+    if (typeof json !== "string") throw new TypeError("The profile file must be text.");
+    if (json.length > MAX_IMPORT_CHARS) throw new TypeError("The profile file is larger than 1 MB.");
     let parsed: unknown;
     try { parsed = JSON.parse(json); } catch { throw new TypeError("The profile file is not valid JSON."); }
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new TypeError("The profile file must be a JSON object.");
     const record = parsed as Record<string, unknown>;
+    onlyKeys(record, EXPORT_KEYS, "profile file field");
     if (record.format !== "solum-project-profile" || record.version !== 1) throw new TypeError("The file is not a Solum project profile.");
+    if (!record.overrides || typeof record.overrides !== "object" || Array.isArray(record.overrides)) {
+      throw new TypeError("The profile file needs an overrides object.");
+    }
+    const overrides = validateProfileOverrides(record.overrides);
     const name = cleanName(options.name ?? record.name);
-    return this.createProfile({ name, overrides: record.overrides });
+    return this.createProfile({ name, ...(options.inheritDefault === true ? {} : { extends: null }), overrides });
   }
 
   private requireProfile(id: string): ProjectProfile {
