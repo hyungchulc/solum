@@ -22,10 +22,22 @@ A grant has a **scope** and a **mode**:
 | `always` | A standing rule until revoked. | A folder prefix (`read_files`, `write_files`), a host or `*.host` (`network`), an exact command (`run_commands`), or the exact outside action and target (`send_messages`, `outside_action`). `*` covers everything except outside actions. |
 | `deny` | A standing refusal. It always wins over an allow. | Same as `always`; `*` refuses the whole capability, including outside actions. |
 
-Targets are normalised before they are compared: paths use forward slashes, have no trailing slash, and a path with a
-Windows drive letter is compared without case; hosts are lower-case without a port. A folder grant covers the folder and everything under
-it, and never a sibling with the same text prefix (`/Users/amy/Documents` does not cover `/Users/amy/DocumentsBackup`).
-A `*.example.com` host grant covers subdomains only, not `example.com` itself.
+Targets are canonical and ambiguous input is refused, never widened:
+
+- **Folders** (`read_files`, `write_files`): an absolute path only — a POSIX path starting with `/` or a Windows drive path
+  such as `C:/work`. Forward slashes, no trailing slash, no empty segment, no `.` or `..` segment, no wildcard; a path with
+  a Windows drive letter is compared without case. A relative path or a UNC path is rejected. A folder grant covers the
+  folder and everything under it, and never a sibling with the same text prefix (`/Users/amy/Documents` does not cover
+  `/Users/amy/DocumentsBackup`).
+- **Hosts** (`network`): a lower-case host name, optionally with a port (`1`–`65535`, checked and dropped), without
+  scheme, path, user name or wildcard; bracketed IPv6 literals are accepted. A scope may be a plain host or `*.host`,
+  which covers subdomains only, not `host` itself.
+- **Commands** (`run_commands`): one exact line; `*` as a scope covers any command.
+- **Outside actions** (`send_messages`, `outside_action`): `<action>:<target>` with a lower-case action name and a
+  non-empty target (for example `email:amy@example.com`). The action and target must match a standing rule exactly;
+  a wildcard standing allow is rejected for them.
+
+All text refuses control characters and is bounded (subject id 200, target 1000, actor 200 characters).
 
 ## How a request is decided
 
@@ -33,13 +45,17 @@ The caller calls `PermissionStore.evaluate(request)` before it acts:
 
 1. A matching `deny` grant → **deny**. The reason starts with `Denied:` so the model can be told, and a `denied` entry
    is written to the permission audit log.
-2. A matching allow grant (`once` first, then `always`) → **allow**. A `once` grant is deleted as it is spent; an
-   `always` grant gets its `lastUsedAt` and `useCount` updated. Either way a `used` entry is written.
+2. A matching allow grant → **allow**, trying `once` before `always` whichever was created first. A `once` grant is
+   spent by a delete that must affect exactly one row; if it cannot be spent the request is `ask`, never an allowance.
+   An `always` grant gets its `lastUsedAt` and `useCount` updated. Either way a `used` entry is written.
 3. Otherwise → **ask**. The caller shows the person the exact capability and target and records the answer with
    `PermissionStore.decide(request, choice, { scope })`:
    - `allow_once` → a `once` grant for the exact target;
    - `always_allow` → a standing allow for `scope` (which must cover the requested target);
    - `deny` → a standing refusal.
+
+Every decision that changes a grant and its audit entry runs in one transaction: if the audit write fails, the grant
+write is rolled back with it. `revoke` and `resetAll` check the actor before anything changes.
 
 Outside actions (`send_messages`, `outside_action` — send, post, delete, pay) always fall through to **ask** unless the
 person already made a standing rule for that exact action and target. A wildcard standing allow is rejected for them.

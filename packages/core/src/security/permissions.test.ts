@@ -71,16 +71,82 @@ describe("permissions center", () => {
 
   it("a network wildcard covers subdomains only, and an exact host covers that host", () => {
     const network = (target: string): PermissionRequest => ({ subject: server, capability: "network", target });
-    store.decide(network("*.example.com"), "always_allow");
+    store.decide(network("api.example.com"), "always_allow", { scope: "*.example.com" });
     expect(store.evaluate(network("API.example.com:443")).decision).toBe("allow");
     expect(store.evaluate(network("a.b.example.com")).decision).toBe("allow");
     expect(store.evaluate(network("example.com")).decision).toBe("ask");
     expect(store.evaluate(network("example.com.evil.test")).decision).toBe("ask");
 
-    store.decide(network("https://docs.solum.app/page"), "always_allow");
+    store.decide(network("docs.solum.app"), "always_allow");
     expect(store.evaluate(network("docs.solum.app")).decision).toBe("allow");
     expect(store.evaluate(network("docs.solum.app:443")).decision).toBe("allow");
     expect(store.evaluate(network("other.solum.app")).decision).toBe("ask");
+    expect(() => store.evaluate(network("https://docs.solum.app/page"))).toThrow(/without a scheme/);
+    expect(() => store.evaluate(network("*.example.com"))).toThrow(/wildcards/);
+    expect(() => store.evaluate(network("docs.solum.app:99999"))).toThrow(/port/);
+  });
+
+  it("refuses ambiguous paths, wildcards and relative scopes instead of widening them", () => {
+    expect(() => store.evaluate(read("Documents/notes"))).toThrow(/absolute path/);
+    expect(() => store.evaluate(read("/Users/amy/Documents/../private/a.md"))).toThrow(/\. or \.\. segments/);
+    expect(() => store.evaluate(read("/Users/amy/./Documents/a.md"))).toThrow(/\. or \.\. segments/);
+    expect(() => store.evaluate(read("/Users/amy//Documents/a.md"))).toThrow(/empty path segment/);
+    expect(() => store.evaluate(read("/Users/amy/*"))).toThrow(/wildcards/);
+    expect(() => store.evaluate(read("\\\\server\\share\\file"))).toThrow(/empty path segment/);
+    expect(() => store.decide(read("/Users/amy/Documents/a.md"), "always_allow", { scope: "/Users/amy/Documents/../Documents" }))
+      .toThrow(/\. or \.\. segments/);
+    expect(() => store.decide(read("/Users/amy/Documents/a.md"), "always_allow", { scope: "Documents" }))
+      .toThrow(/absolute path/);
+    expect(() => store.decide(read("/Users/amy/Documents/a.md"), "always_allow", { scope: "/Users/amy/Documents/" })).not.toThrow();
+    // A target that climbs out of an allowed folder is refused, never matched against its prefix.
+    store.decide(read("/Users/amy/Documents"), "always_allow");
+    expect(() => store.evaluate(read("/Users/amy/Documents/../private/a.md"))).toThrow(/\. or \.\. segments/);
+  });
+
+  it("requires an outside action target to name the action and a non-empty target", () => {
+    expect(() => store.evaluate(outside("email:"))).toThrow(/<action>:<target>/);
+    expect(() => store.evaluate(outside("just-text"))).toThrow(/<action>:<target>/);
+    expect(() => store.evaluate(outside("Email:amy@example.com"))).toThrow(/<action>:<target>/);
+    expect(() => store.evaluate(outside("email:amy@example.com\nsecond line"))).toThrow(/control characters/);
+    expect(store.evaluate(outside("email:amy@example.com")).decision).toBe("ask");
+  });
+
+  it("tries a once grant before a standing allow, even when the standing allow is newer", () => {
+    const request = read("/Users/amy/Documents/a.md");
+    const once = store.decide(request, "allow_once");
+    now.at = new Date("2026-12-29T06:01:00.000Z");
+    const always = store.decide(request, "always_allow");
+    const used = evaluateAt("2026-12-29T06:02:00.000Z", request);
+    expect(used).toMatchObject({ decision: "allow", grantId: once.id, consumedOnce: true });
+    expect(store.get(once.id)).toBeUndefined();
+    expect(store.get(always.id)).toBeDefined();
+    expect(store.evaluate(request)).toMatchObject({ decision: "allow", grantId: always.id });
+  });
+
+  it("does not allow a once grant whose deletion did not take effect, and keeps grants when the audit write fails", () => {
+    const request = read("/Users/amy/Documents/a.md");
+    store.decide(request, "allow_once");
+    // A trigger that silently ignores the delete makes the affected-row check fail.
+    db.sqlite.exec("CREATE TRIGGER ignore_once_delete BEFORE DELETE ON permission_grants WHEN old.mode = 'once' BEGIN SELECT RAISE(IGNORE); END");
+    const result = store.evaluate(request);
+    expect(result.decision).toBe("ask");
+    expect(result.grantId).toBeUndefined();
+    expect(store.list().length).toBe(1);
+    db.sqlite.exec("DROP TRIGGER ignore_once_delete");
+
+    // If the audit table is unavailable, the grant write is rolled back with it.
+    db.sqlite.exec("DROP TABLE permission_audit");
+    expect(() => store.decide(read("/Users/amy/Notes"), "always_allow")).toThrow();
+    expect(store.list().map((grant) => grant.scope)).toEqual(["/Users/amy/Documents/a.md"]);
+  });
+
+  it("checks the actor before revoking or resetting anything", () => {
+    const allowed = store.decide(read("/Users/amy/Documents"), "always_allow");
+    expect(() => store.revoke(allowed.id, "")).toThrow(/actor must not be empty/);
+    expect(() => store.revoke("", "desktop_ui")).toThrow(/grant id must not be empty/);
+    expect(store.get(allowed.id)).toBeDefined();
+    expect(() => store.resetAll("bad\nactor")).toThrow(/control characters/);
+    expect(store.list().length).toBe(1);
   });
 
   it("a standing deny wins over an allow and is recorded, and the model is told it was denied", () => {
