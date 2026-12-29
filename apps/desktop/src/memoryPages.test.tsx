@@ -491,6 +491,20 @@ describe('active memory structure',()=>{
     expect(screen.queryByText('Only wiki page')).toBeNull();expect(screen.queryByText('LLM Wiki')).toBeNull();expect(screen.queryByRole('region',{name:'Forest layer hierarchy'})).toBeNull()
     expect(vi.mocked(api.memoryPages).mock.calls.map(([instance])=>instance)).toEqual(['one','wiki-1','custom-1'])
   })
+  it('does not carry a prior engine save status or late result into another active memory',async()=>{
+    const forest=dataOf('memory-forest')
+    const proposal:Bootstrap['memoryProposals'][number]={id:'p-qa',system:'memory-forest',path:'05-daily/synthetic.md',layer:'daily',content:'QA only',mode:'replace',baseRevision:'r1',authorModel:'fixture',provenance:'user_direct',evidenceRefs:[],status:'pending',createdAt:new Date().toISOString()}
+    forest.memoryProposals=[proposal]
+    const commit=vi.spyOn(api,'commit').mockImplementation(async()=>({} as Awaited<ReturnType<typeof api.commit>>))
+    const view=render(<MemoryView data={forest} refresh={refresh}/>)
+    fireEvent.click(screen.getByRole('button',{name:'Approve & Commit'}));await screen.findByText('Saved 05-daily/synthetic.md.')
+    view.rerender(<MemoryView data={dataOf('llm-wiki')} refresh={refresh}/>);expect(screen.queryByText('Saved 05-daily/synthetic.md.')).toBeNull()
+    view.rerender(<MemoryView data={forest} refresh={refresh}/>);expect(screen.queryByText('Saved 05-daily/synthetic.md.')).toBeNull()
+    let resolve!:()=>void;commit.mockImplementationOnce(()=>new Promise(r=>{resolve=()=>r({} as Awaited<ReturnType<typeof api.commit>>) }))
+    fireEvent.click(screen.getByRole('button',{name:'Approve & Commit'}));view.rerender(<MemoryView data={dataOf('llm-wiki')} refresh={refresh}/>)
+    await act(async()=>resolve());expect(screen.queryByText('Saved 05-daily/synthetic.md.')).toBeNull()
+    view.rerender(<MemoryView data={forest} refresh={refresh}/>);expect(screen.queryByText('Saved 05-daily/synthetic.md.')).toBeNull()
+  })
   it('shows authors only from the real dated-entry receipt and opens that page',async()=>{
     const data=dataOf('memory-forest'),now=new Date().toISOString()
     vi.spyOn(api,'recentMemory').mockResolvedValue({system:'memory-forest',instance:'one',revision:'r1',readAt:now,changed:false,incomplete:false,truncated:false,authors:['fixture-agent'],entries:[{date:today,title:'Reported entry',path:trip,layer:'mtm',excerpt:'Synthetic dated receipt',authors:['fixture-agent']}]})

@@ -10,8 +10,19 @@ import { Disclosure, EmptyState, MetricWidget, StatusPill, memoryNames, stamp, u
 
 type Notice = {key:MessageKey;params:Record<string,string|number>}
 
+type MemoryViewProps = ViewProps & {page?:{path:string;instance?:string};openSearch?:()=>void;openSettings?:()=>void}
+
+/** Scope transient approvals, errors and navigation to the exact connected memory.
+ * A late completion from a previous memory must not appear after an engine switch. */
+export function MemoryView(props:MemoryViewProps) {
+  const {data}=props
+  const current=data.memoryStatuses.find(s=>s.kind===data.activeMemorySystem)
+  const scope=JSON.stringify([data.workspaceKey,data.workspaceDir,data.activeMemorySystem,current?.instance])
+  return <ActiveMemoryView key={scope} {...props}/>
+}
+
 /** `page` is one that the command palette asked for. */
-export function MemoryView({data,refresh,page,openSearch,openSettings}:ViewProps & {page?:{path:string;instance?:string};openSearch?:()=>void;openSettings?:()=>void}) {
+function ActiveMemoryView({data,refresh,page,openSearch,openSettings}:MemoryViewProps) {
   const api = useApi()
   const {t,locale} = useI18n()
   const {activeMemorySystem:active,memoryStatuses,memoryProposals} = data
