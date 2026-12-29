@@ -22,6 +22,7 @@ import { MemoryHub } from "../memory/memoryHub.js";
 import { ForestReadGrants } from "../memory/forestGrants.js";
 import { ConnectorStore } from "../connectors/connectorStore.js";
 import { ConnectionGrants } from "../connectors/connectionGrants.js";
+import { CliPermissionStore } from "../models/cliPermissionStore.js";
 import { VectorIndex } from "../memory/vectors.js";
 import { Harness } from "../models/harness.js";
 import { ProjectProfileStore } from "../profiles/projectProfiles.js";
@@ -77,6 +78,7 @@ async function everything() {
   void new ForestReadGrants(db);
   void new ConnectorStore(db);
   void new ConnectionGrants(db);
+  void new CliPermissionStore(db);
   await new SchedulerEngine(db).init();
   new Notices(db, hub); new VectorIndex(db, async () => []); new NativeCaptureWriter(db, () => true); new CapturePictures(db);
   new AgentInbox(db); new Devices(db); new AppPlugins(db); new AnswerFeedbackStore(db); new LimitLog(db); new FolderSync(db); new TaskAdmissions(db); new Calendars(db, () => DEFAULT_EXCLUSION_RULES); Team.setUp(db, hub);

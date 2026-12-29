@@ -22,4 +22,5 @@ export * from "./modelUpdates.js";
 export * from "./modelUpdateCatalog.js";
 export * from "./cliPermissions.js";
 export * from "./cliCapabilityProbe.js";
+export * from "./cliPermissionStore.js";
 

@@ -56,6 +56,8 @@ export const NOT_SYNCED: ReadonlySet<string> = new Set([
   "extensions", "extension_places", "skill_files", "inbox_agents", "inbox_tasks", "inbox_claims", "inbox_notes", "task_admissions",
   // Per-agent Memory Forest read grants and their one-time prompts: a yes counts only on the device where it was given (#524).
   "forest_read_grants", "forest_read_prompts",
+  // CLI permission presets, Bypass consents and the Bypass audit log: a choice and a yes count only on the device where they were given (#525).
+  "cli_permission_presets", "cli_bypass_consents", "cli_bypass_audit",
   // Connector states: a sign-in and a granted scope count only on the device where the user gave them (#521).
   "connector_accounts", "connector_services",
   // Connection broker grants: a yes to an agent counts only where and while it was given (#521).

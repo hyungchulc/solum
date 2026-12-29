@@ -218,6 +218,9 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "picture_compaction", "picture_compaction_pending",
   // Per-agent Memory Forest read grants and their one-time prompts. A yes counts only where it was given, so a restore shows none (#524).
   "forest_read_grants", "forest_read_prompts",
+  // CLI permission presets, Bypass consents and the Bypass audit log. A choice and a yes count only in this workspace, a restore drops the
+  // presets and consents, and the log names folders of this computer (#525).
+  "cli_permission_presets", "cli_bypass_consents", "cli_bypass_audit",
   // Connector states and granted scopes. Tokens are not in a backup either, and a restore starts the connector over (#521).
   "connector_accounts", "connector_services",
   // Brokered connection grants. A yes to an agent counts only on the device where it was given (#521).

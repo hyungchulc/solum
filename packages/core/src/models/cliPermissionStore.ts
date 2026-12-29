@@ -1,0 +1,380 @@
+import type { DatabaseSync } from "node:sqlite";
+import type { OneDb } from "../db/oneDb.js";
+import { withoutSecrets } from "../security/permissions.js";
+import {
+  acceptBypassTerms, buildCliBypassAuditRecord, bypassCapabilityFingerprint, checkBypassConsent,
+  CLI_BYPASS_AUDIT_OUTCOMES, CLI_BYPASS_TERMS_VERSION, cliPermissionMapping, CLI_PERMISSION_CLIS, CLI_PERMISSION_PRESETS, DEFAULT_CLI_PERMISSION_PRESET,
+  isCliPermissionCli, normalizeCliPermissionPreset, resolveCliPermission,
+  type BypassConsentStatus, type CliBypassAuditInput, type CliBypassAuditOutcome, type CliBypassAuditRecord, type CliBypassConsent,
+  type CliBypassConsentCheck, type CliPermissionCapabilities, type CliPermissionCli, type CliPermissionPath, type CliPermissionPreset,
+  type CliPermissionResolution,
+} from "./cliPermissions.js";
+
+/**
+ * CLI permission presets, Bypass consent and the Bypass audit log in One DB (#525, Slice 3 — storage only).
+ *
+ * - `cli_permission_presets` holds the preset the user chose for one CLI: Manual, Auto or Bypass. A CLI without a row
+ *   is Manual (fail-closed).
+ * - `cli_bypass_consents` holds the user's explicit warning-dialog consent for Bypass: one CLI, one CLI version, one
+ *   terms version and one exact Bypass plan (the capability fingerprint of Slice 1). Bypass runs only while that row
+ *   matches the installed CLI as it is now. A changed CLI version, a changed Bypass plan or older terms marks the
+ *   consent invalidated here, and an invalidated consent never counts again — even if the CLI goes back to the old
+ *   version. The user is asked again.
+ * - `cli_bypass_audit` is the structured log of every Bypass invocation: only the whitelisted fields of
+ *   `buildCliBypassAuditRecord` are stored (CLI, version, args, cwd, path, times, outcome, exit code). No prompt,
+ *   message, note or token is ever kept, and anything that looks like a key in `cwd` or an argument is masked.
+ *
+ * Nothing here starts a CLI, changes `providers.ts`, the Settings UI or any text. A yes, a preset and the log belong
+ * to this device: the three tables are never synced and stay out of an export, and a restore drops every consent and
+ * puts every CLI back to Manual (`clearRestoredCliPermissions`).
+ */
+
+const PRESET_SQL = CLI_PERMISSION_PRESETS.map((preset) => `'${preset}'`).join(", ");
+const OUTCOME_SQL = CLI_BYPASS_AUDIT_OUTCOMES.map((outcome) => `'${outcome}'`).join(", ");
+const INVALIDATION_SQL = "'version_changed', 'capability_changed', 'terms_changed'";
+
+const TABLE = `
+CREATE TABLE IF NOT EXISTS cli_permission_presets (
+  cli TEXT PRIMARY KEY,
+  preset TEXT NOT NULL CHECK (preset IN (${PRESET_SQL})),
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS cli_bypass_consents (
+  cli TEXT PRIMARY KEY,
+  cli_version TEXT NOT NULL,
+  terms_version INTEGER NOT NULL,
+  capability_fingerprint TEXT NOT NULL,
+  accepted_at TEXT NOT NULL,
+  revoked_at TEXT,
+  invalidated_at TEXT,
+  invalidated_reason TEXT CHECK (invalidated_reason IN (${INVALIDATION_SQL})),
+  CHECK ((invalidated_at IS NULL) = (invalidated_reason IS NULL))
+);
+CREATE TABLE IF NOT EXISTS cli_bypass_audit (
+  id INTEGER PRIMARY KEY,
+  terms_version INTEGER NOT NULL,
+  cli TEXT NOT NULL,
+  cli_version TEXT NOT NULL,
+  args TEXT NOT NULL,
+  cwd TEXT NOT NULL,
+  path TEXT NOT NULL CHECK (path = 'chat'),
+  started_at TEXT NOT NULL,
+  ended_at TEXT,
+  duration_ms INTEGER,
+  outcome TEXT NOT NULL CHECK (outcome IN (${OUTCOME_SQL})),
+  exit_code INTEGER,
+  recorded_at TEXT NOT NULL
+);`;
+
+/** Why the store expired a stored consent by itself. Never chosen by the user: the user revokes. */
+export type BypassInvalidationReason = Extract<BypassConsentStatus, "version_changed" | "capability_changed" | "terms_changed">;
+
+/** The stored Bypass consent of one CLI, in whatever state it is. */
+export interface BypassConsentRecord extends CliBypassConsent {
+  /** Set when the user revoked Bypass or chose another preset. A revoked consent never counts. */
+  revokedAt?: string;
+  /** Set when the store found the installed CLI version, the Bypass plan or the terms different from the consent. */
+  invalidatedAt?: string;
+  invalidatedReason?: BypassInvalidationReason;
+}
+
+export interface AcceptBypassInput {
+  cli: string;
+  /** The CLI version the warning dialog named. */
+  cliVersion: string;
+  /** `bypassCapabilityFingerprint(cli, cliVersion, mapping.args)` for the plan the dialog showed. */
+  capabilityFingerprint: string;
+  /** The terms version the warning dialog showed. Must equal `CLI_BYPASS_TERMS_VERSION`. */
+  termsVersion: number;
+  /** True only for the user's explicit affirmative in the warning dialog. */
+  affirmative: boolean;
+  now?: Date;
+}
+
+/** One CLI's stored choice, for the Settings screen. `updatedAt` is null while nothing was chosen (Manual). */
+export interface CliPermissionPresetEntry {
+  cli: CliPermissionCli;
+  preset: CliPermissionPreset;
+  updatedAt: string | null;
+}
+
+export interface CliPermissionResolveInput {
+  /** CLI id: claude | codex | grok | agy | opencode. */
+  cli: string;
+  /** Where the invocation comes from. Only "chat" can carry Auto or Bypass; anything else runs Manual. */
+  path?: CliPermissionPath | string | null;
+  /** What the installed CLI was verified to accept (`parseCliCapabilities`). */
+  capabilities?: CliPermissionCapabilities | null;
+  now?: Date;
+}
+
+/** A row of the local Bypass audit log, with its row number and when the row was written. */
+export interface CliBypassAuditEntry extends CliBypassAuditRecord {
+  id: number;
+  recordedAt: string;
+}
+
+export const CLI_BYPASS_AUDIT_LIMITS = { default: 50, max: 500 } as const;
+
+type Row = Record<string, unknown>;
+
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/g;
+
+function cleanCli(value: unknown): CliPermissionCli {
+  if (!isCliPermissionCli(value)) throw new TypeError(`The CLI must be one of: ${CLI_PERMISSION_CLIS.join(", ")}.`);
+  return value;
+}
+
+function cleanPreset(value: unknown): CliPermissionPreset {
+  if (typeof value !== "string" || !(CLI_PERMISSION_PRESETS as readonly string[]).includes(value)) {
+    throw new TypeError(`The preset must be one of: ${CLI_PERMISSION_PRESETS.join(", ")}.`);
+  }
+  return value as CliPermissionPreset;
+}
+
+function isoOf(at: unknown): string {
+  const ms = at instanceof Date ? at.getTime() : NaN;
+  if (!Number.isFinite(ms)) throw new RangeError("The time must be a valid date.");
+  return new Date(ms).toISOString();
+}
+
+/** The version as the capability check reads it: text, without control characters, clipped to 80. */
+function probeVersion(value: unknown): string {
+  return typeof value === "string" ? value.replace(CONTROL_CHARS, " ").trim().slice(0, 80) : "";
+}
+
+function consentFromRow(row: Row): BypassConsentRecord {
+  return {
+    cli: row.cli as string,
+    cliVersion: row.cli_version as string,
+    termsVersion: Number(row.terms_version),
+    capabilityFingerprint: row.capability_fingerprint as string,
+    acceptedAt: row.accepted_at as string,
+    ...(row.revoked_at !== null && row.revoked_at !== undefined && { revokedAt: row.revoked_at as string }),
+    ...(row.invalidated_at !== null && row.invalidated_at !== undefined && {
+      invalidatedAt: row.invalidated_at as string,
+      invalidatedReason: row.invalidated_reason as BypassInvalidationReason,
+    }),
+  };
+}
+
+function auditFromRow(row: Row): CliBypassAuditEntry {
+  let args: string[] = [];
+  try {
+    const stored: unknown = JSON.parse(row.args as string);
+    if (Array.isArray(stored)) args = stored.filter((arg): arg is string => typeof arg === "string");
+  } catch {
+    args = [];
+  }
+  return {
+    id: Number(row.id),
+    recordedAt: row.recorded_at as string,
+    kind: "cli_permission_bypass",
+    termsVersion: Number(row.terms_version) as typeof CLI_BYPASS_TERMS_VERSION,
+    cli: row.cli as string,
+    cliVersion: row.cli_version as string,
+    preset: "bypass",
+    args,
+    cwd: row.cwd as string,
+    path: "chat",
+    startedAt: row.started_at as string,
+    endedAt: (row.ended_at ?? null) as string | null,
+    durationMs: row.duration_ms === null || row.duration_ms === undefined ? null : Number(row.duration_ms),
+    outcome: row.outcome as CliBypassAuditOutcome,
+    exitCode: row.exit_code === null || row.exit_code === undefined ? null : Number(row.exit_code),
+  };
+}
+
+/**
+ * Remembers the CLI permission preset of each CLI, the user's Bypass consent and the Bypass audit log, all in One DB.
+ * Every check reads the database again, so a revoke or an expired consent takes effect on the next resolve.
+ */
+export class CliPermissionStore {
+  constructor(private readonly db: OneDb, private readonly now: () => Date = () => new Date()) {
+    db.sqlite.exec(TABLE);
+  }
+
+  /** The preset stored for one CLI. Manual when nothing was stored or the stored value is not a preset. */
+  getPreset(cli: string): CliPermissionPreset {
+    const id = cleanCli(cli);
+    const row = this.db.sqlite.prepare("SELECT preset FROM cli_permission_presets WHERE cli = ?").get(id);
+    return row ? normalizeCliPermissionPreset(row.preset) : DEFAULT_CLI_PERMISSION_PRESET;
+  }
+
+  /** Every CLI with its stored preset, in the order of `CLI_PERMISSION_CLIS`. */
+  listPresets(): CliPermissionPresetEntry[] {
+    const rows = this.db.sqlite.prepare("SELECT cli, preset, updated_at FROM cli_permission_presets").all() as Row[];
+    const stored = new Map(rows.map((row) => [row.cli as string, row]));
+    return CLI_PERMISSION_CLIS.map((cli) => {
+      const row = stored.get(cli);
+      return { cli, preset: row ? normalizeCliPermissionPreset(row.preset) : DEFAULT_CLI_PERMISSION_PRESET, updatedAt: row ? row.updated_at as string : null };
+    });
+  }
+
+  /**
+   * Stores Manual or Auto for one CLI. Choosing Bypass is refused here: Bypass is selected only by `acceptBypass`,
+   * together with the warning dialog's explicit consent. Leaving Bypass revokes the stored consent in the same step,
+   * so Bypass is asked about again the next time.
+   */
+  setPreset(cli: string, preset: CliPermissionPreset, now: Date = this.now()): CliPermissionPreset {
+    const id = cleanCli(cli);
+    const choice = cleanPreset(preset);
+    if (choice === "bypass") {
+      throw new Error("Bypass is chosen only together with the warning dialog's explicit consent: call acceptBypass().");
+    }
+    const at = isoOf(now);
+    return this.db.transaction(() => {
+      this.db.sqlite.prepare(`INSERT INTO cli_permission_presets (cli, preset, updated_at) VALUES (?, ?, ?)
+        ON CONFLICT(cli) DO UPDATE SET preset = excluded.preset, updated_at = excluded.updated_at`).run(id, choice, at);
+      this.db.sqlite.prepare("UPDATE cli_bypass_consents SET revoked_at = ? WHERE cli = ? AND revoked_at IS NULL").run(at, id);
+      return choice;
+    });
+  }
+
+  /**
+   * Records the user's explicit Bypass consent for the CLI version and Bypass plan the warning dialog showed, and
+   * selects Bypass for that CLI in the same transaction. Returns null — and changes nothing — when the user did not
+   * affirm, the dialog's terms are not current, the CLI has no Bypass mapping (OpenCode), or the fingerprint is not
+   * the Bypass plan of that CLI version. A new consent replaces any earlier one.
+   */
+  acceptBypass(input: AcceptBypassInput): BypassConsentRecord | null {
+    const cli = cleanCli(input.cli);
+    const mapping = cliPermissionMapping(cli, "bypass");
+    if (!mapping || !mapping.supported) return null;
+    const consent = acceptBypassTerms({ ...input, cli, now: input.now ?? this.now() });
+    if (!consent) return null;
+    // The dialog has to have shown the plan of this very CLI version: a stale or other plan cannot become consent.
+    if (consent.capabilityFingerprint !== bypassCapabilityFingerprint(cli, consent.cliVersion, mapping.args)) return null;
+    return this.db.transaction(() => {
+      this.db.sqlite.prepare(`INSERT INTO cli_bypass_consents
+        (cli, cli_version, terms_version, capability_fingerprint, accepted_at, revoked_at, invalidated_at, invalidated_reason)
+        VALUES (?, ?, ?, ?, ?, NULL, NULL, NULL)
+        ON CONFLICT(cli) DO UPDATE SET cli_version = excluded.cli_version, terms_version = excluded.terms_version,
+          capability_fingerprint = excluded.capability_fingerprint, accepted_at = excluded.accepted_at,
+          revoked_at = NULL, invalidated_at = NULL, invalidated_reason = NULL`)
+        .run(cli, consent.cliVersion, consent.termsVersion, consent.capabilityFingerprint, consent.acceptedAt);
+      this.db.sqlite.prepare(`INSERT INTO cli_permission_presets (cli, preset, updated_at) VALUES (?, 'bypass', ?)
+        ON CONFLICT(cli) DO UPDATE SET preset = 'bypass', updated_at = excluded.updated_at`).run(cli, consent.acceptedAt);
+      return this.getConsent(cli)!;
+    });
+  }
+
+  /** The stored Bypass consent of one CLI, in whatever state it is (valid, revoked or invalidated). */
+  getConsent(cli: string): BypassConsentRecord | undefined {
+    const id = cleanCli(cli);
+    const row = this.db.sqlite.prepare("SELECT * FROM cli_bypass_consents WHERE cli = ?").get(id);
+    return row ? consentFromRow(row as Row) : undefined;
+  }
+
+  /** Every stored consent, newest acceptance first. */
+  listConsents(): BypassConsentRecord[] {
+    return (this.db.sqlite.prepare("SELECT * FROM cli_bypass_consents ORDER BY accepted_at DESC, rowid DESC").all() as Row[]).map(consentFromRow);
+  }
+
+  /**
+   * Checks the stored consent of one CLI against what is installed now. Missing, revoked and already invalidated
+   * consents never count. When the installed CLI version, the Bypass plan (fingerprint) or the terms the consent was
+   * given for differ from the current ones, the consent is marked invalidated here and never becomes usable again.
+   * An unknown installed version cannot be checked and stays `invalid` without changing the stored consent.
+   */
+  bypassConsentStatus(cli: string, capabilities?: CliPermissionCapabilities | null, now: Date = this.now()): CliBypassConsentCheck {
+    const id = cleanCli(cli);
+    const record = this.getConsent(id);
+    if (!record) return { ok: false, status: "missing" };
+    if (record.revokedAt) return { ok: false, status: "revoked" };
+    if (record.invalidatedAt) return { ok: false, status: record.invalidatedReason ?? "invalid" };
+    const mapping = cliPermissionMapping(id, "bypass");
+    const installed = probeVersion(capabilities?.version);
+    if (!mapping || !mapping.supported || installed === "") return { ok: false, status: "invalid" };
+    const check = checkBypassConsent(record, {
+      cli: id, cliVersion: installed, capabilityFingerprint: bypassCapabilityFingerprint(id, installed, mapping.args),
+    });
+    if (check.ok) return check;
+    if (check.status === "version_changed" || check.status === "capability_changed" || check.status === "terms_changed") {
+      this.invalidateConsent(id, check.status, now);
+    }
+    return check;
+  }
+
+  /** Revokes the CLI's Bypass consent and puts the CLI back on Manual, in one transaction. True when anything changed. */
+  revokeBypass(cli: string, now: Date = this.now()): boolean {
+    const id = cleanCli(cli);
+    const at = isoOf(now);
+    return this.db.transaction(() => {
+      const revoked = Number(this.db.sqlite.prepare("UPDATE cli_bypass_consents SET revoked_at = ? WHERE cli = ? AND revoked_at IS NULL").run(at, id).changes) > 0;
+      const lowered = this.getPreset(id) === "bypass";
+      if (lowered) this.db.sqlite.prepare("UPDATE cli_permission_presets SET preset = 'manual', updated_at = ? WHERE cli = ?").run(at, id);
+      return revoked || lowered;
+    });
+  }
+
+  /**
+   * Resolves one invocation with the stored preset and consent: `resolveCliPermission` with what this store holds.
+   * A stored consent that no longer matches the installed CLI is expired here (and reported in `bypassConsent`), and
+   * the result is Manual until the user consents again. An unknown CLI, an unattended path, an unverified capability
+   * probe or a missing consent all stay Manual.
+   */
+  resolve(input: CliPermissionResolveInput): CliPermissionResolution {
+    const cli = typeof input.cli === "string" ? input.cli : String(input.cli ?? "");
+    if (!isCliPermissionCli(cli)) return resolveCliPermission({ cli, preset: null, path: input.path, capabilities: input.capabilities });
+    const preset = this.getPreset(cli);
+    if (preset !== "bypass") return resolveCliPermission({ cli, preset, path: input.path, capabilities: input.capabilities });
+    // Check the stored consent against the installed CLI first, so a version, plan or terms change expires it here.
+    const check = this.bypassConsentStatus(cli, input.capabilities, input.now);
+    const consent = check.ok ? this.getConsent(cli) ?? null : null;
+    const resolution = resolveCliPermission({ cli, preset, path: input.path, capabilities: input.capabilities, consent });
+    if (resolution.ok && resolution.downgradeReason === "bypass_consent_required" && !check.ok) {
+      return { ...resolution, bypassConsent: check };
+    }
+    return resolution;
+  }
+
+  /**
+   * Writes one structured Bypass audit row for an invocation that actually ran on the direct chat path. The record
+   * is built by `buildCliBypassAuditRecord`, which copies only the whitelisted fields, so a prompt, message, note or
+   * token beside them is dropped; `cwd` and the arguments additionally have anything key-shaped masked. An
+   * unattended path, an unknown outcome, an unknown CLI or impossible times are refused and write nothing.
+   */
+  recordBypassAudit(input: CliBypassAuditInput, now: Date = this.now()): CliBypassAuditEntry {
+    const record = buildCliBypassAuditRecord(input);
+    const cli = cleanCli(record.cli);
+    const at = isoOf(now);
+    const args = JSON.stringify(record.args.map((arg) => withoutSecrets(arg)));
+    const cwd = withoutSecrets(record.cwd);
+    const inserted = this.db.sqlite.prepare(`INSERT INTO cli_bypass_audit
+      (terms_version, cli, cli_version, args, cwd, path, started_at, ended_at, duration_ms, outcome, exit_code, recorded_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(record.termsVersion, cli, record.cliVersion, args, cwd, record.path, record.startedAt, record.endedAt, record.durationMs, record.outcome, record.exitCode, at);
+    return { ...record, cli, args: JSON.parse(args) as string[], cwd, id: Number(inserted.lastInsertRowid), recordedAt: at };
+  }
+
+  /** The most recent Bypass audit rows, newest first. `limit` is bounded to `CLI_BYPASS_AUDIT_LIMITS`. */
+  listBypassAudit(options: { limit?: number; cli?: string } = {}): CliBypassAuditEntry[] {
+    const raw = options.limit;
+    const limit = typeof raw === "number" && Number.isFinite(raw)
+      ? Math.min(CLI_BYPASS_AUDIT_LIMITS.max, Math.max(1, Math.floor(raw))) : CLI_BYPASS_AUDIT_LIMITS.default;
+    const cli = options.cli === undefined ? undefined : cleanCli(options.cli);
+    const rows = (cli === undefined
+      ? this.db.sqlite.prepare("SELECT * FROM cli_bypass_audit ORDER BY id DESC LIMIT ?").all(limit)
+      : this.db.sqlite.prepare("SELECT * FROM cli_bypass_audit WHERE cli = ? ORDER BY id DESC LIMIT ?").all(cli, limit)) as Row[];
+    return rows.map(auditFromRow);
+  }
+
+  private invalidateConsent(cli: string, reason: BypassInvalidationReason, at: Date): void {
+    this.db.sqlite.prepare("UPDATE cli_bypass_consents SET invalidated_at = ?, invalidated_reason = ? WHERE cli = ? AND invalidated_at IS NULL")
+      .run(isoOf(at), reason, cli);
+  }
+}
+
+const hasTable = (sqlite: DatabaseSync, name: string) => !!sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = ?").get(name);
+
+/**
+ * In a database that a restore has put in place: a Bypass consent counts only where it was given, and the warning
+ * dialog named a CLI version of that time. Every consent of the backup goes and every CLI goes back to Manual, so
+ * the user chooses again and no backup brings Bypass back by itself. The Bypass audit log stays: it is the record of
+ * what ran, not a permission.
+ */
+export function clearRestoredCliPermissions(sqlite: DatabaseSync): void {
+  if (hasTable(sqlite, "cli_bypass_consents")) sqlite.exec("DELETE FROM cli_bypass_consents");
+  if (hasTable(sqlite, "cli_permission_presets")) sqlite.exec("DELETE FROM cli_permission_presets");
+}
