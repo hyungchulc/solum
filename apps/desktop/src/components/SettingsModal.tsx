@@ -332,7 +332,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         <Group title={t('Private mode')} hint={t('Takes personal data out of every request to a model that does not run on this computer: chats, notes, files, meetings, scheduled runs and what it searches the web for. It puts the data back into the answer here. Your tools, messengers and agents get what they need as before.')}>
           {field('privacy','privateMode','Private mode',undefined,'It recognizes email addresses, phone and card numbers, Korean resident numbers, many keys and passwords, and the names in your list below. It does not recognize street addresses, health or money matters, or names that are not in the list.')}
           {field('privacy','privateLocalOnly','Only models on this computer',undefined,'With private mode on, no other model is asked at all. What needs one, such as a search of the web, does not work then.')}
-          <PillList label={t('Names and words to take out')} items={settings.privacy.privateNames} onChange={value => change('privacy','privateNames',value)}/>
+          <PillList id="settings-privacy-privateNames" label={t('Names and words to take out')} items={settings.privacy.privateNames} onChange={value => change('privacy','privateNames',value)}/>
           <PrivateModeTry/>
         </Group>
         <Group title={t('Captured text')} hint={t('For what Solum takes from the screen, and for captures from Reprise. Your own notes and chats and the transcripts of meetings are never changed.')}>
