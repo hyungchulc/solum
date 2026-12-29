@@ -63,6 +63,11 @@ describe("settings", () => {
     expect(storedKeys()).toEqual(["memory.connectedDirs"]);
   });
 
+  it("does not ask for Setup again after the General tab is reset", () => {
+    updateSettings(db, { general: { onboardingCompleted: true, language: "ko" } });
+    expect(resetSettings(db, "general").general).toEqual({ ...defaults.general, onboardingCompleted: true });
+  });
+
   it.each([
     [null], [[]], ["dark"], [{ appearance: null }], [{ appearance: { theme: "sepia" } }], [{ general: { language: "" } }],
     [{ models: { defaultProvider: " " } }], [{ models: { accessToken: "not-a-real-token" } }], [{ models: { taskOverrides: { other: "codex" } } }],
