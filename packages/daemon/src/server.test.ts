@@ -3,7 +3,7 @@ import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, truncat
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { createBackup, getSettings, prepareRestore, updateSettings } from "@solum/core";
+import { checkMcpServer, createBackup, getSettings, prepareRestore, updateSettings } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { handleMcpRequest } from "./mcp.js";
@@ -1545,6 +1545,16 @@ describe("MCP", () => {
     expect((await rpc("tools/list", { _meta: { [VERSION]: "2025-06-18" } })).result).not.toHaveProperty("resultType");
   });
 
+  it("is discovered and read by Solum's own dual-era client on 2026-07-28, without initialize or a session", async () => {
+    const endpoint = `http://127.0.0.1:${ctx.port}/mcp`;
+    const check = await checkMcpServer(endpoint);
+    expect(check).toMatchObject({
+      ok: true, protocolVersion: "2026-07-28", server: { name: "solum", version: "0.1.0" },
+      capabilities: { tools: { listChanged: false }, resources: { subscribe: false, listChanged: false }, prompts: { listChanged: false } }, toolsTruncated: false,
+    });
+    expect(check.tools?.map(({ name }) => name)).toEqual(expect.arrayContaining(["memory_search", "timeline_window"]));
+  });
+
   it("validates 2026-07-28 Streamable HTTP headers against the request body", async () => {
     const VERSION = "io.modelcontextprotocol/protocolVersion", CAPS = "io.modelcontextprotocol/clientCapabilities";
     const meta = { [VERSION]: "2026-07-28", [CAPS]: {} };
@@ -1885,11 +1895,12 @@ describe("MCP", () => {
 });
 
 describe("external agent connections", () => {
-  it("checks an MCP endpoint with a read-only handshake and lists its tools", async () => {
+  it("checks an MCP endpoint with a read-only discovery or handshake and lists its tools", async () => {
     const endpoint = `http://127.0.0.1:${ctx.port}/mcp`;
     const { check } = await ok("POST", "/api/agents/check", { endpoint });
+    // Solum's own endpoint is 2026-07-28, so the dual-era client probes it with server/discover.
     expect(check).toMatchObject({
-      ok: true, endpoint, protocolVersion: "2025-06-18", server: { name: "solum", version: "0.1.0" },
+      ok: true, endpoint, protocolVersion: "2026-07-28", server: { name: "solum", version: "0.1.0" },
       capabilities: { tools: { listChanged: false } },
     });
     expect(Number.isInteger(check.latencyMs) && check.latencyMs >= 0).toBe(true);

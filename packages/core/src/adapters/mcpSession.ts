@@ -1,9 +1,11 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
-import { textOf, told } from "../texts.js";
+import { textOf, told, withText, type SolumText } from "../texts.js";
 
 export const MCP_CLIENT_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"] as const;
+/** The modern revision Solum speaks: per-request `_meta` and `server/discover`, with no handshake and no session. */
+export const MCP_CLIENT_MODERN_VERSION = "2026-07-28";
 export const MCP_CLIENT_VERSION = "0.1.0";
 
 const MAX_RESPONSE_BYTES = 1_000_000;
@@ -11,9 +13,24 @@ const MAX_TOOLS = 200;
 const MAX_TOOL_PAGES = 5;
 const MAX_TOOL_DESCRIPTION = 500;
 const MAX_RESULT = 20_000;
+const MAX_ERROR_BYTES = 64_000;
+/** How long a stdio program has to answer `server/discover` before it is taken for a legacy server that does not know it. */
+const PROBE_MS = 3_000;
+const VERSION_KEY = "io.modelcontextprotocol/protocolVersion";
+const CAPABILITIES_KEY = "io.modelcontextprotocol/clientCapabilities";
+const CLIENT_INFO_KEY = "io.modelcontextprotocol/clientInfo";
+const SERVER_INFO_KEY = "io.modelcontextprotocol/serverInfo";
+/** The JSON-RPC errors that the 2026-07-28 protocol defines: one of them tells a modern server from a legacy one. */
+const MODERN_ERRORS = new Set([-32020, -32021, -32022]);
 const INVALID_MESSAGE = "The server sent an invalid JSON-RPC message.";
 const INVALID_INITIALIZE = "The server sent an invalid initialize result.";
 const INVALID_TOOLS = "The server sent an invalid tools/list result.";
+const INVALID_DISCOVER = "The server sent an invalid server/discover result.";
+/** Carried in `_meta` of every 2026-07-28 request. */
+const MODERN_META = {
+  [VERSION_KEY]: MCP_CLIENT_MODERN_VERSION, [CAPABILITIES_KEY]: {},
+  [CLIENT_INFO_KEY]: { name: "solum", version: MCP_CLIENT_VERSION },
+};
 
 type JsonObject = Record<string, unknown>;
 
@@ -154,6 +171,22 @@ function findAnswer(messages: unknown[], wantId: unknown): JsonObject | undefine
   return undefined;
 }
 
+/** A JSON-RPC error answer of the server. 2026-07-28 defines -32020 to -32022, which tell a modern server from a legacy one. */
+export class McpRpcError extends Error {
+  constructor(message: string, readonly code: number, readonly data?: unknown) { super(message); }
+}
+
+/** A refusal by HTTP status alone: no JSON-RPC error that this client can read. */
+class HttpStatusError extends Error {}
+
+function rpcFailure(message: JsonObject): McpRpcError {
+  const detail = asObject(message.error)!;
+  const code = typeof detail.code === "number" ? detail.code : Number.NaN;
+  return typeof detail.message === "string" && detail.message
+    ? new McpRpcError(detail.message, code, detail.data)
+    : withText(new McpRpcError("The server refused the MCP request.", code, detail.data), { key: "The server refused the MCP request." });
+}
+
 /** Validates the JSON-RPC envelope and returns `result`, or throws the server's error message. */
 function resultOf(message: JsonObject): unknown {
   if (message.jsonrpc !== "2.0" || (typeof message.id !== "string" && typeof message.id !== "number")) throw told(Error, INVALID_MESSAGE);
@@ -161,10 +194,8 @@ function resultOf(message: JsonObject): unknown {
   const hasError = Object.hasOwn(message, "error");
   if (hasResult === hasError) throw told(Error, INVALID_MESSAGE);
   if (hasError) {
-    const detail = asObject(message.error);
-    if (!detail) throw told(Error, INVALID_MESSAGE);
-    throw typeof detail.message === "string" && detail.message ? new Error(detail.message)
-      : told(Error, "The server refused the MCP request.");
+    if (!asObject(message.error)) throw told(Error, INVALID_MESSAGE);
+    throw rpcFailure(message);
   }
   return message.result;
 }
@@ -186,18 +217,73 @@ function validInitialize(result: unknown): { protocolVersion: string; server: { 
   return { protocolVersion, server: { name: info.name, version: info.version }, capabilities: caps };
 }
 
+/** A result of a modern request. Solum asks nothing back, so only a `complete` result can be used (a missing `resultType` is complete). */
+function completeResult(value: unknown, invalid: SolumText["key"]): JsonObject {
+  const result = asObject(value);
+  if (!result) throw told(Error, invalid);
+  const type = result.resultType === undefined ? "complete" : typeof result.resultType === "string" ? result.resultType : "";
+  if (type !== "complete") throw type === "input_required"
+    ? told(Error, "The server needs something that Solum cannot give.")
+    : told(Error, invalid);
+  return result;
+}
+
+/** What `server/discover` says about a modern server: its capabilities, name and the revision that both sides speak. */
+function validDiscover(result: unknown): { protocolVersion: string; server: { name: string; version: string }; capabilities: JsonObject } {
+  const object = completeResult(result, INVALID_DISCOVER);
+  const { supportedVersions, capabilities } = object;
+  if (!Array.isArray(supportedVersions) || !supportedVersions.every((version) => typeof version === "string")) throw told(Error, INVALID_DISCOVER);
+  if (!supportedVersions.includes(MCP_CLIENT_MODERN_VERSION)) throw told(Error, "The server does not support protocol version {version}.", { version: MCP_CLIENT_MODERN_VERSION });
+  const caps = asObject(capabilities);
+  if (!caps) throw told(Error, INVALID_DISCOVER);
+  // `serverInfo` is a SHOULD in 2026-07-28: shown when the server gives it, and never a reason to refuse the server.
+  const info = asObject(asObject(object._meta)?.[SERVER_INFO_KEY]);
+  const server = info && typeof info.name === "string" && info.name.trim() && typeof info.version === "string"
+    ? { name: info.name, version: info.version } : { name: "MCP server", version: "" };
+  return { protocolVersion: MCP_CLIENT_MODERN_VERSION, server, capabilities: caps };
+}
+
+/** The Mcp-Name header of a modern request, Base64 encoded when the value cannot safely be sent as plain ASCII. */
+function nameHeaderOf(message: JsonObject): Record<string, string> {
+  const params = asObject(message.params);
+  const value = message.method === "tools/call" || message.method === "prompts/get" ? params?.name : message.method === "resources/read" ? params?.uri : undefined;
+  if (typeof value !== "string") return {};
+  const safe = /^[\x21-\x7e](?:[\x20-\x7e\t]*[\x21-\x7e])?$/.test(value) && !/^=\?base64\?.*\?=$/s.test(value);
+  return { "Mcp-Name": safe ? value : `=?base64?${Buffer.from(value, "utf8").toString("base64")}?=` };
+}
+
+/** The JSON-RPC error in the body of a refused request, if there is one. */
+function errorObject(text: string, wantId: unknown): JsonObject | undefined {
+  let parsed: unknown;
+  try { parsed = text.trim() ? JSON.parse(text) : undefined; } catch { return undefined; }
+  let fallback: JsonObject | undefined;
+  for (const item of Array.isArray(parsed) ? parsed : [parsed]) {
+    for (const message of Array.isArray(item) ? item : [item]) {
+      const object = asObject(message), detail = asObject(object?.error);
+      if (!object || object.jsonrpc !== "2.0" || !detail || typeof detail.code !== "number") continue;
+      if (object.id === wantId) return object;
+      fallback ??= object;
+    }
+  }
+  return fallback;
+}
+
 /** Streamable HTTP, with plain JSON or server-sent events as answers. */
 function overHttp(url: URL, headers: Record<string, string> = {}, fetchImpl: typeof fetch = fetch): Transport {
   let sessionId: string | undefined, negotiated: string | undefined;
 
   async function send(message: JsonObject, signal: AbortSignal): Promise<unknown> {
+    const modern = negotiated === MCP_CLIENT_MODERN_VERSION;
     const all: Record<string, string> = {
       ...headers,
       "Content-Type": "application/json",
       Accept: "application/json, text/event-stream",
-      ...(sessionId ? { "Mcp-Session-Id": sessionId } : {}),
-      // Required on every request after initialize (MCP 2025-06-18 lifecycle).
+      // A modern server has no sessions; a legacy one gets the session and its negotiated revision on every request.
+      ...(!modern && sessionId ? { "Mcp-Session-Id": sessionId } : {}),
+      // Required on every request after initialize (MCP 2025-06-18 lifecycle), and on every modern request alike.
       ...(negotiated ? { "MCP-Protocol-Version": negotiated } : {}),
+      ...(modern && typeof message.method === "string" ? { "Mcp-Method": message.method } : {}),
+      ...(modern ? nameHeaderOf(message) : {}),
     };
     const res = await fetchImpl(url.href, {
       method: "POST",
@@ -212,10 +298,12 @@ function overHttp(url: URL, headers: Record<string, string> = {}, fetchImpl: typ
       throw told(Error, "The server redirected to another address. Use its final address.");
     }
     if (!res.ok) {
-      await res.body?.cancel().catch(() => undefined);
-      throw told(Error, "The server answered with HTTP {status}.", { status: res.status });
+      // A modern 4xx carries a JSON-RPC error (for example -32022 Unsupported protocol version); a legacy refusal has none.
+      const failure = errorObject(await readLimited(res, MAX_ERROR_BYTES).catch(() => ""), message.id);
+      if (failure) throw rpcFailure(failure);
+      throw told(HttpStatusError, "The server answered with HTTP {status}.", { status: res.status });
     }
-    sessionId ??= res.headers.get("mcp-session-id") ?? undefined;
+    if (!modern) sessionId ??= res.headers.get("mcp-session-id") ?? undefined;
     // A notification or any response without an id needs no answer.
     if (message.id === undefined) {
       await res.body?.cancel().catch(() => undefined);
@@ -262,9 +350,10 @@ function overHttp(url: URL, headers: Record<string, string> = {}, fetchImpl: typ
 
   return {
     send,
-    agreed: (version) => { negotiated = version; },
+    // An empty revision means none (before the handshake, or after a legacy server refused the modern probe).
+    agreed: (version) => { negotiated = version || undefined; },
     close: () => {
-      if (!sessionId) return;
+      if (!sessionId || negotiated === MCP_CLIENT_MODERN_VERSION) return;
       // A server may refuse it, or not know it.
       void fetchImpl(url.href, { method: "DELETE", redirect: "manual", signal: AbortSignal.timeout(2000),
         headers: { ...headers, "Mcp-Session-Id": sessionId, ...(negotiated && { "MCP-Protocol-Version": negotiated }) } })
@@ -394,33 +483,73 @@ function toResult(value: unknown): McpResult {
   return { text: text.length > MAX_RESULT ? text.slice(0, MAX_RESULT) + "\n[…]" : text, failed: result.isError === true };
 }
 
-/** The handshake and the list of tools. Calls none of them and sends nothing about the workspace. Close it in the end. */
+/**
+ * A dual-era client: probe with the 2026-07-28 `server/discover` first. A successful DiscoverResult keeps the modern
+ * revision; a recognized modern JSON-RPC error (-32020 to -32022) means a modern server that needs another revision,
+ * so it is never answered with an `initialize` it does not have. Any other error on stdio, and an HTTP status without
+ * a modern JSON-RPC error on HTTP, means a legacy server and the initialize handshake is used instead. It comes back
+ * as `undefined` for a legacy server.
+ */
+async function probeModern(
+  transport: Transport, kind: "http" | "stdio",
+  request: (method: string, params: JsonObject, during: AbortSignal) => Promise<unknown>, signal: AbortSignal,
+): Promise<{ protocolVersion: string; server: { name: string; version: string }; capabilities: JsonObject } | undefined> {
+  // Naming the modern revision makes the HTTP transport send its headers: MCP-Protocol-Version and Mcp-Method.
+  transport.agreed(MCP_CLIENT_MODERN_VERSION);
+  const timeout = kind === "stdio" ? AbortSignal.timeout(PROBE_MS) : undefined;
+  const during = timeout ? AbortSignal.any([signal, timeout]) : signal;
+  try {
+    return validDiscover(await request("server/discover", { _meta: MODERN_META }, during));
+  } catch (error) {
+    if (signal.aborted) throw error;
+    if (error instanceof McpRpcError) {
+      if (!MODERN_ERRORS.has(error.code)) return undefined; // a legacy server's answer, such as -32601 Method not found
+      if (error.code === -32022) throw told(Error, "The server does not support protocol version {version}.", { version: MCP_CLIENT_MODERN_VERSION });
+      throw error;
+    }
+    if (error instanceof HttpStatusError) return undefined; // a 4xx without a modern JSON-RPC error: a legacy server
+    if (timeout?.aborted) return undefined; // stdio: a legacy program that does not answer a method it does not know
+    throw error;
+  }
+}
+
+/** The modern or legacy handshake, and the list of tools. Calls no tool and sends nothing about the workspace. Close it in the end. */
 export async function openMcp(place: McpPlace, signal: AbortSignal, fetchImpl?: typeof fetch): Promise<McpSession> {
-  const hide = hiding(place), transport = "url" in place ? overHttp(place.url, place.headers, fetchImpl) : overStdio(place.command, place.env, hide);
+  const hide = hiding(place), kind = "url" in place ? "http" : "stdio";
+  const transport = "url" in place ? overHttp(place.url, place.headers, fetchImpl) : overStdio(place.command, place.env, hide);
   let lastId = 0;
   const send = async (message: JsonObject, during: AbortSignal) => {
     try {
       return await transport.send(message, during);
     } catch (error) {
       if (!(error instanceof Error) || textOf(error) || hide(error.message) === error.message) throw error;
-      throw new Error(hide(error.message));
+      throw error instanceof McpRpcError ? new McpRpcError(hide(error.message), error.code, error.data) : new Error(hide(error.message));
     }
   };
   /** As the server wrote it. */
   const raw = (method: string, params: JsonObject, during: AbortSignal) => send({ jsonrpc: "2.0", id: ++lastId, method, params }, during);
   const request = async (method: string, params: JsonObject, during: AbortSignal) => hide(await raw(method, params, during));
   try {
-    const { protocolVersion, server, capabilities } = validInitialize(await request("initialize", {
-      protocolVersion: MCP_CLIENT_PROTOCOL_VERSIONS[0], capabilities: {}, clientInfo: { name: "solum", version: MCP_CLIENT_VERSION },
-    }, signal));
-    transport.agreed(protocolVersion);
-    // The lifecycle requires this notification. A refusal (HTTP error) ends it here.
-    await send({ jsonrpc: "2.0", method: "notifications/initialized" }, signal);
+    const discovered = await probeModern(transport, kind, request, signal);
+    const modern = discovered !== undefined;
+    let protocolVersion: string, server: { name: string; version: string }, capabilities: JsonObject;
+    if (discovered) ({ protocolVersion, server, capabilities } = discovered);
+    else {
+      // A legacy server: no probe headers from here on, then the initialize handshake as before.
+      transport.agreed("");
+      ({ protocolVersion, server, capabilities } = validInitialize(await request("initialize", {
+        protocolVersion: MCP_CLIENT_PROTOCOL_VERSIONS[0], capabilities: {}, clientInfo: { name: "solum", version: MCP_CLIENT_VERSION },
+      }, signal)));
+      transport.agreed(protocolVersion);
+      // The lifecycle requires this notification. A refusal (HTTP error) ends it here.
+      await send({ jsonrpc: "2.0", method: "notifications/initialized" }, signal);
+    }
 
     const tools: McpTool[] = [];
     let toolsTruncated = false, toolsWithheld = 0, cursor: string | undefined;
     for (let page = 1; capabilities.tools; page++) {
-      const list = asObject(await raw("tools/list", cursor ? { cursor } : {}, signal));
+      const answer = await raw("tools/list", modern ? { ...(cursor ? { cursor } : {}), _meta: MODERN_META } : cursor ? { cursor } : {}, signal);
+      const list = modern ? completeResult(answer, INVALID_TOOLS) : asObject(answer);
       if (!list || !Array.isArray(list.tools)) throw told(Error, INVALID_TOOLS);
       const more = (list.tools as unknown[]).slice(0, MAX_TOOLS - tools.length);
       for (const item of more) {
@@ -437,7 +566,9 @@ export async function openMcp(place: McpPlace, signal: AbortSignal, fetchImpl?: 
     }
     return {
       protocolVersion, server, capabilities, tools, toolsTruncated, toolsWithheld,
-      call: async (name, input, during = signal) => toResult(await request("tools/call", { name, arguments: input }, during)),
+      call: async (name, input, during = signal) => toResult(modern
+        ? completeResult(await request("tools/call", { name, arguments: input, _meta: MODERN_META }, during), INVALID_MESSAGE)
+        : await request("tools/call", { name, arguments: input }, during)),
       close: () => transport.close(),
     };
   } catch (error) {
