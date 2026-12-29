@@ -19,6 +19,9 @@ export interface AgentForestOptions {
   run?: ForestRunner;
 }
 
+/** The forest refused something or could not be asked. The message is for the user. */
+export class ForestError extends Error {}
+
 type Section = { kind?: string; status?: string; lines?: [number, number]; text?: string; why?: string[] };
 type Answer = { results: { path: string; sections: Section[] }[] };
 
@@ -45,20 +48,20 @@ export async function isAgentForest(rootDir: string): Promise<boolean> {
   return false;
 }
 
-function runForest(args: string[], signal?: AbortSignal): Promise<unknown> {
+export function runForest(args: string[], signal?: AbortSignal): Promise<unknown> {
   return new Promise((done, fail) => {
     execFile("forest", args, { timeout: 60_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true, signal }, (error, stdout) => {
       if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") {
-        fail(told(Error, "This is an Agent Memory Forest. Install agent-memory-forest so that `forest` is on PATH."));
+        fail(told(ForestError, "This is an Agent Memory Forest. Install agent-memory-forest so that `forest` is on PATH."));
         return;
       }
       try {
         // A refusal exits with a non-zero code and still explains itself in JSON.
         const answer = JSON.parse(stdout) as { error?: { message?: string } };
-        if (answer.error) fail(new Error("Memory Forest: " + (answer.error.message ?? "request refused")));
+        if (answer.error) fail(new ForestError("Memory Forest: " + (answer.error.message ?? "request refused")));
         else done(answer);
       } catch {
-        fail(new Error("Memory Forest gave no readable answer" + (error ? ": " + error.message : ".")));
+        fail(new ForestError("Memory Forest gave no readable answer" + (error ? ": " + error.message : ".")));
       }
     });
   });

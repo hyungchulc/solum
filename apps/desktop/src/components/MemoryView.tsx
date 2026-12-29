@@ -4,6 +4,7 @@ import { type MemoryHitScores, type MemorySearchHit, type MemorySystemKind } fro
 import { useApi } from '../workspace'
 import { useI18n, type MessageKey } from '../i18n'
 import { DirectiveWarning } from './DirectiveWarning'
+import { ForestPanel } from './ForestPanel'
 import { layers } from './memoryLayers'
 import { MemoryPages } from './MemoryPages'
 import { MemoryTimeline } from './MemoryTimeline'
@@ -184,6 +185,7 @@ export function MemoryView({data,refresh,page}:ViewProps & {page?:{path:string}}
           })}><ArrowRightLeft/>{t(busy==='migrate'?'Copying…':'Copy pages')}</button>
         </div>}
       </Disclosure>
+      <ForestPanel refresh={refresh}/>
       {error && <p role="alert">{error}</p>}
       {message && <p className="text-accent" role="status">{t(message.key,message.params)}</p>}
       {current?.instance && !current.unavailableDir && <MemoryPages key={JSON.stringify([data.workspaceDir,current.instance])} workspace={data.workspaceDir} memory={current} requested={requested?.instance===current.instance?requested.page:undefined} refresh={refresh}/>}

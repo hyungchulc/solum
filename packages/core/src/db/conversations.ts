@@ -43,6 +43,8 @@ export interface Conversation {
   /** Missing when the chat follows the default of the workspace. */
   modelId?: string;
   onDevice: boolean;
+  /** The user wants it in the forest that Solum is an agent of. Only for one that takes the chats that are asked for. */
+  forest?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -76,9 +78,12 @@ export type NewTurn = Omit<ConversationTurn, "createdAt"> & { modelId?: string }
 export class Conversations {
   constructor(private readonly db: OneDb, private readonly now: () => Date = () => new Date()) {
     db.sqlite.exec(TABLES);
+    addColumn(db, "conversations", "forest", "INTEGER NOT NULL DEFAULT 0");
     addColumn(db, "conversation_turns", "rules", "TEXT");
     addColumn(db, "conversation_turns", "web", "TEXT");
     addColumn(db, "conversation_turns", "tools", "TEXT");
+    // Which forest has it.
+    addColumn(db, "conversation_turns", "forest", "TEXT");
   }
 
   /** Pinned ones first, then the newest. With words, only those that hold all of them in the title or a message. */
@@ -144,11 +149,11 @@ export class Conversations {
     });
   }
 
-  update(id: string, { title, pinned }: { title?: string; pinned?: boolean }): Conversation | null {
+  update(id: string, { title, pinned, forest }: { title?: string; pinned?: boolean; forest?: boolean }): Conversation | null {
     const name = title?.trim();
     if (title !== undefined && !name) throw told(TypeError, "The title must not be empty.");
-    this.db.sqlite.prepare("UPDATE conversations SET title = coalesce(?, title), pinned = coalesce(?, pinned) WHERE id = ?")
-      .run(name === undefined ? null : cut(name, TITLE_LENGTH), pinned === undefined ? null : Number(pinned), id);
+    this.db.sqlite.prepare("UPDATE conversations SET title = coalesce(?, title), pinned = coalesce(?, pinned), forest = coalesce(?, forest) WHERE id = ?")
+      .run(name === undefined ? null : cut(name, TITLE_LENGTH), pinned === undefined ? null : Number(pinned), forest === undefined ? null : Number(forest), id);
     return this.get(id);
   }
 
@@ -178,7 +183,7 @@ type Row = Record<string, unknown>;
 const toConversation = (row: Row): Conversation => ({
   id: row.id as string, title: row.title as string, pinned: row.pinned === 1,
   ...(row.model !== null && { modelId: row.model as string }),
-  onDevice: row.on_device === 1, createdAt: row.created_at as string, updatedAt: row.updated_at as string,
+  onDevice: row.on_device === 1, ...(row.forest === 1 && { forest: true }), createdAt: row.created_at as string, updatedAt: row.updated_at as string,
 });
 
 const toTurn = (row: Row): ConversationTurn => ({

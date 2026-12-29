@@ -36,6 +36,7 @@ Built as a public product from day one with zero hardcoded personal paths.
   - **Memory Forest** (default): Automatic hierarchical Markdown (`01-xltm` through `05-daily`) hidden behind the UI, with owner approval queues for upper-layer writes.
   - **LLM Wiki**: Karpathy-style interlinked Markdown wiki (`index.md`, `entities/`, `topics/`, `log.md`) with automatic index & log maintenance.
   - **Your own**: a [memory plugin](docs/memory-plugins.md) of one short file.
+  - Set Solum up as an agent of an [Agent Memory Forest](https://github.com/hyungchulc/agent-memory-forest) in the app: it asks the questions of `forest setup`, shows what would be written, brings your chats there as you answered, and shows what `forest doctor` finds.
   - Connect existing directories, start fresh, or migrate cleanly between Memory Forest and LLM Wiki.
 - **Reprise Absorption**: Migrate an existing Reprise library, also an encrypted one with its recovery key, or a JSONL export, and if you want its screen pictures and meeting recordings too, directly into Solum's One-DB and active memory search index (tagged as `ocr` provenance and filtered by `Exclude App` rules). Built-in capture controller interface included.
 - **Unified Scheduler + Nightly & Evals**: Enforces one executor owner per job, detects schedule overlaps, and ships with first-class `nightly_maintenance`, `retrieval_eval` (Top-1 / Top-3 / Hit@5), and `answer_eval` jobs.
