@@ -1953,4 +1953,7 @@ export const ko = {
   "Remove queued message: {text}": "대기 중인 메시지 삭제: {text}",
   "Solum did not answer whether this queued message was sent. It was not sent again; check the chat.": "이 대기 메시지가 전송되었는지 Solum이 확인하지 못했습니다. 다시 보내지 않았으니 대화를 확인하세요.",
   "A queued message may have been sent before Solum stopped. It was not sent again; check the chat.": "Solum이 멈추기 전에 대기 메시지가 전송되었을 수 있습니다. 다시 보내지 않았으니 대화를 확인하세요.",
+  "Queued messages are waiting because “When offline” is no longer “Queue until online”. Switch it back or remove them.": "오프라인일 때 설정이 ‘온라인이 될 때까지 대기’가 아니어서 대기 메시지가 전송되지 않고 있습니다. 설정을 되돌리거나 메시지를 삭제하세요.",
+  "You chose “Only on this computer”, and no on-device model is available to answer. Switch it off or choose an on-device model.": "‘이 컴퓨터에서만’을 선택했는데 답할 이 컴퓨터의 모델이 없습니다. 이 컴퓨터에서만 사용을 끄거나 이 컴퓨터의 모델을 선택하세요.",
+  "Solum could not keep the queued message on this computer, so it was not sent. Make room and try again.": "대기 메시지를 이 컴퓨터에 저장하지 못해 보내지 않았습니다. 공간을 확보한 뒤 다시 시도하세요.",
 } satisfies Record<MessageKey, string>

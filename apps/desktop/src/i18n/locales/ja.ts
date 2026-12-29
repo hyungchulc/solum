@@ -1953,4 +1953,7 @@ export const ja = {
   "Remove queued message: {text}": "待機中のメッセージを削除: {text}",
   "Solum did not answer whether this queued message was sent. It was not sent again; check the chat.": "この待機中のメッセージが送信されたかどうか Solum から応答がありませんでした。再送していないので、チャットを確認してください。",
   "A queued message may have been sent before Solum stopped. It was not sent again; check the chat.": "Solum が停止する前に待機中のメッセージが送信された可能性があります。再送していないので、チャットを確認してください。",
+  "Queued messages are waiting because “When offline” is no longer “Queue until online”. Switch it back or remove them.": "オフライン時の設定が「オンラインになるまで待機」ではないため、待機中のメッセージが送信されません。設定を戻すか、メッセージを削除してください。",
+  "You chose “Only on this computer”, and no on-device model is available to answer. Switch it off or choose an on-device model.": "「このコンピュータのみ」を選んでいますが、答えるこのコンピュータのモデルがありません。オフにするか、このコンピュータのモデルを選んでください。",
+  "Solum could not keep the queued message on this computer, so it was not sent. Make room and try again.": "待機中のメッセージをこのコンピュータに保存できなかったため、送信しませんでした。空き容量を確保してから再試行してください。",
 } satisfies Record<MessageKey, string>

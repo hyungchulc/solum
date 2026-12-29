@@ -117,8 +117,11 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   const draftNow=useRef(draft); draftNow.current=draft
   const filesNow=useRef(files); filesNow.current=files
   /** The consent of the composer switches as of now, read right before a queued message is sent. */
-  const consent=useRef({web, tools, model, grant:mine.grant, terms:toolTerms})
-  consent.current={web, tools, model, grant:mine.grant, terms:toolTerms}
+  const consent=useRef({web, tools, model, onDevice, grant:mine.grant, terms:toolTerms, models:data.models})
+  consent.current={web, tools, model, onDevice, grant:mine.grant, terms:toolTerms, models:data.models}
+  /** The "When offline" choice as of now: a message queued for that choice is not sent once it is taken back. */
+  const behaviorNow=useRef<string|undefined>(data.settings?.models?.offlineBehavior)
+  behaviorNow.current=data.settings?.models?.offlineBehavior
 
   function saveQueue(items:QueuedItem[], forWorkspace=draftKey) {
     writeChatQueue(forWorkspace, items)
@@ -146,15 +149,24 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
     writeChatQueue(workspaceKey, rest)
     if(workspaceNow.current===workspaceKey){ queueNow.current=rest; setQueued(rest); tellUnsure(unsure) }
   }
-  /** The web or tools consent that was on for this message is still on now; unchecking or a new grant takes it away. */
-  function consented(delivery:Delivery):Delivery {
+  /**
+   * The switches of the composer as they are now, right before a queued message is sent. "Only on this computer" now
+   * sends it with the on-device model and no web or tools (null when no on-device model can answer). Unchecking web
+   * or tools, or a new tools grant, takes that consent away.
+   */
+  function consented(delivery:Delivery):Delivery | null {
     const now=consent.current
-    let {webModel,toolsModel,toolsGrant}=delivery
+    let {webModel,toolsModel,toolsGrant,modelId}=delivery
+    if(now.onDevice){
+      const local=localModelFor(now.models)
+      if(!local) return null
+      return {...delivery, modelId:local, onDevice:true, webModel:undefined, toolsModel:undefined, toolsGrant:undefined, offline:true}
+    }
     const webOk=!!webModel && !delivery.onDevice && now.web && now.model===webModel && (WEB_MODELS as readonly string[]).includes(webModel)
     const toolsOk=!!toolsModel && !delivery.onDevice && now.tools && now.model===toolsModel && toolsGrant===now.grant && now.terms===JSON.stringify([toolsModel,now.grant])
     if(!webOk){ webModel=undefined }
     if(!toolsOk){ toolsModel=undefined; toolsGrant=undefined }
-    return {...delivery, webModel, toolsModel, toolsGrant}
+    return {...delivery, modelId, webModel, toolsModel, toolsGrant}
   }
 
   /**
@@ -189,9 +201,10 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
       return {outcome:'ok',conversation:result.conversation}
     } catch(e) {
       if(onScreen && (conversationNow.current?.id??undefined)===(conversationId??undefined)) showMessages(previous)
-      // An HTTP error is an answer from solumd that the message was not kept. No answer at all leaves it unsure.
+      // A 4xx answer from solumd is a definite refusal (the message was not kept). No answer at all, or a 5xx that
+      // may have come after the message was kept, leaves it unsure.
       const status=(e as {status?:unknown}).status
-      const outcome:'failed'|'uncertain'=typeof status==='number' && !(e instanceof WorkspaceGone && e.done) ? 'failed' : 'uncertain'
+      const outcome:'failed'|'uncertain'=typeof status==='number' && status>=400 && status<500 && !(e instanceof WorkspaceGone && e.done) ? 'failed' : 'uncertain'
       if(restore && !draftNow.current && !filesNow.current.length){ setDraft(text); draftNow.current=text; setFiles(sent); filesNow.current=sent }
       const reason=errorMessage(e)
       // A CLI or a service that cannot reach the network says so in words of its own. Say what it means here.
@@ -222,8 +235,24 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
           if(workspaceNow.current===workspaceKey){ queueNow.current=rest; setQueued(rest); tellUnsure([item]) }
           break
         }
+        // The "When offline" choice was taken back (e.g. to "Just tell me"): queued messages are not sent on its word.
+        if(behaviorNow.current!=='queue'){
+          if(workspaceNow.current===workspaceKey) setError(t('Queued messages are waiting because “When offline” is no longer “Queue until online”. Switch it back or remove them.'))
+          break
+        }
         const effective=consented(item.delivery)
-        writeChatQueue(workspaceKey, [{...item,delivery:{...effective,sending:true}},...stored.slice(1)])
+        // "Only on this computer" was turned on and no on-device model can answer: it stays queued and goes nowhere.
+        if(!effective){
+          if(workspaceNow.current===workspaceKey) setError(t('You chose “Only on this computer”, and no on-device model is available to answer. Switch it off or choose an on-device model.'))
+          break
+        }
+        // The mark that the request may be leaving has to be kept before anything is sent: otherwise a stop in the middle
+        // would look like "not sent yet" and send it again.
+        const marked=writeChatQueue(workspaceKey, [{...item,delivery:{...effective,sending:true}},...stored.slice(1)])
+        if(!marked){
+          if(workspaceNow.current===workspaceKey) setError(t('Solum could not keep the queued message on this computer, so it was not sent. Make room and try again.'))
+          break
+        }
         if(workspaceNow.current===workspaceKey){ queueNow.current=readChatQueue(workspaceKey); setQueued(queueNow.current) }
         const target=effective.conversationId
         const onScreen=(conversationNow.current?.id??undefined)===target

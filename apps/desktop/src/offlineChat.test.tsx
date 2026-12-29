@@ -169,7 +169,7 @@ describe('a chat message that needs a connection while offline', () => {
   })
 
   it('keeps a queued message when solumd answers with an error, and tries again when the connection comes back', async () => {
-    const send = vi.spyOn(api, 'chat').mockRejectedValueOnce(Object.assign(new Error('claude: fetch failed'), { status: 502 })).mockResolvedValue({ reply: 'At last', modelUsed: 'claude', contextSnippets: [], conversation: conversation() })
+    const send = vi.spyOn(api, 'chat').mockRejectedValueOnce(Object.assign(new Error('claude: fetch failed'), { status: 400 })).mockResolvedValue({ reply: 'At last', modelUsed: 'claude', contextSnippets: [], conversation: conversation() })
     view(dataOf('queue'))
     setOnline(false)
     write('Waiting')
@@ -270,6 +270,90 @@ describe('a chat message that needs a connection while offline', () => {
     expect(box().value).toBe('Maybe sent')
     setOnline(false); setOnline(true); await act(async () => {})
     expect(send).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not send a queued message again when a 5xx answer may have come after it was kept', async () => {
+    const send = vi.spyOn(api, 'chat').mockRejectedValueOnce(Object.assign(new Error('Bad gateway'), { status: 502 })).mockResolvedValue({ reply: 'Never', modelUsed: 'claude', contextSnippets: [], conversation: conversation() })
+    view(dataOf('queue'))
+    setOnline(false)
+    write('Maybe kept')
+    await click('Send message')
+    setOnline(true)
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Solum did not answer whether this queued message was sent. It was not sent again; check the chat.'))
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(box().value).toBe('Maybe kept')
+    setOnline(false); setOnline(true); await act(async () => {})
+    expect(send).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not send queued messages after “When offline” is changed away from queueing', async () => {
+    const send = vi.spyOn(api, 'chat').mockResolvedValue({ reply: 'Later', modelUsed: 'claude', contextSnippets: [], conversation: conversation() })
+    const refresh = vi.fn(async () => {})
+    const { rerender } = render(<HomeView data={dataOf('queue')} refresh={refresh} visible picked="" defaultModel="claude" selectModel={vi.fn()} />)
+    setOnline(false)
+    write('Held back')
+    await click('Send message')
+    // The user chooses "Just tell me" instead of queueing; the queued message is not sent on the old choice's word.
+    rerender(<HomeView data={dataOf('tell')} refresh={refresh} visible picked="" defaultModel="claude" selectModel={vi.fn()} />)
+    setOnline(true)
+    await act(async () => { await Promise.resolve() })
+    expect(send).not.toHaveBeenCalled()
+    expect(screen.getByRole('status').textContent).toContain('Held back')
+    expect(screen.getByRole('alert').textContent).toBe('Queued messages are waiting because “When offline” is no longer “Queue until online”. Switch it back or remove them.')
+    // Choosing queueing again lets it go when the connection comes back.
+    rerender(<HomeView data={dataOf('queue')} refresh={refresh} visible picked="" defaultModel="claude" selectModel={vi.fn()} />)
+    setOnline(false); setOnline(true)
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+  })
+
+  it('sends a queued message with the on-device model when “Only on this computer” is switched on later', async () => {
+    const send = vi.spyOn(api, 'chat').mockResolvedValue({ reply: 'From here', modelUsed: 'solum-local', contextSnippets: [], conversation: conversation() })
+    view(dataOf('queue'), 'claude')
+    setOnline(false)
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Look it up on the web' }))
+    write('Stay here')
+    await click('Send message')
+    // The user turns "Only on this computer" on while the message waits.
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Only on this computer' }))
+    setOnline(true)
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
+    // It goes to the on-device model with no web and no tools.
+    expect(send.mock.calls[0]!.slice(0, 5)).toEqual(['Stay here', 'solum-local', [], true, undefined])
+    expect(send.mock.calls[0]!.length).toBe(5)
+  })
+
+  it('holds a queued message when “Only on this computer” is switched on later and no on-device model can answer', async () => {
+    const send = vi.spyOn(api, 'chat')
+    const refresh = vi.fn(async () => {})
+    const noLocal = dataOf('queue', models.filter(model => model.kind === 'cli' || model.id === 'auto'))
+    view(noLocal, 'claude')
+    setOnline(false)
+    write('Nowhere to go')
+    await click('Send message')
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Only on this computer' }))
+    setOnline(true)
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('You chose “Only on this computer”, and no on-device model is available to answer. Switch it off or choose an on-device model.'))
+    expect(send).not.toHaveBeenCalled()
+    expect(screen.getByRole('status').textContent).toContain('Nowhere to go')
+  })
+
+  it('sends nothing when the mark that the message may be leaving cannot be kept on this computer', async () => {
+    const send = vi.spyOn(api, 'chat').mockResolvedValue({ reply: 'At last', modelUsed: 'claude', contextSnippets: [], conversation: conversation() })
+    view(dataOf('queue'))
+    setOnline(false)
+    write('Keep the mark')
+    await click('Send message')
+    // Local storage refuses the write that marks the message as sending: nothing leaves on an unmarked queue.
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Quota exceeded') })
+    setOnline(true)
+    await act(async () => { await Promise.resolve() })
+    expect(send).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert').textContent).toBe('Solum could not keep the queued message on this computer, so it was not sent. Make room and try again.')
+    expect(screen.getByRole('status').textContent).toContain('Keep the mark')
+    setItem.mockRestore()
+    setOnline(false); setOnline(true)
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
   })
 
   it('keeps the queue across a remount and with its own workspace, and shows it only there', async () => {

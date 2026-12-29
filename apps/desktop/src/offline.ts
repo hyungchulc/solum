@@ -125,12 +125,18 @@ export function readChatQueue(workspaceKey: string, storage: QueueStorage | unde
   }
 }
 
-export function writeChatQueue(workspaceKey: string, items: readonly QueuedItem[], storage: QueueStorage | undefined = queueStorage()): void {
-  if (!workspaceKey) return
+/** Writes the queue of a workspace; false when this computer would not keep it (then nothing may be sent on its word). */
+export function writeChatQueue(workspaceKey: string, items: readonly QueuedItem[], storage: QueueStorage | undefined = queueStorage()): boolean {
+  if (!workspaceKey) return false
   try {
-    if (items.length) storage?.setItem(CHAT_QUEUE_KEY + workspaceKey, JSON.stringify(items))
-    else storage?.removeItem(CHAT_QUEUE_KEY + workspaceKey)
+    if (items.length) {
+      if (!storage) return false
+      storage.setItem(CHAT_QUEUE_KEY + workspaceKey, JSON.stringify(items))
+    } else {
+      storage?.removeItem(CHAT_QUEUE_KEY + workspaceKey)
+    }
+    return true
   } catch {
-    // A webview that refuses local storage keeps the queue in memory only.
+    return false
   }
 }

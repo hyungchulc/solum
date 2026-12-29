@@ -1951,5 +1951,8 @@ export const en = {
   "Remove queued message: {text}": "Remove queued message: {text}",
   "Solum did not answer whether this queued message was sent. It was not sent again; check the chat.": "Solum did not answer whether this queued message was sent. It was not sent again; check the chat.",
   "A queued message may have been sent before Solum stopped. It was not sent again; check the chat.": "A queued message may have been sent before Solum stopped. It was not sent again; check the chat.",
+  "Queued messages are waiting because “When offline” is no longer “Queue until online”. Switch it back or remove them.": "Queued messages are waiting because “When offline” is no longer “Queue until online”. Switch it back or remove them.",
+  "You chose “Only on this computer”, and no on-device model is available to answer. Switch it off or choose an on-device model.": "You chose “Only on this computer”, and no on-device model is available to answer. Switch it off or choose an on-device model.",
+  "Solum could not keep the queued message on this computer, so it was not sent. Make room and try again.": "Solum could not keep the queued message on this computer, so it was not sent. Make room and try again.",
 } as const
 export type MessageKey = keyof typeof en
