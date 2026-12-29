@@ -6,6 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+// beforeEach starts the real solumd, which start() waits up to 15 s for to listen (and afterEach ends it): the
+// 10 s hook default cuts that wait short when the runner is busy.
+vi.setConfig({ hookTimeout: 30_000 });
+
 let dir: string, bin: string, url: string, port: number, daemon: ChildProcess | undefined, log: string;
 
 /** The real solumd, so that it can be ended in every way. */
