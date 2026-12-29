@@ -129,7 +129,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
       {snapshot?.active&&<div><p className="message-user whitespace-pre-wrap">{snapshot.active.message}</p><p role="status">{t(snapshot.active.phase==='waiting'?'Waiting for your approval':snapshot.active.phase==='interrupted'?'Interrupted':snapshot.active.phase==='cancelling'?'Stopping…':'Running…')}</p>
         {!!snapshot.active.tools?.length&&<><TaskReceiptList steps={snapshot.active.tools} onReviewHome={expand}/><ToolsUsed steps={snapshot.active.tools}/></>}
         {waiting&&<AllowCall call={waiting} model={snapshot.active.modelId?friendly(snapshot.active.modelId):snapshot.conversation?.modelId?friendly(snapshot.conversation.modelId):t('Home')} busy={pending} decide={decide}/>}
-        {!waiting&&snapshot.active.phase!=='interrupted'&&<button type="button" className="btn" disabled={pending||snapshot.active.phase==='cancelling'} onClick={()=>void action(()=>api.cancelHome(snapshot.active!.id))}>{t('Stop')}</button>}
+        {snapshot.active.phase!=='interrupted'&&<button type="button" className="btn" disabled={pending||snapshot.active.phase==='cancelling'} onClick={()=>void action(()=>api.cancelHome(snapshot.active!.id))}>{t(waiting?'Cancel':'Stop')}</button>}
       </div>}
     </div>
   const compose=<form className="timeline-conversation-compose" onSubmit={event=>{event.preventDefault();void send()}}>
@@ -146,7 +146,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
       {saving&&<span role="status" className="muted">{t('Saving…')}</span>}
       {(failure||error)&&<p role="alert">{failure||error}</p>}
     </form>
-  return <section className="timeline-conversation" data-timeline-conversation aria-label={t('Home')}>
+  return <section className="timeline-conversation" data-timeline-conversation data-has-exchange={!!(snapshot?.active||currentExchange||snapshot?.queue.length)||undefined} aria-label={t('Home')}>
     {!quickAsk&&<header className="timeline-conversation-header"><strong className="flex items-center gap-2"><AssistantAvatar icon={identity?.assistantIcon} size={20}/><span dir="auto">{identity?.assistantName||t('Home')}</span></strong><button className="btn" type="button" onClick={()=>void expand()}>{t('Home')} <kbd>{timelineHomeKeys()}</kbd></button></header>}
     {quickAsk?<>{compose}{exchange}</>:<>{exchange}{compose}</>}
   </section>

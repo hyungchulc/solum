@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { NODE_RELEASE } from './stage-node.mjs';
+import { captureStageConfig, stageCapture, signCaptureCopy } from './capture-signed-stage.mjs';
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const exactVersion = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
@@ -30,7 +31,7 @@ export function bundleOverlayConfig(stagedRelDir) {
   return { bundle: { resources: { [`${stagedRelDir}/runtime`]: 'runtime', [`${stagedRelDir}/daemon`]: 'daemon', [`${stagedRelDir}/speech`]: 'speech' } } };
 }
 /**
- * Pure preflight for the future signed capture bundle. It deliberately does
+ * Pure preflight for the explicitly signed, dormant capture bundle. It deliberately does
  * not search Keychain, sign, build, stage or launch anything. Rust checks the
  * certificate requirements independently; this plan cannot grant capture.
  * No identity display name or runtime-selected path is accepted.
@@ -54,7 +55,7 @@ export function captureSigningPlan(env = process.env) {
       { path: 'Contents/Frameworks/solum-capture-attestation.node', identifier: 'dev.solum.app.capture-attestation' },
       { path: '.', identifier: 'dev.solum.app' },
     ],
-    state: 'blocked-until-helper-parent-grant',
+    state: 'package-only-capture-dormant',
   };
 }
 export function resolveTauriCommand({ localBin, hasCargoTauri = false } = {}) {
@@ -67,12 +68,13 @@ export function buildHdiutilArgs({ volumeName = 'Solum', stagingDir, dmgPath }) 
   return ['create', '-volname', volumeName, '-srcfolder', stagingDir, '-format', 'UDZO', dmgPath];
 }
 export function parseArgs(argv, env = process.env) {
-  const opts = { output: null, nodeArchive: env.SOLUM_NODE_ARCHIVE || null, tauriVersion: env.SOLUM_TAURI_CLI_VERSION || null, skipBuild: false };
+  const opts = { output: null, nodeArchive: env.SOLUM_NODE_ARCHIVE || null, tauriVersion: env.SOLUM_TAURI_CLI_VERSION || null, skipBuild: false, captureIdentity: null };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--output' && argv[i + 1] && !argv[i + 1].startsWith('--')) opts.output = resolve(argv[++i]);
     else if (arg === '--node-archive' && argv[i + 1] && !argv[i + 1].startsWith('--')) opts.nodeArchive = resolve(argv[++i]);
     else if (arg === '--tauri-cli-version' && argv[i + 1] && !argv[i + 1].startsWith('--')) opts.tauriVersion = argv[++i];
+    else if (arg === '--capture-identity' && argv[i + 1] && !argv[i + 1].startsWith('--')) opts.captureIdentity = argv[++i];
     else if (arg === '--skip-build') opts.skipBuild = true;
     else throw new Error(`Unknown argument or missing value: ${arg}`);
   }
@@ -182,11 +184,12 @@ function verifyCli(command, version, run, cwd) {
 /** The command seam is for synthetic tests; production uses the real local tools. */
 export async function buildMacLocal({ argv = process.argv.slice(2), env = process.env, repoDir = repo, platform = process.platform, arch = process.arch, run = execFileSync } = {}) {
   if (platform !== 'darwin') throw new Error('release:mac:local must be run on macOS (darwin).');
-  // Until the helper verifies its own parent/grant, the opt-in signed
-  // capture profile must fail before creating files or invoking build/sign
-  // tools. The ordinary no-capture local build remains unchanged.
-  if (captureSigningPlan(env)) throw new Error('Capture signing selected, but helper parent/grant and nested signing are not yet wired; no capture bundle was built.');
   const opts = parseArgs(argv, env), target = macTargetForArch(arch), archLabel = dmgArchLabel(arch);
+  const capture = captureStageConfig(captureSigningPlan(env),env,opts);
+  // Tauri itself must not choose a personal signing identity or notarize.
+  // Explicit manual nested signing occurs only on the private DMG copy.
+  const buildEnv = {...env};
+  if(capture) for(const key of Object.keys(buildEnv)) if(key.startsWith('APPLE_')||key==='CSC_LINK'||key==='CSC_KEY_PASSWORD') delete buildEnv[key];
   const tauriDir = join(await realpath(repoDir), 'apps', 'desktop', 'src-tauri'), desktop = dirname(tauriDir);
   await canonicalDir(tauriDir);
   const config = JSON.parse(await readFile(join(tauriDir, 'tauri.conf.json'), 'utf8'));
@@ -214,29 +217,41 @@ export async function buildMacLocal({ argv = process.argv.slice(2), env = proces
     ], { cwd: repoDir, stdio: 'inherit' });
     stagedDir = await mkdtemp(join(tauriDir, '.solum-local-stage-')); stagedId = await infoOf(stagedDir);
     const stageNode = join(repoDir, 'scripts', 'stage-node.mjs'), stageDaemon = join(repoDir, 'scripts', 'stage-daemon.mjs');
-    run(process.execPath, [stageNode, target, archivePath, join(stagedDir, 'runtime')], { cwd: repoDir, stdio: 'inherit' });
+    run(process.execPath, [stageNode, target, archivePath, join(stagedDir, 'runtime'), ...(capture?['--capture-headers']:[])], { cwd: repoDir, stdio: 'inherit' });
     run(process.execPath, [stageDaemon, join(stagedDir, 'daemon')], { cwd: repoDir, stdio: 'inherit' });
     await stageSpeech({ repoDir, stagedDir, arch, run });
+    const captureStage = capture ? await stageCapture({repoDir:await realpath(repoDir),stagedDir,arch,run,plan:capture,env:buildEnv}) : null;
     const expected = await resourceManifest(stagedDir);
     overlayPath = `${stagedDir}.json`;
     const overlayFile = await open(overlayPath, 'wx', 0o600);
     try {
       overlayId = await overlayFile.stat({ bigint: true });
-      await overlayFile.writeFile(JSON.stringify(bundleOverlayConfig(basename(stagedDir)), null, 2) + '\n');
+      const overlay=bundleOverlayConfig(basename(stagedDir));
+      if(capture) overlay.bundle.macOS={signingIdentity:'-'};
+      await overlayFile.writeFile(JSON.stringify(overlay, null, 2) + '\n');
     } finally { await overlayFile.close(); }
     // Tauri build only .app, not Finder DMG scripting. No mutable dlx fallback.
     verifyCli(tauriCmd, opts.tauriVersion, run, desktop);
-    run(tauriCmd.bin, [...tauriCmd.args, 'build', '--bundles', 'app', '--config', overlayPath], { cwd: desktop, stdio: 'inherit' });
+    run(tauriCmd.bin, [...tauriCmd.args, 'build', '--bundles', 'app', '--config', overlayPath], { cwd: desktop, env:buildEnv, stdio: 'inherit' });
     const appPath = join(tauriDir, 'target', 'release', 'bundle', 'macos', 'Solum.app');
     await canonicalDir(appPath);
     assertManifest(expected, await resourceManifest(join(appPath, 'Contents', 'Resources')));
-    // Do not chmod or otherwise modify a built bundle after verification.
+    // Never modify the original built bundle after verification. An explicit
+    // capture profile signs only the private DMG staging copy.
     const tempRoot = await realpath(tmpdir());
     dmgStageDir = await mkdtemp(join(tempRoot, 'solum-dmg-stage-')); dmgStageId = await infoOf(dmgStageDir);
     const stagedApp = join(dmgStageDir, 'Solum.app');
     run('ditto', [appPath, stagedApp], { stdio: 'inherit' });
     await canonicalDir(stagedApp);
     assertManifest(expected, await resourceManifest(join(stagedApp, 'Contents', 'Resources')));
+    if(capture) {
+      await signCaptureCopy({app:stagedApp,stage:captureStage,plan:capture,run});
+      // Signing intentionally changes exactly Node and the speech executable;
+      // all other resource bytes must survive the signing operation untouched.
+      const signed = await resourceManifest(join(stagedApp,'Contents','Resources'));
+      for(const key of ['runtime/bin/node',`speech/bin/${speechProduct}`]) expected.set(key,signed.get(key));
+      assertManifest(expected,signed);
+    }
     await symlink('/Applications', join(dmgStageDir, 'Applications'));
     await mkdir(dirname(requested), { recursive: true });
     const parent = await realpath(dirname(requested)), parentId = await canonicalDir(parent), dmgPath = join(parent, basename(requested));
@@ -262,7 +277,7 @@ export async function buildMacLocal({ argv = process.argv.slice(2), env = proces
     if (!same(tempInfo, await infoOf(dmgPath))) throw new Error('Published image identity changed.');
     const parentHandle = await open(parent, constants.O_RDONLY);
     try { await parentHandle.sync(); } finally { await parentHandle.close(); }
-    return { appPath, dmgPath, sizeBytes: verified.size, sha256: verified.sha256 };
+    return { appPath, ...(capture&&{appPathIsUnsignedBuild:true,capturePackage:'signed-dormant'}), dmgPath, sizeBytes: verified.size, sha256: verified.sha256 };
   } finally {
     // Attempt each owned cleanup even if another removal fails. The lock is
     // released last, after the private build resources have been handled.

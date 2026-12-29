@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { generateAssistantReply } from "./modelRouter.js";
 import { askModel, checkSignIn, embedOnDevice, detectAvailableModels, GROK_COMPATIBILITY_TTL_MS,nobodyGot, saysNotReached } from "./providers.js";
+import { namedModelRows,providerCatalog,namedChoice } from "./namedChoices.js";
+import { parseGrokModels } from "./grokCompatibility.js";
 import { staysWithin, type Reach } from "./routing.js";
 
 let dir: string;
@@ -178,6 +180,45 @@ describe("askModel", () => {
     expect(args[args.indexOf("--disallowed-tools") + 1]).toContain("grep");
     expect(args).not.toContain("--always-approve");
     expect(readFileSync(join(dir, "memory"), "utf8")).toBe("0");
+  });
+
+  it("keeps named Grok listing passive until explicit compatible evidence and sends only an exact fresh listed choice",async()=>{
+    const help=grokHelp.replace("  --effort","  --effort <level> (low, high, xhigh)\n  --model <MODEL> Model ID").replace("  whoami  Show account status","  whoami  Show account status\n  models  List available models");
+    const listing=join(dir,"listing"),calls=join(dir,"sequence");
+    writeFileSync(listing,"  * grok-fixture \n  - grok-fixture-fast\n  - foreign/other\n  - grok-duplicate\n  * grok-duplicate");
+    installGrok(`
+      const args=process.argv.slice(2);fs.appendFileSync(${JSON.stringify(calls)},JSON.stringify(args)+"\\n");
+      if(args[0]==="whoami"){console.log(JSON.stringify({isAuthenticated:true}));process.exit(0)}
+      if(args[0]==="models"){if(process.env.GROK_MEMORY!=="0"||process.env.GROK_DISABLE_AUTOUPDATER!=="1"||process.env.GROK_SUBAGENTS!=="0")process.exit(3);console.log(fs.readFileSync(${JSON.stringify(listing)},"utf8"));process.exit(0)}
+      console.log(JSON.stringify({text:"A named fixture."}));
+    `,help);
+    expect((await detectAvailableModels({includeOllama:false})).find(row=>row.id==="grok")?.available).toBe(false);
+    expect(await providerCatalog("grok",true)).toEqual([]);
+    expect(existsSync(join(dir,"call.json"))).toBe(false); // no passive help/listing
+    expect(await checkSignIn("grok")).toMatchObject({compatibility:"compatible",signedIn:true});
+    expect(await providerCatalog("grok",false)).toEqual([]);
+    expect(readFileSync(calls,"utf8")).not.toContain('"models"');
+    const inventory=await detectAvailableModels({includeOllama:false});
+    const rows=await namedModelRows(inventory,{includeAccountCatalogs:true});
+    expect(rows.filter(row=>row.provider==="grok").map(row=>[row.id,row.efforts,row.serviceTier])).toEqual([
+      ["grok/grok-fixture",["low","high","xhigh"],undefined],["grok/grok-fixture-fast",["low","high","xhigh"],undefined]]);
+    expect(namedChoice("grok/grok-fixture/fast")).toBeUndefined();
+    expect(await askModel("grok/grok-fixture-fast",{...request,effort:"xhigh"})).toMatchObject({text:"A named fixture."});
+    const {args}=lastCall();expect(args).toEqual(expect.arrayContaining(["--model","grok-fixture-fast","--effort","xhigh","--no-memory","--no-auto-update","--no-subagents","--sandbox","read-only"]));expect(args).not.toContain('-c');
+    // Listing can change with the same executable. Check immediately before a
+    // prompt, not merely against the earlier 5-minute UI catalog.
+    writeFileSync(listing,"  * grok-fixture");
+    await expect(askModel("grok/grok-fixture-fast",request)).rejects.toMatchObject({unsent:true});
+    expect(lastCall().args).toEqual(["models"]);
+    const stale=vi.spyOn(performance,"now").mockReturnValue(performance.now()+GROK_COMPATIBILITY_TTL_MS+1);
+    const afterFresh=readFileSync(calls,"utf8");
+    try{expect(await providerCatalog("grok",true)).toEqual([]);expect(readFileSync(calls,"utf8")).toBe(afterFresh);}finally{stale.mockRestore();}
+    // Replaced CLI must obtain new explicit positive evidence, not inherit it.
+    installGrok('throw Error("No metadata or prompt on replacement")',help.replace("  --no-memory\n",""));
+    expect(await providerCatalog("grok",true)).toEqual([]);
+    expect(await checkSignIn("grok")).toMatchObject({compatibility:"incompatible"});
+    expect(await providerCatalog("grok",true)).toEqual([]);
+    expect(parseGrokModels("  * grok-safe\n - grok-safe\n - grok-other\n - --bad\n - grok-x/path")).toEqual(["grok-other"]);
   });
 
   it("does not dispatch or start login on an incompatible Grok CLI", async () => {
@@ -456,5 +497,36 @@ describe("a service that is not reached", () => {
   it("does not go to the same model at another place", () => {
     const reach = (...hosts: string[]): Reach => ({ to: hosts.map((name) => ({ model: "ollama/small", place: { at: "host", name } })), fallback: false, budget: 0, limits: hosts.map(() => 0) });
     expect([staysWithin(reach("a"), reach("a", "b")), staysWithin(reach("b"), reach("a")), staysWithin(reach("b", "a"), reach("a", "b"))]).toEqual([true, false, false]);
+  });
+});
+
+
+describe("verified named CLI catalogs",()=>{
+  it("executes an exact named AGY variant with --model but no conflicting effort flag",async()=>{
+    install("agy",`
+      const args=process.argv.slice(2);
+      if(args[0]==="--help"){console.error("  --model     Model for the current CLI session\\n  models          List available models");process.exit(0);}
+      if(args[0]==="models"){console.log("gemini-fixture-high\\tGemini Fixture (High)");process.exit(0);}
+      console.log(JSON.stringify({event:"result",result:{status:"SUCCESS",response:"synthetic answer"}}));
+    `);
+    expect((await askModel("agy/gemini-fixture-high",request)).text).toBe("synthetic answer");
+    const call=lastCall();expect(call.args.slice(call.args.indexOf("--model"),call.args.indexOf("--model")+2)).toEqual(["--model","gemini-fixture-high"]);
+    expect(call.args).toContain("--sandbox");expect(call.args).not.toContain("--effort");
+    const before=lastCall();
+    await expect(askModel("agy/not-listed",request)).rejects.toMatchObject({unsent:true});
+    expect(lastCall()).toEqual(before);
+    await expect(askModel("agy/gemini-fixture-high",{...request,effort:"high"})).rejects.toMatchObject({unsent:true});
+  });
+  it("passes the advertised Claude Fable alias and refuses an absent alias before dispatch",async()=>{
+    install("claude",`
+      const args=process.argv.slice(2);
+      if(args[0]==="--help"){console.log("  --model <model> alias for latest model 'fable', 'opus', 'sonnet'\\n  --effort <level> low, medium, high, xhigh, max");process.exit(0);}
+      console.log(JSON.stringify({type:"result",result:"synthetic Fable"}));
+    `);
+    expect((await askModel("claude/fable",{...request,effort:"high"})).text).toBe("synthetic Fable");
+    const call=lastCall();expect(call.args.slice(call.args.indexOf("--model"),call.args.indexOf("--model")+2)).toEqual(["--model","fable"]);
+    expect(call.args).toContain("--no-session-persistence");
+    await expect(askModel("claude/haiku",request)).rejects.toMatchObject({unsent:true});
+    expect(lastCall()).toEqual(call);
   });
 });

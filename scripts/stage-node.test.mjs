@@ -16,6 +16,8 @@ async function fixture(root, {license = true} = {}) {
   await mkdir(join(source, 'bin'), { recursive: true });
   await writeFile(join(source, 'bin', 'node'), 'synthetic not executable code');
   if (license) await writeFile(join(source, 'LICENSE'), 'synthetic license');
+  await mkdir(join(source,'include/node'),{recursive:true});
+  for(const name of ['node_api.h','node_api_types.h','js_native_api.h','js_native_api_types.h']) await writeFile(join(source,'include/node',name),'fixture '+name);
   await writeFile(join(source, 'unneeded'), 'not bundled');
   const archive = join(root, 'fixture.tar.gz');
   const tar = spawnSync('/usr/bin/tar', ['-czf', archive, '-C', root, prefix]);
@@ -65,4 +67,11 @@ test('CLI only accepts the pinned macOS release targets',()=>within(async root=>
   const linked=spawnSync(process.execPath,[link,'darwin-arm64',archive,output],{encoding:'utf8'});
   assert.notEqual(linked.status,0); assert.match(linked.stderr,/size/);
   assert.deepEqual(Object.keys(NODE_RELEASE.targets).sort(),['darwin-arm64','darwin-x64']);
+}));
+
+test('capture headers are opt-in exact members of the same authenticated snapshot',()=>within(async root=>{
+  const {archive,spec}=await fixture(root),output=join(root,'signed runtime');
+  await stageNodeRelease(archive,output,spec,true);
+  assert.deepEqual((await readdir(join(output,'capture-headers'))).sort(),['js_native_api.h','js_native_api_types.h','node_api.h','node_api_types.h']);
+  assert.equal(await readFile(join(output,'capture-headers','node_api.h'),'utf8'),'fixture node_api.h');
 }));

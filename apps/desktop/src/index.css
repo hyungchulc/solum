@@ -1130,7 +1130,11 @@ dialog.setup-dialog .setup-frame { height:100%; width:100%; }
 .quick-ask-assistant { display:flex; flex:1; min-block-size:0; min-inline-size:0; }
 .quick-ask-assistant[hidden] { display:none; }
 .quick-ask-assistant .timeline-conversation { border:0; border-radius:0; flex:1; background:transparent; }
-.quick-ask-assistant .timeline-conversation-compose { max-block-size:100%; background:var(--bg-elevated); border-block-start:0; border-block-end:1px solid var(--separator); }
+.quick-ask-assistant .timeline-conversation-compose { min-block-size:0; max-block-size:100%; background:var(--bg-elevated); border-block-start:0; border-block-end:1px solid var(--separator); }
+/* The empty Spotlight composer may use the available panel. Once a reply or
+   pending approval exists, reserve a scrollable viewport for it even if the
+   shared draft has many attachments, an error, or expanded model controls. */
+.quick-ask-assistant .timeline-conversation[data-has-exchange] .timeline-conversation-compose { max-block-size:55%; }
 .quick-ask-apps { display:flex; flex-direction:column; flex:1; min-block-size:0; min-inline-size:0; padding:12px 16px; gap:10px; }
 .quick-ask-app-field { display:flex; align-items:center; gap:8px; min-inline-size:0; padding:6px 10px; border:1px solid var(--separator); border-radius:10px; }
 .quick-ask-app-field:focus-within { border-color:var(--focus-ring); outline:var(--focus-width) solid var(--focus-ring); outline-offset:-1px; }

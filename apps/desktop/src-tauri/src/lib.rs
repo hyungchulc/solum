@@ -7,6 +7,8 @@ mod managed_transport;
 #[cfg(target_os = "macos")]
 mod media_permissions;
 #[cfg(target_os = "macos")]
+mod speech_permission;
+#[cfg(target_os = "macos")]
 mod native_capture_identity;
 #[cfg(target_os = "macos")]
 mod native_capture_transport;
@@ -162,6 +164,8 @@ pub fn run() {
             managed_daemon::managed_daemon_media_ready,
             #[cfg(target_os = "macos")]
             apple_connections::apple_connection_permissions,
+            #[cfg(target_os = "macos")]
+            speech_permission::request_speech_recognition,
             #[cfg(target_os = "macos")]
             apple_connections::check_apple_mail_read_permission,
             #[cfg(target_os = "macos")]

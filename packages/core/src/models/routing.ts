@@ -311,7 +311,7 @@ export async function runRouted(
   const thinking = (modelId: string, models: ModelProviderInfo[]): { effort?: Effort; why: SolumText[] } => {
     const { effort } = listed(db, asked, models), wish = picked ?? (effort === "auto" ? need()?.effort : effort);
     const exact=namedChoice(modelId), levels=models.find(model=>model.id===modelId)?.efforts??effortsOf(modelId);
-    if(exact&&picked&&!levels.includes(picked))throw Object.assign(new ModelError("This model does not support the selected thinking level. No request was sent."),{unsent:true as const});
+    if(exact&&picked&&!levels.includes(picked))throw Object.assign(told(ModelError,"This model does not support the selected thinking level. No request was sent."),{unsent:true as const});
     const found = wish && nearestEffort(wish, levels);
     if (!found) return { why: [] };
     const level = LEVEL_TEXTS[found];
@@ -392,8 +392,9 @@ export async function runRouted(
     const models = await detectAvailableModels();
     const exact=namedChoice(wanted);
     if(exact){
-      const row=(await namedModelRows(models)).find(model=>model.id===wanted);
-      if(!row||pinnedName!==undefined&&pinnedName!==exact.model)throw Object.assign(new ModelError("The selected model or Fast mode is no longer available. No request was sent."),{unsent:true as const});
+      if(onDevice)throw told(ModelError,"This message may only go to a model on this computer. Choose one of those.");
+      const row=(await namedModelRows(models,{includeAccountCatalogs:true})).find(model=>model.id===wanted);
+      if(!row||pinnedName!==undefined&&pinnedName!==exact.model)throw Object.assign(told(ModelError,"The selected model or Fast mode is no longer available. No request was sent."),{unsent:true as const});
       models.push(row);
     }
     if(wanted==="grok"){
