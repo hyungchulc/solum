@@ -6,7 +6,7 @@ import { retrieve } from "./retrieval.js";
 import { assertExecutionAllowed } from "../security/provenanceGate.js";
 import type {
   ExecutionGateDecision, MemoryAdapter, MemoryAdapterStatus, MemoryApproval, MemoryExportEntry, MemoryLayer,
-  MemoryHitScores, MemoryProposal, MemorySearchHit, MemorySystemKind, MemoryTimelineEntry, ProvenanceTag,
+  MemoryHitScores, MemoryProposal, MemorySearchHit, MemorySystemKind, MemoryTimelineEntry, PageMark, ProvenanceTag,
 } from "../types.js";
 import { outlinedLinks, type MemoryPageOutline } from "./links.js";
 import { authorOf, isBy, linesIn, NOBODY } from "./authors.js";
@@ -442,6 +442,20 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   protected async stampOf(path: string): Promise<string | undefined> {
     const { mtimeNs, ctimeNs, size, ino } = await stat(await this.local(path), { bigint: true });
     return [mtimeNs, ctimeNs, size, ino].join(":");
+  }
+
+  async markOf(path: string, before?: PageMark | null): Promise<PageMark | null> {
+    this.checkPage(path);
+    try {
+      // Before the text, as in `outlines`.
+      const stamp = await this.stampOf(path);
+      if (stamp !== undefined && before?.stamp === stamp) return before;
+      const content = await this.load(path);
+      return content === null ? null : { hash: hash(content), stamp };
+    } catch (error) {
+      if (missing(error)) return null;
+      throw error;
+    }
   }
 
   private outlined = new Map<string, { stamp?: string; outline: MemoryPageOutline }>();

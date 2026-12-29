@@ -32,6 +32,31 @@ const memory = (more = "") => `const pages = new Map();
     write: async (p, c) => { pages.set(p, c); }, remove: async (p) => { pages.delete(p); } ${more} });`;
 
 describe("memory plugins", () => {
+  it("has a mark for each page that changes with its text alone, and reads files again only when they have changed", async () => {
+    const hub = new MemoryHub(join(dir, "ws"));
+    await hub.init();
+    const page = join(hub.rootDir, "02-ltm/a.md"), read = vi.spyOn(hub.active as unknown as { load(path: string): Promise<string | null> }, "load");
+    const mark = (before?: Awaited<ReturnType<NonNullable<typeof hub.active.markOf>>>) => hub.active.markOf!("02-ltm/a.md", before);
+    expect(await mark()).toBeNull();
+    read.mockClear();
+    await writeFile(page, "One");
+    const one = await mark();
+    expect(await mark(one)).toBe(one);
+    expect(read).toHaveBeenCalledOnce();
+    await writeFile(page, "Two!");
+    expect((await mark(one))!.hash).not.toBe(one!.hash);
+    await writeFile(page, "One");
+    expect((await mark(one))!.hash).toBe(one!.hash);
+    for (const path of ["../x.md", "nowhere/x.md", ".solum-meta/state.json"]) await expect(hub.active.markOf!(path)).rejects.toThrow();
+
+    // A plugin has no file to look at, so its text is read each time.
+    await hub.switchSystem(await hub.usePlugin(await plugin(memory(', extra: pages.set("a.md", "One")'))));
+    const own = await hub.active.markOf!("a.md");
+    expect(own).toEqual({ hash: one!.hash, stamp: undefined });
+    expect(await hub.active.markOf!("a.md", own)).toEqual(own);
+    expect(await hub.active.markOf!("b.md")).toBeNull();
+  });
+
   it("does not start a plugin's code in safe mode, and starts it again once safe mode is off", async () => {
     const ws = join(dir, "ws"), hub = new MemoryHub(ws);
     await hub.init();

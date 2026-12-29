@@ -21,6 +21,7 @@ import {
   type UpdateRecordInput,
 } from "@solum/core";
 import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
+import { httpOut, McpListeners } from "./mcpListen.js";
 import type { WorkspaceFilesystem } from "@solum/core";
 import { diagnose } from "./doctor.js";
 import { checkWorkspaceFilesystem, type WorkspaceFilesystemState } from "./workspaceFilesystemStatus.js";
@@ -61,6 +62,7 @@ export interface SolumContext {
   channels: ChannelRuntime;
   /** One for all requests, because it knows which sign-in waits. Close it before the database. */
   mcpServers: McpServers;
+  /** Agents that wait to hear of changes. */ mcpListeners: McpListeners;
   /** Questions that wait until the user has decided about a call of a tool, by the id of the call. */
   toolRuns: Map<string, WaitingChat>;
   /** Chat messages that wait until the service of their model can be reached. */
@@ -254,7 +256,7 @@ export async function createSolumContext(
     const ctx: SolumContext = {
       extensions, skills: new Skills(db, cliPlace, skillSources, () => extensions.choices()),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), channels, mcpServers: new McpServers(db), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), channels, mcpServers: new McpServers(db), mcpListeners: new McpListeners({ db, memoryHub, followSettings }), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     // What came in last may have been left when solumd stopped.
@@ -328,6 +330,7 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
     inbox: unavailable("inbox") as AgentInbox, inboxServer,
     extensions: unavailable("extensions") as Extensions, serverSources: unavailable("serverSources") as ServerSources,
     mcpServers,
+    mcpListeners: new McpListeners({ db, memoryHub: unavailable("memoryHub") as MemoryHub, followSettings: async () => {} }),
     dataExport,
     places: async () => { throw new Error("Solum is waiting for your recovery choice; places is not available."); },
     live: new LiveBoard(), liveCalls: new Map(),
@@ -2164,8 +2167,9 @@ async function handleMcp(req: http.IncomingMessage, res: http.ServerResponse, ct
   }
   // Only a tunnel to here has this port, so this shows that it works, also when agents are switched off.
   if (new URL(`http://${req.headers.host}`).port === String(BRIDGE_PORT) && BRIDGE_PORT !== ctx.port) ctx.bridgeSeenAt = new Date().toISOString();
-  const response = await handleMcpRequest(rpcBody, ctx, "http", req.headers);
-  send(res, response === undefined ? 202 : mcpHttpStatus(rpcBody, response, req.headers), response);
+  const out = httpOut(res), response = await handleMcpRequest(rpcBody, ctx, "http", req.headers, out);
+  if (res.headersSent) out.finish(response);
+  else if (!out.signal.aborted) send(res, response === undefined ? 202 : mcpHttpStatus(rpcBody, response, req.headers), response);
 }
 
 async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: SolumContext) {
@@ -2178,7 +2182,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   if (origin !== undefined) {
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, PUT, DELETE, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Accept, Range, X-Solum-Request, X-Solum-Workspace, Mcp-Protocol-Version, Mcp-Session-Id");
+    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Accept, Range, X-Solum-Request, X-Solum-Workspace, Mcp-Protocol-Version, Mcp-Session-Id, Mcp-Method, Mcp-Name");
   }
   if (req.method === "OPTIONS") {
     send(res, 204);
