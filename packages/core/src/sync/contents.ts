@@ -33,7 +33,7 @@ export const SYNCED: Record<string, { sent: string; not?: string }> = {
   bookmarks: { sent: "record_id created_at" },
   record_links: { sent: "part_id whole_id created_at" },
   // The files of attachments do not go, so a record says nothing about them elsewhere. The history is of what was done here.
-  // `imported` is the row of imported_notes that comes back when the record does; imported_notes stays on this device too.
+  // `imported` is the Notion import's note row kept to bring back on undo; imported_notes stays on this device, so it does too.
   trash: { sent: "record bookmarked_at deleted_at deleted_by", not: "id attachments changes imported" },
   trash_links: { sent: "part_id whole_id created_at", not: "trash_id" },
   // The model and whether a forest gets it are a yes for this device, and so is `on_device`: see `writeChat`. `imported_id` is unique

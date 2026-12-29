@@ -5,6 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { McpServers as RealServers, type McpServerInfo, type McpServers, type McpToolMode } from "../adapters/mcpServers.js";
 import { OneDb } from "../db/oneDb.js";
 import { exactCallTarget, ToolRun } from "./chatTools.js";
+import { installHomePolicy, homePolicy, requireHomePolicy } from "./homePolicy.js";
+import { updateSettings } from "../settings/settings.js";
 import { Harness } from "./harness.js";
 
 let dir: string, db: OneDb, list: McpServerInfo[];
@@ -263,6 +265,25 @@ it("in a meeting keeps back what a tool said and what a model wants to send when
   const wants = meeting(); await wants.next();
   expect(calls).toEqual([]); expect(asked().at(-1)).not.toContain("secret");
   expect(wants.steps).toEqual([{ server: "Mail", tool: "find", input: { q: "secret" }, outcome: "unused", text: expect.stringContaining("has words that you have excluded"), withheld: true }]);
+});
+
+
+it("Home automatic tools use only connected choices and cannot proceed on an old privacy decision", async () => {
+  installHomePolicy(db);
+  const policy = homePolicy(db);
+  list[1]!.check.ok = false;
+  plans(use("s1.send", { to: "Fixture" }), done);
+  const chat = new ToolRun(db, servers, { message: "Fixture", modelId: "claude" }, authorize, () => requireHomePolicy(db, policy));
+  try {
+    const call = await chat.next();
+    expect(call?.tool).toBe("send");
+    expect(asked()[0]).not.toContain("About route");
+    updateSettings(db, { privacy: { homeLocalOnly: true } });
+    updateSettings(db, { privacy: { homeLocalOnly: false } });
+    expect(() => chat.allowAlways(call!.id, true)).toThrow("Home chat privacy settings changed");
+    await expect(chat.next({ id: call!.id, approved: true })).rejects.toThrow("Home chat privacy settings changed");
+    expect(calls).toEqual([]); expect(authorize).not.toHaveBeenCalled();
+  } finally { chat.close(); }
 });
 
 it("lets a tool that acts go by itself only for the exact call the user allowed under the same message, after the warning, before any answer of a tool, and never for what was said in a room", async () => {
