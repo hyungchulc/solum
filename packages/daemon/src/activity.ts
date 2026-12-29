@@ -1,0 +1,58 @@
+import {
+  assembleLiveActivity, Recordings, type LiveActivity, type LiveProject, type LiveWork,
+} from "@solum/core";
+import type { SolumContext } from "./app.js";
+
+const projectsOf = (db: SolumContext["db"]): LiveProject[] =>
+  db.listRecords({ type: "project", status: "in_progress" }).map(({ id, title }) => ({ id, title }));
+
+const modelName = (id: string) => id === "auto" ? "Auto" : id;
+
+function inboxWork(ctx: SolumContext): { live: LiveWork[]; recent: LiveWork[] } {
+  const live: LiveWork[] = [], recent: LiveWork[] = [];
+  const since = Date.now() - 10 * 60_000;
+  for (const agent of ctx.inbox.agents()) {
+    for (const task of ctx.inbox.tasks(agent.id, { limit: 20 }).tasks) {
+      const item: LiveWork = {
+        id: "inbox-" + task.id, kind: "inbox", agent: agent.name, task: task.text,
+        status: task.state === "claimed" ? "running" : task.state === "waiting" ? "waiting" : task.state === "failed" ? "failed" : "done",
+        startedAt: task.createdAt, ...(task.finishedAt && { finishedAt: task.finishedAt }),
+      };
+      if (task.state === "waiting" || task.state === "claimed") live.push(item);
+      else if ((task.state === "done" || task.state === "failed") && task.finishedAt && Date.parse(task.finishedAt) >= since) recent.push(item);
+    }
+  }
+  return { live, recent };
+}
+
+function queueWork(ctx: SolumContext): LiveWork[] {
+  return ctx.chatQueue.open().map((item) => ({
+    id: "queue-" + item.id, kind: "queue" as const, agent: modelName(item.modelId ?? item.chosen), model: item.modelId ?? item.chosen,
+    task: item.message, status: item.state === "sending" ? "running" as const : "waiting" as const, startedAt: item.createdAt,
+  }));
+}
+
+function jobWork(ctx: SolumContext): LiveWork[] {
+  return ctx.scheduler.runningJobs().map((job) => ({
+    id: "job-" + job.id, kind: "job" as const, agent: "Solum", ...(job.model && { model: job.model }),
+    task: job.step ? `${job.name}: ${job.step}` : job.name,
+    status: "running" as const, startedAt: job.startedAt,
+  }));
+}
+
+/** Everything that is running or waiting now, grouped by the projects it names. */
+export function liveActivity(ctx: SolumContext): LiveActivity {
+  const projects = projectsOf(ctx.db);
+  const inbox = inboxWork(ctx);
+  const recording = new Recordings(ctx.db).state();
+  const importing = ctx.repriseImport.current();
+  const live: LiveWork[] = [
+    ...ctx.live.current(),
+    ...queueWork(ctx),
+    ...jobWork(ctx),
+    ...inbox.live,
+    ...(recording ? [{ id: "recording-" + recording.recordId, kind: "recording" as const, agent: "Solum", task: recording.title, status: "running" as const, startedAt: recording.startedAt }] : []),
+    ...(importing?.running ? [{ id: "import-" + importing.id, kind: "import" as const, agent: "Solum", task: "Import from Reprise", status: "running" as const, startedAt: new Date().toISOString() }] : []),
+  ];
+  return assembleLiveActivity(live, [...ctx.live.recent(), ...inbox.recent], projects);
+}

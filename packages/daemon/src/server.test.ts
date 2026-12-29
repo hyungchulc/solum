@@ -54,7 +54,7 @@ describe("server basics", () => {
     expect(await ok("GET", "/health")).toEqual({ ok: true, workspaceDir, version: "0.1.0" });
     const data = await ok("GET", "/api/bootstrap");
     expect(Object.keys(data).sort()).toEqual([
-      "activeMemorySystem", "agentServices", "audit", "budget", "captures", "channels", "dashboards", "databaseRights", "evaluatedDashboards",
+      "activeMemorySystem", "activity", "agentServices", "audit", "budget", "captures", "channels", "dashboards", "databaseRights", "evaluatedDashboards",
       "exclusionRules", "grokBotBridge", "grokBotMcpConfig", "jobs", "memoryProposals", "memoryStatuses", "models", "nextRuns",
       "overlaps", "records", "repriseStatus", "runs", "savedViews", "schedulerTimeZone", "settings", "workspaceDir", "workspaceFilesystem", "workspaceKey",
     ]);
@@ -64,6 +64,23 @@ describe("server basics", () => {
     expect(data.memoryStatuses).toHaveLength(2);
     expect(ctx.port).toBeGreaterThan(0);
     expect(data.grokBotMcpConfig.mcpServers.solum.url).toBe(`http://127.0.0.1:${ctx.port}/mcp`);
+    expect(data.activity).toMatchObject({ running: 0, waiting: 0, items: [] });
+    expect(data.activity.projects.map((project: { title: string }) => project.title)).toContain("Website refresh");
+  });
+
+  it("shows live activity for waiting agent tasks, grouped with projects in progress", async () => {
+    const empty = await ok("GET", "/api/activity");
+    expect(empty).toMatchObject({ running: 0, waiting: 0, items: [] });
+    expect(empty.projects.map((project: { title: string }) => project.title)).toContain("Website refresh");
+    const { agent } = ctx.inbox.add("pickle", "Pickle");
+    ctx.inbox.post(agent.id, { text: "Find a florist for Website refresh", key: "live-1" });
+    const waiting = await ok("GET", "/api/activity");
+    expect(waiting.waiting).toBe(1);
+    expect(waiting.items).toMatchObject([{ kind: "inbox", agent: "Pickle", status: "waiting", projectTitle: "Website refresh" }]);
+    expect(waiting.groups[0]).toMatchObject({ title: "Website refresh" });
+    await ok("POST", "/api/chat", { message: "Say hello", modelId: "solum-local" });
+    const after = await ok("GET", "/api/activity");
+    expect(after.recent.some((item: { kind: string; status: string }) => item.kind === "chat" && item.status === "done")).toBe(true);
   });
 
   it("returns a redacted manual doctor report about the running daemon, without creating records or exposing paths", async () => {

@@ -123,6 +123,8 @@ export class SchedulerEngine {
   private readonly pipelines: Pipelines;
   /** Runs with steps in this process, by their job. */
   private readonly running = new Map<string, AbortController>();
+  /** When each run in this process began. */
+  private readonly startedAt = new Map<string, string>();
   private halted = false;
 
   constructor(private readonly db: OneDb) {
@@ -378,6 +380,8 @@ export class SchedulerEngine {
     if (!isScheduled(job)) throw told(Error, "Job is disabled or has an external owner");
     if (hasSteps(job)) return this.runSteps(job, hub);
     const startedAt = new Date().toISOString();
+    this.startedAt.set(job.id, startedAt);
+    this.running.set(job.id, new AbortController());
     let result: Result;
     let status: SchedulerRunRecord["status"] = "ok";
     try {
@@ -387,8 +391,30 @@ export class SchedulerEngine {
     } catch (error) {
       status = "error";
       result = { summary: error instanceof Error ? error.message : String(error), metrics: {} };
+    } finally {
+      this.running.delete(job.id);
+      this.startedAt.delete(job.id);
     }
     return this.finish(job, { id: randomUUID(), startedAt, status, ...result });
+  }
+
+  /** Jobs that are running in this process or still open after a stop. */
+  runningJobs(): { id: string; name: string; type: SchedulerJob["type"]; startedAt: string; step?: string; model?: string }[] {
+    const ids = new Set([...this.running.keys(), ...this.startedAt.keys()]);
+    for (const row of this.db.sqlite.prepare("SELECT job_id FROM scheduler_open_runs").all()) ids.add(row.job_id as string);
+    const jobs = [];
+    for (const id of ids) {
+      const job = this.find(id);
+      if (!job) continue;
+      const open = this.pipelines.open(id);
+      const startedAt = this.startedAt.get(id) ?? open?.startedAt ?? new Date().toISOString();
+      const step = open && this.pipelines.stepsOf(open.runId).find((item) => item.state === "running");
+      jobs.push({
+        id, name: job.name, type: job.type, startedAt,
+        ...(step && { step: step.name ?? step.kind, ...(step.modelId && { model: step.modelId }) }),
+      });
+    }
+    return jobs;
   }
 
   private finish(job: SchedulerJob, result: Pick<SchedulerRunRecord, "id" | "startedAt" | "status" | "summary" | "metrics" | "steps">): SchedulerRunRecord {
@@ -443,6 +469,7 @@ export class SchedulerEngine {
     const startedAt = new Date().toISOString(), { runId, steps } = this.pipelines.begin(job.id, startedAt);
     const stop = new AbortController(), call: StepCall = { db: this.db, hub, work: {} };
     this.running.set(job.id, stop);
+    this.startedAt.set(job.id, startedAt);
     if (this.halted) stop.abort("halt");
     const ends: (StepEnd & { step: PipelineStep })[] = [];
     let failed = false;
@@ -462,6 +489,7 @@ export class SchedulerEngine {
       }
     } finally {
       this.running.delete(job.id);
+      this.startedAt.delete(job.id);
     }
     const cut = !failed && ends.some(({ state }) => state === "stopped" || state === "interrupted" || state === "not_run");
     const errors = ends.filter(({ state }) => state === "error").map(({ step, summary }) => (step.prompt ? `${step.prompt.name}: ${summary}` : summary));
