@@ -17,7 +17,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, vi } from 'vitest'
 import {
   accentColors, accentMetadata, appearanceTokens, colorSchemeQuery, createThemeController, highContrastTokens,
-  initializeTheme, isAccentColor, isThemeMode, resolveTheme, resolveTokens, textScaleFactors, themeModes, themeStorageKeys,
+  initializeTheme, isAccentColor, isReducedMotionMode, isThemeMode, resolveTheme, resolveTokens, textScaleFactors, themeModes, themeStorageKeys,
 } from './theme'
 import { Disclosure, EmptyState, Mark, MetricWidget, SegmentedControl, StatusDot, StatusPill, colors, dateOf, dayKey, errorMessage, shortDate, statuses } from './components/ui'
 import { api, type Bootstrap, type OneDbRecord } from './api'
@@ -52,8 +52,8 @@ function themeHarness(saved: Record<string, string> = {}, dark = false) {
 describe('appearance preferences', () => {
   it('defaults to the system appearance and blue without writing a preference', () => {
     const env = themeHarness({}, true)
-    expect(env.controller.getSnapshot()).toEqual({ mode: 'system', resolved: 'dark', accent: 'blue', density: 'comfortable', reducedMotion: false, highContrast: false, textSize: 'default' })
-    expect(env.root.dataset).toMatchObject({ theme: 'dark', accent: 'blue', density: 'comfortable', reducedMotion: 'false', contrast: 'normal', textSize: 'default' })
+    expect(env.controller.getSnapshot()).toEqual({ mode: 'system', resolved: 'dark', accent: 'blue', density: 'comfortable', reducedMotion: 'system', highContrast: false, textSize: 'default' })
+    expect(env.root.dataset).toMatchObject({ theme: 'dark', accent: 'blue', density: 'comfortable', reducedMotion: 'system', contrast: 'normal', textSize: 'default' })
     expect(env.values.size).toBe(0)
     env.controller.dispose()
   })
@@ -90,7 +90,7 @@ describe('appearance preferences', () => {
 
   it('falls back on corrupt saved values and rejects invalid setters', () => {
     const env = themeHarness({ 'solum.theme': 'sepia', 'solum.accent': 'red' })
-    expect(env.controller.getSnapshot()).toEqual({ mode: 'system', resolved: 'light', accent: 'blue', density: 'comfortable', reducedMotion: false, highContrast: false, textSize: 'default' })
+    expect(env.controller.getSnapshot()).toEqual({ mode: 'system', resolved: 'light', accent: 'blue', density: 'comfortable', reducedMotion: 'system', highContrast: false, textSize: 'default' })
     env.controller.setMode('invalid' as never); env.controller.setAccent('invalid' as never)
     expect(env.root.dataset).toMatchObject({ theme: 'light', accent: 'blue' })
     expect(isThemeMode(null)).toBe(false); expect(isAccentColor('constructor')).toBe(false)
@@ -147,6 +147,23 @@ describe('appearance preferences', () => {
     restored.controller.syncFromSettings({ ...DEFAULT_SOLUM_SETTINGS.appearance, textSize: 'larger' })
     expect(restored.root.dataset.textSize).toBe('larger')
     expect(restored.values.get(themeStorageKeys.textSize)).toBe('larger')
+    env.controller.dispose(); restored.controller.dispose()
+  })
+
+  it('changes the reduced motion choice among system, on and off, persists it, and follows the appearance settings', () => {
+    const env = themeHarness({ 'solum.reducedMotion': 'true' })
+    expect(env.controller.getSnapshot().reducedMotion).toBe('on')
+    env.controller.setReducedMotion('off')
+    expect(env.root.dataset.reducedMotion).toBe('off')
+    expect(env.values.get(themeStorageKeys.reducedMotion)).toBe('off')
+    env.controller.setReducedMotion('invalid' as never)
+    expect(env.root.dataset.reducedMotion).toBe('off')
+    const restored = themeHarness(Object.fromEntries(env.values))
+    expect(restored.controller.getSnapshot().reducedMotion).toBe('off')
+    restored.controller.syncFromSettings({ ...DEFAULT_SOLUM_SETTINGS.appearance, reducedMotion: 'system' })
+    expect(restored.root.dataset.reducedMotion).toBe('system')
+    expect(restored.values.get(themeStorageKeys.reducedMotion)).toBe('system')
+    expect(isReducedMotionMode('auto')).toBe(false)
     env.controller.dispose(); restored.controller.dispose()
   })
 
@@ -249,6 +266,8 @@ describe('HIG design contracts', () => {
     expect(css).toContain(':focus-visible')
     expect(css).toContain('@media (prefers-reduced-motion: reduce)')
     expect(css).toContain('transition: none !important; animation: none !important')
+    expect(css).toContain(':root:not([data-reduced-motion="off"])')
+    expect(css).toContain('[data-reduced-motion="on"] *')
     expect(css).toContain('[hidden] { display: none !important; }')
   })
 
