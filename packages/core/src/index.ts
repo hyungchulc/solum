@@ -61,6 +61,7 @@ export * from "./models/chatSources.js";
 export * from "./models/chatTools.js";
 export * from "./models/modelRouter.js";
 export * from "./models/usage.js";
+export * from "./models/answerFeedback.js";
 export * from "./models/limits.js";
 export * from "./models/routing.js";
 export * from "./models/recordAnswers.js";
@@ -86,6 +87,7 @@ export * from "./transfer/exportNotes.js";
 
 export * from "./doctorReport.js";
 export * from "./problemReport.js";
+export * from "./privacy/privacySummary.js";
 export * from "./memory/links.js";
 export * from "./memory/pages.js";
 export * from "./extensions/extensions.js";
