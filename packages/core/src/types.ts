@@ -450,6 +450,8 @@ export interface SolumSettings {
      * requests and no hard cap. A model without one has no limit.
      */
     tokenLimits: Record<string, number>;
+    /** A notice when a program reports that this much of one of its limits is used, once for each window. */
+    limitWarnings: boolean; limitWarningPct: number;
   };
   memory: {
     activeSystem: MemorySystemKind; autoIndexCaptures: boolean;
