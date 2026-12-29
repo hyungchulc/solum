@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ArrowRight, Check } from 'lucide-react'
 import { useApi } from '../workspace'
 import { useI18n, type MessageKey } from '../i18n'
 import { said } from '../i18n/said'
 import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
+import type { ExclusionRules } from '../../../../packages/core/src/types'
 import type { OnboardingConnections } from '../api'
 import { readDevicePermissions, type DevicePermission } from '../devicePermissions'
 import { ExclusionEditor } from './SecurityView'
@@ -18,6 +19,11 @@ const permissionName = {
 const permissionState = {
   granted: 'Allowed', denied: 'Not allowed', prompt: 'Not asked yet', unknown: 'Unknown', 'not-here': 'Not on this computer',
 } as const satisfies Record<DevicePermission['state'], MessageKey>
+
+const sameRules = (left: ExclusionRules, right: ExclusionRules) => JSON.stringify(left) === JSON.stringify(right)
+
+const chosenModel = (settings: ViewProps['data']['settings']) =>
+  settings.models.routingMode === 'auto' ? 'auto' : settings.models.defaultProvider
 
 export function OnboardingModal({data,refresh,defaultModel,close}:ViewProps & {
   defaultModel:string; close:()=>void
@@ -35,29 +41,44 @@ export function OnboardingModal({data,refresh,defaultModel,close}:ViewProps & {
   const [share,setShare] = useState<boolean | undefined>(data.settings.privacy.telemetryAsked ? data.settings.privacy.telemetryShare : undefined)
   const {run,busy,error,clear} = useAction(refresh)
   const back = <button type="button" className="btn mr-auto" onClick={()=>{clear();setStep(step-1)}}>{t('Back')}</button>
+  const opened = useRef({ workspace: data.workspaceKey, model: defaultModel, savedModel: chosenModel(data.settings), rules: data.exclusionRules })
+  const alive = useRef(true)
 
-  const detect = async () => {
+  const look = async (signIn: boolean) => {
     setDetecting(true); setDetectError('')
-    try { setFound((await api.onboarding()).connections) }
-    catch (failure) { setDetectError(errorMessage(failure)) }
-    finally { setDetecting(false) }
+    try {
+      const next = (signIn ? await api.onboardingSignIn() : await api.onboarding()).connections
+      if (alive.current) setFound(next)
+    } catch (failure) { if (alive.current) setDetectError(errorMessage(failure)) }
+    finally { if (alive.current) setDetecting(false) }
   }
 
-  useEffect(() => { void detect(); void readDevicePermissions().then(setPermissions) }, [])
+  useEffect(() => {
+    alive.current = true
+    void look(false)
+    void readDevicePermissions().then(next => { if (alive.current) setPermissions(next) })
+    return () => { alive.current = false }
+  }, [])
 
-  const finish = async (rules: typeof data.exclusionRules) => {
+  const finish = async (rules: ExclusionRules) => {
     if (share === undefined) return false
     const ok = await run('finish', async () => {
+      const fresh = await api.bootstrap()
+      if (!alive.current || fresh.workspaceKey !== opened.current.workspace) throw new Error('This workspace changed. Setup was not saved.')
+      const rulesEdited = !sameRules(rules, opened.current.rules)
+      const modelEdited = model !== opened.current.model
+      if (rulesEdited && !sameRules(fresh.exclusionRules, opened.current.rules)) throw new Error('Exclusions changed while Setup was open. Setup was not saved.')
+      if (modelEdited && chosenModel(fresh.settings) !== opened.current.savedModel) throw new Error('The default model changed while Setup was open. Setup was not saved.')
       if (folder.trim()) await api.connect(kind, folder.trim())
       else if (kind !== data.activeMemorySystem) await api.switchMemory(kind)
-      await api.saveRules(rules)
+      if (rulesEdited) await api.saveRules(rules)
       await api.updateSettings({
         general: { onboardingCompleted: true },
         privacy: { telemetryAsked: true, telemetryShare: share },
-        models: model === 'auto' ? { routingMode: 'auto' } : { routingMode: 'manual', defaultProvider: model },
+        ...(modelEdited ? { models: model === 'auto' ? { routingMode: 'auto' as const } : { routingMode: 'manual' as const, defaultProvider: model } } : {}),
       })
     })
-    if (ok) close()
+    if (ok && alive.current) close()
     return ok
   }
 
@@ -69,8 +90,8 @@ export function OnboardingModal({data,refresh,defaultModel,close}:ViewProps & {
     <h2 className="mb-4" aria-live="polite"><span className="muted mr-2">{t('{step} of {steps}',{step:step+1,steps:steps.length})}</span>{t(steps[step])}</h2>
 
     {step===0 && <div className="space-y-4">
-      <p className="muted">{t('Solum looks for official command-line tools on this computer and asks each one whether it is signed in. It never reads a CLI token or signs in for you.')}</p>
-      <button type="button" className="btn" disabled={detecting} onClick={()=>void detect()}>{t(detecting?'Looking\u2026':'Detect and check sign-in')}</button>
+      <p className="muted">{t('Solum looks for official command-line tools on this computer. It asks whether one is signed in only when you press the button. It never reads a CLI token or signs in for you. A sign-in check does not prove that a model will answer.')}</p>
+      <button type="button" className="btn" disabled={detecting} onClick={()=>void look(true)}>{t(detecting?'Looking\u2026':'Detect and check sign-in')}</button>
       {detectError && <p role="alert">{detectError}</p>}
       {found && <div className="space-y-2" aria-live="polite">
         {found.clis.map(cli=><article key={cli.id} className="flex items-start gap-3 py-2 border-b">
@@ -80,7 +101,7 @@ export function OnboardingModal({data,refresh,defaultModel,close}:ViewProps & {
             {cli.installed && cli.runnable && cli.signedIn === false && <p className="muted">{t('Sign in with the {command} command in a terminal. Solum uses that login and never copies it.',{command:cli.command})}</p>}
           </div>
           <StatusPill tone={cli.signedIn===true?'success':cli.installed?'warning':'neutral'}>
-            {t(!cli.installed?'Not installed':cli.signedIn===true?'Signed in':cli.signedIn===false?'Not signed in':cli.runnable?'Installed':'Installed, not used yet')}
+            {t(!cli.installed?'Not installed':!found.signInChecked&&cli.runnable?'Installed':cli.signedIn===true?'Signed in':cli.signedIn===false?'Not signed in':cli.runnable?'Installed':'Installed, not used yet')}
           </StatusPill>
         </article>)}
         <article className="flex items-start gap-3 py-2 border-b">
@@ -91,10 +112,9 @@ export function OnboardingModal({data,refresh,defaultModel,close}:ViewProps & {
         {found.agents.map(agent=><article key={agent.id} className="flex items-start gap-3 py-2 border-b">
           <div className="min-w-0 flex-1">
             <strong>{agent.name}</strong>
-            <p className="muted">{t(agent.id==='grok-bot'?'Connect Grok Bot with the MCP address in Connections. Solum does not sign in to Grok for you.':agent.id==='dots'?'Solum has no Dots connection yet, and it does not sign in to ChatGPT.':'Leave tasks for this agent in the inbox under Connections, after you open the inbox.')}</p>
-            {agent.id==='grok-bot' && <p className="muted break-all">{found.mcpUrl}</p>}
+            <p className="muted">{t(agent.id==='grok-bot'?'Setup does not offer a Grok Bot connection, and it does not show the address of this Solum as one to use.':agent.id==='dots'?'Solum has no Dots connection yet, and it does not sign in to ChatGPT.':'An inbox place is not a connection until that agent has an active token and has been seen.')}</p>
           </div>
-          <StatusPill tone={agent.connected?'success':'neutral'}>{t(agent.connected?'Connected':agent.available?'Not connected':'Not available yet')}</StatusPill>
+          <StatusPill tone={agent.connected?'success':'neutral'}>{t(agent.connected?'Connected':agent.configured?'Configured, not seen':agent.available?'Not connected':'Not available yet')}</StatusPill>
         </article>)}
       </div>}
       <fieldset className="space-y-2">
@@ -116,7 +136,7 @@ export function OnboardingModal({data,refresh,defaultModel,close}:ViewProps & {
         {item.settingsUrl ? <a className="btn" href={item.settingsUrl}>{t('Open System Settings')}</a>
           : <span className="muted">{t('System Settings links are for the Mac app.')}</span>}
       </article>)}
-      <button type="button" className="btn" onClick={()=>void readDevicePermissions().then(setPermissions)}>{t('Check again')}</button>
+      <button type="button" className="btn" onClick={()=>void readDevicePermissions().then(next => { if (alive.current) setPermissions(next) })}>{t('Check again')}</button>
     </div>}
 
     {step===2 && <div className="space-y-4">
@@ -143,8 +163,8 @@ export function OnboardingModal({data,refresh,defaultModel,close}:ViewProps & {
     <div hidden={step!==3} className="space-y-4">
       <fieldset className="space-y-2">
         <legend className="mb-2">{t('Anonymous usage')}</legend>
-        <p className="muted">{t('Sharing is off unless you choose it. Nothing is sent until you answer, and this version still sends nothing either way.')}</p>
-        <p className="muted">{t('If a later version sends anything, it would be only a random install id, the Solum version, the system name and version, the processor, the language, and crash reports with file paths cleaned of names. Never notes, chats, memory, files, prompts or CLI accounts.')}</p>
+        <p className="muted">{t('Sharing is off unless you choose it. This answer is stored as a preference. It does not authorize collection, and this version sends nothing.')}</p>
+        <p className="muted">{t('Solum will ask again before any collection starts. A later version would still never send notes, chats, memory, files, prompts or CLI accounts.')}</p>
         <label className="flex gap-3 items-center rounded-lg border p-3 cursor-pointer has-checked:border-accent">
           <input type="radio" name="telemetry" className="accent-accent" checked={share===true} onChange={()=>setShare(true)}/>
           <span>{t('Share anonymous usage & crash data')}</span>

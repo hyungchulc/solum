@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,13 +25,22 @@ function install(command: string, script: string) {
 }
 
 describe("detectOnboardingConnections", () => {
+  it("finds an installed CLI without asking it to sign in", async () => {
+    const asked = join(dir, "asked");
+    install("claude", `require("node:fs").writeFileSync(${JSON.stringify(asked)}, "yes"); process.exit(0);`);
+    const found = await detectOnboardingConnections({ inboxOpen: false });
+    expect(found.signInChecked).toBe(false);
+    expect(found.clis.find((cli) => cli.id === "claude")).toMatchObject({ installed: true, runnable: true, signedIn: null });
+    expect(() => statSync(asked)).toThrow();
+  });
+
   it("asks an installed CLI for its own sign-in status and never reads what it prints", async () => {
     install("claude", 'console.log("owner@example.com"); process.exit(0);');
     install("codex", "process.exit(1);");
     install("grok", 'console.log(JSON.stringify({ isAuthenticated: true, userEmail: "owner@example.com" }));');
     install("agy", 'process.exit(process.argv.slice(2).join(" ") === "login --status" ? 0 : 7);');
     install("opencode", "process.exit(0);");
-    const found = await detectOnboardingConnections({ mcpUrl: "http://127.0.0.1:47821/mcp", inboxOpen: false });
+    const found = await detectOnboardingConnections({ inboxOpen: false, checkSignIn: true });
     expect(found.clis.find((cli) => cli.id === "claude")).toMatchObject({
       installed: true, runnable: true, signedIn: true, note: "Claude is signed in.",
     });
@@ -52,15 +61,27 @@ describe("detectOnboardingConnections", () => {
     expect(found.ollama).toMatchObject({ installed: false, running: false });
     expect(found.agents.map((agent) => agent.id)).toEqual(["grok-bot", "pickle", "muse", "dots"]);
     expect(found.agents.find((agent) => agent.id === "dots")).toMatchObject({ available: false, connected: false });
+    expect(found.agents.find((agent) => agent.id === "grok-bot")).toMatchObject({ connected: false });
+    expect(found).not.toHaveProperty("mcpUrl");
   });
 
-  it("marks inbox agents that already have a place, and leaves Dots unavailable", async () => {
+  it("treats an inbox place as configured until the agent has an active token and has been seen", async () => {
     const found = await detectOnboardingConnections({
-      mcpUrl: "http://127.0.0.1:47821/mcp", inboxOpen: true, inboxKinds: ["pickle", "other"],
+      inboxOpen: true,
+      inboxAgents: [
+        { kind: "pickle", token: "active" },
+        { kind: "muse", token: "revoked", lastSeenAt: "2026-12-29T00:00:00.000Z" },
+        { kind: "other", token: "active", lastSeenAt: "2026-12-29T00:00:00.000Z" },
+      ],
     });
     expect(found.inboxOpen).toBe(true);
-    expect(found.agents.find((agent) => agent.id === "pickle")?.connected).toBe(true);
-    expect(found.agents.find((agent) => agent.id === "muse")?.connected).toBe(false);
+    expect(found.agents.find((agent) => agent.id === "pickle")).toMatchObject({ configured: true, connected: false });
+    expect(found.agents.find((agent) => agent.id === "muse")).toMatchObject({ configured: true, connected: false });
+    const seen = await detectOnboardingConnections({
+      inboxOpen: true,
+      inboxAgents: [{ kind: "pickle", token: "active", lastSeenAt: "2026-12-29T00:00:00.000Z" }],
+    });
+    expect(seen.agents.find((agent) => agent.id === "pickle")).toMatchObject({ configured: true, connected: true });
     expect(found.clis.every((cli) => !cli.installed)).toBe(true);
   });
 
@@ -73,7 +94,7 @@ describe("detectOnboardingConnections", () => {
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     vi.stubEnv("OLLAMA_HOST", `127.0.0.1:${(server.address() as AddressInfo).port}`);
     try {
-      const found = await detectOnboardingConnections({ mcpUrl: "http://127.0.0.1:47821/mcp", inboxOpen: false });
+      const found = await detectOnboardingConnections({ inboxOpen: false });
       expect(found.ollama).toMatchObject({
         installed: true, running: true, modelCount: 0, note: "Running, but no model is downloaded yet.",
       });

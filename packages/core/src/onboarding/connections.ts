@@ -1,4 +1,4 @@
-import { INBOX_KINDS, type InboxKind } from "../adapters/agentInbox.js";
+import { INBOX_KINDS, type InboxAgent, type InboxKind } from "../adapters/agentInbox.js";
 import { checkSignIn, detectAvailableModels, findExecutable, type SignInCheck } from "../models/providers.js";
 import type { CallOptions } from "../models/providers.js";
 
@@ -26,6 +26,9 @@ export interface OnboardingAgent {
   name: string;
   /** Whether Solum can take a connection for this agent in this version. */
   available: boolean;
+  /** An inbox place exists for this agent. That alone is not a connection. */
+  configured: boolean;
+  /** The agent has an active token and has been seen. */
   connected: boolean;
 }
 
@@ -34,26 +37,30 @@ export interface OnboardingConnections {
   ollama: OnboardingOllama;
   agents: OnboardingAgent[];
   inboxOpen: boolean;
-  mcpUrl: string;
+  /** True only after an explicit sign-in check. */
+  signInChecked: boolean;
 }
 
+type InboxSight = Pick<InboxAgent, "kind" | "token" | "lastSeenAt">;
+
 /**
- * Looks for official CLIs and cloud agents, and asks an installed CLI whether it is signed in with its own status command.
+ * Looks for official CLIs and cloud agents. Sign-in is asked only when `checkSignIn` is set, and only with each command's own status.
  * Solum never reads a CLI token, never starts a login of its own, and never calls a provider API.
  */
 export async function detectOnboardingConnections({
-  mcpUrl, inboxOpen, inboxKinds = [], signal,
+  inboxOpen, inboxAgents = [], checkSignIn: askSignIn = false, signal,
 }: {
-  mcpUrl: string;
   inboxOpen: boolean;
-  inboxKinds?: readonly InboxKind[];
+  inboxAgents?: readonly InboxSight[];
+  /** Ask each installed runnable CLI whether it is signed in. Off unless the user asked. */
+  checkSignIn?: boolean;
 } & CallOptions): Promise<OnboardingConnections> {
   const models = await detectAvailableModels();
   const clis = await Promise.all(models.filter((model) => model.kind === "cli").map(async (model): Promise<OnboardingCli> => {
     const installed = model.note !== "Command unavailable on PATH.";
     let signedIn: boolean | null = null;
     let note = model.note;
-    if (installed && model.available) {
+    if (askSignIn && installed && model.available) {
       const auth: SignInCheck | null = await checkSignIn(model.id, { signal }).catch(() => null);
       if (auth) {
         signedIn = auth.signedIn;
@@ -77,17 +84,24 @@ export async function detectOnboardingConnections({
     note: !ollamaInstalled ? "Command unavailable on PATH."
       : ollamaEntry?.note ?? "Runs on this computer.",
   };
-  const present = new Set(inboxKinds.filter((kind) => (INBOX_KINDS as readonly string[]).includes(kind)));
+  const known = inboxAgents.filter((agent) => (INBOX_KINDS as readonly string[]).includes(agent.kind));
+  const sight = (kind: InboxKind) => {
+    const rows = known.filter((agent) => agent.kind === kind);
+    return {
+      configured: rows.length > 0,
+      connected: rows.some((agent) => agent.token === "active" && !!agent.lastSeenAt),
+    };
+  };
   return {
     clis,
     ollama,
     agents: [
-      { id: "grok-bot", name: "Grok Bot", available: true, connected: false },
-      { id: "pickle", name: "Pickle", available: true, connected: present.has("pickle") },
-      { id: "muse", name: "Muse", available: true, connected: present.has("muse") },
-      { id: "dots", name: "Dots", available: false, connected: false },
+      { id: "grok-bot", name: "Grok Bot", available: false, configured: false, connected: false },
+      { id: "pickle", name: "Pickle", available: true, ...sight("pickle") },
+      { id: "muse", name: "Muse", available: true, ...sight("muse") },
+      { id: "dots", name: "Dots", available: false, configured: false, connected: false },
     ],
     inboxOpen,
-    mcpUrl,
+    signInChecked: askSignIn,
   };
 }

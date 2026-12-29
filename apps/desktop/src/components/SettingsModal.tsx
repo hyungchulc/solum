@@ -323,7 +323,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           <Row label={t('GitHub, for skills')}><StatusPill>{t('Only when you look for one')}</StatusPill></Row>
         </Group>
         <Group title={t('Anonymous usage')} hint={t('Off unless you opt in. This version still sends nothing. You can change this later.')}>
-          <Row label={t('Share anonymous usage data')} hint={t('Off unless you opt in. This version still sends nothing. You can change this later.')}>
+          <Row label={t('Share anonymous usage data')} hint={t('Off unless you choose it. This preference does not authorize collection. This version still sends nothing. You can change this later.')}>
             <button type="button" role="switch" className="mac-switch" aria-label={t('Share anonymous usage data')} aria-checked={settings.privacy.telemetryShare} onClick={() => void save({ privacy: { telemetryShare: !settings.privacy.telemetryShare, telemetryAsked: true } })}><span/></button>
           </Row>
         </Group>

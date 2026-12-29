@@ -494,8 +494,10 @@ export interface SolumSettings {
     sentRetentionDays: number;
     /** The user answered the telemetry question. Until then, sharing stays off and nothing is sent. */
     telemetryAsked: boolean;
-    /** Share anonymous usage. Off unless the user opts in. This version still sends nothing. */
+    /** Share anonymous usage. Off unless the user opts in. This preference is not authorization to collect. */
     telemetryShare: boolean;
+    /** Always false in this version. A later collection policy must ask again before this can become true. */
+    telemetryCollectionAuthorized: boolean;
   };
   usage: {
     showCompactIndicator: boolean; showEstimatedBadges: boolean;

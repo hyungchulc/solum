@@ -665,17 +665,28 @@ describe('desktop workflow preservation', () => {
   it('completes all onboarding steps and saves the chosen default model, exclusions and telemetry choice', async () => {
     const save = vi.spyOn(api, 'saveRules').mockResolvedValue({ exclusionRules: fixture().exclusionRules })
     const settings = vi.spyOn(api, 'updateSettings').mockResolvedValue({ settings: fixture().settings })
-    vi.spyOn(api, 'onboarding').mockResolvedValue({ connections: {
-      clis: [{ id: 'claude', name: 'Claude', command: 'claude', installed: true, runnable: true, signedIn: false, note: 'Claude is not signed in. Run "claude" in a terminal and sign in there.' }],
+    vi.spyOn(api, 'bootstrap').mockResolvedValue(fixture())
+    const found = { connections: {
+      clis: [{ id: 'claude', name: 'Claude', command: 'claude', installed: true, runnable: true, signedIn: null, note: 'Runs through the claude command, with the account signed in there. It receives your message and matching notes.' }],
       ollama: { installed: false, running: false, modelCount: 0, note: 'Command unavailable on PATH.' },
-      agents: [{ id: 'grok-bot', name: 'Grok Bot', available: true, connected: false }, { id: 'dots', name: 'Dots', available: false, connected: false }],
-      inboxOpen: false, mcpUrl: 'http://127.0.0.1:47821/mcp',
+      agents: [{ id: 'grok-bot' as const, name: 'Grok Bot', available: false, configured: false, connected: false }, { id: 'dots' as const, name: 'Dots', available: false, configured: false, connected: false }],
+      inboxOpen: false, signInChecked: false,
+    } }
+    const look = vi.spyOn(api, 'onboarding').mockResolvedValue(found)
+    const signIn = vi.spyOn(api, 'onboardingSignIn').mockResolvedValue({ connections: {
+      ...found.connections, signInChecked: true,
+      clis: [{ id: 'claude', name: 'Claude', command: 'claude', installed: true, runnable: true, signedIn: false, note: 'Claude is not signed in. Run "claude" in a terminal and sign in there.' }],
     } })
     const close = vi.fn()
     render(h(OnboardingModal, { data: fixture(), refresh, defaultModel: 'other', close }))
     expect(screen.getByRole('dialog', { name: 'Setup Wizard' })).toBeTruthy()
     expect(await screen.findByText('Claude')).toBeTruthy()
-    expect(screen.getByText('Not signed in')).toBeTruthy()
+    expect(look).toHaveBeenCalled()
+    expect(signIn).not.toHaveBeenCalled()
+    expect(screen.queryByText('Not signed in')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Detect and check sign-in' }))
+    expect(await screen.findByText('Not signed in')).toBeTruthy()
+    expect(signIn).toHaveBeenCalledOnce()
     fireEvent.click(screen.getByRole('radio', { name: /Solum Local/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Next' }))
     expect(screen.getByText('Permissions')).toBeTruthy()
@@ -686,12 +697,50 @@ describe('desktop workflow preservation', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Don’t share' }))
     fireEvent.click(screen.getByRole('button', { name: 'Finish setup' }))
     await waitFor(() => expect(close).toHaveBeenCalledOnce())
-    expect(save).toHaveBeenCalledWith(fixture().exclusionRules)
+    expect(save).not.toHaveBeenCalled()
     expect(settings).toHaveBeenCalledExactlyOnceWith({
       general: { onboardingCompleted: true },
       privacy: { telemetryAsked: true, telemetryShare: false },
       models: { routingMode: 'manual', defaultProvider: 'solum-local' },
     })
+  })
+
+  it('does not write an unchanged model or exclusions, and does not save after the workspace changed', async () => {
+    const save = vi.spyOn(api, 'saveRules').mockResolvedValue({ exclusionRules: fixture().exclusionRules })
+    const settings = vi.spyOn(api, 'updateSettings').mockResolvedValue({ settings: fixture().settings })
+    vi.spyOn(api, 'onboarding').mockResolvedValue({ connections: {
+      clis: [], ollama: { installed: false, running: false, modelCount: 0, note: 'Command unavailable on PATH.' },
+      agents: [], inboxOpen: false, signInChecked: false,
+    } })
+    const close = vi.fn()
+    vi.spyOn(api, 'bootstrap').mockResolvedValue(fixture())
+    const first = render(h(OnboardingModal, { data: fixture(), refresh, defaultModel: 'solum-local', close }))
+    expect(await screen.findByRole('dialog', { name: 'Setup Wizard' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Don’t share' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Finish setup' }))
+    await waitFor(() => expect(close).toHaveBeenCalledOnce())
+    expect(save).not.toHaveBeenCalled()
+    expect(settings).toHaveBeenCalledExactlyOnceWith({
+      general: { onboardingCompleted: true },
+      privacy: { telemetryAsked: true, telemetryShare: false },
+    })
+    first.unmount()
+    close.mockClear()
+    settings.mockClear()
+    vi.spyOn(api, 'bootstrap').mockResolvedValue({ ...fixture(), workspaceKey: 'other' })
+    render(h(OnboardingModal, { data: fixture(), refresh, defaultModel: 'solum-local', close }))
+    expect(await screen.findByRole('dialog', { name: 'Setup Wizard' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Don’t share' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Finish setup' }))
+    expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'This workspace changed. Setup was not saved.')
+    expect(settings).not.toHaveBeenCalled()
+    expect(close).not.toHaveBeenCalled()
   })
 
   it('opens Setup on a first run, and not again after it was finished', async () => {
@@ -700,7 +749,7 @@ describe('desktop workflow preservation', () => {
     vi.spyOn(api, 'bootstrap').mockResolvedValue(fresh)
     vi.spyOn(api, 'onboarding').mockResolvedValue({ connections: {
       clis: [], ollama: { installed: false, running: false, modelCount: 0, note: 'Command unavailable on PATH.' },
-      agents: [], inboxOpen: false, mcpUrl: 'http://127.0.0.1:47821/mcp',
+      agents: [], inboxOpen: false, signInChecked: false,
     } })
     const { unmount } = render(h(App))
     expect(await screen.findByRole('dialog', { name: 'Setup Wizard' })).toBeTruthy()

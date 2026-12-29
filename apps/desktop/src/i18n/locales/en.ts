@@ -2697,5 +2697,12 @@ export const en = {
   "Choose one before you finish. Neither is selected yet.": "Choose one before you finish. Neither is selected yet.",
   "Share anonymous usage data": "Share anonymous usage data",
   "Off unless you opt in. This version still sends nothing. You can change this later.": "Off unless you opt in. This version still sends nothing. You can change this later.",
+  "Solum looks for official command-line tools on this computer. It asks whether one is signed in only when you press the button. It never reads a CLI token or signs in for you. A sign-in check does not prove that a model will answer.": "Solum looks for official command-line tools on this computer. It asks whether one is signed in only when you press the button. It never reads a CLI token or signs in for you. A sign-in check does not prove that a model will answer.",
+  "Setup does not offer a Grok Bot connection, and it does not show the address of this Solum as one to use.": "Setup does not offer a Grok Bot connection, and it does not show the address of this Solum as one to use.",
+  "An inbox place is not a connection until that agent has an active token and has been seen.": "An inbox place is not a connection until that agent has an active token and has been seen.",
+  "Configured, not seen": "Configured, not seen",
+  "Sharing is off unless you choose it. This answer is stored as a preference. It does not authorize collection, and this version sends nothing.": "Sharing is off unless you choose it. This answer is stored as a preference. It does not authorize collection, and this version sends nothing.",
+  "Solum will ask again before any collection starts. A later version would still never send notes, chats, memory, files, prompts or CLI accounts.": "Solum will ask again before any collection starts. A later version would still never send notes, chats, memory, files, prompts or CLI accounts.",
+  "Off unless you choose it. This preference does not authorize collection. This version still sends nothing. You can change this later.": "Off unless you choose it. This preference does not authorize collection. This version still sends nothing. You can change this later.",
 } as const
 export type MessageKey = keyof typeof en

@@ -2699,4 +2699,11 @@ export const ko = {
   "Choose one before you finish. Neither is selected yet.": "마치기 전에 하나를 고르세요. 아직 아무것도 선택되지 않았습니다.",
   "Share anonymous usage data": "익명 사용 데이터 공유",
   "Off unless you opt in. This version still sends nothing. You can change this later.": "직접 허용하기 전에는 꺼져 있습니다. 이 버전은 아직 아무것도 보내지 않습니다. 나중에 바꿀 수 있습니다.",
+  "Solum looks for official command-line tools on this computer. It asks whether one is signed in only when you press the button. It never reads a CLI token or signs in for you. A sign-in check does not prove that a model will answer.": "Solum은 이 컴퓨터의 공식 명령줄 도구를 찾습니다. 로그인 여부는 버튼을 누를 때만 묻습니다. CLI 토큰을 읽거나 대신 로그인하지 않습니다. 로그인 확인이 모델이 답한다는 증거는 아닙니다.",
+  "Setup does not offer a Grok Bot connection, and it does not show the address of this Solum as one to use.": "초기 설정은 Grok Bot 연결을 제공하지 않으며, 이 Solum의 주소를 쓸 수 있는 연결로 보여 주지 않습니다.",
+  "An inbox place is not a connection until that agent has an active token and has been seen.": "작업함에 자리가 있어도, 그 에이전트의 토큰이 유효하고 한 번 보인 뒤에야 연결입니다.",
+  "Configured, not seen": "설정됨, 아직 보지 못함",
+  "Sharing is off unless you choose it. This answer is stored as a preference. It does not authorize collection, and this version sends nothing.": "직접 고르기 전에는 공유가 꺼져 있습니다. 이 답은 선호로만 저장됩니다. 수집을 허가하지 않으며, 이 버전은 아무것도 보내지 않습니다.",
+  "Solum will ask again before any collection starts. A later version would still never send notes, chats, memory, files, prompts or CLI accounts.": "수집을 시작하기 전에 Solum이 다시 묻습니다. 이후 버전이 보내더라도 메모, 채팅, 메모리, 파일, 프롬프트, CLI 계정은 보내지 않습니다.",
+  "Off unless you choose it. This preference does not authorize collection. This version still sends nothing. You can change this later.": "직접 고르기 전에는 꺼져 있습니다. 이 선호는 수집을 허가하지 않습니다. 이 버전은 아직 아무것도 보내지 않습니다. 나중에 바꿀 수 있습니다.",
 } satisfies Record<MessageKey, string>

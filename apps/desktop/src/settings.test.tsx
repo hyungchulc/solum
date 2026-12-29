@@ -185,7 +185,8 @@ describe('Settings window integration',()=>{
       for(const control of screen.getByRole('tabpanel').querySelectorAll<HTMLButtonElement>('[id^="settings-"]:disabled')) disabled.push(control.id.replace('settings-','').replace('-','.'))
     }
     expect((screen.getAllByRole('tab')).length).toBe(9)
-    expect(disabled.sort()).toEqual([...STAGED_SETTINGS].sort())
+    // Collection stays unauthorized and has no switch, so Settings shows no control for it.
+    expect(disabled.sort()).toEqual([...STAGED_SETTINGS].filter(path => path !== 'privacy.telemetryCollectionAuthorized').sort())
   })
   it('puts back a value that is refused and stays usable',async()=>{
     modal('scheduler');const zone=screen.getByRole('textbox',{name:'Time zone'}) as HTMLInputElement

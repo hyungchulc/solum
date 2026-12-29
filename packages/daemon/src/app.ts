@@ -1348,14 +1348,22 @@ async function modelSignIn({ params, signal }: RouteCall) {
   return found(await checkSignIn(params[0]!, { signal }), "Model with a sign-in");
 }
 
-/** Looks for CLIs and agents. Sign-in is asked of the CLI itself. Tokens and account names stay unread. */
+/** Looks for CLIs and agents. This does not start a sign-in command. */
 async function onboardingConnections({ ctx, signal }: RouteCall) {
-  const agentUrl = agentEndpoint(ctx.mcpEndpointUrl, getSettings(ctx.db).connections.tailscaleBridgeEnabled);
+  return onboardingLook(ctx, signal, false);
+}
+
+/** Asks each installed runnable CLI whether it is signed in. Only an explicit request may do this. */
+async function onboardingSignIn({ ctx, signal }: RouteCall) {
+  return onboardingLook(ctx, signal, true);
+}
+
+async function onboardingLook(ctx: SolumContext, signal: AbortSignal, checkSignIn: boolean) {
   return {
     connections: await detectOnboardingConnections({
-      mcpUrl: agentUrl,
       inboxOpen: ctx.inboxServer.status().open,
-      inboxKinds: ctx.inbox.agents().map((agent) => agent.kind),
+      inboxAgents: ctx.inbox.agents().map(({ kind, token, lastSeenAt }) => ({ kind, token, lastSeenAt })),
+      checkSignIn,
       signal,
     }),
   };
@@ -1623,7 +1631,8 @@ const ROUTES: Route[] = [
   }),
   route("DELETE", "/api/conversations/:id", ({ ctx, params }) => ({ deleted: found(new Conversations(ctx.db).delete(params[0]!) || null, "Chat") })),
   route("GET", "/api/models/:id/sign-in", startsPrograms(modelSignIn)),
-  route("GET", "/api/onboarding", startsPrograms(onboardingConnections)),
+  route("GET", "/api/onboarding", onboardingConnections),
+  route("GET", "/api/onboarding/sign-in", startsPrograms(onboardingSignIn)),
   route("POST", "/api/agents/check", checkAgent),
   route("GET", "/api/memory/status", ({ ctx }) => memoryStatus(ctx)),
   // A connected Agent Memory Forest answers these through its own command.

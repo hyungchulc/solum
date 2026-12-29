@@ -32,7 +32,7 @@ describe("settings", () => {
     expect(settingsToExclusionRules(getSettings(db))).toEqual(DEFAULT_EXCLUSION_RULES);
     expect(defaults.models).toMatchObject({ routingMode: "manual", defaultProvider: "solum-local" });
     expect(defaults.general.onboardingCompleted).toBe(false);
-    expect(defaults.privacy).toMatchObject({ telemetryAsked: false, telemetryShare: false });
+    expect(defaults.privacy).toMatchObject({ telemetryAsked: false, telemetryShare: false, telemetryCollectionAuthorized: false });
   });
 
   it("keeps telemetry off until the user opts in, and refuses a share that is not a switch", () => {
@@ -41,6 +41,8 @@ describe("settings", () => {
     });
     expect(() => updateSettings(db, { privacy: { telemetryShare: "yes" } })).toThrow(TypeError);
     expect(getSettings(db).privacy.telemetryShare).toBe(true);
+    expect(() => updateSettings(db, { privacy: { telemetryCollectionAuthorized: true } })).toThrow();
+    expect(getSettings(db).privacy.telemetryCollectionAuthorized).toBe(false);
   });
 
   it("applies changes at once to another process on the workspace, and stores only those", () => {

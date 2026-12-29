@@ -2699,4 +2699,11 @@ export const ja = {
   "Choose one before you finish. Neither is selected yet.": "終わる前にどちらかを選んでください。まだどちらも選ばれていません。",
   "Share anonymous usage data": "匿名の利用データを共有",
   "Off unless you opt in. This version still sends nothing. You can change this later.": "自分で許可するまでオフです。このバージョンはまだ何も送りません。あとから変えられます。",
+  "Solum looks for official command-line tools on this computer. It asks whether one is signed in only when you press the button. It never reads a CLI token or signs in for you. A sign-in check does not prove that a model will answer.": "Solum はこのコンピュータの公式コマンドラインツールを探します。サインインしているかは、ボタンを押したときだけ尋ねます。CLI のトークンを読んだり、代わりにサインインしたりはしません。サインインの確認は、モデルが答えることの証明にはなりません。",
+  "Setup does not offer a Grok Bot connection, and it does not show the address of this Solum as one to use.": "セットアップは Grok Bot の接続を用意せず、この Solum のアドレスを使える接続としても示しません。",
+  "An inbox place is not a connection until that agent has an active token and has been seen.": "受信箱に場所があっても、そのエージェントのトークンが有効で、一度見られるまでは接続ではありません。",
+  "Configured, not seen": "設定済み、まだ見ていない",
+  "Sharing is off unless you choose it. This answer is stored as a preference. It does not authorize collection, and this version sends nothing.": "自分で選ぶまで共有はオフです。この答えは好みとして保存されます。収集を許可するものではなく、このバージョンは何も送りません。",
+  "Solum will ask again before any collection starts. A later version would still never send notes, chats, memory, files, prompts or CLI accounts.": "収集を始める前に、Solum がもう一度尋ねます。後のバージョンが何かを送る場合でも、ノート、チャット、メモリ、ファイル、プロンプト、CLI のアカウントは送りません。",
+  "Off unless you choose it. This preference does not authorize collection. This version still sends nothing. You can change this later.": "自分で選ぶまでオフです。この好みは収集を許可しません。このバージョンはまだ何も送りません。あとから変えられます。",
 } satisfies Record<MessageKey, string>
