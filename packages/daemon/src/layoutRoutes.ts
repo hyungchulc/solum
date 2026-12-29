@@ -1,7 +1,8 @@
 import {
-  assertExecutionAllowed, createDashboardPreset, createSidebarPreset, isLayoutKind, LAYOUT_KINDS, LAYOUT_PRESET_IDS,
-  layoutPresetCatalog, WorkspaceLayoutStore,
-  type DashboardLayout, type LayoutPresetId, type OneDb, type SidebarLayout, type WorkspaceLayoutEntry,
+  assertExecutionAllowed, createDashboardPreset, createSidebarPreset, exportLayout, isLayoutKind, LAYOUT_KINDS,
+  LAYOUT_PRESET_IDS, layoutPresetCatalog, validateLayoutImport, WorkspaceLayoutStore,
+  type DashboardLayout, type LayoutExportDocument, type LayoutPresetId, type OneDb, type SidebarLayout,
+  type WorkspaceLayoutEntry,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { HttpError } from "./refuse.js";
@@ -27,6 +28,14 @@ import { InputError, optEnum, type Input } from "./validate.js";
  *   stored row is removed) or to a built-in preset (`minimal`, `focus`: that preset's validated layout is stored). It
  *   needs the `X-Solum-Request: 1` header of the user's app (403 without it) and goes through the `settings_change`
  *   gate as the user's own (`user_direct`); the audit entry names the kind and preset id only, never the layout.
+ * - `GET /api/layouts/:kind/export` (Slice 4) returns the stored layout of one kind (the default when nothing is stored
+ *   or the stored value cannot be read) as one versioned export document `{ format: "solum-layout", formatVersion: 1,
+ *   kind, layout }` (`exportLayout`). Read-only: nothing is stored, changed or audited; an unknown kind is 400.
+ * - `POST /api/layouts/:kind/import` (Slice 4) reads one such document sent as the JSON body strictly through
+ *   `validateLayoutImport` and stores its clean layout as the kind's new layout. It needs `X-Solum-Request: 1` (403
+ *   without it), refuses anything `validateLayoutImport` refuses with 400 and changes nothing, and on success goes
+ *   through the `settings_change` gate as the user's own (`user_direct`), audited as `workspace layout <kind>
+ *   imported` — never the layout. The other kind is untouched.
  *
  * Nothing here touches `settings.ts`, `types.ts`, the desktop views or the text catalogs.
  */
@@ -114,4 +123,42 @@ export function resetLayoutPreset({ ctx, params, body, asked }: LayoutCall) {
     ? (presetId === "default" ? store.resetSidebar() : store.setSidebar(createSidebarPreset(presetId)))
     : (presetId === "default" ? store.resetDashboard() : store.setDashboard(createDashboardPreset(presetId)));
   return { kind, presetId, ...entry };
+}
+
+/**
+ * `GET /api/layouts/:kind/export`: the stored layout of one kind, restored safely (the default when nothing is stored
+ * or the stored value cannot be read), as one versioned export document `{ format: "solum-layout", formatVersion: 1,
+ * kind, layout }` that `POST /api/layouts/:kind/import` accepts back. Read-only: the stored row is not rewritten, no
+ * audit entry is written and no `X-Solum-Request` header is needed. An unknown kind is 400.
+ */
+export function exportWorkspaceLayout({ ctx, params }: LayoutCall): LayoutExportDocument<SidebarLayout | DashboardLayout> {
+  const kind = params[0] ?? "";
+  if (!isLayoutKind(kind)) throw new InputError(`The layout kind must be one of: ${LAYOUT_KINDS.join(", ")}.`);
+  const store = layoutStoreOf(ctx.db);
+  return kind === "sidebar" ? exportLayout("sidebar", store.getSidebar().layout) : exportLayout("dashboard", store.getDashboard().layout);
+}
+
+/**
+ * `POST /api/layouts/:kind/import`: imports one exported layout document of the requested kind, sent as the JSON body
+ * `{ format: "solum-layout", formatVersion: 1, kind, layout }`. Needs the `X-Solum-Request: 1` header of the user's
+ * app (403 without it). The document goes through `validateLayoutImport(kind, ...)` strictly: an unknown key
+ * anywhere, another format or formatVersion, a document of the other kind, text over 1 MiB, anything the strict
+ * readers refuse, or a sidebar without a protected page / a dashboard without its live-activity card is 400 (a
+ * TypeError) and nothing is stored. On success it goes through the `settings_change` gate as the user's own
+ * (`user_direct`) and is audited as `workspace layout <kind> imported` — never the layout — before the clean layout
+ * is stored as canonical JSON. The other kind is untouched.
+ */
+export function importWorkspaceLayout({ ctx, params, body, asked }: LayoutCall) {
+  if (!asked) throw new HttpError(403, "Importing a workspace layout needs the header X-Solum-Request: 1.");
+  const kind = params[0] ?? "";
+  if (!isLayoutKind(kind)) throw new InputError(`The layout kind must be one of: ${LAYOUT_KINDS.join(", ")}.`);
+  // The body is measured as canonical JSON text, so the core's 1 MiB limit applies to what is actually imported.
+  const layout = validateLayoutImport(kind, JSON.stringify(body));
+  assertExecutionAllowed(
+    { action: "settings_change", target: `workspace layout ${kind} imported`, provenance: "user_direct", actor: UI_ACTOR },
+    (decision) => ctx.db.recordAudit({ ...decision, actor: UI_ACTOR }),
+  );
+  const store = layoutStoreOf(ctx.db);
+  const entry = kind === "sidebar" ? store.setSidebar(layout) : store.setDashboard(layout);
+  return { kind, ...entry };
 }
