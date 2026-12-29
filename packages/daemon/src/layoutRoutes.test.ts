@@ -3,9 +3,10 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import {
-  addDashboardCard, addSidebarItem, createDefaultDashboardLayout, createDefaultSidebarLayout, DASHBOARD_ANCHOR_KIND,
-  renameSidebarItem, serializeDashboardLayout, serializeSidebarLayout, setChatPanelMode, setChatPanelWidth,
-  setDashboardCardHidden, setSidebarItemHidden, setSidebarSectionCollapsed, SIDEBAR_PROTECTED_PAGES,
+  addDashboardCard, addSidebarItem, createDashboardPreset, createDefaultDashboardLayout, createDefaultSidebarLayout,
+  createSidebarPreset, DASHBOARD_ANCHOR_KIND, LAYOUT_PRESET_IDS, layoutPresetCatalog, renameSidebarItem,
+  serializeDashboardLayout, serializeSidebarLayout, setChatPanelMode, setChatPanelWidth, setDashboardCardHidden,
+  setSidebarItemHidden, setSidebarSectionCollapsed, SIDEBAR_PROTECTED_PAGES,
   type DashboardLayout, type SidebarLayout, type SidebarPage,
 } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -29,24 +30,28 @@ afterEach(async () => {
   await rm(workspaceDir, { recursive: true, force: true });
 });
 
-async function call(method: string, route: string, body?: unknown) {
+async function call(method: string, route: string, body?: unknown, headers: Record<string, string> = {}) {
   const response = await fetch(`http://127.0.0.1:${ctx.port}${route}`, {
     method,
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await response.text();
   return { status: response.status, data: text ? JSON.parse(text) : undefined };
 }
 
-async function ok(method: string, route: string, body?: unknown) {
-  const { status, data } = await call(method, route, body);
+async function ok(method: string, route: string, body?: unknown, headers: Record<string, string> = {}) {
+  const { status, data } = await call(method, route, body, headers);
   expect(status, JSON.stringify(data)).toBe(200);
   return data;
 }
 
 const rows = () => ctx.db.sqlite.prepare("SELECT key, layout, updated_at FROM workspace_layouts ORDER BY key").all() as
   { key: string; layout: string; updated_at: string }[];
+/** The header of the user's app that a reset needs. */
+const ASKED = { "X-Solum-Request": "1" };
+/** Every audit entry recorded for a layout reset, newest first. */
+const resetAudit = () => ctx.db.listAudit({ limit: 200 }).filter((entry) => entry.target.startsWith("workspace layout "));
 const rowOf = (key: string) => rows().find((row) => row.key === key);
 const writeRaw = (key: string, layout: string) =>
   ctx.db.sqlite.prepare("INSERT INTO workspace_layouts (key, layout, updated_at) VALUES (?, ?, ?)").run(key, layout, "2026-12-29T00:00:00.000Z");
@@ -240,9 +245,130 @@ describe("workspace layout API (#518 sidebar, #519 dashboard)", () => {
     expect((await ok("GET", "/api/layouts/sidebar")).usedDefault).toBe(false);
   });
 
-  it("answers 405 to another method and accepts only the six layout routes", async () => {
+  it("answers 405 to another method and 404 to an unknown layout path", async () => {
     expect((await call("POST", "/api/layouts/sidebar", createDefaultSidebarLayout())).status).toBe(405);
     expect((await call("PATCH", "/api/layouts/dashboard", createDefaultDashboardLayout())).status).toBe(405);
+    expect((await call("DELETE", "/api/layouts/presets")).status).toBe(405);
+    expect((await call("GET", "/api/layouts/sidebar/reset")).status).toBe(405);
     expect((await call("GET", "/api/layouts/other")).status).toBe(404);
+  });
+});
+
+describe("built-in layout presets and reset API (#518, #519 Slice 3)", () => {
+  it("lists the built-in presets and both schemas on GET /api/layouts/presets, read-only", async () => {
+    await ok("PUT", "/api/layouts/sidebar", editedSidebar());
+    const stored = rows();
+    const presets = await ok("GET", "/api/layouts/presets");
+    expect(presets).toEqual(layoutPresetCatalog());
+    expect(presets.presets.sidebar.map((preset: { id: string }) => preset.id)).toEqual([...LAYOUT_PRESET_IDS]);
+    expect(presets.presets.dashboard.map((preset: { id: string }) => preset.id)).toEqual([...LAYOUT_PRESET_IDS]);
+    expect(presets.presets.sidebar[1].layout).toEqual(createSidebarPreset("minimal"));
+    expect(presets.presets.dashboard[2].layout).toEqual(createDashboardPreset("focus"));
+    expect(presets.schema.sidebar.version).toBe(1);
+    expect(presets.schema.dashboard.anchorCard).toBe(DASHBOARD_ANCHOR_KIND);
+    expect(presets.schema.export).toMatchObject({ format: "solum-layout", formatVersion: 1 });
+    // A read never changes what is stored and leaves nothing in the audit log.
+    expect(rows()).toEqual(stored);
+    expect(resetAudit()).toEqual([]);
+    expect((await ok("GET", "/api/layouts/sidebar")).layout).toEqual(editedSidebar());
+  });
+
+  it("refuses a reset without X-Solum-Request: 1 with 403 and changes nothing", async () => {
+    await ok("PUT", "/api/layouts/sidebar", editedSidebar());
+    await ok("PUT", "/api/layouts/dashboard", editedDashboard());
+    const stored = rows();
+    for (const route of ["/api/layouts/sidebar/reset", "/api/layouts/dashboard/reset"]) {
+      const { status, data } = await call("POST", route, { presetId: "minimal" });
+      expect(status, route).toBe(403);
+      expect(data.error, route).toContain("X-Solum-Request: 1");
+    }
+    expect(rows()).toEqual(stored);
+    expect(resetAudit()).toEqual([]);
+  });
+
+  it("refuses an unknown kind, preset id or body field with 400 and changes nothing", async () => {
+    await ok("PUT", "/api/layouts/sidebar", editedSidebar());
+    const stored = rows();
+    const bad: [string, string, unknown][] = [
+      ["unknown kind", "/api/layouts/other/reset", { presetId: "minimal" }],
+      ["unknown preset", "/api/layouts/sidebar/reset", { presetId: "custom" }],
+      ["preset of the wrong spelling", "/api/layouts/dashboard/reset", { presetId: "Default" }],
+      ["unknown body field", "/api/layouts/sidebar/reset", { preset: "minimal" }],
+      ["preset id and another field", "/api/layouts/dashboard/reset", { presetId: "focus", extra: true }],
+    ];
+    for (const [label, route, body] of bad) {
+      const { status, data } = await call("POST", route, body, ASKED);
+      expect(status, label).toBe(400);
+      expect(typeof data.error, label).toBe("string");
+    }
+    expect(rows()).toEqual(stored);
+    expect(resetAudit()).toEqual([]);
+  });
+
+  it("resets one layout to a built-in preset and audits the kind and preset id only", async () => {
+    await ok("PUT", "/api/layouts/dashboard", editedDashboard());
+    const res = await call("POST", "/api/layouts/sidebar/reset", { presetId: "minimal" }, ASKED);
+    expect(res.status, JSON.stringify(res.data)).toBe(200);
+    expect(res.data).toMatchObject({ kind: "sidebar", presetId: "minimal", usedDefault: false, repaired: false, ignored: 0 });
+    expect(res.data.layout).toEqual(createSidebarPreset("minimal"));
+    expect(typeof res.data.updatedAt).toBe("string");
+    expect(rowOf("sidebar")).toEqual({ key: "sidebar", layout: serializeSidebarLayout(createSidebarPreset("minimal")), updated_at: res.data.updatedAt });
+    // The other layout is untouched, and a read returns what the reset stored.
+    expect((await ok("GET", "/api/layouts/dashboard")).layout).toEqual(editedDashboard());
+    expect(await ok("GET", "/api/layouts/sidebar")).toEqual({
+      layout: createSidebarPreset("minimal"), usedDefault: false, repaired: false, ignored: 0, updatedAt: res.data.updatedAt,
+    });
+
+    const audit = resetAudit();
+    expect(audit).toHaveLength(1);
+    expect(audit[0]).toMatchObject({
+      allowed: true, action: "settings_change", provenance: "user_direct", actor: "desktop_ui",
+      target: "workspace layout sidebar reset to minimal",
+    });
+    // Nothing of the layout itself is written to the audit log.
+    expect(audit[0]!.target).not.toContain("page:");
+    expect(audit[0]!.target).not.toContain("sections");
+  });
+
+  it("resets the dashboard to the focus preset and the sidebar to the default by removing the stored row", async () => {
+    await ok("PUT", "/api/layouts/sidebar", editedSidebar());
+    await ok("PUT", "/api/layouts/dashboard", editedDashboard());
+
+    const focus = await ok("POST", "/api/layouts/dashboard/reset", { presetId: "focus" }, ASKED);
+    expect(focus).toMatchObject({ kind: "dashboard", presetId: "focus", usedDefault: false, repaired: false, ignored: 0 });
+    expect(focus.layout).toEqual(createDashboardPreset("focus"));
+    expect(rowOf("dashboard")).toEqual({ key: "dashboard", layout: serializeDashboardLayout(createDashboardPreset("focus")), updated_at: focus.updatedAt });
+    expect((await ok("GET", "/api/layouts/sidebar")).layout).toEqual(editedSidebar());
+
+    // A reset with no preset (or presetId "default"): the stored row is removed and the default applies again.
+    const defaulted = await ok("POST", "/api/layouts/sidebar/reset", {}, ASKED);
+    expect(defaulted).toEqual({ kind: "sidebar", presetId: "default", layout: createDefaultSidebarLayout(), usedDefault: true, repaired: false, ignored: 0, updatedAt: null });
+    expect(rowOf("sidebar")).toBeUndefined();
+
+    const resetAgain = await ok("POST", "/api/layouts/sidebar/reset", { presetId: "default" }, ASKED);
+    expect(resetAgain).toMatchObject({ kind: "sidebar", presetId: "default", layout: createDefaultSidebarLayout(), usedDefault: true, updatedAt: null });
+    // Resetting the sidebar left the dashboard's focus preset stored.
+    expect(rows().map((row) => row.key)).toEqual(["dashboard"]);
+    expect((await ok("GET", "/api/layouts/dashboard")).layout).toEqual(createDashboardPreset("focus"));
+
+    const audit = resetAudit();
+    expect(audit.map((entry) => entry.target)).toEqual([
+      "workspace layout sidebar reset to default",
+      "workspace layout sidebar reset to default",
+      "workspace layout dashboard reset to focus",
+    ]);
+    expect(audit.every((entry) => entry.provenance === "user_direct" && entry.allowed && entry.action === "settings_change")).toBe(true);
+  });
+
+  it("stores a preset and returns it with the store's metadata, and resetting to a preset twice stores it once", async () => {
+    const first = await ok("POST", "/api/layouts/dashboard/reset", { presetId: "minimal" }, ASKED);
+    expect(first.layout).toEqual(createDashboardPreset("minimal"));
+    expect(first.layout.cards).toEqual([{ id: DASHBOARD_ANCHOR_KIND, kind: DASHBOARD_ANCHOR_KIND, span: 4 }]);
+    const second = await ok("POST", "/api/layouts/dashboard/reset", { presetId: "minimal" }, ASKED);
+    expect(second.layout).toEqual(first.layout);
+    expect(rows().filter((row) => row.key === "dashboard")).toHaveLength(1);
+    expect(rowOf("dashboard")).toEqual({ key: "dashboard", layout: serializeDashboardLayout(first.layout), updated_at: second.updatedAt });
+    // Resetting a kind to a preset also resets the other stored layout only when that kind is named.
+    expect(rowOf("sidebar")).toBeUndefined();
   });
 });
