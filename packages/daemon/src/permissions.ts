@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import path from "node:path";
 import {
-  appPluginPermission, assertExecutionAllowed, channelPermission, CONNECTED_DIRS_KEY, encryptionId, getDefaultChannelAdapters, getSettings, inboxPermission, LOCAL_MODEL, McpServers, PermissionStore, PLUGIN_DIRS_KEY, SentLog, textOf, told, toolPermission, updateSettings, withoutSecrets,
+  appPluginPermission, assertExecutionAllowed, channelPermission, CONNECTED_DIRS_KEY, devicePermission, encryptionId, getDefaultChannelAdapters, getSettings, inboxPermission, LOCAL_MODEL, McpServers, PermissionStore, PLUGIN_DIRS_KEY, SentLog, textOf, told, toolPermission, updateSettings, withoutSecrets,
   type ChannelId, type FeaturePermission, type McpServerInfo, type MemorySystemKind, type Permission, type PermissionActor, type PermissionList, type PermissionLogEntry, type TakenBack,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
@@ -64,6 +64,15 @@ function inbox({ db, inbox, inboxServer }: SolumContext): Found[] {
   ];
 }
 
+/** A paired device stays on the list while the door is closed, because it can come in again with it. */
+function devices({ devices, deviceServer }: SolumContext): Found[] {
+  const { enabled, port, address, problem } = deviceServer.status(), all = devices.list(), level = enabled ? "on" : "off", lastUsed = all.map(({ lastSeenAt }) => lastSeenAt ?? "").sort().at(-1);
+  return [
+    ...(enabled ? [{ id: "devices", kind: "devices", name: "", level, place: address || `http://127.0.0.1:${port}`, ...(problem && { away: true as const }), tracked: true, ...(lastUsed && { lastUsed }) } as const] : []),
+    ...all.map(({ id, name, may, pairedAt, lastSeenAt }): Found => ({ id: devicePermission(id), kind: "device", name, level, may, since: pairedAt, ...(lastSeenAt && { lastUsed: lastSeenAt }), tracked: true })),
+  ];
+}
+
 function channels({ db, channels }: SolumContext): Found[] {
   return db.sqlite.prepare("SELECT channel, id, since FROM channel_connections WHERE enabled = 1 ORDER BY channel").all().map((row): Found => {
     const channel = row.channel as ChannelId, { chat, problem } = channels.status(channel);
@@ -119,7 +128,7 @@ const isFeature = (item: Found): item is Found & FeaturePermission => item.kind 
 
 /** Read from each feature at this moment. Starts nothing and asks nobody else. */
 function current(ctx: SolumContext): Found[] {
-  const all = [...tools(ctx), ...agents(ctx), ...inbox(ctx), ...channels(ctx), ...memory(ctx), ...appPlugins(ctx), ...rest(ctx), ...rules(ctx)];
+  const all = [...tools(ctx), ...agents(ctx), ...inbox(ctx), ...devices(ctx), ...channels(ctx), ...memory(ctx), ...appPlugins(ctx), ...rest(ctx), ...rules(ctx)];
   // A server can list two tools with one name. They are allowed and taken back together.
   return [...new Map(all.map((item) => [item.id, item])).values()];
 }
@@ -195,6 +204,8 @@ const OFF: Record<Permission["kind"], (ctx: SolumContext, item: Found) => unknow
   "agents-write": ({ db }) => updateSettings(db, { privacy: { gateStrictness: "strict" } }),
   inbox: ({ inbox, inboxServer }) => inboxServer.change({ enabled: false, port: inbox.door().port }),
   "inbox-agent": ({ inbox }, { id }) => inbox.revoke(id.slice("inbox-agent:".length)),
+  devices: ({ deviceServer }) => deviceServer.change({ enabled: false }),
+  device: ({ deviceServer }, { id }) => deviceServer.end(id.slice("device:".length)),
   channel: ({ channels }, { id }) => channels.setEnabled(id.split(":")[1] as ChannelId, false),
   folder: leaveMemory,
   plugin: leaveMemory,
