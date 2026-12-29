@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { access, constants, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { access, constants, mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import type { ModelProviderInfo } from "../types.js";
@@ -186,16 +186,21 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
     effort: () => [],
     model: (model) => ["--model", `opencode/${model}`],
     input: ({ system, prompt }) => `${system}\n\n${prompt}`,
-    sealed: { drop: /^OPENCODE_/i, env: openCodeEnv },
+    sealed: { drop: /^(OPENCODE|OTEL)_/i, env: openCodeEnv },
     parse(stdout) {
       const events = eventsOf(stdout), parts = (type: string) => events.flatMap((event) => (event.type === type && event.part ? [event.part as Json] : []));
-      // A tool that the model made up is reported as an error and did nothing.
-      if (parts("tool_use").some(({ state }) => state?.status !== "error")) throw told(ModelError, "It used a tool although it has none here, so its answer was thrown away.");
+      if (parts("tool_use").length !== events.filter(({ type }) => type === "tool_use").length || !parts("tool_use").every(madeUp)) {
+        throw told(ModelError, "It used a tool although it has none here, so its answer was thrown away.");
+      }
       const failed = events.findLast(({ type }) => type === "error")?.error;
       if (failed) {
         // Its words for a limit offer paid plans. What `limits` reads says it without them.
         if (OPENCODE_LIMITS.has(failed.type) || typeof failed.message !== "string") return null;
         throw new ModelError(failed.message);
+      }
+      // Something new there, like work that goes on in the background, can be a tool under another name.
+      if (stdout.split("\n").some((line) => line.trim() && !OPENCODE_EVENTS.has(parseJson(line)?.type))) {
+        throw told(ModelError, "It reported something that Solum does not know, so its answer was thrown away.");
       }
       const steps = parts("step_finish").flatMap(({ tokens, cost }) => (tokens && typeof tokens === "object" ? [{ tokens: tokens as Json, cost }] : []));
       const sum = (of: (tokens: Json) => number) => steps.reduce((all, { tokens }) => all + of(tokens), 0);
@@ -214,18 +219,22 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
       };
     },
     // It says that a limit was reached, and neither how much is used nor when it resets.
-    limits: (events) => (events.some(({ type, error }) => type === "error" && OPENCODE_LIMITS.has(error?.type)) ? [{ reached: true }] : []),
+    limits: (events) => (events.some(({ type, error }) => (type === "error" || type === "retry") && OPENCODE_LIMITS.has(error?.type)) ? [{ reached: true }] : []),
   },
 };
 
 const OPENCODE = "opencode";
 const OPENCODE_LIMITS = new Set(["provider.free-limit", "provider.go-active", "provider.quota", "provider.rate-limit"]);
+const OPENCODE_EVENTS = new Set<unknown>(["step_start", "step_finish", "text", "reasoning", "retry", "tool_use", "error"]);
+/** A model can call a tool that it does not have. Only in these words does OpenCode say that nothing ran. Any other error can come from one that did. */
+const madeUp = ({ state }: Json) => state?.status === "error"
+  && /^(No tool named "|Tool is not available for this request|Tools are not available for this request)/.test(String(state.error));
 
 /** Commands Solum can find but does not ask, and why. What was read about them is in docs/research/cli-programs.md. */
 const UNSUPPORTED = {
   grok: { name: "Grok", why: "Installed, but Solum does not ask it yet: a message that names a file with @ makes it read that file, and no documented switch prevents that." },
   agy: { name: "Antigravity", why: "Installed, but Solum does not ask it yet: it has no documented switch that turns off all of its tools, your rules and your hooks." },
-  "cursor-agent": { name: "Cursor", why: "Installed, but Solum does not ask it yet: its makers say that it has no documented way to run locked down, without your plugins and hooks." },
+  "cursor-agent": { name: "Cursor", why: "Installed, but Solum does not ask it yet: no documented way was found to run it locked down, without your plugins and hooks." },
 } as const;
 
 interface Runner {
@@ -275,10 +284,90 @@ function environment({ env, sealed }: CliProvider, cwd: string): NodeJS.ProcessE
   return { ...Object.fromEntries(Object.entries(all).filter(([name]) => !sealed.drop.test(name))), ...sealed.env(cwd) };
 }
 
+/** How long a stopped program has to end by itself. OpenCode gives its own server three seconds of them. */
+const STOP_MS = 5000;
+/** Programs run in a group of their own, so that what they have started can be ended with them. They would outlive Solum without this. */
+const GROUPS = process.platform !== "win32";
+const running = new Set<() => void>();
+process.on("exit", () => { for (const kill of running) kill(); });
+
+interface Run {
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  input: string;
+  signal: AbortSignal;
+  /** Gets the output while it comes. An error from here stops the program. */
+  read(chunk: string): void;
+}
+
+/** Runs a program to its end. Also when it was stopped, nothing of it writes into its folder any more once this returns. */
+function runProgram(path: string, args: string[], { cwd, env, input, signal, read }: Run): Promise<{ code: number | null; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(path, args, { cwd, stdio: "pipe", windowsHide: true, env, detached: GROUPS });
+    let failed: Error | undefined, stderr = "", late: NodeJS.Timeout | undefined;
+    const kill = () => {
+      try {
+        if (GROUPS && child.pid) process.kill(-child.pid, "SIGKILL"); else child.kill("SIGKILL");
+      } catch { /* Nothing of it is left. */ }
+    };
+    const stop = (error: Error) => {
+      if (failed) return;
+      failed = error;
+      // First only the program itself, because it ends in good order what it has started.
+      child.kill();
+      late = setTimeout(sweep, STOP_MS);
+    };
+    const sweep = () => {
+      kill();
+      // What has left the group could keep them open for ever.
+      child.stdout.destroy();
+      child.stderr.destroy();
+    };
+    const aborted = () => stop(new Error("It was stopped."));
+    running.add(kill);
+    const done = () => { clearTimeout(late); running.delete(kill); signal.removeEventListener("abort", aborted); };
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+      if (failed) return;
+      try { read(chunk); } catch (error) { stop(error as Error); }
+    });
+    child.stderr.setEncoding("utf8").on("data", (chunk: string) => { stderr = (stderr + chunk).slice(-2000); });
+    child.on("error", (error) => {
+      if (child.pid !== undefined) return stop(error);
+      done();
+      reject(Object.assign(error, { unsent: true }));
+    });
+    child.on("exit", () => { if (failed) sweep(); });
+    child.on("close", (code) => {
+      done();
+      if (failed) reject(failed); else resolve({ code, stderr });
+    });
+    // A command that exits before reading its input closes the pipe. Its exit code says why.
+    child.stdin.on("error", () => {});
+    child.stdin.end(input);
+    signal.addEventListener("abort", aborted, { once: true });
+  });
+}
+
+const RUN_FOLDER = "solum-model-";
+
+function isRunning(pid: number): boolean {
+  try { return process.kill(pid, 0); } catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; }
+}
+
+/** Removes the folders of a Solum that was ended in the middle of a request. They can hold rules of the user and logs of the program. */
+async function clearLeftovers(): Promise<void> {
+  for (const name of await readdir(tmpdir()).catch(() => [])) {
+    const owner = name.startsWith(RUN_FOLDER) && Number(/^(\d+)-/.exec(name.slice(RUN_FOLDER.length))?.[1]);
+    // One that cannot be removed now, like that of another account, is not worth failing for.
+    if (owner && !isRunning(owner)) await rm(join(tmpdir(), name), { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 async function runCli({ command, cli: provider, model }: Runner, request: ModelRequest, signal: AbortSignal, check: () => void): Promise<ModelAnswer> {
   const path = await findExecutable(command);
   if (!path) throw told(ModelError, "The {command} command was not found on PATH.", { command });
-  const cwd = await mkdtemp(join(tmpdir(), "solum-model-"));
+  await clearLeftovers();
+  const cwd = await mkdtemp(join(tmpdir(), `${RUN_FOLDER}${process.pid}-`));
   let limits: LimitReading[] | undefined, began = new Date(), stdout = "";
   try {
     if (provider.systemFile) await writeFile(join(cwd, SYSTEM_FILE), request.system);
@@ -286,27 +375,16 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
       await mkdir(dirname(join(cwd, file)), { recursive: true });
       await writeFile(join(cwd, file), text);
     }
+    // From here to the start nothing waits, so one that was stopped by now never starts.
+    signal.throwIfAborted();
     check();
     began = new Date();
-    const { code, stderr } = await new Promise<{ code: number | null; stderr: string }>((resolve, reject) => {
-      // After "exec" or "-p", because the last argument of Codex stands for its input.
-      const base = request.web ? provider.web!.args(provider.args) : provider.args;
-      const args = base.toSpliced(1, 0, ...(model === undefined ? [] : provider.model!(model)), ...(request.effort ? provider.effort(request.effort) : []));
-      const child = spawn(path, args, {
-        cwd, signal, stdio: "pipe", windowsHide: true, env: environment(provider, cwd),
-      });
-      let stderr = "";
-      child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
-        if (stdout.length <= MAX_OUTPUT && (stdout += chunk).length <= MAX_OUTPUT) return;
-        child.kill();
-        reject(told(ModelError, "It wrote more than Solum can take in, so it was stopped."));
-      });
-      child.stderr.setEncoding("utf8").on("data", (chunk: string) => { stderr = (stderr + chunk).slice(-2000); });
-      child.on("error", (error) => reject(child.pid === undefined ? Object.assign(error, { unsent: true }) : error));
-      child.on("close", (code) => resolve({ code, stderr }));
-      // A command that exits before reading its input closes the pipe. Its exit code says why.
-      child.stdin.on("error", () => {});
-      child.stdin.end(provider.input(request));
+    // After "exec" or "-p", because the last argument of Codex stands for its input.
+    const base = request.web ? provider.web!.args(provider.args) : provider.args;
+    const args = base.toSpliced(1, 0, ...(model === undefined ? [] : provider.model!(model)), ...(request.effort ? provider.effort(request.effort) : []));
+    const { code, stderr } = await runProgram(path, args, {
+      cwd, env: environment(provider, cwd), input: provider.input(request), signal,
+      read: (chunk) => { if ((stdout += chunk).length > MAX_OUTPUT) throw told(ModelError, "It wrote more than Solum can take in, so it was stopped."); },
     });
     const events = eventsOf(stdout);
     limits = provider.limits(events, began, new Date());
@@ -334,7 +412,8 @@ async function runCli({ command, cli: provider, model }: Runner, request: ModelR
     if (error instanceof Error && limits.length) (error as ModelError).limits = limits;
     throw error;
   } finally {
-    await rm(cwd, { recursive: true, force: true });
+    // Windows keeps files locked for a moment after a program has ended.
+    await rm(cwd, { recursive: true, force: true, maxRetries: 5 });
   }
 }
 

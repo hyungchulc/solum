@@ -2028,7 +2028,7 @@ export const ja = {
   "View as table": "表で見る",
   "Installed, but Solum does not ask it yet: a message that names a file with @ makes it read that file, and no documented switch prevents that.": "インストール済みですが、Solumはまだ使いません。メッセージに@でファイルを書くとそのファイルを読み込み、それを止める公式の設定がないためです。",
   "Installed, but Solum does not ask it yet: it has no documented switch that turns off all of its tools, your rules and your hooks.": "インストール済みですが、Solumはまだ使いません。すべてのツールと、あなたのルールやフックを止める公式の設定がないためです。",
-  "Installed, but Solum does not ask it yet: its makers say that it has no documented way to run locked down, without your plugins and hooks.": "インストール済みですが、Solumはまだ使いません。プラグインやフックなしで制限して動かす公式の方法はないと、開発元が述べているためです。",
+  "Installed, but Solum does not ask it yet: no documented way was found to run it locked down, without your plugins and hooks.": "インストール済みですが、Solumはまだ使いません。プラグインやフックなしで制限して動かす公式の方法が見つからなかったためです。",
   "Free through OpenCode 2, without an account. It receives your message and matching notes. OpenCode says that the provider keeps nothing of them and does not train on them.": "アカウントなしで、OpenCode 2を通じて無料で使えます。メッセージと関連するメモを受け取ります。OpenCodeによると、提供元はそれを保存せず、学習にも使いません。",
   "Free through OpenCode 2, without an account. It receives your message and matching notes. OpenCode says that they are kept for 30 days and not used for training.": "アカウントなしで、OpenCode 2を通じて無料で使えます。メッセージと関連するメモを受け取ります。OpenCodeによると、30日間保存され、学習には使われません。",
   "Free through OpenCode 2, without an account. It receives your message and matching notes. OpenCode says that they may be used to improve the model.": "アカウントなしで、OpenCode 2を通じて無料で使えます。メッセージと関連するメモを受け取ります。OpenCodeによると、モデルの改善に使われることがあります。",
@@ -2049,4 +2049,5 @@ export const ja = {
   "The whole capture is left out, and only how often that happened is counted. It only works where an app tells the system that it is a password field. Solum does not record the screen in this build, so this counts from when it does.": "キャプチャ全体を捨て、その回数だけを数えます。アプリがパスワード欄だとシステムに知らせている場所でだけ働きます。このビルドの Solum は画面をキャプチャしないため、キャプチャするようになった時点から適用されます。",
   "Keys and passwords removed": "取り除いたキーとパスワード",
   "Keys and passwords that were taken out before this was stored: {count}. Which ones is written nowhere.": "保存する前に取り除いたキーとパスワード: {count} 件。何だったかはどこにも残しません。",
+  "It reported something that Solum does not know, so its answer was thrown away.": "Solumが知らない内容を出力したため、回答を破棄しました。",
 } satisfies Record<MessageKey, string>

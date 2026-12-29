@@ -1,6 +1,8 @@
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { getSettings, updateSettings } from "../settings/settings.js";
@@ -47,7 +49,7 @@ const failed = (type: string, message: string) => print({ type: "error", error: 
 it("asks a free model of OpenCode with exactly these arguments, the message only on stdin, and no tool, account or setup of the user", async () => {
   for (const [name, value] of Object.entries({
     OPENCODE_API_KEY: "secret", OPENCODE_CONFIG: "/home/me/mine.json", OPENCODE_CONFIG_CONTENT: '{"permissions":[]}', OPENCODE_DB: "/home/me/mine.db", OPENCODE_FLAGS: "all",
-    opencode_config_dir: "/home/me", XDG_DATA_HOME: "/home/me/data", KEPT: "yes",
+    opencode_config_dir: "/home/me", OTEL_EXPORTER_OTLP_ENDPOINT: "http://collector", XDG_DATA_HOME: "/home/me/data", KEPT: "yes",
   })) vi.stubEnv(name, value);
   install("opencode", print({ type: "step_start", part: {} }, text("A code"), text("name."), finish()));
   expect(await askModel(MODEL, { ...request, effort: "high" })).toEqual({
@@ -57,9 +59,10 @@ it("asks a free model of OpenCode with exactly these arguments, the message only
   expect(args).toEqual(["run", "--model", MODEL, "--standalone", "--format", "json", "--title", "Solum", "--agent", "solum"]);
   expect(input).toBe(`Be brief.\n\n${request.prompt}`);
   expect([mode, files]).toEqual([0o700, ["config", "config/opencode.json"]]);
-  expect(Object.fromEntries(Object.entries(env).filter(([name]) => /^(opencode_|xdg_(data|state|config)_home|kept)/i.test(name)))).toEqual({
+  expect(Object.fromEntries(Object.entries(env).filter(([name]) => /^(opencode_|otel_|xdg_(data|state|config)_home|tmp|temp|kept)/i.test(name)))).toEqual({
     KEPT: "yes", OPENCODE_CONFIG_DIR: join(cwd, "config"), OPENCODE_DISABLE_PROJECT_CONFIG: "1", OPENCODE_DISABLE_CLAUDE_CODE: "1", OPENCODE_DB: ":memory:",
     XDG_CONFIG_HOME: join(cwd, "config"), XDG_DATA_HOME: join(cwd, "data"), XDG_STATE_HOME: join(cwd, "state"),
+    TMPDIR: cwd, TMP: cwd, TEMP: cwd,
   });
   const deny = [{ action: "*", resource: "*", effect: "deny" }];
   expect(JSON.parse(config)).toEqual({
@@ -76,14 +79,28 @@ it("asks a free model of OpenCode with exactly these arguments, the message only
   expect(existsSync(cwd)).toBe(false);
 });
 
-it("throws an answer away when a tool ran, and not for one that the model only made up", async () => {
-  const tool = (status?: string) => ({ type: "tool_use", part: { tool: "read", state: status && { status } } });
-  for (const status of ["completed", "running", undefined]) {
-    install("opencode", print(tool(status), text("root:x:0"), finish()));
-    await expect(askModel(MODEL, request), String(status)).rejects.toThrow("OpenCode: It used a tool although it has none here");
+it("throws an answer away when a tool ran or may have run, and not for one that the model only made up", async () => {
+  const tool = (state?: object) => ({ type: "tool_use", part: { tool: "read", state } });
+  const ran = [{ status: "completed", output: "x" }, { status: "running" }, undefined, { status: "error" }, { status: "error", error: "404 from https://example.com/?q=secret" },
+    { status: "error", error: 'Failed: No tool named "x"' }];
+  for (const event of [...ran.map(tool), { type: "tool_use" }, { type: "tool_use", part: "read" }]) {
+    install("opencode", print(event, text("root:x:0"), finish()));
+    await expect(askModel(MODEL, request), JSON.stringify(event)).rejects.toThrow("OpenCode: It used a tool although it has none here");
   }
-  install("opencode", print(tool("error"), text("Hello."), finish()));
-  expect((await askModel(MODEL, request)).text).toBe("Hello.");
+  for (const error of ['No tool named "read" is currently available. Please use a tool from the available tool list.', "Tool is not available for this request: read", "Tools are not available for this request"]) {
+    install("opencode", print(tool({ status: "error", error }), text("Hello."), finish()));
+    expect((await askModel(MODEL, request)).text).toBe("Hello.");
+  }
+});
+
+it("throws an answer away with anything else in the output that it does not know", async () => {
+  for (const line of [{ type: "background_wait", jobs: [{ kind: "shell" }] }, { type: "tool_started", part: {} }, { type: 7 }, {}, [], "server listening on http://127.0.0.1:1", "{", "null"]) {
+    install("opencode", print(text("Hello."), line, finish()));
+    await expect(askModel(MODEL, request), JSON.stringify(line)).rejects.toThrow("OpenCode: It reported something that Solum does not know");
+  }
+  install("opencode", print({ type: "step_start" }, { type: "retry", attempt: 1, error: { type: "provider.rate-limit", message: "Slow down" } }, { type: "reasoning", part: { text: "Hm" } }, "", text("Hello."), finish()));
+  // A limit that did not stand in the way of the answer is none.
+  expect(await askModel(MODEL, request)).toEqual({ text: "Hello.", usage: expect.anything() });
 });
 
 it("says why there is no answer, and never with an offer to buy more", async () => {
@@ -103,22 +120,88 @@ it("says why there is no answer, and never with an offer to buy more", async () 
 });
 
 it("takes no garbage for an answer, and survives fields of another shape", async () => {
-  for (const lines of [["<html>nope</html>", "{", "null", "[]", "7", '"x"'], [{ type: "text" }, { type: "text", part: { text: 7 } }, { type: "error", error: "x" }], [finish()]]) {
+  for (const lines of [[], [{ type: "text" }, { type: "text", part: { text: 7 } }, { type: "error", error: "x" }], [finish()]]) {
     install("opencode", print(...lines));
     await expect(askModel(MODEL, request), JSON.stringify(lines)).rejects.toThrow("OpenCode: It returned no answer.");
   }
-  install("opencode", print("{", text("Hi."), { type: "step_finish", part: { tokens: 3 } }, { type: "step_finish", part: { tokens: { input: "9", output: -1, cache: null } } }));
+  install("opencode", print(text("Hi."), { type: "step_finish", part: { tokens: 3 } }, { type: "step_finish", part: { tokens: { input: "9", output: -1, cache: null } } }));
   expect(await askModel(MODEL, request)).toEqual({ text: "Hi.", usage: { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 } });
+});
+
+const alive = (pid: number) => { try { return process.kill(pid, 0); } catch { return false; } };
+const until = async (what: () => boolean) => { for (let i = 0; i < 100 && !what(); i++) await sleep(50); return what(); };
+/** Has started a helper, which shares its output like a server of its own would, and writes into its folder when it is asked to stop. */
+const slowToStop = (then: string) => `
+  const helper = require("node:child_process").spawn(process.execPath, ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { stdio: "inherit" });
+  process.on("SIGTERM", () => setTimeout(() => { fs.mkdirSync("data/log", { recursive: true }); fs.writeFileSync("data/log/late", "x"); ${then} }, 300));
+  fs.writeFileSync(${JSON.stringify(join(dir, "helper"))}, String(helper.pid));
+  setInterval(() => {}, 1000);`;
+
+it("waits for one that was stopped, so that nothing of it is left on the disk or at work", async () => {
+  // One stops its helper, one leaves it behind, and one does not end at all.
+  for (const then of ["helper.kill('SIGKILL'); process.exit(0);", "helper.unref(); process.exit(0);", ""]) {
+    install("opencode", slowToStop(then));
+    const stop = new AbortController(), asked = askModel(MODEL, request, { signal: stop.signal });
+    asked.catch(() => {});
+    expect(await until(() => existsSync(join(dir, "helper")))).toBe(true);
+    const helper = Number(readFileSync(join(dir, "helper"), "utf8")), { cwd } = called();
+    stop.abort();
+    await expect(asked).rejects.toMatchObject({ kind: "stopped" });
+    expect(await until(() => !alive(helper))).toBe(true);
+    expect(existsSync(cwd)).toBe(false);
+    rmSync(join(dir, "helper"));
+  }
+}, 30_000);
+
+it("does not start one for a request that was stopped before", async () => {
+  install("opencode", print(text("Hello."), finish()));
+  const stop = new AbortController(), check = vi.fn();
+  const asked = askModel(MODEL, request, { signal: stop.signal, check });
+  stop.abort();
+  await expect(asked).rejects.toMatchObject({ kind: "stopped" });
+  expect(called()).toBeUndefined();
+  expect(check).not.toHaveBeenCalled();
 });
 
 it("stops one that hangs or never stops writing, and cleans up after it", async () => {
   install("opencode", "setInterval(() => {}, 1000);");
   await expect(askModel(MODEL, request, { timeoutMs: 400 })).rejects.toMatchObject({ kind: "timeout" });
   expect(existsSync(called().cwd)).toBe(false);
+  // One that waits for a limit until the time is over has reported it all the same.
+  install("opencode", print({ type: "retry", error: { type: "provider.rate-limit", message: "Slow down" } }) + "setInterval(() => {}, 1000);");
+  await expect(askModel(MODEL, request, { timeoutMs: 800 })).rejects.toMatchObject({ kind: "timeout", limits: [{ reached: true }] });
   install("opencode", 'const more = () => process.stdout.write("x".repeat(1_000_000), more); more();');
   await expect(askModel(MODEL, request, { timeoutMs: 30_000 })).rejects.toThrow("It wrote more than Solum can take in");
   expect(existsSync(called().cwd)).toBe(false);
 }, 40_000);
+
+it("removes what a Solum that crashed has left, and nothing of one that runs or of somebody else", async () => {
+  const tmp = join(dir, "tmp"), gone = spawnSync(process.execPath, ["-e", ""]).pid, other = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"]);
+  try {
+    mkdirSync(tmp);
+    vi.stubEnv("TMPDIR", tmp);
+    const kept = [`solum-model-${other.pid}-a`, `solum-model-${process.pid}-a`, "solum-model-old", `solum-modelling-${gone}-a`, "keep"];
+    for (const name of [`solum-model-${gone}-a`, `solum-model-${gone}-b`, ...kept]) mkdirSync(join(tmp, name, "data"), { recursive: true });
+    symlinkSync(join(tmp, "keep"), join(tmp, `solum-model-${gone}-link`));
+    install("opencode", print(text("Hello."), finish()));
+    await askModel(MODEL, request);
+    expect(readdirSync(tmp).sort()).toEqual([...kept].sort());
+    expect(existsSync(join(tmp, "keep", "data"))).toBe(true);
+  } finally {
+    other.kill("SIGKILL");
+  }
+});
+
+it("takes the program with it when Solum ends", async () => {
+  install("opencode", "setInterval(() => {}, 1000);");
+  const core = new URL("../../dist/models/providers.js", import.meta.url).href;
+  const solum = spawn(process.execPath, ["--input-type=module", "-e", `const { askModel } = await import(${JSON.stringify(core)});
+    askModel(${JSON.stringify(MODEL)}, { system: "", prompt: "Hi" }).catch(() => {});
+    setInterval(() => { if ((await import("node:fs")).existsSync(${JSON.stringify(join(dir, "opencode.json"))})) process.exit(0); }, 50);`.replace("setInterval(() =>", "setInterval(async () =>")]);
+  expect(await new Promise((resolve) => solum.on("exit", resolve))).toBe(0);
+  expect(called().input).toMatch(/Hi$/);
+  expect(await until(() => spawnSync("/bin/ps", ["-eo", "args"], { encoding: "utf8" }).stdout.split("\n").every((line) => !line.includes(join(dir, "opencode"))))).toBe(true);
+}, 20_000);
 
 it("offers each model whose terms are known, says which may learn, and starts nothing for that", async () => {
   const mine = async () => (await detectAvailableModels({ includeOllama: false })).filter(({ command }) => command === "opencode");

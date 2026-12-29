@@ -9,6 +9,7 @@ import { said } from '../i18n/said'
 import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
 import { BackupPanel } from './BackupPanel'
 import type { HelpPlace } from '../help'
+import { modelLabel } from './ModelPicker'
 import { ShortcutRecorder } from './ShortcutRecorder'
 import { isNativeQuickCapture, type NativeCaptureStatus } from '../nativeQuickCapture'
 import { StoragePanel } from './StoragePanel'
@@ -171,7 +172,7 @@ export function SettingsModal({ data, nativeCaptureStatus='inactive', nativeCapt
   }
   // What Solum can ask now, and what is already chosen. Auto is the routing mode and not a model of its own.
   const providerOptions = [...new Set([...data.models.filter(model => model.available && model.id !== 'auto').map(model => model.id), settings.models.defaultProvider, ...Object.values(settings.models.taskOverrides).filter(Boolean)])]
-    .map(id => ({ value: id, label: data.models.find(model => model.id === id)?.name ?? id }))
+    .map(id => ({ value: id, label: modelLabel(id, data.models, t) }))
   // Models on this computer cost nothing. One that has a limit is shown wherever it is, so that it can be taken away.
   const forAuto = [...settings.models.providerPriority, ...Object.values(settings.models.taskOverrides)]
   const limited = [...new Set([...data.models.filter(model => model.available && model.kind === 'cli' && (!model.id.includes('/') || forAuto.includes(model.id))).map(model => model.id), ...Object.keys(settings.models.tokenLimits)])]

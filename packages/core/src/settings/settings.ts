@@ -261,6 +261,10 @@ export function resetSettings(db: OneDb, section?: SettingsSection): SolumSettin
   return getSettings(db);
 }
 
+/** Programs that the list of Auto once held from the start, although Solum could not run them. */
+const NEVER_ASKED = ["grok", "agy", "cursor-agent"];
+const LIST_CLEARED = "auto.listCleared";
+
 /** Moves the choices that versions before the settings schema stored under names of their own. */
 export function moveOldSettings(db: OneDb): void {
   const old: Record<string, (value: never) => SettingsPatch> = {
@@ -283,5 +287,10 @@ export function moveOldSettings(db: OneDb): void {
       }
       db.sqlite.prepare("DELETE FROM settings WHERE key = ?").run(key);
     }
+    // Nobody has chosen them, so a version that can run one must not find it on a list and start it. Once, because that will be a choice.
+    if (db.getSetting(LIST_CLEARED)) return;
+    const list = db.getSetting("models.providerPriority");
+    if (Array.isArray(list)) db.setSetting("models.providerPriority", list.filter((name) => !NEVER_ASKED.includes(name)));
+    db.setSetting(LIST_CLEARED, true);
   });
 }

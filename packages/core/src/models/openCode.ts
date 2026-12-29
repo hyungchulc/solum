@@ -45,11 +45,12 @@ export const OPENCODE_CONFIG = JSON.stringify({
 });
 
 /**
- * Takes the place of every OPENCODE_ variable of the user, so that no account, server or configuration of theirs is used. The database
- * with the sessions is in memory, and logs and state go away with the folder of the run. The cache stays, because it holds only the
- * list of models and helper programs.
+ * Takes the place of every OPENCODE_ variable of the user, so that no account, server or configuration of theirs is used. Those of
+ * OTEL_ go too, because OpenCode would send its logs and traces there. The database with the sessions is in memory, and logs, state and
+ * temporary files go away with the folder of the run. The cache stays, because it holds only the list of models and helper programs.
  */
 export const openCodeEnv = (cwd: string): Record<string, string> => ({
   OPENCODE_CONFIG_DIR: join(cwd, "config"), OPENCODE_DISABLE_PROJECT_CONFIG: "1", OPENCODE_DISABLE_CLAUDE_CODE: "1", OPENCODE_DB: ":memory:",
   XDG_CONFIG_HOME: join(cwd, "config"), XDG_DATA_HOME: join(cwd, "data"), XDG_STATE_HOME: join(cwd, "state"),
+  TMPDIR: cwd, TMP: cwd, TEMP: cwd,
 });

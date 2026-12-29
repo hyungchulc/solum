@@ -2028,7 +2028,7 @@ export const ko = {
   "View as table": "표로 보기",
   "Installed, but Solum does not ask it yet: a message that names a file with @ makes it read that file, and no documented switch prevents that.": "설치되어 있지만 Solum은 아직 이 프로그램에 묻지 않습니다. 메시지에 @로 파일을 적으면 그 파일을 읽으며, 이를 막는 공식 설정이 없습니다.",
   "Installed, but Solum does not ask it yet: it has no documented switch that turns off all of its tools, your rules and your hooks.": "설치되어 있지만 Solum은 아직 이 프로그램에 묻지 않습니다. 모든 도구와 사용자의 규칙, 훅을 끄는 공식 설정이 없습니다.",
-  "Installed, but Solum does not ask it yet: its makers say that it has no documented way to run locked down, without your plugins and hooks.": "설치되어 있지만 Solum은 아직 이 프로그램에 묻지 않습니다. 사용자의 플러그인과 훅 없이 제한된 상태로 실행하는 공식 방법이 없다고 제작사가 밝혔습니다.",
+  "Installed, but Solum does not ask it yet: no documented way was found to run it locked down, without your plugins and hooks.": "설치되어 있지만 Solum은 아직 이 프로그램에 묻지 않습니다. 사용자의 플러그인과 훅 없이 제한된 상태로 실행하는 공식 방법을 찾지 못했습니다.",
   "Free through OpenCode 2, without an account. It receives your message and matching notes. OpenCode says that the provider keeps nothing of them and does not train on them.": "계정 없이 OpenCode 2를 통해 무료로 쓸 수 있습니다. 메시지와 관련 메모를 받습니다. OpenCode에 따르면 제공업체는 이를 보관하지 않고 학습에도 쓰지 않습니다.",
   "Free through OpenCode 2, without an account. It receives your message and matching notes. OpenCode says that they are kept for 30 days and not used for training.": "계정 없이 OpenCode 2를 통해 무료로 쓸 수 있습니다. 메시지와 관련 메모를 받습니다. OpenCode에 따르면 30일 동안 보관하며 학습에는 쓰지 않습니다.",
   "Free through OpenCode 2, without an account. It receives your message and matching notes. OpenCode says that they may be used to improve the model.": "계정 없이 OpenCode 2를 통해 무료로 쓸 수 있습니다. 메시지와 관련 메모를 받습니다. OpenCode에 따르면 이를 모델 개선에 쓸 수 있습니다.",
@@ -2049,4 +2049,5 @@ export const ko = {
   "The whole capture is left out, and only how often that happened is counted. It only works where an app tells the system that it is a password field. Solum does not record the screen in this build, so this counts from when it does.": "캡처 전체를 버리고, 그런 일이 몇 번 있었는지만 셉니다. 앱이 비밀번호 입력란이라고 시스템에 알리는 곳에서만 동작합니다. 이 빌드의 Solum은 화면을 기록하지 않으므로, 화면을 기록하게 되면 그때부터 적용됩니다.",
   "Keys and passwords removed": "지운 키와 비밀번호",
   "Keys and passwords that were taken out before this was stored: {count}. Which ones is written nowhere.": "저장하기 전에 지운 키와 비밀번호: {count}개. 무엇이었는지는 어디에도 남기지 않습니다.",
+  "It reported something that Solum does not know, so its answer was thrown away.": "Solum이 모르는 내용을 출력해서 답을 버렸습니다.",
 } satisfies Record<MessageKey, string>

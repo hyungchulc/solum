@@ -2026,7 +2026,7 @@ export const en = {
   "View as table": "View as table",
   "Installed, but Solum does not ask it yet: a message that names a file with @ makes it read that file, and no documented switch prevents that.": "Installed, but Solum does not ask it yet: a message that names a file with @ makes it read that file, and no documented switch prevents that.",
   "Installed, but Solum does not ask it yet: it has no documented switch that turns off all of its tools, your rules and your hooks.": "Installed, but Solum does not ask it yet: it has no documented switch that turns off all of its tools, your rules and your hooks.",
-  "Installed, but Solum does not ask it yet: its makers say that it has no documented way to run locked down, without your plugins and hooks.": "Installed, but Solum does not ask it yet: its makers say that it has no documented way to run locked down, without your plugins and hooks.",
+  "Installed, but Solum does not ask it yet: no documented way was found to run it locked down, without your plugins and hooks.": "Installed, but Solum does not ask it yet: no documented way was found to run it locked down, without your plugins and hooks.",
   "Free through OpenCode 2, without an account. It receives your message and matching notes. OpenCode says that the provider keeps nothing of them and does not train on them.": "Free through OpenCode 2, without an account. It receives your message and matching notes. OpenCode says that the provider keeps nothing of them and does not train on them.",
   "Free through OpenCode 2, without an account. It receives your message and matching notes. OpenCode says that they are kept for 30 days and not used for training.": "Free through OpenCode 2, without an account. It receives your message and matching notes. OpenCode says that they are kept for 30 days and not used for training.",
   "Free through OpenCode 2, without an account. It receives your message and matching notes. OpenCode says that they may be used to improve the model.": "Free through OpenCode 2, without an account. It receives your message and matching notes. OpenCode says that they may be used to improve the model.",
@@ -2047,5 +2047,6 @@ export const en = {
   "The whole capture is left out, and only how often that happened is counted. It only works where an app tells the system that it is a password field. Solum does not record the screen in this build, so this counts from when it does.": "The whole capture is left out, and only how often that happened is counted. It only works where an app tells the system that it is a password field. Solum does not record the screen in this build, so this counts from when it does.",
   "Keys and passwords removed": "Keys and passwords removed",
   "Keys and passwords that were taken out before this was stored: {count}. Which ones is written nowhere.": "Keys and passwords that were taken out before this was stored: {count}. Which ones is written nowhere.",
+  "It reported something that Solum does not know, so its answer was thrown away.": "It reported something that Solum does not know, so its answer was thrown away.",
 } as const
 export type MessageKey = keyof typeof en
