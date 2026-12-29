@@ -47,6 +47,8 @@ To guarantee crisp, consistent typography across native macOS Tauri WebKit and h
 - **Inter Variable** (`InterVariable.woff2`, `OFL-Inter.txt`): Latin text, UI labels, and optical tabular numerals (`font-feature-settings: "cv02", "cv03", "cv04", "cv11"`, `font-optical-sizing: auto`).
 - **Pretendard Variable** (`PretendardVariable.woff2`, `OFL-Pretendard.txt`): Korean (Hangul) typography with optical weight matching Inter.
 
+Line breaking follows the root document language: Korean wraps at word boundaries (`keep-all`) with emergency breaks for overlong tokens, Japanese uses strict line-break rules, and other languages retain their defaults.
+
 ```css
 --font-sans: "Inter Variable", "Pretendard Variable", -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, sans-serif;
 --font-mono: "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;

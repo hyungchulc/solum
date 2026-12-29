@@ -23,7 +23,7 @@ An agent cannot claim more: what it says about its own provenance is ignored, an
 - A request needs a local `Host`, so a website cannot reach it through a domain name that points to this computer.
 - A request with an `Origin` must come from the Solum app or from a page with the same address as the request. A page on another port of this computer is refused like any other website.
 - Pictures, links and `no-cors` requests of a website have no `Origin`. The website cannot read the answer. solumd refuses them when the browser says in `Sec-Fetch-Site` that they come from another site. A browser without that header (Safari before 16.4) can still send them, so a plain GET must not start anything.
-- A GET that starts programs, such as asking a command-line tool whether it is signed in, or a connected Agent Memory Forest for its pages, therefore needs the header `X-Solum-Request: 1`. A browser asks solumd before it sends such a header for another website, and is refused. A script of the user can send it. The header is no password: programs on this computer are trusted, see below.
+- Requests that start programs, such as asking a command-line tool whether it is signed in, or a connected Agent Memory Forest for its pages, therefore need the header `X-Solum-Request: 1`. A browser asks solumd before it sends such a header for another website, and is refused. A script of the user can send it. The header is no password: programs on this computer are trusted, see below.
 - The app sends `X-Solum-Workspace` with every request: which workspace it shows, from `workspaceKey` of `GET /api/bootstrap`. When solumd has another one open by now, or a backup was restored in this one, it answers 409 and does nothing. So a form that was open meanwhile never changes the wrong workspace. A restart alone keeps the key. A script can leave the header out, and then means whatever is open.
 - The development server passes requests on with their `Host` unchanged (`changeOrigin: false`), so its own page counts as the same address.
 
@@ -35,7 +35,7 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 - The database gets mode 600 at every start, an older one too. Some drives, such as an external one without file modes, do not take it. Solum then still opens the database, because the user chose that place, but says so at the start and as `databaseRights: "shared"` in `GET /api/security`.
 - Uploads and memory pages get mode 600 when Solum writes them. Pages that were already in a connected folder keep theirs until then.
 - Memory paths cannot leave the memory folder, by `..` or by a symbolic link.
-- The database is not encrypted. Anyone who can read the user's files, or a backup of them, can read it. Encryption is open in #16.
+- The database is not encrypted. Anyone who can read the user's files, or a backup of them that is not encrypted, can read it. Encryption is open in #16.
 
 ## Captured text
 
@@ -50,8 +50,12 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 
 ## Backups
 
-- A backup has the text of the whole workspace and is not encrypted. It gets the modes 700 and 600, where the drive has them. Passwords of messengers and secrets of MCP servers are not in it.
+- A backup has the text of the whole workspace. It is encrypted only when the user has set a passphrase for that. It gets the modes 700 and 600, where the drive has them. Passwords of messengers and secrets of MCP servers are not in it.
 - A restore takes only files that its manifest lists, inside the folders of a workspace. Their checksums find damage. They do not prove who made a backup, so restore only your own.
+- With a passphrase, every file is encrypted in the age v1 format, with the cryptography of Node (X25519, HKDF-SHA-256, ChaCha20-Poly1305, and scrypt with 2^18 rounds for the passphrase). Everything is encrypted to one X25519 key, and that key to the passphrase, because an age file for a passphrase may have no other recipient. The folder shows the date, sizes and number of files, and a random id of the workspace, and nothing else.
+- The passphrase is in the form while it is typed, in the one request that sends it, and in memory while it is used. It is in no database, backup, log, error or answer. The workspace has the public key, and the secret one only encrypted with the passphrase. Whoever has a backup can try passphrases on that, so its strength is all that protects it.
+- Encryption protects against reading. It does not prove who made a backup: whoever has the public key, which is in the workspace, can make one that opens. Somebody who can write to the folder can delete backups or put an older one back.
+- Nothing readable is ever written to the folder of an encrypted backup. The database is copied into the workspace first, with mode 600, and a prepared restore waits there without encryption, like the workspace itself. What a crash leaves of either goes at the next start.
 - A restored backup cannot send a message, use an MCP server or start a plugin by itself. See [backups](backups.md).
 
 ## Models
@@ -101,7 +105,7 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 ## Known limits
 
 1. **Programs of the same user are trusted.** The REST API has no password. A program that runs under the user's account can call it, and so can an agent with a shell, including to approve its own memory proposal. MCP refuses that, but it cannot stop an agent from going around MCP. To close this, the app has to start the daemon itself and hand it a secret that no file or process list shows. That belongs with the packaged app (#20). Until then, connect only agents that you would trust with your files.
-2. **Memory plugins are code.** They run with the user's rights. Only the user can add one.
+2. **Memory plugins are code.** They run with the user's rights. Only the user can add one; `POST /api/memory/plugins` requires `X-Solum-Request: 1` before adding or reloading a plugin. The same local request guard applies; it is not authentication for local programs.
 3. **The app window has no content security policy** (`csp: null` in `tauri.conf.json`). The interface does not insert HTML from notes, so nothing is known to get through. A policy would limit the damage if that changes. It needs a check in the built Mac app (#20).
 
 ## Before the repository becomes public
