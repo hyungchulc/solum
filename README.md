@@ -84,6 +84,7 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 
 - Scheduled jobs with time zones, a single owner per job, overlap detection, pause and resume, time until the next run, and run history. Jobs can also start when memory changes.
 - Built-in **Nightly Maintenance**, **Retrieval Eval** (Top-1, Top-3, Hit@5) and **Answer Eval** jobs, with a score history.
+- **Steps of the nightly run.** Nightly Maintenance is a list of steps that you put in order by drag and drop, with the arrow keys or with buttons. Switch a step on or off, remove it, or add one: cleanups by your retention settings, highlights from daily notes, the two evals, a backup, a check of your Memory Forest, or a prompt of your own for a model that you pick. Each step shows what it does, what goes in and comes out, its model, its last run with what it counted, and its log, and whether a failure ends the run. An order that cannot work is refused with the reason. A run can be watched and stopped, and *Back to the default* brings back the steps from the start.
 - Developer [offline retrieval benchmark](docs/retrieval-benchmark.md) for local LongMemEval/LoCoMo-format JSON, in disposable workspaces. Scheduler and answer-scoring integration are still separate work.
 - **Notices** in the bell for failed jobs, low eval scores, memory changes waiting for approval, and the budget. The installed desktop app can also show a generic operating-system notification, off by default.
 

@@ -44,6 +44,8 @@ export * from "./memory/forestAgent.js";
 export * from "./memory/memoryHub.js";
 export { isDay } from "./memory/newest.js";
 export * from "./scheduler/scheduler.js";
+export { stepCatalog, type PipelineStep, type PromptSettings, type StepInfo, type StepKind } from "./scheduler/steps.js";
+export type { PipelineView, RunDetail, StepRun, StepState } from "./scheduler/pipeline.js";
 export * from "./notices.js";
 export * from "./scheduler/cron.js";
 export * from "./models/providers.js";

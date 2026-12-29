@@ -11,6 +11,7 @@ import {
 import { RECORDINGS_FOLDER } from "../meetings/recordings.js";
 import { GENERATION_KEY } from "../db/workspaceKey.js";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
+import { pipelinesIn, restoredPipelines } from "../scheduler/pipeline.js";
 
 /** Everything of a workspace that a backup replaces. Passwords of messengers and Solum's locks stay as they are. */
 const ITEMS = [DATABASE, `${DATABASE}-wal`, `${DATABASE}-shm`, "uploads", RECORDINGS_FOLDER, ...MEMORY_FOLDERS];
@@ -33,6 +34,8 @@ interface RestoreState {
   foldersLeftOut?: string[];
   /** The ids of jobs that the backup had on and this workspace had off. They are off. */
   jobsOff?: string[];
+  /** The same for the steps of a job, by the user's name for them or Solum's. */
+  stepsOff?: string[];
   finishedAt?: string;
 }
 /** `id` stands for this one restore. */
@@ -239,7 +242,7 @@ async function exchange(workspaceDir: string): Promise<RestoreStatus | null> {
 /**
  * Makes an old state safe to go on from. A connected chat would answer everything that came in since the backup, so messengers
  * are off until the user turns them on, which starts at the newest message. What reaches beyond the workspace is on only if this
- * workspace already had it on: plugins, which are programs, and memory folders, each from the same place, and jobs. So a backup
+ * workspace already had it on: plugins, which are programs, and memory folders, each from the same place, and jobs with their steps. So a backup
  * from elsewhere starts nothing and opens nothing by itself. The folder for backups stays the one of now.
  */
 function prepareDatabase(workspaceDir: string, before: string, state: RestoreState): void {
@@ -249,11 +252,11 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
   };
   const dirs = (sqlite: DatabaseSync, key: string) => (setting(sqlite, key) ?? {}) as Record<string, string>;
   const jobsOn = (sqlite: DatabaseSync) => sqlite.prepare("SELECT id FROM scheduler_jobs WHERE enabled = 1").all().map((row) => row.id as string);
-  const now = { plugins: {} as Record<string, string>, folders: {} as Record<string, string>, jobs: [] as string[], backupDir: undefined as unknown };
+  const now = { plugins: {} as Record<string, string>, folders: {} as Record<string, string>, jobs: [] as string[], pipelines: {} as ReturnType<typeof pipelinesIn>, backupDir: undefined as unknown };
   if (existsSync(before)) {
     const old = new DatabaseSync(before, { readOnly: true });
     try {
-      Object.assign(now, { plugins: dirs(old, PLUGIN_DIRS_KEY), folders: dirs(old, CONNECTED_DIRS_KEY), jobs: jobsOn(old), backupDir: setting(old, BACKUP_DIR_KEY) });
+      Object.assign(now, { plugins: dirs(old, PLUGIN_DIRS_KEY), folders: dirs(old, CONNECTED_DIRS_KEY), jobs: jobsOn(old), pipelines: pipelinesIn(old), backupDir: setting(old, BACKUP_DIR_KEY) });
     } finally {
       old.close();
     }
@@ -266,10 +269,12 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     };
     const plugins = split(PLUGIN_DIRS_KEY, now.plugins), folders = split(CONNECTED_DIRS_KEY, now.folders);
     const jobs = jobsOn(sqlite).filter((id) => !now.jobs.includes(id));
+    const pipelines = restoredPipelines(sqlite, now.pipelines);
     const add = (list: string[] | undefined, more: string[]) => { const both = [...new Set([...list ?? [], ...more])]; return both.length ? both : undefined; };
     state.pluginsLeftOut = add(state.pluginsLeftOut, plugins.out.map(([id]) => id));
     state.foldersLeftOut = add(state.foldersLeftOut, folders.out.map(([, dir]) => dir));
     state.jobsOff = add(state.jobsOff, jobs);
+    state.stepsOff = add(state.stepsOff, pipelines.off);
     // Written down first. After a stop below, the database no longer tells what was taken out of it.
     writeState(workspaceDir, state);
 
@@ -281,6 +286,7 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     // The window that recorded has to begin anew. What this one has can be finished.
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'recordings'").get()) sqlite.prepare("UPDATE recordings SET lease = ?").run(randomUUID());
     for (const id of jobs) sqlite.prepare("UPDATE scheduler_jobs SET enabled = 0 WHERE id = ?").run(id);
+    pipelines.write();
     const set = (key: string, value: unknown) => sqlite.prepare("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")
       .run(key, JSON.stringify(value), new Date().toISOString());
     if (plugins.out.length) set(PLUGIN_DIRS_KEY, plugins.kept);

@@ -32,6 +32,7 @@ After a crash in the middle, the next start goes on where it stopped. Until then
 Some things are changed on purpose:
 
 - **Messengers are off.** The backup would otherwise answer everything that arrived since it was made. Turning one on starts at the newest message. On another computer, connect it again, because its password is not in the backup.
+- **Steps of the nightly run are on only if this workspace had the same step on**, a prompt with the same words for the same model. The Backups panel names the others.
 - **Memory plugins** start only when this workspace already had the same plugin from the same folder. A plugin is a program, and a backup from someone else must not start one.
 - **Memory folders elsewhere** are connected only when this workspace already had the same folder connected.
 - **Chats go to no Memory Forest** until you set that up again under Memory.

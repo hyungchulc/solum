@@ -9,7 +9,7 @@ import { Disclosure, dateOf, errorMessage, StatusPill, useAction, type StatusTon
 
 const USES: Record<SentEntry['usedFor'], MessageKey> = {
   chat: 'Chat', channel: 'Answer in a messenger', web_search: 'Search of the web', tool_choice: 'Choice of a tool', tool: 'Call of a tool', record_plan: 'Plan of a search in your records',
-  record_answer: 'Answer from your records', captions: 'Translation of captions', meeting_answer: 'Answer in a meeting', meeting_summary: 'Summary of a meeting',
+  record_answer: 'Answer from your records', captions: 'Translation of captions', meeting_answer: 'Answer in a meeting', meeting_summary: 'Summary of a meeting', scheduled_prompt: 'Your prompt in a scheduled run',
 }
 const PARTS: Record<SentEntry['parts'][number]['kind'], MessageKey> = {
   message: 'Your message', earlier: 'Earlier messages', files: 'Files', memory: 'Memory pages', records: 'Records', said: 'What was said', transcript: 'Transcript of a meeting',

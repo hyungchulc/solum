@@ -168,7 +168,7 @@ A connected Agent Memory Forest and a plugin with its own `search` keep their ow
 - Each time slot is claimed in SQLite before its run, so it never runs twice. A crash in the middle of a run loses that slot.
 - After sleep or downtime, only the latest missed time of each job runs. A job that was just added, enabled, rescheduled or handed to Solum waits for its next time.
 - Built-in job handlers:
-  - `nightly_maintenance`: Summarizes recent daily notes into MTM/LTM proposals, deduplicates stale records, records maintenance metrics.
+  - `nightly_maintenance`: Runs the steps of its pipeline, see 3.5.2. By default it removes what the retention settings say, and proposes one page of highlights from the newest daily notes, with repeated lines left out.
   - `retrieval_eval`: Runs structured retrieval test cases against the active `MemoryHub` and computes Top-1, Top-3, and Hit@5 accuracy.
   - `answer_eval`: Checks whether an answer cites stored evidence, and that untrusted sources cannot write. Solum Local puts these answers together, so no model and none of the user's rules are tested.
   - `brief`: Generates daily status digest from One DB + Memory.
@@ -177,6 +177,15 @@ A connected Agent Memory Forest and a plugin with its own `search` keep their ow
 - A failed job, an eval below the user's mark, a memory page that waits for approval, and the budget at its warning mark or limit. They are worked out from the last runs, the proposals and the budget each time, so nothing has to be written when something happens, one thing is one notice, and it goes away when it is over.
 - `notices_seen` holds only the ids that the user has seen. One is forgotten 90 days after Solum looked and it was not there. What could not be looked at, such as a memory that is away, is not over. While the scheduler is paused, jobs are no notice. The user's own proposals never are. Every memory is asked, also those that are not in use, and one that does not answer is named as not looked at.
 - The app asks once a minute and shows a bell with a count, and a small message for what came up while it is open. Notices of the operating system are not there yet.
+
+### 3.5.2 Steps of the nightly run (`steps.ts`, `pipeline.ts`)
+- `STEPS` in `steps.ts` has one definition for each kind of step: its texts, what it reads and writes, whether it uses a model, whether it can be there twice, what it needs, which of its metrics a person sees, and its code. The app describes a step by nothing else (`catalog`). A new kind is one entry there, with its texts in `STEP_TEXTS` and the catalogs. The job for an eval or a backup runs the same code as the step.
+- `scheduler_pipelines` holds the order. A workspace from before gets the default, which does what the job did: `old_captures`, `old_sound`, `old_trash`, `collect_notes`, `leave_out_repeats`, `propose_highlights`, each ending the run when it fails. The job itself, its schedule and its history are not touched.
+- `GET /api/scheduler/:id/pipeline` has the steps with a `version`. `PUT` takes all steps with the version that was shown, and `POST …/pipeline/reset` brings back the default. An older version gets 409. A step that works with what another one reads is refused before it, or without it.
+- A run is written down when it begins, with the steps as they are then, in `scheduler_open_runs` and `scheduler_run_steps`. A change counts from the next run on. When Solum ends in the middle, the next start or check of the job ends that run by what is known: which steps were done, which one was cut off, and which never began. It is a failed run then, and is not repeated.
+- `POST /api/scheduler/:id/stop` ends a run after the step that is at work, or in the middle of a prompt. That is no failure.
+- Each step checks for itself, right before it works, that the memory is in reach and that Solum keeps it. Highlights are proposed only in the memory that the notes are from. A step that does the same as a job does not run at the same time as that job.
+- `GET /api/scheduler/:id/runs/:run` has the log of each step. The answer to a prompt is only there: no list of runs has it, and no agent gets it over MCP.
 
 ### 3.6 Reprise Absorption (`packages/core/src/reprise/`)
 - `migrateRepriseDatabase(sourcePath, oneDb, memoryHub, ingestFilter)`: Reads existing Reprise SQLite or JSONL capture exports, applies `excludeApps` filtering, tags provenance as `ocr`, and imports into One-DB + active memory search index.

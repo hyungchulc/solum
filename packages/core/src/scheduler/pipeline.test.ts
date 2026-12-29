@@ -1,0 +1,375 @@
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createBackup } from "../backup/backup.js";
+import { applyRestore, prepareRestore } from "../backup/restore.js";
+import { OneDb } from "../db/oneDb.js";
+import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
+import { MemoryHub } from "../memory/memoryHub.js";
+import { EVERY_MODEL, Harness } from "../models/harness.js";
+import { SentLog } from "../models/sentLog.js";
+import { UsageLog } from "../models/usage.js";
+import { Notices } from "../notices.js";
+import { updateSettings } from "../settings/settings.js";
+import { lockJob } from "./jobLock.js";
+import { hasSteps, Pipelines, type PipelineView } from "./pipeline.js";
+import { SchedulerEngine } from "./scheduler.js";
+import { defaultSteps, stepCatalog, STEPS, type PipelineStep, type PromptSettings, type StepKind } from "./steps.js";
+
+const NIGHTLY = "nightly_maintenance";
+const DEFAULT: StepKind[] = ["old_captures", "old_sound", "old_trash", "collect_notes", "leave_out_repeats", "propose_highlights"];
+let dir: string, bin: string, workspace: string;
+let db: OneDb;
+let engine: SchedulerEngine;
+let hub: MemoryHub;
+
+async function open() {
+  db = new OneDb({ workspaceDir: workspace });
+  engine = new SchedulerEngine(db);
+  hub = new MemoryHub(workspace);
+  await engine.init();
+  await hub.init();
+}
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), "solum-pipeline-"));
+  bin = join(dir, "bin"); workspace = join(dir, "workspace");
+  mkdirSync(bin);
+  vi.stubEnv("PATH", bin); vi.stubEnv("OLLAMA_HOST", "127.0.0.1:1");
+  await open();
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  db.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const view = () => engine.pipeline(NIGHTLY)!;
+const save = (steps: unknown, version = view().version) => { engine.savePipeline(NIGHTLY, version, steps); return view(); };
+const run = () => engine.runJobNow(NIGHTLY, hub);
+const states = (id: string) => engine.runDetail(NIGHTLY, id)!.steps.map(({ kind, state }) => [kind, state]);
+const step = (kind: StepKind, more: Partial<PipelineStep> = {}) => ({ kind, enabled: true, onFailure: "stop", ...more });
+const mine = (more: Partial<PromptSettings> = {}, rest: Partial<PipelineStep> = {}) =>
+  step("prompt", { onFailure: "continue", prompt: { name: "Morning words", prompt: "Write me one kind sentence.", modelId: "claude", onDevice: false, ...more }, ...rest });
+const note = (text: string) => hub.importEntries([{ path: "05-daily/2030-01-02.md", layer: "daily", title: "x", content: text, updatedAt: "2030-01-02T00:00:00Z" }], "test");
+
+/** Keeps what it was given, and answers. With a file `hold` it waits. */
+function installClaude(text = "Have a good day.") {
+  writeFileSync(join(bin, "claude"), `#!${process.execPath}
+    const fs = require("node:fs"), file = process.argv[process.argv.indexOf("--system-prompt-file") + 1], dir = ${JSON.stringify(bin)};
+    fs.appendFileSync(dir + "/asked", JSON.stringify({ args: process.argv.slice(2), system: fs.readFileSync(file, "utf8"), input: fs.readFileSync(0, "utf8") }) + "\\n");
+    while (fs.existsSync(dir + "/hold")) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    console.log(JSON.stringify({ type: "result", is_error: false, result: ${JSON.stringify(text)}, usage: { input_tokens: 3, output_tokens: 4 } }));`);
+  chmodSync(join(bin, "claude"), 0o755);
+}
+const asked = () => (existsSync(join(bin, "asked")) ? readFileSync(join(bin, "asked"), "utf8").trim().split("\n").map((line) => JSON.parse(line) as { args: string[]; system: string; input: string }) : []);
+
+describe("the steps of the nightly run", () => {
+  it("begin as what the job did before, and its schedule, switch and history stay", async () => {
+    await engine.setSchedule(NIGHTLY, "15 4 * * 1");
+    const ran = await run();
+    await engine.toggleJob(NIGHTLY, false);
+    // As the version before left it.
+    db.sqlite.exec("DROP TABLE scheduler_pipelines; DROP TABLE scheduler_open_runs; DROP TABLE scheduler_run_steps");
+    const jobs = db.sqlite.prepare("SELECT * FROM scheduler_jobs").all();
+    db.close();
+    await open();
+    expect(db.sqlite.prepare("SELECT * FROM scheduler_jobs").all()).toEqual(jobs);
+    expect(await engine.getJob(NIGHTLY)).toMatchObject({ schedule: "15 4 * * 1", enabled: false, lastStatus: "ok", lastRunAt: ran.finishedAt });
+    const { steps: _, ...before } = ran;
+    expect(await engine.listRuns()).toEqual([before]);
+    expect(engine.runDetail(NIGHTLY, ran.id)).toMatchObject({ steps: [], run: { id: ran.id } });
+    expect(view()).toMatchObject({ version: 1, isDefault: true, warnings: [], last: {}, running: null });
+    expect(view().steps).toEqual(DEFAULT.map((kind) => ({ id: kind, kind, enabled: true, onFailure: "stop" })));
+    expect(["brief", "retrieval_eval", "missing"].map((id) => engine.pipeline(id))).toEqual([undefined, undefined, undefined]);
+  });
+
+  it("are written down for each run with what they did, and only with numbers that they counted", async () => {
+    await note("- Ship the parser\n- ship   the PARSER\n- Call the plumber");
+    db.createRecord({ id: "old", type: "capture", title: "old", provenance: "ocr", startAt: "2001-01-01T00:00:00Z" });
+    updateSettings(db, { advanced: { dataRetentionDays: 365 } });
+    const ran = await run();
+    expect(ran).toMatchObject({ status: "ok", steps: 6, metrics: { capturesRemoved: 1, trashRemoved: 0, notesRead: 2, linesRead: 4, duplicatesRemoved: 1, facts: 3, proposalsCreated: 1 } });
+    const { steps } = engine.runDetail(NIGHTLY, ran.id)!;
+    expect(steps.map(({ kind, state, metrics }) => [kind, state, metrics])).toEqual([
+      ["old_captures", "ok", { capturesRemoved: 1, capturesKept: 0 }], ["old_sound", "skipped", {}], ["old_trash", "ok", { trashRemoved: 0 }],
+      ["collect_notes", "ok", { notesRead: 2, linesRead: 4 }], ["leave_out_repeats", "ok", { duplicatesRemoved: 1 }],
+      ["propose_highlights", "ok", { facts: 3, proposalsCreated: 1, proposalId: expect.any(String) }],
+    ]);
+    expect(steps.every(({ startedAt, finishedAt }) => startedAt! <= finishedAt!)).toBe(true);
+    expect(steps[1]!.summary).toBe("Skipped. No number of days is set for this in Settings, Advanced, so nothing was removed.");
+    expect(ran.summary).not.toContain("Skipped.");
+    expect(view().last.propose_highlights).toMatchObject({ runId: ran.id, state: "ok", metrics: { facts: 3 } });
+    expect(await engine.listRuns()).toEqual([ran]);
+  });
+
+  it("can be put in another order, switched, removed and added, which lasts and is what runs", async () => {
+    const order: StepKind[] = ["retrieval_eval", "collect_notes", "propose_highlights", "old_trash", "old_captures"];
+    const saved = save(order.map((kind) => step(kind, { enabled: kind !== "old_trash", onFailure: "continue" })));
+    expect([saved.version, saved.isDefault]).toEqual([2, false]);
+    db.close();
+    await open();
+    expect(view().steps.map(({ kind, enabled }) => [kind, enabled])).toEqual(order.map((kind) => [kind, kind !== "old_trash"]));
+    await note("- One\n- one");
+    const ran = await run();
+    expect(states(ran.id)).toEqual([["retrieval_eval", "ok"], ["collect_notes", "ok"], ["propose_highlights", "ok"], ["old_trash", "off"], ["old_captures", "skipped"]]);
+    // Without the step for it, repeated lines stay.
+    expect(ran.metrics).toMatchObject({ facts: 3, top1Pct: expect.any(Number) });
+    expect(ran.metrics).not.toHaveProperty("duplicatesRemoved");
+    expect(view().last).not.toHaveProperty("old_trash");
+  });
+
+  it("are refused in an order in which one could not do its work, with the reason", () => {
+    const refused = (steps: unknown, reason: RegExp) => { expect(() => save(steps)).toThrow(reason); expect(view()).toMatchObject({ version: 1, isDefault: true }); };
+    refused([step("propose_highlights"), step("collect_notes")], /"Propose highlights" works with what "Collect daily notes" reads/);
+    refused([step("collect_notes", { enabled: false }), step("propose_highlights")], /has to be on and come first/);
+    refused([step("leave_out_repeats")], /"Leave out repeated lines" works with/);
+    refused([step("collect_notes"), step("propose_highlights"), step("leave_out_repeats")], /changes nothing after "Propose highlights"/);
+    refused([step("backup"), step("backup")], /only once/);
+    refused([step("shell" as StepKind)], /Unknown kind/); refused([{ kind: "toString", enabled: true, onFailure: "stop" }], /Unknown kind/);
+    refused([step("backup", { onFailure: "retry" as "stop" })], /onFailure/); refused("all", /list/); refused([null], /Unknown kind/);
+    refused([mine({ prompt: " " })], /Write a prompt/); refused([mine({ name: "" })], /name/); refused([mine({ prompt: "x".repeat(20_001) })], /20000 characters/);
+    refused([mine({ modelId: "solum-local" })], /Solum Local cannot/); refused([mine({ modelId: "" })], /cannot run/); refused([mine({}, { id: "theirs" })], /Unknown step/);
+    expect(save([step("collect_notes", { enabled: false }), step("propose_highlights", { enabled: false })]).steps).toHaveLength(2);
+  });
+
+  it("warn when they work, but hardly as the user wants it", () => {
+    expect(save([step("collect_notes"), step("backup")]).warnings.map(({ key }) => key)).toEqual(['Nothing comes of "{step}", because "{other}" is off or not there.']);
+    expect(save([step("old_trash"), step("backup")]).warnings).toEqual([{ key: '"{step}" comes after "{other}", so the backup does not have what that has deleted.', params: { step: { key: "Workspace Backup" }, other: { key: "Empty the old trash" } } }]);
+    expect(save([step("backup"), step("old_trash")]).warnings).toEqual([]);
+  });
+
+  it("change only from what the user has seen, and go back to the default without touching the history", async () => {
+    const other = new OneDb({ workspaceDir: workspace }), window = new SchedulerEngine(other);
+    try {
+      const ran = await run(), seen = view().version;
+      window.savePipeline(NIGHTLY, seen, [mine()]);
+      expect(() => save([], seen)).toThrow(/^Stale/); expect(() => engine.resetPipeline(NIGHTLY, seen)).toThrow(/^Stale/);
+      const { steps: [kept], version } = view();
+      expect(kept).toMatchObject({ kind: "prompt", prompt: { name: "Morning words" } });
+      // The same step with other words is still the same step.
+      expect(save([mine({ prompt: "Another." }, { id: kept!.id }), mine()]).steps.map(({ id }) => id)).toEqual([kept!.id, expect.not.stringContaining(kept!.id)]);
+      expect(() => engine.resetPipeline(NIGHTLY, version)).toThrow(/^Stale/);
+      engine.resetPipeline(NIGHTLY, view().version);
+      expect(view()).toMatchObject({ isDefault: true, steps: defaultSteps(), last: { collect_notes: { runId: ran.id } } });
+      expect(await engine.listRuns()).toEqual([ran]);
+    } finally { other.close(); }
+  });
+
+  it("each have one definition with everything that the app shows, and none of its code", () => {
+    const catalog = stepCatalog();
+    expect(catalog.map(({ kind }) => kind)).toEqual(Object.keys(STEPS));
+    for (const info of catalog) {
+      expect(info).not.toHaveProperty("run");
+      expect([info.title, info.does, ...info.reads, ...info.writes].every(Boolean) && info.reads.length > 0 && info.writes.length > 0, info.kind).toBe(true);
+    }
+    expect(catalog.filter(({ twice }) => twice).map(({ kind }) => kind)).toEqual(["prompt"]);
+    expect(catalog.filter(({ model }) => model === "chosen").map(({ kind }) => kind)).toEqual(["prompt"]);
+    // What a job of its own does is the same code.
+    for (const { job } of catalog) if (job) expect(hasSteps({ type: job })).toBe(false);
+  });
+});
+
+describe("a run", () => {
+  it("ends at a failure or goes on, as the step says, and rings the bell once", async () => {
+    const failed = async () => (await new Notices(db, hub).list()).notices.filter(({ kind }) => kind === "job_failed").map(({ id }) => id);
+    save([step("old_trash"), step("backup"), step("retrieval_eval")]);
+    const stopped = await run();
+    expect(stopped).toMatchObject({ status: "error", summary: "Choose a folder for backups first." });
+    expect(engine.runDetail(NIGHTLY, stopped.id)!.steps).toMatchObject([
+      { state: "skipped" }, { state: "error", problem: { key: "Choose a folder for backups first." } }, { state: "not_run", summary: "Not run, because a step before it failed." },
+    ]);
+    expect(await failed()).toEqual([`run:${stopped.id}`]);
+    save([step("backup", { onFailure: "continue" }), mine({ name: "Words" }), step("retrieval_eval")]);
+    const wentOn = await run();
+    expect(wentOn.status).toBe("error");
+    // Two failures are one failed run, and what went well is still said.
+    expect(wentOn.summary).toMatch(/^Choose a folder.*\nWords: Claude: The claude command was not found on PATH\.\nTop 1 /);
+    expect(states(wentOn.id)).toEqual([["backup", "error"], ["prompt", "error"], ["retrieval_eval", "ok"]]);
+    expect(await failed()).toEqual([`run:${wentOn.id}`]);
+    save([step("retrieval_eval")]);
+    expect((await run()).status).toBe("ok");
+    expect(await failed()).toEqual([]);
+  });
+
+  it("keeps the steps that it began with, whatever changes meanwhile", async () => {
+    installClaude(); writeFileSync(join(bin, "hold"), "");
+    save([mine(), step("old_trash")]);
+    const running = run();
+    await vi.waitFor(() => expect(asked()).toHaveLength(1));
+    const { running: now, steps: [first] } = view();
+    expect(now!.steps.map(({ state }) => state)).toEqual(["running", "waiting"]);
+    save([step("retrieval_eval"), mine({ prompt: "Something else." }, { id: first!.id, enabled: false })]);
+    await expect(run()).rejects.toThrow("already running");
+    rmSync(join(bin, "hold"));
+    const ran = await running;
+    expect(engine.runDetail(NIGHTLY, ran.id)!.steps).toMatchObject([{ state: "ok", prompt: { prompt: "Write me one kind sentence." } }, { kind: "old_trash", state: "skipped" }]);
+    expect(states((await run()).id)).toEqual([["retrieval_eval", "ok"], ["prompt", "off"]]);
+    expect(asked()).toHaveLength(1);
+  });
+
+  it("can be stopped in the middle, says what was done, and is no failure then", async () => {
+    installClaude(); writeFileSync(join(bin, "hold"), "");
+    expect(() => engine.stopRun(NIGHTLY)).toThrow(/^Job is not running/);
+    save([step("retrieval_eval"), mine(), step("answer_eval")]);
+    const running = run();
+    await vi.waitFor(() => expect(asked()).toHaveLength(1));
+    const other = new OneDb({ workspaceDir: workspace });
+    try { expect(() => new SchedulerEngine(other).stopRun(NIGHTLY)).toThrow(/^Job is run by another program/); } finally { other.close(); }
+    engine.stopRun(NIGHTLY);
+    const ran = await running;
+    expect(states(ran.id)).toEqual([["retrieval_eval", "ok"], ["prompt", "stopped"], ["answer_eval", "not_run"]]);
+    expect(ran).toMatchObject({ status: "stopped", summary: expect.stringMatching(/^You stopped this run\.\nFinished steps: 1 of 3\.\nTop 1 /) });
+    expect((await engine.getJob(NIGHTLY))!.lastStatus).toBe("stopped");
+    expect((await new Notices(db, hub).list()).notices).toEqual([]);
+    expect(new SentLog(db).list().entries).toMatchObject([{ usedFor: "scheduled_prompt", status: "stopped" }]);
+  });
+
+  it("begins nothing more when Solum ends", async () => {
+    installClaude(); writeFileSync(join(bin, "hold"), "");
+    save([mine(), step("retrieval_eval")]);
+    const running = run();
+    await vi.waitFor(() => expect(asked()).toHaveLength(1));
+    engine.halt();
+    const ran = await running;
+    expect(ran).toMatchObject({ status: "error", summary: "Solum was stopped in the middle of this run.\nFinished steps: 0 of 2." });
+    expect(states(ran.id)).toEqual([["prompt", "interrupted"], ["retrieval_eval", "not_run"]]);
+  });
+
+  it("that nobody lived to end is told by what is known, once, and not while somebody works on it", async () => {
+    const died = new Pipelines(db), { runId } = died.begin(NIGHTLY, "2030-01-01T02:00:00.000Z");
+    died.start(runId, 0); died.end(runId, 0, { state: "ok", metrics: { capturesRemoved: 2 } }); died.start(runId, 1);
+    const lock = lockJob(db, NIGHTLY)!;
+    await engine.init();
+    expect([view().running!.steps[1]!.state, await engine.listRuns()]).toEqual(["running", []]);
+    lock();
+    await engine.init(); await engine.init();
+    const [ran, ...more] = await engine.listRuns();
+    expect(more).toEqual([]);
+    expect(ran).toMatchObject({ id: runId, status: "error", startedAt: "2030-01-01T02:00:00.000Z", metrics: { capturesRemoved: 2 }, summary: expect.stringMatching(/in the middle of this run\.\nFinished steps: 1 of 6\./) });
+    expect(states(runId).map(([, state]) => state)).toEqual(["ok", "interrupted", "not_run", "not_run", "not_run", "not_run"]);
+    expect(engine.runDetail(NIGHTLY, runId)!.steps[1]).not.toHaveProperty("finishedAt");
+    expect((await new Notices(db, hub).list()).notices).toMatchObject([{ kind: "job_failed", id: `run:${runId}` }]);
+    expect((await run()).status).toBe("ok");
+  });
+
+  it("proposes nothing in a memory that was switched to meanwhile", async () => {
+    save([step("collect_notes"), step("retrieval_eval"), step("propose_highlights")]);
+    const search = hub.search.bind(hub);
+    vi.spyOn(hub, "search").mockImplementation(async (...args) => { await hub.switchSystem("llm-wiki"); return search(...args); });
+    const ran = await run();
+    expect(ran).toMatchObject({ status: "error", summary: expect.stringContaining("nothing was proposed there") });
+    expect([await hub.listProposals(), await hub.getAdapter("memory-forest").listProposals()]).toEqual([[], []]);
+  });
+
+  it("checks each step itself, also when the stored order would skip that", async () => {
+    db.sqlite.prepare("UPDATE scheduler_pipelines SET steps = ?").run(JSON.stringify([{ ...step("propose_highlights"), id: "propose_highlights" }, { ...step("collect_notes"), id: "collect_notes" }]));
+    expect(states((await run()).id)).toEqual([["propose_highlights", "skipped"], ["collect_notes", "ok"]]);
+    expect(await hub.listProposals()).toEqual([]);
+  });
+
+  it("does not do what another job is doing right now, and keeps numbers apart that two steps have counted", async () => {
+    save([step("retrieval_eval"), step("answer_eval")]);
+    const both = await run();
+    expect(both.metrics).toMatchObject({ top1Pct: 100, groundedPct: 100 }); expect(both.metrics).not.toHaveProperty("cases");
+    const lock = lockJob(db, "retrieval_eval")!;
+    const ran = await run();
+    lock();
+    expect(states(ran.id)).toEqual([["retrieval_eval", "skipped"], ["answer_eval", "ok"]]);
+    expect(ran.summary).toMatch(/^Skipped\. The job that does the same/);
+  });
+
+  it("leaves a memory alone that Solum does not keep", async () => {
+    const status = hub.status.bind(hub);
+    vi.spyOn(hub, "status").mockImplementation(async () => ({ ...(await status()), readOnly: true }));
+    const ran = await run();
+    expect(ran).toMatchObject({ status: "ok", summary: "Skipped. The connected memory is maintained outside Solum.", metrics: {} });
+    expect(states(ran.id).every(([, state]) => state === "skipped")).toBe(true);
+  });
+});
+
+describe("the user's own prompt", () => {
+  it("goes alone to the model that was picked, and its answer stays with the run", async () => {
+    installClaude("PRIVATE ANSWER");
+    new Harness(db).save(EVERY_MODEL, "MY RULES"); await note("- MY NOTE");
+    save([mine()]);
+    const ran = await run();
+    const [request, ...more] = asked();
+    expect(more).toEqual([]);
+    expect(request!.input).toBe("Write me one kind sentence.");
+    expect(request!.system).toMatch(/You have no tools/); expect(JSON.stringify(request)).not.toMatch(/MY RULES|MY NOTE/);
+    expect(request!.args[request!.args.indexOf("--tools") + 1]).toBe("");
+    expect(ran).toMatchObject({ status: "ok", summary: "claude answered with 14 characters.", metrics: { answerCharacters: 14 } });
+    expect(engine.runDetail(NIGHTLY, ran.id)!.steps[0]).toMatchObject({ log: "PRIVATE ANSWER", hasLog: true, modelId: "claude" });
+    expect(JSON.stringify([await engine.listRuns(), await engine.listJobs(), view()])).not.toContain("PRIVATE");
+    expect([await hub.listProposals(), db.listRecords().some(({ body }) => body.includes("PRIVATE"))]).toEqual([[], false]);
+    expect(new SentLog(db).list().entries).toMatchObject([{ usedFor: "scheduled_prompt", name: "claude", status: "ok", parts: [{ kind: "message" }], place: { at: "provider" } }]);
+    expect(db.sqlite.prepare("SELECT model, status FROM model_usage").all()).toEqual([{ model: "claude", status: "ok" }]);
+  });
+
+  it("is not sent once the budget is used up, though its model was picked", async () => {
+    installClaude();
+    updateSettings(db, { models: { monthlyBudgetUsd: 1 } });
+    new UsageLog(db).record({ at: new Date().toISOString(), model: "claude", task: "chat", reason: "", status: "ok", inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, usageSource: "measured", costUsd: 2, durationMs: 1 });
+    save([mine(), mine({ modelId: "auto" })]);
+    updateSettings(db, { models: { providerPriority: ["claude", "solum-local"] } });
+    const ran = await run();
+    expect(ran.status).toBe("error"); expect(ran.summary).toMatch(/budget of \$1 is used up/);
+    expect([asked(), new SentLog(db).list().entries]).toEqual([[], []]);
+  });
+
+  it("goes to no model elsewhere when the user wants it to stay here", async () => {
+    installClaude();
+    save([mine({ onDevice: true })]);
+    expect(await run()).toMatchObject({ status: "error", summary: expect.stringContaining("only go to a model on this computer") });
+    expect(asked()).toEqual([]);
+  });
+});
+
+describe("the check of the forest", () => {
+  it("only reads, keeps the report, and fails when the forest has a problem", async () => {
+    save([step("forest_check")]);
+    expect(states((await run()).id)).toEqual([["forest_check", "skipped"]]);
+    const root = join(dir, "forest"), record = join(root, ".forest", "setup", "solum.json");
+    mkdirSync(join(root, ".forest", "setup"), { recursive: true }); writeFileSync(record, "{}");
+    db.setSetting(FOREST_AGENT_KEY, { dir: root, real: realpathSync(root), record: createHash("sha256").update("{}").digest("hex"), key: "k", id: "solum", name: "Solum", main: true, conversations: "none", keeper: "nobody", began: 0, after: 0 });
+    const report = (state: string) => {
+      writeFileSync(join(bin, "forest"), `#!${process.execPath}\nrequire("node:fs").appendFileSync(${JSON.stringify(join(bin, "calls"))}, process.argv.slice(2).join(" ") + "\\n");
+        console.log(JSON.stringify({ result: "x", checks: [{ name: "index", state: "ok", evidence: "Built." }, { name: "timer", state: ${JSON.stringify(state)}, evidence: "Nobody files." }] })); process.exit(${state === "problem" ? 1 : 0});`);
+      chmodSync(join(bin, "forest"), 0o755);
+    };
+    report("todo");
+    expect(await run()).toMatchObject({ status: "ok", metrics: { checksOk: 1, checksToDo: 1, checksFailed: 0 } });
+    report("problem");
+    const ran = await run();
+    expect(ran).toMatchObject({ status: "error", summary: "The forest has found 1 problems. The log of this step has them.", metrics: { checksFailed: 1 } });
+    expect(engine.runDetail(NIGHTLY, ran.id)!.steps[0]).toMatchObject({ state: "error", log: expect.stringContaining("timer: problem\nNobody files.") });
+    const calls = readFileSync(join(bin, "calls"), "utf8").trim().split("\n");
+    expect(calls.every((line) => line.startsWith("doctor ") && !line.includes("--phrase"))).toBe(true);
+  });
+});
+
+describe("a restore", () => {
+  it("switches on no step that this workspace did not have on in the same way, and rings no bell for a run in the middle of the backup", async () => {
+    const folder = join(dir, "backups");
+    mkdirSync(folder);
+    const { steps } = save([step("collect_notes"), step("propose_highlights"), step("old_captures"), step("retrieval_eval", { enabled: false }), mine({ name: "Same" }), mine({ name: "Changed" }), mine({ name: "Gone" })]);
+    updateSettings(db, { advanced: { backupDir: folder } });
+    new Pipelines(db).begin(NIGHTLY, "2030-01-01T02:00:00.000Z");
+    const { name } = await createBackup(db, folder);
+    db.sqlite.exec("DELETE FROM scheduler_open_runs");
+    save([...steps.slice(0, 2), { ...steps[2]!, enabled: false }, steps[4], { ...steps[5]!, prompt: { ...steps[5]!.prompt!, modelId: "codex" } }]);
+    await prepareRestore(db, folder, name);
+    db.close();
+    expect(await applyRestore(workspace)).toMatchObject({ done: true, stepsOff: ["Remove old captures", "Changed", "Gone"] });
+    await open();
+    const after: PipelineView = view();
+    expect(after.steps.map(({ kind, enabled, prompt }) => [prompt?.name ?? kind, enabled])).toEqual([
+      ["collect_notes", true], ["propose_highlights", true], ["old_captures", false], ["retrieval_eval", false], ["Same", true], ["Changed", false], ["Gone", false]]);
+    expect(await engine.listRuns()).toMatchObject([{ status: "stopped", summary: expect.stringContaining("when the backup was made") }]);
+    expect((await new Notices(db, hub).list()).notices).toEqual([]);
+    expect(readdirSync(folder)).toHaveLength(1);
+  });
+});
