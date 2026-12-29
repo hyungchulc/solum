@@ -3536,5 +3536,7 @@ export const en = {
   "Check compatibility and sign-in": "Check compatibility and sign-in",
   "{model} may search the web when the selected model decides it is needed. Your notes, files and earlier answers are not part of the search.": "{model} may search the web when the selected model decides it is needed. Your notes, files and earlier answers are not part of the search.",
   "Use settings default": "Use settings default",
+  "This note was changed since it was saved, so it was not removed. Open it to delete it.": "This note was changed since it was saved, so it was not removed. Open it to delete it.",
+  "“{title}” is not in Solum any more.": "“{title}” is not in Solum any more.",
 } as const
 export type MessageKey = keyof typeof en

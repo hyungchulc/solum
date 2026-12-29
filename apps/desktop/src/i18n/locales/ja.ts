@@ -3538,4 +3538,6 @@ export const ja = {
   "Check compatibility and sign-in": "互換性とサインインを確認",
   "{model} may search the web when the selected model decides it is needed. Your notes, files and earlier answers are not part of the search.": "選択したモデルが必要と判断した場合、{model} はウェブを検索できます。ノート、ファイル、以前の回答は検索に含まれません。",
   "Use settings default": "設定の既定モデルを使う",
+  "This note was changed since it was saved, so it was not removed. Open it to delete it.": "保存したあとに変更されたため、削除しませんでした。削除するにはノートを開いてください。",
+  "“{title}” is not in Solum any more.": "「{title}」はもう Solum にありません。",
 } satisfies Record<MessageKey, string>

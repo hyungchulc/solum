@@ -18,7 +18,7 @@ import {Disclosure,Mark} from './ui'
 type Answer = Pick<ConversationTurn,'reply'|'modelUsed'|'web'|'tools'|'routing'|'rules'|'recordContext'|'memoryContext'|'context'>
 export function ChatAnswer({answer,modelName,models=[],records,memoryStatuses,visible,onOpenRecord,onReviewHome,onOpenModelSettings}:{answer:Answer;modelName:(id:string)=>string;models?:Bootstrap['models'];records?:Bootstrap['records'];memoryStatuses?:Bootstrap['memoryStatuses'];visible?:boolean;onOpenRecord?:(id:string)=>void|Promise<unknown>;onReviewHome?:()=>void|Promise<void>;onOpenModelSettings?:()=>void}) {
   const {t,locale}=useI18n(),details=useRef<HTMLDetailsElement>(null)
-  const text=answer.modelUsed==='solum-local'?saidFirst(answer.reply,LOCAL_TEXTS,locale):answer.reply
+  const text=answer.tools?.some(step=>step.savedNote)?t('Saved as a note.'):answer.modelUsed==='solum-local'?saidFirst(answer.reply,LOCAL_TEXTS,locale):answer.reply
   const instead=insteadText(locale,answer.routing,answer.modelUsed,modelName)
   const count=(answer.recordContext?.sources.length??0)+(answer.memoryContext?.sources.length??0)+(answer.web?.pages.length??0)
   const citationActions=new Map<string,()=>void>()

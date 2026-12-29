@@ -25,6 +25,15 @@ const attach = (recordId: string) => db.addAttachment({ name: "a.txt", bytes: Bu
 const files = () => (existsSync(join(dir, "uploads")) ? readdirSync(join(dir, "uploads")).length : 0);
 
 describe("the trash", () => {
+  it("takes back a record only while it is as it was made", () => {
+    for (const id of ["a", "b", "c", "d"]) add(id);
+    expect(trash.putUntouched("a", "me")).toMatchObject({ state: "trash" });
+    db.updateRecord("b", { body: "more" }, "me"); attach("c"); db.setBookmark("d", true, "me");
+    for (const id of ["b", "c", "d"]) { expect(trash.putUntouched(id, "me")).toMatchObject({ state: "changed" }); expect(db.getRecord(id)).not.toBeNull(); }
+    trash.purge(trash.list().items[0]!.id);
+    expect(trash.untouched("a")).toEqual({ state: "missing" });
+  });
+
   it("takes a record out of every view, and brings it back whole", async () => {
     add("a", { tags: ["t"], properties: { n: { deep: 1 } }, dueAt: "2030-01-02" });
     attach("a");

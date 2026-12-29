@@ -66,6 +66,11 @@ export interface TrashItem {
   deletedBy: string;
 }
 
+export interface UntouchedRecord {
+  state: "new" | "changed" | "trash" | "missing";
+  title?: string;
+}
+
 export interface TrashList {
   /** Newest first. */
   items: TrashItem[];
@@ -128,25 +133,48 @@ export class RecordTrash {
 
   /** Takes a record out of One DB, with its attachments, bookmark, links and history. Its files stay until it is purged. */
   put(recordId: string, actor: string): boolean {
+    return this.db.transaction(() => this.move(recordId, actor));
+  }
+
+  /** The caller holds the transaction. */
+  private move(recordId: string, actor: string): boolean {
     const { sqlite } = this.db;
+    const record = sqlite.prepare("SELECT * FROM records WHERE id = ?").get(recordId);
+    if (!record) return false;
+    if (sqlite.prepare("SELECT 1 FROM recordings WHERE record_id = ?").get(recordId)) throw told(Error, "Stale choice: this meeting is being recorded. End the recording first.");
+    note(sqlite, recordId, actor, "trash");
+    const attachments = sqlite.prepare("SELECT * FROM attachments WHERE record_id = ? ORDER BY rowid").all(recordId);
+    const changes = sqlite.prepare("SELECT * FROM record_changes WHERE record_id = ? ORDER BY id").all(recordId);
+    const bookmark = sqlite.prepare("SELECT created_at FROM bookmarks WHERE record_id = ?").get(recordId);
+    const { lastInsertRowid } = sqlite.prepare("INSERT INTO trash (record, attachments, changes, bookmarked_at, deleted_at, deleted_by) VALUES (?, ?, ?, ?, ?, ?)").run(
+      JSON.stringify(record), JSON.stringify(attachments), JSON.stringify(changes),
+      (bookmark?.created_at as string | undefined) ?? null, new Date().toISOString(), actor,
+    );
+    keepLinks(sqlite, lastInsertRowid, recordId);
+    sqlite.prepare("DELETE FROM records WHERE id = ?").run(recordId);
+    // Removing the attachments has noted their files for removal. These stay.
+    const keep = sqlite.prepare("DELETE FROM deleted_files WHERE relative_path = ?");
+    for (const { relative_path: path } of attachments) keep.run(path as string);
+    return true;
+  }
+
+  /** Whether a record is as it was made: no edit, no bookmark, no file, no link. For one that is gone, whether it can come back. */
+  untouched(recordId: string): UntouchedRecord {
+    const { sqlite } = this.db, record = this.db.getRecord(recordId);
+    if (record) {
+      const more = ["SELECT 1 FROM record_changes WHERE record_id = ?1", "SELECT 1 FROM attachments WHERE record_id = ?1", "SELECT 1 FROM bookmarks WHERE record_id = ?1",
+        "SELECT 1 FROM record_links WHERE part_id = ?1 OR whole_id = ?1"].some((sql) => sqlite.prepare(`${sql} LIMIT 1`).get(recordId));
+      return { state: more || record.updatedAt !== record.createdAt ? "changed" : "new", title: record.title };
+    }
+    const kept = sqlite.prepare("SELECT json_extract(record, '$.title') AS title FROM trash WHERE json_extract(record, '$.id') = ? ORDER BY id DESC LIMIT 1").get(recordId);
+    return kept ? { state: "trash", title: kept.title as string } : { state: "missing" };
+  }
+
+  /** `put` for a record that nobody has worked on. The answer is what it is afterwards; "changed" means that it is still there. */
+  putUntouched(recordId: string, actor: string): UntouchedRecord {
     return this.db.transaction(() => {
-      const record = sqlite.prepare("SELECT * FROM records WHERE id = ?").get(recordId);
-      if (!record) return false;
-      if (sqlite.prepare("SELECT 1 FROM recordings WHERE record_id = ?").get(recordId)) throw told(Error, "Stale choice: this meeting is being recorded. End the recording first.");
-      note(sqlite, recordId, actor, "trash");
-      const attachments = sqlite.prepare("SELECT * FROM attachments WHERE record_id = ? ORDER BY rowid").all(recordId);
-      const changes = sqlite.prepare("SELECT * FROM record_changes WHERE record_id = ? ORDER BY id").all(recordId);
-      const bookmark = sqlite.prepare("SELECT created_at FROM bookmarks WHERE record_id = ?").get(recordId);
-      const { lastInsertRowid } = sqlite.prepare("INSERT INTO trash (record, attachments, changes, bookmarked_at, deleted_at, deleted_by) VALUES (?, ?, ?, ?, ?, ?)").run(
-        JSON.stringify(record), JSON.stringify(attachments), JSON.stringify(changes),
-        (bookmark?.created_at as string | undefined) ?? null, new Date().toISOString(), actor,
-      );
-      keepLinks(sqlite, lastInsertRowid, recordId);
-      sqlite.prepare("DELETE FROM records WHERE id = ?").run(recordId);
-      // Removing the attachments has noted their files for removal. These stay.
-      const keep = sqlite.prepare("DELETE FROM deleted_files WHERE relative_path = ?");
-      for (const { relative_path: path } of attachments) keep.run(path as string);
-      return true;
+      if (this.untouched(recordId).state === "new") this.move(recordId, actor);
+      return this.untouched(recordId);
     });
   }
 

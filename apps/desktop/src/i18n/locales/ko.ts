@@ -3538,4 +3538,6 @@ export const ko = {
   "Check compatibility and sign-in": "호환성 및 로그인 확인",
   "{model} may search the web when the selected model decides it is needed. Your notes, files and earlier answers are not part of the search.": "선택한 모델이 필요하다고 판단하면 {model}이 웹을 검색할 수 있습니다. 메모, 파일 및 이전 답변은 검색에 포함되지 않습니다.",
   "Use settings default": "설정의 기본 모델 사용",
+  "This note was changed since it was saved, so it was not removed. Open it to delete it.": "저장한 뒤에 바뀐 메모라서 지우지 않았어요. 지우려면 메모를 열어 주세요.",
+  "“{title}” is not in Solum any more.": "‘{title}’ 메모는 이제 Solum에 없어요.",
 } satisfies Record<MessageKey, string>

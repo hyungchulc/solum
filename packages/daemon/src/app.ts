@@ -12,7 +12,7 @@ import {
   FOREST_CHOICES, superseded, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
   agentEndpoint, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
-  getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, noteRequest, buildQuickCaptureRecord, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
+  getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, buildQuickCaptureRecord, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
   summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
@@ -839,6 +839,16 @@ function deleteRecord({ ctx, params }: RouteCall) {
   return { deleted: new RecordTrash(ctx.db).put(id, UI_ACTOR) };
 }
 
+/** What has become of a note that the chat saved. */
+const savedNote: Handler = ({ ctx, params }) => new RecordTrash(ctx.db).untouched(params[0]!);
+/** Takes such a note back, and only while it is as it was saved. Looked at and moved in one step, so a change that comes in meanwhile is kept. */
+const undoSavedNote: Handler = ({ ctx, params }) => {
+  authorizeUserAction(ctx, "delete_record", params[0]!);
+  const now = new RecordTrash(ctx.db).putUntouched(params[0]!, UI_ACTOR);
+  if (now.state === "changed") throw refuse(409, "This note was changed since it was saved, so it was not removed. Open it to delete it.");
+  return now;
+};
+
 const linkRecords = (on: boolean): Handler => ({ ctx, params }) =>
   ({ record: found(setPartOf(ctx.db, params[0]!, params[1]!, on), "Record") });
 
@@ -1073,7 +1083,7 @@ function chosenModel(ctx: SolumContext, modelId: string | undefined, ...allowed:
 
 type HomeAnswer=Awaited<ReturnType<typeof answerChatFromWeb>>&{
   contextSnippets:string[]; recordStats:ChatRequest["recordStats"];
-  recordContext?:ChatRecordContext; memoryContext?:ChatMemoryContext; readSteps?:ToolStep[]; taskProposal?:HomeTaskProposal;
+  recordContext?:ChatRecordContext; memoryContext?:ChatMemoryContext; readSteps?:ToolStep[]; taskProposal?:HomeTaskProposal; note?:string;
 };
 /** Answers with what the workspace knows. Changes nothing in it. `check` gets every text of the user that goes along, right before that. */
 async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached = [], files = [], modelId, effort, onDevice, web, findings, answered = [], usedFor, because, home, canonicalToken,taskAuthorized }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {
@@ -1103,7 +1113,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   // A canonical plain answer may already be complete after the model's
   // tool-choice call. Never take this shortcut around attachments/MCP results.
   const directReply=!!canonicalToken&&!attached.length&&!files.length&&!findings&&!answered.length;
-  const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,taskOffer,directReply},signal,requireCurrent,check):undefined;
+  const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,taskOffer,directReply,saveNote:!!conversationId&&!ctx.recoveryOnly},signal,requireCurrent,check):undefined;
   const history=run?.history??continuity?.recent??priorHistory;
   requireCurrent();
   const hits=home?[]:await ctx.memoryHub.search(message,{limit:5});
@@ -1113,6 +1123,8 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   };
   // A successful model decision is not the local write yet; finishChat commits the Task and receipt together.
   if(run?.taskProposal)return {reply:"",modelUsed:run.modelId,routing:run.routing,contextSnippets:[],recordStats,taskProposal:run.taskProposal};
+  // Not saved yet either.
+  if(run?.note!==undefined)return {reply:"Saved as a note.",modelUsed:run.modelId,...(run.routing&&{routing:run.routing}),contextSnippets:[],recordStats,readSteps:run.steps,note:run.note};
   if(run?.dashboard)return {reply:`Created “${run.dashboard.title}” with live One DB queries.`, modelUsed:run.modelId,generatedDashboard:run.dashboard,contextSnippets:[],recordStats,readSteps:run.steps};
   const actualModel=run?.modelId??chosen;
   if(canonicalHome&&actualModel===LOCAL_MODEL&&(chosen!==LOCAL_MODEL||!isDashboardRequest(message)))
@@ -1211,9 +1223,6 @@ async function chat(call: RouteCall) {
 async function answerChatRequest({ ctx, body, signal, waiting, home, asked, canonicalToken,taskAuthorized }: RouteCall) {
   requireHomePolicy(ctx.db,home);
   const conversationId = optString(body, "conversationId"), onDevice = home.localOnly || (optBoolean(body, "onDevice") ?? false);
-  // Needs no model, so nothing of it is sent, and it works without one. Only the message itself is looked at, never what came before or what a tool said.
-  const wanted = canonicalToken && conversationId && asked && !optStrings(body, "attachmentIds")?.length ? noteRequest(reqString(body, "message")) : undefined;
-  if (wanted) return saveChatNote(ctx, { note: wanted, message: reqString(body, "message"), modelId: optString(body, "modelId") || undefined, onDevice, conversationId: conversationId!, canonicalToken: canonicalToken! });
   const tools = onDevice ? undefined : optString(body, "tools");
   const conversations = new Conversations(ctx.db);
   if (conversationId !== undefined) found(conversations.get(conversationId), "Chat");
@@ -1235,24 +1244,6 @@ async function answerChatRequest({ ctx, body, signal, waiting, home, asked, cano
   } catch (error) {
     return await unreachedChat(chatPartsOf(ctx), question, written, tools, error, signal);
   }
-}
-
-/** The note and the turn that shows it are saved together or not at all, so a message that is sent once makes one note. */
-function saveChatNote(ctx: SolumContext, { note, message, modelId, onDevice, conversationId, canonicalToken }: { note: string; message: string; modelId?: string; onDevice: boolean; conversationId: string; canonicalToken: string }) {
-  const answer = { reply: "Saved as a note.", modelUsed: LOCAL_MODEL, contextSnippets: [] };
-  const saved = ctx.db.transaction(() => {
-    const draft = buildQuickCaptureRecord({ text: note, type: "note" });
-    if (!draft || !homeConversation(ctx).store.canCommit(canonicalToken, conversationId)) return;
-    const { id: recordId, title } = ctx.db.createRecord(draft);
-    const tools: ToolStep[] = [{ server: "Solum", tool: "save_note", input: { title }, outcome: "answered", text: "", savedNote: { recordId, title } }];
-    const conversation = new Conversations(ctx.db).addInTransaction(conversationId, { message, reply: answer.reply, modelId, modelUsed: LOCAL_MODEL, tools, onDevice, context: [], files: [] });
-    // Thrown and not returned, so that the note goes too.
-    if (!conversation) throw refuse(409, "This chat was deleted while Solum was answering.");
-    return { conversation, tools };
-  });
-  if (!saved) throw new HttpError(409, "The shared turn was cancelled. No answer was stored.");
-  bringToForest(ctx);
-  return { ...answer, ...saved };
 }
 
 /** Product Home and native overlay use the same admission and draft; the historical API stays compatible. */
@@ -1497,6 +1488,23 @@ function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversatio
     return result;
   }
   const { reply, modelUsed, usage, routing, rules, web, generatedDashboard, contextSnippets, memoryContext, recordContext, readSteps } = answer, allSteps=[...steps,...(readSteps??[])], tools = allSteps.length ? allSteps : undefined;
+  if (answer.note !== undefined) {
+    if (!canonicalToken || !conversationId || take) throw new HttpError(409, "The note is no longer part of a direct current turn. Nothing was saved.");
+    // The note and the turn that shows it are saved together or not at all, so a message that is sent once makes one note.
+    const saved = ctx.db.transaction(() => {
+      const draft = buildQuickCaptureRecord({ text: answer.note!, type: "note" });
+      if (!draft) throw new HttpError(400, "There is no text to save as a note.");
+      const { id: recordId, title } = ctx.db.createRecord(draft);
+      const withNote: ToolStep[] = [...allSteps, { server: "Solum", tool: "save_note", input: { title }, outcome: "answered", text: "", savedNote: { recordId, title } }];
+      const conversation = new Conversations(ctx.db).addInTransaction(conversationId, { message, reply, modelId, modelUsed, routing, tools: withNote, onDevice, context: [], files: [] }, undefined,
+        () => homeConversation(ctx).store.canCommit(canonicalToken, conversationId));
+      // Thrown and not returned, so that the note goes too.
+      if (!conversation) throw new HttpError(409, "The shared turn was cancelled. No answer was stored.");
+      return { conversation, tools: withNote };
+    });
+    bringToForest(ctx);
+    return { reply, modelUsed, routing, contextSnippets, ...saved };
+  }
   const conversation = new Conversations(ctx.db).add(conversationId, {
     message, reply, modelId, modelUsed, routing, rules, web, tools, onDevice, context: contextSnippets, ...(memoryContext&&{memoryContext}), ...(recordContext&&{recordContext}), files: files.map(({ id, name }) => ({ id, name })),
   }, take, canonicalToken?()=>homeConversation(ctx).store.canCommit(canonicalToken,conversationId):take?undefined:()=>{refuseLegacyHome(ctx,conversationId);return true;});
@@ -2229,6 +2237,8 @@ const ROUTES: Route[] = [
   route("POST", "/api/records/:id/auto-summary/notice", ({ctx,params})=>({claimed:new MeetingCompletion(ctx.db).claimNotice(params[0]!)})),
   route("POST", "/api/captions/translate", translateLines),
   route("POST", "/api/captions/answer", answerCaptions),
+  route("GET", "/api/records/:id/saved-note", savedNote),
+  route("POST", "/api/records/:id/saved-note/undo", undoSavedNote),
   route("GET", "/api/records/:id/history", recordHistory),
   route("POST", "/api/records/:id/revert", revertRecord),
   route("GET", "/api/trash", ({ ctx, query }) => new RecordTrash(ctx.db).list({

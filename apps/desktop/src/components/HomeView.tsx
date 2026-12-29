@@ -3,7 +3,6 @@ import { createPortal } from 'react-dom'
 import { ArrowUp, CalendarDays, File, Folder, Image, LoaderCircle, Monitor, Paperclip, X } from 'lucide-react'
 import { useI18n, type MessageKey } from '../i18n'
 import { errorText, said } from '../i18n/said'
-import { noteRequest } from '../../../../packages/core/src/capture/noteRequest'
 import { inEnglish, PICK_TEXTS } from '../../../../packages/core/src/texts'
 import { type AttachmentMeta, type ConversationTurn, type EvaluatedDashboard, type LiveActivity as LiveActivityData } from '../api'
 import { useApi } from '../workspace'
@@ -85,9 +84,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   const composer=useRef<HTMLTextAreaElement>(null)
   const preparing=busy&&(!active||active.phase==='interrupted')
   const modelAvailable=availabilityOfChoice(models,model)
-  // Saving a note needs no model.
-  const note=!files.length&&!!noteRequest(draft)
-  const locked=!modelAvailable&&!note||busy||!!(active&&active.phase!=='interrupted')||!!queue.length||!!uploads.pending||!canonical.ready||canonical.conflict
+  const locked=!modelAvailable||busy||!!(active&&active.phase!=='interrupted')||!!queue.length||!!uploads.pending||!canonical.ready||canonical.conflict
   const submitInFlight=useRef(false),cancelInFlight=useRef(false)
   useEffect(()=>{
     if(canonical.ready&&onDevice&&!canonical.draft.onDevice&&(draft.trim()||files.length||uploads.pending))canonical.editDraft({onDevice:true})

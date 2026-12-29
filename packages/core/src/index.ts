@@ -106,7 +106,6 @@ export * from "./adapters/mcpReach.js";
 export * from "./adapters/mcpServers.js";
 export * from "./adapters/mcpSession.js";
 export * from "./shortcuts/shortcuts.js";
-export * from "./capture/noteRequest.js";
 export * from "./capture/quickCapture.js";
 export * from "./calendar/ics.js";
 export { TransferError, writeZip } from "./transfer/zip.js";

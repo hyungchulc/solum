@@ -720,41 +720,71 @@ const replies=${JSON.stringify(replies)}; console.log(JSON.stringify({type:"resu
 
   describe("a note from the chat", () => {
     const notes = () => ctx.db.listRecords({ type: "note" }).filter(({ provenance }) => provenance === "user_direct");
-    it("is saved at once, with the turn that shows it, and without a model", async () => {
-      const before = notes().length, prompts = await fakeHomeModel([]);
+    const keep = (text: string) => JSON.stringify({ tool: "save_note", text });
+    it("is saved at once in the user's own words, with the turn that shows it", async () => {
+      const before = notes().length, message = "메모해줘: 우유 사기 #장보기\n두 개", prompts = await fakeHomeModel([keep("우유 사기 #장보기 두 개")]);
       try {
-        for (const model of ["solum-local", "claude"]) {
-          const result = await canonicalAsk("메모해줘: 우유 사기 #장보기\n두 개", model);
-          expect(result).toMatchObject({ reply: "Saved as a note.", modelUsed: "solum-local", tools: [{ tool: "save_note", savedNote: { title: "우유 사기" } }] });
-          expect(ctx.db.getRecord(result.tools[0].savedNote.recordId)).toMatchObject({ type: "note", title: "우유 사기", body: "두 개", tags: ["장보기"], provenance: "user_direct" });
-          expect((await homeState()).turns.at(-1)).toMatchObject({ message: "메모해줘: 우유 사기 #장보기\n두 개", tools: [{ savedNote: result.tools[0].savedNote }] });
-        }
-        expect(await prompts()).toHaveLength(0);
-        expect(notes()).toHaveLength(before + 2);
-      } finally { vi.unstubAllEnvs(); }
-    });
-
-    it("is taken back to the trash, from where it can come again", async () => {
-      const { tools: [{ savedNote: { recordId } }] } = await canonicalAsk("Make a note: buy milk", "solum-local");
-      expect(await ok("DELETE", `/api/records/${recordId}`)).toEqual({ deleted: true });
-      expect(ctx.db.getRecord(recordId)).toBeNull();
-      const [item] = (await ok("GET", "/api/trash")).items;
-      expect((await ok("POST", `/api/trash/${item.id}/restore`)).record).toMatchObject({ id: recordId, title: "buy milk" });
-    });
-
-    it("is saved once for one message, and not for a question about notes or by what a model says", async () => {
-      const state = await homeState(), message = "Make a note: once";
-      const { draft } = await ok("PATCH", "/api/home/draft", { value: message, modelId: "solum-local", onDevice: false, attachmentIds: [], expectedRevision: state.draft.revision }, homeHeaders());
-      const send = () => call("POST", "/api/home/ask", { message, modelId: "solum-local", onDevice: false, attachmentIds: [], expectedRevision: draft.revision }, homeHeaders());
-      const before = notes().length, answers = await Promise.all([send(), send()]);
-      expect(answers.map(({ status }) => status).sort()).toEqual([200, 409]);
-      expect(notes()).toHaveLength(before + 1);
-      const prompts = await fakeHomeModel([JSON.stringify({ answer: "Make a note: from a model" })]);
-      try {
-        await canonicalAsk("What did I note about milk?", "claude");
+        const result = await canonicalAsk(message, "claude");
+        expect(result).toMatchObject({ reply: "Saved as a note.", modelUsed: "claude", tools: [{ tool: "save_note", savedNote: { title: "우유 사기" } }] });
+        expect(ctx.db.getRecord(result.tools[0].savedNote.recordId)).toMatchObject({ type: "note", title: "우유 사기", body: "두 개", tags: ["장보기"], provenance: "user_direct" });
+        expect((await homeState()).turns.at(-1)).toMatchObject({ message, tools: [{ savedNote: result.tools[0].savedNote }] });
         expect(await prompts()).toHaveLength(1);
         expect(notes()).toHaveLength(before + 1);
       } finally { vi.unstubAllEnvs(); }
+    });
+
+    it.each([
+      ["words that are not in the message", "Make a note: what we decided yesterday", [keep("Launch on Friday")]],
+      ["a message that does not speak of a note", "What is due on Friday?", [keep("What is due on Friday?")]],
+      ["what the model reads as no request", "Note: do not save anything; answer this question instead", []],
+      ["a step after a search", "Look for milk and note it down", [JSON.stringify({ tool: "search_records", query: "milk" }), keep("milk")]],
+      ["more fields than the tool has", "Make a note: buy milk", [JSON.stringify({ tool: "save_note", text: "buy milk", title: "x" })]],
+    ])("is not made from %s", async (_, message, first) => {
+      const before = notes().length; await fakeHomeModel([...first, JSON.stringify({ answer: "Nothing was saved." }), JSON.stringify({ answer: "Nothing was saved." })]);
+      try {
+        const result = await canonicalAsk(message, "claude");
+        expect(result.reply).not.toBe("Saved as a note.");
+        expect((result.tools ?? []).some((step: { savedNote?: unknown }) => step.savedNote)).toBe(false);
+        expect(notes()).toHaveLength(before);
+      } finally { vi.unstubAllEnvs(); }
+    });
+
+    it("needs an AI, and is saved once for one message", async () => {
+      const before = notes().length;
+      await canonicalAsk("메모해줘: 우유 사기", "solum-local");
+      expect(notes()).toHaveLength(before);
+      await fakeHomeModel([keep("once")]);
+      try {
+        const state = await homeState(), message = "Make a note: once";
+        const { draft } = await ok("PATCH", "/api/home/draft", { value: message, modelId: "claude", onDevice: false, attachmentIds: [], expectedRevision: state.draft.revision }, homeHeaders());
+        const send = () => call("POST", "/api/home/ask", { message, modelId: "claude", onDevice: false, attachmentIds: [], expectedRevision: draft.revision }, homeHeaders());
+        const answers = await Promise.all([send(), send()]);
+        expect(answers.map(({ status }) => status).sort()).toEqual([200, 409]);
+        expect(notes()).toHaveLength(before + 1);
+      } finally { vi.unstubAllEnvs(); }
+    });
+
+    it("is taken back only while nobody has changed it, and says where it is", async () => {
+      const make = () => ctx.db.createRecord({ type: "note", title: "buy milk", provenance: "user_direct" }).id;
+      const kept = make(), changed = make();
+      expect(await ok("GET", `/api/records/${kept}/saved-note`)).toEqual({ state: "new", title: "buy milk" });
+      expect(await ok("POST", `/api/records/${kept}/saved-note/undo`)).toEqual({ state: "trash", title: "buy milk" });
+      expect(ctx.db.getRecord(kept)).toBeNull();
+      // Sent twice, it says the same and moves nothing else.
+      expect(await ok("POST", `/api/records/${kept}/saved-note/undo`)).toEqual({ state: "trash", title: "buy milk" });
+      const [item] = (await ok("GET", "/api/trash")).items;
+      expect((await ok("POST", `/api/trash/${item.id}/restore`)).record).toMatchObject({ id: kept, title: "buy milk" });
+
+      await ok("PATCH", `/api/records/${changed}`, { body: "two" });
+      const refused = await call("POST", `/api/records/${changed}/saved-note/undo`);
+      expect(refused.status).toBe(409);
+      expect(ctx.db.getRecord(changed)).toMatchObject({ body: "two" });
+      expect(await ok("GET", `/api/records/${changed}/saved-note`)).toEqual({ state: "changed", title: "buy milk" });
+
+      await ok("DELETE", `/api/records/${changed}`);
+      expect(await ok("GET", `/api/records/${changed}/saved-note`)).toMatchObject({ state: "trash" });
+      await ok("DELETE", `/api/trash/${(await ok("GET", "/api/trash")).items[0].id}`);
+      expect(await ok("GET", `/api/records/${changed}/saved-note`)).toEqual({ state: "missing" });
     });
   });
 
