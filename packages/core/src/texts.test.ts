@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ERROR_TEXTS, inEnglish, reasonOf, SOLUM_TEXTS, textOf, told } from "./texts.js";
+import { ERROR_TEXTS, GROK_COMPATIBILITY_NOTES, NOTE_TEXTS, inEnglish, reasonOf, SOLUM_TEXTS, textOf, told } from "./texts.js";
 
 const sources = ["packages/core/src", "packages/daemon/src"].flatMap((folder) => {
   const dir = join(import.meta.dirname, "../../..", folder);
@@ -17,6 +17,16 @@ describe("the texts of Solum", () => {
     const hole = errors.includes(text) ? "\\{\\w+\\}" : "\\$\\{[^}]+\\}";
     const pattern = text.split(/\{\w+\}/).map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(hole);
     expect(new RegExp(`["'\`]${pattern}["'\`]`).test(sources)).toBe(true);
+  });
+
+  it("has one inventory entry for a shared note/error key without losing either usage",()=>{
+    expect(SOLUM_TEXTS.length).toBe(new Set(SOLUM_TEXTS).size);
+    for(const key of Object.values(GROK_COMPATIBILITY_NOTES)){
+      expect(NOTE_TEXTS).toContain(key);
+      expect(ERROR_TEXTS).toContain(key);
+      expect(SOLUM_TEXTS.filter(item=>item===key)).toHaveLength(1);
+      expect(textOf(told(Error,key))?.key).toBe(key);
+    }
   });
 
   it("come with an error, also inside another one, and never with one in someone else's words", () => {

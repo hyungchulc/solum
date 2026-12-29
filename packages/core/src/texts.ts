@@ -1,3 +1,6 @@
+import { GROK_COMPATIBILITY_NOTES } from "./models/grokCompatibilityText.js";
+export { GROK_COMPATIBILITY_NOTES };
+
 /**
  * What Solum itself says to the user from core and solumd. The code writes it in English, and so it is stored and sent to
  * agents. The app shows it in the user's language: an error by the key that comes with it, and the other texts by looking
@@ -195,12 +198,6 @@ export const DASHBOARD_TEXTS = [
 ] as const;
 
 /** About a model (`note`), a sign-in, an agent service (`description` and `configHint`) and the capture. */
-export const GROK_COMPATIBILITY_NOTES = {
-  unchecked:"Grok is installed, but its required safety controls have not been checked. Check compatibility before choosing it.",
-  compatible:"Grok advertises the required safety controls. Solum checks again before every request. Account status is separate.",
-  incompatible:"Grok is installed, but this version lacks required safety controls. Solum will not send requests to it.",
-  unknown:"Grok is installed, but its safety controls could not be verified. Check compatibility again before choosing it.",
-} as const;
 export const NOTE_TEXTS = [
   ...Object.values(GROK_COMPATIBILITY_NOTES),
   "This Grok CLI version does not advertise a read-only account status command. Solum did not start sign-in.",
@@ -224,9 +221,6 @@ export const NOTE_TEXTS = [
   "{name} is signed in.",
   "{name} is not signed in. Run \"{command}\" in a terminal and sign in there.",
   "{name} did not say whether an account is signed in. An older version may not be able to.",
-  "Connect to Solum over MCP. An optional Tailscale SSH bridge supports a remote VM.",
-  "Connect an external agent through MCP or an HTTP webhook.",
-  "Provide the endpoint URL and authentication settings.",
   "Pickle supports scheduling; Solum provides a scoped inbox setup guide, not a verified provider API.",
   "Muse supports user-created connectors; Solum provides a scoped inbox setup guide, not a verified provider API.",
   "Register your own HTTPS or MCP agent. It can access only its assigned inbox tasks.",
@@ -304,7 +298,6 @@ export const ERROR_TEXTS = [
   "The setting for messages without a connection has changed since, or a backup was restored. Solum does not send this by itself.",
   "Home chat privacy or offline settings changed, or a backup was restored. Solum does not send this by itself.",
   "Home chat privacy settings changed. Nothing more was sent. Check Settings and try again.",
-  "The memory changed while the answer was being prepared. Nothing was sent. Try again.",
   "The memory or model settings changed while the answer was being prepared. Nothing more was sent.",
   "Another model would receive the message. Nothing more was sent.",
   "This chat went on with another model or only on this computer, so Solum does not send this by itself.",
@@ -788,7 +781,8 @@ export const ERROR_TEXTS = [
   "This is not Solum's to remove, or nothing is there.",
 ] as const;
 
-export const SOLUM_TEXTS = [...PICK_TEXTS, ...RUN_TEXTS, ...STEP_TEXTS, ...GATE_TEXTS, ...LOCAL_TEXTS, ...DASHBOARD_TEXTS, ...NOTE_TEXTS, ...ERROR_TEXTS] as const;
+/** Categories overlap (a note may also be a typed error). The vocabulary enumerates each key once. */
+export const SOLUM_TEXTS = Object.freeze([...new Set([...PICK_TEXTS, ...RUN_TEXTS, ...STEP_TEXTS, ...GATE_TEXTS, ...LOCAL_TEXTS, ...DASHBOARD_TEXTS, ...NOTE_TEXTS, ...ERROR_TEXTS] as const)]);
 
 /** One of the errors, before it is put into words. What is put in is shown as it is, unless it is such a text itself. */
 export interface SolumText {
