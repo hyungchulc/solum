@@ -715,39 +715,46 @@ export async function openMcp(place: McpPlace, signal: AbortSignal, fetchImpl?: 
       if (toolsTruncated || next === undefined) break;
       cursor = next;
     }
-    /** One result of a resources or prompts method: a complete modern result, or a legacy object. Already hidden. */
-    const methodResult = async (method: string, params: JsonObject, during: AbortSignal, invalid: SolumText["key"]): Promise<JsonObject> => {
-      const answer = await request(method, modern ? { ...params, _meta: MODERN_META } : params, during);
+    /** One result of a resources or prompts method: a complete modern result, or a legacy object. Raw: secrets are hidden field by field below. */
+    const rawResult = async (method: string, params: JsonObject, during: AbortSignal, invalid: SolumText["key"]): Promise<JsonObject> => {
+      const answer = await raw(method, modern ? { ...params, _meta: MODERN_META } : params, during);
       const result = modern ? completeResult(answer, invalid) : asObject(answer);
       if (!result) throw told(Error, invalid);
       return result;
     };
-    const optionalText = (object: JsonObject, key: string, max: number, invalid: SolumText["key"]): string | undefined => {
+    /** A text field of a raw object, trimmed and bounded, or undefined; a value of another type is invalid. */
+    const textField = (object: JsonObject, key: string, max: number, invalid: SolumText["key"]): string | undefined => {
       const value = object[key];
       if (value === undefined) return undefined;
       if (typeof value !== "string") throw told(Error, invalid);
       return value.trim().slice(0, max) || undefined;
     };
+    /** A display text field with the user's secrets hidden. */
+    const displayField = (object: JsonObject, key: string, max: number, invalid: SolumText["key"]): string | undefined => {
+      const value = textField(object, key, max, invalid);
+      return value === undefined ? undefined : hide(value);
+    };
+    /** Whether a string is the same with secrets hidden; an identity that hiding would change is never offered. */
+    const unchanged = (value: string) => hide(value) === value;
     const blobBytes = (blob: string) => Math.max(0, Math.floor(blob.length * 3 / 4) - (blob.endsWith("==") ? 2 : blob.endsWith("=") ? 1 : 0));
     /**
-     * Up to MAX_LIST items over at most MAX_LIST_PAGES pages of one list method. The next cursor and every identity are taken from
-     * the raw answer, before secrets are hidden: a cursor or uri that secret hiding changed would not work when sent back. Items
-     * whose identity hiding would change are left out, so a mutated identity is never offered; the rest shows hidden text only.
+     * Up to MAX_LIST items over at most MAX_LIST_PAGES pages of one list method. The next cursor comes from the raw answer, so a
+     * secret inside it never breaks the next request. Display text is hidden field by field — object keys are never rebuilt or
+     * renamed, so there is never a fallback to raw text — and an item whose identity hiding would change (a resource uri, a
+     * template or prompt name, a prompt argument name) is left out instead of being offered altered or unredacted.
      */
-    const listOf = async <T,>(method: string, field: string, read: (item: JsonObject, display: JsonObject, invalid: SolumText["key"]) => T | undefined, invalid: SolumText["key"], during: AbortSignal): Promise<T[]> => {
+    const listOf = async <T,>(method: string, field: string, read: (item: JsonObject, invalid: SolumText["key"]) => T | undefined, invalid: SolumText["key"], during: AbortSignal): Promise<T[]> => {
       const items: T[] = [];
       let cursor: string | undefined;
       for (let page = 1; page <= MAX_LIST_PAGES && items.length < MAX_LIST; page++) {
-        const answer = await raw(method, modern ? { ...(cursor ? { cursor } : {}), _meta: MODERN_META } : cursor ? { cursor } : {}, during);
-        const result = modern ? completeResult(answer, invalid) : asObject(answer);
-        if (!result) throw told(Error, invalid);
+        const result = await rawResult(method, cursor ? { cursor } : {}, during, invalid);
         const list = result[field];
         if (!Array.isArray(list)) throw told(Error, invalid);
-        const shownList = (hide(result) as JsonObject)[field];
-        for (let index = 0; index < list.length && items.length < MAX_LIST; index++) {
-          const item = asObject(list[index]);
+        for (const entry of list) {
+          if (items.length >= MAX_LIST) break;
+          const item = asObject(entry);
           if (!item) throw told(Error, invalid);
-          const value = read(item, asObject(Array.isArray(shownList) ? shownList[index] : item) ?? item, invalid);
+          const value = read(item, invalid);
           if (value !== undefined) items.push(value);
         }
         const next = result.nextCursor;
@@ -757,35 +764,32 @@ export async function openMcp(place: McpPlace, signal: AbortSignal, fetchImpl?: 
       }
       return items;
     };
-    const resourceOf = (item: JsonObject, display: JsonObject, invalid: SolumText["key"]): McpResource | undefined => {
+    const resourceOf = (item: JsonObject, invalid: SolumText["key"]): McpResource | undefined => {
       if (typeof item.uri !== "string" || !item.uri.trim() || item.uri.length > MAX_URI) throw told(Error, invalid);
-      // A uri that hiding changed would not read back. Never offer it.
-      if (display.uri !== item.uri) return undefined;
-      const name = optionalText(display, "name", MAX_LABEL, invalid), description = optionalText(display, "description", MAX_TOOL_DESCRIPTION, invalid), mimeType = optionalText(display, "mimeType", MAX_LABEL, invalid);
+      if (!unchanged(item.uri)) return undefined;
+      const name = displayField(item, "name", MAX_LABEL, invalid), description = displayField(item, "description", MAX_TOOL_DESCRIPTION, invalid), mimeType = displayField(item, "mimeType", MAX_LABEL, invalid);
       return { uri: item.uri, ...(name && { name }), ...(description && { description }), ...(mimeType && { mimeType }) };
     };
-    const templateOf = (item: JsonObject, display: JsonObject, invalid: SolumText["key"]): McpResourceTemplate => {
+    const templateOf = (item: JsonObject, invalid: SolumText["key"]): McpResourceTemplate | undefined => {
       if (typeof item.uriTemplate !== "string" || !item.uriTemplate.trim() || item.uriTemplate.length > MAX_URI) throw told(Error, invalid);
-      const uriTemplate = typeof display.uriTemplate === "string" ? display.uriTemplate : item.uriTemplate;
-      const name = optionalText(display, "name", MAX_LABEL, invalid), description = optionalText(display, "description", MAX_TOOL_DESCRIPTION, invalid), mimeType = optionalText(display, "mimeType", MAX_LABEL, invalid);
-      return { uriTemplate, ...(name && { name }), ...(description && { description }), ...(mimeType && { mimeType }) };
+      if (!unchanged(item.uriTemplate)) return undefined;
+      const name = displayField(item, "name", MAX_LABEL, invalid), description = displayField(item, "description", MAX_TOOL_DESCRIPTION, invalid), mimeType = displayField(item, "mimeType", MAX_LABEL, invalid);
+      return { uriTemplate: item.uriTemplate, ...(name && { name }), ...(description && { description }), ...(mimeType && { mimeType }) };
     };
-    const promptOf = (item: JsonObject, display: JsonObject, invalid: SolumText["key"]): McpPrompt | undefined => {
+    const promptOf = (item: JsonObject, invalid: SolumText["key"]): McpPrompt | undefined => {
       if (typeof item.name !== "string" || !item.name.trim() || item.name.length > MAX_LABEL) throw told(Error, invalid);
-      // A prompt name that hiding changed could not be fetched. Never offer it.
-      if (display.name !== item.name) return undefined;
-      const description = optionalText(display, "description", MAX_TOOL_DESCRIPTION, invalid);
+      if (!unchanged(item.name)) return undefined;
+      const description = displayField(item, "description", MAX_TOOL_DESCRIPTION, invalid);
       const args: McpPromptArgument[] = [];
       if (item.arguments !== undefined) {
         if (!Array.isArray(item.arguments) || item.arguments.length > MAX_PROMPT_ARGUMENTS) throw told(Error, invalid);
-        for (let index = 0; index < item.arguments.length; index++) {
-          const arg = asObject(item.arguments[index]);
+        for (const rawArg of item.arguments) {
+          const arg = asObject(rawArg);
           if (!arg || typeof arg.name !== "string" || !arg.name.trim() || arg.name.length > MAX_LABEL) throw told(Error, invalid);
           if (arg.required !== undefined && typeof arg.required !== "boolean") throw told(Error, invalid);
-          const shown = asObject(Array.isArray(display.arguments) ? display.arguments[index] : undefined) ?? arg;
-          // An argument name is sent back as given; one that hiding changed is never offered.
-          if (typeof shown.name === "string" && shown.name !== arg.name) return undefined;
-          const argDescription = optionalText(shown, "description", MAX_TOOL_DESCRIPTION, invalid);
+          // An argument name is sent back as given; one that hiding would change withholds the whole prompt.
+          if (!unchanged(arg.name)) return undefined;
+          const argDescription = displayField(arg, "description", MAX_TOOL_DESCRIPTION, invalid);
           args.push({ name: arg.name, ...(argDescription && { description: argDescription }), ...(arg.required !== undefined && { required: arg.required }) });
         }
       }
@@ -812,7 +816,7 @@ export async function openMcp(place: McpPlace, signal: AbortSignal, fetchImpl?: 
     const readResource = async (uri: string, during = signal): Promise<McpResourceContent[]> => {
       if (!capabilities.resources) throw told(Error, "The server does not offer resources.");
       if (typeof uri !== "string" || !uri.trim() || uri.length > MAX_URI) throw new TypeError("Give the URI of a resource.");
-      const result = await methodResult("resources/read", { uri }, during, INVALID_RESOURCE_READ);
+      const result = await rawResult("resources/read", { uri }, during, INVALID_RESOURCE_READ);
       const contents = result.contents;
       if (!Array.isArray(contents) || !contents.length || contents.length > MAX_LIST) throw told(Error, INVALID_RESOURCE_READ);
       const out: McpResourceContent[] = [];
@@ -820,17 +824,17 @@ export async function openMcp(place: McpPlace, signal: AbortSignal, fetchImpl?: 
       for (const rawPart of contents) {
         const part = asObject(rawPart);
         if (!part || typeof part.uri !== "string" || !part.uri.trim() || part.uri.length > MAX_URI) throw told(Error, INVALID_RESOURCE_READ);
-        const mimeType = optionalText(part, "mimeType", MAX_LABEL, INVALID_RESOURCE_READ);
+        const mimeType = displayField(part, "mimeType", MAX_LABEL, INVALID_RESOURCE_READ);
         let text: string;
         if (part.type !== undefined && part.type !== "text" && part.type !== "blob") throw told(Error, INVALID_RESOURCE_READ);
-        if (typeof part.text === "string") text = part.text;
+        if (typeof part.text === "string") text = hide(part.text);
         else if (typeof part.blob === "string") text = `[binary resource, ${blobBytes(part.blob)} bytes]`;
         else throw told(Error, INVALID_RESOURCE_READ);
         if (left <= 0) break;
         let cut = false;
         if (text.length > left) { text = text.slice(0, left) + "\n[…]"; cut = true; }
         left = cut ? 0 : left - text.length;
-        out.push({ uri: part.uri, ...(mimeType && { mimeType }), text });
+        out.push({ uri: hide(part.uri), ...(mimeType && { mimeType }), text });
         if (cut) break;
       }
       if (!out.length) throw told(Error, INVALID_RESOURCE_READ);
@@ -848,8 +852,8 @@ export async function openMcp(place: McpPlace, signal: AbortSignal, fetchImpl?: 
         if (typeof value !== "string" || value.length > MAX_RESOURCE_TEXT) throw new TypeError("Prompt arguments are text.");
         given[key] = value;
       }
-      const result = await methodResult("prompts/get", { name, ...(Object.keys(given).length ? { arguments: given } : {}) }, during, INVALID_PROMPT_GET);
-      const description = optionalText(result, "description", MAX_TOOL_DESCRIPTION, INVALID_PROMPT_GET);
+      const result = await rawResult("prompts/get", { name, ...(Object.keys(given).length ? { arguments: given } : {}) }, during, INVALID_PROMPT_GET);
+      const description = displayField(result, "description", MAX_TOOL_DESCRIPTION, INVALID_PROMPT_GET);
       const messages = result.messages;
       if (!Array.isArray(messages) || messages.length > MAX_LIST) throw told(Error, INVALID_PROMPT_GET);
       const out: McpPromptMessage[] = [];
@@ -857,7 +861,7 @@ export async function openMcp(place: McpPlace, signal: AbortSignal, fetchImpl?: 
       for (const rawMessage of messages) {
         const message = asObject(rawMessage), content = asObject(message?.content);
         if (!message || (message.role !== "user" && message.role !== "assistant") || !content) throw told(Error, INVALID_PROMPT_GET);
-        let text = contentText(content, INVALID_PROMPT_GET);
+        let text = hide(contentText(content, INVALID_PROMPT_GET));
         if (left <= 0) break;
         let cut = false;
         if (text.length > left) { text = text.slice(0, left) + "\n[…]"; cut = true; }

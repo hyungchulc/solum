@@ -301,7 +301,7 @@ describe("a 2026-07-28 server over HTTP", () => {
     expect(seen.some(({ method }) => method === "prompts/list")).toBe(false);
   });
 
-  it("keeps a raw cursor that holds a secret, and never offers a resource or prompt whose identity hiding would change", async () => {
+  it("keeps a raw cursor that holds a secret, and never offers a resource, template or prompt whose identity hiding would change", async () => {
     const seen: Seen[] = [];
     const secret = "synthetic-secret-token-12345";
     await withHttp((body, headers, res) => {
@@ -315,18 +315,25 @@ describe("a 2026-07-28 server over HTTP", () => {
       if (body.method === "resources/list") return json(res, { jsonrpc: "2.0", id: body.id, result: params.cursor === `cursor-${secret}`
         ? { resultType: "complete", resources: [{ uri: "file:///page2" }] }
         : { resultType: "complete", resources: [{ uri: "file:///ok", name: `ok ${secret}`, description: "d" }, { uri: `file:///leak/${secret}`, name: "leak" }], nextCursor: `cursor-${secret}` } });
+      if (body.method === "resources/templates/list") return json(res, { jsonrpc: "2.0", id: body.id, result: { resultType: "complete", resourceTemplates: [
+        { uriTemplate: `file:///tpl/${secret}`, name: "altered" }, { uriTemplate: "file:///{path}", name: `with ${secret}` },
+      ] } });
       if (body.method === "prompts/list") return json(res, { jsonrpc: "2.0", id: body.id, result: { resultType: "complete", prompts: [
-        { name: "good", description: `with ${secret}`, arguments: [{ name: "day", description: "d" }] },
+        { name: "good", description: `with ${secret}`, arguments: [{ name: "day", description: "the argument marker" }] },
         { name: `prompt-${secret}`, description: "leak" },
         { name: `arg-${secret}`, arguments: [{ name: `arg-${secret}`, description: "leak" }] },
       ] } });
       json(res, { jsonrpc: "2.0", id: body.id, error: { code: -32601, message: "Method not found" } });
     }, async (url) => {
-      const session = await openMcp({ url: new URL(url), headers: { Authorization: `Bearer ${secret}` } }, AbortSignal.timeout(5000));
+      // A secret that is part of a field name ("argument") must not rebuild object keys or fall back to raw text.
+      const session = await openMcp({ url: new URL(url), headers: { Authorization: `Bearer ${secret}`, "X-Note": "argument" } }, AbortSignal.timeout(5000));
       const resources = await session.listResources();
       expect(resources).toEqual([{ uri: "file:///ok", name: "ok [secret]", description: "d" }, { uri: "file:///page2" }]);
       expect(JSON.stringify(resources)).not.toContain(secret);
-      expect(await session.listPrompts()).toEqual([{ name: "good", description: "with [secret]", arguments: [{ name: "day", description: "d" }] }]);
+      expect(await session.listResourceTemplates()).toEqual([{ uriTemplate: "file:///{path}", name: "with [secret]" }]);
+      const prompts = await session.listPrompts();
+      expect(prompts).toEqual([{ name: "good", description: "with [secret]", arguments: [{ name: "day", description: "the [secret] marker" }] }]);
+      expect(JSON.stringify(prompts)).not.toContain("argument marker");
       session.close();
     });
     // The next page was asked for with the cursor as the server wrote it, not with the hidden text.
