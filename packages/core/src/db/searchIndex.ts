@@ -51,6 +51,18 @@ const INDEX_OBJECTS: readonly { name: string; type: "table" | "trigger" }[] = [
 
 export const indexed = (text: string) => [...terms(text)].map(({ term }) => term).join(" ");
 
+/**
+ * For a search by the letters as they are. The Finder keeps "한" and "é" in parts, and people type them as one letter, so both
+ * sides are put together. `nfc` is of OneDb. It takes a while on long texts, and a query without such letters does not need it.
+ */
+export function holds(query: string) {
+  const whole = /[^\x00-\x7f]/.test(query);
+  return {
+    pattern: `%${query.trim().normalize("NFC").replace(/[\\%_]/g, "\\$&")}%`,
+    where: (column: string, pattern = "?") => `${whole ? `nfc(${column})` : column} LIKE ${pattern} ESCAPE '\\'`,
+  };
+}
+
 /** The stored index version, read straight from the settings table. Undefined when it was never written or cannot be read. */
 export function storedSearchIndexVersion(sqlite: DatabaseSync): number | undefined {
   try {

@@ -104,6 +104,13 @@ describe("the trash", () => {
     expect([files(), trash.list({ query: "older" }).items]).toEqual([5, []]);
   });
 
+  it("finds Korean that came from the Finder, where each letter is kept in parts", () => {
+    add("a", { title: "보고서 " + "한글.pdf".normalize("NFD"), tags: ["회의".normalize("NFD")] });
+    add("b", { title: "보고서 한글.pdf", tags: ["회의"] });
+    for (const id of ["a", "b"]) trash.put(id, "me");
+    for (const form of ["NFC", "NFD"]) expect(["보고서 한글", "회의"].map((query) => trash.list({ query: query.normalize(form) }).found)).toEqual([2, 2]);
+  });
+
   it("lists page by page and by search, whatever comes in or goes out meanwhile", () => {
     for (let i = 0; i < 250; i++) { add(`r${i}`, { body: i === 3 ? "50% off_now" : "x" }); trash.put(`r${i}`, "me"); }
     const first = trash.list();
