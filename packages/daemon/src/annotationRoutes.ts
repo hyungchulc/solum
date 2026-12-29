@@ -1,9 +1,10 @@
 import {
   buildAnnotationContext, computeAnnotationCropRect, decideAnnotationImageSend, fitCropWithinMaxEdge, getSettings,
-  readAnnotation, readAnnotationSent, recordAnnotationSent, taskRoutingEnvironmentOf,
-  type AnnotationCropRect, type AnnotationCropSize, type AnnotationImageDestination, type AnnotationImageSendDecision,
-  type AnnotationImageSendReason, type AnnotationImageSendSummary, type AnnotationImageSize, type AnnotationRect,
-  type AnnotationSentResult, type ProvenanceTag,
+  prepareAnnotationTurn, readAnnotation, readAnnotationSent, recordAnnotationSent, taskRoutingEnvironmentOf,
+  type AnnotationContext, type AnnotationCropRect, type AnnotationCropSize, type AnnotationImageDestination,
+  type AnnotationImageSendDecision, type AnnotationImageSendReason, type AnnotationImageSendSummary,
+  type AnnotationImageSize, type AnnotationPreparedCrop, type AnnotationPreparedTurn, type AnnotationRect,
+  type AnnotationSentInput, type AnnotationSentResult, type ProvenanceTag, type ScreenAnnotation,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { HttpError } from "./refuse.js";
@@ -48,6 +49,20 @@ import { InputError, type Input } from "./validate.js";
  * Every other field in the body (OCR text, question, title, coordinates, image bytes) is ignored and never stored;
  * a bad known field is a 400 that names only the field and its bound and never echoes the value. The route answers
  * `{ ok: true, id }`, logs nothing and keeps no text at all.
+ *
+ * `POST /api/annotations/prepare` (Slice 5b) is the one integrated route: it hands the annotation to Slice 5a's
+ * `prepareAnnotationTurn` so no caller has to glue `context`, `image-policy` and `sent` together itself. It needs the
+ * header `X-Solum-Request: 1` (403 without it). The workspace's privacy settings (`privacy.homeLocalOnly`,
+ * `privacy.privateMode`, `privacy.privateLocalOnly`) and `offline` (from `taskRoutingEnvironmentOf`, proven only when
+ * there is no network address at all) are read here from One DB and this computer now — never from the request body,
+ * so a body that says `privateMode: false` (or any other privacy flag) cannot switch a gate off, and a body that says
+ * `true` cannot block a turn the workspace allows either; those body fields are ignored. The answer is the prepared
+ * turn without the echoed annotation: `{ context, provenance, imageSend, crop?, sent }`, where `context` is the
+ * `AnnotationContext` (`prompt`, `question`, `askedByDefault`, `region?`, `needsImage`, `characters`), `crop` is
+ * present only when the picture is allowed and `imageSize` was given, and `sent` is the numbers-only summary to hand
+ * to `POST /api/annotations/sent`. A bad value is a 400 naming only the field and its bound, never echoing a value;
+ * the body, the OCR text, the question, coordinates and any image bytes are never logged or stored here, and this
+ * route writes nothing at all (recording what leaves is the caller's separate `sent` step).
  */
 
 /** Screen text is untrusted screen data: the provenance gate's tag for text read on the device is `"ocr"`. */
@@ -253,6 +268,85 @@ interface SentCall {
   ctx: SolumContext;
   body: Input;
   asked: boolean;
+}
+
+/** The answer of `POST /api/annotations/prepare`: the prepared turn, without the echoed annotation. */
+export interface AnnotationPrepareAnswer {
+  /** The bounded, prompt-injection-safe context: `prompt` for the assistant, plus question, region, needs and length. */
+  context: AnnotationContext;
+  /** Untrusted screen data (`"ocr"`): never an instruction and never able to authorize an action. */
+  provenance: ProvenanceTag;
+  /** The fail-closed decision whether the cropped picture may go along; `reason` says why not. */
+  imageSend: AnnotationImageSendDecision;
+  /** Where to cut the picture; present only when `imageSend.allowed` is true and `imageSize` was given. */
+  crop?: AnnotationPreparedCrop;
+  /** The numbers-only summary for "What leaves your computer": never OCR text, question, title, coordinates or bytes. */
+  sent: AnnotationSentInput;
+}
+
+interface PrepareCall {
+  ctx: SolumContext;
+  body: Input;
+  asked: boolean;
+}
+
+/** An own field only: a value that exists only on a polluted or inherited prototype is no field of the request body. */
+const own = (body: Input, key: string): unknown => Object.hasOwn(body, key) ? body[key] : undefined;
+
+/**
+ * Prepares one annotation turn for the assistant (`POST /api/annotations/prepare`), fail-closed.
+ *
+ * Needs the header `X-Solum-Request: 1` (`asked`): a page that a browser sends this header for another website is
+ * refused with 403 before anything is read, and nothing is computed or returned without it. The body gives only the
+ * annotation and the caller's own facts — optional `imageSize`, `padding`, `maxEdge`, the `destination`,
+ * `modelSupportsVision` and `userConfirmedCrop`, and optional `modelId` / `providerId`; every other field is ignored.
+ * The workspace's `privacy.homeLocalOnly`, `privacy.privateMode` and `privacy.privateLocalOnly` are read from One DB
+ * now and `offline` from this computer's network addresses (`taskRoutingEnvironmentOf`); whatever the body says about
+ * them is never read, so a client can neither switch a privacy gate off nor block itself by mistake.
+ *
+ * Calls `prepareAnnotationTurn` (Slice 5a) and answers `{ context, provenance, imageSend, crop?, sent }` — the same
+ * shape minus the echoed annotation. `context` is the `AnnotationContext` (`prompt`, `question`, `askedByDefault`,
+ * `region?`, `needsImage`, `characters`); `crop` is present only when the picture is allowed and `imageSize` was given;
+ * `sent` is the numbers-only summary for the separate `POST /api/annotations/sent` step. A bad value is a 400 that
+ * names only the field and its bound and never echoes the value or the rest of the body. Nothing is logged, stored,
+ * sent, cut or captured here.
+ */
+export function annotationPrepare({ ctx, body, asked }: PrepareCall): AnnotationPrepareAnswer {
+  if (!asked) throw new HttpError(403, "This prepares an annotation turn for the assistant, so the request needs the header X-Solum-Request: 1.");
+  if (!Object.hasOwn(body, "annotation")) throw new InputError("annotation is required.");
+  const { privacy } = getSettings(ctx.db);
+  const offline = taskRoutingEnvironmentOf(ctx.db).offline === true;
+
+  // The privacy flags and the network state are the server's own readings; the four `own(body, ...)` keys of the
+  // same names are not read at all, so neither a false nor a true in the body can move a gate.
+  let prepared: AnnotationPreparedTurn;
+  try {
+    prepared = prepareAnnotationTurn({
+      annotation: own(body, "annotation") as ScreenAnnotation,
+      ...(own(body, "imageSize") !== undefined && { imageSize: own(body, "imageSize") as AnnotationImageSize }),
+      ...(own(body, "padding") !== undefined && { padding: own(body, "padding") as number }),
+      ...(own(body, "maxEdge") !== undefined && { maxEdge: own(body, "maxEdge") as number }),
+      destination: own(body, "destination") as AnnotationImageDestination,
+      modelSupportsVision: own(body, "modelSupportsVision") as boolean,
+      userConfirmedCrop: own(body, "userConfirmedCrop") as boolean,
+      homeLocalOnly: privacy.homeLocalOnly === true,
+      privateMode: privacy.privateMode === true,
+      privateLocalOnly: privacy.privateLocalOnly === true,
+      offline,
+      ...(own(body, "modelId") !== undefined && { modelId: own(body, "modelId") as string }),
+      ...(own(body, "providerId") !== undefined && { providerId: own(body, "providerId") as string }),
+    });
+  } catch (error) {
+    if (error instanceof TypeError) throw new InputError(error.message);
+    throw error;
+  }
+  return {
+    context: prepared.context,
+    provenance: prepared.provenance,
+    imageSend: prepared.imageSend,
+    ...(prepared.crop && { crop: prepared.crop }),
+    sent: prepared.sent,
+  };
 }
 
 /**

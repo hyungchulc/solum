@@ -65,7 +65,7 @@ import {
 } from "./validate.js";
 import { changeSafeMode, clearRecoveryLog, readRecovery } from "./recoveryRoutes.js";
 import { liveActivity } from "./activity.js";
-import { annotationContext, annotationImagePolicy, annotationSent } from "./annotationRoutes.js";
+import { annotationContext, annotationImagePolicy, annotationPrepare, annotationSent } from "./annotationRoutes.js";
 
 export interface SolumContext {
   workspaceDir: string;
@@ -2175,6 +2175,8 @@ const ROUTES: Route[] = [
   route("POST", "/api/annotations/image-policy", annotationImagePolicy),
   // Screen-region annotation sent log (#520, Slice 4c): records a sent crop as its numbers-only summary.
   route("POST", "/api/annotations/sent", annotationSent),
+  // Screen-region annotation prepare (#520, Slice 5b): one fail-closed turn, privacy and offline read on the server.
+  route("POST", "/api/annotations/prepare", annotationPrepare),
   route("GET", "/api/searches", ({ ctx }) => ({ searches: new RecordSearch(ctx.db).history() })),
   route("DELETE", "/api/searches", ({ ctx }) => ({ forgotten: new RecordSearch(ctx.db).forget() })),
   route("GET", "/api/searches/:id", ({ ctx, params }) => found(new RecordSearch(ctx.db).reopen(params[0]!), "Search")),
