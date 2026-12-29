@@ -54,14 +54,14 @@ const ACTIONS: Action[] = [
 
 const STATUS: Record<InboxRefusal["code"], number> = { invalid: 400, not_found: 404, claim_over: 409, conflict: 409, too_long: 413, too_many: 429 };
 
-class Refused extends Error {
+export class Refused extends Error {
   constructor(readonly status: number, message: string, readonly headers: http.OutgoingHttpHeaders = {}) { super(message); }
 }
 /** The same for no token, a wrong one, one that is revoked, and a path that does not exist, so that a stranger learns nothing from it. */
 const unknown = () => new Refused(401, "This needs a good token.", { "WWW-Authenticate": "Bearer" });
 
 /** Counts in windows of a minute. */
-class Brake {
+export class Brake {
   private began = 0;
   private count = 0;
   constructor(private readonly most: number) {}
@@ -264,7 +264,7 @@ export class InboxServer {
   }
 }
 
-async function readBody(req: http.IncomingMessage): Promise<string> {
+export async function readBody(req: http.IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
   let size = 0;
   const tooLong = () => new Refused(413, `A request can have at most ${INBOX_SERVER_LIMITS.body} bytes.`);

@@ -304,6 +304,16 @@ describe('Settings window integration',()=>{
     expect(stored.privacy.excludeNotificationKeywords).toContain('private code')
     expect(stored.privacy.excludeNotificationApps).toEqual(DEFAULT_SOLUM_SETTINGS.privacy.excludeNotificationApps)
   })
+  it('leaves Enter to the Korean or Japanese input while a word is being written',async()=>{
+    modal('privacy')
+    const box=screen.getByRole('textbox',{name:'Excluded Notification Keywords: New entry'}) as HTMLInputElement
+    fireEvent.change(box,{target:{value:'비밀번'}})
+    fireEvent.keyDown(box,{key:'Enter',isComposing:true});fireEvent.keyDown(box,{key:'Enter',keyCode:229})
+    expect([box.value,vi.mocked(api.updateSettings).mock.calls.length]).toEqual(['비밀번',0])
+    fireEvent.change(box,{target:{value:'비밀번호'}});fireEvent.keyDown(box,{key:'Enter'});await saved()
+    expect(stored.privacy.excludeNotificationKeywords).toContain('비밀번호')
+    expect(stored.privacy.excludeNotificationKeywords).not.toContain('비밀번')
+  })
   it('has both switches for captured secrets on, says what they cannot do, and saves each alone',async()=>{
     modal('privacy')
     const scrub=screen.getByRole('switch',{name:'Remove keys and passwords from captured text'}),skip=screen.getByRole('switch',{name:'Skip capture while a password field is active'})

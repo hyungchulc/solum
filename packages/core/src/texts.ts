@@ -675,6 +675,13 @@ export const ERROR_TEXTS = [
   "Choose a port from 1024 to 65535 that Solum does not use for something else.",
   "Another program uses port {port}. Choose another one.",
   "The inbox could not be opened: {reason}",
+  // devices
+  "First let devices in.",
+  "First give the address at which your devices reach this computer.",
+  "These are {count} devices already. End one first.",
+  "Another device cannot reach this address. It means the device itself.",
+  "The port for devices could not be opened: {reason}",
+  "This device does not wait any more. Make a new code and try again.",
   // transfer
   "This is more than Solum takes at once: {files} files or {size} MB.",
   "This zip file is damaged.",
