@@ -16,7 +16,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     answerShortcut: "CommandOrControl+Shift+A", answerPauseMs: 2500, language: "system", noticePopups: true, showTips: true,
   },
   appearance: {
-    theme: "system", accent: "blue", density: "comfortable", sidebarDefaultOpen: true, inspectorDefaultOpen: true, reducedMotion: false, highContrast: false, textSize: "default",
+    theme: "system", accent: "blue", density: "comfortable", sidebarDefaultOpen: true, inspectorDefaultOpen: true, reducedMotion: "system", highContrast: false, textSize: "default",
     captionSize: 28, captionColor: "white", captionBackdrop: 75, captionLines: 2, captionX: 50, captionY: 90, captionSpoken: "", captionTarget: "",
   },
   models: {
@@ -66,6 +66,7 @@ const CHOICES: Record<string, readonly string[]> = {
   "appearance.theme": ["light", "dark", "system"],
   "appearance.accent": ["blue", "purple", "pink", "orange", "green", "graphite"],
   "appearance.density": ["compact", "comfortable", "spacious"],
+  "appearance.reducedMotion": ["system", "on", "off"],
   "appearance.textSize": ["default", "large", "larger"],
   "appearance.captionColor": ["white", "yellow", "black"],
   "appearance.captionSpoken": ["", ...CAPTION_LANGUAGES],
@@ -227,7 +228,10 @@ export function settingsIn(sqlite: OneDb["sqlite"]): { settings: SolumSettings; 
     // The table also holds Solum's own notes, which are not settings.
     if (!Object.hasOwn(settings, section) || !Object.hasOwn(settings[section]!, field)) continue;
     try {
-      const value = parse(row.key as string, JSON.parse(row.value as string), settings[section]![field]);
+      let stored: unknown = JSON.parse(row.value as string);
+      // Versions before the three-way choice stored Reduce motion as true or false. false followed the system setting.
+      if (row.key === "appearance.reducedMotion" && typeof stored === "boolean") stored = stored ? "on" : "system";
+      const value = parse(row.key as string, stored, settings[section]![field]);
       settings[section]![field] = field === "taskOverrides" ? { ...settings[section]![field] as object, ...value as object } : value;
     } catch {
       // Another version of Solum may have stored a value this one does not know. The default stays.

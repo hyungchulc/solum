@@ -10,6 +10,7 @@ import { nextSlot, parseCron, previousSlot } from "./cron.js";
 import { lockJob } from "./jobLock.js";
 import { hasSteps, isDone, Pipelines, runMetrics, type PipelineView, type RunDetail, type StepEnd } from "./pipeline.js";
 import { STEPS, type PipelineStep, type StepCall, type StepKind } from "./steps.js";
+import { isSafeMode } from "../recovery/recovery.js";
 import { inEnglish, textOf, told, type RUN_TEXTS } from "../texts.js";
 
 type Row = Record<string, unknown>;
@@ -277,7 +278,8 @@ export class SchedulerEngine {
   async nextRuns(now = new Date()): Promise<Record<string, string>> {
     const { enabled, timeZone } = getSettings(this.db).scheduler;
     const next: Record<string, string> = {};
-    if (!enabled) return next;
+    // Safe mode leaves scheduled jobs out until it is turned off; nothing is due while it is on.
+    if (!enabled || isSafeMode(this.db.workspaceDir)) return next;
     for (const job of (await this.listJobs()).filter((job) => isScheduled(job) && job.schedule !== ON_MEMORY_CHANGE)) {
       const slot = nextSlot(job.schedule, now, timeZone);
       if (slot) next[job.id] = slot.toISOString();
@@ -293,7 +295,8 @@ export class SchedulerEngine {
   private claim({ id, schedule }: SchedulerJob, now: Date) {
     return this.db.transaction(() => {
       const { enabled, timeZone } = getSettings(this.db).scheduler;
-      const slot = enabled && previousSlot(schedule, now, timeZone);
+      // Safe mode may have been turned on since the caller looked; then the slot stays unclaimed for later.
+      const slot = enabled && !isSafeMode(this.db.workspaceDir) && previousSlot(schedule, now, timeZone);
       return slot ? this.take(id, slot.toISOString()) : false;
     });
   }
@@ -313,7 +316,7 @@ export class SchedulerEngine {
    */
   private claimChange(id: string, revision: string, now: Date) {
     return this.db.transaction(() => {
-      if (!getSettings(this.db).scheduler.enabled) return false;
+      if (!getSettings(this.db).scheduler.enabled || isSafeMode(this.db.workspaceDir)) return false;
       const job = this.find(id);
       const seen = this.db.sqlite.prepare("SELECT revision FROM scheduler_seen_memory WHERE job_id = ?").get(id)?.revision;
       if (!job || !isScheduled(job) || seen === revision) return false;
@@ -328,8 +331,13 @@ export class SchedulerEngine {
   /** Runs the jobs whose time has come, or whose memory has changed. After a break, only the latest missed time of each job runs. */
   async runDue(hub: MemoryHub, now = new Date()): Promise<SchedulerRunRecord[]> {
     const runs: SchedulerRunRecord[] = [];
+    // Safe mode: no job runs on its own. One the user runs now (`runJobNow`) still runs, and the slots that passed meanwhile
+    // are caught up once, like after a pause, when safe mode is turned off.
+    if (isSafeMode(this.db.workspaceDir)) return runs;
     for (const { id } of (await this.listJobs()).filter(isScheduled)) {
       if (this.halted) break;
+      // Safe mode may have been turned on while an earlier job of this pass was running.
+      if (isSafeMode(this.db.workspaceDir)) break;
       // A run in progress, here or in another process, keeps the slot open for the next check.
       const unlock = lockJob(this.db, id);
       if (!unlock) continue;
@@ -337,6 +345,8 @@ export class SchedulerEngine {
         // Only now can nobody change it. The user may have while an earlier job was running.
         const job = this.find(id);
         if (!job || !isScheduled(job)) continue;
+        // Checked again right before claiming, so the slot of a job skipped for safe mode is still caught up later.
+        if (isSafeMode(this.db.workspaceDir)) continue;
         let due: boolean;
         if (job.schedule === ON_MEMORY_CHANGE) {
           const revision = await memoryRevision(hub);

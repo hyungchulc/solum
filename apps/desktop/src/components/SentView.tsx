@@ -9,11 +9,11 @@ import { Disclosure, dateOf, errorMessage, StatusPill, useAction, type StatusTon
 
 const USES: Record<SentEntry['usedFor'], MessageKey> = {
   chat: 'Chat', channel: 'Answer in a messenger', web_search: 'Search of the web', tool_choice: 'Choice of a tool', tool: 'Call of a tool', record_plan: 'Plan of a search in your records',
-  record_answer: 'Answer from your records', captions: 'Translation of captions', meeting_answer: 'Answer in a meeting', meeting_summary: 'Summary of a meeting', scheduled_prompt: 'Your prompt in a scheduled run',
+  record_answer: 'Answer from your records', captions: 'Translation of captions', meeting_answer: 'Answer in a meeting', meeting_summary: 'Summary of a meeting', scheduled_prompt: 'Your prompt in a scheduled run', agent_task: 'Task for an agent',
 }
 const PARTS: Record<SentEntry['parts'][number]['kind'], MessageKey> = {
   message: 'Your message', earlier: 'Earlier messages', files: 'Files', memory: 'Memory pages', records: 'Records', said: 'What was said', transcript: 'Transcript of a meeting',
-  tool_list: 'The list of your tools', tool_answers: 'What tools have answered', web: 'What the web said', input: 'The input of the call',
+  tool_list: 'The list of your tools', tool_answers: 'What tools have answered', web: 'What the web said', input: 'The input of the call', task: 'The task',
 }
 const OUTCOMES: Record<SentEntry['status'], { label: MessageKey; tone: StatusTone }> = {
   running: { label: 'No answer yet, or Solum was stopped', tone: 'neutral' }, ok: { label: 'Answered', tone: 'success' }, limit: { label: 'Limit reached', tone: 'warning' },
@@ -38,7 +38,7 @@ function Exact({ id, status }: { id: string; status: SentEntry['status'] }) {
   return <Disclosure title={t(status === 'ok' ? 'Exactly what was sent' : status === 'unsent' ? 'What would have been sent' : 'Exactly what was handed over')} onOpen={open => { if (open) load(); else setText(undefined) }}>
     {error && <p role="alert">{error}</p>}
     {text === null && <p className="muted">{t('It is not kept any more.')}</p>}
-    {text && Object.entries(text).map(([part, value]) => <div key={part}><h4>{t(part === 'system' ? 'Instructions' : part === 'input' ? 'The input of the call' : 'Request')}</h4>
+    {text && Object.entries(text).map(([part, value]) => <div key={part}><h4>{t(part === 'system' ? 'Instructions' : part === 'input' ? 'The input of the call' : part === 'task' ? 'The task' : 'Request')}</h4>
       <pre className="whitespace-pre-wrap break-words max-h-80 overflow-auto">{typeof value === 'string' ? value : JSON.stringify(value, null, 2)}</pre></div>)}
   </Disclosure>
 }
@@ -81,7 +81,7 @@ export function SentView({ models, privacy, openSettings }: { models: Bootstrap[
 
   return <div className="usage-view">
     <header className="usage-toolbar"><div><h2>{t('What leaves your computer')}</h2>
-      <p>{t('Every request to a model and every call of your tools, written down right before it goes out. This list itself stays on this computer: Solum sends it nowhere, and agents that are connected through MCP cannot read it.')}</p></div>
+      <p>{t('Every request to a model, every call of your tools and every task that an agent picks up, written down right before it goes out. This list itself stays on this computer: Solum sends it nowhere, and agents that are connected through MCP cannot read it.')}</p></div>
       <div className="usage-actions"><button className="btn" disabled={!!busy || !entries?.length} onClick={() => void save('json')}>{t('Export as JSON')}</button><button className="btn" disabled={!!busy || !entries?.length} onClick={() => void save('csv')}>{t('Export as CSV')}</button>
         <button className="btn danger" disabled={!!busy || !names.length} onClick={() => setAsking(true)}>{t('Delete the list')}</button></div></header>
     {asking && <div role="group" aria-label={t('Delete the list')} className="usage-panel"><p>{t('All of it goes, also what the filters hide. The numbers under Usage stay. What was sent cannot be taken back by this.')}</p>

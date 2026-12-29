@@ -9,16 +9,12 @@ on:
   check_suite:
     types: [completed]
   workflow_dispatch:
-    inputs:
-      apply:
-        description: "Merge for real. Leave false for a dry run."
-        type: boolean
-        default: false
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
+  pull-requests: read
   checks: read
+  actions: read
 
 concurrency:
   group: merge-queue
@@ -29,30 +25,18 @@ jobs:
     name: Merge queue
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # A pull request cannot change the queue that merges it: only the copy on main runs.
+    # Observe only the trusted main copy; never run pull request code.
     if: github.event_name != 'workflow_run' || github.event.workflow_run.event != 'pull_request' || github.event.workflow_run.conclusion == 'success'
     steps:
       - uses: actions/checkout@v4
         with:
           ref: main
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Run queue
+      - name: Observe queue
         env:
-          GH_TOKEN: ${{ secrets.MERGE_QUEUE_TOKEN || github.token }}
+          GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-          EVENT: ${{ github.event_name }}
-          APPLY_INPUT: ${{ inputs.apply }}
-          HAS_PAT: ${{ secrets.MERGE_QUEUE_TOKEN != '' }}
-        run: |
-          if [ "$EVENT" = "workflow_dispatch" ] && [ "$APPLY_INPUT" != "true" ]; then
-            node .github/scripts/merge-queue.mjs
-          elif [ "$EVENT" = "schedule" ] || [ "$EVENT" = "workflow_run" ] || [ "$APPLY_INPUT" = "true" ]; then
-            node .github/scripts/merge-queue.mjs --apply
-          else
-            node .github/scripts/merge-queue.mjs
-          fi
-          if [ "$HAS_PAT" != "true" ]; then
-            echo "::notice::MERGE_QUEUE_TOKEN is not set. Branch updates made with GITHUB_TOKEN do not start CI, so updated PRs wait until something else pushes."
-          fi
+        run: node .github/scripts/merge-queue.mjs
