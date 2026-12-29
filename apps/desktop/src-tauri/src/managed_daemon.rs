@@ -1,290 +1,148 @@
-//! Automatic launch, reuse, and clean shutdown of the bundled Solum daemon.
-#![cfg(all(desktop, unix))]
+//! Native-only lifetime boundary for an already-vetted direct daemon child.
+//! This state is inert until a future authenticated launcher hands it a child.
+use solum_managed_launch::{OwnedChild, ShutdownError, ShutdownOutcome};
+use std::{sync::Mutex, time::Duration};
 
-use solum_managed_launch::{start_owned, OwnedChild, ShutdownOutcome};
-use std::{
-    collections::HashSet,
-    io::{Read, Write},
-    net::{SocketAddr, TcpStream},
-    path::{Path, PathBuf},
-    process::Command,
-    sync::Mutex,
-    time::Duration,
-};
-use tauri::Manager;
-
-pub const DAEMON_PORT: u16 = 47821;
-const STARTUP_TIMEOUT: Duration = Duration::from_secs(15);
-const SHUTDOWN_GRACE: Duration = Duration::from_secs(3);
-const HEALTH_TIMEOUT: Duration = Duration::from_millis(250);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LaunchStatus {
-    Reused,
-    Started,
-    NotBundled,
-}
+const EXIT_GRACE: Duration = Duration::from_secs(3);
 
 #[derive(Default)]
-struct HostState {
-    child: Option<OwnedChild>,
+struct Slot {
     closed: bool,
+    child: Option<OwnedChild>,
 }
 
 #[derive(Default)]
-pub struct ManagedDaemonHost {
-    state: Mutex<HostState>,
+pub(crate) struct ManagedDaemonHost(Mutex<Slot>);
+
+// Reserved for the future trusted native launcher, not a webview command.
+#[allow(dead_code)]
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum AdmitError {
+    Closed,
+    Occupied,
 }
 
 impl ManagedDaemonHost {
-    pub fn admit(&self, mut child: OwnedChild) -> bool {
-        let mut guard = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if guard.closed || guard.child.is_some() {
-            drop(guard);
-            let _ = child.shutdown_gracefully(SHUTDOWN_GRACE);
-            return false;
+    /// Retain only a direct child created by the already-vetted native launcher.
+    /// A startup receipt alone is not HTTP authentication; the caller must
+    /// establish the command/resource/endpoint trust before handing it here.
+    /// A refused incoming child drops its own handle, not the retained child.
+    #[allow(dead_code)]
+    pub(crate) fn admit(&self, child: OwnedChild) -> Result<(), AdmitError> {
+        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.closed {
+            return Err(AdmitError::Closed);
         }
-        guard.child = Some(child);
-        true
+        if slot.child.is_some() {
+            return Err(AdmitError::Occupied);
+        }
+        slot.child = Some(child);
+        Ok(())
     }
 
-    pub fn has_owned_child(&self) -> bool {
-        let guard = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        guard.child.is_some()
-    }
-
-    pub fn is_closed(&self) -> bool {
-        let guard = self
-            .state
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        guard.closed
-    }
-
-    pub fn shutdown(&self) -> Option<ShutdownOutcome> {
-        let taken = {
-            let mut guard = self
-                .state
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            guard.closed = true;
-            guard.child.take()
+    /// Final app exit, not a cancellable window-close or exit request. Admission
+    /// stays closed even if graceful shutdown fails. Taking ownership before
+    /// waiting keeps the lock free and makes repeated calls harmless.
+    pub(crate) fn close(&self) -> Option<Result<ShutdownOutcome, ShutdownError>> {
+        let child = {
+            let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            slot.closed = true;
+            slot.child.take()
         };
-        let mut child = taken?;
-        match child.shutdown_gracefully(SHUTDOWN_GRACE) {
-            Ok(outcome) => Some(outcome),
-            Err(_) => {
-                let _ = child.terminate();
-                None
-            }
-        }
-    }
-
-    pub fn ensure_running(
-        &self,
-        resource_dir: Option<&Path>,
-        workspace_dir: &str,
-        port: u16,
-    ) -> Result<LaunchStatus, String> {
-        if self.is_closed() || self.has_owned_child() {
-            return Ok(LaunchStatus::Reused);
-        }
-        if is_daemon_healthy(port) {
-            return Ok(LaunchStatus::Reused);
-        }
-        let Some((node_path, entry_path)) = resolve_daemon_paths(resource_dir) else {
-            return Ok(LaunchStatus::NotBundled);
-        };
-
-        let mut cmd = Command::new(&node_path);
-        cmd.arg(&entry_path);
-        cmd.env("SOLUM_HOST", "127.0.0.1");
-        cmd.env("SOLUM_PORT", port.to_string());
-        if std::env::var("SOLUM_WORKSPACE_DIR")
-            .ok()
-            .filter(|v| !v.is_empty())
-            .is_none()
-        {
-            cmd.env("SOLUM_WORKSPACE_DIR", workspace_dir);
-        }
-        let current_path = std::env::var("PATH").ok();
-        let home = std::env::var("HOME").ok();
-        cmd.env(
-            "PATH",
-            enrich_path(current_path.as_deref(), home.as_deref()),
-        );
-
-        let child = start_owned(&mut cmd, port, STARTUP_TIMEOUT)
-            .map_err(|err| format!("Failed to start bundled daemon: {err:?}"))?;
-        if self.admit(child) {
-            Ok(LaunchStatus::Started)
-        } else {
-            Ok(LaunchStatus::Reused)
-        }
-    }
-}
-
-pub fn is_daemon_healthy(port: u16) -> bool {
-    let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    let Ok(mut stream) = TcpStream::connect_timeout(&addr, HEALTH_TIMEOUT) else {
-        return false;
-    };
-    let _ = stream.set_read_timeout(Some(HEALTH_TIMEOUT));
-    let _ = stream.set_write_timeout(Some(HEALTH_TIMEOUT));
-    if stream
-        .write_all(b"GET /health HTTP/1.1
-Host: 127.0.0.1
-Connection: close
-
-")
-        .is_err()
-    {
-        return false;
-    }
-    let mut buf = [0u8; 64];
-    match stream.read(&mut buf) {
-        Ok(n) if n > 0 => {
-            let head = String::from_utf8_lossy(&buf[..n]);
-            head.starts_with("HTTP/1.1 200") || head.starts_with("HTTP/1.0 200")
-        }
-        _ => false,
-    }
-}
-
-pub fn resolve_daemon_paths(resource_dir: Option<&Path>) -> Option<(PathBuf, PathBuf)> {
-    if let (Some(node), Some(entry)) = (
-        nonempty_env_path("SOLUM_DAEMON_NODE"),
-        nonempty_env_path("SOLUM_DAEMON_ENTRY"),
-    ) {
-        if node.is_file() && entry.is_file() {
-            return Some((node, entry));
-        }
-    }
-
-    let dir = resource_dir?;
-    let candidates = [
-        (
-            dir.join("runtime/bin/node"),
-            dir.join("daemon/daemon/dist/server.js"),
-        ),
-        (
-            dir.join("resources/runtime/bin/node"),
-            dir.join("resources/daemon/daemon/dist/server.js"),
-        ),
-    ];
-    for (node, entry) in candidates {
-        if node.is_file() && entry.is_file() {
-            return Some((node, entry));
-        }
-    }
-    None
-}
-
-fn nonempty_env_path(key: &str) -> Option<PathBuf> {
-    std::env::var(key)
-        .ok()
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-}
-
-/// macOS GUI apps launched from Finder/Dock receive a minimal PATH without
-/// Homebrew or user-local bin directories. Preserve existing entries and append
-/// standard CLI locations so provider discovery works on first launch.
-pub fn enrich_path(existing: Option<&str>, home: Option<&str>) -> String {
-    let mut parts: Vec<String> = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
-    let mut push = |entry: String| {
-        if !entry.is_empty() && seen.insert(entry.clone()) {
-            parts.push(entry);
-        }
-    };
-
-    if let Some(current) = existing {
-        for segment in current.split(':') {
-            push(segment.to_string());
-        }
-    }
-    for standard in [
-        "/opt/homebrew/bin",
-        "/opt/homebrew/sbin",
-        "/usr/local/bin",
-        "/usr/bin",
-        "/bin",
-        "/usr/sbin",
-        "/sbin",
-    ] {
-        push(standard.to_string());
-    }
-    if let Some(home_dir) = home.filter(|h| !h.is_empty()) {
-        push(format!("{home_dir}/.local/bin"));
-        push(format!("{home_dir}/.cargo/bin"));
-    }
-    parts.join(":")
-}
-
-pub fn start_for_app(app: &tauri::App) {
-    let resource_dir = app.path().resource_dir().ok();
-    let workspace_dir = crate::resolve_default_workspace_dir();
-    let host = app.state::<ManagedDaemonHost>();
-    match host.ensure_running(resource_dir.as_deref(), &workspace_dir, DAEMON_PORT) {
-        Ok(LaunchStatus::Started | LaunchStatus::Reused | LaunchStatus::NotBundled) => {}
-        Err(err) => {
-            eprintln!("Solum managed daemon startup warning: {err}");
-        }
+        child.map(|mut child| child.shutdown_gracefully(EXIT_GRACE))
+        // OwnedChild drops here, including on error, and attempts force cleanup.
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::TcpListener;
-    use std::thread;
+    use sha2::{Digest, Sha256};
+    use solum_managed_launch::start_owned;
+    use std::{
+        io::{Read, Write},
+        process::Command,
+        thread,
+    };
+
+    const PORT: u16 = 43217;
 
     #[test]
-    fn enrich_path_adds_standard_and_home_bins_without_duplicates() {
-        let enriched = enrich_path(Some("/usr/bin:/opt/homebrew/bin"), Some("/Users/test"));
-        let items: Vec<&str> = enriched.split(':').collect();
-        assert_eq!(items[0], "/usr/bin");
-        assert_eq!(items[1], "/opt/homebrew/bin");
-        assert!(items.contains(&"/usr/local/bin"));
-        assert!(items.contains(&"/Users/test/.local/bin"));
-        assert!(items.contains(&"/Users/test/.cargo/bin"));
-        let unique: HashSet<&str> = items.iter().copied().collect();
-        assert_eq!(unique.len(), items.len());
+    #[ignore = "spawned only by the host lifecycle tests"]
+    fn fake_child() {
+        let mut frame = String::new();
+        std::io::stdin().read_to_string(&mut frame).unwrap();
+        let digest: String = Sha256::digest(frame.trim_end_matches('\n').as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        println!("\nSOLUM_MANAGED_READY {{\"version\":1,\"digest\":\"{digest}\",\"pid\":{},\"port\":{PORT}}}",std::process::id());
+        std::io::stdout().flush().unwrap();
+        // No listener, external process, workspace or user data.
+        thread::sleep(Duration::from_secs(15));
+    }
+
+    fn child() -> OwnedChild {
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command.env_clear().args([
+            "--exact",
+            "managed_daemon::tests::fake_child",
+            "--ignored",
+            "--nocapture",
+        ]);
+        start_owned(&mut command, PORT, Duration::from_secs(4)).unwrap()
     }
 
     #[test]
-    fn is_daemon_healthy_detects_200_and_unused_port() {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
-        let port = listener.local_addr().unwrap().port();
-        let handle = thread::spawn(move || {
-            if let Ok((mut stream, _)) = listener.accept() {
-                let mut req = [0u8; 256];
-                let _ = stream.read(&mut req);
-                let _ = stream.write_all(b"HTTP/1.1 200 OK
-Content-Length: 2
-
-ok");
-            }
-        });
-        assert!(is_daemon_healthy(port));
-        let _ = handle.join();
-        assert!(!is_daemon_healthy(port));
-    }
-
-    #[test]
-    fn host_shutdown_marks_closed_and_is_idempotent() {
+    fn inert_host_closes_without_launching_or_admitting_later() {
         let host = ManagedDaemonHost::default();
-        assert!(!host.is_closed());
-        assert!(!host.has_owned_child());
-        assert!(host.shutdown().is_none());
-        assert!(host.is_closed());
-        assert!(host.shutdown().is_none());
+        assert!(host.close().is_none());
+        assert_eq!(host.admit(child()), Err(AdmitError::Closed));
+        assert!(host.close().is_none());
+    }
+
+    #[test]
+    fn keeps_one_owned_child_and_closes_only_that_slot_once() {
+        let host = ManagedDaemonHost::default();
+        let original = child();
+        let pid = original.id();
+        assert_eq!(host.admit(original), Ok(()));
+        assert_eq!(host.admit(child()), Err(AdmitError::Occupied));
+        {
+            let mut slot = host.0.lock().unwrap();
+            let kept = slot.child.as_mut().unwrap();
+            assert_eq!(kept.id(), pid);
+            assert!(kept.try_wait().unwrap().is_none());
+        }
+        assert!(matches!(
+            host.close(),
+            Some(Ok(ShutdownOutcome::AfterTerm(_)))
+        ));
+        assert!(host.close().is_none());
+        assert_eq!(host.admit(child()), Err(AdmitError::Closed));
+    }
+
+    #[test]
+    fn final_exit_and_admission_cannot_leave_a_child_in_the_slot() {
+        use std::sync::Barrier;
+        let host = ManagedDaemonHost::default();
+        let candidate = child();
+        let gate = Barrier::new(2);
+        let (admission, closed) = thread::scope(|scope| {
+            let attempt = scope.spawn(|| {
+                gate.wait();
+                host.admit(candidate)
+            });
+            gate.wait();
+            let closed = host.close();
+            (attempt.join().unwrap(), closed)
+        });
+        match admission {
+            Ok(()) => assert!(matches!(closed, Some(Ok(ShutdownOutcome::AfterTerm(_))))),
+            Err(AdmitError::Closed) => assert!(closed.is_none()),
+            Err(AdmitError::Occupied) => panic!("there was no earlier child"),
+        }
+        assert!(host.close().is_none());
+        assert!(host.0.lock().unwrap().closed);
     }
 }

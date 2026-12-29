@@ -2921,6 +2921,7 @@ dependencies = [
  "global-hotkey",
  "serde",
  "serde_json",
+ "sha2",
  "solum-managed-launch",
  "tauri",
  "tauri-build",
