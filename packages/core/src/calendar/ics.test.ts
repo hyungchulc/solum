@@ -272,6 +272,20 @@ describe("ICS calendar feed parser", () => {
     expect(parsed.events[1]!.recurrenceId).toEqual({ value: "2026-12-29T09:00:00", kind: "date-time", utc: true });
   });
 
+  it("keeps a long RRULE whole (never truncated) and refuses an overlimit or malformed one", () => {
+    const longRule = "FREQ=YEARLY;BYMONTH=" + "1,2,3,4,5,6,7,8,9,10,11,12;BYDAY=" + "MO,TU,WE,TH,FR,SA,SU,".repeat(80) + "SU";
+    expect(longRule.length).toBeGreaterThan(1000);
+    const ics = calendar([
+      "BEGIN:VEVENT", "UID:long-rule", "DTSTART:20260101T090000Z", `RRULE:${longRule}`, "SUMMARY:Long rule", "END:VEVENT",
+      "BEGIN:VEVENT", "UID:too-long-rule", "DTSTART:20260101T090000Z", `RRULE:FREQ=DAILY;X=${'a'.repeat(4100)}`, "SUMMARY:Over limit", "END:VEVENT",
+      "BEGIN:VEVENT", "UID:no-freq", "DTSTART:20260101T090000Z", "RRULE:COUNT=5", "SUMMARY:No FREQ", "END:VEVENT",
+    ]);
+    const parsed = parseIcs(ics);
+    expect(parsed.skippedEvents).toBe(2);
+    expect(parsed.events.map((event) => event.uid)).toEqual(["long-rule"]);
+    expect(parsed.events[0]!.recurrence).toBe(longRule);
+  });
+
   it("rejects an overlong UID instead of shortening it into a collision, and keeps long distinct UIDs whole", () => {
     const long = "u".repeat(999);
     const ics = calendar([

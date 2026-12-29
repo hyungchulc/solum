@@ -60,6 +60,7 @@ const MAX_INPUT_BYTES = 5 * 1024 * 1024;
 const MAX_EVENTS = 5000;
 const MAX_UID = 1000;
 const MAX_TZID = 200;
+const MAX_RRULE = 4096;
 const LIMITS = { summary: 2000, description: 20_000, location: 1000, url: 2000, text: 1000 } as const;
 
 /** Event properties that may appear at most once in a VEVENT. */
@@ -286,7 +287,14 @@ function buildEvent(props: Record<string, Prop[]>): IcsEvent | undefined {
   const description = textOf("DESCRIPTION", LIMITS.description);
   const location = textOf("LOCATION", LIMITS.location);
   const url = first("URL") ? limitText(first("URL")!.value.trim(), LIMITS.url) : undefined;
-  const recurrence = textOf("RRULE", LIMITS.text);
+  // RRULE is a semantic recurrence rule, not display text: it is kept whole (up to 4096 characters) or the event is
+  // refused — never shortened into a different rule.
+  let recurrence: string | undefined;
+  if (first("RRULE")) {
+    const raw = unescapeText(first("RRULE")!.value.trim());
+    if (!raw || raw.length > MAX_RRULE || /[\r\n]/.test(raw) || !/^FREQ=[A-Z]+(?:;|$)/.test(raw)) return undefined;
+    recurrence = raw;
+  }
   const status = textOf("STATUS", LIMITS.text);
   const organizer = textOf("ORGANIZER", LIMITS.text);
   const transparency = textOf("TRANSP", LIMITS.text);

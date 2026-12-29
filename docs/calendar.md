@@ -17,7 +17,8 @@ CalDAV and read-only ICS subscriptions. This page describes what exists today.
   date or on a UTC value.
 - **Fields kept**: UID (exactly as written — no trim, no shortening; leading/trailing spaces and case are part of the
   identity; over 1000 characters or blank is malformed), summary, description, location, URL, start, end, all-day,
-  duration (as written when there is no `DTEND`), RRULE (as written), recurrence id, recurrence range
+  duration (as written when there is no `DTEND`), RRULE (kept whole up to 4096 characters — never shortened; over
+  the limit or without a leading `FREQ=` skips the event), recurrence id, recurrence range
   (`RANGE=THISANDFUTURE` recorded; occurrences are not expanded so it is not applied), status, sequence, organizer,
   attendees, transparency. The calendar name comes from `X-WR-CALNAME`.
 - **Event rules**: properties that may appear once (UID, SUMMARY, DESCRIPTION, LOCATION, URL, DTSTART, DTEND, DURATION,
