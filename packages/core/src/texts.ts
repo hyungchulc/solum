@@ -541,7 +541,7 @@ export const ERROR_TEXTS = [
   "It has changed since you saw it, so it was not taken back. Look at it again.",
   "This does not wait any more, so nothing was done.",
   "It has changed since you saw it, so nothing was done. Look at it again.",
-  "This agent has given no name, so Solum cannot allow it something for good.",
+  "Job is not started any more, because Solum is closing.",
   "Only for the exact call that was shown can a tool that acts be allowed without a question.",
   "This server was removed meanwhile.",
   "The saved secret is gone. Remove this server and add it again.",

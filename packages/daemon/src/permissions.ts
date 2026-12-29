@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import {
   assertExecutionAllowed, channelPermission, CONNECTED_DIRS_KEY, encryptionId, getDefaultChannelAdapters, getSettings, inboxPermission, LOCAL_MODEL, McpServers, PermissionStore, PLUGIN_DIRS_KEY, SentLog, textOf, told, toolPermission, updateSettings, withoutSecrets,
-  type AgentWay, type ChannelId, type FeaturePermission, type McpServerInfo, type MemorySystemKind, type Permission, type PermissionActor, type PermissionGrant, type PermissionList, type PermissionLogEntry, type TakenBack,
+  type ChannelId, type FeaturePermission, type McpServerInfo, type MemorySystemKind, type Permission, type PermissionActor, type PermissionList, type PermissionLogEntry, type TakenBack,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { InputError, type Input } from "./validate.js";
@@ -100,22 +100,11 @@ function rest({ db }: SolumContext): Found[] {
   ];
 }
 
-/** Of an agent over MCP, the store has the way that it came and its name in one. */
-function agentOf({ capability, subject }: Pick<PermissionGrant, "capability" | "subject">): { way: AgentWay; name: string } | undefined {
-  const [, way, name] = capability === "change_solum" ? /^(mcp_http|mcp_stdio):(.*)$/s.exec(subject.id) ?? [] : [];
-  return way ? { way: way as AgentWay, name: name! } : undefined;
-}
-/** What agents may change for good goes with the switch. When the user turns that on again, each one asks again. */
-function forgetAgents(db: SolumContext["db"], way?: AgentWay): void {
-  const store = new PermissionStore(db);
-  for (const grant of store.list({ capability: "change_solum" })) if (grant.mode !== "deny" && (!way || agentOf(grant)?.way === way)) store.revoke(grant.id, "user");
-}
-
 /** Rules of the store, for whoever has no switch of a feature. The store knows itself since when, and writes its own log. */
 function rules({ db }: SolumContext): Found[] {
   const servers = new Map(new McpServers(db).list().map(({ id, name }) => [id, name]));
   return new PermissionStore(db).list().map(({ id, subject, capability, scope, mode, createdAt, lastUsedAt }): Found => ({
-    id: `rule:${id}`, kind: "rule", name: (subject.kind === "mcp_server" && servers.get(subject.id)) || subject.id, level: mode, subject: subject.kind, ...agentOf({ capability, subject }), capability, place: withoutSecrets(scope), since: createdAt, ...(lastUsedAt && { lastUsed: lastUsedAt }), tracked: mode === "always",
+    id: `rule:${id}`, kind: "rule", name: (subject.kind === "mcp_server" && servers.get(subject.id)) || subject.id, level: mode, subject: subject.kind, capability, place: withoutSecrets(scope), since: createdAt, ...(lastUsedAt && { lastUsed: lastUsedAt }), tracked: mode === "always",
   }));
 }
 
@@ -194,9 +183,9 @@ async function leaveMemory(ctx: SolumContext, item: Found): Promise<void> {
 const OFF: Record<Permission["kind"], (ctx: SolumContext, item: Found) => unknown> = {
   "mcp-server": ({ db }, { server }) => new McpServers(db).takeBack(server!),
   "mcp-tool": ({ db }, { server, tool }) => new McpServers(db).takeBack(server!, tool!),
-  agents: ({ db }) => { updateSettings(db, { connections: { mcpServerEnabled: false } }); forgetAgents(db); },
-  "agents-http": ({ db }) => { updateSettings(db, { connections: { mcpHttpEnabled: false } }); forgetAgents(db, "mcp_http"); },
-  "agents-write": ({ db }) => { updateSettings(db, { privacy: { gateStrictness: "strict" } }); forgetAgents(db); },
+  agents: ({ db }) => updateSettings(db, { connections: { mcpServerEnabled: false } }),
+  "agents-http": ({ db }) => updateSettings(db, { connections: { mcpHttpEnabled: false } }),
+  "agents-write": ({ db }) => updateSettings(db, { privacy: { gateStrictness: "strict" } }),
   inbox: ({ inbox, inboxServer }) => inboxServer.change({ enabled: false, port: inbox.door().port }),
   "inbox-agent": ({ inbox }, { id }) => inbox.revoke(id.slice("inbox-agent:".length)),
   channel: ({ channels }, { id }) => channels.setEnabled(id.split(":")[1] as ChannelId, false),

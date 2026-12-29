@@ -214,6 +214,23 @@ describe("a run", () => {
     expect(asked()).toHaveLength(1);
   });
 
+  it("begins only when the check of the caller goes through, in the same step, and then does what that has seen", async () => {
+    installClaude(); save([mine()]);
+    const other = new OneDb({ workspaceDir: workspace }), elsewhere = new SchedulerEngine(other), { version } = view();
+    other.sqlite.exec("PRAGMA busy_timeout = 0");
+    const change = () => elsewhere.savePipeline(NIGHTLY, engine.jobNow(NIGHTLY)!.version!, [step("retrieval_eval")]);
+    try {
+      // Nobody can put other steps in between what the check has read and the start.
+      const { id } = await engine.runJobNow(NIGHTLY, hub, () => { expect(engine.jobNow(NIGHTLY)).toMatchObject({ version, job: { id: NIGHTLY } }); expect(change).toThrow(/locked/); });
+      expect(states(id)).toEqual([["prompt", "ok"]]);
+      change();
+      await expect(engine.runJobNow(NIGHTLY, hub, () => { if (engine.jobNow(NIGHTLY)!.version !== version) throw new Error("Another one"); })).rejects.toThrow("Another one");
+    } finally { other.close(); }
+    expect([await engine.listRuns(), view().running]).toMatchObject([[{ status: "ok" }], null]);
+    engine.halt();
+    await expect(engine.runJobNow(NIGHTLY, hub, () => {})).rejects.toThrow("because Solum is closing");
+  });
+
   it("can be stopped in the middle, says what was done, and is no failure then", async () => {
     installClaude(); writeFileSync(join(bin, "hold"), "");
     expect(() => engine.stopRun(NIGHTLY)).toThrow(/^Job is not running/);

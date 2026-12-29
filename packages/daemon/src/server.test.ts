@@ -3,7 +3,7 @@ import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, truncat
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { checkMcpServer, createBackup, getSettings, PermissionStore, prepareRestore, Recordings, updateSettings, PLUGIN_DIRS_KEY } from "@solum/core";
+import { checkMcpServer, createBackup, getSettings, prepareRestore, Recordings, updateSettings, PLUGIN_DIRS_KEY } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { handleMcpRequest } from "./mcp.js";
@@ -48,8 +48,13 @@ async function ok(method: string, route: string, body?: unknown, headers?: Recor
 
 const rpc = (method: string, params?: unknown) => ok("POST", "/mcp", { jsonrpc: "2.0", id: 1, method, params });
 const tool = (name: string, args: unknown = {}) => rpc("tools/call", { name, arguments: args });
-/** The user has allowed this for good for the agent that calls itself "t". */
-const allowAgent = (target: string) => new PermissionStore(ctx.db).decide({ subject: { kind: "agent", id: "mcp_http:t" }, capability: "change_solum", target }, "always_allow", { actor: "user" });
+/** An agent asks for a change, the user says yes, and the agent asks what became of it. */
+async function allowed(name: string, args: object) {
+  expect((await tool(name, args)).result.structuredContent.status).toBe("waiting");
+  const [{ id, digest }] = (await ok("GET", "/api/agent-asks")).asks;
+  await ok("POST", `/api/agent-asks/${id}`, { answer: "once", digest }, { "X-Solum-Request": "1" });
+  return tool(name, args);
+}
 
 describe("server basics", () => {
   it("reports health and a full bootstrap snapshot", async () => {
@@ -1423,8 +1428,7 @@ describe("settings", () => {
   });
 
   it("lets agents change appearance only, and audits the rest", async () => {
-    allowAgent("settings_change");
-    const dark = await tool("settings_update", { patch: { appearance: { theme: "dark" } }, agent: "t" });
+    const dark = await allowed("settings_update", { patch: { appearance: { theme: "dark" } } });
     expect(dark.result.structuredContent.settings.appearance.theme).toBe("dark");
     expect((await tool("settings_get", { section: "appearance" })).result.structuredContent.settings)
       .toEqual({ appearance: dark.result.structuredContent.settings.appearance });
@@ -1819,8 +1823,7 @@ describe("MCP", () => {
     expect((await tool("memory_timeline")).result.isError).toBe(false);
     expect((await tool("db_query", { type: "task" })).result.structuredContent.records.length).toBeGreaterThan(0);
     expect((await tool("scheduler_list")).result.structuredContent.jobs).toHaveLength(5);
-    allowAgent("run_job:brief");
-    expect((await tool("scheduler_run", { jobId: "brief", agent: "t" })).result.structuredContent.run.status).toBe("ok");
+    expect((await allowed("scheduler_run", { jobId: "brief" })).result.structuredContent.run.status).toBe("ok");
   });
 
   it("serves 2026-07-28 requests with server/discover and per-request _meta, and keeps the initialize handshake for older revisions", async () => {
@@ -2310,8 +2313,7 @@ describe("MCP", () => {
   });
 
   it("tags created records and stdio callers as agent_service", async () => {
-    allowAgent("create_record");
-    const created = await tool("db_create_record", { type: "task", title: "From agent", provenance: "user_direct", agent: "t" });
+    const created = await allowed("db_create_record", { type: "task", title: "From agent", provenance: "user_direct" });
     expect(created.result.structuredContent.record.provenance).toBe("agent_service");
     const denied = await handleMcpRequest(
       { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "memory_commit_write", arguments: { proposalId: "none" } } },

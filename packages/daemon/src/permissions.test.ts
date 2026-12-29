@@ -226,12 +226,12 @@ it("takes a folder away from another program on the workspace, too, from its nex
 
 it("writes down what agents use and are refused, by name only, and lets no agent see it", async () => {
   const tool = (name: string, args: object = {}) => call("POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } });
-  await tool("db_query", { search: "heron secret" }); new PermissionStore(ctx.db).decide({ subject: { kind: "agent", id: "mcp_http:a" }, capability: "change_solum", target: "create_record" }, "always_allow", { actor: "user" });
-  await tool("db_create_record", { type: "note", title: "heron secret", agent: "a" }); await tool("memory_rollback", { revisionId: "heron secret" });
-  expect((await list()).permissions.map(({ kind, lastUsed }) => [kind, !!lastUsed])).toEqual([["agents", true], ["agents-write", true], ["agents-http", true], ["rule", true]]);
+  await tool("db_query", { search: "heron secret" }); await tool("db_create_record", { type: "note", title: "heron secret", agent: "a" });
+  const [{ id, digest }] = (await call("GET", "/api/agent-asks")).data.asks; await call("POST", `/api/agent-asks/${id}`, { answer: "once", digest }); await tool("memory_rollback", { revisionId: "heron secret" });
+  expect((await list()).permissions.map(({ kind, lastUsed }) => [kind, !!lastUsed])).toEqual([["agents", true], ["agents-write", true], ["agents-http", true]]);
   await revoke("agents-write"); await tool("db_create_record", { type: "note", title: "heron secret" });
   await revoke("agents"); await tool("heron secret");
-  expect(await lines()).toEqual(["used · db_query · mcp_http", "granted · a · always · user", "used · a · always · mcp_http", "used · db_create_record · mcp_http", "denied · memory_rollback · mcp_http", "revoked · a · always · user", "revoked · off · user", "denied · db_create_record · mcp_http", "revoked · off · user", "revoked · off · user", "denied · tools/call · mcp_http"]);
+  expect(await lines()).toEqual(["used · db_query · mcp_http", "granted · a · once · user", "used · db_create_record · mcp_http", "denied · memory_rollback · mcp_http", "revoked · off · user", "denied · db_create_record · mcp_http", "revoked · off · user", "revoked · off · user", "denied · tools/call · mcp_http"]);
   expect(JSON.stringify(await log())).not.toContain("heron");
   await call("PATCH", "/api/settings", { connections: { mcpServerEnabled: true } });
   const offered = await call("POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/list" });

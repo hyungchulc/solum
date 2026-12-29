@@ -207,6 +207,12 @@ export class SchedulerEngine {
   async listJobs() { return this.db.sqlite.prepare("SELECT * FROM scheduler_jobs ORDER BY rowid").all().map(toJob); }
   async getJob(id: string) { return this.find(id); }
 
+  /** What a run would do now. `version` is that of its steps, when it has some. */
+  jobNow(id: string): { job: SchedulerJob; version?: number } | undefined {
+    const job = this.find(id);
+    return job && { job, ...(hasSteps(job) && { version: this.pipelines.read(id).version }) };
+  }
+
   /** Newest first, of one job or of all. Their metrics are the score history of the evals. */
   async listRuns(limit?: number, jobId?: string) {
     return this.db.sqlite.prepare(`${RUNS} WHERE ?1 IS NULL OR job_id = ?1 ORDER BY rowid DESC LIMIT ?2`)
@@ -368,24 +374,32 @@ export class SchedulerEngine {
     return runs;
   }
 
-  async runJobNow(jobId: string, hub: MemoryHub): Promise<SchedulerRunRecord> {
+  /** `check` is called in the transaction in which the run begins. When it throws, nothing has begun, and otherwise the run is of what it saw. */
+  async runJobNow(jobId: string, hub: MemoryHub, check?: () => void): Promise<SchedulerRunRecord> {
     const unlock = lockJob(this.db, jobId);
     if (!unlock) throw told(Error, "Job is already running");
     try {
-      return await this.run(jobId, hub);
+      return await this.run(jobId, hub, check);
     } finally {
       unlock();
     }
   }
 
   /** The caller holds the job's lock. */
-  private async run(jobId: string, hub: MemoryHub): Promise<SchedulerRunRecord> {
+  private async run(jobId: string, hub: MemoryHub, check?: () => void): Promise<SchedulerRunRecord> {
     this.settleHeld(jobId);
-    const job = this.find(jobId);
-    if (!job) throw new Error("Unknown scheduler job: " + jobId);
-    if (!isScheduled(job)) throw told(Error, "Job is disabled or has an external owner");
-    if (hasSteps(job)) return this.runSteps(job, hub);
     const startedAt = new Date().toISOString();
+    // The steps can change without the lock, also by another program. So they are read together with the job.
+    const { job, begun } = this.db.transaction(() => {
+      // Such a run would be cut off at once, so what allowed it is not used up.
+      if (check && this.halted) throw told(Error, "Job is not started any more, because Solum is closing.");
+      check?.();
+      const job = this.find(jobId);
+      if (!job) throw new Error("Unknown scheduler job: " + jobId);
+      if (!isScheduled(job)) throw told(Error, "Job is disabled or has an external owner");
+      return { job, begun: hasSteps(job) ? this.pipelines.begin(jobId, startedAt) : undefined };
+    });
+    if (begun) return this.runSteps(job, hub, startedAt, begun);
     // Shown as running for as long as it is, but these jobs take no stop signal, so they are not put in `running`.
     this.startedAt.set(job.id, startedAt);
     let result: Result;
@@ -471,8 +485,7 @@ export class SchedulerEngine {
     }
   }
 
-  private async runSteps(job: SchedulerJob, hub: MemoryHub): Promise<SchedulerRunRecord> {
-    const startedAt = new Date().toISOString(), { runId, steps } = this.pipelines.begin(job.id, startedAt);
+  private async runSteps(job: SchedulerJob, hub: MemoryHub, startedAt: string, { runId, steps }: ReturnType<Pipelines["begin"]>): Promise<SchedulerRunRecord> {
     const stop = new AbortController(), call: StepCall = { db: this.db, hub, work: {} };
     this.running.set(job.id, stop);
     this.startedAt.set(job.id, startedAt);

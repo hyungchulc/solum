@@ -26,7 +26,8 @@ function useWords(memory:MemorySystemKind) {
       case 'eval_low': return {title:t('{job} scored {score}%',{job:jobName(notice.job.id,notice.job.type,notice.job.name,t),score:formatNumber(locale,notice.score)}),detail:t('That is below your mark of {mark}%.',{mark:formatNumber(locale,notice.mark)})}
       case 'proposal': return {title:t('A memory page waits for your approval'),detail:t('{page} in {memory}, proposed by {author}',{page:notice.title,memory:memoryNames[notice.system],author:notice.author})
         +(notice.system===memory?'':' '+t('Memory shows {current} now. Choose {other} there to decide.',{current:memoryNames[memory],other:memoryNames[notice.system]}))}
-      case 'agent_change': return {title:t('An agent wants to change something'),detail:(notice.agent?t('It calls itself “{name}”.',{name:notice.agent}):t('It has given no name.'))+' '+t('Nothing is changed before your yes.')}
+      case 'agent_change': return {title:t(notice.unclear?'A job for an agent was cut off':'An agent wants to change something'),detail:(notice.agent?t('It calls itself “{name}”.',{name:notice.agent}):t('It has given no name.'))
+        +' '+t(notice.unclear?'Solum was stopped or could not go on while it did this, so it may have been done. Look before you allow it again.':'Nothing is changed before your yes.')}
       case 'budget': return {title:t(notice.usedUp?'This month’s budget is used up':'This month’s budget is running low'),
         detail:t('{spent} of {limit} reported so far.',{spent:formatCurrency(locale,notice.spentUsd),limit:formatCurrency(locale,notice.limitUsd)})}
       case 'limit': {

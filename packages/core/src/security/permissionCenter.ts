@@ -1,5 +1,4 @@
 import type { SolumText } from "../texts.js";
-import type { AgentWay } from "./agentAsks.js";
 import type { PermissionCapability, PermissionLevel, PermissionMode, PermissionSubjectKind } from "./permissions.js";
 
 /**
@@ -25,8 +24,6 @@ export interface Permission {
   /** Of a rule: who may do what. */
   subject?: PermissionSubjectKind;
   capability?: PermissionCapability;
-  /** Of an agent over MCP: the way that it came. Its name is only what it calls itself. */
-  way?: AgentWay;
   /** Of a tool: the id of its server, and what the user saw. `description` is by the server. */
   server?: string;
   digest?: string;

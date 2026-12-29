@@ -183,16 +183,13 @@ export class Pipelines {
     return row && { runId: row.run_id as string, startedAt: row.started_at as string, restored: row.restored === 1 };
   }
 
-  /** The caller holds the job's lock. */
+  /** The caller holds the job's lock and the transaction. */
   begin(jobId: string, startedAt: string): { runId: string; steps: PipelineStep[] } {
-    const runId = randomUUID();
-    return this.db.transaction(() => {
-      const { steps } = this.read(jobId);
-      this.db.sqlite.prepare("INSERT INTO scheduler_open_runs (job_id, run_id, started_at) VALUES (?, ?, ?)").run(jobId, runId, startedAt);
-      const add = this.db.sqlite.prepare("INSERT INTO scheduler_run_steps (run_id, position, job_id, step_id, step, state) VALUES (?, ?, ?, ?, ?, ?)");
-      for (const [position, step] of steps.entries()) add.run(runId, position, jobId, step.id, JSON.stringify(step), step.enabled ? "waiting" : "off");
-      return { runId, steps };
-    });
+    const runId = randomUUID(), { steps } = this.read(jobId);
+    this.db.sqlite.prepare("INSERT INTO scheduler_open_runs (job_id, run_id, started_at) VALUES (?, ?, ?)").run(jobId, runId, startedAt);
+    const add = this.db.sqlite.prepare("INSERT INTO scheduler_run_steps (run_id, position, job_id, step_id, step, state) VALUES (?, ?, ?, ?, ?, ?)");
+    for (const [position, step] of steps.entries()) add.run(runId, position, jobId, step.id, JSON.stringify(step), step.enabled ? "waiting" : "off");
+    return { runId, steps };
   }
 
   start(runId: string, position: number): void {

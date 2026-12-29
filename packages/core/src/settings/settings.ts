@@ -330,14 +330,15 @@ function store(db: OneDb, patch: SettingsPatch) {
 }
 
 /** Applies every change or, when one of them is refused, none. */
-export function updateSettings(db: OneDb, raw: unknown): SolumSettings {
+export const updateSettings = (db: OneDb, raw: unknown): SolumSettings => db.transaction(() => putSettings(db, raw));
+
+/** The same, for a caller that holds the transaction. */
+export function putSettings(db: OneDb, raw: unknown): SolumSettings {
   const patch = validateSettingsPatch(raw);
   const staged = settingPaths(patch).find((path) => STAGED_SETTINGS.has(path));
   if (staged) throw new TypeError(`${staged} cannot be changed yet, because nothing in this version uses it.`);
-  db.transaction(() => {
-    store(db, patch);
-    endAgentAsks(db, settingPaths(patch));
-  });
+  store(db, patch);
+  endAgentAsks(db, settingPaths(patch));
   return getSettings(db);
 }
 

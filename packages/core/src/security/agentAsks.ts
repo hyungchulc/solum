@@ -7,10 +7,12 @@ import type { SchedulerJob } from "../types.js";
  * Changes that agents over MCP want to make and that wait for a yes of the user (#188). They are in the database, because
  * `solum-mcp` is a program of its own and the user answers in the app.
  *
- *   waiting -> doing -> done | failed
+ *   waiting -> doing -> done | unclear
  *      '-> refused
  *
- * A row leaves `waiting` once, in one statement, before anything is changed. So no yes counts twice, whatever happens after it.
+ * A row leaves `waiting` once, in the same transaction as what the yes allows, or as the start of it. So no yes counts twice, and none
+ * is used up for nothing. Only a job is `doing` for longer than that. When Solum ends meanwhile, nobody knows what the job has done, and
+ * the row says so (`unclear`) until the user has looked, or for a day.
  * What is over stays for a while without its content, so that the same call again hears what became of it and does nothing twice.
  */
 const TABLE = `
@@ -22,12 +24,12 @@ CREATE TABLE IF NOT EXISTS agent_asks (
   tool TEXT NOT NULL,
   -- Stands for this way in, name, tool and content.
   key TEXT NOT NULL UNIQUE,
-  -- What would be done, as JSON. NULL once the user has decided.
+  -- What would be done, as JSON. NULL once it is over. Of an unclear one it stays, because the user has to know what to look at.
   input TEXT,
   at INTEGER NOT NULL,
   until INTEGER NOT NULL,
-  state TEXT NOT NULL CHECK (state IN ('waiting', 'doing', 'done', 'failed', 'refused')),
-  -- The id of what it made, or why it did not work. Never the content, which the user can delete where it is.
+  state TEXT NOT NULL CHECK (state IN ('waiting', 'doing', 'done', 'refused', 'unclear')),
+  -- The id of what it made. Never the content, which the user can delete where it is.
   result TEXT
 );`;
 
@@ -41,10 +43,12 @@ export const AGENT_ASK_LIMITS = {
   hour: 30,
   /** In characters. More than that nobody reads before a yes. */
   content: 20_000,
+  /** How long the same call hears that nobody knows whether it was done. */
+  unclearMs: 24 * HOUR,
 } as const;
 
 export type AgentWay = "mcp_http" | "mcp_stdio";
-export type AgentAskState = "waiting" | "doing" | "done" | "failed" | "refused";
+export type AgentAskState = "waiting" | "doing" | "done" | "refused" | "unclear";
 /** Exactly what would be done, with what it is about as that is now. */
 export type AgentChange =
   | { kind: "record"; record: Omit<CreateRecordInput, "provenance"> }
@@ -63,6 +67,9 @@ export interface AgentAsk {
   change: AgentChange;
 }
 
+/** A job that the user has allowed, and that was cut off. It may have been done. */
+export interface UnclearAsk extends Pick<AgentAsk, "id" | "at" | "way" | "agent"> { job: Pick<SchedulerJob, "id" | "type" | "name"> }
+
 export interface AgentAskRow { id: string; way: AgentWay; agent?: string; tool: string; input: unknown; at: number; until: number; state: AgentAskState; result?: string }
 type Asked = Pick<AgentAskRow, "way" | "agent" | "tool" | "input"> & { key: string };
 
@@ -78,7 +85,7 @@ export class AgentAsks {
 
   /** The same change by the same agent, if it waits or was decided a short while ago. */
   find(key: string): AgentAskRow | undefined {
-    const row = this.db.sqlite.prepare("SELECT * FROM agent_asks WHERE key = ? AND (state = 'doing' OR at <= ?2 AND until > ?2)").get(key, this.now());
+    const row = this.db.sqlite.prepare("SELECT * FROM agent_asks WHERE key = ? AND (state = 'doing' OR until > ?2 AND (state = 'unclear' OR at <= ?2))").get(key, this.now());
     return row && toRow(row);
   }
 
@@ -87,7 +94,7 @@ export class AgentAsks {
     const now = this.now(), { sqlite } = this.db;
     return this.db.transaction(() => {
       // Also what is from later than now, after the clock was put back. It would wait for as long as that was.
-      sqlite.prepare("DELETE FROM agent_asks WHERE state <> 'doing' AND (until <= ?1 OR at > ?1)").run(now);
+      sqlite.prepare("DELETE FROM agent_asks WHERE state <> 'doing' AND (until <= ?1 OR at > ?1 AND state <> 'unclear')").run(now);
       const same = this.find(key);
       if (same) return same;
       const count = (where: string, ...values: (string | number | null)[]) => sqlite.prepare(`SELECT COUNT(*) AS n FROM agent_asks WHERE ${where}`).get(...values)!.n as number;
@@ -103,23 +110,38 @@ export class AgentAsks {
     return this.db.sqlite.prepare("SELECT * FROM agent_asks WHERE state = 'waiting' AND at <= ?1 AND until > ?1 ORDER BY at, rowid").all(this.now()).map(toRow);
   }
 
+  /** Oldest first, for as long as the user has not looked. */
+  unclear(): AgentAskRow[] {
+    return this.db.sqlite.prepare("SELECT * FROM agent_asks WHERE state = 'unclear' AND until > ? ORDER BY at, rowid").all(this.now()).map(toRow);
+  }
+
   /** From here on it is decided. False when it does not wait any more, and then nothing may be done. */
   take(id: string): boolean {
-    return this.db.sqlite.prepare("UPDATE agent_asks SET state = 'doing', input = NULL WHERE id = ?1 AND state = 'waiting' AND at <= ?2 AND until > ?2").run(id, this.now()).changes === 1;
+    return this.db.sqlite.prepare("UPDATE agent_asks SET state = 'doing' WHERE id = ?1 AND state = 'waiting' AND at <= ?2 AND until > ?2").run(id, this.now()).changes === 1;
   }
 
-  /** Keeps what became of it for `keepMs`, for the same call again. */
-  end(id: string, state: "done" | "failed" | "refused", keepMs: number, result?: string): void {
-    this.db.sqlite.prepare("UPDATE agent_asks SET state = ?, input = NULL, result = ?, until = ? WHERE id = ?").run(state, result ?? null, this.now() + keepMs, id);
+  /** Keeps what became of one that was taken for `keepMs`, for the same call again. */
+  end(id: string, state: "done" | "refused", keepMs: number, result?: string): void {
+    this.db.sqlite.prepare("UPDATE agent_asks SET state = ?, input = NULL, result = ?, until = ? WHERE id = ? AND state = 'doing'").run(state, result ?? null, this.now() + keepMs, id);
   }
 
-  forget(id: string): void { this.db.sqlite.prepare("DELETE FROM agent_asks WHERE id = ?").run(id); }
+  /** It was begun, and nobody can say how it ended. */
+  lose(id: string): void {
+    this.db.sqlite.prepare("UPDATE agent_asks SET state = 'unclear', until = ? WHERE id = ? AND state = 'doing'").run(this.now() + AGENT_ASK_LIMITS.unclearMs, id);
+  }
+
+  /** Not while it is being done, because then the same call could do it a second time. */
+  forget(id: string, state: Exclude<AgentAskState, "doing">): void { this.db.sqlite.prepare("DELETE FROM agent_asks WHERE id = ? AND state = ?").run(id, state); }
 }
 
 const exists = (sqlite: DatabaseSync) => !!sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'agent_asks'").get();
-/** At a start of solumd. Nobody knows how far one got that was being done, so the same call asks again. */
-export function endOpenAsks({ sqlite }: OneDb): void {
-  if (exists(sqlite)) sqlite.exec("DELETE FROM agent_asks WHERE state IN ('waiting', 'doing')");
+/** At a start of solumd. What waited is over. Nobody knows how far a job got that was being done. */
+export function endOpenAsks({ sqlite }: OneDb, now = Date.now()): void {
+  if (!exists(sqlite)) return;
+  // Only a test of this had a table without that state. It cannot take one that is unclear.
+  if (!sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'agent_asks' AND sql LIKE '%''unclear''%'").get()) return sqlite.exec("DROP TABLE agent_asks");
+  sqlite.exec("DELETE FROM agent_asks WHERE state = 'waiting'");
+  sqlite.prepare("UPDATE agent_asks SET state = 'unclear', until = ? WHERE state = 'doing'").run(now + AGENT_ASK_LIMITS.unclearMs);
 }
 
 /** In a database that a restore has put in place: what waited or was decided then says nothing about now. */

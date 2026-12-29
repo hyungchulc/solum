@@ -30,7 +30,7 @@ import type { MemoryPageOutline } from '../../../packages/core/src/memory/links'
 import type { MemoryBacklink, ResolvedMemoryLink } from '../../../packages/core/src/memory/pages'
 import type { McpSignIn } from '../../../packages/core/src/adapters/mcpAccounts'
 import type { McpGrants, McpServerInfo, McpToolMode, NewMcpServer } from '../../../packages/core/src/adapters/mcpServers'
-import type { AgentAsk } from '../../../packages/core/src/security/agentAsks'
+import type { AgentAsk, UnclearAsk } from '../../../packages/core/src/security/agentAsks'
 import type { Permission, PermissionList, TakenBack } from '../../../packages/core/src/security/permissionCenter'
 import type { PermissionLogEntry } from '../../../packages/core/src/security/permissions'
 import type { SentEntry, SentFilter } from '../../../packages/core/src/models/sentLog'
@@ -97,7 +97,7 @@ export type ExtensionRequest = Exclude<CoreExtensionRequest,{action:'install'}> 
 export interface ForestStatus {version:string|null; agent?:ForestAgentInfo; waiting?:number; keeper?:PassOffer['keeper']; unfinished?:string; kept?:string; problem?:{error:string; text?:SolumText}}
 export type { McpSignIn }
 export type { ChannelChat, ChannelLogin, CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
-export type { AgentAsk, BackupSummary, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus }
+export type { AgentAsk, BackupSummary, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus, UnclearAsk }
 export type { RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
 export type { BudgetStatus, EvaluatedDashboard, McpServerCheck, ModelCall, ModelLimit, ModelUsageTotal, SignInCheck, UpdateRecordInput }
 
@@ -355,9 +355,11 @@ export const api = {
   permissionLog: (before?:number) => request<{entries:PermissionLogEntry[]; next?:number}>('permissions/log'+(before===undefined?'':'?before='+before)),
   /** Exactly these, as they were shown with their revision. One that has changed since, or could not be taken back, is in `failed`. */
   takeBackPermissions: (items:{id:string;revision:string}[]) => request<TakenBack>('permissions/revoke','POST',{items},undefined,ASKED),
-  agentAsks: () => request<{asks:AgentAsk[]}>('agent-asks'),
+  agentAsks: () => request<{asks:AgentAsk[]; unclear:UnclearAsk[]}>('agent-asks'),
   /** Counts only for exactly what was shown. A yes does it at once. */
-  answerAgentAsk: ({id:ask,digest}:AgentAsk,answer:'once'|'always'|'refuse') => request<{done:boolean; asks:AgentAsk[]}>('agent-asks/'+id(ask),'POST',{answer,digest},undefined,ASKED),
+  answerAgentAsk: ({id:ask,digest}:AgentAsk,answer:'once'|'refuse') => request<{done:boolean; asks:AgentAsk[]; unclear:UnclearAsk[]}>('agent-asks/'+id(ask),'POST',{answer,digest},undefined,ASKED),
+  /** The user has looked at what a stop left unclear. */
+  clearAgentAsk: (ask:string) => request<{asks:AgentAsk[]; unclear:UnclearAsk[]}>('agent-asks/'+id(ask),'DELETE'),
   dropCall: (call:string) => request<{dropped:boolean}>('chat/calls/'+id(call),'DELETE'),
   extensions: () => request<{state:ExtensionsState}>('extensions'),
   chooseClis: (change:Partial<ExtensionChoices>) => request<{state:ExtensionsState}>('extensions','PATCH',change),

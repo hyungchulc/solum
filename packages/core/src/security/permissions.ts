@@ -27,10 +27,10 @@ export const PERMISSION_CAPABILITIES = [
   "run_commands",
   "send_messages",
   "outside_action",
-  /** Of an agent over MCP: one kind of change in this workspace. Its target is `create_record`, `settings_change` or `run_job:<job>`. */
-  "change_solum",
 ] as const;
 export type PermissionCapability = typeof PERMISSION_CAPABILITIES[number];
+/** Of an agent over MCP: one change in this workspace, `create_record`, `settings_change` or `run_job:<job>`. It is only in the log, and no rule allows it. */
+export type LoggedCapability = PermissionCapability | "change_solum";
 
 /**
  * Capabilities that act outside Solum (send a message, post, delete, pay). They always ask, unless the person made a
@@ -50,7 +50,7 @@ export interface PermissionRequest {
   capability: PermissionCapability;
   /**
    * What the subject wants to reach: an absolute folder (read_files, write_files), a host name (network), a
-   * one-line command (run_commands), `<action>:<target>` for an outside action (for example `email:amy@example.com`), or a kind of change (change_solum).
+   * one-line command (run_commands) or `<action>:<target>` for an outside action (for example `email:amy@example.com`).
    */
   target: string;
   /** Who is asking, for the audit entry. */
@@ -106,8 +106,8 @@ export interface PermissionLogEntry {
   name: string;
   /** What it was from then on. */
   level?: PermissionLevel | PermissionMode;
-  /** Of a rule in this store: what it is about. */
-  capability?: PermissionCapability;
+  /** Of a rule in this store, or of a change that an agent asked for: what it is about. */
+  capability?: LoggedCapability;
   target?: string;
   by?: string;
 }
@@ -118,7 +118,7 @@ export interface PermissionAuditEntry {
   event: PermissionAuditEvent;
   /** For a switch of a feature, `kind` is its area and `target` its name, and there is no capability. */
   subject?: { kind: string; id: string };
-  capability?: PermissionCapability;
+  capability?: LoggedCapability;
   target?: string;
   scope?: string;
   mode?: PermissionMode | PermissionLevel;
@@ -355,7 +355,7 @@ function auditFromRow(row: Row): PermissionAuditEntry {
     ...(row.subject_kind !== null && row.subject_id !== null && {
       subject: { kind: row.subject_kind as string, id: row.subject_id as string },
     }),
-    ...(row.capability !== null && { capability: row.capability as PermissionCapability }),
+    ...(row.capability !== null && { capability: row.capability as LoggedCapability }),
     ...(row.target !== null && { target: row.target as string }),
     ...(row.scope !== null && { scope: row.scope as string }),
     ...(row.mode !== null && { mode: row.mode as PermissionMode | PermissionLevel }),
@@ -524,7 +524,7 @@ export class PermissionStore {
     return row ? grantFromRow(row) : undefined;
   }
 
-  /** Every grant, or those of one subject and capability. Newest first. */
+  /** Every grant, or those of one subject and capability. Newest first. One for something that this version does not know allows nothing, so it is left out. */
   list(filter: PermissionFilter = {}): PermissionGrant[] {
     const clauses: string[] = [];
     const values: string[] = [];
@@ -539,7 +539,7 @@ export class PermissionStore {
     }
     const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
     return (this.db.sqlite.prepare(`SELECT * FROM permission_grants ${where} ORDER BY created_at DESC, rowid DESC`)
-      .all(...values) as Row[]).map(grantFromRow);
+      .all(...values) as Row[]).filter(({ capability }) => isCapability(capability)).map(grantFromRow);
   }
 
   /** Removes one grant. The next matching request asks again. The actor is checked before anything changes. */
@@ -590,10 +590,9 @@ export class PermissionStore {
     this.recordAudit({ event, subject: partsOf(id), target: name.slice(0, 300), decision: event === "used" ? "allow" : "deny", reason: `The switch of the feature ${event === "used" ? "allowed" : "refused"} it.`, actor: by });
   }
 
-  /** An answer of the user that made no rule: a yes to one thing that is done at once, or a no. */
-  noteAnswer(answer: "once" | "deny", { subject, capability, target }: PermissionRequest): void {
-    const yes = answer === "once";
-    this.recordAudit({ event: yes ? "granted" : "denied", subject, capability, target, ...(yes && { mode: "once" }), decision: yes ? "allow" : "deny", reason: `${yes ? "Allowed" : "Refused"} ${subjectLabel(subject)} ${capability} ${target} once.`, actor: "user" });
+  /** The answer of the user to one change of an agent over MCP. It makes no rule. The agent is the way that it came and what it calls itself. */
+  noteAnswer(yes: boolean, agent: string, target: string): void {
+    this.recordAudit({ event: yes ? "granted" : "denied", subject: { kind: "agent", id: agent }, capability: "change_solum", target, ...(yes && { mode: "once" }), decision: yes ? "allow" : "deny", reason: `${yes ? "Allowed" : "Refused"} agent ${agent} ${target} once.`, actor: "user" });
   }
 
   /** What the log has said last about each switch of a feature, and since when. Nobody asks this what is allowed. */

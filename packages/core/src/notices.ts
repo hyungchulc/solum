@@ -18,7 +18,7 @@ export type Notice = {
 } & (
   | { kind: "job_failed"; job: Pick<SchedulerJob, "id" | "type" | "name">; summary: string }
   | { kind: "eval_low"; job: Pick<SchedulerJob, "id" | "type" | "name">; score: number; mark: number }
-  | { kind: "agent_change"; /** What the agent calls itself. */ agent?: string; tool: string }
+  | { kind: "agent_change"; /** What the agent calls itself. */ agent?: string; tool: string; /** It was allowed and cut off, so nobody knows whether it was done. */ unclear?: true }
   | { kind: "proposal"; system: MemorySystemKind; title: string; author: string }
   | { kind: "budget"; usedUp: boolean; spentUsd: number; limitUsd: number }
   | { kind: "limit"; model: string } & LimitReading
@@ -113,10 +113,11 @@ export class Notices {
     return { notices, held };
   }
 
-  /** What an agent over MCP wants to change. It ends by itself after an hour. */
+  /** What an agent over MCP wants to change, which ends by itself after an hour, and what a stop has left unclear. That is news also to who has seen the question. */
   private agentChanges(now: Date): Fresh[] {
-    return new AgentAsks(this.db, () => now.getTime()).waiting().map(({ id, at, agent, tool }) =>
-      ({ id: `agent-ask:${id}`, kind: "agent_change", at: new Date(at).toISOString(), ...(agent && { agent }), tool }));
+    const asks = new AgentAsks(this.db, () => now.getTime());
+    return [...asks.waiting(), ...asks.unclear()].map(({ id, at, agent, tool, state }) =>
+      ({ id: `agent-ask:${id}${state === "unclear" ? ":unclear" : ""}`, kind: "agent_change", at: new Date(at).toISOString(), ...(agent && { agent }), tool, ...(state === "unclear" && { unclear: true }) }));
   }
 
   /** Of every memory, because one that the user has switched away from can still have pages that wait. */

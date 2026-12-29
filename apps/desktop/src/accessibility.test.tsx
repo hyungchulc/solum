@@ -64,7 +64,7 @@ beforeEach(() => {
       tasks: [{ number: 1, id: 't1', text: 'Find a florist', createdAt: '2026-12-01T00:00:00Z', state: 'waiting', claims: 0, notes: [], noteCount: 0, late: [] }] }],
   })
   vi.spyOn(api, 'mcpServers').mockResolvedValue({ servers: [], grants: { chat: 'c', meeting: 'm' } })
-  vi.spyOn(api, 'agentAsks').mockResolvedValue({ asks: [{ id: 'a', digest: 'd', at: '2026-12-29T10:00:00Z', until: '2026-12-29T11:00:00Z', way: 'mcp_stdio', agent: 'codex', change: { kind: 'record', record: { type: 'note', title: 'Ferns', body: 'Water them' } } }] })
+  vi.spyOn(api, 'agentAsks').mockResolvedValue({ asks: [{ id: 'a', digest: 'd', at: '2026-12-29T10:00:00Z', until: '2026-12-29T11:00:00Z', way: 'mcp_stdio', agent: 'codex', change: { kind: 'record', record: { type: 'note', title: 'Ferns', body: 'Water them' } } }], unclear: [{ id: 'u', at: '2026-12-29T10:00:00Z', way: 'mcp_http', job: { id: 'brief', type: 'brief', name: 'Daily Workspace Brief' } }] })
   vi.spyOn(api, 'permissions').mockResolvedValue({ recordedSince: '2026-12-01T00:00:00Z', permissions: [
     { id: 'mcp:m', revision: 'r-mcp:m', kind: 'mcp-server', name: 'Mail', level: 'on', server: 'm', place: 'npx mail', toolsOff: 1, tracked: true },
     { id: 'mcp:m:send', revision: 'r-mcp:m:send', kind: 'mcp-tool', name: 'Mail: send', tool: 'send', server: 'm', digest: 'd', level: 'free', readOnly: false, tracked: true },
