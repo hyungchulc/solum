@@ -18,14 +18,19 @@ const fixture = [
 const options={limit:4,maxContextChars:4000,mode:"hybrid" as const};
 it("prepares comparable, gold-blind requests from actual retrieved excerpts, evidence-only sessions and no context",async()=>{
   const plan=await prepareAnswerDiagnostic(fixture,options);
-  const {requests,instructions}=plan.bundle;
+  const {requests}=plan.bundle;
   expect(requests).toHaveLength(12);
   expect(new Set(requests.map(x=>x.id)).size).toBe(12);
-  expect(requests.every(r=>r.questionDate===date)).toBe(true);
-  expect(instructions).toContain("abstain");
+  expect(requests.every(r=>r.modelInput.questionDate===date)).toBe(true);
+  expect(requests.every(r=>r.modelInput.instructions.includes("abstain"))).toBe(true);
+  for (const r of requests) {
+    expect(Object.keys(r).sort()).toEqual(["id","modelInput"]);
+    expect(Object.keys(r.modelInput).sort()).toEqual(["context","instructions","question","questionDate"]);
+    expect(JSON.stringify(r.modelInput)).not.toContain(r.id);
+  }
   expect(JSON.stringify(plan)).not.toMatch(/private-direct-id|private-multi-id|private-temporal-id|private-false_abs|answer_label_|has_answer|GOLD_ONLY_DO_NOT_SEND|"condition"|"evidence"|"category"/);
-  expect(requests.filter(r=>r.context.length===0).length).toBeGreaterThanOrEqual(4);
-  for(const r of requests) expect(JSON.stringify(r.context).length).toBeLessThanOrEqual(options.maxContextChars);
+  expect(requests.filter(r=>r.modelInput.context.length===0).length).toBeGreaterThanOrEqual(4);
+  for(const r of requests) expect(JSON.stringify(r.modelInput.context).length).toBeLessThanOrEqual(options.maxContextChars);
   const next=await prepareAnswerDiagnostic(fixture,options);
   expect(next.bundle).toEqual(plan.bundle);
 });
@@ -33,11 +38,11 @@ it("prepares comparable, gold-blind requests from actual retrieved excerpts, evi
 it("keeps strict answer accuracy, abstention, evidence actually supplied and cited coverage separate",async()=>{
   const plan=await prepareAnswerDiagnostic(fixture,options);
   const results=plan.bundle.requests.map(r=>{
-    const text=r.context.map(x=>x.text).join(" "), citations=r.context.map(x=>x.source);
-    if (r.question.includes("dragon")) return {id:r.id,answer:"",abstained:true,citations:[]};
-    if (r.question.includes("color") && text.includes("violet")) return {id:r.id,answer:"  PURPLE ",abstained:false,citations};
-    if (r.question.includes("bicycle") && text.includes("workshop") && text.includes("library")) return {id:r.id,answer:"workshop and library",abstained:false,citations};
-    if (r.question.includes("current greenhouse") && text.includes("23 degrees")) return {id:r.id,answer:"23",abstained:false,citations};
+    const text=r.modelInput.context.map(x=>x.text).join(" "), citations=r.modelInput.context.map(x=>x.source);
+    if (r.modelInput.question.includes("dragon")) return {id:r.id,answer:"",abstained:true,citations:[]};
+    if (r.modelInput.question.includes("color") && text.includes("violet")) return {id:r.id,answer:"  PURPLE ",abstained:false,citations};
+    if (r.modelInput.question.includes("bicycle") && text.includes("workshop") && text.includes("library")) return {id:r.id,answer:"workshop and library",abstained:false,citations};
+    if (r.modelInput.question.includes("current greenhouse") && text.includes("23 degrees")) return {id:r.id,answer:"23",abstained:false,citations};
     return {id:r.id,answer:"",abstained:true,citations:[]};
   });
   const report=plan.grade({model:"synthetic deterministic fixture",responses:results});
@@ -56,7 +61,7 @@ it("keeps strict answer accuracy, abstention, evidence actually supplied and cit
 it("records context budget omissions without pretending partial excerpts prove all facts",async()=>{
   const large=row("private-large","single-session-user","Where is the ceramic kiln?","violet workshop",["The ceramic kiln is in the violet workshop. "+ "filler ".repeat(500)],[0]);
   const p=await prepareAnswerDiagnostic([large],{...options,limit:1,maxContextChars:128});
-  const report=p.grade({model:"synthetic",responses:p.bundle.requests.map(r=>({id:r.id,answer:"violet workshop",abstained:false,citations:r.context.map(x=>x.source)}))});
+  const report=p.grade({model:"synthetic",responses:p.bundle.requests.map(r=>({id:r.id,answer:"violet workshop",abstained:false,citations:r.modelInput.context.map(x=>x.source)}))});
   expect(report.conditions.oracle.truncatedContextQuestions).toBe(1);
   expect(report.conditions.oracle.allFullEvidenceSessionsInContext).toBe(0);
   expect(report.conditions.none.answerableCorrect).toBe(1); // correctness is not groundedness

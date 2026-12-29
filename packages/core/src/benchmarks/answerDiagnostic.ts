@@ -8,8 +8,10 @@ const VERSION = 1;
 export interface DiagnosticOptions { limit: number; maxContextChars: number; mode: BenchmarkMode }
 interface Context { source: string; date: string; text: string }
 interface Candidate { index: number; text: string; fullSession: boolean }
-interface Request { id: string; question: string; questionDate: string; context: Context[] }
-interface Bundle { schemaVersion: number; instructions: string; options: DiagnosticOptions; requests: Request[] }
+/** Model input is deliberately separate from local runner metadata. */
+interface ModelInput { instructions: string; question: string; questionDate: string; context: Context[] }
+interface Request { id: string; modelInput: ModelInput }
+interface Bundle { schemaVersion: number; options: DiagnosticOptions; requests: Request[] }
 interface Key { request: Request; entry: BenchmarkCase; condition: Condition; accepted: string[]; reached: Set<string>; full: Set<string>; truncated: boolean; sources: Map<string, string> }
 
 const normalize = (value: string) => value.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase();
@@ -126,13 +128,13 @@ export async function prepareAnswerDiagnostic(raw: unknown, options: DiagnosticO
     const oracle:Candidate[]=entry.abstention?[]:entry.sessions.flatMap((session,index)=>entry.evidence.includes(session.id)?[{index,text:renderBenchmarkSession(session,index),fullSession:true}]:[]);
     for (const condition of CONDITIONS) {
       const fitted=fitContext(entry,condition==="retrieved"?retrieved:condition==="oracle"?oracle:[],maxContextChars);
-      const body={question:entry.question,questionDate,context:fitted.context};
-      // Include the private condition and ordinal in the digest, but expose neither condition nor upstream ID.
-      const id=hash([VERSION,INSTRUCTIONS,config,i,condition,body]);
+      const modelInput:ModelInput={instructions:INSTRUCTIONS,question:entry.question,questionDate,context:fitted.context};
+      // A deterministic integrity label, not a secret or a cryptographic blind. Keep it in the local runner.
+      const id=hash([VERSION,config,i,condition,modelInput]);
       if(keys.has(id)) throw new Error("Duplicate diagnostic request ID.");
-      keys.set(id,{request:{id,...body},entry,condition,accepted,...fitted});
+      keys.set(id,{request:{id,modelInput},entry,condition,accepted,...fitted});
     }
   }
-  const bundle:Bundle={schemaVersion:VERSION,instructions:INSTRUCTIONS,options:config,requests:[...keys.values()].map(k=>k.request).sort((a,b)=>a.id.localeCompare(b.id))};
+  const bundle:Bundle={schemaVersion:VERSION,options:config,requests:[...keys.values()].map(k=>k.request).sort((a,b)=>a.id.localeCompare(b.id))};
   return {bundle,grade:(responses:unknown)=>gradeResponses(responses,keys)};
 }
