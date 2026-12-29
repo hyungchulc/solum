@@ -29,7 +29,13 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); showWorkspace(undefined) })
 const status = (sync: SyncStatus) => () => [200, { sync }] as [number, unknown]
 const button = (name: string | RegExp) => screen.getByRole<HTMLButtonElement>('button', { name })
 const type = (label: string | RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
-const show = async (sync: SyncStatus) => { answers['GET sync'] = status(sync); render(<WorkspaceApi value={apiOf('key')}><SyncPanel changed={changed}/></WorkspaceApi>); await screen.findByText(/Solum encrypts everything there/) }
+const show = async (sync: SyncStatus) => {
+  answers['GET sync'] = status(sync)
+  render(<WorkspaceApi value={apiOf('key')}><SyncPanel changed={changed}/></WorkspaceApi>)
+  await screen.findByText(/Solum encrypts everything there/)
+  // The folder and the name come into their fields a moment after that. Until then “Go on” is off, and a slow computer clicks it too early.
+  if (!sync.on) await waitFor(() => expect(screen.getByLabelText<HTMLInputElement>('What the other devices call this one').value).toBe(sync.name || sync.suggestedName))
+}
 
 it('says what does not come along, and asks for a passphrase twice before it begins a folder', async () => {
   await show(off)
