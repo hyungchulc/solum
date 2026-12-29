@@ -111,6 +111,8 @@ export class McpServers {
     const session = await this.start(url ? { url, headers: secrets } : { command: command!, env: secrets }, signal);
     session.close();
     const id = randomUUID(), file = names.length ? randomUUID() : null;
+    // Also what a stop in the middle of this has left behind.
+    this.credentials.removeUnused(this.db.sqlite.prepare("SELECT secret_file FROM mcp_servers").all().map((row) => row.secret_file as string));
     if (file) this.credentials.add(file, JSON.stringify(secrets));
     try {
       this.db.sqlite.prepare("INSERT INTO mcp_servers (id, name, url, command, secrets, secret_file, enabled, tools, checked_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)")
