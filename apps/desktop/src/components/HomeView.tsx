@@ -82,6 +82,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   const fileInput=useRef<HTMLInputElement>(null)
   const chat=useRef<HTMLDivElement>(null)
   const composer=useRef<HTMLTextAreaElement>(null)
+  const preparing=busy&&(!active||active.phase==='interrupted')
   const locked=busy||!!(active&&active.phase!=='interrupted')||!!queue.length||!!uploads.pending||!canonical.ready||canonical.conflict
   const submitInFlight=useRef(false),cancelInFlight=useRef(false)
   useEffect(()=>{
@@ -97,19 +98,19 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   async function send(text:string) {
     const message=text.trim()
     if(!message||locked||submitInFlight.current)return
+    const selectionAtClick=model!==requestedModel?model:canonical.draft.modelId
+    const attachmentIdsAtClick=canonical.draft.attachmentIds
     submitInFlight.current=true;setBusy(true);setError('')
     try {
       // Flush this draft through its exact revision before the sole canonical
       // Ask route claims it. Never construct a conversation or send on a read.
-      canonical.editDraft({value:text,onDevice,...(model!==requestedModel&&{modelId:model})})
-      let accepted=await canonical.flush()
-      if(!accepted||accepted.value.trim()!==message)return
-      // A server-accepted private draft may have become private in another
-      // window. Persist the local-only model before claiming the exact turn.
-      if(accepted.onDevice&&!isLocal(accepted.modelId??defaultModel)){
-        canonical.editDraft({modelId:'auto'});accepted=await canonical.flush()
-        if(!accepted||accepted.value.trim()!==message||accepted.modelId!=='auto')return
-      }
+      canonical.editDraft({value:text,onDevice,modelId:selectionAtClick})
+      const accepted=await canonical.flush()
+      if(!accepted)return
+      if(accepted.value.trim()!==message||accepted.modelId!==selectionAtClick||JSON.stringify(accepted.attachmentIds)!==JSON.stringify(attachmentIdsAtClick)){setError(t('The shared draft changed. Review it before sending.'));return}
+      // Do not silently choose a different model or data flow from the one
+      // visible when Send was pressed. A newer privacy gate means retry.
+      if(accepted.onDevice!==onDevice){setError(t('Home chat privacy settings changed. Nothing more was sent. Check Settings and try again.'));return}
       const result=await api.askHome({message,modelId:accepted.modelId,attachmentIds:accepted.attachmentIds,onDevice:accepted.onDevice,expectedRevision:accepted.revision,
         ...(web&&!accepted.onDevice?{web:model}:{}),...(tools&&!accepted.onDevice?{tools:model,toolsGrant:mine.grant}:{})})
       if(!result.waiting&&!result.queued&&(result.evaluatedDashboard||result.generatedDashboard)){
@@ -216,7 +217,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
       <div className={'compose-area '+(empty?'welcome':'')}>
         {empty&&<><AssistantAvatar icon={identity.assistantIcon} size={40}/><h2>{t('What’s on your mind?')}</h2><p>{t('Make room for your next idea.')}</p></>}
         {canonical.conflict&&<div className="refresh-notice" role="status"><span>{t('The draft changed in another window. Choose which version to keep.')}</span><button type="button" className="btn" disabled={canonical.saving} onClick={()=>void canonical.retryLocal()}>{t('Keep this draft')}</button><button type="button" className="btn" disabled={canonical.saving} onClick={()=>void canonical.useRemote()}>{t('Use shared draft')}</button></div>}
-        <form className="composer" {...(busy?{}:uploads.dropProps())} onSubmit={e=>{e.preventDefault();void send(draft)}}>
+        <form className="composer" {...(preparing?{}:uploads.dropProps())} onSubmit={e=>{e.preventDefault();void send(draft)}}>
           <div className="drop-overlay" aria-hidden="true"><Paperclip/>{t('Drop files or folders to attach')}</div>
           {(!!files.length||uploads.pending)&&<div className="flex flex-wrap gap-2 mb-3">
             {files.map(f=>{
@@ -227,7 +228,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
             })}
             {uploads.pending&&<span className="muted">{t('Uploading…')}</span>}
           </div>}
-          <textarea ref={composer} data-home-composer rows={3} disabled={busy} placeholder={identity.assistantName?t('Ask {assistant} anything…',{assistant:identity.assistantName}):t('Ask Solum anything…')} aria-label={identity.assistantName?t('Message {assistant}',{assistant:identity.assistantName}):t('Message Solum')} value={draft}
+          <textarea ref={composer} data-home-composer rows={3} disabled={preparing} placeholder={identity.assistantName?t('Ask {assistant} anything…',{assistant:identity.assistantName}):t('Ask Solum anything…')} aria-label={identity.assistantName?t('Message {assistant}',{assistant:identity.assistantName}):t('Message Solum')} value={draft}
             onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{
               if(pressed(e,'send')&&!e.nativeEvent.isComposing) {e.preventDefault();void send(draft)}
             }}/>
@@ -235,8 +236,8 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
             <input hidden multiple type="file" ref={fileInput} onChange={e=>{
               void uploads.add(Array.from(e.target.files??[]));e.target.value=''
             }}/>
-            <button type="button" className="btn !px-2" disabled={busy||!!uploads.pending} title={t('Attach files or drop a folder')} aria-label={t('Attach files')} onClick={()=>fileInput.current?.click()}><Paperclip/></button>
-            <ModelPicker models={onDevice?data.models.filter(item=>isLocal(item.id)):data.models} label={t('Chat model')} picked={model!==requestedModel?model:sharedPick} defaultModel={onDevice&&!isLocal(defaultModel)?'auto':defaultModel} disabled={!canonical.ready} onChange={id=>canonical.editDraft({modelId:id||undefined})}/>
+            <button type="button" className="btn !px-2" disabled={preparing||!!uploads.pending} title={t('Attach files or drop a folder')} aria-label={t('Attach files')} onClick={()=>fileInput.current?.click()}><Paperclip/></button>
+            <ModelPicker models={onDevice?data.models.filter(item=>isLocal(item.id)):data.models} label={t('Chat model')} picked={model!==requestedModel?model:sharedPick} defaultModel={onDevice&&!isLocal(defaultModel)?'auto':defaultModel} disabled={!canonical.ready||preparing} onChange={id=>canonical.editDraft({modelId:id||undefined})}/>
             <button className="send" disabled={locked||!draft.trim()} aria-label={t('Send message')}><ArrowUp/></button>
           </div>
         </form>
