@@ -389,6 +389,8 @@ export interface RepriseImportState {
 export type ThemePreference = "light" | "dark" | "system";
 export type AccentPreference = "blue" | "purple" | "pink" | "orange" | "green" | "graphite";
 export type DensityMode = "compact" | "comfortable" | "spacious";
+/** How large text is drawn in the app. */
+export type TextSize = "default" | "large" | "larger";
 export type LanguagePreference = "system" | Language;
 export type ModelRoutingMode = "auto" | "manual";
 export type OpenAiAuthMode = "codex-cli" | "chatgpt-oauth";
@@ -419,6 +421,10 @@ export interface SolumSettings {
   appearance: {
     theme: ThemePreference; accent: AccentPreference; density: DensityMode;
     sidebarDefaultOpen: boolean; inspectorDefaultOpen: boolean; reducedMotion: boolean;
+    /** Stronger secondary and tertiary text, separators and focus ring. */
+    highContrast: boolean;
+    /** Scales all text of the app: Default, Large (115%) or Larger (130%). */
+    textSize: TextSize;
     /** Live captions. The size is in pixels, the backdrop in percent, and the place in percent of the room that is left around them. */
     captionSize: number; captionColor: "white" | "yellow" | "black"; captionBackdrop: number; captionLines: number; captionX: number; captionY: number;
     /** What is spoken. Empty for the language of the app. */

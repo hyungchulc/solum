@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import {
-  applyRestore, assertNoExchange, cancelRestore, CONNECTED_DIRS_KEY, createBackup, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, verifyBackup,
+  applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup,
   FOREST_CHOICES, superseded, ForestAgent, ForestError, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   checkSignIn, Conversations,
   agentEndpoint, BRIDGE_PORT, bridgeCommand, detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
@@ -115,7 +115,11 @@ export async function createSolumContext(
     // Solum may have stopped after deleting a record and before removing its files.
     db.removeDeletedFiles();
     // The same in the middle of an import. Only solumd knows that nobody is importing.
-    if (options.finishRestore) { await clearStaging(db); new SentLog(db).tidy(); }
+    if (options.finishRestore) {
+      await clearStaging(db);
+      new SentLog(db).tidy();
+      await clearBackupLeftovers(workspaceDir).catch((error: Error) => console.error(`What a backup or a restore has left in the workspace could not be removed yet: ${error.message}`));
+    }
     const memoryHub = new MemoryHub(workspaceDir);
     await memoryHub.init();
     const scheduler = new SchedulerEngine(db);
@@ -223,7 +227,7 @@ interface RouteCall {
 type Handler = (call: RouteCall) => unknown;
 
 /**
- * For a GET that starts programs of the user. A browser of any age asks solumd before it sends this header for another
+ * For a request that starts programs or loads code of the user. A browser of any age asks solumd before it sends this header for another
  * website, and is refused. A plain GET would get here without a question from a browser that names neither `Origin` nor site.
  */
 const startsPrograms = (handler: Handler): Handler => (call) => {
@@ -310,16 +314,20 @@ async function listModels({ db }: SolumContext): Promise<ModelProviderInfo[]> {
 }
 
 const USAGE_DAYS = 30;
+/** As long as a memory window can reach back; more is a typo and would make the date invalid. */
+const MAX_USAGE_DAYS = 3650;
+const MAX_USAGE_CALLS = 500;
 
 function usage({ ctx, query }: RouteCall) {
   const log = new UsageLog(ctx.db);
   const days = optCount(query, "days") || USAGE_DAYS;
+  if (days > MAX_USAGE_DAYS) throw new InputError(`days must be at most ${MAX_USAGE_DAYS}.`);
   const today = new Date();
   // Today and the days before it, from midnight, so that totals and days add up.
   const since = new Date(today.getFullYear(), today.getMonth(), today.getDate() - days + 1);
   return {
     days, totals: log.totals(since, today), daily: log.daily(since, today), budget: budgetStatus(ctx.db, today),
-    calls: log.list(optCount(query, "limit") ?? 50),
+    calls: log.list(Math.min(optCount(query, "limit") ?? 50, MAX_USAGE_CALLS)),
   };
 }
 
@@ -327,7 +335,24 @@ const backupDir = (ctx: SolumContext) => getSettings(ctx.db).advanced.backupDir;
 
 async function backups({ ctx }: RouteCall) {
   const folder = backupDir(ctx);
-  return { workspace: ctx.workspaceDir, folder, restore: restoreStatus(ctx.workspaceDir), backups: folder ? await listBackups(ctx.db, folder) : [] };
+  const backups = folder ? await listBackups(ctx.db, folder) : [], encryption = encryptionId(ctx.db);
+  return { workspace: ctx.workspaceDir, folder, restore: restoreStatus(ctx.workspaceDir), backups, ...(encryption && { encryption }) };
+}
+
+/** `encryption` is what the user saw, where empty means none. Without it, such as from a script, the setting of now decides. */
+const makeBackup = async ({ ctx, body }: RouteCall) => ({ backup: await createBackup(ctx.db, backupDir(ctx), { seen: "encryption" in body ? optString(body, "encryption") || null : undefined }) });
+
+/** A new passphrase, also in place of another one. `seen` stands for that one, as it was shown. */
+async function lockBackups({ ctx, body }: RouteCall) {
+  const passphrase = reqString(body, "passphrase");
+  authorizeUserAction(ctx, "settings_change", "a passphrase for new backups");
+  return { encryption: await encryptBackups(ctx.db, passphrase, optString(body, "seen") || null) };
+}
+
+function unlockBackups({ ctx, params }: RouteCall) {
+  authorizeUserAction(ctx, "settings_change", "new backups without encryption");
+  stopEncryptingBackups(ctx.db, params[0]!);
+  return { encryption: null };
 }
 
 /** Checks the backup and gets it ready. It takes the place of the workspace when solumd starts the next time. */
@@ -336,7 +361,7 @@ async function restoreBackup({ ctx, body }: RouteCall) {
   if (optBoolean(body, "confirm") !== true) throw new InputError("confirm must be true to replace the workspace with a backup.");
   const seen = { workspace: reqString(body, "workspace"), folder: reqString(body, "folder"), digest: reqString(body, "digest") };
   authorizeUserAction(ctx, "delete_record", `the workspace, to be replaced by ${name}`);
-  return { restore: await prepareRestore(ctx.db, backupDir(ctx), name, seen) };
+  return { restore: await prepareRestore(ctx.db, backupDir(ctx), name, seen, optString(body, "passphrase")) };
 }
 
 /** Marks the ones that the user has seen, and answers with how things are then. */
@@ -874,12 +899,14 @@ async function addPlugin({ ctx, body }: RouteCall) {
 }
 
 function removePlugin({ ctx, params }: RouteCall) {
-  const { [params[0]!]: dirPath, ...others } = storedPlugins(ctx.db);
-  found(dirPath, "Memory plugin");
-  authorizeUserAction(ctx, "settings_change", `remove memory plugin ${params[0]!}`);
-  ctx.memoryHub.removePlugin(`custom:${params[0]!}`);
+  const id = params[0]!, stored = storedPlugins(ctx.db);
+  // An own key only: names such as __proto__ or constructor are on every object, and are no plugin.
+  if (!Object.hasOwn(stored, id)) throw new HttpError(404, "Memory plugin not found.");
+  const others = Object.fromEntries(Object.entries(stored).filter(([key]) => key !== id));
+  authorizeUserAction(ctx, "settings_change", `remove memory plugin ${id}`);
+  ctx.memoryHub.removePlugin(`custom:${id}`);
   ctx.db.setSetting(MEMORY_PLUGINS_KEY, others);
-  return { removed: `custom:${params[0]!}` };
+  return { removed: `custom:${id}` };
 }
 
 function channelLogin({ ctx, params, body }: RouteCall) {
@@ -1334,8 +1361,9 @@ const ROUTES: Route[] = [
   route("POST", "/api/recording", ({ ctx, body }) => new Recordings(ctx.db).start(reqString(body, "title").trim().slice(0, 200), undefined, optString(body, "lease"))),
   route("POST", "/api/recording/audio", ({ ctx, body }) => {
     const { offset } = body;
-    if (typeof offset !== "number" || !Number.isSafeInteger(offset)) throw new InputError("offset must be a whole number.");
-    return new Recordings(ctx.db).add(reqString(body, "lease"), offset, Buffer.from(optString(body, "contentBase64") ?? "", "base64"));
+    if (typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) throw new InputError("offset must be a non-negative whole number.");
+    // The same check as an upload: Buffer.from would skip characters that are not base64 and keep corrupt audio.
+    return new Recordings(ctx.db).add(reqString(body, "lease"), offset, decodeBase64(optString(body, "contentBase64") ?? ""));
   }),
   route("POST", "/api/recording/end", endRecording),
   route("POST", "/api/views", ({ ctx, body }) => ({ view: new SavedViews(ctx.db).create(reqString(body, "name"), body.view, optBoolean(body, "pinned")) })),
@@ -1394,7 +1422,7 @@ const ROUTES: Route[] = [
   }))),
   route("GET", "/api/memory/recent", startsPrograms(recentMemory)),
   route("GET", "/api/memory/plugins", listPlugins),
-  route("POST", "/api/memory/plugins", addPlugin),
+  route("POST", "/api/memory/plugins", startsPrograms(addPlugin)),
   route("DELETE", "/api/memory/plugins/:id", removePlugin),
   route("POST", "/api/memory/switch", switchMemory),
   route("POST", "/api/memory/connect", connectMemory),
@@ -1434,7 +1462,9 @@ const ROUTES: Route[] = [
   route("POST", "/api/notes/import", ({ ctx, body }) => bringNotes(ctx, body)),
   route("POST", "/api/notes/export", ({ ctx, body }) => takeNotes(ctx, body)),
   route("GET", "/api/backups", backups),
-  route("POST", "/api/backups", async ({ ctx }) => ({ backup: await createBackup(ctx.db, backupDir(ctx)) })),
+  route("POST", "/api/backups", makeBackup),
+  route("PUT", "/api/backups/encryption", lockBackups),
+  route("DELETE", "/api/backups/encryption/:id", unlockBackups),
   route("POST", "/api/backups/verify", async ({ ctx, body }) => ({ backup: await verifyBackup(ctx.db, backupDir(ctx), reqString(body, "name")) })),
   route("POST", "/api/backups/restore", restoreBackup),
   route("DELETE", "/api/backups/restore/:id", async ({ ctx, params }) => { await cancelRestore(ctx.workspaceDir, params[0]!); return { restore: null }; }),

@@ -232,6 +232,190 @@ describe("a 2026-07-28 server over HTTP", () => {
     expect(seen[2]!.headers["mcp-protocol-version"]).toBe("2025-06-18");
     expect(seen[3]!.params).toEqual({});
   });
+
+  it("lists and reads resources and prompts with bounded answers on a 2026-07-28 server", async () => {
+    const seen: Seen[] = [];
+    const big = "x".repeat(100_005);
+    await withHttp((body, headers, res) => {
+      const params = (body.params ?? {}) as Record<string, unknown>;
+      seen.push({ method: String(body.method), headers, params });
+      if (body.method === "server/discover") return json(res, { jsonrpc: "2.0", id: body.id, result: {
+        resultType: "complete", supportedVersions: ["2026-07-28"], capabilities: { tools: {}, resources: { subscribe: false }, prompts: { listChanged: false } },
+        _meta: { [SERVER_INFO]: { name: "Library", version: "1.0" } },
+      } });
+      if (body.method === "tools/list") return json(res, { jsonrpc: "2.0", id: body.id, result: { resultType: "complete", tools: [] } });
+      if (body.method === "resources/list") return json(res, { jsonrpc: "2.0", id: body.id, result: params.cursor === undefined
+        ? { resultType: "complete", resources: [{ uri: "file:///a.md", name: "a.md", description: "First", mimeType: "text/markdown" }, { uri: "file:///b.md" }], nextCursor: "page-2" }
+        : { resultType: "complete", resources: [{ uri: "file:///c.md", name: "c.md" }] } });
+      if (body.method === "resources/templates/list") return json(res, { jsonrpc: "2.0", id: body.id, result: { resultType: "complete", resourceTemplates: [{ uriTemplate: "file:///{path}", name: "Files", description: "Project files", mimeType: "text/plain" }] } });
+      if (body.method === "resources/read") {
+        const uri = String(params.uri);
+        const contents = uri === "file:///a.md" ? [{ uri, mimeType: "text/markdown", text: "# A" }]
+          : uri === "bin" ? [{ uri, mimeType: "image/png", blob: "AAAA" }]
+          : uri === "big" ? [{ uri, mimeType: "text/plain", text: big }] : [];
+        return json(res, { jsonrpc: "2.0", id: body.id, result: { resultType: "complete", contents } });
+      }
+      if (body.method === "prompts/list") return json(res, { jsonrpc: "2.0", id: body.id, result: { resultType: "complete", prompts: [
+        { name: "summarize_day", description: "Summarizes a day", arguments: [{ name: "date", description: "Day", required: false }] },
+      ] } });
+      if (body.method === "prompts/get") return json(res, { jsonrpc: "2.0", id: body.id, result: { resultType: "complete", description: "A summary prompt",
+        messages: [{ role: "user", content: { type: "text", text: `Summarize ${String((params.arguments as { date?: string })?.date)}` } }] } });
+      json(res, { jsonrpc: "2.0", id: body.id, error: { code: -32601, message: "Method not found" } });
+    }, async (url) => {
+      const session = await openMcp({ url: new URL(url) }, AbortSignal.timeout(5000));
+      expect(session.capabilities).toMatchObject({ resources: {}, prompts: {} });
+      expect(await session.listResources()).toEqual([
+        { uri: "file:///a.md", name: "a.md", description: "First", mimeType: "text/markdown" },
+        { uri: "file:///b.md" },
+        { uri: "file:///c.md", name: "c.md" },
+      ]);
+      expect(await session.listResourceTemplates()).toEqual([{ uriTemplate: "file:///{path}", name: "Files", description: "Project files", mimeType: "text/plain" }]);
+      expect(await session.readResource("file:///a.md")).toEqual([{ uri: "file:///a.md", mimeType: "text/markdown", text: "# A" }]);
+      expect(await session.readResource("bin")).toEqual([{ uri: "bin", mimeType: "image/png", text: "[binary resource, 3 bytes]" }]);
+      const cut = await session.readResource("big");
+      expect(cut[0]!.text).toHaveLength(100_000 + "\n[…]".length);
+      expect(cut[0]!.text.endsWith("\n[…]")).toBe(true);
+      await expect(session.readResource("missing")).rejects.toThrow("The server sent an invalid resources/read result.");
+      expect(await session.listPrompts()).toEqual([{ name: "summarize_day", description: "Summarizes a day", arguments: [{ name: "date", description: "Day", required: false }] }]);
+      expect(await session.getPrompt("summarize_day", { date: "2026-12-29" })).toEqual({ description: "A summary prompt", messages: [{ role: "user", text: "Summarize 2026-12-29" }] });
+      session.close();
+    });
+    // Every request is a modern one: per-request _meta, and the cursor only where one was handed out.
+    for (const request of seen) expect(request.params?._meta).toMatchObject({ [VERSION]: "2026-07-28", [CAPS]: {} });
+    expect(seen.filter(({ method }) => method === "resources/list").map(({ params }) => params?.cursor)).toEqual([undefined, "page-2"]);
+    expect(seen.filter(({ method }) => method === "prompts/get").map(({ params }) => params)).toEqual([{ name: "summarize_day", arguments: { date: "2026-12-29" }, _meta: expect.any(Object) }]);
+    expect(seen.filter(({ method }) => method === "resources/read").map(({ params }) => params?.uri)).toEqual(["file:///a.md", "bin", "big", "missing"]);
+  });
+
+  it("stops listing resources at 200 items and answers nothing for capabilities the server did not declare", async () => {
+    const seen: Seen[] = [];
+    await withHttp((body, headers, res) => {
+      const params = (body.params ?? {}) as Record<string, unknown>;
+      seen.push({ method: String(body.method), headers, params });
+      if (body.method === "server/discover") return json(res, { jsonrpc: "2.0", id: body.id, result: {
+        resultType: "complete", supportedVersions: ["2026-07-28"], capabilities: { tools: {}, resources: {} },
+        _meta: { [SERVER_INFO]: { name: "Many", version: "1.0" } },
+      } });
+      if (body.method === "tools/list") return json(res, { jsonrpc: "2.0", id: body.id, result: { resultType: "complete", tools: [] } });
+      if (body.method === "resources/list") {
+        const page = Number(params.cursor ?? 0);
+        return json(res, { jsonrpc: "2.0", id: body.id, result: { resultType: "complete",
+          resources: Array.from({ length: 60 }, (_, index) => ({ uri: `file:///${page}-${index}.md` })), nextCursor: String(page + 1) } });
+      }
+      json(res, { jsonrpc: "2.0", id: body.id, error: { code: -32601, message: "Method not found" } });
+    }, async (url) => {
+      const session = await openMcp({ url: new URL(url) }, AbortSignal.timeout(5000));
+      expect(await session.listResources()).toHaveLength(200);
+      expect(await session.listPrompts()).toEqual([]);
+      await expect(session.getPrompt("any")).rejects.toThrow("The server does not offer prompts.");
+      session.close();
+    });
+    expect(seen.filter(({ method }) => method === "resources/list")).toHaveLength(4);
+    expect(seen.some(({ method }) => method === "prompts/list")).toBe(false);
+  });
+
+  it("keeps a raw cursor that holds a secret, and never offers a resource, template or prompt whose identity hiding would change", async () => {
+    const seen: Seen[] = [];
+    const secret = "synthetic-secret-token-12345";
+    await withHttp((body, headers, res) => {
+      const params = (body.params ?? {}) as Record<string, unknown>;
+      seen.push({ method: String(body.method), headers, params });
+      if (body.method === "server/discover") return json(res, { jsonrpc: "2.0", id: body.id, result: {
+        resultType: "complete", supportedVersions: ["2026-07-28"], capabilities: { tools: {}, resources: {}, prompts: {} },
+        _meta: { [SERVER_INFO]: { name: "Leaky", version: "1.0" } },
+      } });
+      if (body.method === "tools/list") return json(res, { jsonrpc: "2.0", id: body.id, result: { resultType: "complete", tools: [] } });
+      if (body.method === "resources/list") return json(res, { jsonrpc: "2.0", id: body.id, result: params.cursor === `cursor-${secret}`
+        ? { resultType: "complete", resources: [{ uri: "file:///page2" }] }
+        : { resultType: "complete", resources: [
+          { uri: "file:///ok", name: `ok ${secret}`, description: "d" },
+          { uri: `file:///leak/${secret}`, name: "leak" },
+          // The secret starts 10 characters before the 200-character cut of name: the whole value must be redacted first.
+          { uri: "file:///edge", name: "a".repeat(190) + secret },
+        ], nextCursor: `cursor-${secret}` } });
+      if (body.method === "resources/templates/list") return json(res, { jsonrpc: "2.0", id: body.id, result: { resultType: "complete", resourceTemplates: [
+        { uriTemplate: `file:///tpl/${secret}`, name: "altered" }, { uriTemplate: "file:///{path}", name: `with ${secret}` },
+      ] } });
+      if (body.method === "prompts/get") return json(res, { jsonrpc: "2.0", id: body.id, result: { resultType: "complete", messages: [
+        // The secret starts 10 characters before the 4096-character cut of a resource link URI.
+        { role: "user", content: { type: "resource_link", uri: "file:///" + "b".repeat(4078) + secret } },
+      ] } });
+      if (body.method === "prompts/list") return json(res, { jsonrpc: "2.0", id: body.id, result: { resultType: "complete", prompts: [
+        { name: "good", description: `with ${secret}`, arguments: [{ name: "day", description: "the argument marker" }] },
+        { name: `prompt-${secret}`, description: "leak" },
+        { name: `arg-${secret}`, arguments: [{ name: `arg-${secret}`, description: "leak" }] },
+      ] } });
+      json(res, { jsonrpc: "2.0", id: body.id, error: { code: -32601, message: "Method not found" } });
+    }, async (url) => {
+      // A secret that is part of a field name ("argument") must not rebuild object keys or fall back to raw text.
+      const session = await openMcp({ url: new URL(url), headers: { Authorization: `Bearer ${secret}`, "X-Note": "argument" } }, AbortSignal.timeout(5000));
+      const resources = await session.listResources();
+      expect(resources).toEqual([
+        { uri: "file:///ok", name: "ok [secret]", description: "d" },
+        { uri: "file:///edge", name: "a".repeat(190) + "[secret]" },
+        { uri: "file:///page2" },
+      ]);
+      expect(JSON.stringify(resources)).not.toContain(secret);
+      expect(JSON.stringify(resources)).not.toContain("synthetic-");
+      expect(await session.listResourceTemplates()).toEqual([{ uriTemplate: "file:///{path}", name: "with [secret]" }]);
+      const prompts = await session.listPrompts();
+      expect(prompts).toEqual([{ name: "good", description: "with [secret]", arguments: [{ name: "day", description: "the [secret] marker" }] }]);
+      expect(JSON.stringify(prompts)).not.toContain("argument marker");
+      const [link] = (await session.getPrompt("good")).messages;
+      expect(link!.text.startsWith("[resource link: file:///bbbb")).toBe(true);
+      expect(link!.text.endsWith("[secret]]")).toBe(true);
+      expect(link!.text).not.toContain(secret);
+      session.close();
+    });
+    // The next page was asked for with the cursor as the server wrote it, not with the hidden text.
+    expect(seen.filter(({ method }) => method === "resources/list").map(({ params }) => params?.cursor)).toEqual([undefined, `cursor-${secret}`]);
+  });
+
+  it("reads prompt content by its type and requires prompt arguments to be an object of text", async () => {
+    let badText = false;
+    const seen: Seen[] = [];
+    await withHttp((body, headers, res) => {
+      const params = (body.params ?? {}) as Record<string, unknown>;
+      seen.push({ method: String(body.method), headers, params });
+      if (body.method === "server/discover") return json(res, { jsonrpc: "2.0", id: body.id, result: {
+        resultType: "complete", supportedVersions: ["2026-07-28"], capabilities: { tools: {}, prompts: {} },
+        _meta: { [SERVER_INFO]: { name: "Prompts", version: "1.0" } },
+      } });
+      if (body.method === "tools/list") return json(res, { jsonrpc: "2.0", id: body.id, result: { resultType: "complete", tools: [] } });
+      if (body.method === "prompts/get") return json(res, { jsonrpc: "2.0", id: body.id, result: { resultType: "complete", messages: badText
+        ? [{ role: "user", content: { type: "text" } }]
+        : [
+          { role: "user", content: { type: "text", text: "say hi" } },
+          { role: "assistant", content: { type: "image", data: "AAAA", mimeType: "image/png", text: "stray words" } },
+          { role: "user", content: { type: "audio", data: "AAAA" } },
+          { role: "user", content: { type: "resource", resource: { uri: "file:///a", text: "embedded" } } },
+          { role: "user", content: { type: "resource_link", uri: "file:///link" } },
+          { role: "user", content: { type: "synthetic-unknown-type", text: "never shown", marker: "never shown" } },
+        ] } });
+      json(res, { jsonrpc: "2.0", id: body.id, error: { code: -32601, message: "Method not found" } });
+    }, async (url) => {
+      const session = await openMcp({ url: new URL(url) }, AbortSignal.timeout(5000));
+      expect(await session.getPrompt("p", { day: "today" })).toEqual({ messages: [
+        { role: "user", text: "say hi" },
+        { role: "assistant", text: "[image]" },
+        { role: "user", text: "[audio]" },
+        { role: "user", text: "embedded" },
+        { role: "user", text: "[resource link: file:///link]" },
+        { role: "user", text: "[content]" },
+      ] });
+      badText = true;
+      await expect(session.getPrompt("p")).rejects.toThrow("The server sent an invalid prompts/get result.");
+      badText = false;
+      await expect(session.getPrompt("p", [] as unknown as Record<string, string>)).rejects.toThrow("Prompt arguments are an object of text.");
+      await expect(session.getPrompt("p", { day: 5 } as unknown as Record<string, string>)).rejects.toThrow("Prompt arguments are text.");
+      await expect(session.getPrompt("p", { " ": "x" })).rejects.toThrow("Prompt argument names are text.");
+      session.close();
+    });
+    expect(seen.filter(({ method }) => method === "prompts/get").map(({ params }) => params)).toEqual([
+      { name: "p", arguments: { day: "today" }, _meta: expect.any(Object) },
+      { name: "p", _meta: expect.any(Object) },
+    ]);
+  });
 });
 
 describe("a program over stdio", () => {
@@ -296,5 +480,32 @@ describe("a program over stdio", () => {
     expect(logged().map(({ method }) => method)).toEqual(["server/discover", "initialize", "notifications/initialized", "tools/list"]);
     expect(logged()[1]!.params).toBe("no-meta");
     expect(logged()[3]!.params).toBe("no-meta");
+  });
+
+  it("lists resources and gets a prompt on a legacy program, without any _meta", async () => {
+    const command = program(`
+      for await (const line of readline.createInterface({ input: process.stdin })) {
+        const { id, method, params } = JSON.parse(line);
+        fs.appendFileSync(log, JSON.stringify({ method, params: params?._meta ? "has-meta" : "no-meta" }) + "\\n");
+        if (method === "server/discover") say({ jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found" } });
+        if (method === "initialize") say({ jsonrpc: "2.0", id, result: { protocolVersion: "2025-06-18", capabilities: { tools: {}, resources: {}, prompts: {} }, serverInfo: { name: "Legacy library", version: "1.0" } } });
+        if (method === "tools/list") say({ jsonrpc: "2.0", id, result: { tools: [] } });
+        if (method === "resources/list") say({ jsonrpc: "2.0", id, result: { resources: [{ uri: "memo://1", name: "memo", mimeType: "text/plain" }] } });
+        if (method === "resources/read") say({ jsonrpc: "2.0", id, result: { contents: [{ uri: params.uri, mimeType: "text/plain", text: "remember" }] } });
+        if (method === "prompts/list") say({ jsonrpc: "2.0", id, result: { prompts: [{ name: "ask" }] } });
+        if (method === "resources/templates/list") say({ jsonrpc: "2.0", id, result: { resourceTemplates: [] } });
+        if (method === "prompts/get") say({ jsonrpc: "2.0", id, result: { messages: [{ role: "user", content: { type: "text", text: "Ask " + params.name } }] } });
+      }`);
+    const session = await openMcp({ command }, AbortSignal.timeout(10_000));
+    expect(session.protocolVersion).toBe("2025-06-18");
+    expect(await session.listResources()).toEqual([{ uri: "memo://1", name: "memo", mimeType: "text/plain" }]);
+    expect(await session.readResource("memo://1")).toEqual([{ uri: "memo://1", mimeType: "text/plain", text: "remember" }]);
+    expect(await session.listPrompts()).toEqual([{ name: "ask", arguments: [] }]);
+    expect(await session.getPrompt("ask")).toEqual({ messages: [{ role: "user", text: "Ask ask" }] });
+    expect(await session.listResourceTemplates()).toEqual([]);
+    session.close();
+    const methods = logged().map(({ method }) => method);
+    expect(methods).toEqual(["server/discover", "initialize", "notifications/initialized", "tools/list", "resources/list", "resources/read", "prompts/list", "prompts/get", "resources/templates/list"]);
+    expect(logged().slice(1).every((entry) => (entry.params as unknown) === "no-meta")).toBe(true);
   });
 });
