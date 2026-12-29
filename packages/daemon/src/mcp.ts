@@ -324,6 +324,8 @@ async function callTool(params: Input, ctx: SolumContext, transport: McpTranspor
     return { content: [{ type: "text", text: JSON.stringify(output, null, 2) }], structuredContent: output, isError: false };
   } catch (error) {
     if (error instanceof RpcError) throw error;
+    // A tool that waited, or failed after waiting, must not answer once the user has switched agents off.
+    assertSwitchedOn(ctx, transport);
     if (error instanceof InputError) throw new RpcError(INVALID_PARAMS, error.message);
     const missing = (error as NodeJS.ErrnoException).code === "ENOENT";
     const message = missing ? "Memory page not found." : error instanceof Error ? error.message : String(error);
