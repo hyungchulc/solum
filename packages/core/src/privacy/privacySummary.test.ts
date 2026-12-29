@@ -407,7 +407,7 @@ describe("privacy at a glance", () => {
     expect(summary.items.find((item) => item.id === "local.records")!.params).toEqual({ count: 0 });
     expect(summary.items.find((item) => item.id === "local.chats")!.params).toEqual({ count: 0, messages: 0 });
     expect(summary.appVersion).toBe("0.0.0");
-    expect(summary.items.some((item) => item.id.startsWith("can-leave.provider.") && !["can-leave.provider.claude", "can-leave.provider.codex"].includes(item.id))).toBe(false);
+    expect(summary.items.some((item) => item.id.startsWith("can-leave.provider.") && !["can-leave.provider.claude", "can-leave.provider.codex", "can-leave.provider.grok", "can-leave.provider.agy"].includes(item.id))).toBe(false);
     for (const locale of LANGUAGES) {
       const markdown = privacySummaryMarkdown(summary, locale);
       const whole = [markdown, ...summary.items.map((item) => privacySummaryLine(item, locale))].join("\n");
@@ -435,7 +435,7 @@ describe("privacy at a glance", () => {
     expect(md).toContain("- **Local** — One DB database: 12 MB");
     expect(md).toContain("(setting: privacy.sentRetentionDays)");
     expect(md).toContain("The list of what was sent: entries older than 30 days are removed");
-    expect(md).toContain("Solum has no telemetry and sends no usage reports.");
+    expect(md).toContain("Solum sends no telemetry and no usage reports.");
     // The Korean and Japanese files say the same thing in those languages.
     expect(privacySummaryMarkdown(summary, "ko")).toContain("# 한눈에 보는 프라이버시");
     expect(privacySummaryMarkdown(summary, "ja")).toContain("# プライバシー概要");

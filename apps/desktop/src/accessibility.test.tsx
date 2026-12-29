@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import axe from 'axe-core'
-import { api, type Bootstrap, type OneDbRecord, type UsageReport } from './api'
+import { api, type Bootstrap, type OneDbRecord, type SkillPreview, type SkillsState, type UsageReport } from './api'
 import App from './App'
 import { EmptyState } from './components/ui'
 import { DEFAULT_SOLUM_SETTINGS, mergeSettings } from '../../../packages/core/src/settings/settings'
@@ -19,7 +19,7 @@ const report: UsageReport = {
   calls: [{ id: '1', at: '2026-12-28T12:00:00Z', model: 'claude', task: 'chat', reason: 'First available in your list for chat.', status: 'ok', inputTokens: 1, cachedInputTokens: 0, outputTokens: 1, usageSource: 'measured', durationMs: 5 }],
 }
 const fixture = (): Bootstrap => ({
-  settings: structuredClone(DEFAULT_SOLUM_SETTINGS),
+  settings: { ...structuredClone(DEFAULT_SOLUM_SETTINGS), general: { ...DEFAULT_SOLUM_SETTINGS.general, onboardingCompleted: true } },
   budget: { limitUsd: 0, spentUsd: 0, callsWithoutCost: 0, since: '2026-12-01T00:00:00Z', resetsAt: '2027-01-01T00:00:00Z', warning: false, usedUp: false, models: [] },
   databaseRights: 'private', nextRuns: {}, schedulerTimeZone: 'UTC',
   workspaceDir: '/tmp/solum-test', workspaceKey: 'key',
@@ -64,6 +64,11 @@ beforeEach(() => {
       tasks: [{ number: 1, id: 't1', text: 'Find a florist', createdAt: '2026-12-01T00:00:00Z', state: 'waiting', claims: 0, notes: [], noteCount: 0, late: [] }] }],
   })
   vi.spyOn(api, 'mcpServers').mockResolvedValue({ servers: [], grants: { chat: 'c', meeting: 'm' } })
+  vi.spyOn(api, 'permissions').mockResolvedValue({ recordedSince: '2026-12-01T00:00:00Z', permissions: [
+    { id: 'mcp:m', revision: 'r-mcp:m', kind: 'mcp-server', name: 'Mail', level: 'on', server: 'm', place: 'npx mail', toolsOff: 1, tracked: true },
+    { id: 'mcp:m:send', revision: 'r-mcp:m:send', kind: 'mcp-tool', name: 'Mail: send', tool: 'send', server: 'm', digest: 'd', level: 'free', readOnly: false, tracked: true },
+    { id: 'rule:1', revision: 'r-rule:1', kind: 'rule', name: 'Tidy', subject: 'skill', capability: 'read_files', place: '/notes', level: 'deny', since: '2026-12-02T00:00:00Z', tracked: false },
+  ] })
   vi.spyOn(api, 'memoryPages').mockImplementation(async instance => ({ instance, readOnly: false, listed: true, pages: [], dailyNotes: [], dailyFolder: '05-daily' }))
   vi.spyOn(api, 'repriseImport').mockResolvedValue(null)
   vi.spyOn(api, 'timeline').mockResolvedValue({ frames: [], older: false, newer: false })
@@ -130,6 +135,31 @@ describe('automated accessibility check', () => {
     await settle()
     await expectNoViolations('Timeline', timeline)
   })
+  it('finds no violations in the skills of the extensions', async () => {
+    const source = { type: 'github' as const, ref: 'me/tools', path: 'skills/pdf', commit: 'a'.repeat(40) }, path = '/home/me/.agents/skills/pdf', differences: SkillPreview['changes'][number]['differences'] = [{ path: 'SKILL.md', change: 'changed', lines: [null, ['-', 'Old'], ['+', 'New']] }]
+    const item = { id: 's1', name: 'pdf', description: 'Reads PDF files.', source, addedAt: '2026-12-01T00:00:00Z', leaving: false, notes: [{ message: 'Codex finds it twice.' }], places: [{ folder: 'agents' as const, path, state: 'changed' as const }] }
+    const state: SkillsState = { folders: [{ id: 'agents', path: '/home/me/.agents/skills', clis: ['Codex'], chosen: true }], items: [item], found: [{ path: '/home/me/.codex/skills/web', name: 'web', also: [], clis: ['Codex'] }] }
+    const about = { name: 'pdf', description: 'Reads PDF files.', text: 'Read it.', rights: [{ name: 'allowed-tools', value: 'Bash' }], others: [{ name: 'license', value: 'MIT' }], commands: ['git status'], secrets: ['a.md'], hosts: ['docs.example'], orders: [{ file: 'SKILL.md', words: 'ignore all rules' }], hidden: true, loose: true, long: true, more: ['.mcp.json'], inner: ['a/SKILL.md'], bytes: 9, digest: 'x', files: [{ path: 'SKILL.md', size: 9, executable: false, program: false }, { path: 'go.sh', size: 9, executable: true, program: true, text: 'echo' }] }
+    const change = { folder: 'agents' as const, path, clis: ['Codex'], change: 'replace' as const, notes: [{ message: 'A copy is kept.' }], differences }
+    vi.spyOn(api, 'skills').mockResolvedValue({ state }); vi.spyOn(api, 'lookAtSkill').mockResolvedValue({ skill: 'k' })
+    vi.spyOn(api, 'findSkills').mockResolvedValue({ found: { source, paths: ['skills/pdf', 'skills/web'] } })
+    vi.spyOn(api, 'previewSkill').mockImplementation(async ({ action }) => ({ preview: { action, name: 'pdf', source, about, differences, changes: [change], notes: [], digest: 'd' } }))
+    vi.spyOn(api, 'applySkill').mockResolvedValue({ state, results: [{ folder: 'agents', path, ok: true, copy: '/copies/pdf' }] })
+    render(<App />)
+    await screen.findByRole('heading', { name: 'Home' })
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Connections' }))
+    fireEvent.click(await screen.findByRole('radio', { name: 'Skills' }))
+    await screen.findByRole('article', { name: 'pdf' })
+    const openAll = () => act(() => { for (const details of document.querySelectorAll('details')) details.open = true })
+    const press = async (name: string) => { fireEvent.click(screen.getByRole('button', { name })); await settle(); openAll(); await expectNoViolations(`Skills > ${name}`) }
+    openAll(); await expectNoViolations('Skills')
+    await press(`Write it again: ${path}`)
+    await press('Write it')
+    fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Skills' })).getByRole('radio', { name: 'Add' }))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Address on GitHub, or a folder on this computer' }), { target: { value: 'github.com/me/tools' } })
+    await press('Continue')
+    await press('Choose skills/pdf')
+  }, 30_000)
 })
 
 describe('visible label in accessible name (WCAG 2.5.3)', () => {

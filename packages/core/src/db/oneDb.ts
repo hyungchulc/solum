@@ -13,6 +13,7 @@ import type {
   RecordStatus,
   RecordType,
 } from "../types.js";
+import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
 import { LINKS_SCHEMA } from "./recordLinks.js";
 import { RECORDINGS_SCHEMA } from "../meetings/recordings.js";
 import { NEWEST_CAPTURES, TIMELINE_SCHEMA } from "../timeline/captureWindow.js";
@@ -276,8 +277,8 @@ CREATE INDEX IF NOT EXISTS idx_imported_notes_source ON imported_notes(source);
 
 
 function nextBackupTableName(sqlite: DatabaseSync, base: string): string {
-  const exists = (name: string) =>
-    Boolean(sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
+  // SQLite tables and views share a name space. Do not overwrite an existing backup or view.
+  const exists = (name: string) => Boolean(sqlite.prepare("SELECT 1 FROM sqlite_master WHERE name = ?").get(name));
   if (!exists(base)) return base;
   for (let i = 1; ; i++) {
     const candidate = `${base}_${i}`;
@@ -285,30 +286,105 @@ function nextBackupTableName(sqlite: DatabaseSync, base: string): string {
   }
 }
 
+type LegacySetting = { value: string; updatedAt: string; time: number | null };
+/** Only a complete zoned ISO timestamp with a real calendar date and time establishes precedence. Date.parse alone
+ * accepts local time and normalizes impossible dates, which can accidentally let an undated restrictive choice lose. */
+function reliableLegacyTime(value: unknown): number | null {
+  if (typeof value !== "string") return null;
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|[+-](\d{2}):(\d{2}))$/.exec(value);
+  if (!match) return null;
+  const year = Number(match[1]), month = Number(match[2]), day = Number(match[3]);
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  if (month < 1 || month > 12 || day < 1 || day > [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1]!) return null;
+  if (Number(match[4]) > 23 || Number(match[5]) > 59 || Number(match[6]) > 59) return null;
+  if (match[7] !== "Z" && (Number(match[8]) > 23 || Number(match[9]) > 59)) return null;
+  // RFC 3339 -00:00 signals unknown local offset, so is not evidence to supersede a restrictive value.
+  if (match[7] === "-00:00") return null;
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? time : null;
+}
+
+const restrictiveLegacyValue: Record<string, unknown> = {
+  "connections.repriseCaptureEnabled": false, "reprise.enabled": false,
+  "connections.mcpServerEnabled": false, "connections.mcpHttpEnabled": false,
+  "connections.tailscaleBridgeEnabled": false, "scheduler.enabled": false,
+  "memory.autoIndexCaptures": false, "general.launchAtLogin": false,
+  "privacy.keepSentText": false, "privacy.skipSecureFields": true,
+  "privacy.scrubCaptures": true, "privacy.flagSuspiciousDirectives": true,
+  "privacy.gateStrictness": "strict", "models.routingMode": "manual",
+  "models.defaultProvider": "solum-local", "models.autoFallbackOnRateLimit": false,
+  "models.whenOffline": "tell",
+};
+
+const legacyExclusionDefaults: Record<string, readonly string[]> = {
+  "privacy.excludeApps": DEFAULT_EXCLUSION_RULES.excludeApps,
+  "privacy.excludeNotificationApps": DEFAULT_EXCLUSION_RULES.excludeNotifications.apps,
+  "privacy.excludeNotificationKeywords": DEFAULT_EXCLUSION_RULES.excludeNotifications.keywords,
+};
+const isLegacyExclusion = (key: string) => key === "security.exclusionRules" || Object.hasOwn(legacyExclusionDefaults, key);
+function legacyJson(raw: string): unknown { try { return JSON.parse(raw); } catch { return undefined; } }
+const legacyField = (value: unknown, key: string): unknown => value && typeof value === "object" ? (value as Record<string, unknown>)[key] : undefined;
+
+/** A valid newer list (including an empty one) wins. Ties union lists. A damaged/missing list cannot erase an older
+ * readable exclusion: retain readable strings, older readable lists, and the protective defaults for that field. */
+function selectLegacyExclusions(choices: LegacySetting[], all: LegacySetting[], read: (raw: unknown) => unknown, defaults: readonly string[]): string[] {
+  const lists = choices.map(({ value }) => read(legacyJson(value)));
+  const valid = (list: unknown): list is string[] => Array.isArray(list) && list.every((item) => typeof item === "string");
+  const strings = (list: unknown): string[] => Array.isArray(list) ? list.filter((item): item is string => typeof item === "string") : [];
+  const values = lists.every(valid) ? lists.flatMap(strings) : [...defaults, ...all.flatMap(({ value }) => strings(read(legacyJson(value))))];
+  return [...new Set(values.map((value) => value.trim()).filter(Boolean))].sort();
+}
+
+/** Pick by a reliable timestamp, never row order. Conflicting unknown/equal times do not grant new permissions. */
+function selectLegacySetting(key: string, candidates: LegacySetting[], now: string): LegacySetting | undefined {
+  if (candidates.length === 0) return undefined;
+  const allDated = candidates.every(({ time }) => time !== null);
+  const latest = allDated ? candidates.reduce((max, { time }) => Math.max(max, time!), -Infinity) : null;
+  const choices = latest === null ? candidates : candidates.filter(({ time }) => time === latest);
+  // Legacy aggregate aliases carry all three lists. Merge them before the generic ambiguity branch so distinct
+  // protective choices do not disappear merely because the aggregate JSON differs.
+  if (isLegacyExclusion(key)) {
+    const list = (read: (raw: unknown) => unknown, defaults: readonly string[]) => selectLegacyExclusions(choices, candidates, read, defaults);
+    const value = key === "security.exclusionRules" ? {
+      excludeApps: list((raw) => legacyField(raw, "excludeApps"), DEFAULT_EXCLUSION_RULES.excludeApps),
+      excludeNotifications: {
+        apps: list((raw) => legacyField(legacyField(raw, "excludeNotifications"), "apps"), DEFAULT_EXCLUSION_RULES.excludeNotifications.apps),
+        keywords: list((raw) => legacyField(legacyField(raw, "excludeNotifications"), "keywords"), DEFAULT_EXCLUSION_RULES.excludeNotifications.keywords),
+      },
+    } : list((raw) => raw, legacyExclusionDefaults[key]!);
+    return { value: JSON.stringify(value), updatedAt: latest !== null ? new Date(latest).toISOString() : now, time: latest };
+  }
+  if (choices.every(({ value }) => value === choices[0]!.value)) {
+    return { ...choices[0]!, updatedAt: latest !== null ? new Date(latest).toISOString() : now };
+  }
+  // The original rows remain in the backup. Explicit restrictive values avoid a permissive default on ambiguity.
+  if (Object.hasOwn(restrictiveLegacyValue, key)) return { value: JSON.stringify(restrictiveLegacyValue[key]), updatedAt: now, time: null };
+  // Unknown contradictory choices remain only in their original backup table, rather than selecting arbitrarily.
+  return undefined;
+}
+
 /**
- * Forward-migrates legacy `settings` table layouts (such as the earlier
- * `(section, value_json, updated_at)` schema) to `(key, value, updated_at)`
- * while preserving the original table as a backup so no data is lost.
+ * Forward-migrates legacy `settings` table layouts to the current key/value/timestamp table. Original rows remain
+ * in a non-colliding backup table. The schema, not just the presence of two columns, decides if migration is needed.
  */
 export function migrateLegacySettingsTable(sqlite: DatabaseSync): void {
-  const tableExists = () =>
-    Boolean(sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'settings'").get());
+  const tableExists = () => Boolean(sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'settings'").get());
   if (!tableExists()) return;
-
-  const columnNames = (table: string) =>
-    new Set((sqlite.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((col) => col.name));
-
-  const initialCols = columnNames("settings");
-  if (initialCols.has("key") && initialCols.has("value")) return;
+  type Column = { name: string; type: string; pk: number; notnull: number; dflt_value: string | null };
+  const columns = (table: string) => sqlite.prepare(`PRAGMA table_info(${table})`).all() as Column[];
+  const modern = (cols: Column[]) => {
+    const key = cols.find(({ name }) => name === "key"), value = cols.find(({ name }) => name === "value"), at = cols.find(({ name }) => name === "updated_at");
+    return !!key && key.type.toUpperCase() === "TEXT" && key.pk === 1 && cols.filter(({ pk }) => pk > 0).length === 1
+      && !!value && value.type.toUpperCase() === "TEXT" && value.notnull === 1
+      && !!at && at.type.toUpperCase() === "TEXT" && at.notnull === 1
+      && !cols.some(({ name, notnull, dflt_value }) => !["key", "value", "updated_at"].includes(name) && notnull === 1 && dflt_value === null);
+  };
+  if (modern(columns("settings"))) return;
 
   sqlite.exec("BEGIN IMMEDIATE");
   try {
-    const cols = columnNames("settings");
-    if (cols.has("key") && cols.has("value")) {
-      sqlite.exec("COMMIT");
-      return;
-    }
-
+    const info = columns("settings"), cols = new Set(info.map(({ name }) => name));
+    if (modern(info)) { sqlite.exec("COMMIT"); return; }
     const backupTable = nextBackupTableName(sqlite, "settings_legacy_backup");
     sqlite.exec(`ALTER TABLE settings RENAME TO "${backupTable}"`);
     sqlite.exec(`CREATE TABLE settings (
@@ -316,69 +392,67 @@ export function migrateLegacySettingsTable(sqlite: DatabaseSync): void {
   value TEXT NOT NULL,
   updated_at TEXT NOT NULL
 )`);
-
-    const insert = sqlite.prepare(
-      "INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES (?, ?, ?)",
-    );
+    const insert = sqlite.prepare("INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES (?, ?, ?)");
     const now = new Date().toISOString();
-
-    if (cols.has("section") && cols.has("value_json")) {
-      const selectSql = cols.has("updated_at")
-        ? `SELECT section, value_json, updated_at FROM "${backupTable}"`
-        : `SELECT section, value_json, '' AS updated_at FROM "${backupTable}"`;
-      const rows = sqlite.prepare(selectSql).all() as {
-        section: unknown;
-        value_json: unknown;
-        updated_at: unknown;
-      }[];
+    const collect = (into: Map<string, LegacySetting[]>, key: string, raw: string, at: unknown) => {
+      const time = reliableLegacyTime(at);
+      const item = { value: raw, updatedAt: typeof at === "string" && at ? at : now, time };
+      const list = into.get(key) ?? []; list.push(item); into.set(key, list);
+    };
+    const flush = (rows: Map<string, LegacySetting[]>) => {
+      for (const [key, candidates] of rows) {
+        const picked = selectLegacySetting(key, candidates, now);
+        if (picked) insert.run(key, picked.value, picked.updatedAt);
+      }
+    };
+    const canonical = new Map<string, LegacySetting[]>();
+    const jsonValue = (value: unknown) => typeof value === "string" ? value : JSON.stringify(value ?? null);
+    const collectKeyValues = (table: string, names: Set<string>, into: Map<string, LegacySetting[]>) => {
+      const at = names.has("updated_at") ? "updated_at" : "'' AS updated_at";
+      const rows = sqlite.prepare(`SELECT key, value, ${at} FROM "${table}"`).all();
       for (const row of rows) {
-        const section = typeof row.section === "string" ? row.section.trim() : String(row.section ?? "").trim();
+        if (typeof row.key !== "string" || !row.key) continue;
+        const raw = jsonValue(row.value);
+        // Invalid JSON must not become an active internal preference that later getSetting() cannot read.
+        try { JSON.parse(raw); } catch {
+          // Exclusion migration needs even damaged candidates to distinguish an unknown list from an explicit empty one.
+          if (!isLegacyExclusion(row.key)) { collect(into, `legacy.${row.key}`, raw, row.updated_at); continue; }
+        }
+        collect(into, row.key, raw, row.updated_at);
+      }
+    };
+    if (cols.has("key") && cols.has("value")) collectKeyValues(backupTable, cols, canonical);
+    else if (cols.has("section") && cols.has("value_json")) {
+      const at = cols.has("updated_at") ? "updated_at" : "'' AS updated_at";
+      for (const row of sqlite.prepare(`SELECT section, value_json, ${at} FROM "${backupTable}"`).all()) {
+        const section = typeof row.section === "string" ? row.section.trim() : "";
         if (!section) continue;
-        const updatedAt = typeof row.updated_at === "string" && row.updated_at ? row.updated_at : now;
-        const raw = typeof row.value_json === "string" ? row.value_json : JSON.stringify(row.value_json ?? null);
+        const raw = jsonValue(row.value_json);
         try {
           const parsed: unknown = JSON.parse(raw);
           if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-            for (const [field, value] of Object.entries(parsed as Record<string, unknown>)) {
-              if (!field || value === undefined) continue;
-              insert.run(`${section}.${field}`, JSON.stringify(value), updatedAt);
-            }
+            for (const [field, value] of Object.entries(parsed)) if (field) collect(canonical, `${section}.${field}`, JSON.stringify(value), row.updated_at);
             continue;
           }
-        } catch {
-          // Preserve unparseable legacy payload under a legacy key instead of failing startup.
-        }
-        insert.run(`legacy.${section}`, raw, updatedAt);
+        } catch { /* Preserve raw in backup and the legacy namespace; never activate it. */ }
+        collect(canonical, `legacy.${section}`, raw, row.updated_at);
       }
     }
-
-    // Earlier settings branches stored internal keys in `internal_preferences`.
-    const hasInternalPrefs = Boolean(
-      sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'internal_preferences'").get(),
-    );
-    if (hasInternalPrefs) {
-      const prefCols = columnNames("internal_preferences");
+    flush(canonical);
+    // Section/key-value settings are authoritative over internal preferences with the same canonical key. Even when
+    // canonical candidates conflict and are left out, an internal preference must not fill that ambiguous key.
+    if (sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'internal_preferences'").get()) {
+      const prefCols = new Set(columns("internal_preferences").map(({ name }) => name));
       if (prefCols.has("key") && prefCols.has("value")) {
-        const prefSql = prefCols.has("updated_at")
-          ? "SELECT key, value, updated_at FROM internal_preferences"
-          : "SELECT key, value, '' AS updated_at FROM internal_preferences";
-        const prefs = sqlite.prepare(prefSql).all() as { key: unknown; value: unknown; updated_at: unknown }[];
-        for (const pref of prefs) {
-          if (typeof pref.key !== "string" || !pref.key) continue;
-          const updatedAt = typeof pref.updated_at === "string" && pref.updated_at ? pref.updated_at : now;
-          const value = typeof pref.value === "string" ? pref.value : JSON.stringify(pref.value ?? null);
-          insert.run(pref.key, value, updatedAt);
-        }
+        const prefs = new Map<string, LegacySetting[]>();
+        collectKeyValues("internal_preferences", prefCols, prefs);
+        for (const key of canonical.keys()) prefs.delete(key);
+        flush(prefs);
       }
     }
-
     sqlite.exec("COMMIT");
   } catch (error) {
-    try {
-      sqlite.exec("ROLLBACK");
-    } catch {
-      // Ignore rollback error if transaction already ended.
-    }
+    try { sqlite.exec("ROLLBACK"); } catch { /* transaction may already have ended */ }
     throw error;
   }
 }
@@ -514,6 +588,45 @@ function toDashboard(row: Row): LiveDashboardSpec {
     createdAt: row.created_at as string,
     updatedAt: row.updated_at as string,
   };
+}
+
+/** Rows of `records` with what other tables have about them. Also for a copy or a snapshot of the database. */
+export function recordsOf(sqlite: DatabaseSync, rows: Row[]): OneDbRecord[] {
+  if (rows.length === 0) return [];
+  const ids = JSON.stringify(rows.map((row) => row.id));
+  const bookmarks = new Map(sqlite
+    .prepare("SELECT record_id, created_at FROM bookmarks WHERE record_id IN (SELECT value FROM json_each(?))")
+    .all(ids).map((row) => [row.record_id as string, row.created_at as string]));
+  const partOf = new Map<string, string[]>();
+  const links = sqlite.prepare("SELECT part_id, whole_id FROM record_links WHERE part_id IN (SELECT value FROM json_each(?)) ORDER BY created_at, whole_id");
+  for (const row of links.all(ids)) partOf.set(row.part_id as string, [...(partOf.get(row.part_id as string) ?? []), row.whole_id as string]);
+  const byRecord = new Map<string, AttachmentMeta[]>();
+  const attachmentRows = sqlite
+    .prepare("SELECT * FROM attachments WHERE record_id IN (SELECT value FROM json_each(?)) ORDER BY rowid")
+    .all(ids);
+  for (const row of attachmentRows) {
+    const key = row.record_id as string;
+    byRecord.set(key, [...(byRecord.get(key) ?? []), toAttachment(row)]);
+  }
+  return rows.map((row) => ({
+    id: row.id as string,
+    type: row.type as RecordType,
+    title: row.title as string,
+    body: row.body as string,
+    status: row.status as RecordStatus,
+    priority: row.priority as OneDbRecord["priority"],
+    ...(row.due_at !== null && { dueAt: row.due_at as string }),
+    ...(row.start_at !== null && { startAt: row.start_at as string }),
+    ...(row.end_at !== null && { endAt: row.end_at as string }),
+    ...(bookmarks.has(row.id as string) && { bookmarkedAt: bookmarks.get(row.id as string)! }),
+    ...(partOf.has(row.id as string) && { partOf: partOf.get(row.id as string)! }),
+    tags: JSON.parse(row.tags as string) as string[],
+    properties: JSON.parse(row.properties as string) as Record<string, unknown>,
+    provenance: row.provenance as ProvenanceTag,
+    attachments: byRecord.get(row.id as string) ?? [],
+    createdAt: row.created_at as string,
+    updatedAt: row.updated_at as string,
+  }));
 }
 
 export class OneDb {
@@ -1121,41 +1234,7 @@ export class OneDb {
   }
 
   private hydrate(rows: Row[]): OneDbRecord[] {
-    if (rows.length === 0) return [];
-    const ids = JSON.stringify(rows.map((row) => row.id));
-    const bookmarks = new Map(this.sqlite
-      .prepare("SELECT record_id, created_at FROM bookmarks WHERE record_id IN (SELECT value FROM json_each(?))")
-      .all(ids).map((row) => [row.record_id as string, row.created_at as string]));
-    const partOf = new Map<string, string[]>();
-    const links = this.sqlite.prepare("SELECT part_id, whole_id FROM record_links WHERE part_id IN (SELECT value FROM json_each(?)) ORDER BY created_at, whole_id");
-    for (const row of links.all(ids)) partOf.set(row.part_id as string, [...(partOf.get(row.part_id as string) ?? []), row.whole_id as string]);
-    const byRecord = new Map<string, AttachmentMeta[]>();
-    const attachmentRows = this.sqlite
-      .prepare("SELECT * FROM attachments WHERE record_id IN (SELECT value FROM json_each(?)) ORDER BY rowid")
-      .all(ids);
-    for (const row of attachmentRows) {
-      const key = row.record_id as string;
-      byRecord.set(key, [...(byRecord.get(key) ?? []), toAttachment(row)]);
-    }
-    return rows.map((row) => ({
-      id: row.id as string,
-      type: row.type as RecordType,
-      title: row.title as string,
-      body: row.body as string,
-      status: row.status as RecordStatus,
-      priority: row.priority as OneDbRecord["priority"],
-      ...(row.due_at !== null && { dueAt: row.due_at as string }),
-      ...(row.start_at !== null && { startAt: row.start_at as string }),
-      ...(row.end_at !== null && { endAt: row.end_at as string }),
-      ...(bookmarks.has(row.id as string) && { bookmarkedAt: bookmarks.get(row.id as string)! }),
-      ...(partOf.has(row.id as string) && { partOf: partOf.get(row.id as string)! }),
-      tags: JSON.parse(row.tags as string) as string[],
-      properties: JSON.parse(row.properties as string) as Record<string, unknown>,
-      provenance: row.provenance as ProvenanceTag,
-      attachments: byRecord.get(row.id as string) ?? [],
-      createdAt: row.created_at as string,
-      updatedAt: row.updated_at as string,
-    }));
+    return recordsOf(this.sqlite, rows);
   }
 
   private countByStatus(query: ListRecordsFilter): Map<RecordStatus, number> {
