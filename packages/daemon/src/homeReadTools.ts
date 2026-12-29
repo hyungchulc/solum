@@ -2,6 +2,7 @@ import {
   type ChatMemorySnapshot, type ChatRecordReceipt, type Destination, type MemoryHub, type OneDb, type RecordSearchFilters,
   type EarlierMessage, type HomeContinuity, type ToolStep, RecordSearch, recordReceipt, snapshotChatMemory, LOCAL_MODEL, ModelError, runRouted, classifyTask, roleOf,needOf,told,type Effort,type Routing, type LiveDashboardSpec, buildDashboard, ChatMemoryChanged,
 } from "@solum/core";
+import { HOME_TASK_RULES,type HomeTaskOffer,type HomeTaskProposal } from "./homeTaskPlanner.js";
 
 const MAX_CALLS=4, MAX_RECORDS=6, MAX_MEMORY=5, MAX_QUERY=400;
 const TYPES=["task","event","note","project","artifact","capture","dashboard","meeting"] as const;
@@ -41,14 +42,14 @@ Only create_dashboard when the user explicitly asks to create a workspace dashbo
 
 export interface HomeReadResult {
   modelId:string; pinnedName?:string|null;effort?:Effort;routing?:Routing;onDevice?:boolean; records:ChatRecordReceipt[]; memories:ChatMemorySnapshot[];
-  snippets:string[]; steps:ToolStep[]; history:EarlierMessage[]; webRequested:boolean; dashboard?:LiveDashboardSpec; current:()=>boolean; revalidate:()=>Promise<void>;
+  snippets:string[]; steps:ToolStep[]; history:EarlierMessage[]; webRequested:boolean; dashboard?:LiveDashboardSpec; taskProposal?:HomeTaskProposal; current:()=>boolean; revalidate:()=>Promise<void>;
   guard:(to:Destination)=>void;
 }
 /** Same runRouted/send boundary as ToolRun, but distinct, strictly read-only local
  * tools. No MCP connector receives search results and no plugin is invoked. */
-export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:string;history?:EarlierMessage[];modelId:string;effort?:Effort;onDevice?:boolean;web?:boolean;continuity?:HomeContinuity},signal:AbortSignal,
+export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:string;history?:EarlierMessage[];modelId:string;effort?:Effort;onDevice?:boolean;web?:boolean;continuity?:HomeContinuity;taskOffer?:HomeTaskOffer},signal:AbortSignal,
   guard:()=>void,check?:(text:string[],to:Destination)=>void):Promise<HomeReadResult> {
-  let modelId=question.modelId,onDevice=question.onDevice,destination:string|undefined,pinnedName:string|null|undefined,selectedEffort:Effort|undefined,initialRouting:Routing|undefined;
+  let modelId=question.modelId,onDevice=question.onDevice,destination:string|undefined,actualDestination:Destination|undefined,pinnedName:string|null|undefined,selectedEffort:Effort|undefined,initialRouting:Routing|undefined;
   const task=classifyTask(question.message),role=roleOf(question.message,task),need=needOf(question.message,role);
   const captureRoute=({name,effort}:{name:string|null;effort?:Effort})=>{
     if(pinnedName!==undefined&&pinnedName!==name)throw told(ModelError,"Another model would receive the message. Nothing more was sent.",undefined,"stopped");
@@ -62,7 +63,7 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
     assert();
     const next=JSON.stringify([to.model,to.place]);
     if(destination&&destination!==next)throw told(ModelError,"Another model would receive the message. Nothing more was sent.",undefined,"stopped");
-    destination=next;
+    destination=next;actualDestination=structuredClone(to);
     if(to.place.at==="here")onDevice=true;
   };
   const revalidate=async()=>{
@@ -73,6 +74,31 @@ export async function runHomeReadTools(db:OneDb,hub:MemoryHub,question:{message:
     }
   };
   let dashboard:LiveDashboardSpec|undefined,webRequested=false;
+  // A distinct typed LLM decision on the same pinned route, before compaction, previous turns, files,
+  // workspace reads, web or external-tool results can enter the Task planner. No keyword triggers.
+  if(question.taskOffer&&!onDevice&&modelId!==LOCAL_MODEL){
+    assert();
+    const prompt=JSON.stringify({question:question.message,offer:question.taskOffer.offer});
+    const planned=await runRouted(db,{usedFor:"tool_choice",about:[{kind:"message"},{kind:"tool_list",names:["plan_task"]}],modelId,onDevice,task,role,need,effort:question.effort,pinnedName,captureRoute,textLength:HOME_TASK_RULES.length+prompt.length,bare:true,
+      run:async(id,_,send)=>{
+        if(id===LOCAL_MODEL)return {reply:"",modelUsed:id};
+        const {text,usage}=await send({system:HOME_TASK_RULES,prompt,effort:"low"},{signal,check:to=>{bind(to);check?.([question.message],to);}});
+        return {reply:text,modelUsed:id,...(usage&&{usage})};
+      }});
+    modelId=planned.modelUsed;initialRouting??=planned.routing;assert();
+    let raw:unknown;
+    try{raw=JSON.parse(planned.reply.trim());}catch{/* malformed tool output has no effect */}
+    if(raw&&typeof raw==="object"&&Object.hasOwn(raw,"tool")&&(raw as {tool?:unknown}).tool==="plan_task"&&!onDevice&&actualDestination){
+      let proposal:HomeTaskProposal|undefined;
+      try{proposal=question.taskOffer.decision(raw,actualDestination);}catch(error){
+        // Refuse malformed or out-of-scope plans. Never route a second worker or repair a model's unauthorized choice.
+        assert();
+        steps.push({server:"Solum",tool:"plan_task",input:{},outcome:"unused",text:"The proposed Task did not fit its allowed scope. No Task or worker was started."});
+      }
+      assert();
+      if(proposal)return {modelId,pinnedName,effort:selectedEffort,routing:initialRouting,onDevice,records,memories,snippets,steps,history:[],webRequested,taskProposal:proposal,current,revalidate,guard:bind};
+    }
+  }
   let summary=question.continuity?.summary;
   const compact=question.continuity?.compact;
   if(compact&&modelId!==LOCAL_MODEL){

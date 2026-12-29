@@ -59,6 +59,18 @@ describe("durable Task admission (no dispatch)",()=>{
   expect(count()).toBe(0);expect(db.sqlite.prepare("SELECT count(*) AS n FROM task_admissions").get()?.n).toBe(0);
   expect(store.admit(request(),authority()).state).toBe("admitted");
  });
+ it("atomically rolls back a Task and its owning conversation receipt if the current turn or receipt commit fails",()=>{
+  const chats=new Conversations(db),conversationId=db.transaction(()=>chats.touch(undefined,directive,planner.model,false))!;
+  const plan={...request(),conversationId};
+  const ledger=()=>db.sqlite.prepare("SELECT count(*) AS n FROM task_admissions").get()?.n;
+  const append=()=>chats.addInTransaction(conversationId,{message:directive,reply:"Local receipt",modelUsed:planner.model,onDevice:false,context:[],files:[]});
+  expect(()=>store.admitAnd(plan,authority(),()=>false,append)).toThrow("turn changed");
+  expect(count()).toBe(0);expect(ledger()).toBe(0);expect(chats.turns(conversationId)).toHaveLength(0);
+  expect(()=>store.admitAnd(plan,authority(),()=>true,()=>{append();throw new Error("Receipt failed");})).toThrow("Receipt failed");
+  expect(count()).toBe(0);expect(ledger()).toBe(0);expect(chats.turns(conversationId)).toHaveLength(0);
+  store.admitAnd(plan,authority(),()=>true,append);
+  expect(count()).toBe(1);expect(ledger()).toBe(1);expect(chats.turns(conversationId)).toHaveLength(1);
+ });
  it("does not permit untrusted provenance, unknown destinations, or recipient and input expansion",()=>{
   const approved=authority();
   expect(()=>store.admit(request(),{...approved,provenance:"tool_output"} as never)).toThrow("direct user");

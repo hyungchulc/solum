@@ -44,7 +44,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     providerPriority: ["codex", "claude", "grok", "agy", "cursor-agent", "ollama"],
     taskOverrides: perRole(() => ""), roles: perRole((): RoleSettings => ({ effort: "", min: "light", max: "top", order: [] })),
     // Off, Auto does what it did before there was such a choice. Whoever picks Auto in the app gets it switched on in the same step.
-    autoDifficulty: false, tierModels: {}, reserves: {}, quotaTurns: false,
+    autoDifficulty: false, autoTaskProposals: true, tierModels: {}, reserves: {}, quotaTurns: false,
     monthlyBudgetUsd: 0, autoFallbackOnRateLimit: true, tokenLimits: {}, dailyTokenLimits: {}, tokenCapDay: 0, tokenCapMonth: 0,
     limitWarnings: true, limitWarningPct: 80,
     // Nothing goes to another model or out at another time before the user says so.

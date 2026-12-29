@@ -118,3 +118,40 @@ digest or "approved" boolean is not a grant, and no standing "can create
 Tasks" preference authorizes an outside send. These are integration seams:
 there is no production Home registration, persistent opt-in UI, user consent
 dialog, named model choice, local model dispatch or result aggregation yet.
+
+### Managed Home selected-LLM proposal
+
+The authenticated canonical Home/Timeline direct-turn route now offers
+`plan_task` by default for explicit substantial work requests (Models →
+Automatically propose Tasks can switch it off). The selected LLM makes one
+bounded JSON decision before previous turns, rolling synopsis, workspace
+reads, attachments, web or external tool results are present. For ordinary
+questions it says `done` and continues the normal pinned chat. This is a
+separate small decision on the same selected provider/model route, not a new
+conversation or a keyword classifier. Local-only turns and explicit local
+Ollama/Solum Local, attachments, previous MCP tool results, unavailable
+approved recipient inventory and recovery-only startup do not offer it.
+
+The host supplies the active direct turn ID, exact canonical conversation,
+workspace generation, current model policy and available configured worker
+recipient choices (only provider-default Claude/Codex are supported). The
+model cannot provide the user message, grant, worker input references,
+arbitrary recipients, dispatch or fallback. A plan outside that scope is
+discarded. The actual model decision produces a pending local proposal; only
+the trusted canonical conversation host commits the visible Task and its
+structured receipt in one SQLite write transaction, checking the live turn
+claim, current settings generation, direct message and turn count. Cancelled,
+stale, replayed, or failed receipt transactions create neither a Task nor a
+chat receipt. The model receives no history or private attached context in
+the task planning request; workers receive nothing at all until separately
+authorized.
+
+The stored `ToolStep.taskProposal` receipt identifies the Task/run and says
+`admitted / not_started`. The managed UI can inspect the current run via
+`taskRun(runId)` and render its exact worker payloads, destination, budget
+and current status. It must not treat that receipt or the selected LLM's
+decision as approval; `startTaskRun` still requires exact reviewed payload
+digests and explicit soft-budget acceptance, checked again by the dispatcher.
+A subsequent separate explicit start may use those approved workers. No
+worker invocation, automatic fallback, model-supplied approval, or result
+aggregation is made by this Home tool.

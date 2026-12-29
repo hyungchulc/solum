@@ -21,6 +21,7 @@ import {
   type UpdateRecordInput,
 } from "@solum/core";
 import { runHomeReadTools } from "./homeReadTools.js";
+import { homeTaskOffer,type HomeTaskProposal } from "./homeTaskPlanner.js";
 import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
 import type { WorkspaceFilesystem } from "@solum/core";
 import { diagnose } from "./doctor.js";
@@ -978,6 +979,8 @@ export interface Question {
   localSearchSession?: VerifiedComposerSearch;
   /** Only canonical shared assistant turns carry this durable admission claim. */
   canonicalToken?:string;
+  /** Only the authenticated managed canonical direct user turn may offer inert Task creation. */
+  taskAuthorized?:boolean;
   /** Stable app conversation ID, independent of selected provider. */
   conversationId?:string;
 }
@@ -991,10 +994,10 @@ function chosenModel(ctx: SolumContext, modelId: string | undefined, ...allowed:
 
 type HomeAnswer=Awaited<ReturnType<typeof answerChatFromWeb>>&{
   contextSnippets:string[]; recordStats:ChatRequest["recordStats"];
-  recordContext?:ChatRecordContext; memoryContext?:ChatMemoryContext; readSteps?:ToolStep[];
+  recordContext?:ChatRecordContext; memoryContext?:ChatMemoryContext; readSteps?:ToolStep[]; taskProposal?:HomeTaskProposal;
 };
 /** Answers with what the workspace knows. Changes nothing in it. `check` gets every text of the user that goes along, right before that. */
-async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached = [], files = [], modelId, effort, onDevice, web, findings, answered = [], usedFor, because, home }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {
+async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached = [], files = [], modelId, effort, onDevice, web, findings, answered = [], usedFor, because, home, canonicalToken,taskAuthorized }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {
   if (home) requireHomePolicy(ctx.db, home);
   const chosen = chosenModel(ctx, modelId, web);
   const beforeSettings = getSettings(ctx.db);
@@ -1006,10 +1009,16 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
     if(fingerprint(getSettings(ctx.db))!==initialSettings)
       throw told(ModelError,"The memory or model settings changed while the answer was being prepared. Nothing more was sent.",undefined,"stopped");
   };
+  // The explicit accepted direct user turn is the local proposal authority; model output cannot grant it.
+  // No task planning after an external MCP result, attached private source or local-only turn.
+  const taskOffer=home&&taskAuthorized&&ctx.taskLifecycle&&canonicalToken&&conversationId&&chosen!==LOCAL_MODEL&&!chosen.startsWith("ollama/")&&!onDevice&&!home.localOnly&&!findings&&!answered.length&&!files.length&&!attached.length&&!ctx.recoveryOnly
+    ?await homeTaskOffer(ctx.db,{workspace:ctx.workspaceKey,conversationId,turnId:canonicalToken,message,localOnly:!!onDevice},()=>{
+      try{requireCurrent();return homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message)&&!ctx.recoveryOnly;}catch{return false;}
+    },signal):undefined;
   // Home tools are selected by the actual model, not eagerly by keyword.
   // Non-Home channels retain their separate historical behavior.
   const continuity=home&&conversationId?prepareHomeContinuity(ctx.db,conversationId,!!onDevice):undefined;
-  const run=home&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity},signal,requireCurrent,check):undefined;
+  const run=home&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,taskOffer},signal,requireCurrent,check):undefined;
   const history=run?.history??continuity?.recent??priorHistory;
   requireCurrent();
   const hits=home?[]:await ctx.memoryHub.search(message,{limit:5});
@@ -1017,6 +1026,8 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   const recordStats={
     total:ctx.db.countRecords(),tasks:ctx.db.countRecords({type:"task"}),projects:ctx.db.countRecords({type:"project"}),events:ctx.db.countRecords({type:"event"}),
   };
+  // A successful model decision is not the local write yet; finishChat commits the Task and receipt together.
+  if(run?.taskProposal)return {reply:"",modelUsed:run.modelId,routing:run.routing,contextSnippets:[],recordStats,taskProposal:run.taskProposal};
   if(run?.dashboard)return {reply:`Created “${run.dashboard.title}” with live One DB queries.`, modelUsed:run.modelId,generatedDashboard:run.dashboard,contextSnippets:[],recordStats,readSteps:run.steps};
   const actualModel=run?.modelId??chosen;
   if(home&&actualModel===LOCAL_MODEL&&(chosen!==LOCAL_MODEL||!isDashboardRequest(message)))
@@ -1104,7 +1115,7 @@ async function chat(call: RouteCall) {
   }
 }
 
-async function answerChatRequest({ ctx, body, signal, waiting, home, asked, canonicalToken }: RouteCall) {
+async function answerChatRequest({ ctx, body, signal, waiting, home, asked, canonicalToken,taskAuthorized }: RouteCall) {
   requireHomePolicy(ctx.db,home);
   const conversationId = optString(body, "conversationId"), onDevice = home.localOnly || (optBoolean(body, "onDevice") ?? false);
   const tools = onDevice ? undefined : optString(body, "tools");
@@ -1116,7 +1127,7 @@ async function answerChatRequest({ ctx, body, signal, waiting, home, asked, cano
   if(sessionId!==undefined&&!asked)throw new HttpError(403,"A local lookup attached to a chat requires an explicit app request.");
   const localSearchSession=sessionId===undefined?undefined:await resolveComposerSearch(ctx,sessionId,message,signal);
   const question: ChatQuestion = {
-    message, localSearchSession, canonicalToken, modelId, chosen: chosenNow(ctx.db, modelId), effort: optEnum(body, "effort", EFFORTS), onDevice, web: onDevice || !home.web ? undefined : optString(body, "web"), conversationId, files, home,
+    message, localSearchSession, canonicalToken,taskAuthorized, modelId, chosen: chosenNow(ctx.db, modelId), effort: optEnum(body, "effort", EFFORTS), onDevice, web: onDevice || !home.web ? undefined : optString(body, "web"), conversationId, files, home,
     history: conversationId === undefined ? [] : conversations.history(conversationId, onDevice),
     attached: await attachmentSnippets(ctx, files),
   };
@@ -1235,7 +1246,7 @@ async function answerNow(ctx: SolumContext, question: ChatQuestion, tools: strin
   const run = new ToolRun(ctx.db, allowedTools(ctx, body, "chat"), { message, history, modelId, onDevice }, (target, approvalId) => authorizeUserAction(ctx, "agent_service_call", target, approvalId), question.home ? () => requireHomePolicy(ctx.db,question.home!) : undefined);
   const finish: WaitingChat["finish"] = async (run, signal) => {
     const reply = await run.answer((findings) => {
-      const told = { ...question, findings, answered: run.answered() };
+      const told = { ...question, findings, answered: run.answered(),taskAuthorized:question.taskAuthorized&&!run.steps.length };
       return answerQuestion(ctx, told, signal).catch((error: unknown) => answerHere(chatPartsOf(ctx), told, false, error, signal));
     }, signal);
     return finishChat(ctx, question, { contextSnippets: [], ...reply }, run.steps);
@@ -1335,6 +1346,28 @@ function dropCall({ ctx, params }: RouteCall) {
 
 function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversationId, files, canonicalToken }: ChatQuestion, answer: Partial<Awaited<ReturnType<typeof answerQuestion>>> & AssistantReply & { contextSnippets: string[] }, steps: ToolStep[] = [], take?: () => boolean) {
   if(canonicalToken&&!homeConversation(ctx).store.canCommit(canonicalToken))throw new HttpError(409,"The shared turn was cancelled. No answer was stored.");
+  if(answer.taskProposal){
+    if(!ctx.taskLifecycle||!canonicalToken||!conversationId||take||steps.length||onDevice)throw new HttpError(409,"Task proposal is no longer a direct current turn.");
+    const {raw,scope,current}=answer.taskProposal,conversations=new Conversations(ctx.db);
+    const result=ctx.taskLifecycle.commitPlanned(raw,scope,current,run=>{
+      if(run.state!=="admitted"||!run.plan)throw new HttpError(409,"Task proposal is no longer current.");
+      const title=ctx.db.getRecord(run.recordId)?.title;
+      if(!title)throw new HttpError(409,"Task proposal record is unavailable.");
+      const language=getSettings(ctx.db).general.language;
+      const locale=language==="system"?new Intl.DateTimeFormat().resolvedOptions().locale.split("-")[0]:language;
+      const reply=locale==="ko"?"작업 제안을 Tasks에 만들었어. 아직 어떤 작업자도 시작하지 않았어. 실행하려면 정확한 작업 내용과 수신 대상을 검토하고 승인해야 해."
+        :locale==="ja"?"Tasks にタスクの提案を作成しました。ワーカーはまだ開始していません。実行するには、送信内容と送信先を確認して承認してください。"
+        :"Created a Task proposal. No workers have started. Review and approve the exact worker payloads and recipients before running it.";
+      const receipt={runId:run.id,recordId:run.recordId,title,workers:run.plan.workers.length,state:"admitted" as const,start:"not_started" as const};
+      const tools:ToolStep[]=[{server:"Solum",tool:"plan_task",input:{title,workers:receipt.workers},outcome:"answered",text:reply,taskProposal:receipt}];
+      const conversation=conversations.addInTransaction(conversationId,{message,reply,modelId,modelUsed:answer.modelUsed,routing:answer.routing,tools,onDevice:false,context:[],files:[]},undefined,
+        ()=>homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message)&&current(scope));
+      if(!conversation)throw new HttpError(409,"Task receipt turn changed. Nothing was created.");
+      return {reply,modelUsed:answer.modelUsed,routing:answer.routing,tools,contextSnippets:[],conversation,taskProposal:receipt};
+    });
+    bringToForest(ctx);
+    return result;
+  }
   const { reply, modelUsed, usage, routing, rules, web, generatedDashboard, contextSnippets, memoryContext, recordContext, readSteps } = answer, allSteps=[...steps,...(readSteps??[])], tools = allSteps.length ? allSteps : undefined;
   const conversation = new Conversations(ctx.db).add(conversationId, {
     message, reply, modelId, modelUsed, routing, rules, web, tools, onDevice, context: contextSnippets, ...(memoryContext&&{memoryContext}), ...(recordContext&&{recordContext}), files: files.map(({ id, name }) => ({ id, name })),
@@ -2486,7 +2519,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
 
 export function createSolumServer(ctx: SolumContext, server = http.createServer(), managed?: ManagedHttpVerifier): http.Server {
   if (process.env.SOLUM_MANAGED_LAUNCH !== undefined && !managed) throw new Error("Managed daemon HTTP authentication is not initialized.");
-  if(managed)ctx.taskLifecycle??=new TaskLifecycle(ctx.db);
+  if(managed&&!ctx.recoveryOnly)ctx.taskLifecycle??=new TaskLifecycle(ctx.db);
   server.on("request", (req, res) => {
     if (!allowManagedHttp(req, res, managed)) return;
     handle(req, res, ctx, !!managed).catch((error: unknown) => {

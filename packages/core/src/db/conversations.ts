@@ -226,9 +226,14 @@ export class Conversations {
    * Without an id, this starts a conversation. Null when the user deleted it while the model was answering. `take` is for a message
    * that has waited: it takes it out of the queue in the same step, or says that it is not there any more, and then nothing is kept.
    */
-  add(id: string | undefined, { modelId, ...turn }: NewTurn, take?: () => boolean, admit?: () => boolean): Conversation | null {
-    const at = this.now().toISOString();
-    return this.db.transaction(() => {
+  add(id: string | undefined, turn: NewTurn, take?: () => boolean, admit?: () => boolean): Conversation | null {
+    return this.db.transaction(() => this.addInTransaction(id,turn,take,admit));
+  }
+
+  /** Trusted local continuation under an already-owned write transaction, e.g. an inert Task plus chat receipt. */
+  addInTransaction(id: string | undefined, { modelId, ...turn }: NewTurn, take?: () => boolean, admit?: () => boolean): Conversation | null {
+    if(!this.db.sqlite.isTransaction)throw new Error("A conversation receipt requires its owning transaction.");
+    const at=this.now().toISOString();
       if (admit && !admit()) return null;
       if (take && !take()) return null;
       const onDevice = turn.onDevice ? 1 : 0;
@@ -243,7 +248,6 @@ export class Conversations {
         turn.memoryContext ? JSON.stringify(checkedChatMemoryContext(turn.memoryContext) ?? null) : null,
         turn.recordContext ? JSON.stringify(checkedChatRecordContext(turn.recordContext) ?? null) : null);
       return this.get(conversation);
-    });
   }
 
   update(id: string, { title, pinned, forest }: { title?: string; pinned?: boolean; forest?: boolean }): Conversation | null {

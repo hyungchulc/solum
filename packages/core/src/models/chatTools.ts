@@ -52,6 +52,8 @@ export interface ToolStep {
   outcome: "answered" | "failed" | "declined" | "unused";
   /** What the tool said, or why it failed. By somebody else. */
   text: string;
+  /** Durable local Task receipt, not permission to start a worker. */
+  taskProposal?: {runId:string;recordId:string;title:string;workers:number;state:"admitted";start:"not_started"};
   /** It has words that the user excludes from meetings, so no model got its input and its text. */
   withheld?: true;
   /** The user took the permission back while it ran, so Solum stopped it. */

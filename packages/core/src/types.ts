@@ -495,6 +495,8 @@ export interface SolumSettings {
     roles: Record<ModelRole, RoleSettings>;
     /** Auto picks the strength of the model and how long it thinks by how hard a message is. Off, it goes by the order alone. */
     autoDifficulty: boolean;
+    /** Let the selected LLM create inert local Task proposals from explicit direct Home work requests. */
+    autoTaskProposals: boolean;
     /** The program's own names of its models, by provider and strength. One without a name is the program's own choice. */
     tierModels: Record<string, Partial<Record<Tier, string>>>;
     /** What Quota leaves of each limit until a day before it resets, in percent by provider. DEFAULT_RESERVE where none is given. */

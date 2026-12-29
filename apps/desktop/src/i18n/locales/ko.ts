@@ -3354,4 +3354,6 @@ export const ko = {
   "These send something too, once you use them: looking it up on the web, search for extensions, tools of MCP servers, keeping a Memory Forest, iMessage and Telegram, agents that read Solum or take tasks, and speech recognition that this computer cannot do itself.": "다음 기능도 사용하면 내용을 밖으로 보냅니다: 웹에서 찾아보기, 확장 기능 검색, MCP 서버의 도구, Memory Forest 관리, iMessage와 Telegram, Solum을 읽거나 작업을 가져가는 에이전트, 이 컴퓨터가 직접 할 수 없는 음성 인식.",
   "The pass has changed a page that has words the owner keeps out, or something that looks like a secret, so nothing was put into the forest: {path}": "이 작업이 소유자가 막아 둔 말이나 비밀처럼 보이는 것이 담긴 페이지를 바꾸어 포레스트에 아무것도 넣지 않았습니다: {path}",
   "These send something too: looking it up on the web, extensions, tools of MCP servers, a Memory Forest, iMessage and Telegram, agents that read Solum or take tasks, and speech recognition that this computer cannot do itself.": "다음 기능도 사용하면 내용을 밖으로 보냅니다: 웹에서 찾아보기, 확장 기능, MCP 서버의 도구, Memory Forest, iMessage와 Telegram, Solum을 읽거나 작업을 가져가는 에이전트, 이 컴퓨터가 직접 할 수 없는 음성 인식.",
+  "Automatically propose Tasks": "자동으로 작업 제안",
+  "For explicit work requests in Home. Creates an inert local Task; workers never start without separate exact approval.": "홈에서 명확히 작업을 요청했을 때만 로컬 작업 제안을 만듭니다. 별도의 정확한 승인 없이는 작업자가 시작되지 않습니다.",
 } satisfies Record<MessageKey, string>

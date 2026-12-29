@@ -80,6 +80,12 @@ export class HomeConversationStore {
    return{id,conversationId};
   });
  }
+ /** Binds one direct user turn including message and canonical session, and excludes a duplicate receipt. */
+ canPlan(id:string,conversationId:string,message:string):boolean{
+  const row=this.row();
+  return this.canCommit(id)&&row.conversation_id===conversationId&&row.active_message===message&&
+    this.turnCount(conversationId)===Number(row.active_turn_count??0)&&row.active_private!==1;
+ }
  canCommit(id:string):boolean{
   const row=this.row();return row.active_id===id&&row.active_phase==="running"&&row.active_workspace===this.workspaceKey;
  }

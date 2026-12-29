@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import {
   TaskAdmissions, TaskDispatch, installTaskLifecycleSchema, taskAdmissionProposal, taskModelAdapter, taskModelPayload, workspaceKey,
   budgetStatus, getSettings, isSafeMode, taskPlannerProposal,
-  type OneDb, type TaskAdmissionAuthority, type TaskPlan, type TaskRecipientGrant, type TaskPayloadIdentity,
+  type OneDb,type TaskAdmission, type TaskAdmissionAuthority, type TaskPlan, type TaskRecipientGrant, type TaskPayloadIdentity,
   type TaskModelApproval, type TaskPlannerScope, type CurrentPlannerScope,
 } from "@solum/core";
 import { HttpError } from "./refuse.js";
@@ -86,6 +86,16 @@ export class TaskLifecycle {
     const proposal=taskPlannerProposal(raw,bound,current);
     if(!current(bound))throw new HttpError(409,"Task planner turn changed.");
     return this.admit(proposal);
+  }
+  /** Used only by the managed canonical chat host. Both the inert Task and its actual chat receipt must commit
+   * atomically. The current direct-turn gate runs under the same SQLite write lock as the creation. */
+  commitPlanned<T>(raw:unknown,scope:TaskPlannerScope,current:CurrentPlannerScope,use:(run:TaskAdmission)=>T):T {
+    this.requireOpen();
+    const bound=structuredClone(scope),proposal=taskPlannerProposal(raw,bound,current);
+    allowed(proposal.plan);
+    const authority=this.authority(proposal.plan);
+    return this.admissions.admitAnd(proposal,authority,()=>bound.workspace===workspaceKey(this.db)&&current(bound)&&
+      authority.policyRevision===this.authority(proposal.plan).policyRevision,use);
   }
   /** A trusted chat boundary may start an admitted plan only when current user approval covers every exact
    * payload and accepts soft limits. No model-provided grant, digest or boolean is accepted here.
