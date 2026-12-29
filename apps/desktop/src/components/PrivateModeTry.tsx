@@ -18,7 +18,7 @@ export function PrivateModeTry() {
   const [text, setText] = useState(''), [result, setResult] = useState<{ text: string; counts: Partial<Record<HiddenKind, number>> }>()
   return <div className="settings-list"><h4>{t('Try it')}</h4>
     <textarea className="field" rows={3} maxLength={20_000} aria-label={t('A text to try')} placeholder={t('A text to try')} value={text} onChange={event => { setText(event.target.value); setResult(undefined) }}/>
-    <div className="actions !justify-start"><button type="button" className="btn" disabled={!!busy || !text.trim()} onClick={() => void run('try', async () => setResult(await api.tryPrivateMode(text)))}>{t('Show what would be sent')}</button></div>
+    <div className="actions !justify-start mt-2"><button type="button" className="btn" disabled={!!busy || !text.trim()} onClick={() => void run('try', async () => setResult(await api.tryPrivateMode(text)))}>{t('Show what would be sent')}</button></div>
     {error && <p role="alert">{error}</p>}
     {result && <div role="status"><pre className="whitespace-pre-wrap break-words max-h-60 overflow-auto">{result.text}</pre>
       <p className="muted">{Object.keys(result.counts).length ? <>{t('Taken out:')} <HiddenKinds kinds={result.counts}/></> : t('Nothing in it was recognized, so it would go out as it is.')}</p></div>}
