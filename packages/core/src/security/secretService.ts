@@ -1,7 +1,8 @@
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { accessSync, chmodSync, closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { keychainAccount, type SecretVault } from "./keychain.js";
 
 /** Runs `secret-tool` (libsecret). Injected in tests; it never goes through a shell and is fixed to the tool found on PATH. */
@@ -111,37 +112,15 @@ const sameEntry = (a: KeyringItem, b: KeyringItem) => a.createdAt === b.createdA
 
 const newGeneration = () => randomBytes(12).toString("hex");
 
-/** How long a same-account change waits for another Solum process holding its lock, and when an abandoned lock is stale. */
-const LOCK_WAIT_MS = 10_000;
-const LOCK_STALE_MS = 120_000;
+/** How long a same-account change waits for another Solum process holding its lock, and the SQLite busy code. */
+const LOCK_WAIT_MS = 5_000;
+const SQLITE_BUSY = 5;
 const sleepCell = new Int32Array(new SharedArrayBuffer(4));
-interface LockHolder { depth: number; token: string }
+interface LockHolder { depth: number }
 /** Locks held by this process, by lock file path: a reentrant call from a runner hook shares the outer one. */
 const heldLocks = new Map<string, LockHolder>();
 
 const sleep = (ms: number) => { Atomics.wait(sleepCell, 0, 0, ms); };
-
-function pidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== "ESRCH";
-  }
-}
-
-function readLock(lockPath: string): { pid?: number; at?: number; token?: string } | undefined {
-  try {
-    const value = JSON.parse(readFileSync(lockPath, "utf8")) as unknown;
-    if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
-    const { pid, at, token } = value as Partial<{ pid: number; at: number; token: string }>;
-    return typeof pid === "number" || typeof at === "number" || typeof token === "string"
-      ? { ...(typeof pid === "number" && { pid }), ...(typeof at === "number" && { at }), ...(typeof token === "string" && { token }) }
-      : undefined;
-  } catch {
-    return undefined;
-  }
-}
 
 const safeFolder = (folder: string) => folder.replace(/[^A-Za-z0-9_.-]/g, "_");
 const indexDirOf = (workspaceDir: string, folder: string) => join(workspaceDir, ".solum-keyring", safeFolder(folder));
@@ -248,11 +227,12 @@ export class SecretServiceVault implements SecretVault {
   }
 
   /**
-   * One change of one item at a time, across Solum processes: a lock file beside the index (`.lock-<account>`) is
-   * created with O_EXCL, so a delete and a same-name save cannot interleave around the journal entry. Reentrant calls
-   * in this process (from a runner hook in tests) share the outer lock; the generation check in delete/tidy makes sure
-   * such a nested save's new journal entry is never removed by the outer call. A lock left by a process that is gone,
-   * or older than LOCK_STALE_MS, is broken; a lock still held past LOCK_WAIT_MS fails closed instead of waiting forever.
+   * One change of one item at a time, across Solum processes: an open SQLite write transaction on a small file of its
+   * own beside the index (`.lock-<account>`), the same way the scheduler's job lock works. The operating system drops
+   * the lock when the process ends, however it ends, so no lock is ever taken from a live owner or by age, and no
+   * other process's fresh lock can be overwritten or removed. A lock still held after LOCK_WAIT_MS fails the operation
+   * with an error (leaving the lock and the journal as they are). Reentrant calls in this process (from a runner hook
+   * in tests) share the outer lock; the generation check in delete/tidy makes sure their new journal entry is kept.
    */
   private withAccountLock<T>(account: string, work: () => T): T {
     const directory = this.indexDir();
@@ -263,55 +243,28 @@ export class SecretServiceVault implements SecretVault {
       held.depth++;
       try { return work(); } finally { held.depth--; }
     }
-    const token = randomBytes(12).toString("hex");
     const deadline = Date.now() + LOCK_WAIT_MS;
+    let lock: DatabaseSync | undefined;
     for (;;) {
+      const candidate = new DatabaseSync(lockPath);
       try {
-        const fd = openSync(lockPath, "wx", 0o600);
-        try { writeFileSync(fd, JSON.stringify({ pid: process.pid, at: Date.now(), token }) + "\n"); } finally { closeSync(fd); }
+        candidate.exec("PRAGMA busy_timeout = 0; BEGIN IMMEDIATE");
+        lock = candidate;
         break;
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      }
-      const owner = readLock(lockPath);
-      let stale = false;
-      if (owner) {
-        if (typeof owner.pid === "number" && owner.pid !== process.pid && !pidAlive(owner.pid)) stale = true;
-        if (typeof owner.at === "number" && Date.now() - owner.at > LOCK_STALE_MS) stale = true;
-      } else {
-        try {
-          if (Date.now() - statSync(lockPath).mtimeMs > LOCK_STALE_MS) stale = true;
-        } catch {
-          // Released between the open and the read; try again straight away.
-          if (Date.now() >= deadline) throw new Error("The system keyring is busy with another Solum process.");
-          continue;
-        }
-      }
-      if (stale) {
-        // Move the stale lock aside atomically; if what was moved turns out to be a fresh lock another process just
-        // took (another breaker won the race), put it back instead of dropping it.
-        const aside = `${lockPath}.${randomBytes(4).toString("hex")}.stale`;
-        try {
-          renameSync(lockPath, aside);
-          const moved = readLock(aside);
-          if ((moved?.token ?? null) === (owner?.token ?? null)) rmSync(aside, { force: true });
-          else {
-            try { renameSync(aside, lockPath); } catch { rmSync(aside, { force: true }); }
-          }
-        } catch { /* Someone else released or broke it; retry. */ }
-        continue;
+        try { candidate.close(); } catch { /* Already closed. */ }
+        if ((error as { errcode?: number }).errcode !== SQLITE_BUSY) throw error;
       }
       if (Date.now() >= deadline) throw new Error("The system keyring is busy with another Solum process.");
       sleep(15);
     }
-    heldLocks.set(lockPath, { depth: 1, token });
+    try { chmodSync(lockPath, 0o600); } catch { /* Checked where the drive has modes. */ }
+    heldLocks.set(lockPath, { depth: 1 });
     try {
       return work();
     } finally {
       heldLocks.delete(lockPath);
-      try {
-        if (readLock(lockPath)?.token === token) rmSync(lockPath, { force: true });
-      } catch { /* An abandoned lock is broken by the next user. */ }
+      try { lock.close(); } catch { /* The operating system releases it when the process ends. */ }
     }
   }
 

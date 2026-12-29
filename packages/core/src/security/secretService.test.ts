@@ -1,6 +1,8 @@
+import { spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { Credentials, systemVault } from "./credentials.js";
 import { KeychainVault, keychainAccount } from "./keychain.js";
@@ -372,17 +374,70 @@ describe("Linux Secret Service vault", () => {
     expect(journal(workspace)[account]?.createdAt).toBeTypeOf("number");
   });
 
-  it("breaks a same-account lock left by a process that is gone, and leaves no lock behind", () => {
+  it("waits for a same-account lock held by another live process, fails closed on timeout, and never removes it", async () => {
+    dir = mkdtempSync(join(tmpdir(), "solum-keyring-"));
+    const workspace = join(dir, "workspace"), fake = fakeSecretTool();
+    const account = keychainAccount(workspace, "credentials", "kept");
+    mkdirSync(entryDir(workspace), { recursive: true });
+    const lockPath = join(entryDir(workspace), `.lock-${account}`);
+    const ready = join(dir, "lock-ready");
+    const holderScript = (holdMs: number) => `
+      const { DatabaseSync } = require("node:sqlite");
+      const { writeFileSync } = require("node:fs");
+      const db = new DatabaseSync(${JSON.stringify(lockPath)});
+      db.exec("PRAGMA busy_timeout = 0; BEGIN IMMEDIATE");
+      writeFileSync(${JSON.stringify(ready)}, "1");
+      setTimeout(() => db.close(), ${holdMs});
+      setInterval(() => {}, 1000);
+    `;
+    const startHolder = async (holdMs: number) => {
+      rmSync(ready, { force: true });
+      const child = spawn(process.execPath, ["-e", holderScript(holdMs)], { stdio: "ignore" });
+      for (let i = 0; i < 300 && !existsSync(ready); i++) await new Promise((done) => setTimeout(done, 10));
+      expect(existsSync(ready)).toBe(true);
+      return child;
+    };
+
+    // A live holder for 500 ms: the save waits for it and then goes on; the holder's lock file is left alone.
+    const short = await startHolder(500);
+    try {
+      const vault = new SecretServiceVault(workspace, "credentials", fake.run);
+      const started = Date.now();
+      vault.set("kept", "value");
+      expect(Date.now() - started).toBeGreaterThanOrEqual(250);
+      expect(existsSync(lockPath)).toBe(true);
+      expect(vault.get("kept")).toBe("value");
+    } finally {
+      short.kill();
+    }
+
+    // A live holder past the wait limit: the save fails closed, changes nothing and leaves the lock where it is.
+    const long = await startHolder(6_500);
+    try {
+      const vault = new SecretServiceVault(workspace, "credentials", fake.run);
+      const beforeItem = fake.items.get(account), beforeJournal = JSON.stringify(journal(workspace));
+      const started = Date.now();
+      expect(() => vault.set("kept", "blocked-value")).toThrow(/busy with another Solum process/);
+      expect(Date.now() - started).toBeGreaterThanOrEqual(4_000);
+      expect(existsSync(lockPath)).toBe(true);
+      expect(fake.items.get(account)).toBe(beforeItem);
+      expect(JSON.stringify(journal(workspace))).toBe(beforeJournal);
+    } finally {
+      long.kill();
+    }
+  }, 20_000);
+
+  it("opens a lock file left by a process that ended without blocking", () => {
     dir = mkdtempSync(join(tmpdir(), "solum-keyring-"));
     const workspace = join(dir, "workspace"), fake = fakeSecretTool();
     const account = keychainAccount(workspace, "credentials", "kept"), vault = new SecretServiceVault(workspace, "credentials", fake.run);
     mkdirSync(entryDir(workspace), { recursive: true });
-    writeFileSync(join(entryDir(workspace), `.lock-${account}`), JSON.stringify({ pid: 2147483647, at: Date.now(), token: "dead" }) + "\n", "utf8");
+    // A lock file from an earlier process with no open transaction holds no lock (the OS drops it on process exit).
+    new DatabaseSync(join(entryDir(workspace), `.lock-${account}`)).close();
     const start = Date.now();
     vault.set("kept", "value");
     expect(Date.now() - start).toBeLessThan(2_000);
     expect(vault.get("kept")).toBe("value");
-    expect(readdirSync(entryDir(workspace)).filter((name) => name.startsWith(".lock-"))).toEqual([]);
   });
 
   it("keeps an item in the index when removal fails and tries again next time", () => {
