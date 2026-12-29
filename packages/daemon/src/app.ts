@@ -49,7 +49,7 @@ import { answerAsk, clearAsk, listAsks } from "./agentChanges.js";
 import { listPermissions, notePermissions, permissionLog, takeBack } from "./permissions.js";
 import { listPages, readPage, requireInstance, savePage } from "./memoryPages.js";
 import { declineForestRead, disableForestRead, enableForestRead, forestGrantStatus, grantForestRead, reopenForestRead, revokeAllForestReads, revokeForestRead } from "./forestGrants.js";
-import { approveForestProposal, listForestProposals, rejectForestProposal } from "./forestProposals.js";
+import { approveForestProposal, listForestProposals, pruneForestProposals, rejectForestProposal, summaryForestProposals } from "./forestProposals.js";
 import { connectionGrantsStatus, connectionToolsOf, disableConnectionGrant, enableConnectionGrant, grantConnection, revokeAllConnectionGrants, revokeConnectionGrant, revokeConnectionsOfInboxAgent } from "./connectionGrants.js";
 import { acceptCliBypass, cliBypassAudit, cliPermissionStatus, probeCliPermissions, revokeCliBypass, setCliPreset } from "./cliPermissions.js";
 import { connectGoogleService, disconnectGoogle, listConnectors, saveGoogleClient, setGoogleServiceCapability } from "./connectors.js";
@@ -2374,6 +2374,8 @@ const ROUTES: Route[] = [
   route("POST", "/api/forest-grants/:agentId/reopen", reopenForestRead),
   // Memory Forest proposal queue (#524): what propose-mode agents proposed, the user's approval or rejection.
   route("GET", "/api/forest-proposals", listForestProposals),
+  route("GET", "/api/forest-proposals/summary", summaryForestProposals),
+  route("POST", "/api/forest-proposals/prune", pruneForestProposals),
   route("POST", "/api/forest-proposals/:id/approve", approveForestProposal),
   route("POST", "/api/forest-proposals/:id/reject", rejectForestProposal),
   // Connection broker grants (#521): the user's explicit yes for an agent to use a connected service, switch and revoke.

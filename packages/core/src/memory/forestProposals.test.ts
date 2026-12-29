@@ -9,6 +9,7 @@ import {
   clearRestoredForestProposals,
   ForestProposals,
   FOREST_PROPOSAL_DECIDED_BY_MEMORY,
+  FOREST_PROPOSAL_PRUNE_LIMITS,
   type ForestProposalInput,
 } from "./forestProposals.js";
 
@@ -170,6 +171,89 @@ describe("an atomic state change pending -> approved | rejected (#524)", () => {
     expect(store.get(gone.id)).toMatchObject({ status: "pending" });
     expect(store.get(approvedByUser.id)).toMatchObject({ status: "approved", decidedBy: "desktop_ui" });
     expect(store.syncFromMemory([])).toBe(0);
+  });
+});
+
+describe("pruning decided proposals and counting the queue (#524)", () => {
+  const DAY = 86_400_000;
+  /** Enqueues a proposal and decides it at `when` (the clock stands at 2026-12-30T01:00:00.000Z). */
+  const decided = (status: "approved" | "rejected", when: string, over: Partial<ForestProposalInput> = {}) => {
+    const row = store.enqueue(input(over));
+    expect(store.claim(row.id, status, "desktop_ui", when)).toBeDefined();
+    return row.id;
+  };
+
+  it("never deletes a waiting proposal, however old it is or strict the bound", () => {
+    const waitingOld = store.enqueue(input({ createdAt: "2020-01-01T00:00:00.000Z" })).id;
+    const waitingNew = store.enqueue(input()).id;
+    expect(store.pruneResolved({ olderThanMs: 1, maxRows: 1 })).toEqual({ deleted: 0 });
+    expect(store.get(waitingOld)).toMatchObject({ status: "pending" });
+    expect(store.get(waitingNew)).toMatchObject({ status: "pending" });
+    expect(store.list({ status: "pending" }).proposals).toHaveLength(2);
+  });
+
+  it("deletes only decided proposals older than 90 days by default, and keeps one decided exactly at the cutoff", () => {
+    const oldApproved = decided("approved", "2026-09-30T23:59:59.999Z"); // 90 days and 1 ms ago
+    const atCutoff = decided("rejected", "2026-10-01T01:00:00.000Z"); // exactly 90 days ago
+    const recent = decided("approved", "2026-12-29T00:00:00.000Z");
+    const waiting = store.enqueue(input({ createdAt: "2020-01-01T00:00:00.000Z" })).id;
+    expect(store.pruneResolved()).toEqual({ deleted: 1 });
+    expect(store.get(oldApproved)).toBeUndefined();
+    expect(store.get(atCutoff)).toMatchObject({ status: "rejected" });
+    expect(store.get(recent)).toMatchObject({ status: "approved" });
+    expect(store.get(waiting)).toMatchObject({ status: "pending" });
+    expect(store.pruneResolved()).toEqual({ deleted: 0 });
+  });
+
+  it("clamps the age bound to one day..36,500 days, so recent decisions are never deleted", () => {
+    // A tiny olderThanMs is clamped to one day: a row decided two hours ago stays.
+    const twoHours = decided("approved", "2026-12-30T00:00:00.000Z");
+    expect(store.pruneResolved({ olderThanMs: 1, maxRows: 1_000_000 })).toEqual({ deleted: 0 });
+    expect(store.get(twoHours)).toMatchObject({ status: "approved" });
+    // The same clamped bound deletes a row decided more than a day ago.
+    const twoDays = decided("rejected", "2026-12-27T00:00:00.000Z");
+    expect(store.pruneResolved({ olderThanMs: 1 })).toEqual({ deleted: 1 });
+    expect(store.get(twoDays)).toBeUndefined();
+
+    // The maximum age bound is 36,500 days: a row decided 101 years ago goes, one 99 years ago stays.
+    expect(FOREST_PROPOSAL_PRUNE_LIMITS.olderThanMs).toEqual({ default: 90 * DAY, min: DAY, max: 36_500 * DAY });
+    const longAgo = decided("approved", "1925-12-30T01:00:00.000Z");
+    const notSoLongAgo = decided("approved", "1927-12-30T01:00:00.000Z");
+    expect(store.pruneResolved({ olderThanMs: Number.MAX_SAFE_INTEGER, maxRows: 1_000_000 })).toEqual({ deleted: 1 });
+    expect(store.get(longAgo)).toBeUndefined();
+    expect(store.get(notSoLongAgo)).toMatchObject({ status: "approved" });
+  });
+
+  it("keeps the newest decided rows and clamps the row bound to at least 100, counting waiting rows for nothing", () => {
+    // 105 decided rows and one waiting row: with maxRows clamped to its floor of 100, the 5 oldest decided rows go.
+    const ids = Array.from({ length: 105 }, (_, index) => decided(index % 2 === 0 ? "approved" : "rejected", "2026-12-29T00:00:00.000Z"));
+    const waiting = store.enqueue(input()).id;
+    expect(store.pruneResolved({ maxRows: 5 })).toEqual({ deleted: 5 });
+    expect(ids.slice(0, 5).every((id) => store.get(id) === undefined)).toBe(true);
+    expect(ids.slice(5).every((id) => store.get(id) !== undefined)).toBe(true);
+    expect(store.get(waiting)).toMatchObject({ status: "pending" });
+    // Fewer decided rows than the bound: nothing is deleted.
+    expect(store.pruneResolved({ maxRows: 1_000 })).toEqual({ deleted: 0 });
+  });
+
+  it("uses the given now and refuses an invalid time", () => {
+    const row = decided("approved", "2026-12-30T01:00:00.000Z");
+    expect(() => store.pruneResolved({ now: "not a date" })).toThrow(TypeError);
+    // A day after the decision plus an hour: the row is more than a day old for this now.
+    expect(store.pruneResolved({ now: "2026-12-31T02:00:00.000Z", olderThanMs: DAY })).toEqual({ deleted: 1 });
+    expect(store.get(row)).toBeUndefined();
+  });
+
+  it("counts rows by state and reports the most recent decision time, with no path, text or secret", () => {
+    expect(store.counts()).toEqual({ pending: 0, approved: 0, rejected: 0 });
+    const approved = store.enqueue(input()), rejected = store.enqueue(input());
+    store.enqueue(input());
+    store.claim(approved.id, "approved", "desktop_ui", "2026-12-29T10:00:00.000Z");
+    store.claim(rejected.id, "rejected", "desktop_ui", "2026-12-29T12:00:00.000Z");
+    const counts = store.counts();
+    expect(counts).toEqual({ pending: 1, approved: 1, rejected: 1, lastDecidedAt: "2026-12-29T12:00:00.000Z" });
+    expect(JSON.stringify(counts)).not.toContain(SECRET);
+    expect(JSON.stringify(counts)).not.toContain(PATH);
   });
 });
 

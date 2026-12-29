@@ -40,19 +40,20 @@ afterEach(async () => {
   await rm(workspaceDir, { recursive: true, force: true });
 });
 
-async function call(method: string, route: string, body?: unknown) {
+async function call(method: string, route: string, body?: unknown, headers: Record<string, string> = {}) {
   const response = await fetch(`http://127.0.0.1:${ctx.port}${route}`, {
-    method, headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body),
+    method, headers: { "Content-Type": "application/json", ...headers }, body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await response.text();
   return { status: response.status, data: text ? JSON.parse(text) : undefined };
 }
 
-async function ok(method: string, route: string, body?: unknown) {
-  const { status, data } = await call(method, route, body);
+async function ok(method: string, route: string, body?: unknown, headers: Record<string, string> = {}) {
+  const { status, data } = await call(method, route, body, headers);
   expect(status, JSON.stringify(data)).toBe(200);
   return data;
 }
+const ASKED = { "X-Solum-Request": "1" };
 
 /** One MCP request over HTTP, naming the agent in `_meta.clientInfo`. */
 async function rpc(agent: string, method: string, params: Record<string, unknown> = {}) {
@@ -291,4 +292,91 @@ describe("the Memory Forest proposal queue over the daemon API (#524)", () => {
     await expect(ctx.memoryHub.read("02-ltm/projects/solum-only.md")).rejects.toMatchObject({ code: "ENOENT" });
   });
 
+});
+
+describe("pruning decided proposals and the queue summary (#524 Slice 6)", () => {
+  const DAY = 86_400_000;
+  const summary = async () => (await ok("GET", "/api/forest-proposals/summary")) as {
+    pending: number; approved: number; rejected: number; stale?: number; lastDecidedAt?: string;
+  };
+  const backdateDecision = (id: string, daysAgo: number) =>
+    ctx.db.sqlite.prepare("UPDATE forest_proposals SET decided_at = ? WHERE proposal_id = ?")
+      .run(new Date(Date.now() - daysAgo * DAY).toISOString(), id);
+
+  it("prunes decided rows only, behind the X-Solum-Request header and the delete_record gate, with no path or text", async () => {
+    await grant("pickle", { kind: "all" }, "propose");
+    const approved = await proposed("pickle", { path: NEW_PAGE, content: `# New page\n\n${SECRET}\n` });
+    const rejected = await proposed("pickle", { path: TAG_PAGE, content: `- a line about ${SECRET}\n` });
+    const waiting = await proposed("pickle", { path: "02-ltm/projects/c.md", content: `# C\n\n${SECRET}\n` });
+    expect((await ok("POST", `/api/forest-proposals/${approved.id}/approve`)).proposal).toMatchObject({ status: "approved" });
+    expect((await ok("POST", `/api/forest-proposals/${rejected.id}/reject`)).proposal).toMatchObject({ status: "rejected" });
+    backdateDecision(approved.id, 100);
+    backdateDecision(rejected.id, 100);
+    // The waiting proposal is older still: it must survive every prune.
+    ctx.db.sqlite.prepare("UPDATE forest_proposals SET created_at = ? WHERE proposal_id = ?").run("2020-01-01T00:00:00.000Z", waiting.id);
+
+    // Without the header of the user's app nothing is removed.
+    const refused = await call("POST", "/api/forest-proposals/prune", {});
+    expect(refused.status).toBe(403);
+    expect(refused.data.error).toContain("X-Solum-Request: 1");
+    expect(rowOf(approved.id)).toBeDefined();
+
+    // Bad bounds are refused with 400 and nothing is removed.
+    for (const bad of [{ olderThanDays: "abc" }, { olderThanDays: -1 }, { olderThanDays: 1.5 }, { maxRows: true }, { maxRows: 2.5 }]) {
+      expect((await call("POST", "/api/forest-proposals/prune", bad, ASKED)).status, JSON.stringify(bad)).toBe(400);
+    }
+    expect(rowOf(approved.id)).toBeDefined();
+    expect(rowOf(rejected.id)).toBeDefined();
+    expect(rowOf(waiting.id)).toBeDefined();
+
+    // A body without bounds uses the defaults (90 days, 10,000 decided rows); only the count comes back.
+    const pruned = await ok("POST", "/api/forest-proposals/prune", undefined, ASKED);
+    expect(pruned).toEqual({ deleted: 2 });
+    expect(Object.keys(pruned)).toEqual(["deleted"]);
+    expect(rowOf(approved.id)).toBeUndefined();
+    expect(rowOf(rejected.id)).toBeUndefined();
+    expect(rowOf(waiting.id)).toMatchObject({ status: "pending" });
+    noSecret(pruned, NEW_PAGE, TAG_PAGE, "02-ltm/projects/c.md");
+
+    // The removal went through the user's own delete_record gate, with the bounds only.
+    const gate = audit(1000).filter(({ action, provenance }) => action === "delete_record" && provenance === "user_direct");
+    expect(gate).toHaveLength(1);
+    expect(gate[0]).toMatchObject({ allowed: true, actor: "desktop_ui" });
+    expect(gate[0]!.target).toContain("90 days");
+    noSecret(gate, NEW_PAGE, TAG_PAGE, "02-ltm/projects/c.md");
+
+    // A second prune with a narrower body removes nothing more, and the waiting row still waits.
+    expect(await ok("POST", "/api/forest-proposals/prune", { olderThanDays: 1, maxRows: 100 }, ASKED)).toEqual({ deleted: 0 });
+    expect(rowOf(waiting.id)).toMatchObject({ status: "pending" });
+  });
+
+  it("summarizes the counts, the stale waiting proposals and the last decision time without any path or text", async () => {
+    const empty = await ok("GET", "/api/forest-proposals/summary");
+    expect(empty).toEqual({ pending: 0, approved: 0, rejected: 0, stale: 0 });
+    expect(empty).not.toHaveProperty("lastDecidedAt");
+
+    await grant("pickle", { kind: "all" }, "propose");
+    const stale = await proposed("pickle", { path: TAG_PAGE, content: `- a line about ${SECRET}\n` });
+    const rejected = await proposed("pickle", { path: "02-ltm/projects/b.md", content: `# B\n\n${SECRET}\n` });
+    const approved = await proposed("pickle", { path: "02-ltm/projects/c.md", content: `# C\n\n${SECRET}\n` });
+    const committed = await proposed("pickle", { path: "02-ltm/projects/d.md", content: `# D\n\n${SECRET}\n` });
+    await ok("POST", `/api/forest-proposals/${rejected.id}/reject`);
+    await ok("POST", `/api/forest-proposals/${approved.id}/approve`);
+    // Decided through the generic memory route: the summary applies it without needing a list first.
+    await ok("POST", "/api/memory/commit", { proposalId: committed.id });
+    // The page of the remaining waiting proposal changes elsewhere while it waits.
+    await writeFile(path.join(root, TAG_PAGE), `${TAGGED}- written in another editor\n`);
+
+    const counts = await summary();
+    expect(counts).toMatchObject({ pending: 1, approved: 2, rejected: 1, stale: 1 });
+    expect(counts.lastDecidedAt).toEqual(expect.any(String));
+    expect(Number.isNaN(Date.parse(counts.lastDecidedAt!))).toBe(false);
+    noSecret(counts, TAG_PAGE, "02-ltm/projects/b.md", "02-ltm/projects/c.md", "02-ltm/projects/d.md");
+    expect(JSON.stringify(counts)).not.toContain("02-ltm");
+    expect(rowOf(stale.id)).toMatchObject({ status: "pending" });
+
+    // Once the stale proposal is rejected the queue is decided, and the summary counts it so.
+    await ok("POST", `/api/forest-proposals/${stale.id}/reject`);
+    expect(await summary()).toMatchObject({ pending: 0, approved: 2, rejected: 2, stale: 0 });
+  });
 });

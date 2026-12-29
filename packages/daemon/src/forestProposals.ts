@@ -1,5 +1,5 @@
 import {
-  assertExecutionAllowed, ForestProposals, FOREST_PROPOSAL_STATUSES,
+  assertExecutionAllowed, ForestProposals, FOREST_PROPOSAL_LIMITS, FOREST_PROPOSAL_PRUNE_LIMITS, FOREST_PROPOSAL_STATUSES,
   type ForestPage, type ForestProposal, type MemoryAdapter, type MemoryProposal, type OneDb,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
@@ -17,7 +17,9 @@ import { optCount, optEnum, type Input } from "./validate.js";
  * Only these user routes decide a proposal: an agent cannot approve its own (`memory_commit_write` stays denied), and
  * the proposal stays pending in the Memory Forest until the user says yes here or through the generic memory routes —
  * a decision made there is applied to the row by `ForestProposals.syncFromMemory`, so the queue never shows a decided
- * proposal as waiting. Approval is fail-closed: the agent's grant is read again (active, `propose` mode, the page
+ * proposal as waiting. `GET /api/forest-proposals/summary` gives the counts and the last decision time for a badge,
+ * and `POST /api/forest-proposals/prune` removes old decided rows only — a waiting proposal is never deleted.
+ * Approval is fail-closed: the agent's grant is read again (active, `propose` mode, the page
  * still inside its scope), and the page must not have changed since the proposal was made. The state change itself is
  * atomic (`pending -> approved | rejected`), so the same proposal cannot be approved twice.
  *
@@ -33,7 +35,14 @@ interface ProposalCall {
   params: string[];
   query: Input;
   body: Input;
+  /** The request has the `X-Solum-Request: 1` header of `startsPrograms`. */
+  asked: boolean;
 }
+
+const DAY_MS = 86_400_000;
+const DEFAULT_OLDER_THAN_DAYS = FOREST_PROPOSAL_PRUNE_LIMITS.olderThanMs.default / DAY_MS;
+const MIN_OLDER_THAN_DAYS = FOREST_PROPOSAL_PRUNE_LIMITS.olderThanMs.min / DAY_MS;
+const MAX_OLDER_THAN_DAYS = FOREST_PROPOSAL_PRUNE_LIMITS.olderThanMs.max / DAY_MS;
 
 /** One store per workspace database: it creates `forest_proposals` the first time the database needs it. */
 const stores = new WeakMap<OneDb, ForestProposals>();
@@ -109,6 +118,61 @@ export async function listForestProposals({ ctx, query }: ProposalCall) {
 }
 
 type ProposeOutcome = ForestOutcome | "stale";
+
+/**
+ * `GET /api/forest-proposals/summary`: a light summary for a badge or a dashboard — how many proposals wait, are
+ * approved or rejected, when the last one was decided, and how many waiting ones are stale (their page changed since
+ * the proposal was made; absent when the Memory Forest cannot be read now). A decision that the Memory Forest already
+ * made through the generic memory routes is applied first, so the summary never counts a decided proposal as waiting.
+ * Never a path, a text or a secret: only counts and a time.
+ */
+export async function summaryForestProposals({ ctx }: ProposalCall) {
+  const store = forestProposalsOf(ctx.db);
+  let stale: number | undefined;
+  if (!ctx.memoryHub.unavailableDir(FOREST_KIND)) {
+    try {
+      const all = await forestAdapter(ctx).listProposals();
+      store.syncFromMemory(all);
+      const waiting = new Map(all.filter((proposal) => proposal.status === "pending").map((proposal) => [proposal.id, proposal]));
+      stale = 0;
+      let before: number | undefined;
+      for (;;) {
+        const page = store.list({ status: "pending", limit: FOREST_PROPOSAL_LIMITS.list.max, ...(before !== undefined && { before }) });
+        for (const proposal of page.proposals) if (waiting.get(proposal.id)?.stale === true) stale++;
+        if (page.nextBefore === undefined) break;
+        before = page.nextBefore;
+      }
+    } catch {
+      // A Memory Forest that cannot be read now does not hide what the queue already knows.
+    }
+  }
+  return { ...store.counts(), ...(stale !== undefined && { stale }) };
+}
+
+/**
+ * `POST /api/forest-proposals/prune`: removes decided (`approved` or `rejected`) rows that are old or beyond the kept
+ * history. `olderThanDays` defaults to 90 (clamped 1..36,500) and `maxRows` to 10,000 decided rows kept (clamped
+ * 100..1,000,000); an omitted body uses both defaults. A waiting proposal is never deleted. The request must carry
+ * the `X-Solum-Request: 1` header of the user's app, and the removal goes through the `delete_record` gate as the
+ * user's own (`user_direct`), audited with the bounds only — never a path or a text. Returns only the count deleted.
+ */
+export function pruneForestProposals({ ctx, body, asked }: ProposalCall) {
+  if (!asked) throw new HttpError(403, "Pruning the Memory Forest proposal queue needs the header X-Solum-Request: 1.");
+  const olderThanDays = optCount(body, "olderThanDays");
+  const maxRows = optCount(body, "maxRows");
+  const days = olderThanDays === undefined ? DEFAULT_OLDER_THAN_DAYS
+    : Math.min(MAX_OLDER_THAN_DAYS, Math.max(MIN_OLDER_THAN_DAYS, Math.floor(olderThanDays)));
+  const keep = maxRows === undefined ? FOREST_PROPOSAL_PRUNE_LIMITS.maxRows.default
+    : Math.min(FOREST_PROPOSAL_PRUNE_LIMITS.maxRows.max, Math.max(FOREST_PROPOSAL_PRUNE_LIMITS.maxRows.min, Math.floor(maxRows)));
+  assertExecutionAllowed(
+    { action: "delete_record", target: `Memory Forest proposals decided more than ${days} days ago, or beyond the newest ${keep} decided proposals`, provenance: "user_direct", actor: UI_ACTOR },
+    (decision) => ctx.db.recordAudit({ ...decision, actor: UI_ACTOR }),
+  );
+  return forestProposalsOf(ctx.db).pruneResolved({
+    ...(olderThanDays !== undefined && { olderThanMs: olderThanDays * DAY_MS }),
+    ...(maxRows !== undefined && { maxRows }),
+  });
+}
 
 /**
  * Whether the agent's grant still allows this proposal now. Fail-closed: the grant is read again (active, `propose`
