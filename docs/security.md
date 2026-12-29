@@ -9,6 +9,7 @@ What Solum protects, how, and what it does not protect against. Checked against 
 | The user, in the app | REST calls under `/api` | Everything. Deleting, approving memory, and adding or changing a plugin are written to the audit log. |
 | An agent | `/mcp` over HTTP, or the stdio program | Read memory and records, add records, propose memory, run a Solum job now, change appearance. Everything else is denied and written to the audit log. With the strict setting of the execution gate, only reading and proposing memory are left. |
 | An agent in the cloud | The inbox for agents, a port of its own with a token for each agent | Take the tasks that the user left for it, say how it goes and answer. Nothing else of Solum is on that port. See [below](#the-inbox-for-agents-in-the-cloud). |
+| A paired device of the user | A port of its own, off by default, with a token for each device after a yes on this computer | Write a quick note and see what is due today, whichever of the two the user allowed. Nothing else is on that port. See [below](#the-users-own-devices). |
 | A website | The browser sends its `Origin`, or `Sec-Fetch-Site` where it knows it | Nothing, with the limit for old browsers below. |
 | Text in mail, pages, captures and files | Its provenance tag | Nothing. It is data, and the execution gate refuses it whatever it says. |
 
@@ -20,7 +21,7 @@ An agent cannot claim more: what it says about its own provenance is ignored, an
 
 ## The local server
 
-- It listens on `127.0.0.1` only. So does the second port for the inbox, which is closed until the user opens it.
+- It listens on `127.0.0.1` only. So do the second port for the inbox and the third one for the user's devices, which are closed until the user opens them.
 - A request needs a local `Host`, so a website cannot reach it through a domain name that points to this computer.
 - A request with an `Origin` must come from the Solum app or from a page with the same address as the request. A page on another port of this computer is refused like any other website.
 - Pictures, links and `no-cors` requests of a website have no `Origin`. The website cannot read the answer. solumd refuses them when the browser says in `Sec-Fetch-Site` that they come from another site. A browser without that header (Safari before 16.4) can still send them, so a plain GET must not start anything.
@@ -40,6 +41,18 @@ Contract, limits and setup: [agent-inbox.md](integrations/agent-inbox.md).
 - A task is written into the list of what was sent before it is given out. When that fails, it is not given out.
 - A restore closes the inbox, takes every token away and cancels the open tasks of the backup.
 - Whoever runs the tunnel may read what goes through: Cloudflare can, Tailscale says that it cannot. The agent and its maker read the tasks in any case.
+
+## The user's own devices
+
+Pairing, protocol and limits: [devices.md](devices.md).
+
+- Another server on a port of its own (47824), apart from the inbox, so that the public address of the inbox leads to no device route and the private one of the devices to no inbox. The routes are a short list, each with the right that it needs. What is not on it does not exist there.
+- The user leads a private https address to it. A request needs exactly that name as its `Host`, which also keeps out websites whose name leads to this computer. `Origin` and `Sec-Fetch-Site` are refused, and there is no CORS and no cookie.
+- A device is let in by a code that is good once and for 5 minutes, and then a yes in the app to this one device, with a number that both show. A yes counts for the rights that were shown. A no, the end of the time, a restart, or closing the door leaves nothing that could be used.
+- The code and the token have 256 random bits. The code is never written down, and of the token there is only a SHA-256. They are compared in constant time. After 30 bad requests in a minute the next ones get 429, which holds up neither a good token nor the right code.
+- Whether a token is good, and what it may do, is looked at again when all of a request is there. Ending a device also closes its connections.
+- A note of a device counts as written by the user, `user_direct`, like one in the app, and has the name of the device. It starts nothing.
+- A restore brings back no device and closes the port.
 
 ## Files
 
