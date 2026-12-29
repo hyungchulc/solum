@@ -5,8 +5,8 @@ Part of [#521](https://github.com/hyungchulc/solum/issues/521), slice 1 of
 `packages/core/src/connectors/`: the connector registry, the state machine, the Google account (OAuth 2.0, PKCE,
 loopback redirect, your own OAuth client), **Gmail read-only**, **Google Contacts read-only**, **Google Calendar
 read-only**, **Google Drive read-only** (with the **Google Drive Picker picked-file registry** of slice 3h),
-**Google Docs read-only**, **Google Sheets read-only**, **Google Slides read-only**, **Google Tasks read-only** and
-**Google Forms read-only**.
+**Google Docs read-only**, **Google Sheets read-only**, **Google Slides read-only**, **Google Tasks read-only**,
+**Google Forms read-only** and **Google Meet read-only**.
 There is no screen yet: the Connections card and EN/KO/JA strings come in a following slice, so nothing user-visible
 has changed.
 
@@ -29,7 +29,7 @@ non-sensitive `drive.file` (files opened with Solum's picker or created by Solum
 sharing in this build. Docs asks only for `documents.readonly`; the write scope `documents` is listed and refused.
 Sheets asks only for `spreadsheets.readonly`; the write scope `spreadsheets` is listed and refused. Slides asks only
 for `presentations.readonly`; the write scope `presentations` is listed and refused. Tasks asks only for `tasks.readonly`; the write scope `tasks` is listed and refused. Forms asks only for `forms.body.readonly` and
-`forms.responses.readonly`; the write scope `forms.body` is listed and refused.
+`forms.responses.readonly`; the write scope `forms.body` is listed and refused. Meet asks only for `meetings.space.readonly`; the creation scope `meetings.space.created`, the settings scope `meetings.space.settings` and the Drive recording scope `drive.meet.readonly` are listed and refused.
 
 ### Google Workspace services and their scopes
 
@@ -47,7 +47,7 @@ own; a new consent asks Google only for the scopes not granted yet (`include_gra
 | Tasks | `tasks.readonly` | `tasks` | **read** (#144 is two-way sync) |
 | Contacts | `contacts.readonly`; `contacts.other.readonly` and `directory.readonly` advanced | `contacts` | **read** |
 | Chat | `chat.messages.readonly`, `chat.spaces.readonly`, `chat.memberships.readonly` | `chat.messages.create` | — |
-| Meet | `meetings.space.readonly` | — | — |
+| Meet | `meetings.space.readonly` | `meetings.space.created`, `meetings.space.settings`, `drive.meet.readonly` (recordings and transcripts, in Drive) | **read** (recordings and transcripts sit in Drive) |
 | Forms | `forms.body.readonly`, `forms.responses.readonly` | `forms.body` | **read** (list and search come from Drive) |
 
 Every consent also asks the two identity scopes `openid` and `email`, to know which account it is. The broad Gmail
@@ -72,7 +72,7 @@ The user brings their own Google OAuth client; Solum ships no client ID and no s
 
 1. In Google Cloud, make a project of your own and enable the API of each service you want: the Gmail API, the
    People API (Contacts), the Google Calendar API, the Google Drive API, the Google Docs API, the Google Sheets API,
-   the Google Slides API, the Google Tasks API, the Google Forms API. For the Drive Picker, also enable the Google Picker API and create an
+   the Google Slides API, the Google Tasks API, the Google Forms API, the Google Meet API. For the Drive Picker, also enable the Google Picker API and create an
    API key (see "Real-account Google Cloud setup for the Picker" below).
 2. On the OAuth consent screen, use Google's **Personal mode** for your own account (Google's docs say it needs no app
    verification for that account), or an External consent screen with your own account as a test user.
@@ -504,6 +504,52 @@ list and search of forms come from Drive (slice 3c), not from this file.
   marks only Forms `needs_reauth` (the account stays as it was); a 401 buys one new token and retries once, and a
   second 401 ends the sign-in.
 
+## Google Meet read-only (slice 3j)
+
+`MeetReader` (`meet.ts`) reads only while Meet is `authenticated`, `connected` or `error` **and** the read switch
+is on; otherwise it refuses with a sign-in error before any call to the Google Meet API v2
+(`meet.googleapis.com/v2`). The default consent asks only for the least-privilege read scope
+`meetings.space.readonly`; the creation scope `meetings.space.created`, the settings scope
+`meetings.space.settings` and the Drive recording scope `drive.meet.readonly` are not asked for and are refused by
+the registry, the grant store and the broker. Recordings and transcripts sit in Drive and are not read here.
+
+- **`getSpace(space)`** — `spaces.get` of one meeting space, asked for by `spaces/{space}`, `spaces/{meetingCode}`
+  or the bare id (validated as `A-Z a-z 0-9 _ -`, at most 128 characters, and URL-encoded): its `name`
+  (`spaces/{space}` as Google answered it, which is the resolved space when a meeting code was asked for), the join
+  link `meetingUri` (`https://meet.google.com/{meetingCode}`, at most 300 characters), `meetingCode` (at most 128),
+  `activeConference` (`conferenceRecords/{conferenceRecord}`) when a conference is going on, and its `config`:
+  `accessType`, `entryPointAccess`, `moderation`, `attendanceReportGenerationType` and the automatic artifact settings
+  `autoRecordingGeneration`, `autoTranscriptionGeneration` and `autoSmartNotesGeneration`, each kept only when it is
+  one of the enums Google defines. **Not kept:** phone access (`phoneAccess`, which carries a phone number and its
+  PIN), SIP gateway access (`gatewaySipAccess`, which carries its URI and access code), participant emails and
+  anything else — they are not even asked for in the field mask (`MEET_SPACE_FIELDS`), and fields Google sends back
+  anyway are ignored.
+- **`listConferenceRecords({ maxItems, pageToken })`** — `conferenceRecords.list` of the conferences the connected
+  account organized, newest first as Google orders them: up to `maxItems` conference records (25 by default, up to
+  100) with `nextPageToken` when Google says there is another page, and `pageToken` (printable ASCII, at most 2,000
+  characters) to continue from where the last page ended. Each record has its `name` (`conferenceRecords/{id}`), the
+  `space` it was held in (`spaces/{space}`), and its `startTime`, `endTime` and `expireTime` (RFC 3339, only when
+  Google gives a valid one; `endTime` is unset while the conference is going on). **Not kept:** participants (no
+  participant, display name or email is listed and `participants` is not in the field mask `MEET_CONFERENCE_FIELDS`),
+  recordings, transcripts and smart notes.
+- **Bounded always.** Space ids, conference record ids, page tokens and every bound are validated before any call;
+  one answer is read up to 4 MB (a larger answer is refused with `413`, never cut); the field masks name only the
+  fields kept and never contain a wildcard; a malformed conference record (a bad name or space, a non-object) is
+  skipped and a bad time is dropped; a space answer without a valid `name` is refused as not understood; an empty or
+  malformed list reads as no records, never an error. A space and a conference record hold only ids, a join link, a
+  meeting code and timestamps, each bounded on its own, so there is no free text and no character budget to cut.
+- **Everything is data.** Every space, config and conference record result carries the provenance `meet`, which the
+  execution gate treats as untrusted: a meeting code, join link or any other field can never authorize a send or any
+  other action, whatever it says.
+- **Not built:** creating or changing meeting spaces (`meetings.space.created`), changing their settings
+  (`meetings.space.settings`), ending an active conference, listing participants, recordings, transcripts and smart
+  notes, and reading the recording and transcript files in Drive (`drive.meet.readonly`). Those scopes are listed and
+  refused in this build.
+- **Errors** follow Gmail's: a 429 (or a rate 403) throws `MeetError` with `waitMs` from `Retry-After`; a 5xx or
+  400 marks Meet `error` (the next success clears it); a 404 leaves the service alone; a 403 for a missing scope
+  marks only Meet `needs_reauth` (the account stays as it was); a 401 buys one new token and retries once, and a
+  second 401 ends the sign-in.
+
 ## Shared-connection broker (core, slice 2)
 
 Slice 2 of [docs/research/connector-catalog.md](research/connector-catalog.md), pure core only: provider tokens stay in
@@ -515,7 +561,7 @@ are later.
   `connection_grants` table of One DB: the capabilities, the approved provider scopes, the expiry, whether it is
   switched on, whether it was revoked, and the workspace generation it was given in. A grant never holds a token, a
   provider message or the agent's reason text. `grant` accepts only capabilities this build has (`Gmail read`,
-  `Contacts read`, `Calendar read`, `Drive read`, `Docs read`, `Sheets read`, `Slides read`, `Tasks read`, `Forms read`; `gmail.send`, `gmail.compose`, `contacts` write, `calendar.events` write, Drive write, Docs write (`documents`), Sheets write (`spreadsheets`), Slides write (`presentations`), Tasks write (`tasks`) and Forms write (`forms.body`) are refused), replaces an earlier grant of the same agent and service, and binds the row to
+  `Contacts read`, `Calendar read`, `Drive read`, `Docs read`, `Sheets read`, `Slides read`, `Tasks read`, `Forms read`, `Meet read`; `gmail.send`, `gmail.compose`, `contacts` write, `calendar.events` write, Drive write, Docs write (`documents`), Sheets write (`spreadsheets`), Slides write (`presentations`), Tasks write (`tasks`), Forms write (`forms.body`) and Meet write (`meetings.space.created`, `meetings.space.settings`) are refused), replaces an earlier grant of the same agent and service, and binds the row to
   `workspaceKey`. `enable` / `disable` / `revoke` / `revokeAgent` / `revokeAll` change one grant or every grant at once;
   a revoked, expired or other-workspace grant cannot be switched back on. `connection_grants` is in `NOT_SYNCED` and
   `LEFT_TABLES` (a yes counts only where it was given), and `clearRestoredConnectionGrants` deletes every row on a
@@ -580,6 +626,11 @@ are later.
   refused here and in the grant store and broker; every result keeps provenance `forms`. Input is validated and
   unknown fields are refused before Forms is called. The daemon's broker registers it next to the Gmail, Contacts,
   Calendar, Drive, Docs, Sheets, Slides and Tasks adapters.
+- **Meet adapter (`meetAdapter.ts`)** — `MeetReadOnlyAdapter` wraps `MeetReader` with exactly the two read actions
+  (`getSpace`, `listConferenceRecords`) and nothing else. Creating or changing spaces, changing settings and ending a
+  conference are refused here and in the grant store and broker; every result keeps provenance `meet`. Input is
+  validated and unknown fields are refused before Meet is called. The daemon's broker registers it next to the Gmail,
+  Contacts, Calendar, Drive, Docs, Sheets, Slides, Tasks and Forms adapters.
 - **Audit (`brokerAudit.ts`)** — `buildConnectionAuditEntry` builds a closed record of only the agent
   (`actor: agent:<id>`), connector and service (`subject: connector:<connector>/<service>`), action (`target`) and
   verdict (`allow` / `deny` / `ask`). `ConnectionAudit` writes it to the #188 permission audit log
@@ -595,7 +646,8 @@ i18n string yet. The broker is built on first use for each workspace database: `
 `GmailReadOnlyAdapter` over `GmailReader`, `ContactsReadOnlyAdapter` over `ContactsReader`, `CalendarReadOnlyAdapter`
 over `CalendarReader`, `DriveReadOnlyAdapter` over `DriveReader`, `DocsReadOnlyAdapter` over `DocsReader`,
 `SheetsReadOnlyAdapter` over `SheetsReader`, `SlidesReadOnlyAdapter` over `SlidesReader`, `TasksReadOnlyAdapter`
-over `TasksReader` and `FormsReadOnlyAdapter` over `FormsReader`, with `ConnectionGrants` and `ConnectionAudit` on the same One DB.
+over `TasksReader`, `FormsReadOnlyAdapter` over `FormsReader` and `MeetReadOnlyAdapter` over `MeetReader`, with
+`ConnectionGrants` and `ConnectionAudit` on the same One DB.
 
 - **The user's routes** (`packages/daemon/src/connectionGrants.ts`, the app's own port):
   - `GET /api/connection-grants` — every grant in whatever state it is, newest first: agent, connector and service names,
@@ -625,7 +677,7 @@ over `TasksReader` and `FormsReadOnlyAdapter` over `FormsReader`, with `Connecti
     a refusal carries the broker's denial code. Fields the adapter refuses (an unknown field, `maxResults` out of
     range) are JSON-RPC invalid params (`-32602`); a provider refusal (Gmail 429, outage, sign-in lost) answers
     `{ allowed: false, decision: "error", denial: "provider_error", reason }` — the grant stood, the call did not.
-    Results keep the adapter's provenance: `mail` for Gmail, `contacts` for Contacts, `calendar` for Calendar, `drive` for Drive, `docs` for Docs, `sheets` for Sheets, `slides` for Slides, `tasks` for Tasks, `forms` for Forms.
+    Results keep the adapter's provenance: `mail` for Gmail, `contacts` for Contacts, `calendar` for Calendar, `drive` for Drive, `docs` for Docs, `sheets` for Sheets, `slides` for Slides, `tasks` for Tasks, `forms` for Forms, `meet` for Meet.
   - `openGoogleConnection(db, options)` in core (`connectors/google.ts`) builds the workspace's `GoogleConnection`
     with its client and tokens in `Credentials` under `credentials-connectors`.
   - `POST /api/inbox/agents/:id/revoke` and `DELETE /api/inbox/agents/:id` revoke the inbox token (and cancel its open
@@ -677,7 +729,7 @@ sign-in started through the routes is the connection `GmailReader` reads with. N
 ## Tests
 
 `packages/core/src/connectors/` has a fake Google server (`google.testServer.ts`: OAuth token, revoke, userinfo,
-Gmail, People, Calendar, Drive, Docs, Sheets, Slides, Tasks and Forms endpoints on `127.0.0.1`) and tests for the catalog, the state machine, the store, the sign-in (PKCE, loopback
+Gmail, People, Calendar, Drive, Docs, Sheets, Slides, Tasks, Forms and Meet endpoints on `127.0.0.1`) and tests for the catalog, the state machine, the store, the sign-in (PKCE, loopback
 redirect, state check, decline, incremental scopes, already-granted), renewal, disconnect, restore clearing, Gmail
 search and thread reading, bounds and every error path. The broker slice adds `connectionGrants.test.ts` (7 tests:
 grant creation and least-privilege scopes, refusals for unbuilt capabilities and bad input, replacement and agent
@@ -753,7 +805,15 @@ with 413, `forms` provenance refused by the execution gate, bad inputs refused b
 429/5xx/404/413/403/401 paths) and `formsAdapter.test.ts` (6 tests: the adapter's read-only actions and input checks,
 the broker's fail-closed decisions for Forms, Forms writes refused by the grant store and broker, Forms reads through
 the broker with provenance `forms` and masked accounts, and audit rows with no form title, question, answer,
-respondent email or token).
+respondent email or token). Slice 3j adds `meet.test.ts` (16 tests: the least-privilege `meetings.space.readonly`-only
+consent, getSpace parsing by space id or meeting code with its config enums, phone access PIN and SIP access code
+never asked for or kept, invalid link/code/enum dropped, listConferenceRecords parsing with `maxItems`,
+pageSize/pageToken and `nextPageToken`, malformed records skipped, the fields mask with no participant, email,
+recording or transcript, the 4 MB guard with 413, `meet` provenance refused by the execution gate, bad inputs refused
+before any call, and the 429/5xx/404/413/403/401 paths) and `meetAdapter.test.ts` (6 tests: the adapter's read-only
+actions and input checks, the broker's fail-closed decisions for Meet, Meet writes refused by the grant store and
+broker, Meet reads through the broker with provenance `meet` and masked accounts, and audit rows with no meeting
+code, link, PIN, SIP access code, participant email or token).
 
 **Not verified:** no real Google account, client or Gmail API was used for this slice. Everything was tested against
 the fake server only; the real-account check on the owner's machine is still to be done and recorded.
@@ -772,8 +832,10 @@ the fake server only; the real-account check on the owner's machine is still to 
   read is done in slice 3a, Google Calendar read in slice 3b, Google Drive read in slice 3c (`drive.file` only),
   Google Tasks read in slice 3d (`tasks.readonly` only), Google Docs read in slice 3e (`documents.readonly` only),
   Google Sheets read in slice 3f (`spreadsheets.readonly` only), Google Slides read in slice 3g
-  (`presentations.readonly` only), the Drive Picker's picked-file registry and daemon API in slice 3h and
-  Google Forms read in slice 3i (`forms.body.readonly` + `forms.responses.readonly` only); the Picker
+  (`presentations.readonly` only), the Drive Picker's picked-file registry and daemon API in slice 3h,
+  Google Forms read in slice 3i (`forms.body.readonly` + `forms.responses.readonly` only) and Google Meet read in
+  slice 3j (`meetings.space.readonly` only); the Picker
   page itself, whole-Drive search (`drive.readonly`, `drive.metadata.readonly`), Contacts writes, other contacts, the
   Workspace directory, Calendar writes, Calendar two-way sync (#143), Drive writes, deleting and sharing, Docs
-  writes, Sheets writes, Slides writes, Tasks writes, Forms writes and Google Tasks two-way sync (#144) are not.
+  writes, Sheets writes, Slides writes, Tasks writes, Forms writes, Meet writes (creating or changing spaces, settings
+  and ending a conference), Meet recordings and transcripts (in Drive) and Google Tasks two-way sync (#144) are not.
