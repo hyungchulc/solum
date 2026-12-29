@@ -115,6 +115,13 @@ export function noteBookmark(sqlite: DatabaseSync, recordId: string, actor: stri
   note(sqlite, recordId, actor, on ? "bookmark" : "unbookmark");
 }
 
+/** Captures in the trash that the capture cleanup would remove: by when they were taken, not when they were deleted. */
+const OLD_CAPTURES_WHERE = (() => {
+  const column = (name: string) => `json_extract(record, '$.${name}') AS ${name}`;
+  return `id IN (SELECT r.id FROM (SELECT id, bookmarked_at, ${["type", "status", "start_at", "due_at", "created_at"].map(column).join(", ")} FROM trash) r
+         WHERE r.type = 'capture' AND r.status IN ('inbox', 'archived') AND r.bookmarked_at IS NULL AND ${HAPPENED_MS} < ?)`;
+})();
+
 /** Deleted records that can come back, and what a record was like before each change. */
 export class RecordTrash {
   constructor(private readonly db: OneDb) {}
@@ -211,28 +218,40 @@ export class RecordTrash {
    * were deleted. One that was bookmarked or in use would have stayed there too, so only `purgeOld` ends its time.
    */
   purgeOldCaptures(days: number, now = new Date()): PurgeResult {
-    const column = (name: string) => `json_extract(record, '$.${name}') AS ${name}`;
-    return this.remove(
-      `id IN (SELECT r.id FROM (SELECT id, bookmarked_at, ${["type", "status", "start_at", "due_at", "created_at"].map(column).join(", ")} FROM trash) r
-         WHERE r.type = 'capture' AND r.status IN ('inbox', 'archived') AND r.bookmarked_at IS NULL AND ${HAPPENED_MS} < ?)`,
-      limitOf(days, now),
-    );
+    return this.remove(OLD_CAPTURES_WHERE, limitOf(days, now));
   }
 
-  private remove(where: string, value: SQLInputValue): PurgeResult {
+  /**
+   * What the nightly retention takes from the trash: records deleted more than `trashDays` ago, and captures in the trash
+   * older than `captureDays` by when they were taken (0 leaves both out). One scrub runs at the end, not one per delete.
+   */
+  purgeOldRetention(trashDays: number, captureDays: number, now = new Date()): PurgeResult {
+    const byDeleted = trashDays > 0 ? this.remove("deleted_at < ?", new Date(limitOf(trashDays, now)).toISOString(), false) : null;
+    const byCaptured = captureDays > 0 ? this.remove(OLD_CAPTURES_WHERE, limitOf(captureDays, now), false) : null;
+    const removed = (byDeleted?.removed ?? 0) + (byCaptured?.removed ?? 0);
+    // The second call already counted every file that is still there, including any the first could not remove.
+    const filesLeft = byCaptured?.filesLeft ?? byDeleted?.filesLeft ?? 0;
+    if (removed > 0) this.db.flushScrub();
+    return { removed, filesLeft };
+  }
+
+  private remove(where: string, value: SQLInputValue, scrub = true): PurgeResult {
     const { sqlite } = this.db;
     const removed = this.db.transaction(() => {
       sqlite.prepare(
         `INSERT OR IGNORE INTO deleted_files SELECT json_extract(a.value, '$.relative_path')
          FROM (SELECT attachments FROM trash WHERE ${where}) t, json_each(t.attachments) a`,
       ).run(value);
-      return Number(sqlite.prepare(`DELETE FROM trash WHERE ${where}`).run(value).changes);
+      const count = Number(sqlite.prepare(`DELETE FROM trash WHERE ${where}`).run(value).changes);
+      // The mark commits with the delete: a crash after this point still finds it and scrubs at the next start.
+      if (count > 0) this.db.markScrubNeeded();
+      return count;
     });
     // The text of a purged record was in the trash row and its history. secure_delete overwrites the changed pages; the scrub
-    // also clears the old WAL frames and compacts the file. If the database is busy it stays marked and is tried again later.
-    if (removed > 0) this.db.markScrubNeeded();
+    // also clears the old WAL frames, rebuilds the search index and compacts the file. If the database is busy it stays
+    // marked and is tried again later.
     const filesLeft = this.db.removeDeletedFiles({ scrub: false });
-    this.db.flushScrub();
+    if (scrub && removed > 0) this.db.flushScrub();
     return { removed, filesLeft };
   }
 

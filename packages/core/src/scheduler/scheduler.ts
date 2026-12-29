@@ -381,8 +381,7 @@ export class SchedulerEngine {
   /** Only when the user has set how long the trash is kept, or captures. Being in the trash does not keep a capture for longer. */
   private emptyOldTrash(): Result | null {
     const { dataRetentionDays, trashRetentionDays: days } = getSettings(this.db).advanced;
-    const trash = new RecordTrash(this.db);
-    const removed = (days ? trash.purgeOld(days).removed : 0) + (dataRetentionDays ? trash.purgeOldCaptures(dataRetentionDays).removed : 0);
+    const removed = days || dataRetentionDays ? new RecordTrash(this.db).purgeOldRetention(days, dataRetentionDays).removed : 0;
     return removed ? { summary: `Removed ${removed} records from the trash.`, metrics: { trashRemoved: removed } } : null;
   }
 

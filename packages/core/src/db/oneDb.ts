@@ -17,7 +17,16 @@ import { LINKS_SCHEMA } from "./recordLinks.js";
 import { RECORDINGS_SCHEMA } from "../meetings/recordings.js";
 import { NEWEST_CAPTURES, TIMELINE_SCHEMA } from "../timeline/captureWindow.js";
 import { noteBookmark, noteEdit, TRASH_SCHEMA } from "./recordTrash.js";
-import { SCRUB_PENDING_FILE, scrubDatabase, type ScrubResult } from "./scrub.js";
+import { scrubDatabase, type ScrubResult } from "./scrub.js";
+
+// One row, marked in the same transaction as a permanent delete. The generation grows with every mark, so a scrub that
+// started before a newer delete never clears the newer mark.
+const SCRUB_STATE_SCHEMA = `
+CREATE TABLE IF NOT EXISTS scrub_state (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  generation INTEGER NOT NULL,
+  marked_at TEXT NOT NULL
+);`;
 
 export interface OneDbOptions {
   /** Holds the database and the uploads directory. Created when missing. */
@@ -402,30 +411,28 @@ export class OneDb {
   /** Raw handle for modules that own their tables, such as the scheduler. */
   readonly sqlite: DatabaseSync;
   readonly rights: DatabaseRights = "private";
-  private readonly pendingScrubPath: string | null;
-  private scrubNeeded = false;
+  private readonly persistent: boolean;
   private transactionDepth = 0;
 
   constructor(options: OneDbOptions) {
     this.workspaceDir = resolve(options.workspaceDir);
     this.dbPath = options.dbPath ?? join(this.workspaceDir, "solum.db");
+    this.persistent = this.dbPath !== ":memory:";
     mkdirSync(this.workspaceDir, { recursive: true, mode: 0o700 });
-    if (this.dbPath !== ":memory:") {
+    if (this.persistent) {
       mkdirSync(dirname(this.dbPath), { recursive: true, mode: 0o700 });
       this.rights = restrict(this.dbPath);
     }
-    this.pendingScrubPath = this.dbPath === ":memory:" ? null : join(dirname(this.dbPath), SCRUB_PENDING_FILE);
     this.sqlite = new DatabaseSync(this.dbPath);
     this.sqlite.exec(
       // The timeout comes first: switching to WAL needs a lock that another starting process may hold.
       // secure_delete overwrites the cells of deleted rows, so their text does not wait in free pages for reuse.
       "PRAGMA busy_timeout = 5000; PRAGMA secure_delete = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
     );
-    this.sqlite.exec(SCHEMA + TRASH_SCHEMA + LINKS_SCHEMA + TIMELINE_SCHEMA + RECORDINGS_SCHEMA);
+    this.sqlite.exec(SCHEMA + TRASH_SCHEMA + LINKS_SCHEMA + TIMELINE_SCHEMA + RECORDINGS_SCHEMA + SCRUB_STATE_SCHEMA);
     addColumn(this, "dashboards", "drawn_by_solum", "INTEGER");
     // A scrub that could not finish last time (the database was busy, or the process stopped) is tried again now.
-    if (this.pendingScrubPath && existsSync(this.pendingScrubPath)) {
-      this.scrubNeeded = true;
+    if (this.hasPendingScrub) {
       try {
         this.flushScrub();
       } catch (error) {
@@ -438,52 +445,58 @@ export class OneDb {
     this.sqlite.close();
   }
 
-  /** Whether deleted rows may still be in the database file or its WAL. */
+  /** Whether deleted rows may still be in the database file, its WAL or the search index. */
   get hasPendingScrub(): boolean {
-    return this.scrubNeeded;
-  }
-
-  /** Marks the workspace for a scrub: the next flush overwrites and compacts what was deleted. */
-  markScrubNeeded(): void {
-    this.scrubNeeded = true;
-    if (!this.pendingScrubPath) return;
-    try {
-      writeFileSync(this.pendingScrubPath, "pending\n", { mode: 0o600 });
-    } catch {
-      // The scrub still runs in this process. A later deletion or start tries again.
-    }
-  }
-
-  /** Runs the scrub if one is needed. Returns at once when nothing was deleted for good. */
-  flushScrub(): ScrubResult {
-    return this.scrubNeeded ? this.scrubDeletedData() : { scrubbed: true };
+    return this.scrubGeneration() !== null;
   }
 
   /**
-   * Overwrites deleted content in the database and its WAL. Never runs inside a transaction: it stays pending and the next
-   * flush (or the next start) does it then. A busy database also stays pending; it is not an error.
+   * Marks that a scrub is needed. Call it inside the same transaction as the delete: the mark commits and rolls back
+   * with it, so a crash right after the delete cannot lose it. Every mark raises the generation.
    */
-  scrubDeletedData(): ScrubResult {
-    if (!this.pendingScrubPath) {
-      // In-memory databases have no file to scrub.
-      this.scrubNeeded = false;
-      return { scrubbed: true };
-    }
-    const inTransaction = this.transactionDepth > 0 || (this.sqlite as { isTransaction?: boolean }).isTransaction === true;
-    if (inTransaction) {
-      this.scrubNeeded = true;
-      this.markScrubNeeded();
-      return { scrubbed: false, deferred: "transaction" };
-    }
-    const result = scrubDatabase(this.sqlite);
-    if (!result.scrubbed) {
-      this.scrubNeeded = true;
-      this.markScrubNeeded();
-      return result;
-    }
-    this.scrubNeeded = false;
-    rmSync(this.pendingScrubPath, { force: true });
+  markScrubNeeded(): void {
+    if (!this.persistent) return;
+    this.sqlite.prepare(`INSERT INTO scrub_state (id, generation, marked_at) VALUES (1, 1, ?)
+      ON CONFLICT(id) DO UPDATE SET generation = generation + 1, marked_at = excluded.marked_at`).run(new Date().toISOString());
+  }
+
+  private scrubGeneration(): number | null {
+    if (!this.persistent) return null;
+    const row = this.sqlite.prepare("SELECT generation FROM scrub_state WHERE id = 1").get() as { generation?: number } | undefined;
+    return typeof row?.generation === "number" ? row.generation : null;
+  }
+
+  private inTransaction(): boolean {
+    return this.transactionDepth > 0 || (this.sqlite as { isTransaction?: boolean }).isTransaction === true;
+  }
+
+  /** Runs the scrub if one is marked. Returns at once when nothing was deleted for good. */
+  flushScrub(): ScrubResult {
+    if (this.scrubGeneration() === null) return { scrubbed: true };
+    if (this.inTransaction()) return { scrubbed: false, deferred: "transaction" };
+    return this.scrubNow();
+  }
+
+  /**
+   * Overwrites deleted content in the database, its WAL and the search index. Never runs inside a transaction: the mark
+   * stays and the next flush (or the next start) does it then. A busy database also stays marked; it is not an error.
+   * The mark is cleared only for the generation read before the scrub, so a deletion marked meanwhile stays pending.
+   */
+  scrubNow(): ScrubResult {
+    if (!this.persistent) return { scrubbed: true };
+    if (this.inTransaction()) return { scrubbed: false, deferred: "transaction" };
+    const generation = this.scrubGeneration();
+    if (generation === null) return { scrubbed: true };
+    const result = this.runScrub();
+    if (!result.scrubbed) return result;
+    const cleared = Number(this.sqlite.prepare("DELETE FROM scrub_state WHERE id = 1 AND generation = ?").run(generation).changes);
+    if (cleared === 0) return { ...result, deferred: "newer" };
     return result;
+  }
+
+  /** The VACUUM, the WAL checkpoint and the search-index rebuild. Kept apart so a test can place a concurrent mark inside a scrub. */
+  private runScrub(): ScrubResult {
+    return scrubDatabase(this.sqlite);
   }
 
   // Records
@@ -605,32 +618,44 @@ export class OneDb {
   /** Removes the files of deleted attachments, also those that an earlier try could not remove. Returns how many are left. */
   removeDeletedFiles(options: { scrub?: boolean } = {}): number {
     const done = this.sqlite.prepare("DELETE FROM deleted_files WHERE relative_path = ?");
-    let left = 0, removed = 0;
+    let left = 0;
+    const removed: string[] = [];
     for (const { relative_path: path } of this.sqlite.prepare("SELECT relative_path FROM deleted_files").all() as { relative_path: string }[]) {
       try {
         rmSync(join(this.workspaceDir, path), { force: true });
-        done.run(path);
-        removed++;
+        removed.push(path);
       } catch (error) {
         left++;
         console.error(`The file ${path} of a deleted record could not be removed yet: ${(error as Error).message}`);
       }
     }
-    if (removed > 0) {
-      this.markScrubNeeded();
+    if (removed.length > 0) {
+      // The rows and the mark commit together, so a crash after this cannot keep the path in the database without a scrub.
+      const finish = () => {
+        for (const path of removed) done.run(path);
+        this.markScrubNeeded();
+      };
+      if (this.inTransaction()) finish();
+      else this.transaction(finish);
       if (options.scrub !== false) this.flushScrub();
     }
     return left;
   }
 
-  /** For good, with its attachments and their files. `RecordTrash.put` is what a user's delete does. */
+  /**
+   * For good, with its attachments and their files. `RecordTrash.put` is what a user's delete does. The scrub is only
+   * marked here, not run: this is called in loops and inside transactions. The next flush (a purge, a cleanup, the next
+   * start) scrubs the marked generation.
+   */
   deleteRecord(id: string): boolean {
-    const deleted = this.sqlite.prepare("DELETE FROM records WHERE id = ?").run(id).changes > 0;
-    if (deleted) {
-      this.markScrubNeeded();
-      this.removeDeletedFiles({ scrub: false });
-      this.flushScrub();
-    }
+    const remove = () => {
+      const changed = this.sqlite.prepare("DELETE FROM records WHERE id = ?").run(id).changes > 0;
+      if (changed) this.markScrubNeeded();
+      return changed;
+    };
+    // A caller inside its own transaction (such as a recording whose sound never came) keeps that transaction.
+    const deleted = this.inTransaction() ? remove() : this.transaction(remove);
+    if (deleted) this.removeDeletedFiles({ scrub: false });
     return deleted;
   }
 
