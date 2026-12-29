@@ -59,6 +59,14 @@ impl ManagedDaemonHost {
         guard.child.is_some()
     }
 
+    pub fn http_token(&self) -> Option<[u8; 64]> {
+        let guard = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.child.as_ref().map(|child| *child.http_token())
+    }
+
     pub fn is_closed(&self) -> bool {
         let guard = self
             .state

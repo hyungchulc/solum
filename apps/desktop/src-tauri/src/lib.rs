@@ -2,6 +2,8 @@
 mod managed_daemon;
 #[cfg(desktop)]
 mod native_shortcuts;
+#[cfg(desktop)]
+mod tray;
 use serde::Serialize;
 #[cfg(all(desktop, unix))]
 use tauri::Manager;
@@ -103,7 +105,11 @@ pub fn run() {
         .setup(|app| {
             #[cfg(unix)]
             managed_daemon::start_for_app(app);
-            native_shortcuts::setup(app)
+            native_shortcuts::setup(app)?;
+            if let Err(error) = tray::setup(app) {
+                eprintln!("Tray icon could not start: {error}");
+            }
+            Ok(())
         })
         .on_window_event(native_shortcuts::on_window_event);
     let app = builder
@@ -118,13 +124,21 @@ pub fn run() {
             #[cfg(desktop)]
             native_shortcuts::open_quick_capture,
             #[cfg(desktop)]
-            native_shortcuts::hide_quick_capture
+            native_shortcuts::hide_quick_capture,
+            #[cfg(desktop)]
+            tray::set_tray_labels
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
 
     app.run(|app_handle, event| {
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Reopen { .. } = event {
+            tray::show_main(app_handle);
+        }
         if let tauri::RunEvent::Exit = event {
+            #[cfg(desktop)]
+            tray::shutdown(app_handle);
             #[cfg(all(desktop, unix))]
             {
                 let _ = app_handle.state::<managed_daemon::ManagedDaemonHost>().shutdown();
