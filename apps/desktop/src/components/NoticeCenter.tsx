@@ -6,6 +6,7 @@ import { formatCurrency, formatNumber, useI18n, type MessageKey } from '../i18n'
 import { errorMessage, memoryNames, stamp } from './ui'
 import { nativeNotices } from '../nativeNotices'
 import { jobName } from '../i18n/jobLabels'
+import { useOnline } from './OfflineNotice'
 
 const EVERY = 60_000
 export type NoticePage = 'Scheduler'|'Memory'|'Usage'
@@ -45,6 +46,9 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
   const root = useRef<HTMLDivElement>(null)
   const announce = useRef(popups)
   announce.current = popups
+  const online = useOnline()
+  const onlineNow = useRef(online); onlineNow.current = online
+  const wasOnline = useRef(online)
 
   function take({notices:list,unchecked:away}:NoticeList) {
     // What was there when the app opened is behind the bell. Only what comes up later is announced.
@@ -60,6 +64,8 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
     setPopup(shown=>[...added,...shown].filter(id=>list.some(notice=>notice.id===id&&!notice.seen)))
   }
   async function load() {
+    // Nothing is asked of a computer without a connection; the first look once it is back is the next one.
+    if (!onlineNow.current) return
     const mine = ++asked.current
     // The app says itself when solumd is out of reach.
     try { const list = await api.notices(); if (asked.current===mine) { take(list); setRead(true) } } catch { if (asked.current===mine) setRead(false) }
@@ -72,7 +78,14 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
   useEffect(()=>{ if (!popups) setPopup([]) },[popups])
   useEffect(()=>{ void load() },[fresh])
   useEffect(()=>{ mounted.current=true; return ()=>{ mounted.current=false; ++asked.current } },[])
-  useEffect(()=>{ const timer = setInterval(()=>void load(),EVERY); return ()=>clearInterval(timer) },[])
+  // The check pauses while offline and starts again as soon as the connection is back.
+  useEffect(()=>{
+    if (online && !wasOnline.current) void load()
+    wasOnline.current = online
+    if (!online) return
+    const timer = setInterval(()=>void load(),EVERY)
+    return ()=>clearInterval(timer)
+  },[online])
   useEffect(()=>{
     if (!open) return
     const outside = (event:PointerEvent) => { if (!root.current?.contains(event.target as Node)) setOpen(false) }
@@ -95,7 +108,8 @@ export function NoticeCenter({fresh,popups,memory,go}:{fresh:unknown; popups:boo
       <header className="flex items-center gap-2"><h2 className="me-auto">{t('Notices')}</h2>
         {!!unseen.length && <button className="btn" onClick={()=>void see(unseen.map(notice=>notice.id))}>{t('Mark all as seen')}</button>}</header>
       {error && <p role="alert">{error}</p>}
-      {!read && <p className="muted">{t(read===null?'Loading…':notices.length?'Solum could not look again just now, so this can be out of date.':'Solum could not look for notices. It tries again in a minute.')}</p>}
+      {!online ? <p className="muted">{t('Solum checks for notices again when you are back online.')}</p>
+        : !read && <p className="muted">{t(read===null?'Loading…':notices.length?'Solum could not look again just now, so this can be out of date.':'Solum could not look for notices. It tries again in a minute.')}</p>}
       {!!unchecked.length && <p className="muted">{t('Not looked at, because it is out of reach: {memories}.',{memories:unchecked.map(kind=>memoryNames[kind]).join(', ')})}</p>}
       {notices.length ? <ul>{notices.map(notice=>{
         const {title,detail} = words(notice)

@@ -143,3 +143,38 @@ it('localizes only verified canonical scheduler notice labels, keeping custom na
   act(()=>initializeI18n().setPreference('en'))
   expect(screen.getAllByText('Nightly Memory Maintenance failed')).toHaveLength(2)
 })
+
+it('pauses the notice check while offline and checks again when the connection is back',async()=>{
+  let online=true
+  Object.defineProperty(window.navigator,'onLine',{configurable:true,get:()=>online})
+  const get=vi.spyOn(api,'notices').mockResolvedValue({notices:[failed('a')],unchecked:[]})
+  const {rerender}=render(<NoticeCenter fresh={1} popups memory="memory-forest" go={go}/>); await settle()
+  expect(get).toHaveBeenCalledTimes(1)
+  await act(async()=>{ online=false; window.dispatchEvent(new Event('offline')) })
+  await act(async()=>{ await vi.advanceTimersByTimeAsync(180_000) })
+  rerender(<NoticeCenter fresh={2} popups memory="memory-forest" go={go}/>); await settle()
+  expect(get).toHaveBeenCalledTimes(1)
+  fireEvent.click(button('Notices, 1 new'))
+  expect(within(screen.getByRole('region',{name:'Notices'})).getByText('Solum checks for notices again when you are back online.')).toBeTruthy()
+  get.mockResolvedValue({notices:[failed('a'),proposal],unchecked:[]})
+  await act(async()=>{ online=true; window.dispatchEvent(new Event('online')); await Promise.resolve() })
+  expect(get).toHaveBeenCalledTimes(2)
+  expect(button('Notices, 2 new')).toBeTruthy()
+  // The minute check runs again too.
+  await act(async()=>{ await vi.advanceTimersByTimeAsync(60_000) })
+  expect(get).toHaveBeenCalledTimes(3)
+})
+
+it('waits for a connection instead of reporting a failed check when the app opens offline',async()=>{
+  let online=false
+  Object.defineProperty(window.navigator,'onLine',{configurable:true,get:()=>online})
+  const get=vi.spyOn(api,'notices').mockResolvedValue({notices:[],unchecked:[]})
+  render(<NoticeCenter fresh={1} popups memory="memory-forest" go={go}/>); await settle()
+  expect(get).not.toHaveBeenCalled()
+  fireEvent.click(button('Notices'))
+  const panel=within(screen.getByRole('region',{name:'Notices'}))
+  expect(panel.getByText('Solum checks for notices again when you are back online.')).toBeTruthy()
+  expect(panel.queryByText(/could not look for notices/)).toBeNull()
+  await act(async()=>{ online=true; window.dispatchEvent(new Event('online')); await Promise.resolve() })
+  expect(get).toHaveBeenCalledTimes(1)
+})
