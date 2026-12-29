@@ -205,12 +205,18 @@ describe('HIG design contracts', () => {
     }
   })
 
-  it('clears the settings backdrop blur when transparency is reduced, after the default rule that sets it', () => {
+  it('clears the settings backdrop blur when transparency is reduced, after the default rule that sets it, with the prefixed declaration first', () => {
     const base = css.indexOf('.settings-backdrop::backdrop { background: var(--scrim); backdrop-filter: blur(5px); }')
     const reduce = css.lastIndexOf('@media (prefers-reduced-transparency: reduce)')
     expect(base).toBeGreaterThan(-1)
     expect(reduce).toBeGreaterThan(base)
-    expect(css.slice(reduce)).toMatch(/\.settings-backdrop::backdrop\s*\{\s*backdrop-filter:\s*none;\s*-webkit-backdrop-filter:\s*none;\s*\}/)
+    // The prefixed declaration comes first and the standard one last, so the production CSS minifier keeps the standard
+    // declaration (when the prefixed one came last it retained only -webkit-backdrop-filter:none).
+    expect(css.slice(reduce)).toMatch(/\.settings-backdrop::backdrop\s*\{\s*-webkit-backdrop-filter:\s*none;\s*backdrop-filter:\s*none;\s*\}/)
+    // Every backdrop-filter pair in the sheet is in that order.
+    for (const [pair] of css.matchAll(/[^;{}]*backdrop-filter:[^;{}]*;[^;{}]*backdrop-filter:[^;{}]*;/g)) {
+      expect(pair, pair).toMatch(/-webkit-backdrop-filter:[^;]+;\s*backdrop-filter:/)
+    }
   })
 
   it('uses SF typography, tabular figures, native pane geometry, vibrancy, focus rings and reduced motion', () => {

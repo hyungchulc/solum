@@ -149,7 +149,7 @@
 @media (prefers-reduced-transparency: reduce) {
   :root, [data-theme="light"] { --surface-sidebar: #F3F2ED; --surface-toolbar: #FAF9F6; --surface-inspector: #F7F6F2; --scrim: rgba(26, 25, 24, 0.5); }
   [data-theme="dark"] { --surface-sidebar: #131314; --surface-toolbar: #18181A; --surface-inspector: #151517; --scrim: rgba(0, 0, 0, 0.8); }
-  .sidebar, .unified-toolbar, .inspector, dialog::backdrop { backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .sidebar, .unified-toolbar, .inspector, dialog::backdrop { -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
 
 @theme inline {
@@ -214,7 +214,7 @@
   .workspace-main { display: flex; flex: 1; flex-direction: column; min-width: 0; }
   .workspace-body { display: flex; flex: 1; min-height: 0; }
   .content-canvas { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; position: relative; }
-  .sidebar, .unified-toolbar, .inspector { backdrop-filter: blur(24px) saturate(180%); -webkit-backdrop-filter: blur(24px) saturate(180%); }
+  .sidebar, .unified-toolbar, .inspector { -webkit-backdrop-filter: blur(24px) saturate(180%); backdrop-filter: blur(24px) saturate(180%); }
 
   /* Linear / Cursor / Claude calm monochrome sidebar */
   .sidebar { width: var(--sidebar-width); flex-shrink: 0; display: flex; flex-direction: column; padding: 12px 10px; background: var(--surface-sidebar); border-inline-end: 1px solid var(--separator); overflow-y: auto; }
@@ -455,7 +455,7 @@
 .settings-backdrop::backdrop { background: var(--scrim); backdrop-filter: blur(5px); }
 /* Same selector as above, so the reduced-transparency override has to come after it to win. */
 @media (prefers-reduced-transparency: reduce) {
-  .settings-backdrop::backdrop { backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .settings-backdrop::backdrop { -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
 .settings-window {
   padding: 0; inline-size: min(920px, calc(100vw - 48px)); max-inline-size: none;
