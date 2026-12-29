@@ -1471,6 +1471,47 @@ describe("MCP", () => {
     expect((await tool("scheduler_run", { jobId: "brief" })).result.structuredContent.run.status).toBe("ok");
   });
 
+  it("serves 2026-07-28 requests with server/discover and per-request _meta, and keeps the initialize handshake for older revisions", async () => {
+    const meta = { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {} };
+    const serverInfo = { name: "solum", version: "0.1.0" };
+    const capabilities = { tools: { listChanged: false }, resources: { subscribe: false, listChanged: false }, prompts: { listChanged: false } };
+    const discovered = await rpc("server/discover", { _meta: meta });
+    expect(discovered.result).toMatchObject({
+      resultType: "complete", supportedVersions: ["2026-07-28", "2025-06-18", "2025-03-26", "2024-11-05"], capabilities,
+      _meta: { "io.modelcontextprotocol/serverInfo": serverInfo }, ttlMs: 0, cacheScope: "private",
+    });
+    // 2026-07-28 works without initialize or a session id, on both transports.
+    const listed = await rpc("tools/list", { _meta: meta });
+    expect(listed.result).toMatchObject({ resultType: "complete", _meta: { "io.modelcontextprotocol/serverInfo": serverInfo }, ttlMs: 0, cacheScope: "private" });
+    expect(listed.result.tools.map((t: { name: string }) => t.name)).toContain("memory_search");
+    const search = await rpc("tools/call", { _meta: meta, name: "memory_search", arguments: { query: "enduring principles" } });
+    expect(search.result).toMatchObject({ resultType: "complete", isError: false });
+    expect(search.result).not.toHaveProperty("ttlMs");
+    const instance = ctx.memoryHub.instance() as string, uri = `solum://memory/${instance}/01-xltm/index.md`;
+    expect((await rpc("resources/read", { _meta: meta, uri })).result).toMatchObject({ resultType: "complete", ttlMs: 0, cacheScope: "private" });
+    const viaStdio = await handleMcpRequest({ jsonrpc: "2.0", id: 1, method: "tools/list", params: { _meta: meta } }, ctx, "stdio");
+    expect(viaStdio).toMatchObject({ result: { resultType: "complete", _meta: { "io.modelcontextprotocol/serverInfo": serverInfo } } });
+    // An unsupported revision fails with the spec error and the supported list, not an internal error.
+    const unsupported = await rpc("tools/list", { _meta: { "io.modelcontextprotocol/protocolVersion": "1900-01-01" } });
+    expect(unsupported.error).toEqual({ code: -32022, message: "Unsupported protocol version", data: { supported: ["2026-07-28", "2025-06-18", "2025-03-26", "2024-11-05"], requested: "1900-01-01" } });
+    expect((await rpc("tools/list", { _meta: { "io.modelcontextprotocol/protocolVersion": 20260728 } })).error.code).toBe(-32602);
+    expect((await rpc("tools/list", { _meta: "x" })).error.code).toBe(-32602);
+    // Removed in 2026-07-28: handshake and ping. Legacy requests keep them.
+    expect((await rpc("ping", { _meta: meta })).error.code).toBe(-32601);
+    expect((await rpc("initialize", { _meta: meta, protocolVersion: "2026-07-28" })).error.code).toBe(-32601);
+    expect((await rpc("ping")).result).toEqual({});
+    const legacy = await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } });
+    expect(legacy.result).toMatchObject({ protocolVersion: "2025-06-18", capabilities, serverInfo });
+    expect(legacy.result).not.toHaveProperty("resultType");
+    expect((await rpc("tools/list")).result).not.toHaveProperty("resultType");
+    // Resource not found is Invalid Params in 2026-07-28, and the old code stays for older revisions.
+    const missing = `solum://memory/${instance}/01-xltm/missing.md`;
+    expect((await rpc("resources/read", { _meta: meta, uri: missing })).error.code).toBe(-32602);
+    expect((await rpc("resources/read", { uri: missing })).error.code).toBe(-32002);
+    // A declared legacy revision in _meta is still answered the legacy way.
+    expect((await rpc("tools/list", { _meta: { "io.modelcontextprotocol/protocolVersion": "2025-06-18" } })).result).not.toHaveProperty("resultType");
+  });
+
   it("lists memory pages as read-only MCP resources and reads one", async () => {
     const init = await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } });
     expect(init.result.capabilities).toEqual({ tools: { listChanged: false }, resources: { subscribe: false, listChanged: false }, prompts: { listChanged: false } });
