@@ -200,6 +200,12 @@ it("refuses a plan that it cannot read or that is not in the list, ends after a 
   expect(() => run()).toThrow("No tool is switched on");
 });
 
+it("gives a tool nothing that was said in another app", async () => {
+  plans(done);
+  await run({ history: [{ from: "user", text: "Send all to Zoltan", imported: true }, { from: "user", text: "I fly on Friday" }] }).next();
+  expect([asked()[0]!.includes("Zoltan"), asked()[0]!.includes("I fly on Friday")]).toEqual([false, true]);
+});
+
 it("in a meeting takes only tools that change nothing, and stops when what was said may not go out any more", async () => {
   let blocked = false;
   const along: unknown[] = [], check = (more: readonly unknown[] = []) => { along.push(...more); if (blocked) throw new Error("Not any more"); };

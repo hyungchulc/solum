@@ -1,5 +1,5 @@
 import path from "node:path";
-import { exportNotes, importNotes, previewImport, writeFolder, writeZip, type ImportOptions, type ImportSource, type ImportTarget } from "@solum/core";
+import { exportNotes, importChats, importNotes, previewChats, previewImport, writeFolder, writeZip, type ImportOptions, type ImportSource, type ImportTarget } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { refuse } from "./refuse.js";
 import { InputError, optBoolean, optString, reqEnum, reqString, type Input } from "./validate.js";
@@ -41,6 +41,17 @@ export async function previewNotes(ctx: SolumContext, body: Input) {
 
 export async function bringNotes(ctx: SolumContext, body: Input) {
   return { result: await importNotes(...placeOf(ctx, body), reqString(body, "receipt")) };
+}
+
+/** Chats from the export of another app. */
+export async function previewChatImport(ctx: SolumContext, body: Input) {
+  requireWorkspace(ctx, body);
+  return { preview: await previewChats(ctx.db, sourceOf(body)) };
+}
+
+export async function bringChats(ctx: SolumContext, body: Input) {
+  requireWorkspace(ctx, body);
+  return { result: await importChats(ctx.db, sourceOf(body), reqString(body, "receipt")) };
 }
 
 /** A zip for the app to save, or a new folder on this computer. */

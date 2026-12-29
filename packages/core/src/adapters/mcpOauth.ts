@@ -236,12 +236,14 @@ export const redeemCode = (service: Known, { client, redirect, verifier }: OAuth
 
 export const renewTokens = (service: Known, client: OAuthClient, refresh: string) => tokensFor(service, client, { grant_type: "refresh_token", refresh_token: refresh });
 
-/** Asks the service to end the tokens (RFC 7009). False when it did not say that it has. */
+/**
+ * Asks the service to end the tokens (RFC 7009). True only when it has said so for each of them: ending the refresh token does not
+ * have to end the access token, which can then be good until its time is over.
+ */
 export async function revokeTokens(service: Known, client: OAuthClient, { access, refresh }: Pick<OAuthTokens, "access" | "refresh">): Promise<boolean> {
   if (!service.revoke) return false;
   const all: [string, string][] = [...(refresh ? [["refresh_token", refresh] as [string, string]] : []), ["access_token", access]];
   const late = AbortSignal.timeout(REVOKE_MS);
   const done = await Promise.all(all.map(([kind, token]) => send(service.revoke!, service, client, { token, token_type_hint: kind }, late).then(({ status }) => status === 200, () => false)));
-  // Some take only one kind. Without the first one nothing new comes, and the other ends by itself.
-  return done[0]!;
+  return done.every(Boolean);
 }

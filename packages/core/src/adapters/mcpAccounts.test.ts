@@ -16,7 +16,7 @@ let dir: string, db: OneDb, servers: McpServers, stops: (() => void)[];
 /** What was asked of the service and of the server, one after the other. */
 let log: string[];
 /** The service that signs in, and the MCP server. Tests change what they say. */
-let service: { origin: string; meta: Record<string, unknown>; lasts?: number; scope?: string; iss?: string | null; error?: string; client: Record<string, unknown>; status: number; rotates: boolean; hold?: Promise<void>; says: (form: URLSearchParams) => object | undefined; revokes: number };
+let service: { origin: string; meta: Record<string, unknown>; lasts?: number; scope?: string; iss?: string | null; error?: string; client: Record<string, unknown>; status: number; rotates: boolean; keeps?: string; hold?: Promise<void>; says: (form: URLSearchParams) => object | undefined; revokes: number };
 let server: { url: string; origin: string; about: Record<string, unknown> | null; header?: string; accepts: (token: string) => boolean; wants?: string; echo?: string; hold?: Promise<void> };
 let valid: Set<string>, refreshes: Set<string>, count: number, codes: Map<string, URLSearchParams>;
 
@@ -48,7 +48,7 @@ beforeEach(async () => {
       if (service.iss !== null) back.searchParams.set("iss", service.iss ?? service.origin);
       return res.writeHead(302, { Location: back.href }).end();
     }
-    if (pathname === "/revoke") { log.push(`revoke ${form.get("token")}`); valid.delete(form.get("token")!); refreshes.delete(form.get("token")!); return res.writeHead(service.revokes).end(); }
+    if (pathname === "/revoke") { log.push(`revoke ${form.get("token")}`); valid.delete(form.get("token")!); refreshes.delete(form.get("token")!); return service.keeps && form.get("token")!.startsWith(service.keeps) ? json(res, 400, { error: "unsupported_token_type" }) : res.writeHead(service.revokes).end(); }
     if (pathname !== "/token") return res.writeHead(404).end();
     log.push(`token ${form.get("grant_type")} ${req.headers.authorization ?? ""}`.trim());
     const answer = service.says(form);
@@ -502,6 +502,14 @@ describe("signing out", () => {
     await signIn(id);
     service.revokes = 503;
     expect((await servers.signOut(id))!.revoked).toBe(false);
+    // Only for one of the two: the other one may still be good there.
+    service.revokes = 200;
+    for (const kind of ["access", "refresh"]) {
+      service.keeps = kind;
+      await signIn(id);
+      expect((await servers.signOut(id))!.revoked, kind).toBe(false);
+    }
+    delete service.keeps;
     delete service.meta.revocation_endpoint;
     await signIn(id);
     expect((await servers.signOut(id))!.revoked).toBe(false);
