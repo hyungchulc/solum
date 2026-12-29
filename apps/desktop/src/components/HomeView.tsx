@@ -4,22 +4,24 @@ import { ArrowUp, CalendarDays, File, Folder, History, Image, LoaderCircle, Mess
 import { useI18n, type MessageKey } from '../i18n'
 import { errorText, said, saidFirst } from '../i18n/said'
 import { inEnglish, LOCAL_TEXTS, PICK_TEXTS } from '../../../../packages/core/src/texts'
-import { type AttachmentMeta, type Conversation, type ConversationTurn, type EvaluatedDashboard, type QueuedMessage, type ToolCall } from '../api'
+import { type AttachmentMeta, type Conversation, type ConversationTurn, type EvaluatedDashboard, type LiveActivity as LiveActivityData, type QueuedMessage, type ToolCall } from '../api'
 import { useApi } from '../workspace'
 import { insteadText } from '../limits'
 import { Disclosure, Mark, errorMessage, type ViewProps } from './ui'
 import { useUploads } from './uploads'
 import { ModelPicker, OnDeviceSwitch } from './ModelPicker'
 import { DashboardPicker } from './Dashboard'
+import { emptyLiveActivity, LiveActivity } from './LiveActivity'
 import { chatOrigins } from './ChatImport'
 import { useHeldWords } from './Incognito'
 import { ConversationList } from './ConversationList'
 import { CopyButton, Markdown } from './Markdown'
 import { RulesUsed } from './RulesUsed'
 import { AnswerSources } from './TurnHelp'
-import { AllowCall, ToolsUsed, useMyTools } from './ChatTools'
+import { AllowCall, alwaysOf, ToolsUsed, useMyTools, type Decision } from './ChatTools'
 import { pressed } from '../shortcuts'
 import { WEB_MODELS } from '../../../../packages/core/src/captions/captions'
+import { FORGETTING_CLIS } from '../../../../packages/core/src/incognito/clis'
 import { readChatDraft, writeChatDraft } from '../chatDraft'
 
 const prompts = [
@@ -34,10 +36,11 @@ type Message = {text:string; model?:string; files?:string[]; context?:string[]; 
 /** What the command palette asked for: the chat with this id, or a new one. */
 export type ChatIntent = {id?:string; incognito?:true}
 
-export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,intent,onIntentDone,inspector,openInspector}:ViewProps & {
+export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,intent,onIntentDone,inspector,openInspector,activity}:ViewProps & {
   intent?:ChatIntent; onIntentDone?:()=>void
   /** The model for this chat only. Empty follows the default of the workspace. */
   picked:string; defaultModel:string; selectModel:(id:string)=>void; visible:boolean
+  activity?:LiveActivityData
 }) {
   const api = useApi()
   const { t, locale } = useI18n()
@@ -90,7 +93,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   const forbid=()=>{ setWebFor(undefined);setToolsFor(undefined) }
   useEffect(forbid,[api,model,onDevice,secret])
   /** The call that waits, and what ends the waiting. */
-  const [asking,setAsking]=useState<{call:ToolCall; decide:(approved?:boolean)=>void}>()
+  const [asking,setAsking]=useState<{call:ToolCall; decide:(decision?:Decision)=>void}>()
   const waitingCall=useRef(asking);waitingCall.current=asking
   useEffect(()=>()=>waitingCall.current?.decide(),[api])
   const [error,setError]=useState('')
@@ -117,7 +120,9 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   const wish=useRef(0)
   /** A saved chat can be read, and nothing can be added to it while this is incognito. */
   const readOnly=secret&&!!conversation&&!conversation.incognito
-  const locked=busy||!!uploads.pending||!!opening||readOnly
+  /** Its program can keep what it gets, so solumd gives it nothing of an incognito chat. */
+  const keeps=secret&&!readOnly&&!FORGETTING_CLIS.includes(model)&&data.models.some(({id,kind})=>id===model&&kind==='cli')
+  const locked=busy||!!uploads.pending||!!opening||readOnly||keeps
   /** Whether something is written, attached or still uploading, as of the last render. `open` waits, so its own values are old by then. */
   const waiting=useRef(false)
   waiting.current=!!(draft.trim()||files.length||uploads.pending)
@@ -149,10 +154,12 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
       let result=await api.chat(message,picked||undefined,files.map(f=>f.id),onDevice,conversation?.id,...(web||tools?[web?model:undefined,...(tools?[model,mine.grant]:[])]:[]))
       while(result.waiting) {
         const call=result.waiting
-        const approved=await new Promise<boolean|undefined>(decide=>setAsking({call,decide}))
+        const decision=await new Promise<Decision|undefined>(decide=>setAsking({call,decide}))
         setAsking(undefined)
-        if(approved===undefined) { void api.dropCall(call.id).catch(()=>{}); return }
-        result=await api.decideCall(call.id,approved)
+        if(decision===undefined) { void api.dropCall(call.id).catch(()=>{}); return }
+        result=await api.decideCall(call.id,decision!==false,...alwaysOf(call,decision))
+        // The tools are other ones by this.
+        if(decision==='always') mine.look()
       }
       setConversation(result.conversation)
       if(result.queued) {
@@ -366,6 +373,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
         </form>
         {readOnly&&<p className="muted text-xs mt-2" role="status">{t('This chat is saved, so it cannot go on in incognito. Start a new one.')} <button type="button" className="btn" disabled={busy||!!uploads.pending} onClick={startNew}>{t('New chat')}</button></p>}
         {secret&&!readOnly&&<p className="muted text-xs mt-2">{t(session?'This chat is only in the memory of solumd until you leave incognito.':'This chat is only in the memory of solumd, until you end it or Solum stops. The rest of Solum goes on as always, also the capture of other windows.')} {t('Of each request, Solum notes only the time, how long it took, the model, where that runs, the tokens, the cost and how it ended. What the provider of the model keeps is its own matter.')}</p>}
+        {keeps&&<p className="text-xs mt-2" role="status">{t('{model} can keep a history of its own, and Solum cannot switch that off, so it gets nothing in incognito. Choose another model.',{model:modelName(model)})}</p>}
         {!empty&&!readOnly&&<p className="muted text-xs mt-2">{t(alone?'Solum Local looks only at your message, not at the chat before it.':withheld?'Earlier messages of this chat go along with yours, except the ones that you kept on this computer.':'Earlier messages of this chat go along with yours.')}</p>}
         {web&&<p className="muted text-xs mt-2">{t('{model} searches the web with what you write in this chat. Your notes, files and earlier answers are not part of the search.',{model:modelName(model)})}</p>}
         {tools&&<p className="muted text-xs mt-2">{t('{model} chooses tools from what you write in this chat. Your notes, files and earlier answers are not part of it, but what a tool answers is.',{model:modelName(model)})} <span className="break-words">{mine.names.join(' · ')}</span></p>}
@@ -374,8 +382,9 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
           {prompts.filter(({label})=>!secret||label!=='Build a live dashboard').map(({icon:Icon,label,message})=><button key={label} disabled={locked} title={t(message)} onClick={()=>send(t(message))}><Icon/>{t(label)}</button>)}
         </div>}
       </div>
-    {inspector&&createPortal(<DashboardPicker key={dashboardId} boards={allBoards} records={data.records} initialId={dashboardId}/>,inspector)}
+    {inspector&&createPortal(<><LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.models}/><DashboardPicker key={dashboardId} boards={allBoards} records={data.records} initialId={dashboardId}/></>,inspector)}
     {visible&&!inspector&&<div className="px-6 pb-4"><Disclosure title={t('Live Dashboard')}>
+      <LiveActivity activity={activity??data.activity??emptyLiveActivity()} models={data.models}/>
       <DashboardPicker key={dashboardId} boards={allBoards} records={data.records} initialId={dashboardId}/>
     </Disclosure></div>}
   </div>

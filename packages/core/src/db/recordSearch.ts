@@ -1,47 +1,15 @@
 import { randomUUID } from "node:crypto";
 import type { SQLInputValue } from "node:sqlite";
 import { setImmediate } from "node:timers/promises";
-import { excerptAround, matchesPrefix, queryTerms, rankPages, terms } from "../memory/ranking.js";
+import { excerptAround, matchesPrefix, queryTerms, rankPages } from "../memory/ranking.js";
 import type { RecordType } from "../types.js";
 import { isIncognito } from "../incognito/session.js";
 import { toMillis, type OneDb } from "./oneDb.js";
+import { indexed, SEARCH_INDEX_SQL as INDEX, searchIndexNeedsBuild, writeSearchIndexVersion } from "./searchIndex.js";
 
-/** Raise this when terms() changes, so that existing workspaces build their index again. */
-const INDEX_VERSION = 2;
-const VERSION_KEY = "search.indexVersion";
 const BATCH = 500;
 const HISTORY_LIMIT = 200;
 const TITLE_WEIGHT = 3;
-
-// Triggers note what changed, whichever process or module wrote it, and the next search indexes it. Deleted text leaves at
-// once. The index holds terms only, so the text itself is not stored twice. terms() alone decides what counts as the same
-// word, so SQLite must neither drop accents nor split at marks by itself.
-const INDEX = `
-DROP TRIGGER IF EXISTS search_record_added;
-DROP TRIGGER IF EXISTS search_record_changed;
-DROP TRIGGER IF EXISTS search_record_deleted;
-DROP TABLE IF EXISTS search_index;
-DROP TABLE IF EXISTS search_docs;
-DROP TABLE IF EXISTS search_pending;
-CREATE TABLE search_docs (doc INTEGER PRIMARY KEY, record_id TEXT NOT NULL UNIQUE);
-CREATE TABLE search_pending (record_id TEXT PRIMARY KEY) WITHOUT ROWID;
-CREATE VIRTUAL TABLE search_index USING fts5(title, body, content='', contentless_delete=1,
-  tokenize="unicode61 remove_diacritics 0 categories 'L* N* M* Co'");
-CREATE TRIGGER search_record_added AFTER INSERT ON records BEGIN
-  INSERT OR IGNORE INTO search_pending VALUES (new.id);
-END;
-CREATE TRIGGER search_record_changed AFTER UPDATE OF title, body, tags, properties ON records
-WHEN old.title <> new.title OR old.body <> new.body OR old.tags <> new.tags
-  OR json_extract(old.properties, '$.appName') IS NOT json_extract(new.properties, '$.appName') BEGIN
-  INSERT OR IGNORE INTO search_pending VALUES (new.id);
-END;
-CREATE TRIGGER search_record_deleted AFTER DELETE ON records BEGIN
-  DELETE FROM search_index WHERE rowid = (SELECT doc FROM search_docs WHERE record_id = old.id);
-  DELETE FROM search_docs WHERE record_id = old.id;
-  DELETE FROM search_pending WHERE record_id = old.id;
-END;
-INSERT INTO search_pending SELECT id FROM records;
-`;
 
 const HISTORY = `
 CREATE TABLE IF NOT EXISTS saved_searches (
@@ -124,17 +92,16 @@ function conditions({ type, app, since, until }: RecordSearchFilters) {
   return { clauses, params };
 }
 
-const indexed = (text: string) => [...terms(text)].map(({ term }) => term).join(" ");
-
 /** Ranked search over One DB, such as imported screen captures, and the searches the user ran before. */
 export class RecordSearch {
   constructor(private readonly db: OneDb) {
     db.sqlite.exec(HISTORY);
-    if (db.getSetting(VERSION_KEY) === INDEX_VERSION) return;
+    if (!searchIndexNeedsBuild(db.sqlite)) return;
     db.transaction(() => {
-      if (db.getSetting(VERSION_KEY) === INDEX_VERSION) return;
+      // Another process may have built it meanwhile.
+      if (!searchIndexNeedsBuild(db.sqlite)) return;
       db.sqlite.exec(INDEX);
-      db.setSetting(VERSION_KEY, INDEX_VERSION);
+      writeSearchIndexVersion(db.sqlite);
     });
   }
 

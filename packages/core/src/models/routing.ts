@@ -5,7 +5,7 @@ import type { ModelProviderInfo, TaskCategory } from "../types.js";
 import { Harness } from "./harness.js";
 import { AUTO_MODEL, generateAssistantReply, isDashboardRequest, LOCAL_MODEL, type AssistantReply, type AssistantRequest } from "./modelRouter.js";
 import { hitLimit, LimitLog, limitText, type HitLimit } from "./limits.js";
-import { askModel, canAsk, detectAvailableModels, ModelError, placeOf, type CallOptions, type Destination, type ModelAnswer, type ModelRequest } from "./providers.js";
+import { askModel, canAsk, detectAvailableModels, forgets, ModelError, placeOf, type CallOptions, type Destination, type ModelAnswer, type ModelRequest } from "./providers.js";
 import { SentLog, type SentPart, type SentUse } from "./sentLog.js";
 import { budgetStatus, UsageLog, type ModelCall } from "./usage.js";
 import { inEnglish, reasonOf, told, type SolumText } from "../texts.js";
@@ -173,6 +173,8 @@ export interface RoutedCall {
   run(modelId: string, standing: Pick<AssistantRequest, "system" | "effort">, send: Send): Promise<AssistantReply>;
 }
 
+const KEEPS: SolumText = { key: "Its program can keep a history of its own, and Solum cannot switch that off, so it gets nothing in incognito." };
+
 /** Makes one call with the chosen model, or with Auto's pick, and records it. With Auto, a model that cannot answer is followed by the next. */
 export async function runRouted(
   db: OneDb,
@@ -238,6 +240,7 @@ export async function runRouted(
   };
 
   if (wanted !== AUTO_MODEL) {
+    if (secret && !forgets(wanted)) throw told(ModelError, "{name}: {reason}", { name: wanted, reason: KEEPS });
     if (onDevice && !isOnDevice(wanted, await detectAvailableModels())) {
       throw told(ModelError, "This message may only go to a model on this computer. Choose one of those.");
     }
@@ -255,7 +258,7 @@ export async function runRouted(
     reasons.push({ key: "{name}: {reason}", params: { name: model, reason } });
   };
   for (const { id, reason } of candidates(db, task, onDevice === true, models)) {
-    const refused = refusal(db, id, task, onDevice === true, models, now());
+    const refused = secret && !forgets(id) ? { reason: KEEPS, limit: undefined } : refusal(db, id, task, onDevice === true, models, now());
     if (refused) {
       skip(id, refused.reason, refused.limit);
       continue;

@@ -12,10 +12,10 @@ import { assertText, checkedName, checkedSpec, downloadsFrom, joinCommand, sameP
 import type { ServerDraft, ServerSource } from "./sources.js";
 import { canonical, isTable, type Plain, type Table } from "./values.js";
 
-const TABLES = `
+export const EXTENSION_TABLES = `
 CREATE TABLE IF NOT EXISTS extensions (
   id TEXT PRIMARY KEY,
-  -- "mcp" for a server. Room for other kinds.
+  -- "mcp" for a server, "skill" for a skill.
   kind TEXT NOT NULL,
   name TEXT NOT NULL COLLATE NOCASE,
   title TEXT NOT NULL,
@@ -51,7 +51,7 @@ export interface Said { message: string; text?: SolumText }
 export const saidOf = (error: Error): Said => { const text = textOf(error); return { message: error.message, ...(text && { text }) }; };
 /** A draft as the app gets it. */
 export type ShownDraft = Omit<ServerDraft, "problem"> & { problem?: Said };
-const note = (key: SolumText["key"], params?: SolumText["params"]): Said => { const text = { key, ...(params && { params }) }; return { message: inEnglish(text), text }; };
+export const note = (key: SolumText["key"], params?: SolumText["params"]): Said => { const text = { key, ...(params && { params }) }; return { message: inEnglish(text), text }; };
 
 export interface NewExtension extends Partial<ServerSpec> {
   name: string;
@@ -178,7 +178,7 @@ export class Extensions {
   private busy = false;
 
   constructor(private readonly db: OneDb, private readonly place: CliPlace, private readonly servers: () => ChatServers, private readonly now: () => Date = () => new Date()) {
-    db.sqlite.exec(TABLES);
+    db.sqlite.exec(EXTENSION_TABLES);
   }
 
   choices(): ExtensionChoices {

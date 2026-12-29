@@ -6,7 +6,7 @@ import { linesBefore } from '../captions'
 import { formatNumber, useI18n } from '../i18n'
 import type { SpeechState } from '../speech'
 import { useApi } from '../workspace'
-import { AllowCall, ToolsUsed, useMyTools } from './ChatTools'
+import { AllowCall, alwaysOf, ToolsUsed, useMyTools, type Decision } from './ChatTools'
 import { Markdown } from './Markdown'
 import { RulesUsed } from './RulesUsed'
 import { errorMessage } from './ui'
@@ -33,7 +33,7 @@ export function useTurnHelp({ heard, modelId, onDevice, pauseMs, looking, sessio
   const canRead = session?.reads !== false, records = heard.step !== 'off' && canRead && recordsFor === terms, web = heard.step !== 'off' && canSearch && webFor === terms
   const offered = useMyTools('meeting', looking), toolTerms = JSON.stringify([terms, offered.grant]), canUseTools = !session && !onDevice && !!offered.names.length && modelId !== 'solum-local', tools = heard.step !== 'off' && canUseTools && toolsFor === toolTerms
   /** The call that waits for the user, and what ends the waiting. */
-  const [deciding, setDeciding] = useState<{ call: ToolCall; decide: (approved: boolean) => void }>()
+  const [deciding, setDeciding] = useState<{ call: ToolCall; decide: (decision: Decision) => void }>()
   const fresh = heard.lines.filter(({ id }) => id > done), last = fresh.at(-1)
   // The newest ones without a gap, as many as solumd takes.
   let room = CAPTION_LIMITS.characters
@@ -49,17 +49,19 @@ export function useTurnHelp({ heard, modelId, onDevice, pauseMs, looking, sessio
     const mine = running.current = new AbortController(), upTo = turn.at(-1)!, before = linesBefore(heard.lines, heard.lines.indexOf(turn[0]!))
     tried.current = upTo.id
     setAsking(true); setProblem(undefined)
+    let changed = false
     try {
       let result = await api.answerTurn({ lines: turn.map(({ text }) => text), before, modelId, onDevice, ...(records && { records }), ...(web && { web }), ...(tools && { tools, toolsGrant: offered.grant }) }, mine.signal)
       while (result.waiting) {
         const { waiting } = result
-        const approved = running.current === mine ? await new Promise<boolean | undefined>(decide => {
+        const decision = running.current === mine ? await new Promise<Decision | undefined>(decide => {
           setDeciding({ call: waiting, decide })
           mine.signal.addEventListener('abort', () => decide(undefined), { once: true })
         }) : undefined
-        if (approved === undefined || running.current !== mine) { void api.dropCall(waiting.id).catch(() => {}); return }
+        if (decision === undefined || running.current !== mine) { void api.dropCall(waiting.id).catch(() => {}); return }
         setDeciding(undefined)
-        result = await api.decideTurnCall(waiting.id, approved, mine.signal)
+        changed ||= decision === 'always'
+        result = await api.decideTurnCall(waiting.id, decision !== false, mine.signal, ...alwaysOf(waiting, decision))
       }
       if (running.current !== mine) return
       const { help } = result
@@ -72,6 +74,8 @@ export function useTurnHelp({ heard, modelId, onDevice, pauseMs, looking, sessio
       if (tools) offered.look()
     } finally {
       if (running.current === mine) { running.current = undefined; setAsking(false) }
+      // The tools are other ones by now. Only at the end, because that takes the yes to them away.
+      if (changed) offered.look()
     }
   }
   const asked = useRef(ask), allowedNow = useRef<string>(undefined)

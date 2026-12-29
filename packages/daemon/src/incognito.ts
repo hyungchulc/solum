@@ -1,5 +1,5 @@
 import { beginIncognito, endIncognito, INCOGNITO_FILE_BYTES, incognitoSession, RecordSearch, Recordings, type AttachmentMeta, type Discarded, type IncognitoEnded, type IncognitoState } from "@solum/core";
-import { letGo, type SolumContext } from "./app.js";
+import { expireCall, type SolumContext } from "./app.js";
 import { refuse } from "./refuse.js";
 import { optBoolean, reqString, type Input } from "./validate.js";
 
@@ -25,7 +25,7 @@ export async function enterIncognito({ ctx, body }: { ctx: SolumContext; body: I
   }
   beginIncognito(db, reads);
   if (!before) {
-    for (const id of [...ctx.toolRuns.keys()]) { letGo(ctx, id)?.run.close(); ended.calls++; }
+    for (const id of [...ctx.toolRuns.keys()]) { expireCall(ctx, id); ended.calls++; }
     ctx.chatQueue.rest();
     ended.jobs = ctx.scheduler.rest();
     const running = ctx.repriseImport.current();

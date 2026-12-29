@@ -254,18 +254,19 @@ function oldSound(db: OneDb): StepResult | null {
   };
 }
 
-/** By the days for the trash, and those for captures. Being in the trash does not keep a capture for longer. */
+/** By the days for the trash, and those for captures. Being in the trash does not keep a capture for longer. One scrub runs at the end of both. */
 function oldTrash(db: OneDb): StepResult | null {
   const { dataRetentionDays, trashRetentionDays: days } = getSettings(db).advanced;
   if (!days && !dataRetentionDays) return null;
-  const trash = new RecordTrash(db);
-  const removed = (days ? trash.purgeOld(days).removed : 0) + (dataRetentionDays ? trash.purgeOldCaptures(dataRetentionDays).removed : 0);
+  const removed = new RecordTrash(db).purgeOldRetention(days, dataRetentionDays).removed;
   return { summary: `Removed ${removed} records from the trash.`, metrics: { trashRemoved: removed } };
 }
 
 async function backup(db: OneDb): Promise<StepResult> {
   const { backupDir, backupsKept } = getSettings(db).advanced;
-  const { name, bytes, counts } = await createBackup(db, backupDir, { scheduled: true });
+  // Switched off while it runs (take back of the permission), the backup is thrown away.
+  const wanted = () => Boolean((db.sqlite.prepare("SELECT enabled FROM scheduler_jobs WHERE id = 'backup'").get() as { enabled?: number } | undefined)?.enabled);
+  const { name, bytes, counts } = await createBackup(db, backupDir, { scheduled: true, wanted });
   const { removed, damaged } = await removeOldBackups(db, backupDir, backupsKept);
   return {
     summary: lines(`Saved ${name} with ${counts.records} records and ${counts.memoryFiles} memory files.`, removed && `Removed ${removed} older backups.`,

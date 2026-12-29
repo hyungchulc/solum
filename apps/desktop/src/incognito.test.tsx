@@ -49,7 +49,7 @@ beforeEach(async () => {
   for (const stream of [daemon.stdout!, daemon.stderr!]) stream.on('data', part => { log += part })
   await vi.waitFor(() => { if (!log.includes('listening on')) throw new Error('solumd is not ready: ' + log) }, { timeout: 15_000, interval: 50 })
   vi.stubGlobal('fetch', (path: string, init?: RequestInit) => network(`http://127.0.0.1:${port}${path}`, { ...init, signal: undefined }))
-  await solumd('settings', 'PATCH', { general: { language: 'en' }, models: { routingMode: 'manual', defaultProvider: 'claude' } })
+  await solumd('settings', 'PATCH', { general: { language: 'en', onboardingCompleted: true }, models: { routingMode: 'manual', defaultProvider: 'claude' } })
   key = (await solumd<Bootstrap>('bootstrap')).workspaceKey
   act(() => initializeI18n().setPreference('en'))
 }, 20_000)
@@ -142,6 +142,17 @@ it('keeps one chat out of everything, and offers it until it is ended', async ()
   expect(await screen.findByText('Discarded: Chats: 1 · Messages with their answers: 1 · Files: 0')).toBeTruthy()
   expect((await solumd<{ incognito: Bootstrap['incognito'] }>('incognito')).incognito.chats).toEqual([])
   expect(stored.join()).not.toContain('heron')
+}, 20_000)
+
+it('sends nothing to a program that keeps a history of its own, and says so before', async () => {
+  await solumd('settings', 'PATCH', { models: { defaultProvider: 'grok' } })
+  await open()
+  type(`The ${SECRET}`)
+  const sending = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Send message' }).disabled
+  expect(sending()).toBe(false)
+  fireEvent.click(box('Incognito'))
+  expect(await screen.findByText('Grok can keep a history of its own, and Solum cannot switch that off, so it gets nothing in incognito. Choose another model.')).toBeTruthy()
+  expect(sending()).toBe(true)
 }, 20_000)
 
 it('never lets text that was written in incognito into a saved chat or into the draft', async () => {

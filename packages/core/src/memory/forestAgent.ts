@@ -5,6 +5,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import type { OneDb } from "../db/oneDb.js";
 import { Conversations } from "../db/conversations.js";
 import { isIncognito } from "../incognito/session.js";
+import { PermissionStore } from "../security/permissions.js";
 import { told } from "../texts.js";
 import { ForestError, runForest, superseded, type ForestRunner } from "./agentForest.js";
 
@@ -275,6 +276,7 @@ export class ForestAgent {
         if (files.length !== 1 || !files[0]!.read_to_end) throw told(ForestError, "The forest has not taken every message yet. Solum tries it again with the next one.");
         const mark = this.db.sqlite.prepare("UPDATE conversation_turns SET forest = ? WHERE id = ?");
         this.db.transaction(() => { for (const { id } of turns) mark.run(info.key, id); });
+        new PermissionStore(this.db).noteFeature("used", { id: "forest", name: "Memory Forest" }, "solum");
         brought += turns.length;
       } finally {
         rmSync(file, { force: true });

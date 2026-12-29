@@ -1,5 +1,5 @@
 import {
-  assertExecutionAllowed, budgetStatus, INCOGNITO_USE, isIncognito, checkReaderPath, getSettings, isAgentWritable, RecordSearch, SETTINGS_SECTIONS, settingPaths, summaryOf, transcriptOf, updateSettings, UsageLog, validateSettingsPatch,
+  assertExecutionAllowed, budgetStatus, INCOGNITO_USE, isIncognito, checkReaderPath, getSettings, isAgentWritable, PermissionStore, RecordSearch, SETTINGS_SECTIONS, settingPaths, summaryOf, transcriptOf, updateSettings, UsageLog, validateSettingsPatch,
   type ProtectedActionType,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
@@ -46,6 +46,9 @@ export class RpcError extends Error {
     super(message);
   }
 }
+
+/** Refused because Solum is incognito, and not by a switch. So the log of permissions does not have it. */
+class Resting extends RpcError {}
 
 interface Tool {
   description: string;
@@ -343,6 +346,16 @@ function modernResult(method: string, result: unknown) {
   };
 }
 
+/** What an agent used or was refused, by the name of the tool. Never what it asked or got. What is done is done, so a log that fails is no error for the agent, which would do it again. */
+function note({ db }: SolumContext, event: "used" | "denied", method: string, tool: unknown, transport: McpTransport) {
+  const known = typeof tool === "string" && Object.hasOwn(TOOLS, tool) ? tool : undefined;
+  try {
+    new PermissionStore(db).noteFeature(event, { id: known && TOOLS[known]!.writes && known !== "memory_propose_write" ? "agents-write" : "agents", name: known ?? method }, `mcp_${transport}`);
+  } catch (error) {
+    console.error(`The log of permissions could not be written: ${(error as Error).message}`);
+  }
+}
+
 async function callTool(params: Input, ctx: SolumContext, transport: McpTransport) {
   const name = params.name;
   if (typeof name !== "string" || !Object.hasOwn(TOOLS, name)) {
@@ -354,8 +367,13 @@ async function callTool(params: Input, ctx: SolumContext, transport: McpTranspor
     // The settings pass can wait on connected folders; the user may have switched agents off meanwhile.
     assertSwitchedOn(ctx, transport);
     // Before anything of it is looked at, because a refusal in the audit log would have its words. Reading goes on.
-    if (TOOLS[name]!.writes && isIncognito(ctx.db)) throw new RpcError(EXECUTION_DENIED, "Solum takes no changes from agents at the moment. Try again later.");
-    const output = await TOOLS[name]!.run(args, ctx, `mcp_${transport}`);
+    if (TOOLS[name]!.writes && isIncognito(ctx.db)) throw new Resting(EXECUTION_DENIED, "Solum takes no changes from agents at the moment. Try again later.");
+    const output = await TOOLS[name]!.run(args, ctx, `mcp_${transport}`).catch((error: unknown) => {
+      // It got past the switches, and may have done a part of it.
+      if (!(error instanceof RpcError || error instanceof InputError)) note(ctx, "used", "tools/call", name, transport);
+      throw error;
+    });
+    note(ctx, "used", "tools/call", name, transport);
     assertSwitchedOn(ctx, transport);
     return { content: [{ type: "text", text: JSON.stringify(output, null, 2) }], structuredContent: output, isError: false };
   } catch (error) {
@@ -505,6 +523,17 @@ function getPrompt(params: Input) {
 }
 
 async function dispatch(method: string, params: Input, ctx: SolumContext, transport: McpTransport) {
+  try {
+    const answer = await answerTo(method, params, ctx, transport);
+    if (method === "resources/list" || method === "resources/read") note(ctx, "used", method, undefined, transport);
+    return answer;
+  } catch (error) {
+    if (error instanceof RpcError && !(error instanceof Resting) && error.code === EXECUTION_DENIED && /^(tools\/call|resources\/(list|read))$/.test(method)) note(ctx, "denied", method, params.name, transport);
+    throw error;
+  }
+}
+
+async function answerTo(method: string, params: Input, ctx: SolumContext, transport: McpTransport) {
   assertSwitchedOn(ctx, transport);
   switch (method) {
     case "server/discover":
