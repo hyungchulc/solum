@@ -58,11 +58,17 @@ pub struct OwnedChild {
     child: Child,
     stop: Arc<AtomicBool>,
     drain: Option<JoinHandle<()>>,
+    http_token: [u8; 64],
 }
 
 impl OwnedChild {
     pub fn id(&self) -> u32 {
         self.child.id()
+    }
+
+    /// In-memory capability for this launch. Never log or persist it.
+    pub fn http_token(&self) -> &[u8; 64] {
+        &self.http_token
     }
 
     /// A receipt was observed at startup; liveness is only a point-in-time check.
@@ -237,6 +243,7 @@ pub fn start_owned(
         .checked_add(timeout)
         .ok_or(StartupError::InvalidExpectation)?;
     let challenge = LaunchChallenge::new().map_err(|_| StartupError::Random)?;
+    let http_token = crate::http_token(&challenge.frame()[..64]);
     let child = command
         .env("SOLUM_MANAGED_LAUNCH", "1")
         .stdin(Stdio::piped())
@@ -249,6 +256,7 @@ pub fn start_owned(
         child,
         stop: Arc::new(AtomicBool::new(false)),
         drain: None,
+        http_token,
     };
     let mut input = owned.child.stdin.take().ok_or(StartupError::Pipe)?;
     let mut stdout = Some(owned.child.stdout.take().ok_or(StartupError::Pipe)?);
