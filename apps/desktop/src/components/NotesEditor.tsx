@@ -29,8 +29,10 @@ function topOf(field:HTMLTextAreaElement,at:number) {
 }
 
 /** Plain Markdown, with a menu of blocks behind `/`. */
-export function NotesEditor({value,change,records,own}:{value:string;change:(text:string)=>void;records:OneDbRecord[];own?:string}) {
+export function NotesEditor({value:given,change,records,own}:{value:string;change:(text:string)=>void;records:OneDbRecord[];own?:string}) {
   const {t}=useI18n()
+  // A text field has one character at the end of a line, and says where the cursor is by that. An imported note can have two.
+  const value=given.replace(/\r\n?/g,'\n')
   const field=useRef<HTMLTextAreaElement>(null)
   const list=useRef<HTMLUListElement>(null)
   const composing=useRef(false)

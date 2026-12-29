@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { setPartOf } from "../db/recordLinks.js";
 import { MemoryForestAdapter } from "../memory/memoryForest.js";
+import { pageIndex, resolveLinks } from "../memory/pages.js";
 import type { OneDbRecord } from "../types.js";
 import { exportNotes, writeFolder } from "./exportNotes.js";
 import { importNotes, previewImport, StaleImportError, type ImportOptions } from "./importNotes.js";
@@ -338,6 +339,30 @@ describe("importing into a memory", () => {
     expect(reading.content).toContain("[Chapter one](Reading/Chapter%20one.md)");
     // What waits already is not proposed twice.
     expect((await bring(await notion(), PAGES)).seen.counts).toMatchObject({ duplicate: 7 });
+  });
+
+  it("keeps links that name a folder, and those to one of several notes of a name", async () => {
+    const root = await put("folders", {
+      "Home.md": "[[People/Kim]], [[People/Kim|the lead]], [[Projects/Plan#Goals]] and [[Kim]].\n", "People/Kim.md": "Lead\n",
+      "Archive/Plan.md": "Old\n", "Projects/Plan.md": "New\n", "Projects/Week.md": "See [[Plan]].\n",
+    });
+    await bring(root, PAGES);
+    for (const { id } of await memory.listProposals()) await memory.commitWrite(id, "me", "user_direct");
+    const index = pageIndex(await memory.outlines()), leadsTo = async (path: string) => resolveLinks(path, (await memory.read(path)).content, index, () => "").map((link) => [link.label, link.path]);
+    const at = (path: string) => `04-stm/imported/${path}.md`;
+    expect(await leadsTo(at("Home"))).toEqual([["People/Kim", at("People/Kim")], ["the lead", at("People/Kim")], ["Projects/Plan", at("Projects/Plan")], ["Kim", at("People/Kim")]]);
+    expect(await leadsTo(at("Projects/Week"))).toEqual([["Plan", at("Projects/Plan")]]);
+    expect((await bring(root, PAGES)).seen.counts).toMatchObject({ duplicate: 5 });
+  });
+
+  it("leaves a table whole when a link in it gets another page", async () => {
+    // Its page has another name, because there is one already.
+    const { currentRevision } = await memory.status();
+    await memory.proposeWrite({ path: "04-stm/imported/Kim.md", layer: "stm", content: "# Mine\n", mode: "replace", baseRevision: currentRevision, authorModel: "me", provenance: "user_direct", evidenceRefs: [] });
+    const root = await put("table", { "Kim.md": "Lead\n", "Team.md": "| Who | Since |\n| --- | --- |\n| [[Kim\\|김 팀장]] | 2024 |\n| [[Kim]] | 2025 |\n" });
+    await bring(root, { ...PAGES, conflicts: "copy" });
+    const { content } = (await memory.listProposals()).find(({ path }) => path === "04-stm/imported/Team.md")!;
+    expect(content).toContain("| [[04-stm/imported/Kim-2\\|김 팀장]] | 2024 |\n| [[04-stm/imported/Kim-2\\|Kim]] | 2025 |");
   });
 
   it("keeps every field, and copies beside a page that is something else", async () => {

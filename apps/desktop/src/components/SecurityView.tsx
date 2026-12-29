@@ -38,11 +38,11 @@ function TagEditor({label,initial,name}:{label:string; initial:string[]; name:st
   </div>
 }
 
-export function ExclusionEditor({rules,busy,save,children}:{
-  rules:ExclusionRules; busy:boolean; save:(next:ExclusionRules)=>void; children:ReactNode
+export function ExclusionEditor({rules,busy,save,children,formId}:{
+  rules:ExclusionRules; busy:boolean; save:(next:ExclusionRules)=>void; children:ReactNode; formId?:string
 }) {
   const {t} = useI18n()
-  return <form onSubmit={e=>{
+  return <form id={formId} onSubmit={e=>{
     e.preventDefault()
     const values = new FormData(e.currentTarget)
     const list = (key:string)=>tags(values.getAll(key+'-tag').map(String),String(values.get(key)??''))
@@ -60,7 +60,7 @@ export function ExclusionEditor({rules,busy,save,children}:{
           <TagEditor label={t('Notification keyword')} initial={rules.excludeNotifications.keywords} name="keywords"/>
         </section>
       </div>
-      <div className="actions">{children}</div>
+      {children&&<div className="actions">{children}</div>}
     </fieldset>
   </form>
 }

@@ -312,6 +312,7 @@ const restrictiveLegacyValue: Record<string, unknown> = {
   "connections.mcpServerEnabled": false, "connections.mcpHttpEnabled": false,
   "connections.tailscaleBridgeEnabled": false, "scheduler.enabled": false,
   "memory.autoIndexCaptures": false, "general.launchAtLogin": false,
+  "privacy.homeLocalOnly": true, "privacy.homeWebSearch": false,
   "privacy.keepSentText": false, "privacy.skipSecureFields": true,
   "privacy.scrubCaptures": true, "privacy.flagSuspiciousDirectives": true,
   "privacy.gateStrictness": "strict", "models.routingMode": "manual",
