@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Conversations } from "../db/conversations.js";
 import { OneDb } from "../db/oneDb.js";
 import { GENERATION_KEY } from "../db/workspaceKey.js";
@@ -117,6 +117,29 @@ it("tells a yes from the one before it, however fast it was taken back and given
   updateSettings(other, { models: { whenOffline: "tell" } }); updateSettings(other, { models: { whenOffline: "wait" } });
   other.close();
   expect(queue.consent()).not.toBe(consent);
+});
+
+it("does not take the choice of one moment and the count of another, when another Solum changes it in between", () => {
+  const queue = open(), other = new OneDb({ workspaceDir: db.workspaceDir }), { sqlite } = db, prepare = sqlite.prepare.bind(sqlite);
+  let changed = 0;
+  // Right after the choice was read, by itself or with all settings.
+  const spy = vi.spyOn(sqlite, "prepare").mockImplementation((sql) => {
+    const statement = prepare(sql);
+    for (const way of ["get", "all"] as const) {
+      const read = statement[way].bind(statement) as (...values: unknown[]) => never;
+      statement[way] = (...values: unknown[]) => {
+        const found = read(...values);
+        if (JSON.stringify([sql, found]).includes("models.whenOffline") && !changed++) for (const whenOffline of ["tell", "wait"] as const) updateSettings(other, { models: { whenOffline } });
+        return found;
+      };
+    }
+    return statement;
+  });
+  const consent = queue.consent();
+  spy.mockRestore(); other.close();
+  expect(changed).toBe(1);
+  expect([consent !== "", consent === queue.consent()]).toEqual([true, false]);
+  expect(queue.add({ message: "Mine", chosen: "claude", modelId: "claude", web: false, files: [], consent, reach: reach() })).toBeNull();
 });
 
 it("does not send again what was on its way when Solum stopped, and goes on with what was not", async () => {
