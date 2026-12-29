@@ -388,6 +388,7 @@ export const ERROR_TEXTS = [
   "OpenCode has its settings in another folder here, and its documentation does not say which one counts.",
   "OpenCode has two files with settings here, opencode.json and opencode.jsonc. Put them together first.",
   "The command of the CLI has failed: {reason}",
+  "The command {command} was changed at this moment, so Solum has not run it. Look at it again.",
   "This entry has something that Solum does not know, so it leaves it as it is.",
   "This server uses an older way to connect, which not every CLI and not Solum itself can use.",
   "There seems to be a secret in its command or address. Solum does not take that over.",

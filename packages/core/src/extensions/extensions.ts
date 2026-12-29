@@ -5,7 +5,7 @@ import type { OneDb } from "../db/oneDb.js";
 import { scrubSecrets } from "../security/scrubSecrets.js";
 import { inEnglish, textOf, told, type SolumText } from "../texts.js";
 import { secretParts, SHORTEST_SECRET } from "../adapters/mcpSession.js";
-import { CLI_IDS, CLIS, commandLines, commandOf, entryFor, readEntry, runCli, unsure, type Cli, type CliId, type CliPlace } from "./clis.js";
+import { CLI_IDS, CLIS, commandLines, commandOf, entryFor, readEntry, programIdentity, runCli, unsure, type Cli, type CliId, type CliPlace } from "./clis.js";
 import { ConfigError, editConfig, entryAt, keepCopy, parseConfig, readConfig, replaceConfig, type ConfigFile } from "./configFile.js";
 import { memberOf } from "./json.js";
 import { assertText, checkedName, checkedSpec, downloadsFrom, joinCommand, samePlace, type ServerSpec } from "./server.js";
@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS extension_places (
   target TEXT NOT NULL,
   file TEXT NOT NULL,
   -- The file behind "file", which can be a link that leads somewhere else by now. What stands there is not Solum's then.
-  real TEXT NOT NULL,
+  real TEXT,
   -- Exactly what Solum has written there. An entry that says something else is not only Solum's any more.
   written TEXT NOT NULL,
   -- Written down before the file is touched, so that a stop in the middle can be told from a change of somebody else.
@@ -363,7 +363,8 @@ export class Extensions {
     if (cli.byCommand) {
       const program = await commandOf(cli, this.place);
       if (!program) throw told(ConfigError, "Solum does not find the command {command}, which has to make this change.", { command: cli.command });
-      step.before += program;
+      const identity = programIdentity(program);
+      step.before += identity;
       const commands = commandLines(name, put, there !== undefined);
       step.commands = commands.map((args) => joinCommand([cli.command, ...args]));
       if (mine) step.removed = lines(pretty(name, there!));
@@ -371,6 +372,7 @@ export class Extensions {
       const entryNow = () => { const now = this.read(cli); return { file: now.file, entry: entryAt(now.root, tables[0]!, name) }; };
       step.run = async () => {
         // The places before this one can have taken a while.
+        if (programIdentity(program) !== identity) throw told(ConfigError, "The command {command} was changed at this moment, so Solum has not run it. Look at it again.", { command: cli.command });
         const last = entryNow();
         if (last.file.real !== file.real || canonical(last.entry) !== canonical(there)) throw told(ConfigError, "{file} was changed by something else at this moment, so Solum has not touched it. Look at it again.", { file: file.path });
         copy(last.file);
@@ -535,7 +537,7 @@ export class Extensions {
 
   private places(id: string): Map<ExtensionTarget, PlaceRow> {
     return new Map(this.db.sqlite.prepare("SELECT * FROM extension_places WHERE extension_id = ?").all(id).filter(({ target }) => EXTENSION_TARGETS.includes(target as ExtensionTarget))
-      .map(({ target, file, real, written, state, problem }) => [target as ExtensionTarget, { file: file as string, real: real as string, written: written as string, state: state as PlaceRow["state"], ...(problem ? { problem: JSON.parse(problem as string) as Said } : {}) }]));
+      .map(({ target, file, real, written, state, problem }) => [target as ExtensionTarget, { file: file as string, real: (real ?? "") as string, written: written as string, state: state as PlaceRow["state"], ...(problem ? { problem: JSON.parse(problem as string) as Said } : {}) }]));
   }
 
   private mark(id: string, target: ExtensionTarget, state: PlaceRow["state"], problem?: Said, written?: string): void {

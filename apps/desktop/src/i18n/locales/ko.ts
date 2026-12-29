@@ -2019,6 +2019,7 @@ export const ko = {
   "OpenCode has its settings in another folder here, and its documentation does not say which one counts.": "이 컴퓨터에서는 OpenCode 설정이 다른 폴더에 있습니다. 어느 쪽을 쓰는지 문서에 나와 있지 않습니다.",
   "OpenCode has two files with settings here, opencode.json and opencode.jsonc. Put them together first.": "OpenCode 설정 파일이 opencode.json과 opencode.jsonc 두 개입니다. 먼저 하나로 합치세요.",
   "The command of the CLI has failed: {reason}": "CLI 명령이 실패했습니다: {reason}",
+  "The command {command} was changed at this moment, so Solum has not run it. Look at it again.": "방금 {command} 명령이 바뀌어서 Solum이 실행하지 않았습니다. 다시 확인하세요.",
   "This entry has something that Solum does not know, so it leaves it as it is.": "Solum이 모르는 내용이 있어 이 항목은 그대로 둡니다.",
   "This server uses an older way to connect, which not every CLI and not Solum itself can use.": "예전 연결 방식을 쓰는 서버입니다. 일부 CLI와 Solum에서는 쓸 수 없습니다.",
   "There seems to be a secret in its command or address. Solum does not take that over.": "명령이나 주소에 비밀 값이 있는 것 같습니다. Solum으로 가져오지 않습니다.",

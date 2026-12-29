@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { access, constants, stat } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { scrubSecrets } from "../security/scrubSecrets.js";
 import { told } from "../texts.js";
@@ -156,6 +156,16 @@ export async function commandOf(cli: Cli, { env }: CliPlace): Promise<string | u
     }
   }
   return undefined;
+}
+
+/** Which program a path leads to at this moment. An update of the CLI, or a link to another program, makes it another one. */
+export function programIdentity(path: string): string {
+  try {
+    const real = realpathSync(path), { dev, ino, size, mtimeMs, ctimeMs } = statSync(real);
+    return JSON.stringify([path, real, dev, ino, size, mtimeMs, ctimeMs]);
+  } catch {
+    return "";
+  }
 }
 
 const COMMAND_MS = 60_000;

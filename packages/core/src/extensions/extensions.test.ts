@@ -1,4 +1,4 @@
-import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -47,7 +47,7 @@ function installAll() {
 }
 
 beforeEach(() => {
-  root = mkdtempSync(join(tmpdir(), "solum-extensions-"));
+  root = realpathSync(mkdtempSync(join(tmpdir(), "solum-extensions-"))); // On a Mac, the folder for these is behind a link.
   home = join(root, "home");
   mkdirSync(home); mkdirSync(join(root, "bin"));
   chat = []; added = [];
@@ -306,6 +306,23 @@ it("finds its entry again in a file that it made below a linked folder, and not 
   const before = asked().length;
   await carry({ action: "remove", id });
   expect([asked().length, "docs" in json("claude").mcpServers, read("codex").includes("docs")]).toEqual([before, true, true]);
+});
+
+it("runs only the program that was there when the user looked, also behind the same path", async () => {
+  installClaude();
+  put(path("claude"), "{}");
+  const bin = join(root, "bin", "claude"), ran = join(root, "ran");
+  renameSync(bin, join(root, "a")); put(join(root, "b"), `#!${process.execPath}\nrequire("node:fs").writeFileSync(${JSON.stringify(ran)}, "")`, 0o755);
+  symlinkSync(join(root, "a"), bin);
+  const request = install(docs, ["claude"]), { digest } = await extensions.preview(request);
+  rmSync(bin); symlinkSync(join(root, "b"), bin);
+  await expect(extensions.apply(request, digest)).rejects.toThrow(/Stale/);
+  // While the places before it are written.
+  rmSync(bin); symlinkSync(join(root, "a"), bin);
+  const slow = make({}, async () => { rmSync(bin); symlinkSync(join(root, "b"), bin); });
+  const { results } = await carry(install(docs, ["solum", "claude"]), { Authorization: "made-up-secret" }, slow);
+  expect(results).toMatchObject([{ target: "solum", ok: true }, { target: "claude", ok: false, problem: { text: { key: "The command {command} was changed at this moment, so Solum has not run it. Look at it again." } } }]);
+  expect([existsSync(ran), json("claude"), asked()]).toEqual([false, {}, []]);
 });
 
 it("goes by the file that the command of the CLI has made of a link", async () => {

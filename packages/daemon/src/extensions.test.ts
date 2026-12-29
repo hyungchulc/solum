@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -17,7 +17,7 @@ async function open(finishRestore = false) {
 }
 async function close() { await ended(server); ctx.db.close(); }
 beforeEach(async () => {
-  dir = mkdtempSync(join(tmpdir(), "solum-extension-routes-")); home = join(dir, "home"); asked = [];
+  dir = realpathSync(mkdtempSync(join(tmpdir(), "solum-extension-routes-"))); home = join(dir, "home"); asked = [];
   mkdirSync(join(home, ".codex"), { recursive: true }); writeFileSync(join(home, ".codex", "config.toml"), "model = 1\n");
   registry = http.createServer((req, res) => { asked.push(req.url!); res.end(JSON.stringify({ servers: [{ server: { name: "a.b/docs", remotes: [{ type: "streamable-http", url: "https://docs.example/mcp" }] } }, { server: { name: "a.b/none" } }] })); });
   await listening(registry);
