@@ -13,6 +13,13 @@ const MAX_TOOLS = 200;
 const MAX_TOOL_PAGES = 5;
 const MAX_TOOL_DESCRIPTION = 500;
 const MAX_RESULT = 20_000;
+const MAX_LIST = 200;
+const MAX_LIST_PAGES = 5;
+/** All text of one `resources/read` or `prompts/get` answer together. */
+const MAX_RESOURCE_TEXT = 100_000;
+const MAX_LABEL = 200;
+const MAX_URI = 4096;
+const MAX_PROMPT_ARGUMENTS = 50;
 const MAX_ERROR_BYTES = 64_000;
 /** How long a stdio program has to answer `server/discover` before it is taken for a legacy server that does not know it. */
 const PROBE_MS = 3_000;
@@ -26,6 +33,10 @@ const INVALID_MESSAGE = "The server sent an invalid JSON-RPC message.";
 const INVALID_INITIALIZE = "The server sent an invalid initialize result.";
 const INVALID_TOOLS = "The server sent an invalid tools/list result.";
 const INVALID_DISCOVER = "The server sent an invalid server/discover result.";
+const INVALID_RESOURCES = "The server sent an invalid resources/list result.";
+const INVALID_RESOURCE_READ = "The server sent an invalid resources/read result.";
+const INVALID_PROMPTS = "The server sent an invalid prompts/list result.";
+const INVALID_PROMPT_GET = "The server sent an invalid prompts/get result.";
 /** Carried in `_meta` of every 2026-07-28 request. */
 const MODERN_META = {
   [VERSION_KEY]: MCP_CLIENT_MODERN_VERSION, [CAPABILITIES_KEY]: {},
@@ -57,6 +68,52 @@ export interface McpResult {
   failed: boolean;
 }
 
+/** A resource that a server offers. Data by somebody else. */
+export interface McpResource {
+  uri: string;
+  name?: string;
+  description?: string;
+  mimeType?: string;
+}
+
+export interface McpResourceTemplate {
+  uriTemplate: string;
+  name?: string;
+  description?: string;
+  mimeType?: string;
+}
+
+/** One contents entry of a resource. Binary content is a short placeholder with its size, never the bytes. */
+export interface McpResourceContent {
+  uri: string;
+  mimeType?: string;
+  /** Bounded to at most 100,000 characters in all; a cut text ends with `[…]`. */
+  text: string;
+}
+
+export interface McpPromptArgument {
+  name: string;
+  description?: string;
+  required?: boolean;
+}
+
+export interface McpPrompt {
+  name: string;
+  description?: string;
+  arguments: McpPromptArgument[];
+}
+
+export interface McpPromptMessage {
+  role: "user" | "assistant";
+  text: string;
+}
+
+export interface McpPromptResult {
+  description?: string;
+  /** Bounded to at most 100,000 characters in all; a cut message ends with `[…]`. */
+  messages: McpPromptMessage[];
+}
+
 export interface McpSession {
   protocolVersion: string;
   server: { name: string; version: string };
@@ -68,6 +125,16 @@ export interface McpSession {
   toolsWithheld: number;
   /** Whether the server did what the tool does is not known when this fails. */
   call(name: string, input: JsonObject, signal?: AbortSignal): Promise<McpResult>;
+  /** Resources the server offers, at most 200. Empty when it does not declare the resources capability. */
+  listResources(signal?: AbortSignal): Promise<McpResource[]>;
+  /** Parameterized resource templates the server offers, at most 200. */
+  listResourceTemplates(signal?: AbortSignal): Promise<McpResourceTemplate[]>;
+  /** Reads one resource, bounded. Throws when the server does not offer resources. */
+  readResource(uri: string, signal?: AbortSignal): Promise<McpResourceContent[]>;
+  /** Prompt templates the server offers, at most 200. Empty when it does not declare the prompts capability. */
+  listPrompts(signal?: AbortSignal): Promise<McpPrompt[]>;
+  /** Gets one prompt with its arguments, bounded. Throws when the server does not offer prompts. */
+  getPrompt(name: string, args?: Record<string, string>, signal?: AbortSignal): Promise<McpPromptResult>;
   close(): void;
 }
 
@@ -648,12 +715,132 @@ export async function openMcp(place: McpPlace, signal: AbortSignal, fetchImpl?: 
       if (toolsTruncated || next === undefined) break;
       cursor = next;
     }
+    /** One result of a resources or prompts method: a complete modern result, or a legacy object. */
+    const methodResult = async (method: string, params: JsonObject, during: AbortSignal, invalid: SolumText["key"]): Promise<JsonObject> => {
+      const answer = await request(method, modern ? { ...params, _meta: MODERN_META } : params, during);
+      const result = modern ? completeResult(answer, invalid) : asObject(answer);
+      if (!result) throw told(Error, invalid);
+      return result;
+    };
+    const optionalText = (object: JsonObject, key: string, max: number, invalid: SolumText["key"]): string | undefined => {
+      const value = object[key];
+      if (value === undefined) return undefined;
+      if (typeof value !== "string") throw told(Error, invalid);
+      return value.trim().slice(0, max) || undefined;
+    };
+    /** Up to MAX_LIST items over at most MAX_LIST_PAGES pages of one list method. */
+    const listOf = async <T,>(method: string, field: string, read: (item: unknown, invalid: SolumText["key"]) => T, invalid: SolumText["key"], during: AbortSignal): Promise<T[]> => {
+      const items: T[] = [];
+      let cursor: string | undefined;
+      for (let page = 1; page <= MAX_LIST_PAGES && items.length < MAX_LIST; page++) {
+        const result = await methodResult(method, cursor ? { cursor } : {}, during, invalid);
+        const list = result[field];
+        if (!Array.isArray(list)) throw told(Error, invalid);
+        for (const item of list.slice(0, MAX_LIST - items.length)) items.push(read(item, invalid));
+        const next = result.nextCursor ?? undefined;
+        if (next !== undefined && (typeof next !== "string" || !next)) throw told(Error, invalid);
+        if (next === undefined) break;
+        cursor = next;
+      }
+      return items;
+    };
+    const resourceOf = (item: unknown, invalid: SolumText["key"]): McpResource => {
+      const object = asObject(item);
+      if (!object || typeof object.uri !== "string" || !object.uri.trim() || object.uri.length > MAX_URI) throw told(Error, invalid);
+      const name = optionalText(object, "name", MAX_LABEL, invalid), description = optionalText(object, "description", MAX_TOOL_DESCRIPTION, invalid), mimeType = optionalText(object, "mimeType", MAX_LABEL, invalid);
+      return { uri: object.uri, ...(name && { name }), ...(description && { description }), ...(mimeType && { mimeType }) };
+    };
+    const templateOf = (item: unknown, invalid: SolumText["key"]): McpResourceTemplate => {
+      const object = asObject(item);
+      if (!object || typeof object.uriTemplate !== "string" || !object.uriTemplate.trim() || object.uriTemplate.length > MAX_URI) throw told(Error, invalid);
+      const name = optionalText(object, "name", MAX_LABEL, invalid), description = optionalText(object, "description", MAX_TOOL_DESCRIPTION, invalid), mimeType = optionalText(object, "mimeType", MAX_LABEL, invalid);
+      return { uriTemplate: object.uriTemplate, ...(name && { name }), ...(description && { description }), ...(mimeType && { mimeType }) };
+    };
+    const promptOf = (item: unknown, invalid: SolumText["key"]): McpPrompt => {
+      const object = asObject(item);
+      if (!object || typeof object.name !== "string" || !object.name.trim() || object.name.length > MAX_LABEL) throw told(Error, invalid);
+      const description = optionalText(object, "description", MAX_TOOL_DESCRIPTION, invalid);
+      const args: McpPromptArgument[] = [];
+      if (object.arguments !== undefined) {
+        if (!Array.isArray(object.arguments) || object.arguments.length > MAX_PROMPT_ARGUMENTS) throw told(Error, invalid);
+        for (const rawArg of object.arguments) {
+          const arg = asObject(rawArg);
+          if (!arg || typeof arg.name !== "string" || !arg.name.trim() || arg.name.length > MAX_LABEL) throw told(Error, invalid);
+          if (arg.required !== undefined && typeof arg.required !== "boolean") throw told(Error, invalid);
+          const argDescription = optionalText(arg, "description", MAX_TOOL_DESCRIPTION, invalid);
+          args.push({ name: arg.name, ...(argDescription && { description: argDescription }), ...(arg.required !== undefined && { required: arg.required }) });
+        }
+      }
+      return { name: object.name, ...(description && { description }), arguments: args };
+    };
+    const readResource = async (uri: string, during = signal): Promise<McpResourceContent[]> => {
+      if (!capabilities.resources) throw told(Error, "The server does not offer resources.");
+      if (typeof uri !== "string" || !uri.trim() || uri.length > MAX_URI) throw new TypeError("Give the URI of a resource.");
+      const result = await methodResult("resources/read", { uri }, during, INVALID_RESOURCE_READ);
+      const contents = result.contents;
+      if (!Array.isArray(contents) || !contents.length || contents.length > MAX_LIST) throw told(Error, INVALID_RESOURCE_READ);
+      const out: McpResourceContent[] = [];
+      let left = MAX_RESOURCE_TEXT;
+      for (const rawPart of contents) {
+        const part = asObject(rawPart);
+        if (!part || typeof part.uri !== "string" || !part.uri.trim() || part.uri.length > MAX_URI) throw told(Error, INVALID_RESOURCE_READ);
+        const mimeType = optionalText(part, "mimeType", MAX_LABEL, INVALID_RESOURCE_READ);
+        let text: string;
+        if (typeof part.text === "string") text = part.text;
+        else if (typeof part.blob === "string") {
+          // Only the size: the bytes of a binary resource never enter the session.
+          const bytes = Math.max(0, Math.floor(part.blob.length * 3 / 4) - (part.blob.endsWith("==") ? 2 : part.blob.endsWith("=") ? 1 : 0));
+          text = `[binary resource, ${bytes} bytes]`;
+        } else throw told(Error, INVALID_RESOURCE_READ);
+        if (left <= 0) break;
+        let cut = false;
+        if (text.length > left) { text = text.slice(0, left) + "\n[…]"; cut = true; }
+        left = cut ? 0 : left - text.length;
+        out.push({ uri: part.uri, ...(mimeType && { mimeType }), text });
+        if (cut) break;
+      }
+      if (!out.length) throw told(Error, INVALID_RESOURCE_READ);
+      return out;
+    };
+    const getPrompt = async (name: string, args: Record<string, string> = {}, during = signal): Promise<McpPromptResult> => {
+      if (!capabilities.prompts) throw told(Error, "The server does not offer prompts.");
+      if (typeof name !== "string" || !name.trim() || name.length > MAX_LABEL) throw new TypeError("Give the name of a prompt.");
+      const given: Record<string, string> = {};
+      for (const [key, value] of Object.entries(asObject(args) ?? {})) {
+        if (typeof value !== "string") throw new TypeError("Prompt arguments are text.");
+        given[key] = value;
+      }
+      const result = await methodResult("prompts/get", { name, ...(Object.keys(given).length ? { arguments: given } : {}) }, during, INVALID_PROMPT_GET);
+      const description = optionalText(result, "description", MAX_TOOL_DESCRIPTION, INVALID_PROMPT_GET);
+      const messages = result.messages;
+      if (!Array.isArray(messages) || messages.length > MAX_LIST) throw told(Error, INVALID_PROMPT_GET);
+      const out: McpPromptMessage[] = [];
+      let left = MAX_RESOURCE_TEXT;
+      for (const rawMessage of messages) {
+        const message = asObject(rawMessage), content = asObject(message?.content);
+        if (!message || (message.role !== "user" && message.role !== "assistant") || !content) throw told(Error, INVALID_PROMPT_GET);
+        const inner = asObject(content.resource);
+        let text = typeof content.text === "string" ? content.text : typeof inner?.text === "string" ? inner.text as string : `[${String(content.type ?? "content").slice(0, 40)}]`;
+        if (left <= 0) break;
+        let cut = false;
+        if (text.length > left) { text = text.slice(0, left) + "\n[…]"; cut = true; }
+        left = cut ? 0 : left - text.length;
+        out.push({ role: message.role, text });
+        if (cut) break;
+      }
+      return { ...(description && { description }), messages: out };
+    };
     return {
       protocolVersion, server, capabilities, tools, toolsTruncated, toolsWithheld,
       call: async (name, input, during = signal) => toResult(modern
         ? completeResult(await request("tools/call", { name, arguments: input, _meta: MODERN_META }, during,
           kind === "http" ? paramHeaderValues(paramHeaders.get(name), input) : undefined), INVALID_MESSAGE)
         : await request("tools/call", { name, arguments: input }, during)),
+      listResources: (during = signal) => capabilities.resources ? listOf("resources/list", "resources", resourceOf, INVALID_RESOURCES, during) : Promise.resolve([]),
+      listResourceTemplates: (during = signal) => capabilities.resources ? listOf("resources/templates/list", "resourceTemplates", templateOf, INVALID_RESOURCES, during) : Promise.resolve([]),
+      readResource,
+      listPrompts: (during = signal) => capabilities.prompts ? listOf("prompts/list", "prompts", promptOf, INVALID_PROMPTS, during) : Promise.resolve([]),
+      getPrompt,
       close: () => transport.close(),
     };
   } catch (error) {
