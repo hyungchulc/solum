@@ -40,3 +40,34 @@ Records that are shown, all of them or chosen ones, and the pages of the memory 
 - `solum-export.json` tells Solum what this is.
 
 Captures are not exported. They are what Solum saw at that moment, and a file that comes back could not say that. An import into an empty workspace gives back the same titles, texts, fields, properties, links, relations and files. Records get new ids, and the times when they were made and changed, their history and bookmarks do not come along. For all of that there are [backups](backups.md).
+
+## Everything
+
+Settings, Advanced, Export everything. This takes out all that a workspace has, to read it without Solum. The panel says first what goes in, that it is not encrypted, and roughly how large it is. Then give the path of a folder that exists, outside the workspace. solumd makes a new folder `solum-export-` with the date in it, in the background, also when the window is closed. It never writes over anything, and the folder gets its name only when it is complete.
+
+| In the export | What it is |
+| --- | --- |
+| `README.md` | What is where, in the language of the app |
+| `notes/` | Every record but captures as Markdown, with its files, also the sound of meetings. The summary and the transcript of a meeting are in its text. It has the form of an export of notes, so Solum can import this folder, within the limits above |
+| `chats/` | Every chat as Markdown, with links to its files and sources |
+| `memory/` | The pages of the memories in the workspace, those of plugins by what the plugin says, and the folders elsewhere that you chose |
+| `files/` | The files of captures, chats and the trash |
+| `data/` | Everything as JSON, one entry in each line: records with captures, links, history and trash, chats, meetings, settings, rules, saved views, project profiles with their folders, dashboards, searches, jobs and their runs, usage, the audit log and the list of what left the computer. `memory-history/` has proposals and what memory pages were before |
+| `manifest.json` | Size and SHA-256 of every file, and what is not in it and why |
+
+All of the database is read at one moment, while Solum goes on working. When something is deleted for good meanwhile, the export begins anew without it.
+
+What is not in it:
+
+- Passwords, tokens and keys of messengers and tool servers. Of a tool server there is the name, the start of its address or its program, and its tools, but not the rest of the address or command, because those can hold a key. What you wrote yourself is not searched for secrets.
+- How new backups are encrypted, and the locked key for it. Each encrypted backup has its own.
+- What you have allowed tools, skills, connectors and agents, and the log of that ([permissions](permissions.md)). A yes counts only in the workspace where you gave it, and a command that was allowed can hold a key.
+- Memory folders elsewhere, unless you tick them. They are named. One that you ticked and that is not there, is empty or cannot be read is named as not copied. Hidden files and links in a memory are left out and named.
+- Files that are missing, cannot be read or are only partly there. They are named, in the app too.
+- What a link in the workspace leads to, also when a whole folder such as `memory-forest` or `uploads` is one. When a connected folder has a link in its path, the app shows first where it leads, and only that place is copied. A workspace inside of a connected folder is left out, because it has passwords.
+- Backups, workspaces from before a restore, and what Solum makes again by itself, such as the search index.
+- A table, column or setting of the database that this version does not know, such as after a newer one was used. It is named.
+
+Which table, column and setting goes out is decided one by one in `packages/core/src/transfer/exportTables.ts`. A test fails when there is a new one that nobody has decided about.
+
+An export cannot be restored. To move a workspace or to go back, use a [backup](backups.md).
