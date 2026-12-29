@@ -78,3 +78,4 @@ export * from "./doctorReport.js";
 export * from "./problemReport.js";
 export * from "./memory/links.js";
 export * from "./memory/pages.js";
+export * from "./recovery/recovery.js";
