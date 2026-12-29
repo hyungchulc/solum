@@ -718,6 +718,46 @@ const replies=${JSON.stringify(replies)}; console.log(JSON.stringify({type:"resu
     return async()=>JSON.parse(await readFile(called,"utf8").catch(()=>"[]")) as string[];
   }
 
+  describe("a note from the chat", () => {
+    const notes = () => ctx.db.listRecords({ type: "note" }).filter(({ provenance }) => provenance === "user_direct");
+    it("is saved at once, with the turn that shows it, and without a model", async () => {
+      const before = notes().length, prompts = await fakeHomeModel([]);
+      try {
+        for (const model of ["solum-local", "claude"]) {
+          const result = await canonicalAsk("메모해줘: 우유 사기 #장보기\n두 개", model);
+          expect(result).toMatchObject({ reply: "Saved as a note.", modelUsed: "solum-local", tools: [{ tool: "save_note", savedNote: { title: "우유 사기" } }] });
+          expect(ctx.db.getRecord(result.tools[0].savedNote.recordId)).toMatchObject({ type: "note", title: "우유 사기", body: "두 개", tags: ["장보기"], provenance: "user_direct" });
+          expect((await homeState()).turns.at(-1)).toMatchObject({ message: "메모해줘: 우유 사기 #장보기\n두 개", tools: [{ savedNote: result.tools[0].savedNote }] });
+        }
+        expect(await prompts()).toHaveLength(0);
+        expect(notes()).toHaveLength(before + 2);
+      } finally { vi.unstubAllEnvs(); }
+    });
+
+    it("is taken back to the trash, from where it can come again", async () => {
+      const { tools: [{ savedNote: { recordId } }] } = await canonicalAsk("Make a note: buy milk", "solum-local");
+      expect(await ok("DELETE", `/api/records/${recordId}`)).toEqual({ deleted: true });
+      expect(ctx.db.getRecord(recordId)).toBeNull();
+      const [item] = (await ok("GET", "/api/trash")).items;
+      expect((await ok("POST", `/api/trash/${item.id}/restore`)).record).toMatchObject({ id: recordId, title: "buy milk" });
+    });
+
+    it("is saved once for one message, and not for a question about notes or by what a model says", async () => {
+      const state = await homeState(), message = "Make a note: once";
+      const { draft } = await ok("PATCH", "/api/home/draft", { value: message, modelId: "solum-local", onDevice: false, attachmentIds: [], expectedRevision: state.draft.revision }, homeHeaders());
+      const send = () => call("POST", "/api/home/ask", { message, modelId: "solum-local", onDevice: false, attachmentIds: [], expectedRevision: draft.revision }, homeHeaders());
+      const before = notes().length, answers = await Promise.all([send(), send()]);
+      expect(answers.map(({ status }) => status).sort()).toEqual([200, 409]);
+      expect(notes()).toHaveLength(before + 1);
+      const prompts = await fakeHomeModel([JSON.stringify({ answer: "Make a note: from a model" })]);
+      try {
+        await canonicalAsk("What did I note about milk?", "claude");
+        expect(await prompts()).toHaveLength(1);
+        expect(notes()).toHaveLength(before + 1);
+      } finally { vi.unstubAllEnvs(); }
+    });
+  });
+
   it("real selected Home model chooses scoped record and memory tools, reformulates, and cites actual results",async()=>{
     const record=ctx.db.createRecord({type:"note",title:"Nightjar only",body:"Nightjar launch 2031",provenance:"user_direct"});
     const ignored=ctx.db.createRecord({type:"note",title:"Unrelated",body:"private irrelevant octopus",provenance:"user_direct"});

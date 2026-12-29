@@ -9,6 +9,7 @@ import {insteadText} from '../limits'
 import {CopyButton,Markdown} from './Markdown'
 import {RecordContextSources} from './RecordContextSources'
 import {AnswerSources} from './TurnHelp'
+import {NoteReceipts} from './NoteReceipt'
 import {TaskReceiptList} from './TaskReceipt'
 import {ToolsUsed} from './ChatTools'
 import {RulesUsed} from './RulesUsed'
@@ -31,11 +32,14 @@ export function ChatAnswer({answer,modelName,models=[],records,memoryStatuses,vi
   answer.recordContext?.sources.forEach((_,index)=>add('[R'+(index+1)+']'))
   answer.memoryContext?.sources.forEach((_,index)=>add('[M'+(index+1)+']'))
   answer.web?.pages.filter(page=>page.cited).forEach(page=>add('['+page.number+']'))
-  const detailsExist=!!(answer.routing||answer.web||answer.tools?.length||answer.rules?.length||count||answer.context.length)
+  // The line about a saved note says all of it.
+  const tools=answer.tools?.filter(step=>!step.savedNote)
+  const detailsExist=!!(answer.routing||answer.web||tools?.length||answer.rules?.length||count||answer.context.length)
   const toolWarnings=answer.tools?.filter(step=>step.outcome==='failed'||step.takenBack||step.withheld)??[]
   return <article className="message-assistant chat-answer">
     <div className="chat-answer-header"><Mark width={12}/><span dir="auto">{modelName(answer.modelUsed)}</span></div>
     <Markdown text={text} citations={citationActions}/>
+    <NoteReceipts steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord}/>
     {/* Live approval and durable Task controls remain outside the disclosure. */}
     {!!answer.tools?.length&&<TaskReceiptList steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord} onReviewHome={onReviewHome} onOpenModelSettings={onOpenModelSettings}/>}
     {instead&&<p className="chat-answer-warning" role="status">{instead}</p>}
@@ -60,7 +64,7 @@ export function ChatAnswer({answer,modelName,models=[],records,memoryStatuses,vi
               </li>
             })}</ul>
           </section>}
-          {!!answer.tools?.length&&<ToolsUsed steps={answer.tools} prominentWarnings/>}
+          {!!tools?.length&&<ToolsUsed steps={tools} prominentWarnings/>}
           {!!answer.rules?.length&&<RulesUsed ids={answer.rules} models={models}/>}
           {!!answer.context.length&&<Disclosure title={t('Context ({count})',{count:answer.context.length})}>{answer.context.map((c,index)=><p key={index} className="mt-2 break-words">{c}</p>)}</Disclosure>}
         </div>

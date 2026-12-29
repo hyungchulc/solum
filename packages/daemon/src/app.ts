@@ -12,7 +12,7 @@ import {
   FOREST_CHOICES, superseded, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
   agentEndpoint, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
-  getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
+  getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, noteRequest, buildQuickCaptureRecord, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
   summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
@@ -1211,6 +1211,9 @@ async function chat(call: RouteCall) {
 async function answerChatRequest({ ctx, body, signal, waiting, home, asked, canonicalToken,taskAuthorized }: RouteCall) {
   requireHomePolicy(ctx.db,home);
   const conversationId = optString(body, "conversationId"), onDevice = home.localOnly || (optBoolean(body, "onDevice") ?? false);
+  // Needs no model, so nothing of it is sent, and it works without one. Only the message itself is looked at, never what came before or what a tool said.
+  const wanted = canonicalToken && conversationId && asked && !optStrings(body, "attachmentIds")?.length ? noteRequest(reqString(body, "message")) : undefined;
+  if (wanted) return saveChatNote(ctx, { note: wanted, message: reqString(body, "message"), modelId: optString(body, "modelId") || undefined, onDevice, conversationId: conversationId!, canonicalToken: canonicalToken! });
   const tools = onDevice ? undefined : optString(body, "tools");
   const conversations = new Conversations(ctx.db);
   if (conversationId !== undefined) found(conversations.get(conversationId), "Chat");
@@ -1232,6 +1235,24 @@ async function answerChatRequest({ ctx, body, signal, waiting, home, asked, cano
   } catch (error) {
     return await unreachedChat(chatPartsOf(ctx), question, written, tools, error, signal);
   }
+}
+
+/** The note and the turn that shows it are saved together or not at all, so a message that is sent once makes one note. */
+function saveChatNote(ctx: SolumContext, { note, message, modelId, onDevice, conversationId, canonicalToken }: { note: string; message: string; modelId?: string; onDevice: boolean; conversationId: string; canonicalToken: string }) {
+  const answer = { reply: "Saved as a note.", modelUsed: LOCAL_MODEL, contextSnippets: [] };
+  const saved = ctx.db.transaction(() => {
+    const draft = buildQuickCaptureRecord({ text: note, type: "note" });
+    if (!draft || !homeConversation(ctx).store.canCommit(canonicalToken, conversationId)) return;
+    const { id: recordId, title } = ctx.db.createRecord(draft);
+    const tools: ToolStep[] = [{ server: "Solum", tool: "save_note", input: { title }, outcome: "answered", text: "", savedNote: { recordId, title } }];
+    const conversation = new Conversations(ctx.db).addInTransaction(conversationId, { message, reply: answer.reply, modelId, modelUsed: LOCAL_MODEL, tools, onDevice, context: [], files: [] });
+    // Thrown and not returned, so that the note goes too.
+    if (!conversation) throw refuse(409, "This chat was deleted while Solum was answering.");
+    return { conversation, tools };
+  });
+  if (!saved) throw new HttpError(409, "The shared turn was cancelled. No answer was stored.");
+  bringToForest(ctx);
+  return { ...answer, ...saved };
 }
 
 /** Product Home and native overlay use the same admission and draft; the historical API stays compatible. */

@@ -179,6 +179,7 @@ export const GATE_TEXTS = [
 /** The first line of an answer of Solum Local. The lines after it are the user's notes. */
 export const LOCAL_TEXTS = [
   "No language model was used. Solum Local cannot choose search tools or reason over workspace sources. Select an available model to ask the assistant.",
+  "Saved as a note.",
   "Created “{title}” with live One DB queries.",
   "From your workspace",
   "I couldn’t find supporting notes for that question. One DB has {total} records, including {tasks} tasks, {projects} projects and {events} events. Try a project name or a tag.",
