@@ -22,6 +22,8 @@ import type { CleanupPlan, CleanupResult, StorageAudit } from '../../../packages
 import type { BackupSummary, NewBackup } from '../../../packages/core/src/backup/backup'
 import type { RestoreStatus } from '../../../packages/core/src/backup/restore'
 import type { Notice, NoticeList } from '../../../packages/core/src/notices'
+import type { PipelineView, RunDetail, StepRun, StepState } from '../../../packages/core/src/scheduler/pipeline'
+import type { PipelineStep, PromptSettings, StepInfo } from '../../../packages/core/src/scheduler/steps'
 import type { HarnessVersion } from '../../../packages/core/src/models/harness'
 import type { MemoryPageOutline } from '../../../packages/core/src/memory/links'
 import type { MemoryBacklink, ResolvedMemoryLink } from '../../../packages/core/src/memory/pages'
@@ -53,6 +55,11 @@ import type { SolumText } from '../../../packages/core/src/texts'
 export type * from '../../../packages/core/src/types'
 export type { Conversation, ConversationTurn, McpServerInfo, NewMcpServer, SentEntry, SentFilter, ToolCall, ToolStep }
 export type { ForestAnswers, ForestPreview }
+export type { PipelineStep, PromptSettings, RunDetail, StepInfo, StepRun, StepState }
+/** The steps of a job, and what there is to know about each kind. */
+export interface PipelineReply {pipeline:PipelineView; catalog:StepInfo[]}
+/** solumd gives a new one its id. */
+export type NewStep = Omit<PipelineStep,'id'>&{id?:string}
 export type { InboxKind, InboxTask, TunnelCheck }
 /** `next` when there are older ones. */
 export interface InboxTasks { tasks:InboxTask[]; next?:number }
@@ -388,6 +395,13 @@ export const api = {
   cleanStorage: ({before,receipt}:CleanupPlan) => post<CleanupResult>('storage/clean',{before,receipt,confirm:true}),
   /** Newest first. */
   jobRuns: (key:string,limit:number) => request<{runs:SchedulerRunRecord[]}>('scheduler/'+id(key)+'/runs?limit='+limit),
+  /** With what each step did. `run` is missing while it goes on. */
+  jobRun: (key:string,run:string) => request<{detail:RunDetail}>('scheduler/'+id(key)+'/runs/'+id(run)),
+  pipeline: (key:string) => request<PipelineReply>('scheduler/'+id(key)+'/pipeline'),
+  /** All of the steps, for the version that was on the screen. solumd refuses when they were changed since. */
+  savePipeline: (key:string,version:number,steps:NewStep[]) => request<PipelineReply>('scheduler/'+id(key)+'/pipeline','PUT',{version,steps}),
+  resetPipeline: (key:string,version:number) => post<PipelineReply>('scheduler/'+id(key)+'/pipeline/reset',{version}),
+  stopRun: (key:string) => post<{stopping:boolean}>('scheduler/'+id(key)+'/stop'),
   schedule: (key:string,schedule:string) => post<{job:SchedulerJob}>('scheduler/'+id(key)+'/schedule',{schedule}),
   /** With `instance`, of that connection of a memory only. solumd refuses when another one is in use by then. */
   async search(q:string,signal:AbortSignal,instance?:string) {

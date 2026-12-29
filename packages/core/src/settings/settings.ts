@@ -218,9 +218,13 @@ export const settingPaths = (patch: SettingsPatch) =>
  * Reads the database every time, so a change applies at once, also in other processes on the workspace.
  * Only changed settings are stored, each in a row of its own, so better defaults still reach everyone else.
  */
-export function getSettings(db: OneDb): SolumSettings {
+export const getSettings = (db: OneDb): SolumSettings => settingsIn(db.sqlite).settings;
+
+/** Also for a database that no engine has open. `unread` names the stored ones that this version cannot read, which are at their defaults. */
+export function settingsIn(sqlite: OneDb["sqlite"]): { settings: SolumSettings; unread: string[] } {
+  const unread: string[] = [];
   const settings = structuredClone(DEFAULT_SOLUM_SETTINGS) as unknown as Record<string, Record<string, unknown>>;
-  for (const row of db.sqlite.prepare("SELECT key, value FROM settings").all()) {
+  for (const row of sqlite.prepare("SELECT key, value FROM settings").all()) {
     const [section, field] = (row.key as string).split(".") as [string, string];
     // The table also holds Solum's own notes, which are not settings.
     if (!Object.hasOwn(settings, section) || !Object.hasOwn(settings[section]!, field)) continue;
@@ -232,9 +236,10 @@ export function getSettings(db: OneDb): SolumSettings {
       settings[section]![field] = field === "taskOverrides" ? { ...settings[section]![field] as object, ...value as object } : value;
     } catch {
       // Another version of Solum may have stored a value this one does not know. The default stays.
+      unread.push(row.key as string);
     }
   }
-  return settings as unknown as SolumSettings;
+  return { settings: settings as unknown as SolumSettings, unread };
 }
 
 function store(db: OneDb, patch: SettingsPatch) {
