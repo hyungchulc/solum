@@ -5,8 +5,8 @@
  * This file is data and rules only. It says what Solum knows about a connector, which capability of a service this
  * build can use (`read`, `write` or `send`) and what a cloud agent may share. Nothing here reaches a provider; the
  * Google account is in `google.ts`, the Gmail read path in `gmail.ts`, the Contacts read path in `contacts.ts`,
- * the Google Calendar read path in `calendar.ts` (separate from the ICS/CalDAV calendar module of #143 in `src/calendar/`)
- * and the Google Drive read path in `drive.ts`.
+ * the Google Calendar read path in `calendar.ts` (separate from the ICS/CalDAV calendar module of #143 in `src/calendar/`),
+ * the Google Drive read path in `drive.ts` and the Google Tasks read path in `tasks.ts`.
  *
  * Scope strings are the providers' own (Google's authorization scopes, read 2026-12-29/30). A capability that is not
  * in `available` has its scopes listed for the consent text and the catalog, but it is refused: no screen may show a
@@ -98,10 +98,11 @@ const gscope = (name: string, purpose: string, sensitivity: ScopeSensitivity, ad
 
 /**
  * One Google account, then a row per service and per capability. Gmail read (`gmail.readonly`), Contacts read
- * (`contacts.readonly`), Google Calendar read (`calendar.events.readonly` + `calendar.calendarlist.readonly`) and
- * Google Drive read (`drive.file` only; `drive.readonly` and `drive.metadata.readonly` stay advanced and off) are
- * the built read paths. Calendar two-way sync stays in #143 and Tasks in #144, using this same Google account. The
- * broad Gmail scope `https://mail.google.com/` (permanent delete) is never listed and never asked for.
+ * (`contacts.readonly`), Google Calendar read (`calendar.events.readonly` + `calendar.calendarlist.readonly`), Google
+ * Drive read (`drive.file` only; `drive.readonly` and `drive.metadata.readonly` stay advanced and off) and Google
+ * Tasks read (`tasks.readonly` only) are the built read paths. Calendar two-way sync stays in #143 and Tasks two-way
+ * sync in #144, using this same Google account. The broad Gmail scope `https://mail.google.com/` (permanent delete)
+ * is never listed and never asked for.
  */
 const GOOGLE_SERVICES: readonly ConnectorService[] = [
   {
@@ -160,12 +161,12 @@ const GOOGLE_SERVICES: readonly ConnectorService[] = [
     },
   },
   {
-    id: "tasks", name: "Google Tasks", available: [],
+    id: "tasks", name: "Google Tasks", available: ["read"],
     scopes: {
       read: [gscope("tasks.readonly", "Read your tasks and task lists.", "sensitive")],
       write: [gscope("tasks", "Add and change your tasks.", "sensitive")],
     },
-    note: "Two-way sync lives in #144 and uses this same Google account.",
+    note: "Reading your task lists and tasks with tasks.readonly is built; the write scope tasks is listed and refused, and two-way sync lives in #144 with the same Google account.",
   },
   {
     id: "contacts", name: "Google Contacts", available: ["read"],

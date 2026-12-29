@@ -195,6 +195,7 @@ describe("connector accounts API (#521)", () => {
     expect(gmail.capabilityScopes.read[0]).toMatchObject({ scope: READ_SCOPE, sensitivity: "restricted" });
     expect(google.services.find((service: { serviceId: string }) => service.serviceId === "calendar")).toMatchObject({ state: "discovered", available: ["read"] });
     expect(google.services.find((service: { serviceId: string }) => service.serviceId === "drive")).toMatchObject({ state: "discovered", available: ["read"] });
+    expect(google.services.find((service: { serviceId: string }) => service.serviceId === "tasks")).toMatchObject({ state: "discovered", available: ["read"] });
     expect(google.services.find((service: { serviceId: string }) => service.serviceId === "docs")).toMatchObject({ state: "discovered", available: [] });
     const slack = connectors.find((connector: { id: string }) => connector.id === "slack");
     expect(slack).toMatchObject({ status: "planned", services: [] });
@@ -320,13 +321,16 @@ describe("connector accounts API (#521)", () => {
     for (const body of [{}, { capability: "delete", enabled: true }, { capability: "read" }, { capability: "read", enabled: "yes" }, { capability: "write", enabled: true }]) {
       expect((await call("POST", "/api/connectors/google/services/gmail/capabilities", body)).status, JSON.stringify(body)).toBe(400);
     }
-    // Calendar read and Drive read are built now, so turning them on before they are connected is 409; Docs read is not built and is 400.
+    // Calendar, Drive and Tasks read are built now, so turning them on before they are connected is 409; Docs read is not built and is 400.
     const calendarNotConnected = await call("POST", "/api/connectors/google/services/calendar/capabilities", { capability: "read", enabled: true });
     expect(calendarNotConnected.status).toBe(409);
     expect(calendarNotConnected.data.error).toContain("Connect Google Calendar first");
     const driveNotConnected = await call("POST", "/api/connectors/google/services/drive/capabilities", { capability: "read", enabled: true });
     expect(driveNotConnected.status).toBe(409);
     expect(driveNotConnected.data.error).toContain("Connect Google Drive first");
+    const tasksNotConnected = await call("POST", "/api/connectors/google/services/tasks/capabilities", { capability: "read", enabled: true });
+    expect(tasksNotConnected.status).toBe(409);
+    expect(tasksNotConnected.data.error).toContain("Connect Google Tasks first");
     expect((await call("POST", "/api/connectors/google/services/docs/capabilities", { capability: "read", enabled: true })).status).toBe(400);
 
     await ok("PUT", "/api/connectors/google/client", { clientId: CLIENT_ID, clientSecret: CLIENT_SECRET });

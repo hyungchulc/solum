@@ -46,7 +46,10 @@ describe("the connector catalog (#521)", () => {
     expect(isCapabilityAvailable("google", "drive", "read")).toBe(true);
     expect(isCapabilityAvailable("google", "drive", "write")).toBe(false);
     expect(isCapabilityAvailable("google", "drive", "send")).toBe(false);
-    for (const service of connectorDefinition("google")!.services.filter((entry) => !["gmail", "contacts", "calendar", "drive"].includes(entry.id))) {
+    expect(isCapabilityAvailable("google", "tasks", "read")).toBe(true);
+    expect(isCapabilityAvailable("google", "tasks", "write")).toBe(false);
+    expect(isCapabilityAvailable("google", "tasks", "send")).toBe(false);
+    for (const service of connectorDefinition("google")!.services.filter((entry) => !["gmail", "contacts", "calendar", "drive", "tasks"].includes(entry.id))) {
       expect(isCapabilityAvailable("google", service.id, "read"), service.id).toBe(false);
     }
     expect(isCapabilityAvailable("google", "nope", "read")).toBe(false);
@@ -79,6 +82,11 @@ describe("the connector catalog (#521)", () => {
     ]);
     expect(scopesFor("google", "drive", "read").every((entry) => !entry.advanced)).toBe(true);
     expect(scopeStringsFor("google", "drive", "write")).toEqual(["https://www.googleapis.com/auth/drive.file"]);
+    // Tasks read asks only for tasks.readonly; the write scope tasks stays listed and refused.
+    expect(scopeStringsFor("google", "tasks", "read")).toEqual(["https://www.googleapis.com/auth/tasks.readonly"]);
+    expect(scopeStringsFor("google", "tasks", "read", { advanced: true })).toEqual(["https://www.googleapis.com/auth/tasks.readonly"]);
+    expect(scopesFor("google", "tasks", "read").every((entry) => !entry.advanced)).toBe(true);
+    expect(scopeStringsFor("google", "tasks", "write")).toEqual(["https://www.googleapis.com/auth/tasks"]);
     expect(connectorDefinition("google")?.identityScopes?.map((entry) => entry.scope)).toEqual(["openid", "email"]);
     expect(serviceScopeStrings("google", "gmail")).toEqual([
       "https://www.googleapis.com/auth/gmail.readonly", "https://www.googleapis.com/auth/gmail.compose", "https://www.googleapis.com/auth/gmail.send",
