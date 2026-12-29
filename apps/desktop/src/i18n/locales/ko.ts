@@ -1118,6 +1118,8 @@ export const ko = {
   "Picks for each message and says why. It may ask {models}.": "메시지마다 모델을 고르고 이유를 알려줍니다. 사용할 수 있는 모델: {models}.",
   "None of the models Auto may ask is available.": "자동 선택에 쓸 수 있는 모델이 없습니다.",
   "Offline workspace search and live dashboards.": "인터넷 없이 작업 공간을 검색하고 라이브 대시보드를 만듭니다.",
+  "Offline": "오프라인",
+  "Local models, memory, records and notes keep working; network models and web search need a connection.": "로컬 모델, 메모리, 기록과 노트는 계속 작동합니다. 네트워크 모델과 웹 검색은 연결이 필요합니다.",
   "Command unavailable on PATH.": "PATH에서 명령을 찾을 수 없습니다.",
   "Runs through the {command} command, with the account signed in there. It receives your message and matching notes.": "{command} 명령과 그 명령에 로그인된 계정으로 실행됩니다. 메시지와 관련 노트가 전달됩니다.",
   "Installed, but Solum cannot use it yet.": "설치되어 있지만 Solum에서 아직 쓸 수 없습니다.",
