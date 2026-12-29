@@ -1991,7 +1991,7 @@ export const ja = {
   "Remove keys and passwords from captured text": "キャプチャしたテキストからキーとパスワードを取り除く",
   "Before it is stored. Known kinds of keys, and what stands behind a label such as “password:”, become [redacted]. Not everything can be recognized: a password without a label stays, and so does one in a picture. A change here counts for new captures, and for those that another import of the same Reprise library finds again.": "保存する前に取り除きます。よく知られた形式のキーと、「パスワード：」のような見出しの後の値は [redacted] に置き換わります。すべてを見分けられるわけではありません。見出しのないパスワードや、画像の中のパスワードは残ります。ここでの変更は、新しいキャプチャと、同じ Reprise ライブラリをもう一度取り込んだときに再び見つかるキャプチャに適用されます。",
   "Skip capture while a password field is active": "パスワード欄の使用中はキャプチャしない",
-  "The whole capture is left out, and only how often that happened is counted. It only works where an app tells the system that it is a password field. Solum does not record the screen in this build, so this counts from when it does.": "キャプチャ全体を捨て、その回数だけを数えます。アプリがパスワード欄だとシステムに知らせている場所でだけ働きます。このビルドの Solum は画面を記録しないため、記録するようになった時点から適用されます。",
+  "The whole capture is left out, and only how often that happened is counted. It only works where an app tells the system that it is a password field. Solum does not record the screen in this build, so this counts from when it does.": "キャプチャ全体を捨て、その回数だけを数えます。アプリがパスワード欄だとシステムに知らせている場所でだけ働きます。このビルドの Solum は画面をキャプチャしないため、キャプチャするようになった時点から適用されます。",
   "Keys and passwords removed": "取り除いたキーとパスワード",
   "Keys and passwords that were taken out before this was stored: {count}. Which ones is written nowhere.": "保存する前に取り除いたキーとパスワード: {count} 件。何だったかはどこにも残しません。",
 } satisfies Record<MessageKey, string>

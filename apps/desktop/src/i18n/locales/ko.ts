@@ -1987,7 +1987,7 @@ export const ko = {
   "This backup cannot be opened: {path} is not a file that Solum has encrypted.": "이 백업은 열 수 없습니다. {path}은(는) Solum이 암호화한 파일이 아닙니다.",
   "View as table": "표로 보기",
   "Captured text": "캡처한 텍스트",
-  "For what Solum takes from the screen, and for captures from Reprise. Your own notes and chats and the transcripts of meetings are never changed.": "Solum이 화면에서 읽은 내용과 Reprise에서 가져온 캡처에 적용됩니다. 직접 쓴 노트와 채팅, 회의 녹취록은 바꾸지 않습니다.",
+  "For what Solum takes from the screen, and for captures from Reprise. Your own notes and chats and the transcripts of meetings are never changed.": "Solum이 화면에서 읽은 내용과 Reprise에서 가져온 캡처에 적용됩니다. 직접 쓴 메모와 채팅, 회의 녹취록은 바꾸지 않습니다.",
   "Remove keys and passwords from captured text": "캡처한 텍스트에서 키와 비밀번호 지우기",
   "Before it is stored. Known kinds of keys, and what stands behind a label such as “password:”, become [redacted]. Not everything can be recognized: a password without a label stays, and so does one in a picture. A change here counts for new captures, and for those that another import of the same Reprise library finds again.": "저장하기 전에 지웁니다. 잘 알려진 형식의 키와 “비밀번호:” 같은 표시 뒤에 오는 값은 [redacted]로 바뀝니다. 모두 알아볼 수는 없습니다. 표시가 없는 비밀번호와 그림 속의 비밀번호는 그대로 남습니다. 여기서 바꾼 설정은 새 캡처와, 같은 Reprise 라이브러리를 다시 가져올 때 또 나오는 캡처에 적용됩니다.",
   "Skip capture while a password field is active": "비밀번호 입력란을 쓰는 동안 캡처하지 않기",
