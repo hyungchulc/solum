@@ -28,7 +28,7 @@ function fixture(): Bootstrap {
   }
 }
 beforeEach(() => {
-  stored=structuredClone(DEFAULT_SOLUM_SETTINGS)
+  stored=structuredClone(DEFAULT_SOLUM_SETTINGS); stored.general.onboardingCompleted = true
   window.matchMedia=vi.fn(()=>Object.assign(new EventTarget(),{matches:false})) as unknown as typeof window.matchMedia
   HTMLDialogElement.prototype.showModal=function(){this.open=true}
   HTMLDialogElement.prototype.close=function(){this.open=false}
@@ -124,6 +124,30 @@ describe('Settings window integration',()=>{
     expect(localStorage.getItem('solum.highContrast')).toBe('true')
     expect(localStorage.getItem('solum.textSize')).toBe('large')
   })
+  it('keeps every appearance choice keyboard reachable and persists selections from the Appearance panel', async () => {
+    modal('appearance')
+    const themes = within(screen.getByRole('radiogroup', {name:'Theme'}))
+    const system = themes.getByRole('radio', {name:'System'})
+    system.focus(); expect(document.activeElement).toBe(system)
+    fireEvent.keyDown(system, {key:'ArrowRight'}); await saved()
+    expect(stored.appearance.theme).toBe('light')
+    expect(document.activeElement).toBe(themes.getByRole('radio', {name:'Light'}))
+    fireEvent.keyDown(document.activeElement!, {key:'ArrowRight'}); await saved()
+    expect(stored.appearance.theme).toBe('dark')
+    fireEvent.keyDown(document.activeElement!, {key:'Home'}); await saved()
+    expect(stored.appearance.theme).toBe('system')
+    const accents = within(screen.getByRole('group',{name:'Accent color'}))
+    for (const name of ['Blue','Purple','Pink','Orange','Green','Graphite']) {
+      const choice = accents.getByRole('button',{name})
+      expect(choice.tabIndex).toBe(0)
+      choice.focus(); expect(document.activeElement).toBe(choice)
+      fireEvent.click(choice); await saved()
+      expect(stored.appearance.accent).toBe(name.toLowerCase())
+      expect(choice.getAttribute('aria-pressed')).toBe('true')
+    }
+    expect(localStorage.getItem('solum.theme')).toBe('system')
+    expect(localStorage.getItem('solum.accent')).toBe('graphite')
+  })
   it('switches English, Korean and Japanese live across settings and navigation',async()=>{
     render(<App/>);await screen.findByRole('heading',{name:'Home'})
     fireEvent.keyDown(window,{key:',',metaKey:true});select('Language','ko')
@@ -207,7 +231,8 @@ describe('Settings window integration',()=>{
       for(const control of screen.getByRole('tabpanel').querySelectorAll<HTMLButtonElement>('[id^="settings-"]:disabled')) disabled.push(control.id.replace('settings-','').replace('-','.'))
     }
     expect((screen.getAllByRole('tab')).length).toBe(9)
-    expect(disabled.sort()).toEqual([...STAGED_SETTINGS].sort())
+    // Collection stays unauthorized and has no switch, so Settings shows no control for it.
+    expect(disabled.sort()).toEqual([...STAGED_SETTINGS].filter(path => path !== 'privacy.telemetryCollectionAuthorized').sort())
   })
   it('puts back a value that is refused and stays usable',async()=>{
     modal('scheduler');const zone=screen.getByRole('textbox',{name:'Time zone'}) as HTMLInputElement

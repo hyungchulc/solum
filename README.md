@@ -96,6 +96,7 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 
 ### Settings, language and data
 
+- **First launch.** A new workspace opens Setup by itself. It looks for Claude, Codex, Grok, Gemini (`agy`), Cursor, OpenCode and Ollama, and asks an installed Claude, Codex, Grok or Gemini whether it is signed in only when you press **Detect and check sign-in**. Each CLI keeps its own login. Solum never reads a CLI token. Setup does not offer a Grok Bot connection, and it does not show this Solum’s address as one to use. Pickle and Muse count as connected only when that inbox place has an active token and has been seen; a place alone is shown as configured. Setup also shows Screen Recording, Microphone, Speech Recognition and Accessibility, lets you pick one memory system, and asks once whether to share anonymous usage. Sharing stays off unless you opt in. That answer is a stored preference: it does not authorize collection, and this version still sends nothing. After you finish, Setup stays closed until you open it again or reset settings.
 - **Settings** window with General, Appearance, Models, Memory, Connections, Scheduler, Privacy & Security, Usage and Advanced. Open it from the sidebar **Settings** row or with `Cmd/Ctrl+,`. **Advanced → Run setup again** opens the Setup Wizard.
 - **Languages.** English, Korean and Japanese, picked in Settings or from the system language.
 - **Command palette** (`Cmd/Ctrl+K`) to go to any view, record or memory page and run commands.
@@ -229,14 +230,14 @@ flowchart LR
 ```bash
 git clone https://github.com/hyungchulc/solum.git
 cd solum
-pnpm install
+pnpm install --frozen-lockfile
 pnpm build
 pnpm dev
 ```
 
 Open `http://127.0.0.1:1420` in your browser. `pnpm dev` starts the local daemon `solumd` on `http://127.0.0.1:47821` and the UI. Workspace data is stored in `~/.solum` (override with `SOLUM_WORKSPACE_DIR`, and the port with `SOLUM_PORT`).
 
-Run `pnpm build` before `pnpm typecheck`: the daemon's type check reads the built `@solum/core` types.
+Run `pnpm build` before `pnpm typecheck`: the daemon's type check reads the built `@solum/core` types. The root workspace is the desktop, core and daemon. The independent [website workspace](apps/website/README.md) keeps its own lockfile and has its own frozen install/build/typecheck/test, also required by CI.
 
 ### Run as a native desktop app (Tauri v2)
 

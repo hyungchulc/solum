@@ -7,6 +7,7 @@ import { inEnglish, reasonOf, told, withText, type SolumText } from "../texts.js
 import { afterAnswer, claudeLimits, codexLimits, hitLimit, limitText, type LimitReading } from "./limits.js";
 import { OPENCODE_CONFIG, OPENCODE_MODELS, OPENCODE_NOTES, openCodeEnv } from "./openCode.js";
 import type { SentPlace } from "./sentLog.js";
+import { parseOllamaTags } from "./ollamaInventory.js";
 
 export interface ModelRequest {
   /** Standing instructions. */
@@ -423,6 +424,49 @@ export interface Destination {
 export interface AskOptions extends Omit<CallOptions, "check"> {
   check?: () => void;
   once?: boolean;
+  /** The selected model must still be positively verified on this computer immediately before the call. */
+  localOnly?: boolean;
+}
+
+/** A local CLI's help contract is checked only on an explicit model/sign-in request.
+ * Do not send a prompt, create a prompt file, or relax the safety flags to make an
+ * incompatible Grok build work. Help is compatibility evidence, not a proof of isolation.
+ */
+async function grokHelp(path: string, signal?: AbortSignal): Promise<string | null> {
+  const timeout = AbortSignal.timeout(3_000);
+  const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  if (combined.aborted) return null;
+  return new Promise((resolve) => {
+    const child = spawn(path, ["--help"], {
+      cwd: tmpdir(), signal: combined, killSignal: "SIGKILL", stdio: ["ignore", "pipe", "ignore"], windowsHide: true,
+      env: { ...process.env, GROK_MEMORY: "0" },
+    });
+    let stdout = "", oversized = false;
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+      if (oversized) return;
+      if (stdout.length + chunk.length > 64 * 1024) { oversized = true; child.kill("SIGKILL"); return; }
+      stdout += chunk;
+    });
+    child.on("error", () => resolve(null));
+    child.on("close", (code) => resolve(code === 0 && !oversized && !combined.aborted ? stdout : null));
+  });
+}
+
+function grokHasOption(help: string, option: string): boolean {
+  // Only an option's own declaration, not an example or prose mention.
+  return help.split(/\r?\n/).some((line) => {
+    const declared = line.trimStart().match(/^(?:-[a-zA-Z],\s+)?(--[a-zA-Z0-9-]+)(?:\s|$)/)?.[1];
+    return declared === option;
+  });
+}
+function grokCanRun(help: string): boolean {
+  return ["--no-auto-update", "--no-memory", "--prompt-file", "--output-format", "--verbatim",
+    "--tools", "--disallowed-tools", "--no-subagents", "--no-plan", "--disable-web-search",
+    "--max-turns", "--sandbox", "--permission-mode"].every((flag) => grokHasOption(help, flag));
+}
+function grokHasWhoami(help: string): boolean {
+  const commands = help.split(/\r?\nCommands:\s*\r?\n/)[1];
+  return !!commands?.split(/\r?\n\s*Options:/)[0]?.split(/\r?\n/).some((line) => /^  whoami(?:\s|$)/.test(line));
 }
 
 /** Far more than an answer with all its events. A program that never stops writing would otherwise fill the memory. */
@@ -532,6 +576,12 @@ async function clearLeftovers(): Promise<void> {
 async function runCli({ command, cli: provider, model }: Runner, request: ModelRequest, signal: AbortSignal, check: () => void, once: CliProvider["once"]): Promise<ModelAnswer> {
   const path = await findExecutable(command);
   if (!path) throw told(ModelError, "The {command} command was not found on PATH.", { command });
+  if (command === "grok") {
+    const help = await grokHelp(path, signal);
+    if (!help || !grokCanRun(help)) {
+      throw new ModelError("This Grok CLI version does not advertise all required no-tools, no-memory and no-update controls. Solum did not send your request.");
+    }
+  }
   await clearLeftovers();
   const cwd = await mkdtemp(join(tmpdir(), `${RUN_FOLDER}${process.pid}-`));
   let limits: LimitReading[] | undefined, began = new Date(), stdout = "";
@@ -594,9 +644,31 @@ function ollamaUrl(path: string) {
   return new URL(path, url);
 }
 
-async function runOllama(model: string, { system, prompt }: ModelRequest, signal: AbortSignal, check: () => void): Promise<ModelAnswer> {
+/** Snapshot a literal loopback destination. Never resolve a host or use credentials for a local-only request. */
+function localOllamaUrl(url: URL): URL | undefined {
+  if (url.username || url.password || !["http:", "https:"].includes(url.protocol)) return undefined;
+  if (url.hostname === "localhost") url.hostname = "127.0.0.1";
+  return /^(127(?:\.\d+){3}|\[::1\])$/.test(url.hostname) ? url : undefined;
+}
+
+async function localTagAt(url: URL, model: string, signal: AbortSignal): Promise<boolean> {
+  try {
+    const response = await fetch(new URL("/api/tags", url), { redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(1500)]) });
+    if (!response.ok) return false;
+    const found = parseOllamaTags(await response.json(), "this-computer")?.models.filter(({ name }) => name === model || name === `${model}:latest`);
+    return found?.length === 1 && found[0]?.location === "this-computer";
+  } catch { return false; }
+}
+
+async function runOllama(model: string, { system, prompt }: ModelRequest, signal: AbortSignal, check: () => void, localOnly: boolean): Promise<ModelAnswer> {
+  const configured = ollamaUrl("/api/chat"), destination = localOnly ? localOllamaUrl(configured) : configured;
+  // Verify the selected tag at the exact origin about to receive the text. Unknown, changed, malformed and remote-only
+  // tags are not proof of locality. No body is sent before this metadata-only probe and the caller's final check.
+  if (!destination || (localOnly && !(await localTagAt(destination, model, signal))))
+    throw told(ModelError, "It does not run on this computer.");
+  signal.throwIfAborted();
   check();
-  const response = await fetch(ollamaUrl("/api/chat"), {
+  const response = await fetch(destination, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -645,7 +717,7 @@ export const canSearchWeb = (modelId: string) => modelId === "claude" || modelId
 export async function askModel(
   modelId: string,
   request: ModelRequest,
-  { signal, timeoutMs = 300_000, check: mayGo, once = false }: AskOptions = {},
+  { signal, timeoutMs = 300_000, check: mayGo, once = false, localOnly = false }: AskOptions = {},
 ): Promise<ModelAnswer> {
   const runner = runnerOf(modelId), cli = runner?.cli;
   if (!cli && !modelId.startsWith(OLLAMA_PREFIX)) throw told(ModelError, "Solum cannot run the model \"{model}\".", { model: modelId });
@@ -659,9 +731,10 @@ export async function askModel(
     out = true;
   };
   try {
+    if (localOnly && runner) throw told(ModelError, "It does not run on this computer.");
     return runner
       ? await runCli(runner, request, combined, check, once ? runner.cli.once : undefined)
-      : await runOllama(modelId.slice(OLLAMA_PREFIX.length), request, combined, check);
+      : await runOllama(modelId.slice(OLLAMA_PREFIX.length), request, combined, check, localOnly);
   } catch (error) {
     // Not the fault of the model.
     if (refused) throw refused.error;
@@ -768,10 +841,17 @@ export async function checkSignIn(modelId: string, { signal, timeoutMs = 15_000 
   const path = await findExecutable(modelId);
   if (!path) return { signedIn: null, note: `The ${modelId} command was not found on PATH.` };
   const timeout = AbortSignal.timeout(timeoutMs);
+  const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  if (modelId === "grok") {
+    const help = await grokHelp(path, combined);
+    if (!help || !grokHasWhoami(help)) {
+      return { signedIn: null, note: "This Grok CLI version does not advertise a read-only account status command. Solum did not start sign-in." };
+    }
+  }
   const { code, stdout } = await new Promise<{ code: number | null; stdout: string }>((resolve) => {
     const child = spawn(path, signInStatus, {
-      cwd: tmpdir(), signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-      stdio: signedIn ? ["ignore", "pipe", "ignore"] : "ignore", windowsHide: true, env: { ...env, ...process.env },
+      cwd: tmpdir(), signal: combined,
+      stdio: signedIn ? ["ignore", "pipe", "ignore"] : "ignore", windowsHide: true, env: { ...env, ...process.env, ...(modelId === "grok" && { GROK_MEMORY: "0" }) },
     });
     let stdout = "";
     child.stdout?.setEncoding("utf8").on("data", (chunk: string) => { stdout = (stdout + chunk).slice(0, 4000); });

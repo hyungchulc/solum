@@ -32,6 +32,7 @@ describe("doctor (offline workspace)", () => {
     const result = await run();
     expect(check(result, "workspace")?.status).toBe("pass");
     expect(check(result, "database")?.status).toBe("pass");
+    expect(check(result, "database.integrity")).toEqual({ id: "database.integrity", status: "pass", message: "Database passed a quick integrity check." });
     expect(check(result, "database.filesystem")).toEqual({ id: "database.filesystem", status: "pass", message: "Workspace is on a local filesystem." });
     expect(check(result, "cli.codex")?.status).toBe("warn");
     expect(doctorExitCode(result)).toBe(0);
@@ -39,6 +40,24 @@ describe("doctor (offline workspace)", () => {
     expect(JSON.stringify(result)).not.toContain(root);
     expect(formatDoctorReport(result)).not.toContain(root);
   });
+  it("reports a damaged database as database.integrity fail without modifying the file or exposing its path", async () => {
+    const dbPath = join(workspace, "solum.db");
+    const db = new OneDb({ workspaceDir: workspace });
+    db.createRecord({ type: "note", title: "Big", body: "x".repeat(8000), provenance: "user_direct" });
+    db.close();
+    const bytes = await readFile(dbPath);
+    bytes.fill(0xff, 4096, Math.min(bytes.length, 8192));
+    await writeFile(dbPath, bytes);
+    const result = await run();
+    expect(check(result, "database.integrity")).toEqual({
+      id: "database.integrity", status: "fail",
+      message: "Database integrity check failed. Restore a verified backup or check the disk; the damaged file is kept.",
+    });
+    expect(doctorExitCode(result)).toBe(1);
+    expect(await readFile(dbPath)).toEqual(bytes);
+    expect(JSON.stringify(result)).not.toContain(root);
+  });
+
   it("reports the kind of filesystem the workspace is on, without writing to the database or exposing its path", async () => {
     const dbPath = join(workspace, "solum.db");
     const before = await readFile(dbPath);

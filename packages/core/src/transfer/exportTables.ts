@@ -146,6 +146,8 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
   ENCRYPTION_KEY, GENERATION_KEY, "workspace.id", "search.indexVersion", SECURE_SKIPS_KEY,
   // Which CLIs extensions are written to, and the open door of the inbox for agents: state of Solum's own files and server, not a setting.
   "extensions.choices", "agentInbox.door",
+  // What the last startup database recovery did, shown once as a notice: Solum's own work, not a setting of the user.
+  "database.recovery",
   // That programs that Solum could not run were taken once off the list of Auto: a note of Solum about a list it has cleaned, not a choice of the user.
   "auto.listCleared",
 ]);

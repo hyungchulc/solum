@@ -33,6 +33,12 @@ function install(command: string, script = "") {
   chmodSync(join(dir, command), 0o755);
 }
 
+const grokHelp = ["Options:", ...["--no-auto-update", "--no-memory", "--prompt-file", "--output-format",
+  "--verbatim", "--tools", "--disallowed-tools", "--no-subagents", "--no-plan", "--disable-web-search",
+  "--max-turns", "--sandbox", "--permission-mode"].map(flag => "  " + flag), "", "Commands:", "  whoami  Show account status"].join("\n");
+function installGrok(script: string, help = grokHelp) {
+  install("grok", `if (process.argv[2] === "--help") { console.log(${JSON.stringify(help)}); process.exit(0); } ${script}`);
+}
 const print = (...lines: unknown[]) => `console.log(${JSON.stringify(lines.map((line) => JSON.stringify(line)).join("\n"))});`;
 const lastCall = () => JSON.parse(readFileSync(join(dir, "call.json"), "utf8"));
 const request = { system: "Be brief.", prompt: "What is Heron? $(touch pwned) `id`" };
@@ -94,15 +100,14 @@ describe("checkSignIn", () => {
     writeFileSync(join(dir, "agy"), `#!${process.execPath}\nprocess.exit(process.argv.slice(2).join(" ") === "login --status" ? 0 : 7);`);
     chmodSync(join(dir, "agy"), 0o755);
     expect((await checkSignIn("agy"))!.signedIn).toBe(true);
-    writeFileSync(join(dir, "grok"), `#!${process.execPath}
+    installGrok(`
       const signed = process.argv.slice(2).join(" ") === "whoami --format json";
       console.log(JSON.stringify({ isAuthenticated: signed, userEmail: "john@example.com" }));
     `);
-    chmodSync(join(dir, "grok"), 0o755);
     expect(await checkSignIn("grok")).toEqual({ signedIn: true, note: "Grok is signed in." });
-    writeFileSync(join(dir, "grok"), `#!${process.execPath}\nconsole.log(JSON.stringify({ isAuthenticated: false, userEmail: "john@example.com" }));`);
+    installGrok('console.log(JSON.stringify({ isAuthenticated: false, userEmail: "john@example.com" }));');
     expect(await checkSignIn("grok")).toMatchObject({ signedIn: false, note: expect.stringContaining("grok") });
-    writeFileSync(join(dir, "grok"), `#!${process.execPath}\nconsole.log("Not logged in john@example.com");`);
+    installGrok('console.log("Not logged in john@example.com");');
     expect(await checkSignIn("grok")).toMatchObject({ signedIn: null });
     expect(JSON.stringify(await checkSignIn("grok"))).not.toContain("john");
     writeFileSync(join(dir, "claude"), `#!${process.execPath}\nsetTimeout(() => {}, 60_000);`);
@@ -151,7 +156,7 @@ describe("askModel", () => {
   });
 
   it("runs Grok from a prompt file, without tools, and records the usage it reports", async () => {
-    install("grok", `
+    installGrok(`
       fs.writeFileSync(${JSON.stringify(join(dir, "prompt.txt"))}, fs.readFileSync("prompt.txt", "utf8"));
       fs.writeFileSync(${JSON.stringify(join(dir, "memory"))}, process.env.GROK_MEMORY ?? "");
       console.log(JSON.stringify({
@@ -175,6 +180,15 @@ describe("askModel", () => {
     expect(readFileSync(join(dir, "memory"), "utf8")).toBe("0");
   });
 
+  it("does not dispatch or start login on an incompatible Grok CLI", async () => {
+    const missing = grokHelp.replace("  --no-memory\n", "").replace("  --no-auto-update\n", "").replace("  whoami  Show account status", "  login  Sign in to Grok");
+    installGrok('throw Error("no prompt or login allowed")', missing);
+    await expect(askModel("grok", request)).rejects.toMatchObject({ unsent: true, message: expect.stringContaining("did not send your request") });
+    expect(lastCall()).toMatchObject({ args: ["--help"], input: "" });
+    expect(await checkSignIn("grok")).toMatchObject({ signedIn: null, note: expect.stringContaining("did not start sign-in") });
+    expect(lastCall().args).toEqual(["--help"]);
+  });
+
   it("runs Antigravity from its input, with tools denied, and records the usage it reports", async () => {
     install("agy", print(
       { event: "init", init: { tools: [] } },
@@ -196,7 +210,7 @@ describe("askModel", () => {
   });
 
   it("passes on a failure that Grok or Antigravity reports", async () => {
-    install("grok", 'console.log(JSON.stringify({ type: "error", message: "Not signed in" })); process.exitCode = 1;');
+    installGrok('console.log(JSON.stringify({ type: "error", message: "Not signed in" })); process.exitCode = 1;');
     await expect(askModel("grok", request)).rejects.toThrow("Grok: Not signed in");
     install("agy", print({ event: "result", result: { status: "ERROR", response: "", error: "authentication required" } }) + "process.exitCode = 1;");
     await expect(askModel("agy", request)).rejects.toThrow("Gemini: authentication required");

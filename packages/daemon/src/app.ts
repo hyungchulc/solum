@@ -9,7 +9,7 @@ import {
   GITHUB, SKILL_FOLDERS, Skills, SkillSources,
   applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup,
   FOREST_CHOICES, superseded, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
-  ChatQueue, checkSignIn, chosenNow, Conversations, LiveBoard,
+  ChatQueue, checkSignIn, chosenNow, Conversations, detectOnboardingConnections, LiveBoard,
   agentEndpoint, BRIDGE_PORT, bridgeCommand, detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
@@ -27,6 +27,7 @@ import { checkWorkspaceFilesystem, type WorkspaceFilesystemState } from "./works
 import { applyExtension, chooseClis, requestOf, resolveServer, searchServers, takeServer, wordsFor } from "./extensions.js";
 import { applySkill, lookAtSkill, skillRequestOf, takeSkill, wordsForSkill } from "./skills.js";
 import { problemReport } from "./problemReport.js";
+import { checkAndRecoverDatabase, readBackupFolder, recoveryJournalFingerprint, resolveRecoveryAfterRestore, resolveRecoveryAsEmpty, waitingRecoveryChoice, type DatabaseIntegrityReport, type DatabaseRecovery } from "@solum/core";
 import { HttpError, refuse } from "./refuse.js";
 import { allowManagedHttp, type ManagedHttpVerifier } from "./managedLaunch.js";
 import { answerHere, queueBehind, sendQueued, unreachedChat, writtenFor } from "./offline.js";
@@ -83,6 +84,16 @@ export interface SolumContext {
   workspaceFilesystem: WorkspaceFilesystemState;
   /** When an agent last asked through the bridge, since solumd started. */
   bridgeSeenAt?: string;
+  /** Result of the startup database quick_check(1) (#240). */
+  databaseIntegrity: DatabaseIntegrityReport;
+  /** A damaged database found at start, what was done, and where the damaged copy is kept. */
+  databaseRecovery?: DatabaseRecovery;
+  /**
+   * True while the workspace waits for the owner's recovery choice: no workspace database is open and only the status,
+   * backup list and recovery routes answer; everything else is refused until a backup is restored or the owner chooses
+   * to continue with an empty workspace.
+   */
+  recoveryOnly?: boolean;
   /**
    * Makes the memory in use and the capture preference follow the stored settings. Another process on the workspace may
    * have changed them, so every request and scheduled check does this first. Everything else reads settings when it needs them.
@@ -114,6 +125,9 @@ const APP_ORIGINS = new Set(["tauri://localhost", "http://tauri.localhost", "htt
 
 const endpointUrl = (port: number) => `http://127.0.0.1:${port}/mcp`;
 
+/** What the server answers for anything but status, backups and recovery while the owner has not chosen. */
+const RECOVERY_ONLY_MESSAGE = "Solum found a damaged database and is waiting for your recovery choice. Nothing can be changed until a backup is restored or you choose to continue with an empty workspace.";
+
 export async function createSolumContext(
   options: {
     workspaceDir?: string; port?: number;
@@ -134,8 +148,48 @@ export async function createSolumContext(
     const restored = await applyRestore(workspaceDir);
     if (restored?.problem) console.error(`The backup was not restored: ${restored.problem}`);
     else if (restored) console.log(`Restored ${restored.backup.name}. The workspace from before is in ${path.join(workspaceDir, restored.aside)}.`);
+    // The owner's confirmed restore resolves a waiting recovery through its durable receipt, also when the exchange had
+    // already finished before a stop (applyRestore returns null then) or the journal was untrusted.
+    resolveRecoveryAfterRestore(workspaceDir);
   }
   assertNoExchange(workspaceDir);
+  if (!options.finishRestore) {
+    // solum-mcp and other one-shot opens do not run the integrity check, but they must never open or create a workspace
+    // database while an earlier start is still waiting for the owner's recovery choice.
+    const waiting = waitingRecoveryChoice(workspaceDir);
+    if (waiting) {
+      throw new Error(`Solum is waiting for a recovery choice for this workspace (${waiting.reason ?? "needs your choice"}). No workspace database is opened until a backup is restored or the owner chooses to continue with an empty workspace.`);
+    }
+  }
+  // The live database is checked only by the daemon (finishRestore) at start. solum-mcp and CLI one-shot opens do not pay for it.
+  let integrity: DatabaseIntegrityReport = {
+    id: "database.integrity", status: "skipped", message: "SQLite quick check could not complete. Check access, locks and compatibility before retrying.",
+    durationMs: 0, reason: options.finishRestore ? "disabled" : "not-daemon",
+  };
+  let recovery: DatabaseRecovery | undefined;
+  if (options.finishRestore && process.env.SOLUM_SKIP_DB_CHECK !== "1") {
+    const checked = await checkAndRecoverDatabase(workspaceDir);
+    if (checked.deferred === "lease-busy") {
+      // Another program is preparing or cancelling a restore. Nothing was moved, and starting empty would hide the damage.
+      throw new Error("Solum found a damaged database, but another program is preparing or cancelling a restore of this workspace (restore.lock is held). Nothing was changed. Close other Solum processes and start again.");
+    }
+    integrity = checked.integrity;
+    recovery = checked.recovery;
+    if (recovery?.outcome === "awaiting-choice") {
+      const kept = recovery.damagedDir ? ` The damaged copy is kept in ${path.join(workspaceDir, recovery.damagedDir)}.` : "";
+      console.warn(`Solum found a damaged database and did not restore a backup by itself (${recovery.reason ?? "needs your choice"}${recovery.candidate ? `: ${recovery.candidate}` : ""}). Waiting for your choice: the workspace database is not open and nothing can be changed until a backup is restored or you choose to continue with an empty workspace.${kept}`);
+      // No workspace database is opened while the owner has not chosen: no new identity, no plain backup, no MCP/scheduler.
+      return recoveryOnlyContext(workspaceDir, port, integrity, recovery);
+    }
+    if (recovery) {
+      const kept = recovery.damagedDir ? ` The damaged copy is kept in ${path.join(workspaceDir, recovery.damagedDir)}.` : "";
+      if (recovery.outcome === "restored" && recovery.backup) {
+        console.warn(`Solum found a damaged database and restored the backup "${recovery.backup.name}" from ${recovery.backup.folder}.${kept}`);
+      } else if (recovery.outcome === "empty") {
+        console.warn(`Solum found a damaged database and there is no backup to restore, so Solum started with an empty workspace.${kept}`);
+      }
+    }
+  }
   const db = new OneDb({ workspaceDir });
   try {
     // One that started just now.
@@ -147,9 +201,21 @@ export async function createSolumContext(
   if (db.rights === "shared") {
     console.warn(`Other accounts on this computer may be able to read ${db.dbPath}, because its drive does not take file modes.`);
   }
+  let storedRecovery: DatabaseRecovery | undefined;
   try {
+    // A restore from a damaged workspace could not read its old settings; the remembered backup folder still applies.
+    if (options.finishRestore && !getSettings(db).advanced.backupDir) {
+      const remembered = readBackupFolder(workspaceDir);
+      if (remembered) db.setSetting("advanced.backupDir", remembered);
+    }
+    if (recovery) {
+      db.setSetting("database.recovery", recovery);
+      if (recovery.outcome === "restored" && recovery.backup) db.setSetting("advanced.backupDir", recovery.backup.folder);
+    }
+    storedRecovery = recovery ?? db.getSetting<DatabaseRecovery>("database.recovery") ?? undefined;
     moveOldSettings(db);
-    db.seedDemoDataIfEmpty();
+    // An empty workspace after a damaged database stays empty: the notice tells the user why there is no data.
+    if (!storedRecovery) db.seedDemoDataIfEmpty();
     // Solum may have stopped after deleting a record and before removing its files.
     db.removeDeletedFiles();
     // The same in the middle of an import. Only solumd knows that nobody is importing.
@@ -186,7 +252,7 @@ export async function createSolumContext(
     const ctx: SolumContext = {
       extensions, skills: new Skills(db, cliPlace, skillSources, () => extensions.choices()),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), channels, mcpServers: new McpServers(db), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), dataExport: new DataExport(db), channels, mcpServers: new McpServers(db), toolRuns: new Map(), chatQueue: new ChatQueue(db, (queued, options) => sendQueued(chatPartsOf(ctx), queued, options)), live: new LiveBoard(), liveCalls: new Map(), forest, inbox, inboxServer: new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled), port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, databaseIntegrity: integrity, databaseRecovery: storedRecovery, followSettings,
       places: () => findPlaces(db, thisComputer(process.argv[1] && path.resolve(process.argv[1]))),
     };
     // What came in last may have been left when solumd stopped.
@@ -199,6 +265,76 @@ export async function createSolumContext(
 }
 
 const exclusionRules = (db: OneDb) => settingsToExclusionRules(getSettings(db));
+
+/**
+ * A context for a workspace that waits for the owner's recovery choice: there is no workspace database, memory system,
+ * scheduler, capture or MCP behind it. The server only reports the recovery state and accepts the owner's explicit
+ * restore or empty-workspace choice; every other route and MCP are refused. Nothing is written to the workspace.
+ */
+function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegrity: DatabaseIntegrityReport, databaseRecovery: DatabaseRecovery): SolumContext {
+  const unavailable = (name: string) => new Proxy({}, {
+    get(_target, property) {
+      throw new Error(`Solum is waiting for your recovery choice; ${name}.${String(property)} is not available.`);
+    },
+  });
+  const db = new Proxy({}, {
+    get(_target, property) {
+      if (property === "close") return () => {};
+      if (property === "workspaceDir") return workspaceDir;
+      if (property === "dbPath") return path.join(workspaceDir, "solum.db");
+      throw new Error("The workspace database is not open while Solum waits for your recovery choice.");
+    },
+  }) as unknown as OneDb;
+  const repriseImport = new Proxy({}, {
+    get(_target, property) {
+      if (property === "close") return () => Promise.resolve();
+      throw new Error("Solum is waiting for your recovery choice; repriseImport is not available.");
+    },
+  }) as unknown as RepriseImport;
+  const inboxServer = new Proxy({}, {
+    get(_target, property) {
+      if (property === "close") return () => Promise.resolve();
+      throw new Error("Solum is waiting for your recovery choice; inboxServer is not available.");
+    },
+  }) as unknown as InboxServer;
+  const mcpServers = new Proxy({}, {
+    get(_target, property) {
+      if (property === "close") return () => Promise.resolve();
+      throw new Error("Solum is waiting for your recovery choice; mcpServers is not available.");
+    },
+  }) as unknown as McpServers;
+  const dataExport = new Proxy({}, {
+    get(_target, property) {
+      if (property === "close") return () => Promise.resolve();
+      throw new Error("Solum is waiting for your recovery choice; dataExport is not available.");
+    },
+  }) as unknown as DataExport;
+  // The request pipeline reads the pending consent question for every request: no question is waiting here.
+  const chatQueue = new Proxy({}, {
+    get(_target, property) {
+      if (property === "consent") return () => "";
+      if (property === "close") return () => Promise.resolve();
+      throw new Error("Solum is waiting for your recovery choice; chatQueue is not available.");
+    },
+  }) as unknown as ChatQueue;
+  const workspaceKey = createHash("sha256").update(JSON.stringify([workspaceDir, "recovery-only"])).digest("hex").slice(0, 32);
+  return {
+    workspaceDir, workspaceKey, db,
+    memoryHub: unavailable("memoryHub") as MemoryHub, vectors: unavailable("vectors") as VectorIndex,
+    scheduler: unavailable("scheduler") as SchedulerEngine, repriseCapture: unavailable("repriseCapture") as RepriseCaptureController,
+    repriseImport, channels: unavailable("channels") as ChannelRuntime, toolRuns: new Map(), forest: unavailable("forest") as ForestAgent,
+    inbox: unavailable("inbox") as AgentInbox, inboxServer,
+    extensions: unavailable("extensions") as Extensions, serverSources: unavailable("serverSources") as ServerSources,
+    mcpServers,
+    dataExport,
+    places: async () => { throw new Error("Solum is waiting for your recovery choice; places is not available."); },
+    live: new LiveBoard(), liveCalls: new Map(),
+    chatQueue,
+    skills: unavailable("skills") as Skills,
+    workspaceFilesystem: checkWorkspaceFilesystem(workspaceDir),
+    port, mcpEndpointUrl: endpointUrl(port), databaseIntegrity, databaseRecovery, followSettings: async () => {}, recoveryOnly: true,
+  };
+}
 
 function settingsFollower(db: OneDb, hub: MemoryHub, capture: RepriseCaptureController, forest: ForestAgent): () => Promise<void> {
   const failedPlugins = new Map<MemorySystemKind, number>(), connected = new Set<MemorySystemKind>();
@@ -289,6 +425,17 @@ const startsPrograms = (handler: Handler): Handler => (call) => {
   return handler(call);
 };
 type Route = { method: string; pattern: RegExp; handler: Handler };
+
+/** The only routes that answer while the workspace waits for the owner's recovery choice. */
+const RECOVERY_ONLY_ROUTES: readonly [string, RegExp][] = [
+  ["GET", /^\/health$/],
+  ["GET", /^\/api\/bootstrap$/],
+  ["GET", /^\/api\/backups$/],
+  ["POST", /^\/api\/backups\/restore$/],
+  ["DELETE", /^\/api\/backups\/restore\/[^/]+$/],
+  ["POST", /^\/api\/recovery\/continue-empty$/],
+];
+const recoveryRouteAllowed = (method: string, pathname: string) => RECOVERY_ONLY_ROUTES.some(([m, pattern]) => m === method && pattern.test(pathname));
 
 function route(method: string, template: string, handler: Handler): Route {
   return { method, pattern: new RegExp(`^${template.replace(/:\w+/g, "([^/]+)")}$`), handler };
@@ -389,7 +536,15 @@ function usage({ ctx, query }: RouteCall) {
 
 const backupDir = (ctx: SolumContext) => getSettings(ctx.db).advanced.backupDir;
 
+/** The backup folder in a recovery-only context comes from the recovery state or the pointer beside the workspace, never a database. */
+const recoveryBackupFolder = (ctx: SolumContext) => ctx.databaseRecovery?.folder ?? readBackupFolder(ctx.workspaceDir) ?? undefined;
+
 async function backups({ ctx }: RouteCall) {
+  if (ctx.recoveryOnly) {
+    const folder = recoveryBackupFolder(ctx);
+    const list = folder ? await listBackups({ workspaceDir: ctx.workspaceDir }, folder) : [];
+    return { workspace: ctx.workspaceDir, folder: folder ?? null, restore: restoreStatus(ctx.workspaceDir), backups: list, recoveryOnly: true };
+  }
   const folder = backupDir(ctx);
   const backups = folder ? await listBackups(ctx.db, folder) : [], encryption = encryptionId(ctx.db);
   return { workspace: ctx.workspaceDir, folder, restore: restoreStatus(ctx.workspaceDir), backups, ...(encryption && { encryption }) };
@@ -416,8 +571,28 @@ async function restoreBackup({ ctx, body }: RouteCall) {
   const name = reqString(body, "name");
   if (optBoolean(body, "confirm") !== true) throw new InputError("confirm must be true to replace the workspace with a backup.");
   const seen = { workspace: reqString(body, "workspace"), folder: reqString(body, "folder"), digest: reqString(body, "digest") };
-  authorizeUserAction(ctx, "delete_record", `the workspace, to be replaced by ${name}`);
-  return { restore: await prepareRestore(ctx.db, backupDir(ctx), name, seen, optString(body, "passphrase")) };
+  // In a recovery-only workspace there is no database to audit into; the owner's confirm is the choice itself.
+  if (!ctx.recoveryOnly) authorizeUserAction(ctx, "delete_record", `the workspace, to be replaced by ${name}`);
+  const folder = ctx.recoveryOnly ? recoveryBackupFolder(ctx) : backupDir(ctx);
+  if (!folder) throw new InputError("Choose a folder for backups first.");
+  // A confirmation from the waiting state is the owner's recovery choice. It goes into the same atomic restore-state
+  // publication as the ready restore (its id, backup, digest and the waiting journal's fingerprint), so a stop between
+  // preparing and resolving still ends the waiting recovery on the next start.
+  const confirmRecovery = ctx.recoveryOnly ? { journal: recoveryJournalFingerprint(ctx.workspaceDir) } : undefined;
+  return {
+    restore: await prepareRestore(ctx.recoveryOnly ? { workspaceDir: ctx.workspaceDir } : ctx.db, folder, name, seen, optString(body, "passphrase"), confirmRecovery ? { confirmRecovery } : undefined),
+  };
+}
+
+/** The owner's explicit choice to leave an awaiting-choice recovery: keep the damaged copy and start with an empty workspace on the next start. */
+async function continueEmpty({ ctx, body }: RouteCall) {
+  if (!ctx.recoveryOnly) throw new InputError("Solum is not waiting for a recovery choice.");
+  if (optBoolean(body, "confirm") !== true) throw new InputError("confirm must be true to continue with an empty workspace.");
+  try {
+    return { recovery: await resolveRecoveryAsEmpty(ctx.workspaceDir) };
+  } catch (error) {
+    throw new HttpError(409, (error as Error).message);
+  }
 }
 
 /** Marks the ones that the user has seen, and answers with how things are then. */
@@ -464,6 +639,19 @@ function idList(query: Input) {
 }
 
 async function bootstrap({ ctx }: RouteCall) {
+  if (ctx.recoveryOnly) {
+    // Read-only recovery status: no database is open, so nothing else is read or changed.
+    const folder = recoveryBackupFolder(ctx);
+    return {
+      workspaceDir: ctx.workspaceDir,
+      workspaceKey: ctx.workspaceKey,
+      recoveryOnly: true,
+      readOnly: true,
+      databaseIntegrity: ctx.databaseIntegrity,
+      databaseRecovery: ctx.databaseRecovery,
+      ...(folder && { backupFolder: folder }),
+    };
+  }
   const { dashboards, evaluated } = listDashboards(ctx);
   const [models, memory, schedule] = await Promise.all([
     listModels(ctx), memoryStatus(ctx), schedulerStatus(ctx),
@@ -490,6 +678,8 @@ async function bootstrap({ ctx }: RouteCall) {
     repriseStatus: ctx.repriseCapture.status(),
     settings: getSettings(ctx.db),
     budget: budgetStatus(ctx.db),
+    databaseIntegrity: ctx.databaseIntegrity,
+    ...(ctx.databaseRecovery && { databaseRecovery: ctx.databaseRecovery }),
     activity: liveActivity(ctx),
     ...securityStatus(ctx),
   };
@@ -1440,6 +1630,27 @@ async function modelSignIn({ params, signal }: RouteCall) {
   return found(await checkSignIn(params[0]!, { signal }), "Model with a sign-in");
 }
 
+/** Looks for CLIs and agents. This does not start a sign-in command. */
+async function onboardingConnections({ ctx, signal }: RouteCall) {
+  return onboardingLook(ctx, signal, false);
+}
+
+/** Asks each installed runnable CLI whether it is signed in. Only an explicit request may do this. */
+async function onboardingSignIn({ ctx, signal }: RouteCall) {
+  return onboardingLook(ctx, signal, true);
+}
+
+async function onboardingLook(ctx: SolumContext, signal: AbortSignal, checkSignIn: boolean) {
+  return {
+    connections: await detectOnboardingConnections({
+      inboxOpen: ctx.inboxServer.status().open,
+      inboxAgents: ctx.inbox.agents().map(({ kind, token, lastSeenAt }) => ({ kind, token, lastSeenAt })),
+      checkSignIn,
+      signal,
+    }),
+  };
+}
+
 /** Checks an external MCP server with the read-only handshake of `initialize` and `tools/list`. No tool is called. */
 async function checkAgent({ body, signal }: RouteCall) {
   return { check: await checkMcpServer(reqString(body, "endpoint"), { signal }) };
@@ -1703,6 +1914,8 @@ const ROUTES: Route[] = [
   }),
   route("DELETE", "/api/conversations/:id", ({ ctx, params }) => ({ deleted: found(new Conversations(ctx.db).delete(params[0]!) || null, "Chat") })),
   route("GET", "/api/models/:id/sign-in", startsPrograms(modelSignIn)),
+  route("GET", "/api/onboarding", onboardingConnections),
+  route("GET", "/api/onboarding/sign-in", startsPrograms(onboardingSignIn)),
   route("POST", "/api/agents/check", checkAgent),
   route("GET", "/api/memory/status", ({ ctx }) => memoryStatus(ctx)),
   // A connected Agent Memory Forest answers these through its own command.
@@ -1790,6 +2003,7 @@ const ROUTES: Route[] = [
   route("POST", "/api/backups/verify", async ({ ctx, body }) => ({ backup: await verifyBackup(ctx.db, backupDir(ctx), reqString(body, "name")) })),
   route("POST", "/api/backups/restore", restoreBackup),
   route("DELETE", "/api/backups/restore/:id", async ({ ctx, params }) => { await cancelRestore(ctx.workspaceDir, params[0]!); return { restore: null }; }),
+  route("POST", "/api/recovery/continue-empty", continueEmpty),
   route("GET", "/api/notices", ({ ctx }) => new Notices(ctx.db, ctx.memoryHub).list()),
   route("POST", "/api/notices/seen", seeNotices),
   route("GET", "/api/harness", harnessState),
@@ -1945,6 +2159,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   if (!URL.canParse(target)) throw new HttpError(400, "Invalid request URL.");
   const url = new URL(target);
   if (url.pathname === "/mcp") {
+    if (ctx.recoveryOnly) throw new HttpError(503, RECOVERY_ONLY_MESSAGE);
     await handleMcp(req, res, ctx);
     return;
   }
@@ -1956,6 +2171,9 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
     res.setHeader("Allow", matches.map(({ method }) => method).join(", "));
     throw new HttpError(405, "Method not allowed.");
   }
+  // While the owner has not chosen how to recover the workspace database, nothing but the status, backup list and the
+  // explicit restore or empty-workspace choice may run — no records, chats, settings, backup creation, scheduler or MCP.
+  if (ctx.recoveryOnly && !recoveryRouteAllowed(match.method, url.pathname)) throw new HttpError(503, RECOVERY_ONLY_MESSAGE);
 
   // The app shows one workspace. What it asks or changes is never about another one, or about what was there before a restore.
   // An `<audio>` cannot send a header, so its address says it.
@@ -1986,7 +2204,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   const query = Object.fromEntries([...url.searchParams].filter(([, value]) => value !== ""));
   const gone = new AbortController();
   res.on("close", () => gone.abort());
-  await ctx.followSettings();
+  if (!ctx.recoveryOnly) await ctx.followSettings();
   let answer: unknown;
   try {
     answer = await match.handler({ ctx, params, query, body, signal: gone.signal, asked: req.headers["x-solum-request"] === "1", waiting });

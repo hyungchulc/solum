@@ -171,6 +171,7 @@ export const NOTE_TEXTS = [
   "Free through OpenCode 2, without an account. It receives your message and matching notes. OpenCode says that they are kept for 30 days and not used for training.",
   "Free through OpenCode 2, without an account. It receives your message and matching notes. OpenCode says that they may be used to improve the model.",
   "Installed but not running. Open Ollama to use its models.",
+  "Installed. Running state has not been checked.",
   "Running, but no model is downloaded yet.",
   "Runs on this computer.",
   "Runs on Ollama's servers, not on this computer.",
