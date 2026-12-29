@@ -1,9 +1,8 @@
 import {spawn,type ChildProcessByStdio} from "node:child_process";
 import {createHash} from "node:crypto";
 import {constants,lstatSync,realpathSync,openSync,readSync,closeSync,fstatSync,type BigIntStats} from "node:fs";
-import {open,mkdtemp,chmod,unlink,rmdir} from "node:fs/promises";
+import {open,mkdtemp,chmod,unlink,rmdir,type FileHandle} from "node:fs/promises";
 import {dirname,join,resolve,sep,isAbsolute} from "node:path";
-import {tmpdir} from "node:os";
 import type {Readable,Writable} from "node:stream";
 import {AUDIO,RECORDING_LIMITS,wavHeader,TRANSCRIPT_LIMITS,getSettings,MeetingCompletion,NativeSpeechCompletion,SPEECH_FAILURES,workspaceKey,type OneDb,type NativeSpeechOwner,type OwnedSpeechInput,type MeetingTranscriptSource,type MeetingTranscriptClaim,type MeetingCompletionStatus} from "@solum/core";
 
@@ -28,7 +27,7 @@ export function speechPieceEnd(sound:Buffer,last:boolean):number{
   let best=most-1;for(let i=Math.max(LEAST,most-100);i<most;i++)if(levels[i]!<levels[best]!)best=i;
   return (best+1)*FRAME;
 }
-async function fill(file:import("node:fs/promises").FileHandle,buffer:Buffer,pos:number):Promise<void>{
+async function fill(file:FileHandle,buffer:Buffer,pos:number):Promise<void>{
   for(let done=0;done<buffer.length;){const {bytesRead}=await file.read(buffer,done,buffer.length-done,pos+done);if(!bytesRead)throw Error("Speech copy changed.");done+=bytesRead;}
 }
 const identity=(s:BigIntStats)=>[s.dev,s.ino,s.size,s.mtimeNs,s.ctimeNs,s.mode].join(":");
@@ -118,7 +117,7 @@ export class DaemonSpeechOwner implements NativeSpeechOwner{
   progress(id:string){const p=this.liveProgress;return p?.id===id?{doneMs:p.doneMs,totalMs:p.totalMs}:undefined;}
   available(){return this.stillOwned()&&this.helper.current();}
   private readonly completion:MeetingCompletion;
-  constructor(private readonly db:OneDb,private readonly helper:TrustedHelper,private readonly stillOwned:()=>boolean,private readonly tempRoot=process.platform==="darwin"?"/private/tmp":tmpdir(),private readonly timeoutMs=120_000){this.completion=new MeetingCompletion(db);}
+  constructor(private readonly db:OneDb,private readonly helper:TrustedHelper,private readonly stillOwned:()=>boolean,private readonly tempRoot?:string,private readonly timeoutMs=120_000){this.completion=new MeetingCompletion(db);}
   authorized(source:MeetingTranscriptSource):boolean{
     try{
       if(!this.stillOwned()||!this.helper.current()||source.workspaceKey!==workspaceKey(this.db)||getSettings(this.db).privacy.meetingAutoSummary!=="solum-local")return false;
@@ -132,7 +131,12 @@ export class DaemonSpeechOwner implements NativeSpeechOwner{
     const root=realpathSync(this.db.workspaceDir),original=resolve(root,source.relativePath);
     if(!original.startsWith(root+sep))throw Error("Speech source unavailable.");
     const originalId=identity(regular(original,source.sizeBytes));
-    const dir=await mkdtemp(join(realpathSync(this.tempRoot),"solum-speech-"));
+    // The default copy stays in this canonical workspace (not in uploads,
+    // backups or a shared system temp root). An interrupted run may leave
+    // plaintext; removal inventory lists the directory as uncertain, never
+    // authorizes deleting another run from its name alone.
+    const copyRoot=this.tempRoot===undefined?root:realpathSync(this.tempRoot);
+    const dir=await mkdtemp(join(copyRoot,".solum-speech-"));
     const dirId=objectIdentity(lstatSync(dir,{bigint:true})),copy=join(dir,"recording.wav");
     let fileId:string|undefined;
     try{

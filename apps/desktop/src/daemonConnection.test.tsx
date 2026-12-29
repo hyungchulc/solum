@@ -162,3 +162,21 @@ describe('packaged native connection',()=>{
     await api.bootstrap();expect(fetch.mock.calls[0]?.[0]).toBe('/api/bootstrap');expect(invoke).not.toHaveBeenCalled()
   })
 })
+
+
+it('passes the exact confirmed speech retry and pinned recording language over managed IPC, never fetch',async()=>{
+  const fetch=packaged();await authorize();
+  const bound=apiOf(fixture);
+  const speech={completion:null,speech:{here:true,canAsk:false}};
+  invoke.mockResolvedValueOnce(json(speech));await bound.retryAutoSummary('fixture-record','ko-KR');
+  invoke.mockResolvedValueOnce(json({record:null}));await bound.endRecording({lease:'fixture-lease',completed:true,language:'ja-JP'});
+  const calls=invoke.mock.calls.filter(([command])=>command==='managed_daemon_request').map(([,arg])=>arg.request);
+  expect(calls).toEqual([
+    {requestId:expect.any(String),method:'POST',path:'/api/records/fixture-record/auto-summary/retry',body:JSON.stringify({language:'ko-KR'}),workspace:fixture,confirmed:true},
+    {requestId:expect.any(String),method:'POST',path:'/api/recording/end',body:JSON.stringify({lease:'fixture-lease',completed:true,language:'ja-JP'}),workspace:fixture,confirmed:true}
+  ]);
+  showWorkspace('another-workspace');
+  await expect(bound.retryAutoSummary('fixture-record','ko-KR')).rejects.toBeInstanceOf(WorkspaceGone);
+  expect(invoke.mock.calls.filter(([command])=>command==='managed_daemon_request')).toHaveLength(2);
+  expect(fetch).not.toHaveBeenCalled();
+})

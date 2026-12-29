@@ -132,7 +132,7 @@ describe('Auto, Quota, roles and levels in the settings',()=>{
     set('spinbutton','Reserve of Claude (%)','25');await saved();set('spinbutton','Daily limit for Codex, in tokens','1000');await saved();set('spinbutton','All models together, in tokens a day','5000');await saved()
     expect(stored.models).toMatchObject({tierModels:{codex:{light:'mini'}},reserves:{claude:25},dailyTokenLimits:{codex:1000},tokenCapDay:5000})
     const calls=vi.mocked(api.updateSettings).mock.calls.length,input=set('textbox','Top model of Codex','--config x')
-    expect((await screen.findByRole('alert')).textContent).toContain('is not a name of a model');await waitFor(()=>expect(input.value).toBe(''))
+    expect((await screen.findByRole('alert')).textContent).toContain('is not a name of a model');expect(input.value).toBe('--config x'); expect(stored.models.tierModels.codex?.top).toBeUndefined()
     expect(vi.mocked(api.updateSettings).mock.calls).toHaveLength(calls)
   })
 })
@@ -210,7 +210,7 @@ it('keeps installed unchecked Grok disabled but offers a safe explicit compatibi
   fireEvent.click(screen.getByRole('button',{name:'Check compatibility and sign-in'}))
   await waitFor(()=>expect(refresh).toHaveBeenCalledTimes(1));expect(probe).toHaveBeenCalledExactlyOnceWith('grok')
   expect(screen.getByText(GROK_COMPATIBILITY_NOTES.compatible)).toBeTruthy()
-  const ready={...data,models:[...fixture().models,{...grok,available:true,compatibility:'compatible' as const,note:GROK_COMPATIBILITY_NOTES.compatible}]}
+  const ready={...data,models:[...fixture().models,{...grok,available:false,compatibility:'compatible' as const,note:GROK_COMPATIBILITY_NOTES.compatible}]}
   screenView.rerender(<><ModelPicker models={ready.models} label="Fixture picker" picked="" defaultModel="grok" disabled={false} onChange={vi.fn()}/><SettingsModal data={ready} initialTab="models" close={vi.fn()} onSettings={vi.fn()} onData={refresh}/></>)
-  expect([...box('Fixture picker').options].find(option=>option.value==='grok')?.disabled).toBe(false)
+  expect([...box('Fixture picker').options].find(option=>option.value==='grok')?.disabled).toBe(true)
 });

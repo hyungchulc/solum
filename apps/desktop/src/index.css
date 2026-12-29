@@ -1167,7 +1167,7 @@ dialog.activity-detail-dialog {width:min(720px,94vw);max-height:90dvh;overflow:a
 .recovery-heading h1 {font:var(--type-largeTitle);margin-block-end:8px}
 .recovery-heading h1:focus {outline:none}
 .recovery-status {display:grid;gap:8px;min-inline-size:0}
-.recovery-status h2 {font:var(--type-title2)}
+.recovery-status h2 {font:var(--type-title2);}
 .recovery-status svg {inline-size:20px;block-size:20px;flex:none;color:var(--warning)}
 .recovery-path {display:block;overflow-wrap:anywhere;font-family:var(--font-mono);font-size:calc(12px * var(--text-scale))}
 .recovery-backups {display:grid;gap:8px;padding:0;list-style:none;max-block-size:40dvh;overflow:auto;overscroll-behavior:contain}

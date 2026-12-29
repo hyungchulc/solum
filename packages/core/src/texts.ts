@@ -243,10 +243,6 @@ export const ERROR_TEXTS = [
   "The model executable changed after catalog verification. No request was sent.",
   "Fast requires an explicit supported named model. No request was sent.",
   ...Object.values(GROK_COMPATIBILITY_NOTES),
-  "Grok compatibility could not be verified. Solum did not send your request.",
-  "This Grok CLI version does not advertise all required no-tools, no-memory and no-update controls. Solum did not send your request.",
-  "This Grok CLI version does not advertise a thinking-level option. Solum did not send your request.",
-  "The Grok executable changed after compatibility was checked. Solum did not send your request.",
 
   // models/routing.ts: why a model was asked. The first two are above as well, for what earlier versions of Solum have stored.
   "Your choice for {task}.",
@@ -788,6 +784,22 @@ export const ERROR_TEXTS = [
   "Stale request: this export has ended, and another one may be running.",
   "Stale list: something is in another place since you looked. Look at the list again.",
   "This is not Solum's to remove, or nothing is there.",
+  // Sync between the user's own devices. See sync/folderSync.ts.
+  "The sync folder must be a whole path to a folder that is there.",
+  "The sync folder must not be the workspace, in it or around it. A sync service would copy the open database.",
+  "This workspace is itself in a folder that a sync service copies. Move it to a local folder first.",
+  "This passphrase does not open the sync folder, or its key file is not whole yet. Nothing was changed.",
+  "Stale choice: sync is already on.",
+  "Stale choice: the sync folder is not as it was when you looked at it. Look at it again.",
+  "Stale choice: one of the two versions has changed since you looked. Look at them again.",
+  "Settle the open conflicts of the other sync folder first. In this one, they would be lost.",
+  "Sync is off. The sync folder cannot be reached now, so the files of this device are still in it.",
+  "The key of the sync folder is not on this device any more. Turn sync off, and join the folder again.",
+  "The sync folder cannot be reached, or its key file is not there. Solum tries again.",
+  "The sync folder has another key now, such as when two devices have set it up at the same time. Turn sync off, and join the folder again.",
+  "Only one of the two can stay, because the other one is deleted.",
+  "This device is not in the sync folder.",
+  "Not everything of this device was read yet, so its files stay.",
 ] as const;
 
 /** Categories overlap (a note may also be a typed error). The vocabulary enumerates each key once. */

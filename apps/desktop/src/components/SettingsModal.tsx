@@ -9,7 +9,9 @@ import { initializeI18n, LOCALES, SUPPORTED_LOCALES, useI18n, type MessageKey } 
 import { said } from '../i18n/said'
 import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
 import { BackupPanel } from './BackupPanel'
+import { SyncPanel } from './SyncPanel'
 import { ExportPanel } from './ExportPanel'
+import { PrivacyOverview } from './PrivacyOverview'
 import { RemovalPanel } from './RemovalPanel'
 import type { HelpPlace } from '../help'
 import { ShortcutRecorder } from './ShortcutRecorder'
@@ -22,7 +24,7 @@ import { DoctorPanel } from './DoctorPanel'
 import { isNativeNoticeAvailable, nativeNotices } from '../nativeNotices'
 import { AutoAndQuota, OrderList, Presets, Roles, RoutingMode } from './ModelChoice'
 import { DevicePermissions } from './DevicePermissions'
-import { Group,Row,ValueInput,PendingSettingFields,flushSettingFields } from './settingsParts'
+import { Group,Row,useFocusOn,ValueInput,PendingSettingFields,flushSettingFields } from './settingsParts'
 import { EFFORT_NAMES, effortsToSet } from '../modelChoice'
 import { isImeEvent } from '../commandPalette'
 import { SegmentedControl, StatusPill, errorMessage, memoryNames } from './ui'
@@ -85,14 +87,14 @@ function CustomAccent({value,disabled,onChange}:{value:SolumSettings['appearance
     {!valid&&<p className="muted" role="status">{t('Enter a color in #RRGGBB format.')}</p>}
   </div>
 }
-function PillList({ label, items, onChange }: { label: string; items: string[]; onChange: (items: string[]) => void }) {
+function PillList({ id, label, items, onChange }: { id:string; label: string; items: string[]; onChange: (items: string[]) => void }) {
   const { t } = useI18n()
   const [entry, setEntry] = useState('')
   const add = () => { const value = entry.trim(); if (value && !items.includes(value)) onChange([...items, value]); setEntry('') }
   return <div className="settings-list"><h4>{label}</h4><ul className="pill-list" aria-label={label}>
     {items.map(item => <li key={item}><span>{item}</span><button type="button" className="icon" aria-label={t('Remove {item}', { item })} onClick={() => onChange(items.filter(value => value !== item))}><X/></button></li>)}
   </ul>{!items.length && <p className="muted">{t('No entries')}</p>}
-    <div className="settings-list-add"><input aria-label={`${label}: ${t('New entry')}`} maxLength={256} value={entry} onChange={event => setEntry(event.target.value)}
+    <div className="settings-list-add"><input id={id} aria-label={`${label}: ${t('New entry')}`} maxLength={256} value={entry} onChange={event => setEntry(event.target.value)}
       onKeyDown={event => { if (event.key === 'Enter'&&!isImeEvent(event)) { event.preventDefault(); add() } }}/><button type="button" className="btn" disabled={!entry.trim()} onClick={add}>{t('Add')}</button></div>
   </div>
 }
@@ -211,6 +213,12 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
       settingsNow.current=result.settings;setSettings(result.settings); syncSettingsPresentation(result.settings); onSettings(result.settings); setReset(undefined)
     } catch (failure) { if(currentWorkspace())setError(errorMessage(failure)) }
     finally { lock.current = false; setBusy(false) }
+  }
+  const focusOn = useFocusOn()
+  /** To the setting itself, or to its tab when that has no field of its own. */
+  function goTo(to: SettingsSection, id?: string) {
+    const find = () => (id && document.getElementById(id)) || document.getElementById(`settings-tab-${to}`)
+    navigate(()=>{if (to === tab) find()?.focus();else { focusOn(find); setTab(to); setReset(undefined) }})
   }
   const options = (values: readonly [string, MessageKey][]): Option[] => values.map(([value, label]) => ({ value, label: t(label) }))
   function field<K extends SettingsSection, F extends keyof SolumSettings[K]>(section: K, key: F, label: MessageKey, choices?: Option[], hint?: MessageKey) {
@@ -380,12 +388,15 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
       </Group>
       case 'privacy': return <>
         <Group title={t('Home chat privacy')}>
-          {field('privacy','homeLocalOnly','Keep Home chats on this computer',undefined,'No web search or tools. Existing private chats and drafts stay private; start a new chat after switching this off. Messages that wait are held.')}
+          {field('privacy','homeLocalOnly','Keep Home chats on this computer',undefined,'No web search or external tools. Private turns and drafts stay private even after switching this off. Waiting messages are held.')}
           {field('privacy','homeWebSearch','Allow automatic web search in Home',undefined,'Claude and Codex can look up what your message needs. No web search when Home chats stay on this computer.')}
         </Group>
         <Group title={t('Meeting automation')}>
           <Row label={t('Automatic meeting recording')} hint={t('Solum does not yet have a verified meeting join/end source. No meeting starts recording automatically. Use Record a meeting for a call you have permission to record.')}><span className="muted">{t('Unavailable in this build')}</span></Row>
-          {field('privacy','meetingAutoSummary','Automatic summary after recording',options([['off','Off'],['solum-local','Local sentence extraction']]),'Only for completed Solum recordings with a verified on-device transcript. No model receives the transcript. Native automatic transcription is not connected in this build yet.') }
+          {field('privacy','meetingAutoSummary','Transcript and summary after a recording',options([['solum-local','On'],['off','Off']]),'After a normal Stop, Solum tries to transcribe and summarize on this computer only, if local speech recognition is allowed. You can turn this off in Settings.')}
+        </Group>
+        <Group title={t('Privacy at a glance')} hint={t('How it is at this moment. A copy or a file holds the same: numbers, switches and fixed sentences, and no title, path or name. Solum sends it nowhere.')}>
+          <PrivacyOverview settings={settings} open={goTo} openSent={openSent?()=>navigate(openSent):undefined}/>
         </Group>
         <Group title={t('Execution policy')} hint={t('Structural provenance always controls execution. External content and agents cannot gain execution authority by changing these preferences.')}>
           {field('privacy','gateStrictness','Execution Gate strictness',options([['standard','Standard'],['strict','Strict']]),'For agents that are connected through MCP. Standard is how it has worked so far. Strict lets them read, and propose changes to memory. They cannot add records, run jobs or change how Solum looks. It does not hold back other programs on this computer.')}
@@ -405,7 +416,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
         </Group>
         <Group title={t('Permissions of this computer')} hint={t('The computer asks for each one when you first use what needs it, such as the microphone when you record. Solum shows what this window can tell.')}><DevicePermissions/></Group>
         <Group title={t('Capture exclusions')} hint={t('Exclusions apply before ingestion and take effect immediately.')}>
-          {([['excludeApps','Excluded Apps'],['excludeNotificationApps','Excluded Notification Apps'],['excludeNotificationKeywords','Excluded Notification Keywords']] as const).map(([key,label]) => <PillList key={key} label={t(label)} items={settings.privacy[key]} onChange={value => change('privacy',key,value)}/>)}
+          {([['excludeApps','Excluded Apps'],['excludeNotificationApps','Excluded Notification Apps'],['excludeNotificationKeywords','Excluded Notification Keywords']] as const).map(([key,label]) => <PillList key={key} id={`settings-privacy-${key}`} label={t(label)} items={settings.privacy[key]} onChange={value => change('privacy',key,value)}/>)}
         </Group>
         <Group title={t('Extensions')} hint={t('When you search for a server under Connections, your words go to the MCP Registry, and the name of a package goes to npm. Nothing else is sent there, and nothing at all while you do not search.')}>
           <Row label={t('MCP Registry and npm')}><StatusPill>{t('Only when you search')}</StatusPill></Row>
@@ -436,6 +447,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('advanced','backupsKept','Scheduled backups to keep',undefined,'Older scheduled ones of this workspace are deleted. The ones you make yourself stay.')}
           <BackupPanel folder={data.settings.advanced.backupDir} jobs={data.jobs} changed={onData}/>
         </Group>
+        <Group title={t('Sync between your devices')}><SyncPanel changed={onData}/></Group>
         {openSetup && <Group title={t('Setup Wizard')} hint={t('Opens the first-start questions again: memory, the default model, and exclusions.')}>
           <Row label={t('Run setup again')}><button type="button" className="btn" onPointerDown={event=>event.preventDefault()} onClick={()=>navigate(openSetup)}>{t('Run setup again')}</button></Row>
         </Group>}

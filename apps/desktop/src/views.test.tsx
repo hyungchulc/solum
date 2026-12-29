@@ -125,11 +125,11 @@ it('moves a card by dragging or with the arrows, and leaves types and other drag
   expect(screen.getByLabelText('Title')).toBeTruthy()
   fireEvent.click(screen.getByRole('button',{name:'Close'}))
   drag(card(),'Done')
-  await waitFor(()=>expect(update).toHaveBeenCalledExactlyOnceWith('b',{status:'done'}))
-  fireEvent.click(within(card()).getByRole('button',{name:'Move to In Progress'})); await waitFor(()=>expect(update).toHaveBeenLastCalledWith('b',{status:'in_progress'}))
+  await waitFor(()=>expect(update).toHaveBeenCalledExactlyOnceWith('b',{status:'done'},{status:'todo'}))
+  fireEvent.click(within(card()).getByRole('button',{name:'Move to In Progress'})); await waitFor(()=>expect(update).toHaveBeenLastCalledWith('b',{status:'in_progress'},{status:'todo'}))
   fireEvent.click(button('Filters')); pick('Board columns','priority')
   await waitFor(()=>expect(card().draggable).toBe(false))
-  drag(card(),'High'); await waitFor(()=>expect(update).toHaveBeenLastCalledWith('b',{priority:'high'}))
+  drag(card(),'High'); await waitFor(()=>expect(update).toHaveBeenLastCalledWith('b',{priority:'high'},{priority:'medium'}))
   pick('Board columns','type')
   expect(card().draggable).toBe(false)
   expect(screen.queryByRole('button',{name:/^Move to/})).toBeNull()
@@ -160,6 +160,28 @@ it('never moves a Board card on pointer cancellation, an outside drop, or a chan
   start();fireEvent.click(button('Filters'));pick('Board columns','priority')
   document.elementFromPoint=()=>screen.getByRole('region',{name:'High'});fireEvent.pointerUp(card(),{pointerId:1,clientX:30,clientY:10})
   expect(update).not.toHaveBeenCalled()
+})
+
+it('never sends a stale card drop across a refresh or workspace change; surfaces database conflict without retry',async()=>{
+  const update=vi.spyOn(api,'update').mockRejectedValue(Object.assign(new Error('Stale record: it was changed elsewhere since it was opened. Nothing was saved.'),{status:409}))
+  data={...data,workspaceKey:'one'}
+  const rendered=show();fireEvent.click(screen.getByRole('radio',{name:'Board'}))
+  const card=()=>screen.getByRole('button',{name:'Title b'}).closest('article')!
+  const start=()=>{document.elementFromPoint=()=>screen.getByRole('region',{name:'Done'});fireEvent.pointerDown(card(),{button:0,pointerId:9,clientX:10,clientY:10});fireEvent.pointerMove(card(),{pointerId:9,clientX:30,clientY:10})}
+  const end=()=>fireEvent.pointerUp(card(),{pointerId:9,clientX:30,clientY:10})
+  start()
+  // The other window's newer field is already visible: don't even request a move.
+  data={...data,records:data.records.map(r=>r.id==='b'?{...r,status:'in_progress'}:r)}
+  rendered.rerender(<View/>);end();expect(update).not.toHaveBeenCalled()
+  start()
+  // Same record ID in a different workspace is not the held card.
+  data={...data,workspaceKey:'two'}
+  rendered.rerender(<View/>);end();expect(update).not.toHaveBeenCalled()
+  // If a change is not yet visible, let the daemon atomically reject it.
+  start();end()
+  await waitFor(()=>expect(update).toHaveBeenCalledExactlyOnceWith('b',{status:'done'},{status:'in_progress'}))
+  expect(await screen.findByText(/Nothing was saved/)).toBeTruthy()
+  expect(update).toHaveBeenCalledTimes(1)
 })
 
 it('still attaches a file dropped onto a board card',async()=>{

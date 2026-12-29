@@ -39,12 +39,28 @@ describe("the places of Solum", () => {
     expect(files(base)).toEqual(before);
   });
 
+  it("say where the files of this device in the sync folder are, and leave those of the others", async () => {
+    const dir = join(base, "cloud"), device = "0b1f1a2a-696c-4230-b113-083ac437031f", mine = join(dir, "solum-sync/devices", device);
+    put(join(mine, "000001.age")); put(join(mine, ".000002.age.icloud")); put(join(dir, "solum-sync/devices/another/000001.age"));
+    db.setSetting("sync.folder", { on: true, dir, device, bytes: 5 });
+    expect(await of("sync")).toMatchObject([{ path: mine, owner: "solum", there: true, items: [{ path: mine, folder: true }] }]);
+    const before=files(dir);
+    db.setSetting("sync.folder",{ on:false, dir,device,bytes:5,suspended:true });
+    expect(await of("sync")).toEqual([]);
+    expect(files(dir)).toEqual(before);
+    db.setSetting("sync.folder",{ on:true, dir,device,bytes:5 });
+    put(join(mine, "letter.txt"));
+    expect(await of("sync")).toMatchObject([{ items: [], stays: ["letter.txt"] }]);
+    rmSync(dir, { recursive: true });
+    expect(await of("sync")).toMatchObject([{ path: mine, items: [], there: false }]);
+  });
+
   it("say what is in the workspace by kind, with passwords and what a restore has set aside", async () => {
-    for (const path of ["uploads/a.png", "recordings/r.wav", "memory-forest/02-ltm/a.md", "llm-wiki/index.md", "memory-plugins/x/data/y", "credentials/a", "credentials-mcp/b", ".solum-keychain/credentials/x.json", "before-restore-20300101-000000_2/solum.db", "restore/state.json",
+    for (const path of ["uploads/a.png", "recordings/r.wav", "memory-forest/02-ltm/a.md", "llm-wiki/index.md", "memory-plugins/x/data/y", "credentials/a", "credentials-mcp/b", "credentials-sync/c", ".solum-keychain/credentials/x.json", "before-restore-20300101-000000_2/solum.db", "restore/state.json",
       "restore.lock", "locks/solum.db-1", "forest/handover-solum.jsonl", ".reprise-import/x.part", "scheduler.json.imported", "daemon-ownership.sqlite", ".backup-folder", ".workspace-identity", ".recovery-journal.json", "damaged-20300101-000000/solum.db", ".DS_Store"]) put(join(workspace, path));
     const [place] = await of("workspace");
     expect(Object.fromEntries(place!.parts!.map(({ kind, names }) => [kind, names]))).toEqual({
-      database: ["solum.db", "solum.db-shm", "solum.db-wal"], files: ["recordings", "uploads"], memory: ["llm-wiki", "memory-forest", "memory-plugins"], passwords: [".solum-keychain", "credentials", "credentials-mcp"],
+      database: ["solum.db", "solum.db-shm", "solum.db-wal"], files: ["recordings", "uploads"], memory: ["llm-wiki", "memory-forest", "memory-plugins"], passwords: [".solum-keychain", "credentials", "credentials-mcp", "credentials-sync"],
       before_restore: ["before-restore-20300101-000000_2", "damaged-20300101-000000", "restore"], upkeep: [".backup-folder", ".recovery-journal.json", ".reprise-import", ".workspace-identity", "daemon-ownership.sqlite", "forest", "locks", "restore.lock", "scheduler.json.imported"],
     });
     expect([place!.items, place!.stays]).toEqual([[{ path: workspace, folder: true }], undefined]);
@@ -153,6 +169,32 @@ describe("the places of Solum", () => {
     const list = await look(), found = list.places.filter(({ kind }) => kind === "extension_file");
     expect(found.map(({ path, owner, items, there }) => [path, owner, items, there])).toEqual([[claude, "yours", [], true], [codex, "yours", [], false]]);
     for (const item of found) expect(() => planRemoval(list, list.digest, [item.id])).toThrow("not Solum's");
+  });
+
+  it("warns about interrupted speech copies in this workspace and old temp roots without offering deletion or backing them up", async()=>{
+    const local=".solum-speech-A1b2C3", old="solum-speech-A1b2C3", shared=join(base,"legacy-shared-tmp");
+    const independent=join(base,"another-workspace");
+    put(join(workspace,local,"recording.wav"),"invented audio");
+    put(join(workspace,local,"piece.wav"),"invented fragment");
+    put(join(independent,local,"recording.wav"),"another workspace");
+    put(join(computer.temporary,old,"recording.wav"));
+    put(join(shared,old,"recording.wav"));
+    put(join(shared,"solum-model-A1b2C3","prompt"));
+    symlinkSync(join(independent,local),join(shared,"solum-speech-linked"));
+    symlinkSync(join(independent,local),join(workspace,".solum-speech-linked"));
+    computer.legacySpeechTemporary=shared;
+    const listing=await look(), own=listing.places.find(place=>place.kind==="workspace")!;
+    expect(own.unsure).toEqual([local,".solum-speech-linked"]);
+    expect(own.items.some(item=>item.path===workspace||item.path.startsWith(join(workspace,local)))).toBe(false);
+    const tmp=listing.places.filter(place=>place.kind==="temporary");
+    expect(tmp).toMatchObject([{path:computer.temporary,items:[],unsure:[old]},{path:shared,items:[],unsure:[old]}]);
+    for(const row of tmp)expect(()=>planRemoval(listing,listing.digest,[row.id])).toThrow("not Solum's to remove");
+    const plan=planRemoval(listing,listing.digest,[own.id]);
+    expect(JSON.stringify(plan)).not.toContain(independent);
+    expect(readFileSync(join(independent,local,"recording.wav"),"utf8")).toBe("another workspace");
+    const backupDir=join(base,"speech-excluded-backups"),{name}=await createBackup(db,backupDir);
+    expect(files(join(backupDir,name)).some(path=>path.includes("solum-speech-")||path.endsWith("piece.wav")||path.endsWith("recording.wav"))).toBe(false);
+    expect(readFileSync(join(workspace,local,"recording.wav"),"utf8")).toBe("invented audio");
   });
 
   it("only show temporary folders with a name of Solum, because nothing says who made them", async () => {
@@ -386,6 +428,8 @@ describe("what this list goes by", () => {
       "packages/core/src/db/backupFolderPointer.ts", "packages/core/src/db/oneDb.ts",
       // Writes the recovery journal and keeps the damaged database in a `damaged-…/` folder inside the workspace (#240).
       "packages/core/src/db/recovery.ts",
+      // Opens a bounded, regular recovery journal O_RDONLY to derive the current consent fingerprint; no writes.
+      "packages/core/src/db/recoveryJournal.ts",
       // Writes the workspace identity beside the workspace so a damaged database can still prove which backups are its own (#240).
       "packages/core/src/db/workspaceIdentity.ts",
       // Writes the copies in the workspace, and a CLI's own settings file, only after a preview the user saw.
@@ -403,15 +447,19 @@ describe("what this list goes by", () => {
       "packages/core/src/scheduler/scheduler.ts", "packages/core/src/security/credentials.ts", "packages/core/src/security/keychain.ts",
       // Writes the keyring index in the workspace; the secrets themselves stay in the system keyring.
       "packages/core/src/security/secretService.ts",
+      // Writes into a folder of its own in the sync folder that the user has chosen.
+      "packages/core/src/sync/folder.ts",
       // Writes old capture pictures half the size inside the workspace uploads/ folder, with a private .shrink- temporary folder there (#135).
       "packages/core/src/timeline/pictureStorage.ts",
       "packages/core/src/transfer/exportAll.ts", "packages/core/src/transfer/exportNotes.ts", "packages/core/src/transfer/exportOutput.ts",
       "packages/daemon/src/app.ts", "packages/daemon/src/daemonOwnership.ts",
+      // Owns a private sealed audio copy and pieces under the canonical workspace; a crashed copy stays uncertain.
+      "packages/daemon/src/nativeSpeechOwner.ts",
       // Opens only bounded, regular NVM alias metadata O_RDONLY.
       "packages/daemon/src/programFolders.ts",
     ]);
     // Every temporary folder has a name that `findPlaces` looks for.
-    expect(sources.flatMap((path) => [...read(path).matchAll(/\bmkdtemp(?:Sync)?\((.*)\);/g)].map((found) => found[1]))).toEqual(["answer-adapter", "retrieval-eval", "memory-check", "model-catalog", "model", "quota"].map((name) => `join(tmpdir(), "solum-${name}-")`));
+    expect(sources.flatMap((path) => [...read(path).matchAll(/\bmkdtemp(?:Sync)?\((.*)\);/g)].map((found) => found[1]))).toEqual([...["answer-adapter", "retrieval-eval", "memory-check", "model-catalog", "model", "quota"].map((name) => `join(tmpdir(), "solum-${name}-")`), 'join(copyRoot,".solum-speech-")']);
     // Nor in a way that the line above does not see.
     expect(sources.filter((path) => /import (?:\* as )?\w+ from "(?:node:)?fs|import\("(?:node:)?fs/.test(read(path)))).toEqual([]);
     expect(sources.filter((path) => /homedir\b/.test(read(path)))).toEqual(["packages/core/src/adapters/mcpSession.ts", "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/models/namedChoices.ts", "packages/core/src/removal/places.ts", "packages/daemon/src/app.ts", "packages/daemon/src/doctor.ts", "packages/daemon/src/server.ts"]);
@@ -419,6 +467,8 @@ describe("what this list goes by", () => {
       "packages/core/src/adapters/mcpSession.ts", "packages/core/src/adapters/tunnels.ts", "packages/core/src/benchmarks/answerAdapter.ts", "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/extensions/clis.ts", "packages/core/src/memory/agentForest.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/memory/forestLock.ts", "packages/core/src/memory/forestPasses.ts", "packages/core/src/memory/forestTools.ts", "packages/core/src/models/catalogProcess.ts", "packages/core/src/models/grokCompatibility.ts", "packages/core/src/models/providers.ts", "packages/core/src/models/quotaStatus.ts", "packages/core/src/security/keychain.ts", "packages/core/src/security/secretService.ts", "packages/core/src/timeline/pictureStorage.ts",
       // Launches the privately attested native helper over owned pipes; no persistent settings or additional file path.
       "packages/daemon/src/nativeCaptureOwner.ts",
+      // Launches the exact packaged speech helper on an owned sealed local file, no user-wide installation.
+      "packages/daemon/src/nativeSpeechOwner.ts",
     ]);
     // The keychain has its own line in the list.
     // clis.ts names the CLIs' own settings files for extensions; quotaStatus.ts reads a JSON bucket byId.codex (not a file); privacySummary.ts only has a text key called provider.codex.

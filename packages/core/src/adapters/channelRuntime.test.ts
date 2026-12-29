@@ -116,3 +116,37 @@ it("lets a messenger that cannot be reached rest, longer each time, until it ans
   mine.connector.receive = async () => { asked++; throw new ChannelError("refused"); };
   expect(await minutes(1)).toBe(12);
 });
+
+it("answers everything that was written over hours while Solum was closed, and still pauses for as many within minutes", async () => {
+  const mine = service(true), runtime = new ChannelRuntime(db, async ({ text }) => ({ reply: `Answer to ${text}` }), { imessage: () => mine.connector }, () => now), check = () => runtime.run(new AbortController().signal);
+  await runtime.connect("imessage", { url: "", password: "x" }, "chat", [PERSON]);
+  for (let i = 0; i < 20; i++) { now += 20 * 60_000; mine.ask(); }
+  now += 60_000;
+  await check();
+  expect(mine.sent).toHaveLength(20);
+  expect(runtime.status("imessage").problem).toBeUndefined();
+  // They do not count for what is written now either.
+  mine.ask();
+  await check();
+  expect(mine.sent).toHaveLength(21);
+  for (let i = 0; i < 12; i++) mine.ask();
+  await check();
+  expect(runtime.status("imessage").problem).toContain("so it has paused");
+});
+
+it("does not say that a messenger is away once it is back, also when the last answer had failed before", async () => {
+  const mine = service(false), { receive } = mine.connector, problem = { key: "The saved password is gone. Connect this chat again." } as const;
+  let away = false, fails = true;
+  mine.connector.receive = async (...args) => { if (away) throw Object.assign(new ChannelError("away"), { unreached: true }); return receive(...args); };
+  const runtime = new ChannelRuntime(db, async () => ({ reply: "Hi", ...(fails && { problem }) }), { telegram: () => mine.connector }, () => now), check = () => runtime.run(new AbortController().signal);
+  const shown = () => runtime.status("telegram").problem;
+  await runtime.connect("telegram", { url: "", password: "x" }, "chat", [PERSON]);
+  mine.ask(); await check();
+  expect(shown()).toBe(problem.key);
+  away = true; await check(); await check();
+  expect(shown()).toBe("away");
+  away = false; await check(); await check();
+  expect(shown()).toBe(problem.key);
+  fails = false; mine.ask(); await check();
+  expect(shown()).toBeUndefined();
+});

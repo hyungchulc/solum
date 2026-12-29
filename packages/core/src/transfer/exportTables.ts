@@ -3,6 +3,7 @@ import { ENCRYPTION_KEY } from "../backup/encryption.js";
 import { SECURE_SKIPS_KEY } from "../reprise/nativeCaptureWriter.js";
 import { GENERATION_KEY } from "../db/workspaceKey.js";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
+import { SYNC_KEY } from "../sync/folderSync.js";
 import { scrubSecrets } from "../security/scrubSecrets.js";
 
 export type Row = Record<string, unknown>;
@@ -78,9 +79,12 @@ export const EXPORTED: Record<string, Kept> = {
       attachments: ["attachments", (value, file) => (parsed(value) as Row[]).map((row) => exported("attachments", row, file))],
       changes: ["changes", (value, file) => (parsed(value) as Row[]).map((row) => exported("record_changes", row, file))],
     },
+    // The row of imported_notes, which comes back when the note does.
+    not: "imported",
   },
   trash_links: { file: "trash-links", plain: "trash_id part_id whole_id created_at" },
-  imported_notes: { file: "imported-notes", plain: "record_id identity source", not: "hash" },
+  // `written` is what the last import wrote, to tell an edit of the user from it. The note itself is in the records.
+  imported_notes: { file: "imported-notes", plain: "record_id identity source", not: "hash written" },
   dashboards: { file: "dashboards", plain: "id title description prompt created_at updated_at", json: "widgets", flags: "drawn_by_solum" },
   saved_views: { file: "saved-views", plain: "id name created_at", json: "view", flags: "pinned" },
   saved_searches: { file: "searches", plain: "id query searched_at", json: "filters" },
@@ -92,7 +96,7 @@ export const EXPORTED: Record<string, Kept> = {
   chat_queue: { file: "chat-queue", plain: "id conversation_id message model chosen state reason created_at", json: "files reach", flags: "web", not: "consent claim" },
   // The other columns are for the window that records, and one of them lets it go on.
   recordings: { file: "recording-now", plain: "record_id bytes started_at", not: "lane lease attachment_id heard_at" },
-  meeting_completion: {file:"meeting-completion",plain:"record_id state created_at finished_at",not:"attachment_id workspace_key generation record_revision file_identity claim claim_at claim_expires_at source_digest notice_claimed_at"},
+  meeting_completion: {file:"meeting-completion",plain:"record_id state created_at finished_at",not:"attachment_id workspace_key generation record_revision file_identity claim claim_at claim_expires_at source_digest notice_claimed_at failure_reason speech_language"},
   harness_versions: { file: "rules", plain: "id scope text saved_at" },
   project_profiles: { file: "project-profiles", plain: "id name extends_id created_at updated_at", json: "overrides" },
   project_profile_folders: { file: "project-profile-folders", plain: "folder profile_id created_at" },
@@ -136,6 +140,8 @@ export const EXPORTED: Record<string, Kept> = {
   inbox_agents: { file: "inbox-agents", plain: "id kind name created_at token_made_at token_ended last_seen_at last_route", not: "token_hash" },
   inbox_tasks: { file: "inbox-tasks", plain: "number id agent_id text created_at state reason finished_at claims claim_id lease_until", not: "post_key" },
   inbox_claims: { file: "inbox-claims", plain: "id task_id agent_id at given sent_id answer answer_status answered_at late", not: "claim_key" },
+  // Versions from another device that the user has not decided about yet.
+  sync_conflicts: { file: "sync-conflicts", plain: "id kind item_id device found_at", json: "content", not: "version" },
   inbox_notes: { file: "inbox-notes", plain: "number task_id claim_id at text", not: "note_key" },
 };
 
@@ -149,6 +155,8 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
   ENCRYPTION_KEY, GENERATION_KEY, "workspace.id", "search.indexVersion", SECURE_SKIPS_KEY,
   // Which CLIs extensions are written to, and the open door of the inbox for agents: state of Solum's own files and server, not a setting.
   "extensions.choices", "agentInbox.door",
+  // Where the sync folder is, and how far this device is with it.
+  SYNC_KEY,
   // What the last startup database recovery did, shown once as a notice: Solum's own work, not a setting of the user.
   "database.recovery",
   // Which pages each pass of a Memory Forest has last seen: a note of Solum about its own work, made again with the next pass.
@@ -169,9 +177,11 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   // Derived LLM context caches are reconstructed from canonical turns, not exported.
   "home_conversation_summaries",
   // An unsent draft and live admission are explicitly omitted in the manifest. Completed turns are exported above.
-  "home_conversation",
+  "home_conversation", "chat_note_origins",
   // Where the overwrite of deleted rows stands, with the generation of the last mark: bookkeeping of the database itself.
   "scrub_state",
+  // What sync knows of versions and devices, by ids. The records and chats themselves are above.
+  "sync_items", "sync_changed", "sync_devices", "sync_links",
   // What a Task was admitted with and whether that admission still holds in this workspace generation. The exported Task record
   // carries the user's request; the ledger itself is Solum's own authorization record and is never restored (a restored Task gets no plan back).
   "task_admissions",

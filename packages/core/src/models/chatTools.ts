@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import { acts, watchMcpServers, type McpServerInfo, type McpServers, type McpToolChoice } from "../adapters/mcpServers.js";
 import { McpError } from "../adapters/mcpReach.js";
-import type { McpSession } from "../adapters/mcpSession.js";
+import { McpRpcError, type McpSession } from "../adapters/mcpSession.js";
 import type { EarlierMessage } from "../db/conversations.js";
 import type { OneDb } from "../db/oneDb.js";
 import { PermissionStore } from "../security/permissions.js";
@@ -133,9 +133,14 @@ export class ToolRun {
   ) {
     if (question.onDevice) throw told(ModelError, "A tool can send what it gets anywhere. Switch the tools off, or allow other models.");
     if (question.modelId === LOCAL_MODEL) throw told(ModelError, "Solum Local cannot use tools. Choose another model.");
-    this.offered = servers.list().filter(server => server.enabled && (!this.checkPolicy || this.connected(server)))
-      .flatMap((server, index) => server.tools.filter(({ mode, readOnly }) => mode !== "off" && (readOnly || !question.said)).map((tool) => ({ name: `s${index + 1}.${tool.name}`, server, tool })));
+    const switchedOn = servers.list().filter(server => server.enabled);
+    const offeredTools = (server: McpServerInfo) => server.tools.filter(({ mode, readOnly }) => mode !== "off" && (readOnly || !question.said));
+    this.offered = switchedOn.filter(server => !this.checkPolicy || this.connected(server))
+      .flatMap((server, index) => offeredTools(server).map((tool) => ({ name: `s${index + 1}.${tool.name}`, server, tool })));
     if (this.offered.length) { this.unwatch = watchMcpServers(db, () => this.takeBack()); return; }
+    // Home leaves out a server that is signed out, so it says that instead of that no tool is switched on at all.
+    if (this.checkPolicy && switchedOn.some(server => server.account?.state === "out" && offeredTools(server).length))
+      throw told(ModelError, "You are signed out of this server. Sign in again under Connections.");
     throw question.said ? told(ModelError, "No tool that changes nothing is switched on. Choose one under Connections.") : told(ModelError, "No tool is switched on. Choose some under Connections.");
   }
 
@@ -381,6 +386,8 @@ Say what was done and what was not, only as it stands here. "failed" means that 
       signal?.throwIfAborted();
       if (asks) return false;
       if (error === refusal || error instanceof McpError) throw error;
+      // The program or the connection has ended, unless the server itself refused or is only slow. The next call starts it again.
+      if (!(error instanceof McpRpcError) && !late.aborted) { session.close(); this.sessions.delete(server.id); }
       this.steps.push(stopped.aborted ? { ...step, outcome: "failed", text: "", takenBack: true } : { ...step, outcome: "failed", text: late.aborted ? "No answer in time." : (error as Error).message });
     }
     return true;

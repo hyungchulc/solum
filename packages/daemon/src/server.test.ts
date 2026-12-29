@@ -645,6 +645,20 @@ describe("records, uploads and dashboards", () => {
     expect((await ok("GET", `${route}/history`)).changes).toHaveLength(2);
   });
 
+  it("board field CAS refuses unseen status and priority moves while preserving independent edits and workspace scope", async()=>{
+    const {record}=await ok("POST","/api/records",{type:"task",title:"board fixture",status:"todo",priority:"medium"});
+    const route="/api/records/"+record.id;
+    const headers={"X-Solum-Workspace":ctx.workspaceKey};
+    // The daemon has changed, while the pointer's renderer still displays its old snapshot.
+    await ok("PATCH",route,{status:"in_progress",priority:"low",body:"independent note"},headers);
+    for(const move of [{status:"done",seen:{status:"todo"}},{priority:"high",seen:{priority:"medium"}}]) {
+      expect(await call("PATCH",route,move,headers)).toMatchObject({status:409,data:{record:{status:"in_progress",priority:"low",body:"independent note"}}});
+    }
+    expect((await call("PATCH",route,{status:"done",seen:{status:"in_progress"}},{"X-Solum-Workspace":"different-fixture"})).status).toBe(409);
+    expect((await ok("PATCH",route,{status:"done",seen:{status:"in_progress"}},headers)).record).toMatchObject({status:"done",priority:"low",body:"independent note"});
+    expect((await ok("PATCH",route,{priority:"high",seen:{priority:"low"}},headers)).record).toMatchObject({status:"done",priority:"high",body:"independent note"});
+  });
+
   it("keeps a deleted record in the trash, and what a record was before each change", async () => {
     const { record: { id } } = await ok("POST", "/api/records", { type: "note", title: "One" });
     await ok("PATCH", `/api/records/${id}`, { title: "Two" });
@@ -1358,6 +1372,26 @@ describe("security and Reprise", () => {
     expect((await ask("/api/memory/search?q=zebrasecret")).hits).toHaveLength(0);
     expect(JSON.stringify(ctx.db.listRecords())).not.toContain("zebrasecret");
     expect((await readdir(workspaceDir)).filter((name) => name.includes("reprise-sample"))).toEqual([]);
+  });
+
+  it("counts what Reprise saw in the morning for that day here, and not for the one before in UTC", async () => {
+    vi.stubEnv("TZ", "Asia/Seoul");
+    const source = new DatabaseSync(path.join(workspaceDir, "synthetic-reprise.db"));
+    try {
+      source.exec("CREATE TABLE moments (id TEXT PRIMARY KEY, timestamp REAL, app_name TEXT, window_title TEXT, text TEXT, kind TEXT)");
+      source.prepare("INSERT INTO moments VALUES ('m1', ?, 'Editor', 'Plan', 'Heron', 'screen')").run(Date.parse("2030-01-02T08:30:00+09:00") / 1000);
+      expect((await importLibrary({ sourcePath: path.join(workspaceDir, "synthetic-reprise.db") })).report).toMatchObject({ indexedInMemory: 1, errors: [] });
+      await ok("POST", "/api/reprise/migrate", { sampleJsonl: JSON.stringify({ app_name: "Editor", window_title: "Plan B", ocr_text: "Osprey", captured_at: "2030-01-01T23:30:00Z" }) });
+      const entries = await ctx.memoryHub.timeline({ since: "2030-01-01" });
+      expect(new Set(entries.map(({ title }) => title))).toEqual(new Set(["Plan", "Plan B"]));
+      expect(new Set(entries.map(({ date }) => date))).toEqual(new Set(["2030-01-02"]));
+      expect(entries.map(({ excerpt }) => excerpt).join()).toContain("2030-01-02T08:30:00.000+09:00");
+      // The record itself keeps the moment as it was.
+      expect(ctx.db.listRecords({ type: "capture" }).map(({ startAt }) => startAt)).toEqual(["2030-01-01T23:30:00.000Z", "2030-01-01T23:30:00.000Z"]);
+    } finally {
+      vi.unstubAllEnvs();
+      source.close();
+    }
   });
 
   it.each(["memory-forest", "llm-wiki"] as const)("refreshes native Reprise text without duplicate search pages (%s)", async (kind) => {

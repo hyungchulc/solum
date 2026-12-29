@@ -476,7 +476,7 @@ it("pins the actual named Auto choice across a selected conversation turn and ke
   expect(calls("claude")[1]).toContain("--effort high");
 });
 
-it("Auto does not invoke unchecked Grok and only uses it after explicit compatible help evidence",async()=>{
+it("Auto never invokes Grok merely after explicit compatible help evidence",async()=>{
   models({routingMode:"auto",autoDifficulty:false,providerPriority:["grok","claude"]});
   const help=["Options:",...["--no-auto-update","--no-memory","--prompt-file","--output-format","--verbatim","--tools","--disallowed-tools","--no-subagents","--no-plan","--disable-web-search","--max-turns","--sandbox","--permission-mode"].map(flag=>"  "+flag),"Commands:","  whoami  Read status"].join("\n");
   install("grok",`if(args[0]==="--help")console.log(${JSON.stringify(help)});else if(args[0]==="whoami")say({isAuthenticated:true});else say({text:"From verified synthetic Grok"});`);
@@ -485,6 +485,7 @@ it("Auto does not invoke unchecked Grok and only uses it after explicit compatib
   expect(calls("grok")).toEqual([]);
   expect(await checkSignIn("grok")).toMatchObject({compatibility:"compatible",signedIn:true});
   const second=await chat({modelId:"auto"});
-  expect(second.modelUsed).toBe("grok");expect(second.reply).toBe("From verified synthetic Grok");
-  expect(calls("grok").filter(call=>call==="--help")).toHaveLength(2);
+  expect(second.modelUsed).toBe("claude");
+  expect(second.routing?.skipped[0]).toMatchObject({model:"grok",reason:expect.stringContaining("isolated account profile")});
+  expect(calls("grok")).toEqual(["--help","whoami --format json"]);
 });

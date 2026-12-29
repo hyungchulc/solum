@@ -3,7 +3,6 @@ import { constants } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Effort, ModelProviderInfo } from "../types.js";
-import {listedGrokModels} from "./grokCompatibility.js";
 import {catalogIdentity,findExecutable,metadataCommand,type CatalogIdentity} from "./catalogProcess.js";
 
 const SLUG=/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
@@ -127,10 +126,9 @@ async function observedCatalog(provider:MetadataProvider,path:string):Promise<Ca
 export async function providerCatalog(provider:NamedChoice["provider"],includeAccountCatalogs=false):Promise<NamedChoice[]>{
   if(provider==="codex")return codexCatalog();
   if((provider==="agy"||provider==="grok")&&!includeAccountCatalogs)return [];
-  if(provider==="grok"){
-    const path=await findExecutable(provider),listing=path?await listedGrokModels(path):undefined;
-    return listing?.models.map(model=>({provider,model,efforts:listing.efforts}))??[];
-  }
+  // An account catalog is not passive inventory. Do not query it until the
+  // Grok runtime can be launched from a verified isolated account profile.
+  if(provider==="grok")return [];
   const path=await findExecutable(provider);
   return path?(await observedCatalog(provider,path))?.rows??[]:[];
 }

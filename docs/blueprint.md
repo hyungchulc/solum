@@ -172,7 +172,7 @@ A connected Agent Memory Forest and a plugin with its own `search` keep their ow
 ### 3.5 Unified Scheduler, Nightly Maintenance & Evals (`packages/core/src/scheduler/`)
 - Enforces **one executor owner per job** (`solum_daemon | external_mcp | disabled`) and detects schedule overlaps.
 - Jobs, runs and claims live in One DB. `solumd` checks for due jobs; the stdio MCP process never starts one by itself.
-- Schedules are five-field cron in the zone of `scheduler.timeZone`, or the machine's when that is empty. `scheduler.enabled` pauses every job. After a pause or a change of zone, nothing is caught up.
+- Schedules are five-field cron in the zone of `scheduler.timeZone`, or the machine's when that is empty. The machine's zone is looked up again before each check, so jobs and the days and months of budgets follow a computer that travels. `scheduler.enabled` pauses every job. After a pause or a change of `scheduler.timeZone`, nothing is caught up.
 - `GET /api/scheduler/:id/runs` is the history of one job, with the scores of the evals.
 - Each time slot is claimed in SQLite before its run, so it never runs twice. A crash in the middle of a run loses that slot.
 - After sleep or downtime, only the latest missed time of each job runs. A job that was just added, enabled, rescheduled or handed to Solum waits for its next time.

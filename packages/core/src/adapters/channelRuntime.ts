@@ -78,7 +78,8 @@ const sameChat = (a: string[], b: string[]) => a.length === b.length && a.every(
 
 export class ChannelRuntime {
   private readonly credentials: Credentials;
-  private readonly problems = new Map<ChannelId, Error>();
+  /** `reply` is why the last reply failed. It stays through an outage that hides it. */
+  private readonly problems = new Map<ChannelId, { error: Error; reply?: Error }>();
   private readonly checked = new Map<ChannelId, string>();
   /** Messengers that could not be reached. They are asked less and less often, until one answers or something says that it is worth a try. */
   private readonly resting = new Map<ChannelId, { until: number; tries: number }>();
@@ -113,7 +114,7 @@ export class ChannelRuntime {
 
   status(id: ChannelId): Pick<ChannelAdapterInfo, "available" | "configured" | "enabled" | "chat" | "problem" | "problemText" | "checkedAt"> {
     const connection = this.connection(id);
-    const problem = this.problems.get(id), problemText = textOf(problem);
+    const problem = this.problems.get(id)?.error, problemText = textOf(problem);
     return {
       available: this.isAvailable(id),
       configured: !!connection,
@@ -257,7 +258,7 @@ export class ChannelRuntime {
         if (error instanceof ChannelError && error.unreached) this.resting.set(id, { until: this.now() + Math.min(REST_MS * 2 ** tries, LONGEST_REST_MS), tries });
         else this.resting.delete(id);
         if (!(error instanceof ChannelError)) console.error(`${id}:`, error);
-        this.problems.set(id, error instanceof ChannelError ? error : told(ChannelError, "Something went wrong in Solum. Its log says more."));
+        this.problems.set(id, { ...this.problems.get(id), error: error instanceof ChannelError ? error : told(ChannelError, "Something went wrong in Solum. Its log says more.") });
       } finally {
         release();
       }
@@ -294,9 +295,13 @@ export class ChannelRuntime {
       }
     }
     this.db.sqlite.prepare("UPDATE channel_connections SET cursor = ? WHERE channel = ? AND consent = ?").run(cursor, id, connection.consent);
-    if (failed) throw failed;
-    // A reply that failed stays on show until the next one works.
-    if (messages.length || !this.lastReplyFailed(id)) this.problems.delete(id);
+    if (failed) {
+      this.problems.set(id, { error: failed, reply: failed });
+      throw failed;
+    }
+    // The messenger has answered. A reply that failed stays on show until the next one works.
+    const reply = this.problems.get(id)?.reply;
+    if (reply && !messages.length && this.lastReplyFailed(id)) this.problems.set(id, { error: reply, reply }); else this.problems.delete(id);
   }
 
   /** Until the user switches the chat off and on, or connects it again. */
@@ -331,7 +336,7 @@ export class ChannelRuntime {
   }
 
   private lastReplyFailed(id: ChannelId) {
-    const last = this.db.sqlite.prepare("SELECT state FROM channel_messages WHERE channel = ? AND state <> 'own' ORDER BY received_at DESC, rowid DESC LIMIT 1").get(id);
+    const last = this.db.sqlite.prepare("SELECT state FROM channel_messages WHERE channel = ? AND state <> 'own' ORDER BY rowid DESC LIMIT 1").get(id);
     return !!last && last.state !== "answered";
   }
 
@@ -350,16 +355,18 @@ export class ChannelRuntime {
 
   private async reply(id: ChannelId, connection: Connection, connector: ChannelConnector, message: ChannelMessage, signal: AbortSignal) {
     const { chat } = connection;
+    // What waited while Solum was closed came in when it was written, not all at once now.
+    const arrived = Math.min(message.sentAt, this.now());
     const mark = (state: "sending" | "answered" | "failed" | "unsure" | "halted") =>
       this.db.sqlite.prepare("UPDATE channel_messages SET state = ? WHERE channel = ? AND message_id = ?").run(state, id, message.id);
     this.db.sqlite.prepare("INSERT OR IGNORE INTO channel_messages (channel, message_id, received_at, state) VALUES (?, ?, ?, 'received')")
-      .run(id, message.id, new Date(this.now()).toISOString());
+      .run(id, message.id, new Date(arrived).toISOString());
     const state = this.state(id, message);
     // Solum stopped while it was sending. The answer may have arrived, so it is not sent again.
     if (state === "sending") mark("unsure");
     if (state !== "received") return;
     const { count } = this.db.sqlite.prepare("SELECT count(*) AS count FROM channel_messages WHERE channel = ? AND state NOT IN ('received', 'own') AND received_at >= ?")
-      .get(id, new Date(Math.max(connection.since, this.now() - ANSWERS_MS)).toISOString()) as { count: number };
+      .get(id, new Date(Math.max(connection.since, arrived - ANSWERS_MS)).toISOString()) as { count: number };
     if (count >= MOST_ANSWERS) {
       mark("halted");
       throw tooMany();

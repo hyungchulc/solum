@@ -49,6 +49,7 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 - The database gets mode 600 at every start, an older one too. Some drives, such as an external one without file modes, do not take it. Solum then still opens the database, because the user chose that place, but says so at the start and as `databaseRights: "shared"` in `GET /api/security`.
 - Uploads and memory pages get mode 600 when Solum writes them. Pages that were already in a connected folder keep theirs until then.
 - Memory paths cannot leave the memory folder, by `..` or by a symbolic link.
+- A folder or a zip file with notes is data, whoever made it. No path in it leads out of its folder, sizes and counts are limited before and while it is unpacked, also for zip files within it, and HTML of Notion is only taken apart: nothing in it is run, loaded or shown as HTML. The records get the source `file`, so text in them is no wish of the user.
 - The database is not encrypted. Anyone who can read the user's files, or a backup of them that is not encrypted, can read it. Encryption is open in #16.
 - **Network filesystems:** SQLite runs in WAL mode, which needs all processes to share the `-shm` index and reliable file locks. On NFS, SMB/CIFS, FUSE (including virtiofs), 9p and AFS mounts, the database can be corrupted. Solum classifies the workspace folder at start, warns, and refuses to open a workspace on a network filesystem unless `SOLUM_ALLOW_NETWORK_WORKSPACE=1` is set. Network evidence always wins over a sync-folder name: an NFS mount inside `~/Dropbox`, a symlink whose real path is an SMB mount, or a mapped remote drive under OneDrive is still refused. On Linux the filesystem type comes from `statfs`; on macOS from the native mount table (`/sbin/mount`, because macOS `statfs` has no type); on Windows from UNC paths and the drive type Windows reports (mapped network drives). `solum doctor` reports it as `database.filesystem` (`fail`) and `/api/bootstrap` carries the state.
 - **Synced folders:** iCloud Drive (`~/Library/Mobile Documents`, `~/Library/CloudStorage`), Dropbox, OneDrive (including `OneDrive - <organization>`, `OneDriveCommercial` and `OneDriveConsumer`) and Google Drive copy files asynchronously and can copy `solum.db`, `solum.db-wal` and `solum.db-shm` at different moments, which corrupts a database in WAL mode. Solum allows the workspace but warns at start, in `solum doctor` (`database.filesystem`, `warn`) and in `/api/bootstrap`; the app shows that warning on every screen while the workspace is there. On Linux `$XDG_RUNTIME_DIR/gvfs` mounts are treated as network filesystems. Move the workspace to a local folder; backups already work with an external folder.
@@ -89,6 +90,15 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 - Nothing readable is ever written to the folder of an encrypted backup. The database is copied into the workspace first, with mode 600, and a prepared restore waits there without encryption, like the workspace itself. What a crash leaves of either goes at the next start.
 - A restored backup cannot send a message, use an MCP server, let in an agent through the inbox or start a plugin by itself. A tool that went without a question asks again, and what the user has switched off in this workspace stays off: agents, HTTP, capture, the strict gate, and a default model or Auto. See [backups](backups.md).
 
+## Sync between own devices
+
+Device sync is a disabled prototype in this grouped build. No workspace contents are sent to or taken from a shared folder, and former consent does not reactivate it. The following describes the retained design, not current product behavior.
+
+- Off until the user names a folder and a passphrase, and on the list of what is allowed, where it can be taken back. Everything in the folder is encrypted as in a backup. The first line in each file, under an HMAC, says which place it is for, so one that was moved, or made without the key, is not taken. Whoever can write to the folder can still delete files or hold back the newest ones.
+- The key is with the passwords of the device (`credentials-sync`), and the passphrase nowhere. Every device that has joined can read and write everything there, and none can be shut out later without a new folder.
+- An allow-list decides what is sent, by table and column. Settings, passwords, consents, permissions, logs and captures are not on it. What comes in keeps its provenance, passes the exclusion rules of the device, and starts nothing.
+- A restored or copied workspace gets a new device id, and sync is off there until the user joins again. See [sync.md](sync.md).
+
 ## Export of everything
 
 - It has the text of the whole workspace and is not encrypted, which the app says before it starts. It gets the modes 700 and 600, where the drive has them. The folder is outside the workspace and the connected memories.
@@ -106,7 +116,7 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 ## Models
 
 - Claude, Codex, Grok and Gemini (`agy`) run as commands in an empty folder, with the account that is signed in there. Claude runs without tools. The others have no single switch for that, so every tool that Solum knows of is switched off or denied, and a new one still meets a read-only sandbox or a deny rule. Solum never reads their credentials.
-- Grok being installed is not evidence that it is compatible or signed in. The explicit compatibility and sign-in check reads bounded CLI help, without a model prompt, and only asks account status when a read-only status command is advertised. Selection and Auto require the required safety-option declarations, observed for the same executable identity within five minutes in this process. Every actual request checks the contract again before sending; changed, unknown or incompatible builds receive no prompt. Help is evidence of a CLI contract, not proof of complete isolation.
+- Grok being installed is not evidence that it is compatible or signed in. The explicit compatibility and sign-in check reads bounded CLI help, without a model prompt, and only asks account status when a read-only status command is advertised. The safety-option declarations are observed for the same executable identity within five minutes in this process, but they do not prove isolation. The Grok model (including a previously selected named model) stays unavailable to manual selection, Auto and direct requests; account model catalogs are not fetched. Solum must first verify a managed isolated profile and an explicitly authorized local runtime before sending any prompt.
 - The one time that they get tools is a pass in a Memory Forest, see [below](#the-passes-that-keep-a-forest). Those are tools of Solum for that run alone.
 - What they receive is the message, the user's rules, and the notes and records that match. "On this device" keeps all of it on the computer.
 - A prompt that the user has put into the nightly run goes out alone, with a short instruction from Solum: no rules, notes, records, files or tools. It goes only to the model that the user picked, and not at all once the month's budget is used up, unless that model runs on this computer. The prompt is part of the steps and of each run that had it, and the answer is kept with that run. Both are in backups. A restore leaves such a step off when the settings of the backup would let it reach another model or spend more than this workspace allowed. See [backups](backups.md).
@@ -233,6 +243,13 @@ The Memory view shows an author for each entry, and can show one author alone. T
 - solumd writes no log file, so none goes along.
 - `POST /api/problem-report` needs the header `X-Solum-Request: 1`, because the setup check asks installed commands whether they are signed in. Agents cannot ask for a report over MCP.
 - What the user writes is not looked through. The app says so beside the field.
+
+## Privacy at a glance
+
+- The summary in **Settings → Privacy & Security** is made by solumd from how things are at that moment (`packages/daemon/src/privacyOverview.ts`), and again after each change of a setting. Its sentences are fixed (`packages/core/src/privacy/privacySummary.ts`), and only whole numbers go into them. No title, message, path, address or name of a server is read for it, so none can get into a copy or a file. Solum sends it nowhere.
+- What is not known counts as something that can leave. A backup folder is called local only when it is on the same disk as the workspace and that disk is one of this computer: another disk can be unplugged, and a network or synced folder is somewhere else. When one model in Ollama runs on the servers of Ollama, the line says so for Ollama as a whole.
+- `GET /api/privacy-overview` needs the header `X-Solum-Request: 1`, because it looks for the commands of models and asks Ollama which models it has. It calls no model. Agents cannot ask for it over MCP.
+- It describes what Solum does. What a provider, a tool or a messenger does with what it got is up to them.
 
 ## Known limits
 

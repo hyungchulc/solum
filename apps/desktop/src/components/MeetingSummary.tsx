@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { LoaderCircle, Sparkles, Square } from 'lucide-react'
 import { SUMMARY_HEADINGS, summaryOf, transcriptOf, withSummary, type SpokenLine } from '../../../../packages/core/src/meetings/transcript'
-import type { MeetingCompletionStatus } from '../../../../packages/core/src/meetings/meetingCompletion'
 import type { MeetingSummary as Summary } from '../../../../packages/core/src/meetings/summary'
 import type { Bootstrap, OneDbRecord } from '../api'
 import { formatNumber, useI18n, type MessageKey } from '../i18n'
@@ -48,41 +47,11 @@ export function useSummaries() {
   return { work, set, make, stop: (id: string) => running.current.get(id)?.abort() }
 }
 
-export function MeetingSummary({ meeting, lines, data, defaultModel, summaries, busy, run, visible=true, refresh }: {
-  meeting: OneDbRecord; lines: SpokenLine[]; data: Bootstrap; defaultModel: string; summaries: ReturnType<typeof useSummaries>; busy: boolean; run: ReturnType<typeof useAction>['run']; visible?:boolean; refresh?:()=>Promise<void>
+export function MeetingSummary({ meeting, lines, data, defaultModel, summaries, busy, run }: {
+  meeting: OneDbRecord; lines: SpokenLine[]; data: Bootstrap; defaultModel: string; summaries: ReturnType<typeof useSummaries>; busy: boolean; run: ReturnType<typeof useAction>['run']
 }) {
   const { t, locale } = useI18n()
   const api = useApi()
-  const [automatic,setAutomatic]=useState<MeetingCompletionStatus|null>(null)
-  const [autoProblem,setAutoProblem]=useState('')
-  const autoFlight=useRef(0)
-  const autoState=useRef<MeetingCompletionStatus|null>(null)
-  const refreshed=useRef(false)
-  useEffect(()=>{
-    if(!visible||!meeting.endAt) return
-    const controller=new AbortController()
-    let timer:ReturnType<typeof setTimeout>|undefined
-    const look=async()=>{
-      const mine=++autoFlight.current
-      try{
-        const {completion}=await api.autoSummary(meeting.id,controller.signal)
-        if(controller.signal.aborted||mine!==autoFlight.current)return
-        autoState.current=completion;setAutomatic(completion)
-        if((completion?.state==='done'||completion?.state==='no_summary')&&!refreshed.current&&!transcriptOf(meeting.body).length){
-          refreshed.current=true;void refresh?.()
-        }
-        if(completion?.state==='waiting_transcript'||completion?.state==='transcribing')timer=setTimeout(()=>void look(),4000)
-      }catch{if(!controller.signal.aborted&&mine===autoFlight.current&&(autoState.current?.state==='waiting_transcript'||autoState.current?.state==='transcribing'))timer=setTimeout(()=>void look(),4000)}
-    }
-    void look()
-    return()=>{controller.abort();++autoFlight.current;clearTimeout(timer)}
-  },[api,meeting.id,meeting.updatedAt,meeting.endAt,visible,refresh])
-  const cancelAutomatic=async()=>{
-    const mine=++autoFlight.current
-    try {const {completion}=await api.cancelAutoSummary(meeting.id)
-      if(mine===autoFlight.current){autoState.current=completion;setAutomatic(completion)}
-    }catch(e){if(mine===autoFlight.current)setAutoProblem(errorMessage(e))}
-  }
   const saved = summaryOf(meeting.body)
   const work = summaries.work[meeting.id]
   // Not the default of the workspace, because that may be a model somewhere else.
@@ -100,14 +69,9 @@ export function MeetingSummary({ meeting, lines, data, defaultModel, summaries, 
     await api.update(meeting.id, { body: withSummary(meeting.body, work!.text!, SUMMARY_HEADINGS[locale]) }, { title: meeting.title, body: meeting.body })
     summaries.set(meeting.id)
   })
-  if (!lines.length && !saved && !work && !automatic) return null
+  if (!lines.length && !saved && !work) return null
   return <section className="space-y-3" aria-label={t('Summary')}>
     <h3>{t('Summary')}</h3>
-    {automatic && <div className="space-y-2">
-      <p className="muted">{t(({waiting_transcript:'Automatic summary waits for a verified local transcript.',transcribing:'Waiting for the local transcription result.',done:'A local automatic summary was saved.',no_summary:'The transcript was saved, but nothing stood out for a summary.',cancelled:'Automatic summary was cancelled.',failed:'Automatic summary could not finish.'} as const)[automatic.state])}</p>
-      {(automatic.state==='waiting_transcript'||automatic.state==='transcribing')&&<button type="button" className="btn" onClick={()=>void cancelAutomatic()}>{t('Cancel automatic summary')}</button>}
-      {autoProblem&&<p role="alert">{autoProblem}</p>}
-    </div>}
     {saved && work?.text === undefined && <Markdown text={saved}/>}
     {work?.text !== undefined ? <>
       <p className="muted">{work.from!.modelsUsed.every(id => id === LOCAL) ? t('Solum picked these sentences without a model. It can miss things. Change what you like, and save it.')

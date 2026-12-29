@@ -141,3 +141,4 @@ export * from "./scheduler/taskLifecycleSchema.js";
 export type { HomeConversationState,HomeDraft,HomeActive } from "./db/homeConversationState.js";
 
 export * from "./models/homeContinuity.js";
+export { FolderSync, startSync, SYNC_KEY, type SyncChoice, type SyncConflict, type SyncProblem, type SyncStart, type SyncStatus, type SyncWait } from "./sync/folderSync.js";

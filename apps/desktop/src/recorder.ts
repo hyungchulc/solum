@@ -114,6 +114,7 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
     asked?: boolean
     /** Explicit normal user Stop, never a microphone fault or abandoned startup. */
     completed?:boolean
+    language?: string
     unwatch: () => void
     ended?: (record: OneDbRecord | null) => void
   }
@@ -187,7 +188,7 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
 
   async function over(mine: Run): Promise<OneDbRecord | null> {
     try {
-      return (await call(mine, signal => mine.api.endRecording({ lease: mine.lease, completed:mine.completed===true&&mine.made===mine.sent }, signal))).record
+      return (await call(mine, signal => mine.api.endRecording({ lease: mine.lease, completed:mine.completed===true&&mine.made===mine.sent, ...(mine.language && { language: mine.language }) }, signal))).record
     } catch (error) {
       const { status } = error as { status?: number }
       // It was ended the last time, and only the answer was lost.
@@ -216,11 +217,11 @@ export function createRecorder(open: OpenMicrophone = openMicrophone, waitingByt
     get: () => state,
     watch: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
     /** Asks for the microphone first, so nothing is made when it is refused. `ended` gets the record, or nothing when there was no sound. */
-    async start(api: Api, workspace: string, title: string, ended?: (record: OneDbRecord | null) => void) {
+    async start(api: Api, workspace: string, title: string, ended?: (record: OneDbRecord | null) => void, language?: string) {
       if (state.step !== 'off') return
       const stop = new AbortController()
       const mine: Run = {
-        api, workspace, stop, ended, pieces: [], sent: 0, made: 0, lease: crypto.randomUUID() + crypto.randomUUID(),
+        api, workspace, stop, ended, language, pieces: [], sent: 0, made: 0, lease: crypto.randomUUID() + crypto.randomUUID(),
         // Not with the next request, because the microphone would stay open until that has an answer.
         unwatch: watchWorkspace(key => { if (run === mine && key !== workspace) finish(null, new RecorderProblem(GONE)) }),
       }
