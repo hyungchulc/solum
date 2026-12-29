@@ -8,10 +8,11 @@ What Solum protects, how, and what it does not protect against. Checked against 
 | --- | --- | --- |
 | The user, in the app | REST calls under `/api` | Everything. Deleting, approving memory and adding a plugin are written to the audit log. |
 | An agent | `/mcp` over HTTP, or the stdio program | Read memory and records, add records, propose memory, run a Solum job now, change appearance. Everything else is denied and written to the audit log. With the strict setting of the execution gate, only reading and proposing memory are left. |
+| An agent in the cloud | The inbox for agents, a port of its own with a token for each agent | Take the tasks that the user left for it, say how it goes and answer. Nothing else of Solum is on that port. See [below](#the-inbox-for-agents-in-the-cloud). |
 | A website | The browser sends its `Origin`, or `Sec-Fetch-Site` where it knows it | Nothing, with the limit for old browsers below. |
 | Text in mail, pages, captures and files | Its provenance tag | Nothing. It is data, and the execution gate refuses it whatever it says. |
 
-The user can switch off MCP over HTTP, or all of MCP. It counts from the next request, also for an agent that is connected.
+The user can switch off MCP over HTTP, or all of MCP, which also shuts out the agents of the inbox. It counts from the next request, also for an agent that is connected.
 
 Text from elsewhere that reads like orders to an AI, in English, Korean or Japanese, gets a mark on memory proposals and in the record form. That is a hint for the user. What is allowed never depends on it, and text without a mark can hold orders too.
 
@@ -19,13 +20,26 @@ An agent cannot claim more: what it says about its own provenance is ignored, an
 
 ## The local server
 
-- It listens on `127.0.0.1` only.
+- It listens on `127.0.0.1` only. So does the second port for the inbox, which is closed until the user opens it.
 - A request needs a local `Host`, so a website cannot reach it through a domain name that points to this computer.
 - A request with an `Origin` must come from the Solum app or from a page with the same address as the request. A page on another port of this computer is refused like any other website.
 - Pictures, links and `no-cors` requests of a website have no `Origin`. The website cannot read the answer. solumd refuses them when the browser says in `Sec-Fetch-Site` that they come from another site. A browser without that header (Safari before 16.4) can still send them, so a plain GET must not start anything.
 - A GET that starts programs, such as asking a command-line tool whether it is signed in, or a connected Agent Memory Forest for its pages, therefore needs the header `X-Solum-Request: 1`. A browser asks solumd before it sends such a header for another website, and is refused. A script of the user can send it. The header is no password: programs on this computer are trusted, see below.
 - The app sends `X-Solum-Workspace` with every request: which workspace it shows, from `workspaceKey` of `GET /api/bootstrap`. When solumd has another one open by now, or a backup was restored in this one, it answers 409 and does nothing. So a form that was open meanwhile never changes the wrong workspace. A restart alone keeps the key. A script can leave the header out, and then means whatever is open.
 - The development server passes requests on with their `Host` unchanged (`changeOrigin: false`), so its own page counts as the same address.
+
+## The inbox for agents in the cloud
+
+Contract, limits and setup: [agent-inbox.md](integrations/agent-inbox.md).
+
+- It is a server of its own on a second port (47823), with the five requests of the inbox and an MCP endpoint that has only these. The user leads a tunnel there. Solum starts none. So the app, `/api` and the MCP server with memory and records cannot be reached through it, whatever the tunnel lets through.
+- It takes any `Host`, because a tunnel sends its own. What counts is the token. No token, a wrong or a revoked one gets the same answer on every path. Requests with an `Origin` or `Sec-Fetch-Site` are refused, and there is no CORS and no cookie.
+- A token has 256 random bits, is shown once, and only its SHA-256 is kept, in One DB. It is not in the keychain, because Solum never needs it again. Whether a token is good is looked at when a request begins and again when all of it is there, so a revoke or closing the inbox also counts for one that is on its way.
+- Bodies, headers, time and connections have limits. After 30 requests without a good token in a minute the next ones get 429, and when all connections are taken, one of a stranger is closed. Neither holds up a good token. An attacker who floods the tunnel itself can still keep an agent out.
+- What an agent sends is `agent_service`: text for the user. It becomes no record, no memory and no part of a request to a model, and it starts nothing. An agent cannot leave a task, not even for itself.
+- A task is written into the list of what was sent before it is given out. When that fails, it is not given out.
+- A restore closes the inbox, takes every token away and cancels the open tasks of the backup.
+- Whoever runs the tunnel may read what goes through: Cloudflare can, Tailscale says that it cannot. The agent and its maker read the tasks in any case.
 
 ## Files
 
@@ -52,7 +66,7 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 
 - A backup has the text of the whole workspace and is not encrypted. It gets the modes 700 and 600, where the drive has them. Passwords of messengers and secrets of MCP servers are not in it.
 - A restore takes only files that its manifest lists, inside the folders of a workspace. Their checksums find damage. They do not prove who made a backup, so restore only your own.
-- A restored backup cannot send a message, use an MCP server or start a plugin by itself. See [backups](backups.md).
+- A restored backup cannot send a message, use an MCP server, let in an agent through the inbox or start a plugin by itself. See [backups](backups.md).
 
 ## Models
 
@@ -66,7 +80,7 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 
 ## The list of what was sent
 
-- Every request to a model, and every call of a tool of an MCP server, gets an entry in One DB right before it goes out. When the entry cannot be written, nothing is sent. So one that Solum did not live to see answered is there too, as "running".
+- Every request to a model, every call of a tool of an MCP server, and every task that an agent takes from the inbox gets an entry in One DB right before it goes out. When the entry cannot be written, nothing is sent. So one that Solum did not live to see answered is there too, as "running".
 - Only an answer shows that a request got there. After a failure or a stop, the list says that this is not known. When it is certain that nobody got it, because the program did not start or nobody took the connection, the entry stays as "Not sent".
 - An entry has the time, the purpose, the model or tool and why that model was asked, where it went, the kinds of content with counts and names (titles of pages and records, names of files, addresses of web pages), the size, the tokens, the words of web searches where the model reports them, and the versions of the rules.
 - The text itself is kept only while `privacy.keepSentText` is on, for the requests from then on. It is then a second copy, which stays when the original is deleted. Switching it off removes the texts, and changing `privacy.sentRetentionDays` (30, 0 for no limit) removes older entries at once. Backups keep what they had.

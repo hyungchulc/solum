@@ -338,9 +338,9 @@ export interface ChannelAdapterInfo {
 }
 
 export interface AgentServiceInfo {
-  id: "grok-bot" | "meta-muse" | "pickle" | "generic-mcp";
+  id: "grok-bot" | "generic-mcp";
   name: string;
-  kind: "mcp-client" | "webhook" | "phone-agent" | "generic";
+  kind: "mcp-client" | "generic";
   connected: boolean;
   enabled: boolean;
   provenanceRequired: boolean;
