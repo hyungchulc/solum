@@ -3002,6 +3002,7 @@ export const ko = {
   "Slack refused the bot token, so Solum has stopped here. Connect the chat again with a new one.": "Slack이 봇 토큰을 거부해서 Solum이 멈췄습니다. 새 토큰으로 다시 연결하세요.",
   "Slack refused the app-level token, so Solum has stopped here. Connect the chat again with a new one.": "Slack이 앱 수준 토큰을 거부해서 Solum이 멈췄습니다. 새 토큰으로 다시 연결하세요.",
   "The Slack app lacks a permission that Solum needs. Make the app from the manifest that Solum shows.": "Slack 앱에 Solum이 쓸 권한이 모자랍니다. Solum에 보이는 매니페스트로 앱을 만드세요.",
+  "This Slack app is in another workspace than the chat, so Solum has stopped here. Connect the chat again.": "Slack 앱이 연결한 채팅과 다른 워크스페이스에 있어서 Solum이 멈췄습니다. 다시 연결하세요.",
   "Slack named an address for the connection that is not Slack’s own, so Solum did not go there.": "Slack이 알려 준 연결 주소가 Slack의 주소가 아니어서 Solum이 연결하지 않았습니다.",
   "Socket Mode is switched off in the settings of the Slack app. Switch it on there, then switch the chat off and on here.": "Slack 앱 설정에서 Socket Mode가 꺼져 있습니다. 거기서 켠 다음 여기에서 이 연결을 껐다가 다시 켜세요.",
   "Needs a Slack app of your own, which you make once. It works in one workspace, and only for direct messages with it. Slack and the admins of the workspace may be able to read what you write there and what Solum answers.": "내 Slack 앱이 필요합니다. 한 번만 만들면 됩니다. 앱은 Slack 워크스페이스 한 곳에서, 앱과 주고받는 다이렉트 메시지에만 쓰입니다. 거기에 쓴 메시지와 Solum의 답은 Slack과 워크스페이스 관리자가 읽을 수도 있습니다.",

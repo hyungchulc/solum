@@ -195,6 +195,106 @@ describe("Slack", () => {
     expect(slack.sent.at(-1)!.thread_ts).toBe(parent.ts);
   });
 
+  /** Writes while no Solum listens. */
+  const whileClosed = async (write: () => void) => {
+    channels.close();
+    await vi.waitFor(() => expect(slack.line.open).toBe(false));
+    write();
+    channels = runtime();
+  };
+  const cursor = () => String(db.sqlite.prepare("SELECT cursor FROM channel_connections").get()!.cursor).split("/")[1]!;
+
+  it("finds one message behind more noise than it holds or reads at once, and moves its place only then", async () => {
+    await connect();
+    const before = cursor();
+    await whileClosed(() => {
+      slack.write("Behind it all");
+      for (let i = 0; i < 2300; i++) slack.write("Noise", { user: "U0OTHER" });
+    });
+    await check();
+    // 20 pages are not all of it yet.
+    expect([asked, cursor()]).toEqual([[], before]);
+    await check();
+    expect([asked, cursor()]).toEqual([["Behind it all"], before]);
+    // Written meanwhile, and stopped in the middle.
+    await whileClosed(() => { slack.write("Later"); });
+    for (let i = 0; i < 7; i++) await check();
+    expect(asked).toEqual(["Behind it all", "Later"]);
+    expect(cursor()).toBe(slack.rows.filter(({ user }) => user !== "U0BOT").at(-1)!.ts);
+    expect(slack.sent).toHaveLength(2);
+  });
+
+  it("reads the replies of a thread to their end before its place moves, also when Slack fails in between", async () => {
+    await connect();
+    const before = cursor();
+    await whileClosed(() => {
+      const parent = slack.write("On top");
+      for (let i = 0; i < 5; i++) slack.write(`Reply ${i}`, { thread_ts: parent.ts });
+    });
+    slack.page = 2;
+    slack.answers["conversations.replies"] = ({ cursor: at }) => at === "4" ? { status: 503, body: "" } : undefined;
+    await check();
+    expect([asked, cursor()]).toEqual([[], before]);
+    expect(problem()).toContain("error 503");
+    // More, but Slack does not say where.
+    slack.answers["conversations.replies"] = () => ({ body: { ok: true, messages: [], has_more: true } });
+    await check();
+    expect([asked, cursor(), problem()]).toEqual([[], before, "Slack answered in a way that Solum does not understand."]);
+    slack.answers = {};
+    await check();
+    expect(asked).toEqual(["On top", ...[0, 1, 2, 3, 4].map((i) => `Reply ${i}`)]);
+    expect(problem()).toBeUndefined();
+  });
+
+  it("keeps what was written between two pages for the next time, and goes past a thread that was deleted", async () => {
+    await connect();
+    let late: string | undefined;
+    await whileClosed(() => { slack.write("In time", { thread_ts: slack.write("On top").ts }); });
+    slack.delivers = false;
+    slack.answers["conversations.replies"] = ({ ts }) => {
+      // The chat was read already. Without care, the reply after it would move the place past it.
+      if (!late) { late = slack.write("Between").ts; slack.write("In the thread after it", { thread_ts: ts! }); }
+      return undefined;
+    };
+    await check();
+    expect(cursor() < late!).toBe(true);
+    slack.answers["conversations.replies"] = () => ({ body: { ok: false, error: "thread_not_found" } });
+    ahead += 61_000;
+    await check();
+    expect(asked).toEqual(["On top", "In time", "In the thread after it", "Between"]);
+    expect(slack.sent).toHaveLength(4);
+    expect(problem()).toBeUndefined();
+  });
+
+  it("takes from the connection only events of the app that it is for, and finds the others in the chat", async () => {
+    await connect();
+    slack.delivers = false;
+    const row = slack.write("Hello");
+    slack.line.send(slack.envelope(row, { id: "other app", api_app_id: "A0OTHER" }));
+    slack.line.send(slack.envelope(slack.row("Never in the chat"), { id: "no app", api_app_id: undefined }));
+    await vi.waitFor(() => expect(slack.line.acks).toEqual(["other app", "no app"]));
+    await check();
+    expect(asked).toEqual([]);
+    ahead += 61_000;
+    await check();
+    expect(asked).toEqual(["Hello"]);
+  });
+
+  it("reads and sends nothing with a token of another workspace", async () => {
+    await connect();
+    channels.close();
+    channels = runtime();
+    slack.answers["auth.test"] = () => ({ body: { ok: true, team_id: "T0OTHER" } });
+    slack.calls = [];
+    slack.write("Hello");
+    await check();
+    await check();
+    expect(slack.calls.map(({ method }) => method)).toEqual(["auth.test"]);
+    expect(problem()).toContain("in another workspace");
+    await expect(new Slack(login, slack.place).send(CHAT, "x")).rejects.toThrow("in another workspace");
+    expect(slack.sent).toEqual([]);
+  });
+
   it("asks again for an acknowledged message when Solum stops before the answer, and never sends one twice", async () => {
     await connect();
     const stop = new AbortController();

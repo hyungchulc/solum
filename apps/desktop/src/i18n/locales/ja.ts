@@ -3002,6 +3002,7 @@ export const ja = {
   "Slack refused the bot token, so Solum has stopped here. Connect the chat again with a new one.": "Slack がボットトークンを拒否したため、Solum は停止しました。新しいトークンでもう一度接続してください。",
   "Slack refused the app-level token, so Solum has stopped here. Connect the chat again with a new one.": "Slack がアプリレベルトークンを拒否したため、Solum は停止しました。新しいトークンでもう一度接続してください。",
   "The Slack app lacks a permission that Solum needs. Make the app from the manifest that Solum shows.": "Slack アプリに Solum が必要とする権限がありません。Solum に表示されるマニフェストからアプリを作ってください。",
+  "This Slack app is in another workspace than the chat, so Solum has stopped here. Connect the chat again.": "この Slack アプリは接続したチャットとは別のワークスペースにあるため、Solum は停止しました。もう一度接続してください。",
   "Slack named an address for the connection that is not Slack’s own, so Solum did not go there.": "Slack から示された接続先が Slack 自身のアドレスではないため、Solum は接続しませんでした。",
   "Socket Mode is switched off in the settings of the Slack app. Switch it on there, then switch the chat off and on here.": "Slack アプリの設定で Socket Mode がオフになっています。そちらでオンにしてから、ここで接続を一度オフにしてオンに戻してください。",
   "Needs a Slack app of your own, which you make once. It works in one workspace, and only for direct messages with it. Slack and the admins of the workspace may be able to read what you write there and what Solum answers.": "自分用の Slack アプリが必要です。作るのは一度だけです。1つの Slack ワークスペースで、アプリとのダイレクトメッセージだけに使います。そこに書いた内容と Solum の答えは、Slack とワークスペースの管理者が読める場合があります。",

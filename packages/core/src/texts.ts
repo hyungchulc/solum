@@ -470,6 +470,7 @@ export const ERROR_TEXTS = [
   "Slack refused the bot token, so Solum has stopped here. Connect the chat again with a new one.",
   "Slack refused the app-level token, so Solum has stopped here. Connect the chat again with a new one.",
   "The Slack app lacks a permission that Solum needs. Make the app from the manifest that Solum shows.",
+  "This Slack app is in another workspace than the chat, so Solum has stopped here. Connect the chat again.",
   "Slack named an address for the connection that is not Slack’s own, so Solum did not go there.",
   "Socket Mode is switched off in the settings of the Slack app. Switch it on there, then switch the chat off and on here.",
   "Solum is still busy with this messenger. Try again in a moment.",

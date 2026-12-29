@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { ChannelError, type ChannelChat, type ChannelConnector, type ChannelMessage } from "./channels.js";
 import { readLimited } from "./mcpSession.js";
 import { messageParts } from "./telegram.js";
-import { told, type SolumText } from "../texts.js";
+import { textOf, told, type SolumText } from "../texts.js";
 
 const READ_TIMEOUT_MS = 20_000;
 const SEND_TIMEOUT_MS = 30_000;
@@ -12,8 +12,9 @@ const MAX_TEXT = 4000;
 const MAX_ANSWER_BYTES = 8_000_000;
 const MAX_FRAME = 1_000_000;
 const PAGE = 100;
-/** Together more than anyone writes in a day. */
-const MAX_PAGES = 10, MAX_THREADS = 20;
+/** How much one check reads. The next check goes on from there. */
+const MAX_READS = 20;
+const MAX_LISTS = 10;
 /** Whoever writes to an app that the user has just made is the user. More than a few means that others use it too. */
 const MAX_CHATS = 40;
 const MAX_HELD = 500, MAX_KNOWN = 2000;
@@ -43,12 +44,16 @@ const LACKING = new Set(["missing_scope", "no_permission"]);
 const UNSURE = new Set(["internal_error", "fatal_error", "service_unavailable"]);
 
 interface Message { type?: string; subtype?: string; user?: string; text?: string; ts?: string; thread_ts?: string; latest_reply?: string; bot_id?: string; hidden?: boolean }
-interface Payload { team_id?: string; is_ext_shared_channel?: boolean; event?: Message & { channel?: string; channel_type?: string } }
+interface Payload { team_id?: string; api_app_id?: string; is_ext_shared_channel?: boolean; event?: Message & { channel?: string; channel_type?: string } }
 interface Conversation { id?: string; user?: string; is_im?: boolean; is_user_deleted?: boolean; is_ext_shared?: boolean }
 
 /** The time of a message, which is also its ID in its chat. As text, a later one is greater. */
 const isTime = (ts: unknown): ts is string => typeof ts === "string" && /^\d{10}\.\d{6}$/.test(ts);
 const later = (a: string, b: string) => a > b ? a : b;
+const cursorOf = (answer: Record<string, unknown>) => {
+  const { next_cursor: next } = (answer.response_metadata ?? {}) as { next_cursor?: unknown };
+  return typeof next === "string" && next ? next : undefined;
+};
 const list = <T>(value: unknown): T[] => Array.isArray(value) ? value.filter((item) => item && typeof item === "object") as T[] : [];
 
 /** `&`, `<` and `>` are what Slack makes mentions and links of. */
@@ -72,8 +77,8 @@ export function slackParts(text: string, max = MAX_TEXT): string[] {
  * https://docs.slack.dev/apis/events-api/using-socket-mode/
  *
  * Only the direct messages of one person with the app. Slack hands each message over once and forgets it when it is acknowledged,
- * which has to happen within seconds. So what matters is not lost with Solum: the chat itself is read after each new connection,
- * and once a minute, from the last place that Solum has saved.
+ * which has to happen within seconds. So the chat itself is read after each new connection, and once a minute, from the last place
+ * that Solum has saved. That place moves only once everything before it was read and handed over.
  */
 export class Slack implements ChannelConnector {
   readonly url = "";
@@ -86,7 +91,8 @@ export class Slack implements ChannelConnector {
 
   private chat?: string;
   private socket?: WebSocket;
-  private readonly sockets = new Set<WebSocket>();
+  /** With the app that each one said hello for. */
+  private readonly sockets = new Map<WebSocket, string | undefined>();
   private opening?: Promise<void>;
   private attempts = 0;
   private nextOpening = 0;
@@ -104,6 +110,9 @@ export class Slack implements ChannelConnector {
   /** Something may have been written that nobody handed over. */
   private unread = true;
   private readAt = 0;
+  private missed?: Missed;
+  /** The workspace of the bot token. */
+  private team?: string;
 
   /** `password` has both tokens with a space between them, so that they are saved and removed together. */
   constructor({ password, code }: { password: string; code?: string }, private readonly place: SlackPlace = SLACK, private readonly now: () => number = Date.now) {
@@ -168,9 +177,17 @@ export class Slack implements ChannelConnector {
     // Without a code, anyone who wrote to the app could pass for the user.
     if (!this.code || !/^[\w-]{12,}$/.test(this.code)) throw told(ChannelError, "Send the code that Solum shows to your Slack app first.", undefined, true);
     if (typeof team !== "string" || !/^\w+$/.test(team)) throw told(ChannelError, "Slack answered in a way that Solum does not understand.");
-    const { channels } = await this.call("conversations.list", { types: "im", limit: "200" });
-    const open = list<Conversation>(channels).filter((item) => this.person(item) && !item.is_user_deleted && item.user !== "USLACKBOT");
-    if (open.length > MAX_CHATS) throw told(ChannelError, "Too many people write to this Slack app. Make a new one for Solum alone.", undefined, true);
+    this.team = team;
+    const channels: Conversation[] = [];
+    let next: string | undefined;
+    for (let page = 0; page < MAX_LISTS; page++) {
+      const answer = await this.call("conversations.list", { types: "im", limit: "200", ...(next && { cursor: next }) });
+      channels.push(...list<Conversation>(answer.channels));
+      next = cursorOf(answer);
+      if (!next) break;
+    }
+    const open = channels.filter((item) => this.person(item) && !item.is_user_deleted && item.user !== "USLACKBOT");
+    if (next || open.length > MAX_CHATS) throw told(ChannelError, "Too many people write to this Slack app. Make a new one for Solum alone.", undefined, true);
     const chats: ChannelChat[] = [];
     for (const { id, user: owner } of open) {
       if (!/^\w+$/.test(id!)) continue;
@@ -182,13 +199,24 @@ export class Slack implements ChannelConnector {
     return chats;
   }
 
+  /** Both tokens could be replaced by ones of another workspace, where the same ID would be another chat. Asked once, before anything else. */
+  private async inTeam(chatId: string, signal?: AbortSignal): Promise<string> {
+    if (!this.team) {
+      const { team_id: team } = await this.call("auth.test", {}, { signal });
+      if (typeof team !== "string" || !/^\w+$/.test(team)) throw told(ChannelError, "Slack answered in a way that Solum does not understand.", undefined, true);
+      this.team = team;
+    }
+    if (chatId.split("/")[0] !== this.team) throw this.stop("This Slack app is in another workspace than the chat, so Solum has stopped here. Connect the chat again.");
+    return channelOf(chatId);
+  }
+
   /** The one person who writes to the app there. Nobody can be added to such a chat, but it can be shared with another company. */
   private person({ id, is_im, is_ext_shared, user }: Conversation) {
     return id && is_im === true && !is_ext_shared && typeof user === "string" ? user : undefined;
   }
 
   async people(chatId: string, signal?: AbortSignal): Promise<string[]> {
-    const id = channelOf(chatId);
+    const id = await this.inTeam(chatId, signal);
     const { channel } = await this.call("conversations.info", { channel: id }, { signal });
     const found = (channel ?? {}) as Conversation, person = this.person(found);
     return found.id === id && person ? [person] : [];
@@ -196,7 +224,7 @@ export class Slack implements ChannelConnector {
 
   /** `from/read/batch`: nothing before the first is answered, the chat was read up to the second, and the third tells handed over messages apart. */
   async start(chatId: string): Promise<string> {
-    const { messages } = await this.call("conversations.history", { channel: channelOf(chatId), limit: String(PAGE) });
+    const { messages } = await this.call("conversations.history", { channel: await this.inTeam(chatId), limit: String(PAGE) });
     const newest = list<Message>(messages).flatMap(({ ts, latest_reply }) => [ts, latest_reply]).filter(isTime).reduce(later, "0000000000.000000");
     return `${newest}/${newest}/`;
   }
@@ -207,24 +235,37 @@ export class Slack implements ChannelConnector {
     this.chat = chatId;
     if (this.stopped) throw this.stopped;
     let [from = "", read = "", batch = ""] = cursor.split("/");
+    const channel = await this.inTeam(chatId, signal);
     await this.listen();
     if (this.closed.signal.aborted) return { messages: [], cursor };
-    if (this.unread || this.now() - this.readAt >= READ_EVERY_MS) {
-      const expected = this.unread;
-      // First, because a new connection can say it again meanwhile.
-      this.unread = false;
+    if (this.missed || this.unread || this.now() - this.readAt >= READ_EVERY_MS) {
+      if (!this.missed) {
+        this.missed = { expected: this.unread, after: later(read, timeOf(since)), whole: false, threads: [], found: new Map() };
+        // First, because a new connection can say it again meanwhile.
+        this.unread = false;
+      }
       try {
-        const missed = await this.read(channelOf(chatId), later(read, timeOf(since)), signal);
-        read = later(read, missed.newest);
-        const found = missed.messages.filter((message) => this.hold(message));
-        // The connection should have brought these.
-        if (found.length && !expected) await this.listen(true).catch(() => undefined);
+        if (await this.read(channel, this.missed, signal)) {
+          let news = false;
+          for (const [id, message] of [...this.missed.found].sort(([a], [b]) => a < b ? -1 : 1)) {
+            // The rest comes once these are answered. Until then the saved place stays before all of them.
+            if (this.held.size >= MAX_HELD) break;
+            this.missed.found.delete(id);
+            news = this.hold(message) || news;
+          }
+          const { expected, newest, found } = this.missed;
+          if (!found.size) {
+            read = later(read, newest!);
+            this.missed = undefined;
+            this.readAt = this.now();
+          }
+          // The connection should have brought these.
+          if (news && !expected) await this.listen(true).catch(() => undefined);
+        }
       } catch (error) {
-        this.unread = true;
-        // While Slack wants a pause, what is here already can still be answered.
+        // What was read so far stays, and the next check goes on. While Slack wants a pause, what is here already can still be answered.
         if (!this.held.size || !(error instanceof ChannelError && error.waitMs)) throw error;
       }
-      if (!this.unread) this.readAt = this.now();
     }
     const messages = [...this.held.values()].sort((a, b) => a.id < b.id ? -1 : 1).filter(({ id }) => {
       if (id > `${chatId}/${from}`) return true;
@@ -237,27 +278,47 @@ export class Slack implements ChannelConnector {
     return { messages, cursor: next };
   }
 
-  /** What was written after a time, also in the threads under the newest messages. Slack leaves those out of the chat itself. */
-  private async read(channel: string, after: string, signal?: AbortSignal) {
-    const found: Message[] = [], threads: string[] = [];
-    let newest = after, latest: string | undefined;
-    for (let page = 0; page < MAX_PAGES; page++) {
-      const { messages, has_more } = await this.call("conversations.history", { channel, limit: String(PAGE), ...(latest && { latest }) }, { signal });
-      const rows = list<Message>(messages).filter(({ ts }) => isTime(ts));
+  /**
+   * Goes on with what was written after a time, also in the threads under the newest messages. Slack leaves those out of the chat
+   * itself. True once all of it was read. An answer that says there is more, and not where, ends with an error and never counts as all.
+   */
+  private async read(channel: string, missed: Missed, signal?: AbortSignal): Promise<boolean> {
+    const unclear = () => told(ChannelError, "Slack answered in a way that Solum does not understand.");
+    const keep = (rows: Message[]) => {
       for (const row of rows) {
-        if (row.ts! > after) found.push(row);
-        if (isTime(row.latest_reply) && row.latest_reply > after) threads.push(row.ts!);
+        const message = row.ts! > missed.after && this.written(row);
+        if (message) missed.found.set(message.id, message);
       }
-      const last = rows.at(-1)?.ts;
-      if (!has_more || !last || last <= after || last === latest) break;
-      latest = last;
+    };
+    for (let reads = 0; reads < MAX_READS; reads++) {
+      const [thread] = missed.threads;
+      if (!missed.whole) {
+        const { messages, has_more } = await this.call("conversations.history", { channel, limit: String(PAGE), ...(missed.latest && { latest: missed.latest }) }, { signal });
+        const rows = list<Message>(messages).filter(({ ts }) => isTime(ts));
+        const oldest = rows.map(({ ts }) => ts!).sort()[0];
+        if (has_more && (!oldest || (missed.latest && oldest >= missed.latest))) throw unclear();
+        missed.newest ??= rows.flatMap(({ ts, latest_reply }) => [ts, latest_reply]).filter(isTime).reduce(later, missed.after);
+        keep(rows);
+        for (const { ts, latest_reply } of rows) if (isTime(latest_reply) && latest_reply > missed.after) missed.threads.push({ ts: ts! });
+        if (has_more && oldest! > missed.after) missed.latest = oldest;
+        else missed.whole = true;
+      } else if (thread) {
+        const answer = await this.call("conversations.replies", { channel, ts: thread.ts, oldest: missed.after, limit: "200", ...(thread.next && { cursor: thread.next }) }, { signal })
+          .catch((error: unknown) => {
+            // Deleted since the chat was read.
+            if (textOf(error)?.params?.error === "thread_not_found") return {};
+            throw error;
+          }) as Record<string, unknown>;
+        const next = cursorOf(answer);
+        if (next ? next === thread.next : answer.has_more) throw unclear();
+        keep(list<Message>(answer.messages).filter(({ ts }) => isTime(ts)));
+        if (next) thread.next = next;
+        else missed.threads.shift();
+      } else {
+        return true;
+      }
     }
-    for (const ts of threads.slice(0, MAX_THREADS)) {
-      const { messages } = await this.call("conversations.replies", { channel, ts, oldest: after, limit: "200" }, { signal });
-      found.push(...list<Message>(messages).filter((row) => isTime(row.ts) && row.ts > after));
-    }
-    for (const { ts } of found) newest = later(newest, ts!);
-    return { newest, messages: found.flatMap((row) => this.written(row) ?? []) };
+    return missed.whole && !missed.threads.length;
   }
 
   /** What a person has typed. Leaves out bots, edits, joins and files. */
@@ -284,7 +345,9 @@ export class Slack implements ChannelConnector {
     return true;
   }
 
-  private take({ team_id, is_ext_shared_channel, event }: Payload) {
+  /** `app` is the one that the connection is for. Without it, or for another one, the chat itself says later what was written. */
+  private take({ team_id, api_app_id, is_ext_shared_channel, event }: Payload, app: string | undefined) {
+    if (!app || api_app_id !== app) return;
     if (!this.chat || !event || typeof event !== "object" || is_ext_shared_channel) return;
     if (`${team_id}/${event.channel}` !== this.chat || event.channel_type !== "im") return;
     const message = this.written(event);
@@ -322,7 +385,7 @@ export class Slack implements ChannelConnector {
     const address = await this.address();
     if (this.closed.signal.aborted) return;
     const socket = new WebSocket(address);
-    this.sockets.add(socket);
+    this.sockets.set(socket, undefined);
     await new Promise<void>((resolve, reject) => {
       const lost = () => {
         clearTimeout(timer);
@@ -351,10 +414,14 @@ export class Slack implements ChannelConnector {
 
   private hear(socket: WebSocket, data: unknown, hello: () => void) {
     if (typeof data !== "string" || data.length > MAX_FRAME) return;
-    let message: { type?: string; reason?: string; envelope_id?: string; payload?: Payload } | null;
+    let message: { type?: string; reason?: string; envelope_id?: string; payload?: Payload; connection_info?: { app_id?: unknown } } | null;
     try { message = JSON.parse(data) as typeof message; } catch { return; }
     if (!message || typeof message !== "object") return;
-    if (message.type === "hello") return hello();
+    if (message.type === "hello") {
+      const app = message.connection_info?.app_id;
+      if (this.sockets.has(socket) && !this.sockets.get(socket)) this.sockets.set(socket, typeof app === "string" && app ? app : undefined);
+      return hello();
+    }
     if (message.type === "disconnect") {
       if (message.reason === "link_disabled") {
         this.stop("Socket Mode is switched off in the settings of the Slack app. Switch it on there, then switch the chat off and on here.");
@@ -369,11 +436,11 @@ export class Slack implements ChannelConnector {
     if (typeof message.envelope_id !== "string") return;
     // At once, because Slack waits only for seconds. What it brings is read again from the chat if Solum stops before the answer.
     if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ envelope_id: message.envelope_id }));
-    if (message.type === "events_api" && message.payload && typeof message.payload === "object") this.take(message.payload);
+    if (message.type === "events_api" && message.payload && typeof message.payload === "object") this.take(message.payload, this.sockets.get(socket));
   }
 
   private hangUp() {
-    for (const socket of this.sockets) socket.close();
+    for (const socket of this.sockets.keys()) socket.close();
     this.socket = undefined;
   }
 
@@ -385,12 +452,27 @@ export class Slack implements ChannelConnector {
   parts = (text: string) => slackParts(text);
 
   async send(chatId: string, text: string, signal?: AbortSignal, thread?: string): Promise<void> {
+    const channel = await this.inTeam(chatId, signal);
     // As plain text, and without previews, for which Slack would open every address in the answer.
     await this.call("chat.postMessage", {
-      channel: channelOf(chatId), text: slackText(text), mrkdwn: "false", parse: "none", link_names: "false", unfurl_links: "false", unfurl_media: "false",
+      channel, text: slackText(text), mrkdwn: "false", parse: "none", link_names: "false", unfurl_links: "false", unfurl_media: "false",
       ...(thread && { thread_ts: thread }),
     }, { timeoutMs: SEND_TIMEOUT_MS, signal });
   }
+}
+
+/** What is read of a chat after a connection was missing. It can take several checks, and only the end of it moves the saved place. */
+interface Missed {
+  /** The connection could not have brought it. */
+  expected: boolean;
+  after: string;
+  /** The newest that Slack had when this began. Whatever is later is for the next time, also when it shows in a thread already. */
+  newest?: string;
+  /** Where the chat goes on, towards older messages. */
+  latest?: string;
+  whole: boolean;
+  threads: { ts: string; next?: string }[];
+  found: Map<string, ChannelMessage>;
 }
 
 /** The ID of a chat names its workspace too. */

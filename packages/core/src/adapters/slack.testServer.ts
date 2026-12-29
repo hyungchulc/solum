@@ -55,6 +55,9 @@ export class FakeSlack {
   answers: Record<string, (params: Record<string, string>) => Answer | undefined | Promise<Answer | undefined>> = {};
   chats: Record<string, unknown>[] = [{ id: DM, is_im: true, user: OWNER }, { id: "D0OTHER", is_im: true, user: "U0OTHER" }];
   hello = true;
+  app = "A0MADEUP";
+  /** Slack may send less than was asked for. */
+  page = 200;
   /** Whether new messages go out over the connection. */
   delivers = true;
   socketUrl = () => `${this.url.replace("http", "ws")}/link/?ticket=made-up`;
@@ -77,11 +80,11 @@ export class FakeSlack {
       socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
       const line = new Line(socket as Socket);
       this.lines.push(line);
-      if (this.hello) line.send({ type: "hello", num_connections: 1, debug_info: { host: "made-up" }, connection_info: { app_id: "A0MADEUP" } });
+      if (this.hello) line.send({ type: "hello", num_connections: 1, debug_info: { host: "made-up" }, connection_info: { app_id: this.app } });
     });
   }
 
-  private answer(method: string, token: string, { channel, latest, oldest, limit, ts, text, thread_ts }: Record<string, string>): Answer {
+  private answer(method: string, token: string, { channel, latest, oldest, limit, ts, text, thread_ts, cursor }: Record<string, string>): Answer {
     if (token !== (method === "apps.connections.open" ? APP_TOKEN : BOT_TOKEN)) return { body: { ok: false, error: "invalid_auth" } };
     const inChat = this.rows.filter((row) => row.channel === channel).sort((a, b) => a.ts < b.ts ? 1 : -1);
     const strip = ({ channel: _, ...row }: Row) => ({ ...row, ...(() => {
@@ -102,7 +105,9 @@ export class FakeSlack {
       }
       case "conversations.replies": {
         const rows = inChat.filter((row) => row.ts === ts || (row.thread_ts === ts && (!oldest || row.ts > oldest))).reverse();
-        return { body: { ok: true, messages: rows.map(strip), has_more: false } };
+        const at = Number(cursor ?? 0), end = at + Math.min(this.page, Number(limit));
+        const more = rows.length > end;
+        return { body: { ok: true, messages: rows.slice(at, end).map(strip), has_more: more, ...(more && { response_metadata: { next_cursor: String(end) } }) } };
       }
       case "chat.postMessage": {
         const row = this.row(text!, { user: BOT, bot_id: "B0BOT", channel, ...(thread_ts && { thread_ts }) });
