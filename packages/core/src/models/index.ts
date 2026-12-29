@@ -21,4 +21,5 @@ export * from "./recordAnswers.js";
 export * from "./modelUpdates.js";
 export * from "./modelUpdateCatalog.js";
 export * from "./cliPermissions.js";
+export * from "./cliCapabilityProbe.js";
 
