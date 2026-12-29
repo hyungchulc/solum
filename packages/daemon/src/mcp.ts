@@ -655,6 +655,13 @@ export async function handleMcpRequest(
     }
     if (declared === undefined && capabilities !== undefined) throw new RpcError(INVALID_PARAMS, `${VERSION_KEY} is required when ${CAPABILITIES_KEY} is sent.`);
     if (method === "server/discover" && declared === undefined) throw new RpcError(INVALID_PARAMS, `${VERSION_KEY} is required for server/discover.`);
+    // A modern revision named by the HTTP header puts the request in the modern era too: the body must declare the same one.
+    if (transport === "http" && headers !== undefined) {
+      const headerVersion = headerOf(headers, "mcp-protocol-version");
+      if (typeof headerVersion === "string" && MODERN_VERSIONS.includes(headerVersion) && declared !== headerVersion) {
+        throw new RpcError(HEADER_MISMATCH, "Header mismatch: MCP-Protocol-Version does not match the request body.");
+      }
+    }
     // 2026-07-28 Streamable HTTP carries the same values in headers; a request whose headers disagree is refused.
     if (modern && transport === "http" && headers !== undefined) validateModernHeaders(method, params as Input, declared as string, headers);
     // Removed in 2026-07-28: the handshake and ping. A modern request is handled without either.

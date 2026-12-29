@@ -1597,6 +1597,13 @@ describe("MCP", () => {
     // Legacy requests without modern _meta are not asked for these headers.
     expect((await rpc("tools/list")).result).not.toHaveProperty("resultType");
     expect((await call("POST", "/mcp", { jsonrpc: "2.0", id: 34, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } } }, { "MCP-Protocol-Version": "2025-06-18" })).status).toBe(200);
+    // The modern era is recognised from either side: a modern header with no body version or a legacy body version is refused, not served as legacy.
+    const headerOnly = await call("POST", "/mcp", body("tools/list", {}, 35), { "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/list" });
+    expect([headerOnly.status, headerOnly.data.id, headerOnly.data.error.code]).toEqual([400, 35, -32020]);
+    const headerModernBodyLegacy = await call("POST", "/mcp", body("tools/list", { _meta: { [VERSION]: "2025-06-18" } }, 36), { "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/list" });
+    expect([headerModernBodyLegacy.status, headerModernBodyLegacy.data.id, headerModernBodyLegacy.data.error.code]).toEqual([400, 36, -32020]);
+    const bodyModernHeaderLegacy = await call("POST", "/mcp", body("tools/list", { _meta: meta }, 37), { "MCP-Protocol-Version": "2025-06-18", "Mcp-Method": "tools/list" });
+    expect([bodyModernHeaderLegacy.status, bodyModernHeaderLegacy.data.id, bodyModernHeaderLegacy.data.error.code]).toEqual([400, 37, -32020]);
   });
 
   it("lists memory pages as read-only MCP resources and reads one", async () => {
