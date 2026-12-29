@@ -59,9 +59,10 @@ it('joins with the passphrase from the other device, and says when it is wrong o
   await show({ ...off, dir: '/cloud', stopped: 'restored' })
   expect(screen.getByText(/A backup was restored in this workspace/)).toBeTruthy()
   answers['POST sync/look'] = () => [200, { there: 'wait' }]
+  // The folder field is filled from the loaded status one effect later; a click while it is still empty does nothing.
+  await waitFor(() => expect(button('Go on').disabled).toBe(false))
   fireEvent.click(button('Go on'))
-  // Under the parallel desktop suite this can land past the 1 s default wait (seen flaking in CI).
-  expect(await screen.findByText(/its key file has not arrived yet/, undefined, { timeout: 5000 })).toBeTruthy()
+  expect(await screen.findByText(/its key file has not arrived yet/)).toBeTruthy()
   fireEvent.click(button('Back'))
   answers['POST sync/look'] = () => [200, { there: 'join' }]
   fireEvent.click(button('Go on'))
