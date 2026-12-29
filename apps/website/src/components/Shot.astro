@@ -16,8 +16,10 @@ const { name, locale, alt, caption, eager = false, class: cls } = Astro.props;
 // screenshots/current in the repo. English pages show the light appearance,
 // Korean pages the dark one, and the theme toggle swaps them to match.
 const shots = import.meta.glob<{ default: ImageMetadata }>("../assets/shots/*.png", { eager: true });
-const light = shots[`../assets/shots/${name}-en-light.png`].default;
-const dark = shots[`../assets/shots/${name}-ko-dark.png`].default;
+// Korean pages always show the Korean app screenshot (only a dark one exists),
+// so a Korean page never shows the English UI with "Memory Forest" labels.
+const light = shots[`../assets/shots/${name}-${locale === "ko" ? "ko-dark" : "en-light"}.png`].default;
+const dark = shots[`../assets/shots/${name}-${locale === "ko" ? "ko-dark" : "en-light"}.png`].default;
 const first = locale === "ko" ? "dark" : "light";
 const sizes = "(max-width: 1240px) 100vw, 1200px";
 ---

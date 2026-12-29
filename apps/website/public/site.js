@@ -183,4 +183,28 @@
       if (ev.target && ev.target.removeAttribute) ev.target.removeAttribute("aria-invalid");
     });
   });
+
+  // The static 404 page is English. Under /ko/, switch it to Korean.
+  var nf = document.getElementById("nf-ko-data");
+  if (nf && /^\/ko(\/|$)/.test(location.pathname)) {
+    var d = nf.dataset;
+    root.lang = "ko";
+    root.setAttribute("data-nf-ko", "");
+    document.title = d.title;
+    var each = function (sel, fn) { document.querySelectorAll(sel).forEach(fn); };
+    each("[data-nf-nav]", function (a) { var v = d[a.getAttribute("data-nf-nav")]; if (v) a.textContent = v; });
+    each("[data-nf-brand]", function (a) { a.setAttribute("href", "/ko/"); if (a.hasAttribute("aria-label")) a.setAttribute("aria-label", d.home); });
+    each("[data-nf-theme]", function (b) { b.setAttribute("aria-label", d.theme); });
+    each("[data-nf-skip]", function (a) { a.textContent = d.skip; });
+    each("[data-nf-mainnav]", function (n) { n.setAttribute("aria-label", d.main); });
+    each("[data-nf-foot]", function (a) {
+      var k = a.getAttribute("data-nf-foot");
+      var v = { tagline: d.tagline, privacy: d.fprivacy, license: d.license, github: d.github }[k];
+      if (v) a.textContent = v;
+    });
+    each("[data-nf-lang]", function (a) {
+      a.textContent = d.switchLabel; a.setAttribute("href", "/"); a.setAttribute("hreflang", "en"); a.setAttribute("lang", "en");
+      a.setAttribute("aria-label", d.switchLabel + ", " + d.switchName); a.setAttribute("data-set-lang", "en");
+    });
+  }
 })();

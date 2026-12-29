@@ -1,7 +1,7 @@
 ---
 import Base from "../layouts/Base.astro";
 import Shot from "./Shot.astro";
-import Forest from "./Forest.astro";
+import Compare from "./Compare.astro";
 import WaitlistForm from "./WaitlistForm.astro";
 import { dict, localePath, type Locale } from "../i18n";
 import { SITE_URL } from "../site.config.mjs";
@@ -15,12 +15,22 @@ const home = new URL(localePath(locale), SITE_URL).href;
 const jsonLd = [
   {
     "@context": "https://schema.org",
+    "@type": "Organization",
+    "@id": `${SITE_URL}/#organization`,
+    name: "Solum",
+    url: `${SITE_URL}/`,
+    logo: `${SITE_URL}/favicon.svg`,
+    sameAs: ["https://github.com/hyungchulc"],
+  },
+  {
+    "@context": "https://schema.org",
     "@type": "SoftwareApplication",
     name: "Solum",
     description: t.meta.description,
     url: home,
     applicationCategory: "ProductivityApplication",
-    operatingSystem: ["macOS", "Windows", "Linux", "iOS", "Android"],
+    operatingSystem: "macOS",
+    publisher: { "@id": `${SITE_URL}/#organization` },
     inLanguage: ["en", "ko"],
     image: new URL(`/og-${locale}.png`, SITE_URL).href,
     offers: {
@@ -36,20 +46,22 @@ const jsonLd = [
 ];
 ---
 <Base locale={locale} path="/" jsonLd={jsonLd}>
-  <!-- HERO: one feeling, living Memory Forest visual, and cross-platform waitlist -->
+  <!-- HERO: provocative hook, before/after comparison, cross-platform waitlist -->
   <section class="hero wrap" id="waitlist">
     <div class="hero-top">
       <div class="hero-copy">
         <p class="kicker"><i aria-hidden="true"></i>{t.hero.kicker}</p>
         <h1>
-          <span>{t.hero.titleA}</span>
-          <span class="b">{t.hero.titleB}</span>
+          <span class="a">{t.hero.titleA}</span>
+          <span><span class="b1">{t.hero.titleB1}</span>{" "}<span class="b2">{t.hero.titleB2}</span></span>
+          <span class="c">{t.hero.titleC}</span>
         </h1>
         <p class="lead">{t.hero.lead}</p>
       </div>
-      <div class="hero-visual">
-        <Forest t={t} />
-      </div>
+    </div>
+
+    <div class="hero-visual">
+      <Compare t={t} />
     </div>
 
     <div class="hero-waitlist-band">
@@ -95,7 +107,7 @@ const jsonLd = [
     </ol>
   </section>
 
-  <!-- 02 · MEMORY FOREST & REAL APP -->
+  <!-- 02 · SHARED MEMORY & REAL APP -->
   <section class="wrap section-band reveal" id="forest">
     <div class="section-head">
       <p class="label">{t.forest.label}</p>

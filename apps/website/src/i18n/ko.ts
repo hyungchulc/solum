@@ -7,20 +7,22 @@ export const ko: Dict = {
   otherLangLabel: "English",
   otherLangName: "영어로 보기",
   meta: {
-    title: "Solum — 매번 처음부터 설명하지 않아도 돼요",
+    title: "Solum: 로컬 우선 AI 메모리, Claude Code와 Codex가 같이 쓰는 기억",
     description:
-      "오늘 본 것도, 하던 일도 Solum이 조용히 기억해요. 어떤 AI를 열어도 하던 얘기부터 바로 이어가요. 기억은 내 기기에 남고 개인은 무료예요. macOS 베타부터 시작해 Windows, Linux, iOS, Android로 넓혀가요.",
-    privacyTitle: "개인정보와 동작 방식",
+      "AI마다 처음부터 다시 설명하지 마세요. Solum은 로컬 우선 AI 메모리예요. 컴퓨터에서 보고 한 일을 내 기기에 기억하고, Claude Code와 Codex를 비롯한 AI 도구가 그 기억을 같이 써요. 개인은 무료, macOS 베타부터 시작해요.",
+    privacyTitle: "개인정보, 로컬 우선 AI 메모리와 밖으로 나가는 것",
     privacyDescription:
       "Solum이 내 기기에 무엇을 남기고, AI에게 무엇이 가는지, 어떻게 동작하는지, 이 사이트가 무엇을 저장하는지 알려드려요.",
     licenseTitle: "라이선스",
     licenseDescription:
       "Solum은 개인의 비상업적 사용에 무료예요. 회사나 단체에서 쓰려면 별도 라이선스가 필요해요.",
     notFoundTitle: "페이지를 찾을 수 없어요",
+    ogAlt: "Solum. 이제 그만. 메모리 걱정? 컨텍스트 걱정? 그만.",
   },
   nav: {
     day: "하루",
-    forest: "Memory Forest",
+    forest: "기억",
+    main: "주요 메뉴",
     privacy: "개인정보",
     companies: "기업 문의",
     waitlist: "먼저 써보기",
@@ -29,19 +31,27 @@ export const ko: Dict = {
     home: "Solum 홈",
   },
   hero: {
-    kicker: "나 대신 기억해 주는 컴퓨터",
-    titleA: "매번 처음부터",
-    titleB: "설명하지 않아도 돼요",
+    kicker: "AI가 너를 또 잊었다",
+    titleA: "이제 그만.",
+    titleB: "메모리 걱정? 컨텍스트 걱정?",
+    titleB1: "메모리 걱정?",
+    titleB2: "컨텍스트 걱정?",
+    titleC: "그만.",
     lead:
-      "오늘 본 것도, 하던 일도 Solum이 조용히 기억해요. 어떤 AI를 열어도 하던 얘기부터 바로 이어가면 돼요.",
+      "네가 보고 한 일은 Solum이 네 기기에 기억해. Claude Code도 Codex도 그 기억을 같이 쓰니까, AI마다 처음부터 설명할 필요 없어.",
     note: "macOS 베타부터 열려요. 쓰는 기기를 골라두면 준비될 때 바로 알려드릴게요.",
-    forestCaption: "Memory Forest · 오늘 보고 한 일이 조용히 모여요",
-    dayChips: [
-      "아까 닫은 그 탭",
-      "어제 하다 만 일",
-      "회의 때 본 숫자",
-      "지난주에 읽은 글",
-    ],
+    compare: {
+      aria: "Solum이 없으면 AI마다 처음부터 묻고, Solum이 있으면 모든 AI가 기억 하나를 같이 써요.",
+      beforeTag: "Solum 없을 때",
+      before: [
+        { who: "Claude Code, 새 채팅", say: "“죄송하지만 이전 맥락이 없어요.”" },
+        { who: "Codex, 새 채팅", say: "“어디까지 했는지 다시 알려주시겠어요?”" },
+        { who: "어떤 AI든, 다음 날 아침", say: "“무엇을 도와드릴까요?”" },
+      ],
+      afterTag: "Solum이 있으면",
+      afterBig: "기억은 하나. 어떤 AI든 여기서 시작해.",
+      afterNote: "기억은 네 기기에. 뭐가 나가는지는 네가 봐.",
+    },
   },
   form: {
     emailLabel: "이메일",
@@ -60,8 +70,8 @@ export const ko: Dict = {
     honeypot: "이 칸은 비워 두세요",
   },
   moments: {
-    label: "Solum과 보내는 하루",
-    title: "애써 기억하지 않아도 하루가 이어져요",
+    label: "하루",
+    title: "이미 한 일을 왜 또 되짚어?",
     items: [
       {
         time: "아침",
@@ -84,16 +94,16 @@ export const ko: Dict = {
     ],
   },
   forest: {
-    label: "Memory Forest",
-    title: "하루가 쌓여 숲이 돼요",
+    label: "같이 쓰는 AI 메모리",
+    title: "어제 한 일, 어제로 끝내지 마",
     body:
-      "오늘 보고, 쓰고, 고민한 일이 Memory Forest에 차분히 내려앉아요. 따로 정리해 두지 않아도, 다시 필요할 때 그 자리에 그대로 있어요.",
-    shotAlt: "Solum의 Memory Forest 한국어 다크 화면",
-    shotCaption: "Solum 안의 Memory Forest 화면이에요. 샘플 작업 공간.",
+      "오늘 보고, 쓰고, 고민한 일은 네 기기 안 기억 하나에 남아. 다음 채팅도, 다음에 켜는 AI도 거기서 시작해.",
+    shotAlt: "Solum 기억 화면, 한국어 다크 모드",
+    shotCaption: "Solum 안의 기억 화면이에요. 샘플 작업 공간.",
   },
   trust: {
     label: "안심하고 쓰세요",
-    title: "내 하루는 내 것이니까요",
+    title: "내 기억인데 왜 남의 서버에 둬?",
     body:
       "기억은 내 기기에 남고, AI에게 무엇이 가는지 언제든 직접 볼 수 있어요. 개인은 구독료 없이 무료로 써요.",
     points: [
@@ -117,7 +127,7 @@ export const ko: Dict = {
   },
   platforms: {
     label: "함께하는 기기",
-    title: "어느 기기를 켜도 나를 알아보게",
+    title: "macOS 베타부터. 여기서 안 끝나",
     body:
       "macOS 베타로 먼저 만나고, Windows, Linux, iOS, Android로 넓혀가요. 내 기기끼리만 비공개로 이어지도록 준비하고 있어요.",
     items: [
@@ -163,7 +173,7 @@ export const ko: Dict = {
     },
   },
   closing: {
-    title: "기억하는 일은 이제 맡겨두세요",
+    title: "AI 기억력까지 네가 챙기지 마",
     note: "이메일과 쓰는 기기만 남겨두면, 차례가 됐을 때 바로 알려드릴게요.",
   },
   footer: {
@@ -180,8 +190,8 @@ export const ko: Dict = {
       {
         h: "내 기기에 남는 것",
         p: [
-          "Solum은 노트, 할 일, 회의, 대화, Memory Forest를 모두 내 컴퓨터 안의 작업 폴더에 보관해요. 백그라운드 서비스(solumd)도 내 컴퓨터 안에서만 동작해요.",
-          "Memory Forest는 하루의 기록부터 오래 유지되는 맥락까지 일반 Markdown 파일로 차곡차곡 저장해요. 원하면 어떤 편집기로도 직접 열어보고 고칠 수 있고, Obsidian·Notion 노트나 ChatGPT·Claude 대화 내보내기도 가져올 수 있어요.",
+          "Solum은 노트, 할 일, 회의, 대화, 기억을 모두 내 컴퓨터 안의 작업 폴더에 보관해요. 백그라운드 서비스(solumd)도 내 컴퓨터 안에서만 동작해요.",
+          "기억은 하루의 기록부터 오래 유지되는 맥락까지 일반 Markdown 파일로 차곡차곡 저장해요. 원하면 어떤 편집기로도 직접 열어보고 고칠 수 있고, Obsidian·Notion 노트나 ChatGPT·Claude 대화 내보내기도 가져올 수 있어요.",
           "기억을 검색하는 과정은 내 기기 안에서만 돌고 밖으로 나가지 않아요.",
         ],
       },

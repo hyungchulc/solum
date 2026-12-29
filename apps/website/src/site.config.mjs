@@ -1,9 +1,8 @@
-// The one place that names the site's public address.
-// The domain is not decided yet, so this is a placeholder. When the domain is
-// bought, replace it here (no trailing slash) and rebuild. Canonical URLs,
+// The one place that names the site's public address: https://solum.sh.
+// Change it here (no trailing slash) and rebuild if the domain ever changes. Canonical URLs,
 // hreflang links, Open Graph URLs, the sitemap, robots.txt and llms.txt all
 // read this value. SITE_URL in the environment overrides it for preview builds.
-export const SITE_URL = (process.env.SITE_URL || "https://example.com").replace(/\/+$/, "");
+export const SITE_URL = (process.env.SITE_URL || "https://solum.sh").replace(/\/+$/, "");
 
 export const SITE_NAME = "Solum";
 

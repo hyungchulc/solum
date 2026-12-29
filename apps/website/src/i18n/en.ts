@@ -5,20 +5,22 @@ export const en = {
   otherLangLabel: "한국어",
   otherLangName: "Switch to Korean",
   meta: {
-    title: "Solum — Never explain yourself from scratch again",
+    title: "Solum: Local-first AI memory shared across Claude Code, Codex and your AI tools",
     description:
-      "Solum quietly remembers what you see and do on your computer, so every AI you use already knows your context. Stays on your device. Free for individuals. macOS beta first, with Windows, Linux, iOS, and Android to follow.",
-    privacyTitle: "Privacy and how it works",
+      "Stop explaining yourself to every AI. Solum is local-first AI memory: it remembers what you see and do on your computer, and Claude Code, Codex and your other AI tools share it. Free for individuals. macOS beta first.",
+    privacyTitle: "Privacy: local-first AI memory and what leaves your device",
     privacyDescription:
       "What Solum keeps on your device, what goes to AI services, how it works under the hood, and what this website stores when you join the waitlist.",
-    licenseTitle: "License",
+    licenseTitle: "License: free for individuals",
     licenseDescription:
       "Solum is free for individuals for personal, non-commercial use. Companies and organizations need a separate license.",
     notFoundTitle: "Page not found",
+    ogAlt: "Solum. Enough. Stop worrying about memory. Stop worrying about context.",
   },
   nav: {
     day: "A day",
-    forest: "Memory Forest",
+    forest: "Memory",
+    main: "Main",
     privacy: "Privacy",
     companies: "Companies",
     waitlist: "Join the waitlist",
@@ -27,19 +29,27 @@ export const en = {
     home: "Solum home",
   },
   hero: {
-    kicker: "A computer that remembers for you",
-    titleA: "Never explain yourself",
-    titleB: "from scratch again.",
+    kicker: "Your AI forgot you. Again.",
+    titleA: "Enough.",
+    titleB: "Stop worrying about memory.",
+    titleB1: "Stop worrying about memory.",
+    titleB2: "",
+    titleC: "Stop worrying about context.",
     lead:
-      "Solum quietly remembers what you saw and what you were working on. Open any AI you like and pick up mid-thought.",
+      "Solum keeps what you see and do in one shared memory on your own device. Claude Code, Codex and your other AI tools read from it, so the explaining stops here.",
+    compare: {
+      aria: "Without Solum, every AI starts blank. With Solum, every AI shares one memory.",
+      beforeTag: "Without Solum",
+      before: [
+        { who: "Claude Code, new chat", say: "“Sorry, I don’t have any context on that.”" },
+        { who: "Codex, new chat", say: "“Could you remind me what we were working on?”" },
+        { who: "Any AI, next morning", say: "“How can I help you today?”" },
+      ],
+      afterTag: "With Solum",
+      afterBig: "One memory. Every AI starts from it.",
+      afterNote: "Kept on your device. You see whatever goes out.",
+    },
     note: "The macOS beta opens first. Pick your devices and we’ll write when yours is ready.",
-    forestCaption: "Memory Forest · everything you see and do settles here",
-    dayChips: [
-      "That tab you closed",
-      "Yesterday’s half-finished draft",
-      "That number from the meeting",
-      "Last week’s good read",
-    ],
   },
   form: {
     emailLabel: "Email",
@@ -58,8 +68,8 @@ export const en = {
     honeypot: "Leave this field empty",
   },
   moments: {
-    label: "A day with Solum",
-    title: "Your day, without the retracing.",
+    label: "Your day",
+    title: "You did the work. Stop digging for it.",
     items: [
       {
         time: "Morning",
@@ -82,16 +92,16 @@ export const en = {
     ],
   },
   forest: {
-    label: "Memory Forest",
-    title: "Your days grow into a forest.",
+    label: "Shared AI memory",
+    title: "Yesterday still counts.",
     body:
-      "What you read, wrote, and puzzled over settles quietly into Memory Forest. Forget about it until you need it, and it’ll still be there.",
-    shotAlt: "Solum Memory Forest view in English, light appearance",
-    shotCaption: "Memory Forest inside Solum. Sample workspace.",
+      "What you read, wrote and worked through stays in one memory on your device. Your next chat, and your next AI, starts from there.",
+    shotAlt: "Solum memory view in English, light appearance",
+    shotCaption: "Your memory inside Solum. Sample workspace.",
   },
   trust: {
-    label: "Peace of mind",
-    title: "Your life stays yours.",
+    label: "Local first",
+    title: "Your memory is not their cloud.",
     body:
       "Your memory stays on your device, and you can always see what goes to AI. Free for individuals, with no subscription.",
     points: [
@@ -114,8 +124,8 @@ export const en = {
     moreLink: "How it works & privacy details",
   },
   platforms: {
-    label: "Every screen you use",
-    title: "Known on every device you own.",
+    label: "Platforms",
+    title: "Mac first. It doesn’t stop there.",
     body:
       "Starting with a macOS beta, with Windows, Linux, iOS, and Android to follow. Private sync across your own devices is on the way, so your memories come with you.",
     items: [
@@ -161,7 +171,7 @@ export const en = {
     },
   },
   closing: {
-    title: "Let Solum do the remembering.",
+    title: "Stop being your AI’s memory.",
     note: "Leave your email and the devices you use. We’ll write when it’s your turn.",
   },
   footer: {

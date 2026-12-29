@@ -2,7 +2,7 @@
 
 The marketing site for Solum, with a waitlist and a company contact form. It is a static [Astro](https://astro.build) site in English and Korean, hosted on Cloudflare Pages. The two forms are Cloudflare Pages Functions that store submissions in Cloudflare D1 and check a Cloudflare Turnstile token. There are no third-party analytics or trackers.
 
-Part of [#174](https://github.com/hyungchulc/solum/issues/174). Nothing here is deployed yet, and the domain is not chosen.
+Part of [#174](https://github.com/hyungchulc/solum/issues/174). Nothing here is deployed yet. The planned domain is solum.sh.
 
 ## What is here
 
@@ -23,7 +23,7 @@ Still to come from #174: download page (waits for the distribution channel in #1
 
 ## Domain
 
-The domain is not decided. Every absolute URL (canonical, hreflang, Open Graph, sitemap, robots.txt, llms.txt) comes from one constant, `SITE_URL`, in [`src/site.config.mjs`](src/site.config.mjs). It is `https://example.com` for now. When the domain is bought, change it there and rebuild. A `SITE_URL` environment variable overrides it for preview builds.
+The domain is set to https://solum.sh. Every absolute URL (canonical, hreflang, Open Graph, sitemap, robots.txt, llms.txt) comes from one constant, `SITE_URL`, in [`src/site.config.mjs`](src/site.config.mjs). It is `https://solum.sh`. If the domain changes, update it there and rebuild. A `SITE_URL` environment variable overrides it for preview builds.
 
 ## Local development
 
