@@ -294,6 +294,7 @@ pnpm test
 - [Memory Plugins](docs/memory-plugins.md)
 - [Messaging Channels](docs/channels.md)
 - [Backup and Restore](docs/backups.md)
+- [Crash Recovery and Safe Mode](docs/recovery.md)
 - [Import and Export Notes](docs/notes-import-export.md)
 - [Native Packaging](docs/daemon-packaging.md)
 - [Security Boundaries](docs/security.md)

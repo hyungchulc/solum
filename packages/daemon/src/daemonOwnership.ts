@@ -2,6 +2,7 @@ import { constants, closeSync, fstatSync, lstatSync, openSync } from "node:fs";
 import { mkdir, realpath } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import path from "node:path";
+import { beginRun, endRun } from "@solum/core";
 
 /**
  * The daemon (not each CLI reader) owns one workspace at a time. The persistent
@@ -35,10 +36,19 @@ export async function acquireDaemonWorkspace(workspace: string): Promise<() => v
     if (/busy|locked/i.test(String(cause))) throw new Error("Another daemon owns this workspace.", { cause });
     throw cause;
   }
+  // A marker of this run in the workspace, so the next start can tell a clean stop from a kill or a crash (#190). A clean
+  // exit (code 0) removes it as well, also when nobody calls the release: see `beginRun`.
+  try {
+    beginRun(root);
+  } catch (error) {
+    db.close();
+    throw error;
+  }
   let closed = false;
   return () => {
     if (closed) return;
     closed = true;
+    endRun(root, process.pid);
     db.close();
   };
 }

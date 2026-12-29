@@ -82,3 +82,4 @@ export * from "./extensions/extensions.js";
 export { CLI_IDS, type CliId, type CliPlace } from "./extensions/clis.js";
 export { ServerSources, SourceError, OFFICIAL_PLACES, type ServerDraft, type ServerSource, type SourcePlaces } from "./extensions/sources.js";
 export type { SecretRef, ServerSpec } from "./extensions/server.js";
+export * from "./recovery/recovery.js";
