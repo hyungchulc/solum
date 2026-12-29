@@ -32,7 +32,7 @@ These screenshots are from the current build on `main` (7e4890d, 2026-12-29), ta
 - **Models through their CLIs.** Claude (`claude`), Codex (`codex`) and local Ollama models answer chat. **Auto** picks a model per task and records why. Reasoning effort is a setting, and Solum checks a CLI's sign-in before the first message. Grok, Gemini (`agy`) and Cursor CLIs are detected but not run yet.
 - **Live dashboards.** Ask in chat for a dashboard, and Solum builds widgets from live One DB queries.
 - **Rules.** Standing instructions for every model, for one model, or for a kind of message, with version history and a preview of what a model gets. Each answer can show which rules it used.
-- **Usage.** Tokens, reported cost and daily totals per model, budget and monthly per-model limits, and the log of routing decisions. The usage charts also open as a table.
+- **Usage.** Tokens, reported cost and daily totals per model, budget and monthly per-model limits, and the log of routing decisions. Claude's 5-hour and weekly limits show how much is used, when they reset and how old the value is, with a hint when one resets soon with room left. Codex reports only when a limit that was hit resets. A notice warns once for each window (80% unless you change it, or off), and an answer that came from another model because of a limit says which limit, when it resets and who answered. Solum never buys or turns on paid extra use. The usage charts also open as a table.
 - **What leaves your computer.** A list, under Usage, of every request to a model, every call of your tools and every task that an agent took: when, where to, what was in it by name, and how much. It can be filtered, exported and deleted. The exact words are kept only if you switch that on.
 
 ### One DB
