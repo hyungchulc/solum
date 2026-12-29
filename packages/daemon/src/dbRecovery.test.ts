@@ -686,7 +686,7 @@ describe("startup database integrity and recovery (#240)", () => {
     expect(ctx.db.getRecord("kept")).not.toBeNull();
   });
 
-  it("resolves the waiting journal after a stop between a completed restore and recording its choice", async () => {
+  it("keeps the recovery confirmation in the atomic ready restore state and resolves after a stop between exchange and journal update", async () => {
     const initial = new OneDb({ workspaceDir });
     add(initial, "kept");
     const { name } = await makeBackup(initial, backups, new Date("2030-01-01T00:00:00Z"));
@@ -695,10 +695,11 @@ describe("startup database integrity and recovery (#240)", () => {
     await writeFile(path.join(workspaceDir, ".recovery-journal.json"), "{ not json");
     const waiting = await start();
     expect(waiting.recoveryOnly).toBe(true);
+    let shown: { name: string; digest: string } | undefined;
     const { request, close } = await serve(waiting);
     try {
       const listed = await (await request("GET", "/api/backups")).json() as { workspace: string; folder: string; backups: { name: string; digest: string }[] };
-      const shown = listed.backups.find((backup) => backup.name === name)!;
+      shown = listed.backups.find((backup) => backup.name === name)!;
       const prepared = await request("POST", "/api/backups/restore", { name, workspace: listed.workspace, folder: listed.folder, digest: shown.digest, confirm: true });
       expect(prepared.status).toBe(200);
     } finally {
@@ -707,39 +708,65 @@ describe("startup database integrity and recovery (#240)", () => {
     waiting.db.close();
     opened = opened.filter((ctx) => ctx !== waiting);
 
+    // The owner's confirmation is part of the same atomic ready-state write: there is no window after prepareRestore in
+    // which the restore is ready but its confirmation is missing.
+    type State = { step: string; recoveryConfirmation?: { id: string; backup: string; digest: string; journal: string } };
+    const ready = JSON.parse(await readFile(path.join(workspaceDir, "restore", "state.json"), "utf8")) as State;
+    expect(ready.step).toBe("ready");
+    expect(ready.recoveryConfirmation).toMatchObject({ backup: name, digest: shown!.digest });
+    expect(ready.recoveryConfirmation!.journal).toMatch(/^sha256:/);
+
     // The exchange finishes (as applyRestore does at the start) and the process stops before the journal is marked resolved.
     const applied = await applyRestore(workspaceDir);
     expect(applied?.done).toBe(true);
-    expect(existsSync(path.join(workspaceDir, ".recovery-choice.json"))).toBe(true);
+    const finished = JSON.parse(await readFile(path.join(workspaceDir, "restore", "state.json"), "utf8")) as State;
+    expect(finished.step).toBe("done");
+    expect(finished.recoveryConfirmation).toMatchObject({ id: applied!.id, backup: name, digest: applied!.backup.digest });
     // The journal is still the untrusted marker: the resolution did not happen yet.
     expect(await readFile(path.join(workspaceDir, ".recovery-journal.json"), "utf8")).toBe("{ not json");
 
-    // The next start finds applyRestore already done (null) and still resolves from the durable receipt.
+    // The next start finds applyRestore already done (null) and still resolves from the confirmation in the state.
     const next = await start();
     expect(next.recoveryOnly).toBeUndefined();
     expect(next.databaseRecovery).toBeUndefined();
     expect(next.db.getRecord("kept")).not.toBeNull();
-    expect(existsSync(path.join(workspaceDir, ".recovery-choice.json"))).toBe(false);
+    const journal = JSON.parse(await readFile(path.join(workspaceDir, ".recovery-journal.json"), "utf8")) as { resolved?: string };
+    expect(journal.resolved).toBe("restore");
   });
 
-  it("does not let an unrelated finished restore resolve a waiting recovery", async () => {
+  it("does not let an unrelated or unconfirmed finished restore resolve a waiting recovery", async () => {
     await damagedWorkspace();
     const digest = "a".repeat(64);
-    await mkdir(path.join(workspaceDir, "restore"), { recursive: true });
-    await writeFile(path.join(workspaceDir, "restore", "state.json"), JSON.stringify({
-      backup: { name: "solum-backup-20300101-000000", createdAt: "2030-01-01T00:00:00.000Z", format: 1, workspaceId: "old", scheduled: false, bytes: 1, digest },
-      copy: "old-done-restore", aside: "before-restore-old", step: "done", finishedAt: "2030-01-01T00:00:00.000Z",
-    }));
-    await writeFile(path.join(workspaceDir, ".recovery-choice.json"), JSON.stringify({
-      version: 1, at: "2030-01-02T00:00:00.000Z", kind: "restore", restoreId: "chosen-restore-id", backup: "solum-backup-20300101-000000", digest,
-    }));
-
-    const ctx = await start();
-    expect(ctx.recoveryOnly).toBe(true);
-    expect(ctx.databaseRecovery).toMatchObject({ outcome: "awaiting-choice", reason: "backup-damaged" });
+    const finish = async (extra: Record<string, unknown> = {}) => {
+      await mkdir(path.join(workspaceDir, "restore"), { recursive: true });
+      await writeFile(path.join(workspaceDir, "restore", "state.json"), JSON.stringify({
+        backup: { name: "solum-backup-20300101-000000", createdAt: "2030-01-01T00:00:00.000Z", format: 1, workspaceId: "old", scheduled: false, bytes: 1, digest },
+        copy: "old-done-restore", aside: "before-restore-old", step: "done", finishedAt: "2030-01-01T00:00:00.000Z", ...extra,
+      }));
+    };
+    // (a) A finished restore with no recovery confirmation at all (such as one restored from Settings before).
+    await finish();
+    const first = await start();
+    expect(first.recoveryOnly).toBe(true);
+    expect(first.databaseRecovery).toMatchObject({ outcome: "awaiting-choice", reason: "backup-damaged" });
     expect(existsSync(path.join(workspaceDir, "solum.db"))).toBe(false);
-    // The receipt for another (or no) restore neither resolves nor is trusted.
-    expect(existsSync(path.join(workspaceDir, ".recovery-choice.json"))).toBe(true);
+    first.db.close();
+    opened = opened.filter((ctx) => ctx !== first);
+
+    // (b) A confirmation whose id is not the finished restore's id.
+    await finish({ recoveryConfirmation: { id: "another-restore", backup: "solum-backup-20300101-000000", digest, journal: `sha256:${"0".repeat(64)}`, at: "2030-01-02T00:00:00.000Z" } });
+    const second = await start();
+    expect(second.recoveryOnly).toBe(true);
+    expect(second.databaseRecovery).toMatchObject({ outcome: "awaiting-choice", reason: "backup-damaged" });
+    second.db.close();
+    opened = opened.filter((ctx) => ctx !== second);
+
+    // (c) A self-consistent confirmation for this restore, but for a different journal than the one waiting now.
+    await finish({ recoveryConfirmation: { id: "old-done-restore", backup: "solum-backup-20300101-000000", digest, journal: `sha256:${"0".repeat(64)}`, at: "2030-01-02T00:00:00.000Z" } });
+    const third = await start();
+    expect(third.recoveryOnly).toBe(true);
+    expect(third.databaseRecovery).toMatchObject({ outcome: "awaiting-choice", reason: "backup-damaged" });
+    expect(existsSync(path.join(workspaceDir, "solum.db"))).toBe(false);
   });
 
   it("skips a verified backup with a mismatched database identity and restores this workspace's own older backup", async () => {

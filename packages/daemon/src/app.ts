@@ -23,7 +23,7 @@ import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
 import { diagnose } from "./doctor.js";
 import { applyExtension, chooseClis, requestOf, resolveServer, searchServers, takeServer, wordsFor } from "./extensions.js";
 import { problemReport } from "./problemReport.js";
-import { checkAndRecoverDatabase, noteRecoveryRestoreChoice, readBackupFolder, resolveRecoveryAfterRestore, resolveRecoveryAsEmpty, waitingRecoveryChoice, type DatabaseIntegrityReport, type DatabaseRecovery } from "@solum/core";
+import { checkAndRecoverDatabase, readBackupFolder, recoveryJournalFingerprint, resolveRecoveryAfterRestore, resolveRecoveryAsEmpty, waitingRecoveryChoice, type DatabaseIntegrityReport, type DatabaseRecovery } from "@solum/core";
 import { HttpError, refuse } from "./refuse.js";
 import { answerHere, queueBehind, sendQueued, unreachedChat, writtenFor } from "./offline.js";
 import { InboxServer } from "./inboxServer.js";
@@ -527,11 +527,13 @@ async function restoreBackup({ ctx, body }: RouteCall) {
   if (!ctx.recoveryOnly) authorizeUserAction(ctx, "delete_record", `the workspace, to be replaced by ${name}`);
   const folder = ctx.recoveryOnly ? recoveryBackupFolder(ctx) : backupDir(ctx);
   if (!folder) throw new InputError("Choose a folder for backups first.");
-  const restore = await prepareRestore(ctx.recoveryOnly ? { workspaceDir: ctx.workspaceDir } : ctx.db, folder, name, seen, optString(body, "passphrase"));
-  // A confirmation from the waiting state is the owner's recovery choice: record it durably with the prepared restore so
-  // the resolution survives a stop between the exchange and the journal update.
-  if (ctx.recoveryOnly) noteRecoveryRestoreChoice(ctx.workspaceDir, { id: restore.id, name: restore.backup.name, digest: restore.backup.digest });
-  return { restore };
+  // A confirmation from the waiting state is the owner's recovery choice. It goes into the same atomic restore-state
+  // publication as the ready restore (its id, backup, digest and the waiting journal's fingerprint), so a stop between
+  // preparing and resolving still ends the waiting recovery on the next start.
+  const confirmRecovery = ctx.recoveryOnly ? { journal: recoveryJournalFingerprint(ctx.workspaceDir) } : undefined;
+  return {
+    restore: await prepareRestore(ctx.recoveryOnly ? { workspaceDir: ctx.workspaceDir } : ctx.db, folder, name, seen, optString(body, "passphrase"), confirmRecovery ? { confirmRecovery } : undefined),
+  };
 }
 
 /** The owner's explicit choice to leave an awaiting-choice recovery: keep the damaged copy and start with an empty workspace on the next start. */

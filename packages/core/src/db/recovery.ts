@@ -1,5 +1,5 @@
 import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readdir, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -132,22 +132,6 @@ export function probeDatabase(dbPath: string, options: { busyTimeoutMs?: number 
   }
 }
 
-/** The durable receipt of the owner's restore choice for a waiting recovery (next to the journal). */
-export const RECOVERY_CHOICE_FILE = ".recovery-choice.json";
-const CHOICE_VERSION = 1;
-
-interface RecoveryRestoreChoice {
-  version: 1;
-  at: string;
-  kind: "restore";
-  /** The id of the prepared restore the owner confirmed. */
-  restoreId: string;
-  backup: string;
-  digest: string;
-}
-
-const choicePath = (workspaceDir: string) => join(workspaceDir, RECOVERY_CHOICE_FILE);
-
 /** Writes a small owned file: random exclusive temporary name, flushed, renamed over the name, folder flushed. */
 function writeOwnFile(workspaceDir: string, path: string, text: string): void {
   const tmp = `${path}.${randomUUID()}.tmp`;
@@ -173,25 +157,6 @@ function writeOwnFile(workspaceDir: string, path: string, text: string): void {
  */
 function writeJournal(workspaceDir: string, journal: RecoveryJournal): void {
   writeOwnFile(workspaceDir, journalPath(workspaceDir), JSON.stringify(journal, null, 2));
-}
-
-function readRestoreChoice(workspaceDir: string): RecoveryRestoreChoice | null {
-  const path = choicePath(workspaceDir);
-  try {
-    const info = lstatSync(path);
-    if (!info.isFile() || info.isSymbolicLink()) return null;
-    const parsed = JSON.parse(readFileSync(path, "utf8")) as Partial<RecoveryRestoreChoice>;
-    if (parsed?.version !== CHOICE_VERSION || parsed.kind !== "restore" || typeof parsed.at !== "string" || Number.isNaN(Date.parse(parsed.at))) return null;
-    if (typeof parsed.restoreId !== "string" || !parsed.restoreId || typeof parsed.backup !== "string" || !BACKUP_NAME.test(parsed.backup)) return null;
-    if (typeof parsed.digest !== "string" || !/^[0-9a-f]{64}$/.test(parsed.digest)) return null;
-    return parsed as RecoveryRestoreChoice;
-  } catch {
-    return null;
-  }
-}
-
-function removeRestoreChoice(workspaceDir: string): void {
-  try { rmSync(choicePath(workspaceDir), { force: true }); } catch { /* nothing to remove */ }
 }
 
 const isOwnedFile = (value: unknown): value is string => typeof value === "string" && (OWNED_FILES as readonly string[]).includes(value);
@@ -607,39 +572,39 @@ export function markRecoveryResolvedByRestore(workspaceDir: string, now = new Da
 }
 
 /**
- * Records durably that the owner confirmed a restore from a waiting recovery: the prepared restore's id, backup name and
- * digest. Written when the restore is prepared (in the recovery-only server), so a stop after the exchange commits but
- * before the journal is marked resolved still resolves on the next start.
+ * Fingerprint of the recovery journal file as it is now (sha256 of its bytes, or a marker for absent/unreadable/link), so
+ * a confirmed restore is bound to the exact waiting journal it answers: a later, different journal never matches it.
  */
-export function noteRecoveryRestoreChoice(workspaceDir: string, restore: { id: string; name: string; digest: string }, now = new Date()): void {
-  const choice: RecoveryRestoreChoice = {
-    version: CHOICE_VERSION, at: now.toISOString(), kind: "restore", restoreId: restore.id, backup: restore.name, digest: restore.digest,
-  };
-  writeOwnFile(workspaceDir, choicePath(workspaceDir), JSON.stringify(choice, null, 2));
+export function recoveryJournalFingerprint(workspaceDir: string): string {
+  const path = journalPath(workspaceDir);
+  try {
+    const info = lstatSync(path);
+    if (!info.isFile() || info.isSymbolicLink()) return `not-a-file:${info.isSymbolicLink() ? "link" : "other"}`;
+    return `sha256:${createHash("sha256").update(readFileSync(path)).digest("hex")}`;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? "absent" : "unreadable";
+  }
 }
 
 /**
- * Ends an awaiting-choice (or untrusted-journal) recovery from the durable restore receipt: the restore the owner chose
- * must be the one that finished (same prepared-restore id, backup name and digest). An older or unrelated finished restore
- * never resolves the waiting journal on its own. A receipt whose restore no longer exists (cancelled) is removed.
- * Returns true when the journal was resolved by this call.
+ * Ends an awaiting-choice (or untrusted-journal) recovery from the restore state itself: the finished restore must carry
+ * the owner's recovery confirmation (written atomically with the ready state by prepareRestore, so a stop between
+ * preparing and resolving still works), the confirmation must match that restore's own id, backup name and digest, and
+ * its journal fingerprint must be the journal that is still waiting now. An older, unrelated or unconfirmed finished
+ * restore never resolves a waiting journal on its own. Returns true when the journal was resolved by this call.
  */
 export function resolveRecoveryAfterRestore(workspaceDir: string, now = new Date()): boolean {
-  const choice = readRestoreChoice(workspaceDir);
-  if (!choice) return false;
   let status;
   try {
     status = restoreStatus(workspaceDir);
   } catch {
     return false;
   }
-  if (!status) {
-    removeRestoreChoice(workspaceDir);
-    return false;
-  }
-  if (!status.done) return false;
-  if (status.id !== choice.restoreId || status.backup.name !== choice.backup || status.backup.digest !== choice.digest) return false;
+  if (!status?.done) return false;
+  const confirmation = status.recoveryConfirmation;
+  if (!confirmation) return false;
+  if (confirmation.id !== status.id || confirmation.backup !== status.backup.name || confirmation.digest !== status.backup.digest) return false;
+  if (confirmation.journal !== recoveryJournalFingerprint(workspaceDir)) return false;
   markRecoveryResolvedByRestore(workspaceDir, now);
-  removeRestoreChoice(workspaceDir);
   return true;
 }

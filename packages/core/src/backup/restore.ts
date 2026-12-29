@@ -45,6 +45,13 @@ interface RestoreState {
   jobsOff?: string[];
   /** The same for the steps of a job, also when its settings let one reach further than those of this workspace did. By the user's name for them or Solum's. */
   stepsOff?: string[];
+  /**
+   * Set only when the owner confirmed this restore from a waiting database recovery. It is written in the same atomic
+   * state publication as the ready restore (so a stop between preparing and resolving still resolves) and carries the
+   * restore's own id, backup name and manifest digest plus the fingerprint of the recovery journal it answers. An older
+   * or unrelated finished restore has no matching confirmation and never resolves a waiting journal by itself.
+   */
+  recoveryConfirmation?: { id: string; backup: string; digest: string; journal: string; at: string };
   finishedAt?: string;
 }
 /** `id` stands for this one restore. */
@@ -160,9 +167,10 @@ const busy = () => told(BackupError, "Another restore is being prepared or cance
  * Checks a backup and copies it into the workspace. Nothing is replaced yet: the database is in use now, so that happens when
  * solumd starts the next time. Until then, `cancelRestore` takes it back. One that was prepared before stays until this one is
  * ready, also when this one fails. With `seen`, only exactly that backup is restored, and only in that workspace. An encrypted one
- * is decrypted here, so its passphrase is needed now and never again.
+ * is decrypted here, so its passphrase is needed now and never again. With `confirmRecovery`, the state publication that makes
+ * the restore ready also records the owner's recovery confirmation (restore id, backup, digest, journal fingerprint).
  */
-export async function prepareRestore(db: Pick<OneDb, "workspaceDir">, folder: string, name: string, seen?: SeenBackup, passphrase?: string): Promise<RestoreStatus> {
+export async function prepareRestore(db: Pick<OneDb, "workspaceDir">, folder: string, name: string, seen?: SeenBackup, passphrase?: string, options: { confirmRecovery?: { journal: string } } = {}): Promise<RestoreStatus> {
   const { workspaceDir } = db;
   // Before anything else, so that nobody can be told that there is nothing to cancel while this one is on its way.
   return alone(workspaceDir, busy, async () => {
@@ -192,7 +200,12 @@ export async function prepareRestore(db: Pick<OneDb, "workspaceDir">, folder: st
       let aside = base;
       for (let n = 2; there(join(workspaceDir, aside)); n++) aside = `${base}_${n}`;
       const backup = summary(name, manifest), { counts, outside, leftOut } = opened?.contents ?? backup;
-      writeState(workspaceDir, { backup: { ...backup, counts, outside, leftOut }, copy, ...(opened && { opened: { digest, recipient: opened.recipient } }), aside, step: "ready" });
+      writeState(workspaceDir, {
+        backup: { ...backup, counts, outside, leftOut }, copy, ...(opened && { opened: { digest, recipient: opened.recipient } }), aside, step: "ready",
+        ...(options.confirmRecovery && {
+          recoveryConfirmation: { id: copy, backup: name, digest: manifest.digest, journal: options.confirmRecovery.journal, at: new Date().toISOString() },
+        }),
+      });
     } catch (error) {
       await rm(dir, { recursive: true, force: true });
       throw error;
