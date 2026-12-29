@@ -51,6 +51,8 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   const active=canonical.snapshot?.active
   const [busy,setBusy]=useState(false)
   const [recentError,setError]=useState('')
+  const [resetPreview,setResetPreview]=useState<Awaited<ReturnType<typeof api.previewHomeReset>>>()
+  const [resetBusy,setResetBusy]=useState(false)
   const draft=canonical.draft.value
   const onDevice=!!data.settings?.privacy?.homeLocalOnly || canonical.draft.onDevice
   const setDraft=(value:string)=>canonical.editDraft(current=>({value,onDevice:current.onDevice||onDevice}))
@@ -129,6 +131,20 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
     catch(failure){setError(errorMessage(failure))}
     finally{await canonical.refresh();submitInFlight.current=false;setBusy(false)}
   }
+  async function previewReset() {
+    if(resetBusy||canonical.conflict)return
+    setResetBusy(true);setError('')
+    try{if(!await canonical.flush())return;setResetPreview(await api.previewHomeReset())}
+    catch(failure){setError(errorMessage(failure))}
+    finally{setResetBusy(false)}
+  }
+  async function confirmReset() {
+    if(resetBusy||!resetPreview||canonical.conflict)return
+    setResetBusy(true);setError('')
+    try{await api.confirmHomeReset(resetPreview.token);setResetPreview(undefined);await canonical.refresh()}
+    catch(failure){setResetPreview(undefined);setError(errorMessage(failure));await canonical.refresh()}
+    finally{setResetBusy(false)}
+  }
   async function cancel() {
     if(!active||cancelInFlight.current)return
     cancelInFlight.current=true;setError('')
@@ -185,6 +201,11 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
               <span className="muted">{t('A previous message is kept. New requests wait until it is resolved.')}</span>
             </div>
           </div>)}
+          {!!queue.length&&<section className="refresh-notice space-y-2" aria-label={t('Review old chat history')}>
+            {resetPreview?<><p>{t('Clear {conversations} chats, {turns} turns, {queued} queued messages and the unsent draft? Records, memory, captures and stored attachments are kept.',{conversations:resetPreview.conversations,turns:resetPreview.turns,queued:resetPreview.queued})}</p>
+              <button type="button" className="btn" disabled={resetBusy} onClick={()=>setResetPreview(undefined)}>{t('Cancel')}</button>
+              <button type="button" className="btn danger" disabled={resetBusy||canonical.saving||canonical.conflict} onClick={()=>void confirmReset()}>{t('Clear chat history')}</button></>:<button type="button" className="btn" disabled={resetBusy||canonical.saving||canonical.conflict||!!(active&&active.phase!=='interrupted')} onClick={()=>void previewReset()}>{t('Review old chat history')}</button>}
+          </section>}
           {active&&<div className="message-user">{active.message}</div>}
           {!!active?.tools?.length&&<ToolsUsed steps={active.tools}/>}
           {asking&&<AllowCall call={asking} model={nameOf(active?.modelId??'auto')} busy={busy} decide={decision=>void decide(decision)}/>}
