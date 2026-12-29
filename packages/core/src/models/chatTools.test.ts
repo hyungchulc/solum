@@ -131,6 +131,27 @@ it("goes by what the user allows when a call is sent, not when the message was",
     }
   }
 
+  // The same once more, while the call waits for a new token of a sign-in.
+  opening = () => {};
+  const plain = servers.open, waits = (change: () => void) => vi.spyOn(servers, "open").mockImplementation(async (id) => {
+    const session = await plain(id);
+    return { ...session, call: async (name, input, signal, check) => { await Promise.resolve(); change(); check!(); return session.call(name, input, signal); } };
+  });
+  for (const change of [...off, back]) {
+    const before = structuredClone(list[0]!);
+    find("free"); live = () => [tool("find", "free")]; waits(change); plans(use("s1.find"), done);
+    const chat = run();
+    await chat.next();
+    expect([calls, chat.steps.map(({ outcome }) => outcome)]).toEqual([[], ["unused"]]);
+    list = [before, ...list.filter(({ id }) => id !== "mail")];
+  }
+  find("free"); waits(() => find("ask")); plans(use("s1.find"), done);
+  chat = run(); call = await chat.next();
+  expect([call?.tool, calls, chat.steps]).toEqual(["find", [], []]);
+  await chat.next({ id: call!.id, approved: true });
+  expect(calls).toEqual(["mail.find {}"]);
+  calls.length = 0; vi.restoreAllMocks();
+
   // Called off while the server starts.
   find("free"); live = (id) => servers.get(id)!.tools;
   const gone = new AbortController(); opening = () => gone.abort(new Error("Enough"));

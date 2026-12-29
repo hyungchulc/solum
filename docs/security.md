@@ -50,7 +50,7 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 
 ## Backups
 
-- A backup has the text of the whole workspace and is not encrypted. It gets the modes 700 and 600, where the drive has them. Passwords of messengers and secrets of MCP servers are not in it.
+- A backup has the text of the whole workspace and is not encrypted. It gets the modes 700 and 600, where the drive has them. Passwords of messengers, and secrets and sign-ins of MCP servers, are not in it.
 - A restore takes only files that its manifest lists, inside the folders of a workspace. Their checksums find damage. They do not prove who made a backup, so restore only your own.
 - A restored backup cannot send a message, use an MCP server or start a plugin by itself. See [backups](backups.md).
 
@@ -78,6 +78,14 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 - What the user allows at the moment when a call is sent decides about it, not what was allowed when the message was. When a tool or its server was switched off after a yes, that yes does not count any more, also when it is on again.
 - Secrets have a file of their own with mode 600. They are not in the database or in a backup, and go only over https or to this computer.
 - A server can repeat its secret, so Solum takes it out of everything that the server says before it is saved, shown, logged or given to a model. A tool that has it in its name or input is left out. A secret needs at least 6 characters, because a shorter one could not be found. One that the server writes in another way is not found either.
+- A server can ask for a sign-in instead of a secret. Solum then follows the authorization part of the MCP specification (2026-07-28, and servers of 2025-11-25 and 2025-06-18): OAuth 2.1 with a code and PKCE S256, only over https or on this computer. This is for MCP servers only. For models, Solum has no sign-in of its own.
+  - **Where it leads.** The server names the service, so Solum shows the host and opens nothing by itself. The user goes there. Solum cannot check who is behind it.
+  - **The way back** is a port on `127.0.0.1` that is open only while one sign-in waits, for 10 minutes at most. It takes one request, to exactly its address and path and with the random `state`. It closes when the user calls it off, starts anew, signs out, switches the server off or removes it, and when solumd stops.
+  - **What is checked.** The metadata has to be for this server, or for its whole host from where the owner of the host answers. The issuer has to be the same everywhere, and the `iss` in the answer is compared before the code is used. The token is asked for this server only (`resource`). No redirect is followed.
+  - **Where solumd goes.** What a server somewhere else names cannot send solumd to this computer or into a private network, also not by a name that leads there. So a server whose service is in a private network, such as behind a VPN, needs an access token. A server on this computer may name either.
+  - **Tokens** and the client secret are in the file with mode 600 where secrets are, bound to the address of the server and the issuer. They are in no database, backup, log or answer to the app, and are taken out of what the server says like any secret. solumd renews them when they are about to end, one request at a time, and writes down first where the new ones will be, so that a stop after the answer was saved loses nothing. A stop before that can need a new sign-in, because the service may have ended the old token already.
+  - **Signing out** ends what uses the server at that moment, takes the tokens away, and asks the service to end them. The app says when the service has not confirmed that. Until the next sign-in, nothing goes to the server. Signing in or out also ends the yes to "Use my tools" and to calls that wait. What was allowed for a tool stays as long as the server says the same about it, also for another account.
+  - **Solum as an app there.** Solum registers itself for each sign-in where the service allows that. It has no public website, so it cannot use a client ID that is an address. Where neither works, the user can enter a client ID.
 - What a tool gets can also go over plain http to another computer, because a tunnel or a VPN may protect that. The app warns about it.
 
 ## Known limits

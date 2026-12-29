@@ -57,6 +57,8 @@ export * from "./adapters/channels.js";
 export * from "./adapters/channelRuntime.js";
 export * from "./adapters/agentServices.js";
 export * from "./adapters/mcpClient.js";
+export * from "./adapters/mcpAccounts.js";
+export * from "./adapters/mcpReach.js";
 export * from "./adapters/mcpServers.js";
 export * from "./adapters/mcpSession.js";
 export * from "./shortcuts/shortcuts.js";

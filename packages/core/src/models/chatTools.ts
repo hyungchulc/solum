@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { McpError, type McpServerInfo, type McpServers, type McpToolChoice, type McpToolMode } from "../adapters/mcpServers.js";
+import { McpError } from "../adapters/mcpReach.js";
+import type { McpServerInfo, McpServers, McpToolChoice, McpToolMode } from "../adapters/mcpServers.js";
 import type { McpSession } from "../adapters/mcpSession.js";
 import type { EarlierMessage } from "../db/conversations.js";
 import type { OneDb } from "../db/oneDb.js";
@@ -245,15 +246,22 @@ Say what was done and what was not, only as it stands here. "failed" means that 
     }
     signal?.throwIfAborted();
     if (!allowed()) return false;
-    // Nothing from here to the call may wait.
+    // Nothing from here to the call may wait, but for a new token. After that it is asked once more.
     this.authorize(`${server.name}: ${tool.name}`);
     this.heard.add(server.id);
+    let refusal: unknown, asks = false;
+    const check = () => {
+      try { asks = !allowed(); } catch (error) { refusal = error; throw error; }
+      if (asks) throw told(McpError, "The tool {tool} was switched off or has changed meanwhile, so it was not used.", { tool: tool.name });
+    };
     const late = AbortSignal.timeout(CALL_MS), step = { server: server.name, tool: tool.name, input };
     try {
-      const { text, failed } = await session.call(tool.name, input, signal ? AbortSignal.any([signal, late]) : late);
+      const { text, failed } = await session.call(tool.name, input, signal ? AbortSignal.any([signal, late]) : late, check);
       this.steps.push({ ...step, outcome: failed ? "failed" : "answered", text });
     } catch (error) {
       signal?.throwIfAborted();
+      if (asks) return false;
+      if (error === refusal || error instanceof McpError) throw error;
       this.steps.push({ ...step, outcome: "failed", text: late.aborted ? "No answer in time." : (error as Error).message });
     }
     return true;

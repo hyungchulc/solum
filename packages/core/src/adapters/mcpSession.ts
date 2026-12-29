@@ -1,7 +1,9 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
-import { textOf, told } from "../texts.js";
+import { textOf, told, withText } from "../texts.js";
+import { bearerChallenge, type McpChallenge } from "./mcpOauth.js";
+import { McpError } from "./mcpReach.js";
 
 export const MCP_CLIENT_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"] as const;
 export const MCP_CLIENT_VERSION = "0.1.0";
@@ -20,8 +22,20 @@ type JsonObject = Record<string, unknown>;
 const asObject = (value: unknown): JsonObject | undefined =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? (value as JsonObject) : undefined;
 
+/** Signs the requests with what a sign-in of the user has given, when none of the headers does that. Every McpError in it is for the user. */
+export interface McpAuth {
+  /** Gets a new token when the one that is there ends soon. */
+  ready(signal: AbortSignal): Promise<void>;
+  /** The one for a request that goes out at this moment. Nothing when there was never a sign-in. Throws when there is none any more. */
+  token(): string | undefined;
+  /** The server did not take a request with this token. True when it is worth one more try. `again` when this was that. */
+  refused(status: 401 | 403, challenge: McpChallenge | undefined, token: string | undefined, again: boolean, signal: AbortSignal): Promise<boolean>;
+  /** Everything that the server must not repeat. */
+  secrets(): string[];
+}
+
 /** Where a server is. A command gets no shell, so nothing in it is expanded. */
-export type McpPlace = { url: URL; headers?: Record<string, string> } | { command: string[]; env?: Record<string, string> };
+export type McpPlace = { url: URL; headers?: Record<string, string>; auth?: McpAuth } | { command: string[]; env?: Record<string, string> };
 
 export interface McpTool {
   name: string;
@@ -49,8 +63,11 @@ export interface McpSession {
   toolsTruncated: boolean;
   /** Tools that are left out, because the server has put a secret of the user into what cannot be changed: their name or input. */
   toolsWithheld: number;
-  /** Whether the server did what the tool does is not known when this fails. */
-  call(name: string, input: JsonObject, signal?: AbortSignal): Promise<McpResult>;
+  /**
+   * Whether the server did what the tool does is not known when this fails, except with an McpError: then it did not. `check` is called
+   * right before every try, because a new token can be needed first. What it throws ends the call.
+   */
+  call(name: string, input: JsonObject, signal?: AbortSignal, check?: () => void): Promise<McpResult>;
   close(): void;
 }
 
@@ -72,9 +89,16 @@ export function secretParts(secret: string): string[] {
  * The server may have them, but it can repeat them, by accident too. Not found is a secret that it writes in another way.
  */
 function hiding(place: McpPlace): <T>(value: T) => T {
-  const words = new Set(Object.values(("url" in place ? place.headers : place.env) ?? {}).flatMap(secretParts)
-    .filter((part) => part.length >= SHORTEST_SECRET).flatMap((part) => [part, encodeURIComponent(part)]));
-  const longestFirst = [...words].sort((a, b) => b.length - a.length);
+  const fixed = Object.values(("url" in place ? place.headers : place.env) ?? {});
+  let count = -1, words = new Set<string>(), longestFirst: string[] = [];
+  /** A sign-in gets new ones on the way, and none is taken out of the list. */
+  const learn = () => {
+    const signedIn = "url" in place ? place.auth?.secrets() ?? [] : [];
+    if (signedIn.length === count) return;
+    count = signedIn.length;
+    words = new Set([...fixed, ...signedIn].flatMap(secretParts).filter((part) => part.length >= SHORTEST_SECRET).flatMap((part) => [part, encodeURIComponent(part)]));
+    longestFirst = [...words].sort((a, b) => b.length - a.length);
+  };
   const inText = (text: string) => longestFirst.reduce((left, word) => left.replaceAll(word, "[secret]"), text);
   const hide = (value: unknown): unknown => {
     if (typeof value === "string") return inText(value);
@@ -82,12 +106,12 @@ function hiding(place: McpPlace): <T>(value: T) => T {
     if (Array.isArray(value)) return value.map(hide);
     return value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([key, inner]) => [inText(key), hide(inner)])) : value;
   };
-  return <T,>(value: T) => (words.size ? hide(value) as T : value);
+  return <T,>(value: T) => { learn(); return words.size ? hide(value) as T : value; };
 }
 
 interface Transport {
   /** Without an id, nothing comes back. */
-  send(message: JsonObject, signal: AbortSignal): Promise<unknown>;
+  send(message: JsonObject, signal: AbortSignal, check?: () => void): Promise<unknown>;
   /** From now on, as the protocol wants it. */
   agreed(protocolVersion: string): void;
   close(): void;
@@ -186,13 +210,23 @@ function validInitialize(result: unknown): { protocolVersion: string; server: { 
   return { protocolVersion, server: { name: info.name, version: info.version }, capabilities: caps };
 }
 
-/** Streamable HTTP, with plain JSON or server-sent events as answers. */
-function overHttp(url: URL, headers: Record<string, string> = {}, fetchImpl: typeof fetch = fetch): Transport {
-  let sessionId: string | undefined, negotiated: string | undefined;
+/** The server wants to know who asks, or lets this one not in. */
+export class McpRefused extends Error {
+  constructor(message: string, readonly status: number, readonly challenge?: McpChallenge) { super(message); }
+}
 
-  async function send(message: JsonObject, signal: AbortSignal): Promise<unknown> {
+/** Streamable HTTP, with plain JSON or server-sent events as answers. */
+function overHttp({ url, headers = {}, auth }: Extract<McpPlace, { url: URL }>, fetchImpl: typeof fetch = fetch): Transport {
+  let sessionId: string | undefined, negotiated: string | undefined;
+  const signed = (token: string | undefined): Record<string, string> => (token === undefined ? headers : { ...headers, Authorization: `Bearer ${token}` });
+
+  async function send(message: JsonObject, signal: AbortSignal, check?: () => void, again = false): Promise<unknown> {
+    if (!again) await auth?.ready(signal);
+    check?.();
+    const token = auth?.token();
+    // Nothing from here to the request may wait.
     const all: Record<string, string> = {
-      ...headers,
+      ...signed(token),
       "Content-Type": "application/json",
       Accept: "application/json, text/event-stream",
       ...(sessionId ? { "Mcp-Session-Id": sessionId } : {}),
@@ -213,7 +247,10 @@ function overHttp(url: URL, headers: Record<string, string> = {}, fetchImpl: typ
     }
     if (!res.ok) {
       await res.body?.cancel().catch(() => undefined);
-      throw told(Error, "The server answered with HTTP {status}.", { status: res.status });
+      const { status } = res, challenge = status === 401 || status === 403 ? bearerChallenge(res.headers.get("www-authenticate")) : undefined;
+      // Refused before it did anything, so the same request can go once more.
+      if ((status === 401 || status === 403) && await auth?.refused(status, challenge, token, again, signal)) return send(message, signal, check, true);
+      throw told(McpRefused, "The server answered with HTTP {status}.", { status }, status, challenge);
     }
     sessionId ??= res.headers.get("mcp-session-id") ?? undefined;
     // A notification or any response without an id needs no answer.
@@ -265,9 +302,11 @@ function overHttp(url: URL, headers: Record<string, string> = {}, fetchImpl: typ
     agreed: (version) => { negotiated = version; },
     close: () => {
       if (!sessionId) return;
+      let token: string | undefined;
+      try { token = auth?.token(); } catch { return; }
       // A server may refuse it, or not know it.
       void fetchImpl(url.href, { method: "DELETE", redirect: "manual", signal: AbortSignal.timeout(2000),
-        headers: { ...headers, "Mcp-Session-Id": sessionId, ...(negotiated && { "MCP-Protocol-Version": negotiated }) } })
+        headers: { ...signed(token), "Mcp-Session-Id": sessionId, ...(negotiated && { "MCP-Protocol-Version": negotiated }) } })
         .then((res) => res.body?.cancel(), () => undefined);
     },
   };
@@ -350,9 +389,10 @@ function overStdio([command = "", ...args]: string[], env: Record<string, string
   });
   return {
     agreed: () => {}, close,
-    send: async (message, signal) => {
+    send: async (message, signal, check) => {
       if (ended) throw ended;
       signal.throwIfAborted();
+      check?.();
       if (message.id === undefined) return void write(message);
       const answer = await new Promise<JsonObject>((resolve, reject) => {
         const stop = () => {
@@ -396,19 +436,19 @@ function toResult(value: unknown): McpResult {
 
 /** The handshake and the list of tools. Calls none of them and sends nothing about the workspace. Close it in the end. */
 export async function openMcp(place: McpPlace, signal: AbortSignal, fetchImpl?: typeof fetch): Promise<McpSession> {
-  const hide = hiding(place), transport = "url" in place ? overHttp(place.url, place.headers, fetchImpl) : overStdio(place.command, place.env, hide);
+  const hide = hiding(place), transport = "url" in place ? overHttp(place, fetchImpl) : overStdio(place.command, place.env, hide);
   let lastId = 0;
-  const send = async (message: JsonObject, during: AbortSignal) => {
+  const send = async (message: JsonObject, during: AbortSignal, check?: () => void) => {
     try {
-      return await transport.send(message, during);
+      return await transport.send(message, during, check);
     } catch (error) {
       if (!(error instanceof Error) || textOf(error) || hide(error.message) === error.message) throw error;
       throw new Error(hide(error.message));
     }
   };
   /** As the server wrote it. */
-  const raw = (method: string, params: JsonObject, during: AbortSignal) => send({ jsonrpc: "2.0", id: ++lastId, method, params }, during);
-  const request = async (method: string, params: JsonObject, during: AbortSignal) => hide(await raw(method, params, during));
+  const raw = (method: string, params: JsonObject, during: AbortSignal, check?: () => void) => send({ jsonrpc: "2.0", id: ++lastId, method, params }, during, check);
+  const request = async (method: string, params: JsonObject, during: AbortSignal, check?: () => void) => hide(await raw(method, params, during, check));
   try {
     const { protocolVersion, server, capabilities } = validInitialize(await request("initialize", {
       protocolVersion: MCP_CLIENT_PROTOCOL_VERSIONS[0], capabilities: {}, clientInfo: { name: "solum", version: MCP_CLIENT_VERSION },
@@ -437,11 +477,18 @@ export async function openMcp(place: McpPlace, signal: AbortSignal, fetchImpl?: 
     }
     return {
       protocolVersion, server, capabilities, tools, toolsTruncated, toolsWithheld,
-      call: async (name, input, during = signal) => toResult(await request("tools/call", { name, arguments: input }, during)),
+      call: async (name, input, during = signal, check) => toResult(await request("tools/call", { name, arguments: input }, during, check)),
       close: () => transport.close(),
     };
   } catch (error) {
     transport.close();
     throw error;
   }
+}
+
+/** For the user, in the words that it has. */
+export function toMcpError(error: unknown): McpError {
+  if (error instanceof McpError) return error;
+  const text = textOf(error), problem = new McpError(error instanceof Error ? error.message : String(error));
+  return text ? withText(problem, text) : problem;
 }
