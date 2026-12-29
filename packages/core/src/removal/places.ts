@@ -5,6 +5,7 @@ import { basename, dirname, isAbsolute, join, posix, relative, sep, win32 } from
 import { CONNECTED_DIRS_KEY, listBackups, PLUGIN_DIRS_KEY } from "../backup/backup.js";
 import type { OneDb } from "../db/oneDb.js";
 import { sizeOf } from "../db/storage.js";
+import { keychainsOf } from "../security/keychain.js";
 import { FOREST_AGENT_KEY, type ForestAgentInfo } from "../memory/forestAgent.js";
 import { meta } from "../memory/memoryForest.js";
 import { getSettings } from "../settings/settings.js";
@@ -14,7 +15,7 @@ import { told } from "../texts.js";
 export const APP_NAMES = ["dev.solum.app", "solum-desktop"] as const;
 
 export type PartKind = "database" | "files" | "memory" | "passwords" | "before_restore" | "upkeep";
-export type PlaceKind = "workspace" | "other_workspace" | "backups" | "unfinished_backups" | "app_data" | "temporary" | "memory_notes" | "memory" | "plugin" | "forest_agent" | "program";
+export type PlaceKind = "workspace" | "other_workspace" | "backups" | "unfinished_backups" | "app_data" | "temporary" | "memory_notes" | "memory" | "plugin" | "forest_agent" | "keychain" | "program";
 
 /** A place where this Solum has something, found by looking. */
 export interface Place {
@@ -35,6 +36,8 @@ export interface Place {
   stays?: string[];
   /** Backups of other workspaces, or that cannot be read, in the same folder. They stay. */
   others?: number;
+  /** Of a keychain, how many passwords this workspace has saved there. */
+  count?: number;
   /** `path` is a link to here. */
   leadsTo?: string;
   /** The name of a memory, or of Solum in a forest. */
@@ -64,7 +67,7 @@ const PARTS: [PartKind, RegExp][] = [
   ["database", /^solum\.db(?:-wal|-shm|-journal)?$/],
   ["files", /^(?:uploads|recordings)$/],
   ["memory", /^(?:memory-forest|llm-wiki|memory-plugins)$/],
-  ["passwords", /^credentials(?:-mcp)?$/],
+  ["passwords", /^(?:credentials(?:-mcp)?|\.solum-keychain)$/],
   ["before_restore", /^(?:before-restore-[\d_-]+|restore)$/],
   ["upkeep", /^(?:locks|forest|\.reprise-import|\.reprise-sample-[\da-f-]{36}\.jsonl|(?:daemon-ownership\.sqlite|restore\.lock)(?:-journal|-wal|-shm)?|scheduler\.json(?:\.imported)?)$/],
 ];
@@ -164,8 +167,9 @@ export async function findPlaces(db: OneDb, computer = thisComputer()): Promise<
   }
   for (const [name, dir] of plugins) places.push(place("plugin", dir, "yours", { name, there: await infoOf(dir) !== undefined, bytes: await sizeThere(dir) }));
   if (forest) places.push(place("forest_agent", forest.dir, "yours", { name: forest.name, there: await infoOf(forest.dir) !== undefined }));
+  for (const [path, count] of keychainsOf(db.workspaceDir)) places.push(place("keychain", path, "yours", { count, there: await infoOf(path) !== undefined }));
   if (computer.program) places.push(place("program", computer.program, "yours"));
-  const what = places.map(({ id, items, stays, there }) => [id, items, stays, there]);
+  const what = places.map(({ id, items, stays, there, count }) => [id, items, stays, there, count]);
   return { places, digest: createHash("sha256").update(JSON.stringify(what)).digest("hex"), platform: computer.platform };
 }
 

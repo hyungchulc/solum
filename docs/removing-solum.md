@@ -16,11 +16,12 @@ Settings, Advanced, Prepare to remove Solum. It shows every place on this comput
 | Temporary folders that a crash has left | The same |
 | `.solum-meta` in a memory folder that you connected: proposals, and what pages were before | Yours to choose. The pages stay |
 | Memory folders and plugins that you connected, a Memory Forest in which Solum is an agent, another workspace of Solum in the usual place, and the program itself | They stay, always |
+| On a Mac, passwords of messengers and tool servers in the keychain, under `com.solum.credentials` | Disconnecting them in Connections deletes them. The app says how many are there, and in which keychain |
 | The settings that the window or the browser keeps, such as the language | The app says how many there are and where |
 
 The plan has a command only for what holds no work of yours and is Solum's beyond doubt. It moves things to the trash (`mv` on a Mac, `gio trash` on Linux, the recycle bin on Windows), and Solum never runs it.
 
-Solum adds no login item, no shortcut of the system and nothing to the keychain, and it changes no configuration of other programs, so there is none to put back. `packages/core/src/removal/places.test.ts` checks the code for this. Another test lets a real solumd work on a computer of its own and compares every file that it made with the list. A change that writes somewhere else has to add that place.
+Beyond that, Solum adds no login item and no shortcut of the system, and it changes no configuration of other programs, so there is none to put back. `packages/core/src/removal/places.test.ts` checks the code for this. Another test lets a real solumd work on a computer of its own and compares every file that it made with the list. A change that writes somewhere else has to add that place.
 
 ## What Solum cannot know
 

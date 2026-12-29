@@ -1889,7 +1889,8 @@ export const ja = {
   "It is not there now, such as on a disk that is not connected.": "今はその場所にありません。接続されていないディスクにあるかもしれません。",
   "This window: {count} settings such as the language and the colors, {size}. They are in the folders of the app.": "このウィンドウに保存された言語や色などの設定 {count} 件、{size}。アプリのフォルダの中にあります。",
   "This browser: {count} settings such as the language and the colors, {size}. To remove them, delete the data of {address} in the settings of the browser.": "このブラウザに保存された言語や色などの設定 {count} 件、{size}。削除するには、ブラウザの設定で {address} のデータを削除してください。",
-  "Solum has added no login item, no shortcut of the system and nothing to the keychain, and has changed no configuration of other programs.": "Solum はログイン項目、システムのショートカット、キーチェーンに何も追加しておらず、ほかのプログラムの設定も変更していません。",
+  "Solum has added no login item and no shortcut of the system, and has changed no configuration of other programs.": "Solum はログイン項目もシステムのショートカットも追加しておらず、ほかのプログラムの設定も変更していません。",
+  "Passwords of messengers and tool servers in this keychain: {count}. Disconnecting them in Connections deletes them. What is left is in Keychain Access under com.solum.credentials, after you have quit Solum.": "このキーチェーンに保存されたメッセンジャーとツールサーバーのパスワード: {count} 件。「接続」で接続を解除すると削除されます。残ったものは、Solum を終了した後にキーチェーンアクセスで com.solum.credentials という名前で見つけられます。",
   "What Solum cannot know: exports and copies that you have saved elsewhere, backups in a folder that you have used before, other programs in which you have entered Solum yourself, such as with its address {address}, what programs that Solum has started keep for themselves, such as Claude, Codex or tool servers, and what you have allowed Solum in the settings of the system, such as the microphone.": "Solum が把握できないものもあります。別の場所に保存した書き出しやコピー、以前使っていたフォルダのバックアップ、{address} というアドレスなどで Solum を自分で登録したほかのプログラム、Claude、Codex、ツールサーバーなど Solum が起動したプログラムが自分で保管しているもの、マイクなどシステム設定で Solum に許可した権限です。",
   "Show the plan": "手順を表示",
   "Your plan. Solum does none of this. Copy it, because you need it when Solum is closed.": "削除の手順です。Solum はこのどれも実行しません。Solum を終了したあとに必要になるので、コピーしておいてください。",
@@ -1904,4 +1905,5 @@ export const ja = {
   "In Explorer, paste the path of a folder into the address bar to open it.": "エクスプローラーのアドレスバーにフォルダのパスを貼り付けると開けます。",
   "In most file managers, Ctrl+L opens a folder by its path, and Ctrl+H shows names that begin with a dot.": "多くのファイルマネージャーでは、Ctrl+L でパスを指定してフォルダを開け、Ctrl+H でドットで始まる名前が表示されます。",
   "The whole plan as text": "手順全体のテキスト",
+  "View as table": "表で見る",
 } satisfies Record<MessageKey, string>

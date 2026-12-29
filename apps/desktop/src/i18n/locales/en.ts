@@ -1887,7 +1887,8 @@ export const en = {
   "It is not there now, such as on a disk that is not connected.": "It is not there now, such as on a disk that is not connected.",
   "This window: {count} settings such as the language and the colors, {size}. They are in the folders of the app.": "This window: {count} settings such as the language and the colors, {size}. They are in the folders of the app.",
   "This browser: {count} settings such as the language and the colors, {size}. To remove them, delete the data of {address} in the settings of the browser.": "This browser: {count} settings such as the language and the colors, {size}. To remove them, delete the data of {address} in the settings of the browser.",
-  "Solum has added no login item, no shortcut of the system and nothing to the keychain, and has changed no configuration of other programs.": "Solum has added no login item, no shortcut of the system and nothing to the keychain, and has changed no configuration of other programs.",
+  "Solum has added no login item and no shortcut of the system, and has changed no configuration of other programs.": "Solum has added no login item and no shortcut of the system, and has changed no configuration of other programs.",
+  "Passwords of messengers and tool servers in this keychain: {count}. Disconnecting them in Connections deletes them. What is left is in Keychain Access under com.solum.credentials, after you have quit Solum.": "Passwords of messengers and tool servers in this keychain: {count}. Disconnecting them in Connections deletes them. What is left is in Keychain Access under com.solum.credentials, after you have quit Solum.",
   "What Solum cannot know: exports and copies that you have saved elsewhere, backups in a folder that you have used before, other programs in which you have entered Solum yourself, such as with its address {address}, what programs that Solum has started keep for themselves, such as Claude, Codex or tool servers, and what you have allowed Solum in the settings of the system, such as the microphone.": "What Solum cannot know: exports and copies that you have saved elsewhere, backups in a folder that you have used before, other programs in which you have entered Solum yourself, such as with its address {address}, what programs that Solum has started keep for themselves, such as Claude, Codex or tool servers, and what you have allowed Solum in the settings of the system, such as the microphone.",
   "Show the plan": "Show the plan",
   "Your plan. Solum does none of this. Copy it, because you need it when Solum is closed.": "Your plan. Solum does none of this. Copy it, because you need it when Solum is closed.",
@@ -1902,5 +1903,6 @@ export const en = {
   "In Explorer, paste the path of a folder into the address bar to open it.": "In Explorer, paste the path of a folder into the address bar to open it.",
   "In most file managers, Ctrl+L opens a folder by its path, and Ctrl+H shows names that begin with a dot.": "In most file managers, Ctrl+L opens a folder by its path, and Ctrl+H shows names that begin with a dot.",
   "The whole plan as text": "The whole plan as text",
+  "View as table": "View as table",
 } as const
 export type MessageKey = keyof typeof en

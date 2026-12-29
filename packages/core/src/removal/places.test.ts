@@ -38,14 +38,25 @@ describe("the places of Solum", () => {
   });
 
   it("say what is in the workspace by kind, with passwords and what a restore has set aside", async () => {
-    for (const path of ["uploads/a.png", "recordings/r.wav", "memory-forest/02-ltm/a.md", "llm-wiki/index.md", "memory-plugins/x/data/y", "credentials/a", "credentials-mcp/b", "before-restore-20300101-000000_2/solum.db", "restore/state.json",
+    for (const path of ["uploads/a.png", "recordings/r.wav", "memory-forest/02-ltm/a.md", "llm-wiki/index.md", "memory-plugins/x/data/y", "credentials/a", "credentials-mcp/b", ".solum-keychain/credentials/x.json", "before-restore-20300101-000000_2/solum.db", "restore/state.json",
       "restore.lock", "locks/solum.db-1", "forest/handover-solum.jsonl", ".reprise-import/x.part", "scheduler.json.imported", "daemon-ownership.sqlite", ".DS_Store"]) put(join(workspace, path));
     const [place] = await of("workspace");
     expect(Object.fromEntries(place!.parts!.map(({ kind, names }) => [kind, names]))).toEqual({
-      database: ["solum.db", "solum.db-shm", "solum.db-wal"], files: ["recordings", "uploads"], memory: ["llm-wiki", "memory-forest", "memory-plugins"], passwords: ["credentials", "credentials-mcp"],
+      database: ["solum.db", "solum.db-shm", "solum.db-wal"], files: ["recordings", "uploads"], memory: ["llm-wiki", "memory-forest", "memory-plugins"], passwords: [".solum-keychain", "credentials", "credentials-mcp"],
       before_restore: ["before-restore-20300101-000000_2", "restore"], upkeep: [".reprise-import", "daemon-ownership.sqlite", "forest", "locks", "restore.lock", "scheduler.json.imported"],
     });
     expect([place!.items, place!.stays]).toEqual([[{ path: workspace, folder: true }], undefined]);
+  });
+
+  it("tell how many passwords are in a keychain, which nobody can move to the trash", async () => {
+    const index = (folder: string, name: string, text: string) => { put(join(workspace, ".solum-keychain", folder, name)); writeFileSync(join(workspace, ".solum-keychain", folder, name), text); };
+    const login = join(home, "Library/Keychains/login.keychain-db"), item = (keychain: string) => JSON.stringify({ createdAt: 1, keychain });
+    put(login);
+    index("credentials", "a.json", item(login)); index("credentials-mcp", "b.json", item(login)); index("credentials-mcp", "c.json", item("/Volumes/key/other.keychain-db"));
+    index("credentials-mcp", "d.json", "{"); index("credentials-mcp", ".e.new", item(login));
+    const list = await look(), found = list.places.filter(({ kind }) => kind === "keychain");
+    expect(found.map(({ path, owner, items, count, there }) => [path, owner, items, count, there])).toEqual([[login, "yours", [], 2, true], ["/Volumes/key/other.keychain-db", "yours", [], 1, false]]);
+    expect(() => planRemoval(list, list.digest, [found[0]!.id])).toThrow("This is not Solum's to remove");
   });
 
   it("never take the whole folder when something else is in it, or when it holds what the user has connected", async () => {
@@ -160,7 +171,7 @@ describe("what this list goes by", () => {
   });
 
   /**
-   * The app says that Solum has added no login item, no shortcut of the system and no key to the keychain, and has changed no
+   * The app says that Solum has added no login item, no shortcut of the system, and has changed no
    * configuration of other programs. When one of these fails, that is not true any more, or somebody has to look whether it is:
    * then add the new place to `findPlaces`, and change what the app says.
    */
@@ -171,16 +182,17 @@ describe("what this list goes by", () => {
       "packages/core/src/backup/backup.ts", "packages/core/src/backup/restore.ts", "packages/core/src/benchmarks/retrievalBenchmark.ts", "packages/core/src/db/oneDb.ts", "packages/core/src/meetings/recordings.ts",
       "packages/core/src/memory/checkPlugin.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/memory/memoryForest.ts", "packages/core/src/memory/memoryHub.ts", "packages/core/src/models/providers.ts",
       "packages/core/src/reprise/repriseFiles.ts", "packages/core/src/reprise/repriseMigration.ts", "packages/core/src/reprise/repriseVault.ts", "packages/core/src/reprise/staging.ts", "packages/core/src/scheduler/jobLock.ts",
-      "packages/core/src/scheduler/scheduler.ts", "packages/core/src/security/credentials.ts", "packages/core/src/transfer/exportAll.ts", "packages/core/src/transfer/exportNotes.ts", "packages/core/src/transfer/exportOutput.ts",
+      "packages/core/src/scheduler/scheduler.ts", "packages/core/src/security/credentials.ts", "packages/core/src/security/keychain.ts", "packages/core/src/transfer/exportAll.ts", "packages/core/src/transfer/exportNotes.ts", "packages/core/src/transfer/exportOutput.ts",
       "packages/daemon/src/app.ts", "packages/daemon/src/daemonOwnership.ts",
     ]);
     // Nor in a way that the line above does not see.
     expect(sources.filter((path) => /import (?:\* as )?\w+ from "(?:node:)?fs|import\("(?:node:)?fs/.test(read(path)))).toEqual([]);
     expect(sources.filter((path) => /homedir\b/.test(read(path)))).toEqual(["packages/core/src/adapters/mcpSession.ts", "packages/core/src/removal/places.ts", "packages/daemon/src/app.ts", "packages/daemon/src/doctor.ts", "packages/daemon/src/server.ts"]);
     expect(sources.filter((path) => /\bspawn\w*\(|\bexec(?:File)?(?:Sync)?\(["'`a-z]/.test(read(path)) && /node:child_process/.test(read(path)))).toEqual([
-      "packages/core/src/adapters/mcpSession.ts", "packages/core/src/memory/agentForest.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/models/providers.ts",
+      "packages/core/src/adapters/mcpSession.ts", "packages/core/src/memory/agentForest.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/models/providers.ts", "packages/core/src/security/keychain.ts",
     ]);
-    expect(sources.filter((path) => /\.claude\.json|claude_desktop_config|\.codex\b|\.mcp\.json|\bmcp add\b|LaunchAgents|crontab|keytar|add-generic-password/.test(read(path)))).toEqual([]);
+    // The keychain has its own line in the list.
+    expect(sources.filter((path) => /\.claude\.json|claude_desktop_config|\.codex\b|\.mcp\.json|\bmcp add\b|LaunchAgents|crontab|keytar|add-generic-password/.test(read(path)))).toEqual(["packages/core/src/security/keychain.ts"]);
   });
 
   it("holds for the shell of the app", () => {

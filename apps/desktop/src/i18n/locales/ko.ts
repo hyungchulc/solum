@@ -1889,7 +1889,8 @@ export const ko = {
   "It is not there now, such as on a disk that is not connected.": "지금은 그 위치에 없습니다. 연결되지 않은 디스크에 있을 수 있습니다.",
   "This window: {count} settings such as the language and the colors, {size}. They are in the folders of the app.": "이 창에 저장된 언어, 색상 등의 설정 {count}개, {size}. 앱의 폴더 안에 있습니다.",
   "This browser: {count} settings such as the language and the colors, {size}. To remove them, delete the data of {address} in the settings of the browser.": "이 브라우저에 저장된 언어, 색상 등의 설정 {count}개, {size}. 제거하려면 브라우저 설정에서 {address}의 데이터를 삭제하십시오.",
-  "Solum has added no login item, no shortcut of the system and nothing to the keychain, and has changed no configuration of other programs.": "Solum은 로그인 항목, 시스템 단축키, 키체인에 아무것도 추가하지 않았고, 다른 프로그램의 설정도 바꾸지 않았습니다.",
+  "Solum has added no login item and no shortcut of the system, and has changed no configuration of other programs.": "Solum은 로그인 항목이나 시스템 단축키를 추가하지 않았고, 다른 프로그램의 설정도 바꾸지 않았습니다.",
+  "Passwords of messengers and tool servers in this keychain: {count}. Disconnecting them in Connections deletes them. What is left is in Keychain Access under com.solum.credentials, after you have quit Solum.": "이 키체인에 저장된 메신저와 도구 서버 비밀번호: {count}개. 연결 화면에서 연결을 끊으면 지워집니다. 남은 것은 Solum을 종료한 뒤 키체인 접근의 com.solum.credentials 이름으로 찾을 수 있습니다.",
   "What Solum cannot know: exports and copies that you have saved elsewhere, backups in a folder that you have used before, other programs in which you have entered Solum yourself, such as with its address {address}, what programs that Solum has started keep for themselves, such as Claude, Codex or tool servers, and what you have allowed Solum in the settings of the system, such as the microphone.": "Solum이 알 수 없는 것도 있습니다. 다른 곳에 저장한 내보내기와 사본, 전에 쓰던 폴더의 백업, {address} 주소 등으로 Solum을 직접 등록한 다른 프로그램, Claude, Codex, 도구 서버처럼 Solum이 실행한 프로그램이 스스로 보관하는 것, 마이크처럼 시스템 설정에서 Solum에 허용한 권한입니다.",
   "Show the plan": "제거 순서 보기",
   "Your plan. Solum does none of this. Copy it, because you need it when Solum is closed.": "제거 순서입니다. Solum은 이 중 아무것도 실행하지 않습니다. Solum을 종료한 뒤에 필요하니 복사해 두십시오.",
@@ -1904,4 +1905,5 @@ export const ko = {
   "In Explorer, paste the path of a folder into the address bar to open it.": "파일 탐색기의 주소 표시줄에 폴더 경로를 붙여 넣으면 폴더가 열립니다.",
   "In most file managers, Ctrl+L opens a folder by its path, and Ctrl+H shows names that begin with a dot.": "대부분의 파일 관리자에서 Ctrl+L을 누르면 경로로 폴더를 열 수 있고, Ctrl+H를 누르면 점으로 시작하는 이름이 보입니다.",
   "The whole plan as text": "전체 순서를 텍스트로",
+  "View as table": "표로 보기",
 } satisfies Record<MessageKey, string>

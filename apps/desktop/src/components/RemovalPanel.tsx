@@ -17,6 +17,7 @@ const kinds: Record<PlaceKind,MessageKey> = {
   memory:'Your memory folder {name}',
   plugin:'The folder of the plugin {name}',
   forest_agent:'Solum is an agent of this forest, with the name {name}. What it has brought there stays.',
+  keychain:'Passwords of messengers and tool servers in this keychain: {count}. Disconnecting them in Connections deletes them. What is left is in Keychain Access under com.solum.credentials, after you have quit Solum.',
   program:'The program that runs now. Remove the app, or the folder that you have installed it from, in the way that you have put it there.',
 }
 const parts: Record<NonNullable<Place['parts']>[number]['kind'],MessageKey> = {
@@ -57,7 +58,7 @@ export function RemovalPanel({workspace}:{workspace:string}) {
     field?.scrollIntoView?.({block:'center'}); field?.focus()
   }
 
-  const title = ({kind,name}:Place) => t(kinds[kind],name===undefined?undefined:{name:kind==='memory'||kind==='memory_notes'?memoryNames[name as keyof typeof memoryNames]:name})
+  const title = ({kind,name,count:saved}:Place) => t(kinds[kind],saved!==undefined?{count:count(saved)}:name===undefined?undefined:{name:kind==='memory'||kind==='memory_notes'?memoryNames[name as keyof typeof memoryNames]:name})
   const heading = (place:Place) => <>{title(place)}{place.bytes>0 && <span className="muted"> · {size(place.bytes)}</span>}</>
   const about = (place:Place) => <>
     <p className="muted break-all">{place.path}</p>
@@ -100,7 +101,7 @@ export function RemovalPanel({workspace}:{workspace:string}) {
       {list.places.some(place=>!can(place)) && <section aria-label={t('Yours, or not for this list to remove. All of this stays.')} className="space-y-2">
         <p>{t('Yours, or not for this list to remove. All of this stays.')}</p>
         <ul className="space-y-2">{list.places.filter(place=>!can(place)).map(place=><li key={place.id} className="space-y-1"><p>{heading(place)}</p>{about(place)}</li>)}</ul></section>}
-      <p>{t('Solum has added no login item, no shortcut of the system and nothing to the keychain, and has changed no configuration of other programs.')}</p>
+      <p>{t('Solum has added no login item and no shortcut of the system, and has changed no configuration of other programs.')}</p>
       <p className="muted">{t('What Solum cannot know: exports and copies that you have saved elsewhere, backups in a folder that you have used before, other programs in which you have entered Solum yourself, such as with its address {address}, what programs that Solum has started keep for themselves, such as Claude, Codex or tool servers, and what you have allowed Solum in the settings of the system, such as the microphone.',{address:list.mcp})}</p>
       <div className="actions"><button type="button" className="btn primary" disabled={!!busy||!chosen.length} onClick={()=>void plan()}>{t('Show the plan')}</button></div>
     </>}
