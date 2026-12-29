@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { basename } from "node:path";
 import { McpError, type McpServerInfo, type McpServers, type McpToolChoice, type McpToolMode } from "../adapters/mcpServers.js";
 import type { McpSession } from "../adapters/mcpSession.js";
 import type { EarlierMessage } from "../db/conversations.js";
@@ -6,8 +7,9 @@ import type { OneDb } from "../db/oneDb.js";
 import { told } from "../texts.js";
 import type { ChatWeb } from "./chatSources.js";
 import { LOCAL_MODEL, type AssistantReply } from "./modelRouter.js";
-import { askModel, ModelError, type CallOptions } from "./providers.js";
+import { ModelError, type CallOptions } from "./providers.js";
 import { runRouted, type Routing } from "./routing.js";
+import { SentLog, type SentPlace } from "./sentLog.js";
 
 /** A call that waits for the user, exactly as it would be made. */
 export interface ToolCall {
@@ -53,6 +55,12 @@ Reply with JSON only, one of these:
 - One call at a time, with an input that fits the schema of the tool. Put nothing in it that the tool does not need.
 - Do not make a call again that has failed or that the user has declined.
 - Reply {"done": true} when nothing needs an answer, when no tool helps, or when what the tools answered is enough. Somebody else writes the answer.`;
+
+function placeOfServer({ url, command }: McpServerInfo): SentPlace {
+  if (command) return { at: "program", name: basename(command[0]!) };
+  const host = url ? new URL(url).hostname : "";
+  return /^(localhost|127(\.\d+){3}|\[::1\])$/.test(host) ? { at: "program", name: host } : { at: "host", name: host };
+}
 
 type Offered = { name: string; server: McpServerInfo; tool: McpToolChoice };
 
@@ -142,6 +150,11 @@ Say what was done and what was not, only as it stands here. "failed" means that 
     this.waiting = undefined;
   }
 
+  /** The tools whose words go along, by name. */
+  answered(): string[] {
+    return [...new Set(this.steps.filter(({ text }) => text).map(({ server, tool }) => `${server}: ${tool}`))];
+  }
+
   private told() {
     let left = MAX_TEXT;
     return JSON.stringify(this.steps.map(({ text, ...step }) => {
@@ -163,10 +176,14 @@ Say what was done and what was not, only as it stands here. "failed" means that 
       question.said ? `What was said, as a JSON list:\n${question.said()}` : `The message:\n${question.message}`,
     ].join("\n\n");
     const { reply } = await runRouted(this.db, {
+      usedFor: "tool_choice", about: [
+        { kind: question.said ? "said" : "message" }, { kind: "earlier", count: earlier.length }, { kind: "tool_list", names: usable.map(({ server, tool }) => `${server.name}: ${tool.name}`) },
+        { kind: "tool_answers", names: this.answered() },
+      ],
       modelId, task: "quick_lookup", textLength: system.length + prompt.length, bare: true,
-      run: async (id) => {
+      run: async (id, _, send) => {
         if (id === LOCAL_MODEL) throw told(ModelError, "Solum Local cannot use tools. Choose another model.");
-        const { text, usage } = await askModel(id, { system, prompt, effort: "low" }, { ...options, ...(question.said && { check: () => void question.said([this.told()]) }) });
+        const { text, usage } = await send({ system, prompt, effort: "low" }, { ...options, ...(question.said && { check: () => void question.said([this.told()]) }) });
         return { reply: text, modelUsed: id, ...(usage && { usage }) };
       },
     });
@@ -227,12 +244,15 @@ Say what was done and what was not, only as it stands here. "failed" means that 
     if (!allowed()) return false;
     // Nothing from here to the call may wait.
     this.authorize(`${server.name}: ${tool.name}`);
+    const log = new SentLog(this.db), entry = log.begin({ usedFor: "tool", name: `${server.name}: ${tool.name}`, place: placeOfServer(server), parts: [{ kind: "input" }], text: { input } });
     this.heard.add(server.id);
     const late = AbortSignal.timeout(CALL_MS), step = { server: server.name, tool: tool.name, input };
     try {
       const { text, failed } = await session.call(tool.name, input, signal ? AbortSignal.any([signal, late]) : late);
       this.steps.push({ ...step, outcome: failed ? "failed" : "answered", text });
+      log.end(entry, failed ? "error" : "ok");
     } catch (error) {
+      log.end(entry, signal?.aborted ? "stopped" : "error");
       signal?.throwIfAborted();
       this.steps.push({ ...step, outcome: "failed", text: late.aborted ? "No answer in time." : (error as Error).message });
     }

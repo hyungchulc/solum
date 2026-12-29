@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import type { ModelProviderInfo } from "../types.js";
 import { reasonOf, told } from "../texts.js";
+import type { SentPlace } from "./sentLog.js";
 
 export interface ModelRequest {
   /** Standing instructions. */
@@ -295,6 +296,20 @@ export async function askModel(
     if (!cli) throw told(ModelError, "Ollama is not running. Open it and try again.");
     throw told(ModelError, "{name} could not start: {reason}", { name, reason: (error as Error).message });
   }
+}
+
+/** Where a request to this model goes, as far as can be known from here. */
+export async function placeOf(modelId: string): Promise<SentPlace> {
+  if (Object.hasOwn(CLI_PROVIDERS, modelId)) return { at: "provider", name: CLI_PROVIDERS[modelId]!.name };
+  if (ollamaElsewhere()) return { at: "host", name: ollamaUrl("/").hostname };
+  try {
+    const { models } = await (await fetch(ollamaUrl("/api/tags"), { signal: AbortSignal.timeout(1500) })).json() as { models?: Json[] };
+    const name = modelId.slice(OLLAMA_PREFIX.length), known = models?.find((model) => model.name === name || model.name === `${name}:latest`);
+    if (known) return known.remote_host ? { at: "provider", name: "Ollama" } : { at: "here" };
+  } catch {
+    // The request itself will say what is wrong.
+  }
+  return { at: "unknown" };
 }
 
 function ollamaElsewhere(): string | undefined {

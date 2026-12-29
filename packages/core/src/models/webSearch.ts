@@ -1,9 +1,10 @@
 import type { OneDb } from "../db/oneDb.js";
 import { told } from "../texts.js";
 import { AUTO_MODEL, LOCAL_MODEL } from "./modelRouter.js";
-import { askModel, cannotSearch, canSearchWeb, ModelError, type CallOptions } from "./providers.js";
+import { cannotSearch, canSearchWeb, ModelError, type CallOptions } from "./providers.js";
 import { cite } from "./recordAnswers.js";
 import { runRouted } from "./routing.js";
+import type { SentPart } from "./sentLog.js";
 
 export interface WebFindings {
   /** Empty when nothing was searched for. What the model knows by itself is not from the web. */
@@ -30,18 +31,18 @@ When nothing has to be looked up, do not search, and reply {"answer": "", "pages
  */
 export async function searchWeb(
   db: OneDb,
-  { about, modelId, onDevice }: { /** What the request is about, as the user is told. */ about: string; modelId: string; onDevice?: boolean },
+  { text, about, modelId, onDevice }: { /** All that it gets, as the user is told. */ text: string; /** What is in that, for the log. */ about: SentPart[]; modelId: string; onDevice?: boolean },
   options: CallOptions = {},
 ): Promise<WebFindings> {
   if (onDevice) throw told(ModelError, "A search of the web leaves this computer. Switch it off, or allow other models.");
   if (modelId === AUTO_MODEL || modelId === LOCAL_MODEL || !canSearchWeb(modelId)) throw cannotSearch();
   let searched: string[] = [];
   const { reply } = await runRouted(db, {
-    modelId, task: "quick_lookup", textLength: RULES.length + about.length, bare: true,
-    run: async (id) => {
-      const { text, usage, searched: words = [] } = await askModel(id, { system: RULES, prompt: about, effort: "low", web: true }, { timeoutMs: 90_000, ...options });
+    usedFor: "web_search", about, modelId, task: "quick_lookup", textLength: RULES.length + text.length, bare: true,
+    run: async (id, _, send) => {
+      const { text: said, usage, searched: words = [] } = await send({ system: RULES, prompt: text, effort: "low", web: true }, { timeoutMs: 90_000, ...options });
       searched = words;
-      return { reply: text, modelUsed: id, ...(usage && { usage }) };
+      return { reply: said, modelUsed: id, ...(usage && { usage }) };
     },
   });
   let found: { answer?: unknown; pages?: unknown };

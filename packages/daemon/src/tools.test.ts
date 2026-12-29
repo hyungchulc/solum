@@ -147,3 +147,34 @@ it("takes the yes to tools only for exactly those that were on then, also when t
   await change({ name: "Post" }); expect(await grants()).toEqual(back);
   expect((await call("POST", "/api/chat", { message: "Tell Kim", modelId: "claude", tools: "claude" })).status).toBe(400);
 });
+
+it("shows the app what has left, keeps the words only on demand, and lets nobody else ask", async () => {
+  installClaude();
+  const { id, tools: [send] } = await add(true);
+  await call("PATCH", `/api/mcp/servers/${id}`, { tool: "send", digest: send!.digest, mode: "free" });
+  const ask = async () => call("POST", "/api/chat", { message: "Tell Kim", modelId: "claude", tools: "claude", toolsGrant: (await grants()).chat });
+  const sent = async (query = "") => (await call("GET", `/api/sent${query}`)).data as { entries: { id: string; usedFor: string; name: string; status: string; parts: object[]; hasText: boolean }[]; names: string[]; next?: number };
+  expect((await ask()).data.reply).toBe("All done: true");
+  const { entries, names } = await sent();
+  expect(entries.map(({ usedFor, name, status }) => [usedFor, name, status]).reverse()).toEqual([["tool_choice", "claude", "ok"], ["tool", "Mail: send", "ok"], ["tool_choice", "claude", "ok"], ["chat", "claude", "ok"]]);
+  expect(entries[0]!.parts).toEqual([{ kind: "message" }, { kind: "tool_answers", names: ["Mail: send"] }]);
+  expect([names, entries.some(({ hasText }) => hasText), JSON.stringify(entries)]).toEqual([["Mail: send", "claude"], false, expect.not.stringContaining("Kim")]);
+
+  const two = await sent("?limit=2"); expect(two.entries).toHaveLength(2);
+  expect((await sent(`?limit=2&before=${two.next}`)).entries.map(({ id }) => id)).toEqual(entries.slice(2).map(({ id }) => id));
+  expect([(await sent("?usedFor=tool")).entries.length, (await sent("?name=claude&left=true")).entries.length, (await sent("?since=2999-01-01")).entries.length]).toEqual([1, 3, 0]);
+  for (const wrong of ["?usedFor=x", "?since=x", "?before=x", "?left=x"]) expect((await call("GET", `/api/sent${wrong}`)).status, wrong).toBe(400);
+
+  await call("PATCH", "/api/settings", { privacy: { keepSentText: true } }); await ask();
+  const [last] = (await sent("?usedFor=tool")).entries, text = async () => (await call("GET", `/api/sent/${last!.id}/text`)).data.text;
+  expect(await text()).toEqual({ input: { to: "Kim" } });
+  expect((await call("GET", "/api/sent/export?format=csv")).data.content).toContain("Kim");
+  await call("PATCH", "/api/settings", { privacy: { keepSentText: false } });
+  // Not when somebody looks next, but now.
+  expect(ctx.db.sqlite.prepare("SELECT count(*) AS n FROM sent_requests WHERE text IS NOT NULL").get()).toEqual({ n: 0 });
+  expect(await text()).toBeNull();
+
+  const offered = await call("POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "tools/list" });
+  expect(offered.data.result.tools.length).toBeGreaterThan(5); expect(JSON.stringify(offered.data)).not.toMatch(/sent_requests|keepSentText/);
+  expect((await call("DELETE", "/api/sent")).data).toEqual({ removed: 8 }); expect((await sent()).entries).toEqual([]);
+});
