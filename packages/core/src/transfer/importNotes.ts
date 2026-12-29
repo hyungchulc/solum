@@ -39,6 +39,8 @@ export interface PlannedNote {
   /** What is brought up to date, or for "edited", what both sides have changed. */
   fields?: ImportedField[];
   tags: string[];
+  /** The titles of what it is a page or a row of. */
+  within: string[];
   /** How many links lead to other notes that are there. */
   links: number;
   files: number;
@@ -358,13 +360,14 @@ async function plan(target: ImportTarget, bundle: Bundle, { destination, conflic
 
 export async function previewImport(target: ImportTarget, source: ImportSource, options: ImportOptions): Promise<ImportPreview> {
   const bundle = await readNotes(source), plans = await plan(target, bundle, options);
+  const titles = new Map(bundle.notes.map(({ identity, title }) => [identity, title]));
   const counts: ImportPreview["counts"] = { create: 0, copy: 0, update: 0, duplicate: 0, conflict: 0 };
   const notes = plans.map(({ note, action, target: goesTo, because, fields }): PlannedNote => {
     counts[action]++;
     let links = 0;
     if (note.kind !== "page") mapLinks(note.body, (link) => void (bundle.linked(note, link) && links++));
     const { source: from, kind, title, tags, files, missing, unclear, differences } = note;
-    return { source: from, kind, title, action, target: goesTo, ...(because && { because }), ...(fields && { fields }), tags, links, files: files.length, missing, unclear, differences };
+    return { source: from, kind, title, action, target: goesTo, ...(because && { because }), ...(fields && { fields }), tags, within: note.within.flatMap((identity) => titles.get(identity) ?? []), links, files: files.length, missing, unclear, differences };
   });
   return {
     ...options, receipt: receiptOf(target, options, plans, bundle.leftOut), format: bundle.format, counts, notes, leftOut: bundle.leftOut,
