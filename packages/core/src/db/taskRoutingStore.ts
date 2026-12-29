@@ -339,6 +339,17 @@ CREATE INDEX IF NOT EXISTS idx_task_routing_audit_record ON task_routing_audit(r
 /** How many kept decisions a listing returns by default, and at most. */
 export const TASK_ROUTING_AUDIT_LIMITS = { default: 50, max: 200 } as const;
 
+/**
+ * Safe bounds for pruning the routing audit log. Each bound is clamped into its range, so a call can never delete
+ * decisions younger than a day or cut the kept history below the newest 100 rows.
+ */
+export const TASK_ROUTING_AUDIT_PRUNE_LIMITS = {
+  maxAgeDays: { default: 90, min: 1, max: 36_500 },
+  maxRows: { default: 10_000, min: 100, max: 1_000_000 },
+} as const;
+
+const DAY_MS = 86_400_000;
+
 /** One decision kept in `task_routing_audit`, with its row number. The newest row has the highest id. */
 export interface TaskRoutingAuditRecord extends TaskRoutingAuditEntry {
   id: number;
@@ -349,6 +360,37 @@ export interface TaskRoutingAuditListOptions {
   limit?: number;
   /** Only the decisions kept for this task record. */
   recordId?: string;
+  /**
+   * Page cursor: only rows with a smaller row id than this are returned. Pass the `nextBefore` of the previous page.
+   * Rows are ordered by the stable row id, so decisions kept meanwhile do not shift older pages.
+   */
+  before?: number;
+}
+
+/** One page of kept routing decisions, newest first. */
+export interface TaskRoutingAuditPage {
+  entries: TaskRoutingAuditRecord[];
+  /** The id to pass as `before` for the next, older page. Absent on the last page. */
+  nextBefore?: number;
+}
+
+export interface TaskRoutingAuditPruneOptions {
+  /** Delete decisions made more than this many days before `now`. Defaults to 90; clamped to 1..36,500. */
+  maxAgeDays?: number;
+  /** Keep at most the newest this many decisions and delete the rest. Defaults to 10,000; clamped to 100..1,000,000. */
+  maxRows?: number;
+  /** Defaults to now. */
+  now?: string | Date;
+}
+
+export interface TaskRoutingAuditPruneResult {
+  /** How many kept decisions were deleted. */
+  deleted: number;
+}
+
+function clampedPruneValue(value: unknown, range: { default: number; min: number; max: number }): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return range.default;
+  return Math.min(range.max, Math.max(range.min, Math.floor(value)));
 }
 
 function auditRecordFromRow(row: Record<string, unknown>): TaskRoutingAuditRecord {
@@ -481,10 +523,12 @@ export class TaskRoutingStore {
   }
 
   /**
-   * The most recent kept routing decisions, newest first. `limit` defaults to 50 and is bounded to 1..200; `recordId`
-   * narrows the list to one task. Fails on a row it cannot read instead of guessing.
+   * One page of the most recent kept routing decisions, newest first. `limit` defaults to 50 and is bounded to 1..200;
+   * `recordId` narrows the list to one task; `before` returns only rows with a smaller row id than that cursor, and
+   * `nextBefore` is present when an older page exists. Fails on a bad cursor, a bad record id or a row it cannot read
+   * instead of guessing.
    */
-  listAudit(options: TaskRoutingAuditListOptions = {}): TaskRoutingAuditRecord[] {
+  listAudit(options: TaskRoutingAuditListOptions = {}): TaskRoutingAuditPage {
     const raw = options.limit;
     const limit = typeof raw === "number" && Number.isFinite(raw)
       ? Math.min(TASK_ROUTING_AUDIT_LIMITS.max, Math.max(1, Math.floor(raw))) : TASK_ROUTING_AUDIT_LIMITS.default;
@@ -492,9 +536,46 @@ export class TaskRoutingStore {
     if (recordId !== undefined && (typeof recordId !== "string" || recordId.trim() === "")) {
       throw new TypeError("The record id to list routing audit entries for cannot be empty.");
     }
-    const rows = (recordId === undefined
-      ? this.db.sqlite.prepare("SELECT * FROM task_routing_audit ORDER BY id DESC LIMIT ?").all(limit)
-      : this.db.sqlite.prepare("SELECT * FROM task_routing_audit WHERE record_id = ? ORDER BY id DESC LIMIT ?").all(recordId, limit)) as Record<string, unknown>[];
-    return rows.map(auditRecordFromRow);
+    const before = options.before;
+    if (before !== undefined && (typeof before !== "number" || !Number.isSafeInteger(before) || before < 0)) {
+      throw new TypeError("The before cursor must be a non-negative whole number.");
+    }
+    const where: string[] = [], values: (string | number)[] = [];
+    if (recordId !== undefined) {
+      where.push("record_id = ?");
+      values.push(recordId);
+    }
+    if (before !== undefined) {
+      where.push("id < ?");
+      values.push(before);
+    }
+    const clause = where.length === 0 ? "" : `WHERE ${where.join(" AND ")}`;
+    // One extra row says whether an older page exists without counting the rest of the table.
+    const rows = this.db.sqlite.prepare(`SELECT * FROM task_routing_audit ${clause} ORDER BY id DESC LIMIT ?`)
+      .all(...values, limit + 1) as Record<string, unknown>[];
+    const entries = rows.slice(0, limit).map(auditRecordFromRow);
+    return { entries, ...(rows.length > limit && { nextBefore: entries.at(-1)!.id }) };
+  }
+
+  /**
+   * Deletes kept routing decisions older than `maxAgeDays` and any beyond the newest `maxRows`; an omitted bound uses
+   * its default (90 days, 10,000 rows). Both bounds are clamped to `TASK_ROUTING_AUDIT_PRUNE_LIMITS`, so a call never
+   * removes the newest kept rows or recent decisions. Only rows of `task_routing_audit` are deleted; records, their
+   * title, body, properties and credentials are never read or touched. Returns how many rows were deleted.
+   */
+  pruneAudit(options: TaskRoutingAuditPruneOptions = {}): TaskRoutingAuditPruneResult {
+    const now = Date.parse(isoTime(options.now));
+    const ageDays = clampedPruneValue(options.maxAgeDays, TASK_ROUTING_AUDIT_PRUNE_LIMITS.maxAgeDays);
+    const maxRows = clampedPruneValue(options.maxRows, TASK_ROUTING_AUDIT_PRUNE_LIMITS.maxRows);
+    const cutoff = new Date(now - ageDays * DAY_MS).toISOString();
+    const deleted = this.db.transaction(() => {
+      const byAge = Number(this.db.sqlite.prepare("DELETE FROM task_routing_audit WHERE decided_at < ?").run(cutoff).changes);
+      // The oldest row among the newest maxRows; NULL when there are fewer rows, so nothing is deleted then.
+      const byRows = Number(this.db.sqlite.prepare(
+        "DELETE FROM task_routing_audit WHERE id < (SELECT id FROM task_routing_audit ORDER BY id DESC LIMIT 1 OFFSET ?)",
+      ).run(maxRows - 1).changes);
+      return byAge + byRows;
+    });
+    return { deleted };
   }
 }
