@@ -145,7 +145,7 @@ const sentQuery = ({left,...filter}:SentFilter,more:Record<string,string>|false)
 export const endpoint = 'http://127.0.0.1:47821'
 const base = '__TAURI_INTERNALS__' in window && location.port !== '1420' ? endpoint : ''
 
-/** solumd wants it for a GET that starts programs, because another website cannot send it. */
+/** solumd wants it for requests that start programs or load code, because another website cannot send it. */
 const ASKED = {'X-Solum-Request':'1'}
 
 /** The key of the workspace that the app shows. */
@@ -378,7 +378,7 @@ export const api = {
   leaveForest:() => request<ForestStatus>('forest','DELETE',undefined,undefined,ASKED),
   connect:(kind:MemorySystemKind,dirPath:string) => post<MemorySelection>('memory/connect',{kind,dirPath}),
   /** Runs the code of the plugin. `reload` names one that was added before, and solumd refuses if it now comes from another folder. */
-  addMemoryPlugin:(dirPath:string,reload?:MemorySystemKind) => post<{kind:MemorySystemKind;status:MemoryAdapterStatus}>('memory/plugins',{dirPath,reload}),
+  addMemoryPlugin:(dirPath:string,reload?:MemorySystemKind) => request<{kind:MemorySystemKind;status:MemoryAdapterStatus}>('memory/plugins','POST',{dirPath,reload},undefined,ASKED),
   removeMemoryPlugin:(kind:MemorySystemKind) => request<{removed:string}>('memory/plugins/'+id(kind.replace('custom:','')),'DELETE'),
   migrate:(from:MemorySystemKind,to:MemorySystemKind) =>
     post<{migrated:number;from:MemorySystemKind;to:MemorySystemKind}>('memory/migrate',{from,to}),

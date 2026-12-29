@@ -3,7 +3,7 @@ import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, truncat
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { checkMcpServer, createBackup, getSettings, prepareRestore, updateSettings } from "@solum/core";
+import { checkMcpServer, createBackup, getSettings, prepareRestore, updateSettings, PLUGIN_DIRS_KEY } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { handleMcpRequest } from "./mcp.js";
@@ -36,7 +36,7 @@ async function call(method: string, route: string, body?: unknown, headers: Reco
   return { status: response.status, headers: response.headers, data: text ? JSON.parse(text) : undefined };
 }
 
-/** For a GET that can start programs. */
+/** For a request that can start programs or load code. */
 const ASKED = { "X-Solum-Request": "1" };
 const ask = (route: string) => ok("GET", route, undefined, ASKED);
 
@@ -1050,6 +1050,42 @@ describe("settings", () => {
     }
   });
 
+  it("requires the local request guard before loading a memory plugin, including reloads", async () => {
+    const dirPath = path.join(workspaceDir, "mock-plugin");
+    const kind = "custom:mock-plugin";
+    const registered = ctx.db.getSetting(PLUGIN_DIRS_KEY);
+    const auditCount = ctx.db.listAudit().length;
+    // Only a manifest and an inert placeholder; the loader is replaced, no plugin code runs.
+    await mkdir(dirPath);
+    await writeFile(path.join(dirPath, "solum-memory.json"), JSON.stringify({ id: "mock-plugin", name: "Mock", main: "placeholder.txt" }));
+    await writeFile(path.join(dirPath, "placeholder.txt"), "");
+    const load = vi.spyOn(ctx.memoryHub, "usePlugin").mockResolvedValue(kind);
+    const getAdapter = ctx.memoryHub.getAdapter.bind(ctx.memoryHub);
+    const adapter = vi.spyOn(ctx.memoryHub, "getAdapter").mockImplementation(id => getAdapter(id === kind ? "memory-forest" : id));
+    try {
+      for (const [body, headers] of [
+        [{ dirPath: path.join(workspaceDir, "nonexistent") }, {}],
+        [{ dirPath }, {}],
+        [{ dirPath, reload: kind }, {}],
+        [{ dirPath }, { "X-Solum-Request": "0" }],
+      ] as const) {
+        expect(await call("POST", "/api/memory/plugins", body, headers)).toMatchObject({
+          status: 403, data: { error: expect.stringContaining("X-Solum-Request: 1") },
+        });
+      }
+      expect(load).not.toHaveBeenCalled();
+      expect(ctx.db.getSetting(PLUGIN_DIRS_KEY)).toEqual(registered);
+      expect(ctx.db.listAudit()).toHaveLength(auditCount);
+      expect(await ok("POST", "/api/memory/plugins", { dirPath }, ASKED)).toMatchObject({ kind });
+      expect(load).toHaveBeenCalledExactlyOnceWith(dirPath);
+      expect(ctx.db.getSetting(PLUGIN_DIRS_KEY)).toEqual({ "mock-plugin": dirPath });
+      expect(ctx.db.listAudit().length).toBeGreaterThan(auditCount);
+    } finally {
+      adapter.mockRestore();
+      load.mockRestore();
+    }
+  });
+
   it("adds, follows and removes a memory plugin, for the user alone", async () => {
     const dirPath = await mkdtemp(path.join(os.tmpdir(), "solum-plugin-"));
     const moved = await mkdtemp(path.join(os.tmpdir(), "solum-plugin-"));
@@ -1059,24 +1095,24 @@ describe("settings", () => {
     const kind = "custom:one-file";
     try {
       expect((await call("PATCH", "/api/settings", { memory: { activeSystem: kind } })).status).toBe(400);
-      expect((await call("POST", "/api/memory/plugins", { dirPath })).status).toBe(400);
+      expect((await call("POST", "/api/memory/plugins", { dirPath }, ASKED)).status).toBe(400);
       await cp(example, dirPath, { recursive: true });
       await writeFile(path.join(dirPath, "index.mjs"), 'export default () => { throw new Error("no database") }');
-      expect(await call("POST", "/api/memory/plugins", { dirPath })).toMatchObject({ status: 400, data: { error: expect.stringContaining("no database") } });
+      expect(await call("POST", "/api/memory/plugins", { dirPath }, ASKED)).toMatchObject({ status: 400, data: { error: expect.stringContaining("no database") } });
       await cp(example, dirPath, { recursive: true });
-      expect(await ok("POST", "/api/memory/plugins", { dirPath })).toMatchObject({ kind, status: { name: "One file", fileCount: 0 } });
+      expect(await ok("POST", "/api/memory/plugins", { dirPath }, ASKED)).toMatchObject({ kind, status: { name: "One file", fileCount: 0 } });
       expect((await ok("GET", "/api/memory/plugins")).plugins).toEqual([{ kind, dirPath }]);
       const shown = async () => (await ok("GET", "/api/bootstrap")).memoryStatuses.find((status: { kind: string }) => status.kind === kind);
       expect((await shown()).pluginDir).toBe(dirPath);
-      expect(await ok("POST", "/api/memory/plugins", { dirPath, reload: kind })).toMatchObject({ kind });
+      expect(await ok("POST", "/api/memory/plugins", { dirPath, reload: kind }, ASKED)).toMatchObject({ kind });
       // Another client loads the same plugin from another folder, so the first folder is not run again.
       await cp(example, moved, { recursive: true });
-      await ok("POST", "/api/memory/plugins", { dirPath: moved });
+      await ok("POST", "/api/memory/plugins", { dirPath: moved }, ASKED);
       expect((await shown()).pluginDir).toBe(moved);
-      expect(await call("POST", "/api/memory/plugins", { dirPath, reload: kind })).toMatchObject({ status: 409, data: { error: expect.stringContaining("Nothing was run") } });
-      expect((await call("POST", "/api/memory/plugins", { dirPath: moved, reload: "custom:else" })).status).toBe(409);
+      expect(await call("POST", "/api/memory/plugins", { dirPath, reload: kind }, ASKED)).toMatchObject({ status: 409, data: { error: expect.stringContaining("Nothing was run") } });
+      expect((await call("POST", "/api/memory/plugins", { dirPath: moved, reload: "custom:else" }, ASKED)).status).toBe(409);
       expect((await shown()).pluginDir).toBe(moved);
-      await ok("POST", "/api/memory/plugins", { dirPath });
+      await ok("POST", "/api/memory/plugins", { dirPath }, ASKED);
       await ok("POST", "/api/memory/migrate", { from: "memory-forest", to: kind });
       await ok("PATCH", "/api/settings", { memory: { activeSystem: kind } });
       expect((await call("DELETE", "/api/memory/plugins/one-file")).status).toBe(409);
