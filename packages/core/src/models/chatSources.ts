@@ -1,5 +1,4 @@
 import type { OneDb } from "../db/oneDb.js";
-import { textOf, told } from "../texts.js";
 import { isDashboardRequest, type AssistantReply } from "./modelRouter.js";
 import { ModelError, type CallOptions } from "./providers.js";
 import { cite } from "./recordAnswers.js";
@@ -35,10 +34,9 @@ export async function answerChatFromWeb(
   const reply = await answerChat(db, {
     ...request, ...(answer && { findings: `${request.findings ? `${request.findings}\n\n` : ""}${FINDINGS}\n${JSON.stringify({ text: answer, pages: pages.map(({ number, title, url }) => ({ number, title, url })) })}`, about: [...request.about ?? [], { kind: "web" as const, ...(found.length && { names: found.map(({ url }) => url) }) }] }),
   }, options).catch((error: unknown) => {
-    // The search did reach the service, so this is no message that nobody has got yet and that could go out again.
-    if (!(error instanceof ModelError) || error.kind !== "offline") throw error;
-    const text = textOf(error);
-    throw text ? told(ModelError, text.key, text.params) : new ModelError(error.message);
+    // The search did reach the service, so somebody has got the message.
+    if (error instanceof ModelError) delete error.unsent;
+    throw error;
   });
   return { ...reply, reply: answer ? cite(reply.reply, pages).answer : reply.reply, web: { searched, pages } };
 }

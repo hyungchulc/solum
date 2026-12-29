@@ -249,7 +249,7 @@ it("searches the web once at most for a message that waited", async () => {
     console.log(JSON.stringify({ type: "result", is_error: !search, result: search ? '{"answer":"","pages":[]}' : "Unable to connect to API (ENOTFOUND)" }));`);
   await run(); await run();
   expect(got()).toEqual(["search", "answer"]);
-  expect((await queueOf(id))[0].slice(0, 2)).toEqual(["Look it up", "held"]);
+  expect(await queueOf(id)).toEqual([["Look it up", "held", "{reason}" + UNSURE]]);
 });
 
 /** Models whose service is a server of this test, which counts what arrives there. */
