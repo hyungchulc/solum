@@ -141,11 +141,11 @@ function cleanText(value: unknown, field: string, max: number): string {
   return clean;
 }
 
-function cleanAgentId(value: unknown): string {
+export function cleanAgentId(value: unknown): string {
   return cleanText(value, "The agent id", FOREST_GRANT_LIMITS.agent);
 }
 
-function cleanAgentName(value: unknown): string | undefined {
+export function cleanAgentName(value: unknown): string | undefined {
   if (value === undefined || value === null) return undefined;
   if (typeof value !== "string") throw new TypeError("The agent name must be text.");
   if (CONTROL_CHARS.test(value)) throw new TypeError("The agent name must not contain control characters.");

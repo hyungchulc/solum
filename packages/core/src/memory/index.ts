@@ -14,4 +14,5 @@ export { isDay } from "./newest.js";
 export * from "./links.js";
 export * from "./pages.js";
 export * from "./forestGrants.js";
+export * from "./forestProposals.js";
 

@@ -4,6 +4,7 @@ import {
 } from "@solum/core";
 import { AgentAnswer, callerName, changeFor, type AgentCaller } from "./agentChanges.js";
 import type { SolumContext } from "./app.js";
+import { recordForestProposal } from "./forestProposals.js";
 import {
   auditForestRead, checkForestPropose, filterForestPages, forestAgentFrom, forestClosedReason, openForestGate, readForestPage, searchForest, timelineForest,
   type ForestGate, type ForestOutcome, type ForestPageRead,
@@ -222,6 +223,8 @@ const TOOLS: Record<string, Tool> = {
         provenance: MCP_PROVENANCE,
         evidenceRefs: optStrings(args, "evidenceRefs") ?? [],
       });
+      // The waiting proposal is listed in the user's review queue in One DB as well (#524), by the agent the grant was checked for.
+      recordForestProposal(ctx, proposal, gate.agent);
       auditForestRead(ctx, actor, gate.agent.id, "memory_propose_write", true, "granted", gate.scope);
       return { proposal };
     },

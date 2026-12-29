@@ -20,6 +20,7 @@ import { AUDIO, Recordings } from "../meetings/recordings.js";
 import { withSummary, withTranscript } from "../meetings/transcript.js";
 import { MemoryHub } from "../memory/memoryHub.js";
 import { ForestReadGrants } from "../memory/forestGrants.js";
+import { ForestProposals } from "../memory/forestProposals.js";
 import { ConnectorStore } from "../connectors/connectorStore.js";
 import { ConnectionGrants } from "../connectors/connectionGrants.js";
 import { CliPermissionStore } from "../models/cliPermissionStore.js";
@@ -78,6 +79,7 @@ const put = (path: string, content: string) => { mkdirSync(join(path, ".."), { r
 /** Makes every table that Solum has. */
 async function everything() {
   void new ForestReadGrants(db);
+  void new ForestProposals(db);
   void new ConnectorStore(db);
   void new ConnectionGrants(db);
   void new CliPermissionStore(db);

@@ -1,0 +1,246 @@
+import {
+  assertExecutionAllowed, ForestProposals, FOREST_PROPOSAL_STATUSES,
+  type ForestPage, type ForestProposal, type MemoryAdapter, type MemoryProposal, type OneDb,
+} from "@solum/core";
+import type { SolumContext } from "./app.js";
+import { closedReason, type ForestAgent, type ForestOutcome } from "./forestAccess.js";
+import { forestGrantsOf } from "./forestGrants.js";
+import { HttpError } from "./refuse.js";
+import { optCount, optEnum, type Input } from "./validate.js";
+
+/**
+ * The daemon's part of the Memory Forest proposal queue (#524, Slice 5). An agent with a `propose` grant asks for a
+ * page change with MCP `memory_propose_write`; the proposal is created in the Memory Forest and recorded here as a
+ * waiting row of `forest_proposals` in One DB. The user then lists the queue (cursor pages, optionally by status),
+ * approves one (the change is committed to the Memory Forest with the user's own yes) or rejects one.
+ *
+ * Only these user routes decide a proposal: an agent cannot approve its own (`memory_commit_write` stays denied), and
+ * the proposal stays pending in the Memory Forest until the user says yes here or through the generic memory routes —
+ * a decision made there is applied to the row by `ForestProposals.syncFromMemory`, so the queue never shows a decided
+ * proposal as waiting. Approval is fail-closed: the agent's grant is read again (active, `propose` mode, the page
+ * still inside its scope), and the page must not have changed since the proposal was made. The state change itself is
+ * atomic (`pending -> approved | rejected`), so the same proposal cannot be approved twice.
+ *
+ * Nothing here writes a page path, page text or secret into a log: the audit entries name the proposal id, the agent
+ * and the outcome word only.
+ */
+
+const UI_ACTOR = "desktop_ui";
+const FOREST_KIND = "memory-forest" as const;
+
+interface ProposalCall {
+  ctx: SolumContext;
+  params: string[];
+  query: Input;
+  body: Input;
+}
+
+/** One store per workspace database: it creates `forest_proposals` the first time the database needs it. */
+const stores = new WeakMap<OneDb, ForestProposals>();
+export function forestProposalsOf(db: OneDb): ForestProposals {
+  let store = stores.get(db);
+  if (!store) { store = new ForestProposals(db); stores.set(db, store); }
+  return store;
+}
+
+/** The Memory Forest that the proposals belong to. Not the memory in use: the queue is the forest's own. */
+function forestAdapter(ctx: SolumContext): MemoryAdapter {
+  return ctx.memoryHub.getAdapter(FOREST_KIND);
+}
+
+/** A connected Memory Forest folder that cannot be reached now refuses the request, as every other memory write does. */
+function reachableForest(ctx: SolumContext) {
+  const dir = ctx.memoryHub.unavailableDir(FOREST_KIND);
+  if (dir) throw new HttpError(409, `The connected Memory Forest folder cannot be reached: ${dir}. Make it available again or connect another one.`);
+}
+
+/** One proposal for the API: the row without its internal seq. */
+function proposalView({ seq: _seq, ...proposal }: ForestProposal) {
+  return proposal;
+}
+
+/**
+ * Records a proposal that MCP `memory_propose_write` just made in Memory Forest, so that it waits in the queue too.
+ * Any other memory, or a proposal the memory already settled, is not a queue row. A queue that cannot be written is
+ * no error for the agent: the proposal itself is in the Memory Forest either way (the same as the audit log).
+ */
+export function recordForestProposal(ctx: Pick<SolumContext, "db">, proposal: MemoryProposal, agent: ForestAgent): void {
+  if (proposal.system !== FOREST_KIND || proposal.status !== "pending") return;
+  try {
+    forestProposalsOf(ctx.db).enqueue({
+      id: proposal.id, agentId: agent.id, agentName: agent.name, path: proposal.path, layer: proposal.layer, mode: proposal.mode,
+      content: proposal.content, authorModel: proposal.authorModel, ...(proposal.session !== undefined && { session: proposal.session }),
+      evidenceRefs: proposal.evidenceRefs, baseRevision: proposal.baseRevision, createdAt: proposal.createdAt,
+    });
+  } catch (error) {
+    console.error(`The Memory Forest proposal queue could not be recorded: ${(error as Error).message}`);
+  }
+}
+
+/**
+ * `GET /api/forest-proposals`: the queue newest first. `status` narrows it to pending, approved or rejected; `limit`
+ * is 1..200 (50 by default); `before` is the `nextBefore` of the previous page. Before a page that can hold waiting
+ * rows, a decision that the Memory Forest already made through the generic memory routes is applied to the rows, and
+ * a waiting proposal whose page changed since it was made carries `stale: true` (it can only be rejected).
+ */
+export async function listForestProposals({ ctx, query }: ProposalCall) {
+  const store = forestProposalsOf(ctx.db);
+  const status = optEnum(query, "status", FOREST_PROPOSAL_STATUSES);
+  const limit = optCount(query, "limit");
+  const before = optCount(query, "before");
+  let waiting: Map<string, MemoryProposal> | undefined;
+  if ((status === undefined || status === "pending") && !ctx.memoryHub.unavailableDir(FOREST_KIND)) {
+    try {
+      const all = await forestAdapter(ctx).listProposals();
+      store.syncFromMemory(all);
+      waiting = new Map(all.filter((proposal) => proposal.status === "pending").map((proposal) => [proposal.id, proposal]));
+    } catch {
+      // A Memory Forest that cannot be read now does not hide what the queue already knows.
+    }
+  }
+  const page = store.list({ ...(status !== undefined && { status }), ...(limit !== undefined && { limit }), ...(before !== undefined && { before }) });
+  return {
+    proposals: page.proposals.map((proposal) => ({
+      ...proposalView(proposal),
+      ...(proposal.status === "pending" && waiting !== undefined && { stale: waiting.get(proposal.id)?.stale === true }),
+    })),
+    ...(page.nextBefore !== undefined && { nextBefore: page.nextBefore }),
+  };
+}
+
+type ProposeOutcome = ForestOutcome | "stale";
+
+/**
+ * Whether the agent's grant still allows this proposal now. Fail-closed: the grant is read again (active, `propose`
+ * mode), and a `tags` scope is decided by the front matter of the page as the change would leave it. A `folders` or
+ * `all` scope is decided by path alone.
+ */
+async function recheckProposeGrant(ctx: SolumContext, row: ForestProposal): Promise<{ ok: true } | { ok: false; reason: string; outcome: ProposeOutcome }> {
+  const store = forestGrantsOf(ctx.db), state = store.accessState(row.agentId);
+  const agent: ForestAgent = { id: row.agentId, name: row.agentName ?? row.agentId };
+  if (!state.active) {
+    return { ok: false, reason: closedReason(agent, state.state), outcome: state.state === "missing" ? "no grant" : state.state };
+  }
+  if (state.grant.mode !== "propose") {
+    return { ok: false, reason: `Agent ${row.agentId} may only read Memory Forest pages, not propose changes.`, outcome: "read-only grant" };
+  }
+  let page: ForestPage = { path: row.path };
+  if (state.grant.scope.kind === "tags") {
+    let before: string | undefined;
+    if (row.mode === "append") {
+      try { before = (await forestAdapter(ctx).read(row.path)).content; }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    }
+    const content = row.content ?? "";
+    page = { path: row.path, content: before === undefined ? content : before + (before.endsWith("\n") ? "" : "\n") + content };
+  }
+  const decision = store.authorize(row.agentId, page, "propose");
+  if (!decision.allowed) {
+    // authorize reads the database again: a revoke, switch-off or expiry since the line above is what refused it.
+    const after = store.accessState(row.agentId);
+    if (!after.active) return { ok: false, reason: decision.reason, outcome: after.state === "missing" ? "no grant" : after.state };
+    return { ok: false, reason: decision.reason, outcome: after.grant.mode !== "propose" ? "read-only grant" : "outside scope" };
+  }
+  return { ok: true };
+}
+
+/** The user's own yes to commit one proposal, through the execution gate and into the audit log, by its id only. */
+function authorizeApproval(ctx: SolumContext, row: ForestProposal) {
+  const summary = `Approve Memory Forest proposal ${row.id} of agent ${row.agentId}`;
+  assertExecutionAllowed(
+    { action: "memory_commit_upper", target: row.id, provenance: "user_direct", actor: UI_ACTOR },
+    (decision) => ctx.db.recordAudit({ ...decision, actor: UI_ACTOR, summary }),
+  );
+}
+
+/** A refusal of the approval, recorded with the proposal id, the agent and the outcome word only. */
+function auditApprovalRefused(ctx: SolumContext, row: ForestProposal, outcome: ProposeOutcome) {
+  const summary = `Memory Forest proposal ${row.id} of agent ${row.agentId} was not approved: ${outcome}`;
+  ctx.db.recordAudit({
+    allowed: false, reason: summary, provenance: "user_direct", action: "memory_commit_upper", target: row.id, actor: UI_ACTOR,
+    summary, checkedAt: new Date().toISOString(),
+  });
+}
+
+/**
+ * `POST /api/forest-proposals/:id/approve`: the user's yes for one waiting proposal. Unknown id is 404; a proposal
+ * already approved or rejected is 409; a proposal that the Memory Forest no longer holds as pending (decided through
+ * the generic memory routes, or gone) is settled here first and answered 409; a page that changed since the proposal
+ * was made (stale) is 409; an agent whose grant is no longer active in `propose` mode for this page is 403 and the
+ * proposal stays waiting. Otherwise the row moves `pending -> approved` atomically, the Memory Forest commits the
+ * change as the user's own (`user_direct`), and the proposed text is dropped from the queue. If the commit fails the
+ * claim is put back to waiting, so nothing is lost.
+ */
+export async function approveForestProposal({ ctx, params }: ProposalCall) {
+  const id = params[0] ?? "";
+  const store = forestProposalsOf(ctx.db), row = store.get(id);
+  if (!row) throw new HttpError(404, "Memory Forest proposal not found.");
+  if (row.status !== "pending") throw new HttpError(409, `This proposal was already ${row.status}.`);
+  reachableForest(ctx);
+  const forest = forestAdapter(ctx);
+  // What the Memory Forest says now: a decision made through the generic memory routes settles the row first.
+  const all = await forest.listProposals();
+  store.syncFromMemory(all);
+  const current = all.find((proposal) => proposal.id === id), waiting = store.get(id)!;
+  if (waiting.status !== "pending") throw new HttpError(409, `This proposal was already ${waiting.status}.`);
+  if (!current || current.status !== "pending") throw new HttpError(409, "The Memory Forest has no pending proposal with this id any more.");
+  if (current.stale) {
+    auditApprovalRefused(ctx, waiting, "stale");
+    throw new HttpError(409, "The page changed since this proposal was made, so it can only be rejected.");
+  }
+  const allowed = await recheckProposeGrant(ctx, waiting);
+  if (!allowed.ok) {
+    auditApprovalRefused(ctx, waiting, allowed.outcome);
+    throw new HttpError(403, allowed.reason);
+  }
+  authorizeApproval(ctx, waiting);
+  const claimed = store.claim(id, "approved", UI_ACTOR);
+  if (!claimed) throw new HttpError(409, "This proposal was already decided.");
+  try {
+    const committed = await forest.commitWrite(id, UI_ACTOR, "user_direct");
+    store.discardContent(id);
+    return { proposal: proposalView(store.get(id)!), revisionId: committed.revisionId };
+  } catch (error) {
+    store.release(id, "approved", UI_ACTOR);
+    const message = (error as Error).message;
+    if (/^Page changed since proposal/.test(message)) throw new HttpError(409, "The page changed since this proposal was made, so it can only be rejected.");
+    if (/^No pending proposal/.test(message)) throw new HttpError(409, "The Memory Forest has no pending proposal with this id any more.");
+    throw error;
+  }
+}
+
+/**
+ * `POST /api/forest-proposals/:id/reject`: the user's no for one waiting proposal. Unknown id is 404; an already
+ * decided proposal is 409. The row moves `pending -> rejected` atomically and the Memory Forest forgets the proposal
+ * as the user's own rejection (`user_direct`); nothing is written to a page. A proposal that the Memory Forest already
+ * committed through another route is settled here first and answered 409. A proposal that the forest no longer lists
+ * is settled in the queue alone. The proposed text is dropped from the queue.
+ */
+export async function rejectForestProposal({ ctx, params }: ProposalCall) {
+  const id = params[0] ?? "";
+  const store = forestProposalsOf(ctx.db), row = store.get(id);
+  if (!row) throw new HttpError(404, "Memory Forest proposal not found.");
+  if (row.status !== "pending") throw new HttpError(409, `This proposal was already ${row.status}.`);
+  reachableForest(ctx);
+  const forest = forestAdapter(ctx);
+  const claimed = store.claim(id, "rejected", UI_ACTOR);
+  if (!claimed) throw new HttpError(409, "This proposal was already decided.");
+  try {
+    await forest.rejectWrite(id, "user_direct");
+  } catch (error) {
+    let found: MemoryProposal | undefined, listed = true;
+    try { found = (await forest.listProposals()).find((proposal) => proposal.id === id); } catch { listed = false; }
+    if (!listed || found?.status === "pending") {
+      store.release(id, "rejected", UI_ACTOR);
+      throw error;
+    }
+    if (found?.status === "committed") {
+      store.release(id, "rejected", UI_ACTOR);
+      store.syncFromMemory([found]);
+      throw new HttpError(409, "This proposal was approved in the Memory Forest, so it cannot be rejected.");
+    }
+    // Rejected there already, or gone from the forest: the queue row is what is left to settle.
+  }
+  store.discardContent(id);
+  return { proposal: proposalView(store.get(id)!) };
+}

@@ -218,6 +218,9 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "picture_compaction", "picture_compaction_pending",
   // Per-agent Memory Forest read grants and their one-time prompts. A yes counts only where it was given, so a restore shows none (#524).
   "forest_read_grants", "forest_read_prompts",
+  // The review queue of Memory Forest proposals from agents with a propose grant: it waits for the user on this device, and a restore
+  // clears it with the grants (#524). The Memory Forest folder keeps the proposals themselves.
+  "forest_proposals",
   // CLI permission presets, Bypass consents, the Bypass audit log and the last verified CLI probe. A choice and a yes count only in this workspace, a restore drops the
   // presets, consents and probe snapshots, and the log names folders of this computer (#525).
   "cli_permission_presets", "cli_bypass_consents", "cli_bypass_audit", "cli_permission_probes",
