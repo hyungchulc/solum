@@ -81,6 +81,11 @@ export function zoneOffset(timeZone: string): Offset {
   };
 }
 
+const offsetIn = (timeZone: string): Offset => timeZone ? zoneOffset(timeZone) : machineOffset;
+
+/** The day that it is there at a moment, such as "2026-12-30". No zone means the machine's. */
+export const dayIn = (timeZone: string, now: Date) => new Date(now.getTime() + offsetIn(timeZone)(now.getTime())).toISOString().slice(0, 10);
+
 /** `local` is a date and time in the zone, written as if it were UTC. */
 function toMoment(local: number, offset: Offset): number {
   const before = offset(local - DAY);
@@ -91,7 +96,7 @@ function toMoment(local: number, offset: Offset): number {
 
 function search(schedule: string, now: Date, step: 1 | -1, timeZone: string): Date | null {
   const { hours, minutes, matchesDay } = parseCron(schedule);
-  const offset = timeZone ? zoneOffset(timeZone) : machineOffset;
+  const offset = offsetIn(timeZone);
   const time = now.getTime();
   const today = Math.floor((time + offset(time)) / DAY) * DAY;
   for (let days = 0; days <= SEARCH_DAYS; days++) {
