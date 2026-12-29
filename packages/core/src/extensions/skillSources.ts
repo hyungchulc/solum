@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readdirSync, statSync } from "node:fs";
-import { basename, isAbsolute, join, normalize, relative, sep } from "node:path";
+import { basename, isAbsolute, join, normalize, relative, sep, win32 } from "node:path";
 import { told } from "../texts.js";
 import { checkedPaths, isLeftover, SKILL_FILE, visible, type SkillFile } from "./skill.js";
 import { readSkill } from "./skillFolders.js";
@@ -196,11 +196,11 @@ async function get(address: string, most: number, accept?: string, signal?: Abor
   }
 }
 
-/** A source as the app sends it back. */
+/** A source as the app sends it back, or as it stands in a backup. */
 export function checkedSource({ type, ref, path, branch, commit }: SkillSource): SkillSource {
   const parts = path ? path.split("/") : [];
   if (parts.some((part) => !part || /^\.+$|[\\\0]/.test(part)) || (commit !== undefined && !COMMIT.test(commit))) throw new TypeError("This is no source of a skill.");
-  if (type === "github" ? !/^[\w.-]{1,100}\/[\w.-]{1,100}$/.test(ref) || ref.split("/").some((part) => /^\.+$/.test(part)) || !commit : !isAbsolute(ref)) throw new TypeError("This is no source of a skill.");
+  if (type === "github" ? !/^[\w.-]{1,100}\/[\w.-]{1,100}$/.test(ref) || ref.split("/").some((part) => /^\.+$/.test(part)) || !commit : !isAbsolute(ref) && !win32.isAbsolute(ref)) throw new TypeError("This is no source of a skill.");
   return { type, ref, path, ...(branch && { branch }), ...(type === "github" && commit && { commit }) };
 }
 

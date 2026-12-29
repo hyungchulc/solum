@@ -177,6 +177,19 @@ it("tries each folder on its own, and says why one has failed", async () => {
   expect((await skills.preview({ action: "write", id, folders: ["claude"] })).changes[0]!.problem!.message).toContain("Solum cannot read");
 });
 
+it("does nothing with a list from a backup that Solum would not have made itself", async () => {
+  install("claude");
+  const id = await addTo(["claude"]), write = () => skills.preview({ action: "write", id, folders: ["agents"] }), change = (sql: string) => db.sqlite.exec(sql);
+  put(join(home, "photos", "a.txt"), "x"); put(join(home, "photos", ".solum-old-b", "a.txt"), "x");
+  change("UPDATE skill_files SET path = '../../../evil.sh' WHERE path = 'scripts/go.sh'"); await expect(write()).rejects.toThrow("would not be the same on every computer");
+  change("DELETE FROM skill_files WHERE path <> 'SKILL.md'"); change("UPDATE extensions SET name = '../../photos', source = '{\"type\":\"github\",\"ref\":\"../x\"}'"); await expect(write()).rejects.toThrow("This skill is called notes now.");
+  // A place that is no folder of a skill is forgotten, so nothing there is ever touched.
+  change(`UPDATE extension_places SET file = '${join(home, "photos", "b")}', state = 'removing'`);
+  expect((await skills.state()).items[0]!.source).toEqual({ type: "found", ref: "?", path: "" });
+  await apply({ action: "remove", id });
+  expect([(await skills.state()).items, readdirSync(join(home, "photos"))]).toEqual([[], [".solum-old-b", "a.txt"]]);
+});
+
 it("takes a skill of a CLI into the list and touches nothing there, and finds each only once", async () => {
   install("codex", "claude");
   put(join(home, ".codex", "skills", "pdf", "SKILL.md"), md("pdf")); put(join(home, ".codex", "skills", ".system", "x", "SKILL.md"), md("x")); put(at("claude", "synced", "SKILL.md"), md("a")); put(at("claude", "odd", "SKILL.md"), "no top");

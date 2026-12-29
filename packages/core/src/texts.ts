@@ -398,7 +398,7 @@ export const ERROR_TEXTS = [
   "Write at least {count} letters.",
   "Paste an address, the name of a package or a command.",
   "{place} knows nothing by the name {name}.",
-  "The registry has several servers from this page. Search for its name and choose one.",
+  "The registry has servers that name this page, which anybody can do. Search for its name, look at who has listed it, and choose one.",
   "GitHub does not say in a fixed way how this server is started, and the registry does not list it. Copy its command or its address from the README.",
   "This package has no program that could be started.",
   "Stale preview: something has changed since you looked at it. Nothing was written. Look at it again.",
@@ -422,6 +422,8 @@ export const ERROR_TEXTS = [
   "Solum starts this program once, to see which tools it has. All of them are off until you allow them.",
   "On Windows, Solum itself cannot give settings to a program yet.",
   "Solum was stopped before this was done.",
+  "Solum is still writing this.",
+  "Solum keeps each header like a secret, and {name} is too short for that. Leave out the header or Solum.",
   "There is a server with this name already. Choose another one.",
   // skills
   "This skill has more than {count} files, so Solum does not take it.",

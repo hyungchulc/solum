@@ -1310,7 +1310,7 @@ async function carryOutExtension({ ctx, body }: RouteCall) {
 
 async function releaseExtension({ ctx, params }: RouteCall) {
   const target = EXTENSION_TARGETS.find((id) => id === params[1]);
-  if (!target || !ctx.extensions.release(params[0]!, target)) throw new HttpError(404, "Place not found.");
+  if (!target || !(await ctx.extensions.release(params[0]!, target))) throw new HttpError(404, "Place not found.");
   return { state: await ctx.extensions.state() };
 }
 

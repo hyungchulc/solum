@@ -65,6 +65,9 @@ export interface SkillFront {
 }
 
 const MOST_WORDS = 1024, TAKEN_WORDS = 4096;
+/** Every CLI takes these, and each is a plain name of a folder. */
+export const isSkillName = (name: string) => /^[a-z0-9]+(-[a-z0-9]+)*$/.test(name) && name.length <= 64 && !WINDOWS_NAME.test(name) && !["synced", "anthropic-skills"].includes(name);
+
 const unreadable = (line: number) => told(TypeError, "Solum does not understand line {line} of SKILL.md, so it does not take this skill.", { line });
 const ESCAPES: Record<string, string> = { n: "\n", t: "\t", r: "\r", '"': '"', "\\": "\\", "/": "/", " ": " " };
 
@@ -114,7 +117,7 @@ export function readFront(text: string): { front: SkillFront; body: string } {
   }
   const read = (key: string) => { const field = fields.get(key); return field ? scalar(field.first, field.more, field.line) : { value: "", loose: false }; };
   const name = read("name"), description = read("description");
-  if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name.value) || name.value.length > 64 || WINDOWS_NAME.test(name.value) || ["synced", "anthropic-skills"].includes(name.value))
+  if (!isSkillName(name.value))
     throw told(TypeError, "This skill has no name that every CLI takes. A name has small letters, digits and single hyphens, with 64 at most.");
   if (!description.value || description.value.length > TAKEN_WORDS) throw told(TypeError, "This skill needs a description, with {count} characters at most.", { count: TAKEN_WORDS });
   const others = [...fields].filter(([key]) => key !== "name" && key !== "description").map(([key, { first, more }]) => ({ name: key, value: visible([first, ...more].join("\n").trimEnd().replace(/^\n/, "")) }));

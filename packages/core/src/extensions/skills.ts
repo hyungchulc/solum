@@ -1,13 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { OneDb } from "../db/oneDb.js";
 import { told } from "../texts.js";
 import { CLI_IDS, CLIS, commandOf, type CliId, type CliPlace } from "./clis.js";
 import { EXTENSION_TABLES, note, saidOf, type ExtensionChoices, type Said } from "./extensions.js";
-import { aboutSkill, differences, digestOf, readFront, SKILL_FILE, SKILL_LIMITS, textOfFile, visible, type FileDifference, type SkillAbout, type SkillFile } from "./skill.js";
+import { aboutSkill, checkedPaths, differences, digestOf, isSkillName, readFront, SKILL_FILE, SKILL_LIMITS, textOfFile, visible, type FileDifference, type SkillAbout, type SkillFile } from "./skill.js";
 import { failed, folderPath, foldersFor, foldersOf, isSameFolder, keepSkill, lookAt, putSkill, readsFolder, readSkill, recoverSkill, SKILL_FOLDERS, skillsIn, standingKey, takesOne, type SkillFolderId, type Standing } from "./skillFolders.js";
-import type { SkillFinds, SkillSource, SkillSources } from "./skillSources.js";
+import { checkedSource, type SkillFinds, type SkillSource, type SkillSources } from "./skillSources.js";
 
 // The skill itself is one of the extensions, and its folders are their places. This has its files, so that Solum can write them again.
 const TABLES = `
@@ -111,7 +111,7 @@ export class Skills {
       return { id, path, clis: this.readers(path, here), chosen: sync && here.length > 0 && wanted.includes(id), ...(same && { same: "agents" as const }) };
     });
     const items = rows.map((row): InstalledSkill => {
-      const known = this.known(row.id), { id, name, description, source, addedAt, leaving } = row;
+      const known = this.known(row), { id, name, description, source, addedAt, leaving } = row;
       const places = folders.filter((folder) => !folder.same || known.has(folder.id)).map((folder) => this.show(row, folder.id, known.get(folder.id)));
       return { id, name, description, source, addedAt, leaving, places, notes: this.twice(name, here, []) };
     });
@@ -205,11 +205,11 @@ export class Skills {
   }
 
   private plan(request: SkillRequest, here: CliId[]): { preview: SkillPreview; steps: Step[] } {
-    const row = request.action === "install" ? undefined : this.row(request.id), known = row ? this.known(row.id) : new Map<SkillFolderId, Known>();
+    const row = request.action === "install" ? undefined : this.row(request.id), known = row ? this.known(row) : new Map<SkillFolderId, Known>();
     const fresh = request.action === "install" || request.action === "update" ? this.lookedAt(request.skill) : undefined;
     const files = request.action === "remove" ? undefined : fresh?.files ?? this.files(row!.id), about = files && aboutSkill(files), name = row?.name ?? about!.name;
     if (request.action === "install") this.assertNew(name);
-    if (request.action === "update" && about!.name !== name) throw told(TypeError, "This skill is called {name} now. Install it as a new one, and remove the old one if you do not need it.", { name: about!.name });
+    if (about && about.name !== name) throw told(TypeError, "This skill is called {name} now. Install it as a new one, and remove the old one if you do not need it.", { name: about!.name });
     const folders = request.action === "install" || request.action === "write" ? request.folders : request.action === "remove" && request.folders ? request.folders : [...known.keys()];
     const steps = SKILL_FOLDERS.filter((id) => folders.includes(id)).map((id) => this.planFolder(id, name, known.get(id), files, !!request.over?.includes(id), here, request.action === "update"));
     const source = fresh?.source ?? row!.source, moved = (one: Step) => (one.problem ? [] : [{ path: one.path, there: one.change === "none" ? !!one.before : one.change !== "remove" }]);
@@ -286,8 +286,8 @@ export class Skills {
 
   /** After a stop in the middle of a change: puts the folder from before back, and brings the list up to what is there. */
   private settle(): void {
-    for (const row of this.rows()) for (const [folder, known] of this.known(row.id)) {
-      if (basename(known.file) === row.name && (known.state === "writing" || known.state === "removing")) try { recoverSkill(known.file, known.state === "removing"); } catch { /* The state of the folder says what is wrong. */ }
+    for (const row of this.rows()) for (const [folder, known] of this.known(row)) {
+      if (known.state === "writing" || known.state === "removing") try { recoverSkill(known.file, known.state === "removing"); } catch { /* The state of the folder says what is wrong. */ }
       const there = known.state === "written" ? undefined : lookAt(known.file);
       if (known.state === "removing" && !there) this.db.sqlite.prepare("DELETE FROM extension_places WHERE extension_id = ? AND target = ?").run(row.id, folder);
       if (known.state === "writing" || known.state === "failed") {
@@ -312,9 +312,11 @@ export class Skills {
     return looked;
   }
 
+  // The list can come from a backup, and that from somebody else. So nothing in it is used that Solum would not have put there.
   private rows(): Row[] {
+    const sourceOf = (text: string): SkillSource => { try { return checkedSource(JSON.parse(text) as SkillSource); } catch { return { type: "found", ref: "?", path: "" }; } };
     return this.db.sqlite.prepare("SELECT * FROM extensions WHERE kind = 'skill' ORDER BY name").all().map((row) => ({
-      id: row.id as string, name: row.name as string, addedAt: row.added_at as string, leaving: row.leaving === 1, source: JSON.parse(row.source as string) as SkillSource,
+      id: row.id as string, name: row.name as string, addedAt: row.added_at as string, leaving: row.leaving === 1, source: sourceOf(row.source as string),
       ...(JSON.parse(row.spec as string) as Pick<Row, "description" | "digest">),
     }));
   }
@@ -326,12 +328,16 @@ export class Skills {
   }
 
   private files(id: string): SkillFile[] {
-    return this.db.sqlite.prepare("SELECT path, executable, content FROM skill_files WHERE extension_id = ? ORDER BY path").all(id)
+    const files = this.db.sqlite.prepare("SELECT path, executable, content FROM skill_files WHERE extension_id = ? ORDER BY path").all(id)
       .map(({ path, executable, content }) => ({ path: path as string, executable: executable === 1, content: Buffer.from(content as Uint8Array) }));
+    checkedPaths(files.map(({ path, content }) => ({ path, size: content.length })));
+    return files;
   }
 
-  private known(id: string): Map<SkillFolderId, Known> {
-    return new Map(this.db.sqlite.prepare("SELECT * FROM extension_places WHERE extension_id = ?").all(id).filter(({ target }) => SKILL_FOLDERS.includes(target as SkillFolderId))
+  private known({ id, name }: Row): Map<SkillFolderId, Known> {
+    const all = this.db.sqlite.prepare("SELECT * FROM extension_places WHERE extension_id = ?").all(id), isOurs = (file: string) => isSkillName(name) && basename(file) === name && basename(dirname(file)) === "skills";
+    for (const { target, file } of all) if (!isOurs(file as string)) this.db.sqlite.prepare("DELETE FROM extension_places WHERE extension_id = ? AND target = ?").run(id, target as string);
+    return new Map(all.filter(({ target, file }) => SKILL_FOLDERS.includes(target as SkillFolderId) && isOurs(file as string))
       .map(({ target, file, written, state, problem }) => [target as SkillFolderId, { file: file as string, written: (written as string).split(" "), state: state as Known["state"], ...(problem ? { problem: JSON.parse(problem as string) as Said } : {}) }]));
   }
 

@@ -2,11 +2,13 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import type { McpServerInfo, NewMcpServer } from "../adapters/mcpServers.js";
 import type { OneDb } from "../db/oneDb.js";
+import { scrubSecrets } from "../security/scrubSecrets.js";
 import { inEnglish, textOf, told, type SolumText } from "../texts.js";
+import { secretParts, SHORTEST_SECRET } from "../adapters/mcpSession.js";
 import { CLI_IDS, CLIS, commandLines, commandOf, entryFor, readEntry, runCli, unsure, type Cli, type CliId, type CliPlace } from "./clis.js";
 import { ConfigError, editConfig, entryAt, keepCopy, parseConfig, readConfig, replaceConfig, type ConfigFile } from "./configFile.js";
 import { memberOf } from "./json.js";
-import { checkedName, checkedSpec, joinCommand, samePlace, type ServerSpec } from "./server.js";
+import { assertText, checkedName, checkedSpec, downloadsFrom, joinCommand, samePlace, type ServerSpec } from "./server.js";
 import type { ServerDraft, ServerSource } from "./sources.js";
 import { canonical, isTable, type Plain, type Table } from "./values.js";
 
@@ -82,6 +84,8 @@ export interface ExtensionPreview {
   action: ExtensionRequest["action"];
   name: string;
   title: string;
+  /** Its name there tells it from another one with the same title. */
+  source: ServerSource;
   url?: string;
   command?: string;
   settings: Record<string, string>;
@@ -127,6 +131,8 @@ export interface FoundServer {
   command?: string;
   settings: Record<string, string>;
   secrets: string[];
+  /** The names of what else it says. */
+  more: string[];
   /** Why Solum cannot take it into its catalog. */
   problem?: Said;
 }
@@ -137,7 +143,7 @@ export interface ExtensionChoices { sync: boolean; out: CliId[] }
 
 export interface ExtensionsState { clis: CliInfo[]; items: Extension[]; found: FoundServer[]; choices: ExtensionChoices }
 /** Of the places where something was to happen. */
-export interface ExtensionResult { target: ExtensionTarget; label: string; ok: boolean; problem?: Said; /** Where the file from before is. */ copy?: string }
+export interface ExtensionResult { target: ExtensionTarget; label: string; ok: boolean; problem?: Said; /** Where the file from before is, also when the change has failed. */ copy?: string }
 
 /** The servers of the chat. */
 export interface ChatServers {
@@ -153,7 +159,7 @@ interface Row { id: string; name: string; title: string; source: ServerSource; s
 interface PlaceRow { file: string; written: string; state: "writing" | "written" | "failed" | "removing"; problem?: Said }
 interface Read { file: ConfigFile; root: Table; tables: string[][] }
 /** A planned change with what is needed to carry it out. */
-interface Step extends PlannedChange { before: string; run?: () => Promise<{ copy?: string; written?: string }>; written?: string }
+interface Step extends PlannedChange { before: string; /** Gives the id of what the chat has got. */ run?: () => Promise<string | void>; written?: string; copy?: string }
 
 const sha256 = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 const lines = (text: string) => text.replace(/^\r?\n|\r?\n$/g, "").split(/\r?\n/);
@@ -166,6 +172,8 @@ const pretty = (name: string, value: Plain) => `${JSON.stringify(name)}: ${JSON.
 export class Extensions {
   /** One at a time, because each reads a file, changes it and puts it back. */
   private last: Promise<unknown> = Promise.resolve();
+  /** Something is written now, so what is not done yet has not failed. */
+  private busy = false;
 
   constructor(private readonly db: OneDb, private readonly place: CliPlace, private readonly servers: () => ChatServers, private readonly now: () => Date = () => new Date()) {
     db.sqlite.exec(EXTENSION_TABLES);
@@ -184,14 +192,17 @@ export class Extensions {
 
   /** Reads the files of the CLIs. Starts nothing and writes nothing there. */
   async state(): Promise<ExtensionsState> {
-    const clis = await Promise.all(CLI_IDS.map((id) => this.info(CLIS[id])));
+    const here = await Promise.all(CLI_IDS.map((id) => this.isHere(CLIS[id])));
     this.settle();
-    const reads = new Map(clis.filter(({ here }) => here).map(({ id }) => [id, this.tryRead(CLIS[id])]));
-    const items = this.rows().map((row) => this.show(row, clis, reads));
+    const reads = new Map(CLI_IDS.filter((_, index) => here[index]).map((id) => [id, this.tryRead(CLIS[id])])), rows = this.rows(), items = rows.map((row) => this.show(row, reads));
+    const clis = CLI_IDS.map((id): CliInfo => {
+      const read = reads.get(id);
+      return { id, name: CLIS[id].name, file: CLIS[id].file(this.place), here: !!read, ...(read instanceof Error && { problem: saidOf(read) }) };
+    });
     const found: FoundServer[] = [];
     for (const [id, read] of reads) if (!(read instanceof Error)) for (const table of read.tables) for (const [name, entry] of this.entries(read, table)) {
       const seen = readEntry(CLIS[id], name, entry);
-      if (!this.rows().some((row) => row.name.toLowerCase() === name.toLowerCase() || samePlace(row.spec, seen))) found.push(this.found(id, name, entry));
+      if (!rows.some((row) => row.name.toLowerCase() === name.toLowerCase() || samePlace(row.spec, seen))) found.push(this.found(id, name, entry));
     }
     return { clis, items, found, choices: this.choices() };
   }
@@ -200,16 +211,28 @@ export class Extensions {
   async take(cli: CliId, name: string, as = name): Promise<string> {
     const read = this.read(CLIS[cli]), entry = read.tables.map((table) => entryAt(read.root, table, name)).find((value) => value !== undefined);
     if (entry === undefined) throw told(TypeError, "This server is not there any more.");
-    const { problem, ...spec } = readEntry(CLIS[cli], name, entry);
+    const { problem, bare: _, more: __, ...spec } = readEntry(CLIS[cli], name, entry);
     if (problem) throw problem;
-    return this.insert(this.checked({ ...spec, name: as, title: name, source: { type: "found", ref: CLIS[cli].name } }));
+    return this.insert(this.checked({ ...spec, name: as, title: name.length > 80 ? as : name, source: { type: "found", ref: CLIS[cli].name } }));
   }
 
   /** What Solum has written there is the user's own from now on. No file is touched. */
-  release(id: string, target: ExtensionTarget): boolean {
-    const gone = this.db.sqlite.prepare("DELETE FROM extension_places WHERE extension_id = ? AND target = ?").run(id, target).changes > 0;
-    this.settle();
-    return gone;
+  release(id: string, target: ExtensionTarget): Promise<boolean> {
+    return this.next(() => {
+      const gone = this.forget(id, target);
+      this.settle();
+      return gone;
+    });
+  }
+
+  private forget(id: string, target: ExtensionTarget): boolean {
+    return this.db.sqlite.prepare("DELETE FROM extension_places WHERE extension_id = ? AND target = ?").run(id, target).changes > 0;
+  }
+
+  private next<T>(task: () => T | Promise<T>): Promise<T> {
+    const run = this.last.then(task);
+    this.last = run.catch(() => {});
+    return run;
   }
 
   async preview(request: ExtensionRequest): Promise<ExtensionPreview> {
@@ -219,9 +242,15 @@ export class Extensions {
 
   /** Does what the user has seen, if it would still be exactly that. Every place is a try of its own. `values` go to the credential store alone. */
   apply(request: ExtensionRequest, digest: string, values: Record<string, string> = {}): Promise<{ id: string; results: ExtensionResult[] }> {
-    const run = this.last.then(() => this.carryOut(request, digest, values));
-    this.last = run.catch(() => {});
-    return run;
+    return this.next(async () => {
+      this.busy = true;
+      try {
+        return await this.carryOut(request, digest, values);
+      } finally {
+        this.busy = false;
+        this.settle();
+      }
+    });
   }
 
   private async carryOut(request: ExtensionRequest, digest: string, values: Record<string, string>) {
@@ -232,6 +261,8 @@ export class Extensions {
     if (request.action !== "remove" && doing.some(({ target }) => target === "solum")) {
       const missing = plan.secrets.find(({ name }) => !values[name]?.trim());
       if (missing) throw told(TypeError, "Solum itself needs the secret {name}. Write it, or leave Solum out.", { name: missing.name });
+      // Otherwise the chat would refuse it after the others have got theirs.
+      if (plan.secrets.some(({ name }) => isShort(values[name]!))) throw told(TypeError, "A secret needs at least {count} characters. A short setting that is no secret can be a part of the command.", { count: SHORTEST_SECRET });
     }
     // All of it is written down first. After a stop, the state of the files says how far it came.
     const id = this.db.transaction(() => {
@@ -239,33 +270,35 @@ export class Extensions {
       if (request.action === "remove" && !request.targets) this.db.sqlite.prepare("UPDATE extensions SET leaving = 1 WHERE id = ?").run(made);
       for (const { target, change, written = "", file = "" } of doing) {
         if (change === "remove") this.mark(made, target, "removing");
-        else this.db.sqlite.prepare("INSERT OR REPLACE INTO extension_places (extension_id, target, file, written, state) VALUES (?, ?, ?, ?, 'writing')").run(made, target, file, written);
+        else this.db.sqlite.prepare("INSERT OR REPLACE INTO extension_places (extension_id, target, file, written, state) VALUES (?, ?, ?, ?, ?)")
+          // When this one is stopped or fails, what somebody else has put there is still only a change of Solum's own entry, and can be replaced again.
+          .run(made, target, file, written, change === "replace" ? "written" : "writing");
       }
       return made;
     });
     const results: ExtensionResult[] = [];
-    for (const { target, label, change, run } of doing) {
+    for (const step of doing) {
+      const { target, label, change } = step;
+      let problem: Said | undefined;
       try {
-        const { copy, written } = await run!();
-        if (change === "remove") this.release(id, target); else this.mark(id, target, "written", undefined, written);
-        results.push({ target, label, ok: true, ...(copy && { copy }) });
+        const written = await step.run!();
+        if (change === "remove") this.forget(id, target); else this.mark(id, target, "written", undefined, written ?? undefined);
       } catch (error) {
-        const problem = saidOf(error as Error);
-        this.mark(id, target, change === "remove" ? "removing" : "failed", problem);
-        results.push({ target, label, ok: false, problem });
+        problem = saidOf(error as Error);
+        this.mark(id, target, change === "remove" ? "removing" : change === "replace" ? "written" : "failed", problem);
       }
+      results.push({ target, label, ok: !problem, ...(problem && { problem }), ...(step.copy && { copy: step.copy }) });
     }
-    if (request.action === "remove") {
-      // What somebody else has changed stays there, and is theirs.
-      for (const { target, change, problem } of steps) if (change === "none" && !problem) this.release(id, target);
-      this.settle();
-    }
+    // What somebody else has changed stays there, and is theirs.
+    if (request.action === "remove") for (const { target, change, problem } of steps) if (change === "none" && !problem) this.forget(id, target);
     return { id, results };
   }
 
   private async plan(request: ExtensionRequest, values: Record<string, string> = {}): Promise<ExtensionPreview & { steps: Step[] }> {
     const row = request.action === "install" ? { ...this.checked(request.server), id: "" } : this.row(request.id);
     if (request.action === "install") this.assertNew(row);
+    // The list can come from a backup, and that from somebody else.
+    if (request.action === "write") this.checked({ ...row, ...row.spec });
     const known = request.action === "install" ? new Map<ExtensionTarget, PlaceRow>() : this.places(request.id);
     const targets = request.action === "remove" ? request.targets ?? [...known.keys()] : request.targets;
     const steps: Step[] = [];
@@ -280,9 +313,8 @@ export class Extensions {
       }
       steps.push(step);
     }
-    const { name, title, spec: { url, command, settings, secrets } } = row;
-    const hosts = url ? [new URL(url).host] : command![0] === "npx" ? ["registry.npmjs.org"] : command![0] === "uvx" ? ["pypi.org", "files.pythonhosted.org"] : [];
-    const preview = { action: request.action, name, title, ...(url && { url }), ...(command && { command: joinCommand(command) }), settings, secrets, hosts, changes: steps.map(({ before, run, written, ...change }) => change) };
+    const { name, title, source, spec: { url, command, settings, secrets } } = row, hosts = url ? [new URL(url).host] : downloadsFrom(row.spec);
+    const preview = { action: request.action, name, title, source, ...(url && { url }), ...(command && { command: joinCommand(command) }), settings, secrets, hosts, changes: steps.map(({ before, run, written, copy, ...change }) => change) };
     // Also whose it is and where it was written, so that a yes for one state of the catalog is none for another.
     const digest = sha256(JSON.stringify([request, row, [...known], preview, steps.map(({ before }) => before)]));
     return { ...preview, digest, steps };
@@ -318,7 +350,7 @@ export class Extensions {
       if (cli.id === "cursor" && spec.secrets.some(({ variable }) => /_(TOKEN|KEY|SECRET)$/i.test(variable))) step.notes.push(note("Cursor before version 3.37 passes on no variable that ends in _TOKEN, _KEY or _SECRET."));
       step.written = canonical(value);
     }
-    const put = value, copy = () => keepCopy(file, this.db.workspaceDir, cli.id, this.now());
+    const put = value, copy = (now: ConfigFile) => { step.copy = keepCopy(now, this.db.workspaceDir, cli.id, this.now()); };
     // What others have put there is shown without the values, because one of them can be a secret.
     if (there !== undefined && !mine) step.removed = lines(pretty(name, hidden(there, new Set(textsIn(value!)))));
     if (cli.byCommand) {
@@ -328,13 +360,21 @@ export class Extensions {
       step.commands = commands.map((args) => joinCommand([cli.command, ...args]));
       if (mine) step.removed = lines(pretty(name, there!));
       if (put) step.added = lines(pretty(name, put));
+      const entryNow = () => { const now = this.read(cli); return { file: now.file, entry: entryAt(now.root, tables[0]!, name) }; };
       step.run = async () => {
-        const kept = copy();
-        // It refuses a name that is taken by then.
-        for (const args of commands) await runCli(program, args, this.place);
-        const now = this.read(cli);
-        if (canonical(entryAt(now.root, tables[0]!, name)) !== canonical(put)) throw told(ConfigError, "The command of the CLI has ended, but the entry in {file} is not what it should be.", { file: file.path });
-        return { copy: kept };
+        // The places before this one can have taken a while.
+        const last = entryNow();
+        if (canonical(last.entry) !== canonical(there)) throw told(ConfigError, "{file} was changed by something else at this moment, so Solum has not touched it. Look at it again.", { file: file.path });
+        copy(last.file);
+        try {
+          // It refuses a name that is taken by then.
+          for (const args of commands) await runCli(program, args, this.place);
+        } catch (error) {
+          // Taken out, and nothing came in its place. A secret must not stand in a command, so then there is only the copy.
+          if (put && isTable(there) && entryNow().entry === undefined && !hasBareSecret(cli, name, there)) await runCli(program, commandLines(name, there, false)[0]!, this.place).catch(() => {});
+          throw error;
+        }
+        if (canonical(entryNow().entry) !== canonical(put)) throw told(ConfigError, "The command of the CLI has ended, but the entry in {file} is not what it should be.", { file: file.path });
       };
       return;
     }
@@ -343,9 +383,8 @@ export class Extensions {
     if (mine) step.removed = lines(edits[0]!.piece);
     if (put) step.added = lines(edits.at(-1)!.piece);
     step.run = async () => {
-      const kept = copy();
+      copy(file);
       replaceConfig(file, text);
-      return { copy: kept };
     };
   }
 
@@ -356,10 +395,12 @@ export class Extensions {
       if (!mine) return void step.notes.push(note("It is not there any more."));
       step.change = "remove";
       step.notes.push(note("Solum forgets this server, its secrets and what you allowed its tools."));
-      step.run = async () => { servers.remove(mine.id); return {}; };
+      step.run = async () => { servers.remove(mine.id); };
       return;
     }
     if (mine) return void step.notes.push(note("It is there already."));
+    const short = spec.url && Object.entries(spec.settings).find(([, value]) => isShort(value));
+    if (short) throw told(ConfigError, "Solum keeps each header like a secret, and {name} is too short for that. Leave out the header or Solum.", { name: short[0] });
     const command = spec.command && this.chatCommand(spec), same = all.some((server) => samePlace({ url: spec.url, command }, server));
     if (same && !spec.secrets.length) return void step.notes.push(note("It is there already, and not from Solum's catalog."));
     step.change = "add";
@@ -367,7 +408,7 @@ export class Extensions {
     step.run = async () => {
       const secrets = { ...(spec.url && spec.settings), ...Object.fromEntries(spec.secrets.map(({ name, prefix = "" }) => [name, spec.url ? prefix + values[name]!.trim() : values[name]!])) };
       const { id } = await servers.add({ name: title, ...(spec.url ? { url: spec.url } : { command: joinCommand(command!) }), secrets, keep: true });
-      return { written: id };
+      return id;
     };
   }
 
@@ -406,18 +447,21 @@ export class Extensions {
   }
 
   private found(cli: CliId, name: string, entry: Plain): FoundServer {
-    const { url, command, settings, secrets, problem } = readEntry(CLIS[cli], name, entry);
-    return { cli, name, ...(url !== undefined && { url }), ...(command && { command: joinCommand(command) }), settings, secrets: secrets.map((secret) => secret.name), ...(problem && { problem: saidOf(problem) }) };
+    const { url, command, settings, secrets, more, problem } = readEntry(CLIS[cli], name, entry);
+    return { cli, name, ...(url !== undefined && { url }), ...(command && { command: joinCommand(command) }), settings, secrets: secrets.map((secret) => secret.name), more, ...(problem && { problem: saidOf(problem) }) };
   }
 
-  private async info(cli: Cli): Promise<CliInfo> {
-    const trace = cli.trace?.(this.place), here = !!(await commandOf(cli, this.place)) || (trace !== undefined && existsSync(trace)), read = here ? this.tryRead(cli) : undefined;
-    return { id: cli.id, name: cli.name, file: cli.file(this.place), here, ...(read instanceof Error && { problem: saidOf(read) }) };
+  private async isHere(cli: Cli): Promise<boolean> {
+    const trace = cli.trace?.(this.place);
+    return !!(await commandOf(cli, this.place)) || (trace !== undefined && existsSync(trace));
   }
 
-  private show(row: Row, clis: CliInfo[], reads: Map<CliId, Read | Error>): Extension {
+  /** Why a change is not done. */
+  private open() { return note(this.busy ? "Solum is still writing this." : "Solum was stopped before this was done."); }
+
+  private show(row: Row, reads: Map<CliId, Read | Error>): Extension {
     const known = this.places(row.id), { url, command, settings, secrets } = row.spec;
-    const targets = EXTENSION_TARGETS.filter((target) => target === "solum" || known.has(target) || clis.some(({ id, here }) => id === target && here));
+    const targets = EXTENSION_TARGETS.filter((target) => target === "solum" || known.has(target) || reads.has(target));
     return {
       id: row.id, kind: "mcp", name: row.name, title: row.title, source: row.source, ...(url && { url }), ...(command && { command: joinCommand(command) }), settings, secrets, addedAt: row.addedAt, leaving: row.leaving,
       places: targets.map((target) => (target === "solum" ? this.inSolum(row, known.get(target)) : this.inCli(CLIS[target], row, known.get(target), reads.get(target) ?? this.tryRead(CLIS[target])))),
@@ -430,7 +474,7 @@ export class Extensions {
     let command: string[] | undefined;
     try { command = spec.command && this.chatCommand(spec); } catch { /* It cannot be there then. */ }
     if (all.some((server) => samePlace({ url: spec.url, command }, server))) return { target, state: "theirs" };
-    return known ? { target, state: "failed", problem: known.problem ?? note("Solum was stopped before this was done.") } : { target, state: "absent" };
+    return known ? { target, state: "failed", problem: known.problem ?? this.open() } : { target, state: "absent" };
   }
 
   private inCli(cli: Cli, { name, spec }: Row, known: PlaceRow | undefined, read: Read | Error): ExtensionPlace {
@@ -438,10 +482,10 @@ export class Extensions {
     if (read instanceof Error) return { target, state: "unknown", file: known?.file, problem: saidOf(read) };
     const file = read.file.path, there = read.tables.map((table) => entryAt(read.root, table, name)).find((entry) => entry !== undefined), own = known?.file === file ? known : undefined;
     if (own && there !== undefined && canonical(there) === own.written)
-      return { target, state: "ok", file, ...(own.state === "removing" && { problem: own.problem ?? note("Solum was stopped before this was done.") }) };
+      return { target, state: "ok", file, ...(own.state === "removing" && { problem: own.problem ?? this.open() }) };
     if (known?.state === "written") return there === undefined || !own ? { target, state: "gone", file: known.file } : { target, state: "changed", file, now: this.found(cli.id, name, there) };
     if (there !== undefined ? samePlace(spec, readEntry(cli, name, there)) : this.twin(cli, read, spec)) return { target, state: "theirs", file };
-    if (known) return { target, state: "failed", file, problem: known.problem ?? note("Solum was stopped before this was done.") };
+    if (known) return { target, state: "failed", file, problem: known.problem ?? this.open() };
     if (there !== undefined) return { target, state: "taken", file };
     try {
       entryFor(cli, name, spec);
@@ -453,6 +497,7 @@ export class Extensions {
 
   /** Brings the catalog up to what the files say, after a stop in the middle of a change. Only the catalog is written. */
   private settle(): void {
+    if (this.busy) return;
     const drop = this.db.sqlite.prepare("DELETE FROM extension_places WHERE extension_id = ? AND target = ?");
     for (const row of this.rows()) for (const [target, known] of this.places(row.id)) {
       if (known.state !== "writing" && known.state !== "removing") continue;
@@ -489,9 +534,10 @@ export class Extensions {
   private checked({ name, title = name, source = { type: "command" }, url, command, settings = {}, secrets = [] }: NewExtension): Row {
     const shownAs = title.trim().replace(/\s+/g, " "), { type, ref, version } = source;
     if (!shownAs || shownAs.length > 80) throw told(TypeError, "Give it a name with 80 characters at most.");
+    for (const text of [shownAs, ref, version]) if (text) assertText(text, 500);
     return {
       id: "", name: checkedName(name.trim()), title: shownAs, spec: checkedSpec({ url, command, settings, secrets }), addedAt: "", leaving: false,
-      source: { type, ...(ref && { ref: ref.slice(0, 500) }), ...(version && { version: version.slice(0, 100) }) },
+      source: { type, ...(ref && { ref }), ...(version && { version }) },
     };
   }
 
@@ -511,6 +557,10 @@ export class Extensions {
 }
 
 const textsIn = (value: Plain): string[] => (typeof value === "string" ? [value] : typeof value === "object" && value !== null ? Object.values(value).flatMap(textsIn) : []);
+
+/** Shorter than what Solum could find again in the words of a server. */
+const isShort = (value: string) => secretParts(value).some((part) => part.length < SHORTEST_SECRET);
+const hasBareSecret = (cli: Cli, name: string, entry: Table) => !!readEntry(cli, name, entry).bare || scrubSecrets(canonical(entry)) !== canonical(entry);
 
 /** With only the texts that Solum would write there itself. */
 function hidden(value: Plain, known: Set<string>): Plain {

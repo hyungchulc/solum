@@ -107,7 +107,8 @@ export function keepCopy(file: ConfigFile, workspaceDir: string, owner: string, 
     rmSync(copy, { force: true });
     throw error;
   }
-  for (const old of readdirSync(folder).filter((name) => name.startsWith(start)).sort().slice(0, -COPIES)) rmSync(join(folder, old), { force: true });
+  // The clock can go back, so this one is never taken for the oldest.
+  for (const old of readdirSync(folder).filter((name) => name.startsWith(start) && name !== basename(copy)).sort().slice(0, 1 - COPIES)) rmSync(join(folder, old), { force: true });
   return copy;
 }
 

@@ -145,6 +145,8 @@ const STATES:Record<Place['state'],[MessageKey,StatusTone]> = {ok:['There','succ
 function Installed({item,state,ask,changed}:{item:Item; state:SkillsState; ask:(wanted:Wanted)=>void; changed:(state:SkillsState)=>void}) {
   const api = useApi(), {t} = useI18n(), said = useSaid(), {busy,error,run} = useAction(), [newest,setNewest] = useState(false)
   const {id,name,places,leaving,source} = item, clis = (folder:Folder['id']) => state.folders.find(one=>one.id===folder)?.clis.join(', ')
+  // What one sees comes first, so that it can be said to press it.
+  const nameOf = (words:MessageKey,path:string) => t(words)+': '+path
   const write = (folders:Folder['id'][],over=false) => ask({request:{action:'write',id,folders,...(over&&{over:folders})}})
   const check = async () => (await api.checkSkill(id)).skill
   const missing = places.filter(({folder,state:now})=>now==='absent' && state.folders.find(one=>one.id===folder)?.chosen).map(({folder})=>folder)
@@ -156,20 +158,20 @@ function Installed({item,state,ask,changed}:{item:Item; state:SkillsState; ask:(
     <p className="muted"><Source source={source}/></p>
     {leaving && <p className="warning rounded-lg p-3">{t('You have removed this, but it is still in some places.')}</p>}
     {odd.map(place=><div key={place.folder} className="warning rounded-lg p-3 space-y-2"><p className="break-words">{words(place)}</p>
-      <div className="actions"><button className="btn" disabled={!!busy} aria-label={t('Leave {item} in {cli} as it is',{item:name,cli:place.path})} onClick={()=>void run('release',async()=>changed((await api.releaseSkill(id,place.folder)).state))}>{t('Leave it as it is')}</button>
-        {!leaving && <button className="btn" disabled={!!busy} aria-label={t('Write {item} into {cli} again',{item:name,cli:place.path})} onClick={()=>write([place.folder],place.state==='changed')}>{t('Write it again')}</button>}</div></div>)}
+      <div className="actions"><button className="btn" disabled={!!busy} aria-label={nameOf('Leave it as it is',place.path)} onClick={()=>void run('release',async()=>changed((await api.releaseSkill(id,place.folder)).state))}>{t('Leave it as it is')}</button>
+        {!leaving && <button className="btn" disabled={!!busy} aria-label={nameOf('Write it again',place.path)} onClick={()=>write([place.folder],place.state==='changed')}>{t('Write it again')}</button>}</div></div>)}
     <Disclosure title={t('Where it is: {places}',{places:places.filter(({state:now})=>now==='ok'||now==='theirs').map(({path})=>path).join(', ')||t('nowhere yet')})}>
       <ul className="divide-y">{places.map(({folder,path,state:now})=><li key={folder} className="py-2 space-y-1"><div className="flex items-center gap-2 flex-wrap"><code className="break-all">{path}</code><StatusPill tone={STATES[now][1]}>{t(STATES[now][0])}</StatusPill>
-        {(now==='absent'||now==='taken') && !leaving && <button className="btn ml-auto" aria-label={t('Add {item} to {cli}',{item:name,cli:path})} onClick={()=>write([folder])}>{t('Add')}</button>}
-        {now==='ok' && <button className="btn ml-auto" aria-label={t('Take {item} out of {cli}',{item:name,cli:path})} onClick={()=>ask({request:{action:'remove',id,folders:[folder]}})}>{t('Take out')}</button>}</div>
+        {(now==='absent'||now==='taken') && !leaving && <button className="btn ml-auto" aria-label={nameOf('Add',path)} onClick={()=>write([folder])}>{t('Add')}</button>}
+        {now==='ok' && <button className="btn ml-auto" aria-label={nameOf('Take out',path)} onClick={()=>ask({request:{action:'remove',id,folders:[folder]}})}>{t('Take out')}</button>}</div>
         {clis(folder) && <p className="muted">{t('Read by {names}',{names:clis(folder)!})}</p>}</li>)}</ul>
       {item.notes.map(note=><p key={note.message} className="muted">{said(note)}</p>)}
     </Disclosure>
     {newest && <p role="status">{t('There is nothing newer.')}</p>}
     {error && <p role="alert">{error}</p>}
     <div className="actions">
-      <button className="btn" disabled={!!busy} aria-label={t('Remove {item}',{item:name})} onClick={()=>ask({request:{action:'remove',id}})}>{t('Remove')}</button>
-      {!leaving && <button className="btn" disabled={!!busy} aria-label={t('Look for an update of {item}',{item:name})} onClick={()=>void run('check',async()=>{ setNewest(false); const skill = await check(); if (skill) ask({request:{action:'update',id,skill},again:check}); else setNewest(true) })}>{t(busy==='check'?'Looking…':'Look for an update')}</button>}
+      <button className="btn" disabled={!!busy} aria-label={t('Remove')+': '+name} onClick={()=>ask({request:{action:'remove',id}})}>{t('Remove')}</button>
+      {!leaving && <button className="btn" disabled={!!busy} aria-label={t('Look for an update')+': '+name} onClick={()=>void run('check',async()=>{ setNewest(false); const skill = await check(); if (skill) ask({request:{action:'update',id,skill},again:check}); else setNewest(true) })}>{t(busy==='check'?'Looking…':'Look for an update')}</button>}
       {!!missing.length && !leaving && <button className="btn" disabled={!!busy} onClick={()=>write(missing)}>{t('Add to {places}',{places:missing.map(folder=>clis(folder)).join(', ')})}</button>}</div>
   </article>
 }
@@ -180,7 +182,7 @@ function Found({state,changed}:{state:SkillsState; changed:(state:SkillsState)=>
     <p className="muted">{t('Take one into Solum to bring it to your other CLIs. Where it is now, it stays yours, and Solum does not change it there.')}</p>
     <ul className="divide-y">{state.found.map(({path,name,description,also,clis,problem})=><li key={path} className="py-3 space-y-1">
       <div className="flex items-center gap-2 flex-wrap"><strong className="break-all">{name}</strong><span className="muted">{clis.join(', ')}</span>
-        {!problem && <button className="btn ml-auto" disabled={!!busy} aria-label={t('Take {item} into Solum',{item:name})} onClick={()=>void run('take',async()=>changed((await api.takeSkill(path)).state))}>{t('Take it in')}</button>}</div>
+        {!problem && <button className="btn ml-auto" disabled={!!busy} aria-label={t('Take it in')+': '+name} onClick={()=>void run('take',async()=>changed((await api.takeSkill(path)).state))}>{t('Take it in')}</button>}</div>
       {description && <p>{description}</p>}{[path,...also].map(one=><p key={one} className="muted break-all">{one}</p>)}{problem && <p className="muted">{said(problem)}</p>}
     </li>)}</ul>
     {error && <p role="alert">{error}</p>}

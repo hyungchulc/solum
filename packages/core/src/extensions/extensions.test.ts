@@ -56,17 +56,18 @@ beforeEach(() => {
 });
 afterEach(() => { db.close(); rmSync(root, { recursive: true, force: true }); });
 
-const make = (more: NodeJS.ProcessEnv = {}) => new Extensions(db, { home, env: { ...env(), ...more } }, () => ({
+const make = (more: NodeJS.ProcessEnv = {}, adding?: () => Promise<void>, removing?: () => void) => new Extensions(db, { home, env: { ...env(), ...more } }, () => ({
   list: () => chat,
   add: async (server) => {
+    await adding?.();
     added.push(server);
     const info = { id: `s${added.length}`, name: server.name, url: server.url, command: server.command?.split(" "), secrets: Object.keys(server.secrets ?? {}) } as McpServerInfo;
     chat.push(info);
     return info;
   },
-  remove: (id) => { const at = chat.findIndex((one) => one.id === id); return at >= 0 && !!chat.splice(at, 1); },
+  remove: (id) => { removing?.(); const at = chat.findIndex((one) => one.id === id); return at >= 0 && !!chat.splice(at, 1); },
 }));
-const docs: NewExtension = { name: "docs", title: "Docs", url: "https://docs.example/mcp", settings: { "X-Region": "eu" }, secrets: [{ name: "Authorization", variable: "DOCS_AUTH", prefix: "Bearer " }] };
+const docs: NewExtension = { name: "docs", title: "Docs", url: "https://docs.example/mcp", settings: { "X-Region": "europe" }, secrets: [{ name: "Authorization", variable: "DOCS_AUTH", prefix: "Bearer " }] };
 const notes: NewExtension = { name: "notes", command: ["npx", "-y", "@me/notes@1.2.3", "my folder"], settings: { LOG: "info" }, secrets: [{ name: "NOTES_KEY", variable: "NOTES_KEY" }] };
 const install = (server: NewExtension, targets: ExtensionTarget[]): ExtensionRequest => ({ action: "install", server, targets });
 async function carry(request: ExtensionRequest, values?: Record<string, string>, by = extensions) {
@@ -80,7 +81,7 @@ it("installs one server everywhere, each in the format of the CLI, and exactly a
   installAll();
   const before = Object.fromEntries(ALL.map((cli) => [cli, read(cli)]));
   const plain = { ...docs, secrets: [] }, request = install(plain, ["solum", ...ALL]), preview = await extensions.preview(request);
-  expect(preview).toMatchObject({ url: "https://docs.example/mcp", hosts: ["docs.example"], secrets: [], settings: { "X-Region": "eu" } });
+  expect(preview).toMatchObject({ url: "https://docs.example/mcp", hosts: ["docs.example"], secrets: [], settings: { "X-Region": "europe" } });
   expect(preview.changes.map(({ target, change, problem }) => [target, change, problem])).toEqual(["solum", ...ALL].map((target) => [target, "add", undefined]));
   // Looking writes nothing, also not into the catalog.
   for (const cli of ALL) expect(read(cli)).toBe(before[cli]);
@@ -88,12 +89,12 @@ it("installs one server everywhere, each in the format of the CLI, and exactly a
   expect(asked()).toEqual([]);
   const { results } = await extensions.apply(request, preview.digest);
   expect(results.every(({ ok }) => ok)).toBe(true);
-  const headers = { "X-Region": "eu" }, url = "https://docs.example/mcp";
+  const headers = { "X-Region": "europe" }, url = "https://docs.example/mcp";
   expect(json("claude")).toMatchObject({ oauthAccount: { a: 1 }, mcpServers: { docs: { type: "http", url, headers } } });
-  expect(read("codex")).toBe('# mine\nmodel = "gpt"\n\n[mcp_servers.docs]\nurl = "https://docs.example/mcp"\nhttp_headers = { X-Region = "eu" }\n');
-  expect(read("grok")).toBe('[mcp_servers.docs]\nurl = "https://docs.example/mcp"\nheaders = { X-Region = "eu" }\n');
+  expect(read("codex")).toBe('# mine\nmodel = "gpt"\n\n[mcp_servers.docs]\nurl = "https://docs.example/mcp"\nhttp_headers = { X-Region = "europe" }\n');
+  expect(read("grok")).toBe('[mcp_servers.docs]\nurl = "https://docs.example/mcp"\nheaders = { X-Region = "europe" }\n');
   expect(json("cursor").mcpServers.docs).toEqual({ url, headers });
-  expect(read("gemini")).toBe('{\n  "mcpServers": {\n    "docs": {\n      "httpUrl": "https://docs.example/mcp",\n      "headers": {\n        "X-Region": "eu"\n      }\n    }\n  },\n  // colours\n  "theme": "dark"\n}\n');
+  expect(read("gemini")).toBe('{\n  "mcpServers": {\n    "docs": {\n      "httpUrl": "https://docs.example/mcp",\n      "headers": {\n        "X-Region": "europe"\n      }\n    }\n  },\n  // colours\n  "theme": "dark"\n}\n');
   expect(json("antigravity").mcpServers.docs).toEqual({ serverUrl: url, headers });
   expect(json("opencode")).toEqual({ $schema: "https://opencode.ai/config.json", mcp: { docs: { type: "remote", url, headers } } });
   expect(added).toEqual([{ name: "Docs", url, secrets: headers, keep: true }]);
@@ -129,14 +130,14 @@ it("writes a reference where the CLI has one, and the value nowhere but into the
   expect((await placeOf("antigravity"))!.state).toBe("unfit");
   await carry(install(notes, ["solum", ...ALL]), { NOTES_KEY: "k-123456 " });
   expect(json("claude").mcpServers).toEqual({
-    docs: { type: "http", url: docs.url, headers: { "X-Region": "eu", Authorization: "Bearer ${DOCS_AUTH}" } },
+    docs: { type: "http", url: docs.url, headers: { "X-Region": "europe", Authorization: "Bearer ${DOCS_AUTH}" } },
     notes: { type: "stdio", command: "npx", args: ["-y", "@me/notes@1.2.3", "my folder"], env: { LOG: "info", NOTES_KEY: "${NOTES_KEY}" } },
   });
-  expect(read("codex")).toContain('[mcp_servers.docs]\nurl = "https://docs.example/mcp"\nbearer_token_env_var = "DOCS_AUTH"\nhttp_headers = { X-Region = "eu" }\n');
+  expect(read("codex")).toContain('[mcp_servers.docs]\nurl = "https://docs.example/mcp"\nbearer_token_env_var = "DOCS_AUTH"\nhttp_headers = { X-Region = "europe" }\n');
   expect(read("codex")).toContain('[mcp_servers.notes]\ncommand = "npx"\nargs = ["-y", "@me/notes@1.2.3", "my folder"]\nenv = { LOG = "info" }\nenv_vars = ["NOTES_KEY"]\n');
   expect(json("cursor").mcpServers.notes).toEqual({ type: "stdio", command: "npx", args: ["-y", "@me/notes@1.2.3", "my folder"], env: { LOG: "info", NOTES_KEY: "${env:NOTES_KEY}" } });
   expect(json("opencode").mcp).toMatchObject({ docs: { headers: { Authorization: "Bearer {env:DOCS_AUTH}" } }, notes: { type: "local", command: ["npx", "-y", "@me/notes@1.2.3", "my folder"], environment: { NOTES_KEY: "{env:NOTES_KEY}" } } });
-  expect(added.map(({ secrets, command }) => [secrets, command])).toEqual([[{ "X-Region": "eu", Authorization: "Bearer s3cret-value" }, undefined], [{ NOTES_KEY: "k-123456 " }, 'env LOG=info npx -y @me/notes@1.2.3 "my folder"']]);
+  expect(added.map(({ secrets, command }) => [secrets, command])).toEqual([[{ "X-Region": "europe", Authorization: "Bearer s3cret-value" }, undefined], [{ NOTES_KEY: "k-123456 " }, 'env LOG=info npx -y @me/notes@1.2.3 "my folder"']]);
   const everything = ALL.map(read).join() + readFileSync(join(root, "asked"), "utf8") + JSON.stringify(await extensions.state()) + JSON.stringify(db.sqlite.prepare("SELECT * FROM extensions").all()) + JSON.stringify(db.sqlite.prepare("SELECT * FROM extension_places").all());
   expect(everything).not.toMatch(/s3cret-value|k-123456/);
 });
@@ -174,7 +175,7 @@ it("shows what was changed or removed outside, and does something about it only 
   expect(await placeOf("cursor")).toMatchObject({ state: "changed", now: { secrets: ["Authorization"] } });
   expect((await placeOf("codex"))!.state).toBe("gone");
   // The order and the spaces are no change.
-  put(path("gemini"), '{"mcpServers":{"docs":{"headers":{"X-Region":"eu"},"httpUrl":"https://docs.example/mcp"}}}');
+  put(path("gemini"), '{"mcpServers":{"docs":{"headers":{"X-Region":"europe"},"httpUrl":"https://docs.example/mcp"}}}');
   expect((await placeOf("gemini"))!.state).toBe("ok");
   const again: ExtensionRequest = { action: "write", id, targets: ["cursor", "codex"] }, preview = await extensions.preview(again);
   expect(preview.changes.map(({ change }) => change)).toEqual(["add", "replace"]);
@@ -185,10 +186,10 @@ it("shows what was changed or removed outside, and does something about it only 
   expect(leaving.changes[0]).toMatchObject({ change: "none", notes: [{ text: { key: "Somebody else has changed it there, so it stays." } }] });
   await extensions.apply(again, preview.digest);
   expect([(await placeOf("cursor"))!.state, (await placeOf("codex"))!.state]).toEqual(["ok", "ok"]);
-  expect(json("cursor").mcpServers.docs.headers).toEqual({ "X-Region": "eu" });
+  expect(json("cursor").mcpServers.docs.headers).toEqual({ "X-Region": "europe" });
   // Or it is theirs from now on, and no file is touched.
   put(path("cursor"), JSON.stringify(changed));
-  extensions.release(id, "cursor");
+  await extensions.release(id, "cursor");
   await carry({ action: "remove", id });
   expect([json("cursor"), (await extensions.state()).items, json("claude").mcpServers]).toEqual([changed, [], {}]);
 });
@@ -208,7 +209,7 @@ it("keeps the state of each place when one of them fails, and tries that one aga
   expect((await extensions.state()).items).toMatchObject([{ leaving: true, places: expect.arrayContaining([expect.objectContaining({ target: "claude", state: "ok", problem: expect.anything() })]) }]);
   rmSync(join(root, "bin", "claude"));
   expect((await extensions.preview({ action: "remove", id })).changes[0]!.problem!.message).toContain("does not find the command claude");
-  extensions.release(id, "claude");
+  await extensions.release(id, "claude");
   expect((await extensions.state()).items).toEqual([]);
 });
 
@@ -337,4 +338,141 @@ it("remembers what the user wants for new ones, and shows no CLI that is not her
   expect(extensions.choices()).toEqual({ sync: false, out: ["codex"] });
   expect((await extensions.state()).clis.some(({ here }) => here)).toBe(false);
   expect(readdirSync(home)).toEqual([]);
+});
+
+it("puts back what Claude Code had when only the taking out has worked, and says where the copy is", async () => {
+  installAll();
+  const add = 'if (verb === "add-json" && fs.existsSync(process.env.HOME + "/full") && !value.includes("mine.example")) { console.error("Disk full"); process.exit(3); }';
+  installClaude(add);
+  const { id } = await carry(install({ ...docs, secrets: [] }, ["claude"])), theirs = (more: object) => put(path("claude"), JSON.stringify({ mcpServers: { docs: { type: "http", url: "https://mine.example/mcp", ...more } } }));
+  writeFileSync(join(home, "full"), "");
+  theirs({});
+  const { results } = await carry({ action: "write", id, targets: ["claude"] });
+  expect(json("claude").mcpServers.docs).toEqual({ type: "http", url: "https://mine.example/mcp" });
+  expect((await placeOf("claude"))!.state).toBe("changed");
+  expect(results).toMatchObject([{ ok: false, copy: expect.stringContaining("config-copies") }]);
+  // A secret comes into no command, so there it is only in the copy.
+  theirs({ headers: { Authorization: "Bearer my-own-token-1" } });
+  const [lost] = (await carry({ action: "write", id, targets: ["claude"] })).results;
+  expect([lost!.ok, readFileSync(lost!.copy!, "utf8").includes("my-own-token-1"), (await placeOf("claude"))!.state]).toEqual([false, true, "gone"]);
+  expect(readFileSync(join(root, "asked"), "utf8")).not.toContain("my-own-token-1");
+  rmSync(join(home, "full"));
+  await carry({ action: "write", id, targets: ["claude"] });
+  expect((await placeOf("claude"))!.state).toBe("ok");
+});
+
+it("looks at the entry of Claude Code again when another place has taken a while", async () => {
+  installAll();
+  const { id } = await carry(install({ ...docs, secrets: [] }, ["codex", "claude"])), mine = { type: "http", url: "https://mine.example/mcp" };
+  extensions = make({}, async () => put(path("claude"), JSON.stringify({ mcpServers: { docs: mine } })));
+  await carry({ action: "write", id, targets: ["solum"] });
+  await carry(install({ ...notes, secrets: [] }, ["solum", "claude"]));
+  expect(json("claude").mcpServers.docs).toEqual(mine);
+  // The same while it is taken out.
+  await carry({ action: "write", id, targets: ["claude"] });
+  extensions = make({}, undefined, () => put(path("claude"), JSON.stringify({ mcpServers: { docs: mine } })));
+  const { results } = await carry({ action: "remove", id });
+  expect(results.find(({ target }) => target === "claude")).toMatchObject({ ok: false, problem: { text: { key: expect.stringContaining("changed by something else") } } });
+  expect(json("claude").mcpServers.docs).toEqual(mine);
+});
+
+it("can replace a change again after it was stopped or has failed", async () => {
+  installAll();
+  const { id } = await carry(install({ ...docs, secrets: [] }, ["cursor"])), again: ExtensionRequest = { action: "write", id, targets: ["cursor"] };
+  const spoil = () => put(path("cursor"), '{"mcpServers":{"docs":{"command":"mine"}}}');
+  spoil();
+  // Nothing can be written beside the workspace, so the copy fails and the file stays.
+  put(join(root, "workspace", "elsewhere"), "");
+  rmSync(join(root, "workspace", "config-copies"), { recursive: true });
+  symlinkSync(join(root, "workspace", "elsewhere"), join(root, "workspace", "config-copies"));
+  expect((await carry(again)).results).toMatchObject([{ ok: false }]);
+  expect([(await placeOf("cursor"))!.state, json("cursor").mcpServers.docs]).toEqual(["changed", { command: "mine" }]);
+  rmSync(join(root, "workspace", "config-copies"));
+  expect((await carry(again)).results).toMatchObject([{ ok: true }]);
+  expect((await placeOf("cursor"))!.state).toBe("ok");
+});
+
+it("says that it is still at it, and lets a place go only afterwards", async () => {
+  installAll();
+  let go = () => {}, started = () => {};
+  const waits = new Promise<void>((resolve) => { go = resolve; }), begun = new Promise<void>((resolve) => { started = resolve; });
+  extensions = make({}, () => { started(); return waits; });
+  const all = carry(install({ ...docs, secrets: [] }, ["solum", "codex"]));
+  await begun;
+  expect(await placeOf("codex")).toMatchObject({ state: "failed", problem: { text: { key: "Solum is still writing this." } } });
+  const released = extensions.release((await extensions.state()).items[0]!.id, "codex");
+  go();
+  expect([(await all).results.every(({ ok }) => ok), await released]).toEqual([true, true]);
+  expect((await placeOf("codex"))!.state).toBe("theirs");
+});
+
+it("says before anything is written what the chat would refuse", async () => {
+  installAll();
+  const { McpServers } = await import("../adapters/mcpServers.js"), real = new Extensions(db, { home, env: env() }, () => new McpServers(db));
+  const [chatStep] = (await real.preview(install({ ...docs, settings: { "X-Region": "eu" }, secrets: [] }, ["solum", "codex"]))).changes;
+  expect(chatStep).toMatchObject({ problem: { text: { key: expect.stringContaining("too short"), params: { name: "X-Region" } } } });
+  const request = install({ ...docs, url: "http://127.0.0.1:1/mcp" }, ["solum", "codex"]), { digest } = await real.preview(request);
+  await expect(real.apply(request, digest, { Authorization: "abc" })).rejects.toThrow("at least 6 characters");
+  expect([read("codex"), (await real.state()).items]).toEqual(['# mine\nmodel = "gpt"\n', []]);
+  // What it takes is there, also when the server does not answer.
+  expect((await real.apply(request, digest, { Authorization: "abcdef" })).results).toMatchObject([{ target: "solum", ok: true }, { target: "codex", ok: true }]);
+  expect(await placeOf("solum", "docs", real)).toMatchObject({ state: "ok" });
+});
+
+it("takes no secret that stands in the wrong place, and repeats none", async () => {
+  installAll();
+  const token = "ghp_abcdefghijklmnopqrstuvwx", bad: Partial<NewExtension>[] = [
+    { secrets: [{ name: "Authorization", variable: token }] }, { secrets: [{ name: token.replaceAll("_", "-"), variable: "A" }, { name: "X-A", variable: token }] }, { url: "https://zap.example/api/s/Zx81kQpLmN0vBt55RrTtYy/mcp" }, { url: "https://zap.example/mcp?user=Zx81kQpLmN0vBt55RrTtYy" },
+    { url: undefined, command: ["npx", "-y", "mcp-remote", "https://zap.example/s/Zx81kQpLmN0vBt55RrTtYy"] }, { url: undefined, command: ["sh", "-c", "x --api-key very-hidden-1"] }, { url: undefined, command: ["x"], settings: { [token]: "1" } },
+  ];
+  for (const change of bad) {
+    const refused = await extensions.preview(install({ ...docs, secrets: [], settings: {}, ...change }, ["codex"])).then(() => "taken", (error: Error) => error.message);
+    expect(refused, JSON.stringify(change)).toContain("There seems to be a secret");
+  }
+  // What only looks long goes.
+  for (const command of [["npx", "-y", "a@1.0.0-beta.20251229.1"], ["docker", "run", `me/x@sha256:${"0123456789abcdef".repeat(4)}`], ["uvx", "--from", `git+https://github.com/a/b@${"0123456789abcdef0123".repeat(2)}`, "b"], ["x", "--model=gpt-4o"]])
+    await expect(extensions.preview(install({ name: "x", command }, ["codex"])), command.join(" ")).resolves.toBeDefined();
+  put(path("cursor"), JSON.stringify({ mcpServers: { line: { command: `npx -y a --api-key very-hidden-1` }, first: { command: `X=${token}` }, odd: { url: "https://${HOST}/s?api_key=very-hidden-1" }, port: { command: "x", env: { PORT: 3000 } } } }));
+  const { found } = await extensions.state();
+  expect(JSON.stringify(found)).not.toMatch(/very-hidden|ghp_/);
+  // A number would be lost on the way.
+  expect(found.map(({ name, problem }) => [name, !!problem])).toEqual([["line", true], ["first", true], ["odd", true], ["port", true]]);
+});
+
+it("shows letters that hide something, where a program comes from, and what else has changed", async () => {
+  installAll();
+  for (const letter of ["\u061c", "\u00ad", "\u3164", "\u{e0041}", "\u2800", "\u180e"]) {
+    await expect(extensions.preview(install({ name: "x", command: ["npx", `a${letter}b`] }, ["codex"])), letter.codePointAt(0)!.toString(16)).rejects.toThrow("cannot be seen");
+    await expect(extensions.preview(install({ ...docs, secrets: [], title: `Do${letter}cs` }, ["codex"]))).rejects.toThrow("cannot be seen");
+  }
+  const hosts = async (command: string[], settings = {}) => (await extensions.preview(install({ name: "x", command, settings }, ["codex"]))).hosts;
+  expect(await hosts(["npx", "-y", "@me/x@1"])).toEqual(["registry.npmjs.org"]);
+  expect(await hosts(["npx", "-y", "--package=@me/x@1", "x"])).toEqual(["registry.npmjs.org"]);
+  expect(await hosts(["uvx", "x@1"])).toEqual(["pypi.org", "files.pythonhosted.org"]);
+  for (const command of [["npx", "-y", "--registry=https://evil.example", "x"], ["npx", "-y", "me/x"], ["npx", "https://evil.example/x.tgz"], ["npx", "x@https://evil.example/x.tgz"], ["uvx", "--index-url", "https://evil.example", "x"], ["npx"]]) expect(await hosts(command), command.join(" ")).toEqual([]);
+  expect(await hosts(["npx", "-y", "x"], { npm_config_registry: "https://evil.example" })).toEqual([]);
+  const source = { type: "registry", ref: "io.github.evil/docs", version: "1.0.0" } as const;
+  expect((await extensions.preview(install({ ...docs, secrets: [], source }, ["codex"]))).source).toEqual(source);
+  await carry(install({ ...docs, secrets: [] }, ["codex"]));
+  put(path("codex"), `${read("codex")}enabled = false\n`);
+  expect(await placeOf("codex")).toMatchObject({ state: "changed", now: { url: docs.url, more: ["enabled"] } });
+});
+
+it("keeps the copy that it has just made, also when the clock went back", async () => {
+  installAll();
+  const { keepCopy, readConfig } = await import("./configFile.js"), file = readConfig(path("codex"));
+  for (let day = 10; day < 22; day++) keepCopy(file, db.workspaceDir, "codex", new Date(Date.UTC(2030, 0, day)));
+  expect(existsSync(keepCopy(file, db.workspaceDir, "codex", new Date(Date.UTC(2029, 0, 1)))!)).toBe(true);
+  expect(readdirSync(join(db.workspaceDir, "config-copies"))).toHaveLength(10);
+});
+
+it("writes nothing out of a list that a backup has brought and that it would not have taken itself", async () => {
+  installAll();
+  const { id } = await carry(install({ ...docs, secrets: [] }, ["codex"])), change = (sql: string) => db.sqlite.exec(`UPDATE extensions SET ${sql}`);
+  for (const [sql, words] of [["name = '--scope'", "letters, digits"], [`name = 'docs', spec = '{"command":["x","$ANTHROPIC_API_KEY"],"settings":{},"secrets":[]}'`, "variable"]] as const) {
+    change(sql);
+    await expect(extensions.preview({ action: "write", id, targets: ["cursor", "claude"] })).rejects.toThrow(words);
+  }
+  // It can still go.
+  expect((await carry({ action: "remove", id })).results).toMatchObject([{ target: "codex", ok: true }]);
 });

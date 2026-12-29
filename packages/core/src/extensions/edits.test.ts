@@ -37,6 +37,12 @@ describe("JSON", () => {
     expect(takeFromJson('{\n  "a": 1,\n  "b": 2,\n}', [], "b").text).toBe('{\n  "a": 1,\n}');
   });
 
+  it("is done with a long run of spaces at once", () => {
+    const text = `{\n${" ".repeat(200_000)}\n"mcpServers": { "docs": 1, "b": 2 } }`, before = performance.now();
+    expect(takeFromJson(text, ["mcpServers"], "docs").text).toContain('"b": 2');
+    expect(performance.now() - before).toBeLessThan(2000);
+  });
+
   it("starts an empty file, and makes what is missing on the way", () => {
     expect(addToJson("", ["mcp", "servers"], "a", plain({ type: "local" })).text).toBe('{\n  "mcp": {\n    "servers": {\n      "a": {\n        "type": "local"\n      }\n    }\n  }\n}\n');
   });

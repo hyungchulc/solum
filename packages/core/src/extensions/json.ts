@@ -105,7 +105,7 @@ function read(text: string): Node {
 /** An empty file counts as one with nothing in it. */
 export const readJson = (text: string): Table => (text.trim() ? (read(text).plain as Table) : emptyTable());
 
-const spaceBefore = (text: string, at: number) => /[ \t]*$/.exec(text.slice(0, at))![0];
+const spaceBefore = (text: string, at: number) => { let from = at; while (text[from - 1] === " " || text[from - 1] === "\t") from--; return text.slice(from, at); };
 const startsLine = (text: string, at: number) => { const start = at - spaceBefore(text, at).length; return start === 0 || text[start - 1] === "\n"; };
 const pretty = (value: Plain, unit: string, indent: string, line: string) => JSON.stringify(value, null, unit).replace(/\n/g, line + indent);
 /** At a line end, before its "\r". */
