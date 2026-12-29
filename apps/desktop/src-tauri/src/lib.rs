@@ -6,6 +6,8 @@ mod managed_daemon;
 mod managed_transport;
 #[cfg(desktop)]
 mod native_shortcuts;
+#[cfg(target_os = "macos")]
+mod native_timeline;
 #[cfg(desktop)]
 mod tray;
 #[cfg(target_os = "macos")]
@@ -42,14 +44,17 @@ fn nonempty_env(key: &str) -> Option<String> {
 }
 
 #[tauri::command]
-fn default_workspace_dir() -> String {
+fn default_workspace_dir(window: tauri::WebviewWindow) -> Result<String, String> {
+    if window.label() == "native-timeline" {
+        return Err("Unavailable".into());
+    }
     let home = nonempty_env("HOME")
         .or_else(|| nonempty_env("USERPROFILE"))
         .unwrap_or_else(|| ".".to_string());
-    std::path::Path::new(&home)
+    Ok(std::path::Path::new(&home)
         .join(".solum")
         .to_string_lossy()
-        .into_owned()
+        .into_owned())
 }
 
 // Generic OS text is fixed in the native boundary. Webview callers cannot pass a notice body,
@@ -63,7 +68,14 @@ fn generic_notice_body(locale: &str) -> &'static str {
 }
 
 #[tauri::command]
-fn show_generic_notice(app: tauri::AppHandle, locale: String) -> Result<(), String> {
+fn show_generic_notice(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    locale: String,
+) -> Result<(), String> {
+    if window.label() == "native-timeline" {
+        return Err("Unavailable".into());
+    }
     app.notification()
         .builder()
         .title("Solum")
@@ -145,6 +157,16 @@ pub fn run() {
             native_shortcuts::open_quick_capture,
             #[cfg(desktop)]
             native_shortcuts::hide_quick_capture,
+            #[cfg(target_os = "macos")]
+            native_timeline::open_timeline_overlay,
+            #[cfg(target_os = "macos")]
+            native_timeline::close_timeline_overlay,
+            #[cfg(target_os = "macos")]
+            native_timeline::ready_timeline_overlay,
+            #[cfg(target_os = "macos")]
+            native_timeline::take_timeline_search,
+            #[cfg(target_os = "macos")]
+            native_timeline::handoff_timeline_search,
             #[cfg(desktop)]
             tray::set_tray_labels,
             #[cfg(target_os = "macos")]

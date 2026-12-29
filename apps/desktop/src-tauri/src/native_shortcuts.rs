@@ -135,6 +135,15 @@ fn hide(app: &tauri::AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+pub fn timeline_registered(app: &tauri::AppHandle) -> bool {
+    app.state::<NativeShortcuts>()
+        .timeline
+        .dispatch
+        .lock()
+        .is_ok_and(|binding| binding.active)
+}
+
 pub fn setup(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let handle = app.handle().clone();
     // The global-hotkey callback is process-wide. Both actions share this single owner.
@@ -169,6 +178,11 @@ pub fn setup(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                     Action::Timeline => {
+                        #[cfg(target_os = "macos")]
+                        if !tauri::is_dev() {
+                            if crate::native_timeline::toggle(&opener).is_err(){ eprintln!("Timeline overlay unavailable"); }
+                            return;
+                        }
                         // Use the existing main Timeline. No second window, capture, or history
                         // lookup happens in the global callback.
                         if let Some(main) = opener.get_webview_window("main") {
@@ -289,8 +303,12 @@ async fn set_shortcut(
 #[tauri::command]
 pub async fn set_quick_capture_shortcut(
     app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
     shortcut: Option<String>,
 ) -> Result<Registration, String> {
+    if window.label() != "main" {
+        return Err("Registration unavailable".into());
+    }
     set_shortcut(app, shortcut, Action::Quick).await
 }
 
@@ -307,7 +325,13 @@ pub async fn set_timeline_shortcut(
 }
 
 #[tauri::command]
-pub async fn open_quick_capture(app: tauri::AppHandle) -> Result<(), String> {
+pub async fn open_quick_capture(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("Capture unavailable".into());
+    }
     let (tx, rx) = std::sync::mpsc::channel();
     let handle = app.clone();
     app.run_on_main_thread(move || {
@@ -318,7 +342,13 @@ pub async fn open_quick_capture(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub async fn hide_quick_capture(app: tauri::AppHandle) -> Result<(), String> {
+pub async fn hide_quick_capture(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+) -> Result<(), String> {
+    if window.label() != WINDOW {
+        return Err("Capture unavailable".into());
+    }
     let (tx, rx) = std::sync::mpsc::channel();
     let handle = app.clone();
     app.run_on_main_thread(move || {
@@ -329,6 +359,8 @@ pub async fn hide_quick_capture(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 pub fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
+    #[cfg(target_os = "macos")]
+    crate::native_timeline::on_event(window, event);
     if window.label() == WINDOW {
         if let tauri::WindowEvent::CloseRequested { api, .. } = event {
             api.prevent_close();

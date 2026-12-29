@@ -1,4 +1,5 @@
 import type { QuotaStatus } from '../../../packages/core/src/models/quotaStatus'
+import type { HomeSearchInput, HomeSearchIntent } from './homeSearchIntent'
 import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Captions as CaptionsIcon, BarChart3, CalendarClock, CircleHelp, Database, History, House, LoaderCircle, PanelLeft, PanelRight, Pin, Plug, RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, Trees, Users } from 'lucide-react'
 import { api, apiOf, endpoint, showWorkspace, WorkspaceGone, type Bootstrap, type LiveActivity, type SolumSettings, type SettingsSection } from './api'
@@ -31,6 +32,7 @@ import { QuickCapture, quickCaptures } from './components/QuickCapture'
 import { isNativeQuickCapture, nativeCapturePreference, nativeQuickCapture, nativeTimelinePreference, nativeTimeline, type NativeCaptureStatus } from './nativeQuickCapture'
 import { publishTrayLabels, trayLabels } from './nativeTray'
 import { Timeline } from './components/Timeline'
+import { nativeTimelineWindow,timelineTransfer } from './nativeTimelineWindow'
 import { MeetingsView } from './components/MeetingsView'
 import { Captions } from './components/Captions'
 import { HelpWindow } from './components/HelpWindow'
@@ -45,7 +47,6 @@ const UsageView = lazy(() => import('./components/UsageView').then(module => ({ 
 
 export const navigation = [
   { label: 'Home', icon: House, group: 'Workspace', subtitle: 'A little space to think' },
-  { label: 'Search', icon: Search, group: 'Workspace', subtitle: 'Find it, or ask about it' },
   { label: 'One DB', icon: Database, group: 'Workspace', subtitle: 'Everything, together' },
   { label: 'Memory', icon: Trees, group: 'Workspace', subtitle: 'Knowledge that stays with you' },
   { label: 'Meetings', icon: Users, group: 'Workspace', subtitle: 'What was said, and by whom' },
@@ -67,6 +68,11 @@ export default function App() {
   const [settingsTab,setSettingsTab] = useState<SettingsSection | undefined>(()=>settingsTabFromUrl())
   const loaded = useRef(false)
   const [page,setPage] = useState<Page>('Home')
+  const [lookupOpen,setLookupOpen] = useState(false)
+  const [searchIntent,setSearchIntent] = useState<HomeSearchIntent>()
+  const [timelineSearch,setTimelineSearch] = useState<HomeSearchInput>()
+  const searchSession=useRef<HomeSearchInput|undefined>(undefined)
+  const searchRequest = useRef(0)
   /** The saved view that is open in One DB. A click in the sidebar changes `start`, so that One DB starts again from what is saved. */
   const [oneDb,setOneDb] = useState<{view?:string;start:number}>({start:0})
   const [setup,setSetup] = useState(false)
@@ -100,7 +106,7 @@ export default function App() {
   const heading = useRef<HTMLHeadingElement>(null)
   const [chatIntent,setChatIntent] = useState<ChatIntent>()
   const [oneDbIntent,setOneDbIntent] = useState<OneDbIntent>()
-  const [memoryPage,setMemoryPage] = useState<{path:string}>()
+  const [memoryPage,setMemoryPage] = useState<{path:string;instance?:string}>()
   const paletteReturn = useRef<HTMLElement|null>(null)
   const paletteNow = useRef<PaletteMode>(undefined)
   /** How often quick capture was asked for since it was closed. The keyboard handler reads the ref. */
@@ -155,7 +161,7 @@ export default function App() {
         showWorkspace(state.workspaceKey)
         setData(state)
         setActivity(state.activity ?? emptyLiveActivity())
-        if (workspace.current !== state.workspaceKey) { setQuotaStatus(undefined); setPicked(''); setMemoryPage(undefined); setMeeting(undefined); setKept(''); setOneDbIntent(undefined); setChatIntent(undefined); setOneDb(({start})=>({start:start+1})) }
+        if (workspace.current !== state.workspaceKey) { setQuotaStatus(undefined);setLookupOpen(false); setSearchIntent(undefined);setTimelineSearch(undefined);searchSession.current=undefined; setPicked(''); setMemoryPage(undefined); setMeeting(undefined); setKept(''); setOneDbIntent(undefined); setChatIntent(undefined); setOneDb(({start})=>({start:start+1})) }
         workspace.current = state.workspaceKey
         workspaceFolder.current = state.workspaceDir
         settingsRef.current = state.settings
@@ -325,7 +331,12 @@ export default function App() {
     nativeOpening.current=true
     void nativeQuickCapture.open().catch(()=>setCapture(++captureNow.current)).finally(()=>{nativeOpening.current=false})
   }
-  const showTimeline = (open: boolean) => { timelineNow.current = open;setTimeline(open) }
+  const showTimeline = (open: boolean,initial?:HomeSearchInput) => {
+    if(open && usesManagedDaemon() && isApplePlatform()){
+      void nativeTimelineWindow.open(timelineTransfer(workspace.current??'',initial)).catch(failure=>setCommandError(errorMessage(failure)));return
+    }
+    timelineNow.current = open;setTimeline(open)
+  }
   const closeCapture = () => { captureNow.current = 0;setCapture(0) }
   function openPalette(mode: PaletteMode) {
     setCommandError('')
@@ -414,6 +425,13 @@ export default function App() {
     return appearanceSave.current
   }
 
+  useEffect(()=>{
+    if(!usesManagedDaemon()||!isApplePlatform()||!data)return
+    let live=true,unlisten:(()=>void)|undefined
+    const receive=async()=>{try{const transfer=await nativeTimelineWindow.takeSearch();if(live&&transfer&&transfer.workspaceKey===workspace.current&&transfer.workspaceKey===data.workspaceKey){showView('Home');setLookupOpen(true);setSearchIntent({...transfer,query:'',draftQuery:transfer.query,workspaceKey:transfer.workspaceKey,requestId:++searchRequest.current})}}catch(failure){if(live)setCommandError(errorMessage(failure))}}
+    void import('@tauri-apps/api/event').then(({listen})=>listen('solum:timeline-search-handoff',()=>void receive())).then(stop=>{if(live){unlisten=stop;void receive()}else stop()}).catch(()=>{})
+    return()=>{live=false;unlisten?.()}
+  },[data?.workspaceKey])
   if (!data) return <main className="loading-screen">
     <Mark width={40}/>
     {error ? <>
@@ -437,7 +455,7 @@ export default function App() {
     setSettingsTab(undefined)
   }}/></WorkspaceApi>
   const modelId = picked || defaultModel
-  const View = page==='Home' || page==='One DB' || page==='Memory' || page==='Meetings' || page==='Search' || page==='Rules' || page==='Usage' ? null : views[page]
+  const View = page==='Home' || page==='One DB' || page==='Memory' || page==='Meetings' || page==='Rules' || page==='Usage' ? null : views[page]
   const openView = (view?:string) => setOneDb(({start})=>({view,start:start+1}))
   const pinnedView = data.savedViews.find(view=>view.pinned&&view.id===oneDb.view)?.id
   const recordMeeting = (name = '') => {
@@ -459,8 +477,16 @@ export default function App() {
   const {general} = data.settings
   const shown = (id: ShortcutId) => ' ('+shownKeys(id,general)[0]+')'
   const showTips = (on: boolean) => here.updateSettings({general:{showTips:on}}).then(({settings})=>applySettings(settings)).catch(failure=>setCommandError(errorMessage(failure)))
+  const handoffSearch = (input:HomeSearchInput,continueInChat=false) => {
+    const query=input.query.trim()
+    showView('Home')
+    setLookupOpen(true)
+    if (query||input.sessionId) setSearchIntent({...input,query,workspaceKey:data.workspaceKey,requestId:++searchRequest.current,continueInChat})
+    requestAnimationFrame(()=>document.querySelector<HTMLInputElement>('[data-record-search]')?.focus())
+  }
+  const openTimelineFromHome=(input:HomeSearchInput)=>{setTimelineSearch(input);setLookupOpen(false);showTimeline(true,input)}
   const paletteActions: PaletteActions = {
-    goToView: view => { openView(); showView(view as Page, true) },
+    goToView: view => { openView(); if (view==='Search') { showView('Home',true);setLookupOpen(true) } else showView(view as Page,true) },
     openSettings: tab => setSettingsTab(tab),
     openRecord: async id => {
       // An older capture is not among the records that the app holds.
@@ -473,13 +499,14 @@ export default function App() {
     timeline: () => showTimeline(true),
     meeting: () => toggleMeeting.current(),
     captions: () => setCaptions(open=>!open),
-    openMemoryPage: hit => { showView('Memory', true); setMemoryPage({path:hit.path}) },
+    openMemoryPage: hit => {
+      const memory=data.memoryStatuses.find(status=>status.kind===data.activeMemorySystem)
+      if (!memory?.instance || memory.unavailableDir || memory.problem) return
+      showView('Memory', true); setMemoryPage({path:hit.path,instance:memory.instance})
+    },
     newChat: () => { setChatIntent({}); showView('Home') },
     openChat: id => { setChatIntent({id}); showView('Home') },
-    openSearch: () => {
-      showView('Search')
-      requestAnimationFrame(()=>document.querySelector<HTMLInputElement>('[data-record-search]')?.focus())
-    },
+    openSearch: () => handoffSearch({query:''}),
     toggleTheme: () => once('theme',()=>saveAppearance({theme: theme.resolved==='dark' ? 'light' : 'dark'})),
     switchLanguage: language => once('language',async()=>applySettings((await here.updateSettings({general:{language}})).settings)),
     refresh: () => once('refresh',refresh),
@@ -548,11 +575,15 @@ export default function App() {
           {error && <div className="refresh-error" role="alert">{t('Couldn’t refresh workspace.')} {error}<button className="btn" onClick={refresh}>{t('Retry')}</button></div>}
           {/* Nothing of one workspace stays on the screen of another, or of the same one after a restore. */}
           <Fragment key={data.workspaceKey}>
-          <HomeView {...props} visible={page==='Home'} picked={picked} defaultModel={defaultModel} selectModel={setPicked} intent={chatIntent} onIntentDone={()=>setChatIntent(undefined)} activity={activity}/>
-          <SearchView {...props} visible={page==='Search'} defaultModel={defaultModel}/>
+          <HomeView {...props} visible={page==='Home'} picked={picked} defaultModel={defaultModel} selectModel={setPicked} intent={chatIntent} onIntentDone={()=>setChatIntent(undefined)} activity={activity}
+            searchIntent={searchIntent} lookupOpen={lookupOpen} toggleLookup={()=>setLookupOpen(value=>!value)} lookup={<SearchView {...props} intent={searchIntent} onHandoff={input=>handoffSearch(input,true)} onSessionChange={input=>{searchSession.current=input}} onResolvedQuery={(query,requestId)=>setSearchIntent(previous=>previous?.requestId===requestId?{...previous,query}:previous)} onOpenTimeline={openTimelineFromHome} visible={page==='Home'&&lookupOpen} openMemory={(hit,instance)=>{
+              const memory=data.memoryStatuses.find(status=>status.kind===data.activeMemorySystem)
+              if (hit.system!==data.activeMemorySystem || memory?.instance!==instance || memory.unavailableDir || memory.problem) return
+              showView('Memory',true);setMemoryPage({path:hit.path,instance})
+            }}/>}/>
           <RulesView {...props} visible={page==='Rules'}/>
           {page==='One DB' && <OneDbView key={oneDb.start} {...props} savedId={oneDb.view} setSavedId={view=>setOneDb(now=>({...now,view}))} intent={oneDbIntent} onIntentDone={()=>setOneDbIntent(undefined)}/>}
-          {page==='Memory' && <MemoryView {...props} page={memoryPage}/>}
+          {page==='Memory' && <MemoryView {...props} page={memoryPage} openSearch={paletteActions.openSearch}/>}
           <MeetingsView {...props} visible={page==='Meetings'} defaultModel={defaultModel} opened={meeting} open={setMeeting} start={recordMeeting}/>
           {View && <View {...props}/>}
           {page==='Usage' && <><div className="usage-tabs"><SegmentedControl label={t('Usage')} value={usageTab} onChange={setUsageTab} options={[{value:'usage',label:t('Usage')},{value:'sent',label:t('What leaves your computer')}]}/></div>
@@ -588,7 +619,7 @@ export default function App() {
     {captions && <Captions key={'captions '+data.workspaceKey} data={data} defaultModel={defaultModel} asked={answer} save={saveAppearance}
       savePause={ms=>void here.updateSettings({general:{answerPauseMs:ms}}).then(({settings})=>applySettings(settings)).catch(failure=>setCommandError(errorMessage(failure)))} close={()=>setCaptions(false)}
       openRecord={id=>{ setCommandError(''); void paletteActions.openRecord(id).catch(failure=>setCommandError(errorMessage(failure))) }}/>}
-    {timeline && <Timeline key={'timeline '+data.workspaceKey} shortcut={data.settings.general.globalShortcut} close={()=>showTimeline(false)} openRecord={id=>{
+    {timeline && <Timeline key={'timeline '+data.workspaceKey} shortcut={data.settings.general.globalShortcut} workspaceKey={data.workspaceKey} initialSearch={timelineSearch} onSearchHandoff={input=>{setTimelineSearch(input);showTimeline(false);handoffSearch({...input,query:'',draftQuery:input.query})}} close={()=>showTimeline(false)} openRecord={id=>{
       showTimeline(false);setCommandError('')
       void paletteActions.openRecord(id).catch(failure=>setCommandError(errorMessage(failure)))
     }}/>}

@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react'
 import { ArrowRightLeft, BookOpen, Check, FolderOpen, Plug, RefreshCw, Search, Trash2, Trees, X } from 'lucide-react'
-import { type MemoryHitScores, type MemorySearchHit, type MemorySystemKind } from '../api'
+import { type MemorySystemKind } from '../api'
 import { useApi } from '../workspace'
 import { useI18n, type MessageKey } from '../i18n'
 import { DirectiveWarning } from './DirectiveWarning'
 import { ForestPanel } from './ForestPanel'
-import { layers } from './memoryLayers'
 import { MemoryPages } from './MemoryPages'
 import { MemoryTimeline } from './MemoryTimeline'
 import { Disclosure, EmptyState, MetricWidget, SegmentedControl, StatusPill, errorMessage, memoryNames, stamp, useAction, type ViewProps } from './ui'
@@ -13,61 +12,6 @@ import { Disclosure, EmptyState, MetricWidget, SegmentedControl, StatusPill, err
 type Notice = {key: MessageKey; params: Record<string,string|number>}
 
 const isPlugin = (kind:MemorySystemKind) => kind.startsWith('custom:')
-const parts = [['keyword','Words'],['vector','Meaning'],['hierarchy','Names and links'],['rerank','Words close together']] as const satisfies readonly (readonly [keyof MemoryHitScores,MessageKey])[]
-
-function Score({hit}:{hit:MemorySearchHit}) {
-  const {t} = useI18n()
-  return <Disclosure title={t('Score details')}>
-    <p className="muted">{hit.path} · {t('Line {line}',{line:hit.line})}</p>
-    {hit.scores ? <dl className="score-parts">{parts.map(([part,label])=>{
-      const value = hit.scores![part]
-      return value!==undefined && <div key={part}><dt>{t(label)}</dt><dd><progress max={1} value={value} aria-label={t(label)}/><span className="tabular-nums">{Math.round(value*100)}</span></dd></div>
-    })}</dl> : <p className="muted">{t('This memory ranks its pages itself.')}</p>}
-    <p>{t('Total: {score}',{score:hit.scores ? Math.round(hit.score*100) : hit.score})}{hit.scores && <span className="muted"> · {t('The weights in Settings, Memory decide how much each part counts.')}</span>}</p>
-  </Disclosure>
-}
-
-function MemorySearch({name,open}:{name:string; open:(path:string)=>void}) {
-  const api = useApi()
-  const {t} = useI18n()
-  const [query,setQuery] = useState('')
-  const [hits,setHits] = useState<MemorySearchHit[]>()
-  const [error,setError] = useState('')
-  const term = query.trim()
-
-  useEffect(()=>{
-    setHits(undefined)
-    setError('')
-    if (!term) return
-    const controller = new AbortController()
-    const timer = setTimeout(async ()=>{
-      try {
-        const results = await api.search(term,controller.signal)
-        if (!controller.signal.aborted) setHits(results)
-      } catch (e) {
-        if (!controller.signal.aborted) setError(errorMessage(e))
-      }
-    },220)
-    return ()=>{ clearTimeout(timer); controller.abort() }
-  },[term])
-
-  return <section className="card space-y-3">
-    <h2>{t('Search memory')}</h2>
-    <div className="relative">
-      <Search className="absolute left-3 top-2.5 text-tertiary"/>
-      <input className="field pl-10" type="search" placeholder={t('Search {name}…',{name})} aria-label={t('Search memory')}
-        value={query} onChange={e=>setQuery(e.target.value)}/>
-    </div>
-    {error ? <p role="alert">{error}</p> : term && <div aria-live="polite" className="divide-y">
-      {!hits ? <p className="muted">{t('Searching…')}</p> : !hits.length ? <p className="muted">{t('No matching pages.')}</p> :
-        hits.map(hit=><article key={hit.path+':'+hit.line} className="py-3 space-y-1">
-          <div className="flex items-center gap-2"><button type="button" className="memory-hit" onClick={()=>open(hit.path)}><strong>{hit.title}</strong></button><span className="chip">{t(layers[hit.layer])}</span></div>
-          <p>{hit.excerpt}</p><Score hit={hit}/>
-        </article>)}
-    </div>}
-  </section>
-}
-
 /** Adding a plugin runs its code, so that takes a second step which says so. */
 function AddPlugin({busy,add}:{busy:boolean; add:(dirPath:string)=>Promise<boolean>}) {
   const {t} = useI18n()
@@ -90,7 +34,7 @@ function AddPlugin({busy,add}:{busy:boolean; add:(dirPath:string)=>Promise<boole
 }
 
 /** `page` is one that the command palette asked for. */
-export function MemoryView({data,refresh,page}:ViewProps & {page?:{path:string}}) {
+export function MemoryView({data,refresh,page,openSearch}:ViewProps & {page?:{path:string;instance?:string};openSearch?:()=>void}) {
   const api = useApi()
   const {t,locale} = useI18n()
   const {activeMemorySystem:active,memoryStatuses,memoryProposals} = data
@@ -108,7 +52,10 @@ export function MemoryView({data,refresh,page}:ViewProps & {page?:{path:string}}
   const [removing,setRemoving] = useState<MemorySystemKind>()
   /** Only for the connection that it was asked for, because another one has other pages. */
   const [requested,setRequested] = useState<{instance?:string; page:{path:string}}>()
-  const request = (page:{path:string}) => setRequested({instance:current?.instance,page})
+  const request = (page:{path:string;instance?:string}) => {
+    if (page.instance && page.instance!==current?.instance) return
+    setRequested({instance:current?.instance,page})
+  }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(()=>{ if (page) request(page) },[page])
   const {busy,error,run} = useAction(refresh)
@@ -134,6 +81,7 @@ export function MemoryView({data,refresh,page}:ViewProps & {page?:{path:string}}
         onChange={kind=>{void act(kind,async()=>{await api.switchMemory(kind)})}}/>
       {memoryStatuses.filter(status=>status.unavailableDir||status.problem).map(({kind,unavailableDir,problem})=><p role="alert" key={kind}>
         {t('{name} is out of reach.',{name:nameOf(kind)})} {problem??t('Its folder {folder} cannot be opened.',{folder:unavailableDir!})}</p>)}
+      {openSearch && <button type="button" className="btn" onClick={openSearch}><Search/>{t('Search records and memory')}</button>}
       <Disclosure title={t('Memory folders, plugins and migration')}>
         <div className="grid md:grid-cols-2 gap-4">
           {memoryStatuses.map(({kind,rootDir,fileCount,pendingProposals,readOnly,unavailableDir,pluginDir})=>{
@@ -189,7 +137,6 @@ export function MemoryView({data,refresh,page}:ViewProps & {page?:{path:string}}
       {error && <p role="alert">{error}</p>}
       {message && <p className="text-accent" role="status">{t(message.key,message.params)}</p>}
       {current?.instance && !current.unavailableDir && <MemoryPages key={JSON.stringify([data.workspaceDir,current.instance])} workspace={data.workspaceDir} memory={current} requested={requested?.instance===current.instance?requested.page:undefined} refresh={refresh}/>}
-      <MemorySearch key={active+current?.rootDir+current?.currentRevision} name={nameOf(active)} open={path=>request({path})}/>
       {current && <MemoryTimeline memory={current} refresh={refresh} days={data.settings.memory.timelineWindowDays}/>}
       <section className="card">
         <h2>{t('Waiting for your approval')} <span className="chip">{pending.length}</span></h2>

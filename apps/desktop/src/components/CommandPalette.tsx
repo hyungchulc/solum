@@ -67,7 +67,7 @@ interface Item {
 }
 
 const views = [
-  { label: 'Home', icon: House }, { label: 'Search', icon: Search }, { label: 'One DB', icon: Database }, { label: 'Memory', icon: Trees }, { label: 'Meetings', icon: Users },
+  { label: 'Home', icon: House }, { label: 'One DB', icon: Database }, { label: 'Memory', icon: Trees }, { label: 'Meetings', icon: Users },
   { label: 'Scheduler', icon: CalendarClock }, { label: 'Rules', icon: ScrollText }, { label: 'Connections', icon: Plug },
   { label: 'Usage', icon: BarChart3 }, { label: 'Security', icon: ShieldCheck },
 ] as const
@@ -141,7 +141,7 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
       const [found, memories, talks] = await Promise.allSettled([
         api.searchRecords(term, {}, controller.signal, false),
         // While its folder is away, no page of it can be opened.
-        memory?.unavailableDir ? [] : api.search(term, controller.signal, memory?.instance),
+        (!memory?.instance || memory.unavailableDir || memory.problem || data.activeMemorySystem.startsWith('custom:')) ? [] : api.search(term, controller.signal, memory.instance),
         api.conversations(term, controller.signal),
       ])
       if (controller.signal.aborted) return
@@ -178,7 +178,7 @@ export function CommandPalette({ data, running, mode, dark, actions, close }: {
     command({ id: 'action:captions', title: t('Live captions'), keywords: ['captions', 'subtitles', 'translate', 'listen', '자막', '번역'], icon: <Captions />, shortcut: 'captions', run: actions.captions }),
     command({ id: 'action:meeting', title: t(recording ? 'End the recording' : 'Record a meeting'), keywords: ['meeting', 'record', 'microphone', '회의', '녹음'], icon: <Mic />, shortcut: 'meeting', run: actions.meeting })
     command({ id: 'action:new-chat', title: t('New chat'), keywords: ['new chat', '새 채팅'], icon: <MessageSquarePlus />, run: actions.newChat })
-    command({ id: 'action:search', title: t('Search records'), keywords: ['search', 'find', '검색'], icon: <Search />, run: actions.openSearch })
+    command({ id: 'action:search', title: t('Find records and memory'), keywords: ['search', 'find', 'memory', '검색', '메모리'], icon: <Search />, run: actions.openSearch })
     command({ id: 'action:theme', title: t(dark ? 'Switch to light theme' : 'Switch to dark theme'), keywords: ['theme', 'dark', 'light', '테마', '다크', '라이트'], icon: dark ? <Sun /> : <Moon />, run: actions.toggleTheme })
     for (const code of SUPPORTED_LOCALES) if (code !== locale) command({ id: 'action:language-' + code, title: t('Switch to {language}', { language: LOCALES[code].name }), keywords: ['language', '언어', '言語', new Intl.DisplayNames(['en'], { type: 'language' }).of(code)!], icon: <Languages />, run: () => actions.switchLanguage(code) })
     command({ id: 'action:settings', title: t('Open Settings'), keywords: ['settings', 'preferences', '설정'], icon: <Settings2 />, shortcut: 'settings', run: () => actions.openSettings('general') })

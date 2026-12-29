@@ -1105,23 +1105,6 @@ describe('redesign regression cases', () => {
     expect(screen.queryByLabelText('Copy to')).toBeNull()
   })
 
-  it('shows what each part of a search says about a page', async () => {
-    const hit = { path: '02-ltm/a.md', title: 'A', layer: 'ltm' as const, line: 4, excerpt: 'About A', system: 'memory-forest' as const }
-    const search = vi.spyOn(api, 'search').mockResolvedValue([{ ...hit, score: 0.72, scores: { keyword: 1, hierarchy: 0.25, rerank: 0.5 } }])
-    const { rerender } = render(h(MemoryView, { data: fixture(), refresh }))
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Search memory' }), { target: { value: 'a' } })
-    const details = (await screen.findByText('Score details')).closest('details')!
-    expect(details.open).toBe(false)
-    expect(within(details).getAllByRole('progressbar', { hidden: true }).map(bar => [bar.getAttribute('aria-label'), (bar as HTMLProgressElement).value])).toEqual([['Words', 1], ['Names and links', 0.25], ['Words close together', 0.5]])
-    expect(details.textContent).toContain('02-ltm/a.md · Line 4')
-    expect(details.textContent).toContain('Total: 72')
-    // A plugin with a search of its own gives only a number, on a scale of its own.
-    search.mockResolvedValue([{ ...hit, score: 12.5 }])
-    rerender(h(MemoryView, { data: { ...fixture(), activeMemorySystem: 'llm-wiki' }, refresh }))
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Search memory' }), { target: { value: 'a' } })
-    expect((await screen.findByText('Score details')).closest('details')!.textContent).toContain('This memory ranks its pages itself.Total: 12.5')
-  })
-
   it('lists what the memory dates in the days of the setting, from the memory that is shown and nothing older', async () => {
     vi.useFakeTimers({ now: new Date(2026, 11, 28, 23, 59, 40) })
     try {

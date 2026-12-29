@@ -565,6 +565,13 @@ fn handle_menu(app: &tauri::AppHandle, id: &str) {
     match id {
         OPEN => show_main(app),
         TIMELINE => {
+            #[cfg(target_os = "macos")]
+            if !tauri::is_dev() {
+                if crate::native_timeline::show(app).is_err() {
+                    eprintln!("Timeline overlay unavailable");
+                }
+                return;
+            }
             show_main(app);
             if let Some(main) = app.get_webview_window("main") {
                 let _ = main.eval("window.dispatchEvent(new Event('solum:tray-open-timeline'))");
