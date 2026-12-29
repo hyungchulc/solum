@@ -287,8 +287,14 @@ function narrowerSettings(sqlite: DatabaseSync, old: DatabaseSync, writes: (() =
       if (changed || backup.moved.has(path)) writes.push(() => set(path, JSON.stringify(next.get(path))));
     } else if (rule === "back" && backup.moved.has(path) && !backup.unreadable.has(path)) writes.push(() => set(path, JSON.stringify(backup.values.get(path))));
   }
+  // One that this Solum does not know, such as from a newer one, stays as it is here. Without it, that one would start from what it allows at first.
+  // What an old name said is under the new ones by now.
   const known = new Set([...RULES.map(([path]) => path), ...Object.keys(RESTORED.keys)]);
-  for (const key of backup.rows.keys()) if (!known.has(key)) writes.push(() => remove(key));
+  for (const key of new Set([...backup.rows.keys(), ...now.rows.keys()])) {
+    if (known.has(key)) continue;
+    const text = Object.hasOwn(OLD_SETTINGS, key) ? undefined : now.rows.get(key);
+    writes.push(() => text === undefined ? remove(key) : set(key, text));
+  }
   return kept;
 }
 

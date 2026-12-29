@@ -123,7 +123,7 @@ A restore is no new yes. What you have switched off or narrowed since the backup
 | Days until old pictures are made smaller, and until captures, sound, the trash and the list of what was sent are deleted | The longer time, and never if one of them says never |
 | Seconds between captures | The longer time |
 
-A value that cannot be read counts as the narrowest one, and a budget that cannot be read as one cent. What a newer or another version of Solum has stored among the settings, and this one does not know, does not come back.
+A value that cannot be read counts as the narrowest one, and a budget that cannot be read as one cent. What a newer or another version of Solum has stored among the settings, and this one does not know, stays as it is here.
 
 **On a new computer** nobody has chosen anything yet, so what Solum starts with counts as the settings of now, like the jobs, which are on only where Solum starts with them on. Your budget, your limits and your excluded words come back, and access for agents is off again if it was off in the backup. Capture, the Tailscale bridge, Auto, your model and automatic deletion do not turn themselves on. The names that you had given to the models of a program do not come back either. The question before the restore says so, and the list after it names them, so you can set them again. If you choose your model on the new computer before you restore, it stays.
 

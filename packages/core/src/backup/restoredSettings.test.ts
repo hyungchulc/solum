@@ -446,6 +446,14 @@ describe("a restore", () => {
     expect([value("connections.repriseCaptureEnabled"), value("connections.mcpHttpEnabled"), value("models.defaultProvider"), value("appearance.theme"), db.getSetting("database.recovery")]).toEqual([false, false, "solum-local", "dark", null]);
   });
 
+  it("leaves what this Solum does not know as it is here, such as switches of a newer one", async () => {
+    // The newer one allows both at first, so a row that is gone would switch them on.
+    for (const [key, text] of [["privacy.newerLocalOnly", "true"], ["privacy.newerWebSearch", "false"], ["privacy.newerSame", "false"], ["privacy.newerGone", "true"]]) raw(key!, text!);
+    await restored(() => { raw("privacy.newerWebSearch", "true"); raw("privacy.newerSinceThen", "false"); db.sqlite.exec("DELETE FROM settings WHERE key = 'privacy.newerGone'"); });
+    expect(db.sqlite.prepare("SELECT key, value FROM settings WHERE key LIKE 'privacy.newer%' ORDER BY key").all().map(({ key, value }) => [key, value]))
+      .toEqual([["privacy.newerLocalOnly", "true"], ["privacy.newerSame", "false"], ["privacy.newerSinceThen", "false"], ["privacy.newerWebSearch", "true"]]);
+  });
+
   it("does not go on to plain backups when it cannot read how they are encrypted now", async () => {
     await restored(() => raw(ENCRYPTION_KEY, "{"));
     await expect(createBackup(db, folder)).rejects.toThrow();
