@@ -596,8 +596,8 @@
 }
 /* The Usage tab buttons are outside the scroll pane and never shrink under a tall report.
    Grid breakpoints follow the actual content width, not the window including both sidebars. */
-.usage-tabs { flex-shrink: 0; min-inline-size: 0; }
-.usage-page { min-inline-size: 0; overflow-x: hidden; padding: 12px 4px 4px; }
+.usage-tabs { flex-shrink: 0; min-inline-size: 0; padding: 0 4px 12px; background: var(--bg-canvas); }
+.usage-page { min-inline-size: 0; overflow-x: hidden; padding: 4px 4px 16px; scroll-padding-block: 8px 16px; }
 .usage-view { display: flex; flex-direction: column; gap: 24px; inline-size: 100%; min-inline-size: 0; max-inline-size: 1440px; margin-inline: auto; container: usage / inline-size; overflow-wrap: anywhere; }
 .usage-toolbar, .usage-actions, .usage-panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .usage-toolbar h2 { font: var(--type-title1); }
