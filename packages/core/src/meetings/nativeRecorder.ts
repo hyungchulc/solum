@@ -3,11 +3,14 @@ import type { OneDb } from "../db/oneDb.js";
 import { workspaceKey } from "../db/workspaceKey.js";
 import type { OneDbRecord } from "../types.js";
 import { AutoMeetingPolicy, type AutoMeetingCommand, type AutoMeetingSnapshot } from "./autoMeeting.js";
+import { consentMatches, type NativeMeetingConsent } from "./nativeMeetingConsent.js";
 import { Recordings } from "./recordings.js";
+import { isSafeMode } from "../recovery/recovery.js";
 
 type Start = Extract<AutoMeetingCommand,{kind:"start"}>;
 type Binding = Start["binding"];
 export interface NativeMeetingHandle { requestId:string; lease:string; binding:Binding }
+export interface NativeMeetingStopReceipt { requestId:string; lease:string; complete:boolean }
 
 /**
  * Internal trusted transport, not a public route or model tool. The host must
@@ -17,12 +20,16 @@ export interface NativeMeetingHandle { requestId:string; lease:string; binding:B
  * Deliver mixed/downsampled mono PCM16 16 kHz only, after start resolves. The
  * host owns native sources; stop() resolves ONLY when exactly this handle is
  * confirmed silent (including an aborted/late start), and may be retried.
+ * Activation of buffered PCM happens only after the exact DB/policy startup ack.
+ * Stop receipt also binds exact request+lease and whether all accepted PCM was confirmed.
  */
 export interface NativeMeetingDriver {
-  snapshot(): Omit<AutoMeetingSnapshot,"recorder"|"workspaceKey"> & {workspaceKey:string};
+  readonly consent:NativeMeetingConsent;
+  snapshot(): Omit<AutoMeetingSnapshot,"recorder">;
   visibleStop(handle:NativeMeetingHandle):boolean;
   start(handle:NativeMeetingHandle, callbacks:{signal:AbortSignal;check:()=>boolean;pcm:(offset:number,bytes:Uint8Array)=>boolean}):Promise<void>;
-  stop(handle:NativeMeetingHandle):Promise<void>;
+  activate(handle:NativeMeetingHandle):Promise<void>;
+  stop(handle:NativeMeetingHandle):Promise<NativeMeetingStopReceipt>;
 }
 type Owned = { handle:NativeMeetingHandle; cancel:AbortController; phase:"starting"|"recording"|"stopping"; finish?:Promise<void>; acknowledged:boolean; complete:boolean; interrupted:boolean; request:Start };
 
@@ -39,13 +46,16 @@ export class NativeMeetingRecorder {
   get status() { return {phase:this.owned?.phase??this.policy.phase,error:this.lastError,completed:this.lastComplete}; }
 
   private snapshot():AutoMeetingSnapshot {
-    const raw=this.driver.snapshot(), expected=workspaceKey(this.db), now=performance.now();
+    if(isSafeMode(this.db.workspaceDir)){this.driver.consent.revoke();throw new Error("Native meeting recording is unavailable in Safe Mode.");}
+    const sample=this.driver.snapshot(), expected=workspaceKey(this.db), now=performance.now();
+    // Device opt-in alone is never authority to record this exact meeting.
+    const raw={...sample,optedIn:sample.optedIn===true&&consentMatches(sample,this.driver.consent.observe(sample))};
     if(!Number.isFinite(raw.at)||raw.at<0||raw.at<this.lastAt) throw new Error("Stale native signal.");
     if(this.owned&&(raw.at-this.lastAt>15_000||now-this.receivedAt>15_000)) throw new Error("Native signal expired.");
     if(raw.at>this.lastAt) { this.lastAt=raw.at;this.receivedAt=now; }
     if(now-this.receivedAt>15_000) throw new Error("Native signal expired.");
     // The host must supply its observed workspace identity. Do not substitute a new one after restore.
-    if(raw.workspaceKey!==expected) return {...raw,recorder:"unknown",interactiveSession:"unknown",sourcePrivacy:"unknown"};
+    if(raw.workspaceKey!==expected) {this.driver.consent.revoke();return {...raw,recorder:"unknown",interactiveSession:"unknown",sourcePrivacy:"unknown"};}
     const recorder=this.owned&&this.recordings.nativeOwner(this.owned.handle.lease,expected) ? "owned" : this.recordings.state() ? "other" : "idle";
     return {...raw,recorder};
   }
@@ -66,9 +76,10 @@ export class NativeMeetingRecorder {
     await this.run(this.policy.observe(sample));
   }
   /** Explicit user Stop may complete a recording. */
-  async stop():Promise<void> { await this.run(this.policy.userStop()); }
+  async stop():Promise<void> { this.driver.consent.revoke();await this.run(this.policy.userStop()); }
   /** Lock/sleep/revocation/driver fault is not a verified complete meeting. */
   async interrupt():Promise<void> {
+    this.driver.consent.revoke();
     if(this.owned) { this.owned.interrupted=true;this.owned.complete=false;this.owned.cancel.abort(); }
     await this.run(this.policy.userStop());
   }
@@ -123,6 +134,8 @@ export class NativeMeetingRecorder {
         return;
       }
       o.phase="recording";
+      await this.driver.activate(handle);
+      if(!check()){await this.interrupt();return;}
       await this.run(result.commands);
     } catch {
       this.lastError="Native recording did not start or ownership changed.";
@@ -137,14 +150,17 @@ export class NativeMeetingRecorder {
     if(o.finish) return o.finish;
     o.phase="stopping";o.cancel.abort();
     const finish=async()=>{
-      try { await this.driver.stop(o.handle); }
-      catch { this.lastError="Native recording stop not confirmed.";return; }
+      let receipt:NativeMeetingStopReceipt;
+      try {
+        receipt=await this.driver.stop(o.handle);
+        if(!receipt||receipt.requestId!==o.handle.requestId||receipt.lease!==o.handle.lease||typeof receipt.complete!=="boolean")throw new Error("Wrong native stop receipt.");
+      } catch { this.lastError="Native recording stop not confirmed.";return; }
       try {
         const {lease,binding}=o.handle;
         // Only the exact owned lease, in the same workspace, can be finalized.
         if(this.recordings.nativeOwner(lease,binding.workspaceKey)) {
-          const record=this.recordings.finishNative(lease,binding.workspaceKey);
-          if(o.complete&&record?.attachments.some(a=>a.mimeType==="audio/wav"&&a.sizeBytes>44)&&!record.properties.missingRecordingMs) this.lastComplete=record;
+          const result=this.recordings.finishNative(lease,binding.workspaceKey,o.complete&&o.acknowledged&&!o.interrupted&&receipt.complete);
+          if(result.complete&&result.record) this.lastComplete=result.record;
         }
       } catch { this.lastError="Recording seal could not be confirmed.";return; }
       if(this.lastError==="Native recording stop not confirmed."||this.lastError==="Recording seal could not be confirmed.") this.lastError=undefined;

@@ -130,7 +130,7 @@ it('sends a yes for good with whether the user was warned, in the chat and in a 
   await Promise.allSettled([api.decideCall('1', true, { warned: true }), api.decideCall('2', false), api.decideTurnCall('3', true, undefined, { warned: false })])
   expect([sent('chat/calls/1'), sent('chat/calls/2'), sent('chat/calls/3')]).toEqual([[{ approved: true, always: true, warned: true }], [{ approved: false }], [{ approved: true, always: true, warned: false }]])
   const go = vi.fn(), settings = structuredClone(DEFAULT_SOLUM_SETTINGS)
-  render(<SettingsModal data={{ settings, models: [], memoryStatuses: [], jobs: [] } as unknown as Bootstrap} initialTab="privacy" close={vi.fn()} onSettings={vi.fn()} openPermissions={go}/>)
+  render(<SettingsModal data={{ workspaceKey: "key", settings, models: [], memoryStatuses: [], jobs: [] } as unknown as Bootstrap} initialTab="privacy" close={vi.fn()} onSettings={vi.fn()} openPermissions={go}/>)
   await click('Look at it'); expect(go).toHaveBeenCalled()
 })
 

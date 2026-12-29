@@ -33,14 +33,13 @@ export const SYNCED: Record<string, { sent: string; not?: string }> = {
   bookmarks: { sent: "record_id created_at" },
   record_links: { sent: "part_id whole_id created_at" },
   // The files of attachments do not go, so a record says nothing about them elsewhere. The history is of what was done here.
-  // `imported` is the Notion import's note row kept to bring back on undo; imported_notes stays on this device, so it does too.
   trash: { sent: "record bookmarked_at deleted_at deleted_by", not: "id attachments changes imported" },
   trash_links: { sent: "part_id whole_id created_at", not: "trash_id" },
   // The model and whether a forest gets it are a yes for this device, and so is `on_device`: see `writeChat`. `imported_id` is unique
   // here, and the same chat can have been imported on two devices.
   conversations: { sent: "id title pinned created_at updated_at imported_from", not: "model on_device forest imported_id" },
   // Of `files` only the names. `rules` counts versions of the rules on this device.
-  conversation_turns: { sent: "message reply model_used on_device routing context files web tools imported created_at", not: "id conversation_id rules forest" },
+  conversation_turns: { sent: "message reply model_used on_device routing context files web tools imported created_at", not: "id conversation_id rules forest memory_context record_context" },
 };
 
 /** Tables that stay on the device, whatever is in them. */
@@ -82,6 +81,7 @@ export const NOT_SYNCED: ReadonlySet<string> = new Set([
   "search_docs", "search_index", "search_pending", "memory_vectors", "scrub_state",
   // Sync itself.
   "sync_items", "sync_changed", "sync_devices", "sync_links", "sync_conflicts",
+  "meeting_completion", "meeting_completion_policy", "home_conversation_summaries", "home_conversation", "task_dispatch_workers", "task_api_starts", "task_api_tokens", "task_api_policy", "chat_note_origins",
 ]);
 
 const RECORD = words(SYNCED.records!.sent), TURN = words(SYNCED.conversation_turns!.sent), CHAT = words(SYNCED.conversations!.sent);

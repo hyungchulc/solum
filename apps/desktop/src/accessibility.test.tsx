@@ -4,6 +4,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import axe from 'axe-core'
 import { api, type Bootstrap, type OneDbRecord, type SkillPreview, type SkillsState, type UsageReport } from './api'
 import App from './App'
+import { mockHome } from './homeTestFixture'
 import { EmptyState } from './components/ui'
 import { DEFAULT_SOLUM_SETTINGS, mergeSettings } from '../../../packages/core/src/settings/settings'
 import { initializeTheme } from './theme'
@@ -46,6 +47,7 @@ beforeAll(() => {
   HTMLCanvasElement.prototype.getContext = (() => null) as never
 })
 beforeEach(() => {
+  mockHome(fixture().workspaceKey)
   vi.spyOn(api, 'bootstrap').mockResolvedValue(fixture())
   vi.spyOn(api, 'updateSettings').mockImplementation(async patch => ({ settings: mergeSettings(structuredClone(DEFAULT_SOLUM_SETTINGS), patch) }))
   vi.spyOn(api, 'usage').mockResolvedValue(report)
@@ -108,7 +110,7 @@ describe('automated accessibility check', () => {
     await screen.findByRole('heading', { name: 'Home' })
     await settle()
     await expectNoViolations('Home')
-    for (const page of ['Search', 'One DB', 'Memory', 'Meetings', 'Scheduler', 'Rules', 'Connections', 'Usage', 'Security']) {
+    for (const page of ['One DB', 'Memory', 'Meetings', 'Scheduler', 'Rules', 'Connections', 'Usage', 'Security']) {
       fireEvent.click(page === 'Usage' ? screen.getByRole('button', { name: /Open usage dashboard/ }) : within(screen.getByRole('navigation')).getByRole('button', { name: page }))
       await screen.findByRole('heading', { name: page })
       await settle()
@@ -206,8 +208,8 @@ describe('keyboard and landmarks', () => {
     const home = await screen.findByRole('heading', { name: 'Home', level: 1 })
     await settle()
     expect(document.activeElement).not.toBe(home)
-    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Search' }))
-    const search = await screen.findByRole('heading', { name: 'Search', level: 1 })
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'One DB' }))
+    const search = await screen.findByRole('heading', { name: 'One DB', level: 1 })
     await settle()
     expect(document.activeElement).toBe(search)
     expect(search.tabIndex).toBe(-1)
@@ -221,10 +223,10 @@ describe('keyboard and landmarks', () => {
     await screen.findByRole('heading', { name: 'Home', level: 1 })
     await settle()
     const palette = screen.getByRole('button', { name: /Open command palette/ })
-    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'Search' }))
+    fireEvent.click(within(screen.getByRole('navigation')).getByRole('button', { name: 'One DB' }))
     palette.focus()
     await settle()
-    expect(screen.getByRole('heading', { name: 'Search', level: 1 })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'One DB', level: 1 })).toBeTruthy()
     expect(document.activeElement).toBe(palette)
   })
 

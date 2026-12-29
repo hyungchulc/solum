@@ -71,12 +71,39 @@ describe("settings", () => {
     } finally { other.close(); }
   });
 
+  it("persists a local cosmetic assistant identity with validated name and bundled icon",()=>{
+    const other=new OneDb({workspaceDir:dir});
+    try {
+      expect(getSettings(db).general).toMatchObject({assistantName:"",assistantIcon:"solum"});
+      expect(updateSettings(db,{general:{assistantName:"  아리아  ",assistantIcon:"orbit"}}).general).toMatchObject({assistantName:"아리아",assistantIcon:"orbit"});
+      expect(getSettings(other).general).toMatchObject({assistantName:"아리아",assistantIcon:"orbit"});
+      for(const name of ["x".repeat(41),"name\nother","name\u202eother","\ud800"]) {
+        expect(()=>updateSettings(db,{general:{assistantName:name,assistantIcon:"moon"}})).toThrow();
+        expect(getSettings(other).general).toMatchObject({assistantName:"아리아",assistantIcon:"orbit"});
+      }
+      expect(()=>updateSettings(db,{general:{assistantName:"new",assistantIcon:"https://fixture.invalid/icon.svg"}})).toThrow();
+      expect(getSettings(other).general).toMatchObject({assistantName:"아리아",assistantIcon:"orbit"});
+      for (const icon of ["rabbit","cat","dog","panda","bird","turtle","snail","squirrel","fish","paw","flower","heart","cloud"] as const) {
+        expect(updateSettings(db,{general:{assistantIcon:icon}}).general.assistantIcon).toBe(icon);
+        expect(getSettings(other).general.assistantIcon).toBe(icon);
+      }
+      db.setSetting("general.assistantName","unsafe\nvalue");db.setSetting("general.assistantIcon","constructor");
+      expect(getSettings(other).general).toMatchObject({assistantName:"",assistantIcon:"solum"});
+      expect(resetSettings(db,"general").general).toMatchObject({assistantName:"",assistantIcon:"solum"});
+    } finally {other.close();}
+  });
+
   it("resets one section or everything, and leaves Solum's own notes alone", () => {
     db.setSetting("memory.connectedDirs", { "llm-wiki": "/notes" });
     updateSettings(db, { appearance: { theme: "dark" }, memory: { activeSystem: "llm-wiki" } });
     expect(resetSettings(db, "memory")).toEqual({ ...defaults, appearance: { ...defaults.appearance, theme: "dark" } });
     expect(resetSettings(db)).toEqual(defaults);
     expect(storedKeys()).toEqual(["memory.connectedDirs"]);
+  });
+
+  it("does not ask for Setup again after the General tab is reset", () => {
+    updateSettings(db, { general: { onboardingCompleted: true, language: "ko" } });
+    expect(resetSettings(db, "general").general).toEqual({ ...defaults.general, onboardingCompleted: true });
   });
 
   it.each([

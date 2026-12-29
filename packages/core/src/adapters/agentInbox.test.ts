@@ -192,7 +192,10 @@ describe("a token", () => {
     // Nobody finds the tasks of another agent, not even whether there are any.
     expect([inbox.count(b.id), inbox.claim(b.id), code(() => inbox.result(b.id, task.id)), code(() => inbox.progress(b.id, { claim, text: "x" })), code(() => inbox.reply(b.id, { claim, text: "x", status: "done" }))])
       .toEqual([0, null, "not_found", "not_found", "not_found"]);
+    inbox.seen(a.id,"mcp");
+    expect(inbox.agent(a.id)).toMatchObject({lastSeenAt:new Date(clock).toISOString(),lastRoute:"mcp"});
     const renewed = inbox.renew(a.id)!;
+    expect(renewed.agent.lastSeenAt).toBeUndefined();expect(renewed.agent.lastRoute).toBeUndefined();
     expect([inbox.whose(a.token), inbox.whose(renewed.token), inbox.task(task.id)!.state]).toEqual([null, a.id, "claimed"]);
     const waiting = post(a.id, "Later");
     expect(inbox.revoke(a.id)).toMatchObject({ token: "revoked", waiting: 0, claimed: 0 });

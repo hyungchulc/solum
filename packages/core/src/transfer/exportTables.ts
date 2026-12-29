@@ -92,11 +92,12 @@ export const EXPORTED: Record<string, Kept> = {
   saved_search_hits: { file: "search-results", plain: "search_id position record_id score" },
   conversations: { file: "chats", plain: "id title model created_at updated_at imported_from imported_id", flags: "pinned on_device forest" },
   // `forest` only says which forest has a message already, by a number that means nothing outside.
-  conversation_turns: { file: "chat-messages", plain: "id conversation_id message reply model_used created_at", json: "routing context files rules web tools", flags: "on_device imported", not: "forest" },
+  conversation_turns: { file: "chat-messages", plain: "id conversation_id message reply model_used created_at", json: "routing context files rules web tools memory_context record_context", flags: "on_device imported", not: "forest" },
   // Messages the user sent while the service of a model could not be reached, waiting or held. The consent and the claim stay.
   chat_queue: { file: "chat-queue", plain: "id conversation_id message model chosen state reason created_at", json: "files reach", flags: "web", not: "consent claim" },
   // The other columns are for the window that records, and one of them lets it go on.
   recordings: { file: "recording-now", plain: "record_id bytes started_at", not: "lane lease attachment_id heard_at" },
+  meeting_completion: {file:"meeting-completion",plain:"record_id state created_at finished_at",not:"attachment_id workspace_key generation record_revision file_identity claim claim_at claim_expires_at source_digest notice_claimed_at failure_reason speech_language"},
   harness_versions: { file: "rules", plain: "id scope text saved_at" },
   project_profiles: { file: "project-profiles", plain: "id name extends_id created_at updated_at", json: "overrides" },
   project_profile_folders: { file: "project-profile-folders", plain: "folder profile_id created_at" },
@@ -196,7 +197,7 @@ export const LEFT_SETTINGS: ReadonlySet<string> = new Set([
  */
 export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "search_docs", "search_index", "search_pending", "memory_vectors", "deleted_files", "channel_messages", "channel_sent", "notices_seen",
-  "scheduler_cursors", "scheduler_seen_memory", "scheduler_open_runs", "native_capture_policy", "permission_grants", "permission_audit",
+  "meeting_completion_policy", "scheduler_cursors", "scheduler_seen_memory", "scheduler_open_runs", "native_capture_policy", "permission_grants", "permission_audit",
   // What agents have asked to change. It waits for an hour at most, and what the user allowed is where it was made.
   "agent_asks",
   // Where Solum has written extension entries in files of other programs: paths of this computer and what it wrote, which the export never carries.
@@ -205,6 +206,10 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   "calendar_files",
   // What each program last reported about its limits; it comes again with the next answer.
   "model_limits",
+  // Derived LLM context caches are reconstructed from canonical turns, not exported.
+  "home_conversation_summaries",
+  // An unsent draft and live admission are explicitly omitted in the manifest. Completed turns are exported above.
+  "home_conversation", "chat_note_origins",
   // What the system of a source said about somebody last. It is asked again with the next question.
   "team_checks",
   // Where the overwrite of deleted rows stands, with the generation of the last mark: bookkeeping of the database itself.
@@ -214,6 +219,8 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   // What a Task was admitted with and whether that admission still holds in this workspace generation. The exported Task record
   // carries the user's request; the ledger itself is Solum's own authorization record and is never restored (a restored Task gets no plan back).
   "task_admissions",
+  // Live claims, reservations and receipts belong to a generation-bound execution ledger, not a portable grant.
+  "task_dispatch_workers", "task_api_starts", "task_api_tokens", "task_api_policy",
   // Which old capture pictures were already made half the size, and the note of a run that stopped partway: bookkeeping of the files themselves, which stay as they are.
   "picture_compaction", "picture_compaction_pending",
   // Per-agent Memory Forest read grants and their one-time prompts. A yes counts only where it was given, so a restore shows none (#524).

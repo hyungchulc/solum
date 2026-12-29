@@ -354,13 +354,21 @@ export interface SchedulerRunRecord {
   steps?: number;
 }
 
+export type GrokCompatibility = "unchecked" | "compatible" | "incompatible" | "unknown";
+
 export interface ModelProviderInfo {
   id: string;
   name: string;
   kind: "cli" | "local" | "api" | "builtin";
   available: boolean;
+  /** Installed executable and separate runtime-safety compatibility evidence (currently Grok). */
+  installed?: boolean;
+  compatibility?: GrokCompatibility;
   command?: string;
+  /** Explicit named CLI choice, not an additional provider. */
+  provider?: string;
   model?: string;
+  serviceTier?: "fast";
   note: string;
   /** By the words of its provider, what is sent to it may be used to improve it. */
   learns?: boolean;
@@ -390,9 +398,12 @@ export interface ChannelAdapterInfo {
 }
 
 export interface AgentServiceInfo {
-  id: "grok-bot" | "generic-mcp";
+  id: "grok-bot" | "generic-mcp" | "pickle" | "muse" | "dots";
   name: string;
-  kind: "mcp-client" | "generic";
+  kind: "mcp-client" | "generic" | "inbox" | "manual";
+  /** Setup capability is separate from observations of a particular registered token. */
+  route?: "scoped-inbox" | "manual-email" | "unverified";
+  status?: "not-registered" | "no-token" | "inbox-closed" | "not-seen" | "seen-recently" | "seen-before" | "unavailable";
   connected: boolean;
   enabled: boolean;
   provenanceRequired: boolean;
@@ -440,6 +451,7 @@ export interface RepriseImportState {
   errorText?: SolumText;
 }
 
+export type AssistantIcon = "solum" | "sparkles" | "orbit" | "leaf" | "star" | "bot" | "moon" | "rabbit" | "cat" | "dog" | "panda" | "bird" | "turtle" | "snail" | "squirrel" | "fish" | "paw" | "flower" | "heart" | "cloud";
 export type ThemePreference = "light" | "dark" | "system";
 export type AccentPreset = "blue" | "purple" | "pink" | "orange" | "green" | "graphite";
 /** Custom values are canonical #RRGGBB after settings validation. */
@@ -476,6 +488,9 @@ export type SettingsSection = "general" | "appearance" | "models" | "memory" | "
 
 export interface SolumSettings {
   general: {
+    /** Local cosmetic identity only. An empty name uses the localized Home label. */
+    assistantName: string;
+    assistantIcon: AssistantIcon;
     launchAtLogin: boolean;
     defaultLandingView: "Home" | "One DB" | "Memory" | "Scheduler" | "Connections" | "Security";
     globalShortcut: string;
@@ -488,8 +503,6 @@ export interface SolumSettings {
     language: LanguagePreference;
     /** A small message in the app when something new needs the user. The bell counts them either way. */
     noticePopups: boolean;
-    /** A few tips for the start, at the top of Home. Off once the user is done with them. */
-    showTips: boolean;
     /** False until the user finishes the first-run Setup. A new workspace opens Setup by itself until then. */
     onboardingCompleted: boolean;
   };
@@ -519,6 +532,8 @@ export interface SolumSettings {
     roles: Record<ModelRole, RoleSettings>;
     /** Auto picks the strength of the model and how long it thinks by how hard a message is. Off, it goes by the order alone. */
     autoDifficulty: boolean;
+    /** Let the selected LLM create inert local Task proposals from explicit direct Home work requests. */
+    autoTaskProposals: boolean;
     /** The program's own names of its models, by provider and strength. One without a name is the program's own choice. */
     tierModels: Record<string, Partial<Record<Tier, string>>>;
     /** What Quota leaves of each limit until a day before it resets, in percent by provider. DEFAULT_RESERVE where none is given. */
@@ -570,6 +585,8 @@ export interface SolumSettings {
     /** Restricts Home chat only, including queued chat. */
     homeLocalOnly: boolean;
     homeWebSearch: boolean;
+    /** Automatic post-meeting summary is off unless the local-only method was chosen. */
+    meetingAutoSummary: "off" | "solum-local";
     gateStrictness: GateStrictness;
     /** Marks text from elsewhere that reads like orders to a model. It changes nothing about what is allowed. */
     flagSuspiciousDirectives: boolean;

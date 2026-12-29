@@ -136,6 +136,7 @@ export class SchedulerEngine {
   private readonly running = new Map<string, AbortController>();
   /** When each run in this process began. */
   private readonly startedAt = new Map<string, string>();
+  private readonly simpleRunIds = new Map<string,string>();
   private halted = false;
 
   constructor(private readonly db: OneDb) {
@@ -439,6 +440,7 @@ export class SchedulerEngine {
     if (begun) return this.runSteps(job, hub, startedAt, begun);
     // The others are over in a moment and take no stop signal, so they are not put in `running`. A backup takes long, so it is in it.
     if (job.type === "backup") this.running.set(job.id, stop);
+    this.simpleRunIds.set(job.id, runId);
     this.startedAt.set(job.id, startedAt);
     if (this.halted) stop.abort("halt");
     let result: Result;
@@ -454,12 +456,13 @@ export class SchedulerEngine {
     } finally {
       this.running.delete(job.id);
       this.startedAt.delete(job.id);
+      this.simpleRunIds.delete(job.id);
     }
     return this.finish(job, { id: runId, startedAt, status, ...result });
   }
 
   /** Jobs that are running in this process or still open after a stop. */
-  runningJobs(): { id: string; name: string; type: SchedulerJob["type"]; startedAt: string; step?: string; model?: string }[] {
+  runningJobs(): { id: string; name: string; type: SchedulerJob["type"]; startedAt: string; step?: string; model?: string; owned?: boolean; runId?: string; stoppable?:boolean }[] {
     const ids = new Set([...this.running.keys(), ...this.startedAt.keys()]);
     for (const row of this.db.sqlite.prepare("SELECT job_id FROM scheduler_open_runs").all()) ids.add(row.job_id as string);
     const jobs = [];
@@ -469,12 +472,19 @@ export class SchedulerEngine {
       const open = this.pipelines.open(id);
       const startedAt = this.startedAt.get(id) ?? open?.startedAt ?? new Date().toISOString();
       const step = open && this.pipelines.stepsOf(open.runId).find((item) => item.state === "running");
+      const runId=open?.runId??this.simpleRunIds.get(id);
       jobs.push({
-        id, name: job.name, type: job.type, startedAt,
+        id, name: job.name, type: job.type, startedAt, owned:this.running.has(id)||this.startedAt.has(id),stoppable:this.running.has(id), ...(runId&&{runId}),
         ...(step && { step: step.name ?? step.kind, ...(step.modelId && { model: step.modelId }) }),
       });
     }
     return jobs;
+  }
+
+  /** Real persisted finishes only; no speculative completion from a live row. */
+  activityRuns(now=Date.now()):SchedulerRunRecord[] {
+    const from=new Date(now-10*60_000).toISOString(),until=new Date(now).toISOString();
+    return this.db.sqlite.prepare(`${RUNS} WHERE finished_at>=? AND finished_at<=? ORDER BY finished_at DESC,rowid DESC LIMIT 12`).all(from,until).map(toRun);
   }
 
   private finish(job: SchedulerJob, result: Pick<SchedulerRunRecord, "id" | "startedAt" | "status" | "summary" | "metrics" | "steps">): SchedulerRunRecord {
@@ -607,6 +617,8 @@ export class SchedulerEngine {
   runDetail(jobId: string, runId: string): RunDetail | undefined {
     const open = this.pipelines.open(jobId);
     if (open?.runId === runId) return { id: runId, startedAt: open.startedAt, steps: this.pipelines.stepsOf(runId) };
+    const simpleStart=this.simpleRunIds.get(jobId)===runId&&this.startedAt.get(jobId);
+    if(simpleStart)return {id:runId,startedAt:simpleStart,steps:[]};
     const row = this.db.sqlite.prepare(`${RUNS} WHERE id = ? AND job_id = ?`).get(runId, jobId);
     return row && { id: runId, startedAt: row.started_at as string, run: toRun(row), steps: this.pipelines.stepsOf(runId) };
   }

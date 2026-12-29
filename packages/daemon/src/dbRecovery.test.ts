@@ -1,11 +1,13 @@
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import http from "node:http";
+import { createHash, randomBytes } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { applyRestore, createBackup, encryptBackups, getSettings, OneDb, prepareRestore, updateSettings } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
+import { managedHttpVerifier, MANAGED_HTTP_HEADER, MANAGED_NONCE_HEADER } from "./managedLaunch.js";
 
 let base: string, workspaceDir: string, backups: string;
 let opened: SolumContext[] = [];
@@ -48,18 +50,32 @@ const makeBackup = async (db: OneDb, folder: string, now: Date) => {
   return createBackup(db, folder, { now });
 };
 /** Serves a context on a loopback port for the tests that call the HTTP API. */
-const serve = async (ctx: SolumContext) => {
-  const server = createSolumServer(ctx);
+const serve = async (ctx: SolumContext, managed = false) => {
+  const challenge = randomBytes(32), token = createHash("sha256").update("solum-managed-http-v1\0").update(challenge).digest("hex");
+  const server = createSolumServer(ctx, undefined, managed ? managedHttpVerifier(challenge) : undefined);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const request = (method: string, pathname: string, body?: unknown) => fetch(`http://127.0.0.1:${ctx.port}${pathname}`, {
-    method,
-    ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
-  });
-  const close = async () => {
-    server.closeAllConnections();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+  const raw = async (method: string, pathname: string, body?: unknown, headers: Record<string, string> = {}, proof = managed): Promise<Response> => {
+    if (!managed) return fetch(`http://127.0.0.1:${ctx.port}${pathname}`, { method, headers: { ...(body === undefined ? {} : { "Content-Type": "application/json" }), ...headers }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+    const send = (method: string, pathname: string, headers: Record<string, string>, body?: unknown) => new Promise<Response>((resolve, reject) => {
+      const text = body === undefined ? undefined : JSON.stringify(body);
+      const req = http.request({ host: "127.0.0.1", port: ctx.port, path: pathname, method, agent, headers: { ...headers, ...(text === undefined ? {} : { "Content-Type": "application/json", "Content-Length": String(Buffer.byteLength(text)) }) } }, (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk: Buffer) => chunks.push(chunk));
+        res.on("end", () => resolve(new Response(res.statusCode === 204 ? null : Buffer.concat(chunks), { status: res.statusCode! })));
+      });
+      req.on("error", reject); req.end(text);
+    });
+    try {
+      if (proof) expect((await send("GET", "/api/managed-proof", { [MANAGED_NONCE_HEADER]: randomBytes(32).toString("hex") })).status).toBe(204);
+      return await send(method, pathname, { ...(proof && { [MANAGED_HTTP_HEADER]: token }), ...headers }, body);
+    } finally { agent.destroy(); }
   };
-  return { request, close };
+  const request = (method: string, pathname: string, body?: unknown) => raw(method, pathname,
+    managed && body && typeof body === "object" ? { recoveryJournal: ctx.recoveryJournal, ...body } : body,
+    managed ? { "X-Solum-Request": "1", "X-Solum-Workspace": ctx.workspaceKey } : {});
+  const close = async () => { server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); };
+  return { request, raw, close };
 };
 /** A workspace whose only backups in the folder and live database are damaged beyond quick_check. */
 const damagedWorkspace = async () => {
@@ -103,6 +119,42 @@ describe("startup database integrity and recovery (#240)", () => {
     expect(dir).toMatch(/^damaged-\d{8}-\d{6}/);
     expect(await readFile(path.join(workspaceDir, dir!, "solum.db"))).toEqual(damagedBytes);
     expect(warning.mock.calls.some(([message]) => /damaged database.*empty workspace/.test(String(message)) && String(message).includes(dir!))).toBe(true);
+  });
+
+  it("does not revive unavailable current consent during automatic damaged database recovery", async () => {
+    const initial = new OneDb({ workspaceDir });
+    add(initial, "known-backed-up");
+    updateSettings(initial, {
+      connections: { mcpServerEnabled: true, mcpHttpEnabled: true, repriseCaptureEnabled: true, tailscaleBridgeEnabled: true },
+      models: { routingMode: "auto", defaultProvider: "claude", providerPriority: ["claude"], autoTaskProposals: true, autoFallbackOnRateLimit: true, whenOffline: "wait", taskOverrides: { chat: "claude" } },
+      privacy: { gateStrictness: "standard", homeLocalOnly: false, homeWebSearch: true, skipSecureFields: false, scrubCaptures: false, keepSentText: true },
+      scheduler: { enabled: true }, advanced: { dataRetentionDays: 30, soundRetentionDays: 7, trashRetentionDays: 7 },
+    });
+    initial.setSetting("privacy.telemetryAsked", true);
+    initial.setSetting("privacy.telemetryShare", true);
+    await makeBackup(initial, backups, new Date("2030-01-01T00:00:00Z"));
+    updateSettings(initial, {
+      connections: { mcpServerEnabled: false, mcpHttpEnabled: false, repriseCaptureEnabled: false, tailscaleBridgeEnabled: false },
+      models: { routingMode: "manual", defaultProvider: "solum-local", autoTaskProposals: false, autoFallbackOnRateLimit: false, whenOffline: "tell" },
+      privacy: { gateStrictness: "strict", homeLocalOnly: true, homeWebSearch: false, skipSecureFields: true, scrubCaptures: true, keepSentText: false },
+      scheduler: { enabled: false },
+    });
+    initial.close();
+    // Destroy only this disposable SQLite fixture; no record from it is readable.
+    await writeFile(path.join(workspaceDir, "solum.db"), Buffer.alloc(8192, 0xaa));
+    const ctx = await start(), settings = getSettings(ctx.db);
+    expect(ctx.databaseRecovery?.outcome).toBe("restored");
+    expect(ctx.db.getRecord("known-backed-up")).not.toBeNull();
+    expect(settings.connections).toMatchObject({ mcpServerEnabled: false, mcpHttpEnabled: false, repriseCaptureEnabled: false, tailscaleBridgeEnabled: false });
+    expect(settings.models).toMatchObject({ routingMode: "manual", defaultProvider: "solum-local", providerPriority: [], autoTaskProposals: false, autoFallbackOnRateLimit: false, whenOffline: "tell", taskOverrides: { chat: "" } });
+    expect(settings.models.roles.chat.order).toEqual(["solum-local"]);
+    expect(settings.privacy).toMatchObject({ gateStrictness: "strict", homeLocalOnly: true, homeWebSearch: false, skipSecureFields: true, scrubCaptures: true, keepSentText: false, telemetryAsked: false, telemetryShare: false });
+    expect(settings.scheduler.enabled).toBe(false);
+    expect(settings.advanced).toMatchObject({ dataRetentionDays: 0, soundRetentionDays: 0, trashRetentionDays: 0 });
+    expect(ctx.repriseCapture.status().enabled).toBe(false);
+    expect(JSON.parse(await readFile(path.join(workspaceDir, "restore", "state.json"), "utf8"))).toMatchObject({ consentReset: true });
+    const [damaged] = await damagedDirs();
+    expect(await readFile(path.join(workspaceDir, damaged!, "solum.db"))).toEqual(Buffer.alloc(8192, 0xaa));
   });
 
   it("restores the newest verified backup of this workspace when solum.db is damaged and reports it in /api/bootstrap", async () => {
@@ -443,6 +495,8 @@ describe("startup database integrity and recovery (#240)", () => {
         ["GET", "/api/records", undefined],
         ["POST", "/api/backups", {}],
         ["POST", "/api/chat", { message: "hello" }],
+        ["POST", "/api/task-runs", {}],
+        ["GET", "/api/task-runs/fixture", undefined],
         ["POST", "/api/settings/reset", {}],
         ["POST", "/mcp", { jsonrpc: "2.0", id: 1, method: "initialize", params: {} }],
       ] as const) {
@@ -483,7 +537,7 @@ describe("startup database integrity and recovery (#240)", () => {
     const waiting = await start();
     expect(waiting.recoveryOnly).toBe(true);
     expect(waiting.databaseRecovery).toMatchObject({ outcome: "awaiting-choice", reason: "encrypted", candidate: encrypted.name });
-    const { request, close } = await serve(waiting);
+    const { request, close } = await serve(waiting, true);
     try {
       const listed = await (await request("GET", "/api/backups")).json() as { workspace: string; folder: string; backups: { name: string; digest: string; encrypted?: true }[] };
       const shown = listed.backups.find((backup) => backup.name === encrypted.name)!;
@@ -515,7 +569,7 @@ describe("startup database integrity and recovery (#240)", () => {
     await damagedWorkspace();
     const waiting = await start();
     expect(waiting.recoveryOnly).toBe(true);
-    const { request, close } = await serve(waiting);
+    const { request, close } = await serve(waiting, true);
     try {
       // Without the explicit confirmation nothing changes.
       expect((await request("POST", "/api/recovery/continue-empty", {})).status).toBe(400);
@@ -649,7 +703,7 @@ describe("startup database integrity and recovery (#240)", () => {
     const waiting = await start();
     expect(waiting.recoveryOnly).toBe(true);
     expect(waiting.databaseRecovery).toMatchObject({ outcome: "awaiting-choice", reason: "journal-invalid" });
-    const { request, close } = await serve(waiting);
+    const { request, close } = await serve(waiting, true);
     try {
       const listed = await (await request("GET", "/api/backups")).json() as { workspace: string; folder: string; backups: { name: string; digest: string }[] };
       const shown = listed.backups.find((backup) => backup.name === name)!;
@@ -699,7 +753,7 @@ describe("startup database integrity and recovery (#240)", () => {
     const waiting = await start();
     expect(waiting.recoveryOnly).toBe(true);
     let shown: { name: string; digest: string } | undefined;
-    const { request, close } = await serve(waiting);
+    const { request, close } = await serve(waiting, true);
     try {
       const listed = await (await request("GET", "/api/backups")).json() as { workspace: string; folder: string; backups: { name: string; digest: string }[] };
       shown = listed.backups.find((backup) => backup.name === name)!;
@@ -792,5 +846,188 @@ describe("startup database integrity and recovery (#240)", () => {
     expect(ctx.databaseRecovery).toMatchObject({ outcome: "restored", backup: { name: own.name } });
     expect(ctx.db.getRecord("mine")).not.toBeNull();
     expect(ctx.db.getRecord("foreign-record")).toBeNull();
+  });
+});
+
+describe("managed recovery choice authority", () => {
+  /** A valid backup, a damaged live DB, and a regular but unreadable journal. The owner must decide. */
+  async function waitingFixture() {
+    const initial = new OneDb({ workspaceDir });
+    add(initial, "retained-in-backup");
+    const backup = await makeBackup(initial, backups, new Date("2030-01-01T00:00:00Z"));
+    initial.close();
+    const livePath = path.join(workspaceDir, "solum.db");
+    await writeFile(livePath, Buffer.alloc(8192, 0xab));
+    const journalPath = path.join(workspaceDir, ".recovery-journal.json");
+    await writeFile(journalPath, "{ invalid recovery journal");
+    const waiting = await start();
+    expect(waiting.recoveryOnly).toBe(true);
+    return { waiting, backup, livePath, journalPath };
+  }
+
+  it("requires managed proof, exact generation and journal; atomically binds backup, pending choice and cancellation", async () => {
+    const { waiting, backup, livePath, journalPath } = await waitingFixture();
+    const original = await readFile(livePath), oldJournal = await readFile(journalPath);
+    const secured = await serve(waiting, true);
+    const otherWaiting = await start(), unmanaged = await serve(otherWaiting);
+    try {
+      const untrustedHeaders = { "X-Solum-Request": "1", "X-Solum-Workspace": otherWaiting.workspaceKey };
+      expect((await unmanaged.raw("POST", "/api/recovery/continue-empty", { confirm: true, recoveryJournal: otherWaiting.recoveryJournal }, untrustedHeaders)).status).toBe(403);
+      expect(await readFile(journalPath)).toEqual(oldJournal);
+      expect(await readFile(livePath)).toEqual(original);
+    } finally { await unmanaged.close(); }
+    try {
+      const exact = { "X-Solum-Request": "1", "X-Solum-Workspace": waiting.workspaceKey };
+      const boot = await (await secured.raw("GET", "/api/bootstrap")).json() as { workspaceKey: string; recoveryJournal: string };
+      expect(boot.workspaceKey).toBe(waiting.workspaceKey);
+      expect(boot.workspaceKey).not.toBe(otherWaiting.workspaceKey);
+      expect(boot.recoveryJournal).toMatch(/^sha256:[0-9a-f]{64}$/);
+      const choice = { confirm: true, recoveryJournal: boot.recoveryJournal };
+      expect((await secured.raw("POST", "/api/recovery/continue-empty", choice, exact, false)).status).toBe(401);
+      expect((await secured.raw("POST", "/api/recovery/continue-empty", choice, { "X-Solum-Request": "1" })).status).toBe(403);
+      expect((await secured.raw("POST", "/api/recovery/continue-empty?workspace=" + waiting.workspaceKey, choice, { "X-Solum-Request": "1" })).status).toBe(403);
+      expect((await secured.raw("POST", "/api/recovery/continue-empty", choice, { ...exact, "X-Solum-Workspace": otherWaiting.workspaceKey })).status).toBe(409);
+      expect((await secured.raw("POST", "/api/recovery/continue-empty", { confirm: true, recoveryJournal: "sha256:" + "0".repeat(64) }, exact)).status).toBe(409);
+      expect((await secured.raw("POST", "/api/recovery/continue-empty", { confirm: false, recoveryJournal: boot.recoveryJournal }, exact)).status).toBe(400);
+
+      const listed = await (await secured.raw("GET", "/api/backups")).json() as { workspace: string; folder: string; recoveryJournal: string; backups: { name: string; digest: string }[] };
+      expect(listed.recoveryJournal).toBe(boot.recoveryJournal);
+      const shown = listed.backups.find(item => item.name === backup.name)!;
+      const restore = { ...choice, workspace: listed.workspace, folder: listed.folder, name: shown.name, digest: shown.digest };
+      expect((await secured.raw("POST", "/api/backups/restore", { ...restore, folder: path.join(base, "other") }, exact)).status).toBe(409);
+      expect((await secured.raw("POST", "/api/backups/restore", { ...restore, digest: "0".repeat(64) }, exact)).status).toBe(409);
+      expect(existsSync(path.join(workspaceDir, "restore", "state.json"))).toBe(false);
+      const manifestPath = path.join(backups, shown.name, "manifest.json");
+      const originalManifest = await readFile(manifestPath);
+      // A digest of a mislabeled manifest is not evidence of the database's own workspace identity.
+      try {
+        await writeFile(manifestPath, JSON.stringify({ ...JSON.parse(originalManifest.toString("utf8")), workspaceId: "not-the-database-identity" }));
+        const altered = await (await secured.raw("GET", "/api/backups")).json() as { backups: { name: string; digest: string }[] };
+        const wrong = altered.backups.find(item => item.name === shown.name)!;
+        expect((await secured.raw("POST", "/api/backups/restore", { ...restore, digest: wrong.digest }, exact)).status).toBe(409);
+        expect(existsSync(path.join(workspaceDir, "restore", "state.json"))).toBe(false);
+      } finally { await writeFile(manifestPath, originalManifest); }
+      // A foreign verified DB must be refused even if its public manifest claims the currently pinned ID.
+      const foreign = new OneDb({ workspaceDir: path.join(base, "foreign") });
+      add(foreign, "foreign-only");
+      const foreignBackup = await makeBackup(foreign, backups, new Date("2030-01-02T00:00:00Z"));
+      foreign.close();
+      const foreignManifest = path.join(backups, foreignBackup.name, "manifest.json");
+      await writeFile(foreignManifest, JSON.stringify({ ...JSON.parse(await readFile(foreignManifest, "utf8")), workspaceId: waiting.recoveryWorkspaceId }));
+      const forged = await (await secured.raw("GET", "/api/backups")).json() as { backups: { name: string; digest: string }[] };
+      const foreignShown = forged.backups.find(item => item.name === foreignBackup.name)!;
+      expect((await secured.raw("POST", "/api/backups/restore", { ...restore, name: foreignShown.name, digest: foreignShown.digest }, exact)).status).toBe(409);
+      expect(existsSync(path.join(workspaceDir, "restore", "state.json"))).toBe(false);
+
+      const { DatabaseSync } = await import("node:sqlite");
+      const held = new DatabaseSync(path.join(workspaceDir, "restore.lock"));
+      held.exec("BEGIN EXCLUSIVE");
+      try { expect((await secured.raw("POST", "/api/recovery/continue-empty", choice, exact)).status).toBe(409); }
+      finally { held.close(); }
+
+      const prepared = await secured.raw("POST", "/api/backups/restore", restore, exact);
+      expect(prepared.status).toBe(200);
+      const receipt = await prepared.json() as { restartRequired: boolean; restore: { id: string; backup: { digest: string }; recoveryConfirmation: { journal: string } } };
+      expect(receipt.restartRequired).toBe(true);
+      expect(receipt.restore.recoveryConfirmation.journal).toBe(boot.recoveryJournal);
+      expect(await (await secured.raw("GET", "/api/bootstrap")).json()).toMatchObject({ restartRequired: true });
+      expect((await secured.raw("POST", "/api/recovery/continue-empty", choice, exact)).status).toBe(409);
+      expect((await secured.raw("POST", "/api/backups/restore", restore, exact)).status).toBe(409);
+      const cancelPath = "/api/backups/restore/" + receipt.restore.id;
+      expect((await secured.raw("DELETE", cancelPath, { ...choice, digest: "0".repeat(64) }, exact)).status).toBe(409);
+      expect((await secured.raw("DELETE", cancelPath, { ...choice, digest: receipt.restore.backup.digest }, exact)).status).toBe(200);
+      expect((await secured.raw("DELETE", cancelPath, { ...choice, digest: receipt.restore.backup.digest }, exact)).status).toBe(409);
+
+      const empty = await secured.raw("POST", "/api/recovery/continue-empty", choice, exact);
+      expect(empty.status).toBe(200);
+      expect(await empty.json()).toMatchObject({ restartRequired: true, recovery: { chosen: "empty", outcome: "empty" } });
+      const afterChoice = await (await secured.raw("GET", "/api/bootstrap")).json() as { restartRequired?: boolean; recoveryJournal?: string; databaseRecovery?: unknown };
+      expect(afterChoice).toMatchObject({ restartRequired: true, databaseRecovery: { outcome: "empty", chosen: "empty" } });
+      expect(afterChoice.recoveryJournal).toBeUndefined();
+      expect((await secured.raw("POST", "/api/recovery/continue-empty", choice, exact)).status).toBe(409);
+      expect((await secured.raw("POST", "/api/backups/restore", restore, exact)).status).toBe(409);
+      expect(existsSync(livePath)).toBe(false);
+      const [damaged] = await damagedDirs();
+      expect(await readFile(path.join(workspaceDir, damaged!, "solum.db"))).toEqual(original);
+      const next = await start();
+      expect(next.recoveryOnly).toBeUndefined();
+      expect(next.databaseRecovery).toMatchObject({ outcome: "empty", chosen: "empty" });
+      expect(next.db.listRecords()).toEqual([]);
+    } finally { await secured.close(); }
+  }, 30000);
+
+  it("does not apply a previously ready recovery receipt after the journal changes before restart", async () => {
+    const { waiting, backup, livePath, journalPath } = await waitingFixture();
+    const original = await readFile(livePath);
+    const { request, close } = await serve(waiting, true);
+    try {
+      const listed = await (await request("GET", "/api/backups")).json() as { workspace: string; folder: string; backups: { name: string; digest: string }[] };
+      const shown = listed.backups.find(item => item.name === backup.name)!;
+      expect((await request("POST", "/api/backups/restore", { confirm: true, workspace: listed.workspace, folder: listed.folder, name: shown.name, digest: shown.digest })).status).toBe(200);
+      const changed = Buffer.from("{ another different recovery journal");
+      await writeFile(journalPath, changed);
+      expect((await request("POST", "/api/recovery/continue-empty", { confirm: true })).status).toBe(409);
+      const result = await applyRestore(workspaceDir);
+      expect(result).toMatchObject({ done: false, problem: expect.stringContaining("changed") });
+      expect(await readFile(livePath)).toEqual(original);
+      expect(await readFile(journalPath)).toEqual(changed);
+      expect((await readdir(workspaceDir)).some(name => name.startsWith("before-restore-"))).toBe(false);
+      const next = await start();
+      expect(next.recoveryOnly).toBe(true);
+      expect(next.workspaceKey).not.toBe(waiting.workspaceKey);
+      expect(await readFile(livePath)).toEqual(original);
+    } finally { await close(); }
+  });
+
+  it("refuses the same journal bytes when the waiting workspace directory was replaced", async () => {
+    const { waiting, journalPath, livePath } = await waitingFixture();
+    const original = await readFile(livePath), journal = await readFile(journalPath);
+    const { raw, close } = await serve(waiting, true);
+    const retained = path.join(base, "original-workspace");
+    try {
+      await rename(workspaceDir, retained);
+      await mkdir(workspaceDir);
+      await writeFile(journalPath, journal);
+      await writeFile(livePath, original);
+      const boot = await (await raw("GET", "/api/bootstrap")).json() as { recoveryJournal?: string };
+      expect(boot.recoveryJournal).toBeUndefined();
+      expect((await raw("POST", "/api/recovery/continue-empty", { confirm: true, recoveryJournal: waiting.recoveryJournal },
+        { "X-Solum-Request": "1", "X-Solum-Workspace": waiting.workspaceKey })).status).toBe(409);
+      expect(existsSync(path.join(workspaceDir, "restore.lock"))).toBe(false);
+      expect(await readFile(livePath)).toEqual(original);
+      expect(await readFile(path.join(retained, "solum.db"))).toEqual(original);
+    } finally { await close(); }
+  });
+
+  it("keeps an unpinned recovery workspace status-only even with a known journal hash", async () => {
+    const { waiting: former, livePath, journalPath } = await waitingFixture();
+    const original = await readFile(livePath), journal = await readFile(journalPath);
+    await rm(path.join(workspaceDir, ".workspace-identity"));
+    const waiting = await start(), { raw, close } = await serve(waiting, true);
+    try {
+      const boot = await (await raw("GET", "/api/bootstrap")).json() as { recoveryJournal?: string };
+      expect(boot.recoveryJournal).toBeUndefined();
+      const list = await (await raw("GET", "/api/backups")).json() as { workspaceId?: string };
+      expect(list.workspaceId).toBeUndefined();
+      expect((await raw("POST", "/api/recovery/continue-empty", { confirm: true, recoveryJournal: former.recoveryJournal }, { "X-Solum-Request": "1", "X-Solum-Workspace": waiting.workspaceKey })).status).toBe(409);
+      expect(await readFile(livePath)).toEqual(original);
+      expect(await readFile(journalPath)).toEqual(journal);
+    } finally { await close(); }
+  });
+
+  it("cannot authorize recovery using a link or generic unreadable-journal marker", async () => {
+    const { journalPath, livePath } = await waitingFixture();
+    const before = await readFile(livePath), target = path.join(base, "other-file");
+    await writeFile(target, "synthetic data");
+    await rm(journalPath);
+    await symlink(target, journalPath);
+    const waiting = await start(), { raw, close } = await serve(waiting, true);
+    try {
+      const boot = await (await raw("GET", "/api/bootstrap")).json() as { recoveryJournal?: string };
+      expect(boot.recoveryJournal).toBeUndefined();
+      expect((await raw("POST", "/api/recovery/continue-empty", { confirm: true, recoveryJournal: "not-a-file" }, { "X-Solum-Request": "1", "X-Solum-Workspace": waiting.workspaceKey })).status).toBe(409);
+      expect(await readFile(target, "utf8")).toBe("synthetic data");
+      expect(await readFile(livePath)).toEqual(before);
+    } finally { await close(); }
   });
 });

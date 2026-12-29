@@ -54,8 +54,11 @@ describe("splitCommand", () => {
   it("reads a path with spaces as the terminal of a Mac writes it", () => {
     expect(splitCommand("node /Users/me/Library/Application\\ Support/내\\ 도구/server.js --all")).toEqual(["node", "/Users/me/Library/Application Support/내 도구/server.js", "--all"]);
     expect(splitCommand("'a\\ b' C:\\x\\")).toEqual(["a\\ b", "C:\\x\\"]);
-    // Also at the end, where a plain space is nothing.
-    expect([splitCommand("  node a\\ "), splitCommand("node a\\\t"), splitCommand("node a \t\n"), splitCommand(" ")]).toEqual([["node", "a "], ["node", "a\t"], ["node", "a"], []]);
+    expect(splitCommand("  node path\\ ")).toEqual(["node", "path "]);
+    expect(splitCommand("node path\\\t")).toEqual(["node", "path\t"]);
+    expect(splitCommand("node \\ path ")).toEqual(["node", " path"]);
+    expect(splitCommand("node a \t\n")).toEqual(["node", "a"]);
+    expect(splitCommand(" ")).toEqual([]);
   });
 });
 

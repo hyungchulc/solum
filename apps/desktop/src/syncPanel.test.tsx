@@ -135,3 +135,14 @@ it('says what waits and why, and turns off or removes files only after a yes', a
     await waitFor(() => expect(button('Turn off…').disabled).toBe(false))
   }
 })
+
+
+it('shows the grouped unavailable status, with no folder, passphrase, conflict or mutation control', async () => {
+  answers['GET sync'] = status({...off, unavailable:true})
+  render(<WorkspaceApi value={apiOf('key')}><SyncPanel changed={changed}/></WorkspaceApi>)
+  await screen.findByText('Device sync is not available in this build. Records and conversations remain on this device.')
+  expect(screen.queryByRole('button')).toBeNull()
+  expect(screen.queryByRole('textbox')).toBeNull()
+  expect(asked.map(x=>x.what)).toEqual(['GET sync'])
+  expect(changed).not.toHaveBeenCalled()
+})

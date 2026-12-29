@@ -9,6 +9,8 @@ import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
 import { AgentInbox } from "../adapters/agentInbox.js";
 import { Devices } from "../adapters/devices.js";
 import { AppPlugins } from "../appPlugins/appPlugins.js";
+import { installHomeConversationSchema } from "../db/homeConversationSchema.js";
+import { installHomeContinuitySchema } from "../models/homeContinuity.js";
 import { Conversations } from "../db/conversations.js";
 import { OneDb } from "../db/oneDb.js";
 import { setPartOf } from "../db/recordLinks.js";
@@ -35,6 +37,8 @@ import { Notices } from "../notices.js";
 import { NativeCaptureWriter } from "../reprise/nativeCaptureWriter.js";
 import { CapturePictures } from "../timeline/pictureStorage.js";
 import { SchedulerEngine } from "../scheduler/scheduler.js";
+import { TaskDispatch } from "../scheduler/taskDispatch.js";
+import { installTaskLifecycleSchema } from "../scheduler/taskLifecycleSchema.js";
 import { TaskAdmissions } from "../scheduler/taskAdmission.js";
 import { TaskRoutingStore } from "../db/taskRoutingStore.js";
 import { WorkspaceLayoutStore } from "../settings/layoutStore.js";
@@ -89,11 +93,12 @@ async function everything() {
   void new WorkspaceLayoutStore(db);
   await new SchedulerEngine(db).init();
   new Notices(db, hub); new VectorIndex(db, async () => []); new NativeCaptureWriter(db, () => true); new CapturePictures(db);
-  new AgentInbox(db); new Devices(db); new AppPlugins(db); new AnswerFeedbackStore(db); new LimitLog(db); new FolderSync(db); new TaskAdmissions(db); new Calendars(db, () => DEFAULT_EXCLUSION_RULES); Team.setUp(db, hub);
+  new AgentInbox(db); new Devices(db); new AppPlugins(db); new AnswerFeedbackStore(db); new LimitLog(db); new FolderSync(db); new TaskAdmissions(db); new TaskDispatch(db); installTaskLifecycleSchema(db); new Calendars(db, () => DEFAULT_EXCLUSION_RULES); Team.setUp(db, hub);
   const extensions = new Extensions(db, { home: workspace, env: {} }, () => ({ list: () => [], add: async () => { throw new Error("not used"); }, remove: () => false }));
   new Skills(db, { home: workspace, env: {} }, new SkillSources(workspace), () => extensions.choices());
+  const chats=new Conversations(db); installHomeConversationSchema(db); installHomeContinuitySchema(db);
   return {
-    chats: new Conversations(db), usage: new UsageLog(db), sent: new SentLog(db), rules: new Harness(db), views: new SavedViews(db), search: new RecordSearch(db), servers: new McpServers(db),
+    chats, usage: new UsageLog(db), sent: new SentLog(db), rules: new Harness(db), views: new SavedViews(db), search: new RecordSearch(db), servers: new McpServers(db),
     profiles: new ProjectProfileStore(db), permissions: new PermissionStore(db), asks: new AgentAsks(db),
   };
 }
@@ -118,6 +123,19 @@ describe("what somebody has decided about", () => {
     expect([...new Set(made)].filter((name) => name !== "solum_keyring_lock" && name !== "unfinished_backup").sort()).toEqual(known.sort());
   });
 
+  it("exports completed chats without unsent draft, active admission or regenerated summary", async()=>{
+    const {chats}=await everything();
+    const chat=chats.add(undefined,turn("completed fixture question","completed fixture answer"))!;
+    db.sqlite.prepare("UPDATE home_conversation SET conversation_id=?,draft='UNSENT-FIXTURE-PRIVATE',active_message='ACTIVE-FIXTURE-PRIVATE',active_id='CLAIM-FIXTURE-PRIVATE'").run(chat.id);
+    const out=await run();
+    expect(out.unknown).toEqual([]);
+    const exported=files(out.folder).map(path=>text(out,path)).join("\n");
+    expect(exported).toContain("completed fixture question");
+    expect(exported).toContain("completed fixture answer");
+    for(const omitted of ["UNSENT-FIXTURE-PRIVATE","ACTIVE-FIXTURE-PRIVATE","CLAIM-FIXTURE-PRIVATE"])expect(exported).not.toContain(omitted);
+    expect(json(out,"manifest.json").notIncluded).toContain("The unsent assistant draft and active admission state; completed chat turns are included.");
+  });
+
   // A passphrase takes about a second, as in encryption.test.ts, and more when the computer is busy.
   it("is every row of the settings that is no setting", async () => {
     await everything();
@@ -135,7 +153,7 @@ describe("what somebody has decided about", () => {
     // Whoever adds another one, in any file, comes by here and decides about it in transfer/exportTables.ts.
     const src = join(import.meta.dirname, "../.."), roots = [join(src, "src"), join(src, "../daemon/src")];
     const stored = roots.flatMap((root) => files(root).filter((path) => path.endsWith(".ts") && !path.endsWith(".test.ts")).flatMap((path) => [...readFileSync(join(root, path), "utf8").matchAll(/\.setSetting\(([^,]+),/g)].map(([, key]) => key!)));
-    expect([...new Set(stored)].sort()).toEqual(['"advanced.backupDir"', '"database.recovery"', '"models.defaultProvider"', '"models.learnsConsent"', '"models.providerPriority"', '"models.roles"', '"models.taskOverrides"', '"models.tierModels"', '"workspace.id"', "CHOICES_KEY", "DOOR_KEY", "ENCRYPTION_KEY", "FOREST_AGENT_KEY", "LEARNS_CLEARED", "LIST_CLEARED", "MEMORY_DIRS_KEY", "MEMORY_PLUGINS_KEY", "MODEL_DOWNLOADS_KEY", "SECURE_SKIPS_KEY", "SEEN_KEY", "SYNC_KEY", "path"]);
+    expect([...new Set(stored)].sort()).toEqual(['"advanced.backupDir"', '"database.recovery"', '"models.defaultProvider"', '"models.learnsConsent"', '"models.providerPriority"', '"models.roles"', '"models.taskOverrides"', '"models.tierModels"', '"privacy.meetingAutoSummary"', '"workspace.id"', "CHOICES_KEY", "DOOR_KEY", "ENCRYPTION_KEY", "FOREST_AGENT_KEY", "LEARNS_CLEARED", "LIST_CLEARED", "MEMORY_DIRS_KEY", "MEMORY_PLUGINS_KEY", "MODEL_DOWNLOADS_KEY", "SECURE_SKIPS_KEY", "SEEN_KEY", "SYNC_KEY", "path"]);
   }, 30_000);
 
   // A passphrase takes about a second, as in encryption.test.ts, and more when the computer is busy.

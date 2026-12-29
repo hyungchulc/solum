@@ -42,6 +42,17 @@ describe("Conversations", () => {
     expect(chats.list()).toHaveLength(2);
   });
 
+  it("keeps validated Home memory provenance, but old turns have none", () => {
+    const memoryContext = { revision:"1", sources:[{system:"memory-forest" as const,instance:"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",path:"04-stm/fixture.md",line:2,title:"Fixture"}]};
+    const {id}=chats.add(undefined,turn("First",{memoryContext}))!;
+    chats.add(id,turn("Legacy"));
+    const restored=new Conversations(db).turns(id);
+    expect(restored[0]?.memoryContext).toEqual(memoryContext);
+    expect(restored[1]?.memoryContext).toBeUndefined();
+    db.sqlite.prepare("UPDATE conversation_turns SET memory_context = ? WHERE conversation_id = ?").run("{bad",id);
+    expect(new Conversations(db).turns(id).every(item=>item.memoryContext===undefined)).toBe(true);
+  });
+
   it("lists pinned ones first and searches titles and messages", () => {
     const a = chats.add(undefined, turn("Alpha"))!, b = chats.add(undefined, turn("Beta 100%"))!, c = chats.add(undefined, turn("Gamma"))!;
     expect(chats.list().map(({ id }) => id)).toEqual([c.id, b.id, a.id]);

@@ -356,8 +356,8 @@ it("finds the program that it does not ask, says why, and never starts it", asyn
     expect(await checkSignIn(id)).toBeNull();
     expect(called(id)).toBeUndefined();
   }
-  // Grok and Gemini are asked through their own commands now, each with its own switches.
-  expect((await detectAvailableModels({ includeOllama: false })).filter(({ id }) => ["grok", "agy"].includes(id)).map(({ id, available }) => [id, available])).toEqual([["grok", true], ["agy", true]]);
+  // Grok and Gemini are asked through their own commands now, each with its own switches. Grok stays unavailable until its safety controls are verified and an isolated profile exists.
+  expect((await detectAvailableModels({ includeOllama: false })).filter(({ id }) => ["grok", "agy"].includes(id)).map(({ id, available }) => [id, available])).toEqual([["grok", false], ["agy", true]]);
 });
 
 const chat = { message: "Hi", contextSnippets: [], recordStats: { total: 0, tasks: 0, projects: 0, events: 0 } };

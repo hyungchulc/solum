@@ -20,6 +20,7 @@ export function ModelPicker({models,label,picked,defaultModel,disabled,onChange,
   learn?: LearnChoice
 }) {
   const {t}=useI18n()
+  const unavailableDefault=defaultModel==="grok"&&!models.some(model=>model.id==="grok"&&model.available)
   const name=(id:string)=>modelLabel(id,models,t)
   const [asking,setAsking]=useState<Bootstrap['models'][number]>(), [problem,setProblem]=useState('')
   // A yes that was just kept here, so this picker asks nothing more before the workspace is read again.
@@ -40,7 +41,7 @@ export function ModelPicker({models,label,picked,defaultModel,disabled,onChange,
   }
   return <>
     <select className="field model-picker" aria-label={label} value={picked} disabled={disabled} onChange={e=>choose(e.target.value)}>
-      <option value="">{t('Workspace default: {model}',{model:name(defaultModel)})}</option>
+      <option value="" disabled={unavailableDefault}>{t('Workspace default: {model}',{model:name(defaultModel)})}{unavailableDefault?' · '+t('Unavailable'):''}</option>
       {picked&&!models.some(m=>m.id===picked)&&<option value={picked}>{picked+' · '+t('Unavailable')}</option>}
       {models.map(m=><option value={m.id} key={m.id} disabled={!m.available}>{name(m.id)}{m.available?'':' · '+t('Unavailable')}</option>)}
     </select>

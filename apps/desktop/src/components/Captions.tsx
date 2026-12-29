@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from 'react'
 import { CircleStop, GripVertical, Languages, LoaderCircle, Mic, SlidersHorizontal, X } from 'lucide-react'
-import { CAPTION_LANGUAGES } from '../../../../packages/core/src/captions/captions'
+import { CAPTION_LANGUAGES, SPOKEN } from '../../../../packages/core/src/captions/captions'
 import type { Bootstrap, SolumSettings } from '../api'
 import { createTranslator, nowPlaying, type SaidLine, type Translator } from '../captions'
 import { formatNumber, useI18n, type MessageKey } from '../i18n'
@@ -15,7 +15,6 @@ import { AnswerButton, TurnAnswers, useTurnHelp } from './TurnHelp'
 import { errorMessage } from './ui'
 
 type Look = SolumSettings['appearance']
-const SPOKEN = { en: 'en-US', ko: 'ko-KR', ja: 'ja-JP' } as const
 const SIZES = [16, 20, 24, 28, 34, 42, 52, 64], BACKDROPS = [0, 25, 50, 75, 100], COLORS = [['white', 'White'], ['yellow', 'Yellow'], ['black', 'Black']] as const
 /** How many lines behind the one that is played are translated before they are needed. */
 const AHEAD = 6

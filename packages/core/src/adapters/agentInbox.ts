@@ -204,7 +204,7 @@ export class AgentInbox {
   /** The one before is no longer good from the next request on. Open tasks stay. */
   renew(id: string): { agent: InboxAgent; token: string } | null {
     const token = newToken();
-    const { changes } = this.db.sqlite.prepare("UPDATE inbox_agents SET token_hash = ?, token_made_at = ?, token_ended = NULL WHERE id = ?").run(hash(token), this.now(), id);
+    const { changes } = this.db.sqlite.prepare("UPDATE inbox_agents SET token_hash = ?, token_made_at = ?, token_ended = NULL, last_seen_at = NULL, last_route = NULL WHERE id = ?").run(hash(token), this.now(), id);
     return changes ? { agent: this.agent(id)!, token } : null;
   }
 

@@ -18,3 +18,6 @@ export * from "./conversations.js";
 export * from "./taskRouting.js";
 export * from "./taskRoutingEnvironment.js";
 
+export * from "./homeConversationSchema.js";
+export type { HomeConversationState,HomeDraft,HomeActive } from "./homeConversationState.js";
+export type { LocalSearchSnapshot } from "./localSearchSnapshot.js";

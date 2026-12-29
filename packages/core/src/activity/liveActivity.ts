@@ -1,8 +1,8 @@
 /** Live work that the Dashboard and the shell show while agents, jobs and chats are under way. */
 
-export type LiveStatus = "running" | "waiting" | "done" | "failed";
+export type LiveStatus = "running" | "waiting" | "done" | "failed" | "held" | "cancelled" | "uncertain";
 
-export type LiveKind = "chat" | "queue" | "tool" | "job" | "inbox" | "import" | "recording" | "channel";
+export type LiveKind = "chat" | "queue" | "tool" | "job" | "inbox" | "import" | "recording" | "channel" | "task" | "task_worker";
 
 export interface LiveWork {
   id: string;
@@ -14,6 +14,20 @@ export interface LiveWork {
   status: LiveStatus;
   projectId?: string;
   projectTitle?: string;
+  projectMatch?: "link" | "name";
+  /** Durable Task projection identity and actual phase. No worker instructions, inputs or output text. */
+  taskRunId?: string;
+  taskRecordId?: string;
+  /** A worker crossed the dispatch boundary, not proof a provider accepted it. */
+  actuallyStarted?: boolean;
+  /** Exact local detail identifiers, not execution authority. */
+  inboxTaskId?: string;
+  jobId?: string;
+  jobRunId?: string;
+  stoppable?: boolean;
+  workerId?: string;
+  taskPhase?: "awaiting_approval" | "queued" | "reserved" | "sending" | "succeeded" | "failed" | "held" | "cancelled" | "uncertain";
+  overBudget?: boolean;
   startedAt: string;
   finishedAt?: string;
 }
@@ -32,9 +46,11 @@ export interface LiveGroup {
 export interface LiveActivity {
   running: number;
   waiting: number;
+  /** Held or uncertain Task work needing review; never counted as active running. */
+  attention?: number;
   items: LiveWork[];
   groups: LiveGroup[];
-  /** In-progress project records, so parallel projects stay visible even when no agent is on them. */
+  /** Only projects with a positively linked running background worker. */
   projects: LiveProject[];
   recent: LiveWork[];
 }
@@ -56,9 +72,9 @@ export function projectOf(task: string, projects: readonly LiveProject[]): LiveP
 }
 
 export function withProject(item: LiveWork, projects: readonly LiveProject[]): LiveWork {
-  if (item.projectId) return item;
+  if (item.projectId || item.taskRunId) return item;
   const project = projectOf(item.task, projects);
-  return project ? { ...item, projectId: project.id, projectTitle: project.title } : item;
+  return project ? { ...item, projectId: project.id, projectTitle: project.title, projectMatch: "name" } : item;
 }
 
 export function groupLiveWork(items: readonly LiveWork[], projects: readonly LiveProject[]): LiveGroup[] {
@@ -76,14 +92,18 @@ export function groupLiveWork(items: readonly LiveWork[], projects: readonly Liv
 }
 
 export function assembleLiveActivity(live: readonly LiveWork[], recent: readonly LiveWork[], projects: readonly LiveProject[]): LiveActivity {
-  const items = live.map((item) => withProject(item, projects));
-  const done = recent.map((item) => withProject(item, projects));
+  // Foreground conversations, their tool calls and queued messages belong to Home, not delegated work.
+  const items = live.filter(item=>!["chat","tool","queue"].includes(item.kind)).map((item) => withProject(item, projects));
+  const background=(item:LiveWork)=>item.kind==="task_worker"||item.kind==="job"||item.kind==="inbox";
+  const done = recent.filter(item=>background(item)&&(item.kind!=="task_worker"||item.actuallyStarted===true)).map((item) => withProject(item, projects)).sort((a,b)=>(b.finishedAt??"").localeCompare(a.finishedAt??"")).slice(0,12);
+  const runningProjects=new Set(items.filter(item=>background(item)&&item.status==="running"&&item.projectMatch==="link").map(item=>item.projectId));
   return {
     running: items.filter((item) => item.status === "running").length,
     waiting: items.filter((item) => item.status === "waiting").length,
+    ...(items.some(item=>item.status==="uncertain"||item.status==="held")&&{attention:items.filter(item=>item.status==="uncertain"||item.status==="held").length}),
     items,
     groups: groupLiveWork(items, projects),
-    projects: [...projects],
+    projects: projects.filter(project=>runningProjects.has(project.id)),
     recent: done,
   };
 }

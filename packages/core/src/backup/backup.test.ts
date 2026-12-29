@@ -636,6 +636,18 @@ describe("a restore", () => {
     expect(calendars()).toMatchObject([{ name: "Team", enabled: false }]);
   });
 
+  it("keeps explicitly allowed settings when the prior database is readable, but treats an unreadable consent setting as off", async () => {
+    updateSettings(db, { connections: { mcpServerEnabled: true, mcpHttpEnabled: true, repriseCaptureEnabled: true }, models: { routingMode: "auto", defaultProvider: "claude" }, privacy: { homeLocalOnly: false, homeWebSearch: true } });
+    const { name } = await createBackup(db, folder);
+    // The malformed stored value must not count as consent, even when its ordinary default is enabled.
+    db.sqlite.prepare("UPDATE settings SET value = ? WHERE key = 'connections.mcpServerEnabled'").run('"unreadable"');
+    await prepareRestore(db, folder, name);
+    const restored = await restart();
+    expect(restored).toMatchObject({ done: true });
+    expect(restored?.consentReset).toBeUndefined();
+    expect(getSettings(db)).toMatchObject({ connections: { mcpServerEnabled: false, mcpHttpEnabled: true, repriseCaptureEnabled: true }, models: { routingMode: "auto", defaultProvider: "claude" }, privacy: { homeLocalOnly: false, homeWebSearch: true } });
+  });
+
   it("brings back no rule that allows something, and keeps every refusal, of the backup and of now", async () => {
     const subject = { kind: "mcp_server", id: "m" } as const, ask = (target: string) => ({ subject, capability: "read_files", target }) as const;
     const store = new PermissionStore(db), rules = () => new PermissionStore(db).list().map(({ mode, scope }) => `${mode} ${scope}`).sort();

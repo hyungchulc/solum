@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { closeSync, existsSync, fstatSync, fsyncSync, ftruncateSync, mkdirSync, openSync, readSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { enrollMeetingCompletion } from "./meetingCompletion.js";
 import type { OneDb } from "../db/oneDb.js";
 import { workspaceKey } from "../db/workspaceKey.js";
 import { told } from "../texts.js";
@@ -125,10 +126,14 @@ export class Recordings {
   }
 
   /** A restored workspace or another owner's recording must not be finished by an old native callback. */
-  finishNative(lease: string, expectedWorkspace: string, now = new Date()): OneDbRecord | null {
+  finishNative(lease: string, expectedWorkspace: string, normalComplete: boolean, now = new Date()): {record:OneDbRecord|null;complete:boolean} {
     return this.db.transaction(() => {
       if (!this.nativeOwner(lease, expectedWorkspace)) throw new Error("Native recording ownership changed.");
-      return this.finish(now);
+      const row=this.mine(lease),record=this.finish(now,normalComplete===true);
+      // The exact owned attachment and byte count, never rounded missing ms or
+      // another uploaded audio attachment, establish full completion.
+      const sound=record?.attachments.find(a=>a.id===row.attachmentId);
+      return {record,complete:normalComplete===true&&row.bytes>0&&sound?.relativePath===recordingPaths(row.attachmentId).kept&&sound.sizeBytes===HEADER+row.bytes};
     });
   }
 
@@ -205,8 +210,8 @@ export class Recordings {
   }
 
   /** Ends it, for who holds the lease. Null when nothing was recorded, and then there is no record either. */
-  stop(lease: string, now = new Date()): OneDbRecord | null {
-    return this.db.transaction(() => { this.mine(lease); return this.finish(now); });
+  stop(lease: string, now = new Date(), confirmedComplete = false,language?:string): OneDbRecord | null {
+    return this.db.transaction(() => { this.mine(lease); return this.finish(now,confirmedComplete===true,language); });
   }
 
   /** Ends the recording of this record without its lease, because a user asked for it in another window, or the window is gone. */
@@ -222,7 +227,7 @@ export class Recordings {
    * Can be done again when it was interrupted anywhere. A record of which something was recorded always stays. When its sound is not
    * there, or not all of it, it says how much is missing.
    */
-  private finish(now?: Date): OneDbRecord | null {
+  private finish(now?: Date,ownedStop=false,language?:string): OneDbRecord | null {
     const row = this.row()!, { live, kept, relativePath } = this.files(row);
     const endAt = (now ?? new Date(row.heardAt)).toISOString();
     if (existsSync(live) && row.bytes) {
@@ -253,6 +258,7 @@ export class Recordings {
       const missingMs = Math.round((row.bytes - found) / AUDIO.bytesPerSecond * 1000);
       record = this.db.updateRecord(row.recordId, { endAt, ...(missingMs > 0 && { properties: { ...before.properties, missingRecordingMs: missingMs } }) });
     }
+    if(ownedStop&&record&&found===row.bytes&&found>0) enrollMeetingCompletion(this.db,record,row.attachmentId,endAt,language);
     rmSync(live, { force: true });
     return record;
   }

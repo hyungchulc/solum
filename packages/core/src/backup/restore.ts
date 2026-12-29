@@ -22,6 +22,8 @@ import {
 import { ENCRYPTION_KEY, isKey } from "./encryption.js";
 import { RECORDINGS_FOLDER } from "../meetings/recordings.js";
 import { GENERATION_KEY } from "../db/workspaceKey.js";
+import { exactRecoveryJournal, recoveryJournalFingerprint } from "../db/recoveryJournal.js";
+import { pinnedWorkspaceId } from "../db/workspaceIdentity.js";
 import { switchOffRestoredPlugins } from "../appPlugins/note.js";
 import { closeRestoredInbox } from "../adapters/agentInbox.js";
 import { MODEL_DOWNLOADS_KEY } from "../models/modelName.js";
@@ -29,6 +31,7 @@ import { endRestoredDevices } from "../adapters/devices.js";
 import { restoreRights, rightsIn } from "../team/restore.js";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
 import { NO_PIPELINES, pipelinesIn, restoredPipelines } from "../scheduler/pipeline.js";
+import { DEFAULT_SOLUM_SETTINGS, MODEL_ROLES, settingsIn } from "../settings/settings.js";
 
 /** Everything of a workspace that a backup replaces. Passwords of messengers and Solum's locks stay as they are. */
 const ITEMS = [DATABASE, `${DATABASE}-wal`, `${DATABASE}-shm`, "uploads", RECORDINGS_FOLDER, ...MEMORY_FOLDERS];
@@ -52,6 +55,8 @@ interface RestoreState {
   problemText?: SolumText;
   /** Plugins that the backup knew and that were not started, because this workspace did not have them. */
   pluginsLeftOut?: string[];
+  /** The previous database could not establish current consent. No backed-up authorization is revived. */
+  consentReset?: boolean;
   /** The same for memory folders outside the workspace. */
   foldersLeftOut?: string[];
   /** The ids of jobs that the backup had on and this workspace had off. They are off. */
@@ -64,7 +69,7 @@ interface RestoreState {
    * restore's own id, backup name and manifest digest plus the fingerprint of the recovery journal it answers. An older
    * or unrelated finished restore has no matching confirmation and never resolves a waiting journal by itself.
    */
-  recoveryConfirmation?: { id: string; backup: string; digest: string; journal: string; at: string };
+  recoveryConfirmation?: { id: string; backup: string; digest: string; journal: string; workspaceId?: string; at: string };
   finishedAt?: string;
 }
 /** `id` stands for this one restore. */
@@ -83,7 +88,24 @@ const ACTIVE_MEMORY_KEY = "memory.activeSystem", BACKUP_KEYS = ["advanced.backup
 const SWITCHED_OFF: readonly (readonly [key: string, off: unknown])[] = [
   ["connections.mcpServerEnabled", false], ["connections.mcpHttpEnabled", false], ["connections.repriseCaptureEnabled", false], ["privacy.gateStrictness", "strict"],
   ["privacy.privateMode", true], ["privacy.privateLocalOnly", true], ["models.routingMode", "manual"], ["models.defaultProvider", "solum-local"],
+  ["connections.tailscaleBridgeEnabled", false], ["scheduler.enabled", false], ["memory.autoIndexCaptures", false],
+  ["privacy.homeLocalOnly", true], ["privacy.homeWebSearch", false], ["models.autoTaskProposals", false],
+  ["models.autoFallbackOnRateLimit", false], ["models.whenOffline", "tell"],
+  ["privacy.skipSecureFields", true], ["privacy.scrubCaptures", true], ["privacy.flagSuspiciousDirectives", true],
+  ["privacy.meetingAutoSummary", "off"], ["privacy.keepSentText", false], ["privacy.telemetryShare", false], ["privacy.telemetryCollectionAuthorized", false],
+  ["general.launchAtLogin", false],
 ];
+/** A damaged or absent current database provides no consent, even when the backed-up setting was once enabled.
+ * Preserve ordinary records/appearance/history, but require new user action before outward or automatic work. */
+const UNKNOWN_CONSENT: typeof SWITCHED_OFF = [
+  ...SWITCHED_OFF,
+  ["privacy.telemetryAsked", false],
+  ["models.providerPriority", []], ["models.taskOverrides", DEFAULT_SOLUM_SETTINGS.models.taskOverrides],
+  ["models.roles", Object.fromEntries(MODEL_ROLES.map((role) => [role, { ...DEFAULT_SOLUM_SETTINGS.models.roles[role], max: "light", order: ["solum-local"] }]))],
+  ["models.tierModels", {}], ["models.autoDifficulty", false], ["models.quotaTurns", false],
+  ["advanced.dataRetentionDays", 0], ["advanced.soundRetentionDays", 0], ["advanced.trashRetentionDays", 0],
+];
+
 /** What private mode takes out. A name of now goes on being taken out, whatever the backup knew. */
 const PRIVATE_NAMES_KEY = "privacy.privateNames";
 const home = (workspaceDir: string) => join(workspaceDir, "restore");
@@ -190,15 +212,20 @@ const busy = () => told(BackupError, "Another restore is being prepared or cance
  * is decrypted here, so its passphrase is needed now and never again. With `confirmRecovery`, the state publication that makes
  * the restore ready also records the owner's recovery confirmation (restore id, backup, digest, journal fingerprint).
  */
-export async function prepareRestore(db: Pick<OneDb, "workspaceDir">, folder: string, name: string, seen?: SeenBackup, passphrase?: string, options: { confirmRecovery?: { journal: string } } = {}): Promise<RestoreStatus> {
+export async function prepareRestore(db: Pick<OneDb, "workspaceDir">, folder: string, name: string, seen?: SeenBackup, passphrase?: string, options: { confirmRecovery?: { journal: string; workspaceId: string } } = {}): Promise<RestoreStatus> {
   const { workspaceDir } = db;
   // Before anything else, so that nobody can be told that there is nothing to cancel while this one is on its way.
   return alone(workspaceDir, busy, async () => {
     assertNoExchange(workspaceDir);
     const stale = () => told(StaleBackupError, "This backup, its folder or the workspace has changed since you looked at it. Nothing was prepared. Look at it again.");
+    const journalMatches = () => !options.confirmRecovery || (exactRecoveryJournal(options.confirmRecovery.journal) &&
+      options.confirmRecovery.journal === recoveryJournalFingerprint(workspaceDir) &&
+      !!options.confirmRecovery.workspaceId && options.confirmRecovery.workspaceId === pinnedWorkspaceId(workspaceDir));
+    if (!journalMatches()) throw stale();
     if (seen && (seen.workspace !== workspaceDir || seen.folder !== folder)) throw stale();
     const from = backupPath(await backupFolder(workspaceDir, folder), name);
     const shown = await readManifest(from);
+    if (options.confirmRecovery && shown.workspaceId !== options.confirmRecovery.workspaceId) throw stale();
     if (seen && seen.digest !== shown.digest) throw stale();
     let opened: OpenedBackup | undefined;
     if (shown.encrypted) {
@@ -215,15 +242,28 @@ export async function prepareRestore(db: Pick<OneDb, "workspaceDir">, folder: st
       if (opened) digest = await opened.unpack(dir);
       else for (const path of [...manifest.files.map((file) => file.path), "manifest.json"]) await copyPrivate(join(from, path), join(dir, path));
       // What is used later is the copy, so the copy is what has to be right.
-      if ((await verifyFolder(dir)).digest !== digest) throw stale();
+      const checked = await verifyFolder(dir);
+      if (checked.digest !== digest) throw stale();
+      if (options.confirmRecovery) {
+        // A displayed manifest ID is only a claim. The actual verified/decrypted database must carry that ID itself.
+        let identity: unknown;
+        const candidate = new DatabaseSync(join(dir, DATABASE), { readOnly: true });
+        try {
+          const row = candidate.prepare("SELECT value FROM settings WHERE key = 'workspace.id'").get();
+          identity = row ? JSON.parse(row.value as string) : undefined;
+        } catch { throw stale(); }
+        finally { candidate.close(); }
+        if (identity !== checked.workspaceId || checked.workspaceId !== manifest.workspaceId || identity !== options.confirmRecovery.workspaceId) throw stale();
+      }
       const base = `before-restore-${new Date().toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-")}`;
       let aside = base;
       for (let n = 2; there(join(workspaceDir, aside)); n++) aside = `${base}_${n}`;
       const backup = summary(name, manifest), { counts, outside, leftOut } = opened?.contents ?? backup;
+      if (!journalMatches()) throw stale();
       writeState(workspaceDir, {
         backup: { ...backup, counts, outside, leftOut }, copy, ...(opened && { opened: { digest, recipient: opened.recipient } }), aside, step: "ready",
         ...(options.confirmRecovery && {
-          recoveryConfirmation: { id: copy, backup: name, digest: manifest.digest, journal: options.confirmRecovery.journal, at: new Date().toISOString() },
+          recoveryConfirmation: { id: copy, backup: name, digest: manifest.digest, journal: options.confirmRecovery.journal, workspaceId: options.confirmRecovery.workspaceId, at: new Date().toISOString() },
         }),
       });
     } catch (error) {
@@ -308,7 +348,20 @@ async function exchange(workspaceDir: string): Promise<RestoreStatus | null> {
 
   if (state.step === "ready" || state.step === "setting_aside") {
     try {
+      // Before an exchange begins, the exact recovery choice must still be the one the owner answered.
+      // Once an exchange started, finish or roll back the existing atomic operation rather than abandoning half a workspace.
+      const confirmation = state.recoveryConfirmation;
+      const checkChoice = () => {
+        if (state.step === "ready" && confirmation && (!exactRecoveryJournal(confirmation.journal) ||
+          confirmation.id !== state.copy || confirmation.backup !== state.backup.name || confirmation.digest !== state.backup.digest ||
+          confirmation.journal !== recoveryJournalFingerprint(workspaceDir) || !confirmation.workspaceId ||
+          confirmation.workspaceId !== pinnedWorkspaceId(workspaceDir) || confirmation.workspaceId !== state.backup.workspaceId)) {
+          throw told(StaleBackupError, "This backup, its folder or the workspace has changed since you looked at it. Nothing was prepared. Look at it again.");
+        }
+      };
+      checkChoice();
       if ((await verifyFolder(ready)).digest !== (state.opened ?? state.backup).digest) throw told(BackupError, "This backup is damaged: its manifest does not make sense.");
+      checkChoice();
       delete state.problem;
       delete state.problemText;
       state.step = "setting_aside";
@@ -320,11 +373,13 @@ async function exchange(workspaceDir: string): Promise<RestoreStatus | null> {
         if (there(at(workspaceDir, item)) && !there(at(aside, item))) renameSync(at(workspaceDir, item), at(aside, item));
       }
     } catch (error) {
-      for (const item of ITEMS) if (there(at(aside, item)) && !there(at(workspaceDir, item))) renameSync(at(aside, item), at(workspaceDir, item));
-      try {
-        // Only when it is empty. Anything still in it has no other copy.
-        rmdirSync(aside);
-      } catch { /* It stays, or it was never made. */ }
+      if (state.step === "setting_aside") {
+        for (const item of ITEMS) if (there(at(aside, item)) && !there(at(workspaceDir, item))) renameSync(at(aside, item), at(workspaceDir, item));
+        try {
+          // Only when it is empty. Anything still in it has no other copy.
+          rmdirSync(aside);
+        } catch { /* It stays, or it was never made. */ }
+      }
       writeState(workspaceDir, { ...state, step: "ready", problem: (error as Error).message, problemText: textOf(error) });
       return restoreStatus(workspaceDir);
     }
@@ -363,19 +418,30 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
   };
   const dirs = (sqlite: DatabaseSync, key: string) => (setting(sqlite, key) ?? {}) as Record<string, string>;
   const jobsOn = (sqlite: DatabaseSync) => sqlite.prepare("SELECT id FROM scheduler_jobs WHERE enabled = 1").all().map((row) => row.id as string);
-  const now = { plugins: {} as Record<string, string>, folders: {} as Record<string, string>, jobs: [] as string[], pipelines: NO_PIPELINES, backups: [] as (string | undefined)[], encryption: undefined as unknown, off: [] as typeof SWITCHED_OFF, names: [] as string[], refusals: [] as PermissionGrant[], rights: undefined as ReturnType<typeof rightsIn> };
+  const now = { plugins: {} as Record<string, string>, folders: {} as Record<string, string>, jobs: [] as string[], pipelines: NO_PIPELINES, backups: [] as (string | undefined)[], encryption: undefined as unknown, off: UNKNOWN_CONSENT, names: [] as string[], refusals: [] as PermissionGrant[], rights: undefined as ReturnType<typeof rightsIn> };
+  let priorKnown = false;
   if (existsSync(before)) {
-    const old = new DatabaseSync(before, { readOnly: true });
+    let old: DatabaseSync | undefined;
     try {
-      Object.assign(now, { plugins: dirs(old, PLUGIN_DIRS_KEY), folders: dirs(old, CONNECTED_DIRS_KEY), jobs: jobsOn(old), pipelines: pipelinesIn(old), backups: BACKUP_KEYS.map((key) => old.prepare("SELECT value FROM settings WHERE key = ?").get(key)?.value), encryption: setting(old, ENCRYPTION_KEY), off: SWITCHED_OFF.filter(([key, off]) => setting(old, key) === off), names: (setting(old, PRIVATE_NAMES_KEY) ?? []) as string[], refusals: refusalsIn(old), rights: rightsIn(old) });
+      old = new DatabaseSync(before, { readOnly: true });
+      const { settings, unread } = settingsIn(old);
+      const values = settings as unknown as Record<string, Record<string, unknown>>;
+      const off = SWITCHED_OFF.filter(([key, stopped]) => {
+        const [section, field] = key.split(".") as [string, string];
+        // A malformed current value is not proof of permission. Known defaults that are off stay off too.
+        return unread.includes(key) || values[section]?.[field] === stopped;
+      });
+      Object.assign(now, { plugins: dirs(old, PLUGIN_DIRS_KEY), folders: dirs(old, CONNECTED_DIRS_KEY), jobs: jobsOn(old), pipelines: pipelinesIn(old), backups: BACKUP_KEYS.map((key) => old!.prepare("SELECT value FROM settings WHERE key = ?").get(key)?.value), encryption: setting(old, ENCRYPTION_KEY), off, names: (setting(old, PRIVATE_NAMES_KEY) ?? []) as string[], refusals: refusalsIn(old), rights: rightsIn(old) });
+      priorKnown = true;
     } catch (error) {
-      // A damaged workspace from before cannot say which settings it had. The restore goes on with defaults (and the
-      // backup folder remembered beside the workspace).
+      // A damaged workspace cannot establish consent. All outward/automatic actions remain disabled until a new choice,
+      // including settings whose ordinary first-run defaults are enabled. Other errors still fail the restore.
       if (!isDamaged(error)) throw error;
     } finally {
-      old.close();
+      old?.close();
     }
   }
+  if (!priorKnown) state.consentReset = true;
   const sqlite = new DatabaseSync(join(workspaceDir, DATABASE));
   try {
     // What is taken out below would stay in free space of the file otherwise.
@@ -420,10 +486,16 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     restoreRights(sqlite, now.rights);
     // Chats go to a forest only after a new yes.
     sqlite.prepare("DELETE FROM settings WHERE key = ?").run(FOREST_AGENT_KEY);
+    // Automatic meeting completion needs a fresh local opt-in after every restore.
+    // Explicit Off is essential now that a new workspace defaults to local completion.
+    sqlite.prepare("INSERT INTO settings (key,value,updated_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at")
+      .run("privacy.meetingAutoSummary",JSON.stringify("off"),new Date().toISOString());
     // They tell of the Ollama that was there when the backup was made.
     sqlite.prepare("DELETE FROM settings WHERE key = ?").run(MODEL_DOWNLOADS_KEY);
     // The window that recorded has to begin anew. What this one has can be finished.
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'recordings'").get()) sqlite.prepare("UPDATE recordings SET lease = ?").run(randomUUID());
+    // A restored thread keeps its source turns, never a derived summary from a previous generation.
+    if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'home_conversation_summaries'").get()) sqlite.exec("DELETE FROM home_conversation_summaries");
     for (const id of jobs) sqlite.prepare("UPDATE scheduler_jobs SET enabled = 0 WHERE id = ?").run(id);
     pipelines.write();
     const set = (key: string, value: string) => sqlite.prepare("INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at")

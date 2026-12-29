@@ -1,3 +1,6 @@
+import { GROK_COMPATIBILITY_NOTES } from "./models/grokCompatibilityText.js";
+export { GROK_COMPATIBILITY_NOTES };
+
 /**
  * What Solum itself says to the user from core and solumd. The code writes it in English, and so it is stored and sent to
  * agents. The app shows it in the user's language: an error by the key that comes with it, and the other texts by looking
@@ -179,6 +182,9 @@ export const GATE_TEXTS = [
 
 /** The first line of an answer of Solum Local. The lines after it are the user's notes. */
 export const LOCAL_TEXTS = [
+  "No AI is connected yet. Connect one and I can answer.",
+  "Solum Local is chosen here, and it cannot answer questions. Choose an AI and I can answer.",
+  "None of your AIs could answer this time. Open “Answer details” to see why, then choose one and ask again.",
   "Created “{title}” with live One DB queries.",
   "From your workspace",
   "I couldn’t find supporting notes for that question. One DB has {total} records, including {tasks} tasks, {projects} projects and {events} events. Try a project name or a tag.",
@@ -199,11 +205,15 @@ export const DASHBOARD_TEXTS = [
 
 /** About a model (`note`), a sign-in, an agent service (`description` and `configHint`) and the capture. */
 export const NOTE_TEXTS = [
+  ...Object.values(GROK_COMPATIBILITY_NOTES),
+  "This Grok CLI version does not advertise a read-only account status command. Solum did not start sign-in.",
+  "Grok's account status could not be checked. Solum did not start sign-in.",
+
   "Picks for each message and says why. It may ask {models}.",
   "None of the models Auto may ask is available.",
   "Picks by what is left of your subscriptions and when that expires, and says why. It may ask {models}.",
   "Auto picks how strong a model answers, and Quota picks whose. It may ask {models}.",
-  "Offline workspace search and live dashboards.",
+  "Offline workspace tools; no language model.",
   "Command unavailable on PATH.",
   "Runs through the {command} command, with the account signed in there. It receives your message and matching notes.",
   "Installed, but Solum does not ask it yet: no documented way was found to run it locked down, without your plugins and hooks.",
@@ -220,15 +230,27 @@ export const NOTE_TEXTS = [
   "{name} is signed in.",
   "{name} is not signed in. Run \"{command}\" in a terminal and sign in there.",
   "{name} did not say whether an account is signed in. An older version may not be able to.",
-  "Connect to Solum over MCP. An optional Tailscale SSH bridge supports a remote VM.",
-  "Connect an external agent through MCP or an HTTP webhook.",
-  "Provide the endpoint URL and authentication settings.",
+  "Pickle supports scheduling; Solum provides a scoped inbox setup guide, not a verified provider API.",
+  "Muse supports user-created connectors; Solum provides a scoped inbox setup guide, not a verified provider API.",
+  "Register your own HTTPS or MCP agent. It can access only its assigned inbox tasks.",
+  "Dots accepts tasks by owner email. Solum has no verified direct Dots API or automatic email handoff.",
+  "No verified Grok Bot-specific connection. A generic MCP or SSH bridge is not a Grok account connection.",
+  "No sign-in or message is sent by Solum.",
+  "Register the agent in the scoped inbox below. An authenticated check-in is not proof of a live session.",
   "Native capture is not available in this build. Preferences are kept, but nothing is recorded.",
   "Capture is not planned for platform \"{platform}\".",
 ] as const;
 
 /** Errors, and since they come with their keys too, the reasons in `why`. So none of them has to be recognized by its words. */
 export const ERROR_TEXTS = [
+  "The selected model or Fast mode is no longer available. No request was sent.",
+  "This model does not support the selected thinking level. No request was sent.",
+  "The selected model is no longer in the provider catalog. No request was sent.",
+  "The selected Antigravity model already specifies its listed mode. No request was sent.",
+  "The model executable changed after catalog verification. No request was sent.",
+  "Fast requires an explicit supported named model. No request was sent.",
+  ...Object.values(GROK_COMPATIBILITY_NOTES),
+
   // models/routing.ts: why a model was asked. The first two are above as well, for what earlier versions of Solum have stored.
   "Your choice for {task}.",
   "First available in your list for {task}.",
@@ -290,6 +312,8 @@ export const ERROR_TEXTS = [
   "The setting for messages without a connection has changed since, or a backup was restored. Solum does not send this by itself.",
   "Home chat privacy or offline settings changed, or a backup was restored. Solum does not send this by itself.",
   "Home chat privacy settings changed. Nothing more was sent. Check Settings and try again.",
+  "The memory or model settings changed while the answer was being prepared. Nothing more was sent.",
+  "Another model would receive the message. Nothing more was sent.",
   "This chat went on with another model or only on this computer, so Solum does not send this by itself.",
   "Another model would get this now than the one that you wrote it for, so Solum does not send it by itself.",
   "This goes out with words that you exclude, so Solum does not send it by itself.",
@@ -582,6 +606,7 @@ export const ERROR_TEXTS = [
   "This picture is too large to show.",
   "This file is not a picture that Solum can show.",
   "This chat was deleted while Solum was answering.",
+  "This note was changed since it was saved, so it was not removed. Open it to delete it.",
   "Another model would do this now than the one you allowed it for, so nothing was sent. Check the model and try again.",
   "A quote in the command is not closed.",
   "Give it a name with 80 characters at most.",
@@ -891,7 +916,8 @@ export const ERROR_TEXTS = [
   "Not everything of this device was read yet, so its files stay.",
 ] as const;
 
-export const SOLUM_TEXTS = [...PICK_TEXTS, ...RUN_TEXTS, ...STEP_TEXTS, ...GATE_TEXTS, ...LOCAL_TEXTS, ...DASHBOARD_TEXTS, ...NOTE_TEXTS, ...ERROR_TEXTS] as const;
+/** Categories overlap (a note may also be a typed error). The vocabulary enumerates each key once. */
+export const SOLUM_TEXTS = Object.freeze([...new Set([...PICK_TEXTS, ...RUN_TEXTS, ...STEP_TEXTS, ...GATE_TEXTS, ...LOCAL_TEXTS, ...DASHBOARD_TEXTS, ...NOTE_TEXTS, ...ERROR_TEXTS] as const)]);
 
 /** One of the errors, before it is put into words. What is put in is shown as it is, unless it is such a text itself. */
 export interface SolumText {

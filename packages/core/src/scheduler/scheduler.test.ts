@@ -154,10 +154,14 @@ describe("runJobNow", () => {
     const spy = vi.spyOn(hub, "status").mockImplementation(async () => { await held; return status(); });
     try {
       const running = engine.runJobNow("brief", hub);
-      await vi.waitFor(() => expect(engine.runningJobs()).toMatchObject([{ id: "brief" }]));
+      await vi.waitFor(() => expect(engine.runningJobs()).toMatchObject([{ id: "brief", owned:true,stoppable:false,runId:expect.any(String) }]));
       expect(() => engine.stopRun("brief")).toThrow(/^Job is not running/);
+      const runId=engine.runningJobs()[0]!.runId!;
+      expect(engine.runDetail("brief",runId)).toMatchObject({id:runId,steps:[]});
       release();
-      expect((await running).status).toBe("ok");
+      expect(await running).toMatchObject({id:runId,status:"ok"});
+      expect(engine.activityRuns()).toMatchObject([{id:runId,status:"ok"}]);
+      expect(engine.activityRuns(Date.now()+11*60_000)).toEqual([]);
       expect(engine.runningJobs()).toEqual([]);
     } finally { spy.mockRestore(); }
   });

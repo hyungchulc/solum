@@ -3,6 +3,7 @@ import { Plus, ShieldCheck, X } from 'lucide-react'
 import { type Bootstrap, type ExclusionRules, type ExecutionGateDecision, type ProtectedActionType, type ProvenanceTag } from '../api'
 import { useApi } from '../workspace'
 import { useI18n } from '../i18n'
+import { isImeEvent } from '../commandPalette'
 import { said } from '../i18n/said'
 import { GATE_TEXTS } from '../../../../packages/core/src/texts'
 import { AgentAsks } from './AgentAsks'
@@ -25,7 +26,7 @@ function TagEditor({label,initial,name}:{label:string; initial:string[]; name:st
     <div className="flex gap-2">
       <input name={name} className="field" aria-label={label} value={draft} placeholder={label}
         onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{
-          if (!e.nativeEvent.isComposing && (e.key==='Enter'||e.key===',')) { e.preventDefault(); add() }
+          if (!isImeEvent(e) && (e.key==='Enter'||e.key===',')) { e.preventDefault(); add() }
         }}/>
       <button type="button" className="btn" aria-label={t('Add: {label}',{label})} onClick={add} disabled={!draft.trim()}><Plus/></button>
     </div>

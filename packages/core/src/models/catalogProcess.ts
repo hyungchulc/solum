@@ -1,0 +1,50 @@
+import {spawn} from "node:child_process";
+import {access,constants,mkdtemp,realpath,rm,stat} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {delimiter,join} from "node:path";
+
+/** Existing PATH lookup, shared by model execution and fixed metadata probes. */
+export async function findExecutable(command:string):Promise<string|undefined>{
+  const extensions=process.platform==="win32"?(process.env.PATHEXT??".EXE;.CMD;.BAT").split(";"):[""];
+  for(const dir of (process.env.PATH??"").split(delimiter).filter(Boolean)){
+    for(const ext of extensions){
+      const path=join(dir,command+ext);
+      try{await access(path,constants.X_OK);if((await stat(path)).isFile())return path;}catch{}
+    }
+  }
+}
+
+export interface CatalogIdentity{executable:string;key:string}
+export async function catalogIdentity(path:string):Promise<CatalogIdentity|undefined>{
+  try{
+    const executable=await realpath(path),info=await stat(executable,{bigint:true}),lexical=await stat(path,{bigint:true});
+    const fingerprint=(value:typeof info)=>[value.dev,value.ino,value.size,value.mode,value.mtimeNs,value.ctimeNs].map(String).join(":");
+    if(!info.isFile()||fingerprint(info)!==fingerprint(lexical)||await realpath(path)!==executable)return;
+    return {executable,key:JSON.stringify([path,executable,fingerprint(info)])};
+  }catch{return;}
+}
+
+/** These are fixed CLI metadata commands, never a prompt or a sign-in. Keep
+ * output bounded, temporary working directory, no shell, no raw output logs.
+ * The AGY list is an account catalog read; callers gate it after setup. */
+export async function metadataCommand(executable:string,command:"claude-help"|"agy-help"|"agy-models"|"grok-models"):Promise<{stdout:string;stderr:string}|undefined>{
+  let cwd:string;try{cwd=await mkdtemp(join(tmpdir(), "solum-model-catalog-"));}catch{return;}
+  const args=command==="agy-models"||command==="grok-models"?["models"]:["--help"];
+  try{
+    return await new Promise(resolve=>{
+      const group=process.platform!=="win32";
+      const child=spawn(executable,args,{cwd,stdio:["ignore","pipe","pipe"],windowsHide:true,detached:group,
+        env:{...process.env,...(command==="claude-help"&&{DISABLE_AUTOUPDATER:"1",CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:"1"}),...(command==="grok-models"&&{GROK_MEMORY:"0",GROK_DISABLE_AUTOUPDATER:"1",GROK_SUBAGENTS:"0",GROK_GOAL:"0",GROK_WEB_FETCH:"0",GROK_WRITE_FILE:"0",GROK_SANDBOX:"read-only"})}});
+      let done=false,bytes=0,stdout:Buffer[]=[],stderr:Buffer[]=[];
+      const stop=()=>{if(child.pid===undefined)return;try{if(group)process.kill(-child.pid,"SIGKILL");else child.kill("SIGKILL");}catch{}};
+      const finish=(good:boolean,terminate=false)=>{if(done)return;done=true;clearTimeout(timer);if(terminate)stop();
+        if(!good){resolve(undefined);return;}
+        try{const decode=new TextDecoder("utf-8",{fatal:true});resolve({stdout:decode.decode(Buffer.concat(stdout)),stderr:decode.decode(Buffer.concat(stderr))});}catch{resolve(undefined);}
+      };
+      const timer=setTimeout(()=>finish(false,true),command==="agy-models"||command==="grok-models"?12_000:4_000);
+      const append=(into:Buffer[])=>(chunk:Buffer)=>{if(done)return;bytes+=chunk.length;if(bytes>128*1024){finish(false,true);return;}into.push(chunk);};
+      child.stdout.on("data",append(stdout));child.stderr.on("data",append(stderr));
+      child.once("error",()=>finish(false,true));child.once("close",code=>finish(code===0));
+    });
+  }catch{return;}finally{await rm(cwd,{recursive:true,force:true}).catch(()=>{});}
+}

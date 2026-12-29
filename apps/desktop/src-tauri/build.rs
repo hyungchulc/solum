@@ -1,3 +1,28 @@
 fn main() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        println!("cargo:rerun-if-changed=src/apple_connections.m");
+        println!("cargo:rerun-if-changed=src/speech_permission.m");
+        println!("cargo:rerun-if-changed=src/native_capture_consent.m");
+        println!("cargo:rerun-if-changed=src/desktop_actions.m");
+        println!("cargo:rerun-if-changed=src/desktop_download.c");
+        cc::Build::new().file("src/desktop_download.c").compile("solum_desktop_download");
+        cc::Build::new()
+            .file("src/apple_connections.m")
+            .file("src/speech_permission.m")
+            .file("src/native_capture_consent.m")
+            .file("src/desktop_actions.m")
+            .flag("-fobjc-arc")
+            .flag("-fblocks")
+            .compile("solum_apple_connections");
+        let capture_verifier = "../../../native/macos-capture-attestation";
+        for file in ["host-preload.c", "code-profile-security.h", "code-profile-policy.h"] {
+            println!("cargo:rerun-if-changed={capture_verifier}/{file}");
+        }
+        cc::Build::new().file(format!("{capture_verifier}/host-preload.c"))
+            .compile("solum_capture_preload");
+        for framework in ["Foundation", "AppKit", "Contacts", "EventKit", "CoreLocation", "Photos", "CoreServices", "Speech", "CoreGraphics", "ApplicationServices"] {
+            println!("cargo:rustc-link-lib=framework={framework}");
+        }
+    }
     tauri_build::build()
 }

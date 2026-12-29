@@ -7,7 +7,7 @@ import type { MessageKey } from './i18n'
 
 const basics = {
   models: { title: 'Connect a model', text: [
-    'Solum Local answers without any setup. It quotes your notes, and nothing leaves this computer.',
+    'Solum Local has offline tools but no language model. Connect a model to chat.',
     'For Claude, Codex, Grok or Gemini, install its command and sign in to it in a terminal. Then open Settings, Models, and press “Check sign-in”. Solum uses that sign-in and never reads its password or key. Models in Ollama show up by themselves while Ollama runs.',
     'OpenCode has free models that need no account. Settings says whether what you send may be used to improve it; Auto asks it only after you press “Let Auto ask it”. Do not send private things to one that may learn from it.',
     'Pick a model and how long it thinks below the message for one chat, or what holds for all of them in Settings, Models.',
@@ -22,10 +22,9 @@ const basics = {
 } as const satisfies Record<string, { title: MessageKey; text: readonly MessageKey[] }>
 
 const views = {
-  Home: 'Write a message and press Enter. The model that is picked below it answers, with the notes and records that fit. Chats are saved, and you can rename, pin and search them. Ask for a dashboard, and it appears in the inspector. The inspector also shows live activity: which model or agent is working, on what task, and whether it is running, waiting, done or failed. Projects in progress are listed together when more than one is under way.',
-  Search: 'Search finds records by their words, on this computer. “Ask” lets a model write an answer from the records that are found, and names them as its sources. Mark a record with the star to find it under Bookmarks.',
+  Home: 'Write a message and send it. Home and Timeline share one conversation and draft in this workspace. Choosing another model changes the next answer without starting a new conversation. The assistant can use available read tools and shows their sources. Ask for a dashboard, and it appears in the inspector. The inspector also shows live activity: which model or agent is working, on what task, and whether it is running, waiting, done or failed. Projects in progress are listed together when more than one is under way.',
   'One DB': 'Tasks, events, notes, projects and captures are records in one place. Look at them as a table, a board, a gallery, a calendar or a dashboard, and save a view with its filters. Deleted records go to the trash, and a record can go back to an earlier version. “Import or export” brings in notes of Obsidian, a workspace of Notion or Markdown, and later only what has changed there.',
-  Memory: 'Memory is a set of Markdown pages that models get when they fit a question. Read and edit the pages here, follow their links, and approve or reject the pages that are proposed. Further down, you can connect another folder, add a plugin or change the memory in use.',
+  Memory: 'Memory shows the currently selected system. Browse its actual layers or folders, open and edit pages, follow their links, and review pending proposals. In Settings, Memory, connect folders, add plugins or switch the active system.',
   Meetings: 'Record a meeting from the microphone. The sound stays on this computer. Solum does not write the transcript itself yet, so paste one or choose a file. Then you can rename speakers, play the sound from a line and ask for a summary.',
   Scheduler: 'Jobs run by themselves at their time, while the background program of Solum runs. Switch a job off, change its schedule or run it now, and see how the last runs went. When a job fails, the bell at the top says so. The nightly job shows its steps and what each of them does, and you can put them in another order. There you can also let Claude or Codex keep your Memory Forest.',
   Rules: 'Rules are standing instructions that a model gets with every message. Write them for every model, for one model or for a kind of message. Every save is kept, so you can go back. “What a model gets” shows the exact text.',

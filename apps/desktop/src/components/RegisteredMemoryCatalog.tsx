@@ -33,6 +33,6 @@ export function RegisteredMemoryCatalog({memoryStatuses,activeMemorySystem}:Cata
       })}
       {!memoryStatuses.length && <p className="muted">{t('No registered memory systems were reported.')}</p>}
     </div>
-    <p className="muted">{t('To add your own memory system, open Memory, then Memory folders, plugins and migration, and choose Add another memory. Only run plugins you trust.')}</p>
+    <p className="muted">{t('To add your own memory system, open Settings, Memory, then Memory folders, plugins and migration, and choose Add another memory. Only run plugins you trust.')}</p>
   </section>
 }

@@ -61,9 +61,9 @@ export function OrderList({ label, order, models, save, pick }: { label: string;
   const [dragged, setDragged] = useState<string>()
   // By its name, because the order can change in another window meanwhile.
   const move = (id: string, to: number) => { const next = order.filter(other => other !== id); if (order.includes(id)) save([...next.slice(0, to), id, ...next.slice(to)]) }
-  const others = models.filter(({ id }) => !isChoosing(id) && !order.includes(id))
+  const others = models.filter(({ id }) => id!=="solum-local" && !isChoosing(id) && !order.includes(id))
   // A model whose provider may learn from what is sent to it says so wherever Auto can be set to ask it.
-  const shown = (id: string) => { const model = models.find(other => other.id === id); return modelName(models, id) + (model?.learns ? ' · ' + t('May learn from what you send') : '') }
+  const shown = (id: string) => { const model = models.find(other => other.id === id); return (id==="solum-local"?t("No model"):modelName(models, id)) + (model?.learns ? ' · ' + t('May learn from what you send') : '') + (id==="grok"&&!models.some(model=>model.id===id&&model.available) ? ' · '+t("Unavailable") : '') }
   const list = useRef<HTMLOListElement>(null), focusOn = useFocusOn()
   // A button that was pressed can be gone or have nothing left to do. The focus goes to the one next to it then.
   const pressed = (id: string, index: number, button: number) => focusOn(() => {
@@ -84,7 +84,7 @@ export function OrderList({ label, order, models, save, pick }: { label: string;
 }
 
 /** The main model and the others: who answers, how strong and how long it thinks, each by itself. */
-export function Roles({ models, settings, save, options, pick }: Props & { options: { value: string; label: string }[] }) {
+export function Roles({ models, settings, save, options, pick }: Props & { options: { value: string; label: string; disabled?: boolean }[] }) {
   const { t } = useI18n()
   const [open, setOpen] = useState<readonly string[]>([])
   const select = (id: string, label: string, value: string, choices: ReactNode, change: (value: string) => void) =>
@@ -97,7 +97,7 @@ export function Roles({ models, settings, save, options, pick }: Props & { optio
       const summary = [effort && (effort === 'auto' ? t('Automatic') : t(EFFORT_NAMES[effort])), (min !== 'light' || max !== 'top') && (min === max ? t(TIER_NAMES[min]) : t('{from} to {to}', { from: t(TIER_NAMES[min]), to: t(TIER_NAMES[max]) })), order.length > 0 && t('own order')].filter(Boolean).join(', ')
       return <div className="settings-role" key={role}>
         <Row id={`override-${role}`} label={t(name)} hint={role === 'chat' ? t('The main model, for conversation.') : undefined}><select id={`override-${role}`} value={picked} onChange={event => { const id = event.target.value, apply = () => void save({ taskOverrides: { [role]: id } }); if (pick) pick(id, apply); else apply() }}>
-          <option value="">{t('Use default')}</option>{options.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select></Row>
+          <option value="">{t('Use default')}</option>{options.map(option => <option key={option.value} value={option.value} disabled={option.disabled||option.value==="grok"&&!models.some(model=>model.id==="grok"&&model.available)}>{option.label}</option>)}</select></Row>
         <Disclosure title={t('More for {role}', { role: label }) + (summary && `: ${summary}`)} onOpen={shown => setOpen(all => shown ? [...all, role] : all.filter(other => other !== role))}>{open.includes(role) && <>
           {/* Models in Ollama have neither levels nor strengths. */}
           {role !== 'local_private' && <>{select(`role-${role}-effort`, t('Thinking for {role}', { role: label }), effort, <>

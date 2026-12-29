@@ -6,3 +6,7 @@ export * from "./soundStorage.js";
 export * from "./summary.js";
 export * from "./transcript.js";
 
+export * from "./meetingCompletion.js";
+export * from "./nativeManualRecorder.js";
+export * from "./nativeMeetingConsent.js";
+export * from "./nativeSpeechCompletion.js";

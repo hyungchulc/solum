@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from 'react'
-import { CalendarDays, ChevronLeft, ChevronRight, FileText, Folder, Link2, Pencil, Plus } from 'lucide-react'
+import { CalendarDays, ChevronLeft, ChevronRight, Folder, Link2, Pencil, Plus } from 'lucide-react'
 import { type MemoryAdapterStatus, type MemoryPage, type MemoryPageList } from '../api'
 import { useApi } from '../workspace'
 import { useI18n, type MessageKey } from '../i18n'
 import { pressed } from '../shortcuts'
 import { CopyButton, Markdown } from './Markdown'
 import { layers } from './memoryLayers'
+import {ForestLayerMap,FolderBranches,memoryFolderTree,PageLinkMap,type ForestLayer} from './MemoryStructure'
 import { dayKey, errorMessage, shortDate } from './ui'
 
 const PART = 50
@@ -70,6 +71,8 @@ export function MemoryPages({workspace,memory,requested,refresh}:{workspace:stri
   const [error,setError] = useState('')
   const [history,setHistory] = useState<string[]>([])
   const [filter,setFilter] = useState('')
+  const [selectedLayer,setSelectedLayer]=useState<ForestLayer>()
+  const forest=memory.kind==='memory-forest'
   const [counts,setCounts] = useState<Partial<Record<string,number>>>({})
   /** Where the user wants to go while the draft is not saved. */
   const [leaving,setLeaving] = useState<()=>void>()
@@ -195,8 +198,9 @@ export function MemoryPages({workspace,memory,requested,refresh}:{workspace:stri
   const groups = useMemo(()=>{
     const term = filter.trim().normalize('NFC').toLowerCase()
     const pages = (list?.pages??[]).filter(({title,path})=>!term||(title+' '+path).normalize('NFC').toLowerCase().includes(term))
-    return layerOrder.map(layer=>({layer,pages:pages.filter(item=>item.layer===layer)})).filter(({pages})=>pages.length)
-  },[list,filter])
+    if(!forest)return pages.length?[{layer:'wiki' as const,pages}]:[]
+    return layerOrder.filter(layer=>!selectedLayer||layer===selectedLayer).map(layer=>({layer,pages:pages.filter(item=>item.layer===layer)})).filter(({pages})=>pages.length)
+  },[list,filter,forest,selectedLayer])
   const readOnly = !!list?.readOnly
   const day = shown&&/(?:^|\/)(\d{4}-\d\d-\d\d)\.md$/.exec(shown.path)?.[1]
   const parts = shown?.path.replace(/\.md$/,'').split('/')??[]
@@ -211,22 +215,22 @@ export function MemoryPages({workspace,memory,requested,refresh}:{workspace:stri
       <pre className="whitespace-pre-wrap max-h-64 overflow-auto text-xs" tabIndex={0}>{other.text}</pre>
       <div className="flex gap-2"><CopyButton text={other.text} label={t('Copy')}/>{!other.saving&&<button className="btn" onClick={()=>memoryDrafts.delete(other)}>{t('Discard')}</button>}</div>
     </div>)}
+    {forest&&list?.listed&&!listError&&<ForestLayerMap pages={list.pages} selected={selectedLayer} choose={setSelectedLayer}/>}
     <div className="memory-reader-grid" aria-busy={saving}>
-      <div className="memory-browser" role="group" aria-label={t('Pages by layer')}>
+      <div className="memory-browser" role="group" aria-label={t(forest?'Pages by layer':'Pages by folder')}>
         <input className="field" type="search" aria-label={t('Filter pages')} placeholder={t('Filter pages')} value={filter} onChange={event=>setFilter(event.target.value)}/>
         {list&&!list.listed && <p className="muted">{t('This memory does not list its pages. Open a page from search.')}</p>}
         {!!list?.unreadable?.length && <p role="status" className="muted break-all">{t('These cannot be read at the moment, so they are missing here and in the search: {paths}',{paths:list.unreadable.slice(0,5).join(', ')+(list.unreadable.length>5?', …':'')})}</p>}
-        {list?.listed&&!groups.length && <p className="muted">{t('No pages yet.')}</p>}
+        {list?.listed&&!groups.length && <p className="muted">{t(selectedLayer||filter.trim()?'No pages match this view.':'No pages yet.')}</p>}
         {groups.map(({layer,pages})=>{
           const count = counts[layer]??PART
           return <div key={layer}>
-            <h3 className="memory-layer-name"><Folder/>{t(layers[layer])}<span className="chip">{pages.length}</span></h3>
-            <ul>{pages.slice(0,count).map(({path,title})=><li key={path}>
-              <button type="button" className="memory-page-item" aria-current={current(path)} title={path} onClick={()=>open(path)}><FileText/><span>{title}</span></button></li>)}</ul>
+            <h3 className="memory-layer-name"><Folder/>{t(forest?layers[layer]:'Folders')}<span className="chip">{pages.length}</span></h3>
+            <FolderBranches tree={memoryFolderTree(pages,new Set(pages.slice(0,count).map(page=>page.path)),forest)} open={open} current={current}/>
             {pages.length>count && <button className="btn" onClick={()=>setCounts({...counts,[layer]:count+PART*4})}>{t('Show more')}</button>}
           </div>
         })}
-        {!!list?.dailyNotes.length && <div className="border-t pt-3">
+        {(!selectedLayer||selectedLayer==='daily')&&!!list?.dailyNotes.length && <div className="border-t pt-3">
           <h3 className="memory-layer-name"><CalendarDays/>{t('Recent daily notes')}</h3>
           <ul>{list.dailyNotes.slice(0,7).map(({date,path})=><li key={path}><button type="button" className="memory-page-item" aria-current={current(path)} onClick={()=>open(path)}>
             <span className="tabular-nums me-auto">{date}</span><span className="muted">{shortDate(date,locale)}</span></button></li>)}</ul>
@@ -270,6 +274,7 @@ export function MemoryPages({workspace,memory,requested,refresh}:{workspace:stri
             : shown.missing ? <><p>{t('{path} does not exist yet.',{path:shown.path})}</p>
                 {!readOnly && <button className="btn primary" disabled={saving} onClick={()=>create(shown.path)}><Plus/>{t('Create this page')}</button>}</>
             : !shown.error && <p className="muted" role="status">{t('Loading…')}</p>}
+          {page&&!draft&&<PageLinkMap page={page} open={open}/>}
         </>}
       </div>
 

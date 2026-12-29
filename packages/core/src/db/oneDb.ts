@@ -15,6 +15,7 @@ import type {
 } from "../types.js";
 import { DEFAULT_EXCLUSION_RULES } from "../security/ingestFilter.js";
 import { LINKS_SCHEMA } from "./recordLinks.js";
+import { MEETING_COMPLETION_SCHEMA } from "../meetings/meetingCompletion.js";
 import { RECORDINGS_SCHEMA } from "../meetings/recordings.js";
 import { NEWEST_CAPTURES, TIMELINE_SCHEMA } from "../timeline/captureWindow.js";
 import { noteBookmark, noteEdit, TRASH_SCHEMA } from "./recordTrash.js";
@@ -142,9 +143,16 @@ const UPLOADS_DIR = "uploads";
 export type DatabaseRights = "private" | "shared" | "unknown";
 
 /** Notes and screen text are in the database. SQLite gives new side files the same mode. */
-function restrict(dbPath: string): DatabaseRights {
-  closeSync(openSync(dbPath, "a", 0o600));
-  if (process.platform === "win32") return "unknown";
+function restrict(dbPath: string): { rights:DatabaseRights; created:boolean } {
+  // Exclusive creation is a reliable, process-local first-open receipt. An
+  // empty but existing database is never mistaken for a new workspace.
+  let created=false;
+  try { closeSync(openSync(dbPath,"wx",0o600)); created=true; }
+  catch(error) {
+    if((error as NodeJS.ErrnoException).code!=="EEXIST")throw error;
+    closeSync(openSync(dbPath,"a",0o600));
+  }
+  if (process.platform === "win32") return {rights:"unknown",created};
   const modes = [dbPath, dbPath + "-wal", dbPath + "-shm"].filter((path) => existsSync(path)).map((path) => {
     try {
       chmodSync(path, 0o600);
@@ -153,7 +161,7 @@ function restrict(dbPath: string): DatabaseRights {
     }
     return statSync(path, { throwIfNoEntry: false })?.mode ?? 0;
   });
-  return modes.some((mode) => mode & 0o077) ? "shared" : "private";
+  return {rights:modes.some((mode) => mode & 0o077) ? "shared" : "private",created};
 }
 
 const SCHEMA = `
@@ -318,6 +326,7 @@ const restrictiveLegacyValue: Record<string, unknown> = {
   "connections.tailscaleBridgeEnabled": false, "scheduler.enabled": false,
   "memory.autoIndexCaptures": false, "general.launchAtLogin": false,
   "privacy.homeLocalOnly": true, "privacy.homeWebSearch": false,
+  "privacy.meetingAutoSummary": "off",
   "privacy.keepSentText": false, "privacy.skipSecureFields": true,
   "privacy.scrubCaptures": true, "privacy.flagSuspiciousDirectives": true,
   "privacy.gateStrictness": "strict", "models.routingMode": "manual",
@@ -641,6 +650,8 @@ export class OneDb {
   /** Raw handle for modules that own their tables, such as the scheduler. */
   readonly sqlite: DatabaseSync;
   readonly rights: DatabaseRights = "private";
+  /** True only for the opener that exclusively created this database. */
+  readonly createdDatabase:boolean;
   private readonly persistent: boolean;
   private transactionDepth = 0;
   private readonly later: ScrubLater | undefined;
@@ -660,8 +671,9 @@ export class OneDb {
     mkdirSync(this.workspaceDir, { recursive: true, mode: 0o700 });
     if (this.persistent) {
       mkdirSync(dirname(this.dbPath), { recursive: true, mode: 0o700 });
-      this.rights = restrict(this.dbPath);
-    }
+      const file=restrict(this.dbPath);
+      this.rights=file.rights;this.createdDatabase=file.created;
+    }else this.createdDatabase=true;
     if (this.persistent && options.scrubLater) this.later = new ScrubLater(() => this.finishScrub(), () => (this.writes.open ? 0 : Date.now() - this.writes.endedAt), options.scrubLater);
     this.sqlite = new DatabaseSync(this.dbPath);
     this.sqlite.function("nfc", { deterministic: true }, (text) => (typeof text === "string" ? text.normalize("NFC") : text));
@@ -671,7 +683,9 @@ export class OneDb {
       "PRAGMA busy_timeout = 5000; PRAGMA secure_delete = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
     );
     migrateLegacySettingsTable(this.sqlite);
-    this.sqlite.exec(SCHEMA + TRASH_SCHEMA + LINKS_SCHEMA + TIMELINE_SCHEMA + RECORDINGS_SCHEMA + SCRUB_STATE_SCHEMA);
+    this.sqlite.exec(SCHEMA + TRASH_SCHEMA + LINKS_SCHEMA + TIMELINE_SCHEMA + RECORDINGS_SCHEMA + MEETING_COMPLETION_SCHEMA + SCRUB_STATE_SCHEMA);
+    addColumn(this, "meeting_completion", "failure_reason", "TEXT");
+    addColumn(this, "meeting_completion", "speech_language", "TEXT");
     addColumn(this, "dashboards", "drawn_by_solum", "INTEGER");
     // What the import wrote, to tell later what the user has changed. And for a deleted record, where it came from.
     addColumn(this, "imported_notes", "written", "TEXT");
@@ -1170,8 +1184,6 @@ export class OneDb {
 
   /** Returns true when sample data was inserted. */
   seedDemoDataIfEmpty(now: Date = new Date()): boolean {
-    if (this.sqlite.prepare("SELECT 1 FROM records LIMIT 1").get()) return false;
-
     const at = (dayOffset: number, hour: number, minute = 0) =>
       new Date(now.getFullYear(), now.getMonth(), now.getDate() + dayOffset, hour, minute).toISOString();
     const monday = -((now.getDay() + 6) % 7);
@@ -1283,7 +1295,10 @@ export class OneDb {
       },
     ];
 
-    this.transaction(() => {
+    return this.transaction(() => {
+      // Another process could create a record between first open and seeding.
+      // Check under the same write lock that inserts the samples.
+      if (this.sqlite.prepare("SELECT 1 FROM records LIMIT 1").get()) return false;
       for (const sample of samples) {
         // Sample text was not written by the user, so it is not tagged as trusted.
         this.createRecord({ ...sample, provenance: "tool_output", properties: { demo: true } });
@@ -1308,8 +1323,8 @@ export class OneDb {
           ],
         });
       }
+      return true;
     });
-    return true;
   }
 
   // Internals

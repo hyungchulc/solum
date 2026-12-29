@@ -8,6 +8,7 @@ import { isTakenShortcut, isValidShortcut, normalizeShortcut, shortcutsClash } f
 import { OPENCODE_LEARNS, OPENCODE_TERMS_VERSION } from "../models/openCodeTerms.js";
 import { told } from "../texts.js";
 import { normalizeAccent } from "./accent.js";
+import { ASSISTANT_ICONS, normalizeAssistantName } from "./assistantIdentity.js";
 
 // The desktop app imports this file too, so nothing here may need Node at run time.
 
@@ -28,9 +29,10 @@ const perRole = <T>(make: () => T) => Object.fromEntries(MODEL_ROLES.map((role) 
 
 export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
   general: {
+    assistantName: "", assistantIcon: "solum",
     launchAtLogin: false, defaultLandingView: "Home", globalShortcut: "CommandOrControl+Shift+Space",
     quickCaptureShortcut: "CommandOrControl+Shift+C", meetingShortcut: "CommandOrControl+Shift+M", captionsShortcut: "CommandOrControl+Shift+L",
-    answerShortcut: "CommandOrControl+Shift+A", answerPauseMs: 2500, language: "system", noticePopups: true, showTips: true,
+    answerShortcut: "CommandOrControl+Shift+A", answerPauseMs: 2500, language: "system", noticePopups: true,
     onboardingCompleted: false,
   },
   appearance: {
@@ -44,7 +46,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
     providerPriority: ["codex", "claude", "ollama"],
     taskOverrides: perRole(() => ""), roles: perRole((): RoleSettings => ({ effort: "", min: "light", max: "top", order: [] })),
     // Off, Auto does what it did before there was such a choice. Whoever picks Auto in the app gets it switched on in the same step.
-    autoDifficulty: false, tierModels: {}, reserves: {}, quotaTurns: false,
+    autoDifficulty: false, autoTaskProposals: true, tierModels: {}, reserves: {}, quotaTurns: false,
     monthlyBudgetUsd: 0, autoFallbackOnRateLimit: true, tokenLimits: {}, dailyTokenLimits: {}, tokenCapDay: 0, tokenCapMonth: 0,
     limitWarnings: true, limitWarningPct: 80,
     // "Tell me about new models" in Settings → Models (#527). On, a check only compares free provider metadata and asks before any switch.
@@ -65,6 +67,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
   scheduler: { enabled: true, timeZone: "", evalAlertPct: 0 },
   privacy: {
     homeLocalOnly: false, homeWebSearch: true,
+    meetingAutoSummary: "solum-local",
     gateStrictness: "standard", flagSuspiciousDirectives: true,
     excludeApps: DEFAULT_EXCLUSION_RULES.excludeApps,
     excludeNotificationApps: DEFAULT_EXCLUSION_RULES.excludeNotifications.apps,
@@ -99,6 +102,7 @@ function endAgentAsks({ sqlite }: OneDb, paths: readonly string[]) {
 export const isAgentWritable = (path: string) => path.startsWith("appearance.");
 
 const CHOICES: Record<string, readonly string[]> = {
+  "general.assistantIcon": ASSISTANT_ICONS,
   "general.defaultLandingView": ["Home", "One DB", "Memory", "Scheduler", "Connections", "Security"],
   "general.language": ["system", ...LANGUAGES],
   "appearance.theme": ["light", "dark", "system"],
@@ -117,6 +121,7 @@ const CHOICES: Record<string, readonly string[]> = {
   "models.roles.*.min": TIERS,
   "models.roles.*.max": TIERS,
   "models.whenOffline": ["tell", "wait", "local"],
+  "privacy.meetingAutoSummary": ["off","solum-local"],
   "privacy.gateStrictness": ["strict", "standard"],
 };
 
@@ -222,6 +227,11 @@ function parse(path: string, value: unknown, fallback: unknown): unknown {
   }
   if (typeof value !== typeof fallback) throw new TypeError(`${path} must be a ${typeof fallback}.`);
   if (typeof value === "string") {
+    if (path === "general.assistantName") {
+      const name = normalizeAssistantName(value);
+      if (name === undefined) throw new TypeError("general.assistantName must be at most 40 characters without control characters.");
+      return name;
+    }
     if (path === "appearance.accent") {
       const accent = normalizeAccent(value);
       if (!accent) throw new TypeError("appearance.accent must be a preset or #RRGGBB.");
@@ -364,13 +374,15 @@ export function putSettings(db: OneDb, raw: unknown): SolumSettings {
   return getSettings(db);
 }
 
-/** Puts one section, or everything, back to the defaults. */
+/** Puts one section, or everything, back to the defaults. That Setup is done is no choice on the General tab, so only everything takes it along. */
 export function resetSettings(db: OneDb, section?: SettingsSection): SolumSettings {
   const sections = section ? [section] : SETTINGS_SECTIONS;
   const remove = db.sqlite.prepare("DELETE FROM settings WHERE key = ?");
   db.transaction(() => {
     const paths = sections.flatMap((name) => settingPaths({ [name]: DEFAULT_SOLUM_SETTINGS[name] }));
-    for (const path of paths) remove.run(path);
+    for (const path of paths) {
+      if (!section || path !== "general.onboardingCompleted") remove.run(path);
+    }
     endAgentAsks(db, paths);
   });
   return getSettings(db);

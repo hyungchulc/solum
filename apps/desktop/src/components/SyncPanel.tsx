@@ -80,6 +80,7 @@ export function SyncPanel({ changed }: { changed: () => Promise<void> }) {
   const count = (value: number) => formatNumber(locale, value)
   if (!sync) return <p className="p-3" role={failure ? 'alert' : 'status'}>{failure || t('Loading…')}</p>
 
+  if (sync.unavailable) return <p className="muted p-3" role="status">{t('Device sync is not available in this build. Records and conversations remain on this device.')}</p>
   const isNew = found?.there === 'new', differs = isNew && normalPassphrase(first) !== normalPassphrase(again), ready = isNew ? isLongEnough(first) && !differs : !!first
   const start = () => {
     if (!found || !ready || busy) return

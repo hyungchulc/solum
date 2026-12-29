@@ -73,7 +73,7 @@ for (const theme of ['light','dark']) for(const accent of ['blue','purple','cust
   focus('file');hidden('file');visible('file-label',color,width,'2px');
   focus('compose');hidden('compose');visible('composer',color,width,'-1px');
   focus('composer-button');visible('composer-button',color,width,'2px');hidden('composer');
-  focus('command');hidden('command');visible('palette',color,width,'-1px');
+  focus('command');visible('command',color,width,'-1px');hidden('palette');
   focus('quick');visible('quick',color,width,'-1px');
   focus('timeline');visible('timeline',color,width,'-2px');
   const selectedBackground=style('home-nav').backgroundColor, selectedColor=style('home-nav').color;

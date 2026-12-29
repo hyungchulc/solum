@@ -628,3 +628,30 @@ describe("any order of things", () => {
     for (const one of all) expect(one.db.sqlite.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
   }, 60_000);
 });
+
+it("disabled product never sends private canonical turns, applies remote deletion, or reactivates restored consent", async () => {
+  const [a,b] = await two();
+  const canonical=a.say(undefined,"shared synthetic seed");
+  await settle(a,b);
+  await a.sync.close();
+  // Simulate restoring a workspace whose previously valid sync setting said on.
+  a.db.setSetting(GENERATION_KEY,"restored-test-generation");
+  a.sync=new FolderSync(a.db,{filesystem:LOCAL,disabled:true});
+  expect(a.status).toMatchObject({unavailable:true,on:false,running:false,conflicts:[]});
+  expect(a.db.getSetting<{on:boolean}>("sync.folder")?.on).toBe(false);
+  a.chats.add(canonical,{message:"PRIVATE SYNTHETIC TURN",reply:"PRIVATE SYNTHETIC REPLY",modelUsed:"solum-local",onDevice:true,context:[],files:[]});
+  expect(a.db.sqlite.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='trigger' AND name LIKE 'sync_%'").get()?.n).toBe(0);
+  b.chats.remove(canonical);
+  await b.sync.run();
+  const before=bytesOf(a.folder), turns=a.chats.turns(canonical);
+  await a.sync.run();
+  expect(bytesOf(a.folder)).toEqual(before);
+  expect(a.chats.turns(canonical)).toEqual(turns);
+  expect(a.chats.turns(canonical).at(-1)?.message).toBe("PRIVATE SYNTHETIC TURN");
+  expect(b.chats.get(canonical)).toBeNull();
+  await expect(a.sync.start({dir:a.folder,passphrase:PASSPHRASE,name:"laptop",expects:"join"})).rejects.toThrow("not available");
+  await expect(a.sync.stop({remove:true})).rejects.toThrow("not available");
+  await expect(a.sync.forget(b.id)).rejects.toThrow("not available");
+  expect(()=>a.sync.resolve(1,"theirs","fake")).toThrow("not available");
+  expect(bytesOf(a.folder)).toEqual(before);
+});

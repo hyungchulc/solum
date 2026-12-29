@@ -5,3 +5,8 @@ export { stepCatalog, type PipelineStep, type PromptSettings, type StepInfo, typ
 export type { PipelineView, RunDetail, StepRun, StepState } from "./pipeline.js";
 export * from "./cron.js";
 
+export * from "./taskDispatch.js";
+export * from "./taskModelAdapter.js";
+export * from "./taskWorkerRoute.js";
+export * from "./taskPlanner.js";
+export * from "./taskLifecycleSchema.js";

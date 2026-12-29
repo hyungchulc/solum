@@ -221,6 +221,27 @@ pnpm release:mac:local --tauri-cli-version X.Y.Z \
   --output /absolute/path/to/new-Solum.dmg
 ```
 
+For explicitly authorized **local capture package identity QA only**, a separate
+build may select one validated ten-character Team ID and the exact 40-hex
+certificate SHA-1 fingerprint from the owner's chosen Apple Development
+signing identity (not its display name):
+
+```sh
+SOLUM_CAPTURE_LOCAL_DEVELOPMENT_TEAM_ID=YOURTEAM01 \
+pnpm release:mac:local --capture-identity YOUR_40_HEX_CERT_FINGERPRINT \
+  --tauri-cli-version X.Y.Z --node-archive /absolute/path/to/official-node-archive.tar.gz \
+  --output /absolute/path/to/new-local-signed-Solum.dmg
+```
+
+The separate Developer ID profile uses `SOLUM_CAPTURE_SIGNING_TEAM_ID` instead;
+the two are mutually exclusive and never fall back. This command uses the
+explicit personal signing key **only when authorized and actually run**. No
+`--skip-build`, ad-hoc, implicit identity selection, timestamp/notarization,
+distribution, permission request or capture activation. The actual signed app
+is in the DMG; `appPathIsUnsignedBuild: true` labels the intermediate. Production
+addon loading remains disabled until native before-load verification and actual
+signed canaries are established. Do not use this package as a public release.
+
 `SOLUM_TAURI_CLI_VERSION` and `SOLUM_NODE_ARCHIVE` are equivalent inputs.
 The initial build runs only the core, daemon and desktop projects, not
 the website. A fresh desktop-only dependency install can select those

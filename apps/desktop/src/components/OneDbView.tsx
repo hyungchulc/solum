@@ -124,7 +124,14 @@ export function OneDbView({data,refresh,savedId,setSavedId,intent,onIntentDone}:
   const board=boards[view.group]
   const values:string[]=view.group==='status'&&view.status==='archived'?['archived']:board.values
   const movable=view.group!=='type'
-  const moveTo=(record:OneDbRecord,value:string)=>void run(record.id,()=>api.update(record.id,{[view.group]:value}))
+  const moveTo=(record:OneDbRecord,value:string)=>{
+    const group=view.group
+    if(group==='type'||!values.includes(value)||record[group]===value)return
+    // The renderer's snapshot can be behind a write from another window or
+    // agent. Both keyboard arrows and pointer drops compare the observed field
+    // atomically at the database, instead of overwriting an unseen move.
+    void run(record.id,()=>api.update(record.id,{[group]:value},{[group]:record[group]}))
+  }
   dropNow.current={records:data.records,group:view.group,workspace:data.workspaceKey,mode,values,moveTo}
   const nameOf=(value:string)=>t((board.names as Record<string,MessageKey>)[value])
   const columnUnder=(x:number,y:number)=>document.elementFromPoint?.(x,y)?.closest('[data-board-column]')?.getAttribute('data-board-column')??''
