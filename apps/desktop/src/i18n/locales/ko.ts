@@ -1999,4 +1999,5 @@ export const ko = {
   "Queued messages are waiting because “When offline” is no longer “Queue until online”. Switch it back or remove them.": "오프라인일 때 설정이 ‘온라인이 될 때까지 대기’가 아니어서 대기 메시지가 전송되지 않고 있습니다. 설정을 되돌리거나 메시지를 삭제하세요.",
   "You chose “Only on this computer”, and no on-device model is available to answer. Switch it off or choose an on-device model.": "‘이 컴퓨터에서만’을 선택했는데 답할 이 컴퓨터의 모델이 없습니다. 이 컴퓨터에서만 사용을 끄거나 이 컴퓨터의 모델을 선택하세요.",
   "Solum could not keep the queued message on this computer, so it was not sent. Make room and try again.": "대기 메시지를 이 컴퓨터에 저장하지 못해 보내지 않았습니다. 공간을 확보한 뒤 다시 시도하세요.",
+  "Auto’s provider list or per-task overrides changed after this message was queued, so it was not sent. Send it again to use the new Auto settings.": "이 메시지를 대기시킨 뒤 Auto의 제공자 목록이나 작업별 우선 모델이 바뀌어 보내지 않았습니다. 새 Auto 설정으로 보내려면 다시 입력해 보내세요.",
 } satisfies Record<MessageKey, string>

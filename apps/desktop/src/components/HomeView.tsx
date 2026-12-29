@@ -4,7 +4,7 @@ import { ArrowUp, CalendarDays, File, Folder, History, Image, LoaderCircle, Mess
 import { useI18n, type MessageKey } from '../i18n'
 import { said, saidFirst } from '../i18n/said'
 import { LOCAL_TEXTS, PICK_TEXTS } from '../../../../packages/core/src/texts'
-import { WorkspaceGone, type AttachmentMeta, type Conversation, type ConversationTurn, type EvaluatedDashboard, type ToolCall } from '../api'
+import { type AttachmentMeta, type Conversation, type ConversationTurn, type EvaluatedDashboard, type ToolCall } from '../api'
 import { useApi } from '../workspace'
 import { Disclosure, Mark, errorMessage, type ViewProps } from './ui'
 import { useUploads } from './uploads'
@@ -122,10 +122,14 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   /** The "When offline" choice as of now: a message queued for that choice is not sent once it is taken back. */
   const behaviorNow=useRef<string|undefined>(data.settings?.models?.offlineBehavior)
   behaviorNow.current=data.settings?.models?.offlineBehavior
+  /** Auto's provider list and task overrides as of now: a queued Auto message is not sent under a changed routing. */
+  const autoNow=useRef({ priority: data.settings?.models?.providerPriority ?? [], overrides: data.settings?.models?.taskOverrides ?? {} })
+  autoNow.current = { priority: data.settings?.models?.providerPriority ?? [], overrides: data.settings?.models?.taskOverrides ?? {} }
 
   function saveQueue(items:QueuedItem[], forWorkspace=draftKey) {
-    writeChatQueue(forWorkspace, items)
-    if(workspaceNow.current===forWorkspace){ queueNow.current=items; setQueued(items) }
+    const kept=writeChatQueue(forWorkspace, items)
+    if(kept && workspaceNow.current===forWorkspace){ queueNow.current=items; setQueued(items) }
+    return kept
   }
   function clearComposer() {
     setDraft(''); draftNow.current=''
@@ -201,10 +205,10 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
       return {outcome:'ok',conversation:result.conversation}
     } catch(e) {
       if(onScreen && (conversationNow.current?.id??undefined)===(conversationId??undefined)) showMessages(previous)
-      // A 4xx answer from solumd is a definite refusal (the message was not kept). No answer at all, or a 5xx that
-      // may have come after the message was kept, leaves it unsure.
-      const status=(e as {status?:unknown}).status
-      const outcome:'failed'|'uncertain'=typeof status==='number' && status>=400 && status<500 && !(e instanceof WorkspaceGone && e.done) ? 'failed' : 'uncertain'
+      // Nothing from solumd proves that a queued message was not kept: the model may have answered before a later
+      // error (or the answer may have been lost). So a failure of a queued send is always unsure and never retried
+      // by itself; only a message typed right now is put back for the user.
+      const outcome:'failed'|'uncertain'=restore ? 'failed' : 'uncertain'
       if(restore && !draftNow.current && !filesNow.current.length){ setDraft(text); draftNow.current=text; setFiles(sent); filesNow.current=sent }
       const reason=errorMessage(e)
       // A CLI or a service that cannot reach the network says so in words of its own. Say what it means here.
@@ -240,6 +244,25 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
           if(workspaceNow.current===workspaceKey) setError(t('Queued messages are waiting because “When offline” is no longer “Queue until online”. Switch it back or remove them.'))
           break
         }
+        // The queue after this item, as stored now (also used before sending for refusals).
+        const pendingAfter=()=>readChatQueue(workspaceKey).filter(it=>it.key!==item.key)
+        // An Auto message was queued under a provider list and task overrides that were changed since: it is not
+        // sent under routing the user did not choose for it.
+        if(item.delivery.modelId==='auto' && item.delivery.autoRouting){
+          const now=autoNow.current, frozen=item.delivery.autoRouting
+          const liveOverrides=now.overrides as Record<string,string>
+          const keys=['chat','coding','analysis','quick_lookup','local_private']
+          const same=JSON.stringify(frozen.priority)===JSON.stringify(now.priority) && keys.every(key=>(frozen.overrides[key]??'')===(liveOverrides[key]??''))
+          if(!same){
+            const rest=pendingAfter()
+            writeChatQueue(workspaceKey, rest)
+            if(workspaceNow.current===workspaceKey){
+              queueNow.current=rest; setQueued(rest)
+              tellUnsure([{...item,delivery:{...item.delivery,sending:false}}],t('Auto’s provider list or per-task overrides changed after this message was queued, so it was not sent. Send it again to use the new Auto settings.'))
+            }
+            break
+          }
+        }
         const effective=consented(item.delivery)
         // "Only on this computer" was turned on and no on-device model can answer: it stays queued and goes nowhere.
         if(!effective){
@@ -257,8 +280,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
         const target=effective.conversationId
         const onScreen=(conversationNow.current?.id??undefined)===target
         const {outcome,conversation}=await deliver(effective,{restore:false,conversationId:target,onScreen})
-        const current=readChatQueue(workspaceKey)
-        const after=current.filter(it=>it.key!==item.key)
+        const after=readChatQueue(workspaceKey).filter(it=>it.key!==item.key)
         if(outcome==='ok') {
           // Messages written in the same new chat now go into the chat this one started.
           const chatId=conversation?.id
@@ -268,13 +290,6 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
           writeChatQueue(workspaceKey, next)
           if(workspaceNow.current===workspaceKey){ queueNow.current=next; setQueued(next) }
           continue
-        }
-        if(outcome==='failed') {
-          // solumd answered with an error, so the message was not kept: it stays for the next time the connection is back.
-          const kept=current.map(it=>it.key===item.key?{...it,delivery:{...it.delivery,sending:false}}:it)
-          writeChatQueue(workspaceKey, kept)
-          if(workspaceNow.current===workspaceKey){ queueNow.current=kept; setQueued(kept) }
-          break
         }
         if(outcome==='uncertain') {
           // The request may have reached solumd before the answer was lost: take it out of the queue and say so.
@@ -320,11 +335,18 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
         return
       }
       if(behavior==='queue') {
-        // Fix everything now: the model that is shown, the chat that is open (or this new chat), and the consent that is on.
+        // Fix everything now: the model that is shown, the chat that is open (or this new chat), the consent that is on,
+        // and for Auto the provider list and overrides it may ask.
         const target=conversationNow.current?.id
-        const delivery:Delivery={...base,files,workspaceKey:draftKey,modelId:picked||defaultModel||undefined,...(target?{conversationId:target}:{newChat:newChat.current??(newChat.current=newChatToken())})}
+        const frozenModel=picked||defaultModel||undefined
+        const delivery:Delivery={...base,files,workspaceKey:draftKey,modelId:frozenModel,...(target?{conversationId:target}:{newChat:newChat.current??(newChat.current=newChatToken())}),
+          ...(frozenModel==='auto'&&{autoRouting:{priority:[...autoNow.current.priority],overrides:{...autoNow.current.overrides}}})}
         const key=Math.max(0,...queueNow.current.map(item=>item.key))+1
-        saveQueue([...queueNow.current,{key,delivery}])
+        // If this computer will not keep the queue, the message stays in the composer: nothing is lost on a remount.
+        if(!saveQueue([...queueNow.current,{key,delivery}])){
+          setError(t('Solum could not keep the queued message on this computer, so it was not sent. Make room and try again.'))
+          return
+        }
         clearComposer()
         return
       }

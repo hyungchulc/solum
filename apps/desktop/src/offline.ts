@@ -76,6 +76,8 @@ export interface QueuedDelivery {
   webModel?: string
   toolsModel?: string
   toolsGrant?: string
+  /** For an Auto (sentinel) message: the provider list and task overrides it was queued under, checked before sending. */
+  autoRouting?: { priority: string[]; overrides: Record<string, string> }
   offline?: boolean
   /** Written before the request leaves. An item still marked so when read back may already have been sent. */
   sending?: boolean
@@ -107,6 +109,14 @@ function isQueuedItem(value: unknown): value is QueuedItem {
   }
   for (const field of ['offline', 'sending'] as const) {
     if (d[field] !== undefined && typeof d[field] !== 'boolean') return false
+  }
+  if (d.autoRouting !== undefined) {
+    const routing = d.autoRouting as unknown
+    if (typeof routing !== 'object' || routing === null) return false
+    const { priority, overrides } = routing as { priority?: unknown; overrides?: unknown }
+    if (!Array.isArray(priority) || !priority.every(isText)) return false
+    if (typeof overrides !== 'object' || overrides === null || Array.isArray(overrides)) return false
+    if (!Object.values(overrides as Record<string, unknown>).every(isText)) return false
   }
   return true
 }

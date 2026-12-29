@@ -1997,5 +1997,6 @@ export const en = {
   "Queued messages are waiting because “When offline” is no longer “Queue until online”. Switch it back or remove them.": "Queued messages are waiting because “When offline” is no longer “Queue until online”. Switch it back or remove them.",
   "You chose “Only on this computer”, and no on-device model is available to answer. Switch it off or choose an on-device model.": "You chose “Only on this computer”, and no on-device model is available to answer. Switch it off or choose an on-device model.",
   "Solum could not keep the queued message on this computer, so it was not sent. Make room and try again.": "Solum could not keep the queued message on this computer, so it was not sent. Make room and try again.",
+  "Auto’s provider list or per-task overrides changed after this message was queued, so it was not sent. Send it again to use the new Auto settings.": "Auto’s provider list or per-task overrides changed after this message was queued, so it was not sent. Send it again to use the new Auto settings.",
 } as const
 export type MessageKey = keyof typeof en

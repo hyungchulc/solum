@@ -168,7 +168,7 @@ describe('a chat message that needs a connection while offline', () => {
     expect(screen.queryByRole('status')).toBeNull()
   })
 
-  it('keeps a queued message when solumd answers with an error, and tries again when the connection comes back', async () => {
+  it('does not send a queued message again after an error answer, because the model may already have kept it', async () => {
     const send = vi.spyOn(api, 'chat').mockRejectedValueOnce(Object.assign(new Error('claude: fetch failed'), { status: 400 })).mockResolvedValue({ reply: 'At last', modelUsed: 'claude', contextSnippets: [], conversation: conversation() })
     view(dataOf('queue'))
     setOnline(false)
@@ -176,15 +176,44 @@ describe('a chat message that needs a connection while offline', () => {
     await click('Send message')
     setOnline(true)
     await waitFor(() => expect(send).toHaveBeenCalledTimes(1))
-    expect(await screen.findByRole('status')).toBeTruthy()
-    expect(screen.getByRole('status').textContent).toContain('1 messages are waiting for a connection')
-    expect(screen.getByRole('alert').textContent).toBe('claude: fetch failed')
-    // It is not tried again in a loop; the next time the connection comes back it goes out.
-    expect(send).toHaveBeenCalledTimes(1)
-    setOnline(false); setOnline(true)
-    await waitFor(() => expect(send).toHaveBeenCalledTimes(2))
-    expect(await screen.findByText('At last')).toBeTruthy()
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Solum did not answer whether this queued message was sent. It was not sent again; check the chat.'))
     expect(screen.queryByRole('status')).toBeNull()
+    expect(box().value).toBe('Waiting')
+    // Another reconnect does not replay it either, whatever the status was.
+    setOnline(false); setOnline(true); await act(async () => {})
+    expect(send).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the message in the composer when the queue cannot be stored while offline', async () => {
+    const send = vi.spyOn(api, 'chat')
+    view(dataOf('queue'))
+    setOnline(false)
+    write('Keep me safe')
+    const setItem = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Quota exceeded') })
+    await click('Send message')
+    expect(screen.getByRole('alert').textContent).toBe('Solum could not keep the queued message on this computer, so it was not sent. Make room and try again.')
+    expect(box().value).toBe('Keep me safe')
+    expect(screen.queryByRole('status')).toBeNull()
+    setItem.mockRestore()
+    setOnline(true); await act(async () => {})
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it('does not send a queued Auto message under a provider list or task overrides chosen after it was queued', async () => {
+    const send = vi.spyOn(api, 'chat').mockResolvedValue({ reply: 'Never', modelUsed: 'claude', contextSnippets: [], conversation: conversation() })
+    const refresh = vi.fn(async () => {})
+    const { rerender } = render(<HomeView data={dataOf('queue', models, ['claude', 'solum-local'])} refresh={refresh} visible picked="" defaultModel="auto" selectModel={vi.fn()} />)
+    setOnline(false)
+    write('Ask Auto')
+    await click('Send message')
+    expect(screen.getByRole('status').textContent).toContain('Ask Auto')
+    // The user changes Auto's provider priority while the message waits: it is not sent under the new routing.
+    rerender(<HomeView data={dataOf('queue', models, ['solum-local', 'ollama/small'])} refresh={refresh} visible picked="" defaultModel="auto" selectModel={vi.fn()} />)
+    setOnline(true)
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Auto’s provider list or per-task overrides changed after this message was queued, so it was not sent. Send it again to use the new Auto settings.'))
+    expect(send).not.toHaveBeenCalled()
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(box().value).toBe('Ask Auto')
   })
 
   it('lets the user remove queued messages, one at a time or all', async () => {

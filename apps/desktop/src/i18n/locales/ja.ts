@@ -1999,4 +1999,5 @@ export const ja = {
   "Queued messages are waiting because “When offline” is no longer “Queue until online”. Switch it back or remove them.": "オフライン時の設定が「オンラインになるまで待機」ではないため、待機中のメッセージが送信されません。設定を戻すか、メッセージを削除してください。",
   "You chose “Only on this computer”, and no on-device model is available to answer. Switch it off or choose an on-device model.": "「このコンピュータのみ」を選んでいますが、答えるこのコンピュータのモデルがありません。オフにするか、このコンピュータのモデルを選んでください。",
   "Solum could not keep the queued message on this computer, so it was not sent. Make room and try again.": "待機中のメッセージをこのコンピュータに保存できなかったため、送信しませんでした。空き容量を確保してから再試行してください。",
+  "Auto’s provider list or per-task overrides changed after this message was queued, so it was not sent. Send it again to use the new Auto settings.": "このメッセージを待機させた後に Auto のプロバイダー一覧またはタスク別の優先モデルが変わったため、送信しませんでした。新しい Auto 設定で送るには、もう一度送信してください。",
 } satisfies Record<MessageKey, string>
