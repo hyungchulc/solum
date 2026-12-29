@@ -102,7 +102,7 @@ export function splitCommand(text: string): string[] {
   const words: string[] = [];
   let word: string | undefined, quote = "";
   // The other backslashes stay, because they are in the paths of Windows.
-  for (const [letter] of text.trim().matchAll(/\\\s|[^]/gu)) {
+  for (const [letter] of text.matchAll(/\\[ \t]|[^]/gu)) {
     if (letter.length > 1 && letter[0] === "\\") {
       word = (word ?? "") + (quote ? letter : letter[1]);
     } else if (quote) {
