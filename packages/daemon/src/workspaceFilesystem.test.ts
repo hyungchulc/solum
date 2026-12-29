@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm, symlink } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -86,6 +86,27 @@ describe("workspace filesystem status", () => {
     } finally {
       ctx?.db.close();
     }
+  });
+
+  it("warns for a workspace whose filesystem type could not be determined instead of calling it local", async () => {
+    const workspaceDir = await makeWorkspace();
+    const warn = vi.fn();
+    const state = checkWorkspaceFilesystem(workspaceDir, { classify: () => ({ kind: "unknown", reason: "unrecognized filesystem type 0x12345678" }), env: {}, warn });
+    expect(state).toMatchObject({ kind: "unknown" });
+    expect(state.warning).toContain("could not determine the filesystem type");
+    expect(state.warning).toContain(workspaceDir);
+    expect(warn).toHaveBeenCalledWith(state.warning);
+  });
+
+  it("refuses a workspace whose database or sidecar file is a symbolic link", async () => {
+    const workspaceDir = await makeWorkspace();
+    const classify = () => ({ kind: "local" as const, reason: "local filesystem" });
+    expect(() => checkWorkspaceFilesystem(workspaceDir, { classify, databaseLinks: () => ["solum.db-wal"], env: {}, warn: vi.fn() }))
+      .toThrow(/solum\.db-wal is a symbolic link/);
+    await symlink(path.join(workspaceDir, "elsewhere.db"), path.join(workspaceDir, "solum.db"));
+    await expect(createSolumContext({ workspaceDir, port: 0, filesystem: classify })).rejects.toThrow(/solum\.db is a symbolic link/);
+    // Nothing was opened or created beside the link.
+    expect(await readdir(workspaceDir)).toEqual(["solum.db"]);
   });
 
   it("runs the real classifier on an ordinary local workspace", async () => {

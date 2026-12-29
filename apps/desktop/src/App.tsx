@@ -412,6 +412,7 @@ export default function App() {
       <div className="workspace-body">
         <main className="content-canvas" aria-label={t(page)}>
           <OfflineNotice/>
+          {data.workspaceFilesystem?.warning && <div className="refresh-notice workspace-filesystem-warning" role="alert" data-workspace-filesystem={data.workspaceFilesystem.kind}><span>{data.workspaceFilesystem.warning}</span></div>}
           <RecordingProblem/>
           {page==='Home' && general.showTips && <Tips general={general} done={()=>{ void showTips(false);helpButton.current?.focus() }}/>}
           {kept && <div className="refresh-notice" role="status"><span>{t('The recording of “{title}” is kept.',{title:kept})}</span>

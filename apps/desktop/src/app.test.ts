@@ -885,4 +885,17 @@ describe('runtime localization', () => {
       expect(add).toHaveBeenCalledExactlyOnceWith('/plugins/mail',undefined)
     } finally { act(()=>initializeI18n().setPreference('en')) }
   })
+
+  it('shows a persistent warning for a synced or unknown workspace filesystem and nothing for a local one', async () => {
+    const data = fixture()
+    vi.spyOn(api, 'bootstrap').mockResolvedValue({ ...data, workspaceFilesystem: { kind: 'synced', reason: 'Dropbox', warning: 'Warning: the workspace is in Dropbox, which a sync service keeps in sync.' } })
+    render(h(App))
+    await screen.findByRole('heading', { name: 'Home' })
+    expect(screen.getByRole('alert').textContent).toContain('Warning: the workspace is in Dropbox')
+    cleanup()
+    vi.spyOn(api, 'bootstrap').mockResolvedValue({ ...data, workspaceFilesystem: { kind: 'local', reason: 'local filesystem' } })
+    render(h(App))
+    await screen.findByRole('heading', { name: 'Home' })
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
 })

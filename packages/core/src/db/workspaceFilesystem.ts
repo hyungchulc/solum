@@ -1,6 +1,7 @@
-import { realpathSync, statfsSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { lstatSync, realpathSync, statfsSync } from "node:fs";
 import { homedir } from "node:os";
-import { posix, win32 } from "node:path";
+import { join, posix, win32 } from "node:path";
 
 /**
  * Where the workspace database lives. SQLite in WAL mode needs the `-shm` index shared between processes and reliable file
@@ -14,6 +15,9 @@ export interface WorkspaceFilesystem {
   reason: string;
 }
 
+/** The database file and the SQLite files that live beside it. */
+export const WORKSPACE_DATABASE_FILES = ["solum.db", "solum.db-wal", "solum.db-shm", "solum.db-journal"] as const;
+
 /**
  * Everything outside this process that the classifier looks at, so it can be tested on any platform without a network or a
  * mounted drive. Omitted fields use the real system.
@@ -24,10 +28,12 @@ export interface WorkspaceFilesystemProbe {
   env?: Record<string, string | undefined>;
   /** Resolves symbolic links; the default uses fs.realpathSync on the running platform. */
   realpath?: (path: string) => string;
-  /** Returns the filesystem type of the path; the default uses fs.statfsSync. */
+  /** Returns the filesystem type of the path; the default uses fs.statfsSync on Linux and Windows and the macOS mount table on macOS. */
   statfs?: (path: string) => { type?: number | bigint } | undefined;
-  /** Windows only: type of the drive that holds the path ("remote" for a mapped network drive). */
+  /** Windows only: type of the drive that holds the path ("remote" for a mapped network drive); the default asks Windows for it. */
   driveType?: (path: string) => "fixed" | "remote" | "removable" | "unknown" | undefined;
+  /** macOS only: filesystem type name ("apfs", "hfs", "nfs", "smbfs") from the native mount table; the default reads /sbin/mount. */
+  fsTypeName?: (path: string) => string | undefined;
 }
 
 /** f_type values of network or virtual filesystems (Linux magic.h, 9p, FUSE/virtiofs, macOS NFS). */
@@ -37,7 +43,6 @@ const NETWORK_MAGIC: Record<string, string> = {
   "0xfe534d42": "SMB/CIFS mount",
   "0xff534d42": "SMB/CIFS mount",
   "0x517b": "SMB mount",
-  "0x534d4253": "SMB mount",
   "0x65735546": "FUSE mount",
   "0x1021997": "9p mount",
   "0x564c": "NCP mount",
@@ -45,8 +50,22 @@ const NETWORK_MAGIC: Record<string, string> = {
   "0x6b414653": "AFS mount",
   "0xc36400": "Ceph mount",
   "0x73757245": "Coda mount",
-  "0x52654973": "GlusterFS mount",
 };
+
+/**
+ * f_type values of filesystems that are known to be local. Anything else — an unusual filesystem, 0 (no type), an
+ * invalid value — is `unknown`, never `local`: only positive evidence counts.
+ */
+const LOCAL_MAGIC: Record<string, string> = {
+  "0xef53": "ext2/3/4", "0x1021994": "tmpfs", "0x58465342": "XFS", "0x9123683e": "Btrfs", "0x794c7630": "overlayfs",
+  "0x2fc12fc1": "ZFS", "0xf2f52010": "F2FS", "0x52654973": "ReiserFS", "0x73717368": "SquashFS", "0x3153464a": "JFS",
+  "0x5346544e": "NTFS", "0x2011bab0": "exFAT", "0x4d44": "FAT", "0x858458f6": "ramfs", "0x15013346": "UDF",
+  "0x9660": "ISO 9660", "0xf932d85c": "eCryptfs", "0x4244": "HFS",
+};
+
+/** Filesystem names from the macOS mount table that are network filesystems. */
+const DARWIN_NETWORK_TYPES = new Set(["nfs", "smbfs", "cifs", "afpfs", "webdav", "osxfuse", "macfuse", "macfuseosx", "fuse", "sshfs", "9p", "virtiofs", "ftp"]);
+const DARWIN_LOCAL_TYPES = new Set(["apfs", "hfs", "exfat", "msdos", "ntfs", "udf", "udf_fs", "cd9660", "iso9660", "tmpfs", "devfs", "ufs"]);
 
 const trimSlash = (path: string) => path.length > 1 ? path.replace(/\/+$/, "") : path;
 const insidePosix = (path: string, root: string, foldCase: boolean) => {
@@ -58,12 +77,21 @@ const insidePosix = (path: string, root: string, foldCase: boolean) => {
 function providerName(folder: string): string {
   const lower = folder.toLowerCase();
   if (lower.includes("onedrive")) return "OneDrive";
+  if (lower.includes("sharepoint")) return "SharePoint";
   if (lower.includes("google")) return "Google Drive";
   if (lower.includes("dropbox")) return "Dropbox";
   if (lower.includes("icloud")) return "iCloud Drive";
   if (lower.includes("box")) return "Box";
   return folder;
 }
+
+/** Sync services that name their folder in the home folder, including organization variants such as "OneDrive - Acme". */
+const syncedFolderName = (name: string): string | undefined => {
+  if (/^dropbox($|[-_ (])/i.test(name)) return "Dropbox";
+  if (/^onedrive($|[-_ (])/i.test(name)) return "OneDrive";
+  if (/^google ?drive($|[-_ (])/i.test(name)) return "Google Drive";
+  return undefined;
+};
 
 function posixSynced(path: string, platform: NodeJS.Platform, home: string, env: Record<string, string | undefined>): WorkspaceFilesystem | null {
   const fold = platform === "darwin";
@@ -84,9 +112,8 @@ function posixSynced(path: string, platform: NodeJS.Platform, home: string, env:
   }
   if (under(h)) {
     const first = p.slice(h.length).replace(/^\/+/, "").split("/")[0] ?? "";
-    if (/^dropbox($| |\()/i.test(first)) return { kind: "synced", reason: "Dropbox" };
-    if (/^onedrive($| |\()/i.test(first)) return { kind: "synced", reason: "OneDrive" };
-    if (/^google ?drive($| |\()/i.test(first)) return { kind: "synced", reason: "Google Drive" };
+    const name = syncedFolderName(first);
+    if (name) return { kind: "synced", reason: name };
   }
   if (platform === "linux") {
     const xdg = env.XDG_RUNTIME_DIR;
@@ -117,14 +144,100 @@ function windowsSynced(path: string, home: string, env: Record<string, string | 
   const h = win32.normalize(home);
   if (insideWin(p, h)) {
     const first = p.slice(h.replace(/\\+$/, "").length).replace(/^\\+/, "").split("\\")[0] ?? "";
-    if (/^dropbox($| |\()/i.test(first)) return { kind: "synced", reason: "Dropbox" };
-    if (/^onedrive($| |\()/i.test(first)) return { kind: "synced", reason: "OneDrive" };
-    if (/^google ?drive($| |\()/i.test(first)) return { kind: "synced", reason: "Google Drive" };
+    const name = syncedFolderName(first);
+    if (name) return { kind: "synced", reason: name };
   }
   return null;
 }
 
-/** Whether the database sits somewhere that keeps files in sync or does not keep SQLite's locks. */
+const driveTypes = new Map<string, "fixed" | "remote" | "removable" | "unknown" | undefined>();
+
+/** Asks Windows for the type of the drive letter (4 is a network drive). Cached per letter; undefined when it cannot ask. */
+function windowsDriveTypeFromSystem(path: string): "fixed" | "remote" | "removable" | "unknown" | undefined {
+  const letter = /^([A-Za-z]):/.exec(path.replace(/\//g, "\\"))?.[1]?.toUpperCase();
+  if (!letter) return undefined;
+  if (driveTypes.has(letter)) return driveTypes.get(letter);
+  let answer: "fixed" | "remote" | "removable" | "unknown" | undefined;
+  try {
+    const out = execFileSync("powershell.exe", [
+      "-NoProfile", "-NonInteractive", "-Command",
+      `(Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='${letter}:'").DriveType`,
+    ], { encoding: "utf8", timeout: 5000, windowsHide: true });
+    const type = Number(out.trim());
+    answer = type === 4 ? "remote" : type === 3 ? "fixed" : type === 2 ? "removable" : type === 5 ? "fixed" : Number.isFinite(type) ? "unknown" : undefined;
+  } catch {
+    answer = undefined;
+  }
+  driveTypes.set(letter, answer);
+  return answer;
+}
+
+export interface MountEntry {
+  mountPoint: string;
+  type: string;
+  options: string[];
+}
+
+/**
+ * Reads the mount table of macOS (`/sbin/mount`): lines of "source on mount-point (options)" where the first option is the
+ * filesystem type and local volumes carry "local". Also accepts the Linux /proc/mounts shape.
+ */
+export function parseMountTable(text: string): MountEntry[] {
+  const entries: MountEntry[] = [];
+  for (const line of text.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const mac = /^\S.* on (.+) \(([^)]*)\)$/.exec(trimmed);
+    if (mac) {
+      const options = mac[2]!.split(",").map((option) => option.trim().toLowerCase()).filter(Boolean);
+      entries.push({ mountPoint: mac[1]!.trim(), type: options[0] ?? "", options });
+      continue;
+    }
+    const fields = trimmed.split(/\s+/);
+    if (fields.length >= 4 && fields[0]!.startsWith("/")) {
+      entries.push({ mountPoint: fields[1]!.replace(/\\040/g, " "), type: fields[2]!.toLowerCase(), options: fields[3]!.split(",").map((option) => option.toLowerCase()) });
+    }
+  }
+  return entries;
+}
+
+/** The filesystem type of the longest mount point that holds this path, or undefined when the table has none. */
+export function filesystemFromMountTable(text: string, path: string): { type: string; local?: boolean } | undefined {
+  const target = posix.resolve(path);
+  let best: MountEntry | undefined;
+  for (const entry of parseMountTable(text)) {
+    const mount = posix.resolve(entry.mountPoint);
+    if (target === mount || target.startsWith(mount === "/" ? "/" : `${mount}/`)) {
+      if (!best || mount.length > posix.resolve(best.mountPoint).length) best = entry;
+    }
+  }
+  if (!best) return undefined;
+  return { type: best.type, ...(best.options.includes("local") && { local: true }) };
+}
+
+function darwinFilesystemFromMounts(mounts: string, path: string): WorkspaceFilesystem | undefined {
+  const found = filesystemFromMountTable(mounts, path);
+  if (!found) return undefined;
+  const type = found.type.toLowerCase();
+  if (DARWIN_NETWORK_TYPES.has(type)) return { kind: "network", reason: `${type.toUpperCase()} mount` };
+  // "local" on a volume is the mount table's own statement; apfs/hfs and friends are local types regardless.
+  if (found.local || DARWIN_LOCAL_TYPES.has(type)) return { kind: "local", reason: `local filesystem (${type})` };
+  return { kind: "unknown", reason: `unrecognized filesystem type "${type}"` };
+}
+
+function defaultDarwinMounts(): string | undefined {
+  try {
+    return execFileSync("/sbin/mount", [], { encoding: "utf8", timeout: 2000 });
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether the database sits somewhere that keeps files in sync or does not keep SQLite's locks. Network evidence (a UNC
+ * path, a remote drive, a GVFS or network mount type) always wins over a sync-folder name, so an NFS mount inside a synced
+ * folder or a mapped remote drive under OneDrive is still refused. Only a positively known local filesystem is `local`.
+ */
 export function workspaceFilesystem(path: string, probe: WorkspaceFilesystemProbe = {}): WorkspaceFilesystem {
   const platform = probe.platform ?? process.platform;
   const home = probe.homedir ?? homedir();
@@ -139,40 +252,98 @@ export function workspaceFilesystem(path: string, probe: WorkspaceFilesystemProb
     }
     return value;
   };
-  const candidates = [resolveReal(path), path];
+  const candidates = [...new Set([resolveReal(path), path])];
 
   if (platform === "win32") {
     for (const candidate of candidates) {
       if (isUnc(candidate)) return { kind: "network", reason: "UNC path" };
     }
-    for (const candidate of candidates) {
-      const synced = windowsSynced(candidate, home, env);
-      if (synced) return synced;
-    }
-    const drive = probe.driveType?.(path);
+    const driveType = probe.driveType ?? (platform === process.platform ? windowsDriveTypeFromSystem : undefined);
+    const drive = driveType?.(path);
+    // A mapped network drive is network evidence, even when its path sits under a OneDrive or Dropbox folder.
     if (drive === "remote") return { kind: "network", reason: "mapped network drive" };
   } else {
+    const onNativePlatform = platform === process.platform;
+    const mountType = probe.fsTypeName ?? (platform === "darwin" && onNativePlatform ? () => defaultDarwinMounts() : undefined);
+    if (platform === "darwin" && !probe.statfs) {
+      // macOS statfs has no usable filesystem type; the mount table does.
+      for (const candidate of candidates) {
+        const mounts = mountType?.(candidate);
+        const found = mounts === undefined ? undefined : darwinFilesystemFromMounts(mounts, candidate);
+        if (found?.kind === "network") return found;
+      }
+      for (const candidate of candidates) {
+        const synced = posixSynced(candidate, platform, home, env);
+        if (synced) return synced;
+      }
+      for (const candidate of candidates) {
+        const mounts = mountType?.(candidate);
+        const found = mounts === undefined ? undefined : darwinFilesystemFromMounts(mounts, candidate);
+        if (found) return found;
+      }
+      return { kind: "unknown", reason: "filesystem type could not be read" };
+    }
+    // GVFS mounts on Linux are network filesystems, whatever a sync-folder name in the path says.
     for (const candidate of candidates) {
       const synced = posixSynced(candidate, platform, home, env);
-      if (synced) return synced;
+      if (synced?.kind === "network") return synced;
     }
   }
 
+  // Filesystem type evidence: a network type always wins over a sync-folder name.
   let type: number | bigint | undefined;
+  let unreadable = false;
   try {
     type = (probe.statfs ?? ((value: string) => statfsSync(value)))(path)?.type;
   } catch {
     type = undefined;
+    unreadable = true;
   }
-  if (type === undefined || type === null) return { kind: "unknown", reason: "filesystem type could not be read" };
-  let magic: number;
-  try {
-    magic = Number(BigInt.asUintN(32, typeof type === "bigint" ? type : BigInt(numberOf(type))));
-  } catch {
-    return { kind: "unknown", reason: "filesystem type could not be read" };
+  let magic: number | undefined;
+  if (type !== undefined && type !== null) {
+    try {
+      magic = Number(BigInt.asUintN(32, typeof type === "bigint" ? type : BigInt(numberOf(type))));
+    } catch {
+      magic = undefined;
+    }
   }
-  const name = NETWORK_MAGIC[`0x${magic.toString(16)}`];
-  return name ? { kind: "network", reason: name } : { kind: "local", reason: "local filesystem" };
+  const name = magic === undefined ? undefined : NETWORK_MAGIC[`0x${magic.toString(16)}`];
+  if (name) return { kind: "network", reason: name };
+
+  if (platform !== "win32") {
+    for (const candidate of candidates) {
+      const synced = posixSynced(candidate, platform, home, env);
+      if (synced) return synced;
+    }
+  } else {
+    for (const candidate of candidates) {
+      const synced = windowsSynced(candidate, home, env);
+      if (synced) return synced;
+    }
+    const drive = (probe.driveType ?? (platform === process.platform ? windowsDriveTypeFromSystem : undefined))?.(path);
+    if (drive === "fixed" || drive === "removable") return { kind: "local", reason: "local filesystem" };
+  }
+
+  if (unreadable || magic === undefined) return { kind: "unknown", reason: "filesystem type could not be read" };
+  const localName = LOCAL_MAGIC[`0x${magic.toString(16)}`];
+  if (localName) return { kind: "local", reason: "local filesystem" };
+  return { kind: "unknown", reason: `unrecognized filesystem type 0x${magic.toString(16)}` };
+}
+
+/**
+ * Names of the database or sidecar files that are symbolic links (lstat, never followed). SQLite would open the target,
+ * which can be on a share or in a synced folder while the workspace folder itself looks local; the daemon refuses these.
+ */
+export function workspaceDatabaseLinks(workspaceDir: string): string[] {
+  const links: string[] = [];
+  for (const name of WORKSPACE_DATABASE_FILES) {
+    try {
+      if (lstatSync(join(workspaceDir, name)).isSymbolicLink()) links.push(name);
+    } catch {
+      // Not there yet, which is fine.
+    }
+  }
+  return links;
 }
 
 function numberOf(value: number): number {
