@@ -4,6 +4,7 @@ import { formatNumber, intlLocale, useI18n, type MessageKey, type SupportedLocal
 import { said } from '../i18n/said'
 import { PICK_TEXTS } from '../../../../packages/core/src/texts'
 import { useApi } from '../workspace'
+import { HiddenKinds } from './PrivateModeTry'
 import { RulesUsed } from './RulesUsed'
 import { Disclosure, dateOf, errorMessage, StatusPill, useAction, type StatusTone } from './ui'
 
@@ -13,7 +14,7 @@ const USES: Record<SentEntry['usedFor'], MessageKey> = {
 }
 const PARTS: Record<SentEntry['parts'][number]['kind'], MessageKey> = {
   message: 'Your message', earlier: 'Earlier messages', files: 'Files', memory: 'Memory pages', records: 'Records', said: 'What was said', transcript: 'Transcript of a meeting',
-  tool_list: 'The list of your tools', tool_answers: 'What tools have answered', web: 'What the web said', input: 'The input of the call', task: 'The task',
+  tool_list: 'The list of your tools', tool_answers: 'What tools have answered', web: 'What the web said', input: 'The input of the call', task: 'The task', hidden: 'Taken out by private mode',
 }
 const OUTCOMES: Record<SentEntry['status'], { label: MessageKey; tone: StatusTone }> = {
   running: { label: 'No answer yet, or Solum was stopped', tone: 'neutral' }, ok: { label: 'Answered', tone: 'success' }, limit: { label: 'Limit reached', tone: 'warning' },
@@ -52,7 +53,7 @@ function Entry({ entry, models, locale }: { entry: SentEntry; models: Bootstrap[
     <p><strong>{entry.status === 'unsent' ? t('Nothing was sent, because {name} could not be started or reached', { name: 'name' in place ? place.name : 'Ollama' })
       : t((entry.status === 'ok' ? placeKey : unsureKey)[place.at], { name: 'name' in place ? place.name : '' })}</strong></p>
     {/* Names are what the user has called things, so they stand apart from the words of the app. */}
-    <ul className="sent-parts">{parts.map(({ kind, count, names }) => <li key={kind}>{t(PARTS[kind])}{count !== undefined && ` (${number(count)})`}{names && <>: <span className="break-words">{names.join(' · ')}</span></>}</li>)}</ul>
+    <ul className="sent-parts">{parts.map(({ kind, count, names, kinds }) => <li key={kind}>{t(PARTS[kind])}{count !== undefined && ` (${number(count)})`}{names && <>: <span className="break-words">{names.join(' · ')}</span></>}{kinds && <>: <HiddenKinds kinds={kinds}/></>}</li>)}</ul>
     <p>{[t('{count} characters', { count: number(entry.characters) }), tokens && t(tokens.source === 'measured' ? '{input} tokens in, {output} out' : 'about {input} tokens in, {output} out', { input: number(tokens.input), output: number(tokens.output) }),
       entry.web && (searched?.length ? t('Searched the web for: {words}', { words: searched.join(' · ') }) : t('It could search the web.'))].filter(Boolean).join(' · ')}</p>
     {entry.reason && <p>{said(entry.reason, PICK_TEXTS, locale)}</p>}

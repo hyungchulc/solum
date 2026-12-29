@@ -115,6 +115,16 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 - In a meeting, anybody in the room can say something that looks like a wish of the user. There the request gets only the lines that may be sent, and only tools whose server says that they change nothing. It needs a switch that ends with the listening and with the model. What a tool or the web has answered, and what a model wants to give to a tool, goes no further when it has words that the user excludes. The user sees it, and that it was kept back. When the user excludes other words meanwhile, what goes out is looked at again right before each tool and each model, and nothing more is sent when they are in it.
 - The yes to "Use my tools", in the chat and in a meeting, is for the tools that are on at that moment, which the app names. solumd takes a request only with the mark of exactly these, so it ends when one is switched on or off or says something else, also from another window and also when everything looks the same again.
 
+## Private mode
+
+- It sits at the one place through which every request goes to a model (`runRouted`), so it holds for chats, answers from records and the web, tool choice, messengers, captions, meetings, scheduled runs and the passes of a Memory Forest alike. Only a model that is proven to run on this computer right before the call gets the words as they are.
+- What is taken out is found on this computer by rules, without a model: email addresses, phone numbers, card numbers with a good check digit, Korean resident numbers, keys and passwords that Solum recognizes, and the names in the user's list. **It does not find** street addresses, health or money matters, dates of birth, or names that are not in the list. The app says so beside the switch. So it makes a request more private, but not anonymous.
+- Each value becomes a placeholder such as `[EMAIL_1]`, the same one in the whole request, and in what tools of a Memory Forest pass answer later. What it stands for is only in memory while the request runs, and never in the log. The model is told that it does not see the values.
+- The answer gets the real values back on this computer before anything else reads it. The list of what was sent has how many of each kind were taken out, and with "Keep the exact words" the text as it went out, with the placeholders.
+- With "Only models on this computer", a request to any other model is refused. When private mode is switched on or made stricter while a request gets ready, it is not sent.
+- It is about models. Calls of tools, answers in a messenger and tasks for agents go to whom the user has connected, with what they need. A program that the user has connected can pass that on.
+- Restoring a backup never switches it off, and keeps the names of now.
+
 ## The list of what was sent
 
 - Every request to a model, every call of a tool of an MCP server, and every task that an agent takes from the inbox gets an entry in One DB right before it goes out. When the entry cannot be written, nothing is sent. So one that Solum did not live to see answered is there too, as "running".

@@ -538,6 +538,12 @@ export interface SolumSettings {
     skipSecureFields: boolean;
     /** Takes what looks like a key or a password out of the text of a capture before it is stored. */
     scrubCaptures: boolean;
+    /** Takes personal data out of every request to a model that does not run on this computer, and puts it back into the answer. */
+    privateMode: boolean;
+    /** With private mode: no model gets anything that does not run on this computer. */
+    privateLocalOnly: boolean;
+    /** Names and other words that private mode takes out, because they cannot be told by how they look. */
+    privateNames: string[];
     /** Keeps word for word what goes to models and tools, in the log of it. Off forgets what was kept. */
     keepSentText: boolean;
     /** How long that log goes back. 0 keeps it all. */
