@@ -95,6 +95,8 @@ export interface RoutedCall {
   task: ModelTask;
   /** How much text goes in, to estimate the usage of a model that reports none. */
   textLength: number;
+  /** Without the rules of the user, because the request can search the web and its words may leave this computer. */
+  bare?: boolean;
   /** With the standing rules and the user's settings for that model. Nothing for a model that takes none. */
   run(modelId: string, standing: Pick<AssistantRequest, "system" | "effort">): Promise<AssistantReply>;
 }
@@ -102,7 +104,7 @@ export interface RoutedCall {
 /** Makes one call with the chosen model, or with Auto's pick, and records it. With Auto, a model that cannot answer is followed by the next. */
 export async function runRouted(
   db: OneDb,
-  { modelId: wanted, onDevice, task, textLength, run }: RoutedCall,
+  { modelId: wanted, onDevice, task, textLength, bare, run }: RoutedCall,
   { now = () => new Date() }: { now?: () => Date } = {},
 ): Promise<AssistantReply & { routing?: Routing }> {
   const usage = new UsageLog(db);
@@ -115,7 +117,7 @@ export async function runRouted(
       at: at.toISOString(), model: modelId, task, reason, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, usageSource: "unknown",
       durationMs: Math.round(performance.now() - started), ...call,
     });
-    const standing = canAsk(modelId) ? harness.compose(modelId, { task, onDevice }) : undefined;
+    const standing = canAsk(modelId) && !bare ? harness.compose(modelId, { task, onDevice }) : undefined;
     const rules = standing && { rules: standing.versions };
     try {
       const { reasoningEffort } = getSettings(db).models;

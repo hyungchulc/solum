@@ -1076,7 +1076,9 @@ const ROUTES: Route[] = [
   route("POST", "/api/records/:id/summary", summarize),
   route("POST", "/api/captions/translate", translateLines),
   route("POST", "/api/captions/answer", async ({ ctx, body, signal }) => ({
-    help: await answerTurn(ctx.db, { ...captionLines(body), modelId: reqString(body, "modelId"), onDevice: optBoolean(body, "onDevice") }, { signal }),
+    help: await answerTurn(ctx.db, {
+      ...captionLines(body), modelId: reqString(body, "modelId"), onDevice: optBoolean(body, "onDevice"), records: optBoolean(body, "records"), web: optBoolean(body, "web"),
+    }, { signal, memory: (words, limit) => ctx.memoryHub.search(words, { limit }) }),
   })),
   route("GET", "/api/records/:id/history", recordHistory),
   route("POST", "/api/records/:id/revert", revertRecord),

@@ -1556,5 +1556,18 @@ export const en = {
   "{count} older pictures are in movies that Reprise has made to save room. Solum cannot bring them yet, so only their text came. Keep Reprise’s folder until it can.": "{count} older pictures are in movies that Reprise has made to save room. Solum cannot bring them yet, so only their text came. Keep Reprise’s folder until it can.",
   "This is not a picture or a recording that Solum knows.": "This is not a picture or a recording that Solum knows.",
   "Stale request: this import has ended, and another one may be running.": "Stale request: this import has ended, and another one may be running.",
+  "It used something else than a search of the web, so its answer was thrown away.": "It used something else than a search of the web, so its answer was thrown away.",
+  "This model cannot search the web here. Choose Claude or Codex, or switch the search off.": "This model cannot search the web here. Choose Claude or Codex, or switch the search off.",
+  "A search of the web leaves this computer. Switch it off, or allow other models.": "A search of the web leaves this computer. Switch it off, or allow other models.",
+  "Use my records and memory": "Use my records and memory",
+  "What fits what is said goes to {model} with it, until the listening ends or you change the model.": "What fits what is said goes to {model} with it, until the listening ends or you change the model.",
+  "Look it up on the web": "Look it up on the web",
+  "{model} searches the web for what was said. The words of the search leave this computer. Your records and memory are never in that request.": "{model} searches the web for what was said. The words of the search leave this computer. Your records and memory are never in that request.",
+  "Only Claude and Codex can search the web here.": "Only Claude and Codex can search the web here.",
+  "Searched the web for: {words}": "Searched the web for: {words}",
+  "Nothing was searched for on the web.": "Nothing was searched for on the web.",
+  "Also given, but not named in the answer: {count}": "Also given, but not named in the answer: {count}",
+  "Records and memories that were not sent because of your excluded words: {count}.": "Records and memories that were not sent because of your excluded words: {count}.",
+  "The search named no page, so check this answer yourself.": "The search named no page, so check this answer yourself.",
 } as const
 export type MessageKey = keyof typeof en

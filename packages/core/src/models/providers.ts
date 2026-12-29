@@ -11,12 +11,16 @@ export interface ModelRequest {
   prompt: string;
   /** How long to think before answering. Models in Ollama have no such choice. Missing leaves it to the provider. */
   effort?: "low" | "medium" | "high";
+  /** Lets the model search the web and use nothing else. What it searches for can hold any part of the request, so nothing private may be in it. */
+  web?: boolean;
 }
 
 export interface ModelAnswer {
   text: string;
   /** As reported by the provider. Missing when it reports nothing. */
   usage?: { inputTokens: number; cachedInputTokens: number; outputTokens: number; costUsd?: number };
+  /** What it has searched the web for. */
+  searched?: string[];
 }
 
 /** A model that could not answer. The message is written for the user. */
@@ -40,11 +44,17 @@ interface CliProvider {
   input(request: ModelRequest): string;
   /** Used where the user has not set the variable. */
   env?: Record<string, string>;
+  /**
+   * What is different for a search of the web. `words` tells what an event of the output searched for, or that
+   * it did something that is not known to be harmless. That comes too late to prevent it, which is up to `args`.
+   */
+  web: { args(args: string[]): string[]; words(event: Json): (string | typeof OTHER_TOOL)[] };
   /** Throws a ModelError when the output reports a failure. Returns null when it holds no answer. */
   parse(stdout: string): ModelAnswer | null;
 }
 
 const SYSTEM_FILE = "instructions.txt";
+const OTHER_TOOL = Symbol();
 
 type Json = Record<string, any>;
 
@@ -56,6 +66,8 @@ function parseJson(text: string): Json | null {
     return null;
   }
 }
+
+const eventsOf = (stdout: string) => stdout.split("\n").flatMap((line) => parseJson(line) ?? []);
 
 const count = (value: unknown) => (typeof value === "number" && value > 0 ? value : 0);
 
@@ -73,10 +85,19 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
     effort: (level) => ["--effort", level],
     signInStatus: ["auth", "status"],
     input: ({ prompt }) => prompt,
+    web: {
+      args: (args) => [
+        ...args.map((arg, index) => (args[index - 1] === "--tools" ? "WebSearch" : args[index - 1] === "--output-format" ? "stream-json" : arg)),
+        "--verbose", "--allowedTools", "WebSearch",
+      ],
+      words: ({ message }) => (!Array.isArray(message?.content) ? [] : message.content.flatMap((part: Json) =>
+        ["text", "thinking", "redacted_thinking", "tool_result"].includes(part?.type) ? []
+          : part?.type === "tool_use" && part.name === "WebSearch" ? [String(part.input?.query ?? "")] : [OTHER_TOOL])),
+    },
     // The default keeps retrying for minutes, also when the sign-in is wrong.
     env: { CLAUDE_CODE_MAX_RETRIES: "2" },
     parse(stdout) {
-      const result = parseJson(stdout);
+      const result = parseJson(stdout) ?? eventsOf(stdout).findLast(({ type }) => type === "result");
       if (typeof result?.result !== "string") return null;
       // Failures such as a missing sign-in or a rate limit arrive as the result text.
       if (result.is_error) throw new ModelError(result.result);
@@ -107,8 +128,13 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
     effort: (level) => ["-c", `model_reasoning_effort="${level}"`],
     signInStatus: ["login", "status"],
     input: ({ system, prompt }) => `${system}\n\n${prompt}`,
+    web: {
+      args: (args) => args.map((arg) => (arg === 'web_search="disabled"' ? 'web_search="live"' : arg)),
+      words: ({ type, item }) => (!String(type).startsWith("item.") || ["agent_message", "reasoning", "todo_list", "error"].includes(item?.type) ? []
+        : item?.type !== "web_search" ? [OTHER_TOOL] : type === "item.completed" ? [String(item.query ?? "")] : []),
+    },
     parse(stdout) {
-      const events = stdout.split("\n").flatMap((line) => parseJson(line) ?? []);
+      const events = eventsOf(stdout);
       const done = events.findLast((event) => event.type === "turn.completed");
       const text = events.findLast((event) => event.type === "item.completed" && event.item?.type === "agent_message")?.item.text;
       if (done && typeof text === "string") {
@@ -164,7 +190,8 @@ async function runCli(id: string, provider: CliProvider, request: ModelRequest, 
     if (provider.systemFile) await writeFile(join(cwd, SYSTEM_FILE), request.system);
     const { code, stdout, stderr } = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
       // After "exec" or "-p", because the last argument of Codex stands for its input.
-      const args = request.effort ? provider.args.toSpliced(1, 0, ...provider.effort(request.effort)) : provider.args;
+      const base = request.web ? provider.web.args(provider.args) : provider.args;
+      const args = request.effort ? base.toSpliced(1, 0, ...provider.effort(request.effort)) : base;
       const child = spawn(path, args, {
         cwd, signal, stdio: "pipe", windowsHide: true, env: { ...provider.env, ...process.env },
       });
@@ -179,7 +206,12 @@ async function runCli(id: string, provider: CliProvider, request: ModelRequest, 
       child.stdin.end(provider.input(request));
     });
     const answer = provider.parse(stdout);
-    if (code === 0 && answer?.text.trim()) return answer;
+    if (code === 0 && answer?.text.trim()) {
+      if (!request.web) return answer;
+      const used = eventsOf(stdout).flatMap(provider.web.words);
+      if (used.includes(OTHER_TOOL)) throw told(ModelError, "It used something else than a search of the web, so its answer was thrown away.");
+      return { ...answer, searched: [...new Set(used.filter((words) => typeof words === "string" && words.trim() !== "") as string[])] };
+    }
     if (stderr.trim()) throw new ModelError(stderr.trim());
     throw code === 0 ? told(ModelError, "It returned no answer.") : told(ModelError, "It stopped with exit code {code}.", { code: String(code) });
   } finally {
@@ -217,11 +249,16 @@ async function runOllama(model: string, { system, prompt }: ModelRequest, signal
   };
 }
 
+export const cannotSearch = () => told(ModelError, "This model cannot search the web here. Choose Claude or Codex, or switch the search off.");
+
 const OLLAMA_PREFIX = "ollama/";
 
 /** Whether askModel knows how to run this model. It may still not be installed. "ollama" stands for all of its models. */
 export const canAsk = (modelId: string) =>
   Object.hasOwn(CLI_PROVIDERS, modelId) || modelId === "ollama" || (modelId.startsWith(OLLAMA_PREFIX) && modelId.slice(OLLAMA_PREFIX.length).trim() !== "");
+
+/** Whether a model can search the web here. The same list is in the app, where it says who can be chosen. */
+export const canSearchWeb = (modelId: string) => Object.hasOwn(CLI_PROVIDERS, modelId);
 
 /** Asks one model once. It never falls back to another, because each one sends the user's text somewhere else. */
 export async function askModel(
@@ -231,6 +268,7 @@ export async function askModel(
 ): Promise<ModelAnswer> {
   const cli = Object.hasOwn(CLI_PROVIDERS, modelId) ? CLI_PROVIDERS[modelId]! : undefined;
   if (!cli && !modelId.startsWith(OLLAMA_PREFIX)) throw told(ModelError, "Solum cannot run the model \"{model}\".", { model: modelId });
+  if (request.web && !cli) throw cannotSearch();
   const name = cli?.name ?? "Ollama";
   const timeout = AbortSignal.timeout(timeoutMs);
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
