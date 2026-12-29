@@ -91,6 +91,20 @@ describe('protected native timeline window',()=>{
     await waitFor(()=>expect(api.askHome).toHaveBeenCalledExactlyOnceWith({message:'invented question',modelId:'fixture-model',attachmentIds:[],onDevice:false,expectedRevision:1}))
     expect(nativeTimelineWindow.expandHome).not.toHaveBeenCalled()
   })
+  it('does not send when the accepted draft model changed after clicking Ask',async()=>{
+    home={...home,draft:{...home.draft,modelId:'fixture-model'}}
+    let finish!:(value:{draft:HomeSnapshot['draft']})=>void
+    vi.mocked(api.saveHomeDraft).mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}))
+    render(<NativeTimelineWindow/>)
+    const input=await screen.findByRole('textbox',{name:'Message Solum'})
+    await waitFor(()=>expect((input as HTMLTextAreaElement).disabled).toBe(false))
+    fireEvent.change(input,{target:{value:'invented question'}})
+    fireEvent.click(screen.getByRole('button',{name:'Ask'}))
+    await waitFor(()=>expect(finish).toBeTypeOf('function'))
+    await act(async()=>{home={...home,draft:{...home.draft,value:'invented question',modelId:'other-model',revision:1}};finish({draft:home.draft})})
+    await screen.findByText('The shared draft changed. Review it before sending.')
+    expect(api.askHome).not.toHaveBeenCalled()
+  })
   it('restricts monitor inset values to finite nonnegative display padding',()=>{
     expect(timelineInsets('?top=24&right=-5&bottom=99999&left=NaN')).toEqual({top:24,right:0,bottom:300,left:0})
   })
