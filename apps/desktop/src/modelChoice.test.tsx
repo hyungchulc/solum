@@ -7,6 +7,7 @@ import type { SolumText } from '../../../packages/core/src/texts'
 import type { SettingsPatch, SolumSettings } from '../../../packages/core/src/types'
 import { api, type Bootstrap, type UsageReport } from './api'
 import App from './App'
+import { mockHome, homeConversationFixture } from './homeTestFixture'
 import { SettingsModal } from './components/SettingsModal'
 import { UsageView } from './components/UsageView'
 import { initializeI18n } from './i18n'
@@ -134,25 +135,34 @@ describe('Auto, Quota, roles and levels in the settings',()=>{
   })
 })
 
-describe('the level of thinking in the chat',()=>{
-  const conversation={id:'c',title:'T',pinned:false,onDevice:false,createdAt:'',updatedAt:''}
-  const send=async()=>{
-    fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:'Hello'}})
-    await act(async()=>{press('Send message')});return vi.mocked(api.chat).mock.lastCall!
-  }
-  it('is a choice of its own with the levels of the model, and only for this chat',async()=>{
-    vi.spyOn(api,'chat').mockResolvedValue({conversation,reply:'Answer',modelUsed:'claude',contextSnippets:[],routing:{task:'chat',mode:'manual',reason:'Chosen by you.',why:[{key:'Chosen by you.'},{key:'Thinking: {level}.',params:{level:{key:'High'}}}],skipped:[]}})
-    render(<App/>);await screen.findByRole('heading',{name:'Home'})
-    // Solum Local has none.
+describe('the level of thinking in the canonical chat',()=>{
+  it('changes next model and thinking by the same shared draft CAS without opening another conversation',async()=>{
+    stored.general.onboardingCompleted=true
+    const conversation=homeConversationFixture('continuous'),daemon=mockHome('key',{conversation})
+    daemon.ask.mockImplementation(async req=>daemon.accept(req,{conversation,reply:'Answer',modelUsed:req.modelId??'claude',contextSnippets:[],routing:{task:'chat',mode:'manual',reason:'Chosen by you.',why:[{key:'Chosen by you.'},{key:'Thinking: {level}.',params:{level:{key:'High'}}}],skipped:[]}}))
+    const send=async(text:string)=>{
+      fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:text}})
+      await waitFor(()=>expect((screen.getByRole('button',{name:'Send message'}) as HTMLButtonElement).disabled).toBe(false))
+      await act(async()=>{press('Send message')})
+      await waitFor(()=>expect(daemon.ask.mock.lastCall?.[0].message).toBe(text))
+      return daemon.ask.mock.lastCall![0]
+    }
+    render(<App/>);await waitFor(()=>expect(box('Chat model').disabled).toBe(false))
     expect(screen.queryByRole('combobox',{name:'Thinking'})).toBeNull()
     fireEvent.change(box('Chat model'),{target:{value:'claude'}})
     expect([...box('Thinking').options].map(option=>option.value)).toEqual(['','low','medium','high','max'])
-    fireEvent.change(box('Thinking'),{target:{value:'max'}});expect((await send()).slice(1)).toEqual(['claude',[],false,undefined,undefined,undefined,undefined,'max'])
-    expect(document.querySelector('.routing-rationale')!.textContent).toBe('Manual Chosen by you. Thinking: High.')
-    // Codex has no such level, so nothing is sent that it would refuse.
-    fireEvent.change(box('Chat model'),{target:{value:'codex'}});expect(box('Thinking').value).toBe('');expect(await send()).toHaveLength(5)
+    fireEvent.change(box('Thinking'),{target:{value:'max'}})
+    expect(await send('First')).toMatchObject({modelId:'claude',effort:'max'})
+    expect(daemon.read().conversation?.id).toBe('continuous')
+    await waitFor(()=>expect(document.querySelector('.routing-rationale')?.textContent).toContain('Thinking: High.'))
+    fireEvent.change(box('Chat model'),{target:{value:'codex'}});expect(box('Thinking').value).toBe('')
+    expect(await send('Second')).toMatchObject({modelId:'codex',effort:undefined})
+    expect(daemon.read().conversation?.id).toBe('continuous')
+    expect(daemon.read().turns.map(turn=>turn.message)).toEqual(['First','Second'])
     fireEvent.change(box('Chat model'),{target:{value:'quota'}});expect(box('Thinking').options).toHaveLength(5)
-    fireEvent.change(box('Thinking'),{target:{value:'low'}});press('New chat');fireEvent.change(box('Chat model'),{target:{value:'claude'}});expect(box('Thinking').value).toBe('')
+    fireEvent.change(box('Thinking'),{target:{value:'low'}})
+    await waitFor(()=>expect(daemon.read().draft.effort).toBe('low'))
+    expect(daemon.read().draft.modelId).toBe('quota')
   })
 })
 
