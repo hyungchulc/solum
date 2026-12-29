@@ -31,6 +31,7 @@ import { isNativeQuickCapture, nativeCapturePreference, nativeQuickCapture, nati
 import { publishTrayLabels, trayLabels } from './nativeTray'
 import { Timeline } from './components/Timeline'
 import { nativeTimelineWindow } from './nativeTimelineWindow'
+import {isNativeQuickAsk,nativeQuickAsk,quickAskPreference,quickAskShortcutPreference,validQuickAskShortcut} from './nativeQuickAsk'
 import { MeetingsView } from './components/MeetingsView'
 import { Captions } from './components/Captions'
 import { HelpWindow } from './components/HelpWindow'
@@ -125,6 +126,30 @@ export default function App() {
     if (!enabled||!saved) nativeTimelineActive.current=false
     setNativeTimelineEnabled(saved&&enabled)
     setNativeTimelinePreferenceFailed(!saved)
+  }
+  const [quickAskEnabled,setQuickAskEnabled]=useState(()=>quickAskPreference.enabled())
+  const [quickAskShortcut,setQuickAskShortcut]=useState(()=>quickAskShortcutPreference.get())
+  const [quickAskStatus,setQuickAskStatus]=useState<NativeCaptureStatus>('inactive')
+  const [quickAskError,setQuickAskError]=useState<'conflict'|'storage'>()
+  const otherShortcuts=Object.entries(data?.settings.general??{}).flatMap(([key,value])=>key.endsWith('Shortcut')&&typeof value==='string'?[value]:[])
+  const quickAskValid=validQuickAskShortcut(quickAskShortcut,otherShortcuts)!==null
+  const changeQuickAskShortcut=async(value:string)=>{
+    const next=validQuickAskShortcut(value,otherShortcuts)
+    if(!next){setQuickAskError('conflict');return false}
+    const saved=quickAskShortcutPreference.set(next,otherShortcuts)
+    if(saved){setQuickAskShortcut(next);setQuickAskError(undefined)}
+    else setQuickAskError('storage')
+    return saved
+  }
+  const toggleQuickAsk=(enabled:boolean)=>{
+    if(enabled&&!quickAskValid){setQuickAskError('conflict');return}
+    const saved=quickAskPreference.setEnabled(enabled)
+    setQuickAskEnabled(saved&&enabled);setQuickAskError(saved?undefined:'storage')
+  }
+  const openQuickAsk=()=>{
+    if(!isNativeQuickAsk()||!data?.settings.general.onboardingCompleted||firstRunNow.current)return
+    setSettingsTab(undefined)
+    void nativeQuickAsk.open().catch(failure=>setCommandError(errorMessage(failure)))
   }
   const [timeline,setTimeline] = useState(false)
   const [captions,setCaptions] = useState(false)
@@ -313,6 +338,11 @@ export default function App() {
       setNativeTimelineStatus(status)
     })
   },[timelineShortcut,nativeTimelineEnabled,firstRun])
+  const quickAskReady=!!data?.settings.general.onboardingCompleted&&!firstRun
+  useEffect(()=>{
+    if(!isNativeQuickAsk())return
+    void nativeQuickAsk.register(quickAskReady&&quickAskEnabled&&quickAskValid?quickAskShortcut:null,setQuickAskStatus)
+  },[quickAskReady,quickAskEnabled,quickAskShortcut,quickAskValid])
   useEffect(()=>{
     if(!isNativeQuickCapture())return
     void publishTrayLabels(trayLabels(key=>t(key))).catch(()=>{})
@@ -602,7 +632,7 @@ export default function App() {
         </aside>
       </div>
     </div>
-    {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} nativeTimelineStatus={nativeTimelineStatus} nativeTimelineEnabled={nativeTimelineEnabled} nativeTimelinePreferenceFailed={nativeTimelinePreferenceFailed} onNativeTimelineEnabled={toggleNativeTimeline} nativeCaptureStatus={nativeCaptureStatus} nativeCaptureEnabled={nativeCaptureEnabled} nativeCapturePreferenceFailed={nativeCapturePreferenceFailed} onNativeCaptureEnabled={toggleNativeCapture} initialTab={settingsTab} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh} openSent={()=>{ setSettingsTab(undefined);setUsageTab('sent');showView('Usage') }} openPermissions={()=>{ setSettingsTab(undefined);showView('Security') }} openSetup={()=>{ setSettingsTab(undefined); setSetup(true) }} help={openHelp}/>}
+    {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} nativeTimelineStatus={nativeTimelineStatus} nativeTimelineEnabled={nativeTimelineEnabled} nativeTimelinePreferenceFailed={nativeTimelinePreferenceFailed} onNativeTimelineEnabled={toggleNativeTimeline} nativeCaptureStatus={nativeCaptureStatus} nativeCaptureEnabled={nativeCaptureEnabled} nativeCapturePreferenceFailed={nativeCapturePreferenceFailed} onNativeCaptureEnabled={toggleNativeCapture} quickAsk={isNativeQuickAsk()?{shortcut:quickAskShortcut,enabled:quickAskEnabled,status:quickAskStatus,error:quickAskError??(!quickAskValid?'conflict':undefined),changeShortcut:changeQuickAskShortcut,toggle:toggleQuickAsk,open:openQuickAsk}:undefined} initialTab={settingsTab} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh} openSent={()=>{ setSettingsTab(undefined);setUsageTab('sent');showView('Usage') }} openPermissions={()=>{ setSettingsTab(undefined);showView('Security') }} openSetup={()=>{ setSettingsTab(undefined); setSetup(true) }} help={openHelp}/>}
     {palette && <CommandPalette key={'palette '+data.workspaceKey} data={data} running={running} mode={palette} dark={theme.resolved==='dark'} actions={paletteActions} close={closePalette}/>}
     {help && <HelpWindow general={general} workspace={data.workspaceKey} place={help} go={setHelp} close={closeHelp} showTips={general.showTips ? undefined : ()=>void showTips(true)}/>}
     {capture>0 && <QuickCapture key={data.workspaceKey} workspace={data.workspaceKey} folder={data.workspaceDir} shortcut={data.settings.general.quickCaptureShortcut} asked={capture} close={closeCapture} onSaved={()=>void refresh()}

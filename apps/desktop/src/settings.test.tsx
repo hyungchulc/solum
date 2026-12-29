@@ -51,6 +51,18 @@ const select=(name:string,value:string)=>fireEvent.change(screen.getByRole('comb
 const tab=(name:string)=>fireEvent.click(screen.getByRole('tab',{name}))
 
 describe('Settings window integration',()=>{
+  it('offers a device-local Quick Ask shortcut opt-in and manual open without changing workspace settings',()=>{
+    const open=vi.fn(),toggle=vi.fn(),changeShortcut=vi.fn(async()=>true)
+    render(<SettingsModal data={fixture()} close={vi.fn()} onSettings={vi.fn()} quickAsk={{shortcut:'Alt+Space',enabled:false,status:'inactive',open,toggle,changeShortcut}}/>)
+    const switcher=screen.getByRole('switch',{name:'Global Quick Ask on this device'})
+    expect(switcher.getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(switcher);expect(toggle).toHaveBeenCalledExactlyOnceWith(true)
+    fireEvent.click(screen.getByRole('button',{name:'Open Quick Ask'}));expect(open).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button',{name:/^Quick Ask shortcut:/}))
+    fireEvent.keyDown(window,{key:'j',code:'KeyJ',metaKey:true,shiftKey:true})
+    expect(changeShortcut).toHaveBeenCalledTimes(1)
+    expect(api.updateSettings).not.toHaveBeenCalled()
+  })
   it('opens and toggles with Cmd+, closes with Escape and exposes one Settings button',async()=>{
     render(<App/>);await screen.findByRole('heading',{name:'Home'})
     expect(screen.getAllByRole('button',{name:/^Settings/})).toHaveLength(1)
