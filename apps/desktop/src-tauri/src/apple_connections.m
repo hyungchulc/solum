@@ -1,14 +1,16 @@
 // Narrow system authorization bridge. No item reads, writes, filesystem
 // access, location acquisition, Apple Events, network, or subprocesses.
 #import <Foundation/Foundation.h>
+#import <AppKit/AppKit.h>
+#import <Photos/Photos.h>
 #import <Contacts/Contacts.h>
 #import <EventKit/EventKit.h>
 #import <CoreLocation/CoreLocation.h>
 #import <stdatomic.h>
 #import <limits.h>
 
-enum { ContactsID = 0, CalendarID = 1, RemindersID = 2, LocationID = 3 };
-static atomic_bool pending[4];
+enum { ContactsID = 0, CalendarID = 1, RemindersID = 2, LocationID = 3, PhotosID = 4 };
+static atomic_bool pending[5];
 static atomic_bool checking[3];
 
 @interface SolumLocationPermission : NSObject <CLLocationManagerDelegate>
@@ -30,6 +32,9 @@ int solum_apple_permission_status(int service) {
             case ContactsID: return (int)[CNContactStore authorizationStatusForEntityType:CNEntityTypeContacts];
             case CalendarID: return (int)[EKEventStore authorizationStatusForEntityType:EKEntityTypeEvent];
             case RemindersID: return (int)[EKEventStore authorizationStatusForEntityType:EKEntityTypeReminder];
+            case PhotosID:
+                if (@available(macOS 11.0, *)) return (int)[PHPhotoLibrary authorizationStatusForAccessLevel:PHAccessLevelReadWrite];
+                return -1;
             case LocationID:
                 // Class status lookup is non-prompting and does not acquire a location.
 #pragma clang diagnostic push
@@ -41,7 +46,11 @@ int solum_apple_permission_status(int service) {
     }
 }
 int solum_apple_permission_pending(int service) {
-    if (service < 0 || service > 3) return 0;
+    if (service < 0 || service > PhotosID) return 0;
+    // A location request has no completion block. Clear the pending flag only
+    // once the native status is actually terminal, never infer a grant.
+    if (service == LocationID && solum_apple_permission_status(service) != 0)
+        atomic_store(&pending[service], false);
     return atomic_load(&pending[service]) ? 1 : 0;
 }
 
@@ -57,18 +66,24 @@ static BOOL usageDescriptionPresent(int service) {
             if (@available(macOS 14.0, *)) key = @"NSRemindersFullAccessUsageDescription";
             else key = @"NSRemindersUsageDescription";
             break;
-        case LocationID: key = @"NSLocationUsageDescription"; break;
+        case PhotosID: key = @"NSPhotoLibraryUsageDescription"; break;
+        case LocationID: key = @"NSLocationWhenInUseUsageDescription"; break;
         default: return NO;
     }
     id value = [[NSBundle mainBundle] objectForInfoDictionaryKey:key];
-    return [value isKindOfClass:[NSString class]] && [(NSString *)value length] > 0;
+    if (![value isKindOfClass:[NSString class]] || [(NSString *)value length] == 0) return NO;
+    if (service == LocationID) {
+        id legacy = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"NSLocationUsageDescription"];
+        if (![legacy isKindOfClass:[NSString class]] || [(NSString *)legacy length] == 0) return NO;
+    }
+    return YES;
 }
 
 // Called only on main thread from one explicit user click. 1 = request started,
 // 0 = existing status/no repeat, -1 = invalid service/thread, -2 = missing plist.
 int solum_apple_request_permission(int service) {
     @autoreleasepool {
-        if (![NSThread isMainThread] || service < 0 || service > 3) return -1;
+        if (![NSThread isMainThread] || service < 0 || service > PhotosID) return -1;
         if (!usageDescriptionPresent(service)) return -2;
         int status = solum_apple_permission_status(service);
         // Calendar write-only is not read permission: an explicit upgrade is allowed.
@@ -95,6 +110,14 @@ int solum_apple_request_permission(int service) {
                 [store requestAccessToEntityType:service == CalendarID ? EKEntityTypeEvent : EKEntityTypeReminder completion:done];
 #pragma clang diagnostic pop
             }
+        } else if (service == PhotosID) {
+            // Explicit permission only. Never access PHAsset or the photo library.
+            if (@available(macOS 11.0, *)) {
+                [PHPhotoLibrary requestAuthorizationForAccessLevel:PHAccessLevelReadWrite handler:^(PHAuthorizationStatus result) {
+                    (void)result;
+                    atomic_store(&pending[PhotosID], false);
+                }];
+            } else { atomic_store(&pending[PhotosID], false); return -1; }
         } else {
             locationManager = [CLLocationManager new];
             locationDelegate = [SolumLocationPermission new];
@@ -112,7 +135,7 @@ int solum_apple_verify_container_count(int service) {
         int status = solum_apple_permission_status(service);
         if (service < ContactsID || service > RemindersID ||
             (status != 3 && !(service == ContactsID && status == 4))) return -1;
-        if (atomic_exchange(&checking[service], true)) return -3;
+        if (atomic_load(&pending[service]) || atomic_exchange(&checking[service], true)) return -3;
         NSArray *containers = nil;
         if (service == ContactsID) {
             NSError *error = nil;
@@ -124,7 +147,30 @@ int solum_apple_verify_container_count(int service) {
             containers = [store calendarsForEntityType:service == CalendarID ? EKEntityTypeEvent : EKEntityTypeReminder];
         }
         int count = (containers == nil || containers.count > INT_MAX) ? -2 : (int)containers.count;
+        // A permission change during a container/list check is not a verified
+        // result. Never return contents or a count under a different grant.
+        if (solum_apple_permission_status(service) != status || atomic_load(&pending[service])) count = -1;
         atomic_store(&checking[service], false);
         return count;
+    }
+}
+
+// Explicit settings navigation only. Static OS URLs; no arbitrary URL, data
+// access, Automation event, application launch other than System Settings.
+int solum_apple_open_permission_settings(int service) {
+    @autoreleasepool {
+        if (![NSThread isMainThread]) return -1;
+        NSString *pane;
+        switch (service) {
+            case ContactsID: pane = @"Privacy_Contacts"; break;
+            case CalendarID: pane = @"Privacy_Calendars"; break;
+            case RemindersID: pane = @"Privacy_Reminders"; break;
+            case LocationID: pane = @"Privacy_LocationServices"; break;
+            case PhotosID: pane = @"Privacy_Photos"; break;
+            default: return -1;
+        }
+        NSString *address = [@"x-apple.systempreferences:com.apple.preference.security?" stringByAppendingString:pane];
+        if ([[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:address]]) return 1;
+        return [[NSWorkspace sharedWorkspace] openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy"]] ? 1 : -1;
     }
 }

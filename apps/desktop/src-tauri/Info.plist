@@ -8,4 +8,5 @@
 <key>NSRemindersFullAccessUsageDescription</key><string>Apple requires full Reminders permission for access. This setup step does not read, change or send reminders.</string>
 <key>NSLocationUsageDescription</key><string>Solum can prepare a local Location connection when you choose. This setup step does not obtain or send your location.</string>
 <key>NSLocationWhenInUseUsageDescription</key><string>Solum can prepare an optional Location connection when you choose. This setup step does not obtain or send your location.</string>
+<key>NSPhotoLibraryUsageDescription</key><string>Solum can prepare an optional Photos connection when you choose. This setup step does not read, change or send photos.</string>
 </dict></plist>

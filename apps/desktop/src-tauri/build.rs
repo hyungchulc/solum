@@ -6,7 +6,7 @@ fn main() {
             .flag("-fobjc-arc")
             .flag("-fblocks")
             .compile("solum_apple_connections");
-        for framework in ["Foundation", "Contacts", "EventKit", "CoreLocation"] {
+        for framework in ["Foundation", "AppKit", "Contacts", "EventKit", "CoreLocation", "Photos"] {
             println!("cargo:rustc-link-lib=framework={framework}");
         }
     }

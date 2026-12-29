@@ -3184,6 +3184,7 @@ export const ja = {
   "Photos": "写真",
   "Photos requires a separate scoped photo-library integration.": "写真には範囲を限定した別のフォトライブラリ連携が必要です。",
   "Prepare local Contacts access. Apple may allow reading and writing; Solum does not read contact items or write anything here.": "ローカル連絡先へのアクセスを準備します。Appleは読み書きを許可できますが、この段階ではSolumは連絡先項目を読み取ったり変更したりしません。",
+  "Prepare optional Photos permission. Apple may allow reading and writing; Solum does not read photo assets or write anything here.": "任意の写真ライブラリ権限を準備します。Apple は読み取りと書き込みを許可する場合がありますが、ここでは Solum は写真を読み取ったり書き込んだりしません。",
   "Prepare optional system Location permission. Solum does not obtain your location here.": "任意のシステム位置情報権限を準備します。この段階ではSolumは位置情報を取得しません。",
   "Reminders": "リマインダー",
   "Restricted by system": "システムによる制限",

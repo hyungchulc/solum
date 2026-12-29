@@ -3184,6 +3184,7 @@ export const ko = {
   "Photos": "사진",
   "Photos requires a separate scoped photo-library integration.": "사진은 범위가 제한된 별도 사진 보관함 연동이 필요합니다.",
   "Prepare local Contacts access. Apple may allow reading and writing; Solum does not read contact items or write anything here.": "로컬 연락처 접근을 준비합니다. Apple은 읽기와 쓰기를 허용할 수 있지만 이 단계에서 Solum은 연락처 항목을 읽거나 변경하지 않습니다.",
+  "Prepare optional Photos permission. Apple may allow reading and writing; Solum does not read photo assets or write anything here.": "선택적으로 사진 보관함 권한을 준비합니다. Apple은 읽기와 쓰기를 허용할 수 있지만, 여기서 Solum은 사진을 읽거나 아무것도 쓰지 않습니다.",
   "Prepare optional system Location permission. Solum does not obtain your location here.": "선택적으로 시스템 위치 권한을 준비합니다. 이 단계에서 Solum은 위치를 가져오지 않습니다.",
   "Reminders": "미리 알림",
   "Restricted by system": "시스템에서 제한됨",

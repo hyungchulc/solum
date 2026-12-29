@@ -147,6 +147,8 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             apple_connections::request_apple_connection_permission,
             #[cfg(target_os = "macos")]
+            apple_connections::open_apple_permission_settings,
+            #[cfg(target_os = "macos")]
             apple_connections::verify_apple_connection_access,
             get_runtime_info,
             default_workspace_dir,

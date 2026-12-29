@@ -12,13 +12,14 @@ describe('Apple connection permissions',()=>{
       here:()=>true,
       status:vi.fn().mockResolvedValue(rows),
       request:vi.fn().mockResolvedValue(undefined),
+      openSettings:vi.fn().mockResolvedValue(undefined),
       verify:vi.fn().mockResolvedValue(2),
     }
     render(<AppleConnections client={client}/>)
     await screen.findAllByRole('button',{name:'Allow on Mac'})
     expect(client.request).not.toHaveBeenCalled()
     expect(client.verify).not.toHaveBeenCalled()
-    expect(screen.getAllByText('Data connector not ready yet')).toHaveLength(4)
+    expect(screen.getAllByText('Data connector not ready yet')).toHaveLength(5)
     const calendar=screen.getByRole('heading',{name:'Calendar'}).closest('article')!
     const button=calendar.querySelector('button')!
     ;(client.status as ReturnType<typeof vi.fn>).mockResolvedValue(rows.map(row=>row.service==='calendar'?{...row,permission:'allowed'}:row))
@@ -33,7 +34,7 @@ describe('Apple connection permissions',()=>{
     expect(screen.getByRole('heading',{name:'Messages'}).closest('article')?.textContent).toContain('Not available yet')
   })
   it('does not invoke native methods outside a supported window',()=>{
-    const client:AppleConnectionClient={here:()=>false,status:vi.fn(),request:vi.fn(),verify:vi.fn()}
+    const client:AppleConnectionClient={here:()=>false,status:vi.fn(),request:vi.fn(),openSettings:vi.fn(),verify:vi.fn()}
     render(<AppleConnections client={client}/>)
     expect(screen.getByText('Apple permission controls require the packaged macOS app.')).toBeTruthy()
     expect(client.status).not.toHaveBeenCalled()
@@ -43,12 +44,58 @@ describe('Apple connection permissions',()=>{
     const invoke=vi.fn().mockResolvedValue(rows)
     const client=createAppleConnectionClient(invoke,()=>true)
     expect(await client.status()).toEqual(rows)
-    invoke.mockResolvedValue([...rows.slice(0,3),rows[0]])
+    invoke.mockResolvedValue([...rows.slice(0,4),rows[0]])
     await expect(client.status()).rejects.toThrow('Invalid')
     const calls=invoke.mock.calls.length
     await expect(client.verify('location')).rejects.toThrow('does not support')
+    await expect(client.verify('photos')).rejects.toThrow('does not support')
     expect(invoke).toHaveBeenCalledTimes(calls)
     invoke.mockResolvedValue(-1)
     await expect(client.verify('contacts')).rejects.toThrow('Invalid')
   })
+  it('refreshes lost permission on focus, clears historic counts and opens only the chosen OS settings pane',async()=>{
+    const allowed=rows.map(row=>row.service==='calendar'?{...row,permission:'allowed' as const}:row)
+    const denied=rows.map(row=>row.service==='calendar'?{...row,permission:'denied' as const}:row)
+    const client:AppleConnectionClient={here:()=>true,status:vi.fn().mockResolvedValue(allowed),request:vi.fn(),openSettings:vi.fn().mockResolvedValue(undefined),verify:vi.fn().mockResolvedValue(2)}
+    render(<AppleConnections client={client}/>)
+    fireEvent.click(await screen.findByRole('button',{name:'Verify local access'}))
+    expect(await screen.findByText('Local access checked. Available containers or lists: 2')).toBeTruthy()
+    ;(client.status as ReturnType<typeof vi.fn>).mockResolvedValue(denied)
+    fireEvent.focus(window)
+    const card=screen.getByRole('heading',{name:'Calendar'}).closest('article')!
+    await waitFor(()=>expect(card.textContent).toContain('Not allowed'))
+    expect(screen.queryByText('Local access checked. Available containers or lists: 2')).toBeNull()
+    expect(screen.queryByRole('button',{name:'Verify local access'})).toBeNull()
+    fireEvent.click(Array.from(card.querySelectorAll('button')).find(button=>button.textContent==='Open System Settings')!)
+    await waitFor(()=>expect(client.openSettings).toHaveBeenCalledExactlyOnceWith('calendar'))
+    expect(client.request).not.toHaveBeenCalled()
+    expect(client.verify).toHaveBeenCalledTimes(1)
+  })
+  it('does not preserve permission-allowed UI on status failure and never verifies Photos assets',async()=>{
+    const allowed=rows.map(row=>row.service==='photos'?{...row,permission:'allowed' as const}:row)
+    const client:AppleConnectionClient={here:()=>true,status:vi.fn().mockResolvedValue(allowed),request:vi.fn(),openSettings:vi.fn(),verify:vi.fn()}
+    render(<AppleConnections client={client}/>)
+    await screen.findByText('Permission allowed')
+    const photos=screen.getByRole('heading',{name:'Photos'}).closest('article')!
+    expect(photos.textContent).toContain('Data connector not ready yet')
+    expect(photos.textContent).not.toContain('Verify local access')
+    ;(client.status as ReturnType<typeof vi.fn>).mockRejectedValue(Error('unavailable'))
+    fireEvent.click(screen.getByRole('button',{name:'Check permissions again'}))
+    await screen.findByRole('alert')
+    expect(screen.queryByText('Permission allowed')).toBeNull()
+    expect(client.request).not.toHaveBeenCalled();expect(client.verify).not.toHaveBeenCalled()
+  })
+
+  it('discards a local access count if the permission changes during verification',async()=>{
+    const allowed=rows.map(row=>row.service==='contacts'?{...row,permission:'allowed' as const}:row)
+    const limited=rows.map(row=>row.service==='contacts'?{...row,permission:'limited' as const}:row)
+    const status=vi.fn().mockResolvedValue(allowed)
+    const client:AppleConnectionClient={here:()=>true,status,request:vi.fn(),openSettings:vi.fn(),verify:vi.fn().mockImplementation(async()=>{status.mockResolvedValue(limited);return 8})}
+    render(<AppleConnections client={client}/>)
+    fireEvent.click(await screen.findByRole('button',{name:'Verify local access'}))
+    await screen.findByText('Limited permission')
+    expect(screen.queryByText('Local access checked. Available containers or lists: 8')).toBeNull()
+    expect(client.request).not.toHaveBeenCalled()
+  })
+
 })

@@ -1,6 +1,8 @@
 /** Local native-only permission/status and bounded count verification. No data API. */
-import {isNativeQuickCapture,isNativeCaptureWindow} from './nativeQuickCapture'
-export const appleServices=['contacts','calendar','reminders','location'] as const
+import {isNativeCaptureWindow} from './nativeQuickCapture'
+import {usesManagedDaemon} from './daemonConnection'
+import {isNativeTimelineWindow} from './nativeTimelineWindow'
+export const appleServices=['contacts','calendar','reminders','location','photos'] as const
 export type AppleService=typeof appleServices[number]
 export type ApplePermission='not-asked'|'restricted'|'denied'|'allowed'|'write-only'|'limited'|'unknown'
 export interface ApplePermissionRow {service:AppleService;permission:ApplePermission;pending:boolean}
@@ -10,6 +12,7 @@ export interface AppleConnectionClient {
   here:()=>boolean
   status:()=>Promise<ApplePermissionRow[]>
   request:(service:AppleService)=>Promise<void>
+  openSettings:(service:AppleService)=>Promise<void>
   verify:(service:AppleService)=>Promise<number>
 }
 export function createAppleConnectionClient(invoke:Invoke,here:()=>boolean):AppleConnectionClient {
@@ -29,9 +32,10 @@ export function createAppleConnectionClient(invoke:Invoke,here:()=>boolean):Appl
       return checked
     },
     async request(service){available();if(!appleServices.includes(service))throw Error('Invalid service.');await invoke('request_apple_connection_permission',{service})},
+    async openSettings(service){available();if(!appleServices.includes(service))throw Error('Invalid service.');await invoke('open_apple_permission_settings',{service})},
     async verify(service){
       available()
-      if(service==='location'||!appleServices.includes(service))throw Error('This connection does not support count verification.')
+      if(service==='location'||service==='photos'||!appleServices.includes(service))throw Error('This connection does not support count verification.')
       const count=await invoke('verify_apple_connection_access',{service})
       if(typeof count!=='number'||!Number.isSafeInteger(count)||count<0||count>0x7fffffff)throw Error('Invalid local access check.')
       return count
@@ -40,5 +44,5 @@ export function createAppleConnectionClient(invoke:Invoke,here:()=>boolean):Appl
 }
 export const appleConnectionClient=createAppleConnectionClient(
   async(command,args)=>{const{invoke}=await import('@tauri-apps/api/core');return invoke(command,args)},
-  ()=>isNativeQuickCapture()&&!isNativeCaptureWindow()&&navigator.userAgent.includes('Macintosh')
+  ()=>usesManagedDaemon()&&!isNativeCaptureWindow()&&!isNativeTimelineWindow()&&navigator.userAgent.includes('Macintosh')
 )

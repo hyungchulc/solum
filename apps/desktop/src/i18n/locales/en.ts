@@ -3182,6 +3182,7 @@ export const en = {
   "Photos": "Photos",
   "Photos requires a separate scoped photo-library integration.": "Photos requires a separate scoped photo-library integration.",
   "Prepare local Contacts access. Apple may allow reading and writing; Solum does not read contact items or write anything here.": "Prepare local Contacts access. Apple may allow reading and writing; Solum does not read contact items or write anything here.",
+  "Prepare optional Photos permission. Apple may allow reading and writing; Solum does not read photo assets or write anything here.": "Prepare optional Photos permission. Apple may allow reading and writing; Solum does not read photo assets or write anything here.",
   "Prepare optional system Location permission. Solum does not obtain your location here.": "Prepare optional system Location permission. Solum does not obtain your location here.",
   "Reminders": "Reminders",
   "Restricted by system": "Restricted by system",
