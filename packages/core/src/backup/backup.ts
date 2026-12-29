@@ -4,6 +4,7 @@ import { chmod, copyFile, lstat, mkdir, open, readdir, readFile, realpath, rm, s
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { OneDb } from "../db/oneDb.js";
+import { rememberBackupFolder } from "../db/backupFolderPointer.js";
 import { recordingPaths, RECORDINGS_FOLDER, wavHeader } from "../meetings/recordings.js";
 import { textOf, told, type SolumText } from "../texts.js";
 import type { MemorySystemKind } from "../types.js";
@@ -303,6 +304,8 @@ export async function backupFolder(workspaceDir: string, folder: string, make = 
   const inside = relative(workspace, real);
   // A backup in the workspace goes away with it, and would be part of the next one.
   if (!inside || (!inside.startsWith("..") && !isAbsolute(inside))) throw told(BackupError, "The folder for backups must be outside the workspace.");
+  // Keep the resolved path beside the workspace so a damaged database can still find its backups (#240).
+  rememberBackupFolder(workspaceDir, real);
   return real;
 }
 
@@ -617,12 +620,12 @@ export async function verifyFolder(dir: string): Promise<StoredManifest> {
   return manifest;
 }
 
-export async function verifyBackup(db: OneDb, folder: string, name: string): Promise<BackupSummary> {
+export async function verifyBackup(db: Pick<OneDb, "workspaceDir">, folder: string, name: string): Promise<BackupSummary> {
   return summary(name, await verifyFolder(backupPath(await backupFolder(db.workspaceDir, folder), name)));
 }
 
 /** Newest first. One whose manifest cannot be read is listed with what is wrong. */
-export async function listBackups(db: OneDb, folder: string): Promise<(BackupSummary | { name: string; problem: string; text?: SolumText })[]> {
+export async function listBackups(db: Pick<OneDb, "workspaceDir">, folder: string): Promise<(BackupSummary | { name: string; problem: string; text?: SolumText })[]> {
   const root = await backupFolder(db.workspaceDir, folder);
   const names = (await readdir(root, { withFileTypes: true })).filter((entry) => entry.isDirectory() && NAME.test(entry.name)).map((entry) => entry.name);
   return Promise.all(names.sort().reverse().map(async (name) => {
