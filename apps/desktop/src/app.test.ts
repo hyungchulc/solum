@@ -224,6 +224,21 @@ describe('HIG design contracts', () => {
     expect(css).toContain('::selection { background: var(--accent-soft); }');
   });
 
+  it('keeps selected navigation neutral across Home, Settings, Help, Memory, Meetings and menus', () => {
+    for (const selector of ['.source-row[aria-current]', '.settings-sidebar [role="tab"][aria-selected="true"]', '.help-nav button[aria-current="page"]', '.memory-page-item[aria-current]', '.meeting-row[aria-current]', '.chat-list li[data-current]']) {
+      expect(css).toContain(selector + ' { background: var(--fill-active); color: var(--label-primary);');
+    }
+    expect(css).toContain('#notes-menu [role="option"][aria-selected="true"] { background: var(--fill-active); color: var(--label-primary); }');
+    expect(css).toContain('.chat-open):focus-visible { outline-offset: -2px; }');
+    expect(source('./components/OneDbView.tsx')).not.toContain('hover:ring-1 ring-accent');
+    expect(source('./components/RecordForm.tsx')).toContain('className="field" name="tags"');
+    expect(css).toContain('.mac-switch[aria-checked="true"] { background: var(--accent); }');
+    expect(css).toContain('.accent-swatch[aria-pressed="true"] { outline: 1px solid var(--label-secondary); outline-offset: 2px; }');
+    expect(css).toContain('.accent-swatch:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }');
+    expect(css).toContain('.memory-choice:has(input:checked) { background: var(--fill-active); color: var(--label-primary); }');
+    expect(css).toContain('.memory-system-card[data-active-memory] { border-color: var(--label-secondary); }');
+  });
+
   it('meets WCAG AA for text in both themes, and more contrast makes the muted text readable', () => {
     const rgb = (value: string, base: readonly number[]): number[] => {
       const hex = /^#([0-9a-f]{6})$/i.exec(value)

@@ -26,6 +26,17 @@ let html = """
 <div id="palette" class="command-palette-input"><input id="command" aria-label="Search commands"></div>
 <textarea class="quick-capture-text" id="quick"></textarea>
 <div class="timeline-strip" id="timeline" tabindex="0"></div>
+<button class="source-row" id="home-nav" aria-current="page">Home</button>
+<div class="settings-sidebar"><button role="tab" aria-selected="true" id="settings-nav">Appearance</button></div>
+<div class="help-nav"><button aria-current="page" id="help-nav">Help</button></div>
+<button class="memory-page-item" aria-current="page" id="memory-nav">Memory</button>
+<button class="meeting-row" aria-current="page" id="meeting-nav">Meeting</button>
+<ul class="chat-list"><li data-current="true" id="chat-row"><button class="chat-open" id="chat-nav">Chat</button></li></ul>
+<div class="command-palette-option" aria-selected="true" id="command-row">Command</div>
+<ul id="notes-menu"><li role="option" aria-selected="true" id="notes-option">Block</li></ul>
+<button class="accent-swatch" aria-pressed="true" id="swatch" data-accent="purple" aria-label="Purple"></button>
+<label class="memory-choice" id="memory-choice"><input type="radio" checked>Memory choice</label>
+<article class="card memory-system-card" data-active-memory id="memory-card">Active memory</article>
 </body></html>
 """
 let checks = """
@@ -63,6 +74,15 @@ for (const theme of ['light','dark']) for(const accent of ['blue','purple']) for
   focus('command');hidden('command');visible('palette',color,width,'-1px');
   focus('quick');visible('quick',color,width,'-1px');
   focus('timeline');visible('timeline',color,width,'-2px');
+  const selectedBackground=style('home-nav').backgroundColor, selectedColor=style('home-nav').color;
+  for (const id of ['settings-nav','help-nav','memory-nav','meeting-nav','chat-row','command-row','notes-option']) {
+    eq(style(id).backgroundColor,selectedBackground,id+' selected fill');eq(style(id).color,selectedColor,id+' selected text');passed++;
+  }
+  for (const id of ['home-nav','settings-nav','help-nav','memory-nav','meeting-nav','chat-nav']) {focus(id);visible(id,color,width,'-2px');}
+  eq(style('memory-choice').backgroundColor,selectedBackground,'memory choice selected fill');passed++;
+  eq(style('memory-card').borderTopColor,style('swatch').outlineColor, 'active memory neutral edge');passed++;
+  eq(style('swatch').outlineWidth,'1px','swatch selection edge');eq(style('swatch').boxShadow,'none','swatch no stacked shadow');passed++;
+  focus('swatch');visible('swatch',color,width,'2px');eq(style('swatch').boxShadow,'none','focused swatch no stacked shadow');passed++;
 }
 return passed;
 """
