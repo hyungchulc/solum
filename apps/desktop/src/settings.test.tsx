@@ -129,6 +129,14 @@ describe('Settings window integration',()=>{
     set('Soft limit for grok, in tokens a month','0');await saved();expect(stored.models.tokenLimits).toEqual({codex:200000})
     expect(limits()).toEqual([['Soft limit for Codex, in tokens a month','200000']])
   })
+  it('warns before a limit from 80% on, at another mark, or not at all',async()=>{
+    modal('models')
+    const mark=screen.getByRole('spinbutton',{name:'Warn at (%)'}) as HTMLInputElement, on=screen.getByRole('switch',{name:'Warn me before a limit'})
+    expect([mark.value,on.getAttribute('aria-checked')]).toEqual(['80','true'])
+    fireEvent.change(mark,{target:{value:'101'}});fireEvent.blur(mark);expect(api.updateSettings).not.toHaveBeenCalled()
+    fireEvent.change(mark,{target:{value:'60'}});fireEvent.blur(mark);await saved()
+    fireEvent.click(on);await saved();expect(stored.models).toMatchObject({limitWarnings:false,limitWarningPct:60})
+  })
   it('asks a command about its sign-in only when told to',async()=>{
     const signIn=vi.spyOn(api,'signIn').mockResolvedValue({signedIn:false,note:'Run "codex" in a terminal and sign in there.'})
     modal('models')
