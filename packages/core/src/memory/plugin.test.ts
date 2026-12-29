@@ -41,9 +41,10 @@ describe("memory plugins", () => {
     read.mockClear();
     await writeFile(page, "One");
     // A file that changed just now has no stamp to be trusted by yet; once it has settled, the same mark comes back.
+    let one: Awaited<ReturnType<typeof mark>>;
     const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 10_000);
     try {
-      const one = await mark();
+      one = await mark();
       expect(await mark(one)).toBe(one);
       expect(read).toHaveBeenCalledOnce();
       await writeFile(page, "Two!");
