@@ -1354,6 +1354,60 @@ describe("backups", () => {
     await ok("PATCH", "/api/settings", { advanced: { backupDir: "" } });
   });
 
+  it("encrypts them with a passphrase that no answer, file or log has, and restores only with it", async () => {
+    const words = "correct horse battery", folder = await mkdtemp(path.join(os.tmpdir(), "solum-locked-")), said: string[] = [];
+    const logged = (["log", "warn", "error"] as const).map((name) => vi.spyOn(console, name).mockImplementation((...all) => { said.push(all.join(" ")); }));
+    const ask = async (method: string, route: string, body?: unknown) => { const answer = await call(method, route, body); said.push(JSON.stringify(answer.data)); return answer; };
+    try {
+      await ok("PATCH", "/api/settings", { advanced: { backupDir: folder } });
+      for (const body of [{}, { passphrase: "short" }, { passphrase: 5 }, { passphrase: words, seen: "another" }]) expect((await ask("PUT", "/api/backups/encryption", body)).status).toBe("seen" in body ? 409 : 400);
+      const { encryption } = (await ask("PUT", "/api/backups/encryption", { passphrase: words })).data;
+      expect((await ask("GET", "/api/backups")).data).toMatchObject({ encryption, backups: [] });
+      // A window that still shows that they are not encrypted, or that they are when they are not.
+      expect((await ask("POST", "/api/backups", { encryption: "" })).status).toBe(409);
+      const { backup } = (await ask("POST", "/api/backups", { encryption })).data;
+      expect(backup).toMatchObject({ encrypted: true, complete: true });
+      const { counts, leftOut, outside, ...open } = backup;
+      expect((await ask("GET", "/api/backups")).data.backups).toEqual([open]);
+      expect((await ask("POST", "/api/backups/verify", { name: backup.name })).data).toEqual({ backup: open });
+      const seen = { workspace: ctx.workspaceDir, folder, name: backup.name, digest: backup.digest, confirm: true };
+      for (const [body, key] of [[seen, "This backup is encrypted. Enter the passphrase that was set when it was made."], [{ ...seen, passphrase: "wrong horse battery" }, "This passphrase does not open this backup. Nothing was changed."]] as const) {
+        expect(await ask("POST", "/api/backups/restore", body)).toMatchObject({ status: 400, data: { text: { key } } });
+      }
+      expect((await ask("GET", "/api/backups")).data.restore).toBeNull();
+      const { restore } = (await ask("POST", "/api/backups/restore", { ...seen, passphrase: words })).data;
+      expect(restore).toMatchObject({ done: false, backup });
+      expect((await ask("DELETE", `/api/backups/restore/${restore.id}`)).status).toBe(200);
+      for (const route of ["/api/bootstrap", "/api/settings", "/api/security"]) await ask("GET", route);
+      expect((await ask("DELETE", "/api/backups/encryption/another")).status).toBe(409);
+      expect((await ask("DELETE", `/api/backups/encryption/${encryption}`)).data).toEqual({ encryption: null });
+      expect((await ask("GET", "/api/backups")).data).not.toHaveProperty("encryption");
+      expect((await ask("POST", "/api/backups", { encryption })).status).toBe(409);
+      expect((await ask("POST", "/api/backups", { encryption: "" })).data.backup).not.toHaveProperty("encrypted");
+      // The key in the settings is locked, and no answer has even that.
+      for (const mark of [words, "wrong horse", "AGE-SECRET-KEY", "age1", "\"locked\""]) expect(said.filter((text) => text.includes(mark)), mark).toEqual([]);
+      const written = async (dir: string): Promise<string[]> => (await Promise.all((await readdir(dir, { withFileTypes: true })).map((entry) => (entry.isDirectory() ? written(path.join(dir, entry.name)) : [path.join(dir, entry.name)])))).flat();
+      for (const file of [...await written(ctx.workspaceDir), ...await written(folder)]) for (const mark of [words, "wrong horse", "AGE-SECRET-KEY"]) expect((await readFile(file)).includes(mark), file).toBe(false);
+    } finally {
+      for (const spy of logged) spy.mockRestore();
+      await ok("PATCH", "/api/settings", { advanced: { backupDir: "" } });
+      await rm(folder, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("clears away what a stop left without encryption, but only when solumd starts", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "solum-swept-")), left = [path.join(dir, ".backup-copy-x.db"), path.join(dir, "restore/ready-stopped/solum.db")];
+    (await createSolumContext({ workspaceDir: dir })).db.close();
+    for (const place of left) { await mkdir(path.dirname(place), { recursive: true }); await writeFile(place, "readable"); }
+    const there = () => Promise.all(left.map((place) => stat(place).then(() => true, () => false)));
+    // The program of an agent starts while solumd may be making one.
+    (await createSolumContext({ workspaceDir: dir })).db.close();
+    expect(await there()).toEqual([true, true]);
+    (await createSolumContext({ workspaceDir: dir, finishRestore: true })).db.close();
+    expect(await there()).toEqual([false, false]);
+    await rm(dir, { recursive: true, force: true });
+  });
+
   it("puts a restore in place when solumd starts", async () => {
     const base = await mkdtemp(path.join(os.tmpdir(), "solum-restore-"));
     const workspaceDir = path.join(base, "workspace");

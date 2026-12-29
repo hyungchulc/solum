@@ -35,7 +35,7 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 - The database gets mode 600 at every start, an older one too. Some drives, such as an external one without file modes, do not take it. Solum then still opens the database, because the user chose that place, but says so at the start and as `databaseRights: "shared"` in `GET /api/security`.
 - Uploads and memory pages get mode 600 when Solum writes them. Pages that were already in a connected folder keep theirs until then.
 - Memory paths cannot leave the memory folder, by `..` or by a symbolic link.
-- The database is not encrypted. Anyone who can read the user's files, or a backup of them, can read it. Encryption is open in #16.
+- The database is not encrypted. Anyone who can read the user's files, or a backup of them that is not encrypted, can read it. Encryption is open in #16.
 
 ## Captured text
 
@@ -50,8 +50,12 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 
 ## Backups
 
-- A backup has the text of the whole workspace and is not encrypted. It gets the modes 700 and 600, where the drive has them. Passwords of messengers and secrets of MCP servers are not in it.
+- A backup has the text of the whole workspace. It is encrypted only when the user has set a passphrase for that. It gets the modes 700 and 600, where the drive has them. Passwords of messengers and secrets of MCP servers are not in it.
 - A restore takes only files that its manifest lists, inside the folders of a workspace. Their checksums find damage. They do not prove who made a backup, so restore only your own.
+- With a passphrase, every file is encrypted in the age v1 format, with the cryptography of Node (X25519, HKDF-SHA-256, ChaCha20-Poly1305, and scrypt with 2^18 rounds for the passphrase). Everything is encrypted to one X25519 key, and that key to the passphrase, because an age file for a passphrase may have no other recipient. The folder shows the date, sizes and number of files, and a random id of the workspace, and nothing else.
+- The passphrase is in the form while it is typed, in the one request that sends it, and in memory while it is used. It is in no database, backup, log, error or answer. The workspace has the public key, and the secret one only encrypted with the passphrase. Whoever has a backup can try passphrases on that, so its strength is all that protects it.
+- Encryption protects against reading. It does not prove who made a backup: whoever has the public key, which is in the workspace, can make one that opens. Somebody who can write to the folder can delete backups or put an older one back.
+- Nothing readable is ever written to the folder of an encrypted backup. The database is copied into the workspace first, with mode 600, and a prepared restore waits there without encryption, like the workspace itself. What a crash leaves of either goes at the next start.
 - A restored backup cannot send a message, use an MCP server or start a plugin by itself. See [backups](backups.md).
 
 ## Models

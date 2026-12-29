@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import {
-  applyRestore, assertNoExchange, cancelRestore, CONNECTED_DIRS_KEY, createBackup, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, verifyBackup,
+  applyRestore, assertNoExchange, cancelRestore, clearBackupLeftovers, CONNECTED_DIRS_KEY, createBackup, encryptBackups, encryptionId, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, stopEncryptingBackups, verifyBackup,
   FOREST_CHOICES, superseded, ForestAgent, ForestError, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   checkSignIn, Conversations,
   agentEndpoint, BRIDGE_PORT, bridgeCommand, detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
@@ -113,7 +113,11 @@ export async function createSolumContext(
     // Solum may have stopped after deleting a record and before removing its files.
     db.removeDeletedFiles();
     // The same in the middle of an import. Only solumd knows that nobody is importing.
-    if (options.finishRestore) { await clearStaging(db); new SentLog(db).tidy(); }
+    if (options.finishRestore) {
+      await clearStaging(db);
+      new SentLog(db).tidy();
+      await clearBackupLeftovers(workspaceDir).catch((error: Error) => console.error(`What a backup or a restore has left in the workspace could not be removed yet: ${error.message}`));
+    }
     const memoryHub = new MemoryHub(workspaceDir);
     await memoryHub.init();
     const scheduler = new SchedulerEngine(db);
@@ -325,7 +329,24 @@ const backupDir = (ctx: SolumContext) => getSettings(ctx.db).advanced.backupDir;
 
 async function backups({ ctx }: RouteCall) {
   const folder = backupDir(ctx);
-  return { workspace: ctx.workspaceDir, folder, restore: restoreStatus(ctx.workspaceDir), backups: folder ? await listBackups(ctx.db, folder) : [] };
+  const backups = folder ? await listBackups(ctx.db, folder) : [], encryption = encryptionId(ctx.db);
+  return { workspace: ctx.workspaceDir, folder, restore: restoreStatus(ctx.workspaceDir), backups, ...(encryption && { encryption }) };
+}
+
+/** `encryption` is what the user saw, where empty means none. Without it, such as from a script, the setting of now decides. */
+const makeBackup = async ({ ctx, body }: RouteCall) => ({ backup: await createBackup(ctx.db, backupDir(ctx), { seen: "encryption" in body ? optString(body, "encryption") || null : undefined }) });
+
+/** A new passphrase, also in place of another one. `seen` stands for that one, as it was shown. */
+async function lockBackups({ ctx, body }: RouteCall) {
+  const passphrase = reqString(body, "passphrase");
+  authorizeUserAction(ctx, "settings_change", "a passphrase for new backups");
+  return { encryption: await encryptBackups(ctx.db, passphrase, optString(body, "seen") || null) };
+}
+
+function unlockBackups({ ctx, params }: RouteCall) {
+  authorizeUserAction(ctx, "settings_change", "new backups without encryption");
+  stopEncryptingBackups(ctx.db, params[0]!);
+  return { encryption: null };
 }
 
 /** Checks the backup and gets it ready. It takes the place of the workspace when solumd starts the next time. */
@@ -334,7 +355,7 @@ async function restoreBackup({ ctx, body }: RouteCall) {
   if (optBoolean(body, "confirm") !== true) throw new InputError("confirm must be true to replace the workspace with a backup.");
   const seen = { workspace: reqString(body, "workspace"), folder: reqString(body, "folder"), digest: reqString(body, "digest") };
   authorizeUserAction(ctx, "delete_record", `the workspace, to be replaced by ${name}`);
-  return { restore: await prepareRestore(ctx.db, backupDir(ctx), name, seen) };
+  return { restore: await prepareRestore(ctx.db, backupDir(ctx), name, seen, optString(body, "passphrase")) };
 }
 
 /** Marks the ones that the user has seen, and answers with how things are then. */
@@ -1416,7 +1437,9 @@ const ROUTES: Route[] = [
   route("POST", "/api/notes/import", ({ ctx, body }) => bringNotes(ctx, body)),
   route("POST", "/api/notes/export", ({ ctx, body }) => takeNotes(ctx, body)),
   route("GET", "/api/backups", backups),
-  route("POST", "/api/backups", async ({ ctx }) => ({ backup: await createBackup(ctx.db, backupDir(ctx)) })),
+  route("POST", "/api/backups", makeBackup),
+  route("PUT", "/api/backups/encryption", lockBackups),
+  route("DELETE", "/api/backups/encryption/:id", unlockBackups),
   route("POST", "/api/backups/verify", async ({ ctx, body }) => ({ backup: await verifyBackup(ctx.db, backupDir(ctx), reqString(body, "name")) })),
   route("POST", "/api/backups/restore", restoreBackup),
   route("DELETE", "/api/backups/restore/:id", async ({ ctx, params }) => { await cancelRestore(ctx.workspaceDir, params[0]!); return { restore: null }; }),
