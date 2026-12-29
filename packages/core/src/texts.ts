@@ -15,6 +15,7 @@ export const PICK_TEXTS = [
 
 /** What a scheduled run did: each line of `summary` when it went well. The later lines of a daily brief are titles of pages. */
 export const RUN_TEXTS = [
+  "Offline retrieval benchmark",
   "Removed {count} captures older than {days} days.",
   "Kept {count} that are bookmarked or in use.",
   "Stopped, because you chose to keep them all.",
