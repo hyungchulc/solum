@@ -1,9 +1,10 @@
+import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, truncate, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { checkMcpServer, createBackup, getSettings, prepareRestore, Recordings, updateSettings, PLUGIN_DIRS_KEY, LimitLog, UsageLog, Conversations } from "@solum/core";
+import { checkMcpServer, createBackup, getSettings, MeetingCompletion, prepareRestore, Recordings, updateSettings, PLUGIN_DIRS_KEY, LimitLog, UsageLog, Conversations } from "@solum/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSolumContext, createSolumServer, type SolumContext } from "./app.js";
 import { handleMcpRequest } from "./mcp.js";
@@ -1968,6 +1969,27 @@ describe("the workspace that the app shows", () => {
     // Other programs of the user do not show one.
     expect((await ok("POST", "/api/records", { type: "note", title: "A script" })).record.title).toBe("A script");
   });
+});
+
+it("owned automatic meeting completion exposes only status and one durable notice claim, not transcript publication",async()=>{
+  await ok("PATCH","/api/settings",{privacy:{meetingAutoSummary:"solum-local"}});
+  const {record,lease}=await ok("POST","/api/recording",{title:"Synthetic completion"});
+  await ok("POST","/api/recording/audio",{lease,offset:0,contentBase64:Buffer.from([0,0,0,0]).toString("base64")});
+  const ended=(await ok("POST","/api/recording/end",{lease})).record;
+  const endpoint=`/api/records/${record.id}/auto-summary`;
+  expect((await ok("GET",endpoint)).completion).toMatchObject({state:"waiting_transcript"});
+  expect((await call("POST",endpoint,{text:"unverified fixture"})).status).toBe(405);
+  const file=ended.attachments[0], digest=createHash("sha256").update(await readFile(path.join(workspaceDir,file.relativePath))).digest("hex");
+  const owner=new MeetingCompletion(ctx.db), ticket=(await owner.claim(record.id,digest,true))!;
+  expect(ticket).toBeTruthy();
+  expect(owner.complete(ticket,{version:1,status:"transcribed",text:"We decided to ship the synthetic fixture."},true)?.state).toBe("done");
+  expect((await ok("GET",endpoint)).completion).toMatchObject({state:"done"});
+  expect(JSON.stringify((await ok("GET",endpoint))).includes(ticket.claim)).toBe(false);
+  const notices=(await ok("GET","/api/notices")).notices.filter((item:{kind:string})=>item.kind==="meeting_summary");
+  expect(notices).toMatchObject([{recordId:record.id,title:"Synthetic completion"}]);
+  expect(await ok("POST",endpoint+"/notice",{})).toEqual({claimed:true});
+  expect(await ok("POST",endpoint+"/notice",{})).toEqual({claimed:false});
+  expect((await ok("POST",endpoint+"/cancel",{})).completion.state).toBe("done");
 });
 
 describe("notices", () => {

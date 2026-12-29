@@ -54,13 +54,13 @@ export function MeetingsView({ data, refresh, visible, defaultModel, opened, ope
         <ul className="card !p-2 self-start" aria-label={t('Meetings')}>{meetings.map(meeting => <li key={meeting.id}>
           <button className="meeting-row" aria-current={meeting.id === chosen?.id || undefined} onClick={() => open(meeting.id)}>
             <span className="break-words">{meeting.title}</span><span className="muted">{meeting.id === recorded?.id ? t('Recording') : meeting.startAt && formatDate(locale, dateOf(meeting.startAt))}</span></button></li>)}</ul>
-        {chosen && <Meeting key={chosen.id} meeting={chosen} visible={visible} data={data} defaultModel={defaultModel} summaries={summaries} busy={!!busy} run={run} edit={() => setEditing(chosen)}/>}
+        {chosen && <Meeting key={chosen.id} meeting={chosen} visible={visible} data={data} defaultModel={defaultModel} summaries={summaries} busy={!!busy} run={run} refresh={refresh} edit={() => setEditing(chosen)}/>}
       </div>}
     {editing && <RecordForm key={editing.id} record={editing} records={data.records} flagDirectives={data.settings.privacy.flagSuspiciousDirectives} open={setEditing} refresh={refresh} close={() => setEditing(undefined)}/>}
   </div>
 }
 
-function Meeting({ meeting, visible, data, defaultModel, summaries, busy, run, edit }: { meeting: OneDbRecord; visible: boolean; data: ViewProps['data']; defaultModel: string; summaries: ReturnType<typeof useSummaries>; busy: boolean; run: ReturnType<typeof useAction>['run']; edit: () => void }) {
+function Meeting({ meeting, visible, data, defaultModel, summaries, busy, run, refresh, edit }: { meeting: OneDbRecord; visible: boolean; data: ViewProps['data']; defaultModel: string; summaries: ReturnType<typeof useSummaries>; busy: boolean; run: ReturnType<typeof useAction>['run']; refresh:ViewProps['refresh']; edit: () => void }) {
   const { t, locale } = useI18n()
   const api = useApi()
   const lines = useMemo(() => transcriptOf(meeting.body), [meeting.body])
@@ -123,7 +123,7 @@ function Meeting({ meeting, visible, data, defaultModel, summaries, busy, run, e
             onKeyDown={event => { if (event.key === 'Escape' && !event.nativeEvent.isComposing) setRenaming(undefined) }}/>
           <button className="btn" disabled={busy || !renaming.to.trim()}>{t('Save')}</button></form>
       : <button key={name} className="chip" aria-label={t('Rename {name}', { name })} onClick={() => setRenaming({ from: name, to: name })}>{name}<Pencil/></button>)}</div>}
-    <MeetingSummary meeting={meeting} lines={lines} data={data} defaultModel={defaultModel} summaries={summaries} busy={busy} run={run}/>
+    <MeetingSummary meeting={meeting} lines={lines} data={data} defaultModel={defaultModel} summaries={summaries} busy={busy} run={run} visible={visible} refresh={refresh}/>
     {lines.length ? <ol className="transcript" aria-label={t('Transcript')}>{lines.map((line, index) => <li key={index} aria-current={index === at || undefined}>
         {line.ms === undefined ? <span/> : <button className="transcript-time" disabled={!sound} aria-label={t('Play from {time}', { time: clockOf(line.ms) })} onClick={() => void play(line.ms!)}>{clockOf(line.ms)}</button>}
         <p>{line.speaker && <strong>{line.speaker} </strong>}{line.text}</p></li>)}</ol>

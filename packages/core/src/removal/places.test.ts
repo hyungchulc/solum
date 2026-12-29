@@ -391,7 +391,9 @@ describe("what this list goes by", () => {
       // Writes the copies in the workspace, and a CLI's own settings file, only after a preview the user saw.
       "packages/core/src/extensions/configFile.ts",
       // Writes the skill files into the skill folders of the CLIs, only after a preview the user saw.
-      "packages/core/src/extensions/skillFolders.ts", "packages/core/src/meetings/recordings.ts",
+      "packages/core/src/extensions/skillFolders.ts",
+      // Opens the sealed recording in the workspace read-only to hash it; writes nothing (#13).
+      "packages/core/src/meetings/meetingCompletion.ts", "packages/core/src/meetings/recordings.ts",
       "packages/core/src/memory/checkPlugin.ts", "packages/core/src/memory/forestAgent.ts",
       // A pass of a Memory Forest writes only into the copy in the workspace that it puts into the forest or throws away, and keeps what would have been lost there.
       "packages/core/src/memory/forestCopy.ts", "packages/core/src/memory/forestLock.ts", "packages/core/src/memory/forestPasses.ts", "packages/core/src/memory/forestTools.ts", "packages/core/src/memory/memoryForest.ts", "packages/core/src/memory/memoryHub.ts", "packages/core/src/models/providers.ts", "packages/core/src/models/quotaStatus.ts",
