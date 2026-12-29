@@ -537,6 +537,44 @@ describe("signing out", () => {
     expect([servers.get(id)!.account!.state, files(), asked("tools/call"), valid.size, refreshes.size]).toEqual(["out", [], [], 0, 0]);
   });
 
+  it("ends a held tool call of a server without a stored sign-in when it is removed", async () => {
+    // A header of the user's own: there is no OAuth account stored for this server.
+    server.accepts = (token) => token === "static";
+    const added = await servers.add({ name: "Static", url: server.url, secrets: { Authorization: "Bearer static" } });
+    expect(servers.get(added.id)!.account).toBeUndefined();
+    servers.allow(added.id, added.tools[0]!, "free");
+    const session = await servers.open(added.id);
+    let go!: () => void;
+    server.hold = new Promise((resolve) => { go = resolve; });
+    const call = session.call("look", {}).then(() => undefined, (error: Error) => error);
+    await vi.waitFor(() => expect(asked("tools/call")).toHaveLength(1));
+    servers.remove(added.id);
+    const outcome = await Promise.race([call, new Promise((resolve) => setTimeout(() => resolve("still waiting"), 400))]);
+    go();
+    expect(outcome).not.toBe("still waiting");
+    expect((outcome as Error).message).toContain("removed meanwhile");
+    await servers.close();
+    expect([servers.list(), files()]).toEqual([[], []]);
+  });
+
+  it("ends a held tool call of a signed-in server when it is removed", async () => {
+    const id = await add();
+    await signIn(id);
+    servers.allow(id, servers.get(id)!.tools[0]!, "free");
+    const session = await servers.open(id);
+    let go!: () => void;
+    server.hold = new Promise((resolve) => { go = resolve; });
+    const call = session.call("look", {}).then(() => undefined, (error: Error) => error);
+    await vi.waitFor(() => expect(asked("tools/call")).toHaveLength(1));
+    servers.remove(id);
+    const outcome = await Promise.race([call, new Promise((resolve) => setTimeout(() => resolve("still waiting"), 400))]);
+    go();
+    expect(outcome).not.toBe("still waiting");
+    expect((outcome as Error).message).toContain("removed meanwhile");
+    await servers.close();
+    expect([servers.list(), files()]).toEqual([[], []]);
+  });
+
   it("also happens when the server is removed, and a new sign-in ends the use of the old one", async () => {
     const id = await add();
     await signIn(id);

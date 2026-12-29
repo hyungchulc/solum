@@ -216,7 +216,8 @@ export class McpAccounts {
   /** The server goes, and so does everything here. The service hears of it, but nobody waits for that. */
   remove(id: string): void {
     this.cancel(id);
-    if (!this.stored(id)) return;
+    // Even when no sign-in is stored for it (a header of the user's own, or none), a call that is under way still
+    // uses the server: forget() runs the end hook once, which ends that running session too.
     const kept = this.forget(id);
     if (kept) void this.revoke(kept, kept.client, kept.tokens);
   }
