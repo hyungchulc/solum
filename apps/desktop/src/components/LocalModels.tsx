@@ -12,6 +12,7 @@ import { errorMessage, StatusPill, useAction } from './ui'
 const RUNNING_MS = 1000, IDLE_MS = 5000
 /** For Korean and English together. See docs/blueprint.md. */
 const SUGGESTED_EMBEDDING = 'bge-m3'
+const EXAMPLE = 'gemma3:4b'
 const USES = {
   default: 'Default provider', auto: 'The list of Auto', embedding: 'Search by meaning', chat: 'Chat', coding: 'Coding', analysis: 'Analysis', quick_lookup: 'Quick Lookup', local_private: 'Local & Private',
 } satisfies Record<ModelUse, MessageKey>
@@ -205,7 +206,7 @@ export function LocalModels({ settings, nameOf, save, changed }: {
     {!!downloads.length && <ul className="local-models" aria-label={t('Downloads of models')}>{downloads.map(job => <Download key={job.id} job={job} busy={!!busy} act={act}/>)}</ul>}
     {ready && <form className="settings-list" onSubmit={event => { event.preventDefault(); if (parsed && (!parsed.otherHost || allowed === parsed.host)) begin(parsed.name, parsed.otherHost ? allowed : undefined) }}>
       <h4><label htmlFor="local-model-name">{t('Get a model')}</label></h4>
-      <div className="settings-list-add"><input id="local-model-name" className="field" value={text} maxLength={400} spellCheck={false} autoCapitalize="off" autoComplete="off" placeholder="gemma3:4b" aria-describedby="local-model-about" onChange={event => { setText(event.target.value); setAllowed(''); setRemoved('') }}/>
+      <div className="settings-list-add"><input id="local-model-name" className="field" value={text} maxLength={400} spellCheck={false} autoCapitalize="off" autoComplete="off" placeholder={EXAMPLE} aria-describedby="local-model-about" onChange={event => { setText(event.target.value); setAllowed(''); setRemoved('') }}/>
         <button className="btn" disabled={!!busy || !parsed || (parsed.otherHost && allowed !== parsed.host)}>{t('Look for it')}</button></div>
       <div id="local-model-about">
         {text.trim() && !parsed ? <p>{t(name === 'address' ? 'Give only the name of the model, such as gemma3:4b, and no web address.' : name === 'host' ? 'The first part of this name would be another server, and it is not the public name of one. Solum gets nothing from there.' : 'This is not a name that Ollama knows, such as gemma3:4b.')}</p>
