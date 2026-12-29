@@ -6,7 +6,7 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import {
   applyRestore, assertNoExchange, cancelRestore, CONNECTED_DIRS_KEY, createBackup, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, verifyBackup,
-  answerChat, answerFromRecords, CAPTION_LIMITS, captureWindow, CONTEXT_LINES, linesAround, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
+  answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, captureWindow, CONTEXT_LINES, linesAround, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   checkSignIn, Conversations,
   detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
@@ -623,19 +623,24 @@ interface Question {
   attached?: string[];
   modelId?: string;
   onDevice?: boolean;
+  /** The model that may look up on the web what the user wrote. */
+  web?: string;
 }
 
 /** Answers with what the workspace knows. Changes nothing in it. */
-async function answerQuestion(ctx: SolumContext, { message, history, attached = [], modelId, onDevice }: Question, signal: AbortSignal) {
+async function answerQuestion(ctx: SolumContext, { message, history, attached = [], modelId, onDevice, web }: Question, signal: AbortSignal) {
+  const { routingMode, defaultProvider } = getSettings(ctx.db).models;
+  const chosen = modelId || (routingMode === "auto" ? AUTO_MODEL : defaultProvider);
+  // The default can have changed since the user allowed it.
+  if (web && web !== chosen) throw refuse(409, "Another model would search the web now than the one you allowed it for, so nothing was sent. Check the model and try again.");
   const hits = await ctx.memoryHub.search(message, { limit: 5 });
   const contextSnippets = [...attached, ...hits.map((hit) => hit.excerpt).filter(Boolean)];
-  const { routingMode, defaultProvider } = getSettings(ctx.db).models;
   const recordStats = {
     total: ctx.db.countRecords(), tasks: ctx.db.countRecords({ type: "task" }), projects: ctx.db.countRecords({ type: "project" }), events: ctx.db.countRecords({ type: "event" }),
   };
-  const answer = await answerChat(ctx.db, {
+  const answer: Awaited<ReturnType<typeof answerChatFromWeb>> = await (web ? answerChatFromWeb : answerChat)(ctx.db, {
     onDevice, message, history, contextSnippets, recordStats,
-    modelId: modelId || (routingMode === "auto" ? AUTO_MODEL : defaultProvider),
+    modelId: chosen,
   }, { signal });
   return { ...answer, contextSnippets, recordStats };
 }
@@ -648,16 +653,16 @@ async function chat({ ctx, body, signal }: RouteCall) {
   const conversations = new Conversations(ctx.db);
   if (conversationId !== undefined) found(conversations.get(conversationId), "Chat");
   const files = attachmentsOf(ctx, optStrings(body, "attachmentIds") ?? []);
-  const { reply, modelUsed, usage, routing, rules, generatedDashboard, contextSnippets } = await answerQuestion(ctx, {
-    message, modelId, onDevice,
+  const { reply, modelUsed, usage, routing, rules, web, generatedDashboard, contextSnippets } = await answerQuestion(ctx, {
+    message, modelId, onDevice, web: optString(body, "web"),
     history: conversationId === undefined ? [] : conversations.history(conversationId, onDevice),
     attached: await attachmentSnippets(ctx, files),
   }, signal);
   const conversation = conversations.add(conversationId, {
-    message, reply, modelId, modelUsed, routing, rules, onDevice, context: contextSnippets, files: files.map(({ id, name }) => ({ id, name })),
+    message, reply, modelId, modelUsed, routing, rules, web, onDevice, context: contextSnippets, files: files.map(({ id, name }) => ({ id, name })),
   });
   if (!conversation) throw refuse(409, "This chat was deleted while Solum was answering.");
-  if (!generatedDashboard) return { reply, modelUsed, usage, routing, rules, contextSnippets, conversation };
+  if (!generatedDashboard) return { reply, modelUsed, usage, routing, rules, web, contextSnippets, conversation };
   const saved = ctx.db.createDashboard(generatedDashboard);
   return {
     reply, modelUsed, contextSnippets, conversation,

@@ -260,6 +260,7 @@ export const ERROR_TEXTS = [
   "This picture is too large to show.",
   "This file is not a picture that Solum can show.",
   "This chat was deleted while Solum was answering.",
+  "Another model would search the web now than the one you allowed it for, so nothing was sent. Check the model and try again.",
   "Nothing was run. This plugin or its folder has changed since you saw it. Check the folder and try again.",
   "Nothing was sent. The default model of this workspace is now \"{model}\". Check where your records would go and ask again.",
   "Solum cannot use this messenger yet.",

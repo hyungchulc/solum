@@ -1570,4 +1570,6 @@ export const ko = {
   "Also given, but not named in the answer: {count}": "답에는 나오지 않았지만 함께 전달된 것: {count}개",
   "Records and memories that were not sent because of your excluded words: {count}.": "제외한 단어 때문에 보내지 않은 기록과 기억: {count}개.",
   "The search named no page, so check this answer yourself.": "검색에서 근거가 된 페이지를 밝히지 않았으니, 이 답은 직접 확인하세요.",
+  "{model} searches the web with what you write in this chat. Your notes, files and earlier answers are not part of the search.": "{model}이(가) 이 채팅에 쓴 내용으로 웹을 검색합니다. 노트, 파일, 이전 답변은 검색에 쓰이지 않습니다.",
+  "Another model would search the web now than the one you allowed it for, so nothing was sent. Check the model and try again.": "지금은 허락한 모델이 아닌 다른 모델이 웹을 검색하게 되어 아무것도 보내지 않았습니다. 모델을 확인하고 다시 시도하세요.",
 } satisfies Record<MessageKey, string>
