@@ -8,7 +8,7 @@ A backup is a folder named `solum-backup-` and its date, in the folder that you 
 
 | In it | Not in it |
 | --- | --- |
-| `solum.db`: records, trash, history, chats, rules, settings, job runs, usage, audit log | Passwords of connected messengers (`credentials/`) |
+| `solum.db`: records, trash, history, chats, rules, settings, job runs, usage, audit log | Passwords of connected messengers and secrets of MCP servers (`credentials*` files and the OS keychain / Secret Service items) |
 | `uploads/`: the files that the database lists | Files in `uploads/` that nothing lists |
 | `memory-forest/`, `llm-wiki/`, `memory-plugins/`: memory in the workspace | Memory folders elsewhere and the code of plugins. `manifest.json` says where they are. Back them up on their own |
 | `manifest.json`: format, date, counts, and the size and SHA-256 of every file | What Claude, Codex or Ollama keep. Solum never reads it |

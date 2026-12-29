@@ -1,0 +1,275 @@
+import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { accessSync, chmodSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { delimiter, join } from "node:path";
+import { keychainAccount, type SecretVault } from "./keychain.js";
+
+/** Runs `secret-tool` (libsecret). Injected in tests; it never goes through a shell and is fixed to the tool found on PATH. */
+export type SecretToolRun = (args: string[], input?: string) => { status: number; stdout: string; stderr: string };
+
+const TOOL = "secret-tool";
+const SERVICE = "com.solum.credentials";
+/** The tokens of a sign-in can take some 16 KB each. Nothing that Solum saves is longer than this. */
+const MAX_VALUE = 256 * 1024;
+const ACCOUNT = /^[a-z0-9]{24}-[A-Za-z0-9_.-]+$/;
+const PROBE_ACCOUNT = "000000000000000000000000-credentials-probe";
+
+function runSecretTool(tool: string, args: string[], input?: string): { status: number; stdout: string; stderr: string } {
+  try {
+    const stdout = execFileSync(tool, args, { encoding: "utf8", input: input ?? "", stdio: ["pipe", "pipe", "pipe"], timeout: 15_000, maxBuffer: 1024 * 1024 });
+    return { status: 0, stdout, stderr: "" };
+  } catch (error) {
+    const failure = error as { status?: number | null; stdout?: string | Buffer; stderr?: string | Buffer };
+    if (typeof failure.status === "number") return { status: failure.status, stdout: String(failure.stdout ?? ""), stderr: String(failure.stderr ?? "") };
+    throw new Error("The system keyring could not be reached.");
+  }
+}
+
+/** The `secret-tool` program on PATH, or undefined when this Linux system has none. */
+export function findSecretTool(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  for (const directory of (env.PATH ?? "").split(delimiter)) {
+    if (!directory) continue;
+    const path = join(directory, TOOL);
+    try {
+      if (!statSync(path).isFile()) continue;
+      accessSync(path, constants.X_OK);
+      return path;
+    } catch {
+      // Not here, or not runnable.
+    }
+  }
+  return undefined;
+}
+
+function hasSessionBus(env: NodeJS.ProcessEnv): boolean {
+  return Boolean(env.DBUS_SESSION_BUS_ADDRESS) || Boolean(env.XDG_RUNTIME_DIR && existsSync(join(env.XDG_RUNTIME_DIR, "bus")));
+}
+
+/**
+ * Whether this Linux session has a Secret Service (GNOME Keyring, KWallet, KeePassXC) that `secret-tool` can reach: a
+ * session bus, the tool on PATH, and an answer from the service itself. The probe is a lookup for an item Solum never
+ * wrote; it reads and changes nothing. `secret-tool` exits 1 with nothing on stderr when no item matched, and prints a
+ * message when the service is not there (or no session bus can be found), which is how a headless computer without a
+ * keyring is told from a desktop.
+ */
+export function secretServiceAvailable(env: NodeJS.ProcessEnv = process.env, run?: SecretToolRun): boolean {
+  if (!hasSessionBus(env)) return false;
+  const tool = findSecretTool(env);
+  if (!tool) return false;
+  let result: { status: number; stdout: string; stderr: string };
+  try {
+    result = run ? run(["lookup", "service", SERVICE, "account", PROBE_ACCOUNT]) : runSecretTool(tool, ["lookup", "service", SERVICE, "account", PROBE_ACCOUNT]);
+  } catch {
+    return false;
+  }
+  return result.status === 0 || (result.status === 1 && result.stderr.trim() === "");
+}
+
+const badItem = () => new Error("The item in the system keyring is not one that Solum saved.");
+const indexError = () => new Error("The keyring index cannot be read.");
+const readError = () => new Error("The saved password cannot be read from the system keyring.");
+const saveError = () => new Error("The password could not be saved in the system keyring.");
+const removeError = () => new Error("The saved password could not be removed from the system keyring.");
+
+/** Printable ASCII is kept as `v1:`, anything else as `v2:` base64, so a value comes back exactly as it went in. */
+function encodeSecret(value: string): string {
+  return /^[\x20-\x7e]*$/.test(value) ? "v1:" + value : "v2:" + Buffer.from(value, "utf8").toString("base64");
+}
+
+function decodeSecret(stored: string): string {
+  if (stored.startsWith("v1:")) {
+    if (!/^[\x20-\x7e]*$/.test(stored.slice(3))) throw badItem();
+    return stored.slice(3);
+  }
+  if (stored.startsWith("v2:")) {
+    const text = stored.slice(3);
+    if (!/^[A-Za-z0-9+/]*={0,2}$/.test(text) || text.length % 4 !== 0) throw badItem();
+    const bytes = Buffer.from(text, "base64");
+    if (bytes.toString("base64") !== text) throw badItem();
+    try {
+      return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } catch {
+      throw badItem();
+    }
+  }
+  throw badItem();
+}
+
+/** One item this vault wrote: when. The keyring item itself is found by its service and account attributes. */
+interface KeyringItem { createdAt: number }
+
+/**
+ * Passwords and tokens in the Linux Secret Service (GNOME Keyring, KWallet, KeePassXC and others that implement the
+ * freedesktop.org Secret Service API), through the `secret-tool` program of libsecret. Items use the same service
+ * (`com.solum.credentials`) and the same account name as the macOS keychain (a hash of the physical workspace folder
+ * and the folder name, then the secret's name; see `keychainAccount`), so a symbolic link to the same folder is the
+ * same workspace and two workspaces or folders never share an item. A value is stored as `v1:` + the value when it is
+ * printable ASCII, otherwise `v2:` + canonical base64, and is written on stdin, never in process arguments; a save is
+ * read back to confirm it.
+ *
+ * A small index in the workspace (`<workspace>/.solum-keyring/<folder>/<account>.json`, one file for each item) lists
+ * only the item names this workspace wrote and when, never a secret value. The file is written before the keyring
+ * write, so an item left by a crash between the keyring and the database can be found and removed by `tidy` without
+ * listing or reading any other keyring item. One file for each item means two Solum processes (the daemon and the stdio
+ * program) writing different names never overwrite each other's entry.
+ */
+export class SecretServiceVault implements SecretVault {
+  private readonly scope: string;
+
+  constructor(
+    private readonly workspaceDir: string,
+    private readonly folder: string,
+    private readonly run: SecretToolRun = (args, input) => runSecretTool(findSecretTool(process.env) ?? TOOL, args, input),
+    private readonly now: () => number = Date.now,
+  ) {
+    // The first part of the account name is the same hash of the physical workspace and folder that the keychain uses.
+    this.scope = keychainAccount(workspaceDir, folder, "scope").slice(0, 24);
+  }
+
+  private account(name: string) {
+    return keychainAccount(this.workspaceDir, this.folder, name);
+  }
+
+  private indexDir() {
+    const safe = this.folder.replace(/[^A-Za-z0-9_.-]/g, "_");
+    return join(this.workspaceDir, ".solum-keyring", safe);
+  }
+
+  private entryFile(account: string) {
+    return join(this.indexDir(), `${account}.json`);
+  }
+
+  private parseEntry(text: string): KeyringItem | undefined {
+    try {
+      const value = JSON.parse(text) as unknown;
+      if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+      const { createdAt } = value as Partial<KeyringItem>;
+      if (typeof createdAt !== "number" || !Number.isFinite(createdAt)) return undefined;
+      return { createdAt };
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** The index entry of one item; undefined when it has none. A damaged entry fails closed instead of guessing. */
+  private readEntry(account: string): KeyringItem | undefined {
+    let text: string;
+    try {
+      text = readFileSync(this.entryFile(account), "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw indexError();
+    }
+    const item = this.parseEntry(text);
+    if (item === undefined) throw indexError();
+    return item;
+  }
+
+  private writeEntry(account: string, item: KeyringItem) {
+    const directory = this.indexDir();
+    mkdirSync(directory, { recursive: true, mode: 0o700 });
+    const temporary = join(directory, `.${account}.${process.pid}.${randomBytes(4).toString("hex")}.new`);
+    try {
+      writeFileSync(temporary, JSON.stringify(item) + "\n", { mode: 0o600, flag: "w" });
+      try { chmodSync(temporary, 0o600); } catch { /* Checked by the mode above where the drive has modes. */ }
+      renameSync(temporary, this.entryFile(account));
+    } finally {
+      rmSync(temporary, { force: true });
+    }
+  }
+
+  private removeEntry(account: string) {
+    rmSync(this.entryFile(account), { force: true });
+  }
+
+  /**
+   * All index files of this workspace and folder. Entries that cannot be read or are malformed are listed without an
+   * item so that `tidy` leaves them alone; other files and temporary files are not looked at.
+   */
+  private listEntries(): { account: string; item?: KeyringItem }[] | undefined {
+    let names: string[];
+    try {
+      names = readdirSync(this.indexDir());
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === "ENOENT" ? [] : undefined;
+    }
+    const entries: { account: string; item?: KeyringItem }[] = [];
+    for (const name of names) {
+      if (name.startsWith(".") || !name.endsWith(".json")) continue;
+      const account = name.slice(0, -5);
+      if (!account.startsWith(this.scope + "-") || !ACCOUNT.test(account)) continue;
+      let text: string;
+      try {
+        text = readFileSync(join(this.indexDir(), name), "utf8");
+      } catch {
+        entries.push({ account });
+        continue;
+      }
+      const item = this.parseEntry(text);
+      entries.push(item ? { account, item } : { account });
+    }
+    return entries;
+  }
+
+  get(name: string): string | undefined {
+    const account = this.account(name);
+    this.readEntry(account);
+    const result = this.run(["lookup", "service", SERVICE, "account", account]);
+    // `secret-tool lookup` exits 1 with nothing on stderr when no item matched; a message means the keyring failed.
+    if (result.status === 1 && result.stderr.trim() === "") return undefined;
+    if (result.status !== 0) throw readError();
+    return decodeSecret(result.stdout);
+  }
+
+  set(name: string, value: string): void {
+    const account = this.account(name);
+    if (Buffer.byteLength(value, "utf8") > MAX_VALUE) throw new Error("This password is too long to store in the system keyring.");
+    const existing = this.readEntry(account);
+    // Remember the item's name before saving it, so a crash before the database row is saved leaves it findable.
+    this.writeEntry(account, { createdAt: existing?.createdAt ?? this.now() });
+    const result = this.run(["store", `--label=Solum ${this.folder}: ${name}`, "service", SERVICE, "account", account], encodeSecret(value));
+    if (result.status !== 0) throw saveError();
+    if (this.get(name) !== value) throw saveError();
+  }
+
+  /**
+   * Removes the item and confirms with a lookup that it is gone. `secret-tool clear` skips items of a locked keyring
+   * and still succeeds, so a successful clear alone does not prove anything was removed.
+   */
+  private clearStored(account: string) {
+    const result = this.run(["clear", "service", SERVICE, "account", account]);
+    // `clear` exits 1 with nothing on stderr when nothing matched, which is already the state we want.
+    if (!(result.status === 0 || (result.status === 1 && result.stderr.trim() === ""))) throw removeError();
+    const check = this.run(["lookup", "service", SERVICE, "account", account]);
+    if (!(check.status === 1 && check.stderr.trim() === "")) throw removeError();
+  }
+
+  delete(name: string): void {
+    const account = this.account(name), existing = this.readEntry(account);
+    this.clearStored(account);
+    if (existing) this.removeEntry(account);
+  }
+
+  /**
+   * Takes away items this vault wrote that are older than `cutoff` and not used, such as one left by a crash between
+   * the keyring write and the database write. Only entries in this workspace/folder's index are tried; no other
+   * keyring item is listed or read. A failed removal stays in the index and is tried again at the next start. One item
+   * at a time, so a write of another name alongside cannot be lost.
+   */
+  tidy(used: readonly string[], cutoff: Date): void {
+    const listed = this.listEntries();
+    if (listed === undefined || listed.length === 0) return;
+    const wanted = new Set(used.map((name) => {
+      try { return this.account(name); } catch { return ""; }
+    }));
+    for (const { account, item } of listed) {
+      if (!item || wanted.has(account) || !account.startsWith(this.scope + "-") || item.createdAt >= cutoff.getTime()) continue;
+      try {
+        this.clearStored(account);
+        try { this.removeEntry(account); } catch { /* The next start sees the missing item and removes the file again. */ }
+      } catch {
+        // Keyring locked or unreachable: keep the entry and try again next time.
+      }
+    }
+  }
+}

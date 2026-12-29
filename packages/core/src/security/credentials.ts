@@ -2,25 +2,31 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync
 import { join } from "node:path";
 import { told } from "../texts.js";
 import { KeychainVault, type SecretVault } from "./keychain.js";
+import { SecretServiceVault, secretServiceAvailable } from "./secretService.js";
 
 const UNUSED_MS = 60 * 60 * 1000;
 
 /**
  * The user's default keychain (usually the login keychain) is used by the app on macOS, chosen through
- * `security default-keychain -d user` without changing it. Tests and development (NODE_ENV=test / VITEST) and
- * `SOLUM_CREDENTIALS=file` keep the private files, and other systems keep the files as before.
+ * `security default-keychain -d user` without changing it. On Linux a desktop Secret Service (GNOME Keyring, KWallet,
+ * KeePassXC) is used when `secret-tool` is on PATH, a session bus exists and the service answers; a headless system
+ * without one keeps the private files. Tests and development (NODE_ENV=test / VITEST), `SOLUM_CREDENTIALS=file` and
+ * other systems keep the files as before.
  */
 export function systemVault(workspaceDir: string, folder: string, platform: string = process.platform, env: NodeJS.ProcessEnv = process.env): SecretVault | undefined {
-  if (platform !== "darwin" || env.SOLUM_CREDENTIALS === "file" || env.NODE_ENV === "test" || env.VITEST) return undefined;
-  return new KeychainVault(workspaceDir, folder);
+  if (env.SOLUM_CREDENTIALS === "file" || env.NODE_ENV === "test" || env.VITEST) return undefined;
+  if (platform === "darwin") return new KeychainVault(workspaceDir, folder);
+  if (platform === "linux" && secretServiceAvailable(env)) return new SecretServiceVault(workspaceDir, folder);
+  return undefined;
 }
 
 /**
  * Passwords and tokens for the services that the user connects. On macOS in the app they are generic-password items in
- * the default keychain (usually the login keychain); elsewhere (and in tests) each is a file of its own that only this
- * account can read. They never go into the settings or the database, and no request answers with one. A name is used once and never gets another value,
- * so what one process saves or removes cannot touch what another one uses. A password saved as a file before is moved
- * into the keychain on its first read.
+ * the default keychain (usually the login keychain) and on Linux desktops items of the Secret Service; elsewhere (and in
+ * tests) each is a file of its own that only this account can read. They never go into the settings or the database,
+ * and no request answers with one. A name is used once and never gets another value, so what one process saves or
+ * removes cannot touch what another one uses. A password saved as a file before is moved into the keychain or keyring
+ * on its first read.
  */
 export class Credentials {
   private readonly dir: string;

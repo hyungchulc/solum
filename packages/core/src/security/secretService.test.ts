@@ -1,0 +1,350 @@
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { Credentials, systemVault } from "./credentials.js";
+import { KeychainVault, keychainAccount } from "./keychain.js";
+import { SecretServiceVault, secretServiceAvailable, type SecretToolRun } from "./secretService.js";
+
+const SERVICE = "com.solum.credentials";
+
+function fakeSecretTool() {
+  const items = new Map<string, string>(), calls: { args: string[]; input?: string }[] = [];
+  let failLookup = false, failStore = false, failClear = false, ignoreStore = false, locked = false, missingClearFails = false;
+  const run: SecretToolRun = (args, input) => {
+    calls.push({ args: [...args], ...(input !== undefined && { input }) });
+    const accountAt = args.indexOf("account"), serviceAt = args.indexOf("service");
+    const account = accountAt >= 0 ? args[accountAt + 1] : undefined;
+    if (!account || serviceAt < 0 || args[serviceAt + 1] !== SERVICE) return { status: 1, stdout: "", stderr: "unexpected" };
+    if (args[0] === "lookup") {
+      if (failLookup) return { status: 1, stdout: "", stderr: "secret-tool: The name org.freedesktop.secrets was not provided" };
+      const value = items.get(account);
+      return value === undefined ? { status: 1, stdout: "", stderr: "" } : { status: 0, stdout: value, stderr: "" };
+    }
+    if (args[0] === "store") {
+      if (!args[1]?.startsWith("--label=Solum ")) return { status: 1, stdout: "", stderr: "missing label" };
+      if (failStore) return { status: 1, stdout: "", stderr: "secret-tool: failed" };
+      if (!ignoreStore) items.set(account, input ?? "");
+      return { status: 0, stdout: "", stderr: "" };
+    }
+    if (args[0] === "clear") {
+      if (failClear) return { status: 1, stdout: "", stderr: "secret-tool: busy" };
+      // A locked keyring skips the item and still reports success.
+      if (locked) return { status: 0, stdout: "", stderr: "" };
+      const existed = items.delete(account);
+      return existed || !missingClearFails ? { status: 0, stdout: "", stderr: "" } : { status: 1, stdout: "", stderr: "" };
+    }
+    return { status: 1, stdout: "", stderr: "unexpected" };
+  };
+  return {
+    items, calls, run,
+    setFailLookup: (value: boolean) => { failLookup = value; },
+    setFailStore: (value: boolean) => { failStore = value; },
+    setFailClear: (value: boolean) => { failClear = value; },
+    setIgnoreStore: (value: boolean) => { ignoreStore = value; },
+    setLocked: (value: boolean) => { locked = value; },
+    setMissingClearFails: (value: boolean) => { missingClearFails = value; },
+  };
+}
+
+interface JournalItem { createdAt: number }
+const entryDir = (workspace: string, folder = "credentials") => join(workspace, ".solum-keyring", folder);
+const entryFile = (workspace: string, account: string, folder = "credentials") => join(entryDir(workspace, folder), `${account}.json`);
+const journal = (workspace: string, folder = "credentials") => {
+  let names: string[] = [];
+  try { names = readdirSync(entryDir(workspace, folder)); } catch { return {} as Record<string, JournalItem>; }
+  return Object.fromEntries(names.filter((name) => !name.startsWith(".") && name.endsWith(".json"))
+    .map((name) => [name.slice(0, -5), JSON.parse(readFileSync(join(entryDir(workspace, folder), name), "utf8")) as JournalItem])) as Record<string, JournalItem>;
+};
+
+let dir: string;
+afterEach(() => { if (dir) rmSync(dir, { recursive: true, force: true }); });
+
+describe("Linux Secret Service vault", () => {
+  it("round-trips ASCII, non-ASCII, newline and empty values without putting the value in arguments or the index", () => {
+    dir = mkdtempSync(join(tmpdir(), "solum-keyring-"));
+    const workspace = join(dir, "workspace"), fake = fakeSecretTool(), vault = new SecretServiceVault(workspace, "credentials", fake.run);
+    const accountOf = (name: string) => keychainAccount(workspace, "credentials", name);
+    for (const [name, value] of [["token", "synthetic-ascii-token_123"], ["hangul", "한글 비밀 값"], ["lines", "first\nsecond"], ["emoji", "secret 🔐"], ["empty", ""]] as const) {
+      vault.set(name, value);
+      expect(vault.get(name)).toBe(value);
+      expect(readFileSync(entryFile(workspace, accountOf(name)), "utf8")).not.toContain(value || "__never__");
+      expect(journal(workspace)[accountOf(name)]?.createdAt).toBeTypeOf("number");
+      vault.delete(name);
+      expect(vault.get(name)).toBeUndefined();
+      expect(journal(workspace)).toEqual({});
+    }
+    const stores = fake.calls.filter(({ args }) => args[0] === "store");
+    expect(stores).toHaveLength(5);
+    for (const call of stores) {
+      expect(call.args.slice(1, 2)).toEqual([expect.stringMatching(/^--label=Solum credentials: (token|hangul|lines|emoji|empty)$/)]);
+      expect(call.args.slice(2)).toEqual(["service", SERVICE, "account", expect.stringMatching(/^[a-z0-9]{24}-credentials-(token|hangul|lines|emoji|empty)$/)]);
+    }
+    const text = JSON.stringify(stores.map((call) => call.args));
+    expect(text).not.toContain("synthetic-ascii-token_123");
+    expect(text).not.toContain("한글");
+    expect(text).not.toContain("first\\nsecond");
+    expect(text).not.toContain("secret 🔐");
+    // Values that are not printable ASCII travel only on stdin, as base64.
+    for (const store of stores.filter(({ input }) => input?.startsWith("v2:"))) expect(store.input).toMatch(/^v2:[A-Za-z0-9+/]+=*$/);
+    // Deletion confirms with a lookup; nothing ever lists the whole keyring.
+    expect(fake.calls.filter(({ args }) => args[0] === "clear")).toHaveLength(5);
+    // One lookup confirms each save, one serves each read, and one confirms each delete.
+    expect(fake.calls.filter(({ args }) => args[0] === "lookup")).toHaveLength(20);
+    expect(fake.calls.some(({ args }) => args[0] === "search" || args[0] === "dump")).toBe(false);
+  });
+
+  it("keeps workspaces and folders apart, validates names, and refuses oversized values first", () => {
+    dir = mkdtempSync(join(tmpdir(), "solum-keyring-"));
+    const fake = fakeSecretTool(), first = join(dir, "first"), second = join(dir, "second");
+    const a = new SecretServiceVault(first, "credentials", fake.run), b = new SecretServiceVault(first, "credentials-mcp", fake.run), c = new SecretServiceVault(second, "credentials", fake.run);
+    a.set("token", "first-workspace");
+    b.set("token", "other-folder");
+    c.set("token", "second-workspace");
+    expect(a.get("token")).toBe("first-workspace");
+    expect(b.get("token")).toBe("other-folder");
+    expect(c.get("token")).toBe("second-workspace");
+    expect(fake.items.size).toBe(3);
+    expect(Object.keys(journal(first, "credentials"))).toEqual([keychainAccount(first, "credentials", "token")]);
+    expect(Object.keys(journal(first, "credentials-mcp"))).toEqual([keychainAccount(first, "credentials-mcp", "token")]);
+    expect(keychainAccount(first, "credentials-mcp", "token")).toMatch(/^[a-f0-9]{24}-credentials-mcp-token$/);
+
+    const before = fake.calls.length;
+    expect(() => a.set("bad name", "value")).toThrow(/Not a name for a password/);
+    expect(() => a.set("big", "x".repeat(256 * 1024 + 1))).toThrow(/too long/);
+    expect(fake.calls).toHaveLength(before);
+  });
+
+  it("fails closed on keyring errors, foreign or malformed items, a damaged index entry, and a save that does not read back", () => {
+    dir = mkdtempSync(join(tmpdir(), "solum-keyring-"));
+    const workspace = join(dir, "workspace"), fake = fakeSecretTool(), vault = new SecretServiceVault(workspace, "credentials", fake.run);
+    const account = (name: string) => keychainAccount(workspace, "credentials", name);
+
+    fake.setFailLookup(true);
+    expect(() => vault.get("token")).toThrow(/cannot be read from the system keyring/);
+    fake.setFailLookup(false);
+
+    for (const raw of ["something-else", "v2:???", "v2:YR==", "v2:YQ", "v1:bad\u0001", "v1:bad\n"]) {
+      fake.items.set(account("foreign"), raw);
+      expect(() => vault.get("foreign")).toThrow(/not one that Solum saved/);
+    }
+    fake.items.clear();
+
+    fake.setFailStore(true);
+    expect(() => vault.set("token", "value")).toThrow(/could not be saved/);
+    fake.setFailStore(false);
+
+    fake.setIgnoreStore(true);
+    expect(() => vault.set("ignored", "value")).toThrow(/could not be saved/);
+    fake.setIgnoreStore(false);
+
+    fake.items.set(account("kept"), "v1:kept");
+    fake.setFailClear(true);
+    expect(() => vault.delete("kept")).toThrow(/could not be removed/);
+    fake.setFailClear(false);
+
+    // A locked keyring answers clear with success but keeps the item; the lookup afterwards catches that.
+    fake.setLocked(true);
+    expect(() => vault.delete("kept")).toThrow(/could not be removed/);
+    fake.setLocked(false);
+
+    // Clearing an item that is already gone is fine whether clear reports it or not.
+    fake.setMissingClearFails(true);
+    expect(() => vault.delete("never-there")).not.toThrow();
+    fake.items.delete(account("kept"));
+    expect(() => vault.delete("kept")).not.toThrow();
+    fake.setMissingClearFails(false);
+
+    // A damaged entry fails closed for that item and is left untouched by tidy; other names are not blocked.
+    const corruptAccount = account("orphan");
+    mkdirSync(entryDir(workspace), { recursive: true });
+    writeFileSync(entryFile(workspace, corruptAccount), "{not json", "utf8");
+    fake.items.set(corruptAccount, "v1:old");
+    expect(() => vault.set("orphan", "value")).toThrow(/index cannot be read/);
+    expect(() => vault.get("orphan")).toThrow(/index cannot be read/);
+    vault.tidy([], new Date(Date.now() + 60_000));
+    expect(fake.items.get(corruptAccount)).toBe("v1:old");
+    expect(readFileSync(entryFile(workspace, corruptAccount), "utf8")).toBe("{not json");
+    vault.set("new", "value");
+    expect(vault.get("new")).toBe("value");
+  });
+
+  it("takes away only old, unused items this vault wrote, never other keyring items", () => {
+    dir = mkdtempSync(join(tmpdir(), "solum-keyring-"));
+    const workspace = join(dir, "workspace");
+    let clock = Date.parse("2026-12-29T00:00:00Z");
+    const fake = fakeSecretTool(), vault = new SecretServiceVault(workspace, "credentials", fake.run, () => clock);
+    const account = (name: string) => keychainAccount(workspace, "credentials", name);
+    vault.set("orphan", "left by a crash");
+    vault.set("live", "still used");
+    clock += 2 * 60 * 60 * 1000;
+    vault.set("new-orphan", "just saved");
+    const otherWorkspace = keychainAccount(join(dir, "other"), "credentials", "orphan");
+    fake.items.set(otherWorkspace, "v1:other-workspace");
+    fake.items.set("other-app", "v1:not-solum");
+    vault.tidy(["live"], new Date(clock - 60 * 60 * 1000));
+    expect(fake.items.has(account("orphan"))).toBe(false);
+    expect(fake.items.has(account("live"))).toBe(true);
+    expect(fake.items.has(account("new-orphan"))).toBe(true);
+    expect(fake.items.has(otherWorkspace)).toBe(true);
+    expect(fake.items.has("other-app")).toBe(true);
+    expect(Object.keys(journal(workspace)).sort()).toEqual([account("live"), account("new-orphan")].sort());
+    expect(fake.calls.some(({ args }) => args[0] === "search")).toBe(false);
+  });
+
+  it("keeps an item in the index when removal fails and tries again next time", () => {
+    dir = mkdtempSync(join(tmpdir(), "solum-keyring-"));
+    const workspace = join(dir, "workspace"), fake = fakeSecretTool(), vault = new SecretServiceVault(workspace, "credentials", fake.run);
+    vault.set("orphan", "left");
+    const account = keychainAccount(workspace, "credentials", "orphan");
+    fake.setFailClear(true);
+    vault.tidy([], new Date(Date.now() + 60_000));
+    expect(fake.items.has(account)).toBe(true);
+    expect(journal(workspace)[account]?.createdAt).toBeTypeOf("number");
+    fake.setFailClear(false);
+    fake.setLocked(true);
+    vault.tidy([], new Date(Date.now() + 60_000));
+    expect(fake.items.has(account)).toBe(true);
+    expect(journal(workspace)[account]).toBeDefined();
+    fake.setLocked(false);
+    vault.tidy([], new Date(Date.now() + 60_000));
+    expect(fake.items.has(account)).toBe(false);
+    expect(journal(workspace)).toEqual({});
+  });
+
+  it("keeps both entries when two contexts interleave, and a write during tidy", () => {
+    dir = mkdtempSync(join(tmpdir(), "solum-keyring-"));
+    const workspace = join(dir, "workspace"), fake = fakeSecretTool();
+    const account = (name: string) => keychainAccount(workspace, "credentials", name);
+    let interleaved = false;
+    const run: SecretToolRun = (args, input) => {
+      if (args[0] === "store" && !interleaved) {
+        interleaved = true;
+        // Another process writes its own item while this one is storing.
+        new SecretServiceVault(workspace, "credentials", fake.run).set("b", "from B");
+      }
+      return fake.run(args, input);
+    };
+    new SecretServiceVault(workspace, "credentials", run).set("a", "from A");
+    expect(journal(workspace)[account("a")]).toBeDefined();
+    expect(journal(workspace)[account("b")]).toBeDefined();
+    expect(fake.items.get(account("a"))).toBe("v1:from A");
+    expect(fake.items.get(account("b"))).toBe("v1:from B");
+    expect(new SecretServiceVault(workspace, "credentials", fake.run).get("b")).toBe("from B");
+
+    new SecretServiceVault(workspace, "credentials", fake.run, () => Date.now() - 2 * 60 * 60 * 1000).set("old-orphan", "old");
+    let wroteDuringTidy = false;
+    const tidyRun: SecretToolRun = (args, input) => {
+      if (args[0] === "clear" && !wroteDuringTidy) {
+        wroteDuringTidy = true;
+        new SecretServiceVault(workspace, "credentials", fake.run).set("written-during-tidy", "fresh");
+      }
+      return fake.run(args, input);
+    };
+    new SecretServiceVault(workspace, "credentials", tidyRun).tidy([], new Date(Date.now() - 60 * 60 * 1000));
+    expect(fake.items.has(account("old-orphan"))).toBe(false);
+    expect(journal(workspace)[account("old-orphan")]).toBeUndefined();
+    expect(journal(workspace)[account("written-during-tidy")]).toBeDefined();
+    expect(fake.items.get(account("written-during-tidy"))).toBe("v1:fresh");
+  });
+});
+
+describe("Credentials with the Secret Service", () => {
+  it("stores in the keyring, cleans up old unused items through removeUnused, and leaves no password file in the workspace", () => {
+    dir = mkdtempSync(join(tmpdir(), "solum-keyring-"));
+    const workspace = join(dir, "workspace"), fake = fakeSecretTool();
+    const vault = new SecretServiceVault(workspace, "credentials", fake.run), credentials = new Credentials(workspace, "credentials", vault);
+    credentials.add("messenger-token", "synthetic-secret-value");
+    expect(credentials.get("messenger-token")).toBe("synthetic-secret-value");
+    expect(existsSync(join(workspace, "credentials"))).toBe(false);
+    expect(fake.items.size).toBe(1);
+    expect(readFileSync(entryFile(workspace, keychainAccount(workspace, "credentials", "messenger-token")), "utf8")).not.toContain("synthetic-secret-value");
+    credentials.removeUnused([]);
+    expect(fake.items.size).toBe(1); // new, kept until older than the grace time
+    vault.tidy([], new Date(Date.now() + 2 * 60 * 60 * 1000));
+    expect(fake.items.size).toBe(0);
+    const oldVault = new SecretServiceVault(workspace, "credentials", fake.run, () => Date.now() - 2 * 60 * 60 * 1000);
+    new Credentials(workspace, "credentials", oldVault).add("orphan", "left by a crash");
+    expect(fake.items.size).toBe(1);
+    credentials.removeUnused([]);
+    expect(fake.items.size).toBe(0);
+    credentials.add("messenger-token", "synthetic-secret-value");
+    credentials.delete("messenger-token");
+    expect(credentials.get("messenger-token")).toBeUndefined();
+    expect(fake.items.size).toBe(0);
+  });
+
+  it("moves a password saved as a file into the keyring on first read, and keeps the file when the save fails", () => {
+    dir = mkdtempSync(join(tmpdir(), "solum-keyring-"));
+    const workspace = join(dir, "workspace"), fake = fakeSecretTool(), file = join(workspace, "credentials", "old-token");
+    mkdirSync(join(workspace, "credentials"), { recursive: true, mode: 0o700 });
+    writeFileSync(file, "legacy-secret", { mode: 0o600 });
+    const credentials = new Credentials(workspace, "credentials", new SecretServiceVault(workspace, "credentials", fake.run));
+    expect(credentials.get("old-token")).toBe("legacy-secret");
+    expect(existsSync(file)).toBe(false);
+    expect(credentials.get("old-token")).toBe("legacy-secret");
+    expect([...fake.items.values()]).toEqual(["v1:legacy-secret"]);
+    expect(journal(workspace)[keychainAccount(workspace, "credentials", "old-token")]?.createdAt).toBeTypeOf("number");
+
+    const other = join(workspace, "credentials-mcp");
+    mkdirSync(other, { recursive: true, mode: 0o700 });
+    writeFileSync(join(other, "other-token"), "kept-until-saved", { mode: 0o600 });
+    fake.setFailStore(true);
+    const second = new Credentials(workspace, "credentials-mcp", new SecretServiceVault(workspace, "credentials-mcp", fake.run));
+    expect(() => second.get("other-token")).toThrow(/could not be saved/);
+    expect(readFileSync(join(other, "other-token"), "utf8")).toBe("kept-until-saved");
+  });
+});
+
+describe("choosing the Secret Service on Linux", () => {
+  const script = (dir: string, body: string) => {
+    const path = join(dir, "secret-tool");
+    writeFileSync(path, "#!/bin/sh\n" + body + "\n");
+    chmodSync(path, 0o755);
+    return path;
+  };
+
+  it.skipIf(process.platform === "win32")("needs a session bus, secret-tool on PATH and an answer from the service", () => {
+    dir = mkdtempSync(join(tmpdir(), "solum-keyring-"));
+    const bin = join(dir, "bin"), runtime = join(dir, "run");
+    mkdirSync(bin); mkdirSync(runtime);
+    const bus = { DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/bus" };
+    const create = (body: string) => { rmSync(join(bin, "secret-tool"), { force: true }); script(bin, body); };
+    const env = { ...bus, PATH: bin };
+
+    // No session bus at all: headless.
+    expect(secretServiceAvailable({ PATH: bin })).toBe(false);
+    // No secret-tool on PATH.
+    expect(secretServiceAvailable(bus)).toBe(false);
+    // The tool exists, the bus exists, and the lookup of a missing item is quiet: the service is there.
+    create("exit 1");
+    expect(secretServiceAvailable(env)).toBe(true);
+    const runtimeEnv = { PATH: bin, XDG_RUNTIME_DIR: runtime };
+    expect(secretServiceAvailable(runtimeEnv)).toBe(false);
+    writeFileSync(join(runtime, "bus"), "");
+    expect(secretServiceAvailable(runtimeEnv)).toBe(true);
+    // A message on stderr means the service is missing (or locked, or no bus could be reached).
+    create("echo 'secret-tool: the secret service is not available' >&2; exit 1");
+    expect(secretServiceAvailable(env)).toBe(false);
+    // A busy session that spawns nothing else: an injected runner is used as given.
+    create("exit 1");
+    expect(secretServiceAvailable(env, () => ({ status: 1, stdout: "", stderr: "no service" }))).toBe(false);
+    expect(secretServiceAvailable(env, () => ({ status: 1, stdout: "", stderr: "" }))).toBe(true);
+  });
+
+  it.skipIf(process.platform === "win32")("returns a SecretServiceVault only on Linux with a reachable service, and keeps files under test or on request", () => {
+    dir = mkdtempSync(join(tmpdir(), "solum-keyring-"));
+    const workspace = join(dir, "workspace"), bin = join(dir, "bin");
+    mkdirSync(bin);
+    script(bin, "exit 1");
+    const env = { PATH: bin, DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/bus" };
+    expect(systemVault(workspace, "credentials", "linux", env)).toBeInstanceOf(SecretServiceVault);
+    expect(systemVault(workspace, "credentials", "linux", { ...env, SOLUM_CREDENTIALS: "file" })).toBeUndefined();
+    expect(systemVault(workspace, "credentials", "linux", { ...env, NODE_ENV: "test" })).toBeUndefined();
+    expect(systemVault(workspace, "credentials", "linux", { ...env, VITEST: "true" })).toBeUndefined();
+    expect(systemVault(workspace, "credentials", "linux", { PATH: bin })).toBeUndefined();
+    expect(systemVault(workspace, "credentials", "win32", env)).toBeUndefined();
+    expect(systemVault(workspace, "credentials", "darwin", { SOLUM_CREDENTIALS: "file" })).toBeUndefined();
+    expect(systemVault(workspace, "credentials", "darwin", {})).toBeInstanceOf(KeychainVault);
+  });
+});

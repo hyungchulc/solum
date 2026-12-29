@@ -37,7 +37,7 @@ Groups are left out, because a bot cannot see who reads them. Telegram keeps new
 - Switch it off, and what is written until you switch it on again is not answered. An answer that a model was still writing is dropped. Switching on asks the messenger for its newest message, so it works only while the server can be reached, and everything up to that message is left out. For a message that was sent before that and arrives later, Solum compares the time that the messenger shows with the clock of this computer. If BlueBubbles runs on another computer, keep both clocks right.
 - Attachments, reactions and edits are left out.
 
-Solum stores which messages it answered, for 30 days, and none of their text. The password or token is kept in the user's default keychain by the app on macOS (usually the login keychain; see [security](security.md)), or in a file of its own under `credentials` in your workspace readable by your account alone in tests and on other systems (`SOLUM_CREDENTIALS=file` keeps the file on macOS too). No request and no agent can read it back. **Disconnect** removes both.
+Solum stores which messages it answered, for 30 days, and none of their text. The password or token is kept in the user's default keychain by the app on macOS (usually the login keychain; see [security](security.md)), in the desktop's Secret Service keyring on Linux when it is available, or in a file of its own under `credentials` in your workspace readable by your account alone in tests, on headless Linux and on other systems (`SOLUM_CREDENTIALS=file` keeps the file on macOS and Linux too). No request and no agent can read it back. **Disconnect** removes both.
 
 ## For developers
 
