@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import type { OneDb } from "../db/oneDb.js";
 import { evaluateIngestFilter } from "../security/ingestFilter.js";
-import { scrubSecrets } from "../security/scrubSecrets.js";
+import { removeSecrets } from "../security/scrubSecrets.js";
 import { getSettings, settingsToExclusionRules } from "../settings/settings.js";
 import type { OneDbRecord, SolumSettings } from "../types.js";
 
@@ -18,6 +18,11 @@ export interface NativeCaptureContext {
   visibleNotificationApps: NativeCaptureApp[];
   visibleWindowTitles: string[];
   hasCompleteSourceInventory: boolean;
+  /**
+   * Whether secure event input was on, or a password field had the focus, at any moment up to now. When the system does not say, it is
+   * true: anything but false counts as a password field.
+   */
+  secureFieldActive: boolean;
 }
 
 export interface NativeCaptureSample {
@@ -29,7 +34,7 @@ export interface NativeCaptureSample {
 
 const POLICY_KEYS = [
   "connections.repriseCaptureEnabled", "privacy.excludeApps",
-  "privacy.excludeNotificationApps", "privacy.excludeNotificationKeywords",
+  "privacy.excludeNotificationApps", "privacy.excludeNotificationKeywords", "privacy.skipSecureFields", "privacy.scrubCaptures",
 ].map(key => `'${key}'`).join(",");
 const BUMP = "UPDATE native_capture_policy SET generation = generation + 1 WHERE singleton = 1";
 const SCHEMA = `
@@ -38,12 +43,16 @@ CREATE TABLE IF NOT EXISTS native_capture_policy (
   generation INTEGER NOT NULL
 );
 INSERT OR IGNORE INTO native_capture_policy VALUES (1, 0);
-CREATE TRIGGER IF NOT EXISTS native_capture_policy_insert AFTER INSERT ON settings
+-- Made again each time, because an earlier version knew fewer settings.
+DROP TRIGGER IF EXISTS native_capture_policy_insert;
+DROP TRIGGER IF EXISTS native_capture_policy_update;
+DROP TRIGGER IF EXISTS native_capture_policy_delete;
+CREATE TRIGGER native_capture_policy_insert AFTER INSERT ON settings
 WHEN new.key IN (${POLICY_KEYS}) BEGIN ${BUMP}; END;
-CREATE TRIGGER IF NOT EXISTS native_capture_policy_update AFTER UPDATE ON settings
+CREATE TRIGGER native_capture_policy_update AFTER UPDATE ON settings
 WHEN (new.key IN (${POLICY_KEYS}) OR old.key IN (${POLICY_KEYS}))
   AND (old.key <> new.key OR old.value <> new.value) BEGIN ${BUMP}; END;
-CREATE TRIGGER IF NOT EXISTS native_capture_policy_delete AFTER DELETE ON settings
+CREATE TRIGGER native_capture_policy_delete AFTER DELETE ON settings
 WHEN old.key IN (${POLICY_KEYS}) BEGIN ${BUMP}; END;
 `;
 
@@ -51,6 +60,8 @@ WHEN old.key IN (${POLICY_KEYS}) BEGIN ${BUMP}; END;
 const TICKET_MS = 5 * 60_000;
 const MAX_TEXT_BYTES = 1024 * 1024; // Combined persisted title and body.
 const MAX_METADATA_BYTES = 64 * 1024;
+/** How many attempts met a password field. Nothing is kept of when, where or what. */
+export const SECURE_SKIPS_KEY = "capture.skippedSecureFields";
 const isNonempty = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
 const knownApp = (app: NativeCaptureApp) => !!app && isNonempty(app.name) && isNonempty(app.bundleId);
 
@@ -115,6 +126,15 @@ export class NativeCaptureWriter {
     try { return this.ownerCanCapture() === true; } catch { return false; }
   }
 
+  /** Before anything else is looked at, so that a capture of a password field leaves only a number. */
+  private meetsSecureField(context: NativeCaptureContext, settings: SolumSettings): boolean {
+    const { allowed } = evaluateIngestFilter(
+      { kind: "capture", secureField: settings.privacy.skipSecureFields && context.secureFieldActive !== false },
+      { excludeApps: [], excludeNotifications: { apps: [], keywords: [] } });
+    if (!allowed) this.db.setSetting(SECURE_SKIPS_KEY, Number(this.db.getSetting(SECURE_SKIPS_KEY) ?? 0) + 1);
+    return !allowed;
+  }
+
   private generation(): number {
     return Number(this.db.sqlite.prepare("SELECT generation FROM native_capture_policy WHERE singleton = 1").get()!.generation);
   }
@@ -143,7 +163,8 @@ export class NativeCaptureWriter {
     const source = fingerprint(context);
     if (!source) return null;
     this.pending = this.db.transaction(() => {
-      if (!allows(context, getSettings(this.db))) return null;
+      const settings = getSettings(this.db);
+      if (this.meetsSecureField(context, settings) || !allows(context, settings)) return null;
       return { ticket: randomUUID(), generation: this.generation(), fingerprint: source,
         startedAt: Date.now(), startedMonotonic: performance.now() };
     });
@@ -165,14 +186,16 @@ export class NativeCaptureWriter {
 
     return this.db.transaction(() => {
       const settings = getSettings(this.db);
-      if (this.generation() !== pending.generation || !this.permission() ||
+      if (this.meetsSecureField(sample.context, settings) || this.generation() !== pending.generation || !this.permission() ||
           !allows(sample.context, settings, sample.text)) return null;
       const timestamp = new Date(capturedAt).toISOString();
+      const clean = (text: string) => (settings.privacy.scrubCaptures ? removeSecrets(text) : { text, removed: 0 });
+      const title = clean(sample.context.windowTitle), body = clean(sample.text), secretsRemoved = title.removed + body.removed;
       return this.db.createRecord({
-        type: "capture", provenance: "ocr", title: scrubSecrets(sample.context.windowTitle), body: scrubSecrets(sample.text),
+        type: "capture", provenance: "ocr", title: title.text, body: body.text,
         startAt: timestamp, tags: ["native-screen"],
         properties: { source: "solum-native-screen", appName: sample.context.activeApp.name,
-          bundleId: sample.context.activeApp.bundleId, capturedAt: timestamp },
+          bundleId: sample.context.activeApp.bundleId, capturedAt: timestamp, ...(secretsRemoved && { secretsRemoved }) },
       });
     });
   }

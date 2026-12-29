@@ -67,6 +67,8 @@ export interface IngestCandidate {
   site?: string;
   title?: string;
   body?: string;
+  /** A password field was active, as the system says, and the user wants no capture then. It is left out whole. */
+  secureField?: boolean;
 }
 
 export interface IngestFilterResult {
@@ -356,6 +358,8 @@ export interface RepriseMigrationReport {
   filteredByExcludeApps: number;
   /** Older than the user keeps captures. */
   tooOld?: number;
+  /** Keys and passwords that were taken out of the captures that came over. */
+  secretsRemoved?: number;
   indexedInMemory: number;
   /** How many there are to look at, when the file says so. */
   total?: number;
@@ -463,6 +467,10 @@ export interface SolumSettings {
     /** Marks text from elsewhere that reads like orders to a model. It changes nothing about what is allowed. */
     flagSuspiciousDirectives: boolean;
     excludeApps: string[]; excludeNotificationApps: string[]; excludeNotificationKeywords: string[];
+    /** Leaves out a capture that was taken while a password field was active. */
+    skipSecureFields: boolean;
+    /** Takes what looks like a key or a password out of the text of a capture before it is stored. */
+    scrubCaptures: boolean;
     /** Keeps word for word what goes to models and tools, in the log of it. Off forgets what was kept. */
     keepSentText: boolean;
     /** How long that log goes back. 0 keeps it all. */

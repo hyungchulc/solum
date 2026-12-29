@@ -57,6 +57,8 @@ function findRule(rules: readonly string[], values: readonly (string | undefined
 
 /** Callers must run this BEFORE persisting or indexing the candidate. */
 export function evaluateIngestFilter(candidate: IngestCandidate, rules: ExclusionRules): IngestFilterResult {
+  if (candidate.secureField) return { allowed: false, matchedRule: "secureField" };
+
   const source = [candidate.appName, candidate.bundleId, candidate.site];
   const appRule = findRule(rules.excludeApps, source);
   if (appRule) return { allowed: false, matchedRule: `excludeApps:${appRule}` };

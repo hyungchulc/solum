@@ -6,13 +6,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { RecordSearch } from "../db/recordSearch.js";
 import { updateSettings, resetSettings } from "../settings/settings.js";
-import { NativeCaptureWriter, type NativeCaptureContext } from "./nativeCaptureWriter.js";
+import { NativeCaptureWriter, SECURE_SKIPS_KEY, type NativeCaptureContext } from "./nativeCaptureWriter.js";
 
 const app = (name = "Notes", bundleId = "example.notes") => ({ name, bundleId });
 const context: NativeCaptureContext = {
   activeApp: app(), windowTitle: "Synthetic window", windowIdentity: "window-1",
   displayId: 1, visibleApps: [app()], visibleNotificationApps: [],
-  visibleWindowTitles: ["Synthetic window"], hasCompleteSourceInventory: true,
+  visibleWindowTitles: ["Synthetic window"], hasCompleteSourceInventory: true, secureFieldActive: false,
 };
 let dir: string, db: OneDb, other: OneDb, writer: NativeCaptureWriter, search: RecordSearch;
 let permitted: boolean;
@@ -79,6 +79,55 @@ describe("native OCR write boundary", () => {
     expect(JSON.stringify(db.listRecords())).not.toMatch(/syntheticBearerToken|sk-synthetic|syntheticPass123/);
     expect(await search.search("syntheticBearerToken0123456789")).toEqual([]);
     expect(await search.search("syntheticPass123")).toEqual([]);
+  });
+
+  it("counts what it took out of a capture, and keeps the text as it is once the user wants that", () => {
+    arm();
+    const source = { ...context, windowTitle: "password: syntheticPass1" }, text = "비밀번호: syntheticPass2 / ghp_synthetic0123456789ABCDEF";
+    const cleaned = commit(writer.begin(source)!, text, source)!;
+    expect(cleaned).toMatchObject({ title: "password: [redacted]", body: "비밀번호: [redacted] / [redacted]", properties: { secretsRemoved: 3 } });
+    expect(commit(writer.begin(context)!, "nothing in it")!.properties).not.toHaveProperty("secretsRemoved");
+    // The answer of the moment when a capture begins counts for the whole of it.
+    const ticket = writer.begin(source)!;
+    updateSettings(other, { privacy: { scrubCaptures: false } });
+    expect(commit(ticket, text, source)).toBeNull();
+    const kept = commit(writer.begin(source)!, text, source)!;
+    expect(kept).toMatchObject({ title: source.windowTitle, body: text });
+    expect(kept.properties).not.toHaveProperty("secretsRemoved");
+  });
+
+  it("drops a capture whole that meets a password field, at its beginning or at its end, and keeps only a number", async () => {
+    arm();
+    const secure = { ...context, secureFieldActive: true };
+    expect(writer.begin(secure)).toBeNull();
+    expect(commit(writer.begin(context)!, "syntheticheron", secure)).toBeNull();
+    // An owner that does not say it, or says something else, does not know.
+    const { secureFieldActive: _, ...silent } = context;
+    for (const unknown of [silent, { ...context, secureFieldActive: "false" }, { ...context, secureFieldActive: null }]) expect(writer.begin(unknown as unknown as NativeCaptureContext)).toBeNull();
+    await noStorage();
+    expect(db.getSetting(SECURE_SKIPS_KEY)).toBe(5);
+    expect(db.sqlite.prepare("SELECT count(*) AS n FROM settings WHERE value LIKE '%ynthetic%'").get()!.n).toBe(0);
+    expect(db.listAudit()).toEqual([]);
+
+    updateSettings(other, { privacy: { skipSecureFields: false } });
+    const ticket = writer.begin(secure)!;
+    updateSettings(other, { privacy: { skipSecureFields: true } });
+    expect(commit(ticket, "syntheticheron", secure)).toBeNull();
+    await noStorage();
+    updateSettings(other, { privacy: { skipSecureFields: false } });
+    expect(commit(writer.begin(secure)!, "syntheticheron", secure)).not.toBeNull();
+    expect(db.getSetting(SECURE_SKIPS_KEY)).toBe(6);
+  });
+
+  it("watches the newer settings also in a workspace of an earlier version", () => {
+    db.sqlite.exec(`DROP TRIGGER native_capture_policy_insert; CREATE TRIGGER native_capture_policy_insert AFTER INSERT ON settings
+      WHEN new.key IN ('privacy.excludeApps') BEGIN UPDATE native_capture_policy SET generation = generation + 1 WHERE singleton = 1; END;`);
+    writer = new NativeCaptureWriter(db, () => permitted);
+    arm();
+    const ticket = writer.begin(context)!;
+    updateSettings(other, { privacy: { scrubCaptures: false } });
+    updateSettings(other, { privacy: { scrubCaptures: true } });
+    expect(commit(ticket)).toBeNull();
   });
 
   it("rejects incomplete inventory, unidentified windows, excluded visible apps or notifications before a ticket", async () => {

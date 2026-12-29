@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -189,6 +189,60 @@ describe("SQLite migration", () => {
     expect(retry.mock.calls[0]).toEqual([expect.objectContaining({ title: "Display Bearer [redacted]", content: "Ship docs" })]);
     expect(JSON.stringify(retry.mock.calls)).not.toContain("syntheticLegacy123456789");
     expect(db.getRecord(record.id)!.properties.memoryIndexed).toBe(true);
+  });
+
+  it("counts what it took out, for each capture and for the import, and leaves meetings as they were said", async () => {
+    const sourcePath = sqlite(`CREATE TABLE moments (id TEXT PRIMARY KEY, timestamp REAL, app_name TEXT, window_title TEXT, text TEXT, kind TEXT, url TEXT);
+      INSERT INTO moments VALUES ('s1', 1893553445, 'Browser', 'pw: syntheticPw1', 'password: syntheticPw2 api_key=syntheticKey123', 'screen', 'https://a.test/?token=syntheticUrl1'),
+        ('s2', 1893553446, 'Editor', 'Plan', 'nothing in it', 'screen', NULL), ('m1', 1893553447, 'Reprise', 'Standup', 'We say password: heron7', 'meeting', NULL);`);
+    const report = await migrateRepriseExport({ sourcePath, db, rules });
+    expect(report).toMatchObject({ imported: 3, secretsRemoved: 4, errors: [] });
+    const [first, second, meeting] = ["s1", "s2", "m1"].map((id) => db.listRecords().find(({ properties }) => properties.sourceId === `moments:${id}`)!);
+    expect(first).toMatchObject({ title: "pw: [redacted]", body: "password: [redacted] api_key=[redacted]", properties: { secretsRemoved: 4 } });
+    expect(second!.properties).not.toHaveProperty("secretsRemoved");
+    expect(meeting!.body).toContain("password: heron7");
+    expect(await migrateRepriseExport({ sourcePath, db, rules })).not.toHaveProperty("secretsRemoved");
+  });
+
+  it("obeys the setting for each capture, and another import of a library follows it, but not over what the user has written", async () => {
+    const sourcePath = sqlite(`CREATE TABLE moments (id TEXT PRIMARY KEY, timestamp REAL, app_name TEXT, window_title TEXT, text TEXT, kind TEXT, url TEXT);
+      INSERT INTO moments VALUES ('s1', 1893553445, 'Notes', 'One', 'password: syntheticPw1', 'screen', 'https://a.test/?token=syntheticUrl1'), ('s2', 1893553446, 'Notes', 'Two', 'password: syntheticPw2', 'screen', NULL);`);
+    let scrub = false;
+    const pages: string[] = [];
+    const run = (after = scrub) => migrateRepriseExport({ sourcePath, db, rules, get scrubCaptures() { return scrub; }, onMemoryIndex: async ({ content }) => { pages.push(content); scrub = after; } });
+    const one = (title: string) => db.listRecords().find((record) => record.title === title)!;
+    // Switched on during the import.
+    expect(await run(true)).toMatchObject({ imported: 2, secretsRemoved: 1 });
+    expect([one("One").body, one("Two").body]).toEqual(["password: syntheticPw1", "password: [redacted]"]);
+    expect(one("One").properties.url).toContain("syntheticUrl1");
+    expect(pages).toEqual(["password: syntheticPw1", "password: [redacted]"]);
+
+    expect(await run()).toMatchObject({ imported: 0, updated: 1, secretsRemoved: 2, errors: [] });
+    expect(one("One")).toMatchObject({ body: "password: [redacted]", properties: { secretsRemoved: 2 } });
+    expect(allText()).not.toMatch(/syntheticPw|syntheticUrl/);
+
+    db.updateRecord(one("Two").id, { body: "My own password: syntheticOwn1" });
+    scrub = false;
+    expect(await run()).toMatchObject({ updated: 1, errors: [expect.stringContaining("local edits")] });
+    expect(one("One").properties).not.toHaveProperty("secretsRemoved");
+    scrub = true;
+    await run();
+    expect(one("Two").body).toBe("My own password: syntheticOwn1");
+  });
+
+  it("makes no id from a text with a password in it, and still finds what came under the older id", async () => {
+    const line = { app_name: "Notes", window_title: "Plan", ocr_text: "pin password: 4711", captured_at: "2030-01-02T03:04:05Z" };
+    const older = (text: string) => `reprise-${createHash("sha256").update(JSON.stringify([undefined, "Notes", "Plan", text, undefined, "2030-01-02T03:04:05.000Z"])).digest("hex").slice(0, 32)}`;
+    const run = (scrubCaptures: boolean) => migrateRepriseExport({ sourcePath: jsonl(line), db, rules, scrubCaptures });
+    expect(await run(true)).toMatchObject({ imported: 1 });
+    expect(db.listRecords()[0]).toMatchObject({ body: "pin password: [redacted]" });
+    expect(db.listRecords()[0]!.id).not.toBe(older(line.ocr_text));
+    for (const scrub of [true, false]) expect(await run(scrub)).toMatchObject({ imported: 0, errors: [] });
+
+    db.deleteRecord(db.listRecords()[0]!.id);
+    db.createRecord({ id: older(line.ocr_text), type: "capture", title: "Plan", body: "from an earlier version", provenance: "ocr" });
+    expect(await run(true)).toMatchObject({ imported: 0, errors: [] });
+    expect(db.listRecords()).toHaveLength(1);
   });
 
   it("refreshes native moments in place when their OCR or transcript changes", async () => {
