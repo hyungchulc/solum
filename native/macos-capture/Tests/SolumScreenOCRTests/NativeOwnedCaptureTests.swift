@@ -36,6 +36,13 @@ import XCTest
     private func policy(skip:Bool=true)->NativeWirePolicy {
         NativeWirePolicy(enabled:true,excludedApps:[],excludedTitles:[],excludedNotificationApps:[],excludedNotificationKeywords:[],skipSecureFields:skip)
     }
+    func testSecureProbeDoesNotTreatUnexpectedAXStringsAsClear(){
+        XCTAssertEqual(NativeSecureFieldProbe.classify(role:"AXUnknown",subrole:"AXSearchField",secureInput:false,sameApp:true),.unknown)
+        XCTAssertEqual(NativeSecureFieldProbe.classify(role:"AXTextField",subrole:"InventedRole",secureInput:false,sameApp:true),.unknown)
+        XCTAssertEqual(NativeSecureFieldProbe.classify(role:"AXTextField",subrole:"AXSecureTextField",secureInput:false,sameApp:true),.secure)
+        XCTAssertEqual(NativeSecureFieldProbe.classify(role:"AXTextField",subrole:"AXSearchField",secureInput:false,sameApp:true),.clear)
+        XCTAssertEqual(NativeSecureFieldProbe.classify(role:"AXTextField",subrole:"AXSearchField",secureInput:false,sameApp:false),.unknown)
+    }
     func testUnknownSecureStateNeverAcquiresEvenWhenLegacySwitchOff() async throws {
         let source=Source(image:try image())
         let owner=NativeOwnedCapture(source:source,secureState:{.unknown})
