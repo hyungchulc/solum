@@ -81,6 +81,24 @@ const rpc = (method: string, params?: unknown) => ok("POST", "/mcp", { jsonrpc: 
 const tool = (name: string, args: unknown = {}) => rpc("tools/call", { name, arguments: args });
 
 describe("server basics", () => {
+  it("conditional bootstrap omits only records/captures; fresh status remains and edits require full records", async()=>{
+    const record=ctx.db.createRecord({type:"note",title:"conditional fixture",provenance:"user_direct"});
+    const first=await ok("GET","/api/bootstrap");
+    expect(first.recordsRevision).toMatch(/^[0-9a-f-]{36}$/);
+    const path="/api/bootstrap?recordsRevision="+first.recordsRevision;
+    const second=await ok("GET",path);
+    expect(second).toMatchObject({workspaceKey:first.workspaceKey,recordsRevision:first.recordsRevision,recordsUnchanged:true,settings:first.settings});
+    expect(second).not.toHaveProperty("records");
+    expect(second).not.toHaveProperty("captures");
+    for(const key of ["models","memoryStatuses","jobs","audit","activity","limits","channels","budget","databaseIntegrity"])
+      expect(second).toHaveProperty(key);
+    ctx.db.sqlite.prepare("UPDATE records SET title=? WHERE id=?").run("fresh fixture",record.id);
+    const changed=await ok("GET",path);
+    expect(changed.records).toEqual(expect.arrayContaining([expect.objectContaining({title:"fresh fixture"})]));
+    expect(changed.recordsRevision).not.toBe(first.recordsRevision);
+    expect((await ok("GET","/api/bootstrap?recordsRevision=invalid")).records).toEqual(changed.records);
+  });
+
   it("shares exact bounded local search sessions without model calls or duplicate history; invalidates changed sources and workspace", async()=>{
     const query="unique nightjar fixture";
     const record=ctx.db.createRecord({type:"note",title:query,body:"Synthetic record text",provenance:"user_direct"});

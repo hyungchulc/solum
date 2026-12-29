@@ -1,3 +1,4 @@
+import { bootstrapRecords } from "./bootstrapRecords.js";
 import { NativeSpeechService } from "./nativeSpeechOwner.js";
 import { NativeCaptureRuntime } from './nativeCaptureRuntime.js';
 import { createHash, randomUUID } from "node:crypto";
@@ -809,7 +810,7 @@ function idList(query: Input) {
   return ids as string[];
 }
 
-async function bootstrap({ ctx }: RouteCall) {
+async function bootstrap({ ctx, query }: RouteCall) {
   if (ctx.recoveryOnly) {
     // Read-only recovery status: no database is open, so nothing else is read or changed.
     const folder = recoveryBackupFolder(ctx);
@@ -836,7 +837,7 @@ async function bootstrap({ ctx }: RouteCall) {
     workspaceKey: ctx.workspaceKey,
     workspaceFilesystem: ctx.workspaceFilesystem,
     models,homeModels,
-    ...ctx.db.recordsAtHand(),
+    ...bootstrapRecords(ctx.db, ctx.workspaceKey, query.recordsRevision),
     savedViews: new SavedViews(ctx.db).list(),
     dashboards,
     evaluatedDashboards: evaluated,

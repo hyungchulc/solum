@@ -106,6 +106,20 @@ describe('packaged native connection',()=>{
     expect(new Set(calls.map(c=>c.requestId)).size).toBe(4)
     expect(fetch).not.toHaveBeenCalled()
   })
+
+  it('reuses exact accepted records only, keeps fresh status and falls back to full for mismatched workspace',async()=>{
+    const fetch=packaged();await authorize()
+    const previous={workspaceKey:fixture,recordsRevision:'10000000-0000-4000-8000-000000000000',records:[{id:'note'}],captures:{total:4,listed:1}} as unknown as import('./api').Bootstrap
+    invoke.mockResolvedValueOnce(json({workspaceKey:fixture,recordsRevision:previous.recordsRevision,recordsUnchanged:true,models:[{id:'fresh'}]}))
+    const next=await api.bootstrap(previous)
+    expect(next.records).toBe(previous.records);expect(next.captures).toBe(previous.captures);expect(next.models).toEqual([{id:'fresh'}])
+    expect(invoke.mock.calls.at(-1)?.[1].request).toMatchObject({method:'GET',path:'/api/bootstrap?recordsRevision='+previous.recordsRevision})
+    invoke.mockResolvedValueOnce(json({workspaceKey:'other',recordsRevision:previous.recordsRevision,recordsUnchanged:true}))
+    invoke.mockResolvedValueOnce(json({workspaceKey:'other',records:[],captures:{total:0,listed:0}}))
+    expect(await api.bootstrap(previous)).toMatchObject({workspaceKey:'other',records:[],captures:{total:0,listed:0}})
+    expect(invoke.mock.calls.at(-1)?.[1].request.path).toBe('/api/bootstrap')
+    expect(fetch).not.toHaveBeenCalled()
+  })
   it('rejects traversal, absolute URLs and non-API paths without IPC',async()=>{
     packaged();await authorize();const count=invoke.mock.calls.length
     for(const path of ['https://fixture.invalid/api/bootstrap','//fixture.invalid/api/bootstrap','/api/a/../b','/api/%2e%2e/b','/api/a%2fb','/health','/api/a#b'])await expect(managedRequest({method:'GET',path})).rejects.toThrow('Packaged workspace connection unavailable')
@@ -159,6 +173,10 @@ describe('packaged native connection',()=>{
     vi.stubEnv('DEV',native);if(native)vi.stubGlobal('__TAURI_INTERNALS__',{})
     const fetch=vi.fn().mockResolvedValue(new Response('{}'));vi.stubGlobal('fetch',fetch)
     expect(packagedDaemonUnavailable()).toBe(false);render(<DesktopRoot/>);expect(screen.getByRole('heading',{name:'Development workspace'})).toBeTruthy()
-    await api.bootstrap();expect(fetch.mock.calls[0]?.[0]).toBe('/api/bootstrap');expect(invoke).not.toHaveBeenCalled()
+    await api.bootstrap();expect(fetch.mock.calls[0]?.[0]).toBe('/api/bootstrap')
+    // The shell may publish localized tray labels asynchronously in native
+    // development. This is presentation, never a daemon transport request.
+    if(native)expect(invoke.mock.calls.filter(([command])=>command!=='set_tray_labels')).toEqual([])
+    else expect(invoke).not.toHaveBeenCalled()
   })
 })

@@ -201,6 +201,7 @@ export interface Bootstrap {
   homeModels?: ModelProviderInfo[]
   /** All but older captures. See `captures`, and `recordsOf` for one that is not here. */
   records: OneDbRecord[]
+  recordsRevision?:string
   captures: {total:number;listed:number}
   savedViews: SavedView[]
   dashboards: LiveDashboardSpec[]
@@ -299,7 +300,7 @@ export class WorkspaceGone extends Error {
 async function request<T>(path:string, method:ManagedMethod='GET', body?:unknown, signal?:AbortSignal, headers?:Record<string,string>):Promise<T> {
   requireDaemonConnection()
   // Before anything is waited for, because the next call may be for another one. Only this one asks which workspace is open.
-  const context = path === 'bootstrap' || path === 'timeline/context'
+  const context = path === 'bootstrap' || path.startsWith('bootstrap?') || path === 'timeline/context'
   const workspace = context ? undefined : acting
   if (!context) {
     if (workspace === undefined) throw new Error('This request is for no workspace. Use useApi() or apiOf().')
@@ -449,10 +450,28 @@ export const api = {
   checkMcp: (endpoint: string) => post<{check: McpServerCheck}>('agents/check', {endpoint}),
   updateSettings: (patch: SettingsPatch) => request<{settings: SolumSettings}>('settings', 'PATCH', patch),
   resetSettings: (section?: SettingsSection) => post<{settings: SolumSettings}>('settings/reset', section ? {section} : {}),
-  bootstrap: async()=>{
-    const found=await request<Bootstrap|WaitingRecovery>('bootstrap','GET',undefined,AbortSignal.timeout(12000))
-    if(found&&'recoveryOnly' in found&&found.recoveryOnly===true)throw new RecoveryNeeded(waitingRecovery(found))
-    return found as Bootstrap
+  bootstrap: async(previous?:Pick<Bootstrap,'workspaceKey'|'records'|'captures'|'recordsRevision'>)=>{
+    type PartialRecords=Omit<Bootstrap,'records'|'captures'>&{recordsUnchanged:true}
+    const revision=previous?.recordsRevision
+    const offered=revision&&/^[0-9a-f-]{36}$/.test(revision)&&Array.isArray(previous.records)&&previous.captures?revision:undefined
+    const generation=usesManagedDaemon()?managedDaemonGeneration():undefined
+    const load=async(path:string)=>{
+      const found=await request<Bootstrap|WaitingRecovery|PartialRecords>(path,'GET',undefined,AbortSignal.timeout(12000))
+      if(found&&'recoveryOnly' in found&&found.recoveryOnly===true)throw new RecoveryNeeded(waitingRecovery(found))
+      return found as Bootstrap|PartialRecords
+    }
+    let found=await load(offered?'bootstrap?'+new URLSearchParams({recordsRevision:offered}):'bootstrap')
+    if('recordsUnchanged' in found){
+      if(offered&&previous&&found.workspaceKey===previous.workspaceKey&&found.recordsRevision===offered&&found.recordsUnchanged===true){
+        const {recordsUnchanged:_,...fresh}=found
+        return {...fresh,records:previous.records,captures:previous.captures}
+      }
+      // A missing/mismatched cache must never render an empty or foreign list.
+      if(generation!==undefined)requireManagedGeneration(generation)
+      found=await load('bootstrap')
+      if('recordsUnchanged' in found)throw new Error('Unexpected conditional workspace response')
+    }
+    return found
   },
   timelineContext:(signal?:AbortSignal)=>request<{workspaceKey:string;appearance:SolumSettings['appearance'];language:SolumSettings['general']['language'];shortcut:string;identity:Pick<SolumSettings['general'],'assistantName'|'assistantIcon'>;homeLocalOnly:boolean;defaultModel:string}>('timeline/context','GET',undefined,signal),
   activity: (signal?:AbortSignal) => request<LiveActivity>('activity','GET',undefined,signal),
