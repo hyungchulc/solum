@@ -1,6 +1,6 @@
 import {
   assertExecutionAllowed, CalendarAdapterError, CalendarReadOnlyAdapter, CalendarReader, cleanConnectionAgentId, CONNECTION_BROKER_LIMITS, CONNECTION_GRANT_LIMITS, CONNECTOR_CAPABILITIES, connectorDefinition,
-  ConnectionBroker, connectionGrantStatus, ConnectorStore, connectorService, ContactsAdapterError, ContactsReadOnlyAdapter, ContactsReader, DriveAdapterError, DriveReadOnlyAdapter, DriveReader, GmailAdapterError, GmailReadOnlyAdapter, GmailReader, isCapabilityAvailable,
+  ConnectionBroker, connectionGrantStatus, ConnectorStore, connectorService, ContactsAdapterError, ContactsReadOnlyAdapter, ContactsReader, DocsAdapterError, DocsReadOnlyAdapter, DocsReader, DriveAdapterError, DriveReadOnlyAdapter, DriveReader, GmailAdapterError, GmailReadOnlyAdapter, GmailReader, isCapabilityAvailable,
   scopeWordsFor, serviceScopeStrings, TasksAdapterError, TasksReadOnlyAdapter, TasksReader, workspaceKey,
   type ConnectionGrant, type ConnectionGrantInput, type ConnectionGrantStatus, type ConnectionRequestInput, type ConnectorCapability, type OneDb,
 } from "@solum/core";
@@ -50,6 +50,7 @@ export function connectionBrokerOf(db: OneDb): ConnectionBroker {
         new ContactsReadOnlyAdapter(new ContactsReader(google)),
         new CalendarReadOnlyAdapter(new CalendarReader(google)),
         new DriveReadOnlyAdapter(new DriveReader(google)),
+        new DocsReadOnlyAdapter(new DocsReader(google)),
         new TasksReadOnlyAdapter(new TasksReader(google)),
       ],
     });
@@ -329,7 +330,7 @@ async function callConnection(db: OneDb, agent: string, args: Input) {
     });
   } catch (error) {
     // A field of the action that Gmail or the adapter refuses is the caller's input, not a broken connection.
-    if (error instanceof GmailAdapterError || error instanceof ContactsAdapterError || error instanceof CalendarAdapterError || error instanceof DriveAdapterError || error instanceof TasksAdapterError || error instanceof TypeError || error instanceof RangeError) throw new InputError(error.message);
+    if (error instanceof GmailAdapterError || error instanceof ContactsAdapterError || error instanceof CalendarAdapterError || error instanceof DriveAdapterError || error instanceof DocsAdapterError || error instanceof TasksAdapterError || error instanceof TypeError || error instanceof RangeError) throw new InputError(error.message);
     // Gmail or Google did not answer well (rate limit, outage, sign-in): the permission stood, the call did not.
     return {
       allowed: false, decision: "error", denial: "provider_error",

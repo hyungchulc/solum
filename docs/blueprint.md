@@ -68,7 +68,7 @@ solum/
 ### 3.1 Provenance Execution Gate (`packages/core/src/security/provenanceGate.ts`)
 - Every input carries a `ProvenanceTag`:
   - **Trusted**: `user_direct`, `approved_plan` (must carry explicit `approvalId` bound to exact action + target).
-  - **Untrusted (Data Only)**: `web`, `mail`, `contacts`, `calendar`, `drive`, `tasks`, `message`, `notification`, `ocr`, `file`, `tool_output`, `agent_service`.
+  - **Untrusted (Data Only)**: `web`, `mail`, `contacts`, `calendar`, `drive`, `docs`, `tasks`, `message`, `notification`, `ocr`, `file`, `tool_output`, `agent_service`.
 - Every protected action (`send_message`, `send_email`, `http_post`, `shell_exec`, `delete_record`, `memory_commit_upper`, `vm_command`, `agent_service_call`) passes through `evaluateExecutionGate(request)`.
 - Default-deny: any untrusted provenance is rejected and logged to the security audit table, regardless of payload text.
 

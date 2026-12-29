@@ -46,10 +46,13 @@ describe("the connector catalog (#521)", () => {
     expect(isCapabilityAvailable("google", "drive", "read")).toBe(true);
     expect(isCapabilityAvailable("google", "drive", "write")).toBe(false);
     expect(isCapabilityAvailable("google", "drive", "send")).toBe(false);
+    expect(isCapabilityAvailable("google", "docs", "read")).toBe(true);
+    expect(isCapabilityAvailable("google", "docs", "write")).toBe(false);
+    expect(isCapabilityAvailable("google", "docs", "send")).toBe(false);
     expect(isCapabilityAvailable("google", "tasks", "read")).toBe(true);
     expect(isCapabilityAvailable("google", "tasks", "write")).toBe(false);
     expect(isCapabilityAvailable("google", "tasks", "send")).toBe(false);
-    for (const service of connectorDefinition("google")!.services.filter((entry) => !["gmail", "contacts", "calendar", "drive", "tasks"].includes(entry.id))) {
+    for (const service of connectorDefinition("google")!.services.filter((entry) => !["gmail", "contacts", "calendar", "drive", "docs", "tasks"].includes(entry.id))) {
       expect(isCapabilityAvailable("google", service.id, "read"), service.id).toBe(false);
     }
     expect(isCapabilityAvailable("google", "nope", "read")).toBe(false);
@@ -82,6 +85,11 @@ describe("the connector catalog (#521)", () => {
     ]);
     expect(scopesFor("google", "drive", "read").every((entry) => !entry.advanced)).toBe(true);
     expect(scopeStringsFor("google", "drive", "write")).toEqual(["https://www.googleapis.com/auth/drive.file"]);
+    // Docs read asks only for documents.readonly; the write scope documents stays listed and refused.
+    expect(scopeStringsFor("google", "docs", "read")).toEqual(["https://www.googleapis.com/auth/documents.readonly"]);
+    expect(scopeStringsFor("google", "docs", "read", { advanced: true })).toEqual(["https://www.googleapis.com/auth/documents.readonly"]);
+    expect(scopesFor("google", "docs", "read").every((entry) => !entry.advanced)).toBe(true);
+    expect(scopeStringsFor("google", "docs", "write")).toEqual(["https://www.googleapis.com/auth/documents"]);
     // Tasks read asks only for tasks.readonly; the write scope tasks stays listed and refused.
     expect(scopeStringsFor("google", "tasks", "read")).toEqual(["https://www.googleapis.com/auth/tasks.readonly"]);
     expect(scopeStringsFor("google", "tasks", "read", { advanced: true })).toEqual(["https://www.googleapis.com/auth/tasks.readonly"]);

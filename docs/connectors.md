@@ -4,7 +4,7 @@ Part of [#521](https://github.com/hyungchulc/solum/issues/521), slice 1 of
 [docs/research/connector-catalog.md](research/connector-catalog.md). This page describes what exists today in
 `packages/core/src/connectors/`: the connector registry, the state machine, the Google account (OAuth 2.0, PKCE,
 loopback redirect, your own OAuth client), **Gmail read-only**, **Google Contacts read-only**, **Google Calendar
-read-only**, **Google Drive read-only** and **Google Tasks read-only**. There is no screen
+read-only**, **Google Drive read-only**, **Google Docs read-only** and **Google Tasks read-only**. There is no screen
 yet: the Connections card, the daemon route and EN/KO/JA strings come in a following slice, so nothing user-visible
 has changed.
 
@@ -24,7 +24,8 @@ as connected. A scope marked `advanced` is left out unless the user turns it on 
 and Workspace directory scopes are the advanced choice. Calendar asks only for `calendar.events.readonly` and
 `calendar.calendarlist.readonly`; the write scope `calendar.events` is listed and refused. Drive asks only for the
 non-sensitive `drive.file` (files opened with Solum's picker or created by Solum) and refuses writing, deleting and
-sharing in this build. Tasks asks only for `tasks.readonly`; the write scope `tasks` is listed and refused.
+sharing in this build. Docs asks only for `documents.readonly`; the write scope `documents` is listed and refused.
+Tasks asks only for `tasks.readonly`; the write scope `tasks` is listed and refused.
 
 ### Google Workspace services and their scopes
 
@@ -36,7 +37,7 @@ own; a new consent asks Google only for the scopes not granted yet (`include_gra
 | Gmail | `gmail.readonly` (restricted) | `gmail.compose` (restricted), `gmail.send` (sensitive) | **read** |
 | Calendar | `calendar.events.readonly`, `calendar.calendarlist.readonly` | `calendar.events` | **read** (#143 is two-way sync) |
 | Drive | `drive.file` (non-sensitive); `drive.readonly` and `drive.metadata.readonly` advanced | `drive.file` | **read** (picker and whole-Drive search not yet) |
-| Docs | `documents.readonly` | `documents` | — |
+| Docs | `documents.readonly` | `documents` | **read** (list and search come from Drive) |
 | Sheets | `spreadsheets.readonly` | `spreadsheets` | — |
 | Slides | `presentations.readonly` | `presentations` | — |
 | Tasks | `tasks.readonly` | `tasks` | **read** (#144 is two-way sync) |
@@ -66,7 +67,7 @@ these tables.
 The user brings their own Google OAuth client; Solum ships no client ID and no secret.
 
 1. In Google Cloud, make a project of your own and enable the API of each service you want: the Gmail API, the
-   People API (Contacts), the Google Calendar API, the Google Drive API, the Google Tasks API.
+   People API (Contacts), the Google Calendar API, the Google Drive API, the Google Docs API, the Google Tasks API.
 2. On the OAuth consent screen, use Google's **Personal mode** for your own account (Google's docs say it needs no app
    verification for that account), or an External consent screen with your own account as a test user.
 3. Under credentials, create an OAuth client ID of the kind **Desktop app**, and copy the Client ID and Client secret.
@@ -235,6 +236,39 @@ whole-Drive search is not built.
   `needs_reauth` (the account stays as it was); a 401 buys one new token and retries once, and a second 401 ends the
   sign-in.
 
+## Google Docs read-only (slice 3e)
+
+`DocsReader` (`docs.ts`) reads only while Docs is `authenticated`, `connected` or `error` **and** the read switch is
+on; otherwise it refuses with a sign-in error before any call to the Google Docs API v1 (`docs.googleapis.com/v1`).
+The default consent asks for the one least-privilege scope `documents.readonly` only; the write scope `documents` is
+not asked for and is refused by the registry, the grant store and the broker. This reads one document by its id: the
+list and search of documents come from Drive (slice 3c), not from this file.
+
+- **`getDocument(documentId, { maxChars })`** — `documents.get` of one document: `documentId`, `title` (at most 300
+  characters) and `revisionId`, and the document's text cut at `maxChars` characters (10,000 by default, up to
+  100,000; `textLength` and `truncated` say when it was cut). Paragraph text runs make the text; a table is
+  flattened to tab-separated cells, one row per line (a table inside a cell is walked the same way, up to 4 levels
+  deep); a table of contents is not repeated. Line endings are made `\n`, control characters other than line breaks
+  and tabs are dropped, trailing blanks per line are trimmed and runs of blank lines are collapsed. A document id is
+  validated (`A-Z a-z 0-9 _ -`, at most 256) and URL-encoded.
+- **`getOutline(documentId)`** — the heading outline of the same document: `HEADING_1` to `HEADING_6` paragraphs as
+  `level` 1 to 6 with their text (at most 200 characters) and `startIndex` when Google gave a usable index. Titles
+  and subtitles are not outline headings (the document title is `title`), and headings inside a table are not in the
+  outline. At most 200 headings are returned; `headingsTotal` and `headingsTruncated` say when more were left out.
+- **Bounded always.** The document id is validated, one answer is read up to 4 MB (a larger answer is refused with
+  `413`, never cut), and text and headings are cut to their limits. An empty document or a body with a shape Solum
+  does not understand reads as empty text, never an error; an answer whose `documentId` is not the one asked for is
+  refused as not understood.
+- **Everything is data.** Every document and outline result carries the provenance `docs`, which the execution gate
+  treats as untrusted: a document title, text or heading can never authorize a send or any other action, whatever it
+  says.
+- **Not built:** creating, changing and deleting documents, `documents` (write), the list and search of documents
+  (use Drive), comments, suggestions mode and Drive revisions. `documents` is refused in this build.
+- **Errors** follow Gmail's: a 429 (or a rate 403) throws `DocsError` with `waitMs` from `Retry-After`; a 5xx or 400
+  marks Docs `error` (the next success clears it); a 404 leaves the service alone; a 403 for a missing scope marks
+  only Docs `needs_reauth` (the account stays as it was); a 401 buys one new token and retries once, and a second
+  401 ends the sign-in.
+
 ## Google Tasks read-only (slice 3d)
 
 `TasksReader` (`tasks.ts`) reads only while Tasks is `authenticated`, `connected` or `error` **and** the read switch is
@@ -277,7 +311,7 @@ are later.
   `connection_grants` table of One DB: the capabilities, the approved provider scopes, the expiry, whether it is
   switched on, whether it was revoked, and the workspace generation it was given in. A grant never holds a token, a
   provider message or the agent's reason text. `grant` accepts only capabilities this build has (`Gmail read`,
-  `Contacts read`, `Calendar read`, `Drive read`, `Tasks read`; `gmail.send`, `gmail.compose`, `contacts` write, `calendar.events` write, Drive write and Tasks write (`tasks`) are refused), replaces an earlier grant of the same agent and service, and binds the row to
+  `Contacts read`, `Calendar read`, `Drive read`, `Docs read`, `Tasks read`; `gmail.send`, `gmail.compose`, `contacts` write, `calendar.events` write, Drive write, Docs write (`documents`) and Tasks write (`tasks`) are refused), replaces an earlier grant of the same agent and service, and binds the row to
   `workspaceKey`. `enable` / `disable` / `revoke` / `revokeAgent` / `revokeAll` change one grant or every grant at once;
   a revoked, expired or other-workspace grant cannot be switched back on. `connection_grants` is in `NOT_SYNCED` and
   `LEFT_TABLES` (a yes counts only where it was given), and `clearRestoredConnectionGrants` deletes every row on a
@@ -318,11 +352,15 @@ are later.
   here and in the grant store and broker; every result keeps provenance `drive`. Input is validated and unknown fields
   are refused before Drive is called. The daemon's broker registers it next to the Gmail, Contacts and Calendar
   adapters.
+- **Docs adapter (`docsAdapter.ts`)** — `DocsReadOnlyAdapter` wraps `DocsReader` with exactly the two read actions
+  (`getDocument`, `getOutline`) and nothing else. Writing and deleting are refused here and in the grant store and
+  broker; every result keeps provenance `docs`. Input is validated and unknown fields are refused before Docs is
+  called. The daemon's broker registers it next to the Gmail, Contacts, Calendar and Drive adapters.
 - **Tasks adapter (`tasksAdapter.ts`)** — `TasksReadOnlyAdapter` wraps `TasksReader` with exactly the three read
   actions (`listTaskLists`, `listTasks`, `getTask`) and nothing else. Writing, completing and deleting are refused here
   and in the grant store and broker; every result keeps provenance `tasks`. Input is validated and unknown fields are
-  refused before Tasks is called. The daemon's broker registers it next to the Gmail, Contacts, Calendar and Drive
-  adapters.
+  refused before Tasks is called. The daemon's broker registers it next to the Gmail, Contacts, Calendar, Drive and
+  Docs adapters.
 - **Audit (`brokerAudit.ts`)** — `buildConnectionAuditEntry` builds a closed record of only the agent
   (`actor: agent:<id>`), connector and service (`subject: connector:<connector>/<service>`), action (`target`) and
   verdict (`allow` / `deny` / `ask`). `ConnectionAudit` writes it to the #188 permission audit log
@@ -336,7 +374,8 @@ Slice 2b of [docs/research/connector-catalog.md](research/connector-catalog.md),
 user's own routes on the app port, and the three tools a cloud agent calls on the agent inbox port. No screen and no
 i18n string yet. The broker is built on first use for each workspace database: `openGoogleConnection(db)` +
 `GmailReadOnlyAdapter` over `GmailReader`, `ContactsReadOnlyAdapter` over `ContactsReader`, `CalendarReadOnlyAdapter`
-over `CalendarReader`, `DriveReadOnlyAdapter` over `DriveReader` and `TasksReadOnlyAdapter` over `TasksReader`, with
+over `CalendarReader`, `DriveReadOnlyAdapter` over `DriveReader`, `DocsReadOnlyAdapter` over `DocsReader` and
+`TasksReadOnlyAdapter` over `TasksReader`, with
 `ConnectionGrants` and `ConnectionAudit` on the same One DB.
 
 - **The user's routes** (`packages/daemon/src/connectionGrants.ts`, the app's own port):
@@ -367,7 +406,7 @@ over `CalendarReader`, `DriveReadOnlyAdapter` over `DriveReader` and `TasksReadO
     a refusal carries the broker's denial code. Fields the adapter refuses (an unknown field, `maxResults` out of
     range) are JSON-RPC invalid params (`-32602`); a provider refusal (Gmail 429, outage, sign-in lost) answers
     `{ allowed: false, decision: "error", denial: "provider_error", reason }` — the grant stood, the call did not.
-    Results keep the adapter's provenance: `mail` for Gmail, `contacts` for Contacts, `calendar` for Calendar, `drive` for Drive, `tasks` for Tasks.
+    Results keep the adapter's provenance: `mail` for Gmail, `contacts` for Contacts, `calendar` for Calendar, `drive` for Drive, `docs` for Docs, `tasks` for Tasks.
   - `openGoogleConnection(db, options)` in core (`connectors/google.ts`) builds the workspace's `GoogleConnection`
     with its client and tokens in `Credentials` under `credentials-connectors`.
   - `POST /api/inbox/agents/:id/revoke` and `DELETE /api/inbox/agents/:id` revoke the inbox token (and cancel its open
@@ -419,7 +458,7 @@ sign-in started through the routes is the connection `GmailReader` reads with. N
 ## Tests
 
 `packages/core/src/connectors/` has a fake Google server (`google.testServer.ts`: OAuth token, revoke, userinfo,
-Gmail, People, Calendar, Drive and Tasks endpoints on `127.0.0.1`) and tests for the catalog, the state machine, the store, the sign-in (PKCE, loopback
+Gmail, People, Calendar, Drive, Docs and Tasks endpoints on `127.0.0.1`) and tests for the catalog, the state machine, the store, the sign-in (PKCE, loopback
 redirect, state check, decline, incremental scopes, already-granted), renewal, disconnect, restore clearing, Gmail
 search and thread reading, bounds and every error path. The broker slice adds `connectionGrants.test.ts` (7 tests:
 grant creation and least-privilege scopes, refusals for unbuilt capabilities and bad input, replacement and agent
@@ -460,7 +499,14 @@ with no file name, description, owner, text or token). Slice 3d adds `tasks.test
 the execution gate, bad inputs refused before any call, and the 429/5xx/404/403/401 paths) and `tasksAdapter.test.ts`
 (6 tests: the adapter's read-only actions and input checks, the broker's fail-closed decisions for Tasks, Tasks writes
 refused by the grant store and broker, Tasks reads through the broker with provenance `tasks` and masked accounts, and
-audit rows with no title, note, list name or token).
+audit rows with no title, note, list name or token). Slice 3e adds `docs.test.ts` (15 tests: the least-privilege
+`documents.readonly`-only consent, getDocument/getOutline parsing, paragraphs and table cells, the bounded text with
+`textLength`/`truncated`, the bounded outline with 200 headings and 200 characters each, titles and subtitles skipped,
+an empty document and a malformed structure read as no text, an answer larger than 4 MB refused, `docs` provenance
+refused by the execution gate, bad inputs refused before any call, and the 429/5xx/404/413/403/401 paths) and
+`docsAdapter.test.ts` (6 tests: the adapter's read-only actions and input checks, the broker's fail-closed decisions
+for Docs, Docs writes refused by the grant store and broker, Docs reads through the broker with provenance `docs` and
+masked accounts, and audit rows with no title, text or token).
 
 **Not verified:** no real Google account, client or Gmail API was used for this slice. Everything was tested against
 the fake server only; the real-account check on the owner's machine is still to be done and recorded.
@@ -475,9 +521,9 @@ the fake server only; the real-account check on the owner's machine is still to 
 - Slice 2's UI: consent cards in Connections and Security, the grant list screen and its EN/KO/JA strings, the
   outbound receipt of #501. Slice 2b has the daemon routes and the `connections_list` / `connections_request` /
   `connections_call` tools over the agent inbox port (HTTP and MCP).
-- Slice 3, the rest of the Google Workspace read surface (the Drive picker, Docs, Sheets, Slides) and any write
+- Slice 3, the rest of the Google Workspace read surface (the Drive picker, Sheets, Slides) and any write
   or send. Contacts read is done in slice 3a, Google Calendar read in slice 3b, Google Drive read in slice 3c
-  (`drive.file` only) and Google Tasks read in slice 3d (`tasks.readonly` only); the Drive picker and whole-Drive
-  search (`drive.readonly`, `drive.metadata.readonly`), Contacts writes, other contacts, the Workspace directory,
-  Calendar writes, Calendar two-way sync (#143), Drive writes, deleting and sharing, Tasks writes and Google Tasks
-  two-way sync (#144) are not.
+  (`drive.file` only), Google Tasks read in slice 3d (`tasks.readonly` only) and Google Docs read in slice 3e
+  (`documents.readonly` only); the Drive picker and whole-Drive search (`drive.readonly`, `drive.metadata.readonly`),
+  Contacts writes, other contacts, the Workspace directory, Calendar writes, Calendar two-way sync (#143), Drive
+  writes, deleting and sharing, Docs writes, Tasks writes and Google Tasks two-way sync (#144) are not.
