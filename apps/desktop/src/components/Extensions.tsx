@@ -95,6 +95,8 @@ function Installed({item,state,ask,changed}:{item:Item; state:ExtensionsState; a
   const api = useApi(), {t} = useI18n(), said = useSaid()
   const {busy,error,run} = useAction(), {id,places,choices} = {...item,choices:state.choices}
   const label = (target:ExtensionTarget) => target==='solum' ? t('Solum’s chat') : state.clis.find(cli=>cli.id===target)?.name ?? target
+  // It begins with what can be read on the button, for who says that.
+  const nameOf = (text:MessageKey,target:ExtensionTarget) => `${t(text)}: ${item.title}, ${label(target)}`
   const release = (target:ExtensionTarget) => run('release',async()=>changed((await api.releaseExtension(id,target)).state))
   const missing = places.filter(({target,state:now})=>now==='absent' && target!=='solum' && choices.sync && !choices.out.includes(target)).map(({target})=>target)
   const odd = places.filter(({state:now,problem})=>['gone','changed','failed','unknown'].includes(now)||(problem&&now!=='unfit'))
@@ -108,19 +110,19 @@ function Installed({item,state,ask,changed}:{item:Item; state:ExtensionsState; a
       <p>{now==='gone'?t('{cli}: the entry is not in {file} any more.',{cli:label(target),file:file??t('the chat')}):now==='changed'?t('{cli}: somebody else has changed the entry in {file}.',{cli:label(target),file:file??''}):t('{cli}: {problem}',{cli:label(target),problem:problem?said(problem):t('Failed')})}</p>
       {there && <p className="break-all">{t('Now it says:')} <code>{there.url ?? there.command ?? '?'}</code>{[...Object.entries(there.settings).map(([name,value])=>name+'='+value),...there.secrets,...there.more].map(part=>' · '+part).join('')}</p>}
       <div className="actions">
-        <button className="btn" disabled={!!busy} aria-label={t('Leave {item} in {cli} as it is',{item:item.title,cli:label(target)})} onClick={()=>void release(target)}>{t('Leave it as it is')}</button>
-        {!item.leaving && now!=='unknown' && <button className="btn" disabled={!!busy} aria-label={t('Write {item} into {cli} again',{item:item.title,cli:label(target)})} onClick={()=>ask({action:'write',id,targets:[target]})}>{t('Write it again')}</button>}</div>
+        <button className="btn" disabled={!!busy} aria-label={nameOf('Leave it as it is',target)} onClick={()=>void release(target)}>{t('Leave it as it is')}</button>
+        {!item.leaving && now!=='unknown' && <button className="btn" disabled={!!busy} aria-label={nameOf('Write it again',target)} onClick={()=>ask({action:'write',id,targets:[target]})}>{t('Write it again')}</button>}</div>
     </div>)}
     <Disclosure title={t('Where it is: {places}',{places:places.filter(({state:now})=>now==='ok'||now==='theirs').map(({target})=>label(target)).join(', ')||t('nowhere yet')})}>
       <ul className="divide-y">{places.map(({target,state:now,problem})=><li key={target} className="py-2 flex items-center gap-2 flex-wrap">{label(target)}<StatusPill tone={STATES[now][1]}>{t(STATES[now][0])}</StatusPill>
-        {now==='absent' && !item.leaving && <button className="btn ml-auto" aria-label={t('Add {item} to {cli}',{item:item.title,cli:label(target)})} onClick={()=>ask({action:'write',id,targets:[target]})}>{t('Add')}</button>}
-        {now==='ok' && <button className="btn ml-auto" aria-label={t('Take {item} out of {cli}',{item:item.title,cli:label(target)})} onClick={()=>ask({action:'remove',id,targets:[target]})}>{t('Take out')}</button>}
+        {now==='absent' && !item.leaving && <button className="btn ml-auto" aria-label={nameOf('Add',target)} onClick={()=>ask({action:'write',id,targets:[target]})}>{t('Add')}</button>}
+        {now==='ok' && <button className="btn ml-auto" aria-label={nameOf('Take out',target)} onClick={()=>ask({action:'remove',id,targets:[target]})}>{t('Take out')}</button>}
         {now==='unfit' && problem && <p className="muted basis-full">{said(problem)}</p>}
       </li>)}</ul>
     </Disclosure>
     {error && <p role="alert">{error}</p>}
     <div className="actions">
-      <button className="btn" aria-label={t('Remove {item}',{item:item.title})} onClick={()=>ask({action:'remove',id})}>{t('Remove')}</button>
+      <button className="btn" aria-label={t('Remove')+': '+item.title} onClick={()=>ask({action:'remove',id})}>{t('Remove')}</button>
       {!!missing.length && !item.leaving && <button className="btn" onClick={()=>ask({action:'write',id,targets:missing})}>{t('Add to {places}',{places:missing.map(label).join(', ')})}</button>}</div>
   </article>
 }
@@ -133,7 +135,7 @@ function Found({state,changed}:{state:ExtensionsState; changed:(state:Extensions
     <p className="muted">{t('Take one into Solum to bring it to your other CLIs. Where it is now, it stays yours, and Solum does not change it there. Values that look like secrets are not copied.')}</p>
     <ul className="divide-y">{state.found.map(({cli,name,url,command,settings,secrets,more,problem})=><li key={cli+' '+name} className="py-3 space-y-1">
       <div className="flex items-center gap-2 flex-wrap"><strong className="break-all">{name}</strong><span className="chip">{state.clis.find(({id})=>id===cli)?.name}</span>
-        {!problem && <button className="btn ml-auto" disabled={!!busy} aria-label={t('Take {item} into Solum',{item:name})} onClick={()=>void run('take',async()=>changed((await api.takeServer(cli,name,nameFor(name))).state))}>{t('Take it in')}</button>}</div>
+        {!problem && <button className="btn ml-auto" disabled={!!busy} aria-label={t('Take it in')+': '+name} onClick={()=>void run('take',async()=>changed((await api.takeServer(cli,name,nameFor(name))).state))}>{t('Take it in')}</button>}</div>
       <p className="muted"><Code>{url ?? command ?? ''}</Code>{[...Object.entries(settings).map(([name,value])=>name+'='+value),...secrets,...more].map(part=>' · '+part).join('')}</p>
       {problem && <p className="muted">{said(problem)}</p>}
     </li>)}</ul>

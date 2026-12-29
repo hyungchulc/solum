@@ -250,7 +250,7 @@ export function Timeline({ shortcut, close, openRecord }: { shortcut: string; cl
   const appName = (frame: Pick<TimelineFrame, 'app'>) => frame.app || t('Unknown app')
 
   return <dialog ref={dialog} className="timeline" aria-label={t('Timeline')} onKeyDown={onKeyDown} onCancel={event => { event.preventDefault(); close() }}>
-    <header>
+    <div className="timeline-header">
       <h2>{t('Timeline')}</h2>
       {current && <time dateTime={new Date(current.at).toISOString()}>{full.format(current.at)}</time>}
       <span className="timeline-tools">
@@ -260,7 +260,7 @@ export function Timeline({ shortcut, close, openRecord }: { shortcut: string; cl
         <button type="button" className="btn" onClick={goToNewest}>{t('Newest')}</button>
         <button type="button" className="icon" aria-label={t('Close')} title={t('Close') + ' (Esc)'} onClick={close}><X/></button>
       </span>
-    </header>
+    </div>
     <p className="timeline-note" role="status">{note}</p>
     {!!problem && <div className="refresh-error" role="alert"><span>{t('The timeline could not be loaded.')} {errorMessage(problem.error)}</span><button type="button" className="btn" onClick={problem.again}>{t('Retry')}</button></div>}
     <div className="timeline-stage">

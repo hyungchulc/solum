@@ -83,14 +83,14 @@ it('says where a server is, what was changed elsewhere, and asks before it does 
   const card = within(screen.getByRole('article',{name:'Docs'}))
   card.getByText('Claude Code: somebody else has changed the entry in /home/me/.claude.'); expect(card.getByText(/Now it says/).textContent).toBe('Now it says: https://other.example · A=1 · Authorization · disabled')
   card.getByText('Where it is: Codex'); card.getByText('It cannot.')
-  api.releaseExtension.mockResolvedValue({state:{...empty,items:[item]}}); await click('Leave Docs in Claude Code as it is')
+  api.releaseExtension.mockResolvedValue({state:{...empty,items:[item]}}); await click('Leave it as it is: Docs, Claude Code')
   expect(api.releaseExtension).toHaveBeenCalledWith('i1','claude')
   // Now it is only missing there.
   api.previewExtension.mockResolvedValue({preview:preview({action:'write',changes:[]})}); await click('Add to Claude Code')
   expect(api.previewExtension).toHaveBeenLastCalledWith({action:'write',id:'i1',targets:['claude']})
   await screen.findByText('There is nothing to do.'); await click('Close')
   expect(document.activeElement).toBe(screen.getByRole('heading',{name:'Extensions'}))
-  api.previewExtension.mockResolvedValue({preview:preview({action:'remove',changes:[{target:'codex',label:'Codex',change:'remove',notes:[],file:'/home/me/.codex',line:7,removed:['[mcp_servers.docs]']}]})}); await click('Remove Docs')
+  api.previewExtension.mockResolvedValue({preview:preview({action:'remove',changes:[{target:'codex',label:'Codex',change:'remove',notes:[],file:'/home/me/.codex',line:7,removed:['[mcp_servers.docs]']}]})}); await click('Remove: Docs')
   await screen.findByRole('heading',{name:'Take Docs out of these places?'}); screen.getByText('- [mcp_servers.docs]')
   api.applyExtension.mockResolvedValue({results:[{target:'codex',label:'Codex',ok:true,copy:'/ws/config-copies/a'}],state:empty}); await click('Take it out')
   expect(api.applyExtension).toHaveBeenLastCalledWith({action:'remove',id:'i1'},'d1',{}); expect(chatChanged).not.toHaveBeenCalled()
@@ -100,8 +100,8 @@ it('says where a server is, what was changed elsewhere, and asks before it does 
 it('offers what the CLIs have, keeps the choices, and looks again when the window comes back',async()=>{
   const found:ExtensionsState['found'] = [{cli:'codex',name:'my.server',url:'https://m.example',settings:{},secrets:[],more:[]},{cli:'codex',name:'odd',command:'x •••',settings:{},secrets:[],more:[],problem:{message:'A secret in it.'}}]
   await show({...empty,found})
-  screen.getByText('A secret in it.'); expect(screen.queryByRole('button',{name:'Take odd into Solum'})).toBeNull()
-  api.takeServer.mockResolvedValue({id:'i1',state:{...empty,items:[item]}}); await click('Take my.server into Solum')
+  screen.getByText('A secret in it.'); expect(screen.queryByRole('button',{name:'Take it in: odd'})).toBeNull()
+  api.takeServer.mockResolvedValue({id:'i1',state:{...empty,items:[item]}}); await click('Take it in: my.server')
   expect(api.takeServer).toHaveBeenCalledWith('codex','my.server','my-server')
   api.chooseClis.mockResolvedValueOnce({state:{...empty,choices:{sync:true,out:['codex']}}}); await act(async()=>{ fireEvent.click(screen.getByRole('switch',{name:'Keep Codex in sync'})) })
   expect(api.chooseClis).toHaveBeenLastCalledWith({out:['codex']})
