@@ -41,10 +41,11 @@ Nothing is downloaded by this function.
 ## Installing
 
 `installBlockers({ recording, jobRunning, backupRunning })` lists what must finish first, as fixed keys in the order
-`recording`, `job`, `backup`. The state must say `true` or `false` for all three explicitly; a missing, partial,
-non-boolean or unknown field throws instead of being read as "not running". `canInstallNow(state)` is true only when
-every blocker is explicitly false. The installer must call it again while it holds install ownership, right before it
-stops the daemon. `verifyUpdateFile(bytes, file)` compares the downloaded bytes with the size and SHA-256 of the signed
+`recording`, `job`, `backup`. The state must be a plain object with its own data property `true` or `false` for all
+three; inherited values, getters, a class instance, a missing/partial, non-boolean or unknown field throws instead of
+being read as "not running". Each blocker is read once into an immutable snapshot. `canInstallNow(state)` is true only
+when every blocker is explicitly false. The installer must call it again while it holds install ownership, right before
+it stops the daemon. `verifyUpdateFile(bytes, file)` compares the downloaded bytes with the size and SHA-256 of the signed
 release and throws `UpdateCheckError` on any difference. `sha256Hex(bytes)` is exported for callers that log the hash.
 
 ## What the fetch/install slices must still do

@@ -143,11 +143,22 @@ describe("update check", () => {
     expect(canInstallNow({ recording: true, jobRunning: false, backupRunning: false })).toBe(false);
     expect(canInstallNow({ recording: false, jobRunning: false, backupRunning: true })).toBe(false);
     // Missing, partial, non-boolean or unknown state is refused rather than read as "not running".
-    expect(() => canInstallNow({} as never)).toThrow(/true or false for recording/);
-    expect(() => installBlockers({ recording: false } as never)).toThrow(/true or false for jobRunning/);
-    expect(() => installBlockers({ recording: 0, jobRunning: false, backupRunning: false } as never)).toThrow(/true or false for recording/);
+    expect(() => canInstallNow({} as never)).toThrow(/own true or false value for recording/);
+    expect(() => installBlockers({ recording: false } as never)).toThrow(/own true or false value for jobRunning/);
+    expect(() => installBlockers({ recording: 0, jobRunning: false, backupRunning: false } as never)).toThrow(/own true or false value for recording/);
     expect(() => installBlockers({ recording: false, jobRunning: false, backupRunning: false, other: true } as never)).toThrow(/Unknown install state field/);
     expect(() => installBlockers(null as never)).toThrow(/must be an object/);
+    // Inherited booleans are not verified state; getters cannot return one value for validation and another for the decision.
+    const inherited = Object.create({ recording: false, jobRunning: false, backupRunning: false });
+    expect(() => installBlockers(inherited)).toThrow(/plain object|own true or false value for recording/);
+    let reads = 0;
+    const tricky = { jobRunning: false, backupRunning: false, get recording() { reads += 1; return reads === 1 ? false : true; } };
+    expect(() => installBlockers(tricky as never)).toThrow(/own true or false value for recording/);
+    expect(reads).toBe(0);
+    class State { recording = false; jobRunning = false; backupRunning = false; }
+    expect(() => installBlockers(new State())).toThrow(/plain object/);
+    const frozen = Object.freeze({ recording: false, jobRunning: true, backupRunning: false });
+    expect(installBlockers(frozen)).toEqual(["job"]);
   });
 
   it("requires an actual ISO date-time with a real calendar date and a valid offset", () => {

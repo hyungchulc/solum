@@ -263,21 +263,31 @@ export function checkForUpdate(input: {
 }
 
 /**
- * What is running now that must finish before the app is replaced. The state must say `true` or `false` for every
- * blocker explicitly — a missing, partial or non-boolean state throws instead of being read as "not running".
+ * What is running now that must finish before the app is replaced. The state must be a plain object with its own
+ * data property `true` or `false` for every blocker — inherited values, getters, missing, partial, non-boolean or
+ * unknown fields throw instead of being read as "not running". Each blocker is read once into an immutable snapshot.
  * Fixed keys, in this order: `recording`, `job`, `backup`.
  */
 export function installBlockers(state: InstallState): ("recording" | "job" | "backup")[] {
   if (!state || typeof state !== "object" || Array.isArray(state)) throw new UpdateCheckError("The install state must be an object.");
+  const prototype = Object.getPrototypeOf(state);
+  if (prototype !== Object.prototype && prototype !== null) throw new UpdateCheckError("The install state must be a plain object.");
   const record = state as unknown as Record<string, unknown>;
-  onlyKeys(record, INSTALL_KEYS, "install state field");
+  for (const key of Object.getOwnPropertyNames(record)) {
+    if (!(INSTALL_KEYS as readonly string[]).includes(key)) throw new UpdateCheckError(`Unknown install state field: ${key}.`);
+  }
+  const snapshot: Record<(typeof INSTALL_KEYS)[number], boolean> = { recording: false, jobRunning: false, backupRunning: false };
   for (const key of INSTALL_KEYS) {
-    if (typeof record[key] !== "boolean") throw new UpdateCheckError(`The install state must say true or false for ${key}.`);
+    const descriptor = Object.getOwnPropertyDescriptor(record, key);
+    if (!descriptor || !("value" in descriptor) || typeof descriptor.value !== "boolean") {
+      throw new UpdateCheckError(`The install state must have its own true or false value for ${key}.`);
+    }
+    snapshot[key] = descriptor.value;
   }
   const blockers: ("recording" | "job" | "backup")[] = [];
-  if (state.recording) blockers.push("recording");
-  if (state.jobRunning) blockers.push("job");
-  if (state.backupRunning) blockers.push("backup");
+  if (snapshot.recording) blockers.push("recording");
+  if (snapshot.jobRunning) blockers.push("job");
+  if (snapshot.backupRunning) blockers.push("backup");
   return blockers;
 }
 
