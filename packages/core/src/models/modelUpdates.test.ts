@@ -5,8 +5,9 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_SNOOZE_MS, MODEL_UPDATES_FILE, canDetectProvider, canSwitchModel, changedModelFields, clearModelDecision,
   compareModels, compareWithDefaultModel, diffModelCatalogs, dismissModel, dismissModels, eligibleCatalogs,
-  emptyModelUpdatesStore, ignoreModel, modelFingerprint, modelUpdateStatus, muteProvider, readModelUpdatesFile,
-  snoozeModel, summarizeModelSuggestions, unmuteProvider, writeModelUpdatesFile, type CatalogModel,
+  emptyModelUpdatesStore, forgetSeenModel, ignoreModel, listModelSuggestionState, modelFingerprint, modelUpdateStatus,
+  muteProvider, pruneExpiredSnoozes, readModelUpdatesFile, reopenModelSuggestion, snoozeModel,
+  summarizeModelSuggestions, unmuteProvider, writeModelUpdatesFile, type CatalogModel,
   type ModelCatalogSnapshot, type ModelUpdateState, type ProviderCatalog,
 } from "./modelUpdates.js";
 
@@ -443,6 +444,119 @@ describe("suggestion comparison and change reason (#527 Slice 4)", () => {
     // An unchanged legacy record gains its facts on the next check.
     const backfilled = diffModelCatalogs({ catalogs: [apiCatalog([model("gpt-5.2")])], snapshot: legacySnapshot, now: at() });
     expect(backfilled.snapshot.providers.openai!.models["gpt-5.2"]!.facts).toMatchObject({ contextLength: 200_000 });
+  });
+});
+
+describe("ignored and snoozed suggestion state (#527 Slice 5)", () => {
+  it("lists ignored, dismissed and snoozed decisions with the end of each snooze and whether it has passed", () => {
+    const now = at("2027-01-02T00:00:00.000Z");
+    let state = emptyState();
+    state = ignoreModel(state, { provider: "openai", modelId: "gpt-5.3", fingerprint: "fp-a", now: at("2026-12-30T00:00:00.000Z") });
+    state = dismissModel(state, { provider: "ollama", modelId: "ollama/qwen4:72b", fingerprint: "fp-b", now: at("2026-12-30T01:00:00.000Z") });
+    state = snoozeModel(state, { provider: "claude", modelId: "claude-sonnet-5", fingerprint: "fp-c", now: at("2026-12-30T02:00:00.000Z"), until: "2027-01-01T00:00:00.000Z" });
+    state = snoozeModel(state, { provider: "claude", modelId: "claude-opus-4-6", fingerprint: "fp-d", now: at("2026-12-30T02:00:00.000Z"), until: "2027-02-01T00:00:00.000Z" });
+    state = muteProvider(state, "gemini");
+    const before = JSON.stringify(state);
+
+    const view = listModelSuggestionState(state, now);
+    expect(JSON.stringify(state)).toBe(before);
+    expect(view.entries.map((entry) => `${entry.provider}/${entry.modelId}/${entry.status}/${entry.expired}`)).toEqual([
+      "claude/claude-opus-4-6/snoozed/false",
+      "claude/claude-sonnet-5/snoozed/true",
+      "ollama/ollama/qwen4:72b/dismissed/false",
+      "openai/gpt-5.3/ignored/false",
+    ]);
+    expect(view.entries[0]).toMatchObject({ snoozedUntil: "2027-02-01T00:00:00.000Z", fingerprint: "fp-d", updatedAt: "2026-12-30T02:00:00.000Z" });
+    expect(view.entries[1]).toMatchObject({ snoozedUntil: "2027-01-01T00:00:00.000Z", expired: true });
+    expect("snoozedUntil" in view.entries[3]!).toBe(false);
+    expect(view.mutedProviders).toEqual(["gemini"]);
+    expect(view.counts).toEqual({ ignored: 1, dismissed: 1, snoozed: 2, expiredSnoozes: 1 });
+    // One millisecond before the end the snooze is still running.
+    expect(listModelSuggestionState(state, at("2026-12-31T23:59:59.999Z")).counts).toMatchObject({ snoozed: 2, expiredSnoozes: 0 });
+    // The muted list is a copy: changing it never changes the state.
+    view.mutedProviders.push("other");
+    expect(state.mutedProviders).toEqual(["gemini"]);
+    expect(listModelSuggestionState(emptyState(), now)).toEqual({
+      entries: [], mutedProviders: [], counts: { ignored: 0, dismissed: 0, snoozed: 0, expiredSnoozes: 0 },
+    });
+  });
+
+  it("prunes only expired snoozes and the check after the end announces the model again", () => {
+    const snapshot = baseline([apiCatalog()]);
+    const catalogs = [apiCatalog([model("gpt-5.2"), model("gpt-5.3"), model("gpt-5.4")])];
+    const fp53 = modelFingerprint("openai", model("gpt-5.3"));
+    const fp54 = modelFingerprint("openai", model("gpt-5.4"));
+    const start = at("2026-12-30T00:00:00.000Z");
+    let state = emptyState();
+    state = ignoreModel(state, { provider: "openai", modelId: "gpt-5.2", fingerprint: "fp-old", now: start });
+    state = dismissModel(state, { provider: "openai", modelId: "gpt-5.4", fingerprint: fp54, now: start });
+    state = snoozeModel(state, { provider: "openai", modelId: "gpt-5.3", fingerprint: fp53, now: start, until: "2027-01-01T00:00:00.000Z" });
+    state = muteProvider(state, "gemini");
+    // A snooze drops the model's seen record, as the snooze route does.
+    const snoozedSnapshot = forgetSeenModel(snapshot, "openai", "gpt-5.3");
+    const during = diffModelCatalogs({ catalogs, snapshot: snoozedSnapshot, state, now: at("2026-12-31T00:00:00.000Z") });
+    expect(during.suggestions).toEqual([]);
+    expect(listModelSuggestionState(state, at("2026-12-31T00:00:00.000Z")).counts.expiredSnoozes).toBe(0);
+
+    const before = JSON.stringify(state);
+    // Nothing has ended one millisecond before the snooze end: the state comes back as it was.
+    expect(pruneExpiredSnoozes(state, at("2026-12-31T23:59:59.999Z"))).toEqual({ state, pruned: 0 });
+    const after = at("2027-01-01T00:00:00.000Z");
+    const pruned = pruneExpiredSnoozes(state, after);
+    expect(JSON.stringify(state)).toBe(before); // never mutates its input
+    expect(pruned.pruned).toBe(1);
+    expect(pruned.state.decisions.openai!["gpt-5.3"]).toBeUndefined();
+    expect(pruned.state.decisions.openai!["gpt-5.2"]).toBeDefined();
+    expect(pruned.state.decisions.openai!["gpt-5.4"]).toBeDefined();
+    expect(pruned.state.mutedProviders).toEqual(["gemini"]);
+
+    // The check after the end announces the snoozed model again with the pruned state, and only that one.
+    const back = diffModelCatalogs({ catalogs, snapshot: during.snapshot, state: pruned.state, now: after });
+    expect(back.suggestions.map((s) => s.modelId)).toEqual(["gpt-5.3"]);
+    expect(pruneExpiredSnoozes(emptyState(), after)).toEqual({ state: emptyState(), pruned: 0 });
+  });
+
+  it("reopens one model: clears its decision and drops its seen record so the next check announces it again", () => {
+    const snapshot = baseline([apiCatalog([model("gpt-5.2"), model("gpt-5.3"), model("gpt-5.4")])]);
+    const catalogs = [apiCatalog([model("gpt-5.2"), model("gpt-5.3"), model("gpt-5.4")])];
+    const fp53 = modelFingerprint("openai", model("gpt-5.3"));
+    const fp54 = modelFingerprint("openai", model("gpt-5.4"));
+    let state = emptyState();
+    state = ignoreModel(state, { provider: "openai", modelId: "gpt-5.3", fingerprint: fp53, now: at() });
+    state = dismissModel(state, { provider: "openai", modelId: "gpt-5.4", fingerprint: fp54, now: at() });
+    state = muteProvider(state, "claude");
+    // Ignored and dismissed models are recorded as seen; a check with this state is quiet.
+    const quiet = diffModelCatalogs({ catalogs, snapshot, state, now: at() });
+    expect(quiet.suggestions).toEqual([]);
+    expect(quiet.snapshot.providers.openai!.models["gpt-5.3"]).toBeDefined();
+
+    const before = JSON.stringify({ state, snapshot: quiet.snapshot });
+    const reopened = reopenModelSuggestion(state, quiet.snapshot, " openai ", " gpt-5.3 ");
+    expect(JSON.stringify({ state, snapshot: quiet.snapshot })).toBe(before);
+    expect(reopened.reopened).toBe(true);
+    expect(reopened.state.decisions.openai?.["gpt-5.3"]).toBeUndefined();
+    expect(reopened.state.decisions.openai?.["gpt-5.4"]).toBeDefined();
+    expect(reopened.state.mutedProviders).toEqual(["claude"]);
+    expect(reopened.snapshot.providers.openai!.models["gpt-5.3"]).toBeUndefined();
+    expect(reopened.snapshot.providers.openai!.models["gpt-5.4"]).toBeDefined();
+
+    // The next check announces exactly the reopened model; its seen record is gone, so it is not a "changed" version.
+    const back = diffModelCatalogs({ catalogs, snapshot: reopened.snapshot, state: reopened.state, now: at("2026-12-31T00:00:00.000Z") });
+    expect(back.suggestions.map((s) => s.modelId)).toEqual(["gpt-5.3"]);
+    expect(back.suggestions[0]!.previousFingerprint).toBeUndefined();
+
+    // A model with no decision is left alone: nothing is reopened and the snapshot stays as it was.
+    const none = reopenModelSuggestion(emptyState(), quiet.snapshot, "openai", "gpt-5.2");
+    expect(none.reopened).toBe(false);
+    expect(none.snapshot).toBe(quiet.snapshot);
+    expect(none.state.decisions).toEqual({});
+
+    // A provider that is still muted keeps the reopened model quiet until it is unmuted.
+    const reopenedMuted = reopenModelSuggestion(muteProvider(state, "openai"), quiet.snapshot, "openai", "gpt-5.4");
+    expect(reopenedMuted.reopened).toBe(true);
+    const whileMuted = diffModelCatalogs({ catalogs, snapshot: reopenedMuted.snapshot, state: reopenedMuted.state, now: at() });
+    expect(whileMuted.suggestions).toEqual([]);
+    expect(whileMuted.snapshot.providers.openai!.models["gpt-5.4"]).toBeDefined();
   });
 });
 
