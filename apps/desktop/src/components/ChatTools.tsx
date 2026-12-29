@@ -44,6 +44,7 @@ export function ToolsUsed({steps}:{steps:ToolStep[]}) {
   return <Disclosure title={t('Tools used ({count})',{count:steps.length})}>
     {steps.map((step,index)=><div key={index} className="mt-2 space-y-1"><p><strong>{step.server}: {step.tool}</strong> · {t(OUTCOMES[step.outcome])}</p>
       <pre className="whitespace-pre-wrap break-all max-h-40 overflow-auto">{shown(step.input)}</pre>
-      {step.text && <pre className="muted whitespace-pre-wrap break-words max-h-40 overflow-auto">{step.text}</pre>}</div>)}
+      {step.text && <pre className="muted whitespace-pre-wrap break-words max-h-40 overflow-auto">{step.text}</pre>}
+      {step.withheld && <p className="muted">{t('This has words that you have excluded, so no model got it.')}</p>}</div>)}
   </Disclosure>
 }

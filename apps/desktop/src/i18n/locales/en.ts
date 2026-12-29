@@ -1575,7 +1575,7 @@ export const en = {
   "Searched the web for: {words}": "Searched the web for: {words}",
   "Nothing was searched for on the web.": "Nothing was searched for on the web.",
   "Also given, but not named in the answer: {count}": "Also given, but not named in the answer: {count}",
-  "Records and memories that were not sent because of your excluded words: {count}.": "Records and memories that were not sent because of your excluded words: {count}.",
+  "Sources that were not sent because of your excluded words: {count}.": "Sources that were not sent because of your excluded words: {count}.",
   "The search named no page, so check this answer yourself.": "The search named no page, so check this answer yourself.",
   "{model} searches the web with what you write in this chat. Your notes, files and earlier answers are not part of the search.": "{model} searches the web with what you write in this chat. Your notes, files and earlier answers are not part of the search.",
   "Another model would do this now than the one you allowed it for, so nothing was sent. Check the model and try again.": "Another model would do this now than the one you allowed it for, so nothing was sent. Check the model and try again.",
@@ -1780,5 +1780,7 @@ export const en = {
   "This is not the forest any more in which you have set Solum up, or it was set up there in another way. Nothing goes there until you do that again: {folder}": "This is not the forest any more in which you have set Solum up, or it was set up there in another way. Nothing goes there until you do that again: {folder}",
   "This has to be a folder, not a link: {folder}": "This has to be a folder, not a link: {folder}",
   "No forest takes chats that you mark.": "No forest takes chats that you mark.",
+  "What the tool {tool} should get has words that you have excluded, so it was not used.": "What the tool {tool} should get has words that you have excluded, so it was not used.",
+  "This has words that you have excluded, so no model got it.": "This has words that you have excluded, so no model got it.",
 } as const
 export type MessageKey = keyof typeof en

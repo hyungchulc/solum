@@ -296,6 +296,7 @@ export const ERROR_TEXTS = [
   "Your tools have changed since you let a model use them here, so nothing was sent. Look at them and allow it again.",
   "Stale question: this call does not wait for an answer any more.",
   "The tool {tool} was switched off or has changed meanwhile, so it was not used.",
+  "What the tool {tool} should get has words that you have excluded, so it was not used.",
   "The server says something else about the tool {tool} than when you allowed it, so it was not used. Look at it again under Connections.",
   "This question is no longer open, so nothing was done. Ask again.",
   "Nothing was run. This plugin or its folder has changed since you saw it. Check the folder and try again.",

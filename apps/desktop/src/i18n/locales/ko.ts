@@ -1577,7 +1577,7 @@ export const ko = {
   "Searched the web for: {words}": "웹에서 찾은 말: {words}",
   "Nothing was searched for on the web.": "웹에서는 찾지 않았습니다.",
   "Also given, but not named in the answer: {count}": "답에는 나오지 않았지만 함께 전달된 것: {count}개",
-  "Records and memories that were not sent because of your excluded words: {count}.": "제외한 단어 때문에 보내지 않은 기록과 기억: {count}개.",
+  "Sources that were not sent because of your excluded words: {count}.": "제외한 단어 때문에 보내지 않은 출처: {count}개.",
   "The search named no page, so check this answer yourself.": "검색에서 근거가 된 페이지를 밝히지 않았으니, 이 답은 직접 확인하세요.",
   "{model} searches the web with what you write in this chat. Your notes, files and earlier answers are not part of the search.": "{model}이(가) 이 채팅에 쓴 내용으로 웹을 검색합니다. 노트, 파일, 이전 답변은 검색에 쓰이지 않습니다.",
   "Another model would do this now than the one you allowed it for, so nothing was sent. Check the model and try again.": "지금은 허락한 모델이 아닌 다른 모델이 하게 되어 아무것도 보내지 않았습니다. 모델을 확인하고 다시 시도하세요.",
@@ -1782,4 +1782,6 @@ export const ko = {
   "This is not the forest any more in which you have set Solum up, or it was set up there in another way. Nothing goes there until you do that again: {folder}": "Solum을 설정한 포레스트가 아니거나, 그곳에서 설정이 바뀌었습니다. 다시 설정하기 전에는 아무것도 보내지 않습니다: {folder}",
   "This has to be a folder, not a link: {folder}": "링크가 아닌 폴더여야 합니다: {folder}",
   "No forest takes chats that you mark.": "표시한 채팅을 받는 포레스트가 없습니다.",
+  "What the tool {tool} should get has words that you have excluded, so it was not used.": "{tool} 도구에 보낼 내용에 제외한 단어가 있어서 사용하지 않았습니다.",
+  "This has words that you have excluded, so no model got it.": "제외한 단어가 있어서 이 내용은 모델에 보내지 않았습니다.",
 } satisfies Record<MessageKey, string>

@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { Api, Bootstrap, Conversation, McpServerInfo, ToolCall, ToolStep } from './api'
+import { ToolsUsed } from './components/ChatTools'
 import { HomeView } from './components/HomeView'
 import { McpServersSection } from './components/McpServers'
 import { initializeI18n } from './i18n'
@@ -118,4 +119,11 @@ it('ends the yes to tools when they are other ones by now',async()=>{
   now('g2'); api.chat.mockRejectedValueOnce(new Error('Your tools have changed'))
   await write('Tell Kim'); await waitFor(()=>expect(box().checked).toBe(false))
   api.chat.mockRejectedValueOnce(new Error('No')); await click('Send message'); expect(api.chat).toHaveBeenLastCalledWith('Tell Kim',undefined,[],false,undefined)
+})
+
+it('says which answer of a tool was kept from the models',()=>{
+  const step={server:'Mail',tool:'find',input:{},outcome:'answered' as const,text:'a bluebird'}
+  render(<ToolsUsed steps={[step,{...step,withheld:true}]}/>)
+  expect(screen.getAllByText('a bluebird')).toHaveLength(2)
+  expect(screen.getAllByText('This has words that you have excluded, so no model got it.')).toHaveLength(1)
 })
