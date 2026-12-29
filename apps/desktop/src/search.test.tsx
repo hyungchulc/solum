@@ -189,7 +189,7 @@ describe('Search',()=>{
     await act(async()=>{fireEvent.click(button('Bookmark Budget'))});expect(bookmark).toHaveBeenLastCalledWith('a',true)
   })
   it('has one composer for a lookup question and never opens a separate search panel or sends while typing',async()=>{
-    vi.spyOn(api,'bootstrap').mockImplementation(async()=>withMemory())
+    vi.spyOn(api,'bootstrap').mockImplementation(async()=>{const data=withMemory();return {...data,settings:{...data.settings,models:{...data.settings.models,routingMode:'manual',defaultProvider:'claude'}}}})
     const daemon=mockHome()
     render(<App/>);await screen.findByRole('heading',{name:'Home'})
     const composer=screen.getByRole('textbox',{name:'Message Solum'}) as HTMLTextAreaElement

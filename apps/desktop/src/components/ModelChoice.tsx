@@ -59,7 +59,7 @@ export function OrderList({ label, order, models, save }: { label: string; order
   const [dragged, setDragged] = useState<string>()
   // By its name, because the order can change in another window meanwhile.
   const move = (id: string, to: number) => { const next = order.filter(other => other !== id); if (order.includes(id)) save([...next.slice(0, to), id, ...next.slice(to)]) }
-  const others = models.filter(({ id }) => !isChoosing(id) && !order.includes(id))
+  const others = models.filter(({ id }) => id!=="solum-local" && !isChoosing(id) && !order.includes(id))
   const list = useRef<HTMLOListElement>(null), focusOn = useFocusOn()
   // A button that was pressed can be gone or have nothing left to do. The focus goes to the one next to it then.
   const pressed = (id: string, index: number, button: number) => focusOn(() => {
@@ -70,7 +70,7 @@ export function OrderList({ label, order, models, save }: { label: string; order
   return <><ol ref={list} className="provider-priority" aria-label={label}>
     {order.map((id, index) => <li key={id} data-id={id} draggable data-dragged={dragged === id || undefined} onDragStart={event => { event.dataTransfer?.setData('text/plain', id); setDragged(id) }} onDragEnd={() => setDragged(undefined)}
       onDragOver={event => { if (dragged !== undefined) event.preventDefault() }} onDrop={event => { event.preventDefault(); if (dragged !== undefined && dragged !== id) move(dragged, index); setDragged(undefined) }}>
-      <span>{index + 1}. {modelName(models, id)}{id==="grok"&&!models.some(model=>model.id===id&&model.available)&&" · "+t("Unavailable")}</span>{([-1, 1] as const).map(direction => <button key={direction} type="button" className="icon" disabled={index + direction < 0 || index + direction >= order.length}
+      <span>{index + 1}. {id==="solum-local"?t("No model"):modelName(models, id)}{id==="grok"&&!models.some(model=>model.id===id&&model.available)&&" · "+t("Unavailable")}</span>{([-1, 1] as const).map(direction => <button key={direction} type="button" className="icon" disabled={index + direction < 0 || index + direction >= order.length}
         aria-label={t(direction === -1 ? 'Move {item} up' : 'Move {item} down', { item: modelName(models, id) })} onClick={() => { pressed(id, index, direction === -1 ? 0 : 1); move(id, index + direction) }}>{direction === -1 ? <ArrowUp/> : <ArrowDown/>}</button>)}
       <button type="button" className="icon" aria-label={t('Remove {item} from {label}', { item: modelName(models, id), label })} onClick={() => { pressed(id, index, 2); save(order.filter(other => other !== id)) }}><X/></button></li>)}
   </ol>
@@ -80,7 +80,7 @@ export function OrderList({ label, order, models, save }: { label: string; order
 }
 
 /** The main model and the others: who answers, how strong and how long it thinks, each by itself. */
-export function Roles({ models, settings, save, options }: Props & { options: { value: string; label: string }[] }) {
+export function Roles({ models, settings, save, options }: Props & { options: { value: string; label: string; disabled?: boolean }[] }) {
   const { t } = useI18n()
   const [open, setOpen] = useState<readonly string[]>([])
   const select = (id: string, label: string, value: string, choices: ReactNode, change: (value: string) => void) =>
@@ -93,7 +93,7 @@ export function Roles({ models, settings, save, options }: Props & { options: { 
       const summary = [effort && (effort === 'auto' ? t('Automatic') : t(EFFORT_NAMES[effort])), (min !== 'light' || max !== 'top') && (min === max ? t(TIER_NAMES[min]) : t('{from} to {to}', { from: t(TIER_NAMES[min]), to: t(TIER_NAMES[max]) })), order.length > 0 && t('own order')].filter(Boolean).join(', ')
       return <div className="settings-role" key={role}>
         <Row id={`override-${role}`} label={t(name)} hint={role === 'chat' ? t('The main model, for conversation.') : undefined}><select id={`override-${role}`} value={picked} onChange={event => void save({ taskOverrides: { [role]: event.target.value } })}>
-          <option value="">{t('Use default')}</option>{options.map(option => <option key={option.value} value={option.value} disabled={option.value==="grok"&&!models.some(model=>model.id==="grok"&&model.available)}>{option.label}</option>)}</select></Row>
+          <option value="">{t('Use default')}</option>{options.map(option => <option key={option.value} value={option.value} disabled={option.disabled||option.value==="grok"&&!models.some(model=>model.id==="grok"&&model.available)}>{option.label}</option>)}</select></Row>
         <Disclosure title={t('More for {role}', { role: label }) + (summary && `: ${summary}`)} onOpen={shown => setOpen(all => shown ? [...all, role] : all.filter(other => other !== role))}>{open.includes(role) && <>
           {/* Models in Ollama have neither levels nor strengths. */}
           {role !== 'local_private' && <>{select(`role-${role}-effort`, t('Thinking for {role}', { role: label }), effort, <>

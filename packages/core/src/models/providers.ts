@@ -1,13 +1,17 @@
 import { spawn } from "node:child_process";
-import { access, constants, mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { join } from "node:path";
 import type { Effort, ModelProviderInfo, GrokCompatibility } from "../types.js";
 import { inEnglish, reasonOf, told, withText, GROK_COMPATIBILITY_NOTES, type SolumText } from "../texts.js";
 import { afterAnswer, claudeLimits, codexLimits, hitLimit, limitText, type LimitReading } from "./limits.js";
 import type { SentPlace } from "./sentLog.js";
-import { namedChoice, providerOfChoice, codexCatalog } from "./namedChoices.js";
+import { namedChoice, providerOfChoice, providerCatalog, verifyMetadataChoice } from "./namedChoices.js";
 import { parseOllamaTags } from "./ollamaInventory.js";
+import {findExecutable,catalogIdentity,type CatalogIdentity} from "./catalogProcess.js";
+import {cachedGrok,grokIdentity,probeGrok,listedGrokModels,type GrokIdentity,type GrokEvidence} from "./grokCompatibility.js";
+export {GROK_COMPATIBILITY_TTL_MS} from "./grokCompatibility.js";
+export {findExecutable};
 
 export interface ModelRequest {
   /** Standing instructions. */
@@ -309,6 +313,7 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
   },
   grok: {
     name: "Grok",
+    model: (name) => ["--model", name],
     promptFile: true,
     // An empty --tools list is ignored, so one allowed name is denied again. MCP dispatchers survive an allowlist unless denied.
     args: [
@@ -350,6 +355,7 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
   },
   agy: {
     name: "Gemini",
+    model: (name) => ["--model", name],
     args: [
       "--disable-slash-commands", "--no-server", "--sandbox",
       "--input-format", "stream-json", "--output-format", "stream-json",
@@ -384,22 +390,6 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
 /** Commands Solum can find but not run yet. */
 const UNSUPPORTED = { "cursor-agent": "Cursor", opencode: "OpenCode" };
 
-export async function findExecutable(command: string): Promise<string | undefined> {
-  const extensions = process.platform === "win32"
-    ? (process.env.PATHEXT ?? ".EXE;.CMD;.BAT").split(";") : [""];
-  for (const dir of (process.env.PATH ?? "").split(delimiter).filter(Boolean)) {
-    for (const ext of extensions) {
-      const path = join(dir, command + ext);
-      try {
-        await access(path, constants.X_OK);
-        if ((await stat(path)).isFile()) return path;
-      } catch {
-        // Continue to later PATH entries.
-      }
-    }
-  }
-  return undefined;
-}
 
 export interface CallOptions {
   signal?: AbortSignal;
@@ -422,98 +412,33 @@ export interface AskOptions extends Omit<CallOptions, "check"> {
   localOnly?: boolean;
 }
 
-/** A local CLI's help contract is checked only on an explicit model/sign-in request.
- * Do not send a prompt, create a prompt file, or relax the safety flags to make an
- * incompatible Grok build work. Help is compatibility evidence, not a proof of isolation.
- */
-async function grokHelp(path: string, signal?: AbortSignal): Promise<string | null> {
-  const timeout = AbortSignal.timeout(3_000);
-  const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
-  if (combined.aborted) return null;
-  return new Promise((resolve) => {
-    const child = spawn(path, ["--help"], {
-      cwd: tmpdir(), signal: combined, killSignal: "SIGKILL", stdio: ["ignore", "pipe", "ignore"], windowsHide: true,
-      env: { ...process.env, GROK_MEMORY: "0", GROK_DISABLE_AUTOUPDATER: "1" },
-    });
-    let stdout = "", oversized = false;
-    child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
-      if (oversized) return;
-      if (stdout.length + chunk.length > 64 * 1024) { oversized = true; child.kill("SIGKILL"); return; }
-      stdout += chunk;
-    });
-    child.on("error", () => resolve(null));
-    child.on("close", (code) => resolve(code === 0 && !oversized && !combined.aborted ? stdout : null));
-  });
-}
-
-function grokHasOption(help: string, option: string): boolean {
-  // Only an option's own declaration, not an example or prose mention.
-  return help.split(/\r?\n/).some((line) => {
-    const declared = line.trimStart().match(/^(?:-[a-zA-Z],\s+)?(--[a-zA-Z0-9-]+)(?:\s|$)/)?.[1];
-    return declared === option;
-  });
-}
-function grokCanRun(help: string): boolean {
-  return ["--no-auto-update", "--no-memory", "--prompt-file", "--output-format", "--verbatim",
-    "--tools", "--disallowed-tools", "--no-subagents", "--no-plan", "--disable-web-search",
-    "--max-turns", "--sandbox", "--permission-mode"].every((flag) => grokHasOption(help, flag));
-}
-function grokHasWhoami(help: string): boolean {
-  const commands = help.split(/\r?\nCommands:\s*\r?\n/)[1];
-  return !!commands?.split(/\r?\n\s*Options:/)[0]?.split(/\r?\n/).some((line) => /^  whoami(?:\s|$)/.test(line));
-}
-
-/** Passive inventory does not execute Grok or claim an account is signed in. A current bounded explicit help
- * probe is the only compatibility evidence; a changed executable or old observation must be checked again.
- * Help is a required contract, not proof of complete CLI isolation. */
-export const GROK_COMPATIBILITY_TTL_MS=5*60_000;
-interface GrokIdentity { key:string; executable:string }
-interface GrokEvidence { identity:GrokIdentity;status:Exclude<GrokCompatibility,"unchecked">;whoami:boolean;effort:boolean;checkedAt:number }
-let grokEvidence:GrokEvidence|undefined;
-
-async function grokIdentity(lexical:string):Promise<GrokIdentity|undefined>{
-  try{
-    const executable=await realpath(lexical);
-    const info=await stat(executable,{bigint:true}),current=await stat(lexical,{bigint:true});
-    const keyOf=(value:typeof info)=>[value.dev,value.ino,value.size,value.mode,value.mtimeNs,value.ctimeNs].map(String);
-    const fingerprint=JSON.stringify(keyOf(info));
-    if(!info.isFile()||fingerprint!==JSON.stringify(keyOf(current))||await realpath(lexical)!==executable)return;
-    return {key:JSON.stringify([lexical,executable,fingerprint]),executable};
-  }catch{return;}
-}
-async function cachedGrok(path:string):Promise<GrokEvidence|undefined>{
-  const observed=await grokIdentity(path),cached=grokEvidence,age=cached?performance.now()-cached.checkedAt:Infinity;
-  return observed&&cached?.identity.key===observed.key&&age>=0&&age<GROK_COMPATIBILITY_TTL_MS?cached:undefined;
-}
-async function probeGrok(path:string,signal?:AbortSignal):Promise<GrokEvidence|undefined>{
-  const identity=await grokIdentity(path);
-  if(!identity)return;
-  const help=await grokHelp(identity.executable,signal);
-  const after=await grokIdentity(path);
-  if(after?.key!==identity.key){
-    // The path changed during the local help probe; no evidence applies to the replacement.
-    return;
-  }
-  const evidence:GrokEvidence={identity,status:help===null||!help.trim()?"unknown":grokCanRun(help)?"compatible":"incompatible",
-    whoami:help!==null&&grokHasWhoami(help),effort:help!==null&&grokHasOption(help,"--effort"),checkedAt:performance.now()};
-  grokEvidence=evidence;
-  return evidence;
-}
-
 /** A program goes to this computer directly, also when it goes elsewhere through a proxy. */
 const LOOPBACK = "127.0.0.1";
 const direct = (env: NodeJS.ProcessEnv) => Object.fromEntries(["NO_PROXY", "no_proxy"].map((name) => [name, [env[name] ?? env.NO_PROXY ?? env.no_proxy, LOOPBACK].filter(Boolean).join(",")]));
 
-async function runCli(id: string, provider: CliProvider, request: ModelRequest, signal: AbortSignal, check: () => void, once: CliProvider["once"]): Promise<ModelAnswer> {
+async function runCli(id: string, provider: CliProvider, request: ModelRequest, signal: AbortSignal, check: () => void, once: CliProvider["once"],namedMetadataProvider?:"claude"|"agy"|"grok"): Promise<ModelAnswer> {
   const { tools } = request;
   const path = await findExecutable(id);
   if (!path) throw told(ModelError, "The {command} command was not found on PATH.", { command: id });
-  let executable=path,grok:GrokEvidence|undefined;
+  let executable=path,grok:GrokEvidence|undefined,metadata:CatalogIdentity|undefined;
+  if((namedMetadataProvider==="claude"||namedMetadataProvider==="agy"||id==="agy")&&request.model){
+    metadata=await verifyMetadataChoice(namedMetadataProvider==="claude"?"claude":"agy",path,request.model);
+    if(!metadata)throw Object.assign(told(ModelError,"The selected model is no longer in the provider catalog. No request was sent."),{unsent:true as const});
+    executable=metadata.executable;
+    // A listed AGY slug already specifies any model-level effort; never
+    // add an independent flag that could silently select another variant.
+    if(id==="agy"&&request.effort)throw Object.assign(told(ModelError,"The selected Antigravity model already specifies its listed mode. No request was sent."),{unsent:true as const});
+  }
   if (id === "grok") {
     grok=await probeGrok(path,signal);
     if(!grok||grok.status==="unknown")throw told(ModelError,"Grok compatibility could not be verified. Solum did not send your request.");
     if(grok.status!=="compatible")throw told(ModelError,"This Grok CLI version does not advertise all required no-tools, no-memory and no-update controls. Solum did not send your request.");
     if(request.effort&&!grok.effort)throw told(ModelError,"This Grok CLI version does not advertise a thinking-level option. Solum did not send your request.");
+    if(namedMetadataProvider==="grok"){
+      const listed=await listedGrokModels(path,true);
+      if(!request.model||!listed?.models.includes(request.model)||listed.key!==grok.identity.key||request.effort&&!listed.efforts.includes(request.effort))
+        throw Object.assign(told(ModelError,"The selected model or Fast mode is no longer available. No request was sent."),{unsent:true as const});
+    }else if(request.model)throw Object.assign(told(ModelError,"The selected model is no longer in the provider catalog. No request was sent."),{unsent:true as const});
     executable=grok.identity.executable;
   }
   const cwd = await mkdtemp(join(tmpdir(), "solum-model-"));
@@ -522,6 +447,7 @@ async function runCli(id: string, provider: CliProvider, request: ModelRequest, 
     if (provider.systemFile) await writeFile(join(cwd, SYSTEM_FILE), request.system);
     if (provider.promptFile) await writeFile(join(cwd, PROMPT_FILE), `${request.system}\n\n${request.prompt}`);
     for (const [name, text] of Object.entries(tools ? provider.tools?.files?.(tools) ?? {} : {})) await writeFile(join(cwd, name), text, { mode: 0o600 });
+    if(metadata&&(await catalogIdentity(path))?.key!==metadata.key)throw Object.assign(told(ModelError,"The model executable changed after catalog verification. No request was sent."),{unsent:true as const});
     if(grok&&(await grokIdentity(path))?.key!==grok.identity.key)throw told(ModelError,"The Grok executable changed after compatibility was checked. Solum did not send your request.");
     check();
     began = new Date();
@@ -676,7 +602,9 @@ export const canAsk = (modelId: string) =>
 export const effortsOf = (modelId: string): readonly Effort[] => Object.hasOwn(CLI_PROVIDERS, modelId) ? CLI_PROVIDERS[modelId]!.efforts ?? ["low", "medium", "high"] : [];
 
 /** Whether Solum can tell a program which of its models to use. A name for any other would only look as if it did something. */
-export const takesModel = (modelId: string) => Object.hasOwn(CLI_PROVIDERS, modelId) && !!CLI_PROVIDERS[modelId]!.model;
+// AGY supports only verified account-catalog IDs in the explicit picker.
+ // Do not enable arbitrary names in provider-level tier settings.
+export const takesModel = (modelId: string) => modelId!=="agy"&&modelId!=="grok"&&Object.hasOwn(CLI_PROVIDERS, modelId) && !!CLI_PROVIDERS[modelId]!.model;
 
 /** Whether a model can search the web here. The same list is in the app, where it says who can be chosen. */
 export const canSearchWeb = (modelId: string) => providerOfChoice(modelId) === "claude" || providerOfChoice(modelId) === "codex";
@@ -691,15 +619,16 @@ export async function askModel(
   { signal, timeoutMs = 300_000, check: mayGo, once = false, localOnly = false }: AskOptions = {},
 ): Promise<ModelAnswer> {
   const exact=namedChoice(modelId);
+  if(exact&&localOnly)throw Object.assign(told(ModelError,"It does not run on this computer."),{unsent:true as const});
   if(exact){
-    const row=exact.provider==="codex"?(await codexCatalog()).find(row=>row.model===exact.model&&row.serviceTier===exact.serviceTier):exact;
+    const row=(await providerCatalog(exact.provider,true)).find(row=>row.model===exact.model&&row.serviceTier===exact.serviceTier);
     if(!row||request.model!==undefined&&request.model!==exact.model||request.serviceTier!==undefined&&request.serviceTier!==exact.serviceTier)
-      throw Object.assign(new ModelError("The selected model or Fast mode is no longer available. No request was sent."),{unsent:true as const});
+      throw Object.assign(told(ModelError,"The selected model or Fast mode is no longer available. No request was sent."),{unsent:true as const});
     if(row.efforts&&request.effort&&!row.efforts.includes(request.effort))
-      throw Object.assign(new ModelError("This model does not support the selected thinking level. No request was sent."),{unsent:true as const});
+      throw Object.assign(told(ModelError,"This model does not support the selected thinking level. No request was sent."),{unsent:true as const});
     request={...request,model:exact.model,serviceTier:exact.serviceTier};
     modelId=exact.provider;
-  }else if(request.serviceTier)throw Object.assign(new ModelError("Fast requires an explicit supported named model. No request was sent."),{unsent:true as const});
+  }else if(request.serviceTier)throw Object.assign(told(ModelError,"Fast requires an explicit supported named model. No request was sent."),{unsent:true as const});
   const cli = Object.hasOwn(CLI_PROVIDERS, modelId) ? CLI_PROVIDERS[modelId]! : undefined;
   if (!cli && !modelId.startsWith(OLLAMA_PREFIX)) throw told(ModelError, "Solum cannot run the model \"{model}\".", { model: modelId });
   if (request.web && !canSearchWeb(modelId)) throw cannotSearch();
@@ -715,7 +644,7 @@ export async function askModel(
   try {
     if (localOnly && cli) throw told(ModelError, "It does not run on this computer.");
     return cli
-      ? await runCli(modelId, cli, request, combined, check, once ? cli.once : undefined)
+      ? await runCli(modelId, cli, request, combined, check, once ? cli.once : undefined, exact?.provider==="claude"||exact?.provider==="agy"||exact?.provider==="grok"?exact.provider:undefined)
       : await runOllama(modelId.slice(OLLAMA_PREFIX.length), request, combined, check, localOnly);
   } catch (error) {
     // Not the fault of the model.

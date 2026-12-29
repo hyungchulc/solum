@@ -23,6 +23,7 @@
 #include <stdbool.h>
 #include <math.h>
 #include "CaptureBuildPin.h"
+#include "code-profile-security.h"
 
 #define HOST_ID "dev.solum.app"
 #define NODE_ID "dev.solum.app.capture-runtime"
@@ -111,37 +112,8 @@ static SecStaticCodeRef static_at(const char *path) {
     if(url&&SecStaticCodeCreateWithPath(url,kSecCSDefaultFlags,&code)!=errSecSuccess){RELEASE(code);code=NULL;}
     RELEASE(url);return code;
 }
-static bool hardened(SecStaticCodeRef code) {
-    CFDictionaryRef info=NULL;int64_t flags=0;bool ok=false;
-    if(SecCodeCopySigningInformation(code,kSecCSSigningInformation,&info)!=errSecSuccess||!info)goto done;
-    CFTypeRef f=CFDictionaryGetValue(info,kSecCodeInfoFlags);
-    if(!f||CFGetTypeID(f)!=CFNumberGetTypeID()||!CFNumberGetValue((CFNumberRef)f,kCFNumberSInt64Type,&flags))goto done;
-    // Explicit hardened runtime and library validation, not merely a valid
-    // signature. No debug attach/dyld/unsigned-library exceptions.
-    if(!(flags&kSecCodeSignatureRuntime)||!(flags&kSecCodeSignatureLibraryValidation)||(flags&kSecCodeSignatureAdhoc))goto done;
-    CFTypeRef ent=CFDictionaryGetValue(info,kSecCodeInfoEntitlementsDict);
-    if(ent){
-        if(CFGetTypeID(ent)!=CFDictionaryGetTypeID())goto done;
-        const CFStringRef forbidden[]={CFSTR("com.apple.security.get-task-allow"),CFSTR("com.apple.security.cs.disable-library-validation"),
-            CFSTR("com.apple.security.cs.allow-dyld-environment-variables"),CFSTR("com.apple.security.cs.disable-executable-page-protection"),
-            CFSTR("com.apple.security.cs.allow-unsigned-executable-memory")};
-        for(size_t i=0;i<sizeof(forbidden)/sizeof(forbidden[0]);i++){
-            CFTypeRef v=CFDictionaryGetValue((CFDictionaryRef)ent,forbidden[i]);
-            if(v&&v!=kCFBooleanFalse)goto done;
-        }
-    }
-    ok=true;
-done: RELEASE(info);return ok;
-}
 static bool dynamic_valid(SecCodeRef code,SecRequirementRef req) {
-    if(!code||!req||SecCodeCheckValidity(code,DYNAMIC_FLAGS,req)!=errSecSuccess)return false;
-    CFDictionaryRef info=NULL;int64_t flags=0;bool ok=false;
-    if(SecCodeCopySigningInformation(code,kSecCSDynamicInformation,&info)==errSecSuccess&&info){
-        CFTypeRef f=CFDictionaryGetValue(info,kSecCodeInfoStatus);
-        if(f&&CFGetTypeID(f)==CFNumberGetTypeID()&&CFNumberGetValue((CFNumberRef)f,kCFNumberSInt64Type,&flags))
-            ok=(flags&kSecCodeStatusValid)&&!(flags&kSecCodeStatusDebugged);
-    }
-    RELEASE(info);return ok;
+    return code&&req&&SecCodeCheckValidity(code,DYNAMIC_FLAGS,req)==errSecSuccess&&solum_code_profile_live(code);
 }
 static SecCodeRef guest_for_audit(const audit_token_t *token) {
     CFDataRef data=CFDataCreate(NULL,(const UInt8 *)token,sizeof(*token));SecCodeRef code=NULL;
@@ -176,7 +148,8 @@ static bool verify_parent(authority *state,bool initial) {
     if(!outer||!addon||SecStaticCodeCheckValidity(outer,STATIC_FLAGS,host_req)!=errSecSuccess||
        SecStaticCodeCheckValidity(own_static,STATIC_FLAGS,node_req)!=errSecSuccess||
        SecStaticCodeCheckValidity(addon,STATIC_FLAGS,addon_req)!=errSecSuccess||
-       !hardened(outer)||!hardened(own_static)||
+       !solum_code_profile_static(outer,false)||!solum_code_profile_static(own_static,true)||
+       !solum_code_profile_static(addon,false)||
        !peer_identity(state->fd,&after,&end)||end!=pid||memcmp(&after,&peer,sizeof(peer)))goto done;
     if(initial){state->peer=peer;state->host=pid;memcpy(state->app,app,strlen(app)+1);}
     ok=true;
@@ -211,7 +184,7 @@ static bool verify_helper(authority *a,pid_t pid,uint64_t sec,uint64_t usec,bool
     req=requirement(HELPER_ID);guest=guest_for_pid(pid);
     if(!dynamic_valid(guest,req)||SecCodeCopyStaticCode(guest,kSecCSDefaultFlags,&file)!=errSecSuccess||
         !static_path(file,actual)||!join_path(expected,a->app,"Contents/Helpers/solum-native-capture")||strcmp(actual,expected)||
-        SecStaticCodeCheckValidity(file,STATIC_FLAGS,req)!=errSecSuccess||!hardened(file)||
+        SecStaticCodeCheckValidity(file,STATIC_FLAGS,req)!=errSecSuccess||!solum_code_profile_static(file,false)||
         !helper_generation(pid,a->host,sec,usec)||!verify_parent(a,false))goto done;
     if(bind){a->helper_bound=true;a->helper_pid=pid;a->helper_start_sec=sec;a->helper_start_usec=usec;}
     ok=true;
