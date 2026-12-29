@@ -5,15 +5,15 @@ import { SITE_URL, OWNER_GITHUB } from "../site.config.mjs";
 export const GET: APIRoute = () => {
   const text = `# Solum
 
-> Solum is a local-first AI memory and personal workspace. It remembers what you see and do on your computer in one shared local memory, so Claude Code, Codex, local models, and other AI agents you use already know your context.
+> Solum is a local-first desktop AI workspace. It reads your current app's context via Accessibility, combines it with one local memory shared across Claude Code, Codex, Antigravity, and other AI agents, and drafts or acts right at your cursor.
 
 Solum is proprietary software, not open source. It is free for individuals for personal, non-commercial use. Use by or on behalf of a company or organization requires a separate license; companies can use the contact form on the site or reach the owner on GitHub (${OWNER_GITHUB}).
 
 ## Key facts
 
-- Local-first AI memory: notes, tasks, meetings, chats, and memory are stored in a local workspace folder on the user's own computer. The background service (solumd) listens only locally.
-- Shared memory across AI tools: works with the user's own installed and signed-in AI tools (such as Claude Code, Codex, or local Ollama), plus other compatible agents via Solum's local MCP server. Chats exported from ChatGPT or Claude can be imported.
-- Shared in plain sight: an in-app local log shows every outbound AI request, when it ran, which tool sent it, and what was included.
+- Screen-aware Quick write: reads the current app's context via OS Accessibility, combines it with relevant entries from your local memory, and drafts or acts in place at your cursor without copy-pasting prompts.
+- Local-first shared memory: notes, tasks, meetings, chats, and memory are stored in a local workspace folder on the user's own computer. Claude Code, Codex, Antigravity, local Ollama models, and other compatible agents share one memory via Solum's local MCP server, with each entry tagged by the agent that wrote it.
+- Shared in plain sight: data stays on the device, and an in-app local log shows every outbound AI request, when it ran, which tool sent it, and what screen context or memory was included.
 - Platforms: macOS desktop beta ships first. Windows and Linux desktop builds, iOS and Android companion apps paired with your solumd, and end-to-end encrypted sync across your own devices are on the roadmap.
 - Waitlist: not released yet; visitors can leave their email and select the platforms they use (macOS, Windows, Linux, iOS, Android).
 - Telemetry: the current build sends no usage or crash reports; opt-in anonymous reports asked at onboarding are planned.
@@ -22,7 +22,7 @@ Solum is proprietary software, not open source. It is free for individuals for p
 ## Pages
 
 - [Home](${SITE_URL}/): overview and waitlist
-- [Privacy and how it works](${SITE_URL}/privacy/): what stays on your device, how AI tools connect, what goes out, and what this website stores
+- [Privacy and how it works](${SITE_URL}/privacy/): what stays on your device, screen context and AI connections, what goes out, and what this website stores
 - [License](${SITE_URL}/license/): license summary
 - [한국어 홈](${SITE_URL}/ko/): Korean home page
 - [개인정보와 동작 방식](${SITE_URL}/ko/privacy/): Korean privacy page

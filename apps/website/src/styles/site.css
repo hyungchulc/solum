@@ -757,3 +757,225 @@ button, input, select, textarea { font: inherit; color: inherit; }
   .hero-copy .lead { white-space: pre-line; }
   .closing { margin-inline: 12px; width: calc(100% - 24px); }
 }
+
+/* Screen-to-action vignette (v6) */
+.vignette {
+  margin: clamp(28px, 3.6vw, 44px) 0 0;
+}
+.vignette-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  align-items: stretch;
+}
+.vignette-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 22px;
+  border-radius: 20px;
+  background: var(--bg-surface);
+  border: 1px solid var(--sep);
+}
+.vignette-card-done {
+  background: var(--bg-elevated);
+  border-color: var(--sep-strong);
+  box-shadow: var(--shadow-shot);
+}
+.vignette-tag {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  color: var(--label-secondary);
+}
+.vignette-card-done .vignette-tag {
+  color: var(--label-primary);
+}
+.vignette-surface {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 14px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--sep);
+}
+.vignette-card-done .vignette-surface {
+  background: var(--bg-surface);
+}
+.vignette-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--label-secondary);
+}
+.vignette-from {
+  font-weight: 620;
+  color: var(--label-primary);
+}
+.vignette-time {
+  font-variant-numeric: tabular-nums;
+  color: var(--label-tertiary);
+}
+.vignette-msg {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.55;
+  color: var(--label-primary);
+}
+.vignette-input {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg-surface);
+  border: 1px dashed var(--sep-strong);
+  font-size: 14px;
+  color: var(--label-tertiary);
+}
+.vignette-caret {
+  width: 2px;
+  height: 16px;
+  background: var(--label-primary);
+  border-radius: 1px;
+  display: inline-block;
+}
+.vignette-screen-pill {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--sep);
+  font-size: 13px;
+}
+.vignette-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--forest);
+  flex: none;
+}
+.vignette-screen-label {
+  font-weight: 650;
+  color: var(--label-primary);
+}
+.vignette-screen-text {
+  color: var(--label-secondary);
+}
+.vignette-mem-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.vignette-mem-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--fill-subtle);
+}
+.vignette-agent {
+  font-size: 11.5px;
+  font-weight: 680;
+  letter-spacing: 0.02em;
+  color: var(--forest);
+}
+.vignette-mem-text {
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: var(--label-primary);
+}
+.vignette-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--forest-soft);
+  color: var(--forest);
+  font-size: 12px;
+  font-weight: 650;
+}
+.vignette-draft {
+  margin: 2px 0 0;
+  font-size: 16px;
+  line-height: 1.58;
+  font-weight: 560;
+  color: var(--label-primary);
+}
+.vignette-foot {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--label-secondary);
+}
+.vignette-shared {
+  margin-top: 14px;
+  padding: 13px 18px;
+  border-radius: 14px;
+  background: var(--bg-surface);
+  border: 1px solid var(--sep);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  font-size: 14px;
+  color: var(--label-secondary);
+}
+.vignette-shared-icon {
+  display: inline-flex;
+  color: var(--forest);
+  flex: none;
+}
+.vignette-shared-icon svg {
+  width: 17px;
+  height: 17px;
+}
+.vignette-shared-text strong {
+  font-weight: 620;
+  color: var(--label-primary);
+}
+.vignette-shared-link {
+  margin-left: auto;
+  text-decoration: none;
+  font-weight: 560;
+  color: var(--label-primary);
+  white-space: nowrap;
+  transition: opacity var(--dur) var(--ease);
+}
+.vignette-shared-link:hover {
+  opacity: 0.72;
+}
+
+.pain-lead {
+  margin: -18px auto clamp(28px, 3.6vw, 44px);
+  max-width: 38em;
+  text-align: center;
+  font-size: clamp(16px, 1.5vw, 19px);
+  color: #c9c5bc;
+}
+
+@media (max-width: 900px) {
+  .vignette-grid {
+    grid-template-columns: 1fr;
+  }
+  .vignette-shared-link {
+    margin-left: 0;
+  }
+}
+
+.pain-band .versus-big {
+  font-size: clamp(28px, 3.3vw, 44px);
+  line-height: 1.15;
+}

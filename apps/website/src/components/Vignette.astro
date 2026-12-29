@@ -1,0 +1,71 @@
+---
+import type { Dict } from "../i18n";
+interface Props { t: Dict }
+const { t } = Astro.props;
+const v = t.vignette;
+---
+<figure class="vignette" aria-label={v.aria}>
+  <div class="vignette-grid">
+    <div class="vignette-card">
+      <p class="vignette-tag">{v.step1Tag}</p>
+      <div class="vignette-surface">
+        <div class="vignette-meta">
+          <span class="vignette-from">{v.step1From}</span>
+          <span class="vignette-time">{v.step1Time}</span>
+        </div>
+        <p class="vignette-msg">{v.step1Msg}</p>
+        <div class="vignette-input" aria-hidden="true">
+          <span class="vignette-caret"></span>
+          <span>{v.step1Placeholder}</span>
+        </div>
+      </div>
+      <p class="vignette-foot">{v.step1Foot}</p>
+    </div>
+
+    <div class="vignette-card">
+      <p class="vignette-tag">{v.step2Tag}</p>
+      <div class="vignette-surface vignette-context">
+        <div class="vignette-screen-pill">
+          <span class="vignette-dot" aria-hidden="true"></span>
+          <span class="vignette-screen-label">{v.step2ScreenLabel}</span>
+          <span class="vignette-screen-text">{v.step2ScreenText}</span>
+        </div>
+        <ul class="vignette-mem-list">
+          {v.step2Memories.map((m) => (
+            <li>
+              <span class="vignette-agent">{m.agent}</span>
+              <span class="vignette-mem-text">{m.text}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+      <p class="vignette-foot">{v.step2Foot}</p>
+    </div>
+
+    <div class="vignette-card vignette-card-done">
+      <p class="vignette-tag">{v.step3Tag}</p>
+      <div class="vignette-surface vignette-draft-box">
+        <div class="vignette-meta">
+          <span class="vignette-badge">{v.step3Badge}</span>
+        </div>
+        <p class="vignette-draft">{v.step3Draft}</p>
+      </div>
+      <p class="vignette-foot">{v.step3Foot}</p>
+    </div>
+  </div>
+
+  <figcaption class="vignette-shared">
+    <span class="vignette-shared-icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z" />
+        <circle cx="12" cy="12" r="2.7" />
+      </svg>
+    </span>
+    <span class="vignette-shared-text">
+      <strong>{v.sharedLabel}</strong>
+      <span aria-hidden="true"> · </span>
+      <span>{v.sharedDetail}</span>
+    </span>
+    <a class="vignette-shared-link" href="#trust">{v.sharedLink}<span aria-hidden="true"> →</span></a>
+  </figcaption>
+</figure>
