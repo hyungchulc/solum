@@ -39,7 +39,9 @@ jobs:
             exit 0
           fi
           # Fail the changes job if git diff itself fails rather than skipping macOS.
-          changed=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")
+          # Treat renames as removal + addition so paths moved out of native
+          # (or out of this workflow) still trigger macOS validation.
+          changed=$(git diff --no-renames --name-only "$BASE_SHA" "$HEAD_SHA")
           if printf '%s\n' "$changed" | grep -Eq '^(native/|apps/desktop/src-tauri/|\.github/workflows/ci\.yml$)'; then
             echo "native=true" >> "$GITHUB_OUTPUT"
           else
