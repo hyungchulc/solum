@@ -1,5 +1,5 @@
 import { createHash,randomUUID } from "node:crypto";
-import { Conversations,type Conversation,type ConversationTurn,type AttachmentMeta,type QueuedMessage,type ToolCall,type OneDb } from "@solum/core";
+import { Conversations,type AttachmentMeta,type QueuedMessage,type ToolCall,type ToolStep,type OneDb,type HomeConversationState,type HomeDraft,type HomeActive } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { HttpError } from "./refuse.js";
 
@@ -18,11 +18,6 @@ CREATE TABLE IF NOT EXISTS home_conversation (
 );
 INSERT OR IGNORE INTO home_conversation(singleton) VALUES(1);
 `;
-export interface HomeDraft {value:string;onDevice:boolean;attachmentIds:string[];attachments:AttachmentMeta[];revision:number}
-export interface HomeActive {id:string;message:string;onDevice:boolean;phase:"running"|"waiting"|"cancelling"|"interrupted";startedAt:string;modelId?:string;waiting?:ToolCall}
-export interface HomeConversationState {
- workspaceKey:string;conversation:Conversation|null;turns:ConversationTurn[];queue:QueuedMessage[];draft:HomeDraft;active?:HomeActive
-}
 type Row=Record<string,unknown>;
 const conflict=(reason:string)=>new HttpError(409,reason);
 const list=(raw:unknown):string[]=>JSON.parse(typeof raw==="string"?raw:"[]") as string[];
@@ -61,10 +56,10 @@ export class HomeConversationStore {
   const raw=this.rawDraft(row),byId=new Map((raw.attachmentIds.length?this.db.listAttachments():[]).map(item=>[item.id,item]));
   return {...raw,attachments:raw.attachmentIds.map(id=>byId.get(id)).filter((item):item is AttachmentMeta=>!!item)};
  }
- state(queue:(id:string)=>QueuedMessage[],waiting?:ToolCall):HomeConversationState{
+ state(queue:(id:string)=>QueuedMessage[],waiting?:ToolCall,tools?:ToolStep[]):HomeConversationState{
   const row=this.row(), id=row.conversation_id as string|null,conversation=id?this.conversations.get(id):null;
   const active=typeof row.active_id==="string"?{id:row.active_id,message:String(row.active_message),onDevice:row.active_private===1,
-   phase:row.active_phase as HomeActive["phase"],startedAt:String(row.active_started),...(typeof row.active_model==="string"&&{modelId:row.active_model}),...(waiting&&waiting.id===row.active_call&&{waiting})}:undefined;
+   phase:row.active_phase as HomeActive["phase"],startedAt:String(row.active_started),...(typeof row.active_model==="string"&&{modelId:row.active_model}),...(waiting&&waiting.id===row.active_call&&{waiting}),...(tools?.length&&{tools})}:undefined;
   return{workspaceKey:this.workspaceKey,conversation,turns:conversation?this.conversations.turns(conversation.id):[],queue:conversation?queue(conversation.id):[],draft:this.draft(row),active};
  }
  saveDraft(value:string,onDevice:boolean,files:string[],expected:number):HomeDraft{
@@ -154,10 +149,10 @@ export class HomeConversationStore {
 /** Active controller belongs to this daemon, independent of HTTP client/window lifetime. */
 export class HomeConversationController {
  readonly store:HomeConversationStore;
- attempt?:{id:string;controller:AbortController;waiting?:ToolCall};
+ attempt?:{id:string;controller:AbortController;waiting?:ToolCall;tools?:ToolStep[]};
  private preview?:{token:string;digest:string;until:number};
  constructor(private readonly ctx:SolumContext){this.store=new HomeConversationStore(ctx.db,ctx.workspaceKey);}
- state(){return this.store.state(id=>this.ctx.chatQueue.of(id),this.attempt?.waiting);}
+ state(){return this.store.state(id=>this.ctx.chatQueue.of(id),this.attempt?.waiting,this.attempt?.tools);}
  resetPreview(){
   if(this.ctx.toolRuns.size||this.ctx.live.current().some(x=>x.kind==="chat"))throw conflict("Stop active chat work before clearing history.");
   const {digest,...counts}=this.store.resetPreview(),token=randomUUID();

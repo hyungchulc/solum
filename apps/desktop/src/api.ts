@@ -1,5 +1,5 @@
-import type { HomeConversationState, HomeDraft, HomeActive } from '../../../packages/daemon/src/homeConversation'
-export type { HomeConversationState, HomeDraft, HomeActive } from '../../../packages/daemon/src/homeConversation'
+import type { HomeConversationState, HomeDraft, HomeActive } from '../../../packages/core/src/db/homeConversationState'
+export type { HomeConversationState, HomeDraft, HomeActive } from '../../../packages/core/src/db/homeConversationState'
 import type { QuotaStatus } from '../../../packages/core/src/models/quotaStatus'
 import type { LocalSearchSnapshot } from '../../../packages/core/src/db/localSearchSnapshot'
 export type { LocalSearchSnapshot } from '../../../packages/core/src/db/localSearchSnapshot'

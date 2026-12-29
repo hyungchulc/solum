@@ -111,3 +111,5 @@ export * from "./recovery/recovery.js";
 export * from "./models/chatMemory.js";
 
 export type { LocalSearchSnapshot } from "./db/localSearchSnapshot.js";
+
+export type { HomeConversationState,HomeDraft,HomeActive } from "./db/homeConversationState.js";

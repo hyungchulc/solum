@@ -509,3 +509,21 @@ it("canonical send continues after submitting window disconnects, rejects a conc
   await vi.waitFor(async()=>{const state=await get();expect(state.turns).toHaveLength(1);expect(state.active).toBeUndefined();},5000);
   expect((await get()).draft.value).toBe("Newer window draft");
 });
+
+it("explicitly cancels the canonical running turn without storing a reply or discarding its draft",async()=>{
+  connection("on");
+  const headers={"X-Solum-Request":"1","X-Solum-Workspace":ctx.workspaceKey};
+  const get=async()=>(await call("GET","/api/home/conversation",undefined,headers)).data;
+  const marker=join(dir,"canonical-cancel-active");
+  program("claude",`const fs=require("node:fs");fs.readFileSync(0);fs.writeFileSync(${JSON.stringify(marker)},"");setInterval(()=>{},100);`);
+  const saved=await call("PATCH","/api/home/draft",{value:"Cancel fixture",onDevice:false,attachmentIds:[],expectedRevision:0},headers);
+  const first=call("POST","/api/home/ask",{message:"Cancel fixture",modelId:"claude",onDevice:false,attachmentIds:[],expectedRevision:saved.data.draft.revision},headers);
+  await vi.waitFor(()=>expect(existsSync(marker)).toBe(true),5000);
+  const active=await get();
+  expect((await call("POST","/api/home/cancel",{id:active.active.id},headers)).status).toBe(200);
+  await first;
+  await vi.waitFor(async()=>expect((await get()).active?.phase).toBe("interrupted"),5000);
+  const end=await get();
+  expect(end.turns).toEqual([]);
+  expect(end.draft.value).toBe("Cancel fixture");
+});

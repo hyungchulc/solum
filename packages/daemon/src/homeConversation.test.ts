@@ -1,4 +1,4 @@
-import {mkdtempSync,rmSync,writeFileSync,readFileSync} from "node:fs";
+import {mkdtempSync,rmSync,writeFileSync,readFileSync,mkdirSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {afterEach,beforeEach,describe,expect,it} from "vitest";
@@ -66,6 +66,8 @@ describe("canonical home conversation",()=>{
   const store=new HomeConversationStore(db,"workspace"), conv=new Conversations(db);
   const record=db.createRecord({type:"note",title:"Private fixture DB",body:"keep",provenance:"user_direct"});
   const memory=join(dir,"memory-fixture.md");writeFileSync(memory,"keep memory");
+  mkdirSync(join(dir,"uploads"),{recursive:true});writeFileSync(join(dir,"uploads","keep.txt"),"keep attachment");
+  db.transaction(()=>db.listFile({id:"keep-file",name:"keep.txt",mimeType:"text/plain",sizeBytes:15,relativePath:"uploads/keep.txt",kind:"file",uploadedAt:new Date().toISOString()},record.id));
   const old=conv.add(undefined,turn("old chat"))!;
   const before=store.resetPreview();
   conv.add(old.id,turn("later"));
@@ -75,6 +77,8 @@ describe("canonical home conversation",()=>{
   expect(conv.list()).toEqual([]);
   expect(db.getRecord(record.id)?.body).toBe("keep");
   expect(readFileSync(memory,"utf8")).toBe("keep memory");
+  expect(db.listAttachments(record.id)).toMatchObject([{id:"keep-file"}]);
+  expect(readFileSync(join(dir,"uploads","keep.txt"),"utf8")).toBe("keep attachment");
   expect(store.state(queue).conversation).toBeNull();
  });
 

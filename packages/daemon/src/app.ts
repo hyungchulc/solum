@@ -933,7 +933,7 @@ function finishHomeAttempt(ctx:SolumContext,id:string,result:unknown) {
       dropCall({ctx,params:[waiting.id]} as RouteCall);owner.store.finish(id,false);owner.attempt=undefined;
       throw new HttpError(409,"The shared turn was cancelled.");
     }
-    owner.store.waiting(id,waiting.id);owner.attempt.waiting=waiting;
+    owner.store.waiting(id,waiting.id);owner.attempt.waiting=waiting;owner.attempt.tools=(result as {tools?:ToolStep[]}).tools;
   }else{
     owner.store.finish(id,chatReplyKind(result)==="done");owner.attempt=undefined;
   }
