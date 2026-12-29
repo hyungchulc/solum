@@ -1,0 +1,226 @@
+import { createHash, randomUUID } from "node:crypto";
+import type { OneDb } from "../db/oneDb.js";
+import { workspaceKey } from "../db/workspaceKey.js";
+import type { Destination } from "../models/providers.js";
+import { TaskAdmissions, type TaskAdmissionAuthority, type TaskPlan, type TaskWorkerPlan } from "./taskAdmission.js";
+import { planQueue, type QueueTaskState, type QueueWait } from "./queuePlan.js";
+
+/** One attempt per worker in this first coordinator. Claimed-before-launch survives a crash. There is no automatic retry. */
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS task_dispatch_workers (
+  run_id TEXT NOT NULL,
+  worker_id TEXT NOT NULL,
+  ordinal INTEGER NOT NULL,
+  state TEXT NOT NULL CHECK(state IN ('queued','claimed','sending','succeeded','failed','held','cancelled')),
+  reason TEXT,
+  claim_id TEXT UNIQUE,
+  owner_id TEXT,
+  lease_until INTEGER,
+  sent_at INTEGER,
+  finished_at INTEGER,
+  receipt_at INTEGER,
+  reserved_tokens INTEGER NOT NULL DEFAULT 0,
+  reserved_cost_micros INTEGER NOT NULL DEFAULT 0,
+  usage_tokens INTEGER,
+  usage_cost_micros INTEGER,
+  over_budget INTEGER NOT NULL DEFAULT 0,
+  uncertain INTEGER NOT NULL DEFAULT 0,
+  result TEXT,
+  late INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY(run_id,worker_id)
+);
+CREATE INDEX IF NOT EXISTS task_dispatch_run_state ON task_dispatch_workers(run_id,state);
+CREATE TRIGGER IF NOT EXISTS task_dispatch_record_deleted AFTER DELETE ON records
+BEGIN
+  UPDATE task_dispatch_workers SET state='cancelled',reason='record_removed',result=NULL,
+    uncertain=CASE WHEN state IN ('claimed','sending') THEN 1 ELSE uncertain END,lease_until=NULL
+  WHERE run_id IN (SELECT id FROM task_admissions WHERE record_id=OLD.id);
+END;`;
+
+export type WorkerState = "queued" | "claimed" | "sending" | "succeeded" | "failed" | "held" | "cancelled";
+export interface WorkerUsage { tokens: number; costMicros: number }
+export interface WorkerReceipt {
+  workerId: string; destination?: Destination; state: WorkerState; reason?: string; claimId?: string; leaseUntil?: number;
+  sentAt?: number; finishedAt?: number; receiptAt?: number;
+  reserved: { tokens: number; costMicros: number }; usage?: WorkerUsage; overBudget: boolean; uncertain: boolean;
+  result?: string; late: boolean;
+}
+interface Claim { runId: string; worker: TaskWorkerPlan; claimId: string; ownerId: string; leaseUntil: number }
+export interface WorkerResult { text: string; status: "succeeded" | "failed"; usage?: WorkerUsage }
+/** Trusted adapter must invoke check exactly once immediately before its actual call, with the positively verified
+ * destination from the transport (e.g. the #353 local guard). It must honour cancellation/deadline. This is not a tool API. */
+export interface WorkerAdapter {
+  run(worker: TaskWorkerPlan, options: { signal: AbortSignal; check: (actual: Destination) => void }): Promise<WorkerResult>;
+}
+export type CurrentTaskAuthority = () => TaskAdmissionAuthority;
+export interface DispatchSnapshot { workers: WorkerReceipt[]; waiting: readonly QueueWait[] }
+const queueState = (state: WorkerState): QueueTaskState => state === "claimed" || state === "sending" ? "running" : state === "held" ? "awaiting_approval" : state;
+const lane = (worker: TaskWorkerPlan) => createHash("sha256").update(JSON.stringify(worker.destination)).digest("hex");
+const same = (a: Destination,b: Destination) => a.model===b.model && a.place.at===b.place.at && ("name" in a.place ? a.place.name : undefined)===("name" in b.place ? b.place.name : undefined);
+const live = (state: unknown) => state === "claimed" || state === "sending";
+const integer = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= 1_000_000_000_000;
+function resultOf(value: WorkerResult): WorkerResult {
+  if (!value || (value.status !== "succeeded" && value.status !== "failed") || typeof value.text !== "string" || value.text.length > 20_000 || value.text.includes("\0")) throw new TypeError("Invalid worker receipt.");
+  if (value.usage !== undefined && (!integer(value.usage.tokens) || !integer(value.usage.costMicros))) throw new TypeError("Invalid worker usage.");
+  return { text: value.text, status: value.status, ...(value.usage && { usage: {tokens:value.usage.tokens,costMicros:value.usage.costMicros} }) };
+}
+function receipt(row: Record<string, unknown>,destination?:Destination): WorkerReceipt {
+  return { workerId: row.worker_id as string, ...(destination&&{destination}), state: row.state as WorkerState, ...(row.reason !== null && { reason: row.reason as string }),
+    ...(row.claim_id !== null && { claimId: row.claim_id as string }), ...(row.lease_until !== null && {leaseUntil:row.lease_until as number}),
+    ...(row.sent_at!==null&&{sentAt:row.sent_at as number}),...(row.finished_at!==null&&{finishedAt:row.finished_at as number}),...(row.receipt_at!==null&&{receiptAt:row.receipt_at as number}),
+    reserved: {tokens:row.reserved_tokens as number,costMicros:row.reserved_cost_micros as number},
+    ...(row.usage_tokens !== null && row.usage_cost_micros !== null && {usage:{tokens:row.usage_tokens as number,costMicros:row.usage_cost_micros as number}}),
+    overBudget:row.over_budget===1,uncertain:row.uncertain===1,...(row.result!==null && {result:row.result as string}),late:row.late===1 };
+}
+
+/** A bounded, adapter-injected coordinator. All claims/reservations are committed before any launch, with no replay
+ * after crash, lease expiry, unknown outcome or revocation. It uses one run's approved concurrency and budgets;
+ * a future shared scheduler must additionally enforce workspace-global/per-provider capacity policy. */
+export class TaskDispatch {
+  private readonly admissions: TaskAdmissions;
+  private readonly active = new Map<string,{runId:string;controller:AbortController}>();
+  private readonly ownerId = randomUUID();
+  constructor(private readonly db:OneDb, private readonly now:()=>number=Date.now) {
+    this.admissions=new TaskAdmissions(db,()=>new Date(now())); db.sqlite.exec(SCHEMA);
+  }
+  private rows(runId:string) { return this.db.sqlite.prepare("SELECT * FROM task_dispatch_workers WHERE run_id=? ORDER BY ordinal").all(runId); }
+  private row(claim:Claim) {return this.db.sqlite.prepare("SELECT * FROM task_dispatch_workers WHERE run_id=? AND worker_id=? AND claim_id=? AND owner_id=?").get(claim.runId,claim.worker.id,claim.claimId,claim.ownerId);}
+  private initialize(runId:string, workers:TaskWorkerPlan[]) {
+    const put=this.db.sqlite.prepare("INSERT OR IGNORE INTO task_dispatch_workers(run_id,worker_id,ordinal,state) VALUES(?,?,?,'queued')");
+    workers.forEach((worker,index)=>put.run(runId,worker.id,index));
+  }
+  /** Called in a transaction. Expiration is uncertainty, never an invitation to another worker/attempt. */
+  private settle(runId:string) {
+    const now=this.now();
+    this.db.sqlite.prepare("UPDATE task_admissions SET state='held',reason='workspace_changed',updated_at=? WHERE id=? AND state='admitted' AND workspace_key<>?").run(new Date(now).toISOString(),runId,workspaceKey(this.db));
+    const run=this.db.sqlite.prepare("SELECT state,reason,plan FROM task_admissions WHERE id=?").get(runId);
+    this.db.sqlite.prepare("UPDATE task_dispatch_workers SET state='held',reason='lease_expired',uncertain=1,lease_until=NULL,finished_at=? WHERE run_id=? AND state IN ('claimed','sending') AND lease_until<=?").run(now,runId,now);
+    if (!run || run.state!=="admitted") {
+      const cancelled=run?.state==="cancelled", reason=run?.reason as string|undefined ?? "admission_missing";
+      this.db.sqlite.prepare(`UPDATE task_dispatch_workers SET state=?,reason=?,uncertain=CASE WHEN state IN ('claimed','sending') THEN 1 ELSE uncertain END,lease_until=NULL,finished_at=?
+       WHERE run_id=? AND (state IN ('queued','claimed','sending') OR (?=1 AND state='held'))`).run(cancelled?"cancelled":"held",reason,now,runId,cancelled?1:0);
+    }
+  }
+  private queue(runId:string,workers:TaskWorkerPlan[],maxConcurrent:number) {
+    const rows=new Map(this.rows(runId).map(row=>[row.worker_id as string,row]));
+    return planQueue(workers.map(worker=>({id:worker.id,lane:lane(worker),dependsOn:worker.dependsOn,state:queueState(rows.get(worker.id)!.state as WorkerState)})),{
+      concurrent:maxConcurrent,lanes:Object.fromEntries(workers.map(worker=>[lane(worker),maxConcurrent])),
+    });
+  }
+  /** Atomic durable claim and reservation. Multiple independent processes cannot claim the same worker or overbook the run. */
+  claim(runId:string, authority:CurrentTaskAuthority): Claim[] {
+    const claims=this.admissions.withCurrent(runId,authority,run=>{
+      this.initialize(runId,run.plan.workers);this.settle(runId);
+      const rows=this.rows(runId);
+      if(rows.some(row=>row.over_budget===1)) return [];
+      const queue=this.queue(runId,run.plan.workers,run.plan.maxConcurrent), found:Claim[]=[];
+      // Keep the main model's budget aside even though this coordinator does not execute it.
+      let tokens=run.plan.main.budget.maxTokens+rows.reduce((n,row)=>n+Math.max(row.reserved_tokens as number,(row.usage_tokens as number|null)??0),0);
+      let cost=run.plan.main.budget.maxCostMicros+rows.reduce((n,row)=>n+Math.max(row.reserved_cost_micros as number,(row.usage_cost_micros as number|null)??0),0);
+      const hold=this.db.sqlite.prepare("UPDATE task_dispatch_workers SET state='held',reason='budget',finished_at=? WHERE run_id=? AND worker_id=? AND state='queued'");
+      for(const workerId of queue.candidates){
+        const worker=run.plan.workers.find(worker=>worker.id===workerId)!;
+        const budget=worker.budget;
+        if(tokens+budget.maxTokens>run.plan.budget.maxTokens || cost+budget.maxCostMicros>run.plan.budget.maxCostMicros){hold.run(this.now(),runId,worker.id);continue;}
+        const claimId=randomUUID(), leaseUntil=this.now()+worker.deadlineMs;
+        const changed=this.db.sqlite.prepare(`UPDATE task_dispatch_workers SET state='claimed',claim_id=?,owner_id=?,lease_until=?,reserved_tokens=?,reserved_cost_micros=?
+          WHERE run_id=? AND worker_id=? AND state='queued'`).run(claimId,this.ownerId,leaseUntil,budget.maxTokens,budget.maxCostMicros,runId,worker.id).changes;
+        if(changed!==1) throw new Error("Task claim was lost.");
+        tokens+=budget.maxTokens;cost+=budget.maxCostMicros;found.push({runId,worker,claimId,ownerId:this.ownerId,leaseUntil});
+      }
+      return found;
+    });
+    if(claims===null){this.db.transaction(()=>this.settle(runId));return [];}
+    return claims;
+  }
+  /** Called synchronously by a trusted transport immediately before sending. The durable sending marker is committed
+   * first. Rechecking a different/unknown destination, lease, cancellation or policy cannot send anything. */
+  private beforeSend(claim:Claim,authority:CurrentTaskAuthority,actual:Destination) {
+    if(!same(claim.worker.destination,actual)) throw new Error("Task destination changed.");
+    const allowed=this.admissions.withCurrent(claim.runId,authority,run=>{
+      this.settle(claim.runId);
+      const worker=run.plan.workers.find(worker=>worker.id===claim.worker.id),row=this.row(claim);
+      if(!worker||!same(worker.destination,actual)||!row||row.state!=="claimed"||Number(row.lease_until)<=this.now()) return false;
+      if(this.rows(claim.runId).some(row=>row.over_budget===1)) return false;
+      return this.db.sqlite.prepare("UPDATE task_dispatch_workers SET state='sending',sent_at=? WHERE claim_id=? AND state='claimed'").run(this.now(),claim.claimId).changes===1;
+    });
+    if(!allowed){this.db.transaction(()=>this.settle(claim.runId));throw new Error("Task permission, claim or budget changed.");}
+  }
+  private complete(claim:Claim, answer:WorkerResult|undefined, checked:boolean, rejectedBeforeSend:boolean) {
+    this.db.transaction(()=>{
+      this.settle(claim.runId);
+      const row=this.row(claim);if(!row)return;
+      const run=this.db.sqlite.prepare("SELECT state,plan FROM task_admissions WHERE id=?").get(claim.runId);
+      const late=!live(row.state), valid=answer!==undefined&&checked;
+      const provenRefusal=rejectedBeforeSend&&!checked&&answer===undefined;
+      if(late&&provenRefusal&&row.sent_at===null){this.db.sqlite.prepare("UPDATE task_dispatch_workers SET uncertain=0 WHERE claim_id=? AND sent_at IS NULL").run(claim.claimId);return;}
+      if(late&&(!valid||row.result!==null||row.usage_tokens!==null))return;
+      // A removed projection has no retained worker payload, including a late receipt.
+      const keep=run?.plan!==null&&run!==undefined;
+      const usage=valid?answer?.usage:undefined, over=!!usage&&(usage.tokens>Number(row.reserved_tokens)||usage.costMicros>Number(row.reserved_cost_micros));
+      const state=late?row.state:valid?answer!.status:"held";
+      const reason=late?row.reason:valid?(over?"budget_overrun":answer!.status==="failed"?"worker_failed":null):provenRefusal?"pre_dispatch_refused":"uncertain";
+      const uncertain=row.uncertain===1||(!valid&&!provenRefusal);
+      this.db.sqlite.prepare(`UPDATE task_dispatch_workers SET state=?,reason=?,uncertain=?,result=?,usage_tokens=?,usage_cost_micros=?,over_budget=?,late=?,lease_until=NULL,finished_at=COALESCE(finished_at,?),receipt_at=?
+        WHERE claim_id=? AND owner_id=?`).run(state as string,reason as string|null,uncertain?1:0,keep&&valid?answer!.text:null,usage?.tokens??null,usage?.costMicros??null,over?1:0,late?1:0,this.now(),valid?this.now():null,claim.claimId,claim.ownerId);
+      if(over) this.db.sqlite.prepare("UPDATE task_dispatch_workers SET state='held',reason='budget',finished_at=? WHERE run_id=? AND state='queued'").run(this.now(),claim.runId);
+    });
+  }
+  private async runClaim(claim:Claim, authority:CurrentTaskAuthority,adapter:WorkerAdapter) {
+    const controller=new AbortController();this.active.set(claim.claimId,{runId:claim.runId,controller});
+    let checked=false,rejected=false,violated=false;
+    let stop!:()=>void;
+    const stopped=new Promise<{stopped:true}>(resolve=>{stop=()=>resolve({stopped:true});controller.signal.addEventListener("abort",stop,{once:true});});
+    const timeout=setTimeout(()=>controller.abort(),Math.max(0,claim.leaseUntil-this.now()));
+    const finished=Promise.resolve().then(()=>{
+      controller.signal.throwIfAborted();
+      return adapter.run(structuredClone(claim.worker),{signal:controller.signal,check:actual=>{
+        if(checked||rejected){violated=true;throw new Error("Worker attempted another dispatch.");}
+        try {controller.signal.throwIfAborted();this.beforeSend(claim,authority,actual);checked=true;}
+        catch(error){rejected=true;throw error;}
+      }});
+    }).then(answer=>({answer:resultOf(answer)}),()=>({answer:undefined})).catch(()=>({answer:undefined}));
+    try{
+      const first=await Promise.race([finished,stopped]);
+      if("stopped" in first){
+        this.complete(claim,undefined,false,false);
+        // A trusted adapter is expected to honour abort; one that is late cannot block unrelated work or rewrite
+        // the held/cancelled state. Keep only its first valid late receipt while the Task still exists.
+        void finished.then(({answer})=>{if(answer&&checked&&!violated)this.complete(claim,answer,true,false);}).catch(()=>{});
+      } else this.complete(claim,violated?undefined:first.answer,checked&&!violated,rejected&&!violated);
+    }finally{clearTimeout(timeout);controller.signal.removeEventListener("abort",stop);this.active.delete(claim.claimId);}
+  }
+  /** Independent work refills capacity when any attempt finishes, not only after every peer completes. */
+  async drive(runId:string,authority:CurrentTaskAuthority,adapter:WorkerAdapter):Promise<DispatchSnapshot> {
+    const pending=new Set<Promise<void>>();let fatal:unknown;
+    try{
+      for(;;){
+        if(!fatal)for(const claim of this.claim(runId,authority)){
+          const work=this.runClaim(claim,authority,adapter).catch(error=>{fatal??=error;}).finally(()=>pending.delete(work));pending.add(work);
+        }
+        if(!pending.size)break;
+        await Promise.race(pending);
+      }
+      if(fatal)throw fatal;
+      return this.snapshot(runId);
+    }catch(error){
+      for(const active of this.active.values())if(active.runId===runId)active.controller.abort();
+      await Promise.allSettled(pending);throw error;
+    }
+  }
+  /** Cancel durable admission and signal only owned in-process attempts. Remote/other process completion may arrive late. */
+  cancel(runId:string):DispatchSnapshot {
+    this.admissions.cancel(runId);this.db.transaction(()=>this.settle(runId));
+    for(const active of this.active.values())if(active.runId===runId)active.controller.abort();
+    return this.snapshot(runId);
+  }
+  snapshot(runId:string):DispatchSnapshot {
+    return this.db.transaction(()=>{
+      this.settle(runId);const rows=this.rows(runId),run=this.db.sqlite.prepare("SELECT state,plan FROM task_admissions WHERE id=?").get(runId);
+      const plan=typeof run?.plan==="string"?JSON.parse(run.plan) as TaskPlan:undefined;
+      const waiting=run?.state==="admitted"&&plan&&rows.length?this.queue(runId,plan.workers,plan.maxConcurrent).waiting:[];
+      const destinations=new Map(plan?.workers.map(worker=>[worker.id,worker.destination]));
+      return {workers:rows.map(row=>receipt(row,destinations.get(row.worker_id as string))),waiting};
+    });
+  }
+}

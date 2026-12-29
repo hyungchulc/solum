@@ -220,6 +220,27 @@ export class TaskAdmissions {
       return fromRow(this.row(run)!);
     });
   }
+  /** Internal dispatcher boundary: fresh policy and immutable Task identity are checked under the same transaction as
+   * a claim or last pre-dispatch transition. `use` performs database work only, never I/O or an asynchronous call. */
+  withCurrent<T>(id: string, currentAuthority: () => TaskAdmissionAuthority, use: (run: TaskAdmission & { plan: TaskPlan }) => T): T | null {
+    return this.db.transaction(() => {
+      const workspace = workspaceKey(this.db); this.settle(workspace);
+      const row = this.row(id); if (!row || row.state !== "admitted") return null;
+      const run = fromRow(row), record = this.db.getRecord(run.recordId), plan = run.plan;
+      if (!record || record.type !== "task" || !plan || hash(JSON.stringify([run.conversationId ?? null, record.title, record.body, plan])) !== run.requestDigest) {
+        this.db.sqlite.prepare("UPDATE task_admissions SET state='held',reason='record_changed',updated_at=? WHERE id=?").run(this.at(),id); return null;
+      }
+      try {
+        const authority = authorityOf(currentAuthority());
+        if (authority.workspace !== workspace || authority.policyRevision !== run.policyRevision) throw new TypeError("Task policy changed.");
+        validatePlan(plan,authority,record.body,run.submissionId);
+      } catch {
+        this.db.sqlite.prepare("UPDATE task_admissions SET state='held',reason='policy_changed',updated_at=? WHERE id=?").run(this.at(),id); return null;
+      }
+      return use({ ...run, plan });
+    });
+  }
+
   read(id: string): TaskAdmission | null {
     return this.db.transaction(() => { this.settle(workspaceKey(this.db)); const row = this.row(id); return row ? fromRow(row) : null; });
   }
