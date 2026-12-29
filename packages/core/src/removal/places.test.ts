@@ -415,6 +415,8 @@ describe("what this list goes by", () => {
     expect(sources.filter((path) => /homedir\b/.test(read(path)))).toEqual(["packages/core/src/adapters/mcpSession.ts", "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/removal/places.ts", "packages/daemon/src/app.ts", "packages/daemon/src/doctor.ts", "packages/daemon/src/server.ts"]);
     expect(sources.filter((path) => /\bspawn\w*\(|\bexec(?:File)?(?:Sync)?\(["'`a-z]/.test(read(path)) && /node:child_process/.test(read(path)))).toEqual([
       "packages/core/src/adapters/mcpSession.ts", "packages/core/src/adapters/tunnels.ts", "packages/core/src/benchmarks/answerAdapter.ts", "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/extensions/clis.ts", "packages/core/src/memory/agentForest.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/memory/forestLock.ts", "packages/core/src/memory/forestPasses.ts", "packages/core/src/memory/forestTools.ts", "packages/core/src/models/providers.ts", "packages/core/src/models/quotaStatus.ts", "packages/core/src/security/keychain.ts", "packages/core/src/security/secretService.ts", "packages/core/src/timeline/pictureStorage.ts",
+      // Launches the privately attested native helper over owned pipes; no persistent settings or additional file path.
+      "packages/daemon/src/nativeCaptureOwner.ts",
     ]);
     // The keychain has its own line in the list.
     // clis.ts names the CLIs' own settings files for extensions; quotaStatus.ts reads a JSON bucket byId.codex (not a file); privacySummary.ts only has a text key called provider.codex.
