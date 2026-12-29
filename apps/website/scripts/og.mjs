@@ -26,7 +26,7 @@ const dir = mkdtempSync(join(tmpdir(), "solum-og-"));
 for (const [lang, c] of Object.entries(copy)) {
   const html = `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><style>
 @font-face{font-family:Inter;src:url(file://${fonts}/InterVariable.woff2);font-weight:100 900}
-@font-face{font-family:Pretendard;src:url(file://${fonts}/PretendardVariable.woff2);font-weight:45 920}
+@font-face{font-family:Pretendard;src:url(file://${resolve("fonts-src")}/PretendardVariable.woff2);font-weight:45 920}
 html,body{margin:0;width:1200px;height:630px;background:#faf9f6;color:#1a1918;font-family:Inter,Pretendard,sans-serif;overflow:hidden}
 .k{position:absolute;left:80px;top:84px;font-size:22px;color:rgba(26,25,24,.64);display:flex;align-items:center;gap:12px}
 .k i{width:9px;height:9px;border-radius:50%;background:#3f6b4a;display:inline-block}

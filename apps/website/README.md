@@ -155,4 +155,4 @@ Keep exported files private. They contain email addresses.
 
 ## Screenshots and fonts
 
-The product screenshots are the current app screens from `screenshots/current/` in this repository (PR #202), taken from the synthetic sample workspace. English pages show the light appearance and Korean pages the dark one; the appearance toggle swaps them to match. Inter and Pretendard are the same bundled SIL OFL fonts as the app, served from this site.
+The product screenshots are the current app screens from `screenshots/current/` in this repository (PR #202), taken from the synthetic sample workspace. English pages show the light appearance and Korean pages the dark one; the appearance toggle swaps them to match. Inter and Pretendard are the same bundled SIL OFL fonts as the app, served from this site. The build writes a smaller Pretendard subset (`scripts/subset-font.mjs`) with the 2,350 common Hangul syllables plus every character on the site, about 490 KB instead of 2 MB.

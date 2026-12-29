@@ -19,4 +19,4 @@ const siteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY || "";
 </form>
 <div class="turnstile" data-turnstile-for={id}></div>
 <p class="status" role="status" aria-live="polite" data-status-for={id}></p>
-<p class="fine">{t.form.privacyNote} <a href={t.lang === "ko" ? "/ko/privacy/#website" : "/privacy/#website"}>{t.form.privacyLink}</a></p>
+<p class="fine">{t.form.privacyNote} <a class="nowrap" href={t.lang === "ko" ? "/ko/privacy/#website" : "/privacy/#website"}>{t.form.privacyLink}</a></p>

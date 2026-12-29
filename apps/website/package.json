@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "astro dev",
-    "build": "astro build && node scripts/check-build.mjs",
+    "build": "astro build && node scripts/subset-font.mjs && node scripts/check-build.mjs",
     "preview": "astro preview",
     "typecheck": "astro check && tsc -p tsconfig.functions.json --noEmit",
     "test": "vitest run",
@@ -20,6 +20,7 @@
   "devDependencies": {
     "@astrojs/check": "^0.9.12",
     "@cloudflare/workers-types": "^4.20260702.1",
+    "subset-font": "^2.10.0",
     "typescript": "^5.9.3",
     "vitest": "^3.2.7",
     "wrangler": "^4.177.0"

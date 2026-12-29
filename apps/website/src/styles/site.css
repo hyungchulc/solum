@@ -20,8 +20,8 @@
   --bg-elevated: #ffffff;
   --bg-sunken: #f2f1ec;
   --label-primary: #1a1918;
-  --label-secondary: rgba(26, 25, 24, 0.64);
-  --label-tertiary: rgba(26, 25, 24, 0.44);
+  --label-secondary: rgba(26, 25, 24, 0.76);
+  --label-tertiary: rgba(26, 25, 24, 0.62);
   --separator: rgba(26, 25, 24, 0.1);
   --fill-subtle: rgba(26, 25, 24, 0.045);
   --fill-active: rgba(26, 25, 24, 0.075);
@@ -44,8 +44,8 @@
   --bg-elevated: #202023;
   --bg-sunken: #131314;
   --label-primary: #ededef;
-  --label-secondary: rgba(237, 237, 239, 0.62);
-  --label-tertiary: rgba(237, 237, 239, 0.4);
+  --label-secondary: rgba(237, 237, 239, 0.74);
+  --label-tertiary: rgba(237, 237, 239, 0.56);
   --separator: rgba(255, 255, 255, 0.1);
   --fill-subtle: rgba(255, 255, 255, 0.05);
   --fill-active: rgba(255, 255, 255, 0.09);
@@ -63,8 +63,8 @@
     --bg-elevated: #202023;
     --bg-sunken: #131314;
     --label-primary: #ededef;
-    --label-secondary: rgba(237, 237, 239, 0.62);
-    --label-tertiary: rgba(237, 237, 239, 0.4);
+    --label-secondary: rgba(237, 237, 239, 0.74);
+    --label-tertiary: rgba(237, 237, 239, 0.56);
     --separator: rgba(255, 255, 255, 0.1);
     --fill-subtle: rgba(255, 255, 255, 0.05);
     --fill-active: rgba(255, 255, 255, 0.09);
@@ -172,7 +172,7 @@ h2 { margin: 0; font-size: clamp(32px, 4.2vw, 54px); line-height: 1.06; letter-s
 .section-body { grid-column: 2; }
 
 /* Memory */
-.memory-grid { display: grid; grid-template-columns: minmax(0, 7fr) minmax(280px, 4fr); gap: clamp(32px, 6vw, 96px); align-items: start; margin-top: 8px; }
+.memory-grid { display: grid; grid-template-columns: minmax(0, 6fr) minmax(320px, 6fr); gap: clamp(32px, 5vw, 72px); align-items: start; margin-top: 8px; }
 .forest { margin: 0; }
 .forest svg { width: 100%; height: auto; overflow: visible; }
 .forest figcaption { text-align: left; }
@@ -315,3 +315,5 @@ form.stack { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
   :root:not([data-theme="light"]) .shot .only-light, :root:not([data-theme="light"]) .shot picture.only-light { display: none; }
   :root:not([data-theme="light"]) .shot .only-dark, :root:not([data-theme="light"]) .shot picture.only-dark { display: block; }
 }
+
+.nowrap { white-space: nowrap; }
