@@ -137,7 +137,7 @@ Say what was done and what was not, only as it stands here. "failed" means that 
 
   private async plan(options: CallOptions): Promise<{ offered: Offered; input: Record<string, unknown> } | undefined> {
     const { message, history = [], modelId } = this.question;
-    const earlier = history.filter(({ from }) => from === "user").slice(-EARLIER).map(({ text }) => text.slice(0, EARLIER_LENGTH));
+    const earlier = history.filter(({ from, imported }) => from === "user" && !imported).slice(-EARLIER).map(({ text }) => text.slice(0, EARLIER_LENGTH));
     const usable = this.offered.filter((offered) => this.now(offered));
     if (!usable.length) return undefined;
     const prompt = [

@@ -74,6 +74,16 @@ const props = {data,refresh:vi.fn(async()=>{}),visible:true,picked:'',defaultMod
 const click = (name:string) => act(async()=>{ fireEvent.click(screen.getByRole('button',{name})) })
 
 describe('Chats',()=>{
+  it('shows an imported chat as it was, without empty messages, and says what goes along',async()=>{
+    vi.spyOn(api,'conversations').mockResolvedValue({conversations:[chat('a',{importedFrom:'chatgpt'})]})
+    vi.spyOn(api,'conversation').mockResolvedValue({conversation:chat('a',{importedFrom:'chatgpt'}),turns:[
+      turn('',{reply:'Welcome',modelUsed:'ChatGPT (gpt-5)',imported:true}),turn('Look',{reply:'',modelUsed:'ChatGPT',files:[{id:'',name:'heron.png'}],imported:true})]})
+    const {container} = render(<HomeView {...props} selectModel={vi.fn()}/>)
+    await click('Chats'); fireEvent.click(await screen.findByRole('button',{name:/^Chat a/}))
+    expect(await screen.findByText('Welcome')).toBeTruthy(); expect(screen.getByText('ChatGPT (gpt-5)')).toBeTruthy(); expect(screen.getByText('heron.png')).toBeTruthy()
+    expect([container.querySelectorAll('.message-user').length,container.querySelectorAll('.message-assistant').length]).toEqual([1,1])
+    expect(screen.getByText(/^Imported from ChatGPT\./)).toBeTruthy()
+  })
   it('opens an earlier chat with its model and switch, and goes on in it',async()=>{
     const list = vi.spyOn(api,'conversations').mockResolvedValue({conversations:[chat('a',{modelId:'claude',onDevice:true})]})
     vi.spyOn(api,'conversation').mockResolvedValue({conversation:chat('a',{modelId:'claude',onDevice:true}),turns:[turn('Private',{onDevice:true,files:[{id:'f',name:'a.txt'}]})]})

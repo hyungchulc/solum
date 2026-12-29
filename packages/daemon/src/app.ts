@@ -22,7 +22,7 @@ import { handleMcpRequest, mcpParseError } from "./mcp.js";
 import { diagnose } from "./doctor.js";
 import { HttpError, refuse } from "./refuse.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
-import { bringNotes, previewNotes, takeNotes } from "./noteTransfer.js";
+import { bringChats, bringNotes, previewChatImport, previewNotes, takeNotes } from "./noteTransfer.js";
 import { listPages, readPage, requireInstance, savePage } from "./memoryPages.js";
 import { timelineLines, timelineWindow } from "./timeline.js";
 import {
@@ -1357,6 +1357,8 @@ const ROUTES: Route[] = [
   route("POST", "/api/scheduler/:id/schedule", scheduleJob),
   route("POST", "/api/scheduler/:id/run", runJob),
   route("GET", "/api/usage", usage),
+  route("POST", "/api/chats/preview", ({ ctx, body }) => previewChatImport(ctx, body)),
+  route("POST", "/api/chats/import", ({ ctx, body }) => bringChats(ctx, body)),
   route("POST", "/api/notes/preview", ({ ctx, body }) => previewNotes(ctx, body)),
   route("POST", "/api/notes/import", ({ ctx, body }) => bringNotes(ctx, body)),
   route("POST", "/api/notes/export", ({ ctx, body }) => takeNotes(ctx, body)),

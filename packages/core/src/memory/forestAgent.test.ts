@@ -136,6 +136,14 @@ describe("chats", () => {
     expect(words().filter((line) => line.startsWith("owner"))).toEqual(["marked", "old", "during none", "not marked", "later"].map((text) => `owner: ${text}`));
   });
 
+  it("never takes what was said in another app as said to Solum, also not when the chat is marked or goes on here", async () => {
+    chats.bring("old", { from: "chatgpt", id: "x", title: "Old", createdAt: "2024-01-01T00:00:00.000Z", updatedAt: "2024-01-01T00:00:00.000Z", isNew: true, turns: [{ message: "OLD", reply: "OLD", modelUsed: "ChatGPT", context: [], files: [], createdAt: "2024-01-01T00:00:00.000Z" }] });
+    await setUp({ conversations: "asked", earlier: true }); chats.update("old", { forest: true });
+    expect(agent.waiting()).toBe(0);
+    say("here", { chat: "old" }); await agent.bring();
+    expect(words()).toEqual(["owner: here", "agent: re here"]);
+  });
+
   it("goes on from where it was after a change of another answer", async () => {
     await setUp(); say("waits");
     await setUp({ main: true });

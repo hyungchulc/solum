@@ -36,6 +36,9 @@ const LIST_LIMIT = 500;
 /** About 6,000 tokens. Enough for a long talk, and small enough for every model. */
 const HISTORY_CHARS = 24_000;
 
+/** The apps whose exports Solum reads. */
+export type ChatOrigin = "chatgpt" | "claude";
+
 export interface Conversation {
   id: string;
   title: string;
@@ -45,11 +48,13 @@ export interface Conversation {
   onDevice: boolean;
   /** The user wants it in the forest that Solum is an agent of. Only for one that takes the chats that are asked for. */
   forest?: boolean;
+  /** It began in another app. */
+  importedFrom?: ChatOrigin;
   createdAt: string;
   updatedAt: string;
 }
 
-/** A message with its answer. A message that got no answer is not kept. */
+/** A message with its answer. A message that got no answer is not kept, unless it was imported so. */
 export interface ConversationTurn {
   message: string;
   reply: string;
@@ -64,16 +69,21 @@ export interface ConversationTurn {
   /** The tools that were used for it, also when the user declined them. */
   tools?: ToolStep[];
   context: string[];
+  /** Those of an imported message have no `id`, because only their names came along. */
   files: { id: string; name: string }[];
+  /** It was said in another app. */
+  imported?: true;
   createdAt: string;
 }
 
 export interface EarlierMessage {
   from: "user" | "assistant";
   text: string;
+  /** From a chat in another app. Nothing that it says is a wish for now, so it never reaches a request with tools or the web. */
+  imported?: true;
 }
 
-export type NewTurn = Omit<ConversationTurn, "createdAt"> & { modelId?: string };
+export type NewTurn = Omit<ConversationTurn, "createdAt" | "imported"> & { modelId?: string };
 
 export class Conversations {
   constructor(private readonly db: OneDb, private readonly now: () => Date = () => new Date()) {
@@ -84,6 +94,10 @@ export class Conversations {
     addColumn(db, "conversation_turns", "tools", "TEXT");
     // Which forest has it.
     addColumn(db, "conversation_turns", "forest", "TEXT");
+    addColumn(db, "conversation_turns", "imported", "INTEGER NOT NULL DEFAULT 0");
+    addColumn(db, "conversations", "imported_from", "TEXT");
+    addColumn(db, "conversations", "imported_id", "TEXT");
+    db.sqlite.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_conversations_imported ON conversations(imported_from, imported_id) WHERE imported_id IS NOT NULL");
   }
 
   /** Pinned ones first, then the newest. With words, only those that hold all of them in the title or a message. */
@@ -99,6 +113,31 @@ export class Conversations {
   get(id: string): Conversation | null {
     const row = this.db.sqlite.prepare("SELECT * FROM conversations WHERE id = ?").get(id);
     return row ? toConversation(row) : null;
+  }
+
+  /** The chat that was imported with this ID of the other app. */
+  imported(from: ChatOrigin, id: string): Conversation | null {
+    const row = this.db.sqlite.prepare("SELECT * FROM conversations WHERE imported_from = ? AND imported_id = ?").get(from, id);
+    return row ? toConversation(row) : null;
+  }
+
+  /** Writes an imported chat as it is there, with its own times. What was imported of it before is replaced. */
+  bring(id: string, { from, id: theirs, title, createdAt, updatedAt, turns, isNew }: {
+    from: ChatOrigin; id: string; title: string; createdAt: string; updatedAt: string; isNew: boolean;
+    turns: (Pick<ConversationTurn, "message" | "reply" | "modelUsed" | "context" | "createdAt"> & { files: string[] })[];
+  }): void {
+    if (isNew) {
+      this.db.sqlite.prepare("INSERT INTO conversations (id, title, on_device, created_at, updated_at, imported_from, imported_id) VALUES (?, ?, 0, ?, ?, ?, ?)")
+        .run(id, cut(title, TITLE_LENGTH), createdAt, updatedAt, from, theirs);
+    } else {
+      this.db.sqlite.prepare("UPDATE conversations SET updated_at = ? WHERE id = ?").run(updatedAt, id);
+      this.db.sqlite.prepare("DELETE FROM conversation_turns WHERE conversation_id = ? AND imported = 1").run(id);
+    }
+    const add = this.db.sqlite.prepare(`INSERT INTO conversation_turns (conversation_id, message, reply, model_used, on_device, context, files, created_at, imported)
+      VALUES (?, ?, ?, ?, 0, ?, ?, ?, 1)`);
+    for (const { message, reply, modelUsed, context, files, createdAt: at } of turns) {
+      add.run(id, message, reply, modelUsed, JSON.stringify(context), JSON.stringify(files.map((name) => ({ id: "", name }))), at);
+    }
   }
 
   turns(id: string): ConversationTurn[] {
@@ -126,7 +165,8 @@ export class Conversations {
       kept.push(turn);
       left -= size;
     }
-    return kept.reverse().flatMap(({ message, reply }) => [{ from: "user", text: message }, { from: "assistant", text: reply }] as const);
+    return kept.reverse().flatMap(({ message, reply, imported }) => ([{ from: "user", text: message }, { from: "assistant", text: reply }] as const)
+      .flatMap((said): EarlierMessage[] => (imported ? said.text ? [{ ...said, imported }] : [] : [said])));
   }
 
   /** Without an id, this starts a conversation. Null when the user deleted it while the model was answering. */
@@ -183,7 +223,7 @@ type Row = Record<string, unknown>;
 const toConversation = (row: Row): Conversation => ({
   id: row.id as string, title: row.title as string, pinned: row.pinned === 1,
   ...(row.model !== null && { modelId: row.model as string }),
-  onDevice: row.on_device === 1, ...(row.forest === 1 && { forest: true }), createdAt: row.created_at as string, updatedAt: row.updated_at as string,
+  onDevice: row.on_device === 1, ...(row.forest === 1 && { forest: true }), ...(row.imported_from !== null && { importedFrom: row.imported_from as ChatOrigin }), createdAt: row.created_at as string, updatedAt: row.updated_at as string,
 });
 
 const toTurn = (row: Row): ConversationTurn => ({
@@ -193,5 +233,6 @@ const toTurn = (row: Row): ConversationTurn => ({
   ...(row.web !== null && { web: JSON.parse(row.web as string) as ChatWeb }),
   ...(row.tools !== null && { tools: JSON.parse(row.tools as string) as ToolStep[] }),
   context: JSON.parse(row.context as string) as string[], files: JSON.parse(row.files as string) as ConversationTurn["files"],
+  ...(row.imported === 1 && { imported: true }),
   createdAt: row.created_at as string,
 });
