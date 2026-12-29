@@ -657,7 +657,9 @@ describe('desktop workflow preservation', () => {
 
   it('groups connections and keeps MCP configuration collapsed', () => {
     render(h(ConnectionsView, { data: fixture(), refresh }))
-    for (const name of ['Installed Models', 'Messaging Channels', 'Registered memory systems', 'External Agents', 'Reprise Import']) expect(screen.getByRole('heading', { name })).toBeTruthy()
+    for (const name of ['Installed Models', 'Messaging Channels', 'Registered memory systems', 'External Agents']) expect(screen.getByRole('heading', { name })).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'Reprise Import' })).toBeNull()
+    expect(screen.queryByText(/Reprise/)).toBeNull()
     expect(screen.getByText('MCP Connection Config').closest('details')?.open).toBe(false)
     screen.getByText(/Its token gives access only to its own tasks/)
   })

@@ -24,7 +24,7 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 const modal = (openSent = vi.fn()) => {
-  const data = () => ({ settings: stored, models: [], memoryStatuses: [], jobs: [] } as unknown as Bootstrap)
+  const data = () => ({ settings: stored, models: [], memoryStatuses: [], jobs: [], repriseStatus: { enabled: false, capturing: false, stage: 'staged', platform: 'linux', platformSupported: false, nativeBackendAvailable: false, requiredPermissions: [], note: 'Staged', config: { enabled: false, captureScreen: false, captureAudio: false, intervalSeconds: 10 } } } as unknown as Bootstrap)
   const props = { close: vi.fn(), openSent, onSettings: (settings: SolumSettings) => { stored = settings; view.rerender(<SettingsModal data={data()} initialTab="privacy" {...props}/>) } }
   const view = render(<SettingsModal data={data()} initialTab="privacy" {...props}/>)
   return openSent

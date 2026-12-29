@@ -14,7 +14,6 @@ import { AppPluginsSection } from './AppPlugins'
 import { ChannelCard } from './ChannelCard'
 import { ExtensionsSection } from './Extensions'
 import { McpAnswer, McpServersSection } from './McpServers'
-import { RepriseImport } from './RepriseImport'
 import { RegisteredMemoryCatalog } from './RegisteredMemoryCatalog'
 import { CopyText, Disclosure, EmptyState, StatusPill, Toggle, errorMessage, stamp, useAction, type ViewProps } from './ui'
 
@@ -83,7 +82,7 @@ function McpServerCheckCard({defaultUrl}:{defaultUrl:string}) {
 }
 
 export function ConnectionsView({data,refresh}:ViewProps) {
-  const {repriseStatus,agentServices,channels} = data
+  const {agentServices,channels} = data
   const {t,locale} = useI18n()
   // Extensions can add a server to the chat or take one out, and then that list is read again.
   const [chat,setChat] = useState(0)
@@ -130,7 +129,6 @@ export function ConnectionsView({data,refresh}:ViewProps) {
       </section>
       <PairedDevices/>
       <AppPluginsSection refresh={refresh}/>
-      <RepriseImport status={repriseStatus} refresh={refresh}/>
     </div>
   </>
 }
