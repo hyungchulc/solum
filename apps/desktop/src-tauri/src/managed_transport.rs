@@ -41,8 +41,13 @@ pub struct Connection {
 #[derive(Debug, PartialEq, Eq)]
 pub enum TransportError {
     InvalidRequest,
-    Unavailable,
     ConnectTransient,
+    ConnectFailed,
+    HandshakeFailed,
+    ProofSetupFailed,
+    PostProofClosed,
+    PostProofTimedOut,
+    PostProofFailed,
     ProofTimedOut,
     ProofFailed,
     TimedOut,
@@ -53,9 +58,14 @@ impl TransportError {
     pub fn message(&self) -> &'static str {
         match self {
             Self::InvalidRequest => "Invalid native daemon request.",
-            Self::Unavailable | Self::ConnectTransient => {
+            Self::ConnectTransient | Self::ConnectFailed => {
                 "The verified local daemon is unavailable."
             }
+            Self::HandshakeFailed => "The local daemon HTTP connection could not be initialized.",
+            Self::ProofSetupFailed => "The local daemon identity challenge could not be prepared.",
+            Self::PostProofClosed => "The verified local daemon connection closed. Whether the request finished is unknown.",
+            Self::PostProofTimedOut => "The verified local daemon connection did not become ready.",
+            Self::PostProofFailed => "The verified local daemon request could not be completed.",
             Self::ProofTimedOut => "The local daemon identity proof timed out.",
             Self::ProofFailed => "The local daemon could not prove its identity.",
             Self::TimedOut => "The local daemon request timed out. Whether it finished is unknown.",
@@ -140,7 +150,7 @@ impl Drop for Driver {
 
 fn token_header(token: &ManagedHttpToken) -> Result<HeaderValue, TransportError> {
     let mut value =
-        HeaderValue::from_str(token.as_str()).map_err(|_| TransportError::Unavailable)?;
+        HeaderValue::from_str(token.as_str()).map_err(|_| TransportError::ProofSetupFailed)?;
     value.set_sensitive(true);
     Ok(value)
 }
@@ -214,18 +224,23 @@ async fn exchange(
             | std::io::ErrorKind::Interrupted
             | std::io::ErrorKind::TimedOut
             | std::io::ErrorKind::WouldBlock => TransportError::ConnectTransient,
-            _ => TransportError::Unavailable,
+            _ => TransportError::ConnectFailed,
         })?;
     let (mut sender, conn) = timeout(PROOF_TIMEOUT, http1::handshake(TokioIo::new(stream)))
         .await
         .map_err(|_| TransportError::TimedOut)?
-        .map_err(|_| TransportError::Unavailable)?;
+        .map_err(|_| TransportError::HandshakeFailed)?;
     let _driver = Driver(tokio::spawn(async move {
         let _ = conn.await;
     }));
-    let nonce_frame = LaunchChallenge::new().map_err(|_| TransportError::Unavailable)?;
-    let nonce =
-        std::str::from_utf8(&nonce_frame.frame()[..64]).map_err(|_| TransportError::Unavailable)?;
+    // Hyper's dispatch channel is not guaranteed ready as soon as the driver is spawned.
+    timeout(PROOF_TIMEOUT, sender.ready())
+        .await
+        .map_err(|_| TransportError::ProofTimedOut)?
+        .map_err(|_| TransportError::HandshakeFailed)?;
+    let nonce_frame = LaunchChallenge::new().map_err(|_| TransportError::ProofSetupFailed)?;
+    let nonce = std::str::from_utf8(&nonce_frame.frame()[..64])
+        .map_err(|_| TransportError::ProofSetupFailed)?;
     let authority = format!("127.0.0.1:{}", connection.port);
     let challenge = Request::builder()
         .method("GET")
@@ -245,6 +260,13 @@ async fn exchange(
         .await
         .map_err(|_| TransportError::ProofTimedOut)?
         .map_err(|_| TransportError::ProofFailed)?;
+    // Draining a 204 body can finish before Hyper's dispatcher advertises the
+    // next request. Wait on this exact proven stream, not another connection.
+    // No credential is inserted or application request submitted while waiting.
+    timeout(PROOF_TIMEOUT, sender.ready())
+        .await
+        .map_err(|_| TransportError::PostProofTimedOut)?
+        .map_err(|_| TransportError::PostProofClosed)?;
     // The sender belongs to the exact same HTTP1 connection. There is no pool,
     // reconnect, redirect or proxy. Only now insert credential and send data.
     request.headers_mut().insert(
@@ -258,10 +280,15 @@ async fn exchange(
     request
         .headers_mut()
         .insert(CONNECTION, HeaderValue::from_static("close"));
-    let response = sender
-        .send_request(request)
-        .await
-        .map_err(|_| TransportError::Unavailable)?;
+    let response = sender.send_request(request).await.map_err(|error| {
+        if error.is_parse() {
+            TransportError::InvalidResponse
+        } else if error.is_canceled() || error.is_closed() || error.is_incomplete_message() {
+            TransportError::PostProofClosed
+        } else {
+            TransportError::PostProofFailed
+        }
+    })?;
     if response.status().is_redirection() {
         return Err(TransportError::InvalidResponse);
     }
@@ -356,7 +383,11 @@ struct HealthBudget {
 fn health_transient(error: &TransportError) -> bool {
     matches!(
         error,
-        TransportError::ConnectTransient | TransportError::TimedOut | TransportError::ProofTimedOut
+        TransportError::ConnectTransient
+            | TransportError::TimedOut
+            | TransportError::ProofTimedOut
+            | TransportError::PostProofClosed
+            | TransportError::PostProofTimedOut
     )
 }
 /// This is the only retrying native exchange. GET /health is read-only,
@@ -806,6 +837,75 @@ mod tests {
         assert_eq!(
             tauri::async_runtime::block_on(health_retry(connection, || Ok(()), fixture_budget())),
             Ok(())
+        );
+        worker.join().unwrap();
+    }
+    #[test]
+    fn startup_health_retry_reproves_after_valid_proof_stream_closes() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let connection = mock_connection(&listener);
+        let token = connection.token.clone();
+        let worker = thread::spawn(move || {
+            let mut first = fixture_accept(&listener);
+            let mut reader = BufReader::new(first.try_clone().unwrap());
+            let (challenge, empty) = read_message(&mut reader);
+            assert!(header(&challenge, TOKEN).is_none() && empty.is_empty());
+            let nonce = header(&challenge, NONCE).unwrap().to_owned();
+            let mut mac = Hmac::<Sha256>::new_from_slice(token.as_str().as_bytes()).unwrap();
+            mac.update(PROOF_DOMAIN);
+            mac.update(nonce.as_bytes());
+            let proof = mac
+                .finalize()
+                .into_bytes()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>();
+            write!(first, "HTTP/1.1 204 No Content\r\nConnection: close\r\nX-Solum-Managed-Proof: {proof}\r\n\r\n").unwrap();
+            drop(reader);
+            drop(first);
+            let mut second = fixture_accept(&listener);
+            let mut reader = BufReader::new(second.try_clone().unwrap());
+            let (fresh, empty) = read_message(&mut reader);
+            assert!(header(&fresh, TOKEN).is_none() && empty.is_empty());
+            assert_ne!(header(&fresh, NONCE), Some(nonce.as_str()));
+            fixture_proof(&mut second, &fresh, &token);
+            let (request, empty) = read_message(&mut reader);
+            assert!(request.starts_with("GET /health HTTP/1.1") && empty.is_empty());
+            assert_eq!(header(&request, TOKEN), Some(token.as_str()));
+            assert!(header(&request, "x-solum-workspace").is_none());
+            second.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}").unwrap();
+        });
+        assert_eq!(
+            tauri::async_runtime::block_on(health_retry(connection, || Ok(()), fixture_budget())),
+            Ok(())
+        );
+        worker.join().unwrap();
+    }
+    #[test]
+    fn startup_health_retry_does_not_reopen_a_proved_stream_with_invalid_http() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let connection = mock_connection(&listener);
+        let token = connection.token.clone();
+        let worker = thread::spawn(move || {
+            let mut stream = fixture_accept(&listener);
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let (challenge, empty) = read_message(&mut reader);
+            assert!(header(&challenge, TOKEN).is_none() && empty.is_empty());
+            fixture_proof(&mut stream, &challenge, &token);
+            let (request, empty) = read_message(&mut reader);
+            assert!(request.starts_with("GET /health HTTP/1.1") && empty.is_empty());
+            stream.write_all(b"INVALID HTTP STATUS\r\n\r\n").unwrap();
+            drop(reader);
+            drop(stream);
+            listener.set_nonblocking(true).unwrap();
+            thread::sleep(Duration::from_millis(100));
+            assert!(listener.accept().is_err(), "invalid HTTP is terminal");
+        });
+        assert_eq!(
+            tauri::async_runtime::block_on(health_retry(connection, || Ok(()), fixture_budget())),
+            Err(StartupHealthError::Transport(
+                TransportError::InvalidResponse
+            ))
         );
         worker.join().unwrap();
     }

@@ -34,6 +34,20 @@ describe('packaged native connection',()=>{
     await waitFor(()=>expect(invoke).toHaveBeenCalledWith('managed_daemon_status'))
     expect(fetch).not.toHaveBeenCalled()
   })
+  it.each([
+    ['health-handshake-unavailable','The local service HTTP connection could not be initialized.'],
+    ['health-proof-setup-unavailable','The local service identity challenge could not be prepared.'],
+    ['health-proven-stream-unavailable','The verified local service closed its connection before readiness was confirmed.'],
+    ['health-proven-request-failed','The verified local service could not complete the readiness request.'],
+    ['health-proven-stream-timeout','The verified local service connection did not become ready in time.'],
+    ['health-admission-rejected','The local service passed readiness but the app could not take ownership of it.']
+  ])('shows only the coarse readiness stage (%s) without mounting a workspace',async(reason,message)=>{
+    const fetch=packaged();invoke.mockResolvedValue({state:'unavailable',reason})
+    render(<DesktopRoot/>)
+    await screen.findByText(message)
+    expect(screen.queryByText('Development workspace')).toBeNull()
+    expect(fetch).not.toHaveBeenCalled()
+  })
   it('waits for ready and closes again when the native child exits',async()=>{
     const fetch=packaged();let next:unknown={state:'starting'};invoke.mockImplementation(async()=>next)
     render(<DesktopRoot/>);expect(await screen.findByRole('heading',{name:'Connecting to the packaged daemon…'})).toBeTruthy()

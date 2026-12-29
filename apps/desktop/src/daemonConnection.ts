@@ -4,7 +4,7 @@ import { initializeI18n, translate } from './i18n'
 export const usesManagedDaemon = () =>
   typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window && !import.meta.env.DEV
 
-const reasons=['not-bundled','startup-failed','workspace-unavailable','port-unavailable','launch-timeout','launch-rejected','child-exited','child-state-unknown','health-unavailable','health-proof-rejected','health-response-invalid','health-proof-timeout','health-connect-unavailable','health-timed-out','exited','unsupported'] as const
+const reasons=['not-bundled','startup-failed','workspace-unavailable','port-unavailable','launch-timeout','launch-rejected','child-exited','child-state-unknown','health-unavailable','health-proof-rejected','health-response-invalid','health-proof-timeout','health-connect-unavailable','health-handshake-unavailable','health-proof-setup-unavailable','health-proven-stream-unavailable','health-proven-request-failed','health-proven-stream-timeout','health-admission-rejected','health-timed-out','exited','unsupported'] as const
 export type ManagedReason=(typeof reasons)[number]
 export type ManagedStatus = { state:'starting'|'ready'|'unavailable'; reason?:ManagedReason }
 const unavailable:ManagedStatus={state:'unavailable'}

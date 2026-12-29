@@ -44,6 +44,12 @@ enum Reason {
     HealthResponseInvalid,
     HealthProofTimeout,
     HealthConnectUnavailable,
+    HealthHandshakeUnavailable,
+    HealthProofSetupUnavailable,
+    HealthProvenStreamUnavailable,
+    HealthProvenRequestFailed,
+    HealthProvenStreamTimeout,
+    HealthAdmissionRejected,
     HealthTimedOut,
     Exited,
     Unsupported,
@@ -465,9 +471,14 @@ fn health_reason(error: transport::StartupHealthError) -> Reason {
         E::Transport(T::ProofFailed) => Reason::HealthProofRejected,
         E::Transport(T::InvalidResponse | T::TooLarge) => Reason::HealthResponseInvalid,
         E::Transport(T::ProofTimedOut) => Reason::HealthProofTimeout,
-        E::Transport(T::ConnectTransient) => Reason::HealthConnectUnavailable,
+        E::Transport(T::ConnectTransient | T::ConnectFailed) => Reason::HealthConnectUnavailable,
+        E::Transport(T::HandshakeFailed) => Reason::HealthHandshakeUnavailable,
+        E::Transport(T::ProofSetupFailed) => Reason::HealthProofSetupUnavailable,
+        E::Transport(T::PostProofClosed) => Reason::HealthProvenStreamUnavailable,
+        E::Transport(T::PostProofFailed) => Reason::HealthProvenRequestFailed,
+        E::Transport(T::PostProofTimedOut) => Reason::HealthProvenStreamTimeout,
         E::Transport(T::TimedOut) => Reason::HealthTimedOut,
-        _ => Reason::HealthUnavailable,
+        E::Transport(T::InvalidRequest) => Reason::HealthUnavailable,
     }
 }
 
@@ -515,11 +526,12 @@ fn start_for_handle(app: &tauri::AppHandle) {
                 ));
                 match health {
                     Ok(()) => {
-                        if !host.cancelled.load(Ordering::Acquire) && host.admit(child, connection)
-                        {
+                        if host.cancelled.load(Ordering::Acquire) {
+                            Some(Reason::Exited)
+                        } else if host.admit(child, connection) {
                             None
                         } else {
-                            Some(Reason::HealthUnavailable)
+                            Some(Reason::HealthAdmissionRejected)
                         }
                     }
                     Err(error) => Some(health_reason(error)),
@@ -1261,6 +1273,23 @@ mod tests {
         host.finished(Some(Reason::HealthUnavailable));
         assert!(host.close().is_none());
         assert!(!host.beginning());
+    }
+
+    #[test]
+    fn readiness_reason_distinguishes_coarse_stages() {
+        use transport::{StartupHealthError as E, TransportError as T};
+        for (error, reason) in [
+            (T::ConnectFailed, Reason::HealthConnectUnavailable),
+            (T::HandshakeFailed, Reason::HealthHandshakeUnavailable),
+            (T::ProofSetupFailed, Reason::HealthProofSetupUnavailable),
+            (T::PostProofClosed, Reason::HealthProvenStreamUnavailable),
+            (T::PostProofTimedOut, Reason::HealthProvenStreamTimeout),
+            (T::PostProofFailed, Reason::HealthProvenRequestFailed),
+            (T::ProofFailed, Reason::HealthProofRejected),
+            (T::InvalidResponse, Reason::HealthResponseInvalid),
+        ] {
+            assert_eq!(health_reason(E::Transport(error)), reason);
+        }
     }
 
     #[test]
