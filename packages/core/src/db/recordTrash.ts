@@ -137,9 +137,10 @@ export class RecordTrash {
       const attachments = sqlite.prepare("SELECT * FROM attachments WHERE record_id = ? ORDER BY rowid").all(recordId);
       const changes = sqlite.prepare("SELECT * FROM record_changes WHERE record_id = ? ORDER BY id").all(recordId);
       const bookmark = sqlite.prepare("SELECT created_at FROM bookmarks WHERE record_id = ?").get(recordId);
-      const { lastInsertRowid } = sqlite.prepare("INSERT INTO trash (record, attachments, changes, bookmarked_at, deleted_at, deleted_by) VALUES (?, ?, ?, ?, ?, ?)").run(
+      const imported = sqlite.prepare("SELECT * FROM imported_notes WHERE record_id = ?").get(recordId);
+      const { lastInsertRowid } = sqlite.prepare("INSERT INTO trash (record, attachments, changes, bookmarked_at, deleted_at, deleted_by, imported) VALUES (?, ?, ?, ?, ?, ?, ?)").run(
         JSON.stringify(record), JSON.stringify(attachments), JSON.stringify(changes),
-        (bookmark?.created_at as string | undefined) ?? null, new Date().toISOString(), actor,
+        (bookmark?.created_at as string | undefined) ?? null, new Date().toISOString(), actor, imported ? JSON.stringify(imported) : null,
       );
       keepLinks(sqlite, lastInsertRowid, recordId);
       sqlite.prepare("DELETE FROM records WHERE id = ?").run(recordId);
@@ -191,6 +192,7 @@ export class RecordTrash {
         for (const item of JSON.parse(row[table] as string) as Row[]) insert(sqlite, table === "changes" ? "record_changes" : table, item);
       }
       if (row.bookmarked_at !== null) insert(sqlite, "bookmarks", { record_id: recordId, created_at: row.bookmarked_at! });
+      if (row.imported !== null) insert(sqlite, "imported_notes", JSON.parse(row.imported as string) as Row);
       bringLinksBack(sqlite, id, recordId);
       note(sqlite, recordId, actor, "restore");
       sqlite.prepare("DELETE FROM trash WHERE id = ?").run(id);

@@ -78,9 +78,12 @@ export const EXPORTED: Record<string, Kept> = {
       attachments: ["attachments", (value, file) => (parsed(value) as Row[]).map((row) => exported("attachments", row, file))],
       changes: ["changes", (value, file) => (parsed(value) as Row[]).map((row) => exported("record_changes", row, file))],
     },
+    // The row of imported_notes, which comes back when the note does.
+    not: "imported",
   },
   trash_links: { file: "trash-links", plain: "trash_id part_id whole_id created_at" },
-  imported_notes: { file: "imported-notes", plain: "record_id identity source", not: "hash" },
+  // `written` is what the last import wrote, to tell an edit of the user from it. The note itself is in the records.
+  imported_notes: { file: "imported-notes", plain: "record_id identity source", not: "hash written" },
   dashboards: { file: "dashboards", plain: "id title description prompt created_at updated_at", json: "widgets", flags: "drawn_by_solum" },
   saved_views: { file: "saved-views", plain: "id name created_at", json: "view", flags: "pinned" },
   saved_searches: { file: "searches", plain: "id query searched_at", json: "filters" },
