@@ -144,8 +144,12 @@ describe('Usage dashboard',()=>{
     for(const summary of summaries){
       const group=summary.closest('.evil-chart')!
       expect(group.getAttribute('role')).toBe('group')
-      expect(group.querySelector('[aria-hidden="true"]')).toBeTruthy()
-      expect(group.querySelector('[aria-hidden="true"]')!.contains(group.querySelector('table')!)).toBe(false)
+      const drawing=group.querySelector('[aria-hidden="true"]')!
+      expect(drawing).toBeTruthy()
+      expect(drawing.contains(group.querySelector('table')!)).toBe(false)
+      // The Recharts accessibility layer is off for these charts: nothing focusable or application-like stays in the hidden drawing.
+      expect(drawing.querySelector('[tabindex]:not([tabindex="-1"])')).toBeNull()
+      expect(drawing.querySelector('[role="application"]')).toBeNull()
     }
   })
 })

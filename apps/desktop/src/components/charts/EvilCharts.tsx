@@ -23,7 +23,7 @@ function ChartFrame({ label, table, children }: { label: string; table?: ReactNo
     return () => observer.disconnect()
   }, [])
   return <div className="evil-chart" ref={ref} role="group" aria-label={label}>
-    <div aria-hidden="true">{children(width)}</div>
+    {table ? <div aria-hidden="true">{children(width)}</div> : children(width)}
     {table && <details className="chart-table"><summary>{t('View as table')}</summary>{table}</details>}
   </div>
 }
@@ -47,7 +47,7 @@ export function UsageTrendAreaChart({ data, metric = 'tokens' }: { data: { date:
   const { t, locale } = useI18n()
   const label = t(metric === 'tokens' ? 'Tokens' : 'Requests')
   const table = <ChartTable columns={[t('Date'), label]} rows={data.map(point => [formatDate(locale, point.date + 'T00:00:00'), point[metric]])}/>
-  return <ChartFrame label={t('Daily usage over time')} table={table}>{width => <AreaChart width={width} height={240} data={data} margin={{ top: 16, right: 12, bottom: 0, left: 0 }}>
+  return <ChartFrame label={t('Daily usage over time')} table={table}>{width => <AreaChart width={width} height={240} data={data} margin={{ top: 16, right: 12, bottom: 0, left: 0 }} accessibilityLayer={false}>
     <defs>
       <linearGradient id={`${id}-fade`} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="var(--accent)" stopOpacity={0.28}/><stop offset="100%" stopColor="var(--accent)" stopOpacity={0.02}/></linearGradient>
       <pattern id={`${id}-dots`} width="6" height="6" patternUnits="userSpaceOnUse"><circle cx="4" cy="4" r="0.6" fill="var(--accent)" fillOpacity={0.5}/></pattern>
@@ -77,7 +77,7 @@ export function ModelBreakdownBarChart({ totals }: { totals: (ModelUsageTotal & 
   const id = useId().replace(/:/g, '')
   const { t } = useI18n()
   const table = <ChartTable columns={[t('Model'), t('Input tokens'), t('Output tokens')]} rows={totals.map(total => [total.name, total.inputTokens, total.outputTokens])}/>
-  return <ChartFrame label={t('Usage by model')} table={table}>{width => <BarChart width={width} height={248} data={totals} margin={{ top: 16, right: 12, bottom: 8, left: 0 }}>
+  return <ChartFrame label={t('Usage by model')} table={table}>{width => <BarChart width={width} height={248} data={totals} margin={{ top: 16, right: 12, bottom: 8, left: 0 }} accessibilityLayer={false}>
     <defs><linearGradient id={`${id}-duotone`} x1="0" y1="0" x2="1" y2="0"><stop offset="50%" stopColor="var(--accent)" stopOpacity={0.45}/><stop offset="50%" stopColor="var(--accent)"/></linearGradient></defs>
     <CartesianGrid vertical={false} stroke="var(--border-subtle)" strokeDasharray="3 5"/>
     <XAxis dataKey="name" interval={0} height={36} tickLine={false} axisLine={false} padding={{ left: 6, right: 6 }} tick={(props: { x?: string | number; y?: string | number; payload?: { value?: string | number } }) => {
