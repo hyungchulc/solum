@@ -111,7 +111,7 @@ export function AppleConnections({client=appleConnectionClient}:{client?:AppleCo
         <p>{t(item.note)}</p>
       </article>)}
     </div>
-    {available&&<button className="btn" disabled={!!busy} onClick={()=>{void load(++generation.current)}}>{t('Check permissions again')}</button>}
+    {client.here()&&<button className="btn" disabled={!!busy} onClick={()=>{void load(++generation.current)}}>{t('Check permissions again')}</button>}
     <p className="muted">{t('For custom services, configure an MCP server below. That connection has its own permissions.')}</p>
   </section>
 }
