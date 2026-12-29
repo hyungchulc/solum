@@ -2,28 +2,23 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { Conversations } from "../db/conversations.js";
+import { Conversations, type NewTurn } from "../db/conversations.js";
 import { OneDb } from "../db/oneDb.js";
 import { updateSettings } from "../settings/settings.js";
-import { AnswerFeedbackStore, buildAnswerEvalCase, FEEDBACK_REASONS } from "./answerFeedback.js";
-import { UsageLog } from "./usage.js";
+import { AnswerFeedbackStore, buildAnswerEvalCase, FEEDBACK_REASONS, type NewFeedback } from "./answerFeedback.js";
+import type { Routing } from "./routing.js";
 
 let dir: string, db: OneDb, conversations: Conversations, store: AnswerFeedbackStore, workspace: string;
 const now = { at: new Date("2026-12-29T05:00:00.000Z") };
 const clock = () => now.at;
 
-function chat(question = "When does the heron fly?", answer = "The heron flies on Friday.", model = "claude") {
-  conversations.add(undefined, { message: question, reply: answer, modelUsed: model, onDevice: false, context: [], files: [] });
+const routing = (task: Routing["task"] = "chat"): Routing => ({ task, reason: "Chosen by you.", skipped: [] });
+
+function chat(question = "When does the heron fly?", answer = "The heron flies on Friday.", model = "claude", extra: Partial<Pick<NewTurn, "routing" | "rules">> = {}) {
+  conversations.add(undefined, { message: question, reply: answer, modelUsed: model, onDevice: false, context: [], files: [], ...extra });
   const conversation = conversations.list()[0]!;
   const turnId = (db.sqlite.prepare("SELECT max(id) AS id FROM conversation_turns WHERE conversation_id = ?").get(conversation.id) as { id: number }).id;
   return { conversationId: conversation.id, turnId };
-}
-
-function modelUsage(model = "claude") {
-  return new UsageLog(db).record({
-    at: now.at.toISOString(), model, task: "chat", reason: "Chosen by you.", status: "ok", inputTokens: 111, cachedInputTokens: 0,
-    outputTokens: 22, usageSource: "measured", durationMs: 5,
-  });
 }
 
 beforeEach(() => {
@@ -38,23 +33,27 @@ afterEach(() => { db.close(); rmSync(dir, { recursive: true, force: true }); });
 describe("answer feedback", () => {
   it("keeps a thumbs up or down on an answer and survives a restart", () => {
     const { conversationId, turnId } = chat();
-    const up = store.rate({ conversationId, turnId, rating: "up", model: "claude", task: "chat", rules: [2] });
-    expect(up).toMatchObject({ conversationId, turnId, rating: "up", model: "claude", task: "chat", rules: [2], createdAt: now.at.toISOString(), updatedAt: now.at.toISOString() });
+    const up = store.rate({ conversationId, turnId, rating: "up" });
+    expect(up).toMatchObject({ conversationId, turnId, rating: "up", model: "claude", createdAt: now.at.toISOString(), updatedAt: now.at.toISOString() });
     expect(up.reason).toBeUndefined();
+    expect(up.task).toBeUndefined();
+    expect(up.rules).toBeUndefined();
+    expect(up).not.toHaveProperty("usageId");
+    expect(up).not.toHaveProperty("sentId");
     expect(store.get(conversationId, turnId)).toEqual(up);
 
     // Rating the same answer again replaces it; a reason belongs to a down rating only.
     now.at = new Date("2026-12-29T05:01:00.000Z");
-    const down = store.rate({ conversationId, turnId, rating: "down", reason: "not-from-my-notes", model: "claude", task: "chat", rules: [2] });
+    const down = store.rate({ conversationId, turnId, rating: "down", reason: "not-from-my-notes" });
     expect(down.id).toBe(up.id);
     expect(down).toMatchObject({ rating: "down", reason: "not-from-my-notes", createdAt: up.createdAt, updatedAt: now.at.toISOString() });
     expect(store.list()).toHaveLength(1);
-    const again = store.rate({ conversationId, turnId, rating: "up", reason: "wrong", model: "claude" });
+    const again = store.rate({ conversationId, turnId, rating: "up", reason: "wrong" });
     expect(again.rating).toBe("up");
     expect(again.reason).toBeUndefined();
 
     // Close and open the workspace again: the rating is still there.
-    store.rate({ conversationId, turnId, rating: "down", reason: "wrong", model: "claude", task: "chat", rules: [2] });
+    store.rate({ conversationId, turnId, rating: "down", reason: "wrong" });
     const saved = store.get(conversationId, turnId)!;
     db.close();
     db = new OneDb({ workspaceDir: workspace });
@@ -62,27 +61,70 @@ describe("answer feedback", () => {
     expect(reopened.get(conversationId, turnId)).toEqual(saved);
   });
 
-  it("refuses a rating that is not a fixed choice or not a real answer", () => {
-    const { conversationId, turnId } = chat();
-    expect(() => store.rate({ conversationId, turnId, rating: "meh" as never, model: "claude" })).toThrow("up or down");
-    expect(() => store.rate({ conversationId, turnId, rating: "down", reason: "too vague" as never, model: "claude" })).toThrow(FEEDBACK_REASONS.join(", "));
-    expect(() => store.rate({ conversationId, turnId: 0, rating: "up", model: "claude" })).toThrow("turn");
-    expect(() => store.rate({ conversationId: "", turnId, rating: "up", model: "claude" })).toThrow("chat id");
-    expect(() => store.rate({ conversationId, turnId, rating: "up", model: "  " })).toThrow("model");
-    expect(() => store.rate({ conversationId, turnId: 9999, rating: "up", model: "claude" })).toThrow();
+  it("derives model, task and rules from the rated turn and never from the caller", () => {
+    const { conversationId, turnId } = chat("Write a sort", "Here is a sort.", "codex", { routing: routing("coding"), rules: [2] });
+    const forged = store.rate({
+      conversationId, turnId, rating: "up",
+      model: "forged-model", task: "forged-task", rules: [999], usageId: "forged-usage", sentId: "forged-sent",
+    } as unknown as NewFeedback);
+    expect(forged).toMatchObject({ conversationId, turnId, model: "codex", task: "coding", rules: [2] });
+    expect(forged).not.toHaveProperty("usageId");
+    expect(forged).not.toHaveProperty("sentId");
+    expect(store.getById(forged.id)).toEqual(forged);
+
+    // A turn without routing or rules keeps the rating without them; unknown task names and bad rule entries are dropped.
+    const plain = chat("A plain question", "A plain answer", "claude");
+    expect(store.rate({ ...plain, rating: "up" })).toMatchObject({ model: "claude" });
+    expect(store.get(plain.conversationId, plain.turnId)!.task).toBeUndefined();
+    expect(store.get(plain.conversationId, plain.turnId)!.rules).toBeUndefined();
+    const odd = chat("Odd routing", "Odd answer", "claude", { routing: { task: "nonsense", reason: "x", skipped: [] } as unknown as Routing, rules: [3, -1, 1.5, 2.5] as unknown as number[] });
+    const oddRating = store.rate({ ...odd, rating: "down", reason: "wrong" });
+    expect(oddRating.task).toBeUndefined();
+    expect(oddRating.rules).toEqual([3]);
+  });
+
+  it("refuses a rating that is not a fixed choice, not a real answer, or not of that chat", () => {
+    const one = chat("Chat one", "Answer one");
+    const two = chat("Chat two", "Answer two");
+    expect(() => store.rate({ conversationId: one.conversationId, turnId: one.turnId, rating: "meh" as never })).toThrow("up or down");
+    expect(() => store.rate({ conversationId: one.conversationId, turnId: one.turnId, rating: "down", reason: "too vague" as never })).toThrow(FEEDBACK_REASONS.join(", "));
+    expect(() => store.rate({ conversationId: one.conversationId, turnId: 0, rating: "up" })).toThrow("turn");
+    expect(() => store.rate({ conversationId: "", turnId: one.turnId, rating: "up" })).toThrow("chat id");
+    expect(() => store.rate({ conversationId: one.conversationId, turnId: 9999, rating: "up" })).toThrow("not an answer");
+    // The turn exists, but in the other chat: refused, and nothing is kept under either chat.
+    expect(() => store.rate({ conversationId: two.conversationId, turnId: one.turnId, rating: "up" })).toThrow("not an answer");
+    // A turn with no written answer cannot be rated.
+    const blank = chat("No answer yet", "");
+    expect(() => store.rate({ ...blank, rating: "down", reason: "wrong" })).toThrow("no answer");
     expect(store.list()).toHaveLength(0);
     for (const reason of FEEDBACK_REASONS) {
-      expect(store.rate({ conversationId, turnId, rating: "down", reason, model: "claude" }).reason).toBe(reason);
+      expect(store.rate({ conversationId: one.conversationId, turnId: one.turnId, rating: "down", reason }).reason).toBe(reason);
     }
+  });
+
+  it("keeps one rating per turn, bound to its own chat, and follows the chat when it is deleted", () => {
+    const one = chat("Chat one", "Answer one");
+    const two = chat("Chat two", "Answer two");
+    const rating = store.rate({ conversationId: one.conversationId, turnId: one.turnId, rating: "down", reason: "wrong" });
+    expect(() => store.rate({ conversationId: two.conversationId, turnId: one.turnId, rating: "up" })).toThrow("not an answer");
+    expect(db.sqlite.prepare("SELECT COUNT(*) AS n FROM answer_feedback WHERE turn_id = ?").get(one.turnId)).toEqual({ n: 1 });
+    // Deleting the other chat leaves this rating and its turn alone; no orphan appears for the other chat.
+    expect(conversations.delete(two.conversationId)).toBe(true);
+    expect(store.get(one.conversationId, one.turnId)).toEqual(rating);
+    expect(store.list().map(({ id }) => id)).toEqual([rating.id]);
+    // Deleting the owning chat deletes the turn and, with it, the rating.
+    expect(conversations.delete(one.conversationId)).toBe(true);
+    expect(store.list()).toHaveLength(0);
+    expect(db.sqlite.prepare("SELECT COUNT(*) AS n FROM answer_feedback").get()).toEqual({ n: 0 });
   });
 
   it("lists, filters and removes ratings, newest first", () => {
     const first = chat("First question");
     const second = chat("Second question");
     const third = chat("Third question");
-    now.at = new Date("2026-12-29T05:00:00.000Z"); const a = store.rate({ ...first, rating: "up", model: "claude" });
-    now.at = new Date("2026-12-29T05:02:00.000Z"); const b = store.rate({ ...second, rating: "down", reason: "too-long", model: "codex" });
-    now.at = new Date("2026-12-29T05:03:00.000Z"); const c = store.rate({ ...third, rating: "down", reason: "wrong", model: "claude" });
+    now.at = new Date("2026-12-29T05:00:00.000Z"); const a = store.rate({ ...first, rating: "up" });
+    now.at = new Date("2026-12-29T05:02:00.000Z"); const b = store.rate({ ...second, rating: "down", reason: "too-long" });
+    now.at = new Date("2026-12-29T05:03:00.000Z"); const c = store.rate({ ...third, rating: "down", reason: "wrong" });
     expect(store.list().map(({ id }) => id)).toEqual([c.id, b.id, a.id]);
     expect(store.list({ rating: "down" }).map(({ id }) => id)).toEqual([c.id, b.id]);
     expect(store.list({ reason: "wrong" }).map(({ id }) => id)).toEqual([c.id]);
@@ -91,13 +133,15 @@ describe("answer feedback", () => {
     expect(store.remove(first.conversationId, first.turnId)).toBe(false);
     expect(store.getById(a.id)).toBeUndefined();
     expect(store.list()).toHaveLength(2);
+    expect(store.deleteForConversation(second.conversationId)).toBe(1);
+    expect(store.list().map(({ id }) => id)).toEqual([c.id]);
   });
 
   it("deletes the ratings of a chat when the chat is deleted, and only those", () => {
     const one = chat("Chat one");
     const two = chat("Chat two");
-    store.rate({ ...one, rating: "down", reason: "wrong", model: "claude" });
-    store.rate({ ...two, rating: "up", model: "claude" });
+    store.rate({ ...one, rating: "down", reason: "wrong" });
+    store.rate({ ...two, rating: "up" });
     expect(store.list()).toHaveLength(2);
     expect(conversations.delete(one.conversationId)).toBe(true);
     expect(store.get(one.conversationId, one.turnId)).toBeUndefined();
@@ -106,41 +150,41 @@ describe("answer feedback", () => {
     expect(store.list()).toHaveLength(0);
   });
 
-  it("exports chosen ratings as JSONL with OpenTelemetry GenAI attribute names and keeps words only with keepSentText", () => {
-    const { conversationId, turnId } = chat("SECRET QUESTION about the blue heron", "SECRET ANSWER on Friday");
-    const usage = modelUsage();
-    const rating = store.rate({ conversationId, turnId, rating: "down", reason: "wrong", model: "claude", task: "chat", rules: [3, 4], usageId: usage.id, sentId: "sent-1" });
+  it("exports chosen ratings as JSONL with OpenTelemetry GenAI names, no unverified ids, and words only while the setting is on", () => {
+    const { conversationId, turnId } = chat("SECRET QUESTION about the blue heron", "SECRET ANSWER on Friday", "claude", { routing: routing("chat"), rules: [3, 4] });
+    const rating = store.rate({ conversationId, turnId, rating: "down", reason: "wrong" });
     const other = chat("Another question", "Another answer", "codex");
-    const otherRating = store.rate({ ...other, rating: "up", model: "codex" });
+    const otherRating = store.rate({ ...other, rating: "up" });
 
-    const hidden = store.exportJsonl([rating.id, otherRating.id], { keepSentText: false });
+    const hidden = store.exportJsonl([rating.id, otherRating.id]);
     expect(hidden.trim().split("\n")).toHaveLength(2);
     expect(hidden).not.toContain("SECRET");
     expect(hidden).not.toContain("gen_ai.input.messages");
     expect(hidden).not.toContain("gen_ai.output.messages");
     const trace = JSON.parse(hidden.split("\n")[0]!) as { timestamp: string; attributes: Record<string, unknown> };
     expect(trace.timestamp).toBe(rating.updatedAt);
-    expect(trace.attributes).toMatchObject({
+    expect(trace.attributes).toEqual({
       "gen_ai.operation.name": "chat",
       "gen_ai.request.model": "claude",
-      "gen_ai.usage.input_tokens": 111,
-      "gen_ai.usage.output_tokens": 22,
-      "solum.usage.source": "measured",
       "solum.feedback.rating": "down",
       "solum.feedback.reason": "wrong",
-      "solum.rules.versions": [3, 4],
       "solum.task": "chat",
-      "solum.model_usage.id": usage.id,
-      "solum.sent_request.id": "sent-1",
+      "solum.rules.versions": [3, 4],
     });
-    expect(JSON.parse(hidden.split("\n")[1]!).attributes).not.toHaveProperty("gen_ai.usage.input_tokens");
+    // No token counts or trace ids: a rating has no durable link to a model_usage or sent_requests row.
+    expect(hidden).not.toContain("gen_ai.usage");
+    expect(hidden).not.toContain("solum.model_usage");
+    expect(hidden).not.toContain("solum.sent_request");
+    expect(JSON.parse(hidden.split("\n")[1]!).attributes).not.toHaveProperty("solum.task");
 
-    // Only the chosen ones, and without words by default while privacy.keepSentText is off.
+    // Only the chosen ones, and without words while privacy.keepSentText is off.
     expect(store.exportJsonl([rating.id]).trim().split("\n")).toHaveLength(1);
     expect(store.exportJsonl([rating.id])).not.toContain("SECRET");
+    // The option can narrow, never widen: an explicit true does not add words while the setting is off.
+    expect(store.exportJsonl([rating.id], { keepSentText: true })).not.toContain("SECRET");
     expect(store.exportJsonl(["missing-id"])).toBe("");
 
-    // Turning the setting on adds the words; turning it off takes them away again. It writes no file itself.
+    // Turning the setting on adds the words; an explicit false still leaves them out. It writes no file itself.
     updateSettings(db, { privacy: { keepSentText: true } });
     const shown = store.exportJsonl([rating.id, otherRating.id]);
     expect(shown).toContain("SECRET QUESTION about the blue heron");
@@ -148,15 +192,35 @@ describe("answer feedback", () => {
     const withWords = JSON.parse(shown.split("\n")[0]!) as { attributes: Record<string, unknown> };
     expect(withWords.attributes["gen_ai.input.messages"]).toEqual([{ role: "user", content: "SECRET QUESTION about the blue heron" }]);
     expect(withWords.attributes["gen_ai.output.messages"]).toEqual([{ role: "assistant", content: "SECRET ANSWER on Friday" }]);
-    // An explicit false wins over the setting.
     expect(store.exportJsonl([rating.id], { keepSentText: false })).not.toContain("SECRET");
     updateSettings(db, { privacy: { keepSentText: false } });
     expect(store.exportJsonl([rating.id])).not.toContain("SECRET");
+    expect(store.exportJsonl([rating.id], { keepSentText: true })).not.toContain("SECRET");
   });
 
-  it("makes an answer_eval case from a rated answer that keeps its own copy", () => {
-    const { conversationId, turnId } = chat("SECRET QUESTION about the blue heron", "Wrong answer");
-    const rating = store.rate({ conversationId, turnId, rating: "down", reason: "wrong", model: "claude", task: "chat", rules: [5] });
+  it("exports from a fresh workspace that has no model_usage table yet", () => {
+    const fresh = mkdtempSync(join(tmpdir(), "solum-feedback-fresh-"));
+    const freshDb = new OneDb({ workspaceDir: join(fresh, "workspace") });
+    try {
+      const conv = new Conversations(freshDb, clock);
+      const s = new AnswerFeedbackStore(freshDb, clock);
+      expect(freshDb.sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'model_usage'").get()).toBeUndefined();
+      conv.add(undefined, { message: "Fresh question", reply: "Fresh answer", modelUsed: "claude", onDevice: false, context: [], files: [] });
+      const conversation = conv.list()[0]!;
+      const turnId = (freshDb.sqlite.prepare("SELECT max(id) AS id FROM conversation_turns WHERE conversation_id = ?").get(conversation.id) as { id: number }).id;
+      const rating = s.rate({ conversationId: conversation.id, turnId, rating: "up" });
+      const out = s.exportJsonl([rating.id]);
+      expect(out.trim().split("\n")).toHaveLength(1);
+      expect(JSON.parse(out).attributes).toEqual({ "gen_ai.operation.name": "chat", "gen_ai.request.model": "claude", "solum.feedback.rating": "up" });
+    } finally {
+      freshDb.close();
+      rmSync(fresh, { recursive: true, force: true });
+    }
+  });
+
+  it("makes an answer_eval case from a rated answer that keeps its own copy and refuses text over the limit", () => {
+    const { conversationId, turnId } = chat("SECRET QUESTION about the blue heron", "Wrong answer", "claude", { routing: routing("chat"), rules: [5] });
+    const rating = store.rate({ conversationId, turnId, rating: "down", reason: "wrong" });
     const caseOne = buildAnswerEvalCase(rating, {
       question: "When does the heron fly?", citedRecords: ["rec-1", "rec-1", " rec-2 "], citedPages: ["notes/heron.md"],
       expectation: { kind: "cites", recordIds: ["rec-1"], pageIds: ["notes/heron.md"] },
@@ -169,6 +233,9 @@ describe("answer feedback", () => {
       createdAt: now.at.toISOString(),
     });
     expect(JSON.parse(JSON.stringify(caseOne))).toEqual(caseOne);
+    // The case copied the rules: changing the rating's array afterwards does not change the case.
+    rating.rules!.push(99);
+    expect(caseOne.rules).toEqual([5]);
 
     const unknown = buildAnswerEvalCase(rating, { question: "Which bird?", expectation: { kind: "says-it-does-not-know" } }, clock);
     expect(unknown.expectation).toEqual({ kind: "says-it-does-not-know" });
@@ -185,5 +252,12 @@ describe("answer feedback", () => {
     expect(() => buildAnswerEvalCase(rating, { question: "Q", expectation: { kind: "cites", recordIds: [], pageIds: [] } })).toThrow("cite");
     expect(() => buildAnswerEvalCase(rating, { question: "Q", expectation: { kind: "expected-answer", text: " " } })).toThrow("expected answer");
     expect(() => buildAnswerEvalCase(rating, { question: "Q", expectation: { kind: "other" } as never })).toThrow("right answer");
+
+    // Text over a limit is refused, not cut; the exact limit is accepted.
+    expect(() => buildAnswerEvalCase(rating, { question: "q".repeat(10_001), expectation: { kind: "says-it-does-not-know" } })).toThrow("question");
+    expect(buildAnswerEvalCase(rating, { question: "q".repeat(10_000), expectation: { kind: "says-it-does-not-know" } }).question).toHaveLength(10_000);
+    expect(() => buildAnswerEvalCase(rating, { question: "Q", expectation: { kind: "expected-answer", text: "a".repeat(20_001) } })).toThrow("expected answer");
+    expect(buildAnswerEvalCase(rating, { question: "Q", expectation: { kind: "expected-answer", text: "a".repeat(20_000) } }).expectation).toMatchObject({ text: "a".repeat(20_000) });
+    expect(() => buildAnswerEvalCase(rating, { question: "Q", citedRecords: ["r".repeat(501)], expectation: { kind: "says-it-does-not-know" } })).toThrow("too long");
   });
 });
