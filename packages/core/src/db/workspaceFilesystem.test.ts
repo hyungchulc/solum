@@ -121,6 +121,20 @@ describe("workspaceFilesystem", () => {
     expect(workspaceFilesystem("/Volumes/Research /solum", mac)).toEqual({ kind: "network", reason: "NFS mount" });
     // An ambiguous source delimiter (NFS export path holding " on /") is never misread as the parent local volume.
     expect(workspaceFilesystem("/Volumes/Share/solum", mac)).toEqual({ kind: "network", reason: "NFS mount" });
+    // Equal-specificity conflict: the same longest mount path appears as a local mount first and as a network candidate
+    // from an ambiguous line second (and in the other order): the network reading wins regardless of order.
+    const root = "/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)";
+    const localShare = "/dev/fixture2 on /Volumes/Share (apfs, local)";
+    const networkShare = "server:/Research on /sub on /Volumes/Share (nfs, nodev)";
+    for (const table of [[root, localShare, networkShare], [root, networkShare, localShare]].map((lines) => lines.join("\n"))) {
+      expect(filesystemFromMountTable(table, "/Volumes/Share/solum")).toEqual({ type: "nfs" });
+      expect(workspaceFilesystem("/Volumes/Share/solum", { ...mac, mountTable: () => table })).toEqual({ kind: "network", reason: "NFS mount" });
+    }
+    // At the same mount point an unrecognized type is more conservative than a local one.
+    const oddShare = "odd on /Volumes/Share (weirdfs, nodev)";
+    for (const table of [[root, localShare, oddShare], [root, oddShare, localShare]].map((lines) => lines.join("\n"))) {
+      expect(workspaceFilesystem("/Volumes/Share/solum", { ...mac, mountTable: () => table })).toEqual({ kind: "unknown", reason: "unrecognized filesystem type \"weirdfs\"" });
+    }
     // A known network mount wins over a conflicting local structured answer for the same path (and the other way round).
     const conflict = ["/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)", "nas:/export on /Users/me/notes (nfs, nodev)"].join("\n");
     expect(workspaceFilesystem("/Users/me/notes/solum", { ...mac, fsTypeName: () => "apfs", mountTable: () => conflict })).toEqual({ kind: "network", reason: "NFS mount" });

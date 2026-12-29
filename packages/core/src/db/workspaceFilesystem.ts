@@ -229,17 +229,34 @@ export function parseMountTable(text: string): MountEntry[] {
   return entries;
 }
 
-/** The filesystem type of the longest mount point that holds this path, or undefined when the table has none. */
+/**
+ * The filesystem type of the longest mount point that holds this path, or undefined when the table has none. When two
+ * entries name the same longest mount point (e.g. an ambiguous line whose candidates land on an existing local mount),
+ * the most conservative reading wins regardless of their order: known network, then unknown, then local, with the type
+ * name as a deterministic tie-break.
+ */
 export function filesystemFromMountTable(text: string, path: string): { type: string; local?: boolean } | undefined {
   const target = posix.resolve(path);
-  let best: MountEntry | undefined;
+  const matches: MountEntry[] = [];
+  let longest = -1;
   for (const entry of parseMountTable(text)) {
     const mount = posix.resolve(entry.mountPoint);
-    if (target === mount || target.startsWith(mount === "/" ? "/" : `${mount}/`)) {
-      if (!best || mount.length > posix.resolve(best.mountPoint).length) best = entry;
+    if (!(target === mount || target.startsWith(mount === "/" ? "/" : `${mount}/`))) continue;
+    if (mount.length > longest) {
+      longest = mount.length;
+      matches.length = 0;
     }
+    if (mount.length === longest) matches.push(entry);
   }
-  if (!best) return undefined;
+  if (!matches.length) return undefined;
+  const rank = (entry: MountEntry) => {
+    const type = entry.type.toLowerCase();
+    if (DARWIN_NETWORK_TYPES.has(type)) return 3;
+    if (entry.options.includes("local") || DARWIN_LOCAL_TYPES.has(type)) return 1;
+    return 2; // an unrecognized type is more conservative than a local one
+  };
+  matches.sort((a, b) => rank(b) - rank(a) || a.type.localeCompare(b.type));
+  const best = matches[0]!;
   return { type: best.type, ...(best.options.includes("local") && { local: true }) };
 }
 
