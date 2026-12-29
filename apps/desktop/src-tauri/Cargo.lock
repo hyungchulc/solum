@@ -2968,6 +2968,7 @@ dependencies = [
 name = "solum-desktop"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "global-hotkey",
  "serde",
  "serde_json",

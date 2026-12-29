@@ -1,4 +1,6 @@
 #[cfg(target_os = "macos")]
+mod apple_connections;
+#[cfg(target_os = "macos")]
 mod managed_daemon;
 #[cfg(desktop)]
 mod native_shortcuts;
@@ -109,6 +111,12 @@ pub fn run() {
     let builder = builder.manage(managed_daemon::ManagedDaemonHost::default());
     builder
         .invoke_handler(tauri::generate_handler![
+            #[cfg(target_os = "macos")]
+            apple_connections::apple_connection_permissions,
+            #[cfg(target_os = "macos")]
+            apple_connections::request_apple_connection_permission,
+            #[cfg(target_os = "macos")]
+            apple_connections::verify_apple_connection_access,
             get_runtime_info,
             default_workspace_dir,
             show_generic_notice,

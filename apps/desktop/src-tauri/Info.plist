@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>NSContactsUsageDescription</key><string>Solum can prepare a local Contacts connection when you choose. This setup step does not read or send your contacts.</string>
+<key>NSCalendarsUsageDescription</key><string>Solum can prepare a local Calendar connection when you choose. This setup step does not read or send events.</string>
+<key>NSCalendarsFullAccessUsageDescription</key><string>Apple requires full Calendar permission to read events. This setup step does not read, change or send events.</string>
+<key>NSRemindersUsageDescription</key><string>Solum can prepare a local Reminders connection when you choose. This setup step does not read or send reminders.</string>
+<key>NSRemindersFullAccessUsageDescription</key><string>Apple requires full Reminders permission for access. This setup step does not read, change or send reminders.</string>
+<key>NSLocationUsageDescription</key><string>Solum can prepare a local Location connection when you choose. This setup step does not obtain or send your location.</string>
+<key>NSLocationWhenInUseUsageDescription</key><string>Solum can prepare an optional Location connection when you choose. This setup step does not obtain or send your location.</string>
+</dict></plist>
