@@ -1,6 +1,16 @@
 import type { MessageKey } from './en'
 
 export const ja = {
+  "Offline retrieval benchmark": "オフライン検索ベンチマーク",
+  "Manual public-dataset retrieval runs. They do not test your memory, use embeddings, or score answers. Run the offline benchmark command to add a report here.": "公開データセットの手動検索評価です。個人のメモリ、埋め込み、回答の採点は対象外です。オフラインベンチマークコマンドでレポートを追加できます。",
+  "No benchmark reports yet.": "ベンチマークレポートはまだありません。",
+  "Benchmark reports ({count})": "ベンチマークレポート ({count})",
+  "From the latest 50 scheduler runs. Compare matching dataset hashes, retrieval modes and question counts.": "直近50件のスケジューラ実行から表示します。データセットのハッシュ、検索方式、質問数が同じ結果を比較してください。",
+  "Dataset": "データセット",
+  "Evidence recall at 5": "上位5件の根拠再現率",
+  "Median search (ms)": "検索時間の中央値 (ms)",
+  "Evidence questions: {count}": "根拠付き質問: {count}",
+  "This benchmark report cannot be displayed.": "このベンチマークレポートは表示できません。",
   "Auto": "自動",
   "Refresh": "更新",
   "Measured": "実測",

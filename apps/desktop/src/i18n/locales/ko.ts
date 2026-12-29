@@ -1,6 +1,16 @@
 import type { MessageKey } from './en'
 
 export const ko = {
+  "Offline retrieval benchmark": "오프라인 검색 벤치마크",
+  "Manual public-dataset retrieval runs. They do not test your memory, use embeddings, or score answers. Run the offline benchmark command to add a report here.": "공개 데이터셋을 수동으로 평가한 검색 결과입니다. 내 메모리를 테스트하거나 임베딩을 사용하거나 답변을 채점하지 않습니다. 오프라인 벤치마크 명령으로 보고서를 추가할 수 있습니다.",
+  "No benchmark reports yet.": "아직 벤치마크 보고서가 없습니다.",
+  "Benchmark reports ({count})": "벤치마크 보고서 ({count})",
+  "From the latest 50 scheduler runs. Compare matching dataset hashes, retrieval modes and question counts.": "최근 스케줄러 실행 50개 중에서 표시합니다. 데이터셋 해시, 검색 방식, 질문 수가 같은 결과를 비교하세요.",
+  "Dataset": "데이터셋",
+  "Evidence recall at 5": "상위 5개 근거 재현율",
+  "Median search (ms)": "검색 중앙값 (ms)",
+  "Evidence questions: {count}": "근거가 있는 질문: {count}",
+  "This benchmark report cannot be displayed.": "이 벤치마크 보고서는 표시할 수 없습니다.",
   "Auto": "자동",
   "Refresh": "새로고침",
   "Measured": "실측",

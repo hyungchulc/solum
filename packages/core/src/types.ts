@@ -275,6 +275,7 @@ export type SchedulerJobType =
   | "nightly_maintenance"
   | "retrieval_eval"
   | "answer_eval"
+  | "benchmark_eval"
   | "backup"
   | "reprise_sync"
   | "custom";
