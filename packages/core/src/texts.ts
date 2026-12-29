@@ -278,6 +278,8 @@ export const ERROR_TEXTS = [
   "Auto has no models to ask. Add some in Settings.",
   // models/chatQueue.ts, and offline.ts of solumd
   "The setting for messages without a connection has changed since, or a backup was restored. Solum does not send this by itself.",
+  "Home chat privacy or offline settings changed, or a backup was restored. Solum does not send this by itself.",
+  "Home chat privacy settings changed. Nothing more was sent. Check Settings and try again.",
   "This chat went on with another model or only on this computer, so Solum does not send this by itself.",
   "Another model would get this now than the one that you wrote it for, so Solum does not send it by itself.",
   "This goes out with words that you exclude, so Solum does not send it by itself.",

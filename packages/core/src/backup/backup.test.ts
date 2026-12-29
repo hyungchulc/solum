@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,6 +13,7 @@ import { RecordTrash } from "../db/recordTrash.js";
 import { AUDIO, Recordings } from "../meetings/recordings.js";
 import { getSettings, updateSettings } from "../settings/settings.js";
 import { CONNECTED_DIRS_KEY, createBackup, listBackups, PLUGIN_DIRS_KEY, removeOldBackups, verifyBackup, type BackupManifest, type BackupSummary } from "./backup.js";
+import { encryptBackups } from "./encryption.js";
 import { applyRestore, assertNoExchange, cancelRestore, prepareRestore, restoreStatus } from "./restore.js";
 
 let base: string, workspace: string, folder: string, db: OneDb;
@@ -189,6 +191,15 @@ describe("a backup", () => {
     expect(older.name > "solum-backup-20301027-020000").toBe(true);
   });
 
+  it("lets one that was made while the clock was far ahead push out no new one", async () => {
+    mkdirSync(folder);
+    const day = 86_400_000, at = (days: number) => createBackup(db, folder, { scheduled: true, now: new Date(Date.now() + days * day) });
+    const wrong = await at(365), before = await at(-1), now = await at(0);
+    expect(await removeOldBackups(db, folder, 2)).toEqual({ removed: 1, damaged: 0 });
+    expect(readdirSync(folder).sort()).toEqual([before.name, now.name]);
+    expect(existsSync(join(folder, wrong.name))).toBe(false);
+  });
+
   it("needs a folder outside the workspace", async () => {
     for (const [dir, why] of [["", /Choose a folder/], ["backups", /whole path/], [workspace, /outside the workspace/], [join(workspace, "b"), /outside the workspace/]] as const) {
       await expect(createBackup(db, dir)).rejects.toThrow(why);
@@ -271,10 +282,78 @@ describe("a damaged backup", () => {
     for (const name of ["../x", "..", "holiday photos", ""]) await expect(verifyBackup(db, folder, name)).rejects.toThrow(/no such backup/);
   });
 
+  /** As macOS writes them where a drive has no place for what else it knows about a file. */
+  const appleDouble = (...path: string[]) => writeFileSync(join(...path), Buffer.from("0005160700020000", "hex"));
+
   it("may have what Finder leaves in a folder", async () => {
     const { name } = await createBackup(db, folder);
     writeFileSync(join(folder, name, ".DS_Store"), "");
     expect((await verifyBackup(db, folder, name)).name).toBe(name);
+  });
+
+  it("is still good after somebody has looked into it, also when they had looked into the memory before", async () => {
+    page("memory-forest/a.md", "page");
+    page("memory-forest/.DS_Store", "as it was");
+    const { name, counts } = await createBackup(db, folder);
+    expect(manifest(name).files.map(({ path }) => path).sort()).toEqual(["memory-forest/a.md", "solum.db"]);
+    expect(counts.memoryFiles).toBe(1);
+    writeFileSync(join(folder, name, "memory-forest/.DS_Store"), "of another window");
+    await verifyBackup(db, folder, name);
+    await prepareRestore(db, folder, name);
+    expect(await restart()).toMatchObject({ done: true });
+    expect(readFileSync(join(workspace, "memory-forest/a.md"), "utf8")).toBe("page");
+  });
+
+  it("can be on a drive where macOS puts a file of its own beside each file", async () => {
+    note("then");
+    page("memory-forest/a.md", "page");
+    // It may have come from such a drive too.
+    appleDouble(workspace, "memory-forest/._a.md");
+    const made = await createBackup(db, folder);
+    for (const path of ["._solum.db", "._manifest.json", "._memory-forest", "memory-forest/._a.md"]) appleDouble(folder, made.name, path);
+    expect(manifest(made.name).files.map(({ path }) => path).sort()).toEqual(["memory-forest/a.md", "solum.db"]);
+    expect(await verifyBackup(db, folder, made.name)).toEqual(made);
+    // They make room like any other.
+    for (let day = 1; day < 4; day++) await createBackup(db, folder, { scheduled: true, now: new Date(2030, 0, day) }).then(({ name }) => appleDouble(folder, name, "._solum.db"));
+    expect(await removeOldBackups(db, folder, 1)).toEqual({ removed: 2, damaged: 0 });
+    await prepareRestore(db, folder, made.name);
+    expect(await restart()).toMatchObject({ done: true });
+    expect(db.getRecord("then")).not.toBeNull();
+  });
+
+  it("can be there when it is encrypted", async () => {
+    await encryptBackups(db, "four words that nobody knows", null);
+    const { name } = await createBackup(db, folder);
+    for (const path of ["._key.age", "._manifest.json", "files/._1.age", "files/.DS_Store"]) appleDouble(folder, name, path);
+    expect((await verifyBackup(db, folder, name)).name).toBe(name);
+    await prepareRestore(db, folder, name, undefined, "four words that nobody knows");
+    expect(await restart()).toMatchObject({ done: true });
+  });
+
+  it("can be used without such files when an earlier version has listed them", async () => {
+    note("then");
+    page("memory-forest/a.md", "page");
+    const { name } = await createBackup(db, folder), listed = manifest(name), at = join(folder, name);
+    for (const path of ["._solum.db", "memory-forest/._a.md", "memory-forest/.DS_Store"]) {
+      appleDouble(at, path);
+      listed.files.push({ path, bytes: 8, sha256: createHash("sha256").update("something else").digest("hex") });
+    }
+    writeFileSync(join(at, "manifest.json"), JSON.stringify(listed));
+    await prepareRestore(db, folder, name);
+    expect(await restart()).toMatchObject({ done: true });
+    expect(db.getRecord("then")).not.toBeNull();
+  });
+
+  it("still notices a page that only looks like such a file", async () => {
+    page("memory-forest/._draft.md", "mine");
+    const { name } = await createBackup(db, folder);
+    expect(manifest(name).files.map(({ path }) => path)).toContain("memory-forest/._draft.md");
+    writeFileSync(join(folder, name, "memory-forest/._draft.md"), "changed");
+    await expect(verifyBackup(db, folder, name)).rejects.toThrow(/_draft.md is not what it was/);
+    rmSync(join(folder, name), { recursive: true });
+    const other = await createBackup(db, folder);
+    writeFileSync(join(folder, other.name, "._nobody"), "x");
+    await expect(verifyBackup(db, folder, other.name)).rejects.toThrow(/_nobody does not belong/);
   });
 });
 
