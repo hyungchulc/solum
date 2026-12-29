@@ -1629,6 +1629,53 @@ describe("MCP", () => {
     expect((await rpc("tools/list")).result.tools.length).toBeGreaterThan(0);
   });
 
+  it("stops a tool that was waiting on the settings pass when HTTP MCP is switched off", async () => {
+    const original = ctx.followSettings;
+    let holding = true, blocked = 0, release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    ctx.followSettings = async () => { if (holding) { blocked += 1; await held; } await original(); };
+    try {
+      const pending = tool("memory_search", { query: "enduring principles" });
+      for (let i = 0; i < 100 && blocked < 1; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(blocked).toBe(1);
+      holding = false;
+      await ok("PATCH", "/api/settings", { connections: { mcpHttpEnabled: false } });
+      release();
+      const answer = await pending;
+      expect(answer.error).toMatchObject({ code: -32001, message: expect.stringContaining("switched off") });
+      expect(answer.result).toBeUndefined();
+    } finally {
+      holding = false;
+      ctx.followSettings = original;
+      release();
+      await ok("PATCH", "/api/settings", { connections: { mcpHttpEnabled: true } });
+    }
+    expect((await tool("memory_search", { query: "enduring principles" })).result.isError).toBe(false);
+  });
+
+  it("does not return a tool's diagnostic after HTTP MCP is switched off while the tool runs", async () => {
+    const originalSearch = ctx.memoryHub.search.bind(ctx.memoryHub);
+    let release!: () => void, entered = 0;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    ctx.memoryHub.search = async () => { entered += 1; await held; throw new Error("synthetic tool diagnostic"); };
+    try {
+      const pending = tool("memory_search", { query: "enduring principles" });
+      for (let i = 0; i < 100 && entered < 1; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(entered).toBe(1);
+      await ok("PATCH", "/api/settings", { connections: { mcpHttpEnabled: false } });
+      release();
+      const answer = await pending;
+      expect(answer.error).toMatchObject({ code: -32001, message: expect.stringContaining("switched off") });
+      expect(answer.result).toBeUndefined();
+      expect(JSON.stringify(answer)).not.toContain("synthetic tool diagnostic");
+    } finally {
+      release();
+      ctx.memoryHub.search = originalSearch;
+      await ok("PATCH", "/api/settings", { connections: { mcpHttpEnabled: true } });
+    }
+    expect((await tool("memory_search", { query: "enduring principles" })).result.isError).toBe(false);
+  });
+
   it("reports protocol and tool errors", async () => {
     const parse = await call("POST", "/mcp", "{broken");
     expect(parse).toMatchObject({ status: 400, data: { id: null, error: { code: -32700 } } });
