@@ -4,19 +4,20 @@ import type { OneDb } from "../db/oneDb.js";
 import { RecordTrash } from "../db/recordTrash.js";
 import { CaptureStorage } from "../db/storage.js";
 import { removeOldSound } from "../meetings/soundStorage.js";
+import { CapturePictures } from "../timeline/pictureStorage.js";
 import { ForestAgent } from "../memory/forestAgent.js";
 import type { MemoryHub } from "../memory/memoryHub.js";
 import { trustedWrite } from "../memory/memoryForest.js";
-import { AUTO_MODEL, generateAssistantReply, LOCAL_MODEL } from "../models/modelRouter.js";
+import { generateAssistantReply, LOCAL_MODEL } from "../models/modelRouter.js";
 import { canAsk, ModelError, placeOf } from "../models/providers.js";
-import { classifyTask, runRouted } from "../models/routing.js";
+import { classifyTask, roleOf, runRouted } from "../models/routing.js";
 import { budgetStatus } from "../models/usage.js";
-import { getSettings } from "../settings/settings.js";
+import { getSettings, isChoosing } from "../settings/settings.js";
 import { told, type RUN_TEXTS, type SolumText, type STEP_TEXTS } from "../texts.js";
 import type { MemoryExportEntry, ProvenanceTag, SchedulerJob, SchedulerRunRecord } from "../types.js";
 
 export type StepText = typeof STEP_TEXTS[number];
-export type StepKind = "old_captures" | "old_sound" | "old_trash" | "collect_notes" | "leave_out_repeats" | "propose_highlights"
+export type StepKind = "old_captures" | "old_pictures" | "old_sound" | "old_trash" | "collect_notes" | "leave_out_repeats" | "propose_highlights"
   | "retrieval_eval" | "answer_eval" | "backup" | "forest_check" | "prompt";
 
 /** The user's own step. */
@@ -91,6 +92,7 @@ export interface StepDefinition extends StepInfo {
 }
 
 const NOT_SET = "Skipped. No number of days is set for this in Settings, Advanced, so nothing was removed.";
+const NOT_SET_PICTURES = "Skipped. Old capture pictures are only made smaller on a Mac and only when a number of days is set for them.";
 const DAYS = "The number of days for it in Settings, Advanced";
 const plain = { model: "none", twice: false, memory: false } as const;
 
@@ -100,6 +102,12 @@ export const STEPS: Record<StepKind, StepDefinition> = {
     does: "Deletes captures for good that are older than the number of days you have set. Bookmarked ones and those in use stay.",
     reads: ["Captures in One DB", DAYS], writes: ["Deletes captures and their files"],
     removes: true, unset: NOT_SET, counts: { capturesRemoved: "Captures deleted", capturesKept: "Captures kept", filesLeft: "Files still to delete" }, run: async ({ db }) => oldCaptures(db),
+  },
+  old_pictures: {
+    ...plain, kind: "old_pictures", title: "Shrink old capture pictures",
+    does: "Makes pictures of captures older than the number of days you have set half their width and height, on a Mac with its own tool. Bookmarked captures keep their full picture, and nothing runs on battery power or during a recording.",
+    reads: ["Captures in One DB", DAYS], writes: ["Replaces old capture pictures with smaller ones"],
+    removes: true, unset: NOT_SET_PICTURES, counts: { picturesShrunk: "Pictures made smaller", pictureBytesSaved: "Size saved", picturesFailed: "Pictures not changed yet" }, run: async ({ db }) => oldPictures(db),
   },
   old_sound: {
     ...plain, kind: "old_sound", title: "Remove the sound of old meetings",
@@ -170,7 +178,7 @@ export const stepCatalog = (): StepInfo[] => Object.values(STEPS).map(({ run: _,
 
 /** What the nightly job did before it had steps, in the same order. A failure has always ended it. */
 export const defaultSteps = (): PipelineStep[] =>
-  (["old_captures", "old_sound", "old_trash", "collect_notes", "leave_out_repeats", "propose_highlights"] as const)
+  (["old_captures", "old_pictures", "old_sound", "old_trash", "collect_notes", "leave_out_repeats", "propose_highlights"] as const)
     .map((kind) => ({ id: kind, kind, enabled: true, onFailure: "stop" }));
 
 export const MAX_PROMPT_LENGTH = 20_000;
@@ -183,7 +191,7 @@ function readPrompt(value: unknown): PromptSettings {
   if (!prompt.trim()) throw told(TypeError, "Write a prompt first.");
   if (prompt.length > MAX_PROMPT_LENGTH) throw told(TypeError, "A prompt can be at most {count} characters long.", { count: MAX_PROMPT_LENGTH });
   if (modelId === LOCAL_MODEL) throw told(TypeError, "Solum Local cannot answer this. Choose another model.");
-  if (modelId !== AUTO_MODEL && !canAsk(modelId)) throw told(TypeError, "Solum cannot run the model \"{model}\".", { model: modelId });
+  if (!isChoosing(modelId) && !canAsk(modelId)) throw told(TypeError, "Solum cannot run the model \"{model}\".", { model: modelId });
   return { name: name.trim(), prompt, modelId, onDevice };
 }
 
@@ -239,6 +247,31 @@ async function oldCaptures(db: OneDb): Promise<StepResult | null> {
     summary: lines(`Removed ${captures} captures older than ${days} days.`, kept && `Kept ${kept} that are bookmarked or in use.`,
       stopped && "Stopped, because you chose to keep them all.", filesLeft && `${filesLeft} of their files could not be removed yet.`),
     metrics: { capturesRemoved: captures, capturesKept: kept, ...(filesLeft && { filesLeft }) },
+  };
+}
+
+/** Only on a Mac, and only when the user has set a number of days for old capture pictures to become smaller. */
+async function oldPictures(db: OneDb): Promise<StepResult | null> {
+  if (process.platform !== "darwin") return null;
+  const currentDays = () => getSettings(db).advanced.shrinkCapturePicturesDays;
+  const days = currentDays();
+  if (!days) return null;
+  // The setting is read again for every picture, so turning it off stops a run that is already going on.
+  const { compressed, bytesSaved, unchanged, failed, skipped } = await new CapturePictures(db).shrink(days, { currentDays });
+  if (!compressed && !unchanged && !failed && !skipped) return null;
+  return {
+    summary: lines(
+      compressed && `Made ${compressed} old capture pictures half the size and saved ${bytesSaved} bytes.`,
+      unchanged && `${unchanged} were not made smaller.`,
+      failed && `${failed} pictures could not be changed yet.`,
+      skipped === "recording" && "Stopped, because a recording is going on.",
+      skipped === "battery" && "Stopped, because the Mac is on battery power.",
+      skipped === "power-unknown" && "Stopped, because it could not confirm that the Mac is on wall power.",
+      skipped === "off" && "Stopped, because old capture pictures are now kept as they are.",
+      skipped === "busy" && "Skipped, because old capture pictures are already being made smaller by another run.",
+      skipped === "unsupported" && "Did not make old capture pictures smaller on this computer.",
+    ),
+    metrics: { picturesShrunk: compressed, pictureBytesSaved: bytesSaved, ...(failed && { picturesFailed: failed }) },
   };
 }
 
@@ -399,7 +432,7 @@ Reply in the language of the prompt. You have no tools and see nothing of the wo
 async function ask({ db, prompt: settings, signal }: StepCall): Promise<StepResult> {
   const { prompt, modelId, onDevice } = settings!;
   const { reply, modelUsed } = await runRouted(db, {
-    usedFor: "scheduled_prompt", about: [{ kind: "message" }], modelId, onDevice, task: classifyTask(prompt), textLength: PROMPT_RULES.length + prompt.length, bare: true,
+    usedFor: "scheduled_prompt", about: [{ kind: "message" }], modelId, onDevice, task: classifyTask(prompt), role: roleOf(prompt, classifyTask(prompt)), paced: true, textLength: PROMPT_RULES.length + prompt.length, bare: true,
     run: async (id, _, send) => {
       // Auto can come to it, and goes on to the next then.
       if (id === LOCAL_MODEL) throw told(ModelError, "Solum Local cannot answer this. Choose another model.");

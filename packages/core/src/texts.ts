@@ -22,6 +22,16 @@ export const RUN_TEXTS = [
   "Removed {count} captures older than {days} days.",
   "Kept {count} that are bookmarked or in use.",
   "Stopped, because you chose to keep them all.",
+  "Made {count} old capture pictures half the size and saved {bytes} bytes.",
+  "{count} were not made smaller.",
+  "{count} pictures could not be changed yet.",
+  "Stopped, because a recording is going on.",
+  "Stopped, because the Mac is on battery power.",
+  "Stopped, because it could not confirm that the Mac is on wall power.",
+  "Stopped, because old capture pictures are now kept as they are.",
+  "Skipped, because old capture pictures are already being made smaller by another run.",
+  "Did not make old capture pictures smaller on this computer.",
+  "Skipped. Old capture pictures are only made smaller on a Mac and only when a number of days is set for them.",
   "{count} of their files could not be removed yet.",
   "Removed the sound of {count} meetings older than {days} days.",
   "Kept the sound of {count} that are bookmarked or have no transcript.",
@@ -65,6 +75,12 @@ export const STEP_TEXTS = [
   "Captures deleted",
   "Captures kept",
   "Files still to delete",
+  "Shrink old capture pictures",
+  "Makes pictures of captures older than the number of days you have set half their width and height, on a Mac with its own tool. Bookmarked captures keep their full picture, and nothing runs on battery power or during a recording.",
+  "Replaces old capture pictures with smaller ones",
+  "Pictures made smaller",
+  "Size saved",
+  "Pictures not changed yet",
   "Remove the sound of old meetings",
   "Deletes the sound of meetings for good that are older than the number of days you have set. Everything else of the meeting stays, and so does the sound of one that is bookmarked or has no transcript.",
   "Meetings in One DB",
@@ -163,6 +179,8 @@ export const DASHBOARD_TEXTS = [
 export const NOTE_TEXTS = [
   "Picks for each message and says why. It may ask {models}.",
   "None of the models Auto may ask is available.",
+  "Picks by what is left of your subscriptions and when that expires, and says why. It may ask {models}.",
+  "Auto picks how strong a model answers, and Quota picks whose. It may ask {models}.",
   "Offline workspace search and live dashboards.",
   "Command unavailable on PATH.",
   "Runs through the {command} command, with the account signed in there. It receives your message and matching notes.",
@@ -184,14 +202,50 @@ export const NOTE_TEXTS = [
   "Capture is not planned for platform \"{platform}\".",
 ] as const;
 
-/** Errors. The code makes them with `told`, so each one carries its key and never has to be recognized by its words. */
+/** Errors, and since they come with their keys too, the reasons in `why`. So none of them has to be recognized by its words. */
 export const ERROR_TEXTS = [
+  // models/routing.ts: why a model was asked. The first two are above as well, for what earlier versions of Solum have stored.
+  "Your choice for {task}.",
+  "First available in your list for {task}.",
+  "First available in your list for {task} with a {tier}.",
+  "You asked for a quick answer, so Auto looks for a {tier}.",
+  "You asked for care, so Auto looks for a {tier}.",
+  "It is long or comes with files or findings, so Auto looks for a {tier}.",
+  "It looks like {task}, so Auto looks for a {tier}.",
+  "Your limits for {task} make it a {tier}.",
+  "It has no {tier} here, so it uses its own choice.",
+  "No other could answer as a {wanted}, so this is a {tier}.",
+  "Model: {model}.",
+  "Thinking: {level}.",
+  "Thinking: {level}, because it has no level “{asked}”.",
+  "{left}% of its {window} limit is left by its last report, and that resets on {resetsAt}.",
+  "It has not reported lately how much of its weekly limit is left, so it takes its place as if that were used evenly.",
+  "It is its turn.",
+  "No other can be asked before it, so it uses the {reserve}% that you keep.",
+  "Only the {reserve}% that you keep is left.",
+  "Your subscriptions take turns.",
+  "It says that its limit is used up. Every other one is too, or cannot be asked.",
+  "It runs on this computer and uses up no subscription.",
+  "light model",
+  "standard model",
+  "top model",
+  "Low",
+  "Medium",
+  "High",
+  "Very high",
+  "Maximum",
   // models/routing.ts
   "It is no longer in your list.",
   "It does not run on this computer.",
   "It is not available.",
   "This month's budget of ${limit} is used up.",
   "Your limit for Auto of {limit} tokens a month for it is reached.",
+  "Your limit for Auto of {limit} tokens a day for it is reached.",
+  "Your limit for Auto of {limit} tokens a day for all models is reached.",
+  "Your limit for Auto of {limit} tokens a month for all models is reached.",
+  "It is not signed in.",
+  "Its models are weaker or stronger than you allow for this kind of message.",
+  "Only the part of its limit that you keep is left, and nothing that runs by itself uses that.",
   "Its {window} limit is used up. It resets on {resetsAt}.",
   "Its {window} limit is used up.",
   "Its limit is used up. It resets on {resetsAt}.",
@@ -237,6 +291,10 @@ export const ERROR_TEXTS = [
   "Ollama did not answer within 60 seconds.",
   "Ollama has no model \"{model}\". Download it with: ollama pull {model}",
   "\"{model}\" runs on Ollama's servers, not on this computer.",
+  // settings
+  "\"{name}\" is not a name of a model that Solum can pass on. Use letters, digits and . _ : / - only.",
+  "Claude can charge for {name} beyond your subscription, so Auto and Quota do not use it.",
+  "The weakest model for a role must not be stronger than the strongest one.",
   // scheduler
   "Job is already running",
   "Assign an owner before enabling the job",
@@ -660,7 +718,7 @@ export const SOLUM_TEXTS = [...PICK_TEXTS, ...RUN_TEXTS, ...STEP_TEXTS, ...GATE_
 
 /** One of the errors, before it is put into words. What is put in is shown as it is, unless it is such a text itself. */
 export interface SolumText {
-  key: typeof ERROR_TEXTS[number] | /** Only as a part of an error. */ typeof STEP_TEXTS[number];
+  key: typeof ERROR_TEXTS[number] | typeof PICK_TEXTS[number] | /** Only as a part of an error. */ typeof STEP_TEXTS[number];
   params?: { [name: string]: string | number | SolumText | SolumText[] };
 }
 

@@ -2,14 +2,15 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowUp, CalendarDays, File, Folder, History, Image, LoaderCircle, MessageSquarePlus, Monitor, Paperclip, Search, X } from 'lucide-react'
 import { useI18n, type MessageKey } from '../i18n'
-import { errorText, said, saidFirst } from '../i18n/said'
+import { errorText, said, saidFirst, whyText } from '../i18n/said'
 import { inEnglish, LOCAL_TEXTS, PICK_TEXTS } from '../../../../packages/core/src/texts'
-import { type AttachmentMeta, type Conversation, type ConversationTurn, type EvaluatedDashboard, type LiveActivity as LiveActivityData, type QueuedMessage, type ToolCall } from '../api'
+import { type AttachmentMeta, type Conversation, type ConversationTurn, type Effort, type EvaluatedDashboard, type LiveActivity as LiveActivityData, type QueuedMessage, type ToolCall } from '../api'
 import { useApi } from '../workspace'
 import { insteadText } from '../limits'
 import { Disclosure, Mark, errorMessage, type ViewProps } from './ui'
 import { useUploads } from './uploads'
-import { ModelPicker } from './ModelPicker'
+import { EffortPicker, ModelPicker } from './ModelPicker'
+import { effortsFor, MODE_NAMES } from '../modelChoice'
 import { DashboardPicker } from './Dashboard'
 import { emptyLiveActivity, LiveActivity } from './LiveActivity'
 import { chatOrigins } from './ChatImport'
@@ -62,6 +63,9 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   const isLocal=(id:string)=>id==='auto'||id==='solum-local'||data.models.some(item=>item.id===id&&item.kind==='local')
   const model=onDevice&&!isLocal(requestedModel)?'auto':requestedModel
   const modelForSend=model!==requestedModel?'auto':picked||undefined
+  // Apart from the model, and like it only for this chat.
+  const [effort,setEffort]=useState<Effort|''>('')
+  const level=effort&&effortsFor(data.models,model).includes(effort)?effort:undefined
   const web=!onDevice&&data.settings?.privacy?.homeWebSearch!==false&&WEB_MODELS.includes(model)
   // Only already enabled tools and their exact current grant are offered. No new grants or Auto provider switching.
   const mine=useMyTools('chat',visible,true)
@@ -109,7 +113,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
     setDraft('')
     setFiles([])
     try {
-      let result=await api.chat(message,modelForSend,files.map(f=>f.id),onDevice,conversation?.id,...(web||tools?[web?model:undefined,...(tools?[model,mine.grant]:[])]:[]))
+      let result=await api.chat(message,modelForSend,files.map(f=>f.id),onDevice,conversation?.id,...(web||tools||level?[web?model:undefined,...(tools?[model,mine.grant]:level?[undefined,undefined]:[]),...(level?[level]:[])]as const:[]))
       while(result.waiting) {
         const call=result.waiting
         const decision=await new Promise<Decision|undefined>(decide=>setAsking({call,decide}))
@@ -146,7 +150,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   /** What the user has typed or attached stays, here and in open. */
   function startNew() {
     wish.current++;setOpening(undefined)
-    setMessages([]);setQueue([]);setConversation(undefined);setError('');selectModel('');composer.current?.focus()
+    setMessages([]);setQueue([]);setConversation(undefined);setError('');selectModel('');setEffort('');composer.current?.focus()
   }
   /** With the model and the switch that were used in it last. */
   async function open(id:string) {
@@ -165,7 +169,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
     show(result)
     // What waits in the field was written for this computer only, so opening a chat never loosens that.
     if(waiting.current&&onDevice) setPrivateDraft(true)
-    selectModel(result.conversation.modelId??'')
+    selectModel(result.conversation.modelId??'');setEffort('')
   }
   function show(result:Awaited<ReturnType<typeof api.conversation>>) {
     setQueue(result.queue??[])
@@ -253,7 +257,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
             <Markdown text={text}/>
             {m.web && <AnswerSources sources={m.web.pages.map(page=>({...page,kind:'page'}))} searched={m.web.searched}/>}
             {!!m.tools?.length && <ToolsUsed steps={m.tools}/>}
-            {m.routing && <p className="routing-rationale"><span>{t('Routing rationale')}</span> {said(m.routing.reason,PICK_TEXTS,locale)}</p>}
+            {m.routing && <p className="routing-rationale"><span>{t(m.routing.mode?MODE_NAMES[m.routing.mode]:'Routing rationale')}</span> {whyText(m.routing,locale)}</p>}
             {instead && <p className="routing-rationale">{instead}</p>}
             {!!m.rules?.length&&<RulesUsed ids={m.rules} models={data.models}/>}
             {!!m.context?.length&&<Disclosure title={t('Context ({count})',{count:m.context.length})}>
@@ -292,12 +296,13 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
             onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{
               if(pressed(e,'send')&&!e.nativeEvent.isComposing) {e.preventDefault();void send(draft)}
             }}/>
-          <div className="flex gap-2 items-center">
+          <div className="flex flex-wrap gap-2 items-center">
             <input hidden multiple type="file" ref={fileInput} onChange={e=>{
               void uploads.add(Array.from(e.target.files??[]));e.target.value=''
             }}/>
             <button type="button" className="btn !px-2" disabled={busy||!!uploads.pending} title={t('Attach files or drop a folder')} aria-label={t('Attach files')} onClick={()=>fileInput.current?.click()}><Paperclip/></button>
             <ModelPicker models={onDevice?data.models.filter(item=>isLocal(item.id)):data.models} label={t('Chat model')} picked={model!==requestedModel?model:picked} defaultModel={onDevice&&!isLocal(defaultModel)?'auto':defaultModel} disabled={busy||!!opening} onChange={selectModel}/>
+            <EffortPicker models={data.models} modelId={model} picked={effort} disabled={busy||!!opening} onChange={setEffort}/>
             <button className="send" disabled={locked||!draft.trim()} aria-label={t('Send message')}><ArrowUp/></button>
           </div>
         </form>
