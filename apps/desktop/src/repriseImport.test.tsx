@@ -40,11 +40,11 @@ describe('the import from Reprise', () => {
     expect(screen.getByRole('status').textContent).toBe('Opening the library…')
     expect(screen.getByRole('progressbar').hasAttribute('value')).toBe(false)
     expect((screen.getByRole('button', { name: 'Importing…' }) as HTMLButtonElement).disabled).toBe(true)
-    look.mockResolvedValue(state({ running: true, problems: 70 }, { scanned: 30, total: 120, pictures: 20, bytes: 5_000_000, errors: ['moments row 1: gone'] }))
+    look.mockResolvedValue(state({ running: true, problems: 70 }, { scanned: 30, total: 120, secretsRemoved: 3, pictures: 20, bytes: 5_000_000, errors: ['moments row 1: gone'] }))
     await later(1000)
     const bar = screen.getByRole('progressbar') as HTMLProgressElement
     expect([bar.value, bar.max]).toEqual([30, 120])
-    expect(screen.getByText(/Pictures: 20/)).toBeTruthy()
+    expect(screen.getByText(/Keys and passwords removed: 3 · Pictures: 20/)).toBeTruthy()
     expect(screen.getByText('And 69 more like these.')).toBeTruthy()
     expect(refresh).not.toHaveBeenCalled()
 
