@@ -13,6 +13,8 @@ import {
   verifyTurnstile,
   type Env,
 } from "../_lib/forms";
+import { HERO_EXPERIMENT } from "../_lib/ab.config";
+import { storedVariant } from "../_lib/ab";
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   if (!env.DB) return json({ ok: false, error: "unavailable" }, 503);
@@ -35,8 +37,11 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   if (turnstile === "unconfigured") return json({ ok: false, error: "unavailable" }, 503);
   if (turnstile !== "ok") return json({ ok: false, error: "verification_failed" }, 403);
 
+  // The variant comes from the visitor's own assignment cookie, never from the form body.
+  const abVariant = storedVariant(request.headers.get("cookie"), HERO_EXPERIMENT);
+
   const result = await env.DB.prepare(
-    `INSERT INTO waitlist (email, locale, referrer, source, country, platforms) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+    `INSERT INTO waitlist (email, locale, referrer, source, country, platforms, ab_experiment, ab_variant) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
      ON CONFLICT(email) DO NOTHING`,
   )
     .bind(
@@ -46,6 +51,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       cleanSource(body.source),
       countryOf(request),
       platforms,
+      abVariant ? HERO_EXPERIMENT.id : null,
+      abVariant,
     )
     .run();
 

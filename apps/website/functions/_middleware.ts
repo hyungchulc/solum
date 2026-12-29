@@ -2,8 +2,20 @@
 // when their browser prefers Korean. A language picked with the switcher is
 // remembered in the solum_lang cookie and always wins. Only "/" is redirected,
 // so shared links to /privacy/, /license/ or /ko/... open as written.
+//
+// A/B tests: on the two home pages the middleware assigns a variant (sticky in
+// the first-party solum_ab cookie), swaps the marked copy server-side so there
+// is no flicker, and counts one exposure per new assignment. Crawlers always
+// get the control copy. See functions/_lib/ab.config.ts.
+
+import { AB_COOKIE, AB_COOKIE_MAX_AGE, HERO_EXPERIMENT, type AbLocale } from "./_lib/ab.config";
+import { assign, cookieValue, slotHtml, variantCopy, EXPOSURE_UPSERT } from "./_lib/ab";
 
 const COOKIE = "solum_lang";
+
+interface MwEnv {
+  DB?: D1Database;
+}
 
 function cookieLang(header: string | null): "en" | "ko" | null {
   if (!header) return null;
@@ -33,10 +45,61 @@ export function preferredLang(header: string | null): "en" | "ko" {
   return best?.lang ?? "en";
 }
 
-export const onRequest: PagesFunction = async (context) => {
+const HOME_PATHS = new Set(["/", "/index.html", "/ko", "/ko/", "/ko/index.html"]);
+
+class SlotSwap {
+  constructor(private html: string) {}
+  element(el: Element) {
+    el.setInnerContent(this.html, { html: true });
+  }
+}
+
+class AttrSet {
+  constructor(private name: string, private value: string) {}
+  element(el: Element) {
+    el.setAttribute(this.name, this.value);
+  }
+}
+
+async function withExperiment(context: EventContext<MwEnv, string, Record<string, unknown>>, locale: AbLocale): Promise<Response> {
   const { request } = context;
   const url = new URL(request.url);
-  if ((request.method === "GET" || request.method === "HEAD") && (url.pathname === "/" || url.pathname === "/index.html")) {
+  const exp = HERO_EXPERIMENT;
+  const a = assign(exp, { url, cookie: request.headers.get("cookie"), userAgent: request.headers.get("user-agent") });
+  const response = await context.next();
+  const type = response.headers.get("content-type") || "";
+  if (!type.includes("text/html")) return response;
+
+  const copy = variantCopy(exp, a.variant, locale);
+  let rewriter = new HTMLRewriter().on("html", new AttrSet("data-ab", `${exp.id}.${a.variant}`));
+  for (const [slot, value] of Object.entries(copy)) {
+    rewriter = rewriter.on(`[data-ab="${slot.replace(/"/g, "")}"]`, new SlotSwap(slotHtml(value)));
+  }
+  const out = rewriter.transform(response);
+  const headers = new Headers(out.headers);
+  headers.append("vary", "Cookie");
+  // The same URL can show different variants, so shared caches must not reuse one visitor's page.
+  headers.set("cache-control", "private, no-cache");
+  if (a.setCookie) {
+    const secure = url.protocol === "https:" ? "; Secure" : "";
+    headers.append(
+      "set-cookie",
+      `${AB_COOKIE}=${cookieValue(exp, a.variant)}; Path=/; Max-Age=${AB_COOKIE_MAX_AGE}; SameSite=Lax; HttpOnly${secure}`,
+    );
+  }
+  if (a.fresh && request.method === "GET" && context.env?.DB) {
+    const day = new Date().toISOString().slice(0, 10);
+    const write = context.env.DB.prepare(EXPOSURE_UPSERT).bind(exp.id, a.variant, locale, day).run().catch(() => undefined);
+    context.waitUntil(write);
+  }
+  return new Response(out.body, { status: out.status, statusText: out.statusText, headers });
+}
+
+export const onRequest: PagesFunction<MwEnv> = async (context) => {
+  const { request } = context;
+  const url = new URL(request.url);
+  const isRead = request.method === "GET" || request.method === "HEAD";
+  if (isRead && (url.pathname === "/" || url.pathname === "/index.html")) {
     const chosen = cookieLang(request.headers.get("cookie"));
     const lang = chosen ?? preferredLang(request.headers.get("accept-language"));
     if (lang === "ko") {
@@ -47,10 +110,12 @@ export const onRequest: PagesFunction = async (context) => {
         headers: { location: target.toString(), vary: "Accept-Language, Cookie", "cache-control": "no-store" },
       });
     }
-    const response = await context.next();
-    const copy = new Response(response.body, response);
-    copy.headers.append("vary", "Accept-Language, Cookie");
-    return copy;
+    const response = await withExperiment(context, "en");
+    response.headers.append("vary", "Accept-Language");
+    return response;
+  }
+  if (isRead && HOME_PATHS.has(url.pathname)) {
+    return withExperiment(context, "ko");
   }
   return context.next();
 };

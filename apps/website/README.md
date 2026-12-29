@@ -153,6 +153,28 @@ pnpm exec wrangler d1 execute solum-website --remote --command "SELECT COUNT(*) 
 
 Keep exported files private. They contain email addresses.
 
+## A/B tests
+
+Experiments live in [`functions/_lib/ab.config.ts`](functions/_lib/ab.config.ts). The hero headline test has control `a` and variant `b`, with Korean and English copy. To test another copy block, add `data-ab="<slot>"` to that element and add the slot under each variant.
+
+How it works:
+
+- On `/` and `/ko/`, `functions/_middleware.ts` assigns a variant by weight on the first visit and stores only `hero.<variant>` in the first-party `solum_ab` cookie (HttpOnly, SameSite=Lax, 180 days). Later visits read it back, so a visitor keeps the same variant. No visitor id, IP or third-party script is used.
+- The variant copy is swapped into the HTML on the server, so there is no flicker. Home pages are sent with `Cache-Control: private, no-cache` so one visitor's variant is not reused for another.
+- Crawlers and link-preview bots always get the control copy. Title, description, Open Graph tags and the canonical URL are never changed.
+- `?v=b` (or `?v=a`) previews a variant. A preview is not stored and not counted.
+- One exposure is counted per new assignment, aggregated per experiment, variant, locale and day in `ab_exposures`. A waitlist sign-up stores the variant from the visitor's cookie in `waitlist.ab_variant`.
+- Apply `migrations/0003_ab_tests.sql` before deploying (`pnpm db:migrate:remote`).
+
+Read results (needs the Cloudflare login, so admin only):
+
+```sh
+node scripts/ab-stats.mjs --remote   # production
+node scripts/ab-stats.mjs            # local D1
+```
+
+It prints exposures, waitlist sign-ups and conversion rate per variant.
+
 ## Screenshots and fonts
 
 The product screenshots are the current app screens from `screenshots/current/` in this repository (PR #202), taken from the synthetic sample workspace. English pages show the light appearance and Korean pages the dark one; the appearance toggle swaps them to match. Inter and Pretendard are the same bundled SIL OFL fonts as the app, served from this site. The build writes a smaller Pretendard subset (`scripts/subset-font.mjs`) with the 2,350 common Hangul syllables plus every character on the site, about 490 KB instead of 2 MB.

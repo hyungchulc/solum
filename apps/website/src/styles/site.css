@@ -766,7 +766,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
-  align-items: stretch;
+  align-items: start;
 }
 .vignette-card {
   display: flex;
@@ -793,7 +793,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
   color: var(--label-primary);
 }
 .vignette-surface {
-  flex: 1;
+  flex: 0 0 auto;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -1027,8 +1027,20 @@ button, input, select, textarea { font: inherit; color: inherit; }
 @media (min-width: 901px) {
   .features-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 14px; }
   .feature-card { grid-column: span 2; }
-  .feature-card:nth-child(4) { grid-column: 2 / span 2; }
-  .feature-card:nth-child(5) { grid-column: 4 / span 2; }
+  /* Five features: three on top, two half-width cards below, so the block reads as one rectangle. */
+  .feature-card:nth-child(4),
+  .feature-card:nth-child(5) { grid-column: span 3; }
+  .feature-card:nth-child(n + 4) {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    column-gap: 18px;
+    align-items: center;
+    padding-block: 24px;
+  }
+  .feature-card:nth-child(n + 4) .feature-icon { margin-bottom: 0; grid-row: span 2; }
+}
+@media (min-width: 641px) and (max-width: 900px) {
+  .features-grid .feature-card:last-child:nth-child(odd) { grid-column: 1 / -1; }
 }
 
 /* Vignette v7: work list and finished work */
@@ -1082,4 +1094,12 @@ button, input, select, textarea { font: inherit; color: inherit; }
   font-weight: 680;
   letter-spacing: 0.02em;
   color: var(--forest);
+}
+
+
+/* v8: hero lead wraps at phrase edges, never inside a phrase */
+.hero-copy .lead .lead-line { display: block; }
+.hero-copy .lead .nb { white-space: nowrap; }
+@media (max-width: 360px) {
+  .hero-copy .lead .nb { white-space: normal; }
 }
