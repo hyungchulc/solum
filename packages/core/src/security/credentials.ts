@@ -2,6 +2,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync
 import { join } from "node:path";
 import { told } from "../texts.js";
 import { KeychainVault, type SecretVault } from "./keychain.js";
+import { inspectWindowsAcl, type WindowsAclOptions } from "./windowsAcl.js";
 
 const UNUSED_MS = 60 * 60 * 1000;
 
@@ -26,7 +27,7 @@ export class Credentials {
   private readonly dir: string;
 
   /** Each folder has one owner, because `removeUnused` takes away what its caller does not know. */
-  constructor(workspaceDir: string, folder = "credentials", private readonly vault: SecretVault | undefined = systemVault(workspaceDir, folder)) {
+  constructor(workspaceDir: string, folder = "credentials", private readonly vault: SecretVault | undefined = systemVault(workspaceDir, folder), private readonly acl: WindowsAclOptions = {}) {
     this.dir = join(workspaceDir, folder);
   }
 
@@ -68,10 +69,12 @@ export class Credentials {
     const temporary = path + ".new";
     try {
       writeFileSync(temporary, "", { mode: 0o600, flag: "wx" });
-      // Some drives refuse it, or accept it without effect. What counts is the mode that the file has then.
+      // Some drives refuse it, or accept it without effect. What counts is the mode (or, on Windows, the access list) that the file has then.
       try { chmodSync(temporary, 0o600); } catch { /* Checked below. */ }
-      // Windows has no such modes.
-      if (process.platform !== "win32" && statSync(temporary).mode & 0o077) {
+      // Windows has no such modes: its access list is checked instead, and anything but private is refused.
+      const platform = this.acl.platform ?? process.platform;
+      const shared = platform === "win32" ? inspectWindowsAcl(temporary, this.acl) !== "private" : (statSync(temporary).mode & 0o077) !== 0;
+      if (shared) {
         throw told(Error, "Solum saves no password here, because the drive of this workspace lets other accounts read it.");
       }
       writeFileSync(temporary, value);

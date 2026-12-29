@@ -9,14 +9,14 @@ import {
   FOREST_CHOICES, superseded, ForestAgent, ForestError, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   checkSignIn, Conversations,
   agentEndpoint, BRIDGE_PORT, bridgeCommand, detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
-  getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
+  getDefaultChannelAdapters, getSettings, grantPrivateWindowsAcl, Harness, inEnglish, isDashboardRequest, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, REPORT_PARTS, moveOldSettings, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
   summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
   textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
   type ExecutionGateRequest,
   type McpGrants, type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type ReportPart, type SettingsPatch, type SolumSettings, type SolumText,
-  type UpdateRecordInput,
+  type UpdateRecordInput, type WindowsAclOptions,
 } from "@solum/core";
 import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
 import { diagnose } from "./doctor.js";
@@ -82,13 +82,19 @@ const APP_ORIGINS = new Set(["tauri://localhost", "http://tauri.localhost", "htt
 const endpointUrl = (port: number) => `http://127.0.0.1:${port}/mcp`;
 
 export async function createSolumContext(
-  options: { workspaceDir?: string; port?: number; /** Puts a restore in place that waits for a start. Only for solumd. */ finishRestore?: boolean } = {},
+  options: { workspaceDir?: string; port?: number; /** Puts a restore in place that waits for a start. Only for solumd. */ finishRestore?: boolean; /** Windows access-list runner and platform. Tests inject a fake one; system programs are the default. */ acl?: WindowsAclOptions } = {},
 ): Promise<SolumContext> {
   const chosen = options.workspaceDir || process.env.SOLUM_WORKSPACE_DIR;
   const workspaceDir = path.resolve(chosen || path.join(os.homedir(), ".solum"));
+  const platform = options.acl?.platform ?? process.platform;
   await mkdir(workspaceDir, { recursive: true, mode: 0o700 });
   // Earlier versions left it readable for other accounts. A folder that the user chose keeps its own rights.
-  if (!chosen) await chmod(workspaceDir, 0o700);
+  if (!chosen) {
+    if (platform === "win32") {
+      // As mode 700 does elsewhere: only this account, SYSTEM and Administrators, inherited by new files and folders.
+      if (!grantPrivateWindowsAcl(workspaceDir, options.acl)) throw new Error("Solum could not limit access to its workspace to this account.");
+    } else await chmod(workspaceDir, 0o700);
+  }
   const port = options.port ?? (Number(process.env.SOLUM_PORT) || DEFAULT_PORT);
   if (options.finishRestore) {
     const restored = await applyRestore(workspaceDir);
@@ -96,7 +102,7 @@ export async function createSolumContext(
     else if (restored) console.log(`Restored ${restored.backup.name}. The workspace from before is in ${path.join(workspaceDir, restored.aside)}.`);
   }
   assertNoExchange(workspaceDir);
-  const db = new OneDb({ workspaceDir });
+  const db = new OneDb({ workspaceDir, acl: options.acl });
   try {
     // One that started just now.
     assertNoExchange(workspaceDir);
@@ -105,7 +111,9 @@ export async function createSolumContext(
     throw error;
   }
   if (db.rights === "shared") {
-    console.warn(`Other accounts on this computer may be able to read ${db.dbPath}, because its drive does not take file modes.`);
+    console.warn(platform === "win32"
+      ? `Other accounts on this computer may be able to read ${db.dbPath}, because its folder lets them read it.`
+      : `Other accounts on this computer may be able to read ${db.dbPath}, because its drive does not take file modes.`);
   }
   try {
     moveOldSettings(db);

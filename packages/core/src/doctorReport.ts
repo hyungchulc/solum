@@ -2,7 +2,6 @@
 export const DOCTOR_MESSAGES = [
   "Database not initialized. Start Solum once to create it.",
   "Cannot access the database file. Check the workspace location and permissions.",
-  "POSIX file modes are unavailable. Check the database access controls manually.",
   "Database or SQLite sidecar is accessible to other accounts. Restrict access before storing private data.",
   "Database and existing SQLite sidecars have private file modes.",
   "Could not verify database file modes. Check file permissions.",

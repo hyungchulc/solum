@@ -143,3 +143,41 @@ describe("doctor (offline workspace)", () => {
     } finally { await new Promise<void>((resolve) => server.close(() => resolve())); }
   });
 });
+
+describe("doctor on Windows access lists", () => {
+  const USER_SID = "S-1-5-21-1111111111-2222222222-3333333333-1001";
+  const aclOutput = (path: string, shared: boolean) => `${path} *S-1-5-18:(OI)(CI)(F)\n    *S-1-5-32-544:(OI)(CI)(F)\n    *${USER_SID}:(OI)(CI)(F)\n${shared ? "    *S-1-5-32-545:(I)(OI)(CI)(RX)\n" : ""}`;
+  let shared: "none" | "workspace" | "database" | "unreadable" = "none";
+  const run = (program: string, args: string[]) => {
+    if (shared === "unreadable" || !program.endsWith("icacls.exe") || args[1] !== "/sid") return { status: 1, stdout: "", stderr: "denied" };
+    const path = args[0]!;
+    return { status: 0, stdout: aclOutput(path, shared === "workspace" ? path === workspace : shared === "database" && path.startsWith(join(workspace, "solum.db"))), stderr: "" };
+  };
+  const diagnoseWindows = () => diagnose({ workspaceDir: workspace, port: 0, acl: { platform: "win32", run, userSid: USER_SID, systemRoot: "C:\\Windows" } });
+
+  it("reports the workspace and database access lists instead of POSIX file modes", async () => {
+    shared = "none";
+    const healthy = await diagnoseWindows();
+    expect(check(healthy, "workspace.permissions")).toMatchObject({ status: "pass", message: "Workspace directory has private file modes." });
+    expect(check(healthy, "database.permissions")).toMatchObject({ status: "pass", message: "Database and existing SQLite sidecars have private file modes." });
+    expect(JSON.stringify(healthy)).not.toContain("POSIX file modes");
+
+    shared = "workspace";
+    const workspaceShared = await diagnoseWindows();
+    expect(check(workspaceShared, "workspace.permissions")?.status).toBe("warn");
+    expect(check(workspaceShared, "database.permissions")?.status).toBe("pass");
+
+    shared = "database";
+    const databaseShared = await diagnoseWindows();
+    expect(check(databaseShared, "workspace.permissions")?.status).toBe("pass");
+    expect(check(databaseShared, "database.permissions")?.status).toBe("fail");
+    expect(doctorExitCode(databaseShared)).toBe(1);
+  });
+
+  it("fails closed when the access lists cannot be read", async () => {
+    shared = "unreadable";
+    const result = await diagnoseWindows();
+    expect(check(result, "workspace.permissions")?.status).toBe("fail");
+    expect(check(result, "database.permissions")?.status).toBe("fail");
+  });
+});

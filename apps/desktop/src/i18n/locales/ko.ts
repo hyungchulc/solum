@@ -918,7 +918,6 @@ export const ko = {
   "The server lists more tools than are shown.": "서버가 표시한 것보다 많은 도구를 제공합니다.",
   "Database not initialized. Start Solum once to create it.": "데이터베이스가 초기화되지 않았습니다. Solum을 한 번 실행해 생성하세요.",
   "Cannot access the database file. Check the workspace location and permissions.": "데이터베이스 파일에 접근할 수 없습니다. 작업 공간 위치와 권한을 확인하세요.",
-  "POSIX file modes are unavailable. Check the database access controls manually.": "POSIX 파일 권한을 확인할 수 없습니다. 데이터베이스 접근 권한을 직접 확인하세요.",
   "Database or SQLite sidecar is accessible to other accounts. Restrict access before storing private data.": "다른 계정이 데이터베이스 또는 SQLite 보조 파일에 접근할 수 있습니다. 개인 데이터를 저장하기 전에 권한을 제한하세요.",
   "Database and existing SQLite sidecars have private file modes.": "데이터베이스와 기존 SQLite 보조 파일의 접근 권한이 제한되어 있습니다.",
   "Could not verify database file modes. Check file permissions.": "데이터베이스 파일 권한을 확인하지 못했습니다. 파일 권한을 확인하세요.",

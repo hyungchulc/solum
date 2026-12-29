@@ -884,7 +884,6 @@ export const ja = {
   "The server lists more tools than are shown.": "サーバには、ここに表示した以外のツールもあります。",
   "Database not initialized. Start Solum once to create it.": "データベースはまだ作成されていません。Solum を一度起動すると作成されます。",
   "Cannot access the database file. Check the workspace location and permissions.": "データベースファイルにアクセスできません。ワークスペースの場所とアクセス権を確認してください。",
-  "POSIX file modes are unavailable. Check the database access controls manually.": "POSIX のファイルモードを利用できません。データベースのアクセス制御を手動で確認してください。",
   "Database or SQLite sidecar is accessible to other accounts. Restrict access before storing private data.": "データベースまたは SQLite の付属ファイルに、ほかのアカウントがアクセスできます。非公開のデータを保存する前に、アクセスを制限してください。",
   "Database and existing SQLite sidecars have private file modes.": "データベースと既存の SQLite 付属ファイルは、自分だけがアクセスできるモードです。",
   "Could not verify database file modes. Check file permissions.": "データベースのファイルモードを確認できませんでした。ファイルのアクセス権を確認してください。",

@@ -29,10 +29,11 @@ An agent cannot claim more: what it says about its own provenance is ignored, an
 
 ## Files
 
-This is about file modes on macOS and Linux. Access lists are not checked, and Windows has no such modes.
+On macOS and Linux this is about file modes. On Windows, where files have no modes, Solum reads and sets access lists (DACLs) through the system `icacls` and `whoami` programs, run directly and never through a shell. A file counts as private when only the current user's SID, `SYSTEM`, `Administrators` and `OWNER RIGHTS` are allowed; any other account that is allowed makes it shared.
 
-- A new workspace, and the default one in `~/.solum`, get mode 700. If that fails for the default one, Solum does not start. A folder that the user chose keeps its mode.
-- The database gets mode 600 at every start, an older one too. Some drives, such as an external one without file modes, do not take it. Solum then still opens the database, because the user chose that place, but says so at the start and as `databaseRights: "shared"` in `GET /api/security`.
+- A new workspace, and the default one in `~/.solum`, get mode 700. On Windows the default workspace gets inheritance removed and full access for only the current user, `SYSTEM` and `Administrators` (inherited by new files and folders; existing entries of other accounts are removed first). If that fails for the default one, Solum does not start. A folder that the user chose keeps its mode or access list.
+- The database gets mode 600 at every start, an older one too. On Windows its access list (and those of existing `-wal`/`-shm` files) is read, not changed, and reported as `databaseRights: "shared"` when another account is allowed. Some drives, such as an external one without file modes, do not take the mode, and a chosen Windows folder that lets other accounts in keeps its list. Solum then still opens the database, because the user chose that place, but says so at the start and as `databaseRights: "shared"` in `GET /api/security`.
+- On Windows, `Credentials.add` refuses to save a password in a file that other accounts can read, the same as on a shared drive on macOS and Linux.
 - Uploads and memory pages get mode 600 when Solum writes them. Pages that were already in a connected folder keep theirs until then.
 - Memory paths cannot leave the memory folder, by `..` or by a symbolic link.
 - The database is not encrypted. Anyone who can read the user's files, or a backup of them that is not encrypted, can read it. Encryption is open in #16.

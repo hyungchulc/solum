@@ -38,3 +38,30 @@ it.skipIf(process.platform === "win32")("calls a new database private, whether o
   expect(db.rights).toBe("private");
   db.close();
 });
+
+const USER_SID = "S-1-5-21-1111111111-2222222222-3333333333-1001";
+const aclOutput = (path: string, extra = "") => `${path} *S-1-5-18:(OI)(CI)(F)\n    *S-1-5-32-544:(OI)(CI)(F)\n    *${USER_SID}:(OI)(CI)(F)\n${extra}`;
+
+it("reads the Windows access list of the database instead of file modes", () => {
+  let shared = false;
+  const run = (program: string, args: string[]) => program.endsWith("icacls.exe") && args[1] === "/sid"
+    ? { status: 0, stdout: aclOutput(args[0]!, shared ? "    *S-1-5-32-545:(I)(OI)(CI)(RX)\n" : ""), stderr: "" }
+    : { status: 1, stdout: "", stderr: "" };
+  const options = { platform: "win32" as const, run, userSid: USER_SID, systemRoot: "C:\\Windows" };
+  const first = new OneDb({ workspaceDir: dir, acl: options });
+  expect(first.rights).toBe("private");
+  first.close();
+  expect(chmodSync).not.toHaveBeenCalled();
+
+  shared = true;
+  const second = new OneDb({ workspaceDir: dir, acl: options });
+  expect(second.rights).toBe("shared");
+  second.close();
+});
+
+it("says the Windows rights are unknown when the access list cannot be read", () => {
+  const run = () => ({ status: 1, stdout: "", stderr: "denied" });
+  const db = new OneDb({ workspaceDir: dir, acl: { platform: "win32", run, userSid: USER_SID } });
+  expect(db.rights).toBe("unknown");
+  db.close();
+});

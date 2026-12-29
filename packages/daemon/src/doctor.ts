@@ -1,9 +1,10 @@
+import { existsSync } from "node:fs";
 import { access, constants, stat } from "node:fs/promises";
 import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { checkSignIn, checkLocalEmbeddingInventory, DEFAULT_SOLUM_SETTINGS, detectAvailableModels, mergeSettings, readManifest, type SolumSettings, type MemorySystemKind } from "@solum/core";
+import { checkSignIn, checkLocalEmbeddingInventory, DEFAULT_SOLUM_SETTINGS, detectAvailableModels, inspectWindowsAcl, mergeSettings, readManifest, type SolumSettings, type MemorySystemKind, type WindowsAclOptions } from "@solum/core";
 
 import type { DoctorCheck, DoctorMessage, DoctorReport } from "@solum/core";
 export type { DoctorCheck, DoctorReport } from "@solum/core";
@@ -12,6 +13,8 @@ export interface DoctorOptions {
   /** Supplied only by the daemon route, never by an HTTP body or CLI flag. */
   running?: { backendReady(kind: MemorySystemKind): boolean; activeKind(): MemorySystemKind };
   signal?: AbortSignal;
+  /** Windows access-list runner and platform. Tests inject a fake one; system programs are the default. */
+  acl?: WindowsAclOptions;
 }
 const row = (id: string, status: DoctorCheck["status"], message: DoctorMessage): DoctorCheck => ({ id, status, message });
 const missing = (error: unknown) => (error as NodeJS.ErrnoException)?.code === "ENOENT";
@@ -34,7 +37,7 @@ function paths(value: unknown): Record<string, string> {
   return value as Record<string, string>;
 }
 
-async function database(workspace: string, checks: DoctorCheck[]): Promise<Config | null> {
+async function database(workspace: string, checks: DoctorCheck[], acl?: WindowsAclOptions): Promise<Config | null> {
   const dbPath = join(workspace, "solum.db");
   try {
     if (!(await stat(dbPath)).isFile()) throw new Error("Not a file");
@@ -43,8 +46,15 @@ async function database(workspace: string, checks: DoctorCheck[]): Promise<Confi
     checks.push(row("database", "fail", "Cannot access the database file. Check the workspace location and permissions.")); return null;
   }
   // OneDb's constructor repairs modes and initializes tables. A diagnostic must observe, not repair, those conditions.
-  if (process.platform === "win32") checks.push(row("database.permissions", "warn", "POSIX file modes are unavailable. Check the database access controls manually."));
-  else {
+  if ((acl?.platform ?? process.platform) === "win32") {
+    // On Windows the access list takes the place of file modes; only the current account, SYSTEM and Administrators may be allowed.
+    const rights = [dbPath, dbPath + "-wal", dbPath + "-shm"].filter((file) => existsSync(file)).map((file) => inspectWindowsAcl(file, acl));
+    checks.push(rights.includes("shared")
+      ? row("database.permissions", "fail", "Database or SQLite sidecar is accessible to other accounts. Restrict access before storing private data.")
+      : rights.includes("unknown")
+        ? row("database.permissions", "fail", "Could not verify database file modes. Check file permissions.")
+        : row("database.permissions", "pass", "Database and existing SQLite sidecars have private file modes."));
+  } else {
     try {
       const modes = await Promise.all([dbPath, dbPath + "-wal", dbPath + "-shm"].map(async (file) => {
         try { return (await stat(file)).mode; } catch (error) { if (missing(error) && file !== dbPath) return 0; throw error; }
@@ -165,14 +175,24 @@ export async function diagnose(options: DoctorOptions = {}): Promise<DoctorRepor
   checks.push(workspaceOk ? row("workspace", "pass", "Workspace directory is readable and writable.")
     : workspaceMissing ? row("workspace", "warn", "Workspace has not been initialized. Start Solum once to create it.")
     : row("workspace", "fail", "Workspace exists but is inaccessible, not a directory, or not writable. Check its location and permissions."));
-  if (workspaceOk && process.platform !== "win32") {
-    try {
-      checks.push((await stat(workspace)).mode & 0o077
-        ? row("workspace.permissions", "warn", "Workspace directory permits access by other accounts. Restrict it to your user.")
-        : row("workspace.permissions", "pass", "Workspace directory has private file modes."));
-    } catch { checks.push(row("workspace.permissions", "fail", "Workspace permissions could not be verified.")); }
+  const platform = options.acl?.platform ?? process.platform;
+  if (workspaceOk) {
+    if (platform === "win32") {
+      const rights = inspectWindowsAcl(workspace, options.acl);
+      checks.push(rights === "private"
+        ? row("workspace.permissions", "pass", "Workspace directory has private file modes.")
+        : rights === "shared"
+          ? row("workspace.permissions", "warn", "Workspace directory permits access by other accounts. Restrict it to your user.")
+          : row("workspace.permissions", "fail", "Workspace permissions could not be verified."));
+    } else {
+      try {
+        checks.push((await stat(workspace)).mode & 0o077
+          ? row("workspace.permissions", "warn", "Workspace directory permits access by other accounts. Restrict it to your user.")
+          : row("workspace.permissions", "pass", "Workspace directory has private file modes."));
+      } catch { checks.push(row("workspace.permissions", "fail", "Workspace permissions could not be verified.")); }
+    }
   }
-  const config = workspaceOk ? await database(workspace, checks) : workspaceMissing ? freshConfig() : null;
+  const config = workspaceOk ? await database(workspace, checks, options.acl) : workspaceMissing ? freshConfig() : null;
   checks.push(options.running ? row("port", "pass", "This Solum daemon is responding on the loopback port.") : await portCheck(port));
   checks.push(...await modelChecks(config, options.signal));
   if (config) {

@@ -189,6 +189,51 @@ describe("server basics", () => {
     }
   });
 
+  it("tightens the access list of the default Windows workspace and keeps the list of a chosen folder", async () => {
+    const USER_SID = "S-1-5-21-1111111111-2222222222-3333333333-1001";
+    const aclOutput = (target: string, shared: boolean) => `${target} *S-1-5-18:(OI)(CI)(F)\n    *S-1-5-32-544:(OI)(CI)(F)\n    *${USER_SID}:(OI)(CI)(F)\n${shared ? "    *S-1-5-32-545:(I)(OI)(CI)(RX)\n" : ""}`;
+    const privateFolders = new Set<string>();
+    const grants: string[][] = [];
+    const run = (program: string, args: string[]) => {
+      if (program.endsWith("whoami.exe")) return { status: 0, stdout: `"PC\\user","${USER_SID}"\r\n`, stderr: "" };
+      if (!program.endsWith("icacls.exe")) return { status: 1, stdout: "", stderr: "unexpected program" };
+      const target = args[0]!;
+      if (args.includes("/grant:r")) {
+        grants.push(args);
+        privateFolders.add(target);
+        return { status: 0, stdout: "", stderr: "" };
+      }
+      if (args.includes("/sid")) {
+        const shared = ![...privateFolders].some((folder) => target === folder || target.startsWith(folder + path.sep));
+        return { status: 0, stdout: aclOutput(target, shared), stderr: "" };
+      }
+      return { status: 0, stdout: "", stderr: "" };
+    };
+    const acl = { platform: "win32" as const, run, userSid: USER_SID, systemRoot: "C:\\Windows" };
+    const home = await mkdtemp(path.join(os.tmpdir(), "solum-home-win-"));
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("SOLUM_WORKSPACE_DIR", "");
+    try {
+      const workspace = path.join(home, ".solum");
+      await mkdir(workspace);
+      const defaultContext = await createSolumContext({ port: 0, acl });
+      expect(defaultContext.db.rights).toBe("private");
+      defaultContext.db.close();
+      expect(grants).toEqual([[workspace, "/grant:r", "*S-1-5-18:(OI)(CI)F", "/grant:r", "*S-1-5-32-544:(OI)(CI)F", "/grant:r", `*${USER_SID}:(OI)(CI)F`, "/Q"]]);
+
+      grants.length = 0;
+      const chosen = path.join(home, "chosen");
+      await mkdir(chosen);
+      const chosenContext = await createSolumContext({ workspaceDir: chosen, port: 0, acl });
+      expect(chosenContext.db.rights).toBe("shared");
+      chosenContext.db.close();
+      expect(grants).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
   it("maps bad requests to client errors", async () => {
     expect((await call("GET", "/nope")).status).toBe(404);
     expect((await call("PUT", "/api/records", {})).status).toBe(405);
@@ -797,7 +842,7 @@ describe("security and Reprise", () => {
     expect((await ok("POST", "/api/security/test-gate", { ...plan, approvedTarget: "other@example.com" })).decision.allowed).toBe(false);
     expect((await ok("POST", "/api/security/test-gate", { ...plan, approvedTarget: request.target })).decision.allowed).toBe(true);
     const { audit, databaseRights } = await ok("GET", "/api/security");
-    expect(databaseRights).toBe(process.platform === "win32" ? "unknown" : "private");
+    expect(databaseRights).toBe("private");
     expect(audit.map((entry: { allowed: boolean }) => entry.allowed)).toEqual([true, false, true, false]);
   });
 

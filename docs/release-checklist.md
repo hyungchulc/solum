@@ -59,7 +59,7 @@ See [`docs/security.md`](docs/security.md) for the full boundary description and
   - memory plugins are code — only the user can add one, and the UI warns before running it;
   - the Tauri window has no content security policy (`csp: null` in `tauri.conf.json`) — needs a check in the packaged app (#20);
   - **the local vault/database is not encrypted (#16)** — anyone who can read the user's files or a backup without encryption can read the database; optional encryption (SQLCipher + AES-GCM) is open in #16;
-  - **file modes only** — Solum relies on POSIX modes (700/600) and does not check access lists (ACLs); Windows has no such modes, and some drives (e.g. external drives without file modes) cannot take them.
+  - **file modes and Windows access lists only** — on macOS and Linux Solum relies on POSIX modes (700/600) and some drives (e.g. external drives without file modes) cannot take them; on Windows it reads and sets access lists (DACLs) through `icacls`, but that path has been verified only with a fake runner in tests, not yet on a real Windows install (#156).
 
 ## 3. Documentation and developer essentials
 

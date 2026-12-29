@@ -17,12 +17,15 @@ import { LINKS_SCHEMA } from "./recordLinks.js";
 import { RECORDINGS_SCHEMA } from "../meetings/recordings.js";
 import { NEWEST_CAPTURES, TIMELINE_SCHEMA } from "../timeline/captureWindow.js";
 import { noteBookmark, noteEdit, TRASH_SCHEMA } from "./recordTrash.js";
+import { inspectWindowsAcl, type WindowsAclOptions } from "../security/windowsAcl.js";
 
 export interface OneDbOptions {
   /** Holds the database and the uploads directory. Created when missing. */
   workspaceDir: string;
   /** Defaults to `<workspaceDir>/solum.db`. */
   dbPath?: string;
+  /** Windows access-list runner and platform. Tests inject a fake one; the system programs are the default. */
+  acl?: WindowsAclOptions;
 }
 
 export interface CreateRecordInput {
@@ -115,15 +118,18 @@ const STATUSES: readonly RecordStatus[] = ["inbox", "todo", "in_progress", "done
 const UPLOADS_DIR = "uploads";
 
 /**
- * Whether the file modes keep other accounts on the computer from reading the database. "unknown" on Windows, which has no such
- * modes. Access lists are not looked at.
+ * Whether the file modes (macOS, Linux) or the access list (Windows) keep other accounts on the computer from reading
+ * the database. On Windows only the current account, SYSTEM, Administrators and OWNER RIGHTS may be allowed.
  */
 export type DatabaseRights = "private" | "shared" | "unknown";
 
 /** Notes and screen text are in the database. SQLite gives new side files the same mode. */
-function restrict(dbPath: string): DatabaseRights {
+function restrict(dbPath: string, acl: WindowsAclOptions = {}): DatabaseRights {
   closeSync(openSync(dbPath, "a", 0o600));
-  if (process.platform === "win32") return "unknown";
+  if ((acl.platform ?? process.platform) === "win32") {
+    const rights = [dbPath, dbPath + "-wal", dbPath + "-shm"].filter((path) => existsSync(path)).map((path) => inspectWindowsAcl(path, acl));
+    return rights.includes("shared") ? "shared" : rights.includes("unknown") ? "unknown" : "private";
+  }
   const modes = [dbPath, dbPath + "-wal", dbPath + "-shm"].filter((path) => existsSync(path)).map((path) => {
     try {
       chmodSync(path, 0o600);
@@ -408,7 +414,7 @@ export class OneDb {
     mkdirSync(this.workspaceDir, { recursive: true, mode: 0o700 });
     if (this.dbPath !== ":memory:") {
       mkdirSync(dirname(this.dbPath), { recursive: true, mode: 0o700 });
-      this.rights = restrict(this.dbPath);
+      this.rights = restrict(this.dbPath, options.acl);
     }
     this.sqlite = new DatabaseSync(this.dbPath);
     this.sqlite.exec(

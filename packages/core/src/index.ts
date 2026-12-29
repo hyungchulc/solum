@@ -3,6 +3,7 @@ export * from "./texts.js";
 export * from "./security/provenanceGate.js";
 export * from "./security/ingestFilter.js";
 export * from "./security/scrubSecrets.js";
+export * from "./security/windowsAcl.js";
 export * from "./db/oneDb.js";
 export * from "./db/recordSearch.js";
 export * from "./db/recordTrash.js";
