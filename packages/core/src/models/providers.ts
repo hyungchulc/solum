@@ -6,6 +6,7 @@ import type { ModelProviderInfo } from "../types.js";
 import { inEnglish, reasonOf, told, withText, type SolumText } from "../texts.js";
 import { afterAnswer, claudeLimits, codexLimits, hitLimit, limitText, type LimitReading } from "./limits.js";
 import type { SentPlace } from "./sentLog.js";
+import { parseOllamaTags } from "./ollamaInventory.js";
 
 export interface ModelRequest {
   /** Standing instructions. */
@@ -347,6 +348,8 @@ export interface Destination {
 export interface AskOptions extends Omit<CallOptions, "check"> {
   check?: () => void;
   once?: boolean;
+  /** The selected model must still be positively verified on this computer immediately before the call. */
+  localOnly?: boolean;
 }
 
 /** A local CLI's help contract is checked only on an explicit model/sign-in request.
@@ -462,9 +465,31 @@ export function ollamaUrl(path: string) {
   return new URL(path, url);
 }
 
-async function runOllama(model: string, { system, prompt }: ModelRequest, signal: AbortSignal, check: () => void): Promise<ModelAnswer> {
+/** Snapshot a literal loopback destination. Never resolve a host or use credentials for a local-only request. */
+function localOllamaUrl(url: URL): URL | undefined {
+  if (url.username || url.password || !["http:", "https:"].includes(url.protocol)) return undefined;
+  if (url.hostname === "localhost") url.hostname = "127.0.0.1";
+  return /^(127(?:\.\d+){3}|\[::1\])$/.test(url.hostname) ? url : undefined;
+}
+
+async function localTagAt(url: URL, model: string, signal: AbortSignal): Promise<boolean> {
+  try {
+    const response = await fetch(new URL("/api/tags", url), { redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(1500)]) });
+    if (!response.ok) return false;
+    const found = parseOllamaTags(await response.json(), "this-computer")?.models.filter(({ name }) => name === model || name === `${model}:latest`);
+    return found?.length === 1 && found[0]?.location === "this-computer";
+  } catch { return false; }
+}
+
+async function runOllama(model: string, { system, prompt }: ModelRequest, signal: AbortSignal, check: () => void, localOnly: boolean): Promise<ModelAnswer> {
+  const configured = ollamaUrl("/api/chat"), destination = localOnly ? localOllamaUrl(configured) : configured;
+  // Verify the selected tag at the exact origin about to receive the text. Unknown, changed, malformed and remote-only
+  // tags are not proof of locality. No body is sent before this metadata-only probe and the caller's final check.
+  if (!destination || (localOnly && !(await localTagAt(destination, model, signal))))
+    throw told(ModelError, "It does not run on this computer.");
+  signal.throwIfAborted();
   check();
-  const response = await fetch(ollamaUrl("/api/chat"), {
+  const response = await fetch(destination, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -513,7 +538,7 @@ export const canSearchWeb = (modelId: string) => modelId === "claude" || modelId
 export async function askModel(
   modelId: string,
   request: ModelRequest,
-  { signal, timeoutMs = 300_000, check: mayGo, once = false }: AskOptions = {},
+  { signal, timeoutMs = 300_000, check: mayGo, once = false, localOnly = false }: AskOptions = {},
 ): Promise<ModelAnswer> {
   const cli = Object.hasOwn(CLI_PROVIDERS, modelId) ? CLI_PROVIDERS[modelId]! : undefined;
   if (!cli && !modelId.startsWith(OLLAMA_PREFIX)) throw told(ModelError, "Solum cannot run the model \"{model}\".", { model: modelId });
@@ -527,9 +552,10 @@ export async function askModel(
     out = true;
   };
   try {
+    if (localOnly && cli) throw told(ModelError, "It does not run on this computer.");
     return cli
       ? await runCli(modelId, cli, request, combined, check, once ? cli.once : undefined)
-      : await runOllama(modelId.slice(OLLAMA_PREFIX.length), request, combined, check);
+      : await runOllama(modelId.slice(OLLAMA_PREFIX.length), request, combined, check, localOnly);
   } catch (error) {
     // Not the fault of the model.
     if (refused) throw refused.error;
