@@ -41,6 +41,7 @@ function standard(seen: { method: string; headers: http.IncomingHttpHeaders; par
     if (body.method === "initialize") json(res, initialization(body.id), 200, { "Mcp-Session-Id": "session-42" });
     else if (body.method === "notifications/initialized") res.writeHead(202).end();
     else if (body.method === "tools/list") onList(body, res);
+    else if (body.method === "server/discover") json(res, { jsonrpc: "2.0", id: body.id, error: { code: -32601, message: "Method not found" } });
     else json(res, { jsonrpc: "2.0", id: body.id, error: { code: -32000, message: "Tools must not be called." } });
   };
 }
@@ -84,14 +85,18 @@ describe("checkMcpServer over plain JSON-RPC", () => {
       expect(check.latencyMs).toBeGreaterThanOrEqual(0);
       expect(check.error).toBeUndefined();
     });
-    expect(seen.map((entry) => entry.method)).toEqual(["initialize", "notifications/initialized", "tools/list", "tools/list"]);
-    expect(seen[0]!.params).toMatchObject({ clientInfo: { name: "solum" }, capabilities: {} });
+    expect(seen.map((entry) => entry.method)).toEqual(["server/discover", "initialize", "notifications/initialized", "tools/list", "tools/list"]);
+    // The 2026-07-28 probe carries its revision and method as headers and uses no session.
+    expect(seen[0]!.headers["mcp-protocol-version"]).toBe("2026-07-28");
+    expect(seen[0]!.headers["mcp-method"]).toBe("server/discover");
     expect(seen[0]!.headers["mcp-session-id"]).toBeUndefined();
-    expect(seen[0]!.headers["mcp-protocol-version"]).toBeUndefined();
+    expect(seen[1]!.params).toMatchObject({ clientInfo: { name: "solum" }, capabilities: {} });
+    expect(seen[1]!.headers["mcp-session-id"]).toBeUndefined();
+    expect(seen[1]!.headers["mcp-protocol-version"]).toBeUndefined();
     // Every request after initialize carries the session and the negotiated protocol version.
-    expect(seen.slice(1).every((entry) => entry.headers["mcp-session-id"] === "session-42")).toBe(true);
-    expect(seen.slice(1).every((entry) => entry.headers["mcp-protocol-version"] === "2025-06-18")).toBe(true);
-    expect(seen[3]!.params).toEqual({ cursor: "page-2" });
+    expect(seen.slice(2).every((entry) => entry.headers["mcp-session-id"] === "session-42")).toBe(true);
+    expect(seen.slice(2).every((entry) => entry.headers["mcp-protocol-version"] === "2025-06-18")).toBe(true);
+    expect(seen[4]!.params).toEqual({ cursor: "page-2" });
   });
 
   it("sends the version the server negotiated, not the one Solum asked for", async () => {
@@ -100,17 +105,19 @@ describe("checkMcpServer over plain JSON-RPC", () => {
       seen.push({ method: String(body.method), headers });
       if (body.method === "initialize") json(res, initialization(body.id, { protocolVersion: "2024-11-05", capabilities: {} }));
       else if (body.method === "notifications/initialized") res.writeHead(202).end();
+      else if (body.method === "server/discover") json(res, { jsonrpc: "2.0", id: body.id, error: { code: -32601, message: "Method not found" } });
     }, async (endpoint) => {
       const check = await checkMcpServer(endpoint);
       expect(check).toMatchObject({ ok: true, protocolVersion: "2024-11-05", tools: [], toolsTruncated: false });
     });
-    expect(seen[1]!.headers["mcp-protocol-version"]).toBe("2024-11-05");
-    expect(seen.map((entry) => entry.method)).toEqual(["initialize", "notifications/initialized"]);
+    expect(seen[2]!.headers["mcp-protocol-version"]).toBe("2024-11-05");
+    expect(seen.map((entry) => entry.method)).toEqual(["server/discover", "initialize", "notifications/initialized"]);
   });
 
   it("reads a Streamable HTTP server-sent-events answer", async () => {
     await withServer((_req, res, body) => {
-      if (body.method === "initialize") {
+      if (body.method === "server/discover") json(res, { jsonrpc: "2.0", id: body.id, error: { code: -32601, message: "Method not found" } });
+      else if (body.method === "initialize") {
         res.writeHead(200, { "Content-Type": "text/event-stream", "Mcp-Session-Id": "sse-7" });
         res.write(": keep-alive\n\n");
         res.write(`event: message\ndata: ${JSON.stringify({ jsonrpc: "2.0", id: body.id, result: {
@@ -132,7 +139,8 @@ describe("checkMcpServer over plain JSON-RPC", () => {
 
   it("stops reading an open event stream once the answer has arrived", async () => {
     await withServer((_req, res, body) => {
-      if (body.method === "initialize") json(res, initialization(body.id));
+      if (body.method === "server/discover") json(res, { jsonrpc: "2.0", id: body.id, error: { code: -32601, message: "Method not found" } });
+      else if (body.method === "initialize") json(res, initialization(body.id));
       else if (body.method === "notifications/initialized") res.writeHead(202).end();
       else {
         res.writeHead(200, { "Content-Type": "text/event-stream" });
@@ -149,7 +157,8 @@ describe("checkMcpServer over plain JSON-RPC", () => {
     const methods: string[] = [];
     await withServer((_req, res, body) => {
       methods.push(String(body.method));
-      if (body.method === "initialize") json(res, initialization(body.id, { protocolVersion: "2024-11-05", capabilities: {}, serverInfo: { name: "No tools", version: "1.0" } }));
+      if (body.method === "server/discover") json(res, { jsonrpc: "2.0", id: body.id, error: { code: -32601, message: "Method not found" } });
+      else if (body.method === "initialize") json(res, initialization(body.id, { protocolVersion: "2024-11-05", capabilities: {}, serverInfo: { name: "No tools", version: "1.0" } }));
       else res.writeHead(202).end();
     }, async (endpoint) => {
       const check = await checkMcpServer(endpoint);
@@ -157,7 +166,7 @@ describe("checkMcpServer over plain JSON-RPC", () => {
       expect(check.tools).toEqual([]);
       expect(check.capabilities).toEqual({});
     });
-    expect(methods).toEqual(["initialize", "notifications/initialized"]);
+    expect(methods).toEqual(["server/discover", "initialize", "notifications/initialized"]);
   });
 
   it("flags a tool list that is longer than the check reads", async () => {
@@ -197,7 +206,10 @@ describe("checkMcpServer handshake validation", () => {
     ["a non-object result", { jsonrpc: "2.0", id: 1, result: "ok" }, "The server sent an invalid initialize result."],
     ["both result and error", { jsonrpc: "2.0", id: 1, result: {}, error: { code: 1, message: "no" } }, "The server sent an invalid JSON-RPC message."],
   ])("fails on %s", async (_label, answer, message) => {
-    await withServer((_req, res) => json(res, answer), async (endpoint) => {
+    await withServer((_req, res, body) => body.method === "server/discover"
+      ? json(res, { jsonrpc: "2.0", id: body.id, error: { code: -32601, message: "Method not found" } })
+      // The answers name the request that follows the probe; the mismatched-id case keeps its own id.
+      : json(res, answer && typeof answer === "object" && (answer as { id?: unknown }).id === 1 ? { ...answer, id: body.id } : answer), async (endpoint) => {
       expect(await checkMcpServer(endpoint)).toMatchObject({ ok: false, error: message });
     });
   });
@@ -211,7 +223,7 @@ describe("checkMcpServer handshake validation", () => {
     }, async (endpoint) => {
       expect(await checkMcpServer(endpoint)).toMatchObject({ ok: false, error: "The server answered with HTTP 400." });
     });
-    expect(methods).toEqual(["initialize", "notifications/initialized"]);
+    expect(methods).toEqual(["server/discover", "initialize", "notifications/initialized"]);
   });
 
   it.each([
