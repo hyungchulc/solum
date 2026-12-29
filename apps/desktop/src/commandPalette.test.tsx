@@ -271,6 +271,23 @@ describe('command palette in the app', () => {
     expect(screen.queryByText('Searching…')).toBeNull()
   })
 
+  it('keeps what was chosen with the arrow keys when more is found above it', async () => {
+    const chat = { id: 'c2', title: 'planning trip', pinned: false, onDevice: false, createdAt: '', updatedAt: '' }
+    let found = (_: never) => {}
+    vi.mocked(api.conversations).mockImplementation(query => query ? new Promise(done => { found = done }) : Promise.resolve({ conversations: [] }))
+    vi.mocked(api.bootstrap).mockImplementation(async () => ({ ...fixture(), records: [record('r1', 'Weekly planning'), record('r3', 'planning poker')] }))
+    vi.mocked(api.searchRecords).mockResolvedValue({ hits: ['r3', 'r1'].map(id => ({ recordId: id, type: 'note', title: id === 'r1' ? 'Weekly planning' : 'planning poker', at: '', excerpt: '', inText: false, score: 1 })) })
+    await openApp()
+    await openPalette()
+    fireEvent.change(input(), { target: { value: 'planning' } })
+    await waitFor(() => expect(api.conversations).toHaveBeenLastCalledWith('planning', expect.anything()))
+    fireEvent.keyDown(input(), { key: 'ArrowDown' })
+    expect(selected().textContent).toContain('Weekly planning')
+    act(() => found({ conversations: [chat] } as never))
+    expect(await screen.findByRole('option', { name: /planning trip/ })).toBeTruthy()
+    expect(selected().textContent).toContain('Weekly planning')
+  })
+
   it('searches memory pages and opens the Memory view on the page', async () => {
     await openApp()
     await openPalette()
