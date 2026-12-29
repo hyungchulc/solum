@@ -26,6 +26,7 @@ import { diagnose } from "./doctor.js";
 import { checkWorkspaceFilesystem, type WorkspaceFilesystemState } from "./workspaceFilesystemStatus.js";
 import { applyExtension, chooseClis, requestOf, resolveServer, searchServers, takeServer, wordsFor } from "./extensions.js";
 import { applySkill, lookAtSkill, skillRequestOf, takeSkill, wordsForSkill } from "./skills.js";
+import { privacyOverview } from "./privacyOverview.js";
 import { problemReport } from "./problemReport.js";
 import { checkAndRecoverDatabase, readBackupFolder, recoveryJournalFingerprint, resolveRecoveryAfterRestore, resolveRecoveryAsEmpty, waitingRecoveryChoice, type DatabaseIntegrityReport, type DatabaseRecovery } from "@solum/core";
 import { HttpError, refuse } from "./refuse.js";
@@ -520,6 +521,15 @@ async function listModels({ db }: SolumContext): Promise<ModelProviderInfo[]> {
     choosing("quota", "Quota", `Picks by what is left of your subscriptions and when that expires, and says why. It may ask ${names}.`),
     choosing("auto_quota", "Auto + Quota", `Auto picks how strong a model answers, and Quota picks whose. It may ask ${names}.`),
   ];
+}
+
+/** Counts, switches and fixed sentences only, for the panel in the settings and the file that is made of it. */
+async function privacyNow({ ctx }: RouteCall) {
+  // A memory that is not there right now has no number. The rest is still true.
+  const [models, memoryPages] = await Promise.all([
+    detectAvailableModels(), ctx.memoryHub.active.status().then(({ fileCount }) => fileCount, () => undefined),
+  ]);
+  return { summary: privacyOverview(ctx, { version: VERSION, models, ...(memoryPages !== undefined && { memoryPages }) }) };
 }
 
 const USAGE_DAYS = 30;
@@ -2047,6 +2057,7 @@ const ROUTES: Route[] = [
       db: ctx.db, version: VERSION, description: optString(body, "description") ?? "", parts: reportParts(body), doctor: () => checkSetup(ctx, signal),
     }),
   }))),
+  route("GET", "/api/privacy-overview", startsPrograms(privacyNow)),
   route("GET", "/api/settings", ({ ctx }) => ({ settings: getSettings(ctx.db) })),
   route("PATCH", "/api/settings", changeSettings),
   route("POST", "/api/settings/reset", restoreSettings),
