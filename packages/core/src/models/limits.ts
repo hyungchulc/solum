@@ -2,9 +2,15 @@ import type { OneDb } from "../db/oneDb.js";
 import type { SolumText } from "../texts.js";
 
 /** The windows that programs name in their output, with how long each one lasts. A name that is not here is not known, and gives no value. */
-export const LIMIT_WINDOW_MS = { five_hour: 5 * 3_600_000, seven_day: 7 * 86_400_000, seven_day_opus: 7 * 86_400_000, seven_day_sonnet: 7 * 86_400_000 };
-export type LimitWindow = keyof typeof LIMIT_WINDOW_MS;
-const isWindow = (value: unknown): value is LimitWindow => typeof value === "string" && Object.hasOwn(LIMIT_WINDOW_MS, value);
+export const WINDOW_MS = { five_hour: 5 * 3_600_000, seven_day: 7 * 86_400_000, seven_day_opus: 7 * 86_400_000, seven_day_sonnet: 7 * 86_400_000 };
+export const LIMIT_WINDOW_MS = WINDOW_MS;
+export type LimitWindow = keyof typeof WINDOW_MS;
+/** Whether a limit counts for one model of a program. Those that are only for some models name them. `model` is missing when the program chooses. */
+export const countsFor = (window: LimitWindow | undefined, model?: string): boolean => {
+  const only = /_(opus|sonnet)$/.exec(window ?? "")?.[1];
+  return !only || !!model?.toLowerCase().includes(only);
+};
+const isWindow = (value: unknown): value is LimitWindow => typeof value === "string" && Object.hasOwn(WINDOW_MS, value);
 
 /** What is known about a limit that was hit. Nothing in it means that the program said no more than that. */
 export interface HitLimit {
@@ -36,9 +42,9 @@ function claudeReading(window: LimitWindow, info: Json, now: Date): LimitReading
   const { utilization, resetsAt, status } = info, left = resetsAt * 1000 - now.getTime();
   return {
     window, ...(REACHED.has(status) && { reached: REACHED.get(status) }),
-    // A part of 1, not of 100.
-    ...(typeof utilization === "number" && utilization >= 0 && utilization <= 1 && { usedPct: Math.round(utilization * 100) }),
-    ...(Number.isInteger(resetsAt) && { ...resetTime(resetsAt * 1000, now, window), ...(left <= 0 && left > -LIMIT_WINDOW_MS[window] && { over: true }) }),
+    // A part of 1, not of 100. Only all of it is 100, because nothing asks a program of which 100% is used.
+    ...(typeof utilization === "number" && utilization >= 0 && utilization <= 1 && { usedPct: utilization === 1 ? 100 : Math.min(99, Math.round(utilization * 100)) }),
+    ...(Number.isInteger(resetsAt) && { ...resetTime(resetsAt * 1000, now, window), ...(left <= 0 && left > -WINDOW_MS[window] && { over: true }) }),
   };
 }
 
@@ -99,8 +105,12 @@ export function codexLimits(events: Json[], began: Date, now: Date): LimitReadin
   return [{ ...at, ...resetTime(time.getTime(), now) }];
 }
 
-/** What is left of the readings once there was an answer: no limit stood in its way. */
-export const afterAnswer = (readings: LimitReading[]): LimitReading[] => readings.flatMap((reading) => (reading.window ? { ...reading, reached: false } : []));
+/**
+ * What is left of the readings once there was an answer: no limit stood in its way. One that is only for other models of the program
+ * than the one that was asked for (`name`) can be reached all the same.
+ */
+export const afterAnswer = (readings: LimitReading[], name?: string): LimitReading[] =>
+  readings.flatMap((reading) => (!reading.window ? [] : countsFor(reading.window, name) ? { ...reading, reached: false } : reading));
 
 /** The limit that stands in the way. Of several, the one that lasts longest, because all of them have to be over. */
 export function hitLimit(readings: LimitReading[] = []): HitLimit | undefined {
@@ -152,11 +162,18 @@ export class LimitLog {
     db.sqlite.exec(SCHEMA);
   }
 
-  /** `answered` ends every limit that the program does not report again: it could not have answered otherwise. */
-  save(model: string, readings: LimitReading[], { answered, now }: { answered: boolean; now: Date }): void {
+  /**
+   * `answered` ends every limit that the program does not report again: it could not have answered otherwise. When it was told which
+   * of its models to use (`name`), the limits of its others stay as they are. `null` is its own choice next to models with names: nobody
+   * knows which one that was, so a limit that is only for some of them stays.
+   */
+  save(model: string, readings: LimitReading[], { answered, name, now }: { answered: boolean; name?: string | null; now: Date }): void {
     const { sqlite } = this.db;
     this.db.transaction(() => {
-      if (answered) sqlite.prepare("UPDATE model_limits SET reached = 0, used_pct = NULL WHERE model = ? AND reached = 1").run(model);
+      if (answered) {
+        const end = sqlite.prepare("UPDATE model_limits SET reached = 0, used_pct = NULL WHERE model = ? AND window = ? AND reached = 1");
+        for (const window of ["", ...Object.keys(WINDOW_MS)]) if (name === undefined || !window || countsFor(window as LimitWindow, name ?? undefined)) end.run(model, window);
+      }
       for (const { window = "", usedPct, reached, resetsAt, over } of readings) {
         if (over) continue;
         const row = sqlite.prepare("SELECT reached, resets_at, known_as, at FROM model_limits WHERE model = ? AND window = ?").get(model, window) as { reached: number; resets_at: string | null; known_as: string | null; at: string } | undefined;

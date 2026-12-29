@@ -40,6 +40,7 @@ import { emptyLiveActivity, RunningIndicator } from './components/LiveActivity'
 import { recorder } from './recorder'
 import type { OneDbIntent } from './components/OneDbView'
 import { useI18n, type MessageKey } from './i18n'
+import { defaultModelOf } from "../../../packages/core/src/settings/settings"
 
 const UsageView = lazy(() => import('./components/UsageView').then(module => ({ default: module.UsageView })))
 
@@ -448,8 +449,7 @@ export default function App() {
   </main>
 
   const here = apiOf(data.workspaceKey)
-  const {routingMode,defaultProvider} = data.settings.models
-  const defaultModel = routingMode==='auto' ? 'auto' : defaultProvider
+  const defaultModel = defaultModelOf(data.settings.models)
   // First-run is its own presentation in the trusted main renderer: no workspace
   // views, notices, history, recording controls or settings are mounted behind it.
   if(firstRun) return <WorkspaceApi value={here}><OnboardingModal key={'first-run '+data.workspaceKey} data={data} refresh={refresh} defaultModel={defaultModel} firstRun close={()=>{}} complete={verified=>{

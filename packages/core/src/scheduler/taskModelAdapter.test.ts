@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach,beforeEach,describe,expect,it,vi } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { workspaceKey } from "../db/workspaceKey.js";
+import { updateSettings } from "../settings/settings.js";
 import { SentLog } from "../models/sentLog.js";
 import { UsageLog } from "../models/usage.js";
 import type { Destination } from "../models/providers.js";
@@ -31,6 +32,7 @@ const grant=(runId:string,workerIds:string[])=>new Set(workerIds.map(id=>taskMod
 
 describe("trusted worker CLI adapter with isolated fake executables",()=>{
  it("runs distinct approved fake CLI routes concurrently; forwards only exact payload and records sent/usage receipts",async()=>{
+  updateSettings(db,{models:{tierModels:{claude:{standard:"synthetic-claude-tier"},codex:{standard:"synthetic-codex-tier"}}}});
   const approved=authority(),run=admissions.admit(request(),approved),allowed=grant(run.id,["a","b"]);
   // Each fake process waits for the other process's fixture marker: sequential dispatch would fail rather than pass.
   const overlap=(other:string,body:string)=>`const begin=Date.now();const interval=setInterval(()=>{if(fs.existsSync(${JSON.stringify(join(dir,other+".json"))})){clearInterval(interval);${body}}else if(Date.now()-begin>6000){clearInterval(interval);process.exitCode=9;}},20);`;
@@ -43,6 +45,7 @@ describe("trusted worker CLI adapter with isolated fake executables",()=>{
   const ca=read("claude"),co=read("codex");expect(ca.retries).toBe("0");
   expect(ca.input).toBe(taskModelPayload(db,run.id,"a").prompt);expect(ca.system).toBe(taskModelPayload(db,run.id,"a").system);
   expect(co.input).toBe(taskModelPayload(db,run.id,"b").system+"\n\n"+taskModelPayload(db,run.id,"b").prompt);
+  expect(ca.args).not.toContain("synthetic-claude-tier");expect(co.args).not.toContain("synthetic-codex-tier");
   expect(ca.args).toContain("--tools");expect(co.args).toContain('web_search="disabled"');
   expect(new SentLog(db).list({usedFor:"agent_task"}).entries.map(x=>[x.name,x.status,x.web]).sort()).toEqual([["claude","ok",false],["codex","ok",false]]);
   expect(new UsageLog(db).list().map(x=>[x.model,x.inputTokens,x.outputTokens]).sort()).toEqual([["claude",10,2],["codex",12,3]]);

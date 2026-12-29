@@ -61,7 +61,7 @@ export function TimelineConversation({workspaceKey,onExpandHome,nativeOverlay,be
     try {
       const accepted=await flush()
       if(!accepted||!accepted.value.trim())return
-      await api.askHome({message:accepted.value,attachmentIds:accepted.attachmentIds,onDevice:accepted.onDevice,expectedRevision:accepted.revision})
+      await api.askHome({message:accepted.value,modelId:accepted.modelId,effort:accepted.effort,attachmentIds:accepted.attachmentIds,onDevice:accepted.onDevice,expectedRevision:accepted.revision})
     }catch(problem){if(alive.current)setFailure(errorMessage(problem))}
     finally{if(alive.current){await refresh();if(alive.current)setSending(false)}submitting.current=false}
   }

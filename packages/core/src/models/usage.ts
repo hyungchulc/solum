@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { addColumn, type OneDb } from "../db/oneDb.js";
 import { getSettings } from "../settings/settings.js";
+import type { ModelRoutingMode } from "../types.js";
+import type { SolumText } from "../texts.js";
 import type { HitLimit } from "./limits.js";
 
 const SCHEMA = `
@@ -27,8 +29,11 @@ export interface ModelCall {
   at: string;
   model: string;
   task: string;
-  /** Why this model was asked. */
+  /** Why this model was asked, and the same by its keys. */
   reason: string;
+  why?: SolumText[];
+  /** Who chose it. Missing for calls of earlier versions of Solum. */
+  mode?: ModelRoutingMode;
   /** "stopped" means the user stopped waiting. The provider may have counted the call all the same. */
   status: "ok" | "limit" | "error" | "stopped";
   error?: string;
@@ -75,6 +80,8 @@ export class UsageLog {
     db.sqlite.exec(SCHEMA);
     addColumn(db, "model_usage", "rules", "TEXT");
     addColumn(db, "model_usage", "hit_limit", "TEXT");
+    addColumn(db, "model_usage", "why", "TEXT");
+    addColumn(db, "model_usage", "mode", "TEXT");
   }
 
   record(call: Omit<ModelCall, "id">): ModelCall {
@@ -82,12 +89,12 @@ export class UsageLog {
     this.db.sqlite
       .prepare(
         `INSERT INTO model_usage (id, at, model, task, reason, status, error, input_tokens, cached_input_tokens,
-           output_tokens, usage_source, cost_usd, duration_ms, rules, hit_limit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           output_tokens, usage_source, cost_usd, duration_ms, rules, hit_limit, why, mode) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         saved.id, saved.at, saved.model, saved.task, saved.reason, saved.status, saved.error ?? null, saved.inputTokens,
         saved.cachedInputTokens, saved.outputTokens, saved.usageSource, saved.costUsd ?? null, saved.durationMs,
-        saved.rules ? JSON.stringify(saved.rules) : null, saved.limit ? JSON.stringify(saved.limit) : null,
+        saved.rules ? JSON.stringify(saved.rules) : null, saved.limit ? JSON.stringify(saved.limit) : null, saved.why ? JSON.stringify(saved.why) : null, saved.mode ?? null,
       );
     return saved;
   }
@@ -100,6 +107,8 @@ export class UsageLog {
       model: row.model as string,
       task: row.task as string,
       reason: row.reason as string,
+      ...(row.why !== null && { why: JSON.parse(row.why as string) as SolumText[] }),
+      ...(row.mode !== null && { mode: row.mode as ModelRoutingMode }),
       status: row.status as ModelCall["status"],
       ...(row.error !== null && { error: row.error as string }),
       ...hit(row.hit_limit),
@@ -153,11 +162,25 @@ export class UsageLog {
       .map(row => ({ model: row.model as string, at: row.at as string }));
   }
 
-  /** The last time a model answered or said that its limit is used up. */
-  lastOutcome(model: string): Pick<ModelCall, "at" | "status" | "limit"> | undefined {
+  /** The last time a model answered or said that its limit is used up. `named` says that Solum had told the program which of its models to use. */
+  lastOutcome(model: string): Pick<ModelCall, "at" | "status" | "limit"> & { named: boolean } | undefined {
     const row = this.db.sqlite
-      .prepare("SELECT at, status, hit_limit FROM model_usage WHERE model = ? AND status IN ('ok', 'limit') ORDER BY rowid DESC LIMIT 1").get(model);
-    return row && { at: row.at as string, status: row.status as ModelCall["status"], ...hit(row.hit_limit) };
+      .prepare("SELECT at, status, hit_limit, why FROM model_usage WHERE model = ? AND status IN ('ok', 'limit') ORDER BY rowid DESC LIMIT 1").get(model);
+    return row && {
+      at: row.at as string, status: row.status as ModelCall["status"], ...hit(row.hit_limit),
+      named: row.why !== null && (JSON.parse(row.why as string) as SolumText[]).some(({ key }) => key === "Model: {model}."),
+    };
+  }
+
+  /** Whether the last call of a model ended in an error that is not about a limit. */
+  failedLast(model: string): boolean {
+    return this.db.sqlite.prepare("SELECT status FROM model_usage WHERE model = ? AND status <> 'stopped' ORDER BY rowid DESC LIMIT 1").get(model)?.status === "error";
+  }
+
+  /** The one of these models that answered last. */
+  lastAnswered(models: string[]): string | undefined {
+    return this.db.sqlite.prepare("SELECT model FROM model_usage WHERE status = 'ok' AND model IN (SELECT value FROM json_each(?)) ORDER BY rowid DESC LIMIT 1")
+      .get(JSON.stringify(models))?.model as string | undefined;
   }
 }
 
@@ -170,6 +193,21 @@ export interface ModelLimitStatus {
   incomplete: boolean;
   usedUp: boolean;
 }
+
+/** A limit for a day, or for all models together, that the user has set. */
+export interface TokenCap {
+  /** Missing for all models together, without those in Ollama. */
+  model?: string;
+  period: "day" | "month";
+  limitTokens: number;
+  usedTokens: number;
+  incomplete: boolean;
+  usedUp: boolean;
+  resetsAt: string;
+}
+
+/** Those of Ollama use no subscription. */
+export const countsForCap = (model: string) => model !== "ollama" && !model.startsWith("ollama/");
 
 export interface BudgetStatus {
   /** 0 means that there is no limit. */
@@ -185,6 +223,8 @@ export interface BudgetStatus {
   usedUp: boolean;
   /** Of the models that have a limit of their own. */
   models: ModelLimitStatus[];
+  /** Missing when the user has set none. */
+  caps?: TokenCap[];
 }
 
 /** The budget runs from the user's reset day to the next one. A month that is too short resets on its last day. */
@@ -200,6 +240,21 @@ export function budgetStatus(db: OneDb, now = new Date()): BudgetStatus {
   const totals = new UsageLog(db).totals(since, now);
   const spentUsd = totals.reduce((sum, { costUsd = 0 }) => sum + costUsd, 0);
   const limitUsd = models.monthlyBudgetUsd;
+  const cap = (period: TokenCap["period"], limitTokens: number, counted: ModelUsageTotal[], resetsAt: Date, model?: string): TokenCap[] => {
+    if (!limitTokens) return [];
+    const usedTokens = counted.reduce((sum, { inputTokens, outputTokens }) => sum + inputTokens + outputTokens, 0);
+    return [{
+      ...(model && { model }), period, limitTokens, usedTokens, incomplete: counted.some((total) => total.estimatedCalls + total.unknownCalls > 0),
+      usedUp: usedTokens >= limitTokens, resetsAt: resetsAt.toISOString(),
+    }];
+  };
+  const day = (offset: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
+  const today = models.tokenCapDay || Object.keys(models.dailyTokenLimits).length ? new UsageLog(db).totals(day(0), now) : [];
+  const caps = [
+    ...cap("day", models.tokenCapDay, today.filter(({ model }) => countsForCap(model)), day(1)),
+    ...cap("month", models.tokenCapMonth, totals.filter(({ model }) => countsForCap(model)), reset(month + 1)),
+    ...Object.entries(models.dailyTokenLimits).flatMap(([model, limit]) => cap("day", limit, today.filter((total) => total.model === model), day(1), model)),
+  ];
   return {
     limitUsd, spentUsd, callsWithoutCost: totals.reduce((sum, total) => sum + total.callsWithoutCost, 0),
     since: since.toISOString(), resetsAt: reset(month + 1).toISOString(),
@@ -210,5 +265,6 @@ export function budgetStatus(db: OneDb, now = new Date()): BudgetStatus {
       const usedTokens = total ? total.inputTokens + total.outputTokens : 0;
       return { model, limitTokens, usedTokens, incomplete: !!total && total.estimatedCalls + total.unknownCalls > 0, usedUp: usedTokens >= limitTokens };
     }),
+    ...(caps.length && { caps }),
   };
 }

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowUp, CalendarDays, File, Folder, Image, LoaderCircle, Monitor, Paperclip, X } from 'lucide-react'
 import { useI18n, type MessageKey } from '../i18n'
-import { errorText, said, saidFirst } from '../i18n/said'
+import { errorText, said, saidFirst, whyText } from '../i18n/said'
 import { inEnglish, LOCAL_TEXTS, PICK_TEXTS } from '../../../../packages/core/src/texts'
 import { type AttachmentMeta, type ConversationTurn, type EvaluatedDashboard, type LiveActivity as LiveActivityData } from '../api'
 import { useApi } from '../workspace'
@@ -11,7 +11,9 @@ import { Disclosure, Mark, errorMessage, type ViewProps } from './ui'
 import { AssistantAvatar } from './AssistantIdentity'
 import { assistantIdentity } from '../../../../packages/core/src/settings/assistantIdentity'
 import { useUploads } from './uploads'
-import { ModelPicker } from './ModelPicker'
+import { EffortPicker, ModelPicker } from './ModelPicker'
+import { isChoosing } from '../../../../packages/core/src/settings/settings'
+import { effortsFor, MODE_NAMES } from '../modelChoice'
 import { DashboardPicker } from './Dashboard'
 import { emptyLiveActivity, LiveActivity } from './LiveActivity'
 import { chatOrigins } from './ChatImport'
@@ -60,14 +62,14 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   ])
   const sharedPick=canonical.draft.modelId??''
   const requestedModel=sharedPick||defaultModel
-  const isLocal=(id:string)=>id==='auto'||id==='solum-local'||data.models.some(item=>item.id===id&&item.kind==='local')
+  const isLocal=(id:string)=>isChoosing(id)||id==='solum-local'||data.models.some(item=>item.id===id&&item.kind==='local')
   const model=onDevice&&!isLocal(requestedModel)?'auto':requestedModel
   // The inspector mirrors the shared selection, never owns it.
   useEffect(()=>{if(canonical.ready)selectModel(model===requestedModel?sharedPick:model)},[canonical.ready,model,requestedModel,sharedPick,selectModel])
   const web=!onDevice&&data.settings?.privacy?.homeWebSearch!==false&&WEB_MODELS.includes(model)
   // Only already enabled tools and their exact current grant are offered. No new grants or Auto provider switching.
   const mine=useMyTools('chat',visible,true)
-  const tools=!onDevice&&model!=='solum-local'&&model!=='auto'&&!!mine.names.length&&!!mine.grant
+  const tools=!onDevice&&model!=='solum-local'&&!isChoosing(model)&&!!mine.names.length&&!!mine.grant
   const asking=active?.waiting
   const [localFiles,setLocalFiles]=useState<AttachmentMeta[]>([])
   const [generated,setGenerated]=useState<EvaluatedDashboard>()
@@ -108,7 +110,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
         canonical.editDraft({modelId:'auto'});accepted=await canonical.flush()
         if(!accepted||accepted.value.trim()!==message||accepted.modelId!=='auto')return
       }
-      const result=await api.askHome({message,modelId:accepted.modelId,attachmentIds:accepted.attachmentIds,onDevice:accepted.onDevice,expectedRevision:accepted.revision,
+      const result=await api.askHome({message,modelId:accepted.modelId,effort:accepted.effort,attachmentIds:accepted.attachmentIds,onDevice:accepted.onDevice,expectedRevision:accepted.revision,
         ...(web&&!accepted.onDevice?{web:model}:{}),...(tools&&!accepted.onDevice?{tools:model,toolsGrant:mine.grant}:{})})
       if(!result.waiting&&!result.queued&&(result.evaluatedDashboard||result.generatedDashboard)){
         setGenerated(result.evaluatedDashboard??undefined)
@@ -138,7 +140,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   }
   const empty=!messages.length&&!queue.length&&!active
   const modelName=(id:string)=>data.models.find(o=>o.id===id)?.name??id
-  const nameOf=(id:string)=>id==='auto'?t('Auto'):modelName(id)
+  const nameOf=(id:string)=>isChoosing(id)?t(MODE_NAMES[id]):modelName(id)
   const alone=model==='solum-local'
   const withheld=!onDevice&&messages.some(m=>m.onDevice)
   return <div className="home-view" hidden={!visible}>
@@ -155,7 +157,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
             <Markdown text={text}/>
             {m.web && <AnswerSources sources={m.web.pages.map(page=>({...page,kind:'page'}))} searched={m.web.searched}/>}
             {!!m.tools?.length && <ToolsUsed steps={m.tools}/>}
-            {m.routing && <p className="routing-rationale"><span>{t('Routing rationale')}</span> {said(m.routing.reason,PICK_TEXTS,locale)}</p>}
+            {m.routing && <p className="routing-rationale"><span>{t(m.routing.mode?MODE_NAMES[m.routing.mode]:'Routing rationale')}</span> {whyText(m.routing,locale)}</p>}
             {instead && <p className="routing-rationale">{instead}</p>}
             {!!m.rules?.length&&<RulesUsed ids={m.rules} models={data.models}/>}
             {m.recordContext&&<RecordContextSources context={m.recordContext} records={data.records}/>}
@@ -210,12 +212,13 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
             onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{
               if(pressed(e,'send')&&!e.nativeEvent.isComposing) {e.preventDefault();void send(draft)}
             }}/>
-          <div className="flex gap-2 items-center">
+          <div className="flex flex-wrap gap-2 items-center">
             <input hidden multiple type="file" ref={fileInput} onChange={e=>{
               void uploads.add(Array.from(e.target.files??[]));e.target.value=''
             }}/>
             <button type="button" className="btn !px-2" disabled={busy||!!uploads.pending} title={t('Attach files or drop a folder')} aria-label={t('Attach files')} onClick={()=>fileInput.current?.click()}><Paperclip/></button>
-            <ModelPicker models={onDevice?data.models.filter(item=>isLocal(item.id)):data.models} label={t('Chat model')} picked={model!==requestedModel?model:sharedPick} defaultModel={onDevice&&!isLocal(defaultModel)?'auto':defaultModel} disabled={!canonical.ready} onChange={id=>canonical.editDraft({modelId:id||undefined})}/>
+            <ModelPicker models={onDevice?data.models.filter(item=>isLocal(item.id)):data.models} label={t('Chat model')} picked={model!==requestedModel?model:sharedPick} defaultModel={onDevice&&!isLocal(defaultModel)?'auto':defaultModel} disabled={!canonical.ready} onChange={id=>canonical.editDraft(current=>({modelId:id||undefined,effort:current.effort&&effortsFor(data.models,id||defaultModel).includes(current.effort)?current.effort:undefined}))}/>
+            <EffortPicker models={onDevice?data.models.filter(item=>isLocal(item.id)):data.models} modelId={model} picked={canonical.draft.effort??''} disabled={!canonical.ready} onChange={effort=>canonical.editDraft({effort:effort||undefined})}/>
             <button className="send" disabled={locked||!draft.trim()} aria-label={t('Send message')}><ArrowUp/></button>
           </div>
         </form>
