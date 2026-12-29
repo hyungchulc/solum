@@ -306,6 +306,23 @@ fn workspace(home: &Path) -> Option<PathBuf> {
     }
     Some(path)
 }
+// Finder launches do not inherit an interactive shell PATH. Use known install
+// locations without executing login startup scripts or accepting inherited PATH.
+fn managed_cli_path(home: &Path) -> Option<std::ffi::OsString> {
+    let mut path = vec![
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/usr/local/bin"),
+        PathBuf::from("/usr/bin"),
+        PathBuf::from("/bin"),
+        PathBuf::from("/usr/sbin"),
+        PathBuf::from("/sbin"),
+    ];
+    path.push(home.join(".local/bin"));
+    path.push(home.join(".grok/bin"));
+    path.push(home.join(".cargo/bin"));
+    std::env::join_paths(path).ok()
+}
+
 fn launch(
     root: &Path,
     home: &Path,
@@ -326,17 +343,7 @@ fn launch(
         return Err(Reason::StartupFailed);
     }
     let mut command = Command::new(node);
-    let mut path = vec![
-        PathBuf::from("/opt/homebrew/bin"),
-        PathBuf::from("/usr/local/bin"),
-        PathBuf::from("/usr/bin"),
-        PathBuf::from("/bin"),
-        PathBuf::from("/usr/sbin"),
-        PathBuf::from("/sbin"),
-    ];
-    path.push(home.join(".local/bin"));
-    path.push(home.join(".cargo/bin"));
-    let path = std::env::join_paths(path).map_err(|_| Reason::StartupFailed)?;
+    let path = managed_cli_path(home).ok_or(Reason::StartupFailed)?;
     command
         .arg(&entry)
         .current_dir(root)
@@ -674,6 +681,23 @@ mod tests {
         )
         .unwrap()
     }
+    #[test]
+    fn managed_cli_path_includes_known_install_locations() {
+        let home = Path::new("/Users/test");
+        let path = managed_cli_path(home).unwrap();
+        let entries: Vec<_> = std::env::split_paths(&path).collect();
+        for expected in [
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+            "/Users/test/.local/bin",
+            "/Users/test/.grok/bin",
+            "/Users/test/.cargo/bin",
+        ] {
+            assert!(entries.contains(&PathBuf::from(expected)));
+        }
+        assert!(entries.iter().all(|entry| entry.is_absolute()));
+    }
+
     #[test]
     fn staged_resources_and_workspace_reject_symlinks() {
         use std::os::unix::fs::{symlink, PermissionsExt};
