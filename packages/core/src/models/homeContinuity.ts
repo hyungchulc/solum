@@ -18,6 +18,8 @@ CREATE TRIGGER IF NOT EXISTS home_summary_turn_removed AFTER DELETE ON conversat
 BEGIN DELETE FROM home_conversation_summaries WHERE conversation_id=OLD.conversation_id; END;
 CREATE TRIGGER IF NOT EXISTS home_summary_turn_changed AFTER UPDATE OF message,reply,on_device,imported,model_used,created_at,conversation_id ON conversation_turns
 BEGIN DELETE FROM home_conversation_summaries WHERE conversation_id IN (OLD.conversation_id,NEW.conversation_id); END;`;
+/** Idempotent schema only, without reading or sending any conversation. */
+export function installHomeContinuitySchema(db:OneDb):void {db.sqlite.exec(TABLE);}
 type Row={id:number;message:string;reply:string;model_used:string;created_at:string;imported:number;on_device:number};
 type Cached={first_id:number;through_id:number;covered_count:number;source_digest:string;summary:string;model:string};
 const clipped=(value:string,limit:number)=>{
@@ -74,7 +76,7 @@ const earlier=(summary:string,covered:number,pending:number):EarlierMessage=>({f
  * summaries. Edits/deletes invalidate both caches via SQL triggers. */
 export function prepareHomeContinuity(db:OneDb,id:string,localOnly:boolean):HomeContinuity|undefined{
   if(!db.sqlite.prepare("SELECT 1 FROM conversations WHERE id=?").get(id))return;
-  db.sqlite.exec(TABLE);
+  installHomeContinuitySchema(db);
   const scope=localOnly?"local":"shareable", all=rows(db,id,localOnly), version=digest(all), {recent,bottom}=packRecent(all);
   const cachedRow=()=>db.sqlite.prepare("SELECT * FROM home_conversation_summaries WHERE conversation_id=? AND scope=?").get(id,scope) as unknown as Cached|undefined;
   const count=(after:number,before:number)=>Number(db.sqlite.prepare("SELECT count(*) AS n FROM conversation_turns WHERE conversation_id=? AND (?=1 OR on_device=0) AND id>? AND id<?").get(id,Number(localOnly),after,before)?.n??0);

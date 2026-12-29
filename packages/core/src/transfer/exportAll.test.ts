@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { McpServers } from "../adapters/mcpServers.js";
 import { AgentInbox } from "../adapters/agentInbox.js";
+import { installHomeConversationSchema } from "../db/homeConversationSchema.js";
+import { installHomeContinuitySchema } from "../models/homeContinuity.js";
 import { Conversations } from "../db/conversations.js";
 import { OneDb } from "../db/oneDb.js";
 import { setPartOf } from "../db/recordLinks.js";
@@ -24,6 +26,8 @@ import { Notices } from "../notices.js";
 import { NativeCaptureWriter } from "../reprise/nativeCaptureWriter.js";
 import { CapturePictures } from "../timeline/pictureStorage.js";
 import { SchedulerEngine } from "../scheduler/scheduler.js";
+import { TaskDispatch } from "../scheduler/taskDispatch.js";
+import { installTaskLifecycleSchema } from "../scheduler/taskLifecycleSchema.js";
 import { TaskAdmissions } from "../scheduler/taskAdmission.js";
 import { Extensions } from "../extensions/extensions.js";
 import { Skills } from "../extensions/skills.js";
@@ -66,11 +70,12 @@ const put = (path: string, content: string) => { mkdirSync(join(path, ".."), { r
 async function everything() {
   await new SchedulerEngine(db).init();
   new Notices(db, hub); new VectorIndex(db, async () => []); new NativeCaptureWriter(db, () => true); new CapturePictures(db);
-  new AgentInbox(db); new AnswerFeedbackStore(db); new LimitLog(db); new TaskAdmissions(db);
+  new AgentInbox(db); new AnswerFeedbackStore(db); new LimitLog(db); new TaskAdmissions(db); new TaskDispatch(db); installTaskLifecycleSchema(db);
   const extensions = new Extensions(db, { home: workspace, env: {} }, () => ({ list: () => [], add: async () => { throw new Error("not used"); }, remove: () => false }));
   new Skills(db, { home: workspace, env: {} }, new SkillSources(workspace), () => extensions.choices());
+  const chats=new Conversations(db); installHomeConversationSchema(db); installHomeContinuitySchema(db);
   return {
-    chats: new Conversations(db), usage: new UsageLog(db), sent: new SentLog(db), rules: new Harness(db), views: new SavedViews(db), search: new RecordSearch(db), servers: new McpServers(db),
+    chats, usage: new UsageLog(db), sent: new SentLog(db), rules: new Harness(db), views: new SavedViews(db), search: new RecordSearch(db), servers: new McpServers(db),
     profiles: new ProjectProfileStore(db), permissions: new PermissionStore(db),
   };
 }
@@ -93,6 +98,19 @@ describe("what somebody has decided about", () => {
     const made = sources.flatMap((source) => [...source.matchAll(/CREATE (?:VIRTUAL )?TABLE (?:IF NOT EXISTS )?([a-z_]+)/g)].map((found) => found[1]!));
     // solum_keyring_lock is in a lock database of its own beside a keyring index, never in One DB.
     expect([...new Set(made)].filter((name) => name !== "solum_keyring_lock").sort()).toEqual(known.sort());
+  });
+
+  it("exports completed chats without unsent draft, active admission or regenerated summary", async()=>{
+    const {chats}=await everything();
+    const chat=chats.add(undefined,turn("completed fixture question","completed fixture answer"))!;
+    db.sqlite.prepare("UPDATE home_conversation SET conversation_id=?,draft='UNSENT-FIXTURE-PRIVATE',active_message='ACTIVE-FIXTURE-PRIVATE',active_id='CLAIM-FIXTURE-PRIVATE'").run(chat.id);
+    const out=await run();
+    expect(out.unknown).toEqual([]);
+    const exported=files(out.folder).map(path=>text(out,path)).join("\n");
+    expect(exported).toContain("completed fixture question");
+    expect(exported).toContain("completed fixture answer");
+    for(const omitted of ["UNSENT-FIXTURE-PRIVATE","ACTIVE-FIXTURE-PRIVATE","CLAIM-FIXTURE-PRIVATE"])expect(exported).not.toContain(omitted);
+    expect(json(out,"manifest.json").notIncluded).toContain("The unsent assistant draft and active admission state; completed chat turns are included.");
   });
 
   // A passphrase takes about a second, as in encryption.test.ts, and more when the computer is busy.

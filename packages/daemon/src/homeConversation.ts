@@ -1,24 +1,8 @@
 import { createHash,randomUUID } from "node:crypto";
-import { Conversations,type AttachmentMeta,type QueuedMessage,type ToolCall,type ToolStep,type OneDb,type HomeConversationState,type HomeDraft,type HomeActive,type Effort } from "@solum/core";
+import { Conversations,installHomeConversationSchema,type AttachmentMeta,type QueuedMessage,type ToolCall,type ToolStep,type OneDb,type HomeConversationState,type HomeDraft,type HomeActive,type Effort } from "@solum/core";
 import type { SolumContext } from "./app.js";
 import { HttpError } from "./refuse.js";
 
-const SCHEMA=`
-CREATE TABLE IF NOT EXISTS home_conversation (
- singleton INTEGER PRIMARY KEY CHECK(singleton=1),
- initialized INTEGER NOT NULL DEFAULT 0,
- conversation_id TEXT REFERENCES conversations(id) ON DELETE SET NULL,
- draft TEXT NOT NULL DEFAULT '',
- draft_private INTEGER NOT NULL DEFAULT 0,
- draft_files TEXT NOT NULL DEFAULT '[]',
- draft_model TEXT, draft_effort TEXT,
- revision INTEGER NOT NULL DEFAULT 0,
- active_id TEXT, active_message TEXT, active_private INTEGER, active_files TEXT, active_model TEXT, active_effort TEXT,
- active_phase TEXT, active_started TEXT, active_call TEXT,
- active_owner INTEGER, active_workspace TEXT, active_clear_revision INTEGER, active_turn_count INTEGER
-);
-INSERT OR IGNORE INTO home_conversation(singleton) VALUES(1);
-`;
 type Row=Record<string,unknown>;
 const conflict=(reason:string)=>new HttpError(409,reason);
 const list=(raw:unknown):string[]=>JSON.parse(typeof raw==="string"?raw:"[]") as string[];
@@ -31,10 +15,7 @@ function alive(pid:unknown) {
 export class HomeConversationStore {
  private readonly conversations:Conversations;
  constructor(private readonly db:OneDb,readonly workspaceKey:string){
-  this.conversations=new Conversations(db);db.sqlite.exec(SCHEMA);
-  this.db.transaction(()=>{const columns=db.sqlite.prepare("PRAGMA table_info(home_conversation)").all();
-   for(const column of ["draft_model","draft_effort","active_effort"])if(!columns.some(x=>x.name===column))db.sqlite.exec("ALTER TABLE home_conversation ADD COLUMN "+column+" TEXT");
-  });
+  this.conversations=new Conversations(db);installHomeConversationSchema(db);
   this.db.transaction(()=>{
    const row=this.row();
    // Adopt at most one former ordinary conversation, never import/copy or silently delete old chats.

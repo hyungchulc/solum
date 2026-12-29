@@ -128,6 +128,8 @@ export * from "./models/chatMemory.js";
 export type { LocalSearchSnapshot } from "./db/localSearchSnapshot.js";
 
 export * from "./models/chatRecords.js";
+export * from "./db/homeConversationSchema.js";
+export * from "./scheduler/taskLifecycleSchema.js";
 export type { HomeConversationState,HomeDraft,HomeActive } from "./db/homeConversationState.js";
 
 export * from "./models/homeContinuity.js";
