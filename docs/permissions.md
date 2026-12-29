@@ -18,9 +18,13 @@ There are two kinds of permission, one list and one log:
 (`packages/daemon/src/permissions.ts`, `GET /api/permissions`). Each entry is read from its feature or from the store at
 that moment. There is no copy that could say something else, and nothing can be allowed there.
 
-- `POST /api/permissions/revoke` takes back the ids that it gets: a switch by the switch of its feature, a rule with
-  `revoke`. The app sends exactly what it has shown, so what another window allows meanwhile stays and shows up.
-  The request needs `X-Solum-Request: 1`, because going back to another memory can start the program that reads it.
+- `POST /api/permissions/revoke` takes back the entries as the app has shown them, each with its `id` and its `revision`
+  (a digest of what the permission is now: its level, the tool's digest, the destination, the models and so on). A switch
+  is moved by the switch of its feature, a rule with `revoke`. When an entry has changed meanwhile — the default model is
+  another one now, a tool was described differently and allowed again, its level changed — it is **not** taken back: it is
+  named in `failed` with `It has changed since you saw it, so it was not taken back. Look at it again.`, and the answer carries
+  the new list. So what another window allowed meanwhile stays and shows up. The request needs `X-Solum-Request: 1`, because
+  going back to another memory can start the program that reads it.
 - One that fails keeps no other from being taken back. The answer names it with the reason, and also one that is still
   there at the end, such as when another window allowed it again at the same moment.
 - **Take everything back** leaves refusals (`deny`) alone, because without one a request would be asked again. Each
@@ -128,7 +132,11 @@ down. Refusals of the backup stay, and those of this workspace are added. The lo
 - The store intercepts nothing by itself: a skill, connector or agent has to call `evaluate()` and then act on the
   answer. No such call exists yet. Tools of MCP servers in the chat ask with a question of their own, which shows the
   exact input and offers Allow once, Always allow this tool and Do not allow. That yes covers the tool, as its server
-  describes it now, with any input. It is not limited to one recipient, folder or host.
+  describes it now (its digest). For a tool that only reads and says that it does not reach outside, it covers any input.
+  **For a tool that changes something or reaches outside, it covers only the exact call that was shown — its input and the
+  tool's digest — under the same user message.** Another input, another recipient, or any other user message (also one that
+  says not to send) asks again. The number of exact calls a tool may run is shown as `exact`. The call then goes through
+  the execution gate as `approved_plan` bound to that call, never as `user_direct`.
 - Agents that connect to Solum over MCP get no question on first use. They have the three switches on the screen.
 - It does not show the permissions a skill or marketplace item asks for before install; that comes with the
   marketplace work.

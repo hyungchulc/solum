@@ -432,6 +432,8 @@ export const ERROR_TEXTS = [
   "Only a tool that says it changes nothing can be used without a question.",
   "The job was switched off while this backup was made, so it was thrown away.",
   "It is still allowed, or was allowed again at the same moment. Look at it again.",
+  "It has changed since you saw it, so it was not taken back. Look at it again.",
+  "Only for the exact call that was shown can a tool that acts be allowed without a question.",
   "This server was removed meanwhile.",
   "The saved secret is gone. Remove this server and add it again.",
   "A client secret needs at least {count} characters.",

@@ -50,7 +50,8 @@ function useTexts(data: ViewProps['data']) {
     switch (item.kind) {
       case 'mcp-server': return [t(item.level === 'off' ? 'Switched off. What its tools may do counts again when you switch it on.' : item.place && /^https?:/.test(item.place) ? 'This address gets what its tools are given.' : 'Solum starts this program with all your rights when one of its tools is used.'),
         ...(item.secrets ? [t('It gets these secrets of yours: {names}', { names: item.secrets.join(', ') })] : [])]
-      case 'mcp-tool': return [t(!item.readOnly ? 'It may change something.' : item.outside ? 'The server says that it changes nothing, but reaches outside.' : 'The server says that it changes nothing. Solum cannot check that.')]
+      case 'mcp-tool': return [t(!item.readOnly ? 'It may change something.' : item.outside ? 'The server says that it changes nothing, but reaches outside.' : 'The server says that it changes nothing. Solum cannot check that.'),
+        ...(item.exact ? [t('Only the exact call you allowed goes without a question. Any other call asks again.')] : [])]
       case 'agents': return [t('An agent that is connected over MCP can read memory, records, the timeline, meetings, usage and settings, and propose changes to memory. Those wait for your yes.')]
       case 'agents-write': return [t('Such an agent can also add records, start a job of Solum and change how Solum looks.')]
       case 'agents-http': return [t('Every program on this computer can connect there, and another computer through a tunnel. Without it, only agents that start solum-mcp themselves can.')]
@@ -179,7 +180,7 @@ export function PermissionCenter({ data, refresh }: Pick<ViewProps, 'data' | 're
   const tell = (text: string) => { setDone(text); setChanges(count => count + 1); requestAnimationFrame(() => status.current?.focus()) }
   const takeBack = (wanted: Item[]) => run('off', async () => {
     setDone(''); setFailed([])
-    const ids = wanted.filter(item => !('off' in item)).map(({ id }) => id), problems: string[] = []
+    const items = wanted.filter((item): item is Permission => !('off' in item)).map(({ id, revision }) => ({ id, revision })), problems: string[] = []
     // First what is of this window, which no answer of solumd can keep from it, and which keeps nothing from solumd.
     for (const item of wanted) if ('off' in item) {
       try {
@@ -188,9 +189,9 @@ export function PermissionCenter({ data, refresh }: Pick<ViewProps, 'data' | 're
       } catch (failure) { problems.push(`${nameOf(item)}: ${errorMessage(failure)}`) }
     }
     setNotices(nativeNotices.enabled()); setFailed(problems)
-    if (ids.length) {
+    if (items.length) {
       // Without an answer, only a look can say what was taken back.
-      const result = await api.takeBackPermissions(ids).catch((failure: unknown) => { void look(); throw failure })
+      const result = await api.takeBackPermissions(items).catch((failure: unknown) => { void look(); throw failure })
       newest.current++
       setFound(result); setProblem('')
       for (const { id, error, text } of result.failed) problems.push(`${nameOf(wanted.find(item => item.id === id)!)}: ${errorText(error, text, locale)}`)

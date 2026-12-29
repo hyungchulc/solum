@@ -108,17 +108,21 @@ describe("programs", () => {
     const { id, tools: [first, second, web] } = await servers.add({ name: "Notes", command: program() }), told: string[] = [];
     const unwatch = watchMcpServers(db, () => told.push(servers.get(id)!.tools.map(({ mode }) => mode).join()));
     expect(() => servers.allow(id, web!, "free")).toThrow("changes nothing");
-    expect(servers.allow(id, second!, "free", true)!.tools[1]).toMatchObject({ mode: "free", warned: true });
+    expect(() => servers.allow(id, second!, "free", true)).toThrow("exact call");
+    expect(servers.allow(id, second!, "free", true, "call-1")!.tools[1]).toMatchObject({ mode: "free", warned: true, targets: ["call-1"] });
     await servers.refresh(id);
-    expect(servers.get(id)!.tools[1]).toMatchObject({ mode: "free", warned: true });
-    // The next yes to it needs the warning again.
+    expect(servers.get(id)!.tools[1]).toMatchObject({ mode: "free", warned: true, targets: ["call-1"] });
+    // Another exact call is added, and the next yes to it needs the warning again.
+    expect(servers.allow(id, second!, "free", true, "call-2")!.tools[1]).toMatchObject({ warned: true, targets: ["call-1", "call-2"] });
     expect(servers.allow(id, second!, "ask")!.tools[1]).not.toHaveProperty("warned");
-    servers.allow(id, first!, "free"); servers.allow(id, web!, "ask");
+    expect(servers.get(id)!.tools[1]).not.toHaveProperty("targets");
+    servers.allow(id, first!, "free"); servers.allow(id, web!, "ask"); servers.allow(id, second!, "free", true, "call-3");
     servers.takeBack(id, "look"); expect(servers.get(id)).toMatchObject({ enabled: true, offs: 1 });
     servers.takeBack(id); expect(servers.get(id)).toMatchObject({ enabled: false, offs: 2, tools: [{ mode: "off" }, { mode: "off" }, { mode: "off" }] });
+    expect(servers.get(id)!.tools.every((tool) => !("targets" in tool) && !("warned" in tool))).toBe(true);
     servers.takeBack("missing");
-    expect(told).toEqual(["off,free,off", "off,free,off", "off,ask,off", "free,ask,off", "free,ask,ask", "off,ask,ask", "off,off,off", "off,off,off"]);
-    unwatch(); servers.setEnabled(id, true); expect(told).toHaveLength(8);
+    expect(told).toEqual(["off,free,off", "off,free,off", "off,free,off", "off,ask,off", "free,ask,off", "free,ask,ask", "free,free,ask", "off,free,ask", "off,off,off", "off,off,off"]);
+    unwatch(); servers.setEnabled(id, true); expect(told).toHaveLength(10);
   });
 
   it("keeps the tools and what was allowed when a look fails, and still allows nothing by looking", async () => {

@@ -37,6 +37,12 @@ export interface McpToolChoice extends McpTool {
   changed?: boolean;
   /** The user has let it act without a question, after the warning that says what this means. */
   warned?: true;
+  /**
+   * For a tool that acts: the exact calls the user allowed, each a digest of the tool, its input and the message that was current
+   * when the user allowed it. Another input or another message asks again. A tool that changes nothing without reaching outside
+   * has none here and goes ahead with any input.
+   */
+  targets?: string[];
 }
 
 /** What a server says are hints, so a tool acts unless its server says clearly that it only reads and stays inside. */
@@ -145,7 +151,7 @@ export class McpServers {
    */
   grants(): McpGrants {
     const of = (meeting: boolean) => createHash("sha256").update(JSON.stringify(this.list().filter(({ enabled }) => enabled)
-      .map(({ id, offs, tools }) => [id, offs, tools.filter(({ mode, readOnly }) => mode !== "off" && (readOnly || !meeting)).map(({ name, digest, mode }) => [name, digest, mode])] as const)
+      .map(({ id, offs, tools }) => [id, offs, tools.filter(({ mode, readOnly }) => mode !== "off" && (readOnly || !meeting)).map(({ name, digest, mode, targets }) => [name, digest, mode, ...(targets?.length ? [targets] : [])])] as const)
       .filter(([, , tools]) => tools.length))).digest("hex");
     return { chat: of(false), meeting: of(true) };
   }
@@ -210,18 +216,29 @@ export class McpServers {
     return info;
   }
 
-  /** `digest` is of the tool that the user saw. `warned` means that they were told what it means to let a tool act by itself. */
-  allow(id: string, tool: { name: string; digest: string }, mode: McpToolMode, warned = false): McpServerInfo | null {
+  /**
+   * `digest` is of the tool that the user saw. `warned` means that they were told what it means to let a tool act by itself. A tool
+   * that acts needs `target`: one exact call it is allowed for, as a digest of the tool, its input and the message of the user that
+   * asked for it. A tool that changes nothing without reaching outside needs none and goes ahead with any input.
+   */
+  allow(id: string, tool: { name: string; digest: string }, mode: McpToolMode, warned = false, target?: string): McpServerInfo | null {
     const info = this.db.transaction(() => {
       const known = this.get(id);
       if (!known) return null;
       const found = known.tools.find(({ name }) => name === tool.name);
       if (!found || found.digest !== tool.digest) throw told(Error, "Stale tool: the server says something else about it now. Look at it again.");
       if (mode === "free" && acts(found) && !warned) throw told(TypeError, "Only a tool that says it changes nothing can be used without a question.");
+      const wasFree = found.mode === "free";
       found.mode = mode;
       delete found.changed;
       delete found.warned;
+      if (mode !== "free") delete found.targets;
       if (mode === "free" && warned) found.warned = true;
+      if (mode === "free" && acts(found) && !target) throw told(TypeError, "Only for the exact call that was shown can a tool that acts be allowed without a question.");
+      if (mode === "free" && target) {
+        // Allowing a second exact call adds it; a tool that was free for any input before now only has this one.
+        found.targets = [...new Set([...(wasFree ? found.targets ?? [] : []), target])];
+      }
       this.db.sqlite.prepare("UPDATE mcp_servers SET tools = ?, offs = offs + ? WHERE id = ?").run(JSON.stringify(known.tools), Number(mode === "off"), id);
       return this.get(id);
     });
@@ -234,7 +251,7 @@ export class McpServers {
     this.db.transaction(() => {
       const known = this.get(id);
       if (!known) return;
-      for (const tool of known.tools) if (name === undefined || tool.name === name) { tool.mode = "off"; delete tool.warned; }
+      for (const tool of known.tools) if (name === undefined || tool.name === name) { tool.mode = "off"; delete tool.warned; delete tool.targets; }
       this.db.sqlite.prepare("UPDATE mcp_servers SET tools = ?, enabled = ?, offs = offs + 1 WHERE id = ?").run(JSON.stringify(known.tools), Number(known.enabled && name !== undefined), id);
     });
     tell(this.db);
@@ -385,7 +402,7 @@ function cleanName(raw: string): string {
 }
 
 const choice = (tool: McpTool, before?: McpToolChoice): McpToolChoice => {
-  if (before?.digest === tool.digest) return { ...tool, mode: before.mode, ...(before.changed && { changed: true }), ...(before.warned && { warned: true as const }) };
+  if (before?.digest === tool.digest) return { ...tool, mode: before.mode, ...(before.changed && { changed: true }), ...(before.warned && { warned: true as const }), ...(before.targets?.length && { targets: before.targets }) };
   return { ...tool, mode: "off", ...(before && (before.mode !== "off" || before.changed) && { changed: true }) };
 };
 

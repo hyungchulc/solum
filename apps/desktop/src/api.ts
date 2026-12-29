@@ -304,8 +304,8 @@ export const api = {
   decideTurnCall: (call:string,approved:boolean,signal?:AbortSignal,always?:{warned:boolean}) => request<TurnReply|Waiting>('chat/calls/'+id(call),'POST',{approved,...(always&&{always:true,...always})},signal),
   permissions: () => request<PermissionList>('permissions'),
   permissionLog: (before?:number) => request<{entries:PermissionLogEntry[]; next?:number}>('permissions/log'+(before===undefined?'':'?before='+before)),
-  /** Exactly these. One that could not be taken back is in `failed`, and does not keep the others from it. */
-  takeBackPermissions: (ids:string[]) => request<TakenBack>('permissions/revoke','POST',{ids},undefined,ASKED),
+  /** Exactly these, as they were shown with their revision. One that has changed since, or could not be taken back, is in `failed`. */
+  takeBackPermissions: (items:{id:string;revision:string}[]) => request<TakenBack>('permissions/revoke','POST',{items},undefined,ASKED),
   dropCall: (call:string) => request<{dropped:boolean}>('chat/calls/'+id(call),'DELETE'),
   extensions: () => request<{state:ExtensionsState}>('extensions'),
   chooseClis: (change:Partial<ExtensionChoices>) => request<{state:ExtensionsState}>('extensions','PATCH',change),

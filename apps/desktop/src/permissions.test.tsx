@@ -11,9 +11,9 @@ import { nativeNotices } from './nativeNotices'
 import { WorkspaceApi } from './workspace'
 
 const at = '2026-12-02T10:00:00Z', data = { models: [{ id: 'claude', name: 'Claude Code' }] } as unknown as Bootstrap
-const server: Permission = { id: 'mcp:m', kind: 'mcp-server', name: 'Mail', level: 'on', server: 'm', place: 'npx mail', toolsOff: 3, secrets: ['KEY'], since: at, tracked: true }
-const tool = (name: string, more: Partial<Permission> = {}): Permission => ({ id: `mcp:m:${name}`, kind: 'mcp-tool', name: `Mail: ${name}`, tool: name, server: 'm', digest: 'd-' + name, level: 'ask', readOnly: true, since: at, tracked: true, ...more })
-const agents: Permission = { id: 'agents', kind: 'agents', name: '', level: 'on', since: at, before: true, tracked: true }
+const server: Permission = { id: 'mcp:m', revision: 'r-mcp:m', kind: 'mcp-server', name: 'Mail', level: 'on', server: 'm', place: 'npx mail', toolsOff: 3, secrets: ['KEY'], since: at, tracked: true }
+const tool = (name: string, more: Partial<Permission> = {}): Permission => ({ id: `mcp:m:${name}`, revision: `r-mcp:m:${name}`, kind: 'mcp-tool', name: `Mail: ${name}`, tool: name, server: 'm', digest: 'd-' + name, level: 'ask', readOnly: true, since: at, tracked: true, ...more })
+const agents: Permission = { id: 'agents', revision: 'r-agents', kind: 'agents', name: '', level: 'on', since: at, before: true, tracked: true }
 let permissions: Permission[], failed: { id: string; error: string }[], entries: PermissionLogEntry[]
 /** What solumd answers. The real api.ts asks it. */
 const send = vi.fn(async (url: string, init: RequestInit = {}) => {
@@ -21,7 +21,8 @@ const send = vi.fn(async (url: string, init: RequestInit = {}) => {
   const list = () => ({ recordedSince: '2026-12-01T00:00:00Z', permissions })
   if (path === 'permissions') return Response.json(list())
   if (path === 'permissions/revoke') {
-    permissions = permissions.filter(({ id, server }) => failed.some(item => item.id === id) || !body.ids.includes(id) && !body.ids.includes(`mcp:${server}`))
+    const ids = (body.items as { id: string }[]).map(({ id }) => id)
+    permissions = permissions.filter(({ id, server }) => failed.some(item => item.id === id) || !ids.includes(id) && !ids.includes(`mcp:${server}`))
     return Response.json({ ...list(), failed })
   }
   if (path.startsWith('permissions/log')) return Response.json(path.includes('before') ? { entries: [{ ...entries[0], number: 1 }] } : { entries, next: 2 })
@@ -36,7 +37,7 @@ const frame = () => act(async () => { await new Promise(done => requestAnimation
 const text = () => document.body.textContent!
 
 beforeEach(() => {
-  permissions = [server, tool('send', { level: 'free', readOnly: false, description: 'Sends a mail', lastUsed: '2026-12-03T10:00:00Z' }), tool('find'), agents, { id: 'capture', kind: 'capture', name: '', level: 'on', tracked: false }]
+  permissions = [server, tool('send', { level: 'free', readOnly: false, description: 'Sends a mail', exact: 1, lastUsed: '2026-12-03T10:00:00Z' }), tool('find'), agents, { id: 'capture', revision: 'r-capture', kind: 'capture', name: '', level: 'on', tracked: false }]
   failed = []; entries = [{ number: 2, at, event: 'denied', subject: 'mcp:m:send', name: 'Mail: send', by: 'user' }, { number: 3, at, event: 'used', subject: 'agents', name: 'db_query', by: 'mcp_http' }]
   vi.stubGlobal('fetch', send); showWorkspace('key'); act(() => initializeI18n().setPreference('en'))
   window.matchMedia = vi.fn(() => Object.assign(new EventTarget(), { matches: false })) as unknown as typeof window.matchMedia
@@ -46,7 +47,7 @@ afterEach(() => { cleanup(); showWorkspace(undefined); send.mockClear(); refresh
 
 it('says in plain words what may do what, since when, and when it was used only where that is known', async () => {
   await open()
-  for (const words of ['Solum starts this program with all your rights', 'It gets these secrets of yours: KEY', 'Tools that are off: 3', 'Runs by itself', 'It may change something.', 'In the words of the server: Sends a mail', 'Asks each time', 'propose changes to memory',
+  for (const words of ['Solum starts this program with all your rights', 'It gets these secrets of yours: KEY', 'Tools that are off: 3', 'Runs by itself', 'It may change something.', 'Only the exact call you allowed goes without a question. Any other call asks again.', 'In the words of the server: Sends a mail', 'Asks each time', 'propose changes to memory',
     'Since when is not known · Solum does not write down when it is used', 'This version captures nothing yet']) expect(text()).toContain(words)
   expect(text()).toMatch(/Last recorded use: Dec 3, 2026/); expect(text()).toMatch(/Already so on Dec 2, 2026.*, when this log began · No use recorded since (Nov 30|Dec 1)/)
   expect([...document.querySelectorAll('h3')].map(({ textContent }) => textContent)).toEqual(['Tools of MCP servers', 'Other agents over MCP', 'This computer', 'What has no standing permission'])
@@ -57,7 +58,7 @@ it('takes one back at once, puts the focus where the outcome is said, and lets a
   await click('Ask each time again: Mail: send'); await frame()
   expect(sent('mcp/servers/m')).toEqual([{ tool: 'send', digest: 'd-send', mode: 'ask' }]); expect(screen.queryByText('Runs by itself')).toBeNull()
   await click('Take back: Mail: send'); await frame()
-  expect(sent('permissions/revoke')).toEqual([{ ids: ['mcp:m:send'] }]); expect(refresh).toHaveBeenCalled()
+  expect(sent('permissions/revoke')).toEqual([{ items: [{ id: 'mcp:m:send', revision: 'r-mcp:m:send' }] }]); expect(refresh).toHaveBeenCalled()
   expect([document.activeElement!.getAttribute('role'), document.activeElement!.textContent]).toEqual(['status', 'Taken back: 1 (Mail: send)'])
   expect(screen.queryByRole('button', { name: 'Take back: Mail: send' })).toBeNull(); screen.getByRole('button', { name: 'Take back: Mail: find' })
 })
@@ -73,11 +74,11 @@ it('takes back everything only after a list, only what was on it, and says what 
   expect([question(), document.activeElement!.textContent]).toEqual([null, 'Take everything back'])
   await click('Take everything back')
   // Another window allows something meanwhile. The user has not seen it in the question.
-  permissions = [...permissions, { id: 'backup', kind: 'backup', name: '', level: 'on', place: '/b', tracked: true }]; failed = [{ id: 'agents', error: 'Busy' }]
+  permissions = [...permissions, { id: 'backup', revision: 'r-backup', kind: 'backup', name: '', level: 'on', place: '/b', tracked: true }]; failed = [{ id: 'agents', error: 'Busy' }]
   await act(async () => { window.dispatchEvent(new Event('focus')) })
   expect(question()!.textContent).not.toContain('Scheduled backups')
   await click('Take all of it back')
-  expect(sent('permissions/revoke')).toEqual([{ ids: ['mcp:m', 'agents', 'capture'] }]); expect(off).toHaveBeenCalledExactlyOnceWith(false)
+  expect(sent('permissions/revoke')).toEqual([{ items: [{ id: 'mcp:m', revision: 'r-mcp:m' }, { id: 'agents', revision: 'r-agents' }, { id: 'capture', revision: 'r-capture' }] }]); expect(off).toHaveBeenCalledExactlyOnceWith(false)
   expect(screen.getByRole('alert').textContent).toBe('This could not be taken back:Read the workspace and propose: Busy'); expect(screen.getByRole('status').textContent).toBe('Taken back: 3')
   screen.getByRole('button', { name: 'Take back: Scheduled backups' })
 })
@@ -131,7 +132,7 @@ it('sends a yes for good with whether the user was warned, in the chat and in a 
   await click('Look at it'); expect(go).toHaveBeenCalled()
 })
 
-const rule = (id: string, level: Permission['level'], more: Partial<Permission> = {}): Permission => ({ id: 'rule:' + id, kind: 'rule', name: 'Mail', subject: 'mcp_server', capability: 'read_files', place: '/notes', level, since: at, tracked: level === 'always', ...more })
+const rule = (id: string, level: Permission['level'], more: Partial<Permission> = {}): Permission => ({ id: 'rule:' + id, revision: 'r-rule:' + id, kind: 'rule', name: 'Mail', subject: 'mcp_server', capability: 'read_files', place: '/notes', level, since: at, tracked: level === 'always', ...more })
 
 it('shows rules with exactly what they cover, and never counts a refusal as something to take back with the rest', async () => {
   permissions = [rule('1', 'always', { lastUsed: '2026-12-03T10:00:00Z' }), rule('2', 'once', { subject: 'skill', name: 'Tidy', capability: 'run_commands', place: 'tidy up' }), rule('3', 'deny', { capability: 'send_messages', place: '*' })]
@@ -144,18 +145,18 @@ it('shows rules with exactly what they cover, and never counts a refusal as some
   await click('Take everything back')
   expect([...screen.getByRole('group', { name: 'Take all of this back?' }).querySelectorAll('li strong')].map(({ textContent }) => textContent)).toEqual(['Mail', 'Tidy'])
   await click('Take all of it back')
-  expect(sent('permissions/revoke')).toEqual([{ ids: ['rule:1', 'rule:2'] }]); expect(text()).toContain('Nothing may act or reach beyond this workspace')
+  expect(sent('permissions/revoke')).toEqual([{ items: [{ id: 'rule:1', revision: 'r-rule:1' }, { id: 'rule:2', revision: 'r-rule:2' }] }]); expect(text()).toContain('Nothing may act or reach beyond this workspace')
   expect((screen.getByRole('button', { name: 'Take everything back' }) as HTMLButtonElement).disabled).toBe(true)
   fireEvent.click(screen.getByText('What was allowed, refused, taken back and used')); const log = screen.getByText('What was allowed, refused, taken back and used').closest('details')!; act(() => { log.open = true; fireEvent(log, new Event('toggle')) })
   await waitFor(() => expect([...log.querySelectorAll('li')].map(({ textContent }) => textContent!.replace(/^.*?[AP]M/, ''))).toEqual(['All rules were removedYou', 'Refused from now onMail · Send messages · Without a limitYou', 'Taken backTidy · Run a command · tidy upa script']))
-  await click('Remove the refusal: Mail'); expect(sent('permissions/revoke').at(-1)).toEqual({ ids: ['rule:3'] })
+  await click('Remove the refusal: Mail'); expect(sent('permissions/revoke').at(-1)).toEqual({ items: [{ id: 'rule:3', revision: 'r-rule:3' }] })
 })
 
 it('takes back the rest when this window cannot do its part, and looks again when solumd gives no answer', async () => {
   vi.spyOn(nativeNotices, 'enabled').mockReturnValue(true); vi.spyOn(nativeNotices, 'setEnabled').mockResolvedValue('unavailable')
   permissions = [agents]
   await open(); await click('Take everything back'); await click('Take all of it back')
-  expect(sent('permissions/revoke')).toEqual([{ ids: ['agents'] }]); expect(screen.getByRole('alert').textContent).toMatch(/^This could not be taken back:System notifications: It is still allowed/)
+  expect(sent('permissions/revoke')).toEqual([{ items: [{ id: 'agents', revision: 'r-agents' }] }]); expect(screen.getByRole('alert').textContent).toMatch(/^This could not be taken back:System notifications: It is still allowed/)
   expect(screen.getByRole('status').textContent).toBe('Taken back: 1')
   permissions = [agents]; await act(async () => { window.dispatchEvent(new Event('focus')) })
   send.mockImplementationOnce(async () => { permissions = []; throw new TypeError('Failed to fetch') })

@@ -311,7 +311,7 @@ describe("the inbox for agents outside", () => {
   it("is on the list of what is allowed, writes down each task that an agent takes, and is taken back at once", async () => {
     const list = async () => { const response = await fetch(`http://127.0.0.1:${ctx.port}/api/permissions`); return ((await response.json()) as PermissionList).permissions.filter(({ kind }) => kind.startsWith("inbox")); };
     const log = async () => { const response = await fetch(`http://127.0.0.1:${ctx.port}/api/permissions/log`); return ((await response.json()) as { entries: PermissionLogEntry[] }).entries.reverse().map(({ event, name, level, by }) => [event, name, level, by].filter(Boolean).join(" ")); };
-    const revoke = async (...ids: string[]) => { const response = await fetch(`http://127.0.0.1:${ctx.port}/api/permissions/revoke`, { method: "POST", headers: { "Content-Type": "application/json", "X-Solum-Request": "1" }, body: JSON.stringify({ ids }) }); return await response.json() as TakenBack; };
+    const revoke = async (...ids: string[]) => { const all = await list(), items = ids.map((id) => ({ id, revision: all.find((item) => item.id === id)?.revision ?? "gone" })); const response = await fetch(`http://127.0.0.1:${ctx.port}/api/permissions/revoke`, { method: "POST", headers: { "Content-Type": "application/json", "X-Solum-Request": "1" }, body: JSON.stringify({ items }) }); return await response.json() as TakenBack; };
     expect(await list()).toEqual([]);
     await open(); const { id, token } = await connect(), task = await give(id, "a private task");
     expect((await list()).map(({ kind, name, level, lastUsed }) => [kind, name, level, !!lastUsed])).toEqual([["inbox", "", "on", false], ["inbox-agent", "Pickle", "on", false]]);

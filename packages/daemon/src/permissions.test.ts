@@ -30,7 +30,11 @@ const kinds = ({ permissions }: PermissionList) => permissions.map(({ kind, leve
 const only = async (kind: Permission["kind"]) => (await list()).permissions.find((item) => item.kind === kind)!;
 const log = async () => ((await call("GET", "/api/permissions/log?limit=200")).data.entries as PermissionLogEntry[]).reverse();
 const lines = async () => (await log()).map(({ event, name, level, by }) => [event, name, level, by].filter(Boolean).join(" · "));
-const revoke = async (...ids: string[]) => { const { status, data } = await call("POST", "/api/permissions/revoke", { ids }); expect(status, JSON.stringify(data)).toBe(200); return data as TakenBack; };
+const revoke = async (...items: ({ id: string; revision: string } | string)[]) => {
+  const all = (await list()).permissions;
+  const body = items.map((item) => typeof item === "string" ? { id: item, revision: all.find(({ id }) => id === item)?.revision ?? "gone" } : { id: item.id, revision: item.revision });
+  const { status, data } = await call("POST", "/api/permissions/revoke", { items: body }); expect(status, JSON.stringify(data)).toBe(200); return data as TakenBack;
+};
 
 const calls = () => (existsSync(join(dir, "log")) ? readFileSync(join(dir, "log"), "utf8").trim().split("\n") : []);
 /** A server with a tool that sends and one that reads. `wait` makes them never answer. */
@@ -46,7 +50,7 @@ function serve({ description = "Sends a mail", wait = false, hints = {} }: { des
       if (method === "tools/call") { fs.appendFileSync(${JSON.stringify(join(dir, "log"))}, JSON.stringify(params) + "\\n"); if (!${wait}) say({ content: [{ type: "text", text: "Done, says the server." }] }); }
     }`);
 }
-type Server = { id: string; tools: { name: string; digest: string; mode: string; warned?: boolean }[] };
+type Server = { id: string; tools: { name: string; digest: string; mode: string; warned?: boolean; targets?: string[] }[] };
 async function add() {
   const { data } = await call("POST", "/api/mcp/servers", { name: "Mail", command: `"${process.execPath}" "${join(dir, "server.mjs")}"`, secrets: { KEY: "made up" } });
   return data.server as Server;
@@ -60,6 +64,14 @@ function installClaude(...tools: string[]) {
   chmodSync(join(dir, "claude"), 0o755);
 }
 const ask = async () => (await call("POST", "/api/chat", { message: "Tell Kim", modelId: "claude", tools: "claude", toolsGrant: (await call("GET", "/api/mcp/servers")).data.grants.chat })).data;
+const askMessage = async (message: string) => (await call("POST", "/api/chat", { message, modelId: "claude", tools: "claude", toolsGrant: (await call("GET", "/api/mcp/servers")).data.grants.chat })).data;
+/** The model wants this one call, then says that it is done. */
+function installClaudeOne(input: object) {
+  writeFileSync(join(dir, "claude"), `#!${process.execPath}
+    const text = require("node:fs").readFileSync(0, "utf8"), plans = text.includes("The tools, as JSON"), used = text.includes('"outcome":');
+    console.log(JSON.stringify({ type: "result", is_error: false, result: plans ? used ? '{"done":true}' : JSON.stringify({ call: { tool: "s1.send", input: ${JSON.stringify(input)} } }) : "Findings: " + text }));`);
+  chmodSync(join(dir, "claude"), 0o755);
+}
 
 it("shows what each feature itself allows, without a switch of its own, and only to the workspace that is shown", async () => {
   const first = await list();
@@ -75,9 +87,9 @@ it("shows what each feature itself allows, without a switch of its own, and only
   expect(kinds(await list())).toEqual([]);
   expect(await lines()).toEqual(expect.arrayContaining(["revoked · off · user", "granted · on · user"]));
   expect((await log()).map(({ event, subject }) => `${event} ${subject}`).sort()).toEqual(["granted capture", "granted models", "revoked agents", "revoked agents-http", "revoked agents-write", "revoked capture", "revoked models"]);
-  for (const [method, route, body] of [["GET", "/api/permissions"], ["POST", "/api/permissions/revoke", { ids: ["agents"] }]] as const) expect((await call(method, route, body, { "X-Solum-Workspace": "another" })).status).toBe(409);
-  expect((await call("POST", "/api/permissions/revoke", { ids: ["agents"] }, {})).status).toBe(403);
-  for (const ids of [undefined, [], "agents", [1]]) expect((await call("POST", "/api/permissions/revoke", { ids })).status).toBe(400);
+  for (const [method, route, body] of [["GET", "/api/permissions"], ["POST", "/api/permissions/revoke", { items: [{ id: "agents", revision: "x" }] }]] as const) expect((await call(method, route, body, { "X-Solum-Workspace": "another" })).status).toBe(409);
+  expect((await call("POST", "/api/permissions/revoke", { items: [{ id: "agents", revision: "x" }] }, {})).status).toBe(403);
+  for (const items of [undefined, [], "agents", [1], [{ id: "agents" }], [{ id: "agents", revision: "" }], [{ id: "", revision: "x" }]]) expect((await call("POST", "/api/permissions/revoke", { items })).status).toBe(400);
   expect((await call("GET", "/api/permissions", undefined, { Origin: "https://a.example" })).status).toBe(403);
 });
 
@@ -166,9 +178,9 @@ it("does not need a server to answer to take it back, and leaves alone what is n
   serve(); const mail = await add(); await allow(mail, "send", "ask"); rmSync(join(dir, "server.mjs"));
   await call("POST", `/api/mcp/servers/${mail.id}/refresh`, {});
   expect(await only("mcp-server")).toMatchObject({ away: true, secrets: ["KEY"], place: expect.stringContaining("server.mjs") });
-  const shown = (await list()).permissions.map(({ id }) => id);
+  const shown = (await list()).permissions;
   await call("PATCH", "/api/settings", { connections: { repriseCaptureEnabled: true } });
-  expect(kinds(await revoke(...shown, "folder:gone:1"))).toEqual(["capture on"]);
+  expect(kinds(await revoke(...shown, { id: "folder:gone:1", revision: "0" }))).toEqual(["capture on"]);
 });
 
 const plugin = () => { mkdirSync(join(dir, "plugin")); writeFileSync(join(dir, "plugin", "solum-memory.json"), JSON.stringify({ id: "notes", name: "Notes", main: "main.mjs" }));
@@ -293,6 +305,70 @@ it("lets no yes for good through that another window gives while everything is t
   expect((await all).permissions).toEqual([]); await yes;
   expect([(await list()).permissions, new McpServers(ctx.db).get(mail.id)!.tools.map(({ mode, warned }) => [mode, warned])]).toEqual([[], [["off", undefined], ["off", undefined]]]);
 }, 20_000);
+
+it("lets a tool that acts go without a question only for the exact call and the same message that were allowed", async () => {
+  serve(); const mail = await add(); await allow(mail, "send", "ask");
+  installClaudeOne({ to: "Alice Private" });
+  const first = await askMessage("Send this to Alice Private");
+  expect(first.waiting).toMatchObject({ tool: "send", input: { to: "Alice Private" } });
+  expect((await call("POST", `/api/chat/calls/${first.waiting.id}`, { approved: true, always: true, warned: true })).data.tools).toMatchObject([{ outcome: "answered" }]);
+  expect(calls()).toHaveLength(1);
+  const stored = new McpServers(ctx.db).get(mail.id)!.tools.find(({ name }) => name === "send")!;
+  expect(stored).toMatchObject({ mode: "free", warned: true }); expect(stored.targets).toHaveLength(1);
+  // The same message and the exact same call go without a question.
+  const again = await askMessage("Send this to Alice Private");
+  expect([again.waiting, again.tools]).toMatchObject([undefined, [{ outcome: "answered" }]]); expect(calls()).toHaveLength(2);
+  // A new message that says not to send: the model's call to Bob is not made, and the user is asked.
+  installClaudeOne({ to: "Bob Private" });
+  const forbidden = await askMessage("Do not send anything to Bob");
+  expect([forbidden.waiting?.input, forbidden.tools, calls().length]).toEqual([{ to: "Bob Private" }, [], 2]);
+  // Even the recipient that was allowed asks again under a message that does not give that yes.
+  installClaudeOne({ to: "Alice Private" });
+  const later = await askMessage("Do not send anything");
+  expect([later.waiting?.input, later.tools, calls().length]).toEqual([{ to: "Alice Private" }, [], 2]);
+  // The same message, but another recipient, also asks again.
+  installClaudeOne({ to: "Bob Private" });
+  const other = await askMessage("Send this to Alice Private");
+  expect([other.waiting?.input, other.tools, calls().length]).toEqual([{ to: "Bob Private" }, [], 2]);
+  // The exact call under the same message still goes by itself.
+  installClaudeOne({ to: "Alice Private" });
+  const yes = await askMessage("Send this to Alice Private");
+  expect([yes.waiting, yes.tools]).toMatchObject([undefined, [{ outcome: "answered" }]]); expect(calls()).toHaveLength(3);
+  // The execution gate is told that the user allowed this exact call, never that the model was asked directly.
+  const audits = ctx.db.listAudit({ limit: 50 }).filter(({ action }) => action === "agent_service_call");
+  expect(audits.every(({ provenance }) => provenance === "approved_plan")).toBe(true);
+});
+
+it("does not take back a default model that changed since it was shown, because the id alone is of another choice now", async () => {
+  await call("PATCH", "/api/settings", { models: { routingMode: "manual", defaultProvider: "claude" } });
+  const before = await only("models");
+  expect(before.models).toEqual(["claude"]);
+  await call("PATCH", "/api/settings", { models: { routingMode: "manual", defaultProvider: "codex" } });
+  const after = await only("models");
+  expect([after.id, after.models, after.revision]).toEqual([before.id, ["codex"], expect.not.stringMatching(before.revision)]);
+  const { data } = await call("POST", "/api/permissions/revoke", { items: [{ id: before.id, revision: before.revision }] });
+  expect(data.failed).toEqual([{ id: "models", error: "It has changed since you saw it, so it was not taken back. Look at it again.", text: { key: "It has changed since you saw it, so it was not taken back. Look at it again." } }]);
+  expect(getSettings(ctx.db).models).toMatchObject({ routingMode: "manual", defaultProvider: "codex" });
+  expect(data.permissions.find(({ kind }: Permission) => kind === "models")).toMatchObject({ models: ["codex"] });
+  // With what is shown now, it is taken back.
+  expect((await revoke(after)).failed).toEqual([]);
+  expect(getSettings(ctx.db).models).toMatchObject({ routingMode: "manual", defaultProvider: "solum-local" });
+});
+
+it("does not take back a tool that was allowed again under a new description, when the old snapshot has the same id", async () => {
+  serve(); const mail = await add(); await allow(mail, "send", "ask");
+  const before = await only("mcp-tool");
+  serve({ description: "Deletes everything" });
+  const refreshed = (await call("POST", `/api/mcp/servers/${mail.id}/refresh`, {})).data.server as Server;
+  await allow(refreshed, "send", "ask");
+  const after = await only("mcp-tool");
+  expect([after.id, after.digest, after.revision]).toEqual([before.id, expect.not.stringMatching(before.digest!), expect.not.stringMatching(before.revision)]);
+  const { data } = await call("POST", "/api/permissions/revoke", { items: [{ id: before.id, revision: before.revision }] });
+  expect(data.failed).toMatchObject([{ id: before.id, error: "It has changed since you saw it, so it was not taken back. Look at it again." }]);
+  expect(new McpServers(ctx.db).get(mail.id)!.tools.find(({ name }) => name === "send")).toMatchObject({ mode: "ask", digest: after.digest });
+  expect((await revoke(after)).failed).toEqual([]);
+  expect(new McpServers(ctx.db).get(mail.id)!.tools.find(({ name }) => name === "send")).toMatchObject({ mode: "off" });
+});
 
 it("tells an agent that something was done although the log could not take it", async () => {
   const errors = vi.spyOn(console, "error").mockImplementation(() => {});

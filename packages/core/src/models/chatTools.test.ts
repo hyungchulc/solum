@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { McpServerInfo, McpServers, McpToolMode } from "../adapters/mcpServers.js";
 import { OneDb } from "../db/oneDb.js";
-import { ToolRun } from "./chatTools.js";
+import { exactCallTarget, ToolRun } from "./chatTools.js";
 import { Harness } from "./harness.js";
 
 let dir: string, db: OneDb, list: McpServerInfo[];
@@ -65,7 +65,7 @@ it("reads without a question, asks before a change, and makes exactly the call t
   await expect(chat.next({ id: call!.id, approved: true })).rejects.toThrow("Stale question");
   expect(chat.steps.map(({ tool, outcome, text }) => [tool, outcome, text])).toEqual([["find", "answered", "find says hello"], ["send", "answered", "send says hello"]]);
   expect(chat.findings()).toContain("send says hello");
-  expect(authorize.mock.calls).toEqual([["Mail: find"], ["Mail: send"]]);
+  expect(authorize.mock.calls).toEqual([["Mail: find", "mcp-tool:mail:find:d-find"], ["Mail: send", call!.id]]);
   // It knows what the user wrote and what the tools say, and nothing else. It has no tools of its own.
   expect(asked()[0]).toMatch(/I fly on Friday.*Tell Kim when I arrive/s);
   expect(asked().join()).not.toMatch(/PRIVATE|hidden|s3\.|WebSearch/);
@@ -265,12 +265,20 @@ it("in a meeting keeps back what a tool said and what a model wants to send when
   expect(wants.steps).toEqual([{ server: "Mail", tool: "find", input: { q: "secret" }, outcome: "unused", text: expect.stringContaining("has words that you have excluded"), withheld: true }]);
 });
 
-it("lets a tool that acts go by itself only when it was allowed after the warning, before any answer of a tool, and never for what was said in a room", async () => {
-  const send = { ...tool("send", "free", false), warned: true as const }, web = { ...tool("web", "free"), outside: true as const, warned: true as const };
+it("lets a tool that acts go by itself only for the exact call the user allowed under the same message, after the warning, before any answer of a tool, and never for what was said in a room", async () => {
+  const send = { ...tool("send", "free", false), warned: true as const, targets: [exactCallTarget(tool("send", "free", false), { to: "Kim" }, "Tell Kim when I arrive")] }, web = { ...tool("web", "free"), outside: true as const, warned: true as const };
   list[0]!.tools = [send, tool("find", "free"), web];
   plans(use("s1.send", { to: "Kim" }), use("s1.send", { to: "Bo" }));
   const first = run(), second = await first.next();
   expect([calls, second!.input]).toEqual([['mail.send {"to":"Kim"}'], { to: "Bo" }]); first.close();
+  // Another input asks again, also before any tool of it has said something.
+  calls.length = 0; plans(use("s1.send", { to: "Bo" }));
+  const other = run(), asks = await other.next();
+  expect([calls, asks?.input]).toEqual([[], { to: "Bo" }]); other.close();
+  // Another message asks again for the same call, also when it forbids the action.
+  calls.length = 0; plans(use("s1.send", { to: "Kim" }));
+  const later = run({ message: "Do not send anything to Kim" }), stopped = await later.next();
+  expect([calls, stopped?.input]).toEqual([[], { to: "Kim" }]); later.close();
   // What a server has said may be what asks for it.
   calls.length = 0; plans(use("s1.find"), use("s1.send", { to: "Kim" }));
   expect([(await run().next())!.tool, calls]).toEqual(["send", ["mail.find {}"]]);

@@ -289,11 +289,13 @@ function found<T>(value: T | null | undefined, label: string): T {
   return value;
 }
 
-function authorizeUserAction(ctx: SolumContext, action: ProtectedActionType, target: string) {
-  assertExecutionAllowed(
-    { action, target, provenance: "user_direct", actor: UI_ACTOR },
-    (d) => ctx.db.recordAudit({ ...d, actor: UI_ACTOR }),
-  );
+function authorizeUserAction(ctx: SolumContext, action: ProtectedActionType, target: string, approvalId?: string) {
+  // A model's tool call is never a direct request of the user: the user allowed that exact call by a yes to its question, or by
+  // a standing yes bound to the same call and the same message.
+  const request: ExecutionGateRequest = approvalId === undefined
+    ? { action, target, provenance: "user_direct", actor: UI_ACTOR }
+    : { action, target, provenance: "approved_plan", approvalId, approvedAction: action, approvedTarget: target, actor: UI_ACTOR };
+  assertExecutionAllowed(request, (d) => ctx.db.recordAudit({ ...d, actor: UI_ACTOR }));
 }
 
 const listDashboards = ({ db }: SolumContext) => {
@@ -805,7 +807,7 @@ export type ChatParts = ReturnType<typeof chatPartsOf>;
 async function answerNow(ctx: SolumContext, question: ChatQuestion, tools: string | undefined, body: Input, signal: AbortSignal) {
   if (!tools || isDashboardRequest(question.message)) return finishChat(ctx, question, await answerQuestion(ctx, question, signal));
   const { message, history, onDevice } = question, modelId = chosenModel(ctx, question.modelId, tools, question.web);
-  const run = new ToolRun(ctx.db, allowedTools(ctx, body, "chat"), { message, history, modelId, onDevice }, (target) => authorizeUserAction(ctx, "agent_service_call", target));
+  const run = new ToolRun(ctx.db, allowedTools(ctx, body, "chat"), { message, history, modelId, onDevice }, (target, approvalId) => authorizeUserAction(ctx, "agent_service_call", target, approvalId));
   const finish: WaitingChat["finish"] = async (run, signal) => {
     const reply = await run.answer((findings) => {
       const told = { ...question, findings, answered: run.answered() };
@@ -824,7 +826,7 @@ async function answerCaptions({ ctx, body, signal }: RouteCall) {
     help: await answerTurn(ctx.db, question, { signal, tools, memory: (words, limit) => ctx.memoryHub.search(words, { limit }) }),
   });
   if (!optBoolean(body, "tools")) return finish(undefined, signal);
-  const run = new ToolRun(ctx.db, allowedTools(ctx, body, "meeting"), { said: saidForTools(ctx.db, turn), modelId, onDevice }, (target) => authorizeUserAction(ctx, "agent_service_call", target));
+  const run = new ToolRun(ctx.db, allowedTools(ctx, body, "meeting"), { said: saidForTools(ctx.db, turn), modelId, onDevice }, (target, approvalId) => authorizeUserAction(ctx, "agent_service_call", target, approvalId));
   return goOn(ctx, { run, finish }, undefined, signal);
 }
 

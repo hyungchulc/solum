@@ -9,7 +9,19 @@ import { InputError, type Input } from "./validate.js";
 
 const UI_ACTOR = "desktop_ui";
 const MEMORY_NAMES: Record<string, string> = { "memory-forest": "Memory Forest", "llm-wiki": "LLM Wiki" };
-type Found = Omit<Permission, "since" | "before" | "lastUsed"> & { /** Known without the record. */ since?: string; lastUsed?: string };
+type Found = Omit<Permission, "since" | "before" | "lastUsed" | "revision"> & { /** Known without the record. */ since?: string; lastUsed?: string };
+
+/** Everything that decides what a permission is, without what only says when it was made or used. */
+const REVISION_SKIP = new Set(["revision", "since", "before", "lastUsed", "tracked", "away"]);
+function revisionOf(item: object): string {
+  const stable = (value: unknown): unknown => Array.isArray(value) ? value.map(stable)
+    : value && typeof value === "object" ? Object.fromEntries(Object.keys(value as object).sort().map((key) => [key, stable((value as Record<string, unknown>)[key])]))
+    : value;
+  const record = item as Record<string, unknown>;
+  return createHash("sha256").update(JSON.stringify(Object.fromEntries(Object.keys(record).filter((key) => !REVISION_SKIP.has(key)).sort().map((key) => [key, stable(record[key])])))).digest("hex").slice(0, 32);
+}
+/** What was shown here, and what a take-back sends back so that a permission that has changed since is not taken back. */
+type Shown = { id: string; revision: string };
 
 /** Without what can hold a key: the end of an address, and an option of a program that is called like one. */
 function placeOf({ url, command }: McpServerInfo): string | undefined {
@@ -27,7 +39,7 @@ function tools({ db }: SolumContext): Found[] {
       toolsOff: server.tools.length - allowed.length, ...(server.secrets.length && { secrets: server.secrets }), ...(!server.check.ok && { away: true }), tracked: true,
     }, ...allowed.map((tool): Found => ({
       id: toolPermission(server.id, tool.name), kind: "mcp-tool", name: `${server.name}: ${tool.name}`, level: tool.mode, server: server.id, tool: tool.name, digest: tool.digest,
-      ...(tool.description && { description: tool.description }), readOnly: tool.readOnly, ...(tool.outside && { outside: tool.outside }), tracked: true,
+      ...(tool.description && { description: tool.description }), readOnly: tool.readOnly, ...(tool.outside && { outside: tool.outside }), ...(tool.targets?.length && { exact: tool.targets.length }), tracked: true,
     }))];
   });
 }
@@ -127,7 +139,8 @@ export function listPermissions(ctx: SolumContext): PermissionList {
       const lastUsed = item.lastUsed ?? (item.tracked && item.kind !== "rule" ? lastUse(item) : undefined), noted = known.get(item.id);
       // What the feature knows itself goes further back than the log.
       const since = noted?.level === item.level && !(noted.before && item.since) && { since: noted.at, ...(noted.before && { before: true as const }) };
-      return { ...item, ...since, ...(lastUsed && { lastUsed }) };
+      const permission = { ...item, ...since, ...(lastUsed && { lastUsed }) };
+      return { ...permission, revision: revisionOf(permission) };
     }),
   };
 }
@@ -185,16 +198,23 @@ const OFF: Record<Permission["kind"], (ctx: SolumContext, item: Found) => unknow
   rule: ({ db }, { id }) => new PermissionStore(db).revoke(id.slice("rule:".length), "user"),
 };
 
-/** Only the ones that the user has seen, so what was allowed meanwhile stays and shows up. One that is gone already is none to fail on. */
+/** Only the ones that the user has seen, with the revision that was shown. One that has changed since is not taken back. */
 export async function takeBack(ctx: SolumContext, body: Input): Promise<TakenBack> {
-  const { ids } = body;
-  if (!Array.isArray(ids) || !ids.length || ids.length > 10_000 || !ids.every((id) => typeof id === "string")) throw new InputError("ids must be a list of the permissions to take back.");
-  const wanted = new Set(ids), failed: TakenBack["failed"] = [];
+  const raw = body.items;
+  if (!Array.isArray(raw) || !raw.length || raw.length > 10_000
+    || !raw.every((item) => !!item && typeof item === "object" && typeof (item as Shown).id === "string" && !!(item as Shown).id && typeof (item as Shown).revision === "string" && !!(item as Shown).revision)) {
+    throw new InputError("items must be a list of the permissions to take back, each with its id and revision.");
+  }
+  const seen = new Set<string>(), shown = (raw as Shown[]).filter(({ id }) => !seen.has(id) && !!seen.add(id));
+  const wanted = new Set(shown.map(({ id }) => id)), failed: TakenBack["failed"] = [];
   const fail = (id: string, error: unknown) => { const text = textOf(error); failed.push({ id, error: (error as Error).message, ...(text && { text }) }); };
-  let now = new Map(current(ctx).map((item) => [item.id, item]));
-  for (const id of wanted) {
+  const refresh = () => new Map(current(ctx).map((item) => [item.id, item]));
+  let now = refresh();
+  for (const { id, revision } of shown) {
     const item = now.get(id);
     if (!item) continue;
+    // What another window changed meanwhile was not part of what the user saw, so it stays and is named.
+    if (revisionOf(item) !== revision) { fail(id, told(Error, "It has changed since you saw it, so it was not taken back. Look at it again.")); continue; }
     try {
       assertExecutionAllowed(
         { action: "settings_change", target: `take back ${item.kind}${item.name && ` ${item.name}`}`, provenance: "user_direct", actor: UI_ACTOR },
@@ -203,7 +223,7 @@ export async function takeBack(ctx: SolumContext, body: Input): Promise<TakenBac
       const waits = OFF[item.kind](ctx, item);
       if (!(waits instanceof Promise)) continue;
       // Another window can have connected another chat or folder in the meantime, which is not the one that was shown.
-      await waits.finally(() => { now = new Map(current(ctx).map((other) => [other.id, other])); });
+      await waits.finally(() => { now = refresh(); });
     } catch (error) {
       fail(id, error);
     }

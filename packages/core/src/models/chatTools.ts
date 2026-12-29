@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import { acts, watchMcpServers, type McpServerInfo, type McpServers, type McpToolChoice } from "../adapters/mcpServers.js";
 import { McpError } from "../adapters/mcpReach.js";
@@ -28,6 +28,17 @@ export interface ToolCall {
 
 /** Of one tool, for the record of permissions. */
 export const toolPermission = (server: string, tool: string) => `mcp:${server}:${tool}`;
+
+/**
+ * A digest of one exact call: the tool as the server described it, the input, and the message of the user that was current when
+ * the user allowed it. No content is kept. Another input or another message gives another digest, so a standing yes never covers it.
+ */
+export function exactCallTarget(tool: { name?: string; digest: string }, input: unknown, request: string): string {
+  const stable = (value: unknown): unknown => Array.isArray(value) ? value.map(stable)
+    : value && typeof value === "object" ? Object.fromEntries(Object.keys(value as object).sort().map((key) => [key, stable((value as Record<string, unknown>)[key])]))
+    : value;
+  return createHash("sha256").update(JSON.stringify([tool.name ?? "", tool.digest, stable(input), request])).digest("hex");
+}
 
 /** What the chat says when its tools did something and then nobody could write the answer. */
 const UNTOLD = "Tools were used, but no answer could be written. What they did is listed here.";
@@ -90,6 +101,8 @@ type Offered = { name: string; server: McpServerInfo; tool: McpToolChoice };
  * could end up in a call. A call happens without a question only when the user allowed that for the tool and nothing from another
  * server has come in before, so one server cannot make it hand over what another one said. A tool that acts does so only before any
  * tool has said something, and never in a meeting: the wish could be of whoever wrote what a tool has read, or of anybody there.
+ * A tool that acts is allowed without a question only for the exact call the user saw, under the very message that was current when
+ * they allowed it: another input, or any other message, asks again.
  * What was said in a meeting is no wish of the user, so there only tools take part whose server says that they change nothing.
  */
 export class ToolRun {
@@ -110,8 +123,8 @@ export class ToolRun {
     private readonly servers: McpServers,
     /** `said` is for a meeting, in place of a message. */
     private readonly question: { modelId: string; onDevice?: boolean } & ({ message: string; history?: EarlierMessage[]; said?: undefined } | { said: SaidForTools }),
-    /** For the log of protected actions. Throws when it is not allowed. */
-    private readonly authorize: (target: string) => void,
+    /** For the log of protected actions. Throws when it is not allowed. `approvalId` is the yes of the user that covers this call. */
+    private readonly authorize: (target: string, approvalId: string) => void,
   ) {
     if (question.onDevice) throw told(ModelError, "A tool can send what it gets anywhere. Switch the tools off, or allow other models.");
     if (question.modelId === LOCAL_MODEL) throw told(ModelError, "Solum Local cannot use tools. Choose another model.");
@@ -121,10 +134,14 @@ export class ToolRun {
     throw question.said ? told(ModelError, "No tool that changes nothing is switched on. Choose one under Connections.") : told(ModelError, "No tool is switched on. Choose some under Connections.");
   }
 
-  /** From now on, the tool of the call that waits needs no question. Not when it was switched off meanwhile: that wins. */
+  /** From now on, this exact call of the tool that waits needs no question, under the message that is current now. Not when it was switched off meanwhile: that wins. */
   allowAlways(id: string, warned: boolean): void {
     const { call, offered } = this.waiting ?? {};
-    if (call?.id === id && offered && this.now(offered)) this.servers.allow(offered.server.id, offered.tool, "free", warned);
+    if (!call || call.id !== id || !offered) return;
+    const now = this.now(offered);
+    if (!now) return;
+    const acting = acts({ ...now, ...(offered.tool.outside && { outside: offered.tool.outside }) });
+    this.servers.allow(offered.server.id, offered.tool, "free", warned, acting ? this.callTarget(offered.tool, call.input) : undefined);
   }
 
   /** What the user takes back ends at once: a call that is under way, and a program that waits for the next one. */
@@ -147,7 +164,7 @@ export class ToolRun {
     if (waiting || answer) {
       if (!waiting || waiting.call.id !== answer?.id) throw told(Error, "Stale question: this call does not wait for an answer any more.");
       this.waiting = undefined;
-      if (answer.approved) await this.call(waiting.offered, waiting.call.input, true, options.signal);
+      if (answer.approved) await this.call(waiting.offered, waiting.call.input, true, options.signal, waiting.call.id);
       else {
         this.steps.push({ server: waiting.offered.server.name, tool: waiting.offered.tool.name, input: waiting.call.input, outcome: "declined", text: "" });
         this.note("denied", waiting.offered);
@@ -256,12 +273,23 @@ Say what was done and what was not, only as it stands here. "failed" means that 
     return { offered, input: input as Record<string, unknown> };
   }
 
+  /** The digest of the exact call, under the message that is current now. */
+  private callTarget(tool: Offered["tool"], input: Record<string, unknown>): string {
+    return exactCallTarget(tool, input, this.question.said ? this.question.said.lines : this.question.message);
+  }
+
+  /** The exact call, when the user allowed it under this message; nothing otherwise. */
+  private exactCall(now: Pick<McpToolChoice, "targets">, tool: Offered["tool"], input: Record<string, unknown>): string | undefined {
+    const key = this.callTarget(tool, input);
+    return now.targets?.includes(key) ? key : undefined;
+  }
+
   /** False when it needs the yes of the user first. Then nothing was called. */
-  private async call(offered: Offered, input: Record<string, unknown>, approved: boolean, signal?: AbortSignal): Promise<boolean> {
+  private async call(offered: Offered, input: Record<string, unknown>, approved: boolean, signal?: AbortSignal, approvedId?: string): Promise<boolean> {
     const stop = new AbortController(), { id } = offered.server;
     this.running = { offered, stop };
     try {
-      return await this.make(offered, input, approved, stop.signal, signal);
+      return await this.make(offered, input, approved, stop.signal, signal, approvedId);
     } catch (error) {
       if (signal?.aborted || !(error instanceof McpError)) throw error;
       this.steps.push({ server: offered.server.name, tool: offered.tool.name, input, outcome: "unused", text: error.message });
@@ -274,7 +302,7 @@ Say what was done and what was not, only as it stands here. "failed" means that 
   }
 
   /** The tool as the user allows it at this moment, when it is still the one that was offered. Off and on again is no new yes for this run. */
-  private now({ server, tool }: Offered): Pick<McpToolChoice, "mode" | "readOnly" | "outside" | "warned"> | undefined {
+  private now({ server, tool }: Offered): Pick<McpToolChoice, "mode" | "readOnly" | "outside" | "warned" | "targets"> | undefined {
     const now = this.servers.get(server.id), choice = now?.tools.find(({ name }) => name === tool.name);
     if (!now?.enabled || now.offs !== server.offs || !choice || choice.mode === "off" || choice.digest !== tool.digest) return undefined;
     return choice;
@@ -284,7 +312,7 @@ Say what was done and what was not, only as it stands here. "failed" means that 
    * Makes the call when the user allows it: by a yes to exactly this one, or for good. What counts is what the user allows when it is
    * sent, so it is asked again after everything that takes time. Never twice. An McpError means that it was not made.
    */
-  private async make(offered: Offered, input: Record<string, unknown>, approved: boolean, stopped: AbortSignal, signal?: AbortSignal): Promise<boolean> {
+  private async make(offered: Offered, input: Record<string, unknown>, approved: boolean, stopped: AbortSignal, signal?: AbortSignal, approvedId?: string): Promise<boolean> {
     const { server, tool } = offered, during = signal ? AbortSignal.any([signal, stopped]) : stopped;
     const gone = () => told(McpError, "The tool {tool} was switched off or has changed meanwhile, so it was not used.", { tool: tool.name });
     // Whether a tool has said something before this call. The call itself is added to `heard` early, and the check before sending must not count it.
@@ -294,7 +322,13 @@ Say what was done and what was not, only as it stands here. "failed" means that 
       if (this.question.said?.excluded(input)) throw told(McpError, "What the tool {tool} should get has words that you have excluded, so it was not used.", { tool: tool.name });
       const now = this.now(offered);
       if (!now) throw gone();
-      return approved || (now.mode === "free" && (acts({ ...now, ...(tool.outside && { outside: tool.outside }) }) ? !this.question.said && !!now.warned && !heardBefore : [...this.heard].every((id) => id === server.id)));
+      if (approved) return true;
+      if (now.mode !== "free") return false;
+      if (acts({ ...now, ...(tool.outside && { outside: tool.outside }) })) {
+        // Only the exact call the user saw, under this same message: another input or any new message asks again.
+        return !this.question.said && !!now.warned && !heardBefore && !!this.exactCall(now, tool, input);
+      }
+      return [...this.heard].every((id) => id === server.id);
     };
     if (!allowed()) return false;
     let session = this.sessions.get(server.id);
@@ -312,7 +346,11 @@ Say what was done and what was not, only as it stands here. "failed" means that 
     signal?.throwIfAborted();
     if (!allowed()) return false;
     // Nothing from here to the call may wait, but for a new token. After that it is asked once more.
-    this.authorize(`${server.name}: ${tool.name}`);
+    // A model plans a tool call; the user allowed it by the yes to this question, or by a standing yes that only covers this exact
+    // call under this same message. It is never a direct request of the user.
+    const nowAtSend = this.now(offered), standing = !approved && nowAtSend && acts({ ...nowAtSend, ...(tool.outside && { outside: tool.outside }) });
+    const approvalId = approvedId ?? `mcp-tool:${server.id}:${tool.name}:${(standing ? this.callTarget(tool, input) : tool.digest).slice(0, 32)}`;
+    this.authorize(`${server.name}: ${tool.name}`, approvalId);
     const log = new SentLog(this.db), entry = log.begin({ usedFor: "tool", name: `${server.name}: ${tool.name}`, place: placeOfServer(server), parts: [{ kind: "input" }], text: { input } });
     this.note("used", offered);
     this.heard.add(server.id);

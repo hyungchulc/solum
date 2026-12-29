@@ -12,6 +12,8 @@ export type PermissionKind =
 /** One thing that is allowed now, read from the feature itself. */
 export interface Permission {
   id: string;
+  /** What was shown here. A take-back sends it back, and is refused when the permission has changed since. */
+  revision: string;
   kind: PermissionKind;
   /** As the user or a brand calls it. Empty when the kind says it all. */
   name: string;
@@ -29,6 +31,8 @@ export interface Permission {
   description?: string;
   readOnly?: boolean;
   outside?: true;
+  /** Of a tool that acts: how many exact calls it may run without a question. Any other call asks again. */
+  exact?: number;
   /** Of a server: how many of its tools are not allowed. */
   toolsOff?: number;
   /** Names only. */

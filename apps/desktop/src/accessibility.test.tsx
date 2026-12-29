@@ -65,9 +65,9 @@ beforeEach(() => {
   })
   vi.spyOn(api, 'mcpServers').mockResolvedValue({ servers: [], grants: { chat: 'c', meeting: 'm' } })
   vi.spyOn(api, 'permissions').mockResolvedValue({ recordedSince: '2026-12-01T00:00:00Z', permissions: [
-    { id: 'mcp:m', kind: 'mcp-server', name: 'Mail', level: 'on', server: 'm', place: 'npx mail', toolsOff: 1, tracked: true },
-    { id: 'mcp:m:send', kind: 'mcp-tool', name: 'Mail: send', tool: 'send', server: 'm', digest: 'd', level: 'free', readOnly: false, tracked: true },
-    { id: 'rule:1', kind: 'rule', name: 'Tidy', subject: 'skill', capability: 'read_files', place: '/notes', level: 'deny', since: '2026-12-02T00:00:00Z', tracked: false },
+    { id: 'mcp:m', revision: 'r-mcp:m', kind: 'mcp-server', name: 'Mail', level: 'on', server: 'm', place: 'npx mail', toolsOff: 1, tracked: true },
+    { id: 'mcp:m:send', revision: 'r-mcp:m:send', kind: 'mcp-tool', name: 'Mail: send', tool: 'send', server: 'm', digest: 'd', level: 'free', readOnly: false, tracked: true },
+    { id: 'rule:1', revision: 'r-rule:1', kind: 'rule', name: 'Tidy', subject: 'skill', capability: 'read_files', place: '/notes', level: 'deny', since: '2026-12-02T00:00:00Z', tracked: false },
   ] })
   vi.spyOn(api, 'memoryPages').mockImplementation(async instance => ({ instance, readOnly: false, listed: true, pages: [], dailyNotes: [], dailyFolder: '05-daily' }))
   vi.spyOn(api, 'repriseImport').mockResolvedValue(null)
