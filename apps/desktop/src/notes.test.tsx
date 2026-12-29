@@ -64,9 +64,9 @@ describe('editing',()=>{
 })
 
 describe('the field',()=>{
-  function Field({start=''}:{start?:string}) {
+  function Field({start='',more=[]}:{start?:string;more?:OneDbRecord[]}) {
     const [value,setValue]=useState(start)
-    return <NotesEditor value={value} change={setValue} records={[record('a',{title:'Plan [A] *b*'}),record('me')]} own="me"/>
+    return <NotesEditor value={value} change={setValue} records={[record('a',{title:'Plan [A] *b*'}),record('me'),...more]} own="me"/>
   }
   const field=()=>screen.getByLabelText('Notes') as HTMLTextAreaElement
   function type(text:string,composing=false) {
@@ -103,6 +103,11 @@ describe('the field',()=>{
     expect(field().value).toBe('# ')
     type('- 가',true); fireEvent.keyDown(field(),{key:'Enter',isComposing:true}); expect(field().value).toBe('- 가')
     fireEvent.compositionEnd(field()); fireEvent.keyDown(field(),{key:'Enter'}); expect(field().value).toBe('- 가\n- ')
+  })
+  it('finds a record to link whose title came from the Finder, where Korean letters are kept in parts',()=>{
+    const title='한글.pdf'.normalize('NFD')
+    render(<Field more={[record('k',{title})]}/>); type('/link'); fireEvent.keyDown(field(),{key:'Enter'})
+    type('/한글'); expect(options()).toEqual([title])
   })
   it('links to a record that can be found by its title',()=>{
     render(<Field/>); type('/link'); fireEvent.keyDown(field(),{key:'Enter'})
@@ -146,6 +151,51 @@ describe('the record form',()=>{
     expect(screen.queryByText(/taken out before this was stored/)).toBeNull()
     cleanup();form(record('a',{properties:{secretsRemoved:2}}))
     expect(screen.queryByText(/taken out before this was stored/)).toBeNull()
+  })
+  /** The browser says so to the dialog, whatever the key was meant for. */
+  const escape=()=>fireEvent(screen.getByRole('dialog'),new Event('cancel',{cancelable:true}))
+  it('asks before Escape or Cancel throws away what was written',()=>{
+    form(record('a',{body:'old'}))
+    fireEvent.click(screen.getByRole('button',{name:'Edit notes'}))
+    const notes=screen.getByLabelText<HTMLTextAreaElement>('Notes')
+    notes.focus()
+    fireEvent.input(notes,{target:{value:'an hour of notes'}})
+    escape()
+    expect(close).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(screen.getByRole('button',{name:'Keep writing'}))
+    // Once more, as people do, is no answer.
+    escape(); expect(close).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button',{name:'Keep writing'}))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect([notes.value,document.activeElement]).toEqual(['an hour of notes',notes])
+    for(const name of ['Close','Cancel']) {fireEvent.click(screen.getByRole('button',{name}));expect(close).not.toHaveBeenCalled()}
+    fireEvent.click(screen.getByRole('button',{name:'Discard'}))
+    expect(close).toHaveBeenCalledOnce()
+  })
+  it('closes at once when nothing was changed, also a new record',()=>{
+    form(record('a',{body:'old'})); escape(); expect(close).toHaveBeenCalledOnce()
+    cleanup();form(); escape(); expect(close).toHaveBeenCalledTimes(2)
+    cleanup();form()
+    fireEvent.change(screen.getByLabelText('Title'),{target:{value:'New'}}); escape(); expect(close).toHaveBeenCalledTimes(2)
+  })
+  it('keeps the draft when the user does not delete or go back after all',async()=>{
+    vi.spyOn(api,'recordHistory').mockResolvedValue({createdAt:'2026-12-01T00:00:00Z',changes:[{id:5,at:'2026-12-02T00:00:00Z',actor:'desktop_ui',action:'edit',before:{title:'Old'}}]})
+    const back=vi.spyOn(api,'revertRecord').mockResolvedValue({record:other})
+    form(record('a',{body:'old'}))
+    const title=()=>screen.getByLabelText<HTMLInputElement>('Title').value
+    fireEvent.change(screen.getByLabelText('Title'),{target:{value:'Mine'}})
+    fireEvent.click(screen.getByRole('button',{name:'Delete record'}))
+    fireEvent.click(screen.getByRole('button',{name:'Cancel'}))
+    expect(title()).toBe('Mine')
+    fireEvent.click(screen.getByRole('button',{name:'Delete record'}));escape()
+    expect([title(),close.mock.calls.length]).toEqual(['Mine',0])
+    fireEvent.click(screen.getByRole('button',{name:'Keep writing'}))
+    fireEvent.click(screen.getByRole('button',{name:'History'}))
+    fireEvent.click(await screen.findByRole('button',{name:'Go back to before this'}))
+    expect([back.mock.calls.length,title()]).toEqual([0,'Mine'])
+    fireEvent.click(screen.getByRole('button',{name:'Discard'}))
+    await waitFor(()=>expect(close).toHaveBeenCalledOnce())
+    expect(back).toHaveBeenCalledExactlyOnceWith('a',5)
   })
   it('shows notes as they look, and saves a ticked box at once and alone',async()=>{
     const update=vi.spyOn(api,'update').mockResolvedValue({record:other})

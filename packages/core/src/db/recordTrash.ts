@@ -3,6 +3,7 @@ import type { AttachmentMeta, OneDbRecord } from "../types.js";
 import type { OneDb } from "./oneDb.js";
 import { bringLinksBack, keepLinks } from "./recordLinks.js";
 import { HAPPENED_MS } from "./recordSearch.js";
+import { holds } from "./searchIndex.js";
 import { told } from "../texts.js";
 
 const DAY_MS = 86_400_000;
@@ -115,12 +116,13 @@ export function noteBookmark(sqlite: DatabaseSync, recordId: string, actor: stri
   note(sqlite, recordId, actor, on ? "bookmark" : "unbookmark");
 }
 
-/** Captures in the trash that the capture cleanup would remove: by when they were taken, not when they were deleted. */
-const OLD_CAPTURES_WHERE = (() => {
+/** Captures in the trash that the capture cleanup would remove: by when they were taken, not when they were deleted. Put together
+ * only when it is needed, because `recordSearch.ts` may not be loaded yet here. */
+const oldCapturesWhere = () => {
   const column = (name: string) => `json_extract(record, '$.${name}') AS ${name}`;
   return `id IN (SELECT r.id FROM (SELECT id, bookmarked_at, ${["type", "status", "start_at", "due_at", "created_at"].map(column).join(", ")} FROM trash) r
          WHERE r.type = 'capture' AND r.status IN ('inbox', 'archived') AND r.bookmarked_at IS NULL AND ${HAPPENED_MS} < ?)`;
-})();
+};
 
 /** Deleted records that can come back, and what a record was like before each change. */
 export class RecordTrash {
@@ -156,8 +158,8 @@ export class RecordTrash {
     const { sqlite } = this.db;
     return this.db.transaction(() => {
       const { total, through } = sqlite.prepare("SELECT COUNT(*) AS total, COALESCE(MAX(id), 0) AS through FROM trash").get()!;
-      const pattern = `%${query.trim().replace(/[\\%_]/g, "\\$&")}%`;
-      const fits = ["title", "body", "tags"].map((name) => `json_extract(record, '$.${name}') LIKE ?1 ESCAPE '\\'`).join(" OR ");
+      const { pattern, where } = holds(query);
+      const fits = ["title", "body", "tags"].map((name) => where(`json_extract(record, '$.${name}')`, "?1")).join(" OR ");
       const { found } = sqlite.prepare(`SELECT COUNT(*) AS found FROM trash WHERE ${fits}`).get(pattern)!;
       const rows = sqlite.prepare(`SELECT id, record, attachments, deleted_at, deleted_by FROM trash WHERE (${fits}) AND id < ?2 ORDER BY id DESC LIMIT ?3`);
       const items = rows.all(pattern, before, limit).map((row) => {
@@ -220,7 +222,7 @@ export class RecordTrash {
    * were deleted. One that was bookmarked or in use would have stayed there too, so only `purgeOld` ends its time.
    */
   purgeOldCaptures(days: number, now = new Date()): PurgeResult {
-    return this.remove(OLD_CAPTURES_WHERE, limitOf(days, now));
+    return this.remove(oldCapturesWhere(), limitOf(days, now));
   }
 
   /**
@@ -229,7 +231,7 @@ export class RecordTrash {
    */
   purgeOldRetention(trashDays: number, captureDays: number, now = new Date()): PurgeResult {
     const byDeleted = trashDays > 0 ? this.remove("deleted_at < ?", new Date(limitOf(trashDays, now)).toISOString(), false) : null;
-    const byCaptured = captureDays > 0 ? this.remove(OLD_CAPTURES_WHERE, limitOf(captureDays, now), false) : null;
+    const byCaptured = captureDays > 0 ? this.remove(oldCapturesWhere(), limitOf(captureDays, now), false) : null;
     const removed = (byDeleted?.removed ?? 0) + (byCaptured?.removed ?? 0);
     // The second call already counted every file that is still there, including any the first could not remove.
     const filesLeft = byCaptured?.filesLeft ?? byDeleted?.filesLeft ?? 0;

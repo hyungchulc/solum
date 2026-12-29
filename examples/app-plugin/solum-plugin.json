@@ -1,0 +1,16 @@
+{
+  "apiVersion": 1,
+  "id": "reading-list",
+  "name": "Reading list",
+  "version": "1.0.0",
+  "description": "Keeps a list of what you want to read, and turns an entry into a task.",
+  "entry": "index.mjs",
+  "permissions": ["records.search", "records.create"],
+  "contributes": {
+    "commands": [
+      { "id": "open", "title": "Open the reading list" },
+      { "id": "next", "title": "Make a task from the next entry" }
+    ],
+    "panels": [{ "id": "list", "title": "Reading list" }]
+  }
+}
