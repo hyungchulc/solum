@@ -14,7 +14,7 @@ const packet=(value:unknown):Packet|undefined=>value&&typeof value==="object"&&!
 const privacy=(db:OneDb)=>{
   const {connections,privacy:p}=getSettings(db);
   return { enabled:connections.repriseCaptureEnabled, excludedApps:p.excludeApps, excludedTitles:p.excludeApps,
-    excludedNotificationApps:p.excludeNotificationApps, excludedNotificationKeywords:p.excludeNotificationKeywords,skipSecureFields:p.skipSecureFields };
+    excludedNotificationApps:p.excludeNotificationApps, excludedNotificationKeywords:p.excludeNotificationKeywords,skipSecureFields:true };
 };
 
 /** Only a daemon-owned process may supply these claims: inherited anonymous pipes, never an HTTP/MCP handler.
@@ -32,14 +32,16 @@ export class NativeCaptureOwner {
   private input=Buffer.alloc(0);
   private epoch=0;
 
-  constructor(private readonly db:OneDb, private readonly launchOwned:()=>Child) {
-    this.writer=new NativeCaptureWriter(db,()=>this.permitted&&!!this.child&&this.child.exitCode===null&&this.child.signalCode===null);
+  constructor(private readonly db:OneDb, private readonly launchOwned:()=>Child, private readonly stillAuthorized:()=>boolean=()=>true) {
+    this.writer=new NativeCaptureWriter(db,()=>this.authorized()&&this.permitted&&!!this.child&&this.child.exitCode===null&&this.child.signalCode===null,true);
   }
+
+  private authorized():boolean{try{return this.stillAuthorized()===true;}catch{return false;}}
 
   /** Explicit internal arm. Does not capture, request OS permissions, or launch when saved preference is OFF. */
   async arm():Promise<boolean> {
     this.pause();
-    if(!privacy(this.db).enabled)return false;
+    if(!this.authorized()||!privacy(this.db).enabled)return false;
     let child:Child;
     try{child=this.launchOwned();}catch{return false;}
     this.child=child;
@@ -48,7 +50,7 @@ export class NativeCaptureOwner {
     child.on("close",()=>{if(this.child===child)this.pause();});
     child.stdin.on("error",()=>{if(this.child===child)this.pause();});
     const answer=await this.exchange("status",{},STATUS_MS);
-    if(this.child!==child || answer?.permitted!==true){if(this.child===child)this.pause();return false;}
+    if(this.child!==child || answer?.permitted!==true || !this.authorized()){if(this.child===child)this.pause();return false;}
     this.permitted=true;
     if(!this.writer.arm()){this.pause();return false;}
     return true;
@@ -64,10 +66,13 @@ export class NativeCaptureOwner {
     if(child){child.stdin.destroy();child.stdout.destroy();if(child.exitCode===null&&child.signalCode===null)child.kill("SIGKILL");}
   }
 
-  /** One attempt only. No timer or startup registration in this foundation. */
+  /** Current owned process authorized by the status/capture protocol. */
+  isArmed():boolean {return this.authorized()&&this.permitted&&!!this.child&&this.child.exitCode===null&&this.child.signalCode===null;}
+
+  /** One attempt only. Scheduling is the trusted owner runtime, not this pipe reader. */
   async captureOnce():Promise<boolean> {
     if(!this.child||!this.permitted||this.busy)return false;
-    if(!privacy(this.db).enabled){this.pause();return false;}
+    if(!this.authorized()||!privacy(this.db).enabled){this.pause();return false;}
     this.busy=true;
     const token=this.epoch;
     let ticket:string|null=null;
@@ -146,12 +151,12 @@ export class NativeCaptureOwner {
 
 /** Caller supplies only its own verified bundle resource directory (product packaging/signature wiring is separate).
  * Fixed filename, no symlink, shell, PATH lookup, user arguments, inherited API credentials or renderer access. */
-export function bundledNativeCaptureOwner(db:OneDb,bundleResourceDir:string):NativeCaptureOwner {
+export function bundledNativeCaptureOwner(db:OneDb,bundleResourceDir:string,stillAuthorized:()=>boolean):NativeCaptureOwner {
   return new NativeCaptureOwner(db,()=>{
     if(process.platform!=="darwin"||!isAbsolute(bundleResourceDir))throw new Error("Native helper unavailable");
     const resources=realpathSync(bundleResourceDir),helperPath=join(resources,"solum-native-capture");
     if(!lstatSync(helperPath).isFile()||realpathSync(helperPath)!==helperPath)throw new Error("Native helper unavailable");
     return spawn(helperPath,["--owned-capture-v1"],{stdio:["pipe","pipe","ignore"],shell:false,
       env:{PATH:"/usr/bin:/bin",LANG:"en_US.UTF-8"},windowsHide:true});
-  });
+  },stillAuthorized);
 }

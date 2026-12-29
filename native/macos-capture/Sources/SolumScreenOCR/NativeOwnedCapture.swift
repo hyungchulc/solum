@@ -62,7 +62,7 @@ public final class NativeOwnedCapture: NativeCaptureProtocolOwner {
         guard policy.enabled, permitted(), let context=try? await source.currentContext(), permitted(),
               policy.privacy.preflight(context) else { reader=ScreenOCRSession();return nil }
         let secure=secureState().secureOrUnknown
-        if !policy.skipSecureFields || !secure { prepared=(context,secure) }
+        if !secure { prepared=(context,secure) }
         else { reader=ScreenOCRSession() }
         // Even an unknown/secure field is explicitly conveyed to the private owner, which retains only a count.
         return NativeWireContext(context, secure:secure)
@@ -73,7 +73,7 @@ public final class NativeOwnedCapture: NativeCaptureProtocolOwner {
         var secureEver=before.secure
         func secureAllowed() -> Bool {
             secureEver = secureState().secureOrUnknown || secureEver
-            return !policy.skipSecureFields || !secureEver
+            return !secureEver
         }
         var accepted=false
         defer { if !accepted { reader=ScreenOCRSession() } }

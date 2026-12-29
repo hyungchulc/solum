@@ -36,6 +36,14 @@ import XCTest
     private func policy(skip:Bool=true)->NativeWirePolicy {
         NativeWirePolicy(enabled:true,excludedApps:[],excludedTitles:[],excludedNotificationApps:[],excludedNotificationKeywords:[],skipSecureFields:skip)
     }
+    func testUnknownSecureStateNeverAcquiresEvenWhenLegacySwitchOff() async throws {
+        let source=Source(image:try image())
+        let owner=NativeOwnedCapture(source:source,secureState:{.unknown})
+        let prepared=await owner.prepare(policy:policy(skip:false))
+        XCTAssertEqual(prepared?.secureFieldActive,true)
+        let sample=await owner.capture(policy:policy(skip:false),authorize:{_ in XCTFail("Unknown field cannot receive a pixel grant");return true})
+        XCTAssertNil(sample);XCTAssertEqual(source.calls,0)
+    }
     func testNoPixelsWithoutClearSecureFieldAndDaemonGrant()async throws{
         var state=NativeSecureFieldState.unknown
         let source=Source(image:try image()),owner=NativeOwnedCapture(source:source,secureState:{state})

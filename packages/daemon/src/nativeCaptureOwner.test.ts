@@ -67,6 +67,12 @@ describe("owned capture pipe boundary",()=>{
     transport=fake("post-secure");expect(await transport.arm()).toBe(true);expect(await transport.captureOnce()).toBe(false);
     expect(db.getSetting(SECURE_SKIPS_KEY)).toBe(2);await empty();
   });
+  it("native owned transport refuses unknown and secure fields even when the legacy setting is off",async()=>{
+    updateSettings(other,{privacy:{skipSecureFields:false}});
+    let transport=fake("unknown");expect(await transport.arm()).toBe(true);expect(await transport.captureOnce()).toBe(false);transport.pause();
+    transport=fake("post-secure");expect(await transport.arm()).toBe(true);expect(await transport.captureOnce()).toBe(false);
+    await empty();
+  });
   it("fails closed when policy is changed and reverted before the final pre-pixel grant",async()=>{
     const transport=fake("good",()=>{
       updateSettings(other,{privacy:{excludeApps:["Fixture editor"]}});
