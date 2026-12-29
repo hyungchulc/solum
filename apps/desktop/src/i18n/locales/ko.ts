@@ -3387,4 +3387,5 @@ export const ko = {
   "Only one of the two can stay, because the other one is deleted.": "한쪽이 삭제되어 둘 중 하나만 남길 수 있습니다.",
   "This device is not in the sync folder.": "이 기기는 동기화 폴더에 없습니다.",
   "Not everything of this device was read yet, so its files stay.": "이 기기의 내용을 아직 다 읽지 않아서 파일을 남겨 둡니다.",
+  "What you changed here is not saved.": "여기서 변경한 내용이 저장되지 않았습니다.",
 } satisfies Record<MessageKey, string>

@@ -3385,5 +3385,6 @@ export const en = {
   "Only one of the two can stay, because the other one is deleted.": "Only one of the two can stay, because the other one is deleted.",
   "This device is not in the sync folder.": "This device is not in the sync folder.",
   "Not everything of this device was read yet, so its files stay.": "Not everything of this device was read yet, so its files stay.",
+  "What you changed here is not saved.": "What you changed here is not saved.",
 } as const
 export type MessageKey = keyof typeof en

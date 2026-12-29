@@ -3387,4 +3387,5 @@ export const ja = {
   "Only one of the two can stay, because the other one is deleted.": "一方が削除されているため、どちらか一つしか残せません。",
   "This device is not in the sync folder.": "このデバイスは同期フォルダにありません。",
   "Not everything of this device was read yet, so its files stay.": "このデバイスの内容をまだすべて読み取っていないため、ファイルは残します。",
+  "What you changed here is not saved.": "ここで変更した内容は保存されていません。",
 } satisfies Record<MessageKey, string>
