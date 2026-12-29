@@ -48,8 +48,9 @@ import { answerAsk, clearAsk, listAsks } from "./agentChanges.js";
 import { listPermissions, notePermissions, permissionLog, takeBack } from "./permissions.js";
 import { listPages, readPage, requireInstance, savePage } from "./memoryPages.js";
 import { declineForestRead, disableForestRead, enableForestRead, forestGrantStatus, grantForestRead, reopenForestRead, revokeAllForestReads, revokeForestRead } from "./forestGrants.js";
-import { connectionGrantsStatus, connectionToolsOf, disableConnectionGrant, enableConnectionGrant, grantConnection, revokeAllConnectionGrants, revokeConnectionGrant } from "./connectionGrants.js";
+import { connectionGrantsStatus, connectionToolsOf, disableConnectionGrant, enableConnectionGrant, grantConnection, revokeAllConnectionGrants, revokeConnectionGrant, revokeConnectionsOfInboxAgent } from "./connectionGrants.js";
 import { acceptCliBypass, cliBypassAudit, cliPermissionStatus, revokeCliBypass, setCliPreset } from "./cliPermissions.js";
+import { connectGoogleService, disconnectGoogle, listConnectors, saveGoogleClient, setGoogleServiceCapability } from "./connectors.js";
 import { timelineLines, timelineWindow } from "./timeline.js";
 import {
   asObject, InputError, MEMORY_LAYERS, optBoolean, optCount, optDate, optEnum, optString, optStrings,
@@ -1911,11 +1912,11 @@ function addInboxAgent({ ctx, body }: RouteCall) {
   return { id: agent.id, token, ...inboxStatus(ctx) };
 }
 
-/** `what` says for the log what happens to the agent. */
-const withInboxAgent = (what: string, change: (inbox: AgentInbox, id: string) => object | void): Handler => ({ ctx, params }) => {
+/** `what` says for the log what happens to the agent. Revoking its token or removing it also ends every connection grant it held (#521). */
+const withInboxAgent = (what: string, change: (inbox: AgentInbox, id: string, name: string, ctx: SolumContext) => object | void): Handler => ({ ctx, params }) => {
   const { id, name } = found(ctx.inbox.agent(params[0]!), "Agent");
   authorizeUserAction(ctx, "settings_change", `${what} ${name}`);
-  return { ...change(ctx.inbox, id), ...inboxStatus(ctx) };
+  return { ...change(ctx.inbox, id, name, ctx), ...inboxStatus(ctx) };
 };
 
 function postInboxTask({ ctx, params, body }: RouteCall) {
@@ -2068,8 +2069,15 @@ const ROUTES: Route[] = [
   route("GET", "/api/inbox/tunnels", startsPrograms(async ({ signal }) => ({ tunnels: await checkTunnels({ signal }) }))),
   route("POST", "/api/inbox/agents", addInboxAgent),
   route("POST", "/api/inbox/agents/:id/token", withInboxAgent("make a new inbox token for", (inbox, id) => ({ id, token: found(inbox.renew(id), "Agent").token }))),
-  route("POST", "/api/inbox/agents/:id/revoke", withInboxAgent("revoke the inbox token of", (inbox, id) => { inbox.revoke(id); })),
-  route("DELETE", "/api/inbox/agents/:id", withInboxAgent("remove from the inbox the agent", (inbox, id) => { inbox.remove(id); })),
+  route("POST", "/api/inbox/agents/:id/revoke", withInboxAgent("revoke the inbox token of", (inbox, id, name, ctx) => {
+    const revokedConnections = revokeConnectionsOfInboxAgent(ctx, id, name, "token_revoked");
+    inbox.revoke(id);
+    return { revokedConnections };
+  })),
+  route("DELETE", "/api/inbox/agents/:id", withInboxAgent("remove from the inbox the agent", (inbox, id, name, ctx) => {
+    const revokedConnections = revokeConnectionsOfInboxAgent(ctx, id, name, "removed");
+    return { removed: inbox.remove(id), revokedConnections };
+  })),
   route("GET", "/api/inbox/agents/:id/tasks", ({ ctx, params, query }) => ctx.inbox.tasks(found(ctx.inbox.agent(params[0]!), "Agent").id, { before: query.before === undefined ? undefined : rowId(optString(query, "before"), "before") })),
   route("POST", "/api/inbox/agents/:id/tasks", postInboxTask),
   route("POST", "/api/inbox/tasks/:id/cancel", cancelInboxTask),
@@ -2357,6 +2365,12 @@ const ROUTES: Route[] = [
   route("PUT", "/api/cli-permissions/:cli/preset", setCliPreset),
   route("POST", "/api/cli-permissions/:cli/accept-bypass", acceptCliBypass),
   route("POST", "/api/cli-permissions/:cli/revoke-bypass", revokeCliBypass),
+  // Connector accounts (#521): the catalog and the state of the Google connection, the user's own OAuth client, and sign-in.
+  route("GET", "/api/connectors", listConnectors),
+  route("PUT", "/api/connectors/google/client", saveGoogleClient),
+  route("POST", "/api/connectors/google/connect", connectGoogleService),
+  route("POST", "/api/connectors/google/disconnect", disconnectGoogle),
+  route("POST", "/api/connectors/google/services/:serviceId/capabilities", setGoogleServiceCapability),
 ];
 
 /**
@@ -2376,7 +2390,7 @@ function isLocalHost(host: string | undefined): boolean {
 }
 
 /** Where the user allows something or takes it back. */
-const ALLOWS = /^\/api\/(settings|mcp|inbox|sync|devices|channels|memory|forest|scheduler|reprise)(\/|$)/;
+const ALLOWS = /^\/api\/(settings|mcp|inbox|sync|devices|channels|memory|forest|connectors|scheduler|reprise)(\/|$)/;
 
 /** The same local request boundary applies to managed startup and ordinary ready routes. */
 export function isTrustedLocalHttpRequest(req: http.IncomingMessage): boolean {

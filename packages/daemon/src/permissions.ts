@@ -5,6 +5,7 @@ import {
   type ChannelId, type FeaturePermission, type McpServerInfo, type MemorySystemKind, type Permission, type PermissionActor, type PermissionList, type PermissionLogEntry, type TakenBack,
 } from "@solum/core";
 import type { SolumContext } from "./app.js";
+import { revokeConnectionsOfInboxAgent } from "./connectionGrants.js";
 import { InputError, type Input } from "./validate.js";
 
 const UI_ACTOR = "desktop_ui";
@@ -203,7 +204,12 @@ const OFF: Record<Permission["kind"], (ctx: SolumContext, item: Found) => unknow
   "agents-http": ({ db }) => updateSettings(db, { connections: { mcpHttpEnabled: false } }),
   "agents-write": ({ db }) => updateSettings(db, { privacy: { gateStrictness: "strict" } }),
   inbox: ({ inbox, inboxServer }) => inboxServer.change({ enabled: false, port: inbox.door().port }),
-  "inbox-agent": ({ inbox }, { id }) => inbox.revoke(id.slice("inbox-agent:".length)),
+  "inbox-agent": (ctx, { id, name }) => {
+    const agentId = id.slice("inbox-agent:".length);
+    ctx.inbox.revoke(agentId);
+    // A token that was taken back ends every connection grant it held too (#521).
+    revokeConnectionsOfInboxAgent(ctx, agentId, name, "permission_taken_back");
+  },
   devices: ({ deviceServer }) => deviceServer.change({ enabled: false }),
   device: ({ deviceServer }, { id }) => deviceServer.end(id.slice("device:".length)),
   channel: ({ channels }, { id }) => channels.setEnabled(id.split(":")[1] as ChannelId, false),

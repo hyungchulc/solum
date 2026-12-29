@@ -214,6 +214,51 @@ i18n string yet. The broker is built on first use for each workspace database: `
     Results keep the provenance `mail`.
   - `openGoogleConnection(db, options)` in core (`connectors/google.ts`) builds the workspace's `GoogleConnection`
     with its client and tokens in `Credentials` under `credentials-connectors`.
+  - `POST /api/inbox/agents/:id/revoke` and `DELETE /api/inbox/agents/:id` revoke the inbox token (and cancel its open
+    tasks), and every connection grant the agent held is revoked in the same request with
+    `ConnectionGrants.revokeAgent(agentId)` (the response says how many, `revokedConnections`). The same happens when
+    the user takes back `inbox-agent:<id>` in the permission list (`POST /api/permissions/revoke`). A token renewed with
+    `POST /api/inbox/agents/:id/token` is the same agent with a new secret, so its grants stay as they are; a revoked
+    grant stays revoked and the next call is refused with `grant_revoked`. The revocation is one `user_direct`
+    `settings_change` (`revoke every connection permission of agent <name> because its inbox token was revoked`, `… it
+    was removed from the inbox`, `… its inbox permission was taken back`), and the broker's #188 rows record each
+    grant. Neither names the token.
+
+### Connector account routes (slice 2c)
+
+Slice 2c of [docs/research/connector-catalog.md](research/connector-catalog.md): the daemon routes the Connections
+screen calls for the Google account. They share one `GoogleConnection` per workspace database with the broker, so a
+sign-in started through the routes is the connection `GmailReader` reads with. No screen and no i18n string yet.
+
+- `GET /api/connectors` — the whole catalog (`CONNECTOR_CATALOG`) with the state of every connector and service: for
+  Google the account row (`connector_accounts`: state, account, authenticatedAt, lastError), each service with its
+  state, granted scopes, switched-on capabilities, `available` (what this build can use) and the registry's scope
+  list and purposes per capability, and the user's OAuth client as `{ configured, clientId?, hasClientSecret }`. A
+  planned connector has no runtime state and no client. Never a token and never the client secret.
+- `PUT /api/connectors/google/client` — saves the user's own Google OAuth client (`clientId`, optional `clientSecret`)
+  through `GoogleConnection.saveClient`. Printable ASCII without spaces, at most 2000 characters, or 400 and nothing
+  changes. The client is kept in `Credentials` (`credentials-connectors/google-client`: the keychain where there is
+  one), never in the database; the answer carries the client view back and never the secret. A different client ends
+  the connection made with the old one first (its tokens are revoked at Google and deleted here).
+- `POST /api/connectors/google/connect` — `serviceId` and optional `capabilities` (default `["read"]`). An unknown
+  service, an empty or invalid capability list and a capability this build does not use (Gmail `write` / `send`, any
+  unbuilt service) are 400; no saved client is 409. Otherwise `beginSignIn` starts the PKCE sign-in and the answer is
+  `{ signIn: { address, host, scopes, until }, connectors }`. The consent address is for the user's browser and is in
+  this one answer only; Google comes back to the loopback address on this computer and the exchange finishes there.
+  When the scopes were already granted, `signIn` is `{ scopes: [] }` and nothing opens at Google.
+- `POST /api/connectors/google/disconnect` — `disconnect`: the tokens are deleted here first, the account and every
+  service move to `revoked` (scopes and capabilities cleared), and Google is asked to revoke the refresh and access
+  tokens (5 s timeout each). Answers `{ revoked, connectors }`; `revoked` is false when Google did not confirm. It is
+  idempotent and cancels a sign-in that waits.
+- `POST /api/connectors/google/services/:serviceId/capabilities` — `{ capability, enabled }` turns one capability of
+  one service on or off with `ConnectorStore.setEnabled`. An unknown service is 404; a capability outside
+  `read` / `write` / `send`, a missing `enabled`, or turning on a capability this build does not use is 400; turning
+  one on before the service is connected is 409 (`Connect Gmail first.`). Off always works. Turning off stops Solum
+  from using the scope; Google has no per-scope revoke, so the grant ends only on disconnect.
+- Every change is audited as a `user_direct` `settings_change` with fixed words built from the registry, for example
+  `save the Google OAuth client for Google Workspace`, `connect Gmail to Google Workspace for read`,
+  `turn off the Gmail read capability of Google Workspace`, `disconnect Google Workspace`. A refused body writes no
+  audit entry, and no token, secret or sign-in address is written to the audit log or any response.
 
 ## Tests
 
@@ -226,9 +271,15 @@ isolation, enable/disable/revoke/revoke-all, no stored token or body, restore cl
 and `broker.test.ts` (14 tests: `connections_list` / `connections_request` / `connections_call` fail-closed decisions,
 prompt-injection and `gmail.send` refusal, Gmail reads through the broker with provenance `mail`, masked accounts,
 revocation during a call, and audit content safety). Slice 2b adds `packages/daemon/src/connectionGrants.test.ts`
-(10 tests: the REST routes for granting, switching off and on, revoking and revoke-all, 400 on unbuilt and invalid
-grants, the `user_direct` audit targets and no token or mail in the log, and the three agent tools over HTTP and MCP:
-list, ask, call through Gmail, grant checked on every call, agent isolation, invalid params and a provider refusal).
+(12 tests: the REST routes for granting, switching off and on, revoking and revoke-all, 400 on unbuilt and invalid
+grants, the `user_direct` audit targets and no token or mail in the log, the three agent tools over HTTP and MCP:
+list, ask, call through Gmail, grant checked on every call, agent isolation, invalid params and a provider refusal,
+and the inbox token revocation, agent removal and permission take-back revoking every connection grant at once).
+Slice 2c adds `packages/daemon/src/connectors.test.ts` (5 tests against a fake Google OAuth server: the catalog and
+state with no token or secret in the answer, saving the client into `Credentials` only with 400 on bad input,
+connecting Gmail through the consent address to `authenticated` with the broker reading the same connection and no
+token exposed, turning a capability on and off with 400/404/409 refusals, and disconnect and client replacement
+revoking the tokens at Google).
 
 **Not verified:** no real Google account, client or Gmail API was used for this slice. Everything was tested against
 the fake server only; the real-account check on the owner's machine is still to be done and recorded.
@@ -237,7 +288,9 @@ the fake server only; the real-account check on the owner's machine is still to 
 
 - The Connections screen: a Google card with a row per service and its state, the client form and the connect
   button; EN/KO/JA strings.
-- The daemon: routes for the sign-in and the state, renewal in the background (a daily read that keeps `connected`).
+- The daemon: renewal in the background (a daily read that keeps `connected`), and one route to cancel a sign-in
+  that waits (disconnect ends it too). Slice 2c has the account and service state, the client form, the connect and
+  disconnect routes and the capability switches.
 - Slice 2's UI: consent cards in Connections and Security, the grant list screen and its EN/KO/JA strings, the
   outbound receipt of #501. Slice 2b has the daemon routes and the `connections_list` / `connections_request` /
   `connections_call` tools over the agent inbox port (HTTP and MCP).
