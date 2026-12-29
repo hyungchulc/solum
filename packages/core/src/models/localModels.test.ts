@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { freeForModels, pullOllamaModel, readLocalModels, removeOllamaModel, type PullProgress } from "./localModels.js";
+import { freeForModels, ollamaHere, pullOllamaModel, readLocalModels, removeOllamaModel, type PullProgress, type RemovalYes } from "./localModels.js";
 
 type Answer = (req: http.IncomingMessage, res: http.ServerResponse, body: any) => unknown;
 let home: string, server: http.Server, seen: string[], answers: Record<string, Answer>;
@@ -86,6 +86,9 @@ describe("what is in Ollama", () => {
     expect((await read()).state).toBe("unclear");
     answers["/api/tags"] = () => ({ models: [chat, { ...chat, name: "odd", model: "odd", size: -5, details: { family: "f\n".repeat(300) } }] });
     answers["/api/ps"] = () => ({ models: [{ name: "odd", size: 10, size_vram: 1e30 }, null] });
+    // One that nobody can name could be any of them.
+    expect((await read()).loadedKnown).toBe(false);
+    answers["/api/ps"] = () => ({ models: [{ name: "odd", size: 10, size_vram: 1e30 }] });
     const { models, listedBytes } = await read();
     expect(listedBytes).toBeNull();
     expect(models[1]).toMatchObject({ sizeBytes: null, loaded: { memoryBytes: 10, gpuBytes: null } });
@@ -106,7 +109,7 @@ describe("what is in Ollama", () => {
 describe("getting a model", () => {
   const lines = (...rows: unknown[]): Answer => (_req, res) => void res.end(rows.map((row) => (typeof row === "string" ? row : JSON.stringify(row)) + "\n").join(""));
   const pull = (options?: { stalledMs?: number }, signal = new AbortController().signal, onProgress = (_: PullProgress) => {}) =>
-    pullOllamaModel({ model: "chat:4b", host: "registry.ollama.ai" }, onProgress, signal, options);
+    pullOllamaModel({ model: "chat:4b", host: "registry.ollama.ai", address: ollamaHere() }, onProgress, signal, options);
   const layer = (digest: string, total: unknown, completed?: unknown) => ({ status: `pulling ${digest}`, digest, total, completed });
 
   it("adds up the parts and goes through the steps, also when lines are cut anywhere", async () => {
@@ -171,17 +174,19 @@ describe("getting a model", () => {
 
 describe("removing a model", () => {
   const yes = { model: "chat:4b", digest: "aa", sizeBytes: 3_000_000_000 };
-  const remove = (given = yes, check = () => {}) => removeOllamaModel(given, check, new AbortController().signal);
+  const remove = (given: Partial<RemovalYes> = yes, check = () => {}) => removeOllamaModel({ ...yes, address: new URL(ollamaHere()).host, ...given }, check, new AbortController().signal);
 
   it("removes the one that the user has seen, and looks whether it is gone", async () => {
     let models: unknown[] = [chat, far];
-    Object.assign(answers, { "/api/tags": () => ({ models }), "/api/delete": (_req, res) => { models = [far]; res.end(); } } satisfies Record<string, Answer>);
+    Object.assign(answers, { "/api/tags": () => ({ models }), "/api/ps": () => ({ models: [{ name: "other:latest", digest: "cc" }] }), "/api/delete": (_req, res) => { models = [far]; res.end(); } } satisfies Record<string, Answer>);
     await remove();
-    expect(seen).toEqual(["GET /api/tags", "DELETE /api/delete chat:4b", "GET /api/tags"]);
+    expect(seen).toEqual(["GET /api/ps", "GET /api/tags", "DELETE /api/delete chat:4b", "GET /api/tags"]);
   });
 
   it("asks for nothing when it is another one by now, runs elsewhere, or may not go", async () => {
     answers["/api/tags"] = () => ({ models: [chat, far] });
+    answers["/api/ps"] = () => ({ models: [] });
+    await expect(remove({ address: "127.0.0.1:1" })).rejects.toThrow("Stale list");
     await expect(remove({ ...yes, digest: "ab" })).rejects.toThrow("Stale list");
     await expect(remove({ ...yes, sizeBytes: 1 })).rejects.toThrow("Stale list");
     await expect(remove({ ...yes, model: "chat" })).rejects.toThrow("Stale list");
@@ -190,8 +195,29 @@ describe("removing a model", () => {
     expect(seen.some((line) => line.startsWith("DELETE"))).toBe(false);
   });
 
+  it("removes none that is loaded, under this name or another, and none when Ollama does not say so clearly", async () => {
+    answers["/api/tags"] = () => ({ models: [chat, far] });
+    for (const row of [{ name: "chat:4b" }, { model: "chat:4b" }, { name: "twin:latest", digest: "aa" }]) {
+      answers["/api/ps"] = () => ({ models: [row] });
+      await expect(remove(), JSON.stringify(row)).rejects.toThrow("is loaded now");
+    }
+    for (const said of [{}, { models: null }, { models: [null] }, { models: [{ size: 1 }] }]) {
+      answers["/api/ps"] = () => said;
+      await expect(remove(), JSON.stringify(said)).rejects.toThrow("does not say which models are loaded");
+    }
+    delete answers["/api/ps"];
+    await expect(remove()).rejects.toThrow("does not say which models are loaded");
+    answers["/api/ps"] = () => ({ models: [] });
+    answers["/api/tags"] = () => ({ models: [{ name: "chat:4b" }] });
+    await expect(remove({ digest: null, sizeBytes: null })).rejects.toThrow("which version of this model");
+    vi.stubEnv("OLLAMA_HOST", "192.0.2.4");
+    await expect(removeOllamaModel({ ...yes, address: "192.0.2.4:11434" }, () => {}, new AbortController().signal)).rejects.toThrow("another computer");
+    expect(seen.some((line) => line.startsWith("DELETE"))).toBe(false);
+  });
+
   it("does not say that it is gone when Ollama still lists it or refuses", async () => {
     answers["/api/tags"] = () => ({ models: [chat] });
+    answers["/api/ps"] = () => ({ models: [] });
     answers["/api/delete"] = (_req, res) => void res.end();
     await expect(remove()).rejects.toThrow("did not say whether");
     answers["/api/delete"] = (_req, res) => void res.writeHead(500).end('{"error":"busy"}');

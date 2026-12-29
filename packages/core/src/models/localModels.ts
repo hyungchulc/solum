@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { told, type SolumText } from "../texts.js";
 import { enrichOllamaModel, parseOllamaTags, type OllamaInventoryModel } from "./ollamaInventory.js";
-import { findExecutable, ModelError, ollamaElsewhere, ollamaUrl } from "./providers.js";
+import { findExecutable, localOllamaUrl, ModelError, ollamaElsewhere, ollamaUrl } from "./providers.js";
 
 // All of this asks the one address of Ollama that Solum uses for answers. What it says is not taken on trust: answers have
 // limits in size and time, and a number that cannot be true counts as not known.
@@ -81,19 +81,29 @@ async function readJson(response: Response): Promise<Json | undefined> {
   }
 }
 
-function send(path: string, { method = "GET", body, signal }: { method?: string; body?: Json; signal: AbortSignal }): Promise<Response> {
-  return fetch(ollamaUrl(path), {
+/**
+ * The Ollama on this computer, by its literal address. What changes something there goes to exactly this one until it has ended,
+ * and what was agreed to for one address does not hold for another.
+ */
+export function ollamaHere(): string {
+  const url = localOllamaUrl(ollamaUrl("/"));
+  if (!url) throw told(Error, "Ollama runs on another computer. Get and delete its models there.");
+  return url.origin;
+}
+
+function send(path: string, { method = "GET", body, signal, at }: { method?: string; body?: Json; signal: AbortSignal; at?: string }): Promise<Response> {
+  return fetch(at ? new URL(path, at) : ollamaUrl(path), {
     // Another address could be another computer.
     method, signal, redirect: "error", ...(body && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
   });
 }
 
 /** Null when nobody takes the connection. Without `body`, the answer was none of Ollama's. */
-async function look(path: string, signal: AbortSignal, body?: Json): Promise<{ status: number; body?: Json } | null> {
+async function look(path: string, signal: AbortSignal, body?: Json, at?: string): Promise<{ status: number; body?: Json } | null> {
   const limited = AbortSignal.any([signal, AbortSignal.timeout(LOOK_MS)]);
   let response: Response;
   try {
-    response = await send(path, { signal: limited, ...(body && { method: "POST", body }) });
+    response = await send(path, { at, signal: limited, ...(body && { method: "POST", body }) });
   } catch (error) {
     if (signal.aborted) throw error;
     const code = (error as { cause?: { code?: string } }).cause?.code;
@@ -108,9 +118,9 @@ const named = (model: string) => ({ model, name: model });
 
 const clip = (value: string | null) => value && value.replace(/[\x00-\x1f\x7f]/g, " ").slice(0, 100);
 
-async function tags(signal: AbortSignal) {
-  const answer = await look("/api/tags", signal);
-  const list = answer?.status === 200 ? parseOllamaTags(answer.body, ollamaElsewhere() ? "other-computer" : "this-computer") : null;
+async function tags(signal: AbortSignal, at?: string) {
+  const answer = await look("/api/tags", signal, undefined, at);
+  const list = answer?.status === 200 ? parseOllamaTags(answer.body, !at && ollamaElsewhere() ? "other-computer" : "this-computer") : null;
   return { answered: answer !== null, list: list && list.models.length <= MAX_MODELS ? list : null };
 }
 
@@ -134,6 +144,14 @@ export async function freeForModels({ home = homedir(), env = process.env, syste
   return there.length && there.every(({ dev }) => dev === there[0]!.dev) ? there[0]!.free : null;
 }
 
+/** What Ollama has loaded now. Undefined when it does not say so in a way that is clear for every model. */
+async function loadedNow(signal: AbortSignal, at?: string) {
+  const answer = await look("/api/ps", signal, undefined, at);
+  if (answer?.status !== 200 || !Array.isArray(answer.body?.models)) return undefined;
+  const rows = answer.body.models.map(object);
+  return rows.every((row) => row && (typeof row.name === "string" || typeof row.model === "string")) ? rows as Json[] : undefined;
+}
+
 export async function readLocalModels({ signal = new AbortController().signal, home }: { signal?: AbortSignal; home?: string } = {}): Promise<LocalModels> {
   const [{ answered, list }, version, commandFound, freeBytes] = await Promise.all([
     tags(signal), look("/api/version", signal), findExecutable("ollama").then((path) => path !== undefined), freeForModels({ home }),
@@ -146,8 +164,7 @@ export async function readLocalModels({ signal = new AbortController().signal, h
   };
   if (!list) return found;
 
-  const running = await look("/api/ps", signal);
-  const rows = running?.status === 200 && Array.isArray(running.body?.models) ? running.body.models.map(object) : undefined;
+  const rows = await loadedNow(signal);
   found.loadedKnown = rows !== undefined;
   // What a model can do takes a question for each. One that is slow or fails leaves its facts open, and the list still comes.
   const enough = AbortSignal.any([signal, AbortSignal.timeout(SHOW_ALL_MS)]), queue = list.models.entries();
@@ -155,7 +172,7 @@ export async function readLocalModels({ signal = new AbortController().signal, h
     for (const [index, model] of queue) {
       const show = enough.aborted ? null : await look("/api/show", enough, named(model.name)).catch(() => null);
       const { capabilities, ...facts } = enrichOllamaModel(model, show?.status === 200 ? show.body : undefined);
-      const row = rows?.find((each) => each?.name === model.name || each?.model === model.name);
+      const row = rows?.find((each) => each.name === model.name || each.model === model.name);
       const memoryBytes = bytes(row?.size), gpuBytes = bytes(row?.size_vram);
       found.models[index] = {
         ...facts, digest: clip(facts.digest), family: clip(facts.family), parameterSize: clip(facts.parameterSize), quantization: clip(facts.quantization),
@@ -174,6 +191,8 @@ export interface PullProgress {
   totalBytes: number | null;
   /** Of these, what is on the disk. */
   doneBytes: number | null;
+  /** The part that it named first. Another one means that the name leads to another version by now. */
+  firstPart: string | null;
 }
 
 /** Ollama passes on addresses that it was sent to. What stands behind the "?" can be a key to the file. */
@@ -195,7 +214,7 @@ function pullFailure(reason: string, model: string, host: string): ModelError {
  * signal or by an error out of `onProgress`, makes Ollama stop. It keeps what has come and goes on from there the next time.
  */
 export async function pullOllamaModel(
-  { model, host }: { model: string; host: string }, onProgress: (progress: PullProgress) => void, signal: AbortSignal, { stalledMs = STALLED_MS } = {},
+  { model, host, address }: { model: string; host: string; address: string }, onProgress: (progress: PullProgress) => void, signal: AbortSignal, { stalledMs = STALLED_MS } = {},
 ): Promise<void> {
   const stalled = new AbortController(), all = AbortSignal.any([signal, stalled.signal]);
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -221,7 +240,7 @@ export async function pullOllamaModel(
       return values.length && !values.includes(null) ? bytes(values.reduce<number>((all, value) => all + value!, 0)) : null;
     };
     const step = /manifest/i.test(row.status) && !layers.size ? "looking" : typeof row.digest === "string" ? "downloading" : "checking";
-    const progress: PullProgress = { step, totalBytes: sum("total"), doneBytes: sum("done") };
+    const progress: PullProgress = { step, totalBytes: sum("total"), doneBytes: sum("done"), firstPart: layers.keys().next().value ?? null };
     // Only something new counts. A server that repeats itself for ever has stopped, too.
     const now = `${row.status} ${progress.totalBytes} ${progress.doneBytes}`;
     if (now === before) return;
@@ -231,7 +250,7 @@ export async function pullOllamaModel(
   };
 
   try {
-    const response = await send("/api/pull", { method: "POST", body: { ...named(model), stream: true }, signal: all });
+    const response = await send("/api/pull", { at: address, method: "POST", body: { ...named(model), stream: true }, signal: all });
     answered = true;
     if (!response.ok) {
       const { error } = await readJson(response) ?? {};
@@ -262,42 +281,54 @@ export async function pullOllamaModel(
   }
 }
 
-/** Whether Ollama lists a model now. Null when it does not say. */
-export async function hasOllamaModel(is: (name: string) => boolean, signal: AbortSignal): Promise<boolean | null> {
-  const { list } = await tags(signal);
+/** Whether the Ollama at an address lists a model now. Null when it does not say. */
+export async function hasOllamaModel(address: string, is: (name: string) => boolean, signal: AbortSignal): Promise<boolean | null> {
+  const { list } = await tags(signal, address);
   return list && list.models.some(({ name }) => is(name));
 }
 
 /** What the user has seen and said yes to. */
 export interface RemovalYes {
+  /** Host and port of the Ollama whose list it was. */
+  address: string;
   model: string;
   digest: string | null;
   sizeBytes: number | null;
 }
 
-/** Removes one tag that is still the one of the yes. `check` throws when it may not go, right before it does. */
+/**
+ * Removes one tag that is still the one of the yes, and that Ollama says is not loaded. `check` throws when it may not go, right
+ * before it does. Between the last look and the end of it, another program can still begin to use the model.
+ */
 export async function removeOllamaModel(yes: RemovalYes, check: () => void, signal: AbortSignal): Promise<void> {
-  const { answered, list } = await tags(signal);
+  const at = ollamaHere();
+  const loaded = await loadedNow(signal, at);
+  const { answered, list } = await tags(signal, at);
   if (!list) throw answered ? notOllama() : notRunning();
-  if (ollamaElsewhere()) throw told(Error, "Ollama runs on another computer. Get and delete its models there.");
   const model = list.models.find(({ name }) => name === yes.model);
-  if (!model || clip(model.digest) !== yes.digest || model.sizeBytes !== yes.sizeBytes) throw told(Error, "Stale list: this model has changed or is gone since you looked. Nothing was deleted.");
+  if (!model || new URL(at).host !== yes.address || clip(model.digest) !== yes.digest || model.sizeBytes !== yes.sizeBytes) throw told(Error, "Stale list: this model has changed or is gone since you looked. Nothing was deleted.");
   if (model.location !== "this-computer") throw told(Error, "This model is not on this computer, so there is nothing to delete here.");
+  // Without it, nothing shows that this is the one that the user has seen.
+  if (!model.digest) throw told(Error, "Ollama does not say which version of this model it has, so Solum does not delete it.");
+  if (!loaded) throw told(Error, "Ollama does not say which models are loaded, so Solum does not know whether this one is in use. Nothing was deleted.");
+  if (loaded.some((row) => row.name === model.name || row.model === model.name || row.digest === model.digest)) {
+    throw told(Error, "Stale list: this model is loaded now, so something may be using it. Nothing was deleted. Ollama lets go of it some minutes after its last use.");
+  }
   check();
   let response: Response;
   try {
-    response = await send("/api/delete", { method: "DELETE", body: named(model.name), signal: AbortSignal.timeout(60_000) });
+    response = await send("/api/delete", { at, method: "DELETE", body: named(model.name), signal: AbortSignal.timeout(60_000) });
   } catch {
     throw told(ModelError, "Ollama did not say whether the model was deleted. Look at the list again.");
   }
   const { error } = await readJson(response).catch(() => undefined) ?? {};
   if (!response.ok) throw typeof error === "string" ? told(ModelError, "{name}: {reason}", { name: "Ollama", reason: cleaned(error) }) : notOllama();
-  if (await hasOllamaModel((name) => name === model.name, AbortSignal.timeout(LOOK_MS)) !== false) {
+  if (await hasOllamaModel(at, (name) => name === model.name, AbortSignal.timeout(LOOK_MS)) !== false) {
     throw told(ModelError, "Ollama did not say whether the model was deleted. Look at the list again.");
   }
 }
 
-export type DownloadState = "running" | "asks" | "done" | "stopped" | "interrupted" | "failed";
+export type DownloadState = "running" | "asks" | "done" | "unclear" | "stopped" | "interrupted" | "failed";
 
 /** A download that solumd looks after. */
 export interface ModelDownload extends PullProgress {
@@ -306,7 +337,9 @@ export interface ModelDownload extends PullProgress {
   model: string;
   /** The server that Ollama gets it from. */
   host: string;
-  /** "asks" waits for a yes to the size. "interrupted": solumd was ended meanwhile. */
+  /** The Ollama on this computer that gets it. A yes holds only there. */
+  address: string;
+  /** "asks" waits for a yes to the size. "unclear": Ollama said that it is done, and then not whether the model is there. "interrupted": solumd was ended meanwhile. */
   state: DownloadState;
   /** The size that the user has agreed to, or "unknown" when they have agreed without one. */
   agreed: number | "unknown" | null;

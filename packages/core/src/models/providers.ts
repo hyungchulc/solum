@@ -565,7 +565,7 @@ export function ollamaUrl(path: string) {
 }
 
 /** Snapshot a literal loopback destination. Never resolve a host or use credentials for a local-only request. */
-function localOllamaUrl(url: URL): URL | undefined {
+export function localOllamaUrl(url: URL): URL | undefined {
   if (url.username || url.password || !["http:", "https:"].includes(url.protocol)) return undefined;
   if (url.hostname === "localhost") url.hostname = "127.0.0.1";
   return /^(127(?:\.\d+){3}|\[::1\])$/.test(url.hostname) ? url : undefined;

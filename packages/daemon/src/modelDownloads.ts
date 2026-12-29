@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
-  freeForModels, hasOllamaModel, MODEL_DOWNLOADS_KEY, ModelError, ollamaElsewhere, pullOllamaModel, sameModel, textOf, told,
+  freeForModels, hasOllamaModel, MODEL_DOWNLOADS_KEY, ModelError, ollamaHere, pullOllamaModel, sameModel, textOf, told,
   type ModelDownload, type OllamaModelName, type OneDb, type PullProgress,
 } from "@solum/core";
 
@@ -17,8 +17,8 @@ class Asks extends Error {}
 
 /**
  * Downloads of models, which Ollama makes. They belong to solumd, so they go on when the window is closed, and every window shows the
- * same. Ollama tells a size only once it has begun. So Solum lets it begin, ends it as soon as the size is there, and goes on after
- * a yes to that size. What became of the last ones is in the database, so that solumd can say so after a restart. It begins none
+ * same. Ollama tells a size only once it has begun, so a part of it can be there before the question. Solum lets it begin, ends it as
+ * soon as the size is there, and goes on after a yes to that size, at the same address of Ollama only. What became of the last ones is in the database, so that solumd can say so after a restart. It begins none
  * by itself.
  */
 export class ModelDownloads {
@@ -45,10 +45,10 @@ export class ModelDownloads {
   }
 
   async start({ name, host }: OllamaModelName): Promise<ModelDownload> {
-    if (ollamaElsewhere()) throw told(Error, "Ollama runs on another computer. Get and delete its models there.");
+    const address = ollamaHere();
     this.mayRun(name);
     const job: ModelDownload = {
-      id: randomUUID(), model: name, host, state: "running", step: "looking", totalBytes: null, doneBytes: null, agreed: null, freeBytes: null,
+      id: randomUUID(), model: name, host, address, state: "running", step: "looking", totalBytes: null, doneBytes: null, firstPart: null, agreed: null, freeBytes: null,
       startedAt: new Date().toISOString(),
     };
     // Only the last try counts. This also takes away one that waits for an answer.
@@ -62,11 +62,11 @@ export class ModelDownloads {
     const job = this.find(id);
     const { state } = job, asked = state === "asks";
     if (state === "running" || state === "done" || (asked && seen !== job.totalBytes)) throw changed();
-    this.mayRun(job.model);
+    this.mayGoOn(job);
     const free = await this.free();
     // Others can have asked for the same while Solum was looking.
     if (!this.jobs.includes(job) || job.state !== state || (asked && seen !== job.totalBytes)) throw changed();
-    this.mayRun(job.model);
+    this.mayGoOn(job);
     job.freeBytes = free;
     const others = this.jobs.filter((other) => this.running.has(other.id)).reduce((sum, other) => sum + rest(other), 0);
     if (free !== null && rest(job) + others > free) {
@@ -121,10 +121,17 @@ export class ModelDownloads {
     if (this.running.size >= AT_ONCE) throw told(Error, "Stale request: {count} models are being downloaded. Wait until one of them has ended.", { count: AT_ONCE });
   }
 
+  private mayGoOn({ model, address }: ModelDownload) {
+    if (address !== ollamaHere()) throw told(Error, "Stale request: this download began at another Ollama ({address}) than the one that Solum asks now. Take it off the list and get the model again.", { address: address ? new URL(address).host : "?" });
+    this.mayRun(model);
+  }
+
   private run(job: ModelDownload) {
     const stop = new AbortController();
     const onProgress = (progress: PullProgress) => {
-      Object.assign(job, progress);
+      // The yes was to another version than what this name leads to now.
+      if (job.agreed !== null && job.firstPart && progress.firstPart && job.firstPart !== progress.firstPart) job.agreed = null;
+      Object.assign(job, progress, { firstPart: progress.firstPart ?? job.firstPart });
       const { agreed, totalBytes, step } = job;
       if (step === "downloading" && agreed !== "unknown" && (agreed === null ? totalBytes === null || rest(job) > 0 : (totalBytes ?? Infinity) > agreed + SMALL)) throw new Asks();
       if (Date.now() - this.savedAt > SAVE_MS) this.save();
@@ -132,8 +139,9 @@ export class ModelDownloads {
     const work = async () => {
       try {
         await pullOllamaModel(job, onProgress, stop.signal);
-        if (await hasOllamaModel((name) => sameModel(name, job.model), stop.signal) === false) throw told(ModelError, "Ollama says that it is done, but the model is not in its list.");
-        this.end(job, "done");
+        const there = await hasOllamaModel(job.address, (name) => sameModel(name, job.model), stop.signal);
+        if (there === false) throw told(ModelError, "Ollama says that it is done, but the model is not in its list.");
+        this.end(job, there ? "done" : "unclear");
       } catch (error) {
         if (stop.signal.aborted) this.end(job, this.closed ? "interrupted" : "stopped");
         else if (error instanceof Asks) {

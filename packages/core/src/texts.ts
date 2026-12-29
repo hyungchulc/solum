@@ -317,6 +317,10 @@ export const ERROR_TEXTS = [
   "Ollama ended the download before all of it was there.",
   "Ollama says that it is done, but the model is not in its list.",
   "Ollama runs on another computer. Get and delete its models there.",
+  "Ollama does not say which version of this model it has, so Solum does not delete it.",
+  "Ollama does not say which models are loaded, so Solum does not know whether this one is in use. Nothing was deleted.",
+  "Stale list: this model is loaded now, so something may be using it. Nothing was deleted. Ollama lets go of it some minutes after its last use.",
+  "Stale request: this download began at another Ollama ({address}) than the one that Solum asks now. Take it off the list and get the model again.",
   "Stale list: this model has changed or is gone since you looked. Nothing was deleted.",
   "This model is not on this computer, so there is nothing to delete here.",
   "Ollama did not say whether the model was deleted. Look at the list again.",
@@ -328,7 +332,8 @@ export const ERROR_TEXTS = [
   "Stale request: this download has changed meanwhile. Look at it again.",
   "Stale request: {count} models are being downloaded. Wait until one of them has ended.",
   "This model is being downloaded. Stop that first.",
-  "The settings of this workspace use this model. Choose another one there first, then delete it.",  // settings
+  "The settings of this workspace use this model. Choose another one there first, then delete it.",
+  // settings
   "\"{name}\" is not a name of a model that Solum can pass on. Use letters, digits and . _ : / - only.",
   "Claude can charge for {name} beyond your subscription, so Auto and Quota do not use it.",
   "The weakest model for a role must not be stronger than the strongest one.",

@@ -11,10 +11,10 @@ import { ModelDownloads } from "./modelDownloads.js";
 const GB = 1e9;
 let home: string, ctx: SolumContext, server: http.Server;
 /** A made-up Ollama. It keeps what has come of a model, like the real one, and sends a piece for each call of `more`. */
-let ollama: http.Server, models: any[], pulls: { model: string; host?: string; res: http.ServerResponse; open: boolean }[], done: Record<string, number>, size: Record<string, number>, deletes: string[];
+let ollama: http.Server, models: any[], pulls: { model: string; host?: string; res: http.ServerResponse; open: boolean }[], done: Record<string, number>, size: Record<string, number>, deletes: string[], loaded: unknown[], part: string;
 
 const row = (value: unknown) => JSON.stringify(value) + "\n";
-const tell = (index: number) => { const { model, res } = pulls[index]!; res.write(row({ status: "pulling a", digest: `sha256:${model}`, total: size[model], completed: done[model] })); };
+const tell = (index: number) => { const { model, res } = pulls[index]!; res.write(row({ status: "pulling a", digest: `${part}:${model}`, total: size[model], completed: done[model] })); };
 const more = (index: number, bytes: number) => { done[pulls[index]!.model]! += bytes; tell(index); };
 const finish = (index: number) => {
   const { model, res } = pulls[index]!;
@@ -24,14 +24,14 @@ const finish = (index: number) => {
 
 beforeEach(async () => {
   home = await realpath(await mkdtemp(path.join(os.tmpdir(), "solum-downloads-")));
-  [models, pulls, done, size, deletes] = [[], [], {}, {}, []];
+  [models, pulls, done, size, deletes, loaded, part] = [[], [], {}, {}, [], [], "sha256"];
   ollama = http.createServer(async (req, res) => {
     let text = "";
     for await (const chunk of req) text += chunk;
     const body = text && JSON.parse(text);
-    if (req.url === "/api/tags") return res.end(JSON.stringify({ models }));
+    if (req.url === "/api/tags") return res.end(models ? JSON.stringify({ models }) : "{");
     if (req.url === "/api/version") return res.end('{"version":"0.12.0"}');
-    if (req.url === "/api/ps") return res.end('{"models":[]}');
+    if (req.url === "/api/ps") return res.end(JSON.stringify({ models: loaded }));
     if (req.url === "/api/delete") { deletes.push(body.model); models = models.filter(({ name }) => name !== body.model); return res.end(); }
     if (req.url !== "/api/pull") return res.writeHead(404).end();
     const pull = { model: body.model, res, open: true };
@@ -196,9 +196,76 @@ describe("downloads of models", () => {
   });
 });
 
+/** A second program that answers on this computer. Nothing should ever ask it here. */
+async function another() {
+  const asked: string[] = [];
+  const other = http.createServer((req, res) => { asked.push(req.url!); res.end("{}"); });
+  await new Promise<void>((resolve) => other.listen(0, "127.0.0.1", resolve));
+  return { asked, host: `127.0.0.1:${(other.address() as AddressInfo).port}`, close: () => { other.closeAllConnections(); other.close(); } };
+}
+
+describe("a yes to a download", () => {
+  const paused = async () => {
+    const { id } = await get("chat");
+    await until(({ state }) => state === "asks");
+    await goOn(id, 4 * GB);
+    await vi.waitFor(() => expect(pulls).toHaveLength(2));
+    more(1, GB);
+    await until(({ doneBytes }) => doneBytes === GB);
+    await call("POST", `/downloads/${id}/stop`);
+    return id;
+  };
+
+  it("holds only at the Ollama where it was given, also when another one answers on this computer, and nowhere else", async () => {
+    const id = await paused(), here = process.env.OLLAMA_HOST!, other = await another();
+    try {
+      for (const [host, said] of [[other.host, "began at another Ollama"], ["192.0.2.4", "another computer"], ["http://user:word@" + here, "another computer"]]) {
+        vi.stubEnv("OLLAMA_HOST", host);
+        // As after a restart, when the list comes from the database.
+        const next = new ModelDownloads(ctx.db);
+        next.recall();
+        await expect(next.goOn(id, undefined)).rejects.toThrow(said);
+        expect((await goOn(id)).data.error).toContain(said);
+      }
+      expect([other.asked, pulls.length]).toEqual([[], 2]);
+      vi.stubEnv("OLLAMA_HOST", here);
+      expect((await goOn(id)).status).toBe(200);
+      await vi.waitFor(() => expect(pulls).toHaveLength(3));
+      // The address changes while it runs. The rest and the look at the list stay where it began.
+      vi.stubEnv("OLLAMA_HOST", other.host);
+      finish(2);
+      await until(({ state }) => state === "done");
+      expect(other.asked).toEqual([]);
+    } finally {
+      other.close();
+    }
+  });
+
+  it("does not hold for another version under the same name", async () => {
+    const id = await paused();
+    part = "sha256:new";
+    await goOn(id);
+    expect(await until(({ state }) => state === "asks")).toMatchObject({ agreed: null, totalBytes: 4 * GB, firstPart: "sha256:new:chat:latest" });
+  });
+
+  it("is not called done when Ollama does not say afterwards what it has", async () => {
+    const id = await paused();
+    await goOn(id);
+    await vi.waitFor(() => expect(pulls).toHaveLength(3));
+    models = undefined as never;
+    pulls[2]!.res.end(row({ status: "success" }));
+    expect(await until(({ state }) => state !== "running")).toMatchObject({ state: "unclear" });
+    models = [];
+    await goOn(id);
+    await vi.waitFor(() => expect(pulls).toHaveLength(4));
+    finish(3);
+    await until(({ state }) => state === "done");
+  });
+});
+
 describe("removing a model", () => {
   const chat = { name: "chat:latest", size: 4 * GB, digest: "d" };
-  const yes = { model: "chat:latest", sizeBytes: 4 * GB, digest: "d" };
+  const yes = { model: "chat:latest", sizeBytes: 4 * GB, digest: "d", get address() { return process.env.OLLAMA_HOST!; } };
 
   it("removes it after the yes, and writes that down", async () => {
     models = [chat];
@@ -210,7 +277,11 @@ describe("removing a model", () => {
   it("refuses one that the settings use, one that is being downloaded, and one that is not what was seen", async () => {
     models = [chat];
     expect((await call("POST", "/remove", { ...yes, digest: "e" })).status).toBe(409);
-    expect((await call("POST", "/remove", { model: "chat:latest" })).status).toBe(409);
+    expect((await call("POST", "/remove", { address: yes.address, model: "chat:latest" })).status).toBe(409);
+    expect((await call("POST", "/remove", { ...yes, address: "127.0.0.1:1" })).status).toBe(409);
+    loaded = [chat];
+    expect((await call("POST", "/remove", yes)).data.error).toContain("is loaded now");
+    loaded = [];
     updateSettings(ctx.db, { memory: { embeddingModel: "chat" } });
     expect((await call("POST", "/remove", yes)).data.error).toContain("use this model");
     updateSettings(ctx.db, { memory: { embeddingModel: "" }, models: { defaultProvider: "ollama/chat:latest" } });

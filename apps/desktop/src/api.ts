@@ -342,7 +342,7 @@ export const api = {
   stopModel: async(which:string) => (await request<{download:ModelDownload}>('local-models/downloads/'+id(which)+'/stop','POST',{},undefined,ASKED)).download,
   forgetModel: async(which:string) => (await request<{downloads:ModelDownload[]}>('local-models/downloads/'+id(which),'DELETE',undefined,undefined,ASKED)).downloads,
   /** With what the user has seen of it, so that nothing else is removed. */
-  removeModel: async({name,digest,sizeBytes}:LocalModel) => (await request<{local:LocalModels}>('local-models/remove','POST',{model:name,digest,sizeBytes},undefined,ASKED)).local,
+  removeModel: async({name,digest,sizeBytes}:LocalModel,address:string) => (await request<{local:LocalModels}>('local-models/remove','POST',{address,model:name,digest,sizeBytes},undefined,ASKED)).local,
   signIn: (model: string) => request<SignInCheck>('models/'+id(model)+'/sign-in','GET',undefined,undefined,ASKED),
   /** Looks for installed CLIs. Does not ask whether they are signed in. */
   onboarding: (signal?:AbortSignal) => request<{connections:OnboardingConnections}>('onboarding','GET',undefined,signal),

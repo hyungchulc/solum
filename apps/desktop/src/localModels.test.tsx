@@ -15,7 +15,7 @@ const inventory = (more: Partial<Inventory> = {}): Inventory => ({
   state: 'ready', address: '127.0.0.1:11434', elsewhere: false, commandFound: true, version: '0.13.5', models: [], loadedKnown: true, listedBytes: 0, freeBytes: 50 * GB, ...more,
 })
 const job = (more: Partial<ModelDownload> = {}): ModelDownload => ({
-  id: 'j', model: 'chat:4b', host: 'registry.ollama.ai', state: 'running', step: 'downloading', totalBytes: 4 * GB, doneBytes: GB, agreed: 4 * GB, freeBytes: 50 * GB, startedAt: '2026-12-29T00:00:00Z', ...more,
+  id: 'j', model: 'chat:4b', host: 'registry.ollama.ai', address: 'http://127.0.0.1:11434', firstPart: null, state: 'running', step: 'downloading', totalBytes: 4 * GB, doneBytes: GB, agreed: 4 * GB, freeBytes: 50 * GB, startedAt: '2026-12-29T00:00:00Z', ...more,
 })
 const save = vi.fn(async () => true), changed = vi.fn(async () => undefined)
 let local: Inventory, downloads: ModelDownload[]
@@ -47,31 +47,34 @@ describe('local models', () => {
       expect(screen.queryByLabelText('Get a model')).toBeNull()
       cleanup()
     }
-    local = inventory({ loadedKnown: false, version: '0.1.20', commandFound: false, freeBytes: null })
+    local = inventory({ loadedKnown: false, version: '0.1.20', commandFound: false, freeBytes: null, models: [model('chat:4b')] })
     await show()
     expect(screen.getByText(/does not say which models are loaded/)).toBeTruthy()
+    expect(button('Delete chat:4b').disabled).toBe(true)
     expect(screen.getByText(/did not find the ollama command/)).toBeTruthy()
     expect(screen.getByText(/How much space is free there is not known/)).toBeTruthy()
   })
 
   it('removes a model only after a yes that names it and its size, with what was seen', async () => {
-    const chat = model('chat:4b', { loaded: { memoryBytes: 5 * GB, gpuBytes: 2 * GB } })
-    local = inventory({ models: [chat, model('big:cloud', { location: 'ollama-cloud' })] })
+    const chat = model('chat:4b')
+    local = inventory({ models: [chat, model('busy:4b', { loaded: { memoryBytes: 5 * GB, gpuBytes: 2 * GB } }), model('odd:4b', { digest: null }), model('big:cloud', { location: 'ollama-cloud' })] })
     await show()
     expect(screen.getByText('Takes 5 GB of memory, 2 GB of it for the graphics processor.')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Delete big:cloud' })).toBeNull()
+    expect([button('Delete busy:4b').disabled, button('Delete odd:4b').disabled]).toEqual([true, true])
+    expect(screen.getByText(/It is loaded now, so something may be using it/)).toBeTruthy()
+    expect(screen.getByText(/does not say which version of this model/)).toBeTruthy()
     const remove = vi.spyOn(api, 'removeModel').mockResolvedValue(inventory())
     await press('Delete chat:4b')
     const yes = screen.getByRole('group', { name: 'Delete chat:4b' })
     expect(yes.textContent).toContain('“chat:4b” will be deleted from Ollama. That frees up to 3 GB')
-    expect(yes.textContent).toContain('It is loaded now')
     expect(document.activeElement).toBe(within(yes).getByRole('button', { name: 'Cancel' }))
     await press('Cancel')
     expect(document.activeElement).toBe(button('Delete chat:4b'))
     expect(remove).not.toHaveBeenCalled()
     await press('Delete chat:4b')
     await press('Remove for good')
-    expect(remove).toHaveBeenCalledWith(chat)
+    expect(remove).toHaveBeenCalledWith(chat, '127.0.0.1:11434')
     expect(screen.getByText('“chat:4b” was deleted.')).toBeTruthy()
     expect([document.activeElement?.textContent, changed.mock.calls.length]).toEqual(['Local models in Ollama', 1])
   })

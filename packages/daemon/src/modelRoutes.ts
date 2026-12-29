@@ -51,16 +51,16 @@ export function forgetDownload({ ctx, params }: ModelCall) {
   return { downloads: ctx.modelDownloads.list() };
 }
 
-/** With the digest and the size that the user has seen, so that the yes is for this very model. */
+/** With the address, the digest and the size that the user has seen, so that the yes is for this very model. */
 export async function removeModel({ ctx, body }: ModelCall) {
-  const model = reqString(body, "model"), digest = optString(body, "digest") ?? null, sizeBytes = optCount(body, "sizeBytes") ?? null;
+  const address = reqString(body, "address"), model = reqString(body, "model"), digest = optString(body, "digest") ?? null, sizeBytes = optCount(body, "sizeBytes") ?? null;
   const check = () => {
     // Read again here, because the settings or a download can be newer than the question.
     if (usesOfModel(getSettings(ctx.db), model).length) throw refuse(409, "The settings of this workspace use this model. Choose another one there first, then delete it.");
     if (ctx.modelDownloads.isGetting(model)) throw refuse(409, "This model is being downloaded. Stop that first.");
   };
   check();
-  await removeOllamaModel({ model, digest, sizeBytes }, () => {
+  await removeOllamaModel({ address, model, digest, sizeBytes }, () => {
     check();
     authorize(ctx, "delete_record", `the model ${model} in Ollama${sizeBytes === null ? "" : `, ${sizeBytes} bytes`}`);
   }, new AbortController().signal);

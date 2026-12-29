@@ -23,7 +23,7 @@ const useText = () => {
   return { t, locale, size: (bytes: number) => formatBytes(locale, bytes), list: (parts: string[]) => new Intl.ListFormat(locale, { type: 'conjunction' }).format(parts) }
 }
 
-function Model({ model, others, uses, busy, remove }: { model: LocalModel; others: LocalModel[]; uses: ModelUse[]; busy: boolean; remove: (model: LocalModel) => Promise<boolean> }) {
+function Model({ model, others, uses, busy, loadedKnown, remove }: { model: LocalModel; others: LocalModel[]; uses: ModelUse[]; busy: boolean; loadedKnown: boolean; remove: (model: LocalModel) => Promise<boolean> }) {
   const { t, locale, size, list } = useText()
   const [asked, setAsked] = useState(false)
   const button = useRef<HTMLButtonElement>(null), no = useRef<HTMLButtonElement>(null), was = useRef(false)
@@ -33,6 +33,7 @@ function Model({ model, others, uses, busy, remove }: { model: LocalModel; other
     was.current = asked
   }, [asked])
   const here = model.location === 'this-computer'
+  const free = !uses.length && !model.loaded && !!model.digest && loadedKnown
   const twin = model.digest ? others.find(other => other.digest === model.digest) : undefined
   const facts = [
     model.sizeBytes === null ? t('Size not known') : size(model.sizeBytes), model.family, model.parameterSize, model.quantization,
@@ -45,7 +46,7 @@ function Model({ model, others, uses, busy, remove }: { model: LocalModel; other
       {here ? <StatusPill>{t('On this computer')}</StatusPill>
         : <StatusPill tone="warning">{t(model.location === 'ollama-cloud' ? 'Ollama Cloud' : model.location === 'other-computer' ? 'On another computer' : 'Place not known')}</StatusPill>}
       {model.loaded && <StatusPill tone="info">{t('Loaded now')}</StatusPill>}
-      {here && <button ref={button} type="button" className="btn" disabled={busy || asked || uses.length > 0} aria-label={t('Delete {item}', { item: model.name })} onClick={() => setAsked(true)}>{t('Delete')}</button>}
+      {here && <button ref={button} type="button" className="btn" disabled={busy || asked || !free} aria-label={t('Delete {item}', { item: model.name })} onClick={() => setAsked(true)}>{t('Delete')}</button>}
     </div>
     <p className="muted">{facts.join(' · ')}</p>
     {!!model.capabilities?.length && <p className="muted">{model.capabilities.map(each => Object.hasOwn(CAPABILITIES, each) ? t(CAPABILITIES[each]) : each).join(' · ')}</p>}
@@ -53,11 +54,13 @@ function Model({ model, others, uses, busy, remove }: { model: LocalModel; other
       : model.loaded.gpuBytes ? t('Takes {size} of memory, {gpu} of it for the graphics processor.', { size: size(model.loaded.memoryBytes), gpu: size(model.loaded.gpuBytes) })
         : t('Takes {size} of memory.', { size: size(model.loaded.memoryBytes) })}</p>}
     {!!uses.length && <p>{t('Used by your settings: {uses}.', { uses: list(uses.map(use => t(USES[use]))) })}{here && ' ' + t('Choose another model there before you delete it.')}</p>}
-    {asked && !uses.length && <div role="group" className="settings-confirm" aria-label={t('Delete {item}', { item: model.name })}>
+    {here && model.loaded && <p>{t('It is loaded now, so something may be using it. Ollama lets go of it some minutes after its last use. Refresh then to delete it.')}</p>}
+    {here && !model.digest && <p>{t('Ollama does not say which version of this model it has, so Solum does not delete it.')}</p>}
+    {asked && free && <div role="group" className="settings-confirm" aria-label={t('Delete {item}', { item: model.name })}>
       <p>{twin ? t('“{model}” will be deleted from Ollama. “{other}” is the same model under another name, so hardly any space becomes free.', { model: model.name, other: twin.name })
         : model.sizeBytes === null ? t('“{model}” will be deleted from Ollama. How much space that frees is not known.', { model: model.name })
           : t('“{model}” will be deleted from Ollama. That frees up to {size}, or less when other models share files with it.', { model: model.name, size: size(model.sizeBytes) })}
-      {model.loaded && ' ' + t('It is loaded now, so another program may be using it.')} {!twin && t('Other programs that use Ollama lose it too. To have it again, you have to download it.')}</p>
+      {!twin && t('Other programs that use Ollama lose it too. To have it again, you have to download it.')}</p>
       <div><button ref={no} type="button" className="btn" disabled={busy} onClick={() => setAsked(false)}>{t('Cancel')}</button>
         <button type="button" className="btn danger" disabled={busy} onClick={() => void remove(model).then(done => { if (!done) setAsked(false) })}>{t('Remove for good')}</button></div>
     </div>}
@@ -77,14 +80,14 @@ function Download({ job, busy, act }: { job: ModelDownload; busy: boolean; act: 
   const rest = totalBytes === null ? null : totalBytes - (doneBytes ?? 0)
   const tooLarge = rest !== null && freeBytes !== null && rest > freeBytes
   const known = totalBytes !== null && doneBytes !== null
-  const over = state === 'stopped' || state === 'interrupted' || state === 'failed', some = over && !!doneBytes
+  const over = state === 'stopped' || state === 'interrupted' || state === 'failed' || state === 'unclear', some = over && !!doneBytes
   const share = known ? new Intl.NumberFormat(locale, { style: 'percent' }).format(Math.floor(doneBytes / totalBytes * 100) / 100) : ''
   const amount = known ? t('{done} of {total}', { done: size(doneBytes), total: size(totalBytes) }) : ''
   return <li ref={item} tabIndex={-1} className="local-model" aria-label={model}>
     <div className="local-model-head"><strong>{model}</strong><span className="muted">{t('from {host}', { host })}</span></div>
     <p role="status">{state === 'running' ? t(({ looking: 'Asking for it…', downloading: 'Downloading…', checking: 'Checking what has come…' } as const)[step])
       : state === 'asks' ? rest === null ? t('Ollama does not say how large it is. Download it anyway?') : t('It needs at least {size} more. Download it?', { size: size(rest) })
-        : t(({ done: 'Downloaded. It is in the list of models.', stopped: 'You have stopped this download.', interrupted: 'Solum was ended during this download. Nothing has come since.', failed: 'The download has failed.' } as const)[state])}</p>
+        : t(({ done: 'Downloaded. It is in the list of models.', unclear: 'Ollama says that it is done, but not whether the model is in its list. Refresh, or go on with it.', stopped: 'You have stopped this download.', interrupted: 'Solum was ended during this download. Nothing has come since.', failed: 'The download has failed.' } as const)[state])}</p>
     {state === 'asks' && <p className="muted">{freeBytes === null ? t('How much space is free there is not known, because Solum does not know where Ollama keeps its models.')
       : t(tooLarge ? 'Only {size} are free on the drive for the models. Make room first.' : '{size} are free on the drive for the models.', { size: size(freeBytes) })}</p>}
     {state === 'running' && <div className="local-model-progress">
@@ -161,7 +164,7 @@ export function LocalModels({ settings, nameOf, save, changed }: {
   })
   const remove = (model: LocalModel) => run('remove', async () => {
     setRemoved('')
-    const next = await api.removeModel(model)
+    const next = await api.removeModel(model, local!.address)
     ++asked.current
     setLocal(next)
     setRemoved(t('“{model}” was deleted.', { model: model.name }))
@@ -188,7 +191,7 @@ export function LocalModels({ settings, nameOf, save, changed }: {
         <button type="button" className="btn" disabled={!!busy} onClick={() => void run('look', load)}><RefreshCw/>{t('Refresh')}</button>
       </div>
       {local?.state === 'ready' && !local.commandFound && <p className="muted">{t('Solum did not find the ollama command, so it does not offer these models in the chat yet.')}</p>}
-      {local?.state === 'ready' && !local.loadedKnown && <p className="muted">{t('This version of Ollama does not say which models are loaded. A newer one does.')}</p>}
+      {local?.state === 'ready' && !local.loadedKnown && <p className="muted">{t('This version of Ollama does not say which models are loaded, so Solum deletes none. A newer one says it.')}</p>}
       {(lost || error) && <p role="alert">{lost || error}</p>}
     </div>
     {local?.state === 'ready' && <>
@@ -200,7 +203,7 @@ export function LocalModels({ settings, nameOf, save, changed }: {
         {embedding && embedding.location !== 'this-computer' && <p role="alert">{t('“{model}” does not run on this computer, so Solum does not use it.', { model: embeddingModel })}</p>}</div>
         <div className="settings-control"><select id="local-embedding" value={embedding?.name ?? embeddingModel} onChange={event => void save({ memory: { embeddingModel: event.target.value } })}>
           <option value="">{t('Off')}</option>{[...new Set([...(embeddingModel ? [embedding?.name ?? embeddingModel] : []), ...embeddings])].map(each => <option key={each} value={each}>{each}</option>)}</select></div></div>
-      {models.length ? <ul className="local-models" aria-label={t('Models in Ollama')}>{models.map(model => <Model key={model.name} model={model} others={here.filter(other => other !== model)} uses={usesOfModel(settings, model.name)} busy={!!busy} remove={remove}/>)}</ul>
+      {models.length ? <ul className="local-models" aria-label={t('Models in Ollama')}>{models.map(model => <Model key={model.name} model={model} others={here.filter(other => other !== model)} uses={usesOfModel(settings, model.name)} busy={!!busy} loadedKnown={local.loadedKnown} remove={remove}/>)}</ul>
         : <p className="settings-list muted">{t('No model is downloaded yet.')}</p>}
     </>}
     {!!downloads.length && <ul className="local-models" aria-label={t('Downloads of models')}>{downloads.map(job => <Download key={job.id} job={job} busy={!!busy} act={act}/>)}</ul>}
@@ -210,7 +213,7 @@ export function LocalModels({ settings, nameOf, save, changed }: {
         <button className="btn" disabled={!!busy || !parsed || (parsed.otherHost && allowed !== parsed.host)}>{t('Look for it')}</button></div>
       <div id="local-model-about">
         {text.trim() && !parsed ? <p>{t(name === 'address' ? 'Give only the name of the model, such as gemma3:4b, and no web address.' : name === 'host' ? 'The first part of this name would be another server, and it is not the public name of one. Solum gets nothing from there.' : 'This is not a name that Ollama knows, such as gemma3:4b.')}</p>
-          : <p className="muted">{t('Ollama downloads it from {host} on the internet. That server sees your internet address and which model you want, and nothing of your workspace. The size is only known once Ollama has begun, so Solum stops there, shows it and waits for your yes.', { host: parsed?.host ?? OLLAMA_REGISTRY })}</p>}
+          : <p className="muted">{t('Ollama downloads it from {host} on the internet. That server sees your internet address and which model you want, and nothing of your workspace. The size is only known once Ollama has begun, so a small part may be here by the time Solum stops it, shows the size and waits for your yes.', { host: parsed?.host ?? OLLAMA_REGISTRY })}</p>}
         {known && <p className="muted">{t('“{model}” is here already. Ollama looks for a newer version of it.', { model: known.name })}</p>}
         {parsed?.cloud && <p>{t('By its name, this model runs on Ollama’s servers. What you ask it would leave this computer.')}</p>}
       </div>
