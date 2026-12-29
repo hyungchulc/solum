@@ -119,7 +119,8 @@ export class InboxServer {
 
   /** What the user wants from now on, all of it or nothing: when the port cannot be used, the address stays as it was too. */
   change({ enabled, port, url }: Pick<InboxDoor, "enabled" | "port"> & Partial<InboxDoor>): Promise<void> {
-    if (!Number.isInteger(port) || port < 1024 || port > 65_535 || port === this.taken() || port === BRIDGE_PORT) throw told(TypeError, "Choose a port from 1024 to 65535 that Solum does not use for something else.");
+    // The port it has already can always be closed, also when solumd has that one itself by now.
+    if ((enabled || port !== this.inbox.door().port) && (!Number.isInteger(port) || port < 1024 || port > 65_535 || port === this.taken() || port === BRIDGE_PORT)) throw told(TypeError, "Choose a port from 1024 to 65535 that Solum does not use for something else.");
     return this.oneByOne(async () => {
       if (enabled) await this.open(port);
       else this.shut();
