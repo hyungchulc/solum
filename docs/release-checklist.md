@@ -1,17 +1,16 @@
 # Public release checklist (#21)
 
-Prepared for the owner's sign-off before `hyungchulc/solum` changes visibility to public.
+Prepared for the owner's sign-off before Solum's first **public app release**.
 
-> **Owner decision 2026-12-29 10:01 KST:** Solum is not open source for now, and the repository stays private. This checklist applies only if the owner later decides to publish.
+> **Owner decision (2026-12-29, #161):** Solum is proprietary, free for personal non-commercial use, and organizations need a separate license. The source repository remains private. The public app is distributed through a separate release channel (#173), not by making this repository public.
 
-Each item records how it was checked and what remains for the owner.
+The checked source-audit items below are historical evidence, not current release certification. The unchecked artifact, website and owner gates apply to the exact release candidate.
 
-Status snapshot: **2026-12-29 (KST)**, `main` at the merge of #60.
+Historical source audit: **2026-12-29 (KST)**, `main` at the merge of #60. All release-candidate items must be checked afresh.
 
 ## 1. Zero personal paths, credentials or private data
 
-> **Scope of this scan.** The commands below are a limited snapshot of **tracked files** and **added lines in `main`'s history** at the date above. They are not a clean bill for everything that will become public. Before publishing, re-run them on the final release candidate and also check **all refs and content that will become public**: committer as well as author identities, tags, remote branches, PR/issue descriptions and attachments, release assets, plus a manual look at images and binaries. Never paste a personal email address or secret into PR descriptions, issues or commit messages either — metadata is public too.
-
+> **Scope of the historical scan.** The commands below examined tracked files and added lines in `main` history at the snapshot date. They did not examine the final downloadable app, compiled resource files, update feed, or website. Keep the private source repository private; do not expose its history, PRs, issues, attachments or raw build logs as release artifacts. Re-run the tracked-tree scan on the exact candidate commit, review the output locally, and inspect all files that will actually be distributed.
 ### Tracked files (current tree)
 
 ```bash
@@ -33,15 +32,21 @@ git log main -p --no-merges | grep -E "^\+.*(/Users/[A-Za-z]|/home/[a-z]+/|gmail
 ```
 
 - [x] `main` history contains **no** personal filesystem paths and **no** secret patterns in added lines.
-- [ ] **Owner decision — author email in history.** Five commits on `main` are authored with a personal Gmail address instead of the GitHub noreply identity: `394d019`, `d464158`, `2953cc6` (initial repo commits) and `a016d4c`, `9cbe714` (roadmap docs, merged via #22). The other 139 commits use the GitHub noreply identities. (This checklist deliberately does not repeat the address.)
-  - Either accept that the address will be visible with the public history, or rewrite those authors to the GitHub noreply address with `git filter-repo --mailmap` **before** publishing. Rewriting changes every commit SHA and requires re-checking open PR branches and any other refs that will be public.
-- [ ] **Owner decision — remote branches.** About 30 leftover branches from merged/closed PRs still exist on `origin`. Deleting merged/closed branch tips is clean; do not delete active lanes (`aria/native-screen-ocr-foundation-20261228`, `aria/native-capture-lifecycle-20261228`). PR/issue text and attachments on old closed PRs remain public after publishing — review them too.
-- [ ] Re-run the scans on the final release candidate commit/refs and inspect the six screenshots and other binary assets by eye.
+- Historical finding: some commits use the owner's personal author email. The repository is private, so public-history rewriting and remote branch deletion are **not release prerequisites**. Do not rewrite history or delete branches for this checklist. Check that generated public artifacts, build metadata, release notes and public links do not expose private identities or paths.
+- [ ] Re-run the tracked-file checks on the exact candidate source, then inspect the actual distribution files below. Keep evidence private and redact any discovered secrets.
 
+### Exact downloadable app and public release channel (not yet checked)
+
+- [ ] Record the source commit, build version, architecture, builder, and hashes of the final signed/notarized app bundle, DMG/ZIP and any installer or updater archive. Inspect the extracted **final** artifacts, not a debug build or source tree.
+- [ ] Scan bundle contents, compiled frontend assets/source maps, executable strings, entitlements, manifests, config, and packaged daemon/Node resources for personal paths, credentials, private data, test fixtures, developer dependencies and machine-specific assumptions. Inspect image/audio/video assets manually; text-pattern scans alone are insufficient.
+- [ ] Verify packaged runtime notices and the owner-approved app license, including all actual third-party components. Keep upstream notices intact; do not put the private repository or source archives in the download channel.
+- [ ] Install the exact release candidate in a clean supported environment with disposable data: first launch, daemon ownership/startup/shutdown, upgrade, existing workspace preservation, permissions, and failure recovery. Record what is actually tested on macOS; unverified OS/architectures remain unverified.
+- [ ] Verify the separate public distribution channel (#173): exact artifact hashes and sizes, signing/notarization, update feed URLs and version, no private or expiring credential-bearing URLs, no private repository/source paths or private build logs. Test updater/install and a failure/recovery path using disposable data.
+- [ ] Verify public website/materials (#174), download links, screenshots, changelog, privacy/what-leaves-the-computer statements, license and company contact guidance against the exact shipped build. No personal email, private links, or user content in public assets.
 ### Screenshots and fixtures
 
-- [x] The six committed screenshots under `screenshots/` show the seeded demo workspace (`Project Orion`, sample captures) — no real user data. Re-check any new screenshot before merging.
-- [ ] Owner confirms the six screenshots are still acceptable for a public README (they show the pre-redesign UI; newer views exist only in merged branches' screenshots).
+- [x] At the historical audit, the six committed screenshots under `screenshots/` showed synthetic demo data, not real user data.
+- [ ] Re-check each screenshot and demo recording that will actually appear on the public website, docs or launch materials; use a disposable synthetic workspace. The private README is not automatically a public artifact.
 
 ## 2. Security audit
 
@@ -63,15 +68,15 @@ See [`docs/security.md`](docs/security.md) for the full boundary description and
 - [x] `docs/i18n.md` translation guide; `docs/memory-plugins.md`; `docs/ROADMAP.md`; `docs/decisions.md`.
 - [x] Licenses present: Solum proprietary license (`LICENSE`; free for personal, non-commercial use, companies and organizations need a separate license), Inter and Pretendard OFL texts, EvilCharts license in `apps/desktop`.
 - [ ] **CI on every PR** — no `.github/workflows` exists yet. Issue #70 has the workflow ready, but pushing `.github/workflows/ci.yml` needs the GitHub App **Workflows** permission (or a manual commit in the GitHub UI).
-- [ ] Repository description, topics and a public README screenshot refresh (optional, owner).
-- [ ] `docs/design.md` / `docs/blueprint.md` still describe the initial v2 design; they are historical docs and link to the current design system/decisions. Owner confirms they can stay public as-is.
+- [ ] Public-facing quickstart, screenshots, privacy/data policy, license and company contact guidance (#174) are consistent with the exact app version and known limitations.
+- [ ] Select and review any developer docs that will be copied to public materials. The source repository and its historical design/blueprint docs remain private by default.
 
 ## 4. Owner sign-off
 
-- [ ] History decision made (Gmail author commits: accept or rewrite).
-- [ ] Branch cleanup decided (leftover merged/closed branches).
-- [ ] Known security limits accepted or scheduled (#20).
-- [ ] CI enabled (#70).
-- [ ] Visibility changed to public and release tagged by the owner.
+- [ ] Review exact candidate hashes, security limits and first-run/updater verification evidence (#20, #173).
+- [ ] Review public website, privacy/data disclosures, approved licensing and bundled third-party notices.
+- [ ] CI enabled or owner acknowledges the verified local checks and remaining CI gap (#70).
+- [ ] Confirm the source repository remains private and no private source/history/PR metadata is present in public downloads or materials.
+- [ ] Owner authorizes the exact signed/notarized build and public distribution release/tag. No repository visibility change is part of this release.
 
-Workflow rule (from `docs/ROADMAP.md` and `CONTRIBUTING.md`): releases, tags and making the repository public are the owner's. A PR is merged once **all active independent reviewers** and its author give FINAL on the same head, the branch is verified against current `main`, and the required checks pass; a standing HOLD blocks the merge even with one FINAL.
+Workflow rule (from `docs/ROADMAP.md` and `CONTRIBUTING.md`): release, tag, distribution and any future change of repository visibility remain the owner's decisions. A PR is merged once **all active independent reviewers** and its author give FINAL on the same head, the branch is verified against current `main`, and required checks pass; a standing HOLD blocks the merge even with one FINAL. Passing a source PR or this checklist does not itself authorize publication.

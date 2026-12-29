@@ -62,6 +62,7 @@ Command palette, in Korean and English:
   - **LLM Wiki**: an interlinked Markdown wiki (`index.md`, `entities/`, `topics/`, `log.md`).
   - **A folder of Markdown notes**, or **your own memory** as a [plugin](docs/memory-plugins.md).
 - Connect an existing folder, start fresh, or migrate between Memory Forest and LLM Wiki.
+- **Set Solum up in an Agent Memory Forest.** Solum asks the questions of `forest setup` in the app and shows what would be written before it writes anything. It then brings your chats there as you answered, and shows what `forest doctor` finds. Needs [Agent Memory Forest](https://github.com/hyungchulc/agent-memory-forest) on this computer. Filing chats and daily upkeep are not run by Solum yet ([#136](https://github.com/hyungchulc/solum/issues/136)).
 - **Page reader and editor** with backlinks, links between pages and daily notes. Memory also shows what its pages date over time.
 - **Retrieval** by words, meaning, structure, or a hybrid of them, with adjustable weights.
 
@@ -81,6 +82,7 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 
 - Scheduled jobs with time zones, a single owner per job, overlap detection, pause and resume, time until the next run, and run history. Jobs can also start when memory changes.
 - Built-in **Nightly Maintenance**, **Retrieval Eval** (Top-1, Top-3, Hit@5) and **Answer Eval** jobs, with a score history.
+- Developer [offline retrieval benchmark](docs/retrieval-benchmark.md) for local LongMemEval/LoCoMo-format JSON, in disposable workspaces. Scheduler and answer-scoring integration are still separate work.
 - **Notices** in the bell for failed jobs, low eval scores, memory changes waiting for approval, and the budget. The installed desktop app can also show a generic operating-system notification, off by default.
 
 ### Connections

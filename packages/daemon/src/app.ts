@@ -6,7 +6,7 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import {
   applyRestore, assertNoExchange, cancelRestore, CONNECTED_DIRS_KEY, createBackup, listBackups, PLUGIN_DIRS_KEY, clearStaging, prepareRestore, restoreStatus, verifyBackup,
-  McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
+  FOREST_CHOICES, superseded, ForestAgent, ForestError, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   checkSignIn, Conversations,
   agentEndpoint, BRIDGE_PORT, bridgeCommand, detectAvailableModels, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
   getDefaultChannelAdapters, getSettings, Harness, inEnglish, isDashboardRequest, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
@@ -43,6 +43,8 @@ export interface SolumContext {
   channels: ChannelRuntime;
   /** Questions that wait until the user has decided about a call of a tool, by the id of the call. */
   toolRuns: Map<string, WaitingChat>;
+  /** Solum as an agent of a Memory Forest, if the user has set that up. */
+  forest: ForestAgent;
   port: number;
   mcpEndpointUrl: string;
   /** When an agent last asked through the bridge, since solumd started. */
@@ -127,12 +129,14 @@ export async function createSolumContext(
         ...(memory.embeddingModel && { similar: (query, pages) => vectors.similar(kind, memory.embeddingModel, query, pages) }),
       };
     };
-    const followSettings = settingsFollower(db, memoryHub, repriseCapture);
+    const forest = new ForestAgent(db), followSettings = settingsFollower(db, memoryHub, repriseCapture, forest);
     await followSettings();
     const channels = new ChannelRuntime(db, (message, signal) => answerMessage(ctx, message, signal));
     const ctx: SolumContext = {
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), channels, toolRuns: new Map(), port, mcpEndpointUrl: endpointUrl(port), followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), channels, toolRuns: new Map(), forest, port, mcpEndpointUrl: endpointUrl(port), followSettings,
     };
+    // What came in last may have been left when solumd stopped.
+    if (options.finishRestore) { forest.start(); bringToForest(ctx); }
     return ctx;
   } catch (error) {
     db.close();
@@ -142,7 +146,7 @@ export async function createSolumContext(
 
 const exclusionRules = (db: OneDb) => settingsToExclusionRules(getSettings(db));
 
-function settingsFollower(db: OneDb, hub: MemoryHub, capture: RepriseCaptureController): () => Promise<void> {
+function settingsFollower(db: OneDb, hub: MemoryHub, capture: RepriseCaptureController, forest: ForestAgent): () => Promise<void> {
   const failedPlugins = new Map<MemorySystemKind, number>();
   const follow = async () => {
     const stored = db.getSetting<Partial<Record<MemorySystemKind, string>>>(MEMORY_DIRS_KEY) ?? {};
@@ -154,7 +158,7 @@ function settingsFollower(db: OneDb, hub: MemoryHub, capture: RepriseCaptureCont
       try {
         // Connecting creates missing folders, which would hide an unmounted drive behind an empty store.
         await requireDirectory(dir);
-        if (away || hub.getAdapter(kind).rootDir !== path.resolve(dir)) await hub.useFolder(kind, dir);
+        if (away || hub.getAdapter(kind).rootDir !== path.resolve(dir)) await hub.useFolder(kind, dir, { reader: () => forest.readerOf(dir) });
       } catch (error) {
         if (away === dir) continue;
         console.error(`The connected ${kind} folder cannot be used: ${(error as Error).message}`);
@@ -395,6 +399,7 @@ async function bootstrap({ ctx }: RouteCall) {
     ...schedule,
     channels: channelStatus(ctx),
     agentServices: getDefaultAgentServices(agentUrl),
+    forestTakes: ctx.forest.info()?.conversations,
     grokBotMcpConfig: generateGrokBotMcpConfig(agentUrl),
     grokBotBridge: { command: bridgeCommand(ctx.mcpEndpointUrl), ...(ctx.bridgeSeenAt && { seenAt: ctx.bridgeSeenAt }) },
     repriseStatus: ctx.repriseCapture.status(),
@@ -732,6 +737,7 @@ function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversatio
     message, reply, modelId, modelUsed, routing, rules, web, tools, onDevice, context: contextSnippets, files: files.map(({ id, name }) => ({ id, name })),
   });
   if (!conversation) throw refuse(409, "This chat was deleted while Solum was answering.");
+  bringToForest(ctx);
   if (!generatedDashboard) return { reply, modelUsed, usage, routing, rules, web, tools, contextSnippets, conversation };
   const saved = ctx.db.createDashboard(generatedDashboard);
   return {
@@ -772,7 +778,7 @@ function forgetVectors({ vectors }: SolumContext, { memory }: SolumSettings) {
 
 async function changeSettings({ ctx, body }: RouteCall) {
   const active = validateSettingsPatch(body).memory?.activeSystem;
-  if (active) requireKind(ctx, active);
+  if (active) { requireKind(ctx, active); ctx.forest.begin(); }
   const settings = updateSettings(ctx.db, body);
   forgetVectors(ctx, settings);
   await ctx.followSettings();
@@ -780,6 +786,7 @@ async function changeSettings({ ctx, body }: RouteCall) {
 }
 
 async function restoreSettings({ ctx, body }: RouteCall) {
+  ctx.forest.begin();
   const settings = resetSettings(ctx.db, optEnum(body, "section", SETTINGS_SECTIONS));
   forgetVectors(ctx, settings);
   await ctx.followSettings();
@@ -885,6 +892,7 @@ async function switchMemory({ ctx, body }: RouteCall) {
   // The connection that the user has confirmed, if the sender names it.
   const instance = optString(body, "instance");
   if (instance && ctx.memoryHub.instance(kind) !== instance) throw refuse(409, "This memory was connected again meanwhile. Look at it once more, then switch.");
+  ctx.forest.begin();
   updateSettings(ctx.db, { memory: { activeSystem: kind } });
   await ctx.followSettings();
   return { active: kind, status: await ctx.memoryHub.getAdapter(kind).status() };
@@ -894,10 +902,54 @@ async function connectMemory({ ctx, body }: RouteCall) {
   const kind = reqEnum(body, "kind", FOLDER_KINDS);
   const dirPath = reqString(body, "dirPath");
   await requireDirectory(dirPath);
-  const status = await ctx.memoryHub.connectExisting(kind, dirPath);
-  ctx.db.setSetting(MEMORY_DIRS_KEY, { ...ctx.db.getSetting<Input>(MEMORY_DIRS_KEY), [kind]: dirPath });
-  updateSettings(ctx.db, { memory: { activeSystem: kind } });
-  return { active: kind, status };
+  // Another folder is another forest. Solum has no place there, and the one before gets no more chats.
+  if (kind === "memory-forest" && !ctx.forest.readerOf(dirPath)) ctx.forest.leave();
+  return { active: kind, status: await useFolder(ctx, kind, dirPath, ctx.forest.begin()) };
+}
+
+/** Opening a folder takes time, and what the user has chosen last counts. */
+async function useFolder({ db, forest, memoryHub }: SolumContext, kind: MemorySystemKind, dir: string, newest: () => boolean) {
+  const status = await memoryHub.connectExisting(kind, dir, { reader: () => forest.readerOf(dir) }, newest);
+  if (!newest()) throw superseded();
+  db.setSetting(MEMORY_DIRS_KEY, { ...db.getSetting<Input>(MEMORY_DIRS_KEY), [kind]: dir });
+  updateSettings(db, { memory: { activeSystem: kind } });
+  return status;
+}
+
+/** The chat does not wait for it. What fails stands on the page of the forest and is tried again with the next chat. */
+function bringToForest({ forest }: SolumContext) {
+  if (forest.info()) void forest.bring().catch(() => {});
+}
+
+async function forestStatus({ forest }: SolumContext) {
+  const agent = forest.info(), { problem } = forest, text = textOf(problem);
+  return { version: await forest.version(), ...(agent && { agent, waiting: forest.waiting() }), ...(problem && { problem: { error: problem.message, ...(text && { text }) } }) };
+}
+
+function forestAnswers(body: Input) {
+  const main = optBoolean(body, "main"), conversations = reqEnum(body, "conversations", FOREST_CHOICES.conversations), earlier = optBoolean(body, "earlier");
+  // Each one is the user's to answer, so none has a value of its own.
+  if (main === undefined || (conversations !== "none" && earlier === undefined)) throw new InputError("Answer every question.");
+  return { root: reqString(body, "root"), name: reqString(body, "name"), main, conversations, earlier, keeper: reqEnum(body, "keeper", FOREST_CHOICES.keeper), timezone: optString(body, "timezone") };
+}
+
+async function setUpForest({ ctx, body }: RouteCall) {
+  const answers = forestAnswers(body), { forest } = ctx;
+  authorizeUserAction(ctx, "settings_change", `make Solum an agent of the Memory Forest in ${answers.root}`);
+  const newest = forest.begin(), { dir } = await forest.apply(answers, reqString(body, "digest"), newest);
+  await useFolder(ctx, "memory-forest", dir, newest);
+  bringToForest(ctx);
+  return forestStatus(ctx);
+}
+
+/** Solum reads the forest from then on as one that it does not know, so only what everybody may see. */
+function leaveForest({ ctx }: RouteCall) {
+  const { dir } = found(ctx.forest.info() ?? null, "Forest");
+  authorizeUserAction(ctx, "settings_change", `bring no more chats to the Memory Forest in ${dir}`);
+  ctx.forest.leave();
+  // What the app shows was read as its agent.
+  if (!ctx.memoryHub.unavailableDir("memory-forest")) ctx.memoryHub.registerAdapter(ctx.memoryHub.getAdapter("memory-forest"));
+  return forestStatus(ctx);
 }
 
 function migrateMemory({ ctx, body }: RouteCall) {
@@ -1250,9 +1302,13 @@ const ROUTES: Route[] = [
     const conversations = new Conversations(ctx.db);
     return { conversation: found(conversations.get(params[0]!), "Chat"), turns: conversations.turns(params[0]!) };
   }),
-  route("PATCH", "/api/conversations/:id", ({ ctx, params, body }) => ({
-    conversation: found(new Conversations(ctx.db).update(params[0]!, { title: optString(body, "title"), pinned: optBoolean(body, "pinned") }), "Chat"),
-  })),
+  route("PATCH", "/api/conversations/:id", ({ ctx, params, body }) => {
+    const forest = optBoolean(body, "forest");
+    if (forest && ctx.forest.info()?.conversations !== "asked") throw refuse(409, "No forest takes chats that you mark.");
+    const conversation = found(new Conversations(ctx.db).update(params[0]!, { title: optString(body, "title"), pinned: optBoolean(body, "pinned"), forest }), "Chat");
+    if (conversation.forest) bringToForest(ctx);
+    return { conversation };
+  }),
   route("DELETE", "/api/conversations/:id", ({ ctx, params }) => ({ deleted: found(new Conversations(ctx.db).delete(params[0]!) || null, "Chat") })),
   route("GET", "/api/models/:id/sign-in", startsPrograms(modelSignIn)),
   route("POST", "/api/agents/check", checkAgent),
@@ -1276,6 +1332,12 @@ const ROUTES: Route[] = [
   route("POST", "/api/memory/switch", switchMemory),
   route("POST", "/api/memory/connect", connectMemory),
   route("POST", "/api/memory/migrate", migrateMemory),
+  route("GET", "/api/forest", startsPrograms(({ ctx }) => forestStatus(ctx))),
+  route("POST", "/api/forest/preview", startsPrograms(async ({ ctx, body }) => ({ preview: await ctx.forest.preview(forestAnswers(body)) }))),
+  route("POST", "/api/forest/setup", startsPrograms(setUpForest)),
+  route("POST", "/api/forest/doctor", startsPrograms(async ({ ctx, body }) => ({ report: await ctx.forest.doctor(optBoolean(body, "phrase")) }))),
+  route("POST", "/api/forest/bring", startsPrograms(async ({ ctx }) => ({ brought: await ctx.forest.bring() }))),
+  route("DELETE", "/api/forest", startsPrograms(leaveForest)),
   route("POST", "/api/memory/propose", proposeMemory),
   route("POST", "/api/memory/commit", commitMemory),
   route("POST", "/api/memory/reject", rejectMemory),
@@ -1362,7 +1424,7 @@ function errorStatus(error: unknown): number {
   if (error instanceof ModelError) return 502;
   if (error instanceof ChannelError) return error.refused ? 400 : 502;
   if (error instanceof InputError || error instanceof TypeError || error instanceof RangeError) return 400;
-  if (error instanceof McpError) return 502;
+  if (error instanceof McpError || error instanceof ForestError) return 502;
   if (!(error instanceof Error)) return 500;
   if ((error as NodeJS.ErrnoException).code === "ENOENT") return 404;
   if ("code" in error || error instanceof SyntaxError) return 500;
