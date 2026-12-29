@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { OneDb } from "../db/oneDb.js";
 import { ChannelRuntime } from "./channelRuntime.js";
-import type { ChannelConnector, ChannelMessage } from "./channels.js";
+import { ChannelError, type ChannelConnector, type ChannelMessage } from "./channels.js";
 
 const DAY = 86_400_000, PERSON = "owner@example.com";
 let workspaceDir: string, db: OneDb, now: number;
@@ -83,4 +83,26 @@ it("stays paused for as long as the user leaves it, whatever another chat does, 
   expect(count("channel_sent", "imessage")).toBe(1);
   runtime.disconnect("imessage");
   expect([count("channel_sent", "imessage"), count("channel_messages", "imessage")]).toEqual([0, 0]);
+});
+
+it("lets a messenger that cannot be reached rest, longer each time, until it answers or something says that the connection is back", async () => {
+  const mine = service(false), { receive } = mine.connector;
+  let away = true, asked = 0;
+  mine.connector.receive = async (...args) => {
+    asked++;
+    if (away) throw Object.assign(new ChannelError("away"), { unreached: true });
+    return receive(...args);
+  };
+  const runtime = new ChannelRuntime(db, async () => ({ reply: "Hi" }), { telegram: () => mine.connector }, () => now), signal = new AbortController().signal;
+  await runtime.connect("telegram", { url: "", password: "x" }, "chat", [PERSON]);
+  // Every five seconds, as solumd does.
+  const minutes = async (count: number) => { const before = asked; for (let i = 0; i < count * 12; i++) { now += 5000; await runtime.run(signal, { byItself: true }); } return asked - before; };
+  expect(await minutes(10)).toBeLessThan(15);
+  expect(runtime.status("telegram").problem).toBe("away");
+  away = false; mine.ask(); runtime.hint();
+  expect(await minutes(1)).toBe(12);
+  expect([mine.sent, runtime.status("telegram").problem]).toEqual([["Hi"], undefined]);
+  // Any other failure is worth the next try, as before.
+  mine.connector.receive = async () => { asked++; throw new ChannelError("refused"); };
+  expect(await minutes(1)).toBe(12);
 });

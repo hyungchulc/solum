@@ -12,5 +12,8 @@ export function workspaceKey(db: OneDb): string {
     db.sqlite.prepare("INSERT OR IGNORE INTO settings (key, value, updated_at) VALUES (?, ?, ?)").run(GENERATION_KEY, JSON.stringify(randomUUID()), new Date().toISOString());
     generation = db.getSetting<string>(GENERATION_KEY)!;
   }
-  return createHash("sha256").update(JSON.stringify([db.workspaceDir, generation])).digest("hex").slice(0, 32);
+  return keyOf(db, generation);
 }
+
+/** With the generation that was read already, together with something else. A copy in another folder has another key. */
+export const keyOf = ({ workspaceDir }: OneDb, generation: string) => createHash("sha256").update(JSON.stringify([workspaceDir, generation])).digest("hex").slice(0, 32);
