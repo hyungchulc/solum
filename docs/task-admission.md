@@ -184,3 +184,50 @@ request. The fixed native tray status route adds only the boolean for a
 real currently owned sending worker to its existing agents indicator; it
 does not change native Timeline authority, reveal Task content, or call a
 waiting/uncertain task a running agent. No new native tray control is added.
+
+### Explicit acknowledgement of a terminal uncertain Task
+
+A lost/unknown worker receipt never becomes a new attempt. A durable terminal
+`uncertain` start blocks unrelated starts until the user explicitly acknowledges
+that its workers may already have received the request (and may still have
+external effects). This acknowledgement is **not** a successful result, proof
+of non-delivery, cancellation of an external action, a re-run, a new provider
+grant, or a release of any reserved token/cost budget.
+
+The authenticated managed workspace API exposes `GET /api/task-runs/reconciliation`
+for a bounded list of unresolved blockers (including Task tombstones), and
+`GET /api/task-runs/:id` includes its `reconciliation` preview. A preview contains
+minimal worker receipt state, possible-send/uncertain markers, recorded times,
+reservations and a SHA-256 digest of the exact durable start/admission/worker
+receipt and token reservation snapshot. Worker input and result text are not
+returned by the blocker list. The UI must show the exact run and possible delivery,
+explicitly ask whether the user accepts this uncertainty and wants to permit
+unrelated *separately reviewed* future Tasks, then send
+`POST /api/task-runs/:id/reconcile` with exactly `receiptDigest` and
+`acknowledgesPossibleDelivery:true`. Stale evidence (including a late receipt),
+wrong workspace, malformed receipt or missing explicit managed user request is
+refused; refresh and review again. An idempotent repeat of an already accepted
+exact digest does not change the acknowledgement timestamp.
+
+Only an actual durable terminal `uncertain` row with no live claimed/sending
+worker and known current-workspace evidence can be acknowledged. Missing or
+inconsistent token/cost reservation evidence is refused, rather than permitting a
+future budget check to undercount potentially sent work. A `running`
+row observed by an unrelated/restarted daemon is still ownership-unverified:
+it may be live in another process, so this API does not acknowledge it or
+manufacture a terminal outcome. An old workspace generation is likewise
+not silently cleared. Its blocker is shown only as a count, without exposing
+another workspace's Task identities. A future ownership recovery mechanism
+must establish exact evidence before allowing acknowledgement of such orphaned
+starts. The existing per-run inspection settles expired leases; the blocker list
+itself is read-only.
+
+The acknowledgement records time and digest in the original start row under
+one database write lock, leaves its state `uncertain`, preserves all worker
+receipts and budget reservations, and holds the admission permanently (or keeps
+it cancelled). The global start gate excludes only this acknowledged terminal
+unknown; every unrelated start still requires its own reviewed exact payloads,
+current policy and aggregate/per-provider/monthly budget checks. The acknowledged
+Task cannot be started again. The existing task receipt UI requires a separate
+explicit reconciliation control before this API is a usable product workflow;
+there is no automatic acknowledgement or model/MCP permission.
