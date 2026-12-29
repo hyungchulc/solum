@@ -196,6 +196,21 @@ describe('Canonical Home conversation',()=>{
     expect(screen.queryByRole('searchbox',{name:'Search records and memory'})).toBeNull();expect(daemon.ask).not.toHaveBeenCalled()
   })
 
+  it('offers a one-time preview for old history even when nothing is queued',async()=>{
+    const daemon=mockHome('key',{legacyHistory:true,conversation:chat('a'),turns:[turn('Old fixture',{reply:'Old answer'})]})
+    const preview=vi.spyOn(api,'previewHomeReset').mockResolvedValue({token:'fixture-token',conversations:1,turns:1,queued:0})
+    const cleared=homeSnapshot('key',{legacyHistory:false})
+    const reset=vi.spyOn(api,'confirmHomeReset').mockImplementation(async()=>{daemon.replace(cleared);return {cleared:true,state:cleared}})
+    render(<HomeView {...props} selectModel={vi.fn()}/>)
+    await screen.findByText('Old answer')
+    await click('Review old conversation history')
+    expect(preview).toHaveBeenCalledOnce()
+    expect(reset).not.toHaveBeenCalled()
+    await click('Clear conversation history')
+    await waitFor(()=>expect(reset).toHaveBeenCalledExactlyOnceWith('fixture-token'))
+    await waitFor(()=>expect(screen.queryByRole('button',{name:'Review old conversation history'})).toBeNull())
+  })
+
   it('shares a revisioned draft across windows and preserves private intent on reopening',async()=>{
     const daemon=mockHome()
     const first=render(<HomeView {...props} data={policy(true)} selectModel={vi.fn()}/>)

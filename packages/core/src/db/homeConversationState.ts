@@ -12,5 +12,5 @@ export interface HomeActive {
  tools?:ToolStep[];
 }
 export interface HomeConversationState {
- workspaceKey:string;conversation:Conversation|null;turns:ConversationTurn[];queue:QueuedMessage[];draft:HomeDraft;active?:HomeActive
+ workspaceKey:string;legacyHistory?:boolean;conversation:Conversation|null;turns:ConversationTurn[];queue:QueuedMessage[];draft:HomeDraft;active?:HomeActive
 }

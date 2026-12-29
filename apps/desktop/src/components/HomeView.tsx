@@ -156,7 +156,8 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
     catch(failure){setError(errorMessage(failure))}
     finally{cancelInFlight.current=false}
   }
-  const empty=!messages.length&&!queue.length&&!active
+  const legacyHistory=canonical.snapshot?.legacyHistory===true
+  const empty=!messages.length&&!queue.length&&!active&&!legacyHistory
   const modelName=(id:string)=>data.models.find(o=>o.id===id)?.name??id
   const nameOf=(id:string)=>isChoosing(id)?t(MODE_NAMES[id]):modelName(id)
   const alone=model==='solum-local'
@@ -205,7 +206,7 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
               <span className="muted">{t('A previous message is kept. New requests wait until it is resolved.')}</span>
             </div>
           </div>)}
-          {!!queue.length&&<section className="refresh-notice space-y-2" aria-label={t('Review old conversation history')}>
+          {(!!queue.length||legacyHistory)&&<section className="refresh-notice space-y-2" aria-label={t('Review old conversation history')}>
             {resetPreview?<><p>{t('Clear {conversations} conversations, {turns} turns, {queued} queued messages and the unsent draft? Records, memory, captures and stored attachments are kept.',{conversations:resetPreview.conversations,turns:resetPreview.turns,queued:resetPreview.queued})}</p>
               <button type="button" className="btn" disabled={resetBusy} onClick={()=>setResetPreview(undefined)}>{t('Cancel')}</button>
               <button type="button" className="btn danger" disabled={resetBusy||canonical.saving||canonical.conflict} onClick={()=>void confirmReset()}>{t('Clear conversation history')}</button></>:<button type="button" className="btn" disabled={resetBusy||canonical.saving||canonical.conflict||!!(active&&active.phase!=='interrupted')} onClick={()=>void previewReset()}>{t('Review old conversation history')}</button>}

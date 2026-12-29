@@ -21,7 +21,8 @@ export class HomeConversationStore {
    // Adopt at most one former ordinary conversation, never import/copy or silently delete old chats.
    if(!row.initialized){
     const latest=db.sqlite.prepare("SELECT id FROM conversations WHERE imported_from IS NULL ORDER BY updated_at DESC,rowid DESC LIMIT 1").get()?.id as string|undefined;
-    db.sqlite.prepare("UPDATE home_conversation SET initialized=1,conversation_id=? WHERE singleton=1").run(latest??null);
+    const legacy=!!db.sqlite.prepare("SELECT 1 FROM conversations LIMIT 1").get();
+    db.sqlite.prepare("UPDATE home_conversation SET initialized=1,legacy_history=?,conversation_id=? WHERE singleton=1").run(Number(legacy),latest??null);
    }
    // After a crash, or restoring a different workspace generation, never replay an accepted send.
    // A live PID's claim in the same generation is not stolen (even another local context).
@@ -45,7 +46,7 @@ export class HomeConversationStore {
   const row=this.row(), id=row.conversation_id as string|null,conversation=id?this.conversations.get(id):null;
   const active=typeof row.active_id==="string"?{id:row.active_id,message:String(row.active_message),onDevice:row.active_private===1,
    phase:row.active_phase as HomeActive["phase"],startedAt:String(row.active_started),...(typeof row.active_model==="string"&&{modelId:row.active_model}),...(typeof row.active_effort==="string"&&{effort:row.active_effort as Effort}),...(waiting&&waiting.id===row.active_call&&{waiting}),...(tools?.length&&{tools})}:undefined;
-  return{workspaceKey:this.workspaceKey,conversation,turns:conversation?this.conversations.turns(conversation.id):[],queue:conversation?queue(conversation.id):[],draft:this.draft(row),active};
+  return{workspaceKey:this.workspaceKey,legacyHistory:row.legacy_history===1,conversation,turns:conversation?this.conversations.turns(conversation.id):[],queue:conversation?queue(conversation.id):[],draft:this.draft(row),active};
  }
  saveDraft(value:string,onDevice:boolean,files:string[],expected:number,selection?:{modelId?:string;effort?:Effort}):HomeDraft{
   if(value.length>200_000||files.length>100||new Set(files).size!==files.length)throw new HttpError(400,"The home draft is too large or invalid.");
@@ -131,7 +132,7 @@ export class HomeConversationStore {
    if(this.resetPreview().digest!==expectedDigest)throw conflict("Chat history changed. Review the clear count again.");
    // Only chat tables cascade. Attachments, records, captures, memory and other workspace data are untouched.
    this.db.sqlite.exec("DELETE FROM chat_queue; DELETE FROM conversation_turns; DELETE FROM conversations;");
-   this.db.sqlite.exec("UPDATE home_conversation SET initialized=1,conversation_id=NULL,draft='',draft_private=0,draft_files='[]',draft_model=NULL,draft_effort=NULL,revision=revision+1,"+clearActive+" WHERE singleton=1");
+   this.db.sqlite.exec("UPDATE home_conversation SET initialized=1,legacy_history=0,conversation_id=NULL,draft='',draft_private=0,draft_files='[]',draft_model=NULL,draft_effort=NULL,revision=revision+1,"+clearActive+" WHERE singleton=1");
    this.db.markScrubNeeded();
   });
  }

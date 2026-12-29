@@ -4,6 +4,7 @@ const SCHEMA=`
 CREATE TABLE IF NOT EXISTS home_conversation (
  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
  initialized INTEGER NOT NULL DEFAULT 0,
+ legacy_history INTEGER NOT NULL DEFAULT 0,
  conversation_id TEXT REFERENCES conversations(id) ON DELETE SET NULL,
  draft TEXT NOT NULL DEFAULT '',
  draft_private INTEGER NOT NULL DEFAULT 0,
@@ -21,6 +22,7 @@ export function installHomeConversationSchema(db:OneDb):void {
  db.transaction(()=>{
   db.sqlite.exec(SCHEMA);
   const columns=db.sqlite.prepare("PRAGMA table_info(home_conversation)").all();
+  if(!columns.some(x=>x.name==="legacy_history"))db.sqlite.exec("ALTER TABLE home_conversation ADD COLUMN legacy_history INTEGER NOT NULL DEFAULT 0");
   for(const column of ["draft_model","draft_effort","active_effort"])
    if(!columns.some(x=>x.name===column))db.sqlite.exec("ALTER TABLE home_conversation ADD COLUMN "+column+" TEXT");
  });

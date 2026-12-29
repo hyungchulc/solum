@@ -15,6 +15,8 @@ describe("canonical home conversation",()=>{
   const conv=new Conversations(db), old=conv.add(undefined,turn("Former ordinary")!)!;
   const first=new HomeConversationStore(db,"workspace"), second=new HomeConversationStore(other,"workspace");
   expect(first.state(queue).conversation?.id).toBe(old.id);
+  expect(first.state(queue).legacyHistory).toBe(true);
+  expect(second.state(queue).legacyHistory).toBe(true);
   const draft=first.saveDraft("private fixture",true,[],0,{modelId:"local"}),claim=first.claim("private fixture",true,[],draft.revision,"local","local");
   expect(claim.conversationId).toBe(old.id);expect(second.state(queue).active?.modelId).toBe("local");
   expect(()=>second.claim("private fixture",true,[],draft.revision,"another")).toThrow(/active turn/);
@@ -47,6 +49,7 @@ describe("canonical home conversation",()=>{
  it("does not create a chat until explicit send, rejects stale edits and keeps private drafts sticky",()=>{
   const one=new HomeConversationStore(db,"workspace"),another=new HomeConversationStore(other,"workspace");
   expect(one.state(queue).conversation).toBeNull();
+  expect(one.state(queue).legacyHistory).toBe(false);
   expect(new Conversations(db).list()).toEqual([]);
   const saved=one.saveDraft("draft",true,[],0);
   expect(()=>another.saveDraft("wrong",false,[],0)).toThrow(/changed the draft/);
@@ -95,6 +98,7 @@ describe("canonical home conversation",()=>{
   expect(db.listAttachments(record.id)).toMatchObject([{id:"keep-file"}]);
   expect(readFileSync(join(dir,"uploads","keep.txt"),"utf8")).toBe("keep attachment");
   expect(store.state(queue).conversation).toBeNull();
+  expect(store.state(queue).legacyHistory).toBe(false);
  });
 
  it("does not touch a recovery-only context database",()=>{
