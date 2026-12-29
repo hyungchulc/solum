@@ -21,7 +21,7 @@ const SPACELESS = /^[\p{Script=Hangul}\p{Script=Han}\p{Script=Hiragana}\p{Script
 const MARKED = /([\p{Script=Latin}\p{Script=Greek}])[\u0300-\u036f]+/gu;
 
 /** Lowercase, and without accents on Latin and Greek letters: many people type "cafe" for "café". */
-const plain = (text: string) =>
+export const plain = (text: string) =>
   /^[\x00-\x7f]*$/.test(text) ? text.toLowerCase() : text.toLowerCase().normalize("NFD").replace(MARKED, "$1").normalize("NFC");
 
 /**
