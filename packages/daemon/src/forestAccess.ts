@@ -43,7 +43,8 @@ export type ForestOpen =
   | { ok: true; gate: ForestGate }
   | { ok: false; state: ForestOpenState; reason: string; scope?: string };
 
-function closedReason(agent: ForestAgent, state: ForestOpenState): string {
+/** Why a closed grant refuses an agent, in one line. */
+export function closedReason(agent: ForestAgent, state: ForestOpenState): string {
   if (state === "revoked") return `The Memory Forest permission of agent ${agent.name} was revoked.`;
   if (state === "disabled") return `The Memory Forest permission of agent ${agent.name} is switched off.`;
   if (state === "expired") return `The Memory Forest permission of agent ${agent.name} has expired.`;

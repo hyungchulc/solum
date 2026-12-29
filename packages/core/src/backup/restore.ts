@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { OneDb } from "../db/oneDb.js";
 import { clearRestoredAsks } from "../security/agentAsks.js";
 import { clearRestoredForestGrants } from "../memory/forestGrants.js";
+import { clearRestoredForestProposals } from "../memory/forestProposals.js";
 import { clearRestoredConnectors } from "../connectors/connectorStore.js";
 import { clearRestoredConnectionGrants } from "../connectors/connectionGrants.js";
 import { clearRestoredCliPermissions } from "../models/cliPermissionStore.js";
@@ -408,6 +409,7 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
     closeRestoredInbox(sqlite);
     clearRestoredAsks(sqlite);
     clearRestoredForestGrants(sqlite);
+    clearRestoredForestProposals(sqlite);
     clearRestoredConnectors(sqlite);
     clearRestoredConnectionGrants(sqlite);
     clearRestoredCliPermissions(sqlite);

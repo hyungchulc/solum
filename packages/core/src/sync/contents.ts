@@ -58,6 +58,8 @@ export const NOT_SYNCED: ReadonlySet<string> = new Set([
   "extensions", "extension_places", "skill_files", "inbox_agents", "inbox_tasks", "inbox_claims", "inbox_notes", "task_admissions",
   // Per-agent Memory Forest read grants and their one-time prompts: a yes counts only on the device where it was given (#524).
   "forest_read_grants", "forest_read_prompts",
+  // The review queue of Memory Forest proposals from agents with a propose grant: approval counts only on the device where it is given (#524).
+  "forest_proposals",
   // CLI permission presets, Bypass consents, the Bypass audit log and the last verified CLI probe: a choice and a yes count only on the device where they were given (#525).
   "cli_permission_presets", "cli_bypass_consents", "cli_bypass_audit", "cli_permission_probes",
   // The sidebar and landing dashboard layouts are this computer's view (#518, #519), like settings and dashboards.
