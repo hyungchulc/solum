@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import { acts, watchMcpServers, type McpServerInfo, type McpServers, type McpToolChoice } from "../adapters/mcpServers.js";
 import { McpError } from "../adapters/mcpReach.js";
-import type { McpSession } from "../adapters/mcpSession.js";
+import { McpRpcError, type McpSession } from "../adapters/mcpSession.js";
 import type { EarlierMessage } from "../db/conversations.js";
 import type { OneDb } from "../db/oneDb.js";
 import { PermissionStore } from "../security/permissions.js";
@@ -371,6 +371,8 @@ Say what was done and what was not, only as it stands here. "failed" means that 
       signal?.throwIfAborted();
       if (asks) return false;
       if (error === refusal || error instanceof McpError) throw error;
+      // The program or the connection has ended, unless the server itself refused or is only slow. The next call starts it again.
+      if (!(error instanceof McpRpcError) && !late.aborted) { session.close(); this.sessions.delete(server.id); }
       this.steps.push(stopped.aborted ? { ...step, outcome: "failed", text: "", takenBack: true } : { ...step, outcome: "failed", text: late.aborted ? "No answer in time." : (error as Error).message });
     }
     return true;
