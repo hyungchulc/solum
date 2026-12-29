@@ -2436,7 +2436,12 @@ const ROUTES: Route[] = [
   route("GET", "/api/task-runs/reconciliation", managedTask(task=>task.reconciliationBlockers())),
   route("GET", "/api/task-runs/:id", managedTask((task,{params})=>task.inspect(params[0]!))),
   route("POST", "/api/task-runs/:id/reconcile", managedTask((task,{params,body})=>task.reconcile(params[0]!,body))),
-  route("POST", "/api/task-runs/:id/start", managedTask((task,{params,body,signal})=>task.start(params[0]!,body,signal))),
+  route("POST", "/api/task-runs/:id/start", managedTask((task,{params,body,signal})=>{
+    // The exact approved start is accepted by the daemon, not owned by the requesting view.
+    // Disconnect before admission refuses; after reservation only explicit cancel / daemon close stops workers.
+    if(signal.aborted)throw new HttpError(409,"Task approval was interrupted before start.");
+    return task.start(params[0]!,body,new AbortController().signal);
+  })),
   route("POST", "/api/task-runs/:id/cancel", managedTask((task,{params,body})=>{
     if(Object.keys(body).length)throw new HttpError(400,"Cancel takes no other fields.");
     return task.cancel(params[0]!);

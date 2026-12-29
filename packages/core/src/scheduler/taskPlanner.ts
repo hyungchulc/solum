@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Destination } from "../models/providers.js";
+import { taskWorkerProvider } from "./taskWorkerRoute.js";
 import { taskAdmissionProposal, type TaskAdmissionRequest, type TaskBudget, type TaskModelPlan } from "./taskAdmission.js";
 
 /** A capability built by the trusted direct-chat boundary, not by the LLM or an inbound tool.
@@ -42,8 +43,7 @@ const budgetOf=(value:unknown):TaskBudget=>{
 };
 const within=(actual:TaskBudget,cap:TaskBudget)=>actual.maxTokens<=cap.maxTokens&&actual.maxCostMicros<=cap.maxCostMicros;
 const add=(a:TaskBudget,b:TaskBudget):TaskBudget=>({maxTokens:a.maxTokens+b.maxTokens,maxCostMicros:a.maxCostMicros+b.maxCostMicros});
-const supported=(destination:Destination)=>destination?.place?.at==="provider"&&
- ((destination.model==="claude"&&destination.place.name==="Claude")||(destination.model==="codex"&&destination.place.name==="Codex"));
+const supported=(destination:Destination)=>!!taskWorkerProvider(destination);
 
 function checkedScope(raw:TaskPlannerScope,current:CurrentPlannerScope):TaskPlannerScope {
   const scope=structuredClone(raw);
@@ -85,14 +85,18 @@ export function taskPlannerProposal(raw:unknown,rawScope:TaskPlannerScope,curren
   const ref={kind:"direct_request" as const,id:submissionId,digest:hash(scope.directMessage)};
   const main:TaskModelPlan={destination:scope.main.destination,budget:scope.main.budget,fallback:[],inputs:[ref]};
   let total=main.budget;
-  const counts=new Map<string,number>();
+  const counts=new Map<string,number>(),providers=new Map<string,number>();
   const workers=row.workers.map(raw=>{
     const worker=object(raw,["id","recipient","role","instruction","dependsOn","deadlineMs","budget"]);
     const recipient=scope.recipients.find(item=>item.id===worker.recipient),budget=budgetOf(worker.budget);
     if(!recipient||!within(budget,recipient.budget)||!budget.maxTokens||!budget.maxCostMicros)throw new TypeError("Unapproved Task worker recipient or budget.");
     const count=(counts.get(recipient.id)??0)+1;
     if(count>recipient.maxWorkers)throw new TypeError("Too many workers for approved recipient.");
-    counts.set(recipient.id,count);total=add(total,budget);
+    counts.set(recipient.id,count);
+    const provider=taskWorkerProvider(recipient.destination)!;
+    const totalProvider=(providers.get(provider)??0)+1;
+    if(totalProvider>2)throw new TypeError("Too many workers for approved provider.");
+    providers.set(provider,totalProvider);total=add(total,budget);
     return {id:worker.id,role:worker.role,instruction:worker.instruction,dependsOn:worker.dependsOn,deadlineMs:worker.deadlineMs,
       destination:recipient.destination,inputs:[ref],fallback:[],budget};
   });
