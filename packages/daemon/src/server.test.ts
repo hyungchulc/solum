@@ -1471,6 +1471,25 @@ describe("MCP", () => {
     expect((await tool("scheduler_run", { jobId: "brief" })).result.structuredContent.run.status).toBe("ok");
   });
 
+  it("lists memory pages as read-only MCP resources and reads one", async () => {
+    const init = await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } });
+    expect(init.result.capabilities).toEqual({ tools: { listChanged: false }, resources: { subscribe: false, listChanged: false } });
+    const listed = await rpc("resources/list");
+    expect(listed.result.resources).toContainEqual({ uri: "solum://memory/01-xltm/index.md", name: "Memory Forest", title: "Memory Forest", description: "Memory page (xltm)", mimeType: "text/markdown" });
+    expect(listed.result.resources.length).toBeGreaterThanOrEqual(2);
+    expect(listed.result).not.toHaveProperty("nextCursor");
+    expect((await rpc("resources/templates/list")).result.resourceTemplates).toEqual([
+      { uriTemplate: "solum://memory/{+path}", name: "Memory page", description: "A page of Solum's memory, read-only. The path is relative to the memory folder.", mimeType: "text/markdown" },
+    ]);
+    const page = await rpc("resources/read", { uri: "solum://memory/01-xltm/index.md" });
+    expect(page.result.contents).toEqual([{ uri: "solum://memory/01-xltm/index.md", mimeType: "text/markdown", text: "# Memory Forest\n\nKeep enduring workspace principles here.\n" }]);
+    // Nothing that is not a memory page, missing, or out of bounds becomes a resource.
+    const code = async (method: string, params: object) => (await rpc(method, params)).error.code;
+    expect(await code("resources/read", { uri: "solum://memory/01-xltm/missing.md" })).toBe(-32002);
+    expect([await code("resources/read", { uri: "solum://record/x" }), await code("resources/read", { uri: "solum://memory/../etc/passwd" }),
+      await code("resources/read", {}), await code("resources/list", { cursor: "x" })]).toEqual([-32602, -32602, -32602, -32602]);
+  });
+
   it("gives agents the address of the bridge while the user wants that, and tells when one has come through it", async () => {
     const shown = async () => { const { grokBotMcpConfig, grokBotBridge, agentServices } = await ok("GET", "/api/bootstrap"); return { url: grokBotMcpConfig.mcpServers.solum.url, hint: agentServices[0].configHint, ...grokBotBridge }; };
     const here = `http://127.0.0.1:${ctx.port}/mcp`, there = "http://127.0.0.1:47822/mcp";
@@ -1535,7 +1554,7 @@ describe("MCP", () => {
     const denied = { error: { code: -32001, message: expect.stringContaining("switched off") } };
 
     await ok("PATCH", "/api/settings", { connections: { mcpHttpEnabled: false } });
-    for (const method of ["initialize", "tools/list"]) expect(await rpc(method)).toMatchObject(denied);
+    for (const method of ["initialize", "tools/list", "resources/list"]) expect(await rpc(method)).toMatchObject(denied);
     expect(await tool("db_query")).toMatchObject(denied);
     expect((await stdio("tools/list")).result.tools.length).toBeGreaterThan(0);
 
