@@ -138,7 +138,7 @@ Solum does not record the screen itself yet (see [Status](#status)). The timelin
 - Windows and Linux desktop builds ([#156](https://github.com/hyungchulc/solum/issues/156))
 - Web app ([#157](https://github.com/hyungchulc/solum/issues/157))
 - iOS and Android apps ([#158](https://github.com/hyungchulc/solum/issues/158))
-- Team and enterprise use. The [research](docs/research/multi-user.md) recommends one central server for each company ([#159](https://github.com/hyungchulc/solum/issues/159))
+- Team and enterprise use. The [research](docs/research/multi-user.md) recommends one central server for each company, with an access list on every entry ([#159](https://github.com/hyungchulc/solum/issues/159))
 - More models: OpenCode, Apple's on-device model and your own API keys ([#132](https://github.com/hyungchulc/solum/issues/132))
 - Other memory backends such as Mem0 ([#52](https://github.com/hyungchulc/solum/issues/52)), and more languages ([#31](https://github.com/hyungchulc/solum/issues/31))
 
