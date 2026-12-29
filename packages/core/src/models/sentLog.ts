@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS sent_requests (
   characters INTEGER NOT NULL,
   web INTEGER NOT NULL,
   searched TEXT,
-  -- "running" stays when Solum was stopped before the answer came.
+  -- "running" stays when Solum was stopped before the answer came. "unsent" is only what certainly nobody got.
   status TEXT NOT NULL,
   -- The row of model_usage with the tokens.
   usage_id TEXT,
@@ -56,7 +56,8 @@ export interface SentEntry {
   /** It could search the web. `searched` are the words that it did search for. */
   web: boolean;
   searched?: string[];
-  status: "running" | "ok" | "limit" | "error" | "stopped";
+  /** Only with "ok" is it certain that it got there, and only with "unsent" that it did not. */
+  status: "running" | "ok" | "limit" | "error" | "stopped" | "unsent";
   /** Missing while nobody has counted them. */
   tokens?: { input: number; output: number; source: "measured" | "estimated" };
   /** The versions of the user's rules that went along. */
@@ -75,7 +76,7 @@ export interface NewSent extends Pick<SentEntry, "usedFor" | "name" | "place" | 
 export interface SentFilter {
   usedFor?: SentUse;
   name?: string;
-  /** Leaves out what stayed on this computer. */
+  /** Leaves out what stayed on this computer and what was not sent. */
   left?: boolean;
   since?: string;
   until?: string;
@@ -134,10 +135,11 @@ export class SentLog {
     return row?.text ? JSON.parse(row.text as string) as Record<string, unknown> : null;
   }
 
-  /** All of it, oldest first, with the texts that are kept. */
-  export(format: "json" | "csv"): string {
+  /** All that the filter finds, oldest first, with the texts that are kept. */
+  export(format: "json" | "csv", filter: SentFilter = {}): string {
     this.tidy();
-    const rows = this.db.sqlite.prepare(`${SELECT.replace("s.text IS NOT NULL AS has_text", "s.text IS NOT NULL AS has_text, s.text")} ORDER BY s.rowid`).all();
+    const { where, values } = condition(filter);
+    const rows = this.db.sqlite.prepare(`${SELECT.replace("s.text IS NOT NULL AS has_text", "s.text IS NOT NULL AS has_text, s.text")} ${where} ORDER BY s.rowid`).all(...values);
     const entries = rows.map((row) => ({ ...toEntry(row), ...(row.text !== null && { text: JSON.parse(row.text as string) as unknown }) }));
     if (format === "json") return JSON.stringify(entries.map(({ number: _, hasText: __, ...entry }) => entry), null, 2) + "\n";
     const columns = ["at", "used_for", "name", "place", "task", "reason", "status", "characters", "input_tokens", "output_tokens", "tokens", "web", "searched", "contents", "text"];
@@ -163,7 +165,7 @@ function cell(value: string | number | undefined): string {
 function condition({ usedFor, name, left, since, until }: SentFilter, before?: number) {
   const parts: [string, string | number | undefined][] = [["s.used_for = ?", usedFor], ["s.name = ?", name], ["s.at >= ?", since], ["s.at < ?", until], ["s.rowid < ?", before]];
   const set = parts.filter((part): part is [string, string | number] => part[1] !== undefined);
-  const all = [...set.map(([text]) => text), ...(left ? ["s.place <> '{\"at\":\"here\"}'"] : [])];
+  const all = [...set.map(([text]) => text), ...(left ? ["s.place <> '{\"at\":\"here\"}'", "s.status <> 'unsent'"] : [])];
   return { where: all.length ? `WHERE ${all.join(" AND ")}` : "", values: set.map(([, value]) => value) };
 }
 

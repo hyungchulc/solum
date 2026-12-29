@@ -35,6 +35,16 @@ it('says of each request where it went, what was in it and what came of it', asy
   fireEvent.click(screen.getByRole('button', { name: 'Change this in Settings' })); expect(openSettings).toHaveBeenCalled()
 })
 
+it('claims that something has left only when there was an answer',async () => {
+  vi.mocked(api.sent).mockResolvedValue(page([entry('3', { status: 'unsent', hasText: true }), entry('2', { status: 'error', hasText: true }), entry('1', { status: 'stopped', place: { at: 'host', name: 'studio.local' } })]))
+  view({ keepSentText: true }); await waitFor(() => expect(items()).toHaveLength(3))
+  const [unsent, failed, stopped] = items().map(({ textContent }) => textContent)
+  expect(unsent).toContain('Not sent'); expect(unsent).toContain('Nothing was sent, because Claude could not be started or reached'); expect(unsent).toContain('What would have been sent')
+  expect(failed).toContain('Given to Claude, which sends it to its provider. Whether it got there is not known'); expect(failed).toContain('Exactly what was handed over')
+  expect(stopped).toContain('Meant for studio.local. Whether it got there is not known')
+  expect(document.body.textContent).not.toContain('Left this computer')
+})
+
 it('says what it searched the web for, and shows the exact words only when they are kept and asked for', async () => {
   vi.mocked(api.sent).mockResolvedValue(page([entry('1', { web: true, searched: ['heron flight'], hasText: true }), entry('0', { web: true })]))
   const text = vi.spyOn(api, 'sentText').mockResolvedValue({ text: { system: 'You are Solum', prompt: '<b>Hello</b>' } })
@@ -68,7 +78,8 @@ it('exports all of it, and deletes only after a yes', async () => {
   Object.assign(URL, { createObjectURL: made, revokeObjectURL: vi.fn() })
   const exported = vi.spyOn(api, 'exportSent').mockResolvedValue({ content: 'at\r\n' }), gone = vi.spyOn(api, 'deleteSent').mockResolvedValue({ removed: 2 })
   view(); await waitFor(() => expect(items()).toHaveLength(2))
-  fireEvent.click(screen.getByRole('button', { name: 'Export as CSV' })); await waitFor(() => expect(click).toHaveBeenCalled()); expect(exported).toHaveBeenCalledWith('csv')
+  fireEvent.click(screen.getByRole('button', { name: 'Export as CSV' })); await waitFor(() => expect(click).toHaveBeenCalled()); expect(exported).toHaveBeenCalledWith('csv', { since: expect.any(String) })
+  expect(document.body.textContent).toContain('An export has all that these filters find, also what is not shown yet.')
   fireEvent.click(screen.getByRole('button', { name: 'Delete the list' })); expect(gone).not.toHaveBeenCalled()
   vi.mocked(api.sent).mockResolvedValue({ entries: [], names: [] })
   fireEvent.click(within(screen.getByRole('group', { name: 'Delete the list' })).getByRole('button', { name: 'Delete' }))

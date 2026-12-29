@@ -1,4 +1,5 @@
 import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -82,6 +83,20 @@ it("has it before the answer is there, and also what failed, was stopped or neve
   expect(entries()).toHaveLength(3);
 });
 
+it("says that nothing was sent only when that is certain", async () => {
+  updateSettings(db, { privacy: { keepSentText: true } });
+  writeFileSync(join(dir, "codex"), "#!/nowhere/interpreter\n"); chmodSync(join(dir, "codex"), 0o755);
+  await expect(ask({ modelId: "codex" })).rejects.toThrow("could not start");
+  // Nobody listens at this port any more. The second time, somebody takes the request and hangs up.
+  const taken = createServer(); await new Promise<void>((resolve) => taken.listen(0, "127.0.0.1", resolve));
+  vi.stubEnv("OLLAMA_HOST", `127.0.0.1:${(taken.address() as { port: number }).port}`); await new Promise((resolve) => taken.close(resolve));
+  await expect(ask({ modelId: "ollama/small" })).rejects.toThrow("not running");
+  vi.stubGlobal("fetch", async () => { throw Object.assign(new TypeError("fetch failed"), { cause: { code: "UND_ERR_SOCKET" } }); });
+  await expect(ask({ modelId: "ollama/small" })).rejects.toThrow("not running");
+  expect(entries().map(({ name, status }) => [name, status])).toEqual([["codex", "unsent"], ["ollama/small", "unsent"], ["ollama/small", "error"]]);
+  expect(log.list({ left: true }).entries.map(({ status }) => status)).toEqual(["error"]);
+});
+
 it("sends nothing that it cannot write down", async () => {
   db.sqlite.exec("CREATE TRIGGER full BEFORE INSERT ON sent_requests BEGIN SELECT RAISE(FAIL, 'disk is full'); END");
   await expect(ask()).rejects.toThrow("disk is full");
@@ -135,6 +150,7 @@ it("finds, pages, exports and forgets them", () => {
   expect([names(first), names(second), second.next, first.names]).toEqual([["claude", "codex", "Mail: find"], ["claude"], undefined, ["Mail: find", "claude", "codex"]]);
 
   expect((JSON.parse(at.export("json")) as object[])[1]).toEqual({ id: expect.any(String), at: "2026-12-29T00:01:00.000Z", usedFor: "tool", name: "Mail: find", place: { at: "program", name: "npx" }, parts: [{ kind: "memory", names: ["=cmd()", 'a "b"'] }], characters: 7, web: false, status: "ok" });
+  expect((JSON.parse(at.export("json", { usedFor: "chat", name: "codex" })) as object[])).toHaveLength(1);
   const [head, , tool] = at.export("csv").split("\r\n");
   expect(head).toMatch(/^\ufeffat,used_for,name,place/);
   expect(tool).toBe('2026-12-29T00:01:00.000Z,tool,Mail: find,program: npx,,,ok,7,,,,no,,"memory: =cmd(); a ""b""",');

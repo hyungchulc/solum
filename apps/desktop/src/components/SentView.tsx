@@ -17,9 +17,11 @@ const PARTS: Record<SentEntry['parts'][number]['kind'], MessageKey> = {
 }
 const OUTCOMES: Record<SentEntry['status'], { label: MessageKey; tone: StatusTone }> = {
   running: { label: 'No answer yet, or Solum was stopped', tone: 'neutral' }, ok: { label: 'Answered', tone: 'success' }, limit: { label: 'Limit reached', tone: 'warning' },
-  error: { label: 'Failed', tone: 'destructive' }, stopped: { label: 'Stopped', tone: 'neutral' },
+  error: { label: 'Failed', tone: 'destructive' }, stopped: { label: 'Stopped', tone: 'neutral' }, unsent: { label: 'Not sent', tone: 'neutral' },
 }
 const DAYS = [1, 7, 30, 0]
+/** Only an answer shows that it got there. */
+const unsureKey = { here: 'Meant for a model on this computer', program: 'To the program {name} on this computer, which can send it on', unknown: 'Nobody could say where this model runs', provider: 'Given to {name}, which sends it to its provider. Whether it got there is not known', host: 'Meant for {name}. Whether it got there is not known' } as const satisfies Record<SentEntry['place']['at'], MessageKey>
 const placeKey = { here: 'Stayed on this computer', provider: 'Left this computer: to {name} and its provider', host: 'Left this computer: to {name}', program: 'To the program {name} on this computer, which can send it on', unknown: 'Nobody could say where this model runs' } as const satisfies Record<SentEntry['place']['at'], MessageKey>
 
 function download(content: string, name: string, type: string) {
@@ -29,11 +31,11 @@ function download(content: string, name: string, type: string) {
 }
 
 /** What was sent, word for word. Asked for only when the user opens it. */
-function Exact({ id }: { id: string }) {
+function Exact({ id, status }: { id: string; status: SentEntry['status'] }) {
   const api = useApi(), { t } = useI18n()
   const [text, setText] = useState<Record<string, unknown> | null>(), [error, setError] = useState('')
   const load = () => { api.sentText(id).then(({ text }) => { setText(text); setError('') }, failure => setError(errorMessage(failure))) }
-  return <Disclosure title={t('Exactly what was sent')} onOpen={open => { if (open) load(); else setText(undefined) }}>
+  return <Disclosure title={t(status === 'ok' ? 'Exactly what was sent' : status === 'unsent' ? 'What would have been sent' : 'Exactly what was handed over')} onOpen={open => { if (open) load(); else setText(undefined) }}>
     {error && <p role="alert">{error}</p>}
     {text === null && <p className="muted">{t('It is not kept any more.')}</p>}
     {text && Object.entries(text).map(([part, value]) => <div key={part}><h4>{t(part === 'system' ? 'Instructions' : part === 'input' ? 'The input of the call' : 'Request')}</h4>
@@ -47,14 +49,15 @@ function Entry({ entry, models, locale }: { entry: SentEntry; models: Bootstrap[
     <div className="routing-feed-header"><span className="usage-provenance">{t(USES[entry.usedFor])}</span><strong className="break-all">{models.find(({ id }) => id === entry.name)?.name ?? entry.name}</strong>
       <StatusPill tone={OUTCOMES[entry.status].tone}>{t(OUTCOMES[entry.status].label)}</StatusPill>
       <time dateTime={entry.at}>{dateOf(entry.at).toLocaleString(intlLocale(locale))}</time></div>
-    <p><strong>{t(placeKey[place.at], { name: 'name' in place ? place.name : '' })}</strong></p>
+    <p><strong>{entry.status === 'unsent' ? t('Nothing was sent, because {name} could not be started or reached', { name: 'name' in place ? place.name : 'Ollama' })
+      : t((entry.status === 'ok' ? placeKey : unsureKey)[place.at], { name: 'name' in place ? place.name : '' })}</strong></p>
     {/* Names are what the user has called things, so they stand apart from the words of the app. */}
     <ul className="sent-parts">{parts.map(({ kind, count, names }) => <li key={kind}>{t(PARTS[kind])}{count !== undefined && ` (${number(count)})`}{names && <>: <span className="break-words">{names.join(' · ')}</span></>}</li>)}</ul>
     <p>{[t('{count} characters', { count: number(entry.characters) }), tokens && t(tokens.source === 'measured' ? '{input} tokens in, {output} out' : 'about {input} tokens in, {output} out', { input: number(tokens.input), output: number(tokens.output) }),
       entry.web && (searched?.length ? t('Searched the web for: {words}', { words: searched.join(' · ') }) : t('It could search the web.'))].filter(Boolean).join(' · ')}</p>
     {entry.reason && <p>{said(entry.reason, PICK_TEXTS, locale)}</p>}
     {!!entry.rules?.length && <RulesUsed ids={entry.rules} models={models}/>}
-    {entry.hasText && <Exact id={entry.id}/>}
+    {entry.hasText && <Exact id={entry.id} status={entry.status}/>}
   </li>
 }
 
@@ -64,17 +67,17 @@ export function SentView({ models, privacy, openSettings }: { models: Bootstrap[
   const [usedFor, setUsedFor] = useState<SentEntry['usedFor'] | ''>(''), [name, setName] = useState(''), [days, setDays] = useState(7), [left, setLeft] = useState(false)
   const [entries, setEntries] = useState<SentEntry[]>(), [next, setNext] = useState<number>(), [names, setNames] = useState<string[]>([]), [error, setError] = useState(''), [asking, setAsking] = useState(false)
   const newest = useRef(0)
+  const filter = (): SentFilter => ({ ...(usedFor && { usedFor }), ...(name && { name }), ...(left && { left }), ...(days && { since: new Date(Date.now() - days * 86_400_000).toISOString() }) })
   const load = async (before?: number) => {
     const mine = ++newest.current
-    const filter: SentFilter = { ...(usedFor && { usedFor }), ...(name && { name }), ...(left && { left }), ...(days && { since: new Date(Date.now() - days * 86_400_000).toISOString() }) }
     try {
-      const result = await api.sent(filter, before)
+      const result = await api.sent(filter(), before)
       if (newest.current !== mine) return
       setEntries(now => before === undefined ? result.entries : [...now ?? [], ...result.entries]); setNext(result.next); setNames(result.names); setError('')
     } catch (failure) { if (newest.current === mine) setError(errorMessage(failure)) }
   }
   useEffect(() => { void load(); return () => { newest.current++ } }, [api, usedFor, name, days, left, privacy.keepSentText, privacy.sentRetentionDays])
-  const save = (format: 'json' | 'csv') => run(format, async () => { const { content } = await api.exportSent(format); download(content, `solum-sent.${format}`, format === 'json' ? 'application/json' : 'text/csv') })
+  const save = (format: 'json' | 'csv') => run(format, async () => { const { content } = await api.exportSent(format, filter()); download(content, `solum-sent.${format}`, format === 'json' ? 'application/json' : 'text/csv') })
 
   return <div className="usage-view">
     <header className="usage-toolbar"><div><h2>{t('What leaves your computer')}</h2>
@@ -93,6 +96,7 @@ export function SentView({ models, privacy, openSettings }: { models: Bootstrap[
       <select className="field" aria-label={t('Since when')} value={days} onChange={event => setDays(Number(event.target.value))}>{DAYS.map(count => <option key={count} value={count}>{count === 1 ? t('Last 24 hours') : count ? t('Last {days} days', { days: formatNumber(locale, count) }) : t('All that is kept')}</option>)}</select>
       <label className="flex items-center gap-2"><input type="checkbox" checked={left} onChange={event => setLeft(event.target.checked)}/>{t('Without what stayed on this computer')}</label>
     </div>
+    <p className="usage-note">{t(privacy.keepSentText ? 'An export has all that these filters find, also what is not shown yet, with the exact words where they are kept.' : 'An export has all that these filters find, also what is not shown yet.')}</p>
     <section className="usage-panel" aria-label={t('Requests')}>
       {entries && !entries.length && <p className="usage-note">{t('Nothing here.')}</p>}
       <ol className="routing-feed">{entries?.map(entry => <Entry key={entry.id} entry={entry} models={models} locale={locale}/>)}</ol>

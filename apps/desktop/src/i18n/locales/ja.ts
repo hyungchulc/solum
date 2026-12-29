@@ -1784,4 +1784,13 @@ export const ja = {
   "No forest takes chats that you mark.": "印を付けたチャットを受け取るフォレストがありません。",
   "What the tool {tool} should get has words that you have excluded, so it was not used.": "ツール {tool} に渡す内容に除外した言葉があるため、使いませんでした。",
   "This has words that you have excluded, so no model got it.": "除外した言葉があるため、この内容はモデルに送っていません。",
+  "Not sent": "未送信",
+  "Meant for a model on this computer": "このコンピュータのモデル宛て",
+  "Given to {name}, which sends it to its provider. Whether it got there is not known": "{name} に渡しました。そこから提供元へ送られます。届いたかどうかは分かりません",
+  "Meant for {name}. Whether it got there is not known": "{name} 宛てです。届いたかどうかは分かりません",
+  "Nothing was sent, because {name} could not be started or reached": "何も送っていません。{name} を起動または接続できませんでした",
+  "What would have been sent": "送るはずだった内容",
+  "Exactly what was handed over": "実際に渡した内容",
+  "An export has all that these filters find, also what is not shown yet.": "書き出しには、このフィルターに合うすべての記録が入ります。まだ表示していないものも含みます。",
+  "An export has all that these filters find, also what is not shown yet, with the exact words where they are kept.": "書き出しには、このフィルターに合うすべての記録が入ります。まだ表示していないものと、保存している実際の内容も含みます。",
 } satisfies Record<MessageKey, string>

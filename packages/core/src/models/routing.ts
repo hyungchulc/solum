@@ -124,7 +124,7 @@ export async function runRouted(
   const ask = async (modelId: string, reason: string) => {
     const at = now();
     const started = performance.now();
-    const sent = new Map<string, string[] | undefined>();
+    const sent = new Map<string, string[] | undefined>(), unsent = new Set<string>();
     const send: Send = async (request, options = {}) => {
       const place = await placeOf(modelId);
       let entry = "";
@@ -133,7 +133,10 @@ export async function runRouted(
         const { system, prompt, web } = request;
         entry = log.begin({ usedFor, name: modelId, place, task, reason, parts: about, web, text: { system, prompt } });
         sent.set(entry, undefined);
-      } });
+      } }).catch((error: unknown) => {
+        if (error instanceof ModelError && error.unsent) unsent.add(entry);
+        throw error;
+      });
       sent.set(entry, answer.searched);
       return answer;
     };
@@ -142,7 +145,7 @@ export async function runRouted(
         at: at.toISOString(), model: modelId, task, reason, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, usageSource: "unknown",
         durationMs: Math.round(performance.now() - started), ...call,
       });
-      for (const [entry, searched] of sent) log.end(entry, call.status, { usageId, searched });
+      for (const [entry, searched] of sent) log.end(entry, unsent.has(entry) ? "unsent" : call.status, { usageId, searched });
     };
     const standing = canAsk(modelId) && !bare ? harness.compose(modelId, { task, onDevice }) : undefined;
     const rules = standing && { rules: standing.versions };

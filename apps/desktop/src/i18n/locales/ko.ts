@@ -1784,4 +1784,13 @@ export const ko = {
   "No forest takes chats that you mark.": "표시한 채팅을 받는 포레스트가 없습니다.",
   "What the tool {tool} should get has words that you have excluded, so it was not used.": "{tool} 도구에 보낼 내용에 제외한 단어가 있어서 사용하지 않았습니다.",
   "This has words that you have excluded, so no model got it.": "제외한 단어가 있어서 이 내용은 모델에 보내지 않았습니다.",
+  "Not sent": "보내지 않음",
+  "Meant for a model on this computer": "이 컴퓨터의 모델에 보내려던 것",
+  "Given to {name}, which sends it to its provider. Whether it got there is not known": "{name}에 전달했고, 여기서 제공업체로 보냅니다. 도착했는지는 알 수 없습니다",
+  "Meant for {name}. Whether it got there is not known": "{name}(으)로 보내려던 것입니다. 도착했는지는 알 수 없습니다",
+  "Nothing was sent, because {name} could not be started or reached": "아무것도 보내지 않았습니다. {name}을(를) 실행하거나 연결할 수 없었습니다",
+  "What would have been sent": "보내려던 내용",
+  "Exactly what was handed over": "실제로 전달한 내용",
+  "An export has all that these filters find, also what is not shown yet.": "내보내기에는 이 필터에 맞는 모든 기록이 들어갑니다. 아직 화면에 안 보이는 것도 포함됩니다.",
+  "An export has all that these filters find, also what is not shown yet, with the exact words where they are kept.": "내보내기에는 이 필터에 맞는 모든 기록이 들어갑니다. 아직 화면에 안 보이는 것과, 보관 중인 실제 내용도 포함됩니다.",
 } satisfies Record<MessageKey, string>

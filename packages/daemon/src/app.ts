@@ -13,7 +13,7 @@ import {
   ModelError, moveOldSettings, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
   summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
-  textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language,
+  textOf, updateSettings, UsageLog, validateSettingsPatch, VectorIndex, withText, type AnswerMessage, type AttachmentMeta, type ChatRequest, type EarlierMessage, type ExclusionRules, type Language, type SentFilter,
   type ExecutionGateRequest,
   type McpGrants, type MemorySystemKind, type ModelProviderInfo, type ProtectedActionType, type SettingsPatch, type SolumSettings, type SolumText,
   type UpdateRecordInput,
@@ -821,6 +821,10 @@ async function changeSettings({ ctx, body }: RouteCall) {
   return { settings };
 }
 
+const sentFilter = (query: Input): SentFilter => ({
+  usedFor: optEnum(query, "usedFor", SENT_USES), name: optString(query, "name"), left: optEnum(query, "left", ["true"]) && true, since: optDate(query, "since"), until: optDate(query, "until"),
+});
+
 async function restoreSettings({ ctx, body }: RouteCall) {
   ctx.forest.begin();
   const settings = resetSettings(ctx.db, optEnum(body, "section", SETTINGS_SECTIONS));
@@ -1390,10 +1394,8 @@ const ROUTES: Route[] = [
   route("POST", "/api/scheduler/:id/schedule", scheduleJob),
   route("POST", "/api/scheduler/:id/run", runJob),
   route("GET", "/api/usage", usage),
-  route("GET", "/api/sent", ({ ctx, query }) => new SentLog(ctx.db).list({
-    usedFor: optEnum(query, "usedFor", SENT_USES), name: optString(query, "name"), left: optEnum(query, "left", ["true"]) && true, since: optDate(query, "since"), until: optDate(query, "until"),
-  }, { before: query.before === undefined ? undefined : rowId(optString(query, "before"), "before"), limit: Math.min(optCount(query, "limit") || 50, 200) })),
-  route("GET", "/api/sent/export", ({ ctx, query }) => ({ content: new SentLog(ctx.db).export(optEnum(query, "format", ["json", "csv"]) ?? "json") })),
+  route("GET", "/api/sent", ({ ctx, query }) => new SentLog(ctx.db).list(sentFilter(query), { before: query.before === undefined ? undefined : rowId(optString(query, "before"), "before"), limit: Math.min(optCount(query, "limit") || 50, 200) })),
+  route("GET", "/api/sent/export", ({ ctx, query }) => ({ content: new SentLog(ctx.db).export(optEnum(query, "format", ["json", "csv"]) ?? "json", sentFilter(query)) })),
   route("GET", "/api/sent/:id/text", ({ ctx, params }) => ({ text: new SentLog(ctx.db).text(params[0]!) })),
   route("DELETE", "/api/sent", ({ ctx }) => ({ removed: new SentLog(ctx.db).clear() })),
   route("POST", "/api/notes/preview", ({ ctx, body }) => previewNotes(ctx, body)),

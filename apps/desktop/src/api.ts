@@ -135,6 +135,8 @@ export interface RecentMemory {
 /** What is imported, exactly as the preview was made for it. */
 export interface NotesToImport { workspace:string; source:ImportSource; options:ImportOptions }
 
+const sentQuery = ({left,...filter}:SentFilter,more:Record<string,string>|false) => new URLSearchParams({...filter,...(left&&{left:'true'}),...more})
+
 export const endpoint = 'http://127.0.0.1:47821'
 const base = '__TAURI_INTERNALS__' in window && location.port !== '1420' ? endpoint : ''
 
@@ -232,9 +234,9 @@ export const api = {
   notices: () => request<NoticeList>('notices'),
   seeNotices: (ids:string[]) => post<NoticeList>('notices/seen',{ids}),
   usage: (signal?: AbortSignal) => request<UsageReport>('usage', 'GET', undefined, signal),
-  sent: ({left,...filter}:SentFilter,before?:number) => request<{entries:SentEntry[];next?:number;names:string[]}>('sent?'+new URLSearchParams({...filter,...(left&&{left:'true'}),...(before!==undefined&&{before:String(before)})})),
+  sent: (filter:SentFilter,before?:number) => request<{entries:SentEntry[];next?:number;names:string[]}>('sent?'+sentQuery(filter,before!==undefined&&{before:String(before)})),
   sentText: (entry:string) => request<{text:Record<string,unknown>|null}>('sent/'+id(entry)+'/text'),
-  exportSent: (format:'json'|'csv') => request<{content:string}>('sent/export?format='+format),
+  exportSent: (format:'json'|'csv',filter:SentFilter) => request<{content:string}>('sent/export?'+sentQuery(filter,{format})),
   deleteSent: () => request<{removed:number}>('sent','DELETE'),
   signIn: (model: string) => request<SignInCheck>('models/'+id(model)+'/sign-in','GET',undefined,undefined,ASKED),
   checkMcp: (endpoint: string) => post<{check: McpServerCheck}>('agents/check', {endpoint}),

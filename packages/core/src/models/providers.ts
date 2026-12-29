@@ -26,6 +26,9 @@ export interface ModelAnswer {
 
 /** A model that could not answer. The message is written for the user. */
 export class ModelError extends Error {
+  /** It is certain that nobody got the request: the program never started, or nobody took the connection. */
+  unsent?: true;
+
   constructor(message: string, readonly kind: "failed" | "limit" | "timeout" | "stopped" = "failed") {
     super(message);
   }
@@ -203,7 +206,7 @@ async function runCli(id: string, provider: CliProvider, request: ModelRequest, 
       let stderr = "";
       child.stdout.setEncoding("utf8").on("data", (chunk: string) => { stdout += chunk; });
       child.stderr.setEncoding("utf8").on("data", (chunk: string) => { stderr = (stderr + chunk).slice(-2000); });
-      child.on("error", reject);
+      child.on("error", (error) => reject(child.pid === undefined ? Object.assign(error, { unsent: true }) : error));
       child.on("close", (code) => resolve({ code, stdout, stderr }));
       // A command that exits before reading its input closes the pipe. Its exit code says why.
       child.stdin.on("error", () => {});
@@ -254,6 +257,11 @@ async function runOllama(model: string, { system, prompt }: ModelRequest, signal
   };
 }
 
+/** Codes of a connection that nobody has taken, so nothing went over it. */
+const NO_CONNECTION = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "EHOSTDOWN", "ENETUNREACH", "UND_ERR_CONNECT_TIMEOUT"]);
+
+const wasUnsent = (error: unknown) => (error as { unsent?: true }).unsent === true || NO_CONNECTION.has((error as { cause?: { code?: string } }).cause?.code ?? "");
+
 export const cannotSearch = () => told(ModelError, "This model cannot search the web here. Choose Claude or Codex, or switch the search off.");
 
 const OLLAMA_PREFIX = "ollama/";
@@ -293,8 +301,9 @@ export async function askModel(
     if (error instanceof ModelError) {
       throw told(ModelError, "{name}: {reason}", { name, reason: reasonOf(error) }, LIMIT_REPORT.test(error.message) ? "limit" : "failed");
     }
-    if (!cli) throw told(ModelError, "Ollama is not running. Open it and try again.");
-    throw told(ModelError, "{name} could not start: {reason}", { name, reason: (error as Error).message });
+    const failure = cli ? told(ModelError, "{name} could not start: {reason}", { name, reason: (error as Error).message }) : told(ModelError, "Ollama is not running. Open it and try again.");
+    if (wasUnsent(error)) failure.unsent = true;
+    throw failure;
   }
 }
 

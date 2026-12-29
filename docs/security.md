@@ -67,6 +67,7 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 ## The list of what was sent
 
 - Every request to a model, and every call of a tool of an MCP server, gets an entry in One DB right before it goes out. When the entry cannot be written, nothing is sent. So one that Solum did not live to see answered is there too, as "running".
+- Only an answer shows that a request got there. After a failure or a stop, the list says that this is not known. When it is certain that nobody got it, because the program did not start or nobody took the connection, the entry stays as "Not sent".
 - An entry has the time, the purpose, the model or tool and why that model was asked, where it went, the kinds of content with counts and names (titles of pages and records, names of files, addresses of web pages), the size, the tokens, the words of web searches where the model reports them, and the versions of the rules.
 - The text itself is kept only while `privacy.keepSentText` is on, for the requests from then on. It is then a second copy, which stays when the original is deleted. Switching it off removes the texts, and changing `privacy.sentRetentionDays` (30, 0 for no limit) removes older entries at once. Backups keep what they had.
 - "Left this computer" is what Solum can know: Claude and Codex send to their providers, an Ollama model can be local, on another computer or on Ollama's servers, and a program on this computer that offers tools can send on what it gets. Solum does not see what such a program adds or does.

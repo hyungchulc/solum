@@ -169,6 +169,7 @@ it("shows the app what has left, keeps the words only on demand, and lets nobody
   const [last] = (await sent("?usedFor=tool")).entries, text = async () => (await call("GET", `/api/sent/${last!.id}/text`)).data.text;
   expect(await text()).toEqual({ input: { to: "Kim" } });
   expect((await call("GET", "/api/sent/export?format=csv")).data.content).toContain("Kim");
+  expect(JSON.parse((await call("GET", "/api/sent/export?format=json&usedFor=tool")).data.content)).toHaveLength(2);
   await call("PATCH", "/api/settings", { privacy: { keepSentText: false } });
   // Not when somebody looks next, but now.
   expect(ctx.db.sqlite.prepare("SELECT count(*) AS n FROM sent_requests WHERE text IS NOT NULL").get()).toEqual({ n: 0 });

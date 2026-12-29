@@ -1782,5 +1782,14 @@ export const en = {
   "No forest takes chats that you mark.": "No forest takes chats that you mark.",
   "What the tool {tool} should get has words that you have excluded, so it was not used.": "What the tool {tool} should get has words that you have excluded, so it was not used.",
   "This has words that you have excluded, so no model got it.": "This has words that you have excluded, so no model got it.",
+  "Not sent": "Not sent",
+  "Meant for a model on this computer": "Meant for a model on this computer",
+  "Given to {name}, which sends it to its provider. Whether it got there is not known": "Given to {name}, which sends it to its provider. Whether it got there is not known",
+  "Meant for {name}. Whether it got there is not known": "Meant for {name}. Whether it got there is not known",
+  "Nothing was sent, because {name} could not be started or reached": "Nothing was sent, because {name} could not be started or reached",
+  "What would have been sent": "What would have been sent",
+  "Exactly what was handed over": "Exactly what was handed over",
+  "An export has all that these filters find, also what is not shown yet.": "An export has all that these filters find, also what is not shown yet.",
+  "An export has all that these filters find, also what is not shown yet, with the exact words where they are kept.": "An export has all that these filters find, also what is not shown yet, with the exact words where they are kept.",
 } as const
 export type MessageKey = keyof typeof en
