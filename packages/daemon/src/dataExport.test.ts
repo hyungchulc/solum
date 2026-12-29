@@ -100,7 +100,7 @@ it("copies a folder behind a link only when it leads where the window has shown"
 it("has the pages of a plugin, by what the plugin says", async () => {
   const plugin = path.join(dir, "plugin");
   await cp(path.join(import.meta.dirname, "../../../examples/memory-plugin"), plugin, { recursive: true });
-  const { data: { kind } } = await call("POST", "memory/plugins", { dirPath: plugin });
+  const { data: { kind } } = await call("POST", "memory/plugins", { dirPath: plugin }, { "X-Solum-Request": "1" });
   await ctx.memoryHub.getAdapter(kind).importEntries([{ path: "02-ltm/tea.md", title: "Tea", layer: "ltm", content: "# Tea\n\nGreen", updatedAt: new Date().toISOString() }], "user");
   await start();
   const { result } = await ended(), id = kind.slice("custom:".length);

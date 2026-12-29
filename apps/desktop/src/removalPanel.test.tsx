@@ -111,6 +111,29 @@ it('names what is not sure whose, and keeps a name with a line break in one line
   expect(copied[0]).not.toMatch(/^5\. rm/m)
 })
 
+it('says that nobody can open an encrypted backup without its passphrase, in the list and in the plan', async () => {
+  const text = /Without that, nobody can open it, and Solum cannot either\./
+  const plan = async (encrypted?: number) => {
+    answers['GET removal'] = () => [200, list({ places: [workspace, place('backups', '/disk', { items: [{ path: '/disk/solum-backup-20300101-000000', folder: true }], ...(encrypted && { encrypted }) })] })]
+    show()
+    await press('Look for everything')
+    const said = screen.queryByText(/^Encrypted ones among them/)?.textContent
+    // Also when the backups stay: then they are what the user counts on.
+    fireEvent.click(screen.getAllByRole('checkbox')[0]!)
+    await press('Show the plan')
+    const steps = [...screen.getByRole('region', { name: 'Prepare to remove Solum' }).querySelector('ol')!.children].map(item => item.textContent!)
+    cleanup()
+    return { said, steps }
+  }
+  const locked = await plan(2)
+  expect(locked.said).toMatch(/^Encrypted ones among them: 2\. Each opens only with the passphrase that was set when it was made\./)
+  expect(locked.said).toMatch(text)
+  expect(locked.steps[1]).toMatch(text)
+  const plain = await plan()
+  expect(plain.said).toBeUndefined()
+  expect(plain.steps.filter(step => text.test(step))).toEqual([])
+})
+
 it('shows no plan when something has changed, and starts a new list with no choice', async () => {
   show()
   await press('Look for everything')

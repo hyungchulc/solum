@@ -41,6 +41,8 @@ export interface Place {
   unsure?: string[];
   /** Backups of other workspaces, or that cannot be read, in the same folder. They stay. */
   others?: number;
+  /** Of the backups of this workspace, how many open only with their passphrase. Nobody can recover that. */
+  encrypted?: number;
   /** Of a keychain, how many passwords this workspace has saved there. */
   count?: number;
   /** `path` is a link to here. */
@@ -78,7 +80,9 @@ const PARTS: [PartKind, RegExp][] = [
 ];
 /** What Finder and Explorer leave in a folder that was opened. */
 const OF_THE_SYSTEM = /^(?:\.DS_Store|desktop\.ini|Thumbs\.db)$/i;
-const TEMPORARY = /^solum-(?:model|memory-check|retrieval-eval)-[A-Za-z0-9]{6}$/;
+const TEMPORARY = /^solum-(?:model|memory-check|retrieval-eval|answer-adapter)-[A-Za-z0-9]{6}$/;
+/** Of the runner of answer adapters: each has a copy of the program, and the user may give a folder for the results any name. That one never has such a copy. */
+const ADAPTER_COPY = /^solum-answer-adapter-/;
 const UNFINISHED_BACKUP = /^\.solum-(?:backup|export)-\d{8}-\d{6}(?:-\d{1,3})?-[0-9a-f]{8}\.partial$/;
 /** A copy of the database that was to become a backup. */
 const DATABASE_COPY = /^\.backup-copy-.+$/;
@@ -114,6 +118,17 @@ async function workspaceIn(path: string): Promise<string | undefined> {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Whether a program for this user alone has made this folder, as Solum makes them. On a computer with several accounts, all can have the
+ * same place for these, and a folder of the user's can have such a name.
+ */
+async function isLeftOver(path: string): Promise<boolean> {
+  const info = await infoOf(path), mine = process.getuid?.();
+  if (!info?.isDirectory() || (mine !== undefined && (info.uid !== mine || (info.mode & 0o777) !== 0o700))) return false;
+  // The runner is not for Windows, where nothing here tells whose it is.
+  return !ADAPTER_COPY.test(basename(path)) || (mine !== undefined && (await infoOf(join(path, "adapter")))?.isFile() === true);
 }
 
 /** Whose a backup is that was cut off. Other computers can write into the same folder, and only what is in it can tell. */
@@ -173,7 +188,9 @@ async function backupPlaces(db: OneDb, yours: Yours, id: string | undefined): Pr
   if (!folder) return [];
   const all = await listBackups(db, folder).catch(() => undefined);
   if (!all) return [place("backups", folder, "solum", { there: false })];
-  const mine = all.filter((item) => !("problem" in item) && id !== undefined && item.workspaceId === id).map(({ name }) => name), left = { mine: [] as string[], other: [] as string[], unsure: [] as string[] };
+  // An encrypted one says outside, in its manifest, which workspace it is from.
+  const own = all.flatMap((item) => (!("problem" in item) && id !== undefined && item.workspaceId === id ? [item] : [])), mine = own.map(({ name }) => name), encrypted = own.filter((item) => item.encrypted).length;
+  const left = { mine: [] as string[], other: [] as string[], unsure: [] as string[] };
   for (const name of (await namesIn(folder)).filter((name) => UNFINISHED_BACKUP.test(name)).sort()) {
     // An export has nothing that says whose it is.
     left[(await infoOf(join(folder, name)))?.isDirectory() && name.startsWith(".solum-backup-") ? await whose(join(folder, name), id) : "unsure"].push(name);
@@ -186,7 +203,7 @@ async function backupPlaces(db: OneDb, yours: Yours, id: string | undefined): Pr
     });
   };
   return [
-    ...(all.length ? [await one("backups", mine, all.length - mine.length)] : []),
+    ...(all.length ? [{ ...await one("backups", mine, all.length - mine.length), ...(encrypted && { encrypted }) }] : []),
     ...(left.mine.length + left.other.length + left.unsure.length ? [await one("unfinished_backups", left.mine, left.other.length, left.unsure)] : []),
   ];
 }
@@ -218,10 +235,8 @@ export async function findPlaces(db: OneDb, computer = thisComputer()): Promise<
   places.push(...await backupPlaces(db, yours, id));
   for (const path of appFolders(computer)) await one("app_data", path);
   for (const name of await namesIn(computer.temporary)) {
-    const path = join(computer.temporary, name), info = TEMPORARY.test(name) ? await infoOf(path) : undefined;
-    // On a computer with several accounts, all can have the same folder for these.
-    // Only for its owner is how Solum makes them, and not how a folder of the user's with such a name would be.
-    if (info?.isDirectory() && (process.getuid === undefined || (info.uid === process.getuid() && (info.mode & 0o777) === 0o700))) await one("temporary", path);
+    const path = join(computer.temporary, name);
+    if (TEMPORARY.test(name) && await isLeftOver(path)) await one("temporary", path);
   }
   for (const [name, dir] of connected) {
     places.push(place("memory", dir, "yours", { name, there: await infoOf(dir) !== undefined, bytes: await sizeThere(dir) }));
@@ -231,7 +246,7 @@ export async function findPlaces(db: OneDb, computer = thisComputer()): Promise<
   if (forest) places.push(place("forest_agent", forest.dir, "yours", { name: forest.name, there: await infoOf(forest.dir) !== undefined }));
   for (const [path, count] of keychains) places.push(place("keychain", path, "yours", { count, there: await infoOf(path) !== undefined }));
   if (computer.program) places.push(place("program", computer.program, "yours"));
-  const what = places.map(({ id, items, stays, unsure, others, there, count }) => [id, items, stays, unsure, others, there, count]);
+  const what = places.map(({ id, items, stays, unsure, others, there, count, encrypted }) => [id, items, stays, unsure, others, there, count, encrypted]);
   return { places, digest: createHash("sha256").update(JSON.stringify(what)).digest("hex"), platform: computer.platform };
 }
 

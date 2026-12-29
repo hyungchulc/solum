@@ -60,12 +60,13 @@ All of the database is read at one moment, while Solum goes on working. When som
 What is not in it:
 
 - Passwords, tokens and keys of messengers and tool servers. Of a tool server there is the name, the start of its address or its program, and its tools, but not the rest of the address or command, because those can hold a key. What you wrote yourself is not searched for secrets.
+- How new backups are encrypted, and the locked key for it. Each encrypted backup has its own.
 - Memory folders elsewhere, unless you tick them. They are named. One that you ticked and that is not there, is empty or cannot be read is named as not copied. Hidden files and links in a memory are left out and named.
 - Files that are missing, cannot be read or are only partly there. They are named, in the app too.
 - What a link in the workspace leads to, also when a whole folder such as `memory-forest` or `uploads` is one. When a connected folder has a link in its path, the app shows first where it leads, and only that place is copied. A workspace inside of a connected folder is left out, because it has passwords.
 - Backups, workspaces from before a restore, and what Solum makes again by itself, such as the search index.
-- A table or column of the database that this version does not know, such as after a newer one was used. It is named.
+- A table, column or setting of the database that this version does not know, such as after a newer one was used. It is named.
 
-Which table and column goes out is decided one by one in `packages/core/src/transfer/exportTables.ts`. A test fails when there is a new one that nobody has decided about.
+Which table, column and setting goes out is decided one by one in `packages/core/src/transfer/exportTables.ts`. A test fails when there is a new one that nobody has decided about.
 
 An export cannot be restored. To move a workspace or to go back, use a [backup](backups.md).

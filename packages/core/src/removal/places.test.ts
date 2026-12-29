@@ -2,8 +2,9 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createBackup } from "../backup/backup.js";
+import { encryptBackups, stopEncryptingBackups } from "../backup/encryption.js";
 import { OneDb } from "../db/oneDb.js";
 import { updateSettings } from "../settings/settings.js";
 import { APP_NAMES, appFolders, findPlaces, planRemoval, trashCommand, type Computer, type PlaceKind } from "./places.js";
@@ -99,6 +100,69 @@ describe("the places of Solum", () => {
     db.sqlite.prepare("VACUUM INTO ?").run((put(join(folder, ".solum-backup-20300101-000000-0a1b2c3d.partial/x")), join(folder, ".solum-backup-20300101-000000-0a1b2c3d.partial/solum.db")));
     expect(await of("backups")).toMatchObject([{ path: folder, items: [{ path: join(folder, name) }], others: 2, there: true }]);
     expect((await of("unfinished_backups"))[0]!.items).toEqual([{ path: join(folder, ".solum-backup-20300101-000000-0a1b2c3d.partial"), folder: true }]);
+  });
+
+  // A passphrase takes about a second, as in encryption.test.ts, and more when the computer is busy.
+  it("have encrypted backups by the workspace that their outer manifest names, and count them", async () => {
+    const folder = join(base, "backups"), other = new OneDb({ workspaceDir: join(base, "other") });
+    updateSettings(db, { advanced: { backupDir: folder } });
+    const plain = await createBackup(db, folder, { now: new Date(2030, 0, 1) });
+    expect((await of("backups"))[0]).not.toHaveProperty("encrypted");
+    const seen = await encryptBackups(db, "correct horse battery staple", null);
+    // Even with the same key, which takes no second passphrase here.
+    other.setSetting("backup.encryption", db.getSetting("backup.encryption"));
+    const locked = await createBackup(db, folder, { now: new Date(2031, 0, 1) }), theirs = await createBackup(other, folder, { now: new Date(2032, 0, 1) });
+    other.close();
+    // It still is what it was when new ones are not encrypted any more.
+    stopEncryptingBackups(db, seen);
+    const part = (n: number, from: string, names: string[]) => { const name = `.solum-backup-20300101-00000${n}-0a1b2c3d.partial`; for (const file of names) { put(join(folder, name, file)); writeFileSync(join(folder, name, file), readFileSync(join(folder, from, file))); } return name; };
+    const mine = part(0, locked.name, ["key.age", "files/1.age", "manifest.json"]);
+    part(1, theirs.name, ["key.age", "files/1.age", "manifest.json"]);
+    // Cut off before its manifest, nothing outside says whose it is.
+    const nobodys = [part(2, locked.name, ["files/1.age"]), part(3, locked.name, ["key.age", "contents.age"])];
+    expect(await of("backups")).toMatchObject([{ items: [{ path: join(folder, locked.name) }, { path: join(folder, plain.name) }], others: 1, encrypted: 1 }]);
+    expect(await of("unfinished_backups")).toMatchObject([{ items: [{ path: join(folder, mine) }], others: 1, unsure: nobodys }]);
+  }, 30_000);
+
+  it("have the plain copy of the database that an encrypted backup needs, as long as it is there", async () => {
+    updateSettings(db, { appearance: { theme: "dark" } });
+    await createBackup(db, join(base, "backups"));
+    db.sqlite.prepare("VACUUM INTO ?").run(join(workspace, ".backup-copy-mine.db"));
+    const [place] = await of("workspace");
+    expect(place!.parts!.find(({ kind }) => kind === "database")!.names).toContain(".backup-copy-mine.db");
+    expect([place!.unsure, place!.items]).toEqual([undefined, [{ path: workspace, folder: true }]]);
+  });
+
+  it("have a private copy of an answer adapter that was left, and never the results in a folder that the user chose", async () => {
+    const tmp = join(base, "tmp"), made = (name: string, files: string[], mode = 0o700) => { mkdirSync(join(tmp, name)); for (const file of files) put(join(tmp, name, file)); chmodSync(join(tmp, name), mode); return join(tmp, name); };
+    const left = made("solum-answer-adapter-aB3xYz", ["adapter", "cache/x"]);
+    made("solum-answer-adapter-abcdef", ["adapter"], 0o755); made("solum-answer-adapter-latest-1", ["adapter"]); made("solum-answer-adapter-a", ["adapter"]);
+    // Cut off before the copy was in it, there is no proof.
+    made("solum-answer-adapter-empty1", []); made("solum-answer-adapter-folder", ["adapter/x"]);
+    // The user can give the folder for the results any name, and it is for its owner only too.
+    const results = ["manifest.json", "run.lock", "a.pending", "a.answer.json"];
+    made("solum-answer-adapter-result", results); made("my-results", results); put(join(workspace, "results/manifest.json"));
+    const backups = join(base, "backups"), locked = join(backups, "solum-backup-20300101-000000");
+    updateSettings(db, { advanced: { backupDir: backups } });
+    for (const file of results) put(join(locked, file), "{}");
+    const list = await look(), can = list.places.flatMap(({ items }) => items.map(({ path }) => path));
+    expect(list.places.filter(({ kind }) => kind === "temporary").map(({ items }) => items)).toEqual([[{ path: left, folder: true }]]);
+    expect(list.places.find(({ kind }) => kind === "backups")).toMatchObject({ items: [], others: 1 });
+    expect(list.places[0]!.stays).toEqual(["results"]);
+    expect(can.filter((path) => /result|backup-/.test(path)).concat(can.filter((path) => path === workspace))).toEqual([]);
+    // Of another account, or where the system does not say whose it is.
+    const uid = process.getuid;
+    if (!uid) return;
+    try {
+      vi.spyOn(process as { getuid(): number }, "getuid").mockReturnValue(uid.call(process) + 1);
+      expect(await of("temporary")).toEqual([]);
+      vi.restoreAllMocks();
+      Object.defineProperty(process, "getuid", { value: undefined, configurable: true, writable: true });
+      expect(await of("temporary")).toEqual([]);
+    } finally {
+      vi.restoreAllMocks();
+      Object.defineProperty(process, "getuid", { value: uid, configurable: true, writable: true });
+    }
   });
 
   it("have what the system keeps for the app, and temporary folders that were left, but none of others", async () => {
@@ -303,17 +367,19 @@ describe("what this list goes by", () => {
     const writes = /import \{[^}]*\b(?:writeFile|writeFileSync|appendFile|appendFileSync|copyFile|copyFileSync|cp|cpSync|createWriteStream|rename|renameSync|mkdir|mkdirSync|mkdtemp|mkdtempSync|symlink|symlinkSync|link|open|openSync)\b[^}]*\} from "node:fs(?:\/promises)?"/;
     expect(sources.filter((path) => writes.test(read(path)))).toEqual([
       // In the workspace, in folders that the user names, in connected memories, or in a temporary folder with a name of Solum.
-      "packages/core/src/backup/backup.ts", "packages/core/src/backup/restore.ts", "packages/core/src/benchmarks/retrievalBenchmark.ts", "packages/core/src/db/oneDb.ts", "packages/core/src/meetings/recordings.ts",
+      "packages/core/src/backup/backup.ts", "packages/core/src/backup/restore.ts", "packages/core/src/benchmarks/answerAdapter.ts", "packages/core/src/benchmarks/retrievalBenchmark.ts", "packages/core/src/db/oneDb.ts", "packages/core/src/meetings/recordings.ts",
       "packages/core/src/memory/checkPlugin.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/memory/memoryForest.ts", "packages/core/src/memory/memoryHub.ts", "packages/core/src/models/providers.ts",
       "packages/core/src/reprise/repriseFiles.ts", "packages/core/src/reprise/repriseMigration.ts", "packages/core/src/reprise/repriseVault.ts", "packages/core/src/reprise/staging.ts", "packages/core/src/scheduler/jobLock.ts",
       "packages/core/src/scheduler/scheduler.ts", "packages/core/src/security/credentials.ts", "packages/core/src/security/keychain.ts", "packages/core/src/transfer/exportAll.ts", "packages/core/src/transfer/exportNotes.ts", "packages/core/src/transfer/exportOutput.ts",
       "packages/daemon/src/app.ts", "packages/daemon/src/daemonOwnership.ts",
     ]);
+    // Every temporary folder has a name that `findPlaces` looks for.
+    expect(sources.flatMap((path) => [...read(path).matchAll(/\bmkdtemp(?:Sync)?\((.*)\);/g)].map((found) => found[1]))).toEqual(["answer-adapter", "retrieval-eval", "memory-check", "model"].map((name) => `join(tmpdir(), "solum-${name}-")`));
     // Nor in a way that the line above does not see.
     expect(sources.filter((path) => /import (?:\* as )?\w+ from "(?:node:)?fs|import\("(?:node:)?fs/.test(read(path)))).toEqual([]);
     expect(sources.filter((path) => /homedir\b/.test(read(path)))).toEqual(["packages/core/src/adapters/mcpSession.ts", "packages/core/src/removal/places.ts", "packages/daemon/src/app.ts", "packages/daemon/src/doctor.ts", "packages/daemon/src/server.ts"]);
     expect(sources.filter((path) => /\bspawn\w*\(|\bexec(?:File)?(?:Sync)?\(["'`a-z]/.test(read(path)) && /node:child_process/.test(read(path)))).toEqual([
-      "packages/core/src/adapters/mcpSession.ts", "packages/core/src/memory/agentForest.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/models/providers.ts", "packages/core/src/security/keychain.ts",
+      "packages/core/src/adapters/mcpSession.ts", "packages/core/src/benchmarks/answerAdapter.ts", "packages/core/src/memory/agentForest.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/models/providers.ts", "packages/core/src/security/keychain.ts",
     ]);
     // The keychain has its own line in the list.
     expect(sources.filter((path) => /\.claude\.json|claude_desktop_config|\.codex\b|\.mcp\.json|\bmcp add\b|LaunchAgents|crontab|keytar|add-generic-password/.test(read(path)))).toEqual(["packages/core/src/security/keychain.ts"]);

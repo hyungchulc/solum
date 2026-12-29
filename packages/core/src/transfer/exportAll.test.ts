@@ -20,9 +20,12 @@ import { UsageLog } from "../models/usage.js";
 import { Notices } from "../notices.js";
 import { NativeCaptureWriter } from "../reprise/nativeCaptureWriter.js";
 import { SchedulerEngine } from "../scheduler/scheduler.js";
+import { createBackup } from "../backup/backup.js";
+import { encryptBackups } from "../backup/encryption.js";
+import { workspaceKey } from "../db/workspaceKey.js";
 import { updateSettings } from "../settings/settings.js";
 import { exportAll, planExport, type ExportOptions, type ExportSummary } from "./exportAll.js";
-import { decided, EXPORTED, isInternal, LEFT_TABLES, SETTINGS_TABLE } from "./exportTables.js";
+import { decided, EXPORTED, isInternal, LEFT_SETTINGS, LEFT_TABLES, OTHER_SETTINGS, SETTINGS_TABLE } from "./exportTables.js";
 import { previewImport } from "./importNotes.js";
 
 let base: string, workspace: string, folder: string, db: OneDb, hub: MemoryHub;
@@ -77,12 +80,39 @@ describe("what somebody has decided about", () => {
     expect([...new Set(made)].sort()).toEqual(known.sort());
   });
 
+  // A passphrase takes about a second, as in encryption.test.ts, and more when the computer is busy.
+  it("is every row of the settings that is no setting", async () => {
+    await everything();
+    await createBackup(db, join(folder, "backups"));
+    await encryptBackups(db, "correct horse battery staple", null);
+    workspaceKey(db);
+    db.setSetting("memory.connectedDirs", {}); db.setSetting("memory.plugins", {}); db.setSetting("memory.forestAgent", null);
+    updateSettings(db, { appearance: { theme: "dark" } });
+    const rows = db.sqlite.prepare("SELECT key FROM settings").all().map(({ key }) => key as string).filter((key) => key !== "appearance.theme");
+    expect(rows.sort()).toEqual([...OTHER_SETTINGS, ...LEFT_SETTINGS].sort());
+    // Whoever adds another one, in any file, comes by here and decides about it in transfer/exportTables.ts.
+    const src = join(import.meta.dirname, "../.."), roots = [join(src, "src"), join(src, "../daemon/src")];
+    const stored = roots.flatMap((root) => files(root).filter((path) => path.endsWith(".ts") && !path.endsWith(".test.ts")).flatMap((path) => [...readFileSync(join(root, path), "utf8").matchAll(/\.setSetting\(([^,]+),/g)].map(([, key]) => key!)));
+    expect([...new Set(stored)].sort()).toEqual(['"workspace.id"', "ENCRYPTION_KEY", "FOREST_AGENT_KEY", "MEMORY_DIRS_KEY", "MEMORY_PLUGINS_KEY", "VERSION_KEY", "path"]);
+  }, 30_000);
+
+  // A passphrase takes about a second, as in encryption.test.ts, and more when the computer is busy.
+  it("does not have the locked key of backups, and says so", async () => {
+    await encryptBackups(db, "correct horse battery staple", null);
+    const { locked, recipient, sum } = db.getSetting<{ locked: string; recipient: string; sum: string }>("backup.encryption")!, out = await run();
+    for (const path of files(out.folder)) for (const secret of [locked, recipient, sum, "correct horse"]) expect(text(out, path).includes(secret), path).toBe(false);
+    expect(out.unknown).toEqual([]);
+    expect(json(out, "manifest.json").notIncluded).toContain("How new backups are encrypted, and the locked key for it. Each encrypted backup has its own.");
+    expect(text(out, "README.md")).toContain("Nor is the locked key of encrypted backups");
+  }, 30_000);
+
   it("leaves behind and names what it does not know", async () => {
+    db.setSetting("later.thing", "KEY-IN-NEW-SETTING"); db.setSetting("privacy.laterField", "KEY-IN-NEW-FIELD");
     db.sqlite.exec("CREATE TABLE new_thing (x TEXT); INSERT INTO new_thing VALUES ('KEY-IN-NEW-TABLE'); ALTER TABLE records ADD COLUMN new_column TEXT");
     note("a");
     db.sqlite.exec("UPDATE records SET new_column = 'KEY-IN-NEW-COLUMN'");
     const out = await run();
-    expect([out.unknown, json(out, "manifest.json").unknown]).toEqual([["new_thing", "records.new_column"], ["new_thing", "records.new_column"]]);
+    expect([out.unknown, json(out, "manifest.json").unknown]).toEqual([["new_thing", "settings.later.thing", "settings.privacy.laterField", "records.new_column"], ["new_thing", "settings.later.thing", "settings.privacy.laterField", "records.new_column"]]);
     for (const path of files(out.folder)) expect(text(out, path)).not.toContain("KEY-IN-NEW");
   });
 });

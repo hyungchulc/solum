@@ -20,7 +20,7 @@ import { told, type SolumText } from "../texts.js";
 import type { MemoryExportEntry, OneDbRecord } from "../types.js";
 import { noteNames, noteText } from "./exportNotes.js";
 import { Output, type WrittenFile } from "./exportOutput.js";
-import { decided, EXPORTED, exported, isInternal, LEFT_TABLES, SETTINGS_TABLE, wanted, type Row } from "./exportTables.js";
+import { decided, EXPORTED, exported, isInternal, LEFT_SETTINGS, LEFT_TABLES, OTHER_SETTINGS, SETTINGS_TABLE, wanted, type Row } from "./exportTables.js";
 import { EXPORT_WORDS, type ExportWords } from "./exportTexts.js";
 import { freeFile, freeName, linkTarget, safeName } from "./names.js";
 import { EXPORT_MARK } from "./notes.js";
@@ -68,7 +68,7 @@ export interface ExportSummary {
   counts: ExportCounts;
   leftOut: LeftOut[];
   elsewhere: (ElsewhereMemory & { copied: boolean })[];
-  /** Tables and columns that this version does not know. */
+  /** Tables, columns and settings that this version does not know. */
   unknown: string[];
   /** What earlier exports have left in the same folder when they were cut off. */
   unfinished: string[];
@@ -342,7 +342,7 @@ class Export {
     const head = JSON.stringify({
       format: FORMAT, app: "Solum", createdAt: this.options.now.toISOString(), encrypted: false, ...facts, leftOut: this.leftOut,
       notIncluded: [
-        "Passwords, tokens and keys of messengers and tool servers.", "The path of the address of a tool server, and what follows the name of its program, because they can hold a key.",
+        "Passwords, tokens and keys of messengers and tool servers.", "How new backups are encrypted, and the locked key for it. Each encrypted backup has its own.", "The path of the address of a tool server, and what follows the name of its program, because they can hold a key.",
         "Files in the workspace that no record, chat or item in the trash has.", "Workspaces from before a restore, and backups.",
         "What Solum makes again by itself, such as the search index.", "What the tools of models keep, such as Claude, Codex and Ollama. Solum never reads it.",
       ],
@@ -484,6 +484,11 @@ class Export {
     const unknown: string[] = [], file = (path: string) => this.places.get(path);
     const tables = this.sqlite.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name").all().map(({ name }) => name as string);
     unknown.push(...tables.filter((name) => !EXPORTED[name] && name !== SETTINGS_TABLE && !LEFT_TABLES.has(name) && !isInternal(name)));
+    const settings = getSettings({ sqlite: this.sqlite }) as unknown as Record<string, object>;
+    unknown.push(...this.sqlite.prepare("SELECT key FROM settings ORDER BY key").all().map(({ key }) => key as string).filter((key) => {
+      const [section, field] = key.split(".") as [string, string];
+      return !LEFT_SETTINGS.has(key) && !OTHER_SETTINGS.has(key) && !(Object.hasOwn(settings, section) && Object.hasOwn(settings[section]!, field));
+    }).map((key) => `${SETTINGS_TABLE}.${key}`));
     for (const [table, kept] of Object.entries(EXPORTED)) {
       const columns = this.sqlite.prepare("SELECT name FROM pragma_table_info(?)").all(table).map(({ name }) => name as string), known = decided(kept);
       unknown.push(...columns.filter((name) => !known.has(name)).map((name) => `${table}.${name}`));

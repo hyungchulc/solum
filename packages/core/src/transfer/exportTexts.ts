@@ -29,7 +29,7 @@ In \`data\` there are, among others: \`records\` (also captures), \`record-links
 
 To bring your notes back into Solum, import the folder \`notes\` in One DB. For all of a workspace, use a backup.
 
-Not here: passwords, tokens and keys of messengers and tool servers, and those addresses and commands of tool servers that can hold one. Connect them again.${elsewhere.length ? `
+Not here: passwords, tokens and keys of messengers and tool servers, and those addresses and commands of tool servers that can hold one. Connect them again. Nor is the locked key of encrypted backups: each of them has its own.${elsewhere.length ? `
 
 These memory folders are elsewhere and were not copied:
 
@@ -55,7 +55,7 @@ Solum 없이도 읽을 수 있습니다. 글은 Markdown, 나머지는 JSON이�
 
 노트를 Solum으로 다시 가져오려면 One DB에서 \`notes\` 폴더를 가져오십시오. 작업 공간 전체를 옮기려면 백업을 사용하십시오.
 
-여기에 없는 것: 메신저와 도구 서버의 비밀번호, 토큰, 키, 그리고 그런 값이 들어 있을 수 있는 도구 서버의 주소와 명령입니다. 다시 연결하십시오.${elsewhere.length ? `
+여기에 없는 것: 메신저와 도구 서버의 비밀번호, 토큰, 키, 그리고 그런 값이 들어 있을 수 있는 도구 서버의 주소와 명령입니다. 다시 연결하십시오. 암호화된 백업의 잠긴 키도 여기에 없습니다. 백업마다 자체 키가 들어 있습니다.${elsewhere.length ? `
 
 다음 메모리 폴더는 다른 곳에 있어서 복사하지 않았습니다.
 
@@ -81,7 +81,7 @@ Solum がなくても読めます。文章は Markdown、それ以外は JSON �
 
 ノートを Solum に戻すには、One DB で \`notes\` フォルダを読み込んでください。ワークスペース全体を移すにはバックアップを使ってください。
 
-ここにないもの: メッセンジャーとツールサーバーのパスワード、トークン、キー、およびそれらを含む可能性のあるツールサーバーのアドレスとコマンドです。もう一度接続してください。${elsewhere.length ? `
+ここにないもの: メッセンジャーとツールサーバーのパスワード、トークン、キー、およびそれらを含む可能性のあるツールサーバーのアドレスとコマンドです。もう一度接続してください。暗号化されたバックアップのロックされた鍵もここにはありません。鍵はそれぞれのバックアップに入っています。${elsewhere.length ? `
 
 次のメモリフォルダは別の場所にあるため、コピーしていません。
 

@@ -69,6 +69,7 @@ export function RemovalPanel({workspace}:{workspace:string}) {
     {!place.there && <p className="muted">{t('It is not there now, such as on a disk that is not connected.')}</p>}
     {place.parts && <ul className="muted">{place.parts.map(part=><li key={part.kind}>{t(parts[part.kind])}: {size(part.bytes)}</li>)}</ul>}
     {place.kind==='backups' && place.items.length>0 && <p className="muted break-all">{names(place.items.map(({path})=>path.split(/[\\/]/).pop()!))}</p>}
+    {!!place.encrypted && <p>{t('Encrypted ones among them: {count}. Each opens only with the passphrase that was set when it was made. Without that, nobody can open it, and Solum cannot either.',{count:count(place.encrypted)})}</p>}
     {place.stays && <p className="break-all">{t("Not Solum's, or connected by you, so it stays: {names}",{names:names(place.stays)})}</p>}
     {place.unsure && <p className="break-all">{t('Not sure whose, so it stays: {names}',{names:names(place.unsure)})}</p>}
     {!!place.others && <p className="muted">{t('Backups of other workspaces or that cannot be read, which stay: {count}',{count:count(place.others)})}</p>}
@@ -77,6 +78,8 @@ export function RemovalPanel({workspace}:{workspace:string}) {
   /** In the order in which they have to happen. */
   const said = steps && list ? [
     {text:t('Make sure that you have an export or a backup of what you want to keep, outside of these folders, and that you can open it.')},
+    // Also when they stay: the plan can take everything else, and then they are all that is left.
+    ...(list.places.some(({encrypted})=>encrypted) ? [{text:t('If you count on an encrypted backup, make sure that you have the passphrase that was set when it was made. Without that, nobody can open it, and Solum cannot either.')}] : []),
     ...(steps.some(({kind})=>kind==='workspace')&&list.places[0]?.parts?.some(({kind})=>kind==='passwords')
       ? [{text:t('Disconnect messengers and remove tool servers in Connections. That deletes their saved passwords. At the service itself, a password or token still works until you change it there.')}] : []),
     {text:t('Quit Solum, solumd, and the agents that use solum-mcp.')},
