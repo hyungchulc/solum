@@ -137,9 +137,16 @@ const UPLOADS_DIR = "uploads";
 export type DatabaseRights = "private" | "shared" | "unknown";
 
 /** Notes and screen text are in the database. SQLite gives new side files the same mode. */
-function restrict(dbPath: string): DatabaseRights {
-  closeSync(openSync(dbPath, "a", 0o600));
-  if (process.platform === "win32") return "unknown";
+function restrict(dbPath: string): { rights:DatabaseRights; created:boolean } {
+  // Exclusive creation is a reliable, process-local first-open receipt. An
+  // empty but existing database is never mistaken for a new workspace.
+  let created=false;
+  try { closeSync(openSync(dbPath,"wx",0o600)); created=true; }
+  catch(error) {
+    if((error as NodeJS.ErrnoException).code!=="EEXIST")throw error;
+    closeSync(openSync(dbPath,"a",0o600));
+  }
+  if (process.platform === "win32") return {rights:"unknown",created};
   const modes = [dbPath, dbPath + "-wal", dbPath + "-shm"].filter((path) => existsSync(path)).map((path) => {
     try {
       chmodSync(path, 0o600);
@@ -148,7 +155,7 @@ function restrict(dbPath: string): DatabaseRights {
     }
     return statSync(path, { throwIfNoEntry: false })?.mode ?? 0;
   });
-  return modes.some((mode) => mode & 0o077) ? "shared" : "private";
+  return {rights:modes.some((mode) => mode & 0o077) ? "shared" : "private",created};
 }
 
 const SCHEMA = `
@@ -640,6 +647,8 @@ export class OneDb {
   /** Raw handle for modules that own their tables, such as the scheduler. */
   readonly sqlite: DatabaseSync;
   readonly rights: DatabaseRights = "private";
+  /** True only for the opener that exclusively created this database. */
+  readonly createdDatabase:boolean;
   private readonly persistent: boolean;
   private transactionDepth = 0;
 
@@ -650,8 +659,9 @@ export class OneDb {
     mkdirSync(this.workspaceDir, { recursive: true, mode: 0o700 });
     if (this.persistent) {
       mkdirSync(dirname(this.dbPath), { recursive: true, mode: 0o700 });
-      this.rights = restrict(this.dbPath);
-    }
+      const file=restrict(this.dbPath);
+      this.rights=file.rights;this.createdDatabase=file.created;
+    }else this.createdDatabase=true;
     this.sqlite = new DatabaseSync(this.dbPath);
     this.sqlite.exec(
       // The timeout comes first: switching to WAL needs a lock that another starting process may hold.
@@ -1083,8 +1093,6 @@ export class OneDb {
 
   /** Returns true when sample data was inserted. */
   seedDemoDataIfEmpty(now: Date = new Date()): boolean {
-    if (this.sqlite.prepare("SELECT 1 FROM records LIMIT 1").get()) return false;
-
     const at = (dayOffset: number, hour: number, minute = 0) =>
       new Date(now.getFullYear(), now.getMonth(), now.getDate() + dayOffset, hour, minute).toISOString();
     const monday = -((now.getDay() + 6) % 7);
@@ -1196,7 +1204,10 @@ export class OneDb {
       },
     ];
 
-    this.transaction(() => {
+    return this.transaction(() => {
+      // Another process could create a record between first open and seeding.
+      // Check under the same write lock that inserts the samples.
+      if (this.sqlite.prepare("SELECT 1 FROM records LIMIT 1").get()) return false;
       for (const sample of samples) {
         // Sample text was not written by the user, so it is not tagged as trusted.
         this.createRecord({ ...sample, provenance: "tool_output", properties: { demo: true } });
@@ -1221,8 +1232,8 @@ export class OneDb {
           ],
         });
       }
+      return true;
     });
-    return true;
   }
 
   // Internals

@@ -141,6 +141,23 @@ const endpointUrl = (port: number) => `http://127.0.0.1:${port}/mcp`;
 /** What the server answers for anything but status, backups and recovery while the owner has not chosen. */
 const RECOVERY_ONLY_MESSAGE = "Solum found a damaged database and is waiting for your recovery choice. Nothing can be changed until a backup is restored or you choose to continue with an empty workspace.";
 
+/** Never turn an older empty/missing database into a fictional workspace.
+ * Only known startup scaffolding is allowed; a restore journal, previous
+ * identity, memory folder, WAL/SHM or unknown entry makes it non-fresh. */
+async function freshDemoDirectory(workspaceDir:string):Promise<boolean>{
+  try{
+    for(const item of await readdir(workspaceDir,{withFileTypes:true})){
+      if(item.isFile()&&["daemon-ownership.sqlite","daemon-ownership.sqlite-journal"].includes(item.name))continue;
+      if(item.isDirectory()&&item.name==="recovery"){
+        const entries=await readdir(path.join(workspaceDir,item.name),{withFileTypes:true});
+        if(entries.every(entry=>entry.isFile()&&entry.name==="run.json"))continue;
+      }
+      return false;
+    }
+    return true;
+  }catch{return false;}
+}
+
 export async function createSolumContext(
   options: {
     workspaceDir?: string; port?: number;
@@ -148,6 +165,7 @@ export async function createSolumContext(
     /** Test seam: classifies the workspace folder instead of probing the real one. */ filesystem?: (path: string) => WorkspaceFilesystem;
     /** Whose CLIs these are. */ cliPlace?: CliPlace;
     /** Managed packaged startup must not run previously enabled integrations before Setup. */ deferUntilOnboarding?: boolean;
+    /** Explicit fixture opt-in/opt-out; normally only a genuinely new workspace gets samples. */ seedDemo?:boolean;
   } = {},
 ): Promise<SolumContext> {
   const chosen = options.workspaceDir || process.env.SOLUM_WORKSPACE_DIR;
@@ -157,9 +175,14 @@ export async function createSolumContext(
   if (!chosen) await chmod(workspaceDir, 0o700);
   // Refuse a network workspace before anything opens the database in WAL mode on it.
   const workspaceFilesystem = checkWorkspaceFilesystem(workspaceDir, { classify: options.filesystem });
+  // Check before integrity/restore/DB initialization adds files. Only the
+  // daemon's current ownership and run marker may be present on a first run.
+  const freshForDemo=options.seedDemo===true||(options.seedDemo!==false&&await freshDemoDirectory(workspaceDir));
   const port = options.port ?? (Number(process.env.SOLUM_PORT) || DEFAULT_PORT);
+  let restoredAtStartup=false;
   if (options.finishRestore) {
     const restored = await applyRestore(workspaceDir);
+    restoredAtStartup=!!restored;
     if (restored?.problem) console.error(`The backup was not restored: ${restored.problem}`);
     else if (restored) console.log(`Restored ${restored.backup.name}. The workspace from before is in ${path.join(workspaceDir, restored.aside)}.`);
     // The owner's confirmed restore resolves a waiting recovery through its durable receipt, also when the exchange had
@@ -229,7 +252,7 @@ export async function createSolumContext(
     storedRecovery = recovery ?? db.getSetting<DatabaseRecovery>("database.recovery") ?? undefined;
     moveOldSettings(db);
     // An empty workspace after a damaged database stays empty: the notice tells the user why there is no data.
-    if (!storedRecovery) db.seedDemoDataIfEmpty();
+    if (!storedRecovery && !restoredAtStartup && freshForDemo && (db.createdDatabase||options.seedDemo===true)) db.seedDemoDataIfEmpty();
     // Solum may have stopped after deleting a record and before removing its files.
     db.removeDeletedFiles();
     // The same in the middle of an import. Only solumd knows that nobody is importing.
