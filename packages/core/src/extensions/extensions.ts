@@ -297,6 +297,8 @@ export class Extensions {
   private async plan(request: ExtensionRequest, values: Record<string, string> = {}): Promise<ExtensionPreview & { steps: Step[] }> {
     const row = request.action === "install" ? { ...this.checked(request.server), id: "" } : this.row(request.id);
     if (request.action === "install") this.assertNew(row);
+    // The list can come from a backup, and that from somebody else.
+    if (request.action === "write") this.checked({ ...row, ...row.spec });
     const known = request.action === "install" ? new Map<ExtensionTarget, PlaceRow>() : this.places(request.id);
     const targets = request.action === "remove" ? request.targets ?? [...known.keys()] : request.targets;
     const steps: Step[] = [];

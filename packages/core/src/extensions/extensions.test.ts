@@ -465,3 +465,14 @@ it("keeps the copy that it has just made, also when the clock went back", async 
   expect(existsSync(keepCopy(file, db.workspaceDir, "codex", new Date(Date.UTC(2029, 0, 1)))!)).toBe(true);
   expect(readdirSync(join(db.workspaceDir, "config-copies"))).toHaveLength(10);
 });
+
+it("writes nothing out of a list that a backup has brought and that it would not have taken itself", async () => {
+  installAll();
+  const { id } = await carry(install({ ...docs, secrets: [] }, ["codex"])), change = (sql: string) => db.sqlite.exec(`UPDATE extensions SET ${sql}`);
+  for (const [sql, words] of [["name = '--scope'", "letters, digits"], [`name = 'docs', spec = '{"command":["x","$ANTHROPIC_API_KEY"],"settings":{},"secrets":[]}'`, "variable"]] as const) {
+    change(sql);
+    await expect(extensions.preview({ action: "write", id, targets: ["cursor", "claude"] })).rejects.toThrow(words);
+  }
+  // It can still go.
+  expect((await carry({ action: "remove", id })).results).toMatchObject([{ target: "codex", ok: true }]);
+});
