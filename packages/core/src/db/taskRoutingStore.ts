@@ -313,6 +313,86 @@ export function planTaskRouting(tasks: readonly TaskRoutingPlanTask[], environme
   return { decisions, counts, reasons };
 }
 
+const RESOLVED_TARGET_SQL = RESOLVED_TASK_EXECUTION_TARGETS.map((target) => `'${target}'`).join(", ");
+
+/**
+ * The routing audit log (#517, Slice 3). One row per routing decision kept; created with the store, and never synced or
+ * restored. Only the fixed audit fields of `TaskRoutingAuditEntry` have a column: no title, body, other property or
+ * credential can be stored.
+ */
+const TASK_ROUTING_AUDIT_TABLE = `
+CREATE TABLE IF NOT EXISTS task_routing_audit (
+  id INTEGER PRIMARY KEY,
+  record_id TEXT NOT NULL,
+  selected TEXT NOT NULL,
+  defaulted INTEGER NOT NULL CHECK (defaulted IN (0, 1)),
+  resolved TEXT NOT NULL CHECK (resolved IN (${RESOLVED_TARGET_SQL})),
+  reason TEXT NOT NULL,
+  detail TEXT NOT NULL,
+  assignee TEXT,
+  inputs TEXT NOT NULL,
+  decided_at TEXT NOT NULL,
+  actor TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_task_routing_audit_record ON task_routing_audit(record_id, id);`;
+
+/** How many kept decisions a listing returns by default, and at most. */
+export const TASK_ROUTING_AUDIT_LIMITS = { default: 50, max: 200 } as const;
+
+/** One decision kept in `task_routing_audit`, with its row number. The newest row has the highest id. */
+export interface TaskRoutingAuditRecord extends TaskRoutingAuditEntry {
+  id: number;
+}
+
+export interface TaskRoutingAuditListOptions {
+  /** Newest first. Defaults to 50 and is bounded to 1..200. */
+  limit?: number;
+  /** Only the decisions kept for this task record. */
+  recordId?: string;
+}
+
+function auditRecordFromRow(row: Record<string, unknown>): TaskRoutingAuditRecord {
+  const id = Number(row.id);
+  const recordId = row.record_id;
+  if (typeof recordId !== "string" || recordId.trim() === "") throw new TypeError("A stored routing audit row has no record id.");
+  const selected = selectedOf(parseTaskExecutionTarget(row.selected));
+  const resolved = row.resolved;
+  if (typeof resolved !== "string" || !(RESOLVED_TASK_EXECUTION_TARGETS as readonly string[]).includes(resolved)) {
+    throw new TypeError("A stored routing audit row has an unknown resolved target.");
+  }
+  const reason = row.reason, detail = row.detail;
+  if (typeof reason !== "string" || reason.trim() === "") throw new TypeError("A stored routing audit row has no reason.");
+  if (typeof detail !== "string" || detail.trim() === "") throw new TypeError("A stored routing audit row has no explanation.");
+  const assignee = row.assignee === null ? undefined : row.assignee;
+  if (assignee !== undefined && (typeof assignee !== "string" || assignee.trim() === "")) {
+    throw new TypeError("A stored routing audit row has a bad assignee.");
+  }
+  let inputs: unknown;
+  try {
+    inputs = JSON.parse(String(row.inputs));
+  } catch {
+    throw new TypeError("A stored routing audit row has unreadable inputs.");
+  }
+  if (typeof inputs !== "object" || inputs === null || Array.isArray(inputs)) {
+    throw new TypeError("A stored routing audit row has unreadable inputs.");
+  }
+  if (typeof row.decided_at !== "string" || row.decided_at.trim() === "") throw new TypeError("A stored routing audit row has no time.");
+  const actor = row.actor === null ? undefined : checkedActor(row.actor);
+  return {
+    id,
+    recordId,
+    selected,
+    defaulted: row.defaulted === 1,
+    resolved: resolved as ResolvedTaskExecutionTarget,
+    reason: reason as TaskRoutingReason,
+    detail,
+    ...(assignee !== undefined && { assignee }),
+    inputs: auditInputs(inputs as TaskRoutingDecisionInputs),
+    at: isoTime(row.decided_at),
+    ...(actor !== undefined && { actor }),
+  };
+}
+
 export interface TaskRoutingStoreWriteOptions {
   /** Recorded in the record's change history when given, as OneDb.updateRecord does. */
   actor?: string;
@@ -320,7 +400,9 @@ export interface TaskRoutingStoreWriteOptions {
 
 /** The execution target that One DB tasks keep in their own record, read and written through OneDb. */
 export class TaskRoutingStore {
-  constructor(private readonly db: OneDb) {}
+  constructor(private readonly db: OneDb) {
+    db.sqlite.exec(TASK_ROUTING_AUDIT_TABLE);
+  }
 
   /** Null when the record is missing, is not a task, or has no stored selector. Fails on a value it cannot read. */
   get(recordId: string): TaskExecutionTargetSpec | null {
@@ -368,5 +450,51 @@ export class TaskRoutingStore {
   ): RecordTaskRoutingDecision | null {
     const record = this.db.getRecord(recordId);
     return record ? resolveRecordTaskRouting(record, environment, needs) : null;
+  }
+
+  /**
+   * Keeps one routing decision in `task_routing_audit`. The entry is built by `buildTaskRoutingAuditEntry`, which copies
+   * only the audit fields, so a title, body, other property or credential beside the decision never comes in. Returns
+   * the entry with its row id.
+   */
+  recordAudit(decision: RecordTaskRoutingDecision, options: TaskRoutingAuditOptions = {}): TaskRoutingAuditRecord {
+    const entry = buildTaskRoutingAuditEntry(decision, options);
+    const inserted = this.db.sqlite.prepare(`INSERT INTO task_routing_audit
+      (record_id, selected, defaulted, resolved, reason, detail, assignee, inputs, decided_at, actor)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(entry.recordId, JSON.stringify(entry.selected), entry.defaulted ? 1 : 0, entry.resolved, entry.reason, entry.detail,
+        entry.assignee ?? null, JSON.stringify(entry.inputs), entry.at, entry.actor ?? null);
+    return { id: Number(inserted.lastInsertRowid), ...entry };
+  }
+
+  /** Routes the stored record under the conditions given and keeps that decision. Null when there is no such record. */
+  recordResolution(
+    recordId: string,
+    environment: TaskRoutingEnvironment = {},
+    needs: TaskRoutingNeeds = {},
+    options: TaskRoutingAuditOptions = {},
+  ): TaskRoutingAuditRecord | null {
+    return this.db.transaction(() => {
+      const decision = this.resolve(recordId, environment, needs);
+      return decision ? this.recordAudit(decision, options) : null;
+    });
+  }
+
+  /**
+   * The most recent kept routing decisions, newest first. `limit` defaults to 50 and is bounded to 1..200; `recordId`
+   * narrows the list to one task. Fails on a row it cannot read instead of guessing.
+   */
+  listAudit(options: TaskRoutingAuditListOptions = {}): TaskRoutingAuditRecord[] {
+    const raw = options.limit;
+    const limit = typeof raw === "number" && Number.isFinite(raw)
+      ? Math.min(TASK_ROUTING_AUDIT_LIMITS.max, Math.max(1, Math.floor(raw))) : TASK_ROUTING_AUDIT_LIMITS.default;
+    const recordId = options.recordId;
+    if (recordId !== undefined && (typeof recordId !== "string" || recordId.trim() === "")) {
+      throw new TypeError("The record id to list routing audit entries for cannot be empty.");
+    }
+    const rows = (recordId === undefined
+      ? this.db.sqlite.prepare("SELECT * FROM task_routing_audit ORDER BY id DESC LIMIT ?").all(limit)
+      : this.db.sqlite.prepare("SELECT * FROM task_routing_audit WHERE record_id = ? ORDER BY id DESC LIMIT ?").all(recordId, limit)) as Record<string, unknown>[];
+    return rows.map(auditRecordFromRow);
   }
 }
