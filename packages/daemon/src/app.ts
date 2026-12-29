@@ -250,7 +250,7 @@ export async function createSolumContext(
     const cliPlace = options.cliPlace ?? (process.env.VITEST ? { home: workspaceDir, env: {} } : { home: os.homedir(), env: process.env });
     const extensions = new Extensions(db, cliPlace, () => ctx.mcpServers);
     const skillSources = new SkillSources(cliPlace.home, { api: process.env.SOLUM_GITHUB_API || GITHUB.api, raw: process.env.SOLUM_GITHUB_RAW || GITHUB.raw });
-    const inbox = new AgentInbox(db), inboxServer = new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled);
+    const inbox = new AgentInbox(db), inboxServer = new InboxServer(inbox, () => ctx.port, () => getSettings(db).connections.mcpServerEnabled, (port, isPublic) => ctx.funnel.leave(port, isPublic));
     const ctx: SolumContext = {
       extensions, skills: new Skills(db, cliPlace, skillSources, () => extensions.choices()),
       serverSources: new ServerSources({ registry: process.env.SOLUM_MCP_REGISTRY || OFFICIAL_PLACES.registry, npm: process.env.SOLUM_NPM_REGISTRY || OFFICIAL_PLACES.npm }),
@@ -1769,7 +1769,7 @@ function cancelInboxTask({ ctx, params }: RouteCall) {
   return { cancelled: !!ctx.inbox.cancel(params[0]!), ...inboxStatus(ctx) };
 }
 
-/** Starts Tailscale when Solum has opened the public address, because that one closes or moves along. */
+/** A public address of Solum closes or moves along, and that starts Tailscale. */
 async function changeInboxDoor({ ctx, body }: RouteCall) {
   const enabled = optBoolean(body, "enabled"), port = optCount(body, "port"), given = optString(body, "url");
   const url = given === undefined ? undefined : publicAddress(given);
@@ -1779,8 +1779,12 @@ async function changeInboxDoor({ ctx, body }: RouteCall) {
   const change = { ...(enabled !== undefined && { enabled }), ...(port !== undefined && { port }) };
   if (Object.keys(change).length) {
     await ctx.inboxServer.change({ ...change, ...(url !== undefined && { url }) });
-    await ctx.funnel.follow();
-  } else if (url !== undefined) ctx.inbox.setDoor({ url });
+    if (ctx.inbox.door().enabled) await ctx.funnel.resume();
+  } else if (url !== undefined) {
+    // The user takes another way.
+    if (url !== ctx.inbox.door().funnel?.address) await ctx.funnel.close();
+    ctx.inbox.setDoor({ url });
+  }
   return inboxStatus(ctx);
 }
 
@@ -1837,7 +1841,7 @@ const ROUTES: Route[] = [
   route("DELETE", "/api/skills/:id/places/:folder", releaseSkill),
   route("GET", "/api/inbox", ({ ctx }) => inboxStatus(ctx)),
   route("PATCH", "/api/inbox", startsPrograms(changeInboxDoor)),
-  route("GET", "/api/inbox/funnel", startsPrograms(async ({ ctx }) => { await ctx.funnel.look(); return inboxStatus(ctx); })),
+  route("GET", "/api/inbox/funnel", startsPrograms(async ({ ctx }) => { if (await ctx.inboxServer.free()) await ctx.funnel.look(); return inboxStatus(ctx); })),
   route("POST", "/api/inbox/funnel", startsPrograms(openFunnel)),
   route("DELETE", "/api/inbox/funnel", startsPrograms(closeFunnel)),
   // This one asks servers on the internet, so another website must not start it either.

@@ -47,7 +47,7 @@ it('opens the inbox only after saying what can be reached then',async()=>{
 })
 
 const HOST = 'https://mac.tail1.ts.net', listens = {...door,enabled:true,open:true}
-const funnel = {https:443,port:47823,address:HOST}
+const funnel = {address:HOST}
 const at = '2026-12-01T00:00:00Z'
 
 it('makes the inbox public with one button, after a yes to the address, and tries it at once',async()=>{
@@ -56,9 +56,11 @@ it('makes the inbox public with one button, after a yes to the address, and trie
   api.lookAtFunnel.mockResolvedValueOnce({door:listens,agents:[],tailscale:{state:'ready',at,address:HOST}})
   await click('Get an address with Tailscale')
   const group = within(screen.getByRole('group',{name:'Make the inbox public?'}))
-  group.getByText(/public address https:\/\/mac\.tail1\.ts\.net\. Everybody/); group.getByText(/Only the inbox can be reached/); group.getByText(/until you switch it off/)
+  group.getByText(/public address https:\/\/mac\.tail1\.ts\.net\. Everybody/); group.getByText(/Only the inbox can be reached/); group.getByText(/only while Solum runs/)
+  // Whom Solum asks for the name right after the yes stands there before it.
+  group.getByText(/1\.1\.1\.1 of Cloudflare and 8\.8\.8\.8 of Google/)
   expect(api.openFunnel).not.toHaveBeenCalled()
-  const now = {...listens,url:HOST,funnel}, seen = {state:'open' as const,at,address:HOST,command:'tailscale funnel --https=443 off'}
+  const now = {...listens,url:HOST,funnel}, seen = {state:'open' as const,at,address:HOST}
   let tried!:(state:InboxState)=>void
   api.openFunnel.mockResolvedValueOnce({door:now,agents:[],tailscale:seen}); api.checkInbox.mockReturnValueOnce(new Promise(resolve=>{ tried = resolve }))
   await click('Make it public'); expect(api.openFunnel).toHaveBeenCalledExactlyOnceWith(HOST); expect(api.checkInbox).toHaveBeenCalledOnce(); screen.getByText('Trying it…'); expect(screen.queryByText(/^Yes\./)).toBeNull()
@@ -74,7 +76,7 @@ it('says what is missing for the address, and never offers to open it then',asyn
   const say = async(tailscale:InboxState['tailscale'],text:RegExp) => { api.lookAtFunnel.mockResolvedValueOnce({door:listens,agents:[],tailscale}); await click(/Get an address with Tailscale|Look again/); screen.getByText(text); expect(screen.queryByRole('button',{name:'Make it public'})).toBeNull() }
   await say({state:'missing',at},/not on this computer/); await say({state:'signed_out',at},/not signed in\. Open it/); await say({state:'stopped',at},/switched off\. Switch it on/)
   await say({state:'failed',at,problem:{error:'x',text:{key:'Tailscale did not open the address: {reason}',params:{reason:'Access denied'}}}},/Access denied/)
-  await say({state:'by_hand',at,address:HOST,command:'tailscale funnel --https=443 off'},/opened it outside Solum/)
+  await say({state:'by_hand',at,address:HOST,command:'tailscale funnel --https=443 off'},/opened it outside Solum/); screen.getByText(/1\.1\.1\.1 of Cloudflare/)
   api.changeInbox.mockResolvedValueOnce({door:{...listens,url:HOST},agents:[]}); api.checkInbox.mockResolvedValueOnce({door:{...listens,url:HOST},agents:[]})
   await click('Use this address'); expect(api.changeInbox).toHaveBeenCalledExactlyOnceWith({url:HOST}); screen.getByText(/Solum has not opened this address/); expect(screen.queryByRole('button',{name:'Switch the address off'})).toBeNull()
 })
@@ -89,11 +91,17 @@ it('shows the page for the approval and goes on after it, and asks again when th
   api.openFunnel.mockResolvedValueOnce({door:listens,agents:[]}); await click('Make it public'); expect(api.openFunnel).toHaveBeenLastCalledWith(HOST+':8443')
 })
 
-it('says that the address is still there when the inbox is closed and it could not be switched off',async()=>{
-  await show({door:{...door,funnel},tailscale:{state:'failed',at,address:HOST,command:'tailscale funnel --https=443 off',problem:{error:'x',text:{key:'The public address could not be switched off, because Tailscale did not answer.'}}}})
-  screen.getByText(/is still there and leads to port 47823/); screen.getByText(/did not answer/); screen.getByText('tailscale funnel --https=443 off')
-  fireEvent.click(screen.getByRole('switch',{name:'Open the inbox for agents'})); screen.getByText(/on the internet at once/)
-  api.closeFunnel.mockResolvedValueOnce({door,agents:[]}); await click('Switch the address off'); expect(screen.queryByText(/is still there and leads/)).toBeNull()
+it('says when the inbox still keeps its port, and looks again',async()=>{
+  await show({door:{...door,held:47823},tailscale:{state:'failed',at,command:'tailscale funnel --https=443 off',problem:{error:'x',text:{key:'A public address still leads to port {port}, so the inbox keeps this port and refuses everybody there.',params:{port:47823}}}}})
+  screen.getByText(/still leads to port 47823/); screen.getByText('tailscale funnel --https=443 off'); screen.getByText('The inbox is closed')
+  api.lookAtFunnel.mockResolvedValueOnce({door,agents:[]}); await click('Look again'); expect(screen.queryByText(/still leads to port/)).toBeNull()
+})
+
+it('says when the address is closed for now, and opens the same one again',async()=>{
+  await show({door:{...listens,url:HOST,funnel},tailscale:{state:'stopped',at}})
+  screen.getByText(/The address is closed now\..*switched off/)
+  api.openFunnel.mockResolvedValueOnce({door:{...listens,url:HOST,funnel},agents:[],tailscale:{state:'open',at,address:HOST}}); api.checkInbox.mockResolvedValueOnce({door:{...listens,url:HOST,funnel},agents:[],tailscale:{state:'open',at,address:HOST}})
+  await click('Open it again'); expect(api.openFunnel).toHaveBeenCalledExactlyOnceWith(HOST); expect(screen.queryByText(/The address is closed now/)).toBeNull()
 })
 
 it('shows a new token once and never puts it into the text for the agent',async()=>{

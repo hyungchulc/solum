@@ -407,7 +407,7 @@ describe("what this list goes by", () => {
     expect(sources.filter((path) => /import (?:\* as )?\w+ from "(?:node:)?fs|import\("(?:node:)?fs/.test(read(path)))).toEqual([]);
     expect(sources.filter((path) => /homedir\b/.test(read(path)))).toEqual(["packages/core/src/adapters/mcpSession.ts", "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/removal/places.ts", "packages/daemon/src/app.ts", "packages/daemon/src/doctor.ts", "packages/daemon/src/server.ts"]);
     expect(sources.filter((path) => /\bspawn\w*\(|\bexec(?:File)?(?:Sync)?\(["'`a-z]/.test(read(path)) && /node:child_process/.test(read(path)))).toEqual([
-      // funnel.ts has Tailscale open a public address for the inbox after a yes, which stays in the settings of Tailscale. The app and docs/removing-solum.md say so.
+      // funnel.ts has Tailscale open a public address for the inbox after a yes, only for as long as solumd runs. Nothing of it stays.
       "packages/core/src/adapters/funnel.ts",
       "packages/core/src/adapters/mcpSession.ts", "packages/core/src/adapters/tunnels.ts", "packages/core/src/benchmarks/answerAdapter.ts", "packages/core/src/db/workspaceFilesystem.ts", "packages/core/src/extensions/clis.ts", "packages/core/src/memory/agentForest.ts", "packages/core/src/memory/forestAgent.ts", "packages/core/src/models/providers.ts", "packages/core/src/security/keychain.ts", "packages/core/src/security/secretService.ts",
     ]);

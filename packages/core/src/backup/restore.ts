@@ -15,7 +15,7 @@ import {
 import { ENCRYPTION_KEY, isKey } from "./encryption.js";
 import { RECORDINGS_FOLDER } from "../meetings/recordings.js";
 import { GENERATION_KEY } from "../db/workspaceKey.js";
-import { closeRestoredInbox, INBOX_DOOR_KEY } from "../adapters/agentInbox.js";
+import { closeRestoredInbox } from "../adapters/agentInbox.js";
 import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
 import { NO_PIPELINES, pipelinesIn, restoredPipelines } from "../scheduler/pipeline.js";
 
@@ -345,11 +345,11 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
   };
   const dirs = (sqlite: DatabaseSync, key: string) => (setting(sqlite, key) ?? {}) as Record<string, string>;
   const jobsOn = (sqlite: DatabaseSync) => sqlite.prepare("SELECT id FROM scheduler_jobs WHERE enabled = 1").all().map((row) => row.id as string);
-  const now = { plugins: {} as Record<string, string>, folders: {} as Record<string, string>, jobs: [] as string[], pipelines: NO_PIPELINES, backups: [] as (string | undefined)[], encryption: undefined as unknown, door: undefined as unknown, off: [] as typeof SWITCHED_OFF, refusals: [] as PermissionGrant[] };
+  const now = { plugins: {} as Record<string, string>, folders: {} as Record<string, string>, jobs: [] as string[], pipelines: NO_PIPELINES, backups: [] as (string | undefined)[], encryption: undefined as unknown, off: [] as typeof SWITCHED_OFF, refusals: [] as PermissionGrant[] };
   if (existsSync(before)) {
     const old = new DatabaseSync(before, { readOnly: true });
     try {
-      Object.assign(now, { plugins: dirs(old, PLUGIN_DIRS_KEY), folders: dirs(old, CONNECTED_DIRS_KEY), jobs: jobsOn(old), pipelines: pipelinesIn(old), backups: BACKUP_KEYS.map((key) => old.prepare("SELECT value FROM settings WHERE key = ?").get(key)?.value), encryption: setting(old, ENCRYPTION_KEY), door: setting(old, INBOX_DOOR_KEY), off: SWITCHED_OFF.filter(([key, off]) => setting(old, key) === off), refusals: refusalsIn(old) });
+      Object.assign(now, { plugins: dirs(old, PLUGIN_DIRS_KEY), folders: dirs(old, CONNECTED_DIRS_KEY), jobs: jobsOn(old), pipelines: pipelinesIn(old), backups: BACKUP_KEYS.map((key) => old.prepare("SELECT value FROM settings WHERE key = ?").get(key)?.value), encryption: setting(old, ENCRYPTION_KEY), off: SWITCHED_OFF.filter(([key, off]) => setting(old, key) === off), refusals: refusalsIn(old) });
     } catch (error) {
       // A damaged workspace from before cannot say which settings it had. The restore goes on with defaults (and the
       // backup folder remembered beside the workspace).
@@ -385,7 +385,7 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
       }
     }
     restorePermissions(sqlite, now.refusals);
-    closeRestoredInbox(sqlite, now.door);
+    closeRestoredInbox(sqlite);
     // Chats go to a forest only after a new yes.
     sqlite.prepare("DELETE FROM settings WHERE key = ?").run(FOREST_AGENT_KEY);
     // The window that recorded has to begin anew. What this one has can be finished.

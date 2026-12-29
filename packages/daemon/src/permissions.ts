@@ -186,7 +186,7 @@ const OFF: Record<Permission["kind"], (ctx: SolumContext, item: Found) => unknow
   agents: ({ db }) => updateSettings(db, { connections: { mcpServerEnabled: false } }),
   "agents-http": ({ db }) => updateSettings(db, { connections: { mcpHttpEnabled: false } }),
   "agents-write": ({ db }) => updateSettings(db, { privacy: { gateStrictness: "strict" } }),
-  inbox: async ({ inboxServer, funnel }) => { await inboxServer.change({ enabled: false }); await funnel.follow(); },
+  inbox: ({ inboxServer }) => inboxServer.change({ enabled: false }),
   "inbox-agent": ({ inbox }, { id }) => inbox.revoke(id.slice("inbox-agent:".length)),
   channel: ({ channels }, { id }) => channels.setEnabled(id.split(":")[1] as ChannelId, false),
   folder: leaveMemory,

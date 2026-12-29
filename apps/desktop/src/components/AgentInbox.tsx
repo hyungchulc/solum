@@ -208,6 +208,8 @@ function OtherWay({door,shown}:{door:Door;shown:Shown}) {
 }
 
 const MAC_NOTE = 'On a Mac it depends on which Tailscale is installed. The open source one (brew install tailscale) can do it, as Tailscale describes it.' satisfies MessageKey
+const ASKS = 'For this, Solum asks two public name servers (1.1.1.1 of Cloudflare and 8.8.8.8 of Google) for the name, goes to the address as an agent would, and sees whether its own request comes in.' satisfies MessageKey
+const LASTS = 'It is there only while Solum runs. Solum opens it again each time it starts, until you switch it off here or close the inbox.' satisfies MessageKey
 const NOT_READY = {
   missing: 'Tailscale is not on this computer. Install it from tailscale.com, sign in there, and look again.',
   signed_out: 'Tailscale is installed, but not signed in. Open it, sign in, and look again.',
@@ -235,29 +237,30 @@ function Address({state,shown}:{state:InboxState;shown:Shown}) {
   const off = () => run('off',async()=>{ setAsking(false);shown(await api.closeFunnel()) })
   const problem = seen?.problem && <p role="alert">{errorText(seen.problem.error,seen.problem.text,locale)}</p>
   const byHand = seen?.command && <><p>{t('You can switch it off yourself in a terminal:')}</p><CopyText text={seen.command}/></>
-  if (funnel && !door.open) return <div className="warning rounded-lg p-3 space-y-2">
-    <p>{t('The public address {address} is still there and leads to port {port} of this computer, where the inbox does not listen now. Switch it off, so that no other program gets it.',{address:funnel.address,port:funnel.port})}</p>
-    {problem}{byHand}
-    <button className="btn" disabled={!!busy} onClick={()=>void off()}>{t(busy==='off'?'Switching off…':'Switch the address off')}</button>
+  const kept = door.held!==undefined && <div className="warning rounded-lg p-3 space-y-2">
+    {problem || <p>{t('Something public may still lead to port {port}, where the inbox was before. So it keeps this port and lets nobody in there.',{port:door.held})}</p>}{byHand}
+    <button className="btn" disabled={!!busy} onClick={()=>void look()}>{t(busy==='look'?'Looking…':'Look again')}</button>
     {error && <p role="alert">{error}</p>}
   </div>
-  if (!door.open) return null
+  if (!door.open) return kept || null
   return <div className="space-y-3">
+    {kept}
     {url ? <>
       <p className="break-all"><strong>{url}</strong></p>
-      {funnel?.address===url ? <p className="muted">{t('Solum has opened it with Tailscale. It stays, also after a restart of this computer, until you switch it off here or close the inbox.')}</p>
+      {funnel?.address===url ? <p className="muted">{t(LASTS)}</p>
         : <p className="muted">{t('Solum has not opened this address, so it does not close it either.')}</p>}
       <div className="actions !justify-start"><button className="btn" disabled={!!busy} onClick={()=>void run('check',test)}>{t(busy==='check'||busy==='open'?'Trying it…':'Does it reach this computer?')}</button>
         {funnel && <button className="btn" disabled={!!busy} onClick={()=>void off()}>{t(busy==='off'?'Switching off…':'Switch the address off')}</button>}</div>
       <div role="status">{check && <p className={REACHES[check.result].good?'':'warning rounded-lg p-2'}>{t(REACHES[check.result].text)} <time className="muted" dateTime={check.at}>{stamp(check.at,locale)}</time></p>}</div>
-      <p className="muted">{t('For this, Solum asks two public name servers (1.1.1.1 of Cloudflare and 8.8.8.8 of Google) for the name, goes to the address as an agent would, and sees whether its own request comes in.')}</p>
+      <p className="muted">{t(ASKS)}</p>
     </> : <>
       <p>{t('Agents in the cloud come over the internet, so the inbox needs a public address. Tailscale can give it one. You need an account there.')}</p>
       {asking && seen?.state==='ready' && wanted ? <div role="group" aria-label={t('Make the inbox public?')} className="warning rounded-lg p-3 space-y-2">
         {problem}
         <p>{t('This computer then has the public address {address}. Everybody on the internet can find it.',{address:wanted})}</p>
         <p>{t('Only the inbox can be reached there, and only with the token of an agent. Your notes, chats, memory and the app cannot.')}</p>
-        <p>{t('It stays, also after a restart of this computer, until you switch it off here or close the inbox.')}</p>
+        <p>{t(LASTS)}</p>
+        <p>{t('Right after that, Solum tries the address once. It asks two public name servers (1.1.1.1 of Cloudflare and 8.8.8.8 of Google) for the name, goes there as an agent would, and sees whether its own request comes in.')}</p>
         <div className="actions"><button className="btn" autoFocus disabled={!!busy} onClick={()=>setAsking(false)}>{t('Cancel')}</button>
           <button className="btn primary" disabled={!!busy} onClick={()=>void publish(wanted)}>{t(busy==='open'?'Opening…':'Make it public')}</button></div>
       </div> : seen?.state==='needs_approval' && wanted && seen.link ? <div className="space-y-2">
@@ -267,6 +270,7 @@ function Address({state,shown}:{state:InboxState;shown:Shown}) {
       </div> : seen?.state==='by_hand'||seen?.state==='open' ? <div className="space-y-2">
         <p>{t('{address} leads to the inbox already. Somebody opened it outside Solum, so Solum does not close it.',{address:wanted!})}</p>
         <div className="actions !justify-start"><button className="btn primary" disabled={!!busy} onClick={()=>void run('take',async()=>{ shown(await api.changeInbox({url:wanted!}));await test() })}>{t('Use this address')}</button></div>
+        <p className="muted">{t(ASKS)}</p>
         {byHand}
       </div> : <div className="space-y-2">
         {seen && seen.state in NOT_READY && <><p className="warning rounded-lg p-2">{t(NOT_READY[seen.state as keyof typeof NOT_READY])}</p>{seen.state==='missing' && <p className="muted">{t(MAC_NOTE)}</p>}</>}
@@ -275,7 +279,11 @@ function Address({state,shown}:{state:InboxState;shown:Shown}) {
         {!seen && <p className="muted">{t('This first looks whether Tailscale is there and signed in. Nothing is opened before you say yes.')}</p>}
       </div>}
     </>}
-    {url && seen?.state==='failed' && <>{problem}{byHand}</>}
+    {url && funnel && seen && seen.state!=='open' && !kept && <div className="warning rounded-lg p-3 space-y-2">
+      <p>{t('The address is closed now.')} {seen.state in NOT_READY && t(NOT_READY[seen.state as keyof typeof NOT_READY])}</p>{problem}
+      {seen.link && <p><a className="inline-flex items-center gap-1 text-accent hover:underline break-all" href={seen.link} target="_blank" rel="noreferrer">{seen.link}<ExternalLink/></a></p>}
+      <button className="btn" disabled={!!busy} onClick={()=>void publish(url)}>{t(busy==='open'?'Opening…':'Open it again')}</button>
+    </div>}
     {error && <p role="alert">{error}</p>}
     <OtherWay door={door} shown={shown}/>
   </div>
@@ -309,7 +317,7 @@ function DoorCard({state,shown}:{state:InboxState;shown:Shown}) {
         {asking && !door.enabled && <form role="group" aria-label={t('Open the inbox?')} className="warning rounded-lg p-3 space-y-2" onSubmit={e=>{ e.preventDefault();void change({enabled:true,port:portNumber}).then(done=>{ if (done) setAsking(false) }) }}>
           <p>{t('Solum then takes requests on a second port of this computer. Only this inbox is there. Your notes, chats, memory and the app are not.')}</p>
           <p>{t('Whoever has the token of an agent can take the tasks that you leave for that agent, and answer them. Without a token there is nothing to see.')}</p>
-          <p>{door.funnel ? t('It is on the internet at once, because {address} is still there.',{address:door.funnel.address}) : t('It is on the internet only once it has a public address. That is the next step.')}</p>
+          <p>{t('It is on the internet only once it has a public address. That is the next step.')}</p>
           <label className="block space-y-1"><span>{t('Port on this computer')}</span><input className="field" autoFocus inputMode="numeric" required pattern="[0-9]{4,5}" value={port} disabled={!!busy} onChange={e=>setPort(e.target.value)}/></label>
           <div className="actions"><button type="button" className="btn" disabled={!!busy} onClick={()=>setAsking(false)}>{t('Cancel')}</button><button className="btn primary" disabled={!!busy||!/^\d{4,5}$/.test(port)}>{t('Open the inbox')}</button></div>
         </form>}

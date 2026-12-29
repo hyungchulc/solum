@@ -530,10 +530,9 @@ export const ERROR_TEXTS = [
   "Tailscale did not say whether the address is open now. Look again.",
   "Tailscale did not finish within {seconds} seconds, so Solum stopped it.",
   "Tailscale did not open the address: {reason}",
-  "Tailscale says that it is done, but the address does not lead to the inbox.",
-  "The public address could not be switched off, because Tailscale was not found.",
-  "The public address could not be switched off, because Tailscale did not answer.",
-  "The public address could not be switched off: {reason}",
+  "Tailscale has closed the public address. Solum tries to open it again.",
+  "A public address still leads to port {port}, so the inbox keeps this port and refuses everybody there.",
+  "Tailscale does not say whether the public address is gone, so the inbox keeps port {port} and refuses everybody there.",
   "The inbox is not open, so nothing can reach it.",
   "First give the inbox a public address.",
   // transfer

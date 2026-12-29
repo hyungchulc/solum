@@ -64,6 +64,9 @@ class Refused extends Error {
 /** The same for no token, a wrong one, one that is revoked, and a path that does not exist, so that a stranger learns nothing from it. */
 const unknown = () => new Refused(401, "This needs a good token.", { "WWW-Authenticate": "Bearer" });
 
+/** One of Tailscale, whoever has opened it. */
+const isTailscale = (url: string) => URL.canParse(url) && new URL(url).hostname.endsWith(".ts.net");
+
 /** Counts in windows of a minute. */
 class Brake {
   private began = 0;
@@ -84,6 +87,8 @@ export interface InboxDoorStatus extends InboxDoor {
   problem?: { error: string; text?: SolumText };
   /** Requests without a good token since solumd started. */
   refused: number;
+  /** A port that the inbox does not use any more and still keeps, refusing everybody, because something public may lead there. */
+  held?: number;
   /** Whether a request to the address of now came in here, when it was last tried. */
   check?: { result: OutsideResult; at: string };
 }
@@ -95,6 +100,8 @@ export interface InboxDoorStatus extends InboxDoor {
  */
 export class InboxServer {
   private server?: http.Server;
+  /** They take no agent any more, and keep a port until nothing public leads there. */
+  private readonly old: { server: http.Server; port: number; isPublic: boolean }[] = [];
   private problem?: Error;
   private closed = false;
   private refused = 0;
@@ -108,17 +115,18 @@ export class InboxServer {
   /** For tests, which ask nobody outside. */
   network: OutsideNetwork = {};
   /** The connections, oldest first, and whether a good token came through one. */
-  private readonly connections = new Map<Socket, boolean>();
+  private readonly connections = new Map<Socket, { known: boolean; server: http.Server }>();
 
   constructor(
     private readonly inbox: AgentInbox,
     /** The port of the app. */ private readonly taken: () => number,
     /** Whether the user lets agents in at all. */ private readonly allowed: () => boolean,
+    /** Ends what Solum has opened to a port, and says whether nothing public leads there any more. */ private readonly leave: (port: number, isPublic: boolean) => Promise<boolean> = async () => true,
   ) {}
 
   status(): InboxDoorStatus {
     const text = textOf(this.problem), door = this.inbox.door(), { server, url, result, at } = this.checked ?? {};
-    return { ...door, ...(result && at && server === this.server && url === door.url && { check: { result, at } }), open: !!this.server, agentsOff: !this.allowed(), refused: this.refused, ...(this.problem && { problem: { error: this.problem.message, ...(text && { text }) } }) };
+    return { ...door, ...(result && at && server === this.server && url === door.url && { check: { result, at } }), open: !!this.server, agentsOff: !this.allowed(), refused: this.refused, ...(this.old[0] && { held: this.old[0].port }), ...(this.problem && { problem: { error: this.problem.message, ...(text && { text }) } }) };
   }
 
   /** The port where it takes requests now. */
@@ -154,7 +162,8 @@ export class InboxServer {
 
   /**
    * What the user wants from now on, all of it or nothing: when the port cannot be used, the address stays as it was too. What is not
-   * given stays as it is when its turn comes, so a change of the port never opens what another window has closed meanwhile.
+   * given stays as it is when its turn comes, so a change of the port never opens what another window has closed meanwhile. From the
+   * first moment on, the old port lets nobody in. It is given back only when nothing public leads there.
    */
   change(change: Partial<Pick<InboxDoor, "enabled" | "port" | "url">>): Promise<void> {
     const good = (port: number) => Number.isInteger(port) && port >= 1024 && port <= 65_535 && port !== this.taken() && port !== BRIDGE_PORT;
@@ -162,43 +171,82 @@ export class InboxServer {
     // The port it has already can always be closed, also when solumd has that one itself by now.
     if (change.port !== undefined && change.port !== this.inbox.door().port) check(change.port);
     return this.oneByOne(async () => {
-      const { enabled, port } = { ...this.inbox.door(), ...change };
-      if (enabled) { check(port); await this.open(port); }
-      else this.shut();
-      this.inbox.setDoor(change);
+      const before = this.inbox.door(), { enabled, port } = { ...before, ...change }, isPublic = !!before.funnel || isTailscale(before.url);
+      if (enabled) { check(port); await this.open(port, isPublic); }
+      else this.retire(isPublic);
+      // The yes to an address ends with the inbox, and so does the address.
+      this.inbox.setDoor({ ...change, ...(!enabled && before.funnel && { funnel: undefined, ...(before.url === before.funnel.address && { url: "" }) }) });
       this.problem = undefined;
+      await this.giveBack();
     });
+  }
+
+  /** Tries again to give back what is still kept. True when nothing is. */
+  free(): Promise<boolean> {
+    return this.oneByOne(() => this.giveBack());
   }
 
   async close(): Promise<void> {
     this.closed = true;
-    this.shut();
+    const { funnel, url } = this.inbox.door(), stop = () => this.retire(!!funnel || isTailscale(url));
+    stop();
     await this.last;
-    this.shut();
+    stop();
+    await this.giveBack();
+    // solumd ends now, so nothing can be kept any longer. What Solum itself had opened is gone with its program.
+    for (const { server } of this.old.splice(0)) this.shut(server);
   }
 
-  private oneByOne(work: () => Promise<void>): Promise<void> {
+  private oneByOne<T>(work: () => Promise<T>): Promise<T> {
     const next = this.last.then(work);
     this.last = next.catch(() => {});
     return next;
   }
 
-  private shut() {
-    const server = this.server;
-    this.server = undefined;
-    server?.close();
+  private hangUp(server: http.Server) {
     // Also what is on its way. An agent that hears nothing asks again.
-    for (const socket of this.connections.keys()) socket.destroy();
+    for (const [socket, of] of this.connections) if (of.server === server) socket.destroy();
   }
 
-  private async open(port: number) {
+  private shut(server: http.Server) {
+    server.close();
+    this.hangUp(server);
+  }
+
+  /** From here on it knows no token, and still has its port. */
+  private retire(isPublic: boolean) {
+    const { server } = this, port = this.listening();
+    this.server = undefined;
+    if (!server) return;
+    this.hangUp(server);
+    if (port === undefined) this.shut(server);
+    else this.old.push({ server, port, isPublic });
+  }
+
+  private async giveBack(): Promise<boolean> {
+    for (const one of [...this.old]) {
+      if (!await this.leave(one.port, one.isPublic).catch((error: Error) => { console.error(error); return false; })) { one.isPublic = true; continue; }
+      this.old.splice(this.old.indexOf(one), 1);
+      this.shut(one.server);
+    }
+    return !this.old.length;
+  }
+
+  private async open(port: number, isPublic = false) {
     const { headersMs, requestMs } = INBOX_SERVER_LIMITS;
     if (this.listening() === port) return;
+    const kept = this.old.findIndex((one) => one.port === port);
+    if (kept >= 0 && !this.closed) {
+      const [one] = this.old.splice(kept, 1);
+      this.retire(isPublic);
+      this.server = one!.server;
+      return;
+    }
     const server = http.createServer({ headersTimeout: headersMs, requestTimeout: requestMs, connectionsCheckingInterval: 1_000, maxHeaderSize: 16_384 });
     // So that a tunnel that keeps connections cannot mix a stranger with an agent. And what comes right behind the first request is not
     // carried out: its answer would never arrive, and a claim would be lost.
     server.maxRequestsPerSocket = 1;
-    server.on("connection", (socket) => this.take(socket));
+    server.on("connection", (socket) => this.take(socket, server));
     server.on("request", (req, res) => void this.handle(req, res, server));
     await new Promise<void>((resolve, reject) => {
       server.once("error", (error: NodeJS.ErrnoException) => reject(error.code === "EADDRINUSE" ? told(Error, "Another program uses port {port}. Choose another one.", { port })
@@ -206,29 +254,31 @@ export class InboxServer {
       server.listen(port, "127.0.0.1", resolve);
     });
     server.removeAllListeners("error").on("error", (error) => console.error(`The inbox for agents: ${error.message}`));
-    this.shut();
-    if (this.closed) server.close();
-    else this.server = server;
+    if (this.closed) { server.close(); return; }
+    this.retire(isPublic);
+    this.server = server;
   }
 
   /** Everybody comes through the same tunnel, so nobody may keep all places: the oldest goes when one is needed, strangers first. */
-  private take(socket: Socket) {
+  private take(socket: Socket, server: http.Server) {
     if (this.connections.size >= INBOX_SERVER_LIMITS.connections) {
-      const all = [...this.connections], [oldest] = all.find(([, known]) => !known) ?? all[0]!;
+      const all = [...this.connections], [oldest] = all.find(([, { known }]) => !known) ?? all[0]!;
       oldest.destroy();
       this.connections.delete(oldest);
     }
-    this.connections.set(socket, false);
+    this.connections.set(socket, { known: false, server });
     const timer = setTimeout(() => socket.destroy(), INBOX_SERVER_LIMITS.connectionMs);
     socket.on("error", () => {}).on("close", () => { clearTimeout(timer); this.connections.delete(socket); });
   }
 
   private async handle(req: http.IncomingMessage, res: http.ServerResponse, server: http.Server) {
     let status = 500, body: unknown = { error: "Internal error." }, headers: http.OutgoingHttpHeaders = {};
+    const isOld = this.server !== server;
     try {
+      if (isOld) throw unknown();
       ({ status, body } = await this.answer(req, server));
     } catch (error) {
-      if (this.server !== server) { req.socket.destroy(); return; }
+      if (!isOld && this.server !== server) { req.socket.destroy(); return; }
       if (error instanceof Refused) { status = error.status; body = { error: error.message }; headers = error.headers; }
       else if (error instanceof InboxRefusal) { status = STATUS[error.code]; body = { error: error.message, code: error.code }; }
       else if (error instanceof InputError) { status = 400; body = { error: error.message, code: "invalid" }; }
@@ -252,7 +302,7 @@ export class InboxServer {
       if (this.strangers.hit()) throw new Refused(429, "Too many requests without a good token.", { "Retry-After": "60" });
       throw unknown();
     }
-    this.connections.set(req.socket, true);
+    this.connections.set(req.socket, { known: true, server });
     let brake = this.agents.get(agent);
     if (!brake) this.agents.set(agent, brake = new Brake(INBOX_SERVER_LIMITS.requests));
     if (brake.hit()) throw new Refused(429, "Too many requests. Wait a minute.", { "Retry-After": "60" });

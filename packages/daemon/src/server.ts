@@ -102,7 +102,7 @@ try {
       stopChannels = startChannels(ctx.channels);
       stopChatQueue = startChatQueue(ctx.chatQueue);
       // Only when the user has opened it.
-      void ctx.inboxServer.start();
+      void ctx.inboxServer.start().then(() => ctx!.funnel.resume()).catch((error: Error) => console.error(error));
     }
     server.on("error", (error) => {
       console.error(`Solum daemon error: ${error.message}`);

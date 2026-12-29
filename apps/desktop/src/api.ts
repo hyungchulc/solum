@@ -84,7 +84,7 @@ export type { InboxKind, InboxTask, TunnelCheck }
 export interface InboxTasks { tasks:InboxTask[]; next?:number }
 /** The inbox for agents in the cloud. */
 export interface InboxState {
-  door:InboxDoor & {/** Whether it takes requests now. */ open:boolean; /** Every agent is switched off in the settings. */ agentsOff:boolean; problem?:{error:string; text?:SolumText}; refused:number; /** Whether the address leads here, when it was last tried. */ check?:{result:'reaches'|'other'|'not_public'|'no_answer'|'certificate'|'no_dns'; at:string}}
+  door:InboxDoor & {/** Whether it takes requests now. */ open:boolean; /** Every agent is switched off in the settings. */ agentsOff:boolean; problem?:{error:string; text?:SolumText}; refused:number; /** A port that it only keeps, because something public may lead there. */ held?:number; /** Whether the address leads here, when it was last tried. */ check?:{result:'reaches'|'other'|'not_public'|'no_answer'|'certificate'|'no_dns'; at:string}}
   /** What solumd last saw of Tailscale Funnel. */
   tailscale?:FunnelLook
   agents:(InboxAgent & InboxTasks)[]

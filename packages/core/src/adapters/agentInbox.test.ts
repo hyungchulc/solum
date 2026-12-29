@@ -212,22 +212,14 @@ describe("a token", () => {
     const { id, token } = add(), done = post(id, "Done"), claim = inbox.claim(id)!.claim;
     inbox.reply(id, { claim, text: "Yes", status: "done" });
     const open = post(id, "Pay the rent");
-    const opened = (port: number) => ({ https: 443, port, address: "https://a.ts.net" });
-    inbox.setDoor({ enabled: true, port: 40_000, url: "https://old.example.com", funnel: opened(1) });
+    // The yes to a public address is none any more either.
+    inbox.setDoor({ enabled: true, port: 40_000, url: "https://a.ts.net", funnel: { address: "https://a.ts.net" } });
     const { name } = await createBackup(db, join(dir, "backups"));
-    const restore = async () => {
-      await prepareRestore(db, join(dir, "backups"), name);
-      db.close();
-      await applyRestore(join(dir, "workspace"));
-      db = new OneDb({ workspaceDir: join(dir, "workspace") }); inbox = new AgentInbox(db, () => clock);
-    };
-    // What Tailscale has open now is no matter of the backup, and the user has to be able to close it.
-    inbox.setDoor({ port: 40_001, funnel: opened(40_001) });
-    await restore();
+    await prepareRestore(db, join(dir, "backups"), name);
+    db.close();
+    await applyRestore(join(dir, "workspace"));
+    db = new OneDb({ workspaceDir: join(dir, "workspace") }); inbox = new AgentInbox(db, () => clock);
     expect(inbox.whose(token)).toBeNull();
-    expect(inbox.door()).toEqual({ enabled: false, port: 40_001, url: "", funnel: opened(40_001) });
-    inbox.setDoor({ funnel: undefined });
-    await restore();
     expect(inbox.door()).toEqual({ enabled: false, port: 47823, url: "" });
     expect(inbox.agents()).toMatchObject([{ id, token: "restored", waiting: 0 }]);
     expect(inbox.task(open.id)).toMatchObject({ state: "cancelled", reason: "restored" });
