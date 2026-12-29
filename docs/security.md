@@ -36,6 +36,8 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 - Uploads and memory pages get mode 600 when Solum writes them. Pages that were already in a connected folder keep theirs until then.
 - Memory paths cannot leave the memory folder, by `..` or by a symbolic link.
 - The database is not encrypted. Anyone who can read the user's files, or a backup of them that is not encrypted, can read it. Encryption is open in #16.
+- **Network filesystems:** SQLite runs in WAL mode, which needs all processes to share the `-shm` index and reliable file locks. On NFS, SMB/CIFS, FUSE (including virtiofs) and 9p mounts, the database can be corrupted. Solum classifies the workspace folder at start, warns, and refuses to open a workspace on a network filesystem unless `SOLUM_ALLOW_NETWORK_WORKSPACE=1` is set. On Windows a UNC path (`\\server\share`) and mapped remote drives are treated the same way. `solum doctor` reports it as `database.filesystem` (`fail`) and `/api/bootstrap` carries the state.
+- **Synced folders:** iCloud Drive (`~/Library/Mobile Documents`, `~/Library/CloudStorage`), Dropbox, OneDrive and Google Drive copy files asynchronously and can copy `solum.db`, `solum.db-wal` and `solum.db-shm` at different moments, which corrupts a database in WAL mode. Solum allows the workspace but warns at start, in `solum doctor` (`database.filesystem`, `warn`) and in `/api/bootstrap`; the warning stays while the workspace is there. Move the workspace to a local folder; backups already work with an external folder. On Linux `$XDG_RUNTIME_DIR/gvfs` mounts are treated as network filesystems.
 
 ## Captured text
 

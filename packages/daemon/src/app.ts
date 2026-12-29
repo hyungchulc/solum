@@ -19,7 +19,9 @@ import {
   type UpdateRecordInput,
 } from "@solum/core";
 import { handleMcpRequest, mcpHttpStatus, mcpParseError } from "./mcp.js";
+import type { WorkspaceFilesystem } from "@solum/core";
 import { diagnose } from "./doctor.js";
+import { checkWorkspaceFilesystem, type WorkspaceFilesystemState } from "./workspaceFilesystemStatus.js";
 import { problemReport } from "./problemReport.js";
 import { HttpError, refuse } from "./refuse.js";
 import { RepriseImport, type Migrate } from "./repriseImport.js";
@@ -48,6 +50,8 @@ export interface SolumContext {
   forest: ForestAgent;
   port: number;
   mcpEndpointUrl: string;
+  /** Whether the workspace is on a local, synced or network filesystem, and any warning about it (#242). */
+  workspaceFilesystem: WorkspaceFilesystemState;
   /** When an agent last asked through the bridge, since solumd started. */
   bridgeSeenAt?: string;
   /**
@@ -82,13 +86,20 @@ const APP_ORIGINS = new Set(["tauri://localhost", "http://tauri.localhost", "htt
 const endpointUrl = (port: number) => `http://127.0.0.1:${port}/mcp`;
 
 export async function createSolumContext(
-  options: { workspaceDir?: string; port?: number; /** Puts a restore in place that waits for a start. Only for solumd. */ finishRestore?: boolean } = {},
+  options: {
+    workspaceDir?: string; port?: number;
+    /** Puts a restore in place that waits for a start. Only for solumd. */ finishRestore?: boolean;
+    /** Test seam: classifies the workspace folder instead of probing the real one. */
+    filesystem?: (path: string) => WorkspaceFilesystem;
+  } = {},
 ): Promise<SolumContext> {
   const chosen = options.workspaceDir || process.env.SOLUM_WORKSPACE_DIR;
   const workspaceDir = path.resolve(chosen || path.join(os.homedir(), ".solum"));
   await mkdir(workspaceDir, { recursive: true, mode: 0o700 });
   // Earlier versions left it readable for other accounts. A folder that the user chose keeps its own rights.
   if (!chosen) await chmod(workspaceDir, 0o700);
+  // Refuse a network workspace before anything opens the database in WAL mode on it.
+  const workspaceFilesystem = checkWorkspaceFilesystem(workspaceDir, { classify: options.filesystem });
   const port = options.port ?? (Number(process.env.SOLUM_PORT) || DEFAULT_PORT);
   if (options.finishRestore) {
     const restored = await applyRestore(workspaceDir);
@@ -138,7 +149,7 @@ export async function createSolumContext(
     await followSettings();
     const channels = new ChannelRuntime(db, (message, signal) => answerMessage(ctx, message, signal));
     const ctx: SolumContext = {
-      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), channels, toolRuns: new Map(), forest, port, mcpEndpointUrl: endpointUrl(port), followSettings,
+      workspaceDir, workspaceKey: workspaceKey(db), db, memoryHub, vectors, scheduler, repriseCapture, repriseImport: new RepriseImport(db), channels, toolRuns: new Map(), forest, port, mcpEndpointUrl: endpointUrl(port), workspaceFilesystem, followSettings,
     };
     // What came in last may have been left when solumd stopped.
     if (options.finishRestore) { forest.start(); bringToForest(ctx); }
@@ -410,6 +421,7 @@ async function bootstrap({ ctx }: RouteCall) {
   return {
     workspaceDir: ctx.workspaceDir,
     workspaceKey: ctx.workspaceKey,
+    workspaceFilesystem: ctx.workspaceFilesystem,
     models,
     ...ctx.db.recordsAtHand(),
     savedViews: new SavedViews(ctx.db).list(),
@@ -1283,7 +1295,7 @@ function removeMcpServer({ ctx, params }: RouteCall) {
 }
 
 const checkSetup = (ctx: SolumContext, signal: AbortSignal) => diagnose({
-  workspaceDir: ctx.workspaceDir, port: ctx.port, signal,
+  workspaceDir: ctx.workspaceDir, port: ctx.port, signal, filesystem: () => ctx.workspaceFilesystem,
   running: { activeKind: () => ctx.memoryHub.activeKind, backendReady: (kind) => ctx.memoryHub.kinds.includes(kind) && !ctx.memoryHub.unavailableDir(kind) },
 });
 

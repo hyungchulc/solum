@@ -7,6 +7,7 @@ export * from "./db/oneDb.js";
 export * from "./db/recordSearch.js";
 export * from "./db/recordTrash.js";
 export * from "./db/storage.js";
+export * from "./db/workspaceFilesystem.js";
 export { BackupError, StaleBackupError, CONNECTED_DIRS_KEY, PLUGIN_DIRS_KEY, createBackup, listBackups, removeOldBackups, verifyBackup } from "./backup/backup.js";
 export type { BackupManifest, BackupSummary, NewBackup } from "./backup/backup.js";
 export { encryptBackups, encryptionId, stopEncryptingBackups } from "./backup/encryption.js";
