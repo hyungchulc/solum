@@ -1,4 +1,4 @@
-//! Managed daemon launch receipt framing and attribution, not a process launcher.
+//! Managed daemon receipt framing and Unix owned-child lifecycle primitives; no app integration.
 
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -303,4 +303,4 @@ mod tests {
 #[cfg(unix)]
 mod owned;
 #[cfg(unix)]
-pub use owned::{start_owned, OwnedChild, StartupError};
+pub use owned::{start_owned, OwnedChild, ShutdownError, ShutdownOutcome, StartupError};

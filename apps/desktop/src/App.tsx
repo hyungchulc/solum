@@ -22,7 +22,7 @@ import { isImeEvent, paletteShortcut } from './commandPalette'
 import { isApplePlatform, pressed, shownKeys, type ShortcutId } from './shortcuts'
 import type { HelpPlace } from './help'
 import { QuickCapture, quickCaptures } from './components/QuickCapture'
-import { isNativeQuickCapture, nativeCapturePreference, nativeQuickCapture, type NativeCaptureStatus } from './nativeQuickCapture'
+import { isNativeQuickCapture, nativeCapturePreference, nativeQuickCapture, nativeTimelinePreference, nativeTimeline, type NativeCaptureStatus } from './nativeQuickCapture'
 import { Timeline } from './components/Timeline'
 import { MeetingsView } from './components/MeetingsView'
 import { Captions } from './components/Captions'
@@ -99,6 +99,17 @@ export default function App() {
   }
   const nativeOpening=useRef(false)
   const captureNow = useRef(0)
+  const [nativeTimelineEnabled,setNativeTimelineEnabled] = useState(()=>nativeTimelinePreference.enabled())
+  const [nativeTimelineStatus,setNativeTimelineStatus] = useState<NativeCaptureStatus>('inactive')
+  const [nativeTimelinePreferenceFailed,setNativeTimelinePreferenceFailed] = useState(false)
+  const nativeTimelineActive=useRef(false)
+  const toggleNativeTimeline = (enabled:boolean) => {
+    const saved=nativeTimelinePreference.setEnabled(enabled)
+    // Ignore any already queued native event as soon as consent is withdrawn.
+    if (!enabled||!saved) nativeTimelineActive.current=false
+    setNativeTimelineEnabled(saved&&enabled)
+    setNativeTimelinePreferenceFailed(!saved)
+  }
   const [timeline,setTimeline] = useState(false)
   const [captions,setCaptions] = useState(false)
   const [answer,setAnswer] = useState(0)
@@ -174,7 +185,7 @@ export default function App() {
       if (hit('timeline')) {
         event.preventDefault()
         // Not over another dialog, because a record can be opened from here and would close what is being written there.
-        if (!event.repeat && (timelineNow.current || !document.querySelector('dialog[open]'))) showTimeline(!timelineNow.current)
+        if (!nativeTimelineActive.current && !event.repeat) toggleTimelineFromShortcut()
         return
       }
       if (hit('meeting')) {
@@ -217,10 +228,17 @@ export default function App() {
       if(hit('sidebar')) {event.preventDefault();setSidebarOpen(value=>!value)}
       if(hit('inspector')) {event.preventDefault();setInspectorOpen(value=>!value)}
     }
+    const toggleTimelineFromShortcut=()=>{
+      if (timelineNow.current || !document.querySelector('dialog[open]')) showTimeline(!timelineNow.current)
+    }
+    const nativeTimelineToggle=()=>{
+      if(nativeTimelineActive.current) toggleTimelineFromShortcut()
+    }
     const nativeFallback=()=>setCapture(++captureNow.current)
     window.addEventListener('keydown',onKey)
     window.addEventListener('solum:quick-capture-fallback',nativeFallback)
-    return ()=>{window.removeEventListener('keydown',onKey);window.removeEventListener('solum:quick-capture-fallback',nativeFallback)}
+    window.addEventListener('solum:native-timeline-toggle',nativeTimelineToggle)
+    return ()=>{window.removeEventListener('keydown',onKey);window.removeEventListener('solum:quick-capture-fallback',nativeFallback);window.removeEventListener('solum:native-timeline-toggle',nativeTimelineToggle)}
   },[])
 
   const quickCaptureShortcut=data?.settings.general.quickCaptureShortcut
@@ -228,6 +246,14 @@ export default function App() {
     if(!isNativeQuickCapture()||!quickCaptureShortcut)return
     void nativeQuickCapture.register(nativeCaptureEnabled?quickCaptureShortcut:null,setNativeCaptureStatus)
   },[quickCaptureShortcut,nativeCaptureEnabled])
+  const timelineShortcut=data?.settings.general.globalShortcut
+  useEffect(()=>{
+    if(!isNativeQuickCapture()||!timelineShortcut)return
+    void nativeTimeline.register(nativeTimelineEnabled?timelineShortcut:null,status=>{
+      nativeTimelineActive.current=status==='active'
+      setNativeTimelineStatus(status)
+    })
+  },[timelineShortcut,nativeTimelineEnabled])
   const openCapture = () => {
     const local=quickCaptures.get(workspace.current)
     // If a native-open failure left a local draft, finish it here before trying another webview.
@@ -491,7 +517,7 @@ export default function App() {
         </aside>
       </div>
     </div>
-    {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} nativeCaptureStatus={nativeCaptureStatus} nativeCaptureEnabled={nativeCaptureEnabled} nativeCapturePreferenceFailed={nativeCapturePreferenceFailed} onNativeCaptureEnabled={toggleNativeCapture} initialTab={settingsTab} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh} openSent={()=>{ setSettingsTab(undefined);setUsageTab('sent');showView('Usage') }} help={openHelp}/>}
+    {settingsTab && <SettingsModal key={'settings '+data.workspaceKey} data={data} nativeTimelineStatus={nativeTimelineStatus} nativeTimelineEnabled={nativeTimelineEnabled} nativeTimelinePreferenceFailed={nativeTimelinePreferenceFailed} onNativeTimelineEnabled={toggleNativeTimeline} nativeCaptureStatus={nativeCaptureStatus} nativeCaptureEnabled={nativeCaptureEnabled} nativeCapturePreferenceFailed={nativeCapturePreferenceFailed} onNativeCaptureEnabled={toggleNativeCapture} initialTab={settingsTab} close={()=>setSettingsTab(undefined)} onSettings={applySettings} onData={refresh} openSent={()=>{ setSettingsTab(undefined);setUsageTab('sent');showView('Usage') }} help={openHelp}/>}
     {palette && <CommandPalette key={'palette '+data.workspaceKey} data={data} running={running} mode={palette} dark={theme.resolved==='dark'} actions={paletteActions} close={closePalette}/>}
     {help && <HelpWindow general={general} workspace={data.workspaceKey} place={help} go={setHelp} close={closeHelp} showTips={general.showTips ? undefined : ()=>void showTips(true)}/>}
     {capture>0 && <QuickCapture key={data.workspaceKey} workspace={data.workspaceKey} folder={data.workspaceDir} shortcut={data.settings.general.quickCaptureShortcut} asked={capture} close={closeCapture} onSaved={()=>void refresh()}

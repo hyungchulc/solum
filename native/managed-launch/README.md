@@ -50,13 +50,31 @@ deadline to progress even if the child stops writing.
 On success, the returned `OwnedChild` keeps the direct child handle and one
 reader thread that drains bounded chunks from stdout and stderr without
 retaining output. Poll `try_wait` for point-in-time liveness. If desired,
-`terminate` force-stops and reaps the direct child. Dropping the owner attempts
-the same cleanup and stops the readers, including on startup failure. No
-process-group/descendant cleanup is implemented, and OS spawn/kill/wait
-themselves do not provide hard real-time timing guarantees. Graceful shutdown,
-crash supervision, parent death, actual daemon integration, Tauri wiring,
-authentication and installation remain separate work.
+`terminate` force-stops and reaps the direct child. The explicit
+`shutdown_gracefully(grace)` sends SIGTERM to the positive PID of that direct
+child only (a grace greater than zero, at most 30 seconds), continues draining
+both pipes, and waits for exit. If the grace expires, it enters the existing
+force/reap fallback. Its sanitized result distinguishes `AlreadyExited`,
+`AfterTerm` and `ForceFallback`, each with the actual exit status; the last
+means the fallback path completed, not necessarily that SIGKILL was delivered
+if the child exited at the deadline. Errors do not include child output,
+paths or launch arguments. Invalid bounds perform no wait or signal. A
+signal/wait/force error leaves the owner available for force cleanup or Drop.
+
+The owner must have exclusive reaping responsibility: do not install an
+independent waitpid/SIGCHLD reaper or automatic child reaping. The unreaped
+direct child reserves its PID between the liveness check and SIGTERM. Dropping
+the owner always attempts force cleanup and stops the readers, including on
+startup failure. No process-group/descendant cleanup is implemented. OS
+spawn/kill/wait themselves do not provide hard real-time timing guarantees.
+
+Actual daemon integration (including daemon shutdown readiness and ownership),
+Tauri wiring, crash supervision, parent death, authentication and installation
+remain separate work.
 
 The tests use the test executable itself as a disposable fake child, no actual
 daemon or external process/service, and verify startup receipt, timeout and
-failure, output bounds, continuous drain, and direct-child reaping.
+failure, output bounds, continuous drain, and direct-child reaping. Shutdown
+tests additionally cover real SIGTERM/default and handled exits, a child
+ignoring SIGTERM, invalid bounds, previously exited children, and a
+self-terminating descendant holding the inherited pipe descriptors.

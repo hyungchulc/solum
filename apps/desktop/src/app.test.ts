@@ -302,7 +302,7 @@ describe('HIG design contracts', () => {
   })
 
   it('has no text in a component that the catalogs do not know', () => {
-    const names = ['Solum', 'One DB', 'Tailscale SSH VM Bridge']
+    const names = ['Solum', 'One DB', 'Tailscale SSH VM Bridge', 'Tailscale Funnel', 'Cloudflare Tunnel', 'https://my-mac.tail1234.ts.net']
     for (const name of ['App.tsx', ...readdirSync(resolve(sourceDir, 'components')).filter(name => name.endsWith('.tsx')).map(name => 'components/' + name)]) {
       const code = source('./' + name)
       const shown = [
@@ -347,6 +347,7 @@ beforeEach(() => {
   vi.spyOn(api, 'updateSettings').mockImplementation(async patch => { savedSettings=mergeSettings(savedSettings,patch); return {settings:savedSettings} })
   vi.spyOn(api, 'repriseImport').mockResolvedValue(null)
   vi.spyOn(api, 'mcpServers').mockResolvedValue({servers:[],grants:{chat:'c',meeting:'m'}})
+  vi.spyOn(api, 'inbox').mockResolvedValue({door:{enabled:false,open:false,agentsOff:false,port:47823,url:'',refused:0},agents:[]})
   vi.spyOn(api, 'memoryPages').mockImplementation(async (instance) => ({ instance, readOnly: false, listed: true, pages: [], dailyNotes: [], dailyFolder: '05-daily' }))
   window.matchMedia = vi.fn(() => Object.assign(new EventTarget(), { matches: false, media: colorSchemeQuery })) as unknown as typeof window.matchMedia
   HTMLDialogElement.prototype.showModal = function () { this.open = true }
