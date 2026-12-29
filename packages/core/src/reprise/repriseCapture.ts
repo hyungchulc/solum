@@ -1,5 +1,9 @@
-import { evaluateIngestFilter } from "../security/ingestFilter.js";
+import { checkSecureField, evaluateIngestFilter } from "../security/ingestFilter.js";
 import type { ExclusionRules, IngestCandidate, IngestFilterResult } from "../types.js";
+import type { NativeCaptureContext } from "./nativeCaptureWriter.js";
+
+/** What the owner knows before it acquires anything. The password field state means the same as at the writer, and is not optional. */
+export type CapturePreflight = Omit<IngestCandidate, "kind"> & Pick<NativeCaptureContext, "secureFieldActive">;
 
 export interface RepriseCaptureConfig {
   enabled: boolean;
@@ -25,6 +29,8 @@ export interface RepriseCaptureStatus {
 export interface RepriseCaptureOptions {
   /** Read on every check so rule changes apply immediately. */
   getRules: () => ExclusionRules;
+  /** Whether a capture is left out while a password field is active. Without it, it is. */
+  skipSecureFields?: () => boolean;
   config?: Partial<RepriseCaptureConfig>;
   platform?: string;
 }
@@ -46,10 +52,12 @@ const PLATFORM_PERMISSIONS: Readonly<Record<string, string[]>> = {
 export class RepriseCaptureController {
   private config: RepriseCaptureConfig;
   private readonly getRules: () => ExclusionRules;
+  private readonly skipSecureFields: () => boolean;
   private readonly platform: string;
 
   constructor(options: RepriseCaptureOptions) {
     this.getRules = options.getRules;
+    this.skipSecureFields = options.skipSecureFields ?? (() => true);
     this.platform = options.platform ?? process.platform;
     this.config = { ...DEFAULT_CONFIG };
     this.updateConfig(options.config ?? {});
@@ -73,9 +81,10 @@ export class RepriseCaptureController {
   }
 
   /** A backend must call this before reading pixels or audio from the source app. */
-  shouldCapture(candidate: Omit<IngestCandidate, "kind">): IngestFilterResult {
+  shouldCapture(candidate: CapturePreflight): IngestFilterResult {
     if (!this.config.enabled) return { allowed: false, matchedRule: "capture:disabled" };
-    return evaluateIngestFilter({ ...candidate, kind: "capture" }, this.getRules());
+    const secureField = checkSecureField(candidate.secureFieldActive, this.skipSecureFields());
+    return secureField.allowed ? evaluateIngestFilter({ ...candidate, kind: "capture" }, this.getRules()) : secureField;
   }
 
   status(): RepriseCaptureStatus {
