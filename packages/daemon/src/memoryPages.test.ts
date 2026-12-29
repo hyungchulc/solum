@@ -8,8 +8,14 @@ import { createSolumContext, createSolumServer, type SolumContext } from "./app.
 let workspaceDir: string;
 let ctx: SolumContext;
 let server: http.Server;
+let fixtureDay: string, dailyPath: string, wikiDailyPath: string;
 
 beforeEach(async () => {
+  // A new workspace seeds today's UTC journal automatically. Keep the test journal
+  // two UTC days in the past, including when a test crosses midnight.
+  fixtureDay = new Date(Date.now() - 2 * 86_400_000).toISOString().slice(0, 10);
+  dailyPath = `05-daily/${fixtureDay}.md`;
+  wikiDailyPath = `topics/${dailyPath}`;
   workspaceDir = await mkdtemp(path.join(os.tmpdir(), "solum-pages-"));
   ctx = await createSolumContext({ workspaceDir, port: 0 });
   server = createSolumServer(ctx);
@@ -54,11 +60,11 @@ const approveAll = async () => { for (const { id } of await pending()) await ok(
 
 describe("memory pages", () => {
   it("lists pages by layer with the notes of single days", async () => {
-    expect((await save("05-daily/2026-12-20.md", "# 2026-12-20\n")).data).toEqual({ saved: true, unchanged: false, path: "05-daily/2026-12-20.md" });
+    expect((await save(dailyPath, `# ${fixtureDay}\n`)).data).toEqual({ saved: true, unchanged: false, path: dailyPath });
     const { data } = await get("pages");
     expect(data).toMatchObject({ listed: true, readOnly: false, instance: ctx.memoryHub.instance(), dailyFolder: "05-daily" });
     expect(data.pages.map((p: { path: string }) => p.path)).toContain("01-xltm/index.md");
-    expect(data.dailyNotes.map((n: { date: string }) => n.date)).toContain("2026-12-20");
+    expect(data.dailyNotes.map((n: { date: string }) => n.date)).toContain(fixtureDay);
     expect((await get("pages", {}, {})).status).toBe(403);
     expect((await get("page", { path: "01-xltm/index.md" }, {})).status).toBe(403);
   });
@@ -140,33 +146,34 @@ describe("memory pages", () => {
   });
 
   it("lets one of several new pages of the same name win", async () => {
-    const answers = await Promise.all(["# One\n", "# Two\n", "# Three\n"].map((content) => save("05-daily/2026-12-29.md", content)));
+    await expect(readFile(onDisk(dailyPath))).rejects.toThrow(/ENOENT/);
+    const answers = await Promise.all(["# One\n", "# Two\n", "# Three\n"].map((content) => save(dailyPath, content)));
     expect(answers.map(({ status }) => status).sort()).toEqual([200, 409, 409]);
-    const { content } = await page("05-daily/2026-12-29.md");
+    const { content } = await page(dailyPath);
     for (const { status, data } of answers) if (status === 409) expect(data.page.content).toBe(content);
   });
 
   it("writes only to the memory that was on the screen", async () => {
     const forest = ctx.memoryHub.instance();
-    await save("05-daily/2026-12-29.md", "# Forest\n");
-    const { seen } = await page("05-daily/2026-12-29.md");
+    expect((await save(dailyPath, "# Forest\n")).status).toBe(200);
+    const { seen } = await page(dailyPath);
     await ok("POST", "/api/memory/switch", { kind: "llm-wiki" });
     const text = { key: "Another memory is in use now, or it was connected again. Nothing is shown from it yet." };
-    expect(await save("05-daily/2026-12-29.md", "# X\n", { instance: forest, seen })).toMatchObject({ status: 409, data: { text } });
+    expect(await save(dailyPath, "# X\n", { instance: forest, seen })).toMatchObject({ status: 409, data: { text } });
     expect((await save("topics/x.md", "# X\n", { instance: forest })).status).toBe(409);
-    expect((await get("page", { instance: forest, path: "05-daily/2026-12-29.md" })).status).toBe(409);
+    expect((await get("page", { instance: forest, path: dailyPath })).status).toBe(409);
     expect((await get("pages", { instance: forest })).status).toBe(409);
     expect((await get("pages")).data.dailyFolder).toBe("topics/05-daily");
-    expect((await save("topics/05-daily/2026-12-29.md", "# Wiki\n")).data.saved).toBe(true);
-    expect((await page("topics/05-daily/2026-12-29.md")).layer).toBe("daily");
+    expect((await save(wikiDailyPath, "# Wiki\n")).data.saved).toBe(true);
+    expect((await page(wikiDailyPath)).layer).toBe("daily");
     await ok("POST", "/api/memory/switch", { kind: "memory-forest" });
 
     // A switch in the middle of a save. It goes to the memory it was meant for.
     const { active } = ctx.memoryHub, status = active.status.bind(active);
     active.status = async () => { ctx.memoryHub.switchSystem("llm-wiki"); return status(); };
-    expect((await save("05-daily/2026-12-29.md", "# Changed\n", { seen })).status).toBe(200);
+    expect((await save(dailyPath, "# Changed\n", { seen })).status).toBe(200);
     active.status = status;
-    expect(await active.read("05-daily/2026-12-29.md")).toMatchObject({ content: "# Changed\n" });
+    expect(await active.read(dailyPath)).toMatchObject({ content: "# Changed\n" });
     expect(ctx.memoryHub.activeKind).toBe("llm-wiki");
   });
 
