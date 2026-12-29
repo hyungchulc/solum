@@ -1858,5 +1858,6 @@ export const en = {
   "Not reported yet. It comes with an answer.": "Not reported yet. It comes with an answer.",
   "These are the last values that each program reported with an answer. Solum asks for nothing just to read them, and it never buys or turns on paid extra use.": "These are the last values that each program reported with an answer. Solum asks for nothing just to read them, and it never buys or turns on paid extra use.",
   "Counted by Solum from its own requests. Use outside Solum is not in it.": "Counted by Solum from its own requests. Use outside Solum is not in it.",
+  "View as table": "View as table",
 } as const
 export type MessageKey = keyof typeof en

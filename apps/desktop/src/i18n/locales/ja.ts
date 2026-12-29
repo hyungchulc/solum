@@ -1860,4 +1860,5 @@ export const ja = {
   "Not reported yet. It comes with an answer.": "まだ報告がありません。回答とともに届きます。",
   "These are the last values that each program reported with an answer. Solum asks for nothing just to read them, and it never buys or turns on paid extra use.": "各プログラムが回答とともに最後に報告した値です。Solumはこの値を読むためだけに問い合わせることはなく、有料の追加利用を購入したり有効にしたりすることもありません。",
   "Counted by Solum from its own requests. Use outside Solum is not in it.": "Solumが自身のリクエストだけを数えた値です。Solumの外での使用は含まれません。",
+  "View as table": "表で見る",
 } satisfies Record<MessageKey, string>

@@ -18,6 +18,7 @@ import { RulesUsed } from './RulesUsed'
 import { AnswerSources } from './TurnHelp'
 import { AllowCall, ToolsUsed, useMyTools } from './ChatTools'
 import { WEB_MODELS } from '../../../../packages/core/src/captions/captions'
+import { readChatDraft, writeChatDraft } from '../chatDraft'
 
 const prompts = [
   {icon:Monitor,label:'Build a live dashboard',message:'Build a live dashboard for active projects'},
@@ -39,7 +40,17 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   const [messages,setMessages]=useState<Message[]>([])
   const [conversation,setConversation]=useState<Conversation>()
   const [listOpen,setListOpen]=useState(false)
-  const [draft,setDraft]=useState('')
+  const [busy,setBusy]=useState(false)
+  const draftKey=data.workspaceKey??''
+  const [draft,setDraft]=useState(()=>readChatDraft(draftKey))
+  const draftKeySeen=useRef(draftKey)
+  useEffect(()=>{
+    // A workspace is another place, even when the view stays open: never carry one's draft into another.
+    if(draftKeySeen.current!==draftKey){ draftKeySeen.current=draftKey;setDraft(readChatDraft(draftKey));return }
+    // While a message is on its way, the saved draft stays: a stop before it reached Solum leaves it to come back.
+    if(busy) return
+    writeChatDraft(draftKey,draft)
+  },[draftKey,draft,busy])
   const [onDevice,setOnDevice]=useState(false)
   // The model that may search the web in this chat. It ends with the chat, the model and the switch, and coming back is no new yes.
   const [webFor,setWebFor]=useState<string>()
@@ -55,7 +66,6 @@ export function HomeView({data,refresh,picked,defaultModel,selectModel,visible,i
   const [asking,setAsking]=useState<{call:ToolCall; decide:(approved?:boolean)=>void}>()
   const waitingCall=useRef(asking);waitingCall.current=asking
   useEffect(()=>()=>waitingCall.current?.decide(),[api])
-  const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
   const [files,setFiles]=useState<AttachmentMeta[]>([])
   const [generated,setGenerated]=useState<EvaluatedDashboard>()

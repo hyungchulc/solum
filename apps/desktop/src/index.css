@@ -529,6 +529,9 @@
 .usage-panel h3, .usage-section-title { font: var(--type-title3); }
 .usage-section-title { margin-block-end: 12px; }
 .evil-chart { inline-size: 100%; min-inline-size: 0; overflow: hidden; }
+.chart-table { margin-block-start: 8px; font: var(--type-caption); }
+.chart-table summary { cursor: pointer; color: var(--label-secondary); }
+.chart-table .table-wrap { margin-block-start: 8px; }
 .usage-chart-tooltip { background: var(--bg-elevated); border: 1px solid var(--border-subtle); color: var(--label-primary); border-radius: 8px; box-shadow: var(--card-shadow); padding: 12px; font: var(--type-caption); min-inline-size: 140px; }
 .usage-chart-tooltip > div { display: flex; justify-content: space-between; gap: 20px; margin-block-start: 8px; color: var(--label-secondary); }
 .provider-quota-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(240px,100%),1fr)); gap: 12px; }

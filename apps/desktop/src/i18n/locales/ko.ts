@@ -1860,4 +1860,5 @@ export const ko = {
   "Not reported yet. It comes with an answer.": "아직 받은 값이 없습니다. 답변과 함께 들어옵니다.",
   "These are the last values that each program reported with an answer. Solum asks for nothing just to read them, and it never buys or turns on paid extra use.": "각 프로그램이 답변과 함께 마지막으로 알려 준 값입니다. Solum은 이 값을 읽으려고 따로 요청하지 않으며, 유료 추가 사용을 구매하거나 켜지 않습니다.",
   "Counted by Solum from its own requests. Use outside Solum is not in it.": "Solum이 자체 요청만 세어 계산한 값입니다. Solum 밖에서 쓴 양은 들어 있지 않습니다.",
+  "View as table": "표로 보기",
 } satisfies Record<MessageKey, string>
