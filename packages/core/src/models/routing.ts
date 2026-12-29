@@ -3,7 +3,8 @@ import { getSettings } from "../settings/settings.js";
 import type { ModelProviderInfo, TaskCategory } from "../types.js";
 import { Harness } from "./harness.js";
 import { AUTO_MODEL, generateAssistantReply, isDashboardRequest, LOCAL_MODEL, type AssistantReply, type AssistantRequest } from "./modelRouter.js";
-import { canAsk, detectAvailableModels, ModelError, type CallOptions } from "./providers.js";
+import { askModel, canAsk, detectAvailableModels, ModelError, placeOf, type CallOptions, type ModelAnswer, type ModelRequest } from "./providers.js";
+import { SentLog, type SentPart, type SentUse } from "./sentLog.js";
 import { budgetStatus, UsageLog, type ModelCall } from "./usage.js";
 import { inEnglish, reasonOf, told, type SolumText } from "../texts.js";
 
@@ -13,6 +14,10 @@ const LIMIT_PAUSE_MS = 15 * 60_000;
 export interface ChatRequest extends Omit<AssistantRequest, "system" | "effort"> {
   /** Ask only models that run on this computer. */
   onDevice?: boolean;
+  /** For the log of what was sent. A message from a connected chat is one of a channel. */
+  usedFor?: "chat" | "channel";
+  /** What stands behind `contextSnippets` and `findings`, by name. */
+  about?: SentPart[];
 }
 
 /** What a message asks for. Whether it must stay on this computer is the caller's choice, never a guess. */
@@ -87,7 +92,13 @@ function refusal(db: OneDb, id: string, task: ModelTask, onDevice: boolean, mode
   }
 }
 
+/** Sends the request to the model of this attempt. It is written down right before that, and nothing goes to a model in another way. */
+export type Send = (request: ModelRequest, options?: CallOptions) => Promise<ModelAnswer>;
+
 export interface RoutedCall {
+  /** For the log of what was sent. */
+  usedFor: SentUse;
+  about: SentPart[];
   /** A model id, or AUTO_MODEL. */
   modelId: string;
   /** Ask only models that run on this computer. */
@@ -95,32 +106,53 @@ export interface RoutedCall {
   task: ModelTask;
   /** How much text goes in, to estimate the usage of a model that reports none. */
   textLength: number;
+  /** Without the rules of the user, because the request can search the web and its words may leave this computer. */
+  bare?: boolean;
   /** With the standing rules and the user's settings for that model. Nothing for a model that takes none. */
-  run(modelId: string, standing: Pick<AssistantRequest, "system" | "effort">): Promise<AssistantReply>;
+  run(modelId: string, standing: Pick<AssistantRequest, "system" | "effort">, send: Send): Promise<AssistantReply>;
 }
 
 /** Makes one call with the chosen model, or with Auto's pick, and records it. With Auto, a model that cannot answer is followed by the next. */
 export async function runRouted(
   db: OneDb,
-  { modelId: wanted, onDevice, task, textLength, run }: RoutedCall,
+  { usedFor, about, modelId: wanted, onDevice, task, textLength, bare, run }: RoutedCall,
   { now = () => new Date() }: { now?: () => Date } = {},
 ): Promise<AssistantReply & { routing?: Routing }> {
-  const usage = new UsageLog(db);
+  const usage = new UsageLog(db), log = new SentLog(db, now);
   const harness = new Harness(db);
 
   const ask = async (modelId: string, reason: string) => {
     const at = now();
     const started = performance.now();
-    const record = (call: Pick<ModelCall, "status"> & Partial<ModelCall>) => usage.record({
-      at: at.toISOString(), model: modelId, task, reason, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, usageSource: "unknown",
-      durationMs: Math.round(performance.now() - started), ...call,
-    });
-    const standing = canAsk(modelId) ? harness.compose(modelId, { task, onDevice }) : undefined;
+    const sent = new Map<string, string[] | undefined>(), unsent = new Set<string>();
+    const send: Send = async (request, options = {}) => {
+      const place = await placeOf(modelId);
+      let entry = "";
+      const answer = await askModel(modelId, request, { ...options, check: () => {
+        options.check?.();
+        const { system, prompt, web } = request;
+        entry = log.begin({ usedFor, name: modelId, place, task, reason, parts: about, web, text: { system, prompt } });
+        sent.set(entry, undefined);
+      } }).catch((error: unknown) => {
+        if (error instanceof ModelError && error.unsent) unsent.add(entry);
+        throw error;
+      });
+      sent.set(entry, answer.searched);
+      return answer;
+    };
+    const record = (call: Pick<ModelCall, "status"> & Partial<ModelCall>) => {
+      const { id: usageId } = usage.record({
+        at: at.toISOString(), model: modelId, task, reason, inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, usageSource: "unknown",
+        durationMs: Math.round(performance.now() - started), ...call,
+      });
+      for (const [entry, searched] of sent) log.end(entry, unsent.has(entry) ? "unsent" : call.status, { usageId, searched });
+    };
+    const standing = canAsk(modelId) && !bare ? harness.compose(modelId, { task, onDevice }) : undefined;
     const rules = standing && { rules: standing.versions };
     try {
       const { reasoningEffort } = getSettings(db).models;
       const reply = await run(modelId, standing
-        ? { system: standing.prompt, ...(reasoningEffort !== "auto" && { effort: reasoningEffort }) } : {});
+        ? { system: standing.prompt, ...(reasoningEffort !== "auto" && { effort: reasoningEffort }) } : {}, send);
       if (reply.modelUsed !== LOCAL_MODEL) {
         record({ status: "ok", ...rules, ...(reply.usage ? { ...reply.usage, usageSource: "measured" } : {
           inputTokens: Math.ceil(textLength / 4), outputTokens: Math.ceil(reply.reply.length / 4), usageSource: "estimated",
@@ -131,7 +163,7 @@ export async function runRouted(
     } catch (error) {
       if (error instanceof ModelError) {
         record({ status: error.kind === "limit" || error.kind === "stopped" ? error.kind : "error", error: error.message, ...rules });
-      }
+      } else for (const entry of sent.keys()) log.end(entry, "error");
       throw error;
     }
   };
@@ -175,12 +207,16 @@ export async function answerChat(
   request: ChatRequest,
   { now, ...options }: CallOptions & { now?: () => Date } = {},
 ): Promise<AssistantReply & { routing?: Routing }> {
-  if (isDashboardRequest(request.message)) return generateAssistantReply({ ...request, modelId: LOCAL_MODEL }, options);
+  if (isDashboardRequest(request.message)) return generateAssistantReply({ ...request, modelId: LOCAL_MODEL });
+  const { usedFor = "chat", history = [], contextSnippets, findings, about = [
+    ...(contextSnippets.length ? [{ kind: "memory" as const, count: contextSnippets.length }] : []), ...(findings ? [{ kind: "tool_answers" as const }] : []),
+  ] } = request;
   return runRouted(db, {
+    usedFor, about: [{ kind: "message" }, { kind: "earlier", count: history.length }, ...about],
     modelId: request.modelId,
     onDevice: request.onDevice,
     task: classifyTask(request.message),
-    textLength: request.message.length + request.contextSnippets.join("").length + (request.history ?? []).reduce((sum, { text }) => sum + text.length, 0),
-    run: (modelId, standing) => generateAssistantReply({ ...request, ...standing, modelId }, options),
+    textLength: request.message.length + request.contextSnippets.join("").length + (request.findings?.length ?? 0) + (request.history ?? []).reduce((sum, { text }) => sum + text.length, 0),
+    run: (modelId, standing, send) => generateAssistantReply({ ...request, ...standing, modelId }, (asked) => send(asked, options)),
   }, { now });
 }

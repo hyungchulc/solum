@@ -21,6 +21,8 @@ export interface ChannelConnector {
   readonly url: string;
   /** The service gives each message to one reader only, so nobody else may look while a chat is connected. */
   readonly oneReader?: boolean;
+  /** In a chat of the user with themselves, everything that is sent there comes back as received. */
+  readonly echoes?: boolean;
   chats(): Promise<ChannelChat[]>;
   /** Who can read the chat at this moment. Empty when it is gone. */
   people(chatId: string, signal?: AbortSignal): Promise<string[]>;

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import type { OneDb } from "../db/oneDb.js";
 import { evaluateIngestFilter } from "../security/ingestFilter.js";
+import { scrubSecrets } from "../security/scrubSecrets.js";
 import { getSettings, settingsToExclusionRules } from "../settings/settings.js";
 import type { OneDbRecord, SolumSettings } from "../types.js";
 
@@ -168,7 +169,7 @@ export class NativeCaptureWriter {
           !allows(sample.context, settings, sample.text)) return null;
       const timestamp = new Date(capturedAt).toISOString();
       return this.db.createRecord({
-        type: "capture", provenance: "ocr", title: sample.context.windowTitle, body: sample.text,
+        type: "capture", provenance: "ocr", title: scrubSecrets(sample.context.windowTitle), body: scrubSecrets(sample.text),
         startAt: timestamp, tags: ["native-screen"],
         properties: { source: "solum-native-screen", appName: sample.context.activeApp.name,
           bundleId: sample.context.activeApp.bundleId, capturedAt: timestamp },

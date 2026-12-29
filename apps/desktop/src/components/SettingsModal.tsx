@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowDown, ArrowUp, BarChart3, CalendarClock, Cpu, Palette, Plug, ShieldCheck, SlidersHorizontal, Trees, Wrench, X } from 'lucide-react'
+import { ArrowDown, ArrowUp, BarChart3, CalendarClock, CircleHelp, Cpu, Palette, Plug, ShieldCheck, SlidersHorizontal, Trees, Wrench, X } from 'lucide-react'
 import { type Bootstrap, type SettingsPatch, type SettingsSection, type SignInCheck, type SolumSettings, type TaskCategory } from '../api'
 import { useApi } from '../workspace'
 import { SETTING_RANGES, SETTINGS_SECTIONS, STAGED_SETTINGS, mergeSettings } from '../../../../packages/core/src/settings/settings'
@@ -8,6 +8,7 @@ import { initializeI18n, LOCALES, SUPPORTED_LOCALES, useI18n, type MessageKey } 
 import { said } from '../i18n/said'
 import { NOTE_TEXTS } from '../../../../packages/core/src/texts'
 import { BackupPanel } from './BackupPanel'
+import type { HelpPlace } from '../help'
 import { ShortcutRecorder } from './ShortcutRecorder'
 import { isNativeQuickCapture, type NativeCaptureStatus } from '../nativeQuickCapture'
 import { StoragePanel } from './StoragePanel'
@@ -101,10 +102,13 @@ function NativeNoticeSetting() {
 }
 type Option = { value: string; label: string }
 
-export function SettingsModal({ data, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, initialTab = 'general', close, onSettings, onData = async () => {} }: {
+export function SettingsModal({ data, nativeCaptureStatus='inactive', nativeCaptureEnabled=false, nativeCapturePreferenceFailed=false, onNativeCaptureEnabled, initialTab = 'general', close, onSettings, onData = async () => {}, openSent, help = () => {} }: {
   data: Bootstrap; initialTab?: SettingsSection; nativeCaptureStatus?: NativeCaptureStatus; nativeCaptureEnabled?:boolean; nativeCapturePreferenceFailed?:boolean; onNativeCaptureEnabled?:(value:boolean)=>void; close: () => void; onSettings: (settings: SolumSettings) => void
+  /** Shows the log of what was sent. */
+  openSent?: () => void
   /** Records were removed. */
   onData?: () => Promise<void>
+  help?: (place: HelpPlace) => void
 }) {
   const api = useApi()
   const { t, locale } = useI18n()
@@ -180,6 +184,7 @@ export function SettingsModal({ data, nativeCaptureStatus='inactive', nativeCapt
           {field('general', 'defaultLandingView', 'Default landing view', options(['Home', 'One DB', 'Memory', 'Scheduler', 'Connections', 'Security'].map(value => [value, value as MessageKey])), 'Saved for the next workspace launch.')}
           {field('general', 'noticePopups', 'Show new notices as they come', undefined, 'The bell at the top counts them either way.')}
           <NativeNoticeSetting/>
+          {field('general', 'showTips', 'Show tips on Home')}
         </Group>
         <Group title={t('Startup')} >
           {field('general', 'launchAtLogin', 'Launch at login')}
@@ -270,7 +275,7 @@ export function SettingsModal({ data, nativeCaptureStatus='inactive', nativeCapt
         <Group title={t('Services')}>
           {field('connections','mcpServerEnabled','MCP server enabled',undefined,'Off shuts out every agent from its next request on.')}{field('connections','mcpHttpEnabled','HTTP MCP transport enabled')}
           {field('connections','repriseCaptureEnabled','Reprise capture enabled',undefined,'Native capture is staged; nothing is recorded in this build.')}
-          {field('connections','captureIntervalSec','Capture interval (sec)')}{field('connections','tailscaleBridgeEnabled','Tailscale VM bridge')}
+          {field('connections','captureIntervalSec','Capture interval (sec)')}
         </Group>
       </>
       case 'scheduler': return <Group title={t('Automation policy')} hint={t('Each job has its own switch in the Scheduler view.')}>
@@ -283,8 +288,16 @@ export function SettingsModal({ data, nativeCaptureStatus='inactive', nativeCapt
           {field('privacy','gateStrictness','Execution Gate strictness',options([['standard','Standard'],['strict','Strict']]),'For agents that are connected through MCP. Standard is how it has worked so far. Strict lets them read, and propose changes to memory. They cannot add records, run jobs or change how Solum looks. It does not hold back other programs on this computer.')}
           {field('privacy','flagSuspiciousDirectives','Flag suspicious directives',undefined,'Marks text from elsewhere that reads like orders to an AI. It is never followed either way.')}
         </Group>
+        <Group title={t('What leaves your computer')} hint={t('Solum writes down every request to a model and every call of your tools: when, where to, and what was in it by name. The list stays on this computer.')}>
+          {field('privacy','sentRetentionDays','Keep the list for (days)',undefined,'0 keeps it until you delete it.')}
+          {field('privacy','keepSentText','Keep the exact words, too',undefined,'From now on. It is a second copy of your messages, notes and files in this workspace and its backups, and it stays when you delete the original. Switching it off deletes the words that were kept here, not those in backups.')}
+          {openSent && <Row label={t('The list')}><button type="button" className="btn" onClick={openSent}>{t('Open the list')}</button></Row>}
+        </Group>
         <Group title={t('Capture exclusions')} hint={t('Exclusions apply before ingestion and take effect immediately.')}>
           {([['excludeApps','Excluded Apps'],['excludeNotificationApps','Excluded Notification Apps'],['excludeNotificationKeywords','Excluded Notification Keywords']] as const).map(([key,label]) => <PillList key={key} label={t(label)} items={settings.privacy[key]} onChange={value => change('privacy',key,value)}/>)}
+        </Group>
+        <Group title={t('Problem reports')} hint={t('Solum never sends diagnostics. A report is made only when you ask for it, and you see all of it before you save or copy it.')}>
+          <Row label={t('Report a problem')}><button type="button" className="btn" aria-haspopup="dialog" onClick={() => help('report')}>{t('Report a problem')}</button></Row>
         </Group>
       </>
       case 'usage': return <Group title={t('Usage preferences')} hint={t('Every request to a model is counted. Its text is not stored there.')}>
@@ -294,6 +307,7 @@ export function SettingsModal({ data, nativeCaptureStatus='inactive', nativeCapt
       case 'advanced': return <>
         <Group title={t('Local daemon')}>
           {field('advanced','dataRetentionDays','Keep captures for (days)',undefined,'Older ones are deleted every night, except bookmarked ones and those in use. 0 keeps them all.')}
+          {field('advanced','soundRetentionDays','Keep the sound of meetings for (days)',undefined,'Older sound is deleted every night, for good. The meeting, its transcript and its summary stay. Bookmarked meetings and those without a transcript keep their sound. 0 keeps it all.')}
           {field('advanced','trashRetentionDays','Keep the trash for (days)',undefined,'Records that have been in the trash for longer are removed for good every night. 0 keeps them all. Captures in the trash also go when they are older than captures are kept.')}
         </Group>
         <Group title={t('Backups')}>
@@ -320,7 +334,9 @@ export function SettingsModal({ data, nativeCaptureStatus='inactive', nativeCapt
         document.getElementById(`settings-tab-${settingsTabs[next].id}`)?.focus()
       }}><Icon/><span>{t(title)}</span></button>)}
     </div><p>{t('Changes save automatically.')}</p></aside>
-    <div className="settings-content"><header className="settings-header"><div><h2>{t(current.title)}</h2><p>{t(current.description)}</p></div><button type="button" className="icon" aria-label={t('Close')} disabled={busy} onClick={close}><X/></button></header>
+    <div className="settings-content"><header className="settings-header"><div><h2>{t(current.title)}</h2><p>{t(current.description)}</p></div><div className="flex gap-2">
+      <button type="button" className="icon" aria-label={t('Help: {topic}', { topic: t(current.title) })} title={t('Help: {topic}', { topic: t(current.title) })} aria-haspopup="dialog" onClick={() => help(`settings:${tab}`)}><CircleHelp/></button>
+      <button type="button" className="icon" aria-label={t('Close')} disabled={busy} onClick={close}><X/></button></div></header>
       <div className="settings-pane" role="tabpanel" id={`settings-pane-${tab}`} aria-labelledby={`settings-tab-${tab}`} tabIndex={0} key={tab}>
         <fieldset disabled={busy} className="settings-fields">{pane()}</fieldset>
         {reset && <section className="settings-confirm" role="alertdialog" aria-label={reset==='all' ? t('Reset all settings to defaults?') : t('Reset {section}?',{section:t(settingsTabs.find(item=>item.id===reset)!.title)})}>

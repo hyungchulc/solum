@@ -10,6 +10,7 @@ import {
 } from "./backup.js";
 import { RECORDINGS_FOLDER } from "../meetings/recordings.js";
 import { GENERATION_KEY } from "../db/workspaceKey.js";
+import { FOREST_AGENT_KEY } from "../memory/forestAgent.js";
 
 /** Everything of a workspace that a backup replaces. Passwords of messengers and Solum's locks stay as they are. */
 const ITEMS = [DATABASE, `${DATABASE}-wal`, `${DATABASE}-shm`, "uploads", RECORDINGS_FOLDER, ...MEMORY_FOLDERS];
@@ -274,6 +275,9 @@ function prepareDatabase(workspaceDir: string, before: string, state: RestoreSta
 
     sqlite.exec("BEGIN IMMEDIATE");
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'channel_connections'").get()) sqlite.exec("UPDATE channel_connections SET enabled = 0");
+    if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'mcp_servers'").get()) sqlite.exec("UPDATE mcp_servers SET enabled = 0");
+    // Chats go to a forest only after a new yes.
+    sqlite.prepare("DELETE FROM settings WHERE key = ?").run(FOREST_AGENT_KEY);
     // The window that recorded has to begin anew. What this one has can be finished.
     if (sqlite.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'recordings'").get()) sqlite.prepare("UPDATE recordings SET lease = ?").run(randomUUID());
     for (const id of jobs) sqlite.prepare("UPDATE scheduler_jobs SET enabled = 0 WHERE id = ?").run(id);

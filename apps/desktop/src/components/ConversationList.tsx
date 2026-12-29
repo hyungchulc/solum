@@ -1,11 +1,18 @@
 import { useEffect, useState } from 'react'
-import { Pencil, Pin, PinOff, Trash2, X } from 'lucide-react'
+import { Download, Pencil, Pin, PinOff, Trash2, Trees, X } from 'lucide-react'
 import { type Conversation } from '../api'
 import { useApi } from '../workspace'
 import { useI18n } from '../i18n'
+import { ChatImport, chatOrigins, dayOf } from './ChatImport'
 import { errorMessage, stamp, useAction } from './ui'
 
-export function ConversationList({current,opening,disabled,open,changed,close}:{
+/** As many as solumd gives at once. */
+const MOST_LISTED = 500
+
+export function ConversationList({workspace,forest,current,opening,disabled,open,changed,close}:{
+  workspace:string
+  /** The user marks which chats go to the Memory Forest. */
+  forest:boolean
   current?:Conversation; opening?:string; disabled:boolean; open:(id:string)=>void
   /** After a rename or a pin. Nothing after the chat was deleted. */
   changed:(id:string,conversation?:Conversation)=>void; close:()=>void
@@ -18,6 +25,7 @@ export function ConversationList({current,opening,disabled,open,changed,close}:{
   const [reload,setReload] = useState(0)
   const [renaming,setRenaming] = useState<string>()
   const [deleting,setDeleting] = useState<string>()
+  const [importing,setImporting] = useState(false)
   const {busy,error,run} = useAction()
   const term = query.trim()
 
@@ -40,9 +48,10 @@ export function ConversationList({current,opening,disabled,open,changed,close}:{
   })
   const locked = disabled||!!busy
 
-  return <aside className="chat-list" aria-label={t('Chats')} onKeyDown={e=>{ if (e.key==='Escape'&&!renaming&&!deleting) close() }}>
+  return <aside className="chat-list" aria-label={t('Chats')} onKeyDown={e=>{ if (e.key==='Escape'&&!renaming&&!deleting&&!importing) close() }}>
     <div className="flex items-center gap-2">
       <input className="field" type="search" placeholder={t('Search chats…')} aria-label={t('Search chats')} value={query} onChange={e=>setQuery(e.target.value)}/>
+      <button className="icon" disabled={locked} title={t('Import chats')} aria-label={t('Import chats')} onClick={()=>setImporting(true)}><Download/></button>
       <button className="icon" title={t('Close')} aria-label={t('Close')} onClick={close}><X/></button>
     </div>
     {(failed||error) && <p role="alert">{failed||error}</p>}
@@ -62,8 +71,10 @@ export function ConversationList({current,opening,disabled,open,changed,close}:{
           <button className="btn danger" disabled={locked} onClick={()=>void act(chat.id,async()=>{ await api.deleteConversation(chat.id); return {} })}>{t('Delete')}</button></div>
       </div> : <>
         <button className="chat-open" disabled={locked} aria-current={chat.id===current?.id||undefined} aria-busy={opening===chat.id||undefined} onClick={()=>open(chat.id)}>
-          <span className="truncate">{chat.title}</span><small>{stamp(chat.updatedAt,locale)}</small></button>
+          <span className="truncate">{chat.title}</span><small>{chat.importedFrom?`${chatOrigins[chat.importedFrom]} · ${dayOf(chat.updatedAt,locale)}`:stamp(chat.updatedAt,locale)}</small></button>
         <span className="chat-tools">
+          {forest && !chat.onDevice && <button className="icon" disabled={locked} aria-pressed={!!chat.forest} title={t(chat.forest?'Bring no more of this chat into the forest':'Bring this chat into the forest')} aria-label={t(chat.forest?'Bring no more of {item} into the forest':'Bring {item} into the forest',{item:chat.title})}
+            onClick={()=>void act(chat.id,()=>api.updateConversation(chat.id,{forest:!chat.forest}))}><Trees className={chat.forest?'text-accent':undefined}/></button>}
           <button className="icon" disabled={locked} aria-pressed={chat.pinned} title={t(chat.pinned?'Unpin':'Pin')} aria-label={t(chat.pinned?'Unpin {item}':'Pin {item}',{item:chat.title})}
             onClick={()=>void act(chat.id,()=>api.updateConversation(chat.id,{pinned:!chat.pinned}))}>{chat.pinned?<PinOff/>:<Pin/>}</button>
           <button className="icon" disabled={locked} title={t('Rename')} aria-label={t('Rename {item}',{item:chat.title})} onClick={()=>setRenaming(chat.id)}><Pencil/></button>
@@ -71,5 +82,7 @@ export function ConversationList({current,opening,disabled,open,changed,close}:{
         </span>
       </>}
     </li>)}</ul>
+    {chats?.length===MOST_LISTED && <p className="muted">{t('Only the newest ones are shown. Search finds the others.')}</p>}
+    {importing && <ChatImport workspace={workspace} done={()=>setReload(n=>n+1)} close={()=>setImporting(false)}/>}
   </aside>
 }

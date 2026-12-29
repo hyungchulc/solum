@@ -4,8 +4,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api, type Bootstrap, type Conversation, type ConversationTurn } from './api'
 import { HomeView } from './components/HomeView'
 import { Markdown, parseMarkdown } from './components/Markdown'
+import { changeProse } from '../../../packages/core/src/markdown'
 
-afterEach(()=>{ cleanup(); vi.restoreAllMocks() })
+afterEach(()=>{ cleanup(); vi.restoreAllMocks(); try { window.localStorage.clear() } catch { /* No storage in this page. */ } })
 const show = (text:string) => render(<Markdown text={text}/>).container.querySelector('.markdown')!
 
 describe('Markdown',()=>{
@@ -40,6 +41,18 @@ describe('Markdown',()=>{
     }
     expect(show('snake_case_name and 2 * 3 * 4').innerHTML).toBe('<p>snake_case_name and 2 * 3 * 4</p>')
   })
+  it('shows as code exactly what solumd leaves alone as code',()=>{
+    const parts = ['```','~~~','`','``','\n','\n\n','- ','> ','  ','|','\n|---|\n','# ','**','*','[9]','x9','\\','1. ','[9](https://a.test)','~~','_']
+    let seed = 11
+    const next = () => (seed = (seed*1103515245+12345)%2**31)/2**31
+    const code = (text:string) => { const {container} = render(<Markdown text={text}/>); const found = [...container.querySelectorAll('code')].map(item=>{ item.remove(); return item.textContent }), rest = container.textContent; cleanup(); return {found,rest} }
+    for (let i = 0; i<400; i++) {
+      const text = Array.from({length:2+Math.floor(next()*12)},()=>parts[Math.floor(next()*parts.length)]).join('')
+      const before = code(text)
+      expect(code(changeProse(text,part=>part.replaceAll('9','8'))),JSON.stringify(text)).toEqual({found:before.found,rest:before.rest!.replaceAll('9','8')})
+    }
+  })
+
   it('keeps numbers that go on and lists apart',()=>{
     expect(parseMarkdown('3. c\n4. d\n- x')).toMatchObject([{kind:'list',ordered:true,start:3,items:[{},{}]},{kind:'list',ordered:false}])
     expect(parseMarkdown('- a\n\n- b\n\ntext')).toMatchObject([{kind:'list',items:[{},{}]},{kind:'text',text:'text'}])
@@ -61,6 +74,16 @@ const props = {data,refresh:vi.fn(async()=>{}),visible:true,picked:'',defaultMod
 const click = (name:string) => act(async()=>{ fireEvent.click(screen.getByRole('button',{name})) })
 
 describe('Chats',()=>{
+  it('shows an imported chat as it was, without empty messages, and says what goes along',async()=>{
+    vi.spyOn(api,'conversations').mockResolvedValue({conversations:[chat('a',{importedFrom:'chatgpt'})]})
+    vi.spyOn(api,'conversation').mockResolvedValue({conversation:chat('a',{importedFrom:'chatgpt'}),turns:[
+      turn('',{reply:'Welcome',modelUsed:'ChatGPT (gpt-5)',imported:true}),turn('Look',{reply:'',modelUsed:'ChatGPT',files:[{id:'',name:'heron.png'}],imported:true})]})
+    const {container} = render(<HomeView {...props} selectModel={vi.fn()}/>)
+    await click('Chats'); fireEvent.click(await screen.findByRole('button',{name:/^Chat a/}))
+    expect(await screen.findByText('Welcome')).toBeTruthy(); expect(screen.getByText('ChatGPT (gpt-5)')).toBeTruthy(); expect(screen.getByText('heron.png')).toBeTruthy()
+    expect([container.querySelectorAll('.message-user').length,container.querySelectorAll('.message-assistant').length]).toEqual([1,1])
+    expect(screen.getByText(/^Imported from ChatGPT\./)).toBeTruthy()
+  })
   it('opens an earlier chat with its model and switch, and goes on in it',async()=>{
     const list = vi.spyOn(api,'conversations').mockResolvedValue({conversations:[chat('a',{modelId:'claude',onDevice:true})]})
     vi.spyOn(api,'conversation').mockResolvedValue({conversation:chat('a',{modelId:'claude',onDevice:true}),turns:[turn('Private',{onDevice:true,files:[{id:'f',name:'a.txt'}]})]})
@@ -86,6 +109,33 @@ describe('Chats',()=>{
     await click('Send message')
     expect(send).toHaveBeenLastCalledWith('Fresh',undefined,[],false,undefined)
     expect(list).toHaveBeenCalled()
+  })
+
+  it('searches the web only in this chat, with this model, and shows what it found',async()=>{
+    vi.spyOn(api,'conversations').mockResolvedValue({conversations:[chat('a')]})
+    const web = {searched:['heron flight'],pages:[{number:1,cited:true,title:'Birds',url:'https://birds.example/heron'}]}
+    vi.spyOn(api,'conversation').mockResolvedValue({conversation:chat('a'),turns:[turn('Earlier',{web})]})
+    const send = vi.spyOn(api,'chat').mockResolvedValue({reply:'Far [1]',modelUsed:'claude',contextSnippets:[],conversation:chat('new'),web:{...web,searched:['heron speed']}})
+    const page = render(<HomeView {...props} selectModel={vi.fn()}/>)
+    const box = () => screen.getByRole('checkbox',{name:'Look it up on the web'}) as HTMLInputElement
+    const write = async(text:string) => { fireEvent.change(screen.getByRole('textbox',{name:'Message Solum'}),{target:{value:text}}); await click('Send message') }
+    expect(box().checked).toBe(false)
+    fireEvent.click(box()); screen.getByText(/^Claude searches the web with what you write in this chat/)
+    await write('How far?')
+    expect(send).toHaveBeenLastCalledWith('How far?',undefined,[],false,undefined,'claude')
+    screen.getByText('Searched the web for: heron speed')
+    expect(screen.getByRole('link',{name:'Birds'}).getAttribute('href')).toBe('https://birds.example/heron')
+    await write('And now?'); expect(send).toHaveBeenLastCalledWith('And now?',undefined,[],false,'new','claude')
+    // Gone and back is no new yes: the switch, the model, a new chat and another chat.
+    const onDevice = () => fireEvent.click(screen.getByRole('checkbox',{name:'Only on this computer'}))
+    onDevice(); expect([box().checked,box().disabled]).toEqual([false,true]); onDevice(); expect([box().checked,box().disabled]).toEqual([false,false])
+    fireEvent.click(box())
+    page.rerender(<HomeView {...props} picked="auto" selectModel={vi.fn()}/>); expect([box().checked,box().disabled]).toEqual([false,true])
+    page.rerender(<HomeView {...props} selectModel={vi.fn()}/>); expect(box().checked).toBe(false)
+    fireEvent.click(box()); await click('New chat'); expect(box().checked).toBe(false)
+    fireEvent.click(box()); await click('Chats'); fireEvent.click(await screen.findByRole('button',{name:/^Chat a/}))
+    await screen.findByText('Searched the web for: heron flight'); expect(box().checked).toBe(false)
+    await write('More'); expect(send).toHaveBeenLastCalledWith('More',undefined,[],false,'a')
   })
 
   it('goes by the newest wish when a chat opens slowly',async()=>{
@@ -184,5 +234,54 @@ describe('Chats',()=>{
     expect(remove.mock.calls).toEqual([['b'],['a']])
     // The open chat is gone, so a new one begins.
     expect(screen.queryByText('Hello')).toBeNull()
+  })
+
+  it('keeps an unsent draft after the app closes, one for each workspace, and clears it when sent',async()=>{
+    window.history.replaceState({},'','/')
+    const withKey=(workspaceKey:string)=>({...data,workspaceKey} as unknown as Bootstrap)
+    const box=()=>screen.getByRole('textbox',{name:'Message Solum'}) as HTMLTextAreaElement
+    const first=render(<HomeView {...props} data={withKey('ws-a')} selectModel={vi.fn()}/>)
+    fireEvent.change(box(),{target:{value:'Unsent thought'}})
+    first.unmount()
+    render(<HomeView {...props} data={withKey('ws-a')} selectModel={vi.fn()}/>)
+    expect(box().value).toBe('Unsent thought')
+    // Another workspace does not see it.
+    cleanup(); render(<HomeView {...props} data={withKey('ws-b')} selectModel={vi.fn()}/>)
+    expect(box().value).toBe('')
+    fireEvent.change(box(),{target:{value:'B draft'}})
+    cleanup()
+    // Even without a remount, switching workspace drops the old text before the other one's draft comes in.
+    const {rerender}=render(<HomeView {...props} data={withKey('ws-a')} selectModel={vi.fn()}/>)
+    expect(box().value).toBe('Unsent thought')
+    rerender(<HomeView {...props} data={withKey('ws-b')} selectModel={vi.fn()}/>)
+    await waitFor(()=>expect(box().value).toBe('B draft'))
+    // Sending clears the saved draft.
+    vi.spyOn(api,'chat').mockResolvedValue({reply:'ok',modelUsed:'claude',contextSnippets:[],conversation:chat('c')})
+    cleanup(); render(<HomeView {...props} data={withKey('ws-a')} selectModel={vi.fn()}/>)
+    expect(box().value).toBe('Unsent thought')
+    await click('Send message')
+    expect(window.localStorage.getItem('solum.chat-draft.ws-a')).toBeNull()
+    cleanup(); render(<HomeView {...props} data={withKey('ws-a')} selectModel={vi.fn()}/>)
+    expect(box().value).toBe('')
+  })
+
+  it('keeps the draft saved while a message is on its way, so a stop before delivery does not lose it',async()=>{
+    window.history.replaceState({},'','/')
+    const withKey=(workspaceKey:string)=>({...data,workspaceKey} as unknown as Bootstrap)
+    const box=()=>screen.getByRole('textbox',{name:'Message Solum'}) as HTMLTextAreaElement
+    let finish!: (value: Awaited<ReturnType<typeof api.chat>>) => void
+    vi.spyOn(api,'chat').mockImplementation(()=>new Promise(resolve=>{ finish=resolve }))
+    const view=render(<HomeView {...props} data={withKey('ws-in-flight')} selectModel={vi.fn()}/>)
+    fireEvent.change(box(),{target:{value:'Not delivered yet'}})
+    await click('Send message')
+    // The field is empty and the model is waiting, but the saved draft is still there.
+    expect(box().value).toBe('')
+    expect(window.localStorage.getItem('solum.chat-draft.ws-in-flight')).toBe('Not delivered yet')
+    // A stop here leaves nothing delivered; opening again brings the text back.
+    view.unmount()
+    render(<HomeView {...props} data={withKey('ws-in-flight')} selectModel={vi.fn()}/>)
+    expect(box().value).toBe('Not delivered yet')
+    await act(async()=>finish({reply:'ok',modelUsed:'claude',contextSnippets:[],conversation:chat('c')}))
+    cleanup()
   })
 })

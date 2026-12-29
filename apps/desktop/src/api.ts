@@ -17,6 +17,7 @@ import type { LinePlace, TimelineLines, TimelineWindow } from '../../../packages
 import type { RecordAnswer } from '../../../packages/core/src/models/recordAnswers'
 import type { SavedView } from '../../../packages/core/src/db/savedViews'
 import type { DoctorReport } from '../../../packages/core/src/doctorReport'
+import type { ReportPart } from '../../../packages/core/src/problemReport'
 import type { CleanupPlan, CleanupResult, StorageAudit } from '../../../packages/core/src/db/storage'
 import type { BackupSummary } from '../../../packages/core/src/backup/backup'
 import type { RestoreStatus } from '../../../packages/core/src/backup/restore'
@@ -24,6 +25,10 @@ import type { Notice, NoticeList } from '../../../packages/core/src/notices'
 import type { HarnessVersion } from '../../../packages/core/src/models/harness'
 import type { MemoryPageOutline } from '../../../packages/core/src/memory/links'
 import type { MemoryBacklink, ResolvedMemoryLink } from '../../../packages/core/src/memory/pages'
+import type { McpGrants, McpServerInfo, McpToolMode, NewMcpServer } from '../../../packages/core/src/adapters/mcpServers'
+import type { SentEntry, SentFilter } from '../../../packages/core/src/models/sentLog'
+import type { ForestAgent, ForestAgentInfo, ForestAnswers, ForestPreview } from '../../../packages/core/src/memory/forestAgent'
+import type { ToolCall, ToolStep } from '../../../packages/core/src/models/chatTools'
 import type { Conversation, ConversationTurn } from '../../../packages/core/src/db/conversations'
 import type { ChannelLogin } from '../../../packages/core/src/adapters/channelRuntime'
 import type { ChannelChat } from '../../../packages/core/src/adapters/channels'
@@ -33,7 +38,8 @@ import type { SignInCheck } from '../../../packages/core/src/models/providers'
 import type { ImportOptions, ImportPreview, ImportResult } from '../../../packages/core/src/transfer/importNotes'
 import type { ImportSource } from '../../../packages/core/src/transfer/notes'
 import type { ExportedNotes } from '../../../packages/core/src/transfer/exportNotes'
-export type { ExportedNotes, ImportOptions, ImportPreview, ImportResult, ImportSource }
+import type { ChatPreview, PlannedChat } from '../../../packages/core/src/transfer/chats'
+export type { ChatPreview, PlannedChat, ExportedNotes, ImportOptions, ImportPreview, ImportResult, ImportSource }
 import type { BudgetStatus, ModelCall, ModelUsageTotal } from '../../../packages/core/src/models/usage'
 import type { Language } from '../../../packages/core/src/languages'
 import type { RepriseCaptureStatus } from '../../../packages/core/src/reprise/repriseCapture'
@@ -41,7 +47,11 @@ import type { McpServerCheck } from '../../../packages/core/src/adapters/mcpClie
 import type { SolumText } from '../../../packages/core/src/texts'
 
 export type * from '../../../packages/core/src/types'
-export type { Conversation, ConversationTurn }
+export type { Conversation, ConversationTurn, McpServerInfo, NewMcpServer, SentEntry, SentFilter, ToolCall, ToolStep }
+export type { ForestAnswers, ForestPreview }
+export type ForestReport = Awaited<ReturnType<ForestAgent['doctor']>>
+/** `version` is null while the forest program is not installed. */
+export interface ForestStatus {version:string|null; agent?:ForestAgentInfo; waiting?:number; problem?:{error:string; text?:SolumText}}
 export type { ChannelChat, ChannelLogin, CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
 export type { BackupSummary, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus }
 export type { RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
@@ -90,6 +100,9 @@ export interface Bootstrap {
   overlaps: {schedule:string; jobIds:string[]}[]
   channels: ChannelAdapterInfo[]
   agentServices: AgentServiceInfo[]
+  /** Which chats go to the forest that Solum is an agent of, if there is one. */
+  forestTakes?: ForestAgentInfo['conversations']
+  grokBotBridge: { command: string; /** When an agent last asked through it, since solumd started. */ seenAt?: string }
   grokBotMcpConfig: { mcpServers: { solum: { type: string; url: string } } }
   exclusionRules: ExclusionRules
   repriseStatus: RepriseCaptureStatus
@@ -103,10 +116,17 @@ interface Reply {
   modelUsed:string
   contextSnippets:string[]
   rules?:number[]
+  web?:ConversationTurn['web']
+  tools?:ToolStep[]
+  waiting?:undefined
   conversation:Conversation
   generatedDashboard?:LiveDashboardSpec
   evaluatedDashboard?:EvaluatedDashboard | null
 }
+
+/** Nothing is answered yet, because the user has to decide about a call of a tool. */
+interface Waiting { waiting:ToolCall; tools:ToolStep[] }
+interface TurnReply { help:TurnAnswer; waiting?:undefined }
 
 /** Newest first. `truncated` when there are more than were asked for. */
 export interface RecentMemory {
@@ -115,7 +135,10 @@ export interface RecentMemory {
 }
 
 /** What is imported, exactly as the preview was made for it. */
+export interface ChatsToImport { workspace:string; source:ImportSource }
 export interface NotesToImport { workspace:string; source:ImportSource; options:ImportOptions }
+
+const sentQuery = ({left,...filter}:SentFilter,more:Record<string,string>|false) => new URLSearchParams({...filter,...(left&&{left:'true'}),...more})
 
 export const endpoint = 'http://127.0.0.1:47821'
 const base = '__TAURI_INTERNALS__' in window && location.port !== '1420' ? endpoint : ''
@@ -198,6 +221,8 @@ type MemorySelection = {active:MemorySystemKind; status:MemoryAdapterStatus}
 
 export const api = {
   previewNotes: ({workspace,source,options}:NotesToImport,signal?:AbortSignal) => request<{preview:ImportPreview}>('notes/preview','POST',{workspace,...source,...options},signal),
+  previewChats: ({workspace,source}:ChatsToImport) => request<{preview:ChatPreview}>('chats/preview','POST',{workspace,...source}),
+  importChats: ({workspace,source}:ChatsToImport,receipt:string) => post<{result:{created:number; grown:number}}>('chats/import',{workspace,...source,receipt}),
   /** Does what the preview with this receipt showed, or nothing. */
   importNotes: ({workspace,source,options}:NotesToImport,receipt:string) => post<{result:ImportResult}>('notes/import',{workspace,...source,...options,receipt}),
   /** Into a new folder on this computer, or as a zip. */
@@ -211,9 +236,15 @@ export const api = {
   /** Also forgets the note about the last one. */
   cancelRestore: (restore:string) => request<{restore:null}>('backups/restore/'+id(restore),'DELETE'),
   doctor: (signal?:AbortSignal) => request<{report:DoctorReport}>('doctor','GET',undefined,signal,ASKED),
+  /** A text with these parts, made for the user to read. Nothing of it is kept or sent. It starts programs, as `doctor` does. */
+  problemReport: (description:string,parts:readonly ReportPart[],signal?:AbortSignal) => request<{report:string}>('problem-report','POST',{description,parts},signal,ASKED),
   notices: () => request<NoticeList>('notices'),
   seeNotices: (ids:string[]) => post<NoticeList>('notices/seen',{ids}),
   usage: (signal?: AbortSignal) => request<UsageReport>('usage', 'GET', undefined, signal),
+  sent: (filter:SentFilter,before?:number) => request<{entries:SentEntry[];next?:number;names:string[]}>('sent?'+sentQuery(filter,before!==undefined&&{before:String(before)})),
+  sentText: (entry:string) => request<{text:Record<string,unknown>|null}>('sent/'+id(entry)+'/text'),
+  exportSent: (format:'json'|'csv',filter:SentFilter) => request<{content:string}>('sent/export?'+sentQuery(filter,{format})),
+  deleteSent: () => request<{removed:number}>('sent','DELETE'),
   signIn: (model: string) => request<SignInCheck>('models/'+id(model)+'/sign-in','GET',undefined,undefined,ASKED),
   checkMcp: (endpoint: string) => post<{check: McpServerCheck}>('agents/check', {endpoint}),
   updateSettings: (patch: SettingsPatch) => request<{settings: SolumSettings}>('settings', 'PATCH', patch),
@@ -222,11 +253,21 @@ export const api = {
   security: (signal:AbortSignal) => request<Pick<Bootstrap,'audit'|'exclusionRules'>>('security','GET',undefined,signal),
   /** Without a model, solumd uses the default of the workspace as it is at that moment. */
   /** Without a conversation, solumd starts one. Otherwise its earlier messages go along. */
-  chat: (message:string,modelId:string|undefined,attachmentIds:string[],onDevice=false,conversationId?:string) =>
-    post<Reply>('chat',{message,modelId,attachmentIds,onDevice,conversationId}),
+  chat: (message:string,modelId:string|undefined,attachmentIds:string[],onDevice=false,conversationId?:string,/** The models that may search the web for it, and use the tools of the user. */ web?:string,tools?:string,/** The tools that were on when the user said so. */ toolsGrant?:string) =>
+    post<Reply|Waiting>('chat',{message,modelId,attachmentIds,onDevice,conversationId,web,tools,toolsGrant}),
+  decideCall: (call:string,approved:boolean) => post<Reply|Waiting>('chat/calls/'+id(call),{approved}),
+  decideTurnCall: (call:string,approved:boolean,signal?:AbortSignal) => request<TurnReply|Waiting>('chat/calls/'+id(call),'POST',{approved},signal),
+  dropCall: (call:string) => request<{dropped:boolean}>('chat/calls/'+id(call),'DELETE'),
+  mcpServers: () => request<{servers:McpServerInfo[]; grants:McpGrants}>('mcp/servers'),
+  addMcpServer: (server:NewMcpServer) => request<{server:McpServerInfo}>('mcp/servers','POST',server,undefined,ASKED),
+  refreshMcpServer: (key:string) => request<{server:McpServerInfo}>('mcp/servers/'+id(key)+'/refresh','POST',{},undefined,ASKED),
+  renameMcpServer: (key:string,name:string) => request<{server:McpServerInfo}>('mcp/servers/'+id(key),'PATCH',{name}),
+  switchMcpServer: (key:string,enabled:boolean) => request<{server:McpServerInfo}>('mcp/servers/'+id(key),'PATCH',{enabled}),
+  allowMcpTool: (key:string,{name,digest}:{name:string;digest:string},mode:McpToolMode) => request<{server:McpServerInfo}>('mcp/servers/'+id(key),'PATCH',{tool:name,digest,mode}),
+  removeMcpServer: (key:string) => request<{removed:boolean}>('mcp/servers/'+id(key),'DELETE'),
   conversations: (q:string,signal?:AbortSignal) => request<{conversations:Conversation[]}>('conversations?q='+id(q),'GET',undefined,signal),
   conversation: (key:string) => request<{conversation:Conversation; turns:ConversationTurn[]}>('conversations/'+id(key)),
-  updateConversation: (key:string,patch:{title?:string; pinned?:boolean}) => request<{conversation:Conversation}>('conversations/'+id(key),'PATCH',patch),
+  updateConversation: (key:string,patch:{title?:string; pinned?:boolean; forest?:boolean}) => request<{conversation:Conversation}>('conversations/'+id(key),'PATCH',patch),
   deleteConversation: (key:string) => request<{deleted:boolean}>('conversations/'+id(key),'DELETE'),
   upload: (file:Pick<AttachmentMeta,'kind'|'mimeType'|'name'> & {contentBase64:string}, recordId?:string) =>
     post<{attachment:AttachmentMeta}>('upload',{...file,recordId}),
@@ -246,7 +287,7 @@ export const api = {
   /** Of the transcript in exactly this text. The model has to be named, so nobody else gets it. */
   /** Nothing of it is kept. The model has to be named, so nobody else gets it. */
   translateCaptions: (ask:CaptionContext&{lines:string[];to:string;modelId:string;onDevice:boolean},signal?:AbortSignal) => request<TranslatedCaptions>('captions/translate','POST',ask,signal),
-  answerTurn: (ask:CaptionContext&{lines:string[];modelId:string;onDevice:boolean},signal?:AbortSignal) => request<{help:TurnAnswer}>('captions/answer','POST',ask,signal),
+  answerTurn: (ask:CaptionContext&{lines:string[];modelId:string;onDevice:boolean;records?:boolean;web?:boolean;tools?:boolean;toolsGrant?:string},signal?:AbortSignal) => request<TurnReply|Waiting>('captions/answer','POST',ask,signal),
   summarize: (key:string,ask:{seen:{title:string;body:string};modelId:string;onDevice:boolean},signal?:AbortSignal) => request<{summary:MeetingSummary}>('records/'+id(key)+'/summary','POST',ask,signal),
   audio: (attachment:string,signal?:AbortSignal) => fileAddress('attachments/'+id(attachment)+'/audio',signal),
   /** The recording that is being made, here or in another window. */
@@ -323,6 +364,12 @@ export const api = {
   saveMemoryPage: (input:{instance:string;path:string;content:string;seen:string|null}) => post<{saved:boolean;unchanged:boolean;path:string}>('memory/page',input),
   /** With `instance`, only to that connection of the memory. */
   switchMemory:(kind:MemorySystemKind,instance?:string) => post<MemorySelection>('memory/switch',{kind,instance}),
+  forest:() => request<ForestStatus>('forest','GET',undefined,undefined,ASKED),
+  previewForest:(answers:ForestAnswers) => request<{preview:ForestPreview}>('forest/preview','POST',answers,undefined,ASKED),
+  setUpForest:(answers:ForestAnswers,digest:string) => request<ForestStatus>('forest/setup','POST',{...answers,digest},undefined,ASKED),
+  checkForest:(phrase:boolean) => request<{report:ForestReport}>('forest/doctor','POST',{phrase},undefined,ASKED),
+  bringToForest:() => request<{brought:number}>('forest/bring','POST',{},undefined,ASKED),
+  leaveForest:() => request<ForestStatus>('forest','DELETE',undefined,undefined,ASKED),
   connect:(kind:MemorySystemKind,dirPath:string) => post<MemorySelection>('memory/connect',{kind,dirPath}),
   /** Runs the code of the plugin. `reload` names one that was added before, and solumd refuses if it now comes from another folder. */
   addMemoryPlugin:(dirPath:string,reload?:MemorySystemKind) => post<{kind:MemorySystemKind;status:MemoryAdapterStatus}>('memory/plugins',{dirPath,reload}),

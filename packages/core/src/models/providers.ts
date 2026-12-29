@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import type { ModelProviderInfo } from "../types.js";
 import { reasonOf, told } from "../texts.js";
+import type { SentPlace } from "./sentLog.js";
 
 export interface ModelRequest {
   /** Standing instructions. */
@@ -11,16 +12,23 @@ export interface ModelRequest {
   prompt: string;
   /** How long to think before answering. Models in Ollama have no such choice. Missing leaves it to the provider. */
   effort?: "low" | "medium" | "high";
+  /** Lets the model search the web and use nothing else. What it searches for can hold any part of the request, so nothing private may be in it. */
+  web?: boolean;
 }
 
 export interface ModelAnswer {
   text: string;
   /** As reported by the provider. Missing when it reports nothing. */
   usage?: { inputTokens: number; cachedInputTokens: number; outputTokens: number; costUsd?: number };
+  /** What it has searched the web for. */
+  searched?: string[];
 }
 
 /** A model that could not answer. The message is written for the user. */
 export class ModelError extends Error {
+  /** It is certain that nobody got the request: the program never started, or nobody took the connection. */
+  unsent?: true;
+
   constructor(message: string, readonly kind: "failed" | "limit" | "timeout" | "stopped" = "failed") {
     super(message);
   }
@@ -40,11 +48,17 @@ interface CliProvider {
   input(request: ModelRequest): string;
   /** Used where the user has not set the variable. */
   env?: Record<string, string>;
+  /**
+   * What is different for a search of the web. `words` tells what an event of the output searched for, or that
+   * it did something that is not known to be harmless. That comes too late to prevent it, which is up to `args`.
+   */
+  web: { args(args: string[]): string[]; words(event: Json): (string | typeof OTHER_TOOL)[] };
   /** Throws a ModelError when the output reports a failure. Returns null when it holds no answer. */
   parse(stdout: string): ModelAnswer | null;
 }
 
 const SYSTEM_FILE = "instructions.txt";
+const OTHER_TOOL = Symbol();
 
 type Json = Record<string, any>;
 
@@ -56,6 +70,8 @@ function parseJson(text: string): Json | null {
     return null;
   }
 }
+
+const eventsOf = (stdout: string) => stdout.split("\n").flatMap((line) => parseJson(line) ?? []);
 
 const count = (value: unknown) => (typeof value === "number" && value > 0 ? value : 0);
 
@@ -73,10 +89,19 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
     effort: (level) => ["--effort", level],
     signInStatus: ["auth", "status"],
     input: ({ prompt }) => prompt,
+    web: {
+      args: (args) => [
+        ...args.map((arg, index) => (args[index - 1] === "--tools" ? "WebSearch" : args[index - 1] === "--output-format" ? "stream-json" : arg)),
+        "--verbose", "--allowedTools", "WebSearch",
+      ],
+      words: ({ message }) => (!Array.isArray(message?.content) ? [] : message.content.flatMap((part: Json) =>
+        ["text", "thinking", "redacted_thinking", "tool_result"].includes(part?.type) ? []
+          : part?.type === "tool_use" && part.name === "WebSearch" ? [String(part.input?.query ?? "")] : [OTHER_TOOL])),
+    },
     // The default keeps retrying for minutes, also when the sign-in is wrong.
     env: { CLAUDE_CODE_MAX_RETRIES: "2" },
     parse(stdout) {
-      const result = parseJson(stdout);
+      const result = parseJson(stdout) ?? eventsOf(stdout).findLast(({ type }) => type === "result");
       if (typeof result?.result !== "string") return null;
       // Failures such as a missing sign-in or a rate limit arrive as the result text.
       if (result.is_error) throw new ModelError(result.result);
@@ -107,8 +132,13 @@ const CLI_PROVIDERS: Record<string, CliProvider> = {
     effort: (level) => ["-c", `model_reasoning_effort="${level}"`],
     signInStatus: ["login", "status"],
     input: ({ system, prompt }) => `${system}\n\n${prompt}`,
+    web: {
+      args: (args) => args.map((arg) => (arg === 'web_search="disabled"' ? 'web_search="live"' : arg)),
+      words: ({ type, item }) => (!String(type).startsWith("item.") || ["agent_message", "reasoning", "todo_list", "error"].includes(item?.type) ? []
+        : item?.type !== "web_search" ? [OTHER_TOOL] : type === "item.completed" ? [String(item.query ?? "")] : []),
+    },
     parse(stdout) {
-      const events = stdout.split("\n").flatMap((line) => parseJson(line) ?? []);
+      const events = eventsOf(stdout);
       const done = events.findLast((event) => event.type === "turn.completed");
       const text = events.findLast((event) => event.type === "item.completed" && event.item?.type === "agent_message")?.item.text;
       if (done && typeof text === "string") {
@@ -154,17 +184,21 @@ async function findExecutable(command: string): Promise<string | undefined> {
 export interface CallOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
+  /** Throws when the request may not go out any more. Asked right before that, after everything that takes time. */
+  check?: () => void;
 }
 
-async function runCli(id: string, provider: CliProvider, request: ModelRequest, signal: AbortSignal): Promise<ModelAnswer> {
+async function runCli(id: string, provider: CliProvider, request: ModelRequest, signal: AbortSignal, check: () => void): Promise<ModelAnswer> {
   const path = await findExecutable(id);
   if (!path) throw told(ModelError, "The {command} command was not found on PATH.", { command: id });
   const cwd = await mkdtemp(join(tmpdir(), "solum-model-"));
   try {
     if (provider.systemFile) await writeFile(join(cwd, SYSTEM_FILE), request.system);
+    check();
     const { code, stdout, stderr } = await new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
       // After "exec" or "-p", because the last argument of Codex stands for its input.
-      const args = request.effort ? provider.args.toSpliced(1, 0, ...provider.effort(request.effort)) : provider.args;
+      const base = request.web ? provider.web.args(provider.args) : provider.args;
+      const args = request.effort ? base.toSpliced(1, 0, ...provider.effort(request.effort)) : base;
       const child = spawn(path, args, {
         cwd, signal, stdio: "pipe", windowsHide: true, env: { ...provider.env, ...process.env },
       });
@@ -172,14 +206,19 @@ async function runCli(id: string, provider: CliProvider, request: ModelRequest, 
       let stderr = "";
       child.stdout.setEncoding("utf8").on("data", (chunk: string) => { stdout += chunk; });
       child.stderr.setEncoding("utf8").on("data", (chunk: string) => { stderr = (stderr + chunk).slice(-2000); });
-      child.on("error", reject);
+      child.on("error", (error) => reject(child.pid === undefined ? Object.assign(error, { unsent: true }) : error));
       child.on("close", (code) => resolve({ code, stdout, stderr }));
       // A command that exits before reading its input closes the pipe. Its exit code says why.
       child.stdin.on("error", () => {});
       child.stdin.end(provider.input(request));
     });
     const answer = provider.parse(stdout);
-    if (code === 0 && answer?.text.trim()) return answer;
+    if (code === 0 && answer?.text.trim()) {
+      if (!request.web) return answer;
+      const used = eventsOf(stdout).flatMap(provider.web.words);
+      if (used.includes(OTHER_TOOL)) throw told(ModelError, "It used something else than a search of the web, so its answer was thrown away.");
+      return { ...answer, searched: [...new Set(used.filter((words) => typeof words === "string" && words.trim() !== "") as string[])] };
+    }
     if (stderr.trim()) throw new ModelError(stderr.trim());
     throw code === 0 ? told(ModelError, "It returned no answer.") : told(ModelError, "It stopped with exit code {code}.", { code: String(code) });
   } finally {
@@ -196,7 +235,8 @@ function ollamaUrl(path: string) {
   return new URL(path, url);
 }
 
-async function runOllama(model: string, { system, prompt }: ModelRequest, signal: AbortSignal): Promise<ModelAnswer> {
+async function runOllama(model: string, { system, prompt }: ModelRequest, signal: AbortSignal, check: () => void): Promise<ModelAnswer> {
+  check();
   const response = await fetch(ollamaUrl("/api/chat"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -217,36 +257,68 @@ async function runOllama(model: string, { system, prompt }: ModelRequest, signal
   };
 }
 
+/** Codes of a connection that nobody has taken, so nothing went over it. */
+const NO_CONNECTION = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "EHOSTDOWN", "ENETUNREACH", "UND_ERR_CONNECT_TIMEOUT"]);
+
+const wasUnsent = (error: unknown) => (error as { unsent?: true }).unsent === true || NO_CONNECTION.has((error as { cause?: { code?: string } }).cause?.code ?? "");
+
+export const cannotSearch = () => told(ModelError, "This model cannot search the web here. Choose Claude or Codex, or switch the search off.");
+
 const OLLAMA_PREFIX = "ollama/";
 
 /** Whether askModel knows how to run this model. It may still not be installed. "ollama" stands for all of its models. */
 export const canAsk = (modelId: string) =>
   Object.hasOwn(CLI_PROVIDERS, modelId) || modelId === "ollama" || (modelId.startsWith(OLLAMA_PREFIX) && modelId.slice(OLLAMA_PREFIX.length).trim() !== "");
 
+/** Whether a model can search the web here. The same list is in the app, where it says who can be chosen. */
+export const canSearchWeb = (modelId: string) => Object.hasOwn(CLI_PROVIDERS, modelId);
+
 /** Asks one model once. It never falls back to another, because each one sends the user's text somewhere else. */
 export async function askModel(
   modelId: string,
   request: ModelRequest,
-  { signal, timeoutMs = 300_000 }: CallOptions = {},
+  { signal, timeoutMs = 300_000, check: mayGo }: CallOptions = {},
 ): Promise<ModelAnswer> {
   const cli = Object.hasOwn(CLI_PROVIDERS, modelId) ? CLI_PROVIDERS[modelId]! : undefined;
   if (!cli && !modelId.startsWith(OLLAMA_PREFIX)) throw told(ModelError, "Solum cannot run the model \"{model}\".", { model: modelId });
+  if (request.web && !cli) throw cannotSearch();
   const name = cli?.name ?? "Ollama";
   const timeout = AbortSignal.timeout(timeoutMs);
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  let refused: { error: unknown } | undefined;
+  const check = () => {
+    try { mayGo?.(); } catch (error) { refused = { error }; throw error; }
+  };
   try {
     return cli
-      ? await runCli(modelId, cli, request, combined)
-      : await runOllama(modelId.slice(OLLAMA_PREFIX.length), request, combined);
+      ? await runCli(modelId, cli, request, combined, check)
+      : await runOllama(modelId.slice(OLLAMA_PREFIX.length), request, combined, check);
   } catch (error) {
+    // Not the fault of the model.
+    if (refused) throw refused.error;
     if (timeout.aborted) throw told(ModelError, "{name} did not answer within {seconds} seconds.", { name, seconds: Math.round(timeoutMs / 1000) }, "timeout");
     if (signal?.aborted) throw told(ModelError, "{name} was stopped.", { name }, "stopped");
     if (error instanceof ModelError) {
       throw told(ModelError, "{name}: {reason}", { name, reason: reasonOf(error) }, LIMIT_REPORT.test(error.message) ? "limit" : "failed");
     }
-    if (!cli) throw told(ModelError, "Ollama is not running. Open it and try again.");
-    throw told(ModelError, "{name} could not start: {reason}", { name, reason: (error as Error).message });
+    const failure = cli ? told(ModelError, "{name} could not start: {reason}", { name, reason: (error as Error).message }) : told(ModelError, "Ollama is not running. Open it and try again.");
+    if (wasUnsent(error)) failure.unsent = true;
+    throw failure;
   }
+}
+
+/** Where a request to this model goes, as far as can be known from here. */
+export async function placeOf(modelId: string): Promise<SentPlace> {
+  if (Object.hasOwn(CLI_PROVIDERS, modelId)) return { at: "provider", name: CLI_PROVIDERS[modelId]!.name };
+  if (ollamaElsewhere()) return { at: "host", name: ollamaUrl("/").hostname };
+  try {
+    const { models } = await (await fetch(ollamaUrl("/api/tags"), { signal: AbortSignal.timeout(1500) })).json() as { models?: Json[] };
+    const name = modelId.slice(OLLAMA_PREFIX.length), known = models?.find((model) => model.name === name || model.name === `${name}:latest`);
+    if (known) return known.remote_host ? { at: "provider", name: "Ollama" } : { at: "here" };
+  } catch {
+    // The request itself will say what is wrong.
+  }
+  return { at: "unknown" };
 }
 
 function ollamaElsewhere(): string | undefined {

@@ -40,6 +40,7 @@ const people = (chat: Chat) => [...new Set((chat.participants ?? []).map(({ addr
 /** iMessage, through the REST API of a BlueBubbles Server that the user runs on a Mac. https://docs.bluebubbles.app/server */
 export class BlueBubbles implements ChannelConnector {
   readonly url: string;
+  readonly echoes = true;
 
   constructor(url: string, private readonly password: string, private readonly request: typeof fetch = fetch) {
     this.url = bridgeUrl(url);

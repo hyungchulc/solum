@@ -78,3 +78,24 @@ it("wants one source, whole options and a known folder", async () => {
     expect((await call("preview", body)).status, JSON.stringify(body)).toBe(400);
   }
 });
+
+it("imports chats of another app as they were shown, and only into this workspace", async () => {
+  const chat = (uuid: string, text: string) => ({ uuid, name: text, created_at: "2026-01-02T03:04:05Z", updated_at: "2026-01-02T03:04:05Z", chat_messages: [{ sender: "human", text }, { sender: "assistant", text: "Yes" }] });
+  const file = path.join(dir, "conversations.json"), send = async (what: string, body: object) => {
+    const response = await fetch(`http://127.0.0.1:${ctx.port}/api/${what}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ workspace, path: file, ...body }) });
+    return { status: response.status, data: await response.json() };
+  };
+  await writeFile(file, JSON.stringify([chat("a", "One")]));
+  const { data: { preview } } = await send("chats/preview", {});
+  expect(preview).toMatchObject({ counts: { create: 1 }, chats: [{ title: "One", from: "claude" }] });
+  expect((await send("chats/import", {})).status).toBe(400);
+  expect((await send("chats/import", { receipt: preview.receipt, workspace: "/elsewhere" })).status).toBe(409);
+  await writeFile(file, JSON.stringify([chat("a", "One"), chat("b", "Two")]));
+  expect(await send("chats/import", { receipt: preview.receipt })).toMatchObject({ status: 409, data: { text: { key: expect.stringContaining("These chats") } } });
+  const again = (await send("chats/preview", {})).data.preview;
+  expect((await send("chats/import", { receipt: again.receipt })).data).toEqual({ result: { created: 2, grown: 0 } });
+  const { conversations } = await (await fetch(`http://127.0.0.1:${ctx.port}/api/conversations`)).json();
+  expect(conversations).toMatchObject([{ importedFrom: "claude" }, { importedFrom: "claude" }]);
+  expect((await (await fetch(`http://127.0.0.1:${ctx.port}/api/conversations/${conversations[0].id}`)).json()).turns).toMatchObject([{ reply: "Yes", modelUsed: "Claude (claude.ai)", imported: true }]);
+  await writeFile(file, "{"); expect((await send("chats/preview", {})).status).toBe(400);
+});

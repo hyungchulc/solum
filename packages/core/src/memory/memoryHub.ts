@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { MemoryAdapter, MemoryLayer, MemorySystemKind } from "../types.js";
-import { AgentForestAdapter, isAgentForest, type AgentForestOptions } from "./agentForest.js";
+import { AgentForestAdapter, isAgentForest, superseded, type AgentForestOptions } from "./agentForest.js";
 import { folders, MemoryForestAdapter, type MemoryAudit } from "./memoryForest.js";
 import { LlmWikiAdapter } from "./llmWiki.js";
 import type { RetrievalOptions } from "./retrieval.js";
@@ -157,15 +157,19 @@ export class MemoryHub {
     this.count++;
   }
 
-  /** Uses a folder for one system without switching to it. Rejects before writing anything when the folder does not hold that system. */
-  async useFolder(kind: MemorySystemKind, dirPath: string, options: AgentForestOptions = {}) {
+  /**
+   * Uses a folder for one system without switching to it. Rejects before writing anything when the folder does not hold that system.
+   * Opening one takes time, so `newest` says whether the user still wants this one then.
+   */
+  async useFolder(kind: MemorySystemKind, dirPath: string, options: AgentForestOptions = {}, newest = () => true) {
     const adapter = await this.openExisting(kind, resolve(dirPath), options);
     await adapter.init();
+    if (!newest()) throw superseded();
     this.registerAdapter(adapter);
   }
 
-  async connectExisting(kind: MemorySystemKind, dirPath: string, options: AgentForestOptions = {}) {
-    await this.useFolder(kind, dirPath, options);
+  async connectExisting(kind: MemorySystemKind, dirPath: string, options: AgentForestOptions = {}, newest?: () => boolean) {
+    await this.useFolder(kind, dirPath, options, newest);
     return this.switchSystem(kind);
   }
 

@@ -1,6 +1,6 @@
 # Solum Roadmap
 
-Solum is a local-first, open-source Agent OS desktop workspace: one clean native-feeling macOS app where people work with Notion-like databases, dashboards, calendars, drag-and-drop files, shared memory across any AI model, configurable retrieval, an editable system harness, scheduled nightly jobs & evals, and full native Reprise screen/timeline/meeting/caption capabilities — without ever seeing the underlying plumbing.
+Solum is a local-first Agent OS desktop workspace: one clean native-feeling macOS app where people work with Notion-like databases, dashboards, calendars, drag-and-drop files, shared memory across any AI model, configurable retrieval, an editable system harness, scheduled nightly jobs & evals, and full native Reprise screen/timeline/meeting/caption capabilities — without ever seeing the underlying plumbing.
 
 Every feature below is tracked as a GitHub Issue grouped by milestone and delivered as its own focused Pull Request.
 
@@ -143,16 +143,16 @@ Every feature below is tracked as a GitHub Issue grouped by milestone and delive
 
 ---
 
-## Phase 6: Packaging & Public Open-Source Release
+## Phase 6: Packaging & Release
 
-**Goal:** Ship an install-and-it-just-works open-source macOS release.
+**Goal:** Ship an install-and-it-just-works macOS release.
 
 ### 6.1 macOS `.app` / `.dmg` Packaging & Zero-Config Startup (#20)
 - **Acceptance Criteria:**
   - Tauri v2 production `.app` and `.dmg` bundle with managed daemon sidecar lifecycle.
   - First-run auto-discovery of installed CLIs/Ollama and instant workspace creation.
 
-### 6.2 Public Open-Source Release Prep (#21)
+### 6.2 Release Prep (#21)
 - **Acceptance Criteria:**
   - Zero personal paths, secrets, or private data in repository history or docs.
   - Security audit of ProvenanceGate, MCP endpoints, and filesystem boundaries.

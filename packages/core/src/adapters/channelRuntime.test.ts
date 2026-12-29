@@ -1,0 +1,86 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { OneDb } from "../db/oneDb.js";
+import { ChannelRuntime } from "./channelRuntime.js";
+import type { ChannelConnector, ChannelMessage } from "./channels.js";
+
+const DAY = 86_400_000, PERSON = "owner@example.com";
+let workspaceDir: string, db: OneDb, now: number;
+
+beforeEach(() => {
+  workspaceDir = mkdtempSync(join(tmpdir(), "solum-runtime-"));
+  db = new OneDb({ workspaceDir });
+  now = Date.UTC(2026, 0, 1);
+});
+
+afterEach(() => {
+  db.close();
+  rmSync(workspaceDir, { recursive: true, force: true });
+});
+
+function service(echoes: boolean) {
+  const rows: ChannelMessage[] = [], sent: string[] = [];
+  const connector: ChannelConnector = {
+    url: "", echoes,
+    chats: async () => [{ id: "chat", name: "Me", people: [PERSON] }],
+    people: async () => [PERSON],
+    start: async () => String(rows.length),
+    receive: async (_chat, cursor) => ({ messages: rows.slice(Number(cursor)), cursor: String(rows.length) }),
+    send: async (_chat, text) => { sent.push(text); },
+  };
+  return { connector, sent, ask: () => rows.push({ id: `m${rows.length}`, sender: PERSON, text: `Question ${rows.length}?`, sentAt: ++now }) };
+}
+
+it("stays paused for as long as the user leaves it, whatever another chat does, and keeps nothing of a chat that is gone", async () => {
+  const mine = service(true), other = service(false);
+  const start = () => new ChannelRuntime(db, async ({ text }) => ({ reply: `Answer to ${text}` }), { imessage: () => mine.connector, telegram: () => other.connector }, () => now);
+  let runtime = start();
+  const check = () => runtime.run(new AbortController().signal);
+  const count = (table: string, channel: string) => db.sqlite.prepare(`SELECT count(*) AS n FROM ${table} WHERE channel = ?`).get(channel)!.n;
+  for (const id of ["imessage", "telegram"] as const) await runtime.connect(id, { url: "", password: "x" }, "chat", [PERSON]);
+
+  for (let i = 0; i < 13; i++) mine.ask();
+  await check();
+  expect(mine.sent).toHaveLength(12);
+  expect(runtime.status("imessage").problem).toContain("so it has paused");
+  // What came back is only kept for the chat where it can.
+  other.ask();
+  await check();
+  expect([other.sent.length, count("channel_sent", "imessage"), count("channel_sent", "telegram")]).toEqual([1, 12, 0]);
+
+  for (const days of [31, 400]) {
+    now += days * DAY;
+    runtime = start();
+    await check();
+    mine.ask();
+    other.ask();
+    await check();
+    expect(mine.sent).toHaveLength(12);
+    expect(runtime.status("imessage").problem).toContain("so it has paused");
+  }
+  expect(other.sent).toHaveLength(3);
+  expect(count("channel_messages", "imessage")).toBe(1);
+
+  await runtime.setEnabled("imessage", false);
+  await check();
+  await runtime.setEnabled("imessage", true);
+  mine.ask();
+  await check();
+  expect(mine.sent).toHaveLength(13);
+  expect(runtime.status("imessage").problem).toBeUndefined();
+
+  // Switched off, nobody looks there any more, and it still goes in time.
+  await runtime.setEnabled("imessage", false);
+  expect(count("channel_sent", "imessage")).toBe(1);
+  now += DAY + 1;
+  await check();
+  expect(count("channel_sent", "imessage")).toBe(0);
+  await runtime.setEnabled("imessage", true);
+  mine.ask();
+  await check();
+  expect(count("channel_sent", "imessage")).toBe(1);
+  runtime.disconnect("imessage");
+  expect([count("channel_sent", "imessage"), count("channel_messages", "imessage")]).toEqual([0, 0]);
+});
