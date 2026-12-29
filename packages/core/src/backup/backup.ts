@@ -666,11 +666,13 @@ export async function listBackups(db: Pick<OneDb, "workspaceDir">, folder: strin
 export async function removeOldBackups(db: OneDb, folder: string, keep: number): Promise<{ removed: number; damaged: number }> {
   if (!Number.isInteger(keep) || keep < 1) throw new TypeError("At least one backup must be kept.");
   const root = await backupFolder(db.workspaceDir, folder);
-  const id = workspaceId(db);
+  const id = workspaceId(db), tomorrow = Date.now() + 86_400_000;
+  // One from a day that is not here yet was made while the clock was wrong. As the newest, it would push out every new one until then.
+  const isLater = ({ createdAt }: BackupSummary) => Number(Date.parse(createdAt) > tomorrow);
   const mine = (await listBackups(db, folder))
     .filter((item): item is BackupSummary => !("problem" in item) && item.scheduled && item.workspaceId === id)
     // By the moment and not by the name, which has the time of the clock on the wall.
-    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || (a.name < b.name ? 1 : -1));
+    .sort((a, b) => isLater(a) - isLater(b) || Date.parse(b.createdAt) - Date.parse(a.createdAt) || (a.name < b.name ? 1 : -1));
   // Any reason why it cannot be read is one to keep it.
   const isGood = (item: BackupSummary) => verifyFolder(join(root, item.name)).then((found) => found.digest === item.digest, () => false);
   const old: { item: BackupSummary; checked: boolean }[] = [];

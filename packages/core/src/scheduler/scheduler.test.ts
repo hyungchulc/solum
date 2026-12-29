@@ -507,6 +507,36 @@ describe("runDue", () => {
     for (const timeZone of ["Mars/Base", "Seoul?"]) expect(() => updateSettings(db, { scheduler: { timeZone } })).toThrow("time zone");
   });
 
+  it("goes on by the clock of now after the clock was far ahead", async () => {
+    expect(await ran(new Date(2031, 0, 15, 9))).toContain("brief");
+    // Set right again. What ran by the wrong clock is not made up for, and the next times come as the app shows them.
+    expect(await ran(at(11, 9))).toEqual([]);
+    expect((await engine.nextRuns(at(11, 9))).brief).toBe(at(12, 8).toISOString());
+    expect(await ran(at(12, 2))).toContain("nightly_maintenance");
+    expect(await ran(at(12, 8))).toEqual(["brief"]);
+    expect(await ran(at(12, 8, 1))).toEqual([]);
+  });
+
+  it("runs nothing twice when the clock goes back for a while, and shows the time after that", async () => {
+    expect(await ran(at(11, 2, 10))).toEqual(["nightly_maintenance"]);
+    // First by an hour, then by nearly a day.
+    for (const now of [at(11, 1, 10), at(11, 2), at(10, 3), at(11, 2, 11)]) {
+      expect((await engine.nextRuns(now)).nightly_maintenance).toBe(at(12, 2).toISOString());
+      expect(await ran(now)).toEqual([]);
+    }
+    expect(await ran(at(12, 2))).toContain("nightly_maintenance");
+  });
+
+  it("runs a time once that is there twice at the end of daylight saving", async () => {
+    updateSettings(db, { scheduler: { timeZone: "Europe/Berlin" } });
+    await engine.setSchedule("nightly_maintenance", "30 2 * * *");
+    db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ?").run("2030-10-26T12:00:00.000Z");
+    // 2:30 in summer time, and 2:30 an hour later.
+    expect(await ran(new Date("2030-10-27T00:30:00Z"))).toEqual(["nightly_maintenance"]);
+    expect(await ran(new Date("2030-10-27T01:30:00Z"))).toEqual([]);
+    expect((await engine.nextRuns(new Date("2030-10-27T01:30:00Z"))).nightly_maintenance).toBe("2030-10-28T01:30:00.000Z");
+  });
+
   it("goes on with the next job after one fails", async () => {
     await engine.registerJob(job({ schedule: "0 2 * * *" }));
     db.sqlite.prepare("UPDATE scheduler_cursors SET handled_until = ?").run(start.toISOString());
