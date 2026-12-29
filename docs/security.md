@@ -89,6 +89,20 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 - Nothing readable is ever written to the folder of an encrypted backup. The database is copied into the workspace first, with mode 600, and a prepared restore waits there without encryption, like the workspace itself. What a crash leaves of either goes at the next start.
 - A restored backup cannot send a message, use an MCP server, let in an agent through the inbox or start a plugin by itself. See [backups](backups.md).
 
+## Export of everything
+
+- It has the text of the whole workspace and is not encrypted, which the app says before it starts. It gets the modes 700 and 600, where the drive has them. The folder is outside the workspace and the connected memories.
+- Only tables, columns and settings on a list go out, so a new one never does by accident. Passwords, tokens and keys that Solum keeps, the lease of a recording, the locked key of backups, and the parts of addresses and commands of tool servers that can hold a key are not on it. In what programs wrote, such as errors of models, what looks like a secret is masked. What the user wrote stays as it is.
+- A file is opened first and then checked: it has to be the one that is in the workspace, or in the folder that the user has chosen, by a way without links. So a folder that becomes a link meanwhile leads nowhere.
+- When it is stopped or fails, the unfinished folder is removed. After a crash or without the disk it can stay, with a name that begins with `.solum-export-`. The next export into the same folder names it.
+- Agents have no tool for it.
+
+## Removing Solum
+
+- The list of places and the plan only read. No route of solumd removes a workspace, a backup or a folder of the app, and the commands in the plan are text. They move to the trash, only for folders of the app and temporary ones, and a path that a shell could read in another way gets none.
+- A plan is for exactly the list that the user has seen. When something is in another place by then, there is none.
+- Until the trash is empty, the passwords and the text are still in it.
+
 ## Models
 
 - Claude, Codex, Grok and Gemini (`agy`) run as commands in an empty folder, with the account that is signed in there. Claude runs without tools. The others have no single switch for that, so every tool that Solum knows of is switched off or denied, and a new one still meets a read-only sandbox or a deny rule. Solum never reads their credentials.

@@ -368,7 +368,7 @@ async function copySteady(from: string, name: string, shelf: Shelf): Promise<str
   }
 }
 
-const stamp = (now: Date) => {
+export const stamp = (now: Date) => {
   const two = (value: number) => String(value).padStart(2, "0");
   return `${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}${two(now.getSeconds())}`;
 };
