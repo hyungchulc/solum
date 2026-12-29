@@ -6,7 +6,7 @@ What Solum protects, how, and what it does not protect against. Checked against 
 
 | Caller | How Solum knows | What it may do |
 | --- | --- | --- |
-| The user, in the app | REST calls under `/api` | Everything. Deleting, approving memory and adding a plugin are written to the audit log. |
+| The user, in the app | REST calls under `/api` | Everything. Deleting, approving memory, and adding or changing a plugin are written to the audit log. |
 | An agent | `/mcp` over HTTP, or the stdio program | Read memory and records, add records, propose memory, run a Solum job now, change appearance. Everything else is denied and written to the audit log. With the strict setting of the execution gate, only reading and proposing memory are left. |
 | An agent in the cloud | The inbox for agents, a port of its own with a token for each agent | Take the tasks that the user left for it, say how it goes and answer. Nothing else of Solum is on that port. See [below](#the-inbox-for-agents-in-the-cloud). |
 | A website | The browser sends its `Origin`, or `Sec-Fetch-Site` where it knows it | Nothing, with the limit for old browsers below. |
@@ -122,7 +122,8 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 - A search of the web is a request of its own, which has only what the user wrote or what was just said in a meeting. What it finds goes as data into a request that has the notes and no tools.
 - Tools of MCP servers are chosen by a request that has only what the user wrote in this chat, the tools and what they answered. The user sees and allows each call, unless they allowed that tool for good. One that says it changes nothing then goes ahead while nothing from another server has come in before. One that acts goes ahead only for the exact call the user saw (its input and the tool's digest), under the same user message, in a chat, and only before any tool has answered: another input, another recipient or another message asks again. Whether a tool changes nothing is the word of its server. A call that the user refuses is told to the model as `declined`. A tool call is recorded by the execution gate as `approved_plan` bound to the call that the user allowed, never as a direct request of the user.
 - In a meeting, anybody in the room can say something that looks like a wish of the user. There the request gets only the lines that may be sent, and only tools whose server says that they change nothing. It needs a switch that ends with the listening and with the model. What a tool or the web has answered, and what a model wants to give to a tool, goes no further when it has words that the user excludes. The user sees it, and that it was kept back. When the user excludes other words meanwhile, what goes out is looked at again right before each tool and each model, and nothing more is sent when they are in it.
-- The yes to "Use my tools", in the chat and in a meeting, is for the tools that are on at that moment, which the app names. solumd takes a request only with the mark of exactly these, so it ends when one is switched on or off or says something else, also from another window and also when everything looks the same again.
+- Home has no per-message privacy checkboxes. Settings > Privacy & Security controls local-only Home chat (off by default) and automatic web search (on by default, only for a specifically chosen Claude/Codex model; no provider switch for web). An enabled, connected tool may be offered automatically to the selected model; calls retain their existing ask/free and per-call approval rules. Auto does not automatically add web or tools through another model. The exact current grant still binds offered tools, not new rights. A known disconnected or signed-out server is not offered. In meetings the explicit tool switch is unchanged. The app names the tools and sends the mark of exactly these, which becomes stale when rights change.
+- Local-only Home overrides old clients and blocks web/tools; it avoids untrusted custom memory programs and configurable embedding services by using built-in lexical retrieval. A private conversation or saved unsent private draft retains its restriction; use a new chat after switching the setting off. A durable settings generation invalidates pending/queued Home permissions on changes, including off/on, and is checked before actual provider and MCP calls. Work already delivered before a setting change cannot be recalled. These settings cover Home chats, not separate meeting, scheduler, channel or Search workflows.
 
 ## The list of what was sent
 
@@ -186,7 +187,7 @@ The Memory view shows an author for each entry, and can show one author alone. T
 - For agents over MCP there are three switches: all of it, HTTP, and with the strict gate everything but reading and proposing. Solum cannot tell one agent from another, so it cannot allow one and not the other.
 - Closing the inbox for agents keeps their tokens, which are then on the list as switched off. Taking an agent back makes its token worthless and cancels its open tasks. A task that it has got already cannot be called back.
 - `permission_audit` in One DB says when something was allowed, refused, taken back or used, by the name of the server, the tool or the messenger, and who did it. It never has the input or the answer. Of uses and refusals, the last 1,000 stay for each area, so an agent that asks a lot pushes out nothing but entries of agents, and never the last use of each. Nothing is allowed because of this record, agents have no tool for it, and a program that can read the user's files can read it.
-- "Since" and "last used" are said only where they are known. What was allowed before the record began is shown like that. Solum does not record when a default model, a folder, a plugin or the capture was used, and says so. After a restore, the record is that of the backup.
+- "Since" and "last used" are said only where they are known. What was allowed before the record began is shown like that. Solum does not record when a default model, a folder, a memory plugin or the capture was used, and says so. After a restore, the record is that of the backup.
 - System notifications and a speech recognition that listens belong to one window on one device. They are in the list there, but not in the record.
 
 ## Tools of MCP servers
@@ -207,6 +208,17 @@ The Memory view shows an author for each entry, and can show one author alone. T
   - **Signing out** ends what uses the server at that moment, takes the tokens away, and asks the service to end them. The app says when the service has not confirmed that for each of them, because an access token can stay good for a while after the other one was ended. Until the next sign-in, nothing goes to the server. Signing in or out also ends the yes to "Use my tools" and to calls that wait. What was allowed for a tool stays as long as the server says the same about it, also for another account.
   - **Solum as an app there.** Solum registers itself for each sign-in where the service allows that. It has no public website, so it cannot use a client ID that is an address. Where neither works, the user can enter a client ID.
 - What a tool gets can also go over plain http to another computer, because a tunnel or a VPN may protect that. The app warns about it.
+
+## App plugins
+
+The whole account is in [plugins.md](plugins.md#what-holds-a-plugin-and-what-does-not).
+
+- Only the user can add one, after the app has shown its permissions and its files. The yes is for the SHA-256 of exactly these files, and what runs is a copy that was made from the bytes that were checked. With any change it is off until the next yes.
+- It runs in a process of its own with the permission model of Node.js, without `node:sqlite`, with an empty environment, and only while the user wants something from it. solumd checks each of its calls with what the user allows at that moment, and writes records that it makes, refusals and stops to the audit log. Searches are not in the audit log.
+- Each one that is on stands in the list of what is allowed (Security view), with its last use, and can be taken back there.
+- What it wants to show is checked data, which the app draws as text. Nothing of it is HTML or a script, and the window says which plugin it is from.
+- **It is not kept from the network, and so not from the REST API of solumd either** (known limit 1). A plugin that is made to do harm can go around its permissions. The app says so before the yes.
+- Its commands, settings, storage and the yes are in One DB (`app_plugins`, `app_plugin_storage`) and in backups. After a restore every plugin is off, and needs a new look.
 
 ## Extensions: settings files of other programs
 
