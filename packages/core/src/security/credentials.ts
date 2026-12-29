@@ -2,7 +2,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync
 import { join } from "node:path";
 import { told } from "../texts.js";
 import { KeychainVault, type SecretVault } from "./keychain.js";
-import { hasKeyringIndex, SecretServiceVault, secretServiceAvailable } from "./secretService.js";
+import { hasKeyringIndex, SecretServiceVault, secretServiceAvailable, type SecretToolRun } from "./secretService.js";
 
 const UNUSED_MS = 60 * 60 * 1000;
 
@@ -15,16 +15,16 @@ const UNUSED_MS = 60 * 60 * 1000;
  * password as a file. Tests and development (NODE_ENV=test / VITEST), `SOLUM_CREDENTIALS=file` and other systems keep
  * the files as before.
  */
-export function systemVault(workspaceDir: string, folder: string, platform: string = process.platform, env: NodeJS.ProcessEnv = process.env): SecretVault | undefined {
+export function systemVault(workspaceDir: string, folder: string, platform: string = process.platform, env: NodeJS.ProcessEnv = process.env, run?: SecretToolRun): SecretVault | undefined {
   if (env.SOLUM_CREDENTIALS === "file" || env.NODE_ENV === "test" || env.VITEST) return undefined;
   if (platform === "darwin") return new KeychainVault(workspaceDir, folder);
   if (platform === "linux") {
-    if (secretServiceAvailable(env)) return new SecretServiceVault(workspaceDir, folder);
+    if (secretServiceAvailable(env, run)) return new SecretServiceVault(workspaceDir, folder, run);
     // The keyring was used for this workspace and folder before (it has the index of what Solum put there), so a
     // probe that fails now (headless start, locked keyring, no session bus yet) must fail closed instead of reading
     // and writing plaintext files next to the items that are still in the keyring. Only a folder that never used the
     // keyring, or the explicit SOLUM_CREDENTIALS=file choice above, keeps password files on a headless system.
-    if (hasKeyringIndex(workspaceDir, folder)) return new SecretServiceVault(workspaceDir, folder);
+    if (hasKeyringIndex(workspaceDir, folder)) return new SecretServiceVault(workspaceDir, folder, run);
   }
   return undefined;
 }

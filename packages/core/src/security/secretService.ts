@@ -242,8 +242,18 @@ export class SecretServiceVault implements SecretVault {
    */
   private searchItems(account: string): number {
     const result = this.run(["search", "--all", "service", SERVICE, "account", account]);
+    // Only a silent, successful, empty answer means "no such item". A failed search, or one with an error on stderr
+    // (a locked item is reported there), or an answer that is not a listing is "unknown": never "absent".
     if (result.status !== 0) throw new Error("The keyring could not be searched.");
-    return result.stdout.split("\n").filter((line) => line.startsWith("[")).length;
+    if (result.stderr.trim() !== "") throw new Error("The keyring could not be searched.");
+    const lines = result.stdout.split("\n").filter((line) => line.trim() !== "");
+    if (!lines.length) return 0;
+    // A listing is blocks that start with a bracketed path, each with attribute/secret/label lines (`name = value`).
+    const headers = lines.filter((line) => line.startsWith("[")).length;
+    const labels = lines.filter((line) => line.startsWith("label = ")).length;
+    const expected = lines.every((line) => line.startsWith("[") || /^[A-Za-z][A-Za-z0-9_.-]* = /.test(line));
+    if (!headers || labels !== headers || !expected) throw new Error("The keyring gave an answer that cannot be read.");
+    return headers;
   }
 
   get(name: string): string | undefined {

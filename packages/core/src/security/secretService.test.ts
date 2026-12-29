@@ -261,6 +261,28 @@ describe("Linux Secret Service vault", () => {
     for (const { args } of fake.calls.filter(({ args }) => args[0] === "search")) expect(args).toEqual(["search", "--all", "service", SERVICE, "account", expect.stringMatching(/^[a-z0-9]{24}-credentials-/)]);
   });
 
+  it("treats an unrecognized or noisy search answer as unknown, never as absent", () => {
+    dir = mkdtempSync(join(tmpdir(), "solum-keyring-"));
+    const workspace = join(dir, "workspace"), fake = fakeSecretTool();
+    new SecretServiceVault(workspace, "credentials", fake.run).set("kept", "value");
+    const account = keychainAccount(workspace, "credentials", "kept");
+    const odd = [
+      { status: 0, stdout: "something unexpected\n", stderr: "" },
+      { status: 0, stdout: "/org/foo\nlabel = x\n", stderr: "" },
+      { status: 0, stdout: "[no path]\nlabel = Solum\n", stderr: "secret-tool: cannot retrieve the secret\n" },
+    ];
+    for (const search of odd) {
+      const run: SecretToolRun = (args, input) => args[0] === "lookup" ? { status: 1, stdout: "", stderr: "" }
+        : args[0] === "search" ? search
+        : args[0] === "clear" ? { status: 1, stdout: "", stderr: "" } : fake.run(args, input);
+      const vault = new SecretServiceVault(workspace, "credentials", run);
+      expect(() => vault.get("kept")).toThrow(/cannot be read/);
+      expect(() => vault.delete("kept")).toThrow(/could not be removed/);
+      expect(fake.items.get(account)).toBe("v1:value");
+      expect(journal(workspace)[account]).toBeDefined();
+    }
+  });
+
   it("keeps an item in the index when removal fails and tries again next time", () => {
     dir = mkdtempSync(join(tmpdir(), "solum-keyring-"));
     const workspace = join(dir, "workspace"), fake = fakeSecretTool(), vault = new SecretServiceVault(workspace, "credentials", fake.run);
@@ -446,7 +468,10 @@ describe("choosing the Secret Service on Linux", () => {
     script(bin, "echo 'secret-tool: The name org.freedesktop.secrets was not provided' >&2; exit 1");
     const env = { PATH: bin, DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/bus" };
     expect(secretServiceAvailable(env)).toBe(false);
-    const vault = systemVault(workspace, "credentials", "linux", env);
+    // The vault is built with an injected runner that fails like the unreachable service, so it can never reach a
+    // real keyring through process.env.
+    const down: SecretToolRun = () => ({ status: 1, stdout: "", stderr: "secret-tool: The name org.freedesktop.secrets was not provided" });
+    const vault = systemVault(workspace, "credentials", "linux", env, down);
     expect(vault).toBeInstanceOf(SecretServiceVault);
     const credentials = new Credentials(workspace, "credentials", vault);
     // It fails closed: no missing token, no plaintext replacement and no "removed" answer while the keyring item stays.
