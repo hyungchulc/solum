@@ -1,4 +1,5 @@
 import { initializeI18n, translate } from './i18n'
+import { packagedDaemonUnavailable } from './daemonConnection'
 import type {
   AgentServiceInfo, AttachmentMeta, ChannelAdapterInfo, ExclusionRules, ExecutionGateDecision,
   LiveDashboardSpec, MemoryAdapterStatus, MemoryProposal, MemorySearchHit, MemorySystemKind, MemoryTimelineEntry,
@@ -47,7 +48,13 @@ import type { SignInCheck } from '../../../packages/core/src/models/providers'
 import type { ImportOptions, ImportPreview, ImportResult } from '../../../packages/core/src/transfer/importNotes'
 import type { ImportSource } from '../../../packages/core/src/transfer/notes'
 import type { ExportedNotes } from '../../../packages/core/src/transfer/exportNotes'
+import type { ElsewhereMemory, ExportPlan, ExportState, LeftOut } from '../../../packages/core/src/transfer/exportAll'
+import type { Place, PlaceKind, PlaceList, RemovalStep } from '../../../packages/core/src/removal/places'
 import type { ChatPreview, PlannedChat } from '../../../packages/core/src/transfer/chats'
+export type { Place, PlaceKind, RemovalStep }
+/** `mcp` is the address that the user may have given to other programs. */
+export type StoredPlaces = PlaceList & {mcp:string}
+export type { ElsewhereMemory, ExportPlan, ExportState, LeftOut }
 export type { ChatPreview, PlannedChat, ExportedNotes, ImportOptions, ImportPreview, ImportResult, ImportSource }
 import type { ModelLimit } from '../../../packages/core/src/models/limits'
 import type { BudgetStatus, ModelCall, ModelUsageTotal } from '../../../packages/core/src/models/usage'
@@ -182,7 +189,12 @@ export interface NotesToImport { workspace:string; source:ImportSource; options:
 const sentQuery = ({left,...filter}:SentFilter,more:Record<string,string>|false) => new URLSearchParams({...filter,...(left&&{left:'true'}),...more})
 
 export const endpoint = 'http://127.0.0.1:47821'
-const base = '__TAURI_INTERNALS__' in window && location.port !== '1420' ? endpoint : ''
+/** No packaged fixed-port adoption. Development and browser calls remain same-origin. */
+function requireDaemonConnection() {
+  if (packagedDaemonUnavailable()) {
+    throw new Error(translate(initializeI18n().getSnapshot().locale,'Packaged workspace connection unavailable'))
+  }
+}
 
 /** solumd wants it for requests that start programs or load code, because another website cannot send it. */
 const ASKED = {'X-Solum-Request':'1'}
@@ -209,6 +221,7 @@ export class WorkspaceGone extends Error {
 }
 
 async function request<T>(path:string, method='GET', body?:unknown, signal?:AbortSignal, headers?:Record<string,string>):Promise<T> {
+  requireDaemonConnection()
   // Before anything is waited for, because the next call may be for another one. Only this one asks which workspace is open.
   const workspace = path === 'bootstrap' ? undefined : acting
   if (path !== 'bootstrap') {
@@ -216,7 +229,7 @@ async function request<T>(path:string, method='GET', body?:unknown, signal?:Abor
     if (workspace !== shown) throw new WorkspaceGone(false)
   }
   const all = {...(body !== undefined && {'Content-Type':'application/json'}),...(workspace !== undefined && {'X-Solum-Workspace':workspace}),...headers}
-  const response = await fetch(base+'/api/'+path, {
+  const response = await fetch('/api/'+path, {
     method, signal, cache:'no-store', ...(Object.keys(all).length>0 && {headers:all}), ...(body !== undefined && {body:JSON.stringify(body)})
   })
   const text = await response.text()
@@ -230,14 +243,15 @@ async function request<T>(path:string, method='GET', body?:unknown, signal?:Abor
 }
 /** The address of a file for an `<audio>`, which loads only the parts that it plays. First it makes sure that the file is there. */
 async function fileAddress(path:string, signal?:AbortSignal):Promise<string> {
+  requireDaemonConnection()
   const workspace = acting
   if (workspace === undefined) throw new Error('This request is for no workspace. Use useApi() or apiOf().')
   if (workspace !== shown) throw new WorkspaceGone(false)
-  const response = await fetch(base+'/api/'+path, {signal,cache:'no-store',headers:{'X-Solum-Workspace':workspace,Range:'bytes=0-0'}})
+  const response = await fetch('/api/'+path, {signal,cache:'no-store',headers:{'X-Solum-Workspace':workspace,Range:'bytes=0-0'}})
   const problem = response.ok ? void await response.arrayBuffer() : await response.json().catch(()=>null) as {error?:string;text?:SolumText}|null
   if (workspace !== shown) throw new WorkspaceGone(false)
   if (!response.ok) throw Object.assign(new Error(problem?.error || 'Request failed ('+response.status+').'),{status:response.status,text:problem?.text})
-  return base+'/api/'+path+'?'+new URLSearchParams({workspace})
+  return '/api/'+path+'?'+new URLSearchParams({workspace})
 }
 const post = <T = unknown>(path:string, body:unknown={}) => request<T>(path,'POST',body)
 const id = encodeURIComponent
@@ -269,6 +283,16 @@ export const api = {
   /** Into a new folder on this computer, or as a zip. */
   exportNotes: (workspace:string,what:{ids?:string[]; records:boolean; memory:boolean; folder?:string}) =>
     post<Omit<ExportedNotes,'files'>&{folder?:string; zipBase64?:string}>('notes/export',{workspace,...what}),
+  /** What an export of everything would have now. */
+  exportPlan: async() => (await request<{plan:ExportPlan}>('export/plan')).plan,
+  /** The one that runs, or the last one since solumd started. */
+  exportState: async() => (await request<{export:ExportState|null}>('export')).export,
+  /** `copy` has the folders elsewhere that the user has ticked, exactly as the plan named them. */
+  startExport: async(what:{workspace:string; folder:string; language:Language; copy:ElsewhereMemory[]}) => (await post<{export:ExportState}>('export',what)).export,
+  stopExport: async(which:string) => (await request<{export:ExportState|null}>('export/'+id(which),'DELETE')).export,
+  places: () => request<StoredPlaces>('removal'),
+  /** Steps for the user. solumd does none of them, and refuses when something is in another place than the list says. */
+  planRemoval: async(workspace:string,digest:string,ids:string[]) => (await post<{steps:RemovalStep[]}>('removal/plan',{workspace,digest,ids})).steps,
   backups: () => request<Backups>('backups'),
   /** Only as the user saw it: encrypted with the passphrase that was set then, or without encryption. */
   createBackup: (encryption?:string) => post<{backup:NewBackup}>('backups',{encryption:encryption??''}),

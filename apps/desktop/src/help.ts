@@ -42,7 +42,7 @@ const settings = {
   scheduler: { title: 'Scheduler', text: 'Off pauses every job, and you can still run one yourself. The time zone decides when jobs run. With a score mark, the bell tells you when an evaluation ends below it.' },
   privacy: { title: 'Privacy & Security', text: 'With the strict gate, agents over MCP can only read and propose memory. What comes from an excluded app is not stored from then on, and what is stored already stays. Keys and passwords that Solum recognizes are taken out of captured text, but it cannot recognize all of them. Solum sends no diagnostics.' },
   usage: { title: 'Usage', text: 'Choose whether the sidebar shows the small indicator, when the budget warns you and on which day of the month it starts over. The budget itself is in Models.' },
-  advanced: { title: 'Advanced', text: 'Choose how long captures, the sound of meetings and the trash are kept. Make, check and restore backups, and remove old captures. “Run setup again” opens the Setup Wizard. “Check setup” looks for problems and changes nothing. Backups can be locked with a passphrase, which nobody can recover for you.' },
+  advanced: { title: 'Advanced', text: 'Choose how long captures, the sound of meetings and the trash are kept. Make, check and restore backups, and remove old captures. “Run setup again” opens the Setup Wizard. “Check setup” looks for problems and changes nothing. Backups can be locked with a passphrase, which nobody can recover for you. You can also export everything, and get a plan for removing Solum.' },
 } as const satisfies Record<SettingsSection, { title: MessageKey; text: MessageKey }>
 
 export type HelpTopicId = `basics:${keyof typeof basics}` | `view:${Page}` | `settings:${SettingsSection}`

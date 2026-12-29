@@ -23,7 +23,7 @@ function sourceOf(body: Input): ImportSource {
 }
 
 /** What the app shows is of one workspace. Nothing goes into or out of another one that it does not know of yet. */
-function requireWorkspace(ctx: SolumContext, body: Input) {
+export function requireWorkspace(ctx: SolumContext, body: Input) {
   if (reqString(body, "workspace") !== ctx.workspaceDir) throw refuse(409, "Solum has another workspace open now, so nothing was imported or exported.");
 }
 
