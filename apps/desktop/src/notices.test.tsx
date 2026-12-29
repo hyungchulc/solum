@@ -251,3 +251,22 @@ it('keeps polling when marking a notice seen overlaps a look that was already on
   await act(async()=>{ await vi.advanceTimersByTimeAsync(60_000) })
   expect(get).toHaveBeenCalledTimes(4)
 })
+
+it('opens the notices list when the system notification is clicked',async()=>{
+  // The system notification is generic, so a click opens the list where the notice leads to its view.
+  let tap: (()=>void)|undefined
+  const off=vi.fn()
+  const subscribe=vi.spyOn(nativeNotices,'onTap').mockImplementation(handler=>{ tap=handler; return off })
+  vi.spyOn(api,'notices').mockResolvedValue({notices:[proposal],unchecked:[]})
+  const see=vi.spyOn(api,'seeNotices').mockResolvedValue({notices:[],unchecked:[]})
+  const {unmount}=render(<NoticeCenter fresh={1} popups memory="llm-wiki" go={go}/>); await settle()
+  expect(subscribe).toHaveBeenCalledOnce()
+  expect(screen.queryByRole('region',{name:'Notices'})).toBeNull()
+  await act(async()=>{ tap?.(); await Promise.resolve() })
+  const panel=within(screen.getByRole('region',{name:'Notices'}))
+  expect(panel.getByText('A memory page waits for your approval')).toBeTruthy()
+  // Nothing is marked seen by opening the list.
+  expect(see).not.toHaveBeenCalled()
+  unmount()
+  expect(off).toHaveBeenCalledOnce()
+})
