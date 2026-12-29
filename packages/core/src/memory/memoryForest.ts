@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, readFile, readdir, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
@@ -179,7 +180,20 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
     }
   }
 
+  /**
+   * Pages are read as UTF-8. One in another encoding, such as an old note from Windows, comes in with other characters in
+   * place of its own, and writing that back would destroy it.
+   */
+  private async requireUtf8(path: string) {
+    const bytes = await readFile(await this.local(path)).catch((error: unknown) => {
+      if (!missing(error)) throw error;
+      return null;
+    });
+    if (bytes && !isUtf8(bytes)) throw told(Error, "This page is not saved as UTF-8 text, and a change by Solum would destroy what is in it. Nothing was changed. Save it as UTF-8 in another editor first: {path}", { path });
+  }
+
   protected async save(path: string, content: string) {
+    if (!path.startsWith(meta + "/")) await this.requireUtf8(path);
     this.kept.delete(path);
     const target = await this.local(path);
     await mkdir(dirname(target), { recursive: true });
@@ -378,6 +392,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
   private async propose(state: State, input: WriteInput): Promise<MemoryProposal> {
     if (this.checkPage(input.path) !== input.layer) throw new Error("Path and memory layer do not match");
     const { seen, ...rest } = input;
+    await this.requireUtf8(input.path);
     const before = await this.load(input.path);
     if (seen === undefined) {
       if (state.revision !== input.baseRevision) throw told(Error, "Stale baseRevision");
@@ -403,6 +418,7 @@ export abstract class MarkdownAdapter implements MemoryAdapter {
         { ...approval, action: "memory_commit_upper", target: proposalId, provenance, actor, summary },
         decision => this.onAudit?.({ ...decision, actor, summary }),
       );
+      await this.requireUtf8(proposal.path);
       return this.commit(state, proposal, actor, provenance);
     });
   }

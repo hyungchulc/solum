@@ -122,6 +122,14 @@ describe("memory pages", () => {
     expect((await page("02-ltm/rules.md")).content).toBe("# Rules\n\nElsewhere\n");
   });
 
+  it("leaves a page in another encoding as it is, and says why", async () => {
+    const bytes = Buffer.from([0x23, 0x20, 0xb1, 0xe8, 0xc4, 0xa1, 0x0a]);
+    await writeFile(onDisk("04-stm/old.md"), bytes);
+    const { seen, content } = await page("04-stm/old.md");
+    expect(await save("04-stm/old.md", content + "- added\n", { seen })).toMatchObject({ status: 400, data: { text: { params: { path: "04-stm/old.md" } } } });
+    expect((await readFile(onDisk("04-stm/old.md"))).equals(bytes)).toBe(true);
+  });
+
   it("never writes over a text that the user has not seen", async () => {
     await save("04-stm/a.md", "# A\n");
     const { seen } = await page("04-stm/a.md");

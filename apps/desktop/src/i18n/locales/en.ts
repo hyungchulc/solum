@@ -3457,5 +3457,6 @@ export const en = {
   "Devices that you have paired can come in on a port of their own. There is only what they are allowed.": "Devices that you have paired can come in on a port of their own. There is only what they are allowed.",
   "No device is let in now. This one gets in again when you let devices in.": "No device is let in now. This one gets in again when you let devices in.",
   "A paired device": "A paired device",
+  "This page is not saved as UTF-8 text, and a change by Solum would destroy what is in it. Nothing was changed. Save it as UTF-8 in another editor first: {path}": "This page is not saved as UTF-8 text, and a change by Solum would destroy what is in it. Nothing was changed. Save it as UTF-8 in another editor first: {path}",
 } as const
 export type MessageKey = keyof typeof en

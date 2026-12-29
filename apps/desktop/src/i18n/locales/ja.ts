@@ -3459,4 +3459,5 @@ export const ja = {
   "Devices that you have paired can come in on a port of their own. There is only what they are allowed.": "ペアリングしたデバイスは、専用のポートから接続できます。そこには許可した機能しかありません。",
   "No device is let in now. This one gets in again when you let devices in.": "今はデバイスの接続がオフです。接続を許可すると、このデバイスもまた接続できます。",
   "A paired device": "ペアリング済みのデバイス",
+  "This page is not saved as UTF-8 text, and a change by Solum would destroy what is in it. Nothing was changed. Save it as UTF-8 in another editor first: {path}": "このページは UTF-8 のテキストとして保存されていないため、Solum が変更すると内容が壊れます。何も変更していません。先に別のエディターで UTF-8 として保存してください: {path}",
 } satisfies Record<MessageKey, string>
