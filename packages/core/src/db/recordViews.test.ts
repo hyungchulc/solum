@@ -136,6 +136,8 @@ describe("views", () => {
     add("b", { type: "event", startAt: at(10, 9), endAt: at(10, 10) });
     add("c", { type: "event", startAt: "2030-01-08", endAt: "2030-01-12" });
     add("d", { type: "event", startAt: at(9, 9), endAt: at(9, 10) });
+    // It is over at the midnight that today begins with.
+    add("g", { type: "event", startAt: at(9, 22), endAt: at(10, 0) });
     add("e", { dueAt: at(10, 9) });
     add("f", { dueAt: at(10, 9), status: "done" });
     const sorted = (due: RecordViewSpec["due"]) => show({ due }).sort().join("");

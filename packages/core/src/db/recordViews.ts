@@ -90,8 +90,8 @@ function isDue(record: OneDbRecord, due: RecordViewSpec["due"], now: Date): bool
   const { at, ends } = moment(date);
   const overdue = !!record.dueAt && isOpen(record) && ends < now.getTime();
   if (due === "overdue") return overdue;
-  // An event can go on for hours or days.
-  const until = !record.dueAt && record.endAt ? Math.max(ends, moment(record.endAt).ends) : ends;
+  // An event can go on for hours or days. The moment when it ends is not a part of it.
+  const until = !record.dueAt && record.endAt ? Math.max(ends, moment(record.endAt).ends - 1) : ends;
   return !overdue && until >= dayStart(now) && at < dayStart(now, due === "today" ? 1 : 7);
 }
 
