@@ -1136,17 +1136,21 @@ async function addMcpServer({ ctx, body, signal }: RouteCall) {
     secrets[key] = value;
   }
   authorizeUserAction(ctx, "settings_change", `add the MCP server ${name}: ${url ?? command}`);
-  return { server: await new McpServers(ctx.db).add({ name, url, command, secrets }, signal) };
+  return { server: await new McpServers(ctx.db).add({ name, url, command, secrets, keep: optBoolean(body, "keep") }, signal) };
 }
 
 function changeMcpServer({ ctx, params, body }: RouteCall) {
-  const servers = new McpServers(ctx.db), id = params[0]!, enabled = optBoolean(body, "enabled"), mode = optEnum(body, "mode", MCP_TOOL_MODES);
+  const servers = new McpServers(ctx.db), id = params[0]!, enabled = optBoolean(body, "enabled"), title = optString(body, "name"), mode = optEnum(body, "mode", MCP_TOOL_MODES);
   const { name } = found(servers.get(id), "MCP server");
   if (enabled !== undefined) {
     authorizeUserAction(ctx, "settings_change", `switch the MCP server ${name} ${enabled ? "on" : "off"}`);
     return { server: found(servers.setEnabled(id, enabled), "MCP server") };
   }
-  if (!mode) throw new InputError("Give enabled, or tool, digest and mode.");
+  if (title !== undefined) {
+    authorizeUserAction(ctx, "settings_change", `call the MCP server ${name} from now on: ${title}`);
+    return { server: found(servers.rename(id, title), "MCP server") };
+  }
+  if (!mode) throw new InputError("Give enabled, name, or tool, digest and mode.");
   const tool = { name: reqString(body, "tool"), digest: reqString(body, "digest") };
   authorizeUserAction(ctx, "settings_change", `use ${tool.name} of the MCP server ${name}: ${mode}`);
   return { server: found(servers.allow(id, tool, mode), "MCP server") };

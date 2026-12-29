@@ -1592,7 +1592,6 @@ export const en = {
   "This question is no longer open, so nothing was done. Ask again.": "This question is no longer open, so nothing was done. Ask again.",
   "Tools were used, but no answer could be written. What they did is listed here.": "Tools were used, but no answer could be written. What they did is listed here.",
   "Tools for the chat": "Tools for the chat",
-  "Add an MCP server, and choose which of its tools a model may use for you in the chat. Every tool is off at first.": "Add an MCP server, and choose which of its tools a model may use for you in the chat. Every tool is off at first.",
   "Add an MCP server": "Add an MCP server",
   "An address": "An address",
   "A program on this computer": "A program on this computer",
@@ -1627,5 +1626,12 @@ export const en = {
   "You did not allow it.": "You did not allow it.",
   "Not used": "Not used",
   "Name": "Name",
+  "Add an MCP server, like the one of another agent, and choose which of its tools a model may use for you in the chat. Every tool is off at first.": "Add an MCP server, like the one of another agent, and choose which of its tools a model may use for you in the chat. Every tool is off at first.",
+  "You can also save it as it is, for example when it is off now, and look at its tools later.": "You can also save it as it is, for example when it is off now, and look at its tools later.",
+  "Save it all the same": "Save it all the same",
+  "Did not answer": "Did not answer",
+  "These are the tools from before, with what you allowed.": "These are the tools from before, with what you allowed.",
+  "Solum has not seen its tools yet.": "Solum has not seen its tools yet.",
+  "This server is in the list already.": "This server is in the list already.",
 } as const
 export type MessageKey = keyof typeof en

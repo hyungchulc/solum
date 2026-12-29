@@ -51,6 +51,10 @@ it("adds a server only for the app, never shows its secret, and keeps an account
   expect((await call("POST", "/api/mcp/servers", { name: "x", command: "x" }, {})).status).toBe(403);
   const missing = await call("POST", "/api/mcp/servers", { name: "x", command: "missing" });
   expect([missing.status, missing.data.text]).toEqual([502, { key: "The program {command} was not found.", params: { command: "missing" } }]);
+  const kept = (await call("POST", "/api/mcp/servers", { name: "x", command: "missing", keep: true })).data.server;
+  expect(kept).toMatchObject({ tools: [], check: { ok: false, errorText: missing.data.text } });
+  expect((await call("POST", `/api/mcp/servers/${kept.id}/refresh`, {}))).toMatchObject({ status: 200, data: { server: { check: { ok: false } } } });
+  expect((await call("DELETE", `/api/mcp/servers/${kept.id}`)).status).toBe(200);
   expect((await call("POST", "/api/mcp/servers", { name: "x", url: "http://a.test/mcp", secrets: { Authorization: "x" } })).status).toBe(400);
   const { id, tools: [send] } = await add();
   expect(send).toMatchObject({ name: "send", mode: "off" });
@@ -62,10 +66,12 @@ it("adds a server only for the app, never shows its secret, and keeps an account
   expect((await call("POST", `/api/mcp/servers/${id}/refresh`, {}, {})).status).toBe(403);
   expect((await call("POST", `/api/mcp/servers/${id}/refresh`, {})).data.server.tools[0].mode).toBe("ask");
   expect(JSON.stringify([(await call("GET", "/api/mcp/servers")).data, ctx.db.listAudit({})])).not.toContain("made up");
+  expect((await change({ name: " Post " })).data.server.name).toBe("Post");
+  expect((await change({ name: "Mail" })).data.server).toMatchObject({ name: "Mail", tools: [{ mode: "ask" }] });
   expect((await call("DELETE", `/api/mcp/servers/${id}`)).data).toEqual({ removed: true });
   expect((await call("DELETE", `/api/mcp/servers/${id}`)).status).toBe(404);
   // Also the two that were refused after the user had asked for them.
-  expect(ctx.db.listAudit({}).filter(({ target }) => target.includes("MCP server Mail")).length).toBe(6);
+  expect(ctx.db.listAudit({}).filter(({ target }) => target.includes("MCP server Mail")).length).toBe(7);
 });
 
 it("asks before the call, makes it once, and keeps what it did with the chat", async () => {

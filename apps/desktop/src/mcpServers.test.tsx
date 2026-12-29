@@ -8,8 +8,8 @@ import { initializeI18n } from './i18n'
 import { WorkspaceApi } from './workspace'
 
 const tool = (name:string,extra:Partial<McpServerInfo['tools'][number]>={}) => ({name,digest:'d-'+name,mode:'off' as const,readOnly:false,inputSchema:{},...extra})
-const mail:McpServerInfo = {id:'mail',name:'Mail',command:['npx','-y','a b'],secrets:['KEY'],enabled:true,checkedAt:'2026-12-01T00:00:00Z',tools:[tool('find',{readOnly:true}),tool('send',{changed:true})]}
-const api = {mcpServers:vi.fn(),addMcpServer:vi.fn(),refreshMcpServer:vi.fn(),switchMcpServer:vi.fn(),allowMcpTool:vi.fn(),removeMcpServer:vi.fn(),chat:vi.fn(),decideCall:vi.fn(),dropCall:vi.fn()}
+const mail:McpServerInfo = {id:'mail',name:'Mail',command:['npx','-y','a b'],secrets:['KEY'],enabled:true,check:{ok:true,latencyMs:12,protocolVersion:'2025-06-18',server:{name:'Mail server',version:'1.2.0'},capabilities:['tools'],toolsTruncated:false,checkedAt:'2026-12-01T00:00:00Z'},tools:[tool('find',{readOnly:true}),tool('send',{changed:true})]}
+const api = {mcpServers:vi.fn(),addMcpServer:vi.fn(),refreshMcpServer:vi.fn(),renameMcpServer:vi.fn(),switchMcpServer:vi.fn(),allowMcpTool:vi.fn(),removeMcpServer:vi.fn(),chat:vi.fn(),decideCall:vi.fn(),dropCall:vi.fn()}
 const click = (name:string|RegExp) => act(async()=>{ fireEvent.click(screen.getByRole('button',{name})) })
 
 beforeEach(()=>{ act(()=>initializeI18n().setPreference('en')); api.mcpServers.mockResolvedValue({servers:[mail]}); api.dropCall.mockResolvedValue({dropped:true}) })
@@ -23,10 +23,16 @@ it('adds a server, says what that means, and forgets the secret',async()=>{
   const write = (label:string|RegExp,value:string) => fireEvent.change(screen.getByLabelText(label),{target:{value}})
   screen.getByText(/Nothing about your workspace is sent/)
   write('Name','Notes'); write('Address of the server','https://a.example/mcp'); write('Access token (optional)','t0')
-  api.addMcpServer.mockRejectedValueOnce(new Error('Could not reach the server.'))
+  api.addMcpServer.mockRejectedValue(Object.assign(new Error('Could not reach the server.'),{status:502}))
   await click('Look at its tools')
   expect(api.addMcpServer).toHaveBeenLastCalledWith({name:'Notes',url:'https://a.example/mcp',secrets:{Authorization:'Bearer t0'}})
   expect(screen.getByRole('alert').textContent).toBe('Could not reach the server.')
+  // Only as it was tried, and only when the user says so.
+  await click('Save it all the same')
+  expect(api.addMcpServer).toHaveBeenLastCalledWith({name:'Notes',url:'https://a.example/mcp',secrets:{Authorization:'Bearer t0'},keep:true})
+  write('Name','Notes 2'); expect(screen.queryByRole('button',{name:'Save it all the same'})).toBeNull(); write('Name','Notes')
+  api.addMcpServer.mockRejectedValueOnce(Object.assign(new Error('This server is in the list already.'),{status:400}))
+  await click('Look at its tools'); expect(screen.queryByRole('button',{name:'Save it all the same'})).toBeNull()
   fireEvent.click(screen.getByRole('radio',{name:'A program on this computer'}))
   screen.getByText(/starts this program with all your rights/)
   write('Command that starts it','npx x'); write(/^Secrets for it/,'KEY = a=b\n\nWRONG')
@@ -36,6 +42,20 @@ it('adds a server, says what that means, and forgets the secret',async()=>{
   expect(screen.queryByLabelText('Name')).toBeNull(); await click('Add an MCP server')
   expect([(screen.getByLabelText('Name') as HTMLInputElement).value,(screen.getByLabelText(/^Secrets for it/) as HTMLTextAreaElement).value]).toEqual(['',''])
   screen.getByRole('article',{name:'Mail'}); screen.getByText('npx -y "a b"')
+})
+
+it('shows how the last look went apart from what is allowed, and changes the name',async()=>{
+  render(<WorkspaceApi value={api as unknown as Api}><McpServersSection/></WorkspaceApi>)
+  const card = within(await screen.findByRole('article',{name:'Mail'}))
+  card.getByText('Answered'); card.getByText('Server: Mail server 1.2.0 · Protocol: 2025-06-18 · Latency: 12 ms')
+  api.refreshMcpServer.mockResolvedValueOnce({server:{...mail,tools:[tool('find',{mode:'ask' as never})],check:{ok:false,latencyMs:3,error:'Could not reach the server.',checkedAt:'2026-12-02T00:00:00Z'}}})
+  await click('Look again')
+  card.getByText('Did not answer'); expect(card.getByRole('status').textContent).toBe('Could not reach the server.These are the tools from before, with what you allowed.')
+  expect((card.getByRole('combobox',{name:'Use of find'}) as HTMLSelectElement).value).toBe('ask')
+  await click('Rename Mail'); fireEvent.change(card.getByLabelText('Name'),{target:{value:' Post '}})
+  api.renameMcpServer.mockResolvedValueOnce({server:{...mail,name:'Post'}})
+  await click('Save'); expect(api.renameMcpServer).toHaveBeenCalledExactlyOnceWith('mail','Post')
+  screen.getByRole('article',{name:'Post'}); expect(screen.queryByLabelText('Name')).toBeNull()
 })
 
 it('allows a tool as it was shown, and offers no use without a question for one that may change something',async()=>{

@@ -60,7 +60,7 @@ This is about file modes on macOS and Linux. Access lists are not checked, and W
 ## Tools of MCP servers
 
 - A server that is a program runs with all the rights of the user, so only the user can add one, in the app. It starts without a shell, and gets the usual variables and its own secrets, not the others that solumd was started with.
-- What the user allowed is bound to what the server said about the tool. When it says something else, the tool is off.
+- What the user allowed is bound to what the server said about the tool. When it says something else, the tool is off. How a look at the server went is kept apart from that: a look allows nothing, and one that fails takes nothing back.
 - Secrets have a file of their own with mode 600. They are not in the database or in a backup, and go only over https or to this computer.
 
 ## Known limits

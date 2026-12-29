@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { OneDb } from "../db/oneDb.js";
 import { Credentials } from "../security/credentials.js";
 import { textOf, told, withText } from "../texts.js";
-import { parseMcpEndpoint } from "./mcpClient.js";
+import { parseMcpEndpoint, type McpServerCheck } from "./mcpClient.js";
 import { openMcp, type McpPlace, type McpSession, type McpTool } from "./mcpSession.js";
 
 const TABLE = `
@@ -18,7 +18,8 @@ CREATE TABLE IF NOT EXISTS mcp_servers (
   enabled INTEGER NOT NULL,
   -- What the server said about its tools when the user looked, with what the user allowed.
   tools TEXT NOT NULL,
-  checked_at TEXT NOT NULL
+  -- How the last look went. It says nothing about what is allowed.
+  last_check TEXT NOT NULL
 );`;
 
 /** `ask` shows the user each call before it happens. `free` calls without a question, only for tools that say they change nothing. */
@@ -31,6 +32,13 @@ export interface McpToolChoice extends McpTool {
   changed?: boolean;
 }
 
+/** How the last look went. One that failed leaves the tools as they were, with what the user allowed. */
+export type McpLook = Pick<McpServerCheck, "ok" | "latencyMs" | "protocolVersion" | "server" | "toolsTruncated" | "error" | "errorText"> & {
+  /** Names only. */
+  capabilities?: string[];
+  checkedAt: string;
+};
+
 export interface McpServerInfo {
   id: string;
   name: string;
@@ -40,7 +48,7 @@ export interface McpServerInfo {
   secrets: string[];
   enabled: boolean;
   tools: McpToolChoice[];
-  checkedAt: string;
+  check: McpLook;
 }
 
 export interface NewMcpServer {
@@ -50,6 +58,8 @@ export interface NewMcpServer {
   command?: string;
   /** Headers for an address, variables for a program. */
   secrets?: Record<string, string>;
+  /** Also when it does not answer now, like an agent on a VM that is off. */
+  keep?: boolean;
 }
 
 /** A server that did not do its part. The message is for the user. */
@@ -96,10 +106,9 @@ export class McpServers {
     return row ? toInfo(row) : null;
   }
 
-  /** Starts or asks it once. Saves nothing when that fails. Every tool is off at first. */
-  async add({ name, url: address, command: line, secrets = {} }: NewMcpServer, signal?: AbortSignal): Promise<McpServerInfo> {
-    const title = name.trim();
-    if (!title || title.length > 80) throw told(TypeError, "Give it a name with 80 characters at most.");
+  /** Starts or asks it once. When that fails it saves only what it should `keep`. Every tool is off at first. */
+  async add({ name, url: address, command: line, secrets = {}, keep }: NewMcpServer, signal?: AbortSignal): Promise<McpServerInfo> {
+    const title = cleanName(name);
     if ((address === undefined) === (line === undefined)) throw new TypeError("Give either url or command.");
     const url = address === undefined ? undefined : parseMcpEndpoint(address), command = line === undefined ? undefined : splitCommand(line);
     if (command && !command[0]) throw told(TypeError, "Write the program that starts the server.");
@@ -108,15 +117,17 @@ export class McpServers {
     }
     const names = Object.keys(secrets);
     if (url && names.length && url.protocol !== "https:" && !isHere(url)) throw told(TypeError, "A secret goes only to an address with https, or to this computer.");
-    const session = await this.start(url ? { url, headers: secrets } : { command: command!, env: secrets }, signal);
-    session.close();
+    this.assertNew(url?.href ?? null, command ? JSON.stringify(command) : null, secrets);
+    const { check, tools, problem } = await this.look(url ? { url, headers: secrets } : { command: command!, env: secrets }, signal);
+    if (problem && !keep) throw problem;
+    this.assertNew(url?.href ?? null, command ? JSON.stringify(command) : null, secrets);
     const id = randomUUID(), file = names.length ? randomUUID() : null;
     // Also what a stop in the middle of this has left behind.
     this.credentials.removeUnused(this.db.sqlite.prepare("SELECT secret_file FROM mcp_servers").all().map((row) => row.secret_file as string));
     if (file) this.credentials.add(file, JSON.stringify(secrets));
     try {
-      this.db.sqlite.prepare("INSERT INTO mcp_servers (id, name, url, command, secrets, secret_file, enabled, tools, checked_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)")
-        .run(id, title, url?.href ?? null, command ? JSON.stringify(command) : null, JSON.stringify(names), file, JSON.stringify(session.tools.map((tool) => choice(tool))), this.now().toISOString());
+      this.db.sqlite.prepare("INSERT INTO mcp_servers (id, name, url, command, secrets, secret_file, enabled, tools, last_check) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)")
+        .run(id, title, url?.href ?? null, command ? JSON.stringify(command) : null, JSON.stringify(names), file, JSON.stringify(tools.map((tool) => choice(tool))), JSON.stringify(check));
     } catch (error) {
       if (file) this.credentials.delete(file);
       throw error;
@@ -124,16 +135,15 @@ export class McpServers {
     return this.get(id)!;
   }
 
-  /** Looks again at what it offers. What has changed is off until the user has seen it. */
+  /** Looks again at what it offers. What has changed is off until the user has seen it. A look that fails is an answer too. */
   async refresh(id: string, signal?: AbortSignal): Promise<McpServerInfo | null> {
     if (!this.get(id)) return null;
-    const session = await this.start(this.place(id), signal);
-    session.close();
+    const { check, tools: offered, problem } = await this.look(this.place(id), signal);
     return this.db.transaction(() => {
       const known = this.get(id);
       if (!known) return null;
-      const tools = session.tools.map((tool) => choice(tool, known.tools.find(({ name }) => name === tool.name)));
-      this.db.sqlite.prepare("UPDATE mcp_servers SET tools = ?, checked_at = ? WHERE id = ?").run(JSON.stringify(tools), this.now().toISOString(), id);
+      const tools = problem ? known.tools : offered.map((tool) => choice(tool, known.tools.find(({ name }) => name === tool.name)));
+      this.db.sqlite.prepare("UPDATE mcp_servers SET tools = ?, last_check = ? WHERE id = ?").run(JSON.stringify(tools), JSON.stringify(check), id);
       return this.get(id);
     });
   }
@@ -153,6 +163,12 @@ export class McpServers {
     });
   }
 
+  /** Only the name. Another address or program is another server. */
+  rename(id: string, name: string): McpServerInfo | null {
+    this.db.sqlite.prepare("UPDATE mcp_servers SET name = ? WHERE id = ?").run(cleanName(name), id);
+    return this.get(id);
+  }
+
   setEnabled(id: string, on: boolean): McpServerInfo | null {
     this.db.sqlite.prepare("UPDATE mcp_servers SET enabled = ? WHERE id = ?").run(Number(on), id);
     return this.get(id);
@@ -167,6 +183,33 @@ export class McpServers {
   /** For a task of the user. Close it in the end. */
   open(id: string, signal?: AbortSignal): Promise<McpSession> {
     return this.start(this.place(id), signal);
+  }
+
+  /** The same place with another secret is another server, like two accounts of one service. */
+  private assertNew(url: string | null, command: string | null, secrets: Record<string, string>): void {
+    const same = (kept: string) => {
+      const known = JSON.parse(kept) as Record<string, string>, names = Object.keys(known);
+      return names.length === Object.keys(secrets).length && names.every((name) => known[name] === secrets[name]);
+    };
+    for (const { secret_file: file } of this.db.sqlite.prepare("SELECT secret_file FROM mcp_servers WHERE url IS ? AND command IS ?").all(url, command)) {
+      const kept = file ? this.credentials.get(file as string) : "{}";
+      if (kept !== undefined && same(kept)) throw told(TypeError, "This server is in the list already.");
+    }
+  }
+
+  /** Asks what it is and which tools it has, and calls none. Throws only when it was called off. */
+  private async look(place: McpPlace, signal?: AbortSignal): Promise<{ check: McpLook; tools: McpTool[]; problem?: McpError }> {
+    const began = performance.now(), took = () => ({ latencyMs: Math.round(performance.now() - began), checkedAt: this.now().toISOString() });
+    try {
+      const session = await this.start(place, signal), at = took();
+      session.close();
+      const { protocolVersion, server, capabilities, toolsTruncated, tools } = session;
+      return { check: { ok: true, ...at, protocolVersion, server, capabilities: Object.keys(capabilities).filter((name) => capabilities[name]), toolsTruncated }, tools };
+    } catch (error) {
+      if (!(error instanceof McpError)) throw error;
+      const errorText = textOf(error);
+      return { check: { ok: false, ...took(), error: error.message, ...(errorText && { errorText }) }, tools: [], problem: error };
+    }
   }
 
   private place(id: string): McpPlace {
@@ -192,6 +235,12 @@ export class McpServers {
   }
 }
 
+function cleanName(raw: string): string {
+  const name = raw.trim().replace(/\s+/g, " ");
+  if (!name || name.length > 80) throw told(TypeError, "Give it a name with 80 characters at most.");
+  return name;
+}
+
 const choice = (tool: McpTool, before?: McpToolChoice): McpToolChoice => {
   if (before?.digest === tool.digest) return { ...tool, mode: before.mode, ...(before.changed && { changed: true }) };
   return { ...tool, mode: "off", ...(before && (before.mode !== "off" || before.changed) && { changed: true }) };
@@ -201,5 +250,5 @@ const toInfo = (row: Record<string, unknown>): McpServerInfo => ({
   id: row.id as string, name: row.name as string,
   ...(row.url !== null && { url: row.url as string }), ...(row.command !== null && { command: JSON.parse(row.command as string) as string[] }),
   secrets: JSON.parse(row.secrets as string) as string[], enabled: row.enabled === 1,
-  tools: JSON.parse(row.tools as string) as McpToolChoice[], checkedAt: row.checked_at as string,
+  tools: JSON.parse(row.tools as string) as McpToolChoice[], check: JSON.parse(row.last_check as string) as McpLook,
 });

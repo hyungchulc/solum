@@ -265,6 +265,7 @@ export const ERROR_TEXTS = [
   "Another model would do this now than the one you allowed it for, so nothing was sent. Check the model and try again.",
   "A quote in the command is not closed.",
   "Give it a name with 80 characters at most.",
+  "This server is in the list already.",
   "Write the program that starts the server.",
   "Write each secret as NAME=value on a line of its own.",
   "A secret goes only to an address with https, or to this computer.",

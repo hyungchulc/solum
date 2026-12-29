@@ -25,9 +25,9 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "solum-tools-")); db = new OneDb({ workspaceDir: join(dir, "workspace") });
   vi.stubEnv("PATH", dir);
   list = [
-    { id: "mail", name: "Mail", secrets: [], enabled: true, checkedAt: "", tools: [tool("find", "free"), tool("send", "ask", false), tool("hidden", "off")] },
-    { id: "map", name: "Map", secrets: [], enabled: true, checkedAt: "", tools: [tool("route", "free")] },
-    { id: "off", name: "Off", secrets: [], enabled: false, checkedAt: "", tools: [tool("no", "free")] },
+    { id: "mail", name: "Mail", secrets: [], enabled: true, check: { ok: true, latencyMs: 1, checkedAt: "" }, tools: [tool("find", "free"), tool("send", "ask", false), tool("hidden", "off")] },
+    { id: "map", name: "Map", secrets: [], enabled: true, check: { ok: true, latencyMs: 1, checkedAt: "" }, tools: [tool("route", "free")] },
+    { id: "off", name: "Off", secrets: [], enabled: false, check: { ok: true, latencyMs: 1, checkedAt: "" }, tools: [tool("no", "free")] },
   ];
   live = (id) => servers.get(id)!.tools; reply = async (name) => ({ text: `${name} says hello`, failed: false });
   calls.length = closed.length = 0; authorize.mockReset();

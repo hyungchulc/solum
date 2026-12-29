@@ -90,6 +90,52 @@ describe("programs", () => {
     expect(modes()[1]).toEqual(["change", "ask", undefined]);
   });
 
+  it("keeps the tools and what was allowed when a look fails, and still allows nothing by looking", async () => {
+    tools(look, change);
+    const { id, check, tools: [first] } = await servers.add({ name: "Notes", command: program() });
+    expect(check).toMatchObject({ ok: true, protocolVersion: "2025-06-18", server: { name: "t", version: "1" }, capabilities: ["tools"], toolsTruncated: false, latencyMs: expect.any(Number) });
+    servers.allow(id, first!, "free");
+    rmSync(script);
+    const failed = await servers.refresh(id);
+    expect([failed!.check, failed!.tools.map(({ mode }) => mode)]).toEqual([{ ok: false, latencyMs: expect.any(Number), checkedAt: expect.any(String), error: expect.any(String) }, ["free", "off"]]);
+    // Read again from the database, as after a restart.
+    expect(new McpServers(db).get(id)).toEqual(failed);
+    program();
+    expect((await servers.refresh(id))!.check.ok).toBe(true);
+    // Called off, so it says nothing about the server.
+    await expect(servers.refresh(id, AbortSignal.abort(new Error("Enough")))).rejects.toThrow("Enough");
+    expect(servers.get(id)!.check.ok).toBe(true);
+  });
+
+  it("has the same server with the same secret once, and changes only its name", async () => {
+    tools(look);
+    const command = program(), { id } = await servers.add({ name: "  My   notes ", command, secrets: { KEY: "a", OTHER: "b" } });
+    expect(servers.get(id)!.name).toBe("My notes");
+    await expect(servers.add({ name: "Again", command, secrets: { OTHER: "b", KEY: "a" }, keep: true })).rejects.toThrow("in the list already");
+    await servers.add({ name: "Work", command, secrets: { KEY: "c", OTHER: "b" } });
+    await servers.add({ name: "None", command });
+    await expect(servers.add({ name: "None", command })).rejects.toThrow("in the list already");
+    const before = servers.get(id)!;
+    expect(servers.rename(id, " VM  agent ")).toEqual({ ...before, name: "VM agent" });
+    expect(() => servers.rename(id, " ")).toThrow("80 characters");
+    expect(() => servers.rename(id, "x".repeat(81))).toThrow("80 characters");
+    expect(servers.rename("missing", "x")).toBeNull();
+  });
+
+  it("keeps one that does not answer only when the user wants that, with nothing to use", async () => {
+    tools(look);
+    const command = program(); rmSync(script);
+    const { id, ...kept } = await servers.add({ name: "Away", command, secrets: { KEY: "a" }, keep: true });
+    expect(kept).toMatchObject({ enabled: true, secrets: ["KEY"], tools: [], check: { ok: false } });
+    // What is wrong in itself is not kept.
+    await expect(servers.add({ name: "a", url: "file:///etc/passwd", keep: true })).rejects.toThrow("http or https");
+    await expect(servers.add({ name: "a", url: "http://user:secret@127.0.0.1/mcp", keep: true })).rejects.toThrow("user name or password");
+    await expect(servers.add({ name: "a", url: "http://a.test/mcp", secrets: { Authorization: "x" }, keep: true })).rejects.toThrow("https");
+    program();
+    expect((await servers.refresh(id))!.tools).toMatchObject([{ name: "look", mode: "off" }]);
+    expect(servers.list()).toHaveLength(1);
+  });
+
   it("saves nothing when it does not start, and says why", async () => {
     tools();
     await expect(servers.add({ name: "a", command: join(dir, "missing") })).rejects.toThrow("was not found");
