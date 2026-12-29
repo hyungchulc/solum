@@ -1,8 +1,9 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SHARE_ENV, Worker } from "node:worker_threads";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RecordTrash } from "../db/recordTrash.js";
 import { OneDb } from "../db/oneDb.js";
@@ -10,6 +11,7 @@ import { MemoryHub } from "../memory/memoryHub.js";
 import { setSafeMode } from "../recovery/recovery.js";
 import { resetSettings, updateSettings } from "../settings/settings.js";
 import type { MemoryLayer, SchedulerJob } from "../types.js";
+import { nextSlot, previousSlot } from "./cron.js";
 import { ON_MEMORY_CHANGE, SchedulerEngine, startScheduler } from "./scheduler.js";
 
 let dir: string;
@@ -547,6 +549,31 @@ describe("startScheduler", () => {
     expect([stopped, runDue.mock.calls.length]).toEqual([false, 2]);
     finish();
     await stopping;
+  });
+
+  it("follows this computer into another time zone without a restart", async () => {
+    const zone = process.env.TZ, brief = async () => (await engine.nextRuns()).brief;
+    const { TZ: _, ...env } = process.env;
+    const here = execFileSync(process.execPath, ["-p", "Intl.DateTimeFormat().resolvedOptions().timeZone"], { env, encoding: "utf8" }).trim();
+    const at8 = (timeZone: string) => nextSlot("0 8 * * *", new Date(), timeZone)!.toISOString();
+    const away = here === "Pacific/Kiritimati" ? "America/New_York" : "Pacific/Kiritimati";
+    try {
+      process.env.TZ = away;
+      expect(await brief()).toBe(at8(away));
+      // This thread is not told of what another one does, as it is not told when the system changes the zone.
+      await once(new Worker("delete process.env.TZ", { eval: true, env: SHARE_ENV }), "exit");
+      await startScheduler(engine, () => null)();
+      expect(await brief()).toBe(at8(here));
+      expect(new Date(2030, 0, 1).getTime()).toBe(previousSlot("0 0 1 1 *", new Date("2030-01-05T00:00:00Z"), here)!.getTime());
+
+      // One that somebody has set stays.
+      process.env.TZ = away;
+      await startScheduler(engine, () => null)();
+      expect(await brief()).toBe(at8(away));
+    } finally {
+      if (zone === undefined) delete process.env.TZ;
+      else process.env.TZ = zone;
+    }
   });
 });
 
