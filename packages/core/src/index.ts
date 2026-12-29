@@ -23,6 +23,7 @@ export * from "./meetings/soundStorage.js";
 export * from "./meetings/summary.js";
 export * from "./meetings/transcript.js";
 export * from "./profiles/projectProfiles.js";
+export * from "./reminders/reminders.js";
 export * from "./timeline/captureWindow.js";
 export * from "./updates/updateCheck.js";
 export { workspaceKey } from "./db/workspaceKey.js";
