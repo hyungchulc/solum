@@ -913,6 +913,7 @@ export const ko = {
   "Filter sensitive content before storage. Press Enter to add a tag or paste a comma-separated list.": "민감한 내용을 저장 전에 걸러 냅니다. Enter로 추가하거나 쉼표로 구분한 목록을 붙여 넣으세요.",
   "Filtered before storage": "저장 전에 제외",
   "Finish setup": "설정 완료",
+  "Connect a language model to ask your assistant. See Help under “Connect a model”.": "어시스턴트에게 질문하려면 언어 모델을 연결하세요. 도움말의 ‘모델 연결하기’를 참고하세요.",
   "Solum looks for official command-line tools on this computer. It asks each one whether it is signed in, and chooses that one for you. You can change it. It never reads a CLI token or signs in for you. A sign-in check does not prove that a model will answer.": "Solum은 이 컴퓨터의 공식 명령줄 도구를 찾습니다. 로그인되어 있는지 각각 확인하고, 로그인된 것을 미리 골라 둡니다. 다른 것으로 바꿀 수 있습니다. CLI 토큰을 읽거나 대신 로그인하지 않습니다. 로그인이 확인되어도 모델이 답한다는 보장은 아닙니다.",
   "No AI on this computer is signed in yet. Sign in to one, then press “Check again”.": "이 컴퓨터에 아직 로그인된 AI가 없습니다. 하나에 로그인한 뒤 ‘다시 확인’을 누르세요.",
   "What Solum filters": "Solum이 걸러 내는 것",

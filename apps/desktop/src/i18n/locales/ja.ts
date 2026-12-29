@@ -879,6 +879,7 @@ export const ja = {
   "Filter sensitive content before storage. Press Enter to add a tag or paste a comma-separated list.": "慎重に扱うべき内容を、保存する前に取り除きます。Enter でタグを追加するか、コンマ区切りのリストを貼り付けてください。",
   "Filtered before storage": "保存前に除外",
   "Finish setup": "セットアップを完了",
+  "Connect a language model to ask your assistant. See Help under “Connect a model”.": "アシスタントに質問するには言語モデルを接続してください。ヘルプの「モデルをつなぐ」を参照してください。",
   "Solum looks for official command-line tools on this computer. It asks each one whether it is signed in, and chooses that one for you. You can change it. It never reads a CLI token or signs in for you. A sign-in check does not prove that a model will answer.": "Solum はこのコンピュータの公式コマンドラインツールを探します。サインインしているかをそれぞれに確認し、サインイン済みのものを先に選んでおきます。変更もできます。CLI トークンを読んだり、代わりにサインインしたりはしません。サインインの確認は、モデルが答えることの証明ではありません。",
   "No AI on this computer is signed in yet. Sign in to one, then press “Check again”.": "このコンピュータには、サインイン済みの AI がまだありません。どれかにサインインしてから「もう一度確認」を押してください。",
   "What Solum filters": "Solum が取り除くもの",

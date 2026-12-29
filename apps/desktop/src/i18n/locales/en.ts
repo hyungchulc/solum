@@ -911,6 +911,7 @@ export const en = {
   "Filter sensitive content before storage. Press Enter to add a tag or paste a comma-separated list.": "Filter sensitive content before storage. Press Enter to add a tag or paste a comma-separated list.",
   "Filtered before storage": "Filtered before storage",
   "Finish setup": "Finish setup",
+  "Connect a language model to ask your assistant. See Help under “Connect a model”.": "Connect a language model to ask your assistant. See Help under “Connect a model”.",
   "Solum looks for official command-line tools on this computer. It asks each one whether it is signed in, and chooses that one for you. You can change it. It never reads a CLI token or signs in for you. A sign-in check does not prove that a model will answer.": "Solum looks for official command-line tools on this computer. It asks each one whether it is signed in, and chooses that one for you. You can change it. It never reads a CLI token or signs in for you. A sign-in check does not prove that a model will answer.",
   "No AI on this computer is signed in yet. Sign in to one, then press “Check again”.": "No AI on this computer is signed in yet. Sign in to one, then press “Check again”.",
   "What Solum filters": "What Solum filters",
