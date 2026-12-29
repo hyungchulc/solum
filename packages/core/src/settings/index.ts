@@ -3,4 +3,5 @@ export * from "./settings.js";
 export * from "./presets.js";
 export * from "./sidebarLayout.js";
 export * from "./dashboardLayout.js";
+export * from "./layoutStore.js";
 

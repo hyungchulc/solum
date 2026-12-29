@@ -228,6 +228,9 @@ export const LEFT_TABLES: ReadonlySet<string> = new Set([
   // Routing decisions of One DB tasks: a log of this workspace, which names ids and fixed codes only and is kept on this
   // device (#517). The selector on the task itself is in records.properties and goes with the record.
   "task_routing_audit",
+  // The sidebar and landing dashboard layouts are how this computer shows its views (#518, #519), not workspace data:
+  // like settings and dashboards, a restore leaves them as they are.
+  "workspace_layouts",
 ]);
 
 /** FTS5 and AUTOINCREMENT have tables of their own. */
