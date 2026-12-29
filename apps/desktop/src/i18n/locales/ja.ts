@@ -1635,4 +1635,8 @@ export const ja = {
   "These are the tools from before, with what you allowed.": "以下は以前に確認したツールと、許可した設定です。",
   "Solum has not seen its tools yet.": "このサーバーのツールはまだ確認できていません。",
   "This server is in the list already.": "このサーバーはすでに一覧にあります。",
+  "Put no secret into the command. Solum shows and keeps it as it is.": "コマンドには秘密の値を入れないでください。Solum はコマンドをそのまま表示し、保存します。",
+  "Put no secret into the address. Solum shows and keeps it as it is.": "アドレスには秘密の値を入れないでください。Solum はアドレスをそのまま表示し、保存します。",
+  "This address has no encryption of its own. Unless a tunnel or a VPN like Tailscale protects it, others in the network can read and change what a tool gets and answers.": "このアドレス自体は暗号化されません。トンネルや Tailscale などの VPN で保護されていない場合、ネットワーク上のほかの人が、ツールとやり取りする内容を読んだり変えたりできます。",
+  "Tools left out, because the server has put one of your secrets into their name or input: {count}": "サーバーが名前や入力に秘密の値を入れたため除外したツール: {count}",
 } satisfies Record<MessageKey, string>

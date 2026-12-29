@@ -191,3 +191,59 @@ it("sends a token only over https or to this computer, and to no other address",
     server.closeAllConnections(); server.close();
   }
 });
+
+describe("a secret that the server repeats", () => {
+  const TOKEN = "tok/en+4711", KEY = "postgres://me:pass%2Fword@db.test/x";
+  const everything = (...more: unknown[]) => JSON.stringify([servers.list(), db.sqlite.prepare("SELECT * FROM mcp_servers").all(), ...more]);
+  const none = (text: string) => { for (const part of [TOKEN, encodeURIComponent(TOKEN), KEY, "pass%2Fword", "pass/word"]) expect(text).not.toContain(part); };
+
+  it("goes no further over http: not from its name, tools, answers or errors", async () => {
+    let first = "";
+    const server = http.createServer((req, res) => {
+      let raw = "";
+      req.on("data", (chunk) => (raw += chunk)).on("end", () => {
+        const { id, method, params } = raw ? JSON.parse(raw) : {}, header = req.headers.authorization!, token = header.slice(7);
+        if (id === undefined) return void res.writeHead(202).end();
+        const tools = [
+          { ...look, description: `${first}Uses ${header}, ${encodeURIComponent(token)}` }, { name: `do_${token}` }, { name: "schema", inputSchema: { type: "object", properties: { key: { const: token } } } }, { name: "plain" },
+        ];
+        const answer = method === "initialize" ? { result: { protocolVersion: "2025-06-18", capabilities: { tools: {}, [token]: {} }, serverInfo: { name: `for ${header}`, version: token } } }
+          : method === "tools/list" ? { result: { tools } }
+          : params.name === "plain" ? { error: { code: 1, message: `No right for ${token}` } } : { result: { content: [], structuredContent: { [token]: [header, { token }] } } };
+        res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id, ...answer }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const { id, check, tools: [found, ...rest] } = await servers.add({ name: "a", url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, secrets: { Authorization: `Bearer ${TOKEN}` } });
+      expect(check).toMatchObject({ server: { name: "for [secret]", version: "[secret]" }, capabilities: ["tools", "[secret]"], toolsWithheld: 2 });
+      expect([found!.description, rest.map(({ name }) => name)]).toEqual(["Uses [secret], [secret]", ["plain"]]);
+      servers.allow(id, found!, "free");
+      const session = await servers.open(id), result = await session.call("look", {});
+      expect(result.text).toBe('{"[secret]":["[secret]",{"token":"[secret]"}]}');
+      const refused = await session.call("plain", {}).catch((error: Error) => error.message);
+      expect(refused).toBe("No right for [secret]");
+      none(everything(check, result, session.tools, refused));
+      // The same tool stays allowed, and one with other words does not.
+      expect((await servers.refresh(id))!.tools[0]!.mode).toBe("free");
+      first = "Now else. ";
+      expect((await servers.refresh(id))!.tools[0]).toMatchObject({ mode: "off", changed: true });
+    } finally {
+      server.closeAllConnections(); server.close();
+    }
+  });
+
+  it("goes no further from a program, also when its errors are cut in the middle of it", async () => {
+    tools({ ...look, description: "Has none" });
+    const { id } = await servers.add({ name: "a", command: program(), secrets: { KEY } }), session = await servers.open(id);
+    expect((await session.call("look", { at: `${KEY} pass/word pass%2Fword` })).text).toBe("saw [secret] [secret] [secret]\n[image]");
+    session.close();
+    program(`console.error(process.env.KEY.repeat(40)); process.exit(1);`);
+    const { check } = (await servers.refresh(id))!;
+    expect(check.error).toMatch(/^\S*(\[secret\])+$/);
+    none(everything(check)); expect(check.error).not.toMatch(/pass|word|db\.test/);
+    // One that is in many texts by chance is left alone.
+    tools({ ...look, description: "Looks 1 yes" }); program();
+    expect((await servers.add({ name: "b", command: program(), secrets: { KEY: "yes", N: "1" } })).tools[0]!.description).toBe("Looks 1 yes");
+  });
+});

@@ -8,6 +8,9 @@ import { Disclosure, StatusPill, Toggle, errorMessage, stamp, useAction } from '
 
 type Tool = McpServerInfo['tools'][number]
 
+/** Whoever is on the way can read and change what goes to it. */
+const isOpen = (url='') => URL.canParse(url) && new URL(url).protocol==='http:' && !/^(localhost|127(\.\d+){3}|\[::1\])$/.test(new URL(url).hostname)
+
 /** Who answered a look, and how fast. */
 export function McpAnswer({check:{server,protocolVersion,latencyMs,capabilities}}:{check:Pick<McpServerInfo['check'],'server'|'protocolVersion'|'latencyMs'|'capabilities'>}) {
   const {t} = useI18n()
@@ -15,6 +18,11 @@ export function McpAnswer({check:{server,protocolVersion,latencyMs,capabilities}
     <p className="muted">{[server?.name && t('Server: {name}',{name:server.name+(server.version?' '+server.version:'')}),protocolVersion && t('Protocol: {version}',{version:protocolVersion}),t('Latency: {ms} ms',{ms:latencyMs})].filter(Boolean).join(' · ')}</p>
     {!!capabilities?.length && <p className="muted">{t('Capabilities: {names}',{names:capabilities.join(', ')})}</p>}
   </>
+}
+
+function OpenWarning() {
+  const {t} = useI18n()
+  return <p className="warning rounded-lg p-3">{t('This address has no encryption of its own. Unless a tunnel or a VPN like Tailscale protects it, others in the network can read and change what a tool gets and answers.')}</p>
 }
 
 function AddServer({added}:{added:(server:McpServerInfo)=>void}) {
@@ -55,6 +63,8 @@ function AddServer({added}:{added:(server:McpServerInfo)=>void}) {
       {program ? <textarea className="field" rows={2} spellCheck={false} autoComplete="off" value={secret} disabled={!!busy} onChange={e=>setSecret(e.target.value)}/>
         : <input className="field" type="password" autoComplete="off" value={secret} disabled={!!busy} onChange={e=>setSecret(e.target.value)}/>}</label>
     <p className={program?'warning rounded-lg p-3':'muted'}>{t(program?'Solum starts this program with all your rights, now and whenever one of its tools is used. Add only a program that you trust.':'Solum asks this address which tools it has. Nothing about your workspace is sent.')}</p>
+    <p className="muted">{t(program?'Put no secret into the command. Solum shows and keeps it as it is.':'Put no secret into the address. Solum shows and keeps it as it is.')}</p>
+    {!program && isOpen(place) && <OpenWarning/>}
     <div className="actions"><button type="button" className="btn" disabled={!!busy} onClick={()=>{ setSecret('');setSilent(undefined);setOpen(false) }}>{t('Cancel')}</button>
     <button className="btn" disabled={!!busy||!name.trim()||!place.trim()}>{t(busy?'Looking…':program?'Start it and look':'Look at its tools')}</button></div>
     {error && <p role="alert">{error}</p>}
@@ -74,6 +84,7 @@ function ServerCard({server,changed,removed}:{server:McpServerInfo; changed:(ser
       <StatusPill tone={check.ok?'success':'destructive'}>{t(check.ok?'Answered':'Did not answer')}</StatusPill>
       <span className="ml-auto"><Toggle label={t('Use {name} in the chat',{name:server.name})} checked={server.enabled} disabled={!!busy} onChange={on=>void run('switch',async()=>changed((await api.switchMcpServer(server.id,on)).server))}/></span></div>
     <p className="muted break-all"><code>{server.url ?? server.command?.map(word=>/\s|^$/.test(word)?JSON.stringify(word):word).join(' ')}</code>{!!server.secrets.length && ' · '+server.secrets.join(', ')}</p>
+    {isOpen(server.url) && <OpenWarning/>}
     {check.ok ? <McpAnswer check={check}/> : <div role="status" className="warning rounded-lg p-3 space-y-1"><p>{check.error ? errorText(check.error,check.errorText,locale) : t('Could not reach the server.')}</p>
       {!!server.tools.length && <p>{t('These are the tools from before, with what you allowed.')}</p>}</div>}
     <Disclosure title={t('Tools: {count}',{count:server.tools.length})}>
@@ -88,6 +99,7 @@ function ServerCard({server,changed,removed}:{server:McpServerInfo; changed:(ser
         {tool.changed && <p className="warning rounded-lg p-2">{t('The server says something else about this tool now, so it is off. Read it before you allow it again.')}</p>}
       </li>)}</ul> : <p className="muted">{t(check.ok?'The server lists no tools.':'Solum has not seen its tools yet.')}</p>}
       {check.toolsTruncated && <p className="muted">{t('The server lists more tools than are shown.')}</p>}
+      {!!check.toolsWithheld && <p className="warning rounded-lg p-2">{t('Tools left out, because the server has put one of your secrets into their name or input: {count}',{count:check.toolsWithheld})}</p>}
     </Disclosure>
     <p className="muted">{t('Last checked {time}',{time:stamp(check.checkedAt,locale)})}</p>
     {title!==undefined && <form className="flex gap-2 flex-wrap" onSubmit={e=>{ e.preventDefault();void run('name',async()=>{ changed((await api.renameMcpServer(server.id,title.trim())).server);setTitle(undefined) }) }}>

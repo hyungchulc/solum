@@ -1633,5 +1633,9 @@ export const en = {
   "These are the tools from before, with what you allowed.": "These are the tools from before, with what you allowed.",
   "Solum has not seen its tools yet.": "Solum has not seen its tools yet.",
   "This server is in the list already.": "This server is in the list already.",
+  "Put no secret into the command. Solum shows and keeps it as it is.": "Put no secret into the command. Solum shows and keeps it as it is.",
+  "Put no secret into the address. Solum shows and keeps it as it is.": "Put no secret into the address. Solum shows and keeps it as it is.",
+  "This address has no encryption of its own. Unless a tunnel or a VPN like Tailscale protects it, others in the network can read and change what a tool gets and answers.": "This address has no encryption of its own. Unless a tunnel or a VPN like Tailscale protects it, others in the network can read and change what a tool gets and answers.",
+  "Tools left out, because the server has put one of your secrets into their name or input: {count}": "Tools left out, because the server has put one of your secrets into their name or input: {count}",
 } as const
 export type MessageKey = keyof typeof en

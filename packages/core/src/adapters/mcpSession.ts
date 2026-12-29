@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
-import { told } from "../texts.js";
+import { textOf, told } from "../texts.js";
 
 export const MCP_CLIENT_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"] as const;
 export const MCP_CLIENT_VERSION = "0.1.0";
@@ -47,9 +47,42 @@ export interface McpSession {
   tools: McpTool[];
   /** The server lists more tools or pages than Solum reads. */
   toolsTruncated: boolean;
+  /** Tools that are left out, because the server has put a secret of the user into what cannot be changed: their name or input. */
+  toolsWithheld: number;
   /** Whether the server did what the tool does is not known when this fails. */
   call(name: string, input: JsonObject, signal?: AbortSignal): Promise<McpResult>;
   close(): void;
+}
+
+/** Shorter ones, like a yes or a number, are in many texts by chance. */
+const SHORTEST_SECRET = 6;
+
+/**
+ * Takes the secrets of the user out of what a server says, before anything else sees it: the database, the app, a log or a model.
+ * The server may have them, but it can repeat them, by accident too. Not found is a secret that it writes in another way.
+ */
+function hiding(place: McpPlace): <T>(value: T) => T {
+  const words = new Set<string>();
+  const add = (word = "") => { if (word.length >= SHORTEST_SECRET) words.add(word).add(encodeURIComponent(word)); };
+  for (const secret of Object.values(("url" in place ? place.headers : place.env) ?? {})) {
+    add(secret);
+    // The token after "Bearer", and the password in an address.
+    secret.split(/\s+/).slice(1).forEach(add);
+    if (URL.canParse(secret)) {
+      const { password } = new URL(secret);
+      add(password);
+      try { add(decodeURIComponent(password)); } catch { /* It is not encoded. */ }
+    }
+  }
+  const longestFirst = [...words].sort((a, b) => b.length - a.length);
+  const inText = (text: string) => longestFirst.reduce((left, word) => left.replaceAll(word, "[secret]"), text);
+  const hide = (value: unknown): unknown => {
+    if (typeof value === "string") return inText(value);
+    if (typeof value === "number") return words.has(String(value)) ? "[secret]" : value;
+    if (Array.isArray(value)) return value.map(hide);
+    return value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([key, inner]) => [inText(key), hide(inner)])) : value;
+  };
+  return <T,>(value: T) => (words.size ? hide(value) as T : value);
 }
 
 interface Transport {
@@ -244,12 +277,14 @@ function overHttp(url: URL, headers: Record<string, string> = {}, fetchImpl: typ
 const PASSED_ON = ["HOME", "LOGNAME", "PATH", "SHELL", "TERM", "USER", "LANG", "TMPDIR",
   "APPDATA", "HOMEDRIVE", "HOMEPATH", "LOCALAPPDATA", "PATHEXT", "PROCESSOR_ARCHITECTURE", "SYSTEMDRIVE", "SYSTEMROOT", "TEMP", "USERNAME", "USERPROFILE", "PROGRAMFILES"];
 const STOP_MS = 2000;
+/** What is shown of the errors that a program has printed. */
+const COMPLAINT = 500;
 /** What still runs. It has a group of its own, so it would outlive Solum. */
 const running = new Set<() => void>();
 process.on("exit", () => { for (const kill of running) kill(); });
 
 /** A program that reads and writes one message on each line. It runs with the rights of the user until it is closed. */
-function overStdio([command = "", ...args]: string[], env: Record<string, string> = {}): Transport {
+function overStdio([command = "", ...args]: string[], env: Record<string, string> = {}, hide = (text: string) => text): Transport {
   const passed = Object.fromEntries(PASSED_ON.flatMap((name) => (process.env[name] === undefined ? [] : [[name, process.env[name]!]])));
   const group = process.platform !== "win32";
   // A group of its own, because programs like npx start the server as another one.
@@ -292,7 +327,7 @@ function overStdio([command = "", ...args]: string[], env: Record<string, string
     asked?.resolve(message);
   };
   child.stdin.on("error", () => {});
-  child.stderr.setEncoding("utf8").on("data", (chunk: string) => { complaint = (complaint + chunk).slice(-500); });
+  child.stderr.setEncoding("utf8").on("data", (chunk: string) => { complaint = (complaint + chunk).slice(-10 * COMPLAINT); });
   child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
     if (ended) return;
     const lines = (buffer + chunk).split("\n");
@@ -306,7 +341,9 @@ function overStdio([command = "", ...args]: string[], env: Record<string, string
   });
   // Its helpers may still run.
   child.on("close", (code) => {
-    end(complaint.trim() ? new Error(complaint.trim()) : told(Error, "The program has ended with exit code {code}.", { code: String(code) }));
+    // Before it is cut, so that no part of a secret is left.
+    const said = hide(complaint).slice(-COMPLAINT).trim();
+    end(said ? new Error(said) : told(Error, "The program has ended with exit code {code}.", { code: String(code) }));
     kill("SIGKILL");
     gone = true;
     running.delete(killNow);
@@ -359,24 +396,39 @@ function toResult(value: unknown): McpResult {
 
 /** The handshake and the list of tools. Calls none of them and sends nothing about the workspace. Close it in the end. */
 export async function openMcp(place: McpPlace, signal: AbortSignal, fetchImpl?: typeof fetch): Promise<McpSession> {
-  const transport = "url" in place ? overHttp(place.url, place.headers, fetchImpl) : overStdio(place.command, place.env);
+  const hide = hiding(place), transport = "url" in place ? overHttp(place.url, place.headers, fetchImpl) : overStdio(place.command, place.env, hide);
   let lastId = 0;
-  const request = (method: string, params: JsonObject, during: AbortSignal) => transport.send({ jsonrpc: "2.0", id: ++lastId, method, params }, during);
+  const send = async (message: JsonObject, during: AbortSignal) => {
+    try {
+      return await transport.send(message, during);
+    } catch (error) {
+      if (!(error instanceof Error) || textOf(error) || hide(error.message) === error.message) throw error;
+      throw new Error(hide(error.message));
+    }
+  };
+  /** As the server wrote it. */
+  const raw = (method: string, params: JsonObject, during: AbortSignal) => send({ jsonrpc: "2.0", id: ++lastId, method, params }, during);
+  const request = async (method: string, params: JsonObject, during: AbortSignal) => hide(await raw(method, params, during));
   try {
     const { protocolVersion, server, capabilities } = validInitialize(await request("initialize", {
       protocolVersion: MCP_CLIENT_PROTOCOL_VERSIONS[0], capabilities: {}, clientInfo: { name: "solum", version: MCP_CLIENT_VERSION },
     }, signal));
     transport.agreed(protocolVersion);
     // The lifecycle requires this notification. A refusal (HTTP error) ends it here.
-    await transport.send({ jsonrpc: "2.0", method: "notifications/initialized" }, signal);
+    await send({ jsonrpc: "2.0", method: "notifications/initialized" }, signal);
 
     const tools: McpTool[] = [];
-    let toolsTruncated = false, cursor: string | undefined;
+    let toolsTruncated = false, toolsWithheld = 0, cursor: string | undefined;
     for (let page = 1; capabilities.tools; page++) {
-      const list = asObject(await request("tools/list", cursor ? { cursor } : {}, signal));
+      const list = asObject(await raw("tools/list", cursor ? { cursor } : {}, signal));
       if (!list || !Array.isArray(list.tools)) throw told(Error, INVALID_TOOLS);
-      const more = list.tools.slice(0, MAX_TOOLS - tools.length).map(toTool);
-      tools.push(...more);
+      const more = (list.tools as unknown[]).slice(0, MAX_TOOLS - tools.length);
+      for (const item of more) {
+        // The digest is of what is shown, so it says nothing about the secret either.
+        const shown = toTool(hide(item)), own = toTool(item);
+        if (shown.name === own.name && JSON.stringify(shown.inputSchema) === JSON.stringify(own.inputSchema)) tools.push(shown);
+        else toolsWithheld++;
+      }
       const next = list.nextCursor ?? undefined;
       if (next !== undefined && (typeof next !== "string" || !next)) throw told(Error, INVALID_TOOLS);
       toolsTruncated = more.length < list.tools.length || (next !== undefined && page === MAX_TOOL_PAGES);
@@ -384,7 +436,7 @@ export async function openMcp(place: McpPlace, signal: AbortSignal, fetchImpl?: 
       cursor = next;
     }
     return {
-      protocolVersion, server, capabilities, tools, toolsTruncated,
+      protocolVersion, server, capabilities, tools, toolsTruncated, toolsWithheld,
       call: async (name, input, during = signal) => toResult(await request("tools/call", { name, arguments: input }, during)),
       close: () => transport.close(),
     };

@@ -22,6 +22,9 @@ it('adds a server, says what that means, and forgets the secret',async()=>{
   await click('Add an MCP server')
   const write = (label:string|RegExp,value:string) => fireEvent.change(screen.getByLabelText(label),{target:{value}})
   screen.getByText(/Nothing about your workspace is sent/)
+  for (const [address,open] of [['http://localhost:1/mcp',false],['http://100.64.0.1/mcp',true],['https://a.example/mcp',false]] as const) {
+    write('Address of the server',address); expect(!!screen.queryByText(/no encryption of its own/)).toBe(open)
+  }
   write('Name','Notes'); write('Address of the server','https://a.example/mcp'); write('Access token (optional)','t0')
   api.addMcpServer.mockRejectedValue(Object.assign(new Error('Could not reach the server.'),{status:502}))
   await click('Look at its tools')
@@ -48,8 +51,9 @@ it('shows how the last look went apart from what is allowed, and changes the nam
   render(<WorkspaceApi value={api as unknown as Api}><McpServersSection/></WorkspaceApi>)
   const card = within(await screen.findByRole('article',{name:'Mail'}))
   card.getByText('Answered'); card.getByText('Server: Mail server 1.2.0 · Protocol: 2025-06-18 · Latency: 12 ms')
-  api.refreshMcpServer.mockResolvedValueOnce({server:{...mail,tools:[tool('find',{mode:'ask' as never})],check:{ok:false,latencyMs:3,error:'Could not reach the server.',checkedAt:'2026-12-02T00:00:00Z'}}})
+  api.refreshMcpServer.mockResolvedValueOnce({server:{...mail,tools:[tool('find',{mode:'ask' as never})],check:{ok:false,latencyMs:3,toolsWithheld:2,error:'Could not reach the server.',checkedAt:'2026-12-02T00:00:00Z'}}})
   await click('Look again')
+  card.getByText(/one of your secrets into their name or input: 2$/)
   card.getByText('Did not answer'); expect(card.getByRole('status').textContent).toBe('Could not reach the server.These are the tools from before, with what you allowed.')
   expect((card.getByRole('combobox',{name:'Use of find'}) as HTMLSelectElement).value).toBe('ask')
   await click('Rename Mail'); fireEvent.change(card.getByLabelText('Name'),{target:{value:' Post '}})

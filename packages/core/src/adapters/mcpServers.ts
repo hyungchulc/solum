@@ -38,6 +38,8 @@ export interface McpToolChoice extends McpTool {
 export type McpLook = Pick<McpServerCheck, "ok" | "latencyMs" | "protocolVersion" | "server" | "toolsTruncated" | "error" | "errorText"> & {
   /** Names only. */
   capabilities?: string[];
+  /** Tools that are left out, because the server has put a secret of the user into their name or input. */
+  toolsWithheld?: number;
   checkedAt: string;
 };
 
@@ -207,8 +209,8 @@ export class McpServers {
     try {
       const session = await this.start(place, signal), at = took();
       session.close();
-      const { protocolVersion, server, capabilities, toolsTruncated, tools } = session;
-      return { check: { ok: true, ...at, protocolVersion, server, capabilities: Object.keys(capabilities).filter((name) => capabilities[name]), toolsTruncated }, tools };
+      const { protocolVersion, server, capabilities, toolsTruncated, toolsWithheld, tools } = session;
+      return { check: { ok: true, ...at, protocolVersion, server, capabilities: Object.keys(capabilities).filter((name) => capabilities[name]), toolsTruncated, ...(toolsWithheld && { toolsWithheld }) }, tools };
     } catch (error) {
       if (!(error instanceof McpError)) throw error;
       const errorText = textOf(error);

@@ -1635,4 +1635,8 @@ export const ko = {
   "These are the tools from before, with what you allowed.": "아래는 이전에 확인한 도구와 허용한 설정입니다.",
   "Solum has not seen its tools yet.": "아직 이 서버의 도구를 확인하지 못했습니다.",
   "This server is in the list already.": "이미 목록에 있는 서버입니다.",
+  "Put no secret into the command. Solum shows and keeps it as it is.": "명령어에는 비밀 값을 넣지 마세요. Solum은 명령어를 그대로 보여주고 저장합니다.",
+  "Put no secret into the address. Solum shows and keeps it as it is.": "주소에는 비밀 값을 넣지 마세요. Solum은 주소를 그대로 보여주고 저장합니다.",
+  "This address has no encryption of its own. Unless a tunnel or a VPN like Tailscale protects it, others in the network can read and change what a tool gets and answers.": "이 주소는 자체 암호화가 없습니다. 터널이나 Tailscale 같은 VPN으로 보호되지 않으면, 네트워크의 다른 사람이 도구가 주고받는 내용을 읽고 바꿀 수 있습니다.",
+  "Tools left out, because the server has put one of your secrets into their name or input: {count}": "서버가 이름이나 입력에 비밀 값을 넣어서 제외한 도구: {count}",
 } satisfies Record<MessageKey, string>
