@@ -88,7 +88,9 @@ it('names speakers and takes a transcript, only over the text that it was made f
   const name = screen.getByRole('textbox', { name: 'New name for A' })
   fireEvent.change(name, { target: { value: 'a: b' } }); fireEvent.submit(name)
   expect([(await screen.findByRole('alert')).textContent, api.update.mock.calls.length]).toEqual(['A name can have letters, numbers and spaces, up to 40 of them.', 0])
-  fireEvent.change(name, { target: { value: 'Ana Kim' } }); fireEvent.submit(name)
+  // In Safari, the Escape that lets go of a Korean or Japanese word has only this code.
+  fireEvent.change(name, { target: { value: 'Ana Kim' } }); fireEvent.keyDown(name, { key: 'Escape', keyCode: 229 }); expect(name.isConnected).toBe(true)
+  fireEvent.submit(name)
   await waitFor(() => expect(api.update).toHaveBeenLastCalledWith('1', { body: body.replace('] A:', '] Ana Kim:') }, { body }))
 
   fireEvent.click(button('Replace the transcript'))

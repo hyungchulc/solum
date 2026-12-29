@@ -10,6 +10,7 @@ import {insteadText} from '../limits'
 import {CopyButton,Markdown} from './Markdown'
 import {RecordContextSources} from './RecordContextSources'
 import {AnswerSources} from './TurnHelp'
+import {NoteReceipts} from './NoteReceipt'
 import {TaskReceiptList} from './TaskReceipt'
 import {ToolsUsed} from './ChatTools'
 import {RulesUsed} from './RulesUsed'
@@ -25,7 +26,7 @@ export function ChatAnswer({answer,modelName,models=[],records,memoryStatuses,vi
   /** Opens the step of Setup where an AI is chosen. */
   onConnect?:()=>void}) {
   const {t,locale}=useI18n(),details=useRef<HTMLDetailsElement>(null)
-  const text=answer.modelUsed==='solum-local'?saidFirst(answer.reply===OLD_NO_AI?NO_AI_TEXTS.none:answer.reply,LOCAL_TEXTS,locale):answer.reply
+  const text=answer.tools?.some(step=>step.savedNote)?t('Saved as a note.'):answer.reply==='Nothing was saved. A note needs an explicit direct request with the exact words to keep.'?t('Nothing was saved. A note needs an explicit direct request with the exact words to keep.'):answer.reply==='Nothing was saved. This turn cannot create an ordinary searchable note.'?t('Nothing was saved. This turn cannot create an ordinary searchable note.'):answer.modelUsed==='solum-local'?saidFirst(answer.reply===OLD_NO_AI?NO_AI_TEXTS.none:answer.reply,LOCAL_TEXTS,locale):answer.reply
   const instead=insteadText(locale,answer.routing,answer.modelUsed,modelName)
   const count=(answer.recordContext?.sources.length??0)+(answer.memoryContext?.sources.length??0)+(answer.web?.pages.length??0)
   const citationActions=new Map<string,()=>void>()
@@ -39,11 +40,13 @@ export function ChatAnswer({answer,modelName,models=[],records,memoryStatuses,vi
   answer.recordContext?.sources.forEach((_,index)=>add('[R'+(index+1)+']'))
   answer.memoryContext?.sources.forEach((_,index)=>add('[M'+(index+1)+']'))
   answer.web?.pages.filter(page=>page.cited).forEach(page=>add('['+page.number+']'))
-  const detailsExist=!!(answer.routing||answer.web||answer.tools?.length||answer.rules?.length||count||answer.context.length)
+  const tools=answer.tools?.filter(step=>!step.savedNote)
+  const detailsExist=!!(answer.routing||answer.web||tools?.length||answer.rules?.length||count||answer.context.length)
   const toolWarnings=answer.tools?.filter(step=>step.outcome==='failed'||step.takenBack||step.withheld)??[]
   return <article className="message-assistant chat-answer">
     <div className="chat-answer-header"><Mark width={12}/><span dir="auto">{modelName(answer.modelUsed)}</span></div>
     <Markdown text={text} citations={citationActions}/>
+    <NoteReceipts steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord}/>
     {onConnect&&isNoAi(answer)&&<div className="actions"><button type="button" className="btn primary" onClick={onConnect}>{t('Connect an AI')}</button></div>}
     {/* Live approval and durable Task controls remain outside the disclosure. */}
     {!!answer.tools?.length&&<TaskReceiptList steps={answer.tools} visible={visible} onOpenRecord={onOpenRecord} onReviewHome={onReviewHome} onOpenModelSettings={onOpenModelSettings}/>}
@@ -69,7 +72,7 @@ export function ChatAnswer({answer,modelName,models=[],records,memoryStatuses,vi
               </li>
             })}</ul>
           </section>}
-          {!!answer.tools?.length&&<ToolsUsed steps={answer.tools} prominentWarnings/>}
+          {!!tools?.length&&<ToolsUsed steps={tools} prominentWarnings/>}
           {!!answer.rules?.length&&<RulesUsed ids={answer.rules} models={models}/>}
           {!!answer.context.length&&<Disclosure title={t('Context ({count})',{count:answer.context.length})}>{answer.context.map((c,index)=><p key={index} className="mt-2 break-words">{c}</p>)}</Disclosure>}
         </div>

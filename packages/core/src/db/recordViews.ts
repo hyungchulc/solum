@@ -113,10 +113,13 @@ function sortText(record: OneDbRecord, field: SortField): string {
   return RANKS[field] ? String(RANKS[field].indexOf(value)) : value;
 }
 
+/** One for all comparisons: `localeCompare` with options sets one up each time, and that took seconds for a large workspace. */
+const TEXTS = new Intl.Collator(undefined, { numeric: true });
+
 function compare(a: string, b: string): number {
   // Comparing as text puts -5 after 3, and 0.5 after 0.25 only by chance.
   const difference = Number(a) - Number(b);
-  return Number.isNaN(difference) ? a.localeCompare(b, undefined, { numeric: true }) : difference;
+  return Number.isNaN(difference) ? TEXTS.compare(a, b) : difference;
 }
 
 /** The records that a view shows, in its order. */

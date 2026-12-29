@@ -6,7 +6,7 @@ import type { AiInstallState } from '../../../packages/core/src/onboarding/insta
 import { api, type Bootstrap, type OnboardingConnections } from './api'
 import { OnboardingModal } from './components/OnboardingModal'
 
-const installs = { claude: { product: 'Claude Code', maker: 'Anthropic', page: 'https://example.com/claude', from: 'downloads.claude.ai' }, codex: { product: 'Codex', maker: 'OpenAI', page: 'https://example.com/codex' } }
+const installs = { claude: { product: 'Claude Code', maker: 'Anthropic', page: 'https://example.com/claude', from: 'downloads.claude.ai' }, codex: { product: 'Codex', maker: 'OpenAI', page: 'https://example.com/codex', from: 'releases.openai.com' } }
 /** What this pretended computer has. */
 let has: Record<'claude' | 'codex', { installed: boolean; signedIn: boolean }>, now: AiInstallState | null
 const connections = (signInChecked: boolean): { connections: OnboardingConnections } => ({ connections: {
@@ -47,9 +47,7 @@ describe('Setup without an AI', () => {
     fireEvent.click(button('Install Claude Code'))
     expect(await screen.findByText('Getting Claude Code from Anthropic…')).toBeTruthy()
     expect(install).toHaveBeenCalledExactlyOnceWith('claude')
-    // Solum cannot check that one, so its maker's page says how.
-    expect(screen.getByRole('link', { name: 'Get Codex' }).getAttribute('href')).toBe('https://example.com/codex')
-    expect(screen.queryByRole('button', { name: 'Install Codex' })).toBeNull()
+    expect(button('Install Codex').disabled).toBe(true)
     await goes({ id: 'claude', step: 'install' }, 'Installing Claude Code… This can take a few minutes.')
     // It goes on while another step is looked at, and Setup waits for it.
     fireEvent.click(button('Next'))
@@ -96,6 +94,24 @@ describe('Setup without an AI', () => {
     // It waits for a press in the next one.
     open(); await screen.findByRole('button', { name: 'Sign in to Claude Code' })
     await act(async () => { await vi.advanceTimersByTimeAsync(3000) }); expect(signIn).not.toHaveBeenCalled()
+  })
+
+  it('shows the page of the maker where Solum cannot fetch it', async () => {
+    vi.spyOn(api, 'onboarding').mockImplementation(async () => { const { connections: found } = connections(false); found.clis.forEach(cli => { cli.install = { ...cli.install!, from: undefined } }); return { connections: found } })
+    vi.spyOn(api, 'onboardingSignIn').mockImplementation(async () => { const { connections: found } = connections(true); found.clis.forEach(cli => { cli.install = { ...cli.install!, from: undefined } }); return { connections: found } })
+    open()
+    expect((await screen.findByRole('link', { name: 'Get Codex' })).getAttribute('href')).toBe('https://example.com/codex')
+    expect(screen.queryByRole('button', { name: 'Install Codex' })).toBeNull()
+  })
+
+  it('opens the browser only when somebody looks at the window, and not after a stop', async () => {
+    let seen: DocumentVisibilityState = 'visible'; vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => seen)
+    open(); await screen.findByRole('button', { name: 'Install Claude Code' })
+    fireEvent.click(button('Install Claude Code')); await screen.findByText('Getting Claude Code from Anthropic…')
+    seen = 'hidden'
+    await goes({ id: 'claude', step: 'installed', installed: true }, 'Claude Code is installed.'); expect(signIn).not.toHaveBeenCalled()
+    seen = 'visible'; await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+    expect(signIn).toHaveBeenCalledExactlyOnceWith('claude')
   })
 
   it('goes on with one that was under way before', async () => {

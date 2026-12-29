@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect,useLayoutEffect,useRef,useState } from 'react'
 import { BarChart3, CalendarClock, CircleHelp, Cpu, Palette, Plug, ShieldCheck, SlidersHorizontal, Trees, Wrench, X } from 'lucide-react'
-import { type Bootstrap, type MemorySystemKind, type SettingsPatch, type SettingsSection, type SignInCheck, type SolumSettings } from '../api'
+import { currentDesktopWorkspace, type Bootstrap, type MemorySystemKind, type SettingsPatch, type SettingsSection, type SignInCheck, type SolumSettings } from '../api'
 import { useApi } from '../workspace'
 import { SETTING_RANGES, SETTINGS_SECTIONS, STAGED_SETTINGS, isChoosing, mergeSettings } from '../../../../packages/core/src/settings/settings'
 import { accentColors, accentMetadata, initializeTheme, isCustomAccent } from '../theme'
@@ -22,8 +22,9 @@ import { DoctorPanel } from './DoctorPanel'
 import { isNativeNoticeAvailable, nativeNotices } from '../nativeNotices'
 import { AutoAndQuota, OrderList, Presets, Roles, RoutingMode } from './ModelChoice'
 import { DevicePermissions } from './DevicePermissions'
-import { Group, Row, ValueInput } from './settingsParts'
+import { Group,Row,ValueInput,PendingSettingFields,flushSettingFields } from './settingsParts'
 import { EFFORT_NAMES, effortsToSet } from '../modelChoice'
+import { isImeEvent } from '../commandPalette'
 import { SegmentedControl, StatusPill, errorMessage, memoryNames } from './ui'
 
 export const settingsTabs = [
@@ -78,7 +79,7 @@ function CustomAccent({value,disabled,onChange}:{value:SolumSettings['appearance
   return <div className="flex flex-wrap items-center gap-2">
     <input type="color" aria-label={t('Choose custom accent color')} value={valid?draft.toLowerCase():initial().toLowerCase()} disabled={disabled} onChange={e=>setDraft(e.target.value.toUpperCase())}/>
     <input type="text" aria-label={t('Custom accent hex')} className="field w-28!" value={draft} maxLength={7} spellCheck={false} autoComplete="off" aria-invalid={!valid} disabled={disabled}
-      onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();apply()}}}/>
+      onChange={e=>setDraft(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!isImeEvent(e)){e.preventDefault();apply()}}}/>
     <button type="button" className="btn" disabled={disabled||!valid} onClick={apply}>{t('Apply custom color')}</button>
     {isCustomAccent(value)&&<span className="chip">{t('Custom color active')}</span>}
     {!valid&&<p className="muted" role="status">{t('Enter a color in #RRGGBB format.')}</p>}
@@ -92,7 +93,7 @@ function PillList({ label, items, onChange }: { label: string; items: string[]; 
     {items.map(item => <li key={item}><span>{item}</span><button type="button" className="icon" aria-label={t('Remove {item}', { item })} onClick={() => onChange(items.filter(value => value !== item))}><X/></button></li>)}
   </ul>{!items.length && <p className="muted">{t('No entries')}</p>}
     <div className="settings-list-add"><input aria-label={`${label}: ${t('New entry')}`} maxLength={256} value={entry} onChange={event => setEntry(event.target.value)}
-      onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); add() } }}/><button type="button" className="btn" disabled={!entry.trim()} onClick={add}>{t('Add')}</button></div>
+      onKeyDown={event => { if (event.key === 'Enter'&&!isImeEvent(event)) { event.preventDefault(); add() } }}/><button type="button" className="btn" disabled={!entry.trim()} onClick={add}>{t('Add')}</button></div>
   </div>
 }
 
@@ -153,15 +154,30 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
   const [settings, setSettings] = useState(data.settings)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [failedPendingSave,setFailedPendingSave]=useState(false)
   const [reset, setReset] = useState<SettingsSection | 'all'>()
-  const lock = useRef(false)
+  const lock = useRef(false),leaving=useRef(false),fields=useRef(new Set<()=>boolean|Promise<boolean>>())
+  const mounted=useRef(false),openedWorkspace=useRef(currentDesktopWorkspace()),settingsNow=useRef(settings)
+  settingsNow.current=settings
+  const currentWorkspace=()=>mounted.current&&(currentDesktopWorkspace()===data.workspaceKey||(openedWorkspace.current===undefined&&currentDesktopWorkspace()===undefined))
+  useLayoutEffect(()=>{mounted.current=true;return()=>{mounted.current=false}},[])
+  function navigate(action:()=>void){
+    if(leaving.current||!currentWorkspace())return
+    const flush=flushSettingFields(fields.current)
+    if(typeof flush==="boolean"){if(flush&&!lock.current)action();return}
+    leaving.current=true;setFailedPendingSave(false)
+    void flush.then(ok=>{if(!currentWorkspace())return;if(ok&&!lock.current)action();else if(!ok)setFailedPendingSave(true)}).finally(()=>{leaving.current=false})
+  }
+  const requestClose=useRef(()=>navigate(close))
+  requestClose.current=()=>navigate(close)
   const dialog = useRef<HTMLDialogElement>(null)
   const current = settingsTabs.find(item => item.id === tab)!
   useEffect(() => {
     const element = dialog.current!, previous = document.activeElement as HTMLElement | null
     element.showModal()
+    const request=()=>requestClose.current();element.addEventListener('solum:settings-close-request',request)
     element.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]')?.focus()
-    return () => { element.close(); previous?.focus() }
+    return () => { element.removeEventListener('solum:settings-close-request',request);element.close(); previous?.focus() }
   }, [])
   useEffect(() => { setSettings(data.settings) }, [data.settings])
   // What is switched off while a change is saved loses the focus, so it gets that back.
@@ -169,18 +185,19 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
   useEffect(() => { if (!busy && document.activeElement === document.body && focused.current?.isConnected) focused.current.focus() }, [busy])
 
   async function save(patch: SettingsPatch) {
-    if (lock.current) return false
-    lock.current = true; setBusy(true); setError('')
-    const previous = settings
+    if (lock.current||!currentWorkspace()) return false
+    lock.current = true; setBusy(true); setError('');setFailedPendingSave(false)
+    const previous = settingsNow.current
     try {
       // Throws for a value that solumd would refuse too, such as an unknown time zone.
       const optimistic = mergeSettings(previous, patch)
-      setSettings(optimistic); syncSettingsPresentation(optimistic)
+      settingsNow.current=optimistic;setSettings(optimistic); syncSettingsPresentation(optimistic)
       const result = await api.updateSettings(patch)
-      setSettings(result.settings); syncSettingsPresentation(result.settings); onSettings(result.settings)
+      if(!currentWorkspace())return false
+      settingsNow.current=result.settings;setSettings(result.settings); syncSettingsPresentation(result.settings); onSettings(result.settings)
       return true
     } catch (failure) {
-      setSettings(previous); syncSettingsPresentation(previous); setError(errorMessage(failure))
+      if(currentWorkspace()){settingsNow.current=previous;setSettings(previous);syncSettingsPresentation(previous);setError(errorMessage(failure))}
       return false
     } finally { lock.current = false; setBusy(false) }
   }
@@ -188,12 +205,13 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
     return save({ [section]: { [key]: value } } as SettingsPatch)
   }
   async function confirmReset() {
-    if (!reset || lock.current) return
+    if (!reset || lock.current||!currentWorkspace()) return
     lock.current = true; setBusy(true); setError('')
     try {
       const result = await api.resetSettings(reset === 'all' ? undefined : reset)
-      setSettings(result.settings); syncSettingsPresentation(result.settings); onSettings(result.settings); setReset(undefined)
-    } catch (failure) { setError(errorMessage(failure)) }
+      if(!currentWorkspace())return
+      settingsNow.current=result.settings;setSettings(result.settings); syncSettingsPresentation(result.settings); onSettings(result.settings); setReset(undefined)
+    } catch (failure) { if(currentWorkspace())setError(errorMessage(failure)) }
     finally { lock.current = false; setBusy(false) }
   }
   const options = (values: readonly [string, MessageKey][]): Option[] => values.map(([value, label]) => ({ value, label: t(label) }))
@@ -307,7 +325,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('models','openaiAuthMode','OpenAI / GPT auth mode',options([['codex-cli','Codex CLI (Default)'],['chatgpt-oauth','ChatGPT Login']]))}
         </Group>
         <Group title={t('Detected CLI providers')} hint={t('Installed does not mean signed in. Each CLI manages its own authentication.')}>
-          {openConnect && <Row label={t('Connect an AI')} hint={t('Installs Claude Code when it is not here, and signs in to Claude Code or Codex.')}><button type="button" className="btn" onClick={openConnect}>{t('Connect an AI')}</button></Row>}
+          {openConnect && <Row label={t('Connect an AI')} hint={t('Installs Claude Code or Codex when it is not here, and goes on to its sign-in.')}><button type="button" className="btn" onClick={openConnect}>{t('Connect an AI')}</button></Row>}
           {data.models.filter(model => model.kind === 'cli').map(model => <Row key={model.id} label={model.name} hint={model.available&&model.id!=="grok" ? undefined : said(model.note, NOTE_TEXTS, locale)}>{model.available||model.id==='grok'&&model.installed ? <SignIn model={model.id} onChecked={onData}/> : <StatusPill>{t('Unavailable')}</StatusPill>}</Row>)}
         </Group>
         <Group title={t('Models and budget')}>
@@ -377,12 +395,12 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           {field('privacy','flagSuspiciousDirectives','Flag suspicious directives',undefined,'Marks text from elsewhere that reads like orders to an AI. It is never followed either way.')}
         </Group>
         {openPermissions && <Group title={t('What you have allowed')} hint={t('Tools, agents, messengers, folders and everything else that may act or reach beyond this workspace, with a button to take each of them back.')}>
-          <Row label={t('What you have allowed')}><button type="button" className="btn" onClick={openPermissions}>{t('Look at it')}</button></Row>
+          <Row label={t('What you have allowed')}><button type="button" className="btn" onPointerDown={event=>event.preventDefault()} onClick={()=>navigate(openPermissions)}>{t('Look at it')}</button></Row>
         </Group>}
         <Group title={t('What leaves your computer')} hint={t('Solum writes down every request to a model and every call of your tools: when, where to, and what was in it by name. The list stays on this computer.')}>
           {field('privacy','sentRetentionDays','Keep the list for (days)',undefined,'0 keeps it until you delete it.')}
           {field('privacy','keepSentText','Keep the exact words, too',undefined,'From now on. It is a second copy of your messages, notes and files in this workspace and its backups, and it stays when you delete the original. Switching it off deletes the words that were kept here, not those in backups.')}
-          {openSent && <Row label={t('The list')}><button type="button" className="btn" onClick={openSent}>{t('Open the list')}</button></Row>}
+          {openSent && <Row label={t('The list')}><button type="button" className="btn" onPointerDown={event=>event.preventDefault()} onClick={()=>navigate(openSent)}>{t('Open the list')}</button></Row>}
         </Group>
         <Group title={t('Captured text')} hint={t('For what Solum takes from the screen, and for captures from Reprise. Your own notes and chats and the transcripts of meetings are never changed.')}>
           {field('privacy','scrubCaptures','Remove keys and passwords from captured text',undefined,'Before it is stored. Known kinds of keys, and what stands behind a label such as “password:”, become [redacted]. Not everything can be recognized: a password without a label stays, and so does one in a picture. A change here counts for new captures, and for those that another import of the same Reprise library finds again.')}
@@ -422,7 +440,7 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
           <BackupPanel folder={data.settings.advanced.backupDir} jobs={data.jobs} changed={onData}/>
         </Group>
         {openSetup && <Group title={t('Setup Wizard')} hint={t('Opens the first-start questions again: memory, the default model, and exclusions.')}>
-          <Row label={t('Run setup again')}><button type="button" className="btn" onClick={openSetup}>{t('Run setup again')}</button></Row>
+          <Row label={t('Run setup again')}><button type="button" className="btn" onPointerDown={event=>event.preventDefault()} onClick={()=>navigate(openSetup)}>{t('Run setup again')}</button></Row>
         </Group>}
         <Group title={t('Export everything')}><ExportPanel workspace={data.workspaceDir}/></Group>
         <Group title={t('Setup health')}><DoctorPanel/></Group>
@@ -432,30 +450,29 @@ export function SettingsModal({ data, nativeTimelineStatus='inactive', nativeTim
       </>
     }
   }
-  return <dialog ref={dialog} className="settings-window settings-backdrop" aria-label={t('Settings')} onCancel={event => { event.preventDefault(); if (!busy) close() }}>
+  return <dialog ref={dialog} className="settings-window settings-backdrop" aria-label={t('Settings')} onCancel={event => { event.preventDefault(); navigate(close) }}>
     <aside className="settings-sidebar"><h2>{t('Settings')}</h2><div role="tablist" aria-label={t('Settings')} aria-orientation="vertical">
-      {settingsTabs.map(({id,title,icon:Icon},index) => <button type="button" key={id} role="tab" id={`settings-tab-${id}`} aria-controls={`settings-pane-${id}`} aria-selected={tab===id} tabIndex={tab===id?0:-1} onClick={() => { setTab(id); setReset(undefined) }} onKeyDown={event => {
+      {settingsTabs.map(({id,title,icon:Icon},index) => <button type="button" key={id} role="tab" id={`settings-tab-${id}`} aria-controls={`settings-pane-${id}`} aria-selected={tab===id} tabIndex={tab===id?0:-1} onPointerDown={event=>event.preventDefault()} onClick={() => navigate(()=>{setTab(id);setReset(undefined);document.getElementById(`settings-tab-${id}`)?.focus()})} onKeyDown={event => {
         let next = index
         if (event.key==='ArrowDown' || event.key==='ArrowRight') next=(index+1)%settingsTabs.length
         else if (event.key==='ArrowUp' || event.key==='ArrowLeft') next=(index+settingsTabs.length-1)%settingsTabs.length
         else if (event.key==='Home') next=0
         else if (event.key==='End') next=settingsTabs.length-1
         else return
-        event.preventDefault(); setTab(settingsTabs[next].id); setReset(undefined)
-        document.getElementById(`settings-tab-${settingsTabs[next].id}`)?.focus()
+        event.preventDefault();navigate(()=>{setTab(settingsTabs[next].id);setReset(undefined);document.getElementById(`settings-tab-${settingsTabs[next].id}`)?.focus()})
       }}><Icon/><span>{t(title)}</span></button>)}
     </div><p>{t('Most changes save automatically.')}</p></aside>
     <div className="settings-content"><div className="settings-header"><div><h2>{t(current.title)}</h2><p>{t(current.description)}</p></div><div className="flex gap-2">
       <button type="button" className="icon" aria-label={t('Help: {topic}', { topic: t(current.title) })} title={t('Help: {topic}', { topic: t(current.title) })} aria-haspopup="dialog" onClick={() => help(`settings:${tab}`)}><CircleHelp/></button>
-      <button type="button" className="icon" aria-label={t('Close')} disabled={busy} onClick={close}><X/></button></div></div>
+      <button type="button" className="icon" aria-label={t('Close')} disabled={busy} onPointerDown={event=>event.preventDefault()} onClick={()=>navigate(close)}><X/></button></div></div>
       <div className="settings-pane" role="tabpanel" id={`settings-pane-${tab}`} aria-labelledby={`settings-tab-${tab}`} tabIndex={0} key={tab}>
-        <fieldset disabled={busy} className="settings-fields" onFocus={event => { focused.current = event.target }}>{pane()}</fieldset>
+        <PendingSettingFields.Provider value={fields.current}><fieldset disabled={busy} className="settings-fields" onFocus={event => { focused.current = event.target }}>{pane()}</fieldset></PendingSettingFields.Provider>
         {reset && <section className="settings-confirm" role="alertdialog" aria-label={reset==='all' ? t('Reset all settings to defaults?') : t('Reset {section}?',{section:t(settingsTabs.find(item=>item.id===reset)!.title)})}>
           <h3>{reset==='all' ? t('Reset all settings to defaults?') : t('Reset {section}?',{section:t(settingsTabs.find(item=>item.id===reset)!.title)})}</h3><p>{t('Your saved preferences will be replaced with defaults. This cannot be undone.')}</p>
           <div><button className="btn" disabled={busy} onClick={() => setReset(undefined)}>{t('Cancel')}</button><button className="btn danger" disabled={busy} onClick={confirmReset}>{t('Reset')}</button></div>
         </section>}
       </div>
-      <footer className="settings-footer"><div role={error?'alert':'status'}>{error ? `${t('Settings could not be saved.')} ${error}` : t(busy?'Saving…':'Saved')}</div><button type="button" className="btn" disabled={busy} onClick={() => setReset(tab)}>{t('Reset current tab')}</button></footer>
+      <footer className="settings-footer"><div role={error?'alert':'status'}>{error ? `${t('Settings could not be saved.')} ${error}` : t(busy?'Saving…':'Saved')}</div><div className="flex flex-wrap justify-end gap-2">{failedPendingSave&&error&&!busy&&<button type="button" className="btn" onPointerDown={event=>event.preventDefault()} onClick={()=>{if(currentWorkspace()&&!lock.current)close()}}>{t('Discard unsaved changes and close')}</button>}<button type="button" className="btn" disabled={busy} onPointerDown={event=>event.preventDefault()} onClick={()=>navigate(()=>setReset(tab))}>{t('Reset current tab')}</button></div></footer>
     </div>
   </dialog>
 }

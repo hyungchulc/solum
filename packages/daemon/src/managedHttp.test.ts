@@ -45,3 +45,40 @@ it("gates the not-ready listener and redacts the capability from every parsed re
     } finally { agent.destroy(); }
   } finally { server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); }
 });
+
+it("desktop context is only an exact managed workspace proof and grants no HTTP OS actions",async()=>{
+  const {mkdtemp,rm}=await import("node:fs/promises"), {tmpdir}=await import("node:os"), {join}=await import("node:path");
+  const {createSolumContext}=await import("./app.js");
+  const dir=await mkdtemp(join(tmpdir(),"solum-desktop-proof-"));
+  const ctx=await createSolumContext({workspaceDir:join(dir,"workspace"),port:0});
+  const challenge=randomBytes(32).toString("hex");
+  const token=createHash("sha256").update("solum-managed-http-v1\0").update(challenge).digest("hex");
+  const server=createSolumServer(ctx,http.createServer(),managedHttpVerifier(Buffer.from(challenge)));
+  const plainServer=createSolumServer(ctx);
+  await new Promise<void>(resolve=>server.listen(0,"127.0.0.1",resolve));
+  const port=(server.address() as import("node:net").AddressInfo).port;
+  await new Promise<void>(resolve=>plainServer.listen(0,"127.0.0.1",resolve));
+  const plainPort=(plainServer.address() as import("node:net").AddressInfo).port;
+  const agent=new http.Agent({keepAlive:true,maxSockets:1});
+  const call=(method:string,path:string,headers:Record<string,string>)=>new Promise<{status?:number;text:string}>((resolve,reject)=>{
+    const req=http.request({host:"127.0.0.1",port,method,path,headers,agent},res=>{let text="";res.on("data",chunk=>text+=chunk);res.on("end",()=>resolve({status:res.statusCode,text}));});req.on("error",reject);req.end()
+  });
+  const proven=async(method:string,path:string,headers:Record<string,string>)=>{
+    expect((await call("GET","/api/managed-proof",{[MANAGED_NONCE_HEADER]:randomBytes(32).toString("hex")})).status).toBe(204);
+    return call(method,path,{...headers,[MANAGED_HTTP_HEADER]:token});
+  };
+  try{
+    const headers={"X-Solum-Request":"1","X-Solum-Workspace":ctx.workspaceKey};
+    expect((await fetch(`http://127.0.0.1:${plainPort}/api/desktop/context`,{headers})).status).toBe(403);
+    expect((await fetch(`http://127.0.0.1:${port}/api/desktop/context`,{headers})).status).toBe(401);
+    expect((await proven("GET","/api/desktop/context",{})).status).toBe(403);
+    expect((await proven("GET","/api/desktop/context",{...headers,"X-Solum-Workspace":"wrong"})).status).toBe(409);
+    const accepted=await proven("GET","/api/desktop/context",headers);
+    expect(accepted.status).toBe(200);expect(JSON.parse(accepted.text)).toEqual({workspaceKey:ctx.workspaceKey});
+    for(const action of ["link","download"])expect((await proven("POST","/api/desktop/"+action,headers)).status).toBe(404);
+  }finally{
+    agent.destroy();server.closeAllConnections();plainServer.closeAllConnections();
+    await Promise.all([new Promise<void>(resolve=>server.close(()=>resolve())),new Promise<void>(resolve=>plainServer.close(()=>resolve()))]);
+    await ctx.taskLifecycle?.close();ctx.db.close();await rm(dir,{recursive:true,force:true});
+  }
+});

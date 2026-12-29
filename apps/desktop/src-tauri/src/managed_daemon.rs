@@ -28,6 +28,7 @@ const STARTUP_TIMEOUT: Duration = Duration::from_secs(25);
 const MAX_REQUESTS: usize = 16;
 const MAX_CANCELLED: usize = 64;
 const MAX_MEDIA: usize = 4;
+const CAPTURE_REVIEW_WINDOW: Duration = Duration::from_secs(45);
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -208,8 +209,8 @@ impl CaptureGeneration {
     }
 }
 /// This is a direct native *intent to request* consent, not recording consent.
-/// No production constructor yet: the native confirmation UI must explicitly
-/// issue it; tray preference toggle, settings, Tauri/renderer and wire values
+/// The dedicated native menu event creates the intent; a native modal must
+/// still explicitly confirm it. Tray preference toggle, settings, renderer and wire values
 /// cannot construct it. Consumed on the first extraction attempt, even denied.
 #[allow(dead_code)]
 pub(super) struct NativeCaptureGestureIntent {
@@ -221,13 +222,19 @@ pub(super) struct NativeCaptureGestureIntent {
 impl NativeCaptureGestureIntent {
     fn current_for(&self, generation: &CaptureGeneration) -> bool {
         self.generation.same(generation)
-            && self.issued.elapsed() <= Duration::from_secs(15)
+            && self.issued.elapsed() <= CAPTURE_REVIEW_WINDOW
             && !self.revoked.load(Ordering::Acquire)
     }
     pub(super) fn review_current(&self, host: &ManagedDaemonHost, offer_generation: &str) -> bool {
         self.launch_binding.as_deref() == Some(offer_generation)
             && self.current_for(&self.generation)
             && host.capture_generation_current(&self.generation)
+    }
+    pub(super) fn deadline(&self) -> Instant {
+        self.issued + CAPTURE_REVIEW_WINDOW
+    }
+    pub(super) fn revocation(&self) -> Arc<AtomicBool> {
+        self.revoked.clone()
     }
     pub(super) fn into_revocation(self) -> Arc<AtomicBool> {
         self.revoked
@@ -240,6 +247,7 @@ pub(crate) struct ManagedDaemonHost {
     finished: Condvar,
     cancelled: AtomicBool,
     capture_identity_checking: AtomicBool,
+    capture_once_busy: AtomicBool,
     requests: Arc<Requests>,
 }
 
@@ -326,7 +334,7 @@ impl ManagedDaemonHost {
     }
     /// Actual signed package proof is revalidated off-lock, then exact
     /// generation/liveness and consumed private intent checked under slot lock.
-    /// No renderer endpoint or production intent issuer is wired. Extraction
+    /// No renderer endpoint. Dedicated native menu intent only. Extraction
     /// yields a private writer *offer* only; it cannot authorize capture.
     #[allow(dead_code)]
     fn take_verified_capture_channel(
@@ -641,6 +649,54 @@ fn health_reason(error: transport::StartupHealthError) -> Reason {
         E::Transport(T::TimedOut) => Reason::HealthTimedOut,
         E::Transport(T::InvalidRequest) => Reason::HealthUnavailable,
     }
+}
+
+/// A native menu action, not a Tauri command. It is separate from the
+/// persisted Pause/Resume preference. One use per managed launch; refusal,
+/// dismissal, timeout or ambiguous commit never replays/restarts automatically.
+pub(crate) fn capture_once_from_tray(app: &tauri::AppHandle, workspace: String, language: String) {
+    use tauri::Emitter;
+    if tauri::is_dev() || !crate::native_capture_identity::capture_profile_configured() {
+        return;
+    }
+    let host = app.state::<ManagedDaemonHost>();
+    if host.capture_once_busy.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() {
+        return;
+    }
+    let Some(generation) = host.capture_generation() else {
+        host.capture_once_busy.store(false, Ordering::Release);
+        return;
+    };
+    let intent = NativeCaptureGestureIntent {
+        generation: CaptureGeneration { pid: generation.pid, token: generation.token.clone() },
+        issued: Instant::now(),
+        revoked: Arc::new(AtomicBool::new(false)),
+        launch_binding: None,
+    };
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        let host = handle.state::<ManagedDaemonHost>();
+        struct Release<'a>(&'a AtomicBool);
+        impl Drop for Release<'_> {
+            fn drop(&mut self) { self.0.store(false, Ordering::Release); }
+        }
+        let _release = Release(&host.capture_once_busy);
+        let result = (|| {
+            let resources = handle.path().resource_dir().map_err(|_| "package-unavailable")?;
+            let package = crate::native_capture_identity::verified_capture_package(&resources, generation.pid)
+                .ok_or("signed-package-unavailable")?;
+            let (channel, intent) = host.take_verified_capture_channel(&generation, intent, &package)
+                .ok_or("native-capture-unavailable")?;
+            crate::native_capture_writer_bridge::capture_owned_once(
+                &handle, channel, intent, &package, &workspace, language,
+                || host.capture_generation_current(&generation),
+            )
+        })();
+        // Only a coarse local status; never send screen text, path or token.
+        if let Some(main) = handle.get_webview_window("main") {
+            let _ = main.emit("solum:native-capture-result", result.err().unwrap_or("stored"));
+        }
+    });
 }
 
 pub fn start_for_app(app: &tauri::App) {
@@ -1021,6 +1077,56 @@ fn capture_identity_for_owned_child(
         return State::NoManagedChild;
     }
     result
+}
+// No general loopback HTTP route and no renderer-supplied confirmation or
+// destination path. A dedicated native GUI review binds this exact action to
+// the focused packaged main and still-current owned daemon/workspace.
+async fn desktop_generation(window:&WebviewWindow,workspace:&str)->Result<CaptureGeneration,String>{
+    if !crate::desktop_actions::trusted(window){return Err("Invalid native caller.".into())}
+    let app=window.app_handle();
+    let host=app.state::<ManagedDaemonHost>();
+    let Some(generation)=host.capture_generation()else{return Err("Desktop action unavailable.".into())};
+    if !transport::valid_workspace(workspace){return Err("Desktop action unavailable.".into())}
+    let connection=host.connection().map_err(str::to_owned)?;
+    let reply=transport::request(connection,ApiRequest{method:"GET".into(),path:"/api/desktop/context".into(),body:None,workspace:Some(workspace.into()),confirmed:true})
+        .await.map_err(|_|"Desktop action unavailable.")?;
+    if reply.status!=200 || serde_json::from_slice::<serde_json::Value>(&reply.body).ok()
+        .and_then(|v|v.get("workspaceKey").and_then(|w|w.as_str()).map(str::to_owned)).as_deref()!=Some(workspace)
+        ||!host.capture_generation_current(&generation)||!crate::desktop_actions::trusted(window){return Err("Desktop action unavailable.".into())}
+    Ok(generation)
+}
+async fn desktop_current(window:&WebviewWindow,workspace:&str,generation:&CaptureGeneration)->bool{
+    desktop_generation(window,workspace).await.is_ok_and(|now|now.same(generation))
+}
+#[tauri::command]
+pub async fn desktop_open_link(window:WebviewWindow,workspace:String,address:String,language:String)->Result<bool,String>{
+    use crate::desktop_actions as desktop;
+    let _guard=desktop::ActionGuard::acquire().ok_or("Desktop action unavailable.")?;
+    let url=desktop::safe_link(&address).ok_or("Invalid desktop link.")?;
+    let generation=desktop_generation(&window,&workspace).await?;
+    if !desktop::review(&window,url.clone(),false,&language).await?{return Ok(false)}
+    if !desktop_current(&window,&workspace,&generation).await{return Err("Desktop action unavailable.".into())}
+    let app=window.app_handle().clone();
+    desktop::open(&window,url,move||app.state::<ManagedDaemonHost>().capture_generation_current(&generation)).await?;
+    Ok(true)
+}
+#[tauri::command]
+pub async fn desktop_save_file(window:WebviewWindow,workspace:String,name:String,content_base64:String,language:String)->Result<Option<String>,String>{
+    use crate::desktop_actions as desktop;
+    let _guard=desktop::ActionGuard::acquire().ok_or("Desktop action unavailable.")?;
+    let bytes=desktop::decode(&name,&content_base64).ok_or("Invalid or oversized download.")?;
+    let generation=desktop_generation(&window,&workspace).await?;
+    let detail=format!("{name} ({} bytes)",bytes.len());
+    if !desktop::review(&window,detail,true,&language).await?{return Ok(None)}
+    if !desktop_current(&window,&workspace,&generation).await{return Err("Desktop action unavailable.".into())}
+    let folder=window.app_handle().path().download_dir().map_err(|_|"Unsafe Downloads folder.")?;
+    let app=window.app_handle().clone();
+    let saved=tauri::async_runtime::spawn_blocking(move||{
+        if !app.state::<ManagedDaemonHost>().capture_generation_current(&generation){return Err("Desktop action unavailable.".into())}
+        desktop::save(&folder,&name,&bytes)
+    })
+        .await.map_err(|_|"Download outcome uncertain.")??;
+    Ok(Some(saved))
 }
 #[tauri::command]
 pub async fn managed_daemon_request(
@@ -1516,7 +1622,7 @@ mod tests {
         let host = ready_writer();
         let generation = host.capture_generation().unwrap();
         let expired = NativeCaptureGestureIntent {
-            issued: Instant::now() - Duration::from_secs(16),
+            issued: Instant::now() - CAPTURE_REVIEW_WINDOW - Duration::from_secs(1),
             ..gesture(&generation)
         };
         assert!(host

@@ -53,9 +53,15 @@ export function ConnectAi({ clis, checked, shown, ready, onBusy }: {
   const signIn = (id: string) => void act(() => api.signInAi(id))
   const start = (id: string) => { next.current = id; void act(() => api.installAi(id)) }
   useEffect(() => {
+    if (state?.step === 'failed' || state?.step === 'stopped') next.current = ''
     if (state?.step !== 'installed' || next.current !== state.id) return
-    next.current = ''; signIn(state.id)
+    // Not from behind: when somebody is in another app meanwhile, the browser waits until they look at this window again.
+    const go = () => { if (document.visibilityState !== 'visible' || next.current !== state.id) return; next.current = ''; signIn(state.id) }
+    go(); document.addEventListener('visibilitychange', go)
+    return () => document.removeEventListener('visibilitychange', go)
   }, [state])
+  // What was begun for another workspace is not gone on with in this one.
+  useEffect(() => () => { next.current = '' }, [api])
   const install = state && products.get(state.id), names = install ? { product: install.product, maker: install.maker } : undefined
   const missing = clis.filter((cli): cli is Installable => !!cli.install && (!cli.installed || checked && cli.signedIn === false))
   const steps: Record<AiInstallState['step'], MessageKey> = {

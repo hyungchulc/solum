@@ -1,5 +1,7 @@
+import { NativeSpeechService } from "./nativeSpeechOwner.js";
 import { NativeCaptureRuntime } from './nativeCaptureRuntime.js';
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { statSync } from "node:fs";
 import { chmod, mkdir, open, readdir, readFile, rm, stat, writeFile, type FileHandle } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
@@ -12,7 +14,7 @@ import {
   FOREST_CHOICES, superseded, AgentInbox, checkTunnels, INBOX_KINDS, publicAddress, ForestAgent, ForestError, ForestPasses, McpError, McpServers, MCP_TOOL_MODES, ToolRun, type AssistantReply, type ToolStep, type ToolCall, answerChat, answerChatFromWeb, answerFromRecords, CAPTION_LIMITS, CONTEXT_LINES, assertExecutionAllowed, AUTO_MODEL, budgetStatus, defaultModelOf, EFFORTS, quotaOrder, type Effort, CaptureStorage, ChannelError, ChannelRuntime, checkMcpServer,
   ChatQueue, checkSignIn, refreshQuotaStatus, chosenNow, Conversations, detectOnboardingConnections, LiveBoard, homePolicy, requireHomePolicy, checkedChatMemoryContext, checkedChatRecordContext, prepareHomeContinuity, type ChatRecordContext, type ChatMemoryContext, type HomePolicy, told,
   agentEndpoint, BRIDGE_PORT, bridgeCommand, canSearchWeb, cannotSearch, detectAvailableModels, namedModelRows, namedChoice, embedOnDevice, evaluateExecutionGate, generateGrokBotMcpConfig, getDefaultAgentServices,
-  getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, INSTALLERS, isInstallable, NO_AI_TEXTS, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
+  getDefaultChannelAdapters, getSettings, GROK_COMPATIBILITY_NOTES,Harness, inEnglish, isChoosing, isDashboardRequest, AiInstaller, type Installer, INSTALLERS, isInstallable, buildQuickCaptureRecord, NO_AI_TEXTS, LimitLog, isDay, isPluginKind, LANGUAGES, LOCAL_MODEL, mediaType, MemoryHub, migrateRepriseExport, MODEL_TASKS,
   ModelError, MeetingCompletion, REPORT_PARTS, moveOldSettings, findPlaces, planRemoval, thisComputer, Notices, OneDb, readManifest, reasonOf, Recordings, RecordSearch, RecordTrash, RepriseCaptureController, resetSettings,
   resolveModels, SavedViews,
   summarizeMeeting, transcriptOf, SchedulerEngine, setPartOf, SETTINGS_SECTIONS, settingsToExclusionRules, stepCatalog, pageHash, StaleBackupError, StaleImportError, StalePageError, StaleRecordError, answerTurn, saidForTools, SENT_USES, SentLog, translateCaptions, TRUSTED_PROVENANCE_TAGS, UNTRUSTED_PROVENANCE_TAGS, workspaceKey,
@@ -31,7 +33,7 @@ import { checkWorkspaceFilesystem, type WorkspaceFilesystemState } from "./works
 import { applyExtension, chooseClis, requestOf, resolveServer, searchServers, takeServer, wordsFor } from "./extensions.js";
 import { applySkill, lookAtSkill, skillRequestOf, takeSkill, wordsForSkill } from "./skills.js";
 import { problemReport } from "./problemReport.js";
-import { checkAndRecoverDatabase, readBackupFolder, recoveryJournalFingerprint, resolveRecoveryAfterRestore, resolveRecoveryAsEmpty, waitingRecoveryChoice, type DatabaseIntegrityReport, type DatabaseRecovery } from "@solum/core";
+import { canonicalWorkspaceFolder, checkAndRecoverDatabase, pinnedWorkspaceId, readBackupFolder, recoveryJournalFingerprint, resolveRecoveryAfterRestore, resolveRecoveryAsEmpty, waitingRecoveryChoice, withRestoreLease, type DatabaseIntegrityReport, type DatabaseRecovery } from "@solum/core";
 import { HttpError, refuse } from "./refuse.js";
 import { allowManagedHttp, type ManagedHttpVerifier } from "./managedLaunch.js";
 import { answerHere, queueBehind, sendQueued, unreachedChat, writtenFor } from "./offline.js";
@@ -63,6 +65,8 @@ export interface SolumContext {
   repriseCapture: RepriseCaptureController;
   /** Native capture is inert until a privileged, verified host grants this process. */
   nativeCaptureRuntime?: NativeCaptureRuntime;
+  /** Only a managed installation can offer completed local recordings to its native file helper. */
+  nativeSpeech?:NativeSpeechService;
   repriseImport: RepriseImport;
   dataExport: DataExport;
   /** Only an authenticated managed desktop server enables explicit Task execution. */
@@ -105,6 +109,12 @@ export interface SolumContext {
    * to continue with an empty workspace.
    */
   recoveryOnly?: boolean;
+  /** Exact regular-file recovery journal for this waiting daemon generation. */
+  recoveryJournal?: string;
+  /** Identity of the directory for this waiting generation, not merely its spelling. */
+  recoveryWorkspaceIdentity?: string;
+  recoveryWorkspaceId?: string;
+  recoveryRestartRequired?: boolean;
   /**
    * Makes the memory in use and the capture preference follow the stored settings. Another process on the workspace may
    * have changed them, so every request and scheduled check does this first. Everything else reads settings when it needs them.
@@ -247,6 +257,7 @@ export async function createSolumContext(
     }
     if (recovery) {
       db.setSetting("database.recovery", recovery);
+      if(recovery.outcome==="empty")db.setSetting("privacy.meetingAutoSummary","off");
       if (recovery.outcome === "restored" && recovery.backup) db.setSetting("advanced.backupDir", recovery.backup.folder);
     }
     storedRecovery = recovery ?? db.getSetting<DatabaseRecovery>("database.recovery") ?? undefined;
@@ -324,6 +335,13 @@ const exclusionRules = (db: OneDb) => settingsToExclusionRules(getSettings(db));
  * scheduler, capture or MCP behind it. The server only reports the recovery state and accepts the owner's explicit
  * restore or empty-workspace choice; every other route and MCP are refused. Nothing is written to the workspace.
  */
+function recoveryWorkspaceIdentity(workspaceDir: string): string | undefined {
+  try {
+    const info = statSync(workspaceDir, { bigint: true });
+    return info.isDirectory() ? JSON.stringify([canonicalWorkspaceFolder(workspaceDir), String(info.dev), String(info.ino)]) : undefined;
+  } catch { return undefined; }
+}
+
 function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegrity: DatabaseIntegrityReport, databaseRecovery: DatabaseRecovery): SolumContext {
   const unavailable = (name: string) => new Proxy({}, {
     get(_target, property) {
@@ -370,7 +388,10 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
       throw new Error("Solum is waiting for your recovery choice; chatQueue is not available.");
     },
   }) as unknown as ChatQueue;
-  const workspaceKey = createHash("sha256").update(JSON.stringify([workspaceDir, "recovery-only"])).digest("hex").slice(0, 32);
+  // A stale window cannot authorize a choice in a different waiting daemon generation, even in the same folder.
+  const workspaceKey = randomUUID().replace(/-/g, "");
+  const fingerprint = recoveryJournalFingerprint(workspaceDir);
+  const recoveryJournal = /^sha256:[0-9a-f]{64}$/.test(fingerprint) ? fingerprint : undefined;
   return {
     workspaceDir, workspaceKey, db,
     memoryHub: unavailable("memoryHub") as MemoryHub, vectors: unavailable("vectors") as VectorIndex,
@@ -385,7 +406,7 @@ function recoveryOnlyContext(workspaceDir: string, port: number, databaseIntegri
     chatQueue,
     skills: unavailable("skills") as Skills,
     workspaceFilesystem: checkWorkspaceFilesystem(workspaceDir),
-    port, mcpEndpointUrl: endpointUrl(port), databaseIntegrity, databaseRecovery, followSettings: async () => {}, recoveryOnly: true,
+    port, mcpEndpointUrl: endpointUrl(port), databaseIntegrity, databaseRecovery, recoveryJournal, recoveryWorkspaceIdentity: recoveryWorkspaceIdentity(workspaceDir), recoveryWorkspaceId: pinnedWorkspaceId(workspaceDir), followSettings: async () => {}, recoveryOnly: true,
   };
 }
 
@@ -640,12 +661,42 @@ const backupDir = (ctx: SolumContext) => getSettings(ctx.db).advanced.backupDir;
 
 /** The backup folder in a recovery-only context comes from the recovery state or the pointer beside the workspace, never a database. */
 const recoveryBackupFolder = (ctx: SolumContext) => ctx.databaseRecovery?.folder ?? readBackupFolder(ctx.workspaceDir) ?? undefined;
+const recoveryJournalForChoice = (ctx: SolumContext) => ctx.recoveryJournal && ctx.recoveryWorkspaceIdentity && ctx.recoveryWorkspaceId &&
+  ctx.recoveryWorkspaceId === pinnedWorkspaceId(ctx.workspaceDir) && ctx.recoveryWorkspaceIdentity === recoveryWorkspaceIdentity(ctx.workspaceDir) &&
+  ctx.recoveryJournal === recoveryJournalFingerprint(ctx.workspaceDir) && waitingRecoveryChoice(ctx.workspaceDir)
+  ? ctx.recoveryJournal : undefined;
+
+/** A confirmation is about this exact waiting state; validate and act within the same cross-process restore lease. */
+async function withRecoveryChoice<T>(ctx: SolumContext, body: Input, work: (journal: string, pending: ReturnType<typeof restoreStatus>, workspaceId: string) => Promise<T>): Promise<T> {
+  if (optBoolean(body, "confirm") !== true) throw new InputError("confirm must be true for a recovery choice.");
+  const journal = reqString(body, "recoveryJournal");
+  const requireCurrent = () => {
+    if (journal !== recoveryJournalForChoice(ctx)) throw new HttpError(409, "The waiting recovery has changed or cannot be verified. Restart Solum and review the recovery status again.");
+  };
+  // Check before trying to acquire/create a lock at a replaced path, then again under that lock.
+  requireCurrent();
+  return withRestoreLease(ctx.workspaceDir, () => new HttpError(409, "Another restore is being prepared or cancelled. Try again in a moment."), async () => {
+    requireCurrent();
+    return work(journal, restoreStatus(ctx.workspaceDir), ctx.recoveryWorkspaceId!);
+  });
+}
+
+function recoveryRestartRequired(ctx: SolumContext, restore?: ReturnType<typeof restoreStatus>): boolean {
+  if (ctx.recoveryRestartRequired) return true;
+  try {
+    const pending = restore === undefined ? restoreStatus(ctx.workspaceDir) : restore;
+    const journal = recoveryJournalForChoice(ctx);
+    return !!journal && !!pending && !pending.done && !pending.problem && pending.recoveryConfirmation?.journal === journal &&
+      pending.recoveryConfirmation.workspaceId === ctx.recoveryWorkspaceId;
+  } catch { return false; }
+}
 
 async function backups({ ctx }: RouteCall) {
   if (ctx.recoveryOnly) {
     const folder = recoveryBackupFolder(ctx);
     const list = folder ? await listBackups({ workspaceDir: ctx.workspaceDir }, folder) : [];
-    return { workspace: ctx.workspaceDir, folder: folder ?? null, restore: restoreStatus(ctx.workspaceDir), backups: list, recoveryOnly: true };
+    const workspaceId = pinnedWorkspaceId(ctx.workspaceDir), recoveryJournal = recoveryJournalForChoice(ctx), restore = restoreStatus(ctx.workspaceDir);
+    return { workspace: ctx.workspaceDir, workspaceKey: ctx.workspaceKey, folder: folder ?? null, restore, backups: list, recoveryOnly: true, ...(workspaceId && { workspaceId }), ...(recoveryJournal && { recoveryJournal }), ...(recoveryRestartRequired(ctx, restore) && { restartRequired: true }) };
   }
   const folder = backupDir(ctx);
   const backups = folder ? await listBackups(ctx.db, folder) : [], encryption = encryptionId(ctx.db);
@@ -673,28 +724,46 @@ async function restoreBackup({ ctx, body }: RouteCall) {
   const name = reqString(body, "name");
   if (optBoolean(body, "confirm") !== true) throw new InputError("confirm must be true to replace the workspace with a backup.");
   const seen = { workspace: reqString(body, "workspace"), folder: reqString(body, "folder"), digest: reqString(body, "digest") };
-  // In a recovery-only workspace there is no database to audit into; the owner's confirm is the choice itself.
-  if (!ctx.recoveryOnly) authorizeUserAction(ctx, "delete_record", `the workspace, to be replaced by ${name}`);
-  const folder = ctx.recoveryOnly ? recoveryBackupFolder(ctx) : backupDir(ctx);
+  if (ctx.recoveryOnly) return withRecoveryChoice(ctx, body, async (journal, pending, workspaceId) => {
+    if (pending && !pending.done) throw new HttpError(409, "A backup is already ready. Cancel that exact restore before making another recovery choice.");
+    const folder = recoveryBackupFolder(ctx);
+    if (!folder) throw new InputError("Choose a folder for backups first.");
+    return { restore: await prepareRestore({ workspaceDir: ctx.workspaceDir }, folder, name, seen, optString(body, "passphrase"), { confirmRecovery: { journal, workspaceId } }), restartRequired: true };
+  });
+  authorizeUserAction(ctx, "delete_record", `the workspace, to be replaced by ${name}`);
+  const folder = backupDir(ctx);
   if (!folder) throw new InputError("Choose a folder for backups first.");
-  // A confirmation from the waiting state is the owner's recovery choice. It goes into the same atomic restore-state
-  // publication as the ready restore (its id, backup, digest and the waiting journal's fingerprint), so a stop between
-  // preparing and resolving still ends the waiting recovery on the next start.
-  const confirmRecovery = ctx.recoveryOnly ? { journal: recoveryJournalFingerprint(ctx.workspaceDir) } : undefined;
-  return {
-    restore: await prepareRestore(ctx.recoveryOnly ? { workspaceDir: ctx.workspaceDir } : ctx.db, folder, name, seen, optString(body, "passphrase"), confirmRecovery ? { confirmRecovery } : undefined),
-  };
+  return { restore: await prepareRestore(ctx.db, folder, name, seen, optString(body, "passphrase")) };
 }
 
-/** The owner's explicit choice to leave an awaiting-choice recovery: keep the damaged copy and start with an empty workspace on the next start. */
+/** A confirmed and journal-bound empty choice is durable. Never open the workspace in this waiting process. */
 async function continueEmpty({ ctx, body }: RouteCall) {
   if (!ctx.recoveryOnly) throw new InputError("Solum is not waiting for a recovery choice.");
-  if (optBoolean(body, "confirm") !== true) throw new InputError("confirm must be true to continue with an empty workspace.");
-  try {
-    return { recovery: await resolveRecoveryAsEmpty(ctx.workspaceDir) };
-  } catch (error) {
-    throw new HttpError(409, (error as Error).message);
+  return withRecoveryChoice(ctx, body, async (journal, pending, workspaceId) => {
+    if (pending && !pending.done) throw new HttpError(409, "A backup is already ready. Cancel that exact restore before making another recovery choice.");
+    try {
+      const recovery = await resolveRecoveryAsEmpty(ctx.workspaceDir, { expectedJournal: journal, expectedWorkspaceId: workspaceId });
+      ctx.databaseRecovery = recovery;
+      ctx.recoveryRestartRequired = true;
+      return { recovery, restartRequired: true };
+    } catch (error) {
+      throw new HttpError(409, (error as Error).message);
+    }
+  });
+}
+
+async function cancelWaitingRestore({ ctx, params, body }: RouteCall) {
+  if (!ctx.recoveryOnly) {
+    await cancelRestore(ctx.workspaceDir, params[0]!);
+    return { restore: null };
   }
+  return withRecoveryChoice(ctx, body, async (_, pending) => {
+    if (!pending || pending.done || pending.id !== params[0] || pending.backup.digest !== reqString(body, "digest")) {
+      throw new HttpError(409, "Another restore waits by now, or none. Nothing was cancelled. Look at it again.");
+    }
+    await cancelRestore(ctx.workspaceDir, pending.id);
+    return { restore: null };
+  });
 }
 
 /** Marks the ones that the user has seen, and answers with how things are then. */
@@ -752,6 +821,8 @@ async function bootstrap({ ctx }: RouteCall) {
       databaseIntegrity: ctx.databaseIntegrity,
       databaseRecovery: ctx.databaseRecovery,
       ...(folder && { backupFolder: folder }),
+      ...(recoveryJournalForChoice(ctx) && { recoveryJournal: ctx.recoveryJournal }),
+      ...(recoveryRestartRequired(ctx) && { restartRequired: true }),
     };
   }
   const { dashboards, evaluated } = listDashboards(ctx);
@@ -847,6 +918,20 @@ function deleteRecord({ ctx, params }: RouteCall) {
   return { deleted: new RecordTrash(ctx.db).put(id, UI_ACTOR) };
 }
 
+/** What has become of a note that the chat saved. */
+const savedNote: Handler = ({ ctx, params,query,workspaceSeen }) => {
+  if(workspaceSeen!==ctx.workspaceKey)throw new HttpError(409,"The shared conversation is for another workspace. Refresh it.");
+  return new RecordTrash(ctx.db).untouched(params[0]!,reqString(query,"receipt"));
+};
+/** Takes such a note back, and only while it is as it was saved. Looked at and moved in one step, so a change that comes in meanwhile is kept. */
+const undoSavedNote: Handler = ({ ctx, params,body,workspaceSeen }) => {
+  if(workspaceSeen!==ctx.workspaceKey)throw new HttpError(409,"The shared conversation is for another workspace. Refresh it.");
+  authorizeUserAction(ctx, "delete_record", params[0]!);
+  const now = new RecordTrash(ctx.db).putUntouched(params[0]!,reqString(body,"receipt"), UI_ACTOR);
+  if (now.state === "changed") throw refuse(409, "This note was changed since it was saved, so it was not removed. Open it to delete it.");
+  return now;
+};
+
 const linkRecords = (on: boolean): Handler => ({ ctx, params }) =>
   ({ record: found(setPartOf(ctx.db, params[0]!, params[1]!, on), "Record") });
 
@@ -920,15 +1005,25 @@ async function attachedSound({ ctx, params }: RouteCall) {
   }
 }
 
+/** Same read-only speech status for the meeting page and its exact actions. */
+function meetingSpeechStatus(ctx:SolumContext,id:string){
+  const completion=new MeetingCompletion(ctx.db).status(id),progress=ctx.nativeSpeech?.progress(id);
+  return {completion,speech:{here:ctx.nativeSpeech?.available===true,canAsk:ctx.nativeSpeech?.canRetry(id)===true,...(progress&&{progress})}};
+}
+
 /** With the lease of the window that records, or for a record whose recording a user wants to end from another one. */
-function endRecording({ ctx, body, asked }: RouteCall) {
+function endRecording({ ctx, body, asked, taskAuthorized }: RouteCall) {
   const recordings = new Recordings(ctx.db), lease = optString(body, "lease");
   const requestedComplete=optBoolean(body,"completed")===true, complete=requestedComplete&&asked;
   // Only the exact owning window can attest a normal completed manual stop.
   // Missing/false (older clients, interrupted or recovered recording) preserves
   // accepted audio without enrolling a post-meeting transcript/summary.
   if(requestedComplete&&lease===undefined)throw new InputError("A completed recording needs its owning lease.");
-  return { record: lease === undefined ? recordings.end(reqString(body, "recordId")) : recordings.stop(lease,undefined,complete) };
+  const language=optString(body,"language");
+  if(language!==undefined&&!/^[a-z]{2,3}-[A-Z]{2}$/.test(language))throw new InputError("language must be such as ko-KR.");
+  const record=lease === undefined ? recordings.end(reqString(body, "recordId")) : recordings.stop(lease,undefined,complete,language);
+  if(record&&complete&&taskAuthorized)ctx.nativeSpeech?.offer(record.id);
+  return {record};
 }
 
 function rowId(value: string | undefined, name: string): number {
@@ -1087,7 +1182,7 @@ async function noAiReason(ctx:SolumContext,chosen:string):Promise<keyof typeof N
 
 type HomeAnswer=Awaited<ReturnType<typeof answerChatFromWeb>>&{
   contextSnippets:string[]; recordStats:ChatRequest["recordStats"];
-  recordContext?:ChatRecordContext; memoryContext?:ChatMemoryContext; readSteps?:ToolStep[]; taskProposal?:HomeTaskProposal;
+  recordContext?:ChatRecordContext; memoryContext?:ChatMemoryContext; readSteps?:ToolStep[]; taskProposal?:HomeTaskProposal; note?:string;
 };
 /** Answers with what the workspace knows. Changes nothing in it. `check` gets every text of the user that goes along, right before that. */
 async function answerQuestion(ctx: SolumContext, { message, history:priorHistory, conversationId, attached = [], files = [], modelId, effort, onDevice, web, findings, answered = [], usedFor, because, home, canonicalToken,taskAuthorized }: Question, signal: AbortSignal, check?: QueueCheck):Promise<HomeAnswer> {
@@ -1117,7 +1212,7 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   // A canonical plain answer may already be complete after the model's
   // tool-choice call. Never take this shortcut around attachments/MCP results.
   const directReply=!!canonicalToken&&!attached.length&&!files.length&&!findings&&!answered.length;
-  const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,taskOffer,directReply},signal,requireCurrent,check):undefined;
+  const run=canonicalHome&&chosen!==LOCAL_MODEL?await runHomeReadTools(ctx.db,ctx.memoryHub,{message,history:priorHistory,modelId:chosen,effort,onDevice,web:!!web,continuity,taskOffer,directReply,saveNote:!!conversationId&&!onDevice&&!home?.localOnly&&!ctx.recoveryOnly},signal,requireCurrent,check):undefined;
   const history=run?.history??continuity?.recent??priorHistory;
   requireCurrent();
   const hits=home?[]:await ctx.memoryHub.search(message,{limit:5});
@@ -1127,6 +1222,8 @@ async function answerQuestion(ctx: SolumContext, { message, history:priorHistory
   };
   // A successful model decision is not the local write yet; finishChat commits the Task and receipt together.
   if(run?.taskProposal)return {reply:"",modelUsed:run.modelId,routing:run.routing,contextSnippets:[],recordStats,taskProposal:run.taskProposal};
+  // Not saved yet either.
+  if(run?.note!==undefined)return {reply:"Saved as a note.",modelUsed:run.modelId,...(run.routing&&{routing:run.routing}),contextSnippets:[],recordStats,readSteps:run.steps,note:run.note};
   if(run?.dashboard)return {reply:`Created “${run.dashboard.title}” with live One DB queries.`, modelUsed:run.modelId,generatedDashboard:run.dashboard,contextSnippets:[],recordStats,readSteps:run.steps};
   const actualModel=run?.modelId??chosen;
   if(canonicalHome&&actualModel===LOCAL_MODEL&&(chosen!==LOCAL_MODEL||!isDashboardRequest(message)))
@@ -1464,7 +1561,7 @@ function dropCall({ ctx, params }: RouteCall) {
   return { dropped: !!chat };
 }
 
-function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversationId, files, canonicalToken }: ChatQuestion, answer: Partial<Awaited<ReturnType<typeof answerQuestion>>> & AssistantReply & { contextSnippets: string[] }, steps: ToolStep[] = [], take?: () => boolean) {
+function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversationId, files, canonicalToken,home }: ChatQuestion, answer: Partial<Awaited<ReturnType<typeof answerQuestion>>> & AssistantReply & { contextSnippets: string[] }, steps: ToolStep[] = [], take?: () => boolean) {
   if(!canonicalToken&&!take)refuseLegacyHome(ctx,conversationId);
   if(canonicalToken&&!homeConversation(ctx).store.canCommit(canonicalToken,conversationId))throw new HttpError(409,"The shared turn was cancelled. No answer was stored.");
   if(answer.taskProposal){
@@ -1490,6 +1587,29 @@ function finishChat(ctx: SolumContext, { message, modelId, onDevice, conversatio
     return result;
   }
   const { reply, modelUsed, usage, routing, rules, web, generatedDashboard, contextSnippets, memoryContext, recordContext, readSteps } = answer, allSteps=[...steps,...(readSteps??[])], tools = allSteps.length ? allSteps : undefined;
+  if (answer.note !== undefined) {
+    if (!canonicalToken || !conversationId || take || onDevice || steps.length || files.length || ctx.recoveryOnly || !homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message))
+      throw new HttpError(409, "The note is no longer part of a direct current turn. Nothing was saved.");
+    if(getSettings(ctx.db).privacy.homeLocalOnly)throw new HttpError(409,"The note is no longer part of a direct current turn. Nothing was saved.");
+    // The note and the turn that shows it are saved together or not at all, so a message that is sent once makes one note.
+    const saved = ctx.db.transaction(() => {
+      if(!home||home.localOnly||getSettings(ctx.db).privacy.homeLocalOnly||!homeConversation(ctx).store.canPlan(canonicalToken,conversationId,message))throw new HttpError(409,"The note is no longer part of a direct current turn. Nothing was saved.");
+      requireHomePolicy(ctx.db,home);
+      const draft = buildQuickCaptureRecord({ text: answer.note!, type: "note" });
+      if (!draft) throw new HttpError(400, "There is no text to save as a note.");
+      const { id: recordId, title } = ctx.db.createRecord(draft);
+      const receiptId=crypto.randomUUID();
+      const withNote: ToolStep[] = [...allSteps, { server: "Solum", tool: "save_note", input: { title }, outcome: "answered", text: "", savedNote: { recordId, title, receiptId } }];
+      const conversation = new Conversations(ctx.db).addInTransaction(conversationId, { message, reply, modelId, modelUsed, routing, tools: withNote, onDevice, context: [], files: [] }, undefined,
+        () => homeConversation(ctx).store.canPlan(canonicalToken, conversationId,message));
+      // Thrown and not returned, so that the note goes too.
+      if (!conversation) throw new HttpError(409, "The shared turn was cancelled. No answer was stored.");
+      new RecordTrash(ctx.db).registerSavedNote(recordId,receiptId,conversationId);
+      return { conversation, tools: withNote };
+    });
+    bringToForest(ctx);
+    return { reply, modelUsed, routing, contextSnippets, ...saved };
+  }
   const conversation = new Conversations(ctx.db).add(conversationId, {
     message, reply, modelId, modelUsed, routing, rules, web, tools, onDevice, context: contextSnippets, ...(memoryContext&&{memoryContext}), ...(recordContext&&{recordContext}), files: files.map(({ id, name }) => ({ id, name })),
   }, take, canonicalToken?()=>homeConversation(ctx).store.canCommit(canonicalToken,conversationId):take?undefined:()=>{refuseLegacyHome(ctx,conversationId);return true;});
@@ -2230,11 +2350,25 @@ const ROUTES: Route[] = [
   route("PATCH", "/api/records/:id", updateRecord),
   route("DELETE", "/api/records/:id", deleteRecord),
   route("POST", "/api/records/:id/summary", summarize),
-  route("GET", "/api/records/:id/auto-summary", ({ctx,params})=>({completion:new MeetingCompletion(ctx.db).status(params[0]!)})),
-  route("POST", "/api/records/:id/auto-summary/cancel", ({ctx,params})=>({completion:new MeetingCompletion(ctx.db).cancel(params[0]!)})),
+  route("GET", "/api/records/:id/auto-summary", ({ctx,params})=>meetingSpeechStatus(ctx,params[0]!)),
+  route("POST", "/api/records/:id/auto-summary/cancel", ({ctx,params})=>{
+    const id=params[0]!;(ctx.nativeSpeech??new MeetingCompletion(ctx.db)).cancel(id);
+    return meetingSpeechStatus(ctx,id);
+  }),
+  route("POST", "/api/records/:id/auto-summary/retry", ({ctx,params,body,taskAuthorized})=>{
+    if(!taskAuthorized||!ctx.nativeSpeech)throw new HttpError(403,"Authenticated workspace speech request required.");
+    if(Object.keys(body).some(key=>key!=="language"))throw new InputError("Speech retry accepts only spoken language.");
+    const language=optString(body,"language");
+    if(language!==undefined&&!/^[a-z]{2,3}-[A-Z]{2}$/.test(language))throw new InputError("language must be such as ko-KR.");
+    const completion=ctx.nativeSpeech.retry(params[0]!,language);
+    if(!completion)throw new HttpError(409,"The recording cannot be retried now.");
+    return meetingSpeechStatus(ctx,params[0]!);
+  }),
   route("POST", "/api/records/:id/auto-summary/notice", ({ctx,params})=>({claimed:new MeetingCompletion(ctx.db).claimNotice(params[0]!)})),
   route("POST", "/api/captions/translate", translateLines),
   route("POST", "/api/captions/answer", answerCaptions),
+  route("GET", "/api/records/:id/saved-note", savedNote),
+  route("POST", "/api/records/:id/saved-note/undo", undoSavedNote),
   route("GET", "/api/records/:id/history", recordHistory),
   route("POST", "/api/records/:id/revert", revertRecord),
   route("GET", "/api/trash", ({ ctx, query }) => new RecordTrash(ctx.db).list({
@@ -2287,6 +2421,12 @@ const ROUTES: Route[] = [
   })),
   route("POST", "/api/search/ask", askRecords),
   route("GET", "/api/timeline/context", timelineContext),
+  // Read-only native confirmation proof. Never opens a link, writes a file,
+  // or accepts an unmanaged local program with a forged request header.
+  route("GET", "/api/desktop/context", ({ctx,taskAuthorized}) => {
+    if(!taskAuthorized)throw new HttpError(403,"Authenticated workspace desktop request required.");
+    return {workspaceKey:ctx.workspaceKey};
+  }),
   route("GET", "/api/timeline/picture/:id", timelineImage),
   route("GET", "/api/timeline", ({ ctx, query }) => timelineWindow(ctx, query)),
   route("GET", "/api/timeline/lines", ({ ctx, query }) => timelineLines(ctx, query)),
@@ -2444,7 +2584,7 @@ const ROUTES: Route[] = [
   route("DELETE", "/api/backups/encryption/:id", unlockBackups),
   route("POST", "/api/backups/verify", async ({ ctx, body }) => ({ backup: await verifyBackup(ctx.db, backupDir(ctx), reqString(body, "name")) })),
   route("POST", "/api/backups/restore", restoreBackup),
-  route("DELETE", "/api/backups/restore/:id", async ({ ctx, params }) => { await cancelRestore(ctx.workspaceDir, params[0]!); return { restore: null }; }),
+  route("DELETE", "/api/backups/restore/:id", cancelWaitingRestore),
   route("POST", "/api/recovery/continue-empty", continueEmpty),
   route("GET", "/api/notices", ({ ctx }) => new Notices(ctx.db, ctx.memoryHub).list()),
   route("POST", "/api/notices/seen", seeNotices),
@@ -2638,6 +2778,13 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
     throw refuse(409, "Solum has another workspace open now, or a backup was restored in this one. Nothing was done. Refresh to see it.");
   }
 
+  // A generic loopback header is not authority to replace a damaged workspace. Only the managed owner transport and
+  // a current explicit workspace header can prepare, cancel or continue a recovery. Query-string workspace is not enough.
+  const recoveryMutation = ctx.recoveryOnly && req.method !== "GET";
+  if (recoveryMutation && (!managedAuthenticated || req.headers["x-solum-request"] !== "1" || req.headers["x-solum-workspace"] !== ctx.workspaceKey)) {
+    throw new HttpError(403, "Authenticated workspace recovery request required.");
+  }
+
   const taskRoute = url.pathname.startsWith("/api/task-runs");
   const taskAuthorized=!ctx.recoveryOnly&&managedAuthenticated&&req.headers["x-solum-request"]==="1"&&
     req.headers["x-solum-workspace"]===ctx.workspaceKey&&ctx.workspaceKey===workspaceKey(ctx.db);
@@ -2653,7 +2800,7 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, ctx: 
   }
   let body: Input = {};
   if (req.method !== "GET") {
-    const text = await readBody(req,taskRoute?256*1024:MAX_BODY_BYTES);
+    const text = await readBody(req,taskRoute||recoveryMutation?256*1024:MAX_BODY_BYTES);
     let parsed: unknown = {};
     try {
       if (text.trim()) parsed = JSON.parse(text);

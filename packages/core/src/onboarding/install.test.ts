@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { gzipSync } from "node:zlib";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AiInstaller, canInstall, INSTALLERS, programFolder, type InstallTools } from "./install.js";
+import { AiInstaller, canInstall, INSTALLERS, lastLine, programFolder, type InstallTools } from "./install.js";
 
 let home: string;
 beforeEach(async () => { home = await mkdtemp(join(tmpdir(), "solum-ai-")); vi.stubEnv("PATH", "/usr/bin:/bin"); vi.stubEnv("HOME", home); });
@@ -67,6 +68,66 @@ describe("an AI that is not on this computer", () => {
     expect((await readdir(tmpdir())).filter((name) => name.startsWith("solum-install-"))).toEqual([]);
   });
 
+  /** An archive as `tar` makes it. */
+  const tar = (name: string, body: string, { type = "0", size = body.length, more = "" } = {}) => {
+    const head = Buffer.alloc(512);
+    head.write(name, 0); head.write("0000755\0", 100); head.write(size.toString(8).padStart(11, "0") + "\0", 124); head.write("        ", 148); head.write(type, 156); head.write("ustar\x0000", 257);
+    head.write(head.reduce((sum, byte) => sum + byte, 0).toString(8).padStart(6, "0") + "\0 ", 148);
+    return gzipSync(Buffer.concat([head, Buffer.from(body), Buffer.alloc((512 - body.length % 512) % 512), Buffer.from(more), Buffer.alloc(1024)]));
+  };
+  const NAME = "codex-aarch64-apple-darwin", OPENAI = INSTALLERS.codex.release.url;
+  const openai = (archive: Buffer, { digest = createHash("sha256").update(archive).digest("hex"), tag = "rust-v0.180.0" } = {}) => vi.fn(async (address: string | URL | Request) => {
+    const page = { "channels/latest": JSON.stringify({ tag_name: tag, assets: [null, { name: `${NAME}.zst`, digest: "sha256:0" }, { name: `${NAME}.tar.gz`, digest: `sha256:${digest}`, url: "https://example.com/other" }] }), [`releases/0.180.0/${NAME}.tar.gz`]: archive }[String(address).slice(OPENAI.length + 1)];
+    return page === undefined ? new Response("", { status: 404 }) : new Response(page as BodyInit);
+  }) as unknown as typeof fetch;
+
+  it("Codex comes as one program in an archive, and goes into the user's folder", async () => {
+    const fetched = openai(tar(NAME, program())), installer = await make({ fetch: fetched });
+    expect(await end(installer, "start", "codex")).toEqual({ id: "codex", step: "installed", installed: true });
+    expect(vi.mocked(fetched).mock.calls.map(([address]) => address)).toEqual([`${OPENAI}/channels/latest`, `${OPENAI}/releases/0.180.0/${NAME}.tar.gz`]);
+    expect(await lines("calls")).toEqual(["--version"]);
+    const checked = await lines("checked");
+    expect(checked).toHaveLength(2); expect(checked[1]).toBe(`--verify --strict -R=anchor apple generic and certificate leaf[subject.OU] = "2DC432GLL2" ${join(programFolder(home), "codex")}`);
+    expect(await readdir(programFolder(home))).toEqual(["codex"]);
+    expect((await stat(join(programFolder(home), "codex"))).mode & 0o777).toBe(0o755);
+    expect(await end(installer, "signIn", "codex")).toEqual({ id: "codex", step: "done", installed: true });
+    expect((await lines("calls")).slice(1)).toEqual(["login status", "login", "login status"]);
+  });
+
+  it.each<[string, Buffer]>([
+    ["another name", tar("codex", program())], ["a way out of the folder", tar(`../${NAME}`, program())], ["a link", tar(NAME, program(), { type: "2" })], ["a folder", tar(NAME, program(), { type: "5" })],
+    ["a second file", tar(NAME, program(), { more: "x".repeat(512) })], ["less than it says", tar(NAME, program(), { size: 1e6 })], ["nothing in it", gzipSync(Buffer.alloc(1024))], ["no archive", Buffer.from("<html>")],
+  ])("refuses an archive with %s", async (_, archive) => {
+    expect(await end(await make({ fetch: openai(archive) }), "start", "codex")).toMatchObject({ step: "failed", problem: { params: { maker: "OpenAI", reason: "archive" } } });
+    expect([await lines("calls"), await lines("checked"), await readdir(home)]).toEqual([[], [], ["codesign"]]);
+  });
+
+  it("refuses a Codex with another sum, or without a version", async () => {
+    for (const [how, reason] of [[{ digest: "0".repeat(64) }, "checksum"], [{ digest: "" }, "list"], [{ tag: "rust-v../../x" }, "version"]] as const) {
+      expect(await end(await make({ fetch: openai(tar(NAME, program()), how) }), "start", "codex")).toMatchObject({ step: "failed", problem: { params: { reason } } });
+    }
+    expect(await lines("calls")).toEqual([]);
+  });
+
+  it("does not take one from elsewhere for what it has installed", async () => {
+    const other = join(home, "elsewhere"); await mkdir(other); await writeFile(join(other, "claude"), program()); await chmod(join(other, "claude"), 0o755);
+    // Here when somebody presses "Install", and there only after the installer has run.
+    vi.stubEnv("PATH", `/usr/bin:/bin:${other}`);
+    expect(await end(await make())).toMatchObject({ step: "failed", problem: { key: "{product} is on this computer already. Sign in to it." } });
+    expect(await lines("calls")).toEqual([]);
+    vi.stubEnv("PATH", "/usr/bin:/bin:" + join(home, "late"));
+    const installer = await make({ fetch: site(program(`mkdir "$HOME/late"; cp "$0" "$HOME/late/claude"`)) });
+    expect(await end(installer)).toMatchObject({ step: "failed", problem: { key: expect.stringContaining("the program is not there") } });
+  });
+
+  it("does not start a file that was put in the place of the one that was checked", async () => {
+    await put("claude");
+    // The other one comes while the signature is looked at.
+    const installer = await make({}, `echo '#!/bin/sh\ntouch "$HOME/other"' > "$last"; exit 0`);
+    for (const what of ["start", "signIn"] as const) expect(await end(installer, what)).toMatchObject({ step: "failed", problem: { key: expect.stringContaining("does not have the signature") } });
+    expect([await lines("calls"), (await readdir(home)).includes("other")]).toEqual([[], false]);
+  });
+
   it("is not fetched again when it is there", async () => {
     await put("claude");
     const fetched = site();
@@ -78,7 +139,7 @@ describe("an AI that is not on this computer", () => {
 describe("a sign-in", () => {
   it("is not done when it was not finished, or when the program does not say that somebody is signed in", async () => {
     await put("claude"); await writeFile(join(home, "no-login"), "");
-    const installer = await make(), problem = { key: expect.stringContaining("nobody is signed in yet"), params: { product: "Claude Code" } };
+    const installer = await make({}), problem = { key: expect.stringContaining("nobody is signed in yet"), params: { product: "Claude Code" } };
     expect(await end(installer, "signIn")).toMatchObject({ step: "failed", installed: true, problem });
     expect(JSON.stringify(installer.state())).not.toContain("secret");
     await rm(join(home, "no-login")); await writeFile(join(home, "strange"), "");
@@ -87,15 +148,27 @@ describe("a sign-in", () => {
     expect(await end(installer, "signIn")).toEqual({ id: "claude", step: "done", installed: true });
   });
 
-  it("works for one that Solum cannot fetch, and says when it is gone", async () => {
-    const installer = await make();
+  it("works where Solum cannot fetch one, and for one from elsewhere, and says when it is gone", async () => {
+    const installer = await make({ platform: "linux" });
     expect(() => installer.start("codex")).toThrow("Solum cannot install this here");
     expect(await end(installer, "signIn", "codex")).toMatchObject({ step: "failed", problem: { key: "{product} is not on this computer any more." } });
     await put("codex");
     expect(await end(installer, "signIn", "codex")).toEqual({ id: "codex", step: "done", installed: true });
     expect(await lines("calls")).toEqual(["login status", "login", "login status"]);
-    // Nobody has written down who signs it.
+    // Only a Mac can say who has signed it. One from Homebrew or npm is what the chat asks as well.
     expect(await lines("checked")).toEqual([]);
+    await rm(programFolder(home), { recursive: true }); vi.stubEnv("PATH", `/usr/bin:/bin:${home}`); await writeFile(join(home, "codex"), program()); await chmod(join(home, "codex"), 0o755);
+    expect(await end(await make({}, "exit 1"), "signIn", "codex")).toMatchObject({ step: "done" });
+  });
+
+  it("is over only when the question whether somebody is signed in is over too", async () => {
+    await put("claude", `#!/bin/sh\ntrap '' TERM\necho "$@" >> "$HOME/calls"\nsleep 1; sleep 1; touch "$HOME/late"`);
+    const installer = await make(); installer.signIn("claude");
+    await vi.waitFor(async () => expect(await lines("calls")).toEqual(["auth status"]), { timeout: 5000 });
+    installer.stop(); await installer.settled();
+    expect(installer.state()).toMatchObject({ step: "stopped" });
+    await new Promise((resolve) => setTimeout(resolve, 2300));
+    expect((await readdir(home)).includes("late")).toBe(false);
   });
 });
 
@@ -107,8 +180,8 @@ describe("nothing is started", () => {
     ["an endless version", { latest: big(1e12) }, "size"],
     ["an endless list", { "2.1.400/manifest.json": big(1e12) }, "size"],
     ["no list", { "2.1.400/manifest.json": () => new Response("", { status: 403 }) }, "403"],
-    ["a list that is none", { "2.1.400/manifest.json": "<html>" }, "manifest"],
-    ["a list without this computer", { "2.1.400/manifest.json": "{\"platforms\":{}}" }, "manifest"],
+    ["a list that is none", { "2.1.400/manifest.json": "<html>" }, "list"],
+    ["a list without this computer", { "2.1.400/manifest.json": "{\"platforms\":{}}" }, "list"],
     ["another program than in the list", { "2.1.400/darwin-arm64/claude": program() + "\n# changed" }, "checksum"],
   ])("after %s", async (_, more, reason) => {
     expect(await end(await make({ fetch: site(program(), more) }))).toEqual({ id: "claude", step: "failed", problem: { key: "{maker} did not send its program ({reason}). Try again later, or use its page.", params: { maker: "Anthropic", reason } } });
@@ -165,5 +238,13 @@ it("is offered only where the system can tell whose program it is", () => {
   const mac = { platform: "darwin", release: "24.1.0", arch: "arm64" } as const;
   expect(canInstall("claude", mac)).toBe(true);
   for (const other of [{ ...mac, release: "21.6.0" }, { ...mac, platform: "linux" as const }, { ...mac, platform: "win32" as const }, { ...mac, arch: "ia32" }]) expect(canInstall("claude", other)).toBe(false);
-  for (const id of ["codex", "grok", "toString"]) expect(canInstall(id, mac)).toBe(false);
+  expect(canInstall("codex", mac)).toBe(true);
+  for (const id of ["grok", "toString"]) expect(canInstall(id, mac)).toBe(false);
+});
+
+it("says why without an address, an account or what the proxy settings hold", () => {
+  const env = { HTTPS_PROXY: "http://ana:s3cret@proxy.example.com:8080", NO_PROXY: "localhost" };
+  expect(lastLine("x\nCannot connect to proxy.example.com:8080 as ana:s3cret", env)).not.toMatch(/s3cret|example/);
+  expect(lastLine("Not allowed for ana@example.com at https://example.com/a?token=b or socks5://u:p@h", {})).toBe("Not allowed for … at … or …");
+  expect(lastLine("\u001b[31mNo space\u001b[0m\n\n")).toBe("No space");
 });

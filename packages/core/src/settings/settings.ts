@@ -61,7 +61,7 @@ export const DEFAULT_SOLUM_SETTINGS: SolumSettings = {
   scheduler: { enabled: true, timeZone: "", evalAlertPct: 0 },
   privacy: {
     homeLocalOnly: false, homeWebSearch: true,
-    meetingAutoSummary: "off",
+    meetingAutoSummary: "solum-local",
     gateStrictness: "standard", flagSuspiciousDirectives: true,
     excludeApps: DEFAULT_EXCLUSION_RULES.excludeApps,
     excludeNotificationApps: DEFAULT_EXCLUSION_RULES.excludeNotifications.apps,
@@ -348,12 +348,14 @@ export function updateSettings(db: OneDb, raw: unknown): SolumSettings {
   return getSettings(db);
 }
 
-/** Puts one section, or everything, back to the defaults. */
+/** Puts one section, or everything, back to the defaults. That Setup is done is no choice on the General tab, so only everything takes it along. */
 export function resetSettings(db: OneDb, section?: SettingsSection): SolumSettings {
   const sections = section ? [section] : SETTINGS_SECTIONS;
   const remove = db.sqlite.prepare("DELETE FROM settings WHERE key = ?");
   db.transaction(() => {
-    for (const path of sections.flatMap((name) => settingPaths({ [name]: DEFAULT_SOLUM_SETTINGS[name] }))) remove.run(path);
+    for (const path of sections.flatMap((name) => settingPaths({ [name]: DEFAULT_SOLUM_SETTINGS[name] }))) {
+      if (!section || path !== "general.onboardingCompleted") remove.run(path);
+    }
   });
   return getSettings(db);
 }

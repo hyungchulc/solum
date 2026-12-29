@@ -1,10 +1,11 @@
 import { useSubscriptionQuotas } from './useSubscriptionQuotas'
 import { Fragment, lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Captions as CaptionsIcon, BarChart3, CalendarClock, CircleHelp, Database, History, House, LoaderCircle, PanelLeft, PanelRight, Pin, Plug, RefreshCw, ScrollText, Search, Settings2, ShieldCheck, SquarePen, Trees, Users } from 'lucide-react'
-import { api, apiOf, endpoint, showWorkspace, WorkspaceGone, type Bootstrap, type LiveActivity, type SolumSettings, type SettingsSection } from './api'
+import { api, apiOf, endpoint, RecoveryNeeded, showWorkspace, WorkspaceGone, type WaitingRecovery, type Bootstrap, type LiveActivity, type SolumSettings, type SettingsSection } from './api'
 import { usesManagedDaemon } from './daemonConnection'
 import { WorkspaceApi } from './workspace'
 import { OfflineNotice } from './components/OfflineNotice'
+import { RecoveryScreen, RecoveryNotice } from './components/RecoveryScreen'
 import { useTheme } from './theme'
 import { Disclosure, Mark, MetricWidget, SegmentedControl, StatusDot, errorMessage, memoryNames } from './components/ui'
 import { HomeView } from './components/HomeView'
@@ -79,6 +80,7 @@ export default function App() {
   /** The workspace whose first-run Setup was already offered in this window. */
   const offeredSetup = useRef('')
   const [data,setData] = useState<Bootstrap>()
+  const [waiting,setWaiting] = useState<WaitingRecovery>()
   const [activity,setActivity] = useState<LiveActivity>(emptyLiveActivity)
   const quotaStatus=useSubscriptionQuotas(data?.workspaceKey,!!data?.settings.general.onboardingCompleted,(data?.models??[]).filter(model=>model.available&&['codex','agy'].includes(model.id)).map(model=>model.id))
   const [error,setError] = useState('')
@@ -178,6 +180,7 @@ export default function App() {
       if (request === latest.current) {
         showWorkspace(state.workspaceKey)
         setData(state)
+        setWaiting(undefined)
         setActivity(state.activity ?? emptyLiveActivity())
         if (workspace.current !== state.workspaceKey) { setTimelineDraftNotice(undefined); setPicked(''); setMemoryPage(undefined); setMeeting(undefined); setKept(''); setOneDbIntent(undefined); setOneDb(({start})=>({start:start+1})) }
         workspace.current = state.workspaceKey
@@ -199,7 +202,26 @@ export default function App() {
         }
       }
     } catch (e) {
-      if (request === latest.current) setError(errorMessage(e))
+      if(request!==latest.current)return
+      if(e instanceof RecoveryNeeded){
+        // The old workspace must not stay live while no DB is open. Stop
+        // retained hotkeys/overlays and invalidate old callbacks immediately;
+        // neither a pending setup nor a previously approved model is revived.
+        firstRunNow.current=true
+        nativeTimelineActive.current=false
+        settingsRef.current=undefined
+        workspace.current='';workspaceFolder.current=''
+        loaded.current=false;offeredSetup.current=''
+        timelineNow.current=false;captureNow.current=0;paletteNow.current=undefined;helpNow.current=false
+        toggleMeeting.current=()=>{}
+        showWorkspace(undefined)
+        if(e.waiting.workspaceKey)showWorkspace(e.waiting.workspaceKey)
+        setData(undefined);setWaiting(e.waiting);setActivity(emptyLiveActivity())
+        setFirstRun(false);setSetup(false);setSettingsTab(undefined);setPalette(undefined);setHelp(undefined)
+        setTimeline(false);setCapture(0);setCaptions(false);setMeeting(undefined);setMemoryPage(undefined)
+        setPicked('');setKept('');setTimelineDraftNotice(undefined);setOneDbIntent(undefined)
+        setCommandError('')
+      }else setError(errorMessage(e))
     } finally {
       if (request === latest.current) setRefreshing(false)
     }
@@ -288,7 +310,7 @@ export default function App() {
         return
       }
       if(hit('settings') && !event.repeat) {
-        event.preventDefault(); setSettingsTab(value=>value ? undefined : 'general'); return
+        event.preventDefault();const settings=document.querySelector('dialog.settings-window[open]');if(settings)settings.dispatchEvent(new Event('solum:settings-close-request'));else setSettingsTab('general');return
       }
       if (hit('help') && !document.activeElement?.closest('input,textarea,select,[contenteditable]')) {
         event.preventDefault()
@@ -296,7 +318,7 @@ export default function App() {
         return
       }
       // Escape inside the palette belongs to the palette, not to Settings behind it.
-      if(hit('close') && !paletteNow.current && !captureNow.current && !helpNow.current) setSettingsTab(undefined)
+      if(hit('close') && !paletteNow.current && !captureNow.current && !helpNow.current) {const settings=document.querySelector('dialog.settings-window[open]');if(settings){event.preventDefault();settings.dispatchEvent(new Event('solum:settings-close-request'))}}
       if (event.repeat) return
       if(hit('sidebar')) {event.preventDefault();setSidebarOpen(value=>!value)}
       if(hit('inspector')) {event.preventDefault();setInspectorOpen(value=>!value)}
@@ -326,17 +348,17 @@ export default function App() {
 
   const quickCaptureShortcut=data?.settings.general.quickCaptureShortcut
   useEffect(()=>{
-    if(!isNativeQuickCapture()||!quickCaptureShortcut)return
-    void nativeQuickCapture.register(!firstRun&&nativeCaptureEnabled?quickCaptureShortcut:null,setNativeCaptureStatus)
-  },[quickCaptureShortcut,nativeCaptureEnabled,firstRun])
+    if(!isNativeQuickCapture()||!quickCaptureShortcut&&!waiting)return
+    void nativeQuickCapture.register(!waiting&&!firstRun&&nativeCaptureEnabled?quickCaptureShortcut??null:null,setNativeCaptureStatus)
+  },[quickCaptureShortcut,nativeCaptureEnabled,firstRun,waiting?.workspaceKey])
   const timelineShortcut=data?.settings.general.globalShortcut
   useEffect(()=>{
-    if(!isNativeQuickCapture()||!timelineShortcut)return
-    void nativeTimeline.register(!firstRun&&nativeTimelineEnabled?timelineShortcut:null,status=>{
+    if(!isNativeQuickCapture()||!timelineShortcut&&!waiting)return
+    void nativeTimeline.register(!waiting&&!firstRun&&nativeTimelineEnabled?timelineShortcut??null:null,status=>{
       nativeTimelineActive.current=!firstRunNow.current&&status==='active'
       setNativeTimelineStatus(status)
     })
-  },[timelineShortcut,nativeTimelineEnabled,firstRun])
+  },[timelineShortcut,nativeTimelineEnabled,firstRun,waiting?.workspaceKey])
   const quickAskReady=!!data?.settings.general.onboardingCompleted&&!firstRun
   useEffect(()=>{
     if(!isNativeQuickAsk())return
@@ -467,6 +489,7 @@ export default function App() {
     void listenTo().catch(()=>{})
     return()=>{live=false;stops.forEach(stop=>stop())}
   },[data?.workspaceKey])
+  if(waiting)return <RecoveryScreen waiting={waiting} refresh={refresh} refreshing={refreshing} problem={error}/>
   if (!data) return <main className="loading-screen">
     <Mark width={40}/>
     {error ? <>
@@ -593,6 +616,7 @@ export default function App() {
       <div className="workspace-body">
         <main id="main-content" tabIndex={-1} className="content-canvas" aria-label={displayPage}>
           <OfflineNotice/>
+          <RecoveryNotice data={data} onReview={()=>setSettingsTab('privacy')}/>
           {timelineDraftNotice&&<div className="refresh-notice" role="alert"><span>{t(timelineDraftNotice==='unsynced'?'Timeline draft is not synced. Reopen Timeline within 30 seconds to recover it.':'Timeline draft could not be synced before the window expired. Check the shared draft.')}</span>{timelineDraftNotice==='unsynced'&&<button className="btn" onClick={()=>showTimeline(true)}>{t('Reopen Timeline')}</button>}<button className="btn" onClick={()=>setTimelineDraftNotice(undefined)}>{t('Close')}</button></div>}
           {data.workspaceFilesystem?.warning && <div className="refresh-notice workspace-filesystem-warning" role="alert" data-workspace-filesystem={data.workspaceFilesystem.kind}><span>{data.workspaceFilesystem.warning}</span></div>}
           <RecordingProblem/>

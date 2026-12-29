@@ -23,7 +23,7 @@ import type {
 } from '../../../packages/core/src/types'
 import type { CreateRecordInput, UpdateRecordInput, EvaluatedDashboard, SecurityAuditEntry } from '../../../packages/core/src/db/oneDb'
 import type { RecordSearchFilters, RecordSearchHit, SavedSearch } from '../../../packages/core/src/db/recordSearch'
-import type { PurgeResult, RecordChange, RecordField, TrashItem, TrashList } from '../../../packages/core/src/db/recordTrash'
+import type { UntouchedRecord as SavedNoteState, PurgeResult, RecordChange, RecordField, TrashItem, TrashList } from '../../../packages/core/src/db/recordTrash'
 import type { MeetingSummary } from '../../../packages/core/src/meetings/summary'
 import type { CaptionContext } from '../../../packages/core/src/captions/captions'
 import type { TurnAnswer } from '../../../packages/core/src/captions/answer'
@@ -37,6 +37,7 @@ import type { ReportPart } from '../../../packages/core/src/problemReport'
 import type { CleanupPlan, CleanupResult, StorageAudit } from '../../../packages/core/src/db/storage'
 import type { BackupSummary, NewBackup } from '../../../packages/core/src/backup/backup'
 import type { RestoreStatus } from '../../../packages/core/src/backup/restore'
+import type { DatabaseRecovery, DatabaseIntegrityReport } from '../../../packages/core/src/db/recovery'
 import type { Notice, NoticeList } from '../../../packages/core/src/notices'
 import type { PipelineView, RunDetail, StepRun, StepState } from '../../../packages/core/src/scheduler/pipeline'
 import type { PipelineStep, PromptSettings, StepInfo } from '../../../packages/core/src/scheduler/steps'
@@ -113,7 +114,7 @@ export interface ForestStatus {version:string|null; agent?:ForestAgentInfo; wait
 export type { McpSignIn }
 export type { ChannelChat, ChannelLogin, CleanupPlan, CleanupResult, HarnessVersion, StorageAudit }
 export type { BackupSummary, Notice, NoticeList, SavedView, DoctorReport, RestoreStatus }
-export type { RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
+export type { SavedNoteState, RecordAnswer, RecordChange, RecordField, TrashItem, TrashList, RecordSearchFilters, RecordSearchHit, SavedSearch }
 export type { BudgetStatus, EvaluatedDashboard, McpServerCheck, ModelCall, ModelLimit, ModelUsageTotal, SignInCheck, UpdateRecordInput }
 
 export interface Backups {
@@ -126,6 +127,46 @@ export interface Backups {
   backups: (BackupSummary | {name:string; problem:string; text?:SolumText})[]
 }
 
+/** Recovery-only bootstrap deliberately has no settings or writable DB. */
+export interface WaitingRecovery {
+  recoveryOnly:true
+  readOnly?:true
+  recoveryJournal?:string
+  restartRequired?:true
+  workspaceKey:string
+  workspaceDir:string
+  databaseRecovery?:DatabaseRecovery
+  databaseIntegrity?:DatabaseIntegrityReport
+  backupFolder?:string
+}
+export interface RecoveryBackups {
+  recoveryOnly:true
+  workspaceKey?:string
+  recoveryJournal?:string
+  restartRequired?:true
+  workspace:string
+  folder:string|null
+  workspaceId?:string
+  restore:RestoreStatus|null
+  backups:Backups['backups']
+}
+export const verifiedRecoveryJournal=(value:unknown):value is string=>typeof value==='string'&&/^sha256:[0-9a-f]{64}$/.test(value)
+export type RecoveryRestoreChoice={workspace:string;folder:string;name:string;digest:string;recoveryJournal:string;passphrase?:string}
+export class RecoveryNeeded extends Error {
+  constructor(readonly waiting:WaitingRecovery){
+    super(translate(initializeI18n().getSnapshot().locale,'The workspace database needs recovery. Open the main Solum window.'))
+  }
+}
+/** Treat an incomplete recovery-only reply as a status, never as a workspace. */
+function waitingRecovery(value:WaitingRecovery):WaitingRecovery{
+  const text=(input:unknown)=>typeof input==='string'?input:''
+  const candidate=value.databaseRecovery
+  const reason=candidate&&['restored','empty','awaiting-choice'].includes(candidate.outcome)&&typeof candidate.at==='string'?candidate:undefined
+  return {recoveryOnly:true,workspaceKey:text(value.workspaceKey),workspaceDir:text(value.workspaceDir),
+    ...(value.readOnly===true&&{readOnly:true as const}),...(verifiedRecoveryJournal(value.recoveryJournal)&&{recoveryJournal:value.recoveryJournal}),...(value.restartRequired===true&&{restartRequired:true as const}),
+    ...(reason&&{databaseRecovery:reason}),...(value.databaseIntegrity&&{databaseIntegrity:value.databaseIntegrity}),
+    ...(typeof value.backupFolder==='string'&&{backupFolder:value.backupFolder})}
+}
 /** Today and the days before it. The budget has a period of its own. */
 export interface UsageReport {
   days: number
@@ -149,6 +190,8 @@ export interface Bootstrap {
   /** Last locally recorded successful answer or limit response, not a live sign-in status. */
   providerActivity?: {model: string; at: string}[]
   databaseRights: DatabaseRights
+  databaseRecovery?:DatabaseRecovery
+  databaseIntegrity?:DatabaseIntegrityReport
   /** Whether the workspace folder is on a local, synced or network filesystem (#242). Missing from older daemons. */
   workspaceFilesystem?: {kind: 'local' | 'network' | 'synced' | 'unknown'; reason: string; warning?: string; override?: boolean}
   workspaceDir: string
@@ -241,6 +284,8 @@ export const showWorkspace = (key?:string) => {
   shown = key
   for (const watcher of [...watchers]) watcher(key)
 }
+/** Read-only snapshot for direct native links; never accepts a caller workspace. */
+export const currentDesktopWorkspace=()=>shown
 /** The one that the call which is being made right now is for. See `apiOf`. */
 let acting: string|undefined
 
@@ -276,6 +321,31 @@ async function request<T>(path:string, method:ManagedMethod='GET', body?:unknown
   catch { throw new Error('Unexpected response from solumd ('+response.status+').') }
   if (!response.ok) throw Object.assign(new Error(result?.error?.message || result?.error || result?.message || 'Request failed ('+response.status+').'),{status:response.status,text:result?.text as SolumText|undefined,record:result?.record as OneDbRecord|undefined,page:result?.page as {content:string|null;seen:string|null}|undefined})
   return result
+}
+/** Dedicated native-only IPC. The retained apiOf proxy captures the active
+ * workspace/generation before Blob encoding or any async native review. */
+async function desktopAction<T>(command:'desktop_open_link'|'desktop_save_file',args:Record<string,unknown>|(()=>Promise<Record<string,unknown>>)):Promise<T>{
+  if(!usesManagedDaemon())throw new Error('Packaged workspace connection unavailable')
+  requireDaemonConnection()
+  const workspace=acting,generation=managedDaemonGeneration()
+  if(!workspace||workspace!==shown)throw new WorkspaceGone(false)
+  const {invoke}=await import('@tauri-apps/api/core')
+  const input=typeof args==='function'?await args():args
+  requireManagedGeneration(generation)
+  if(workspace!==shown)throw new WorkspaceGone(false)
+  let value:T
+  try{value=await invoke<T>(command,{...input,workspace})}
+  catch(error){
+    const message=typeof error==='string'?error:error instanceof Error?error.message:''
+    const locale=initializeI18n().getSnapshot().locale
+    if(message.includes('Download outcome uncertain'))throw new Error(translate(locale,'The download may have been saved. Check Downloads before trying again.'))
+    if(message.includes('Unsafe Downloads'))throw new Error(translate(locale,'Solum could not safely save in Downloads. Use the export folder or copy the text instead.'))
+    throw new Error(translate(locale,'Desktop action could not be completed.'))
+  }
+  requireManagedGeneration(generation)
+  if(workspace!==shown)throw new WorkspaceGone(!!value)
+  if(command==='desktop_open_link'?typeof value!=='boolean':value!==null&&(typeof value!=='string'||!/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,240}$/.test(value)))throw new Error(translate(initializeI18n().getSnapshot().locale,'Desktop action could not be completed.'))
+  return value
 }
 /** The address of a file for an `<audio>`, which loads only the parts that it plays. First it makes sure that the file is there. */
 async function fileAddress(attachment:string, signal?:AbortSignal):Promise<string> {
@@ -338,6 +408,18 @@ export const api = {
   /** Steps for the user. solumd does none of them, and refuses when something is in another place than the list says. */
   planRemoval: async(workspace:string,digest:string,ids:string[]) => (await post<{steps:RemovalStep[]}>('removal/plan',{workspace,digest,ids})).steps,
   backups: () => request<Backups>('backups'),
+  recoveryBackups:(signal?:AbortSignal)=>request<RecoveryBackups>('backups','GET',undefined,signal),
+  /** The recovery-only choices are intentionally separate from regular
+   * BackupPanel; they require a current managed workspace and exact journal
+   * seen by the owner. No fallback to browser/local header-only HTTP. */
+  recoveryRestore:(choice:RecoveryRestoreChoice)=>{
+    if(!usesManagedDaemon()||!verifiedRecoveryJournal(choice.recoveryJournal))return Promise.reject(new Error(translate(initializeI18n().getSnapshot().locale,'Recovery choices are unavailable until the current recovery is verified.')))
+    return request<{restore:RestoreStatus;restartRequired:true}>('backups/restore','POST',{workspace:choice.workspace,folder:choice.folder,name:choice.name,digest:choice.digest,recoveryJournal:choice.recoveryJournal,...(choice.passphrase!==undefined&&{passphrase:choice.passphrase}),confirm:true},undefined,ASKED)
+  },
+  recoveryEmpty:(recoveryJournal:string)=>{
+    if(!usesManagedDaemon()||!verifiedRecoveryJournal(recoveryJournal))return Promise.reject(new Error(translate(initializeI18n().getSnapshot().locale,'Recovery choices are unavailable until the current recovery is verified.')))
+    return request<{recovery:DatabaseRecovery;restartRequired:true}>('recovery/continue-empty','POST',{recoveryJournal,confirm:true},undefined,ASKED)
+  },
   /** Only as the user saw it: encrypted with the passphrase that was set then, or without encryption. */
   createBackup: (encryption?:string) => post<{backup:NewBackup}>('backups',{encryption:encryption??''}),
   /** From now on, for new backups. `seen` is what `Backups` said before. */
@@ -351,6 +433,8 @@ export const api = {
   doctor: (signal?:AbortSignal) => request<{report:DoctorReport}>('doctor','GET',undefined,signal,ASKED),
   /** A text with these parts, made for the user to read. Nothing of it is kept or sent. It starts programs, as `doctor` does. */
   problemReport: (description:string,parts:readonly ReportPart[],signal?:AbortSignal) => request<{report:string}>('problem-report','POST',{description,parts},signal,ASKED),
+  openDesktopLink:(address:string,language:string)=>desktopAction<boolean>('desktop_open_link',{address,language}),
+  saveDesktopFile:(name:string,contentBase64:()=>Promise<string>,language:string)=>desktopAction<string|null>('desktop_save_file',async()=>({name,contentBase64:await contentBase64(),language})),
   notices: () => request<NoticeList>('notices'),
   seeNotices: (ids:string[]) => post<NoticeList>('notices/seen',{ids}),
   usage: (signal?: AbortSignal) => request<UsageReport>('usage', 'GET', undefined, signal),
@@ -371,7 +455,11 @@ export const api = {
   checkMcp: (endpoint: string) => post<{check: McpServerCheck}>('agents/check', {endpoint}),
   updateSettings: (patch: SettingsPatch) => request<{settings: SolumSettings}>('settings', 'PATCH', patch),
   resetSettings: (section?: SettingsSection) => post<{settings: SolumSettings}>('settings/reset', section ? {section} : {}),
-  bootstrap: () => request<Bootstrap>('bootstrap','GET',undefined,AbortSignal.timeout(12000)),
+  bootstrap: async()=>{
+    const found=await request<Bootstrap|WaitingRecovery>('bootstrap','GET',undefined,AbortSignal.timeout(12000))
+    if(found&&'recoveryOnly' in found&&found.recoveryOnly===true)throw new RecoveryNeeded(waitingRecovery(found))
+    return found as Bootstrap
+  },
   timelineContext:(signal?:AbortSignal)=>request<{workspaceKey:string;appearance:SolumSettings['appearance'];language:SolumSettings['general']['language'];shortcut:string;identity:Pick<SolumSettings['general'],'assistantName'|'assistantIcon'>;homeLocalOnly:boolean;defaultModel:string}>('timeline/context','GET',undefined,signal),
   activity: (signal?:AbortSignal) => request<LiveActivity>('activity','GET',undefined,signal),
   security: (signal:AbortSignal) => request<Pick<Bootstrap,'audit'|'exclusionRules'>>('security','GET',undefined,signal),
@@ -499,6 +587,9 @@ export const api = {
   updateView: (key:string,patch:Partial<Omit<SavedView,'id'>>) => request<{view:SavedView}>('views/'+id(key),'PATCH',patch),
   deleteView: (key:string) => request<{deleted:boolean}>('views/'+id(key),'DELETE'),
   remove: (key:string) => request<{deleted:boolean}>('records/'+id(key),'DELETE'),
+  /** What has become of a note that the chat saved, and taking it back while nobody has changed it (409 otherwise). */
+  savedNote: (key:string,receipt:string) => request<SavedNoteState>('records/'+id(key)+'/saved-note?'+new URLSearchParams({receipt})),
+  undoSavedNote: (key:string,receipt:string) => post<SavedNoteState>('records/'+id(key)+'/saved-note/undo',{receipt}),
   recordHistory: (key:string) => request<{changes:RecordChange[];createdAt:string}>('records/'+id(key)+'/history'),
   revertRecord: (key:string,before:number) => post<{record:OneDbRecord}>('records/'+id(key)+'/revert',{before}),
   /** `before` is the last id of the page before. */

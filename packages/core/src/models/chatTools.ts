@@ -54,6 +54,8 @@ export interface ToolStep {
   text: string;
   /** Durable local Task receipt, not permission to start a worker. */
   taskProposal?: {runId:string;recordId:string;title:string;workers:number;state:"admitted";start:"not_started"};
+  /** The note that a message of the user asked for. It was saved together with this turn. */
+  savedNote?: {recordId:string;title:string;receiptId:string};
   /** It has words that the user excludes from meetings, so no model got its input and its text. */
   withheld?: true;
   /** The user took the permission back while it ran, so Solum stopped it. */

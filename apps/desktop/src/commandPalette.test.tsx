@@ -249,6 +249,113 @@ describe('command palette in the app', () => {
     expect(within(screen.getByRole('dialog')).getByDisplayValue('Weekly planning')).toBeTruthy()
   })
 
+  it('reads local titles and tags, not every record body on each key', async () => {
+    let read = 0
+    const many = Array.from({ length: 50 }, (_, index) => Object.defineProperty(record('n' + index, '메모 ' + index), 'body', { enumerable: true, get: () => { read++; return '회의 안건' } }))
+    vi.mocked(api.bootstrap).mockImplementation(async () => ({ ...fixture(), records: [...many, record('r2', '회의 준비')] }))
+    let finish!: (value: Awaited<ReturnType<typeof api.searchRecords>>) => void
+    vi.mocked(api.searchRecords).mockImplementation(() => new Promise(resolve => { finish = resolve }))
+    await openApp(); await openPalette()
+    read = 0
+    for (const value of ['ㅎ', '호', '회', '회의']) fireEvent.change(input(), { target: { value } })
+    expect(read).toBe(0)
+    const labels = () => within(screen.getByRole('group', { name: 'One DB records' })).getAllByRole('option').map(option => option.textContent)
+    expect(labels()).toEqual([expect.stringContaining('회의 준비')])
+    await waitFor(() => expect(api.searchRecords).toHaveBeenCalled())
+    await act(async () => finish({ hits: [{ recordId: 'n7', type: 'note', title: '메모 7', at: '', excerpt: '회의 안건', inText: true, score: 1 }] }))
+    expect(labels()).toEqual([expect.stringContaining('메모 7')])
+    expect(read).toBe(0)
+  })
+
+  it('shows ranked records before slow memory, without searching chats or sending a Home turn', async () => {
+    let finish!: (value: Awaited<ReturnType<typeof api.search>>) => void
+    vi.mocked(api.search).mockImplementation(() => new Promise(resolve => { finish = resolve }))
+    const chat = vi.spyOn(api, 'conversations'), ask = vi.spyOn(api, 'askHome')
+    await openApp(); await openPalette()
+    fireEvent.change(input(), { target: { value: 'plan' } })
+    expect(await screen.findByRole('option', { name: /Plan the week/ })).toBeTruthy()
+    expect(screen.getByText('Searching…')).toBeTruthy()
+    expect(chat).not.toHaveBeenCalled(); expect(ask).not.toHaveBeenCalled()
+    await act(async () => finish([{ path: 'wiki/plan.md', title: 'Plan page', layer: 'wiki', line: 1, excerpt: 'fixture', score: 1, system: 'memory-forest' }]))
+    expect(await screen.findByRole('option', { name: /wiki\/plan.md/ })).toBeTruthy()
+    expect(screen.queryByText('Searching…')).toBeNull()
+  })
+
+  it('keeps the selected record by identity after ranking changes its position', async () => {
+    const items = [record('a', 'Planning alpha'), record('b', 'Planning beta'), record('c', 'Planning gamma')]
+    vi.mocked(api.bootstrap).mockImplementation(async () => ({ ...fixture(), records: items }))
+    let finish!: (value: Awaited<ReturnType<typeof api.searchRecords>>) => void
+    vi.mocked(api.searchRecords).mockImplementation(() => new Promise(resolve => { finish = resolve }))
+    await openApp(); await openPalette()
+    fireEvent.change(input(), { target: { value: 'planning' } })
+    const beta = await screen.findByRole('option', { name: /Planning beta/ })
+    fireEvent.mouseMove(beta)
+    expect(selected()).toBe(beta)
+    await waitFor(() => expect(api.searchRecords).toHaveBeenCalled())
+    await act(async () => finish({ hits: [items[2], items[1], items[0]].map(item => ({ recordId: item.id, type: 'note', title: item.title, at: '', excerpt: 'ranked', inText: true, score: 1 })) }))
+    expect(selected().textContent).toContain('Planning beta')
+  })
+
+  it('clears vanished selections and never opens another result until explicit navigation', async () => {
+    const items = [record('a', 'Planning alpha'), record('b', 'Planning beta'), record('c', 'Planning gamma')]
+    vi.mocked(api.bootstrap).mockImplementation(async () => ({ ...fixture(), records: items }))
+    let records!: (value: Awaited<ReturnType<typeof api.searchRecords>>) => void
+    let memory!: (value: Awaited<ReturnType<typeof api.search>>) => void
+    vi.mocked(api.searchRecords).mockImplementation(() => new Promise(resolve => { records = resolve }))
+    vi.mocked(api.search).mockImplementation(() => new Promise(resolve => { memory = resolve }))
+    await openApp(); await openPalette()
+    fireEvent.change(input(), { target: { value: 'planning' } })
+    fireEvent.mouseMove(await screen.findByRole('option', { name: /Planning beta/ }))
+    expect(selected().textContent).toContain('Planning beta')
+    await waitFor(() => expect(api.searchRecords).toHaveBeenCalled())
+    await act(async () => records({ hits: [{ recordId: 'c', type: 'note', title: 'Planning gamma', at: '', excerpt: 'ranked', inText: false, score: 1 }] }))
+    expect(options().every(option => option.getAttribute('aria-selected') === 'false')).toBe(true)
+    expect(input().hasAttribute('aria-activedescendant')).toBe(false)
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    expect(palette()).toBeTruthy()
+    await act(async () => memory([{ path: 'wiki/plan.md', title: 'Planning page', layer: 'wiki', line: 1, excerpt: '', score: 1, system: 'memory-forest' }]))
+    expect(options().every(option => option.getAttribute('aria-selected') === 'false')).toBe(true)
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    expect(palette()).toBeTruthy()
+    fireEvent.keyDown(input(), { key: 'ArrowDown' })
+    expect(selected().textContent).toContain('Planning gamma')
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    await waitFor(() => expect(palette()).toBeNull())
+    expect(await screen.findByRole('heading', { name: 'One DB', level: 1 })).toBeTruthy()
+  })
+
+  it.each(['unbound', 'unavailable', 'problem', 'custom'])('does not search %s memory from the navigation palette', async state => {
+    const data = fixture()
+    data.memoryStatuses = data.memoryStatuses.map(status => status.kind !== 'memory-forest' ? status : ({
+      ...status, ...(state === 'unbound' ? { instance: undefined } : state === 'unavailable' ? { unavailableDir: '/fixture' } :
+        state === 'problem' ? { problem: 'Unavailable' } : { kind: 'custom:fixture' }),
+    } as typeof status))
+    if (state === 'custom') data.activeMemorySystem = 'custom:fixture' as Bootstrap['activeMemorySystem']
+    vi.mocked(api.bootstrap).mockResolvedValue(data)
+    await openApp(); await openPalette()
+    fireEvent.change(input(), { target: { value: 'plan' } })
+    await waitFor(() => expect(api.searchRecords).toHaveBeenCalled())
+    expect(await screen.findByRole('option', { name: /Plan the week/ })).toBeTruthy()
+    expect(api.search).not.toHaveBeenCalled()
+    expect(screen.queryByRole('group', { name: 'Memory pages' })).toBeNull()
+  })
+
+  it('invalidates pending memory when its status changes without an instance/revision change', async () => {
+    let state = fixture()
+    vi.mocked(api.bootstrap).mockImplementation(async () => state)
+    let finish!: (value: Awaited<ReturnType<typeof api.search>>) => void
+    vi.mocked(api.search).mockImplementation(() => new Promise(resolve => { finish = resolve }))
+    await openApp(); await openPalette()
+    fireEvent.change(input(), { target: { value: 'memo' } })
+    await waitFor(() => expect(api.search).toHaveBeenCalledTimes(1))
+    state = { ...state, memoryStatuses: state.memoryStatuses.map(status => status.kind === 'memory-forest' ? { ...status, unavailableDir: '/fixture' } : status) }
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    await waitFor(() => expect(api.searchRecords).toHaveBeenCalledTimes(2))
+    await act(async () => finish([{ path: 'wiki/stale.md', title: 'Stale page', layer: 'wiki', line: 1, excerpt: 'fixture', score: 1, system: 'memory-forest' }]))
+    expect(screen.queryByRole('option', { name: /Stale page/ })).toBeNull()
+    expect(api.search).toHaveBeenCalledTimes(1)
+  })
+
   it('searches memory pages and opens the Memory view on the page', async () => {
     await openApp()
     await openPalette()
@@ -510,6 +617,21 @@ describe('command palette in the app', () => {
     expect(swap).not.toHaveBeenCalled()
     fireEvent.keyDown(input(), { key: 'Enter' })
     await waitFor(() => expect(swap).toHaveBeenCalledWith('llm-wiki', 'two'))
+  })
+
+  it('does not carry a pending memory-switch confirmation into a replacement workspace', async () => {
+    let state = fixture()
+    vi.mocked(api.bootstrap).mockImplementation(async () => state)
+    const swap = vi.spyOn(api, 'switchMemory').mockResolvedValue({} as never)
+    await openApp(); await openPalette()
+    fireEvent.change(input(), { target: { value: 'switch memory' } })
+    fireEvent.keyDown(input(), { key: 'Enter' })
+    expect(screen.getByRole('alertdialog')).toBeTruthy()
+    state = { ...state, workspaceKey: 'replacement' }
+    await act(async () => { window.dispatchEvent(new Event('focus')) })
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    if (palette()) fireEvent.keyDown(input(), { key: 'Enter' })
+    expect(swap).not.toHaveBeenCalled()
   })
 
   it('stays closed over another dialog, whose text would be lost', async () => {

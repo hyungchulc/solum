@@ -7,6 +7,7 @@ import { createSolumContext, createSolumServer, isTrustedLocalHttpRequest, type 
 import { afterManagedSetup,managedSetupReady } from "./managedSetup.js";
 import { acquireDaemonWorkspace } from "./daemonOwnership.js";
 import { allowManagedHttp, announceManagedReady, readManagedLaunch, type ManagedLaunch } from "./managedLaunch.js";
+import { DaemonSpeechOwner,installedSpeechHelper,NativeSpeechService } from "./nativeSpeechOwner.js";
 import { withProgramFolders } from "./programFolders.js";
 
 const port = Number(process.env.SOLUM_PORT) || 47821;
@@ -58,7 +59,7 @@ function shutdown() {
   managed?.captureWriter?.close(); // revoke before any database shutdown
   // Stop accepting/writing new work. Keep the lease until existing work is
   // drained and the database is closed; a crash releases it automatically.
-  const stopped = Promise.all([stopScheduler(), stopChannels(), stopChatQueue(), ctx?.repriseImport.close(), ctx?.dataExport.close(), ctx?.mcpServers.close(), ctx?.inboxServer.close(), ctx?.nativeCaptureRuntime?.close(), ctx?.taskLifecycle?.close()]);
+  const stopped = Promise.all([stopScheduler(), stopChannels(), stopChatQueue(), ctx?.repriseImport.close(), ctx?.dataExport.close(), ctx?.mcpServers.close(), ctx?.inboxServer.close(), ctx?.nativeCaptureRuntime?.close(),ctx?.nativeSpeech?.close(), ctx?.taskLifecycle?.close()]);
   const deadline = setTimeout(() => exitDaemon(1), 3000);
   deadline.unref();
   server.close(async () => {
@@ -81,6 +82,9 @@ process.once("SIGTERM", shutdown);
 
 try {
   managed = await readManagedLaunch();
+  const speechHint=managed?process.env.SOLUM_SPEECH_HELPER:undefined;
+  delete process.env.SOLUM_SPEECH_HELPER;
+  const speechHelper=installedSpeechHelper(speechHint);
   // Expand known version-manager folders only for authenticated managed launch.
   if (managed) process.env.PATH = withProgramFolders(process.env.PATH, os.homedir());
   if (stopping) exitDaemon(1);
@@ -96,6 +100,10 @@ try {
   if (!stopping) ctx = await createSolumContext({ port, finishRestore: true, deferUntilOnboarding: !!managed });
   if (!stopping && ctx) {
     server.off("request", starting);
+    if(managed&&!ctx.recoveryOnly){
+      const owner=ctx;
+      owner.nativeSpeech=new NativeSpeechService(owner.db,speechHelper?new DaemonSpeechOwner(owner.db,speechHelper,()=>!stopping&&ctx===owner&&managedSetupReady(owner.db)):undefined);
+    }
     createSolumServer(ctx, server, managed?.verifyHttpToken);
     // Private inherited control descriptor only; no renderer/HTTP route.
     // Setup/recovery never authorize writing. Production admission remains

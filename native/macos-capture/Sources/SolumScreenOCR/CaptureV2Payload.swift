@@ -1,6 +1,7 @@
 import Foundation
 import CryptoKit
 import CoreFoundation
+import ApplicationServices
 
 /// Typed content on the already verified, bounded private helper stream.
 /// JSON.stringify-compatible canonical values with no number ambiguity. The
@@ -69,10 +70,11 @@ internal enum CaptureV2Payload {
     }
 }
 
-/// The real source is created only by a future verified-parent admission path.
-/// Merely launching the helper, or the dormant product diagnostic, never calls
-/// this factory. No permission request, display-wide capture or audio.
+/// The real source is created only after verified-parent admission and
+/// a fresh, explicit native consent session. No permission request,
+/// display-wide capture, or audio. The writer grant still precedes pixels.
 @MainActor
 internal func makeMacCaptureV2Owner(currentAuthority:@escaping @MainActor ()->Bool)->any NativeCaptureProtocolOwner {
-    NativeOwnedCapture(source:MacWindowCaptureSource(),secureState:{NativeSecureFieldProbe.read()},currentAuthority:currentAuthority)
+    NativeOwnedCapture(source:MacWindowCaptureSource(),secureState:{NativeSecureFieldProbe.read()},currentAuthority:currentAuthority,
+                       securePermission:{AXIsProcessTrusted()},switchWait:.seconds(4))
 }

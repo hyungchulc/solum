@@ -670,6 +670,8 @@ export class OneDb {
     );
     migrateLegacySettingsTable(this.sqlite);
     this.sqlite.exec(SCHEMA + TRASH_SCHEMA + LINKS_SCHEMA + TIMELINE_SCHEMA + RECORDINGS_SCHEMA + MEETING_COMPLETION_SCHEMA + SCRUB_STATE_SCHEMA);
+    addColumn(this, "meeting_completion", "failure_reason", "TEXT");
+    addColumn(this, "meeting_completion", "speech_language", "TEXT");
     addColumn(this, "dashboards", "drawn_by_solum", "INTEGER");
     // A row written before the pending flag existed only stayed behind while a scrub was needed.
     addColumn(this, "scrub_state", "pending", "INTEGER NOT NULL DEFAULT 1");

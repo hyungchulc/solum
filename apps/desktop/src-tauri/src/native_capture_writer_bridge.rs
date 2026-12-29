@@ -1,5 +1,5 @@
 //! Private writer-bridge framing and typed one-shot native host composition.
-//! No renderer command; production signed helper/issuer remain dormant.
+//! No renderer command; independent production addon loading remains disabled.
 #![allow(dead_code)]
 use super::native_capture_transport::{Binding, Context, DormantSession, FreshHelperChallenge};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -16,6 +16,7 @@ use std::{
 const MAX_BODY: usize = 7 * 1024 * 1024;
 const MAX_FRAME: usize = MAX_BODY.div_ceil(3) * 4 + 256;
 const FRESHNESS: Duration = Duration::from_secs(15);
+const REVIEW_WINDOW: Duration = Duration::from_secs(45);
 fn invalid() -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidData,
@@ -136,6 +137,7 @@ struct HelloResponse {
     launch_digest: String,
     canonical_policy: String,
     binding: Binding,
+    authority_ready: bool,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -367,7 +369,7 @@ impl<V: FnMut() -> bool> WriterWire<V> {
             stream,
             key,
             salt: "initial".into(),
-            deadline: Instant::now() + FRESHNESS,
+            deadline: Instant::now() + REVIEW_WINDOW,
             current,
         };
         let own = nonce();
@@ -399,13 +401,67 @@ impl<V: FnMut() -> bool> WriterWire<V> {
             wire,
             binding: reply.binding,
             canonical_policy: reply.canonical_policy,
+            authority_ready: reply.authority_ready,
         })
     }
 }
+/// Concrete native one-shot composition. The production daemon's independent
+/// addon loader remains disabled pending the genuine signed load canary, so
+/// authorityReady is false and this exits before showing consent/starting a
+/// helper. No arbitrary path, renderer command or wire grant is accepted.
+pub(super) fn capture_owned_once(
+    app: &tauri::AppHandle,
+    channel: solum_managed_launch::OwnedCaptureWriterChannel,
+    intent: super::managed_daemon::NativeCaptureGestureIntent,
+    package: &super::native_capture_identity::VerifiedCapturePackage,
+    workspace: &str,
+    language: String,
+    current: impl Fn() -> bool,
+) -> Result<(), &'static str> {
+    use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
+    use tauri::Manager;
+    let revoked = intent.revocation();
+    struct Revoke(Arc<AtomicBool>);
+    impl Drop for Revoke {
+        fn drop(&mut self) { self.0.store(true, Ordering::Release); }
+    }
+    let _revoke = Revoke(revoked);
+    let expires = intent.deadline();
+    let (stream, key, launch, live) = channel.into_parts();
+    let mut offered = WriterWire::hello(stream, key, workspace, &launch, || live.is_live() && current())
+        .map_err(|_| "writer-unavailable")?;
+    if !offered.authority_ready || !offered.wire.idle_live() {
+        return Err("signed-verifier-unavailable");
+    }
+    let binding = offered.binding.clone();
+    let canonical = offered.canonical_policy.clone();
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let handle = app.clone();
+    let review_binding = binding.clone();
+    app.run_on_main_thread(move || {
+        let host = handle.state::<super::managed_daemon::ManagedDaemonHost>();
+        let consent = super::native_capture_transport::review_native_consent(
+            intent, &host, &review_binding, &canonical, &language,
+        );
+        let _ = tx.send(consent);
+    }).map_err(|_| "native-review-unavailable")?;
+    let consent = rx.recv_timeout(expires.saturating_duration_since(Instant::now()))
+        .ok().flatten().ok_or("permission-or-consent-required")?;
+    if !offered.wire.idle_live() || !current() {
+        return Err("native-capture-expired");
+    }
+    let helper = super::native_capture_transport::launch_verified_once(package, consent, |b|
+        b == &binding && live.is_live() && current()
+    ).map_err(|_| "signed-helper-unavailable")?;
+    // No retry after failure or ambiguous commit.
+    offered.capture_once(helper).map_err(|_| "capture-result-unconfirmed")
+}
+
 struct Offered<V> {
     wire: WriterWire<V>,
     binding: Binding,
     canonical_policy: String,
+    authority_ready: bool,
 }
 struct Admitted<V> {
     wire: WriterWire<V>,
@@ -455,7 +511,7 @@ impl<V: FnMut() -> bool> Offered<V> {
         mut self,
         mut helper: DormantSession<U>,
     ) -> io::Result<()> {
-        if !helper.status_available(|| self.wire.idle_live())? {
+        if !self.authority_ready || !helper.status_available(|| self.wire.idle_live())? {
             return Err(invalid());
         }
         let policy = self.canonical_policy.clone();
@@ -502,6 +558,7 @@ impl<V: FnMut() -> bool> Offered<V> {
         mut self,
         helper: &mut DormantSession<U>,
     ) -> io::Result<Admitted<V>> {
+        if !self.authority_ready { return Err(invalid()); }
         let receipt = helper.claim_writer_receipt()?;
         let session = receipt.session();
         let confirmed_binding = receipt.binding();
@@ -559,6 +616,7 @@ impl<V: FnMut() -> bool> Offered<V> {
         {
             return Err(invalid());
         }
+        self.wire.deadline = Instant::now() + FRESHNESS;
         Ok(Admitted {
             wire: self.wire,
             binding: self.binding,
@@ -814,6 +872,7 @@ mod tests {
                     launch_digest: l,
                     canonical_policy: policy,
                     binding: peer_binding.clone(),
+                    authority_ready: true,
                 },
             );
             let salt = host_nonce + &daemon_nonce;
